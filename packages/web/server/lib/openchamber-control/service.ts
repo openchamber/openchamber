@@ -1,0 +1,1233 @@
+import { asNonEmptyString, isBoolean, isRecord } from '../shared/guards.js';
+import { extractTextMessages, type MessageRecord } from './session-text-messages.js';
+import path from 'node:path';
+import nodeFsPromises from 'node:fs/promises';
+import { OpenCode } from '@opencode/client';
+import { OpenChamberControlError, asControlError, controlErrorFields } from './error.js';
+import { assertSessionActionExistingBranch } from './existing-branch.js';
+import { checkDispatchFlags } from './dispatch-flags.js';
+import { OPENCHAMBER_ALL_ACTIONS, OPENCHAMBER_KNOWLEDGE_ACTIONS } from './actions.js';
+import { writeScreenshot } from './screenshots.js';
+import { createProjectKnowledgeActions } from './project-knowledge.js';
+import { createPageAnswers, createRenderPageAction, isAgentPrompt } from './render-page.js';
+import { completeFormAnswer } from './form-answer.js';
+import { createImageGenerationAction } from './generate-image.js';
+import { createSecretRequests } from './secret-request.js';
+import { createUsageReadAction } from './usage-read.js';
+import { createTerminalReadAction } from './terminal-read.js';
+import { dispatchWait, type WaitActionRequest } from './waits.js';
+import { createModelSearch, modelPreferences } from './model-search.js';
+import { createRemoteChildren, NOT_REMOTE, type MachineWork, type RemoteCreateOptions } from './remote-children.js';
+import type { HubCaller } from '../node-self/routes.js';
+import type { HubStanding } from '../client-auth/hub-clients.js';
+import { HOLDER_AGENT_ACTIONS, TARGETED_AGENT_ACTIONS } from '../nodes/agent-actions.js';
+import { createAgentToolGate } from './agent-tool-gate.js';
+import { createWaitingOn } from './waiting-on.js';
+import { createWorkNamer } from '../openchamber-sessions/work-naming.js';
+import { CHATS_SCOPE_PUBLIC_ID } from '../scheduled-tasks/chats-scope.js';
+import { readWorkSettings } from '../session-work/settings.js';
+import { createWorkMembership } from '../session-work/membership.js';
+import { createSessionListing, positiveInteger } from './session-listing.js';
+import { listedSession } from './listed-session.js';
+import { isPinnedMetadata, userStatePatch } from '../session-work/state.js';
+import { z } from 'zod';
+import { withAssignment, type AssignmentActions } from './assignment.js';
+import { resolveUploadFiles, UploadRefusedError } from '../browser-control/uploads.js';
+import type { SessionInfo, PermissionReplyInput, SessionFormCancelInput, FormInfo } from '@opencode/client';
+import type { ControlClient } from './opencode-client.js';
+import type { FormValues } from './form-answer.js';
+import type { PageAnswerInput } from './render-page.js';
+import type { ControlInput, PendingRequests, PublicSessionStatus, SessionActionResult, SessionMessagesResult, SessionStatusResult, StoredSessionMetadata } from './contracts.js';
+import type { ControlErrorFields } from './error.js';
+import type { ReportPatch } from './session-report.js';
+import type { createOpenChamberSessionService } from '../openchamber-sessions/routes.js';
+import type { createScheduledTaskService } from '../scheduled-tasks/service.js';
+import type { KnowledgeDependencies } from './project-knowledge.js';
+import type { ImageGenerationDependencies } from './generate-image.js';
+import type { TerminalReadDependencies } from './terminal-read.js';
+import type { createUsageReadAction as usageAction } from './usage-read.js';
+import type { createFileOpenRequester } from './file-open.js';
+import type { createSessionLinker } from '../openchamber-sessions/session-link.js';
+import type { createLaterPages } from './later-pages.js';
+import type { createDispatchResultsRuntime } from '../dispatch-results/runtime.js';
+import type { createWatchRuntime } from '../watch/runtime.js';
+import type { createBrowserControlRouter } from '../browser-control/provider.js';
+import type { createUploadStore } from '../browser-control/uploads.js';
+import type { ListedSessionRecord } from './listed-session.js';
+import type { BrowserControlParameters } from '../browser-control/broker.js';
+import type { createAgentMemoryActions } from '../agent-memory/actions.js';
+import type { createWorkflowRuntime } from '../workflows/runtime.js';
+import type { createPoolRuntime } from '../pools/runtime.js';
+import type { SessionFoldersStore } from '../session-folders/store.js';
+import { createSessionFolderActions, type SessionFolderActionsDependencies } from './session-folders.js';
+import { buildScheduledTask, patchScheduledTask, type ControlTask } from './schedule-input.js';
+
+interface ControlSettings {
+  projects?: unknown;
+  defaultModel?: unknown;
+  defaultVariant?: unknown;
+  defaultAgent?: unknown;
+  favoriteModels?: unknown;
+  recentModels?: unknown;
+  hiddenModels?: unknown;
+  sessionWorkEnabled?: unknown;
+  sessionWorkIncludesPinned?: unknown;
+  agentImageToolEnabled?: unknown;
+  agentImageModel?: unknown;
+  agentUsageToolEnabled?: unknown;
+  agentScheduleToolEnabled?: unknown;
+  agentControlToolEnabled?: unknown;
+  agentTerminalToolEnabled?: unknown;
+}
+
+export interface ControlOptions {
+  signal?: AbortSignal | undefined;
+  contextSessionId?: string;
+  contextCallId?: string;
+  contextMessageId?: string;
+  startedByExtension?: string;
+  secretRunAuthorized?: boolean; onAccepted?: () => void;
+  hubCaller?: HubCaller;
+  hubStanding?: () => Promise<HubStanding>;
+}
+
+export interface ControlDependencies {
+  readSettingsFromDiskMigrated: () => Promise<ControlSettings | null>;
+  sanitizeProjects: (projects: ControlSettings['projects']) => { id: string; path: string; label?: string }[];
+  buildOpenCodeUrl: (route: string, query: string) => string | URL;
+  getOpenCodeAuthHeaders: () => HeadersInit;
+  waitForOpenCodeReady?: (timeout: number, interval: number) => Promise<void>;
+  sessionService: ReturnType<typeof createOpenChamberSessionService>;
+  scheduledTaskService: ReturnType<typeof createScheduledTaskService>;
+  chatsScope?: { root: string } | null;
+  chatRoots?: string[];
+  updateSessionMetadata?: ((sessionId: string, update: (metadata: StoredSessionMetadata | undefined) => ReturnType<typeof userStatePatch> | ReportPatch, options: { directory: string }) => Promise<{ changed: boolean }>) | null;
+  isWorktreePinned?: (directory: string) => Promise<boolean>;
+  browserControl?: ReturnType<typeof createBrowserControlRouter> | null;
+  browserUploads?: ReturnType<typeof createUploadStore> | null;
+  fileOpen?: ReturnType<typeof createFileOpenRequester> | null;
+  notifyUser?: ((input: { title: unknown; body: unknown; showWhenFocused: unknown; sessionId: string | undefined; directory: string | undefined }) => Promise<{ status: number; body: { error?: string } }>) | null;
+  agentMemoryActions?: Pick<ReturnType<typeof createAgentMemoryActions>, 'execute'> | null;
+  sessionLinks?: ReturnType<typeof createSessionLinker> | null;
+  workNaming?: Omit<Parameters<typeof createWorkNamer>[0], 'getSession' | 'createError'> | null;
+  projectContextRuntime?: KnowledgeDependencies['projectContextRuntime'];
+  resolveProjectContextId?: KnowledgeDependencies['resolveProjectContextId'];
+  isKnowledgeToolEnabled?: () => Promise<boolean>;
+  isRenderToolEnabled?: () => Promise<boolean>;
+  isSecretToolEnabled?: () => Promise<boolean>;
+  getTerminalRuntime?: TerminalReadDependencies['getTerminalRuntime'];
+  secretFiles?: Parameters<typeof createSecretRequests>[0]['files'];
+  savedSecrets?: Parameters<typeof createSecretRequests>[0]['saved'];
+  onPageWaitChange?: NonNullable<Parameters<typeof createPageAnswers>[0]>['onWaitChange'];
+  readPendingRequests?: () => { [sessionID: string]: PendingRequests };
+  showPlan?: KnowledgeDependencies['showPlan'];
+  dispatchResults?: ReturnType<typeof createDispatchResultsRuntime> | null;
+  watchRuntime?: Pick<ReturnType<typeof createWatchRuntime>, 'execute'>;
+  prWatch?: WaitActionRequest['prWatch'];
+  extensionWaits?: WaitActionRequest['extensionWaits'] | null;
+  laterPages?: ReturnType<typeof createLaterPages> | null;
+  workflowRuntime?: Pick<ReturnType<typeof createWorkflowRuntime>, 'executeAction'> | null;
+  poolRuntime?: Pick<ReturnType<typeof createPoolRuntime>, 'executeAction'>;
+  leadActions?: AssignmentActions | null;
+  sharePages?: Parameters<typeof createRenderPageAction>[0]['sharePages'];
+  archiveStore?: { entry: (sessionID: string) => Promise<number | null | undefined> } | null;
+  isOpenCodeDirectoryTrusted?: ((directory: string) => Promise<boolean>) | null;
+  createClient?: (options: Parameters<typeof OpenCode.make>[0]) => ControlClient;
+  imageFsPromises?: ImageGenerationDependencies['fsPromises'];
+  loadQuota?: Parameters<typeof usageAction>[0]['loadQuota'] | null;
+  sleep?: (duration: number) => Promise<void>;
+  now?: () => number;
+  isHiddenSession?: (id: string | null, record?: ListedSessionRecord) => boolean;
+  sessionFoldersStore?: SessionFoldersStore | null;
+  resolveWorktreeRoot?: SessionFolderActionsDependencies['resolveWorktreeRoot'];
+  machineWork?: MachineWork | null;
+}
+
+const hasText = (value: unknown): value is string => Boolean(asNonEmptyString(value));
+const isText = (value: unknown): value is string => typeof value === 'string';
+type Mutable<Value> = { -readonly [Key in keyof Value]: Value[Key] };
+type ControlSession = SessionInfo & { directory?: string; time: SessionInfo['time'] & { archived?: number } };
+interface SessionPayload {
+  directory?: string;
+  projectId?: string;
+  title?: string;
+  prompt?: string;
+  model?: string;
+  agent?: string;
+  variant?: string;
+  goal?: boolean;
+  goalTokenBudget?: unknown;
+  worktree?: { name?: string; branchName?: string; startRef?: string; existingBranch?: string };
+  setUpstream?: boolean;
+  messageId?: string;
+  pullRequest?: unknown;
+  promptedBySessionId?: string;
+}
+type PermissionReply = Mutable<PermissionReplyInput>;
+type FormCancellation = Mutable<SessionFormCancelInput>;
+type SessionCreateOptions = NonNullable<Parameters<ControlDependencies['sessionService']['create']>[1]>;
+interface MoveWorktree { name: string | undefined; branchName?: string; startRef?: string; existingBranch?: string }
+interface MovePayload { worktree: MoveWorktree; directory?: string; carry?: unknown }
+
+const dialogAnswerSchema = z.object({ accept: z.boolean(), value: z.string().optional() });
+
+const DEFAULT_WAIT_TIMEOUT_SECONDS = 600;
+const MAX_WAIT_TIMEOUT_SECONDS = 86_400;
+const WAIT_POLL_INTERVAL_MS = 500;
+const CONTROL_ACTIONS = new Set(OPENCHAMBER_ALL_ACTIONS);
+const SCHEDULE_TASK_ID_ACTIONS = new Set([
+  'schedule.update',
+  'schedule.run',
+  'schedule.delete',
+  'schedule.toggle',
+]);
+
+
+const normalizeWaitTimeoutMs = (value: ControlInput['timeout']) => {
+  const seconds = value === undefined || value === null ? DEFAULT_WAIT_TIMEOUT_SECONDS : Number(value);
+  if (!Number.isSafeInteger(seconds) || seconds < 1 || seconds > MAX_WAIT_TIMEOUT_SECONDS) {
+    throw new OpenChamberControlError(`timeout must be from 1 to ${MAX_WAIT_TIMEOUT_SECONDS} seconds`, 400);
+  }
+  return seconds * 1000;
+};
+
+export const createOpenChamberControlService = (dependencies: ControlDependencies) => {
+  const {
+    readSettingsFromDiskMigrated,
+    sanitizeProjects,
+    buildOpenCodeUrl,
+    getOpenCodeAuthHeaders,
+    waitForOpenCodeReady,
+    sessionService,
+    chatsScope = null,
+    chatRoots = [],
+    updateSessionMetadata = null,
+    isWorktreePinned = async () => false,
+    scheduledTaskService,
+    browserControl = null,
+    browserUploads = null,
+    fileOpen = null,
+    notifyUser = null,
+    agentMemoryActions = null,
+    sessionLinks = null,
+    workNaming = null,
+    projectContextRuntime = null,
+    resolveProjectContextId = null,
+    isKnowledgeToolEnabled = async () => true,
+    isRenderToolEnabled = async () => true,
+    isSecretToolEnabled = async () => true,
+    getTerminalRuntime = null,
+    secretFiles = null,
+    savedSecrets = null,
+    onPageWaitChange = () => {},
+    readPendingRequests = (): ReturnType<NonNullable<ControlDependencies['readPendingRequests']>> => ({}),
+    showPlan = null,
+    dispatchResults = null,
+    watchRuntime,
+    prWatch = null,
+    extensionWaits = null,
+    laterPages = null,
+    workflowRuntime = null,
+    poolRuntime,
+    leadActions = null,
+    sharePages = null,
+    archiveStore = null,
+    isOpenCodeDirectoryTrusted = null,
+    createClient = OpenCode.make,
+    imageFsPromises = nodeFsPromises,
+    loadQuota = null,
+    sleep = (duration) => new Promise((resolve) => setTimeout(resolve, duration)),
+    now = Date.now,
+    isHiddenSession = () => false,
+    sessionFoldersStore = null,
+    resolveWorktreeRoot, machineWork = null,
+  } = dependencies;
+
+  const wait = (duration: number, signal?: AbortSignal) => {
+    if (!signal) return sleep(duration);
+    if (signal.aborted) return Promise.reject(new OpenChamberControlError('OpenChamber action was cancelled', 499));
+    return new Promise<void>((resolve, reject) => {
+      const onAbort = () => {
+        signal.removeEventListener('abort', onAbort);
+        reject(new OpenChamberControlError('OpenChamber action was cancelled', 499));
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      sleep(duration).then(() => {
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      }, (error) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      });
+    });
+  };
+
+  const getClient = async (directory: string | null = ''): Promise<ControlClient> => {
+    if (directory && isOpenCodeDirectoryTrusted && !(await isOpenCodeDirectoryTrusted(directory))) {
+      throw new OpenChamberControlError(
+        `OpenCode is paused for ${directory}: its configuration runs plugins or commands the user has not trusted. Ask the user to open the folder in OpenChamber and trust it.`,
+        403,
+      );
+    }
+    if (waitForOpenCodeReady) await waitForOpenCodeReady(10_000, 250);
+    const baseUrl = new URL(buildOpenCodeUrl('/api/info', '')).origin;
+    const headers = { ...getOpenCodeAuthHeaders() };
+    if (directory) Object.assign(headers, { 'x-opencode-directory': encodeURIComponent(directory) });
+    return createClient({
+      baseUrl,
+      headers,
+      fetch,
+    });
+  };
+
+  const workNamer = workNaming ? createWorkNamer({
+    ...workNaming,
+    getSession: async (sessionID) => {
+      const client = await getClient();
+      return client.session.get({ sessionID }).catch(() => null);
+    },
+    renameSession: async (sessionID, title) => {
+      const client = await getClient((await resolveSessionDirectory(sessionID)) ?? '');
+      await client.session.update({ sessionID, title });
+    },
+    createError: (message, status) => new OpenChamberControlError(message, status),
+  }) : null;
+
+  const withArchiveEntry = async (session: ControlSession): Promise<ControlSession> => {
+    if (!archiveStore || !session?.id) return session;
+    const entry = await archiveStore.entry(session.id);
+    if (entry === undefined) return session;
+    if (entry !== null) return { ...session, time: { ...session.time, archived: entry } };
+    const { archived: _archived, ...time } = session.time ?? {};
+    return { ...session, time };
+  };
+
+  const projects = async () => {
+    const settings = await readSettingsFromDiskMigrated();
+    const configured = sanitizeProjects(settings?.projects || []).map((project) => ({
+      id: project.id,
+      path: path.resolve(project.path),
+      label: asNonEmptyString(project.label) || path.basename(project.path) || project.path,
+    }));
+    return chatsScope
+      ? [...configured, { id: CHATS_SCOPE_PUBLIC_ID, path: chatsScope.root, label: 'Chats' }]
+      : configured;
+  };
+
+  const assertSingleScope = (input: ControlInput) => {
+    if (asNonEmptyString(input.projectId) && asNonEmptyString(input.directory)) {
+      throw new OpenChamberControlError('Provide only one of projectId or directory', 400);
+    }
+  };
+
+  const resolveReadDirectory = async (input: ControlInput, contextDirectory: ControlInput['directory']) => {
+    assertSingleScope(input);
+    const projectID = asNonEmptyString(input.projectId);
+    if (!projectID) return asNonEmptyString(input.directory) || asNonEmptyString(contextDirectory);
+    return sessionService.resolveDirectory({ projectId: projectID });
+  };
+
+  const knowledgeActions = createProjectKnowledgeActions({
+    projectContextRuntime,
+    resolveProjectContextId,
+    isEnabled: isKnowledgeToolEnabled,
+    showPlan,
+    resolveDirectory: (input) => sessionService.resolveDirectory(input),
+  });
+
+  const hasUnreadChat = async (sessionID: string) => {
+    try {
+      const client = await getClient();
+      const items = await client.session.inbox.list({ sessionID });
+      return items.some((item) => item.type === 'user' && item.delivery === 'steer' && !isAgentPrompt(item.payload?.metadata));
+    } catch (error) {
+      console.warn('[render.page] could not read the session inbox:', controlErrorFields(error)?.message ?? error);
+      return false;
+    }
+  };
+  const pageAnswers = createPageAnswers({ onWaitChange: onPageWaitChange });
+  const readSession = async (sessionID: string) => (await getClient()).session.get({ sessionID });
+  const renderPage = createRenderPageAction({ isEnabled: isRenderToolEnabled, pageAnswers, hasUnreadChat, readSession, laterPages, sharePages });
+  const secretRequests = createSecretRequests({ isEnabled: isSecretToolEnabled, files: secretFiles, saved: savedSecrets, onWaitChange: onPageWaitChange, hasUnreadChat });
+  const generateImage = createImageGenerationAction({
+    getClient,
+    readSettings: readSettingsFromDiskMigrated,
+    fsPromises: imageFsPromises,
+  });
+  const readUsage = loadQuota ? createUsageReadAction({ readSettings: readSettingsFromDiskMigrated, loadQuota }) : null;
+  const readTerminal = createTerminalReadAction({ readSettings: readSettingsFromDiskMigrated, getTerminalRuntime });
+
+  const searchModels = createModelSearch({ getClient, readSettings: readSettingsFromDiskMigrated });
+
+  const activeSessions = async (client: ControlClient) => {
+    const statuses = await client.session.active();
+    if (!isRecord(statuses)) {
+      throw new OpenChamberControlError('Invalid session status response', 500);
+    }
+    return Object.fromEntries(Object.entries(statuses).filter(([id]) => !isHiddenSession(id)));
+  };
+
+  const waits = createWaitingOn({
+    readPendingRequests,
+    isRunning: async (sessionID) => Boolean((await activeSessions(await getClient()))[sessionID]),
+  });
+
+  const asPublicStatus = async (statuses: Awaited<ReturnType<typeof activeSessions>>, sessionID: string | undefined): Promise<PublicSessionStatus> => {
+    if (!statuses[String(sessionID)]) return { type: 'idle' };
+    const waitingOn = waits.waitingOn(String(sessionID));
+    return waitingOn.length > 0 ? { type: 'waiting', waitingOn } : { type: 'busy' };
+  };
+
+  const sessionStatus = async (client: ControlClient, sessionID: string) => asPublicStatus(await activeSessions(client), sessionID);
+
+  const assertSessionExists = async (client: ControlClient, sessionID: string) => {
+    try {
+      return await client.session.get({ sessionID });
+    } catch (error) {
+      if (controlErrorFields(error)?._tag === 'SessionNotFoundError' || controlErrorFields(error)?._tag === 'InvalidRequestError') {
+        throw new OpenChamberControlError(`Session not found: ${sessionID}`, 404, { code: 'session_not_found' });
+      }
+      throw new OpenChamberControlError(
+        `Could not check whether session ${sessionID} exists: ${error instanceof Error ? error.message : String(error)}`,
+        503,
+      );
+    }
+  };
+
+  const workMembership = createWorkMembership({ chatRoots });
+  const readSessionWorkSettings = async () => readWorkSettings(await readSettingsFromDiskMigrated().catch(() => null));
+
+  const ownSessions = createSessionListing({
+    assertSingleScope,
+    resolveReadDirectory,
+    readSessionWorkSettings,
+    getClient,
+    activeSessions,
+    asPublicStatus,
+    withArchiveEntry,
+    isHiddenSession,
+    workMembership,
+    assertSessionExists,
+    sessionService, updateSessionMetadata, boundWaits: dispatchResults,
+  });
+
+  const setWorkState = async (input: ControlInput, contextSessionId: string | undefined, state: 'open' | 'done') => {
+    if (!updateSessionMetadata) throw new OpenChamberControlError('Changing In work is not available on this server', 503);
+    const { enabled, pinnedInWork } = await readSessionWorkSettings();
+    if (!enabled) throw new OpenChamberControlError('In work is turned off in Settings', 409);
+    const sessionID = asNonEmptyString(input.sessionId) || asNonEmptyString(contextSessionId);
+    if (!sessionID) throw new OpenChamberControlError('sessionId is required', 400);
+    const session = await withArchiveEntry(await assertSessionExists(await getClient(), sessionID));
+    if (state === 'open' && !workMembership.canBeInWork(session)) {
+      throw new OpenChamberControlError(`${sessionID} cannot be in work: subsessions, Chats, reviews, /btw questions and scheduled runs never are`, 400);
+    }
+    if (state === 'open' && session?.time?.archived) {
+      throw new OpenChamberControlError(`${sessionID} is archived; In work shows no archived sessions`, 409);
+    }
+    const directory = asNonEmptyString(session?.location?.directory) || '';
+    if (state === 'open' && !pinnedInWork && (isPinnedMetadata(session?.metadata) || (directory && await isWorktreePinned(directory)))) {
+      throw new OpenChamberControlError(`${sessionID} is pinned, or its worktree is; pinned sessions are kept out of In work by the user's sidebar setting`, 409);
+    }
+    const { changed } = await updateSessionMetadata(sessionID, (metadata) => userStatePatch(metadata, { state, now: now(), pinnedInWork }), { directory });
+    return { sessionId: sessionID, directory, title: asNonEmptyString(session?.title), inWork: state === 'open', changed };
+  };
+
+  const MESSAGE_PAGE_LIMIT = 200;
+  const sessionMessages = async (client: ControlClient, sessionID: string, role: string, limit: number | undefined) => {
+    const fetchLimit = limit === undefined ? undefined : Math.min(MESSAGE_PAGE_LIMIT, Math.max(100, limit * 4));
+    const collected: MessageRecord[] = [];
+    const seenCursors = new Set();
+    let cursor;
+    for (;;) {
+      const response = await client.message.list({
+        sessionID,
+        limit: fetchLimit ?? MESSAGE_PAGE_LIMIT,
+        ...(cursor ? { cursor } : fetchLimit ? { order: 'desc' } : {}),
+      });
+      const raw = Array.isArray(response?.data) ? response.data : [];
+      collected.push(...raw);
+      const next = asNonEmptyString(response?.cursor?.next);
+      if (!next || raw.length === 0 || seenCursors.has(next)) break;
+      if (limit !== undefined && extractTextMessages(collected, role).length >= limit) break;
+      seenCursors.add(next);
+      cursor = next;
+    }
+    const messages = extractTextMessages(collected, role);
+    return limit === undefined ? messages : messages.slice(-limit);
+  };
+
+  const waitForIdle = async ({ client, sessionID, timeoutMs, requireActivity, baselineMessageID, startedAt, signal }: { client: ControlClient; sessionID: string; directory: string; timeoutMs: number; requireActivity: boolean; baselineMessageID?: string | undefined; startedAt: number; signal: AbortSignal | undefined }) => {
+    const deadline = now() + timeoutMs;
+    let observedActivity = false;
+    while (true) {
+      if (signal?.aborted) throw new OpenChamberControlError('OpenChamber action was cancelled', 499);
+      const status = await sessionStatus(client, sessionID);
+      if (status.type === 'waiting') return status;
+      if (status.type === 'busy') {
+        observedActivity = true;
+      } else if (!requireActivity || observedActivity) {
+        return status;
+      } else {
+        const messages = await sessionMessages(client, sessionID, 'assistant', 1);
+        const message = messages[0];
+        if (message?.completedAt && (baselineMessageID ? message.id !== baselineMessageID : message.completedAt >= startedAt)) {
+          return status;
+        }
+      }
+      const remaining = deadline - now();
+      if (remaining <= 0) {
+        throw new OpenChamberControlError(`Session did not become idle within ${Math.ceil(timeoutMs / 1000)} seconds`, 500);
+      }
+      await wait(Math.min(WAIT_POLL_INTERVAL_MS, remaining), signal);
+    }
+  };
+
+  const resolveSessionDirectory = async (sessionID: string) => {
+    try {
+      const client = await getClient();
+      let detail: ControlSession | null = null;
+      try {
+        detail = await client.session.get({ sessionID }).catch(() => null);
+      } catch {
+        detail = null;
+      }
+      const direct = asNonEmptyString(detail?.location?.directory) || asNonEmptyString(detail?.directory);
+      if (direct) return direct;
+
+      const seenCursors = new Set();
+      let cursor;
+      for (;;) {
+        const response = await client.session.list(cursor ? { cursor } : {});
+        const sessions = Array.isArray(response?.data) ? response.data : [];
+        const session = sessions.find((item) => item?.id === sessionID);
+        if (session) return asNonEmptyString(session?.location?.directory) || null;
+        const next = asNonEmptyString(response?.cursor?.next);
+        if (!next || seenCursors.has(next)) return null;
+        seenCursors.add(next);
+        cursor = next;
+      }
+    } catch {
+      return null;
+    }
+  };
+
+  const sessionFolderActions = sessionFoldersStore
+    ? createSessionFolderActions({
+        store: sessionFoldersStore,
+        resolveProjectPath: async (directory) => (sessionService?.projectPathFor instanceof Function ? sessionService.projectPathFor(directory) : directory),
+        resolveProjectById: async (projectId) => {
+          const match = (await projects()).find((entry) => entry.id === projectId);
+          if (!match) throw new OpenChamberControlError(`Project not found: ${projectId}`, 404);
+          return match.path;
+        },
+        resolveSessionDirectory,
+        chatsRoot: chatsScope?.root ?? null,
+        chatRoots,
+        resolveWorktreeRoot,
+      })
+    : null;
+
+  const sessionClient = async (sessionID: string) => {
+    const directory = await resolveSessionDirectory(sessionID);
+    if (!directory) throw new OpenChamberControlError(`Session not found: ${sessionID}`, 404);
+    return getClient(directory);
+  };
+
+  const GONE_TAGS = new Set(['SessionNotFoundError', 'PermissionNotFoundError', 'FormNotFoundError', 'FormAlreadySettledError']);
+  const isGoneTag = (value: ControlErrorFields['_tag']): value is string => isText(value) && GONE_TAGS.has(value);
+  const asAnswerError = (error: Parameters<typeof controlErrorFields>[0]) => {
+    const fields = controlErrorFields(error);
+    if (isGoneTag(fields?._tag)) return new OpenChamberControlError('This request is no longer waiting for an answer', 404);
+    if (fields?._tag === 'FormInvalidAnswerError' || fields?._tag === 'InvalidRequestError') {
+      return new OpenChamberControlError(`OpenCode refused the answer: ${fields.message || fields._tag}`, 400);
+    }
+    return asControlError(error, 'OpenCode did not take the answer');
+  };
+
+  const stopSession = async (sessionID: string) => {
+    const client = await sessionClient(sessionID);
+    try {
+      const result = await client.session.interrupt({ sessionID });
+      return result?.interrupted === true;
+    } catch (error) {
+      throw asAnswerError(error);
+    }
+  };
+
+  const answerPermission = async ({ sessionID, requestID, decision, message }: PermissionReplyInput) => {
+    const client = await sessionClient(sessionID);
+    try {
+      const reply: PermissionReply = { sessionID, requestID, decision };
+      if (message) reply.message = message;
+      await client.permission.reply(reply);
+    } catch (error) {
+      throw asAnswerError(error);
+    }
+  };
+
+  const answerForm = async ({ sessionID, formID, answer, message }: { sessionID: string; formID: string; answer?: FormValues | null; message?: string | undefined }) => {
+    const client = await sessionClient(sessionID);
+    try {
+      if (!answer) {
+        const cancellation: FormCancellation = { sessionID, formID };
+        if (message) cancellation.message = message;
+        await client.session.form.cancel(cancellation);
+        return;
+      }
+      const form = await client.session.form.get({ sessionID, formID });
+      await client.session.form.reply({ sessionID, formID, answer: completeFormAnswer(form?.fields, answer) });
+    } catch (error) {
+      throw asAnswerError(error);
+    }
+  };
+
+  const dismissOpenForms = async (sessionID: string) => {
+    const client = await sessionClient(sessionID);
+    let forms: (FormInfo & { state?: { status?: string } })[];
+    try {
+      forms = await client.session.form.list({ sessionID });
+    } catch (error) {
+      throw asAnswerError(error);
+    }
+    for (const form of Array.isArray(forms) ? forms : []) {
+      if (!asNonEmptyString(form?.id) || (form.state && form.state.status !== 'pending')) continue;
+      try {
+        await client.session.form.cancel({ sessionID, formID: form.id });
+      } catch (error) {
+        if (!isGoneTag(controlErrorFields(error)?._tag)) throw asAnswerError(error);
+      }
+    }
+  };
+
+  const assertReturnResult = (action: string, input: ControlInput, parentSessionID: string | null) => {
+    if (input.wait === true) throw new OpenChamberControlError('returnResult cannot be combined with wait', 400);
+    if (!dispatchResults) throw new OpenChamberControlError('Returning a session result is not available on this server', 503);
+    if (!parentSessionID) throw new OpenChamberControlError('returnResult needs a calling session to deliver the result to', 400);
+    if (!asNonEmptyString(input.prompt)) throw new OpenChamberControlError('returnResult requires prompt', 400);
+    if (action === 'session.send' && asNonEmptyString(input.sessionId) === parentSessionID) {
+      throw new OpenChamberControlError('returnResult cannot deliver a session\'s result to itself', 400);
+    }
+    return { dispatchResults, parentSessionID };
+  };
+
+  const RESULT_PENDING_NOTE = 'The session runs in the background. Its answer will be delivered to you automatically as a message when its turn ends, and you will continue from there; a session you run with ownWork keeps sending each later answer the same way until it is archived, or until it sits idle after answering while 200 sessions report back and gives its place to a newer one; then read its later answers with session.messages. Do not poll, sleep, or call session.messages to wait for it; carry on with other work or end your turn.';
+
+  const scheduleResultDelivery = async (result: SessionActionResult, delivery: ReturnType<typeof assertReturnResult>, dispatchedAt: number, chosenByAuto?: true) => {
+    const { dispatchResults, parentSessionID } = delivery;
+    const afterIdleId = result.baselineIdleRecordId;
+    if (result.promptDispatched !== true) {
+      return { status: 'not-scheduled', reason: 'The prompt was not dispatched, so there is no result to return.' };
+    }
+    try {
+      const sentSession = 'action' in result && result.action === 'send'
+        ? await readSession(result.sessionId).catch(() => null)
+        : null;
+      const placement = sentSession?.metadata?.openchamber;
+      const registration: Parameters<typeof dispatchResults.register>[0] = {
+        parentSessionId: parentSessionID,
+        sessionId: result.sessionId,
+        dispatchedAt,
+      };
+      if (afterIdleId !== undefined) registration.afterIdleId = afterIdleId;
+      if (chosenByAuto || (isRecord(placement) && placement.chosenByAuto === true)) registration.chosenByAuto = true;
+      await dispatchResults.register(registration);
+      return { status: 'pending', note: RESULT_PENDING_NOTE };
+    } catch (error) {
+      return {
+        status: 'not-scheduled',
+        reason: `The session runs, but its result will not be delivered and nothing will wake you for it: ${error instanceof Error ? error.message : String(error)}. Do not wait for it: when you need its answer, read it yourself with session.messages.`,
+      };
+    }
+  };
+
+  const executeSessionAction = async (action: string, input: ControlInput, contextDirectory: ControlInput['directory'], signal: AbortSignal | undefined, contextSessionId: string | undefined, startedByExtension: string | undefined, remoteCreate: RemoteCreateOptions | null = null, chosenByAuto?: true) => {
+    const lead = checkDispatchFlags(action, input);
+    if (input.timeout !== undefined && input.wait !== true) throw new OpenChamberControlError('timeout requires wait', 400);
+    if (input.lastAssistant === true && input.wait !== true) throw new OpenChamberControlError('lastAssistant requires wait', 400);
+    assertSingleScope(input);
+    if (input.pullRequest !== undefined && action !== 'session.create') {
+      throw new OpenChamberControlError('pullRequest applies only to session.create', 400);
+    }
+    if (input.folder !== undefined && action !== 'session.create') {
+      throw new OpenChamberControlError('folder applies only to session.create, session.moveToWorktree, and folder.move', 400);
+    }
+    assertSessionActionExistingBranch(action, input);
+    const sessionID = asNonEmptyString(input.sessionId);
+    const parentSessionID = asNonEmptyString(contextSessionId);
+    const ownWork = input.ownWork === true;
+    if (ownWork && action !== 'session.create') throw new OpenChamberControlError(`ownWork applies only to session.create${!parentSessionID ? '' : action === 'session.send' && sessionID === parentSessionID ? '. returnResult works only when sending to another session; to prompt your own session, omit both ownWork and returnResult' : `. To get this session's answer back from ${action}, pass returnResult: true with the prompt`}`, 400);
+    if (ownWork && !parentSessionID) throw new OpenChamberControlError('ownWork needs a calling session to nest the new session under', 400);
+    const returnResult = input.returnResult === true
+      || (ownWork && input.returnResult === undefined && input.wait !== true && Boolean(dispatchResults) && Boolean(asNonEmptyString(input.prompt)));
+    let delivery = returnResult ? assertReturnResult(action, input, parentSessionID) : null;
+    let directory = asNonEmptyString(input.directory) || (!input.projectId ? asNonEmptyString(contextDirectory) : null);
+    if (sessionID && action !== 'session.create' && !asNonEmptyString(input.directory) && !input.projectId) {
+      const resolvedSessionDirectory = await resolveSessionDirectory(sessionID);
+      if (resolvedSessionDirectory) directory = resolvedSessionDirectory;
+    }
+    const payload: SessionPayload = {};
+    if (directory) payload.directory = directory;
+    if (hasText(input.projectId)) payload.projectId = input.projectId.trim();
+    if (hasText(input.title)) payload.title = input.title.trim();
+    if (hasText(input.prompt)) payload.prompt = input.prompt.trim();
+    if (hasText(input.model)) payload.model = input.model.trim();
+    if (hasText(input.agent)) payload.agent = input.agent.trim();
+    if (hasText(input.variant)) payload.variant = input.variant.trim();
+    if (input.goal === true) payload.goal = true;
+    if (input.goalTokenBudget !== undefined) payload.goalTokenBudget = input.goalTokenBudget;
+    if (hasText(input.worktree) || input.pullRequest !== undefined || hasText(input.existingBranch)) {
+      const worktree: NonNullable<SessionPayload['worktree']> = {};
+      if (hasText(input.worktree)) worktree.name = input.worktree.trim();
+      if (hasText(input.branch)) worktree.branchName = input.branch.trim();
+      if (hasText(input.startRef)) worktree.startRef = input.startRef.trim();
+      if (hasText(input.existingBranch)) worktree.existingBranch = input.existingBranch.trim();
+      payload.worktree = worktree;
+    }
+    if (isBoolean(input.setUpstream)) payload.setUpstream = input.setUpstream;
+    if (hasText(input.messageId)) payload.messageId = input.messageId.trim();
+    if (input.pullRequest !== undefined) payload.pullRequest = input.pullRequest;
+    if (parentSessionID && !(action === 'session.send' && sessionID === parentSessionID)) {
+      payload.promptedBySessionId = parentSessionID;
+    }
+    const startedAt = now();
+    let result: SessionActionResult;
+    if (action === 'session.create') {
+      if (input.folder !== undefined && !sessionFolderActions) {
+        throw new OpenChamberControlError('Sidebar folders are not available on this server', 503);
+      }
+      const createOptions: SessionCreateOptions = { ...remoteCreate };
+      if (chosenByAuto) createOptions.chosenByAuto = true;
+      if (startedByExtension) createOptions.startedByExtension = startedByExtension;
+      if (ownWork) createOptions.operatorParentId = parentSessionID;
+      if (lead) createOptions.lead = true;
+      const runCreate = () => sessionService.create(payload, ...(Object.keys(createOptions).length > 0 ? [createOptions] : []));
+      result = sessionFolderActions
+        ? await sessionFolderActions.createWithFolder({ input, contextDirectory, contextSessionId: parentSessionID || undefined, ownWork, create: runCreate })
+        : await runCreate();
+    } else {
+      if (!sessionID) throw new OpenChamberControlError('sessionId is required', 400);
+      if (action === 'session.send') {
+        const runningBefore = await waits.runningBeforePrompt(sessionID);
+        const { resumedOwnWork, ...sent } = parentSessionID
+          ? await sessionService.send(sessionID, payload, parentSessionID)
+          : await sessionService.send(sessionID, payload);
+        result = waits.withPromptHold(sessionID, runningBefore, sent, Boolean(payload.promptedBySessionId));
+        if (resumedOwnWork && input.returnResult === undefined && input.wait !== true && dispatchResults) {
+          delivery = assertReturnResult(action, input, parentSessionID);
+        }
+      } else {
+        result = await sessionService.fork(sessionID, payload);
+      }
+    }
+    const publicResult = { ...result };
+    delete publicResult.baselineAssistantMessageId;
+    if (delivery || input.remoteOwner === undefined) delete publicResult.baselineIdleRecordId;
+    if (delivery) return { ...publicResult, resultDelivery: await scheduleResultDelivery(result, delivery, startedAt, chosenByAuto) };
+    if (input.wait !== true) return publicResult;
+    const client = await getClient(result.directory);
+    const status = await waitForIdle({
+      client,
+      sessionID: result.sessionId,
+      directory: result.directory,
+      timeoutMs: normalizeWaitTimeoutMs(input.timeout),
+      requireActivity: result.promptDispatched === true,
+      baselineMessageID: result.baselineAssistantMessageId,
+      startedAt,
+      signal,
+    });
+    if (input.lastAssistant === true) {
+      publicResult.lastAssistantMessage = (await sessionMessages(client, result.sessionId, 'assistant', 1))[0] || null;
+    }
+    return { ...publicResult, sessionStatus: status };
+  };
+
+  const browserAction = async (browserControl: NonNullable<ControlDependencies['browserControl']>, action: string, input: ControlInput, signal: AbortSignal | undefined, contextDirectory: ControlInput['directory'], contextSessionId: string | undefined) => {
+    const parameters: BrowserControlParameters = {};
+    const tabId = asNonEmptyString(input.tabId);
+    if (tabId) {
+      if (tabId.length > 128) throw new OpenChamberControlError('tabId must be an id from browser.snapshot tabs', 400);
+      parameters.tabId = tabId;
+    }
+
+    const readViewport = (required: boolean) => {
+      const viewport = asNonEmptyString(input.viewport);
+      if (!viewport) {
+        if (required) throw new OpenChamberControlError('viewport is required for browser.resize', 400);
+        return;
+      }
+      const isViewport = (value: string): value is NonNullable<BrowserControlParameters['viewport']> => ['mobile', 'tablet', 'desktop', 'fill'].includes(value);
+      if (!isViewport(viewport)) {
+        throw new OpenChamberControlError('viewport must be mobile, tablet, desktop, or fill', 400);
+      }
+      parameters.viewport = viewport;
+    };
+
+    if (action === 'browser.resize') readViewport(true);
+
+    if (action === 'browser.capture') {
+      const label = asNonEmptyString(input.label);
+      if (label) parameters.label = label;
+    }
+
+    if (action === 'browser.open') {
+      readViewport(false);
+      const url = asNonEmptyString(input.url);
+      if (!url) throw new OpenChamberControlError('url is required for browser.open', 400);
+      let parsed;
+      try {
+        parsed = new URL(url);
+      } catch {
+        throw new OpenChamberControlError('url must be an absolute http(s) URL', 400);
+      }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        throw new OpenChamberControlError('url must use http or https', 400);
+      }
+      parameters.url = parsed.toString();
+    }
+
+    const readTarget = ({ required, allowText = false, refKey = 'ref', selectorKey = 'selector' }: { required: boolean; allowText?: boolean; refKey?: 'ref' | 'to'; selectorKey?: 'selector' | 'toSelector' }) => {
+      const ref = asNonEmptyString(input[refKey]);
+      const selector = asNonEmptyString(input[selectorKey]);
+      const text = allowText ? asNonEmptyString(input.text) : '';
+      if (ref) {
+        if (!/^e\d{1,6}$/.test(ref)) throw new OpenChamberControlError(`${refKey} must be a ref from browser.snapshot, such as e12`, 400);
+        parameters[refKey] = ref;
+      }
+      if (selector) parameters[selectorKey] = selector;
+      if (text) parameters.text = text;
+      if (required && !ref && !selector && !text) {
+        const names = allowText ? `${refKey}, ${selectorKey} or text` : `${refKey} or ${selectorKey}`;
+        throw new OpenChamberControlError(`${action} requires ${names}`, 400);
+      }
+    };
+
+    if (input.dialog !== undefined && action !== 'browser.dialog') {
+      if (input.dialog !== 'accept' && input.dialog !== 'dismiss') {
+        throw new OpenChamberControlError('dialog must be accept or dismiss', 400);
+      }
+      parameters.dialog = input.dialog;
+    }
+
+    if (action === 'browser.click' || action === 'browser.hover') readTarget({ required: true, allowText: true });
+
+    if (action === 'browser.snapshot') {
+      const selector = asNonEmptyString(input.selector);
+      if (selector) parameters.selector = selector;
+    }
+
+    if (action === 'browser.inspect') readTarget({ required: true });
+
+    if (action === 'browser.type') {
+      readTarget({ required: true });
+      if (!isText(input.value)) {
+        throw new OpenChamberControlError('value is required for browser.type', 400);
+      }
+      parameters.value = input.value;
+      parameters.submit = input.submit === true;
+    }
+
+    if (action === 'browser.select') {
+      readTarget({ required: true });
+      const hasLabel = isText(input.label);
+      const hasValue = isText(input.value);
+      if (hasLabel === hasValue) {
+        throw new OpenChamberControlError('browser.select requires exactly one of label or value', 400);
+      }
+      if (hasLabel) parameters.label = input.label;
+      else if (hasValue) parameters.value = input.value;
+    }
+
+    if (action === 'browser.scroll') {
+      const direction = asNonEmptyString(input.direction);
+      readTarget({ required: !direction });
+      const isDirection = (value: string): value is NonNullable<BrowserControlParameters['direction']> => ['up', 'down', 'top', 'bottom'].includes(value);
+      if (direction) {
+        if (!isDirection(direction)) {
+          throw new OpenChamberControlError('direction must be up, down, top, or bottom', 400);
+        }
+        parameters.direction = direction;
+      }
+    }
+
+    if (action === 'browser.drag') {
+      readTarget({ required: true });
+      readTarget({ required: true, refKey: 'to', selectorKey: 'toSelector' });
+    }
+
+    if (action === 'browser.press') {
+      const key = asNonEmptyString(input.key);
+      if (!key || key.length > 40) throw new OpenChamberControlError('key is required, such as Enter, Escape, Tab or Meta+a', 400);
+      parameters.key = key;
+      readTarget({ required: false });
+    }
+
+    if (action === 'browser.dialog') {
+      const answer = dialogAnswerSchema.safeParse(input);
+      if (!answer.success) {
+        throw new OpenChamberControlError('accept is required for browser.dialog: true to accept, false to dismiss', 400);
+      }
+      parameters.accept = answer.data.accept;
+      if (answer.data.value !== undefined) parameters.value = answer.data.value;
+    }
+
+    if (action === 'browser.wait') {
+      const text = asNonEmptyString(input.text);
+      if (text) parameters.text = text;
+      else readTarget({ required: true });
+      if (input.gone === true) parameters.gone = true;
+      if (input.timeoutMs !== undefined) {
+        const timeout = Number(input.timeoutMs);
+        if (!Number.isFinite(timeout) || timeout < 0) throw new OpenChamberControlError('timeoutMs must be a number of milliseconds', 400);
+        parameters.timeoutMs = Math.min(15_000, Math.round(timeout));
+      }
+    }
+
+    if (action === 'browser.upload') {
+      readTarget({ required: true });
+      if (!browserUploads) throw new OpenChamberControlError('Uploads are not available on this server', 503);
+      let files;
+      try {
+        files = await resolveUploadFiles({ paths: input.paths, directory: asNonEmptyString(contextDirectory) });
+      } catch (error) {
+        if (error instanceof UploadRefusedError) throw new OpenChamberControlError(error.message, 400);
+        throw error;
+      }
+      parameters.upload = browserUploads.put(files);
+    }
+
+    const timeoutMs = action === 'browser.open' || action === 'browser.upload' ? 45_000 : 20_000;
+    const context = {
+      directory: asNonEmptyString(contextDirectory),
+      sessionId: asNonEmptyString(contextSessionId),
+    };
+    const result = await browserControl.request(action, parameters, { signal, timeoutMs, context });
+
+    if (action === 'browser.capture') {
+      const directory = asNonEmptyString(input.directory) || asNonEmptyString(contextDirectory);
+      if (!directory) throw new OpenChamberControlError('directory is required to save a screenshot', 400);
+      const capture = isRecord(result) ? result : {};
+      const machineCapture = capture.machineCapture === true;
+      if (machineCapture && !contextDirectory) throw new OpenChamberControlError('A capture needs the session folder', 400);
+      const saved = await writeScreenshot({
+        machineSessionDirectory: machineCapture ? asNonEmptyString(contextDirectory) ?? undefined : undefined,
+        directory,
+        base64: capture.base64,
+        mime: capture.mime,
+        label: input.label,
+      });
+      return {
+        path: saved.path,
+        hint: `Write ![](${saved.path}) in your reply to show this image to the user; it is rendered under your message.`,
+        url: capture.url ?? null,
+        title: capture.title ?? null,
+        viewport: capture.viewport ?? null,
+        width: capture.width ?? null,
+        height: capture.height ?? null,
+      };
+    }
+
+    return result;
+  };
+
+  const remoteChildren = createRemoteChildren({
+    reserveSlot: () => (machineWork ? machineWork.reserveSlot() : Promise.reject(new OpenChamberControlError('Agent slots are not kept on this server', 503))),
+    register: (entry) => (dispatchResults ? dispatchResults.register(entry) : Promise.reject(new OpenChamberControlError('Returning a session result is not available on this server', 503))),
+    unregister: (id) => dispatchResults?.unregister(id) ?? Promise.resolve(),
+    readSession: async (sessionID) => assertSessionExists(await getClient(), sessionID),
+    archive: (sessionID) => sessionService.archive({ ids: [sessionID] }),
+    now,
+  });
+
+  const execute = async (action: string, input: ControlInput = {}, contextDirectory?: ControlInput['directory'], options: ControlOptions = {}) =>
+    withAssignment(action, input, options, leadActions, now, async () => machineWork && !options.hubCaller
+      ? machineWork.route(action, input, contextDirectory, options, (next = input, chosenByAuto) => executeHere(action, next, contextDirectory, options, chosenByAuto))
+      : executeHere(action, input, contextDirectory, options));
+
+  const agentTools = createAgentToolGate(dependencies);
+  const executeHere = async (action: string, input: ControlInput, contextDirectory: ControlInput['directory'], options: ControlOptions, chosenByAuto?: true) => {
+    try {
+      if (!CONTROL_ACTIONS.has(action)) {
+        throw new OpenChamberControlError(`Unsupported OpenChamber action: ${action || 'missing'}`, 400);
+      }
+      if (options.hubCaller && action !== 'usage.read' && (TARGETED_AGENT_ACTIONS.has(action) || HOLDER_AGENT_ACTIONS.has(action) || action === 'session.status')) await agentTools.assertOn(action);
+      const remote = await remoteChildren.run(action, input, options.hubCaller, (create) => executeSessionAction(action, input, contextDirectory, options.signal, options.contextSessionId, options.startedByExtension, create));
+      if (remote !== NOT_REMOTE) return remote;
+      if (OPENCHAMBER_KNOWLEDGE_ACTIONS.includes(action)) {
+        return await knowledgeActions.execute(action, input, contextDirectory, options.contextSessionId);
+      }
+      if (action.startsWith('memory.')) {
+        if (!agentMemoryActions) {
+          throw new OpenChamberControlError('Agent memory is not available on this server', 503);
+        }
+        return agentMemoryActions.execute(action, input, contextDirectory, asNonEmptyString(options.contextSessionId) ?? undefined);
+      }
+      if (action.startsWith('browser.')) {
+        if (!browserControl) {
+          throw new OpenChamberControlError('The in-app browser is not available on this server', 503);
+        }
+        return browserAction(browserControl, action, input, options.signal, contextDirectory, options.contextSessionId);
+      }
+      if (action === 'notify.send') {
+        if (!notifyUser) {
+          throw new OpenChamberControlError('Notifications are not available on this server', 503);
+        }
+        const result = await notifyUser({
+          title: input.title,
+          body: input.body,
+          showWhenFocused: input.showWhenFocused,
+          sessionId: asNonEmptyString(options.contextSessionId) || undefined,
+          directory: asNonEmptyString(contextDirectory) || undefined,
+        });
+        if (result.status !== 200) {
+          throw new OpenChamberControlError(result.body.error, result.status);
+        }
+        return result.body;
+      }
+      if (action.startsWith('pool.')) {
+        if (!poolRuntime) throw new OpenChamberControlError('Pools are unavailable on this server', 503);
+        return poolRuntime.executeAction(action, input, asNonEmptyString(options.contextSessionId));
+      }
+      if (action.startsWith('workflow.')) {
+        if (!workflowRuntime) throw new OpenChamberControlError('Workflows are not available on this server', 503);
+        return await workflowRuntime.executeAction(action, input, {
+          sessionId: asNonEmptyString(options.contextSessionId),
+          directory: asNonEmptyString(contextDirectory),
+        });
+      }
+      if (action === 'render.page') {
+        return await renderPage(input, {
+          sessionId: asNonEmptyString(options.contextSessionId), onAccepted: options.onAccepted,
+          callId: asNonEmptyString(options.contextCallId),
+          directory: asNonEmptyString(contextDirectory),
+          signal: options.signal,
+        });
+      }
+      if (action === 'image.generate') {
+        return await generateImage(input, { directory: asNonEmptyString(contextDirectory), signal: options.signal });
+      }
+      if (action === 'usage.read') {
+        if (!readUsage) throw new OpenChamberControlError('Usage is not available on this server', 503);
+        return await readUsage(input, { signal: options.signal });
+      }
+      if (action.startsWith('terminal.')) {
+        return await readTerminal(action, input, contextDirectory);
+      }
+      if (action.startsWith('secret.')) {
+        return await secretRequests.execute(action, input, {
+          sessionId: asNonEmptyString(options.contextSessionId),
+          callId: asNonEmptyString(options.contextCallId),
+          directory: asNonEmptyString(contextDirectory),
+          signal: options.signal,
+          authorized: options.secretRunAuthorized === true,
+        });
+      }
+      if (action === 'file.open') {
+        if (!fileOpen) {
+          throw new OpenChamberControlError('The file viewer is not available on this server', 503);
+        }
+        return fileOpen.request({
+          path: asNonEmptyString(input.path),
+          directory: asNonEmptyString(input.directory) || asNonEmptyString(contextDirectory),
+          sessionId: asNonEmptyString(options.contextSessionId),
+        });
+      }
+      if (action === 'projects.list') return { projects: await projects() };
+      if (action === 'models.list') return modelPreferences(await readSettingsFromDiskMigrated());
+      if (action === 'models.search') return searchModels(input, contextDirectory);
+      if (action === 'schedule.status') return scheduledTaskService.status();
+      if (action.startsWith('schedule.')) {
+        const taskID = asNonEmptyString(input.taskId);
+        if (SCHEDULE_TASK_ID_ACTIONS.has(action) && !taskID) {
+          throw new OpenChamberControlError('taskId is required', 400);
+        }
+        const explicitProjectID = asNonEmptyString(input.projectId);
+        const explicitDirectory = asNonEmptyString(input.directory);
+        const projectID = await scheduledTaskService.resolveProjectID({
+          projectId: explicitProjectID || undefined,
+          directory: explicitDirectory || (!explicitProjectID && asNonEmptyString(contextDirectory)) || undefined,
+        });
+        if (options.hubCaller) {
+          await scheduledTaskService.assertPeerAccess(projectID, taskID, input.targetSessionId, isOpenCodeDirectoryTrusted);
+        }
+        switch (action) {
+          case 'schedule.list':
+            return { scheduler: await scheduledTaskService.status(), tasks: await scheduledTaskService.list(projectID) };
+          case 'schedule.create': {
+            const task = buildScheduledTask(input);
+            const result = await scheduledTaskService.upsert(projectID, task, agentTools.hubSave(action, options));
+            return { task: result.task, created: result.created };
+          }
+          case 'schedule.update': {
+            const existing = (await scheduledTaskService.list(projectID)).find((task: ControlTask & { id: string }) => task.id === taskID);
+            if (!existing) throw new OpenChamberControlError(`Scheduled task not found: ${taskID}`, 404);
+            const task = patchScheduledTask(existing, input);
+            const result = await scheduledTaskService.upsert(projectID, task, { basedOn: existing, ...agentTools.hubSave(action, options) });
+            return { task: result.task, updated: true };
+          }
+          case 'schedule.run':
+            return scheduledTaskService.run(projectID, taskID, agentTools.hubSave(action, options));
+          case 'schedule.delete':
+            return { deleted: true, tasks: await scheduledTaskService.remove(projectID, taskID, agentTools.hubSave(action, options)) };
+          case 'schedule.toggle': {
+            if (!isBoolean(input.disabled)) {
+              throw new OpenChamberControlError('disabled is required for schedule.toggle', 400);
+            }
+            const task = await scheduledTaskService.setEnabled(projectID, taskID, input.disabled === false, agentTools.hubSave(action, options));
+            return { task, enabled: task?.enabled === true };
+          }
+        }
+      }
+      if (action === 'session.create' || action === 'session.send' || action === 'session.fork') {
+        return executeSessionAction(action, input, contextDirectory, options.signal, options.contextSessionId, options.startedByExtension, null, chosenByAuto);
+      }
+      if (action === 'session.link' || action === 'session.unlink') {
+        if (!sessionLinks) throw new OpenChamberControlError('Linking is not available on this server', 503);
+        assertSingleScope(input);
+        const explicitSessionID = asNonEmptyString(input.sessionId);
+        const sessionID = explicitSessionID || asNonEmptyString(options.contextSessionId);
+        const directory = asNonEmptyString(input.directory)
+          || (explicitSessionID ? await resolveSessionDirectory(explicitSessionID) : null)
+          || asNonEmptyString(contextDirectory);
+        const link = input.link ?? { url: input.url, title: input.title, kind: input.kind, identifier: input.identifier };
+        if (action === 'session.unlink') {
+          const target: Parameters<typeof sessionLinks.unlink>[0]['target'] = Object(link);
+          return sessionLinks.unlink({ sessionId: sessionID, directory, target });
+        }
+        return sessionLinks.link({ sessionId: sessionID, directory, link });
+      }
+      if (action.startsWith('watch.')) {
+        if (!watchRuntime) throw new OpenChamberControlError('Watch is unavailable on this server', 503);
+        const owner = asNonEmptyString(options.contextSessionId);
+        if (!owner || options.hubCaller) throw new OpenChamberControlError('Use Watch from the session receiving the reports', 400);
+        return await watchRuntime.execute(owner, action, { ...input });
+      }
+      if (action === 'pr.watch' || action === 'pr.unwatch' || action === 'wait.list' || action === 'wait.start' || action === 'wait.stop') {
+        const sessionID = asNonEmptyString(options.contextSessionId) || '';
+        const resolveDirectory = async () => (await resolveSessionDirectory(sessionID)) || asNonEmptyString(contextDirectory);
+        return dispatchWait({ action, input, sessionID, extensionWaits, prWatch, resolveDirectory });
+      }
+      if (action === 'work.name') {
+        if (!workNamer) throw new OpenChamberControlError('Naming tasks is not available on this server', 503);
+        const sessionID = asNonEmptyString(input.sessionId) || asNonEmptyString(options.contextSessionId);
+        return workNamer.name({ sessionId: sessionID, title: input.title, branch: input.branch });
+      }
+      if (action === 'session.moveToWorktree') {
+        assertSingleScope(input);
+        const explicitSessionID = asNonEmptyString(input.sessionId);
+        const sessionID = explicitSessionID || asNonEmptyString(options.contextSessionId);
+        if (!sessionID) throw new OpenChamberControlError('sessionId is required', 400);
+        if (input.folder !== undefined && !sessionFolderActions) {
+          throw new OpenChamberControlError('Sidebar folders are not available on this server', 503);
+        }
+        const directory = (await resolveSessionDirectory(sessionID)) || asNonEmptyString(contextDirectory);
+        const worktree: MoveWorktree = { name: asNonEmptyString(input.worktree)?.trim() };
+        const branch = asNonEmptyString(input.branch);
+        if (branch) worktree.branchName = branch.trim();
+        const startRef = asNonEmptyString(input.startRef);
+        if (startRef) worktree.startRef = startRef.trim();
+        const existingBranch = asNonEmptyString(input.existingBranch);
+        if (existingBranch) worktree.existingBranch = existingBranch.trim();
+        const payload: MovePayload = { worktree };
+        if (directory) payload.directory = directory;
+        if (input.carry !== undefined) payload.carry = input.carry;
+        const runMove = async () => {
+          const moved = await sessionService.moveToWorktree(sessionID, payload);
+          if (workNamer && !existingBranch && moved?.worktree?.path) {
+            await workNamer.carryToWorktree({ sessionId: sessionID, worktree: moved.worktree.path })
+              .catch((error) => console.warn('Failed to carry the task name into the new worktree:', error instanceof Error ? error.message : String(error)));
+          }
+          return moved;
+        };
+        return sessionFolderActions
+          ? sessionFolderActions.moveWithFolder({
+              input,
+              sessionId: sessionID,
+              callerSessionId: asNonEmptyString(options.contextSessionId) || undefined,
+              directory,
+              contextDirectory,
+              move: runMove,
+            })
+          : runMove();
+      }
+      if (action === 'folder.list' || action === 'folder.create' || action === 'folder.move') {
+        if (!sessionFolderActions) throw new OpenChamberControlError('Sidebar folders are not available on this server', 503);
+        return sessionFolderActions.execute(action, input, contextDirectory, options.contextSessionId);
+      }
+      if (action === 'session.markDone' || action === 'session.track') {
+        return setWorkState(input, options.contextSessionId, action === 'session.track' ? 'open' : 'done');
+      }
+      if (action === 'session.list' || action === 'session.archive' || action === 'report.send') return ownSessions.execute(action, input, contextDirectory, options.contextSessionId);
+      if (action.startsWith('lead.')) {
+        if (!leadActions) throw new OpenChamberControlError('Leads are not available on this server', 503);
+        return leadActions.execute(action, input, asNonEmptyString(options.contextSessionId), options.contextMessageId);
+      }
+      if (action.startsWith('session.')) {
+        const sessionID = asNonEmptyString(input.sessionId);
+        if (!sessionID) throw new OpenChamberControlError('sessionId is required', 400);
+        const scoped = asNonEmptyString(input.projectId) || asNonEmptyString(input.directory);
+        const directory = (!scoped && await resolveSessionDirectory(sessionID))
+          || await resolveReadDirectory(input, contextDirectory);
+        const client = await getClient(directory);
+        if (action === 'session.status') {
+          const record = await assertSessionExists(client, sessionID);
+          const sessionDirectory = directory || asNonEmptyString(record.location?.directory);
+          if (!sessionDirectory) throw new OpenChamberControlError('directory is required', 400);
+          if (options.hubCaller) {
+            const work = await readSessionWorkSettings();
+            return {
+              sessionId: sessionID,
+              directory: sessionDirectory,
+              sessionStatus: await sessionStatus(client, sessionID).catch(() => ({ type: 'unknown' })),
+              session: listedSession(await withArchiveEntry(record), work.enabled ? { membership: workMembership, pinnedInWork: work.pinnedInWork, doneHint: work.doneHint } : null),
+            };
+          }
+          return { sessionId: sessionID, directory: sessionDirectory, sessionStatus: await sessionStatus(client, sessionID) } satisfies SessionStatusResult;
+        }
+        if (!directory) throw new OpenChamberControlError('directory is required', 400);
+        if (action === 'session.messages') {
+          if (input.timeout !== undefined && input.wait !== true) throw new OpenChamberControlError('timeout requires wait', 400);
+          const role = input.lastAssistant === true ? 'assistant' : (asNonEmptyString(input.role) || 'all');
+          if (!['all', 'user', 'assistant'].includes(role)) throw new OpenChamberControlError('role must be all, user, or assistant', 400);
+          const last = input.last === true || input.lastAssistant === true;
+          if (input.all === true && (last || input.limit !== undefined)) throw new OpenChamberControlError('all cannot be combined with last or limit', 400);
+          if (last && input.limit !== undefined) throw new OpenChamberControlError('last cannot be combined with limit', 400);
+          await assertSessionExists(client, sessionID);
+          const currentStatus = input.wait === true
+            ? await waitForIdle({ client, sessionID, directory, timeoutMs: normalizeWaitTimeoutMs(input.timeout), requireActivity: false, startedAt: now(), signal: options.signal })
+            : await sessionStatus(client, sessionID);
+          const limit = input.all === true ? undefined : (last ? 1 : positiveInteger(input.limit, 10, 'limit'));
+          return { sessionId: sessionID, directory, role, sessionStatus: currentStatus, messages: await sessionMessages(client, sessionID, role, limit) } satisfies SessionMessagesResult;
+        }
+      }
+      throw new OpenChamberControlError(`Unsupported OpenChamber action: ${action || 'missing'}`, 400);
+    } catch (error) {
+      throw asControlError(error, `Failed to execute ${action || 'OpenChamber action'}`);
+    }
+  };
+
+  const releaseAnswerWaits = (sessionId: string) => {
+    pageAnswers.release(sessionId);
+    secretRequests.release(sessionId);
+  };
+  const answerPage = (input: PageAnswerInput) => {
+    try {
+      return pageAnswers.answer(input);
+    } catch (error) {
+      if (!laterPages || controlErrorFields(error)?.statusCode !== 404) throw error;
+      return laterPages.answer(input);
+    }
+  };
+  return {
+    execute,
+    resolveSessionDirectory,
+    answerPage,
+    answerSecret: secretRequests.answer,
+    secretFields: secretRequests.fields, isSecretWaiting: secretRequests.isWaiting,
+    forgetSavedSecret: secretRequests.forgetSaved,
+    releaseAnswerWaits,
+    stopSession,
+    answerPermission,
+    answerForm,
+    dismissOpenForms,
+  };
+};

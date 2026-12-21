@@ -1,0 +1,54 @@
+---
+title: Modo de voz
+description: Fálalle a OpenChamber e escoita as respostas en voz alta.
+---
+
+# Modo de voz
+
+O modo de voz permíteche ditar mensaxes e que che lean as respostas. Actívao en **Axustes → OpenChamber → Voz**.
+
+## Ler as respostas en voz alta (texto a voz)
+
+Escolle como se din as respostas:
+
+- **Navegador** usa as voces dispoñibles no teu navegador. No escritorio Linux, instala `speech-dispatcher`, a súa biblioteca cliente `libspeechd` e un motor de voz como `espeak-ng`. Activa o servizo speech-dispatcher se a túa distribución non o inicia automaticamente e despois reinicia OpenChamber.
+- **OpenAI**: as voces de OpenAI; pega a túa chave de API e escolle unha voz
+- **Personalizado**: calquera servizo compatible con OpenAI; introduce o seu URL e, se a precisa, unha chave de API. Se o servizo chama doutro xeito ao seu endpoint de voz, pon esa ruta en **Ruta do endpoint**; se o deixas baleiro, mantense `/audio/speech`. Se o servizo lista as súas voces, **Voz** é un despregable que remata en **Personalizada…** para calquera outro nome de voz; se non, escribe o nome
+- **Say**: a orde `say` integrada de macOS, nos Mac que a teñen
+
+Unha vez activado, tes un botón de reprodución nas mensaxes para escoitalas en voz alta.
+
+## Ditar mensaxes (voz a texto)
+
+Escolle como se transcribe a túa voz:
+
+- **Local** executa un modelo de voz no ordenador onde funciona OpenChamber. O modelo descárgase a primeira vez que ditas, e o teu audio queda nese ordenador.
+- **Servidor** envía o teu audio a un servizo de transcrición compatible con OpenAI. Introduce o seu URL e, se a precisa, unha chave de API. Se o seu endpoint de transcrición non é `/audio/transcriptions`, define **Ruta do endpoint**. Se o deixas baleiro, mantense o predeterminado de OpenAI. Para axudar o modelo con nomes, termos ou varios idiomas falados, descríbeos en **Prompt de transcrición**, por exemplo "Galego e inglés. Termos: OpenChamber". Vai con cada solicitude; só o usan os modelos que aceptan un prompt, e algúns servizos rexeitan a solicitude no seu lugar.
+
+Modelos locais:
+
+- **Parakeet Ultra** é o predeterminado cando non escolliches ningún modelo. É a versión de Moondream de Parakeet v3, cos mesmos 25 idiomas europeos e a mesma velocidade, e menos erros. Se Parakeet v2 está instalado, quedas en v2 ata que escollas outro modelo. Se non, e Parakeet v3 está instalado, segues ditando con v3 mentres se descarga Ultra e despois pasas a Ultra.
+- **Parakeet v3** coñece os mesmos 25 idiomas. Escólleo para quedar en v3.
+- **Parakeet v2** só coñece o inglés.
+- **Whisper large-v3 turbo** coñece 99 idiomas. É unhas nove veces máis lento ca Parakeet, así que os ditados longos tardan uns segundos en aparecer.
+- **Qwen3-ASR 0.6B** coñece 30 idiomas, entre eles chinés, xaponés, coreano e árabe. Non ten ucraíno.
+- **Whisper tiny** é a descarga máis pequena, para ordenadores lentos.
+
+Os modelos Whisper e Qwen3-ASR detectan o idioma pola súa conta, e nunha frase curta poden escoller o equivocado. Introduce o código do teu idioma en **Idioma**, baixo a lista de modelos, por exemplo `uk` ou `en`, e deixan de adiviñar.
+
+Activa **Corrixir palabras mal entendidas** para que o teu modelo pequeno (Axustes → Sesións → Modelo pequeno) repase o texto cando paras. Substitúe as palabras que o modelo de voz entendeu mal e quita sons de recheo como "eh". O texto vai entón ao provedor do modelo pequeno e aparece un ou dous segundos despois. Sen modelo pequeno, o texto insírese tal como se escoitou.
+
+As chaves de API que introduces para estes servizos gárdaas o servidor de OpenChamber, non o teu navegador. Escribe unha chave e preme Enter para gardala; o campo amosa entón que hai unha chave gardada, e a cruz quítaa.
+
+**Chave dun provedor de OpenCode** está baixo o campo da chave de API. Permite que o servizo use a chave dun provedor que xa configuraches en OpenCode, para que non a teñas que escribir de novo. OpenChamber só selecciona un provedor por ti cando exactamente un provedor con chave ten o mesmo enderezo (esquema, host e porto) ca o servizo; se o teñen dous, ou ningún, non se selecciona nada. Seleccionar un provedor aínda non envía ningunha chave. Escolle un provedor, ou **Ningunha**, para decidir ti. Unha chave que escribiches no campo da chave de API úsase primeiro. O servidor de OpenChamber le a chave do provedor cando a precisa e nunca a envía ao navegador. Só a envía a un servidor despois de que premas **Enviar a chave** para ese provedor e ese enderezo, tamén cando é o enderezo que usa OpenCode para ese provedor. Unha aprobación cobre a chave que ten o provedor nese momento: se cambias a outra conta, ou a chave cambia, aínda co mesmo nome, premes **Enviar a chave** de novo.
+
+O provedor integrado de OpenCode só aparece se ten unha chave distinta do marcador `public`.
+
+## Unha nota para os teléfonos
+
+Para ler as respostas en voz alta nun teléfono, as opcións de OpenAI ou compatibles con OpenAI son as máis fiables: os navegadores móbiles limitan as voces integradas.
+
+## Relacionado
+
+- [Notificacións](/gl/notifications/): recibe un aviso en lugar de escoitar
+- [Provedores, modelos e axentes](/gl/providers/): onde pode estar xa a túa chave de OpenAI

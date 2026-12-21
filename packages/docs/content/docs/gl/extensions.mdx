@@ -1,0 +1,170 @@
+---
+title: Extensións
+description: Instala extensións de terceiros en OpenChamber, aproba o que poden facer, conecta as súas contas e quítaas.
+---
+
+# Extensións
+
+Usa **Axustes → Extensións** para engadir a OpenChamber paneis feitos por outras persoas. Unha extensión é unha pequena páxina que se sitúa na barra de paneis, xunto aos paneis integrados. A barra é a fila de iconas no bordo dereito da xanela; **Axustes → Xeral → Posición da barra de paneis** lévaa ao bordo inferior, e entón os paneis ábrense debaixo do chat. Unha extensión pode amosarche datos doutro servizo, anexar unha tarefa ao chat e, se o permites, iniciar sesións, enviar prompts ou ler ficheiros.
+
+As extensións funcionan en OpenChamber web, no escritorio e na aplicación móbil; o teléfono amosa unha parte de cada unha, consulta [No teléfono](#no-teléfono). VS Code non as carga. Non son o mesmo que os plugins de OpenCode.
+
+## Instala unha
+
+As extensións marcadas como **Integrada** veñen coa instancia de OpenChamber seleccionada. Comezan activadas e reciben os permisos que declaran sen un diálogo de aprobación aparte. Usa **Desactivar** ou **Activar** na súa tarxeta; as integradas non se poden quitar nin actualizar á parte da aplicación. Desactivalas conserva os seus datos e as contas conectadas, e mantense tras as actualizacións da aplicación.
+
+Os axustes das súas contas aparecen en **Axustes → Integracións → Integracións nativas**. Pode que un servizo aínda precise un token de API ou un inicio de sesión antes de poder acceder á túa conta.
+
+1. Abre **Axustes → Extensións**.
+2. Pega unha destas cousas no campo **Cartafol, ZIP ou URL** e escolle **Engadir**:
+   - a ruta absoluta dun cartafol deste equipo
+   - a ruta dun ficheiro `.zip`
+   - unha ligazón https a un repositorio git ou a un ficheiro zip
+   - un enderezo Git SSH, como `git@github.com:owner/extension.git`
+3. Se a extensión pide algún permiso, un diálogo enuméraos. Escolle **Permitir e activar**, ou **Eliminar** para volver quitala.
+
+Tamén podes soltar un `.zip` no campo, ou escoller un co botón de arquivo que hai ao lado; o arquivo súbese ao servidor de OpenChamber, así que isto funciona tamén cunha instancia remota. No escritorio, o botón de cartafol abre un selector nativo, e un cartafol soltado instálase desde a súa ruta.
+
+A icona da extensión aparece na barra. Se non aparece, consulta [Resolución de problemas](/gl/troubleshooting/).
+
+Unha instalación desde cartafol execútase directamente desde ese cartafol, así que quen desenvolve unha extensión pode editala e recargala. Un zip ou un URL cópiase primeiro no cartafol de datos propio de OpenChamber; o ficheiro orixinal non se toca.
+
+## Repositorios privados e identidades Git
+
+As instalacións por SSH aceptan `git@github.com:owner/extension.git` e `ssh://git@github.com/owner/extension.git`, cun `#branch-or-tag` opcional. Escolle Identidade global ou unha identidade Git gardada no menú da pegada dixital que hai xunto ao campo de instalación. A selección gárdase para as comprobacións de actualizacións e as actualizacións; cambiar a chave desa identidade aplícase á seguinte operación.
+
+Identidade global usa a configuración Git/SSH e o axente SSH do usuario que executa o servidor de OpenChamber seleccionado. Nunha instancia remota, a chave ten que estar dispoñible alí. Desbloquea primeiro as chaves protexidas con frase de paso no axente SSH dese proceso do servidor. Os URL HTTPS usan as credenciais HTTPS de Git en vez de cambiar automaticamente a SSH. Admítense hosts Git de redes privadas e alias de host SSH locais de `~/.ssh/config`.
+
+Unha identidade Git cuxo inicio de sesión está configurado como Conta usa esa conta conectada para as instalacións, as comprobacións de actualizacións e as actualizacións por HTTPS, así que un repositorio privado nese host non precisa chave SSH nin asistente de credenciais de Git no servidor. Se a conta está desconectada, a instalación falla; nunca recorre ás credenciais Git propias do servidor.
+
+## Que pode facer unha extensión
+
+Amosar un panel e ler que proxecto e que sesión están abertos non precisa ningún permiso. Calquera cousa que actúe no teu nome si o precisa, e ves a lista completa unha vez, ao instalar:
+
+- **Enviar mensaxes nas túas sesións**: escribe e envía prompts ao modelo, o que gasta tokens e pode executar ferramentas.
+- **Acceder a proxectos e sesións**: listar os proxectos rexistrados, os worktrees e os estados das sesións; crear e abrir sesións neses proxectos. Isto non expón o contido das conversas.
+- **Ler e escribir ficheiros do proxecto**: calquera ficheiro do proxecto aberto.
+- **Ler e escribir ficheiros fóra do proxecto**: só nas localizacións que enumera o diálogo.
+- **Usar o teu Small Model**: xeración de texto puntual fóra das túas sesións, co modelo de Axustes → Sesións → Small Model. Gasta tokens.
+- **Conectarse a un servizo externo**: coa conta que conectes en Axustes → Integracións.
+- **Ler a conversa dunha sesión**: só cando executas a acción da extensión nesa sesión.
+- **Executar un servizo local**: un programa separado co teu acceso completo de usuario. Permíteo só se confías no autor. Cando a extensión quere saber o que pasa nas túas sesións, esta liña tamén enumera os momentos dos que recibe aviso: remata unha quenda, falla unha quenda, o axente pide permiso, o axente fai unha pregunta. Recibe aviso deles en todos os proxectos, sen ningunha xanela aberta, e só obtén identificadores: a sesión, o seu proxecto e os elementos que ligaches a ela.
+- **Ler o que di o axente en segundo plano**: a resposta final de cada quenda, as preguntas que fai o axente e aquilo para o que pide permiso, en todos os proxectos, enviado ao servizo local da extensión. Permíteo só se confías no destino ao que a extensión o envía.
+- **Iniciar sesións e enviar mensaxes pola súa conta**: o seu servizo local faino sen ningunha xanela aberta, o que gasta tokens e pode executar ferramentas.
+- **Engadir ao que len os axentes**: texto nas instrucións das túas sesións e habilidades que se ofrecen a todos os axentes mentres a extensión está activada.
+- **Engadir un plugin a OpenCode**: o plugin do paquete cárgase no teu OpenCode mentres a extensión está activada. O código do plugin execútase dentro de OpenCode co teu acceso completo, coma un servizo local, así que permíteo só se confías no autor.
+- **Recoñecer as súas ligazóns nos chats**: identificadores como `DEMO-12` e ligazóns ao sitio da extensión vólvense clicables nas túas mensaxes do chat. O diálogo enumera cales e indica se un clic os abre na extensión ou os anexa á túa mensaxe. As ligazóns que OpenChamber xa coñece, como as pull requests de GitHub e as issues de Linear, manteñen o seu comportamento habitual.
+- **Amosar marcas na barra lateral**: pequenas iconas cunha axuda emerxente nas sesións e os worktrees que a extensión indica, como unha comprobación fallida nunha rama. O diálogo indica se un clic abre o panel da extensión ou unha ligazón que dá a extensión.
+
+Un servizo local tamén pode seguir funcionando mentres OpenChamber está en marcha, ou espertar segundo unha programación. O diálogo indícao en **Executar un servizo local**, e di cando o que escribes despois de `@` vai ao servizo. Unha extensión pode engadir as súas propias filas ao menú `@` e os seus propios bloques ás respostas do axente. Pausar a extensión retira todo isto.
+
+Unha extensión que entrega as túas notificacións, a Slack, Matrix ou a un servidor propio, tamén o indica en **Executar un servizo local**, cunha liña que comeza por **Entrega as túas notificacións**. Non sae nada ata que conectas unha conta para ela en [Axustes → Integracións](/gl/integrations/#canles-de-notificación-das-extensións); despois diso recibe o mesmo que recibiría o teu teléfono, e pausar a extensión detena.
+
+Cando unha versión máis nova pide máis do que permitiches, a tarxeta amosa **Require aprobación** e un botón **Revisar os permisos**. Ata que permitas a nova lista, esa extensión queda desactivada.
+
+## Onde aparece
+
+O sitio web ten [un mapa de cada lugar onde unha extensión pode engadir algo](https://openchamber.dev/extensions/build/).
+
+Unha extensión tamén pode ofrecer unha páxina a pantalla completa, como un taboleiro de tarefas. Ábrea desde a súa fila na sección **Páxinas** da barra lateral. A fila só aparece cando unha extensión activada e aprobada ofrece unha páxina. Seleccionar un chat ou premer de novo a fila lévate de volta; recargar, pausar, quitar ou cambiar de servidor tamén pecha a páxina. Unha extensión non pode abrir unha páxina a pantalla completa pola súa conta.
+
+As extensións poden gardar os seus propios datos no servidor de OpenChamber conectado sen poñer ficheiros no teu proxecto. Os datos sobreviven ás recargas, actualizacións e reinstalacións, e bórranse cando quitas a extensión. Un taboleiro pode seguir axentes que traballan en distintos proxectos ou worktrees, decidindo os seus propios estados de tarefa.
+
+Ademais do seu panel na barra, unha extensión pode engadir cousas a lugares que xa usas:
+
+- **Menús**: as accións dunha mensaxe do chat, o menú dunha sesión, o texto que seleccionas nunha mensaxe, un ficheiro en Ficheiros e as liñas que seleccionas nun diff.
+- **A caixa do chat**: o menú **+**, comandos de barra como `/task ABC-12` que anexan algo sen abrir nada, e as súas propias filas no menú `@`.
+- **O chat**: bloques que un axente debuxa na súa resposta, como un gráfico ou unha tarxeta de ticket, e a súa propia icona, título e disposición da saída para as súas ferramentas, como fan as ferramentas integradas de OpenChamber.
+- **Estado do traballo**: unha sección propia no panel que hai xunto ao chat.
+- **Ficheiros**: o seu propio editor para un tipo de ficheiro, como un debuxo ou unha folla de cálculo.
+- **A barra lateral**: pequenas marcas nas filas de sesións e worktrees.
+
+A extensión decide cales destas ofrece; todas están desactivadas ata que permites a extensión. As accións de sesión e os comandos de barra tamén aparecen na paleta de comandos (⌘P ou Ctrl+P) cando buscas o seu nome ou o da extensión.
+
+Algunhas extensións amosan unha imaxe en directo en vez dun panel propio: aquilo no que está a traballar un axente no servidor, como un navegador ou un simulador. Fai clic na imaxe ou escribe para tomar o control, ou tócaa nunha pantalla táctil, e a liña de estado di **Tes o control**; as accións do navegador do propio axente rexéitanse ata que premes **Devolver ao axente**. Copiar e pegar funcionan coma sempre. Outro dispositivo conectado ao mesmo tempo ve quen ten o control e non pode tomalo. Unha extensión así pode engadir os seus propios controis xunto á imaxe, por exemplo unha barra de enderezos enriba ou unha columna de ferramentas ao lado.
+
+## No teléfono
+
+A aplicación móbil, e OpenChamber aberto no navegador dun teléfono, cargan as extensións instaladas no servidor ao que se conectan. **Axustes → Extensións** tamén está alí, para engadilas, aprobalas, pausalas e quitalas.
+
+O que OpenChamber debuxa por si mesmo a partir dunha extensión amósase en calquera teléfono: ligazóns nas mensaxes do chat, a disposición das súas ferramentas no chat, os logotipos de provedores, as súas filas no menú `@`, as marcas nas filas da barra lateral e as súas tarxetas de conta en **Axustes → Integracións**. Tocar unha marca abre esa fila e a lapela da extensión cando o seu panel está feito para teléfono (ver máis abaixo); se non, amosa o texto da marca e abre a súa ligazón, se a marca ten unha.
+
+Estas partes dunha extensión tamén se amosan sen que o seu autor teña que facer nada máis:
+
+- os bloques nas respostas do axente
+- a súa sección na lapela **Estado do traballo** do espazo de traballo
+- o seu editor de ficheiros, cando abres un ficheiro compatible na lapela **Ficheiros**
+- os comandos de barra na caixa do chat
+- as accións de menú que se executan en segundo plano e non abren nada: en **Máis accións** dunha mensaxe, na folla do texto seleccionado, no menú de pulsación longa dunha sesión na lista de sesións, nunha pulsación longa sobre unha fila en **Ficheiros**, e baixo o campo de comentario das liñas seleccionadas dun diff
+
+Un panel precisa máis espazo do que ten un teléfono, así que só se amosa cando o autor da extensión indica que está deseñado para teléfono. Unha extensión así ten:
+
+- a súa propia lapela no espazo de traballo, despois de Estado do traballo, Git, Ficheiros, Terminal e Coñecemento do proxecto. **Axustes → Xeral → Lapelas do panel de traballo** ordénaa e ocúltaa xunto coas demais.
+- a súa entrada no menú **+** do editor de mensaxes
+- as súas accións de menú que abren o panel ou a xanela de anexar
+
+Para calquera outra extensión, isto non aparece no teléfono, e os seus menús só enumeran as accións que se executan en segundo plano. Un chip que anexase indica que a extensión non se abre no teléfono, e as súas ligazóns manteñen o seu significado habitual.
+
+Unha páxina a pantalla completa decide por si mesma: amósase en **Máis** na lista de sesións cando o seu autor marca a propia páxina como deseñada para teléfono, ou cando a páxina reutiliza un panel que o está.
+
+## Unha extensión cun plugin de OpenCode
+
+Unha extensión pode incluír un plugin de OpenCode, así que instalas unha soa cousa en vez de dúas. O seu diálogo de permisos ten unha fila que comeza por **Engadir un plugin a OpenCode**. En canto o permites, OpenChamber engade o plugin ao OpenCode que executa para ti nun par de segundos, sen reiniciar; desactivar ou quitar a extensión retírao do mesmo xeito. Non se escribe nada no teu propio `opencode.json`, así que o plugin nunca sobrevive á extensión e nunca se executa no OpenCode que inicias nun terminal.
+
+Cando non foi OpenChamber quen iniciou o OpenCode co que fala, ou o teu contorno define o seu propio `OPENCODE_CONFIG`, a configuración de OpenChamber non chega a ese OpenCode. A pantalla da extensión indícao e ofrece **Engadir á configuración global**. Iso escribe o cartafol do plugin na túa configuración global de OpenCode: a partir de aí execútase en todos os OpenCode deste equipo, incluído o terminal, segue activo mentres a extensión está desactivada, e xestiónalo ti en **Axustes → Plugins**. Se quitas a extensión, OpenCode lista esa entrada como un plugin fallido e segue funcionando ata que borras a entrada alí. Un OpenCode noutra máquina non pode cargar un cartafol desta; a pantalla indícao.
+
+VS Code non carga extensións, así que o OpenCode que executa nunca recibe o plugin. O teléfono conéctase a un servidor de OpenChamber, e o plugin execútase no OpenCode dese servidor. Unha sesión dentro dun espazo illado executa o seu propio OpenCode, que nunca recibe o plugin. No modo empresa, o plugin conta coma un servizo local: a extensión só se instala desde un repositorio que listou o teu administrador.
+
+## Unha extensión como host git
+
+Unha extensión pode engadir un host git xunto a GitHub, GitLab, Gitea, Forgejo e Gerrit. O seu diálogo de permisos ten entón unha liña que comeza por **Actúa como o host Git** e nomea o host. A liña tamén indica o que lle envía OpenChamber: nomes de repositorios, ramas e o texto de issues e pull requests que escribes.
+
+En canto o permites, o host ten a súa propia tarxeta en **Axustes → Integracións**, xunto aos hosts integrados. Conecta alí a túa conta cun token, e co enderezo do host se a tarxeta o pide. Despois diso, un proxecto cuxo remoto está nese host funciona coma calquera outro: as súas issues e pull requests están no taboleiro de [Issues e PRs](/gl/issues-and-prs/) e no menú **+** do chat, as súas ramas amosan distintivos de pull request, e podes iniciar un worktree desde unha das súas pull requests. Consulta [Hosts Git](/gl/github/) para ver que fai cada unha destas cousas.
+
+O teu token queda en OpenChamber. A extensión pídelle a OpenChamber que chame ao host por ela, e OpenChamber engade o token a cada chamada, só para o enderezo que conectaches. A extensión nunca o recibe.
+
+Pausar a extensión retira o host ata que a volvas activar, e a túa conta mantense. Quitar a extensión esquece a conta. VS Code non amosa hosts git de extensións.
+
+O SDK de OpenChamber ten un exemplo funcional, `examples/source-control-provider`, para comezar a crear un. Consulta [Crear unha extensión](/gl/sdk/).
+
+## Unha extensión como xestor de issues
+
+Unha extensión pode engadir un xestor de elementos de traballo xunto a Linear: YouTrack, Jira, Plane ou un xestor propio. O seu diálogo de permisos ten entón unha liña que comeza por **Actúa como o xestor de issues** e nomeao. A liña tamén indica o que lle envía OpenChamber: as túas buscas e os elementos que abres, e que se lle pide que cambie o seu estado e publique comentarios de sesión por ti.
+
+En canto o permites, o xestor ten a súa propia tarxeta en **Axustes → Integracións**, en **Contas das extensións**. Conecta alí unha conta: cun token, ou iniciando sesión no navegador despois de introducir o client id da aplicación que rexistraches no xestor, e antes o enderezo do servidor se a tarxeta o pide. Despois diso, os seus elementos están onde estean os de Linear: o menú **+** do chat e o selector, Novo worktree, os elementos ligados dunha sesión e os estados en directo dos elementos que segues. Unha ligazón pegada a un dos seus elementos recoñécese do mesmo xeito. Consulta [Linear](/gl/integrations/#linear) para ver que fai cada unha destas cousas.
+
+Os teus tokens quedan en OpenChamber. A extensión pídelle a OpenChamber que chame ao xestor por ela, e OpenChamber engade a credencial a cada chamada, só para o servidor que conectaches. A extensión nunca a recibe, e só as súas chamadas de cambio de estado e de comentarios poden escribir algo alí.
+
+Pausar a extensión retira o xestor ata que a volvas activar, e as túas contas mantéñense. Quitar a extensión esquéceas. VS Code non amosa xestores de issues; no teléfono amósanse os elementos do xestor, e as contas conéctanse desde a aplicación web ou de escritorio.
+
+O SDK de OpenChamber ten un exemplo funcional, `examples/tracker-provider`, cun xestor falso para executar ao seu carón. Consulta [Crear unha extensión](/gl/sdk/).
+
+## Unha extensión como provedor de uso
+
+Unha extensión pode engadir un provedor de uso xunto aos integrados: un provedor que OpenChamber non le por si mesmo, ou un propio. O seu diálogo de permisos ten entón unha liña que comeza por **Informa do uso como un provedor integrado** e enumera os provedores de OpenCode cuxas credenciais le, como `openrouter`; unha extensión que non lista ningún indícao.
+
+En canto o permites, a súa tarxeta sitúase despois dos provedores integrados en **Axustes → Uso**, co nome e a icona da extensión, e únese aos límites de uso da cabeceira, a Estado do traballo, ao popover do teléfono e á bandexa do escritorio cando marcas **Amosar no panel de estado do traballo**, coma calquera integrado. En cada actualización, OpenChamber entrégalle á extensión a credencial que OpenCode garda para cada provedor que listou, e nada máis; unha versión que lista outro provedor volve pedir a túa aprobación. A extensión le o uso por si mesma, e OpenChamber debúxao como debuxa un integrado.
+
+Pausar a extensión retira a tarxeta ata que a volvas activar, e os teus axustes de Uso para ela mantéñense. Quitar a extensión retira a tarxeta para sempre. VS Code non amosa o uso das extensións; no teléfono amósase a tarxeta, e a extensión configúrase desde a aplicación web ou de escritorio. Unha sesión dentro dun espazo illado le o uso do servidor propio dese espazo, que non ten extensións.
+
+O SDK de OpenChamber ten un exemplo funcional, `examples/quota-provider`, cunha API de uso falsa para executar ao seu carón. Consulta [Crear unha extensión](/gl/sdk/).
+
+## Conecta a súa conta
+
+Unha extensión que fala cun servizo ten unha tarxeta en **Axustes → Integracións**, en **Contas das extensións**. Segundo o servizo, a tarxeta pide un token de API, un nome de usuario e un token, ou un client id para un fluxo de inicio de sesión. Escolle **Conectar**; **Desconectar** esquece o token gardado. Os campos adicionais que declara a extensión gárdanse sós ao saír deles.
+
+O token queda no servidor de OpenChamber. A páxina da extensión nunca o ve.
+
+## Actualizar
+
+As extensións instaladas desde un URL git poden actualizarse soas. Abrir **Axustes → Extensións** comproba cada unha delas como moito unha vez por hora; **Buscar actualizacións** compróbaas no momento. Unha tarxeta cunha versión máis nova amosa **Actualización dispoñible** e un botón **Actualizar**. A actualización mantén os teus permisos, contas e axustes; se a nova versión pide máis, o diálogo de aprobación aparece de novo. As instalacións desde cartafol e zip non se actualizan: substitúeas a man.
+
+Engade `#v1.2.0` ou `#stable` ao URL git ao instalar para seguir unha etiqueta ou unha rama en vez da rama predeterminada.
+
+## Pausar ou quitar
+
+Cada tarxeta ten un interruptor **Activado**. Desactivado mantén a extensión instalada pero oculta o seu panel e bloquea as súas chamadas. **Quitar** borra unha instalación desde zip ou URL do cartafol de datos de OpenChamber; para unha instalación desde cartafol só esquece a ruta, e o teu cartafol queda.
+
+## Crea a túa
+
+Todo o que pode facer unha extensión, e como facer unha, está en [Crear unha extensión](/gl/sdk/).

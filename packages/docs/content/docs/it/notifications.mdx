@@ -1,0 +1,36 @@
+---
+title: Notifiche
+description: Ricevi un avviso quando una sessione ha bisogno di te o termina.
+---
+
+# Notifiche
+
+Le notifiche ti avvisano quando qualcosa richiede la tua attenzione, così non devi tenere d'occhio lo schermo: una sessione è terminata, ha incontrato un errore, ha fatto una domanda o ha bisogno del permesso per fare qualcosa. Configurale in **Impostazioni → OpenChamber → Notifiche**.
+
+## Attivale
+
+1. Apri **Impostazioni → OpenChamber → Notifiche**.
+2. Consenti le notifiche quando il browser o il sistema te lo chiede.
+3. Scegli di cosa vuoi essere avvisato:
+   - una sessione **termina**
+   - una sessione incontra un **errore**
+   - una sessione **fa una domanda**
+   - una sessione ha bisogno di un **permesso**
+   - le **sottoattività** si completano
+
+## Come ti raggiungono
+
+- sul **desktop** ricevi notifiche native di sistema, anche quando l'app è chiusa e il suo server continua a lavorare. Facendo clic su una notifica, l'app si apre su quella sessione o pull request. Su macOS arrivano dall'helper di notifica di OpenChamber, quindi dopo l'aggiornamento macOS ti chiede ancora una volta di consentire le notifiche di OpenChamber
+- in un **browser o in un'app installata** ricevi notifiche push web, che arrivano anche quando la scheda è in background
+- nelle **app per iPhone e Android** ricevi notifiche push. Il loro contenuto è cifrato tra il tuo server e il telefono, quindi i servizi push lungo il percorso vedono solo un titolo generico. Sul telefono ognuna mostra il nome della sessione e cosa è successo: la risposta dell'agente, la sua domanda o il comando che vuole eseguire
+- tramite un'**estensione**, per esempio una che pubblica su Slack o Matrix: dopo che hai autorizzato l'estensione e collegato il suo account in [Impostazioni → Integrazioni](/it/integrations/#canali-di-notifica-delle-estensioni), riceve le stesse notifiche che riceverebbe il tuo telefono, secondo gli interruttori qui sopra, mentre nessuna finestra è visibile. Metti in pausa l'estensione per fermarle
+
+Le sessioni impostate per accettare automaticamente non ti disturberanno con notifiche di permesso.
+
+## Personalizza il testo
+
+Ogni tipo di notifica ha un modello di titolo e di messaggio che puoi modificare, usando campi come il nome dell'agente e il modello. C'è anche un limite a quanta parte dell'ultimo messaggio viene inclusa, così le notifiche restano brevi.
+
+## Correlati
+
+- [Modalità vocale](/it/voice/) — ascolta le risposte lette ad alta voce

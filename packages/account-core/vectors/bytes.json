@@ -1,0 +1,74 @@
+{
+  "base64url": {
+    "valid": [
+      {
+        "hex": "",
+        "text": ""
+      },
+      {
+        "hex": "00",
+        "text": "AA"
+      },
+      {
+        "hex": "fffe",
+        "text": "__4"
+      },
+      {
+        "hex": "010203",
+        "text": "AQID"
+      },
+      {
+        "hex": "33946b113eff2cacdabeacd89d33a1ae58",
+        "text": "M5RrET7_LKzavqzYnTOhrlg"
+      }
+    ],
+    "invalid": [
+      "A",
+      "AA==",
+      "A+B/",
+      "AB",
+      "AAB",
+      "A A=",
+      "_x"
+    ]
+  },
+  "aad": [
+    {
+      "label": "openchamber-account-v1 object",
+      "fields": [],
+      "expected": "AB1vcGVuY2hhbWJlci1hY2NvdW50LXYxIG9iamVjdA"
+    },
+    {
+      "label": "x",
+      "fields": [
+        "YWI",
+        "",
+        "AAE"
+      ],
+      "expected": "AAF4AAJhYgAAAAIAAQ"
+    }
+  ],
+  "uint32": [
+    {
+      "value": 0,
+      "hex": "00000000"
+    },
+    {
+      "value": 1,
+      "hex": "00000001"
+    },
+    {
+      "value": 4294967295,
+      "hex": "ffffffff"
+    },
+    {
+      "value": 258,
+      "hex": "00000102"
+    }
+  ],
+  "contextSalt": {
+    "keyspace": "acct:user_01JVECTORS0000000000000000",
+    "incarnation": "1HTa0s2MYM9Z9Bgox4BnfA",
+    "expected": "YWNjdDp1c2VyXzAxSlZFQ1RPUlMwMDAwMDAwMDAwMDAwMDAwADFIVGEwczJNWU05WjlCZ294NEJuZkE"
+  }
+}

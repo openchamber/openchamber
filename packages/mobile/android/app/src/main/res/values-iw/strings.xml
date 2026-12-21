@@ -1,0 +1,23 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="tile_new_session">הפעלה חדשה</string>
+    <string name="tile_new_session_description">התחלת הפעלה חדשה של OpenChamber</string>
+    <string name="shortcut_new_session">הפעלה חדשה</string>
+    <string name="shortcut_waiting">ממתין לי</string>
+    <string name="shortcut_dictate">הכתבה</string>
+    <string name="sealed_push_channel_name">עדכוני סוכן</string>
+    <string name="widget_usage_label">שימוש</string>
+    <string name="widget_sessions_label">הפעלות</string>
+    <string name="widget_usage_description">מכסות שימוש מספקים מחוברים</string>
+    <string name="widget_sessions_description">הפעלות אחרונות וקיצור דרך לצ׳אט חדש</string>
+    <string name="widget_open_to_sync">פתחו את OpenChamber כדי לסנכרן</string>
+    <string name="widget_refresh">רענון</string>
+    <string name="widget_new_session">הפעלה חדשה</string>
+    <string name="enrolment_push_title">להוסיף את המכשיר החדש הזה?</string>
+    <string name="enrolment_push_body">להוסיף את %1$s לחשבון שלך?</string>
+    <string name="page_push_title">דף חדש</string>
+    <string name="page_push_body">%1$s שלח/ה לך דף</string>
+    <string name="voice_conversation">שיחה קולית</string>
+    <string name="voice_end">סיום השיחה</string>
+    <string name="dictation_recording">ההכתבה מוקלטת</string>
+</resources>

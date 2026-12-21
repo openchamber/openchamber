@@ -1,0 +1,95 @@
+name: macOS managed-process regression
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/macos-process-regression.yml
+      - bun.lock
+      - package.json
+      - packages/web/package.json
+      - packages/web/vitest.config.ts
+      - packages/web/test/**
+      - packages/web/server/lib/opencode/darwin-process-lease.ts
+      - packages/web/server/lib/opencode/lifecycle.ts
+      - packages/web/server/lib/opencode/lifecycle-process.test.js
+      - packages/web/server/lib/opencode/managed-process-registry.ts
+      - packages/web/server/lib/opencode/managed-process-registry.test.mjs
+      - packages/web/server/lib/opencode/managed-process-adoption.ts
+      - packages/web/server/lib/opencode/managed-process-stop.ts
+      - packages/vscode/package.json
+      - packages/vscode/src/managed-opencode-process.ts
+      - packages/vscode/src/managed-opencode-process.test.ts
+      - packages/vscode/src/opencode.ts
+      - packages/vscode/src/owned-process.ts
+      - packages/vscode/src/opencodeProcessRegistry.ts
+      - scripts/verify/network-guard.cjs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-managed-process-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  regression:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+      - name: Install test dependencies without lifecycle scripts
+        run: bun install --frozen-lockfile --ignore-scripts
+      - name: Check the system process-probe prerequisites
+        run: /usr/bin/ruby --disable=rubyopt,gems -rfiddle -e 'Fiddle::Handle::DEFAULT["waitid"]; puts RUBY_DESCRIPTION'
+      - name: Run the Web synthetic process regressions
+        working-directory: packages/web
+        env:
+          NODE_OPTIONS: --require=${{ github.workspace }}/scripts/verify/network-guard.cjs
+          OPENCHAMBER_VERIFY_GUARD_LOG: ${{ runner.temp }}/macos-web-guard.jsonl
+        run: |
+          node ./node_modules/vitest/vitest.mjs run \
+            server/lib/opencode/lifecycle-process.test.js \
+            server/lib/opencode/managed-process-registry.test.mjs \
+            --reporter=json --outputFile="$RUNNER_TEMP/macos-web-results.json" \
+            -t '(a killed macOS owner stops its own group and leaves detached or foreign groups alone|tears down the launch group when waitid fails after spawn|starts OpenCode directly when Fiddle is unavailable and retains its registry record|retains a leased record after supervisor exit because detached cleanup is unverified|keeps a leased record after the shared deadline without signaling a possible replacement PID)$'
+          jq -e '
+            [
+              "a killed macOS owner stops its own group and leaves detached or foreign groups alone",
+              "keeps a leased record after the shared deadline without signaling a possible replacement PID",
+              "retains a leased record after supervisor exit because detached cleanup is unverified",
+              "starts OpenCode directly when Fiddle is unavailable and retains its registry record",
+              "tears down the launch group when waitid fails after spawn"
+            ] as $expected
+            | [.testResults[].assertionResults[]] as $results
+            | ([$results[] | select(.status == "passed") | .title] | sort) == $expected
+              and all($expected[]; . as $title
+                | [$results[] | select(.title == $title) | .status] == ["passed"])
+          ' "$RUNNER_TEMP/macos-web-results.json" >/dev/null
+          jq -es 'length > 0 and all(.[]; .type == "armed")' "$OPENCHAMBER_VERIFY_GUARD_LOG" >/dev/null
+      - name: Run the VS Code synthetic process regressions
+        env:
+          NODE_OPTIONS: --require=${{ github.workspace }}/scripts/verify/network-guard.cjs
+          OPENCHAMBER_VERIFY_GUARD_LOG: ${{ runner.temp }}/macos-vscode-guard.jsonl
+        run: |
+          bun test --preload ./scripts/verify/network-guard.cjs --conditions=openchamber-source \
+            --reporter=junit --reporter-outfile="$RUNNER_TEMP/macos-vscode-results.xml" \
+            packages/vscode/src/managed-opencode-process.test.ts
+          NODE_OPTIONS= node --input-type=module - "$RUNNER_TEMP/macos-vscode-results.xml" <<'JS'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          const report = readFileSync(process.argv[2], 'utf8');
+          assert.equal([...report.matchAll(/<testcase\b/g)].length, 6);
+          assert.doesNotMatch(report, /<(?:failure|error|skipped)\b/);
+          for (const mode of ['timeout', 'malformed', 'abort', 'ready', 'ready-stdio', 'exit-after-ready']) {
+            assert.ok(report.includes(`name="managed ${mode} reaps parent and SIGTERM-resistant descendant"`), mode);
+          }
+          JS
+          jq -es 'length > 0 and all(.[]; .type == "armed")' "$OPENCHAMBER_VERIFY_GUARD_LOG" >/dev/null

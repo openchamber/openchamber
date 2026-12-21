@@ -1,0 +1,228 @@
+---
+title: Model sağlayıcısı ekleme
+description: Uzantınızda bir model sağlayıcısını, modellerini ve bir oturum açma yöntemini kaydeden bir OpenCode eklentisi getirin; böylece Ayarlar → Provider'lar durumunu gösterir ve modelleri seçilebilir.
+---
+
+# Model sağlayıcısı ekleme
+
+Bir uzantı, OpenChamber'ın kendisiyle gelmeyen bir model sağlayıcısı ekleyebilir. Uzantının OpenCode eklentisi sağlayıcıyı ve modellerini, oturum açma yöntemi olan bir entegrasyonu ve bir hesapta oturum açıldığında bir bağlantıyı kaydeder. Ayarlar → Provider'lar o zaman sağlayıcının durumunu ve modellerini gösterir, modeller de model seçicide yer alır.
+
+Örnek, OpenChamber 2.8.2 ve OpenCode 2.4.3 ile çalıştırıldı.
+
+## Başlamadan önce
+
+- Bir uzantının eklentisinin nerede yüklendiğini biliyorsunuz. Sınırlar [Paketinizde bir OpenCode eklentisi](/tr/sdk/#paketinizde-bir-opencode-eklentisi) bölümünde: VS Code ve yalıtılmış bir alandaki oturumlar onu hiç almaz, kurumsal mod ise onu yalnızca yöneticinin listelediği bir depodan kurar.
+- Sağlayıcınızı bir AI SDK dil modeli olarak çağıran kodunuz var. Örnek bunun yerine bir yer tutucu kullanır.
+
+## Paketi oluşturma
+
+`package.json`:
+
+```json
+{
+  "name": "@acme/acme-cloud",
+  "version": "1.0.0",
+  "type": "module",
+  "openchamber": {
+    "apiVersion": 1,
+    "engines": { "openchamber": ">=2.8.2" },
+    "contributes": {
+      "panel": { "id": "acme-cloud", "name": "Acme Cloud", "icon": "cloud" },
+      "opencodePlugin": "plugin",
+      "providerLogos": { "acme-cloud": "assets/acme-cloud.svg" }
+    }
+  }
+}
+```
+
+`opencodePlugin` eklenti klasörünü adlandırır. Uzantının sayfası olmasa bile bir `id`, `name` ve `icon` değerine ihtiyacı vardır. `panel.entry` olmadan şeritte simgesi olmaz ve Ayarlar → Uzantılar içindeki kartında **Panel yok** yazar.
+
+`assets/acme-cloud.svg`:
+
+```svg
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#2563eb" d="M7 18a4 4 0 0 1-.7-7.94A6 6 0 0 1 18 11a3.5 3.5 0 0 1-.5 7z"/></svg>
+```
+
+`providerLogos`, eklentinizin kaydettiği sağlayıcı kimliğini bu dosyayla, en fazla 1 MB boyutunda bir `.svg` veya `.png` ile eşler. Dosya eksikse kurulum "package.json is not a valid extension manifest" hatasıyla başarısız olur. Diğer kurallar [Sağlayıcınızın logosu](/tr/sdk/#sağlayıcınızın-logosu) bölümünde.
+
+## Eklentiyi yazma
+
+Eklentinin tamamı `plugin/index.js` dosyasıdır. Hiçbir şey içe aktarmaz ve kendi `package.json` dosyasına ihtiyacı yoktur.
+
+```js
+const ID = "acme-cloud";
+const NAME = "Acme Cloud";
+const SDK_PACKAGE = "acme-cloud-sdk";
+const METHOD = { id: "acme-cli", type: "external", label: "Acme CLI sign-in" };
+
+let modelNames = ["Large", "Small"];
+
+const toModel = (name) => ({
+  id: name.toLowerCase(),
+  modelID: name.toLowerCase(),
+  providerID: ID,
+  name: `Acme ${name}`,
+  capabilities: { tools: false, input: ["text"], output: ["text"] },
+  variants: [],
+  time: { released: 0 },
+  cost: [],
+  status: "active",
+  enabled: true,
+  limit: { context: 131072, output: 1024 },
+});
+
+// Her zaman "Hello from Acme" yanıtını veren bir yer tutucu. Bunu sağlayıcınızı çağıran modelle değiştirin.
+const USAGE = {
+  inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+  outputTokens: { total: 1, text: 1, reasoning: 0 },
+};
+const FINISH = { unified: "stop", raw: "stop" };
+const createLanguageModel = (modelId) => ({
+  specificationVersion: "v3",
+  provider: ID,
+  modelId,
+  supportedUrls: {},
+  async doGenerate() {
+    return { content: [{ type: "text", text: "Hello from Acme" }], finishReason: FINISH, usage: USAGE, warnings: [] };
+  },
+  async doStream() {
+    const parts = [
+      { type: "stream-start", warnings: [] },
+      { type: "text-start", id: "reply" },
+      { type: "text-delta", id: "reply", delta: "Hello from Acme" },
+      { type: "text-end", id: "reply" },
+      { type: "finish", finishReason: FINISH, usage: USAGE },
+    ];
+    return {
+      stream: new ReadableStream({
+        start(controller) {
+          for (const part of parts) controller.enqueue(part);
+          controller.close();
+        },
+      }),
+    };
+  },
+});
+
+const LOCK = Symbol.for("acme-cloud.external-connect");
+
+async function ensureConnection(ctx) {
+  const previous = globalThis[LOCK] ?? Promise.resolve();
+  let unlock;
+  const next = new Promise((resolve) => { unlock = resolve; });
+  globalThis[LOCK] = next;
+  try {
+    await previous;
+    const active = await ctx.integration.connection.active(ID);
+    if (!active) {
+      await ctx.integration.connect.external({ integrationID: ID, methodID: METHOD.id });
+    }
+  } finally {
+    unlock();
+    if (globalThis[LOCK] === next) delete globalThis[LOCK];
+  }
+}
+
+export default {
+  id: ID,
+  async setup(ctx) {
+    await ctx.provider.transform((editor) => {
+      editor.add({
+        info: { id: ID, name: NAME, activation: "auto", package: `aisdk:${SDK_PACKAGE}` },
+        models: modelNames.map(toModel),
+      });
+    });
+
+    await ctx.aisdk.hook("sdk", (input) => {
+      if (input.package !== SDK_PACKAGE) return;
+      input.sdk = { languageModel: (modelId) => createLanguageModel(modelId) };
+    }, { providerID: ID });
+
+    await ctx.integration.transform((editor) => {
+      editor.update(ID, (integration) => { integration.name = NAME; });
+      editor.method.update({ integrationID: ID, method: METHOD });
+    });
+    // Model yerel bir yer tutucudur; denetlenecek harici bir oturum açma yoktur.
+    await ensureConnection(ctx);
+  },
+};
+```
+
+Bu dosyanın yanına hiçbir şey kurulmaz, bu yüzden gerçek model kodunuzu bu dosyanın içine paketleyin.
+
+## Kurma ve denetleme
+
+1. Ayarlar → Uzantılar sayfasını açın, klasörünüzü ekleyin ve **İzin ver ve etkinleştir** seçeneğini seçin. İletişim kutusunda tek satır vardır: **OpenCode'a eklenti ekleme**. Eklenti kodu OpenCode'un içinde kullanıcının tüm erişimiyle ve ancak kullanıcı izin verdikten sonra çalışır.
+2. Ayarlar → Provider'lar sayfasını açın. Acme Cloud kartında **Bağlı** yazar; kart logonuzu ve 2 modeli gösterir.
+3. Kartı açın. İki modeli ve 1 hesabı listeler: **Acme Cloud**, **Harici kimlik bilgileri** olarak işaretlidir ve API anahtarı formu yoktur.
+4. Bir sohbet başlatın, model seçicide **Acme Large** modelini seçin ve bir mesaj gönderin. Yanıt "Hello from Acme" olur.
+
+Sağlayıcı ne ızgarada ne de **Sağlayıcı bağla** altında görünüyorsa eklenti onu kaydetmemiştir. Ayarlar → Uzantılar içindeki **Etkin** yalnızca sizin onayınızı doğrular. Eklenti yüklendikten sonra OpenCode'un proje için verdiği `/api/plugin` yanıtı `acme-cloud` öğesini listeler; Ayarlar → Plugin'ler ise bir uzantının getirdiği eklentiyi göstermeyebilir.
+
+## Sağlayıcı ve modelleri
+
+`ctx.provider.transform` sağlayıcıyı ve modellerini ekler. `sdk` kancası `aisdk:` sonrasındaki adı `input.package` olarak alır ve `languageModel` işlevi modelinizi döndürür. OpenCode, sağlayıcı listesini her yeniden oluşturduğunda transform geri çağrısını yeniden çalıştırır; bu yüzden modeller geri çağrının okuduğu bir değişkende durur.
+
+Eklentiniz yeni bir model listesi öğrendiğinde değişkeni değiştirin ve yeniden yükleyin. Bu satırlar listeyi alan geri çağrıya, `ctx` değerinin kapsamda olduğu `setup` içine yazılır:
+
+```js
+modelNames = ["Large", "Medium"];
+await ctx.provider.reload();
+```
+
+Zaten açık olan bir sağlayıcı ekranı yeni modelleri hemen gösterir.
+
+## Entegrasyon ve oturum açma yöntemi
+
+`ctx.integration.transform`, sağlayıcının oturum açma kısmı olan entegrasyonu oluşturur. OpenChamber ikisini kimliğe göre eşleştirir, bu yüzden entegrasyon sağlayıcının kimliğini alır. İlk hesap entegrasyonun adıyla etiketlenir, sonrakiler farklı bir varsayılan etiket alır.
+
+Bir yöntemin türü `key`, `oauth`, `command`, `env` veya `external` olur. Kimlik bilgileri OpenCode'un dışında duruyorsa, örneğin bir CLI'nin kendi oturumunda, `external` kullanın. OpenCode bunun için `{ type: "external", methodID }` değerini, yöntemin bir `form` alanı varsa yanıtları da meta veri olarak saklar; bu yüzden formda gizli bilgi istemeyin.
+
+Entegrasyon var olduğunda OpenCode, entegrasyonun bir bağlantısı olana kadar `activation: "auto"` olan bir sağlayıcıyı ve modellerini listelerine almaz. Sağlayıcı o zaman Provider'lar ızgarasında görünmez ve **Sağlayıcı bağla** altında, yönteminiz ve bir **Bağlan** düğmesiyle listelenir. `activation: "enabled"` modelleri bağlantı olmadan seçilebilir tutar.
+
+## Bağlantı
+
+`setup`, `ensureConnection` işlevini entegrasyon transform çağrısından sonra çağırır, çünkü `connect.external` henüz kaydedilmemiş bir yöntem için `External method not found` hatası fırlatır. Yer tutucunun harici bir oturum açması yoktur, bu yüzden örnek hemen bağlanır. Gerçek bir eklenti önce hesapta oturum açıldığını kendisi denetler, örneğin CLI'ye sorarak, ve `ensureConnection(ctx)` işlevini yalnızca bu denetim başarılı olduğunda çağırır. [Google Antigravity uzantısı](https://github.com/mattv8/openchamber-plugins/tree/main/plugins/antigravity), oturum açması yerel bir CLI'de duran bir sağlayıcı için 0.1.1 sürümünden itibaren bunu yapar.
+
+`connect.external` çağrılarının her biri bir hesap ekler ve 2 hesapla kartta **Hesap: 2** yazar. OpenCode `setup` işlevini yüklediği her proje konumu için, bir konum kaldırılıp yeniden yüklendikten sonra da yeniden çalıştırır ve hepsi kimlik bilgilerini ve eklenti depolamasını paylaşır. Aynı anda denetleyip bağlanan iki konumun her biri bir hesap ekler; bu yüzden yardımcı işlev iki adımın çevresinde süreç genelinde tek bir kilit tutar.
+
+Kullanıcı son hesabı kaldırdığında sağlayıcı yeniden gizlenir ve OpenCode'un durumu ilk bağlantıdan öncekiyle aynı görünür; bu yüzden yardımcı işlev bir sonraki çağrısında yeniden bağlanır. Kendi başınıza yalnızca bir kez bağlanmak için, yeniden başlatmadan sonra da kalan `ctx.storage` içinde bir kayıt tutun ve onu kilidin içinde okuyun.
+
+## Oturum açma sorununu bildirme
+
+Bunu, hesabın oturumunun kapalı olduğunu bulan koddan, `ctx` değerinin kapsamda olduğu `setup` içinde çalıştırın:
+
+```js
+const connection = await ctx.integration.connection.active(ID);
+if (connection) {
+  await ctx.integration.connection.status({
+    integrationID: ID,
+    connection,
+    status: { status: "needs_auth", message: "Acme CLI is signed out. Run acme login in a terminal." },
+  });
+}
+```
+
+Kartta **Yeniden oturum açın** yazar ve hesap satırı mesajınızı gösterir. `message` yanında bir `url` varsa satıra onu açan bir **Oturum aç** düğmesi gelir. `url` yoksa satırda böyle bir düğme olmaz, bu yüzden çalıştırılacak komutu mesaja yazın.
+
+Oturum açma yeniden çalıştığında, düzeldiğini gören koddan raporu temizleyin:
+
+```js
+const connection = await ctx.integration.connection.active(ID);
+if (connection) {
+  await ctx.integration.connection.status({ integrationID: ID, connection, status: undefined });
+}
+```
+
+OpenCode yeniden başladığında raporu bırakır ve bağlantıyı korur; bu yüzden eklentiniz hesabın oturumunun hâlâ kapalı olduğunu bulduğunda sorunu yeniden bildirin. OpenChamber 2.8.2'de zaten açık olan bir Provider'lar ekranı, kullanıcı Provider'lar sayfasını yeniden açana kadar ayarlanmış ya da temizlenmiş eski durumu korur.
+
+## Kartın gösterdikleri
+
+| Kartta | Ne zaman |
+| --- | --- |
+| Kart yok | Entegrasyonunun bağlantısı olmayan bir `auto` sağlayıcı. **Sağlayıcı bağla** altındadır. |
+| Durum yok | Entegrasyonu çıkarılmış haliyle bu örnek. Ayrıntı görünümü bir API anahtarı formu sunar ve model listesini gizler; modeller sohbette seçilebilir kalır. |
+| **Oturum açılmadı** | `activation: "enabled"` örneğindeki gibi, entegrasyonunun bağlantısı olmayan listelenmiş bir sağlayıcı. |
+| **Bağlı** | 1 hesap. |
+| **Hesap: 2** | 2 hesap. |
+| **Yeniden oturum açın** | Herhangi bir hesabın bir `needs_auth` raporu var. |

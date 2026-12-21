@@ -1,0 +1,2106 @@
+import React from 'react';
+import { useSessionUIStore } from '@/sync/session-ui-store';
+import { useConfigStore } from '@/stores/useConfigStore';
+import type { GitIdentityProfile } from '@/lib/api/types';
+import { rankByQuery } from '@/lib/search/fuzzySearch';
+import { useGitIdentitiesStore } from '@/stores/useGitIdentitiesStore';
+import { useShallow } from 'zustand/react/shallow';
+import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
+import { useGitConflict } from '@/hooks/useGitConflict';
+import { useGitmojiList } from '@/hooks/useGitmojiList';
+import { copyTextToClipboard } from '@/lib/clipboard';
+import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
+import { normalizePath } from '@/lib/pathNormalization';
+import {
+  useGitStore,
+  useGitStatus,
+  useGitBranches,
+  useGitLog,
+  useGitIdentity,
+  useIsGitRepo,
+  useGitLoadingStatus,
+} from '@/stores/useGitStore';
+import { useProjectRepositories } from '@/hooks/useProjectRepositories';
+import { useWorktreeBootstrapPending } from '@/hooks/useWorktreeBootstrapPending';
+import { NestedRepoResolutionStates } from './git/NestedRepoResolutionStates';
+import { RepositoryPickList } from './git/RepositoryRows';
+import { GitRepositoryUnreadableState } from './git/GitRepositoryUnreadableState';
+import { toast } from '@/components/ui';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from '@/components/ui/command';
+import { Spinner } from "@/components/ui/spinner";
+import { Button } from '@/components/ui/button';
+
+import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
+import { useUIStore, type PendingDiffScope } from '@/stores/useUIStore';
+import { useWalkthroughStore } from '@/stores/useWalkthroughStore';
+import { ReviewFlowDialog } from '@/components/session/ReviewFlowDialog';
+import { useReviewFlowStart } from '@/components/session/useReviewFlowStart';
+import { useLastTurnDiff } from './useLastTurnDiff';
+import { useChangeRequestTerm } from '@/lib/source-control/providers/registry';
+import { useDiffViewEditor } from './diffView/useDiffViewEditor';
+import { useGitHeaderActions, useWorkingHeaderControls } from './git/useWorkingHeaderControls';
+import { UnifiedWorkingChangesBody } from './git/UnifiedWorkingChangesBody';
+import { UnifiedReviewScopeView } from './git/UnifiedReviewScopeView';
+import { useUnifiedGitPanel } from './git/useUnifiedGitPanel';
+import type { CommitConflictResult } from './git/useCommitActions';
+import type { DiffData } from './diffView/types';
+import type { WalkthroughTarget } from '@/lib/walkthrough/types';
+import { isVSCodeRuntime } from '@/lib/desktop';
+import { useDraftRemoteTarget } from '@/lib/locations/useDraftRemoteTarget';
+import { panelContentDirectory } from '@/lib/spaces/space-creation-requests';
+import { SpacePreparing } from '@/components/session/spaces/SpacePreparing';
+import { useDetectedWorktreeMetadata } from '@/hooks/useDetectedWorktreeRoot';
+import { useSessionWorktreeStore } from '@/sync/session-worktree-store';
+import { getSessionWorktreeRepairActions, getMutationBlockingReasons } from '@/sync/session-worktree-contract';
+import { IntegrateCommitsDialog } from './git/IntegrateCommitsDialog';
+import { useIntegrateConflicts } from './git/useIntegrateConflicts';
+
+import { GitHeader } from './git/GitHeader';
+import { formatGitMutationBlockingReason, gitRequestErrorMessage } from './git/gitRequestErrorMessage';
+import { StashesDialog } from './git/StashesDialog';
+import { CommitSection } from './git/CommitSection';
+import { GitEmptyState } from './git/GitEmptyState';
+import { ConflictDialog } from './git/ConflictDialog';
+import { StashDialog } from './git/StashDialog';
+import { DirtyBranchSwitchDialog } from './git/DirtyBranchSwitchDialog';
+import { checkoutAndReport, commitAndSwitchBranch, revertAndSwitchBranch } from './git/switchBranch';
+import { InProgressOperationBanner } from './git/InProgressOperationBanner';
+import { BranchIntegrationSection, type OperationLogEntry } from './git/BranchIntegrationSection';
+import {
+  createRemoteBranchIntegrationTargets,
+  resolveBranchIntegrationRef,
+  type BranchIntegrationRemoteBranch,
+  type BranchIntegrationTarget,
+} from './git/branchIntegration';
+import { deriveBaseBranch } from './git/baseBranch';
+import { isConflictedStatusFile } from './git/changeStatus';
+import { getFreshestSourceControlStatusForBranch, useGitHubPrStatusStore } from '@/stores/useGitHubPrStatusStore';
+import { getSourceControlAuthKey, getSourceControlReadContextAuthState, useSourceControlAuthStore, useConnectedAccountIds } from '@/stores/useSourceControlAuthStore';
+import { useRepositoryBinding } from '@/lib/source-control/repository-binding';
+import { useBranchPullRequestBase } from '@/hooks/useBranchComparisonBase';
+import { useBranchPullRequestRequest } from '@/hooks/useBranchPullRequestRequest';
+import { hasConfigChangedGrant } from '@/lib/source-control/types';
+import { useGitPanelRepositories } from './git/useGitPanelRepositories';
+import { useCommitBox, usePerRepository } from './git/useCommitBox';
+import { entryOf } from './git/workingChangeGroups';
+import { isStagedStatusFile } from './diffView/diffData';
+import { workingEntryKey } from './git/workingEntry';
+import type { GitRemote } from '@/lib/gitApi';
+import { getRootBranch } from '@/lib/worktrees/worktreeStatus';
+import { findWorktreeHoldingDirectory } from '@/lib/worktrees/worktreePaths';
+import { cn } from '@/lib/utils';
+import { generateCommitMessage as generateSessionCommitMessage, getGitWorktreeBootstrapStatus } from '@/lib/gitApi';
+import { useI18n } from '@/lib/i18n';
+import { useCommitCelebration } from './git/useCommitCelebration';
+import { BoundGitNetworkOperationError, GitOperationResultError, runBoundGitNetworkOperation, runContributorAwarePush, describeGitSyncOutcome, type GitSyncOutcome } from '@/lib/boundGitNetworkOperation';
+import { useGitOperationRecovery } from './git/useGitOperationRecovery';
+import { GitOperationStatus } from './git/GitOperationStatus';
+import { PendingGitOperationError } from '@/lib/source-control/git-operation-recovery';
+import { useGitPublishChooser } from './git/useGitPublishChooser';
+import { PublishDialog } from './git/PublishDialog';
+import { ContributorDestinationDialog } from './git/ContributorDestinationDialog';
+import { useContributorDestinationChooser } from './git/contributorDestination';
+import { RepositoryConfigurationDialog } from '@/components/sections/openchamber/SourceControlBindingSettings';
+import { applyIdentityToRepository, identityApplicability, type IdentityApplicability } from '@/lib/source-control/applyIdentity';
+import { instanceSshHostsFrom, repositoryRemoteTraits, identityDisplayName, withRepositorySshHostNames } from '@/lib/source-control/identity';
+import { activeAuthor, offeredAuthors } from './git/gitAuthors';
+import { dirtySwitchPushTarget } from './git/dirtySwitchPushTarget';
+import { createRetryStash, type RetryStash } from './git/retryStash';
+import { captureGitActionRuntime } from './git/gitActionRuntime';
+
+type SyncAction = 'fetch' | 'pull' | 'sync' | 'publish' | null;
+type BranchOperation = 'merge' | 'rebase' | null;
+type HistoryBranchDivider = {
+  firstBaseHash: string;
+  branchName: string;
+  baseName: string;
+  direction: 'up' | 'down';
+} | null;
+
+
+type GitmojiEntry = {
+  emoji: string;
+  code: string;
+  description: string;
+};
+
+const GIT_DIFF_PRIORITY_PREFETCH_LIMIT = 40;
+const GIT_DIFF_PRIORITY_BASELINE_LIMIT = 20;
+
+
+const KEYWORD_MAP: Record<string, string> = {
+  'feat': ':sparkles:',
+  'feature': ':sparkles:',
+  'fix': ':bug:',
+  'bug': ':bug:',
+  'hotfix': ':ambulance:',
+  'docs': ':memo:',
+  'documentation': ':memo:',
+  'style': ':lipstick:',
+  'refactor': ':recycle:',
+  'perf': ':zap:',
+  'performance': ':zap:',
+  'test': ':white_check_mark:',
+  'tests': ':white_check_mark:',
+  'build': ':construction_worker:',
+  'ci': ':green_heart:',
+  'chore': ':wrench:',
+  'revert': ':rewind:',
+  'wip': ':construction:',
+  'security': ':lock:',
+  'release': ':bookmark:',
+  'merge': ':twisted_rightwards_arrows:',
+  'mv': ':truck:',
+  'move': ':truck:',
+  'rename': ':truck:',
+  'remove': ':fire:',
+  'delete': ':fire:',
+  'add': ':sparkles:',
+  'create': ':sparkles:',
+  'implement': ':sparkles:',
+  'update': ':recycle:',
+  'improve': ':zap:',
+  'optimize': ':zap:',
+  'upgrade': ':arrow_up:',
+  'downgrade': ':arrow_down:',
+  'deploy': ':rocket:',
+  'init': ':tada:',
+  'initial': ':tada:',
+};
+
+const matchGitmojiFromSubject = (subject: string, gitmojis: GitmojiEntry[]): GitmojiEntry | null => {
+  const lowerSubject = subject.toLowerCase();
+
+  const conventionalRegex = /^([a-z]+)(?:\(.*\))?!?:/;
+  const match = lowerSubject.match(conventionalRegex);
+
+  if (match) {
+    const type = match[1];
+    const mappedCode = KEYWORD_MAP[type];
+    if (mappedCode) {
+      return gitmojis.find((g) => g.code === mappedCode) || null;
+    }
+  }
+
+  const firstWord = lowerSubject.split(' ')[0];
+  const mappedCode = KEYWORD_MAP[firstWord];
+  if (mappedCode) {
+    return gitmojis.find((g) => g.code === mappedCode) || null;
+  }
+
+  return null;
+};
+
+type GitViewProps = {
+  isActive: boolean;
+  diffScope?: PendingDiffScope | null;
+  onDiffScopeChange?: (scope: PendingDiffScope) => void;
+  targetFilePath?: string | null;
+};
+
+const GitViewBody: React.FC<GitViewProps> = ({
+  isActive,
+  diffScope = null,
+  onDiffScopeChange,
+  targetFilePath = null,
+}) => {
+  const [opening, setOpening] = React.useState({ active: isActive, count: 0 });
+  if (opening.active !== isActive) setOpening({ active: isActive, count: opening.count + (isActive ? 1 : 0) });
+  const { t } = useI18n();
+  const { git, sourceControl, runtime } = useRuntimeAPIs();
+  const panelDirectory = useEffectiveDirectory();
+  const draftSpace = useDraftRemoteTarget();
+  const currentDirectory = panelContentDirectory(draftSpace, panelDirectory) ?? undefined;
+  const contributorDestination = useContributorDestinationChooser();
+  const [worktreeBootstrapSnapshot, setWorktreeBootstrapSnapshot] = React.useState<{
+    directory: string;
+    status: 'pending' | 'ready' | 'failed' | null;
+  } | null>(null);
+  const [postBootstrapRefresh, setPostBootstrapRefresh] = React.useState<{
+    directory: string;
+    status: 'refreshing' | 'failed';
+  } | null>(null);
+  const currentSessionId = useSessionUIStore((s) => s.currentSessionId);
+  const newSessionDraft = useSessionUIStore((s) => s.newSessionDraft);
+  const setDraftBootstrapPendingDirectory = useSessionUIStore((s) => s.setDraftBootstrapPendingDirectory);
+  const worktreeMap = useSessionUIStore((s) => s.worktreeMetadata);
+  const availableWorktrees = useSessionUIStore((s) => s.availableWorktrees);
+  const normalizedCurrentDirectory = normalizePath(currentDirectory);
+  const inferredWorktreeMetadata = React.useMemo(() => {
+    if (!normalizedCurrentDirectory) {
+      return undefined;
+    }
+
+    return findWorktreeHoldingDirectory(availableWorktrees, normalizedCurrentDirectory)
+      ?? findWorktreeHoldingDirectory(worktreeMap.values(), normalizedCurrentDirectory);
+  }, [availableWorktrees, normalizedCurrentDirectory, worktreeMap]);
+  const storeWorktreeMetadata = React.useMemo(() => {
+    if (currentSessionId) {
+      return worktreeMap.get(currentSessionId) ?? inferredWorktreeMetadata;
+    }
+
+    if (newSessionDraft?.open) {
+      return inferredWorktreeMetadata;
+    }
+
+    return undefined;
+  }, [currentSessionId, inferredWorktreeMetadata, newSessionDraft?.open, worktreeMap]);
+
+  const { profiles, globalIdentity, defaultGitIdentityId, loadProfiles, loadGlobalIdentity, loadDefaultGitIdentityId } =
+    useGitIdentitiesStore(useShallow((s) => ({
+      profiles: s.profiles,
+      globalIdentity: s.globalIdentity,
+      defaultGitIdentityId: s.defaultGitIdentityId,
+      loadProfiles: s.loadProfiles,
+      loadGlobalIdentity: s.loadGlobalIdentity,
+      loadDefaultGitIdentityId: s.loadDefaultGitIdentityId,
+    })));
+
+  const repositoriesOwner = useProjectRepositories(currentDirectory ?? null, { visible: isActive });
+  const { rootIsGitRepo, gitDirectory, nestedRepos, repositoryOptions, unreadable } = repositoriesOwner;
+  const isGitRepo = useIsGitRepo(gitDirectory ?? null);
+  const status = useGitStatus(gitDirectory ?? null);
+  const publishChooser = useGitPublishChooser({ directory: gitDirectory, branch: status?.current, chooseContributor: contributorDestination.choose });
+  const operationRecovery = useGitOperationRecovery(gitDirectory, git, sourceControl);
+
+  const worktreeAttachment = useSessionWorktreeStore((s) =>
+    currentSessionId ? s.getAttachment(currentSessionId) : undefined
+  );
+  const repairActions = worktreeAttachment ? getSessionWorktreeRepairActions(worktreeAttachment) : [];
+
+  const authoritativeProjectRoot = worktreeAttachment && !worktreeAttachment.degraded && !worktreeAttachment.legacy
+    ? worktreeAttachment.worktreeRoot ?? undefined
+    : undefined;
+
+  const worktreeMetadata = useDetectedWorktreeMetadata(currentDirectory, storeWorktreeMetadata, status?.current ?? undefined);
+  const branches = useGitBranches(gitDirectory ?? null);
+  const log = useGitLog(gitDirectory ?? null);
+  const currentIdentity = useGitIdentity(gitDirectory ?? null);
+  const isLoading = useGitLoadingStatus(gitDirectory ?? null);
+  const {
+    setActiveDirectory,
+    ensureAll,
+    fetchStatus,
+    fetchBranches,
+    fetchLog,
+    fetchIdentity,
+    prefetchDiffs,
+    setDiff,
+    bumpIndexRevision,
+    ensureNestedRepos,
+  } = useGitStore(useShallow((state) => ({
+    setActiveDirectory: state.setActiveDirectory,
+    ensureAll: state.ensureAll,
+    fetchStatus: state.fetchStatus,
+    fetchBranches: state.fetchBranches,
+    fetchLog: state.fetchLog,
+    fetchIdentity: state.fetchIdentity,
+    prefetchDiffs: state.prefetchDiffs,
+    setDiff: state.setDiff,
+    bumpIndexRevision: state.bumpIndexRevision,
+    ensureNestedRepos: state.ensureNestedRepos,
+  })));
+  const isMobile = useUIStore((state) => state.isMobile);
+  const openContextDiff = useUIStore((state) => state.openContextDiff);
+  const openContextPanelTab = useUIStore((state) => state.openContextPanelTab);
+  const openContextFileAtLine = useUIStore((state) => state.openContextFileAtLine);
+  const diffLayoutPreference = useUIStore((state) => state.diffLayoutPreference);
+  const setDiffLayoutForAllFiles = useUIStore((state) => state.setDiffLayoutForAllFiles);
+  const diffWrapLines = useUIStore((state) => state.diffWrapLines);
+  const setDiffWrapLines = useUIStore((state) => state.setDiffWrapLines);
+  const diffHideWhitespace = useUIStore((state) => state.diffHideWhitespace);
+  const setDiffHideWhitespace = useUIStore((state) => state.setDiffHideWhitespace);
+  const requestWalkthroughTarget = useWalkthroughStore((state) => state.requestTarget);
+  const { files } = useRuntimeAPIs();
+
+  const {
+    activeScope,
+    handleScopeChange,
+    setRootRef,
+    isWide,
+    expandedWorkingKeys,
+    setExpandedWorkingKeys,
+    handleToggleWorkingEntryExpanded,
+    selectedWorkingEntry,
+    setSelectedWorkingEntry,
+    focusRequest,
+    dropFocusRequest,
+  } = useUnifiedGitPanel({
+    isActive,
+    isMobile,
+    diffScope,
+    onDiffScopeChange,
+    targetFilePath,
+  });
+  const diffFileLayout = useUIStore((state) => state.diffFileLayout);
+  const getWorkingLayoutForFile = React.useCallback((path: string): 'inline' | 'side-by-side' => (
+    diffFileLayout[path] ?? (diffLayoutPreference === 'side-by-side' ? 'side-by-side' : 'inline')
+  ), [diffFileLayout, diffLayoutPreference]);
+
+  const [reviewDialogOpen, setReviewDialogOpen] = React.useState(false);
+  const [unreviewedOnly, setUnreviewedOnly] = React.useState(false);
+  const closeReviewDialog = React.useCallback(() => setReviewDialogOpen(false), []);
+  const { submitting: reviewFlowSubmitting, start: handleStartReviewFlow } = useReviewFlowStart(
+    currentSessionId,
+    currentDirectory ?? null,
+    closeReviewDialog,
+  );
+  const { count: lastTurnCount } = useLastTurnDiff(currentSessionId, currentDirectory ?? undefined, {
+    enabled: isActive && activeScope === 'working',
+    live: true,
+  });
+  const [, setComparisonRetryRevision] = React.useState(0);
+  const {
+    handleHeaderLayoutChange,
+    openingEditor,
+    handleOpenInEditor: openEditorAtWorking,
+  } = useDiffViewEditor({
+    setDiffLayoutForAllFiles,
+    rootDirectory: currentDirectory,
+    effectiveDirectory: gitDirectory ?? currentDirectory,
+    git,
+    activeDiffStaged: false,
+    setDiff,
+    files,
+    openContextFileAtLine,
+    setComparisonRetryRevision,
+  });
+  const [remotes, setRemotes] = React.useState<GitRemote[]>([]);
+  const binding = useRepositoryBinding(gitDirectory, sourceControl, isActive);
+  const prChangeRequestTerm = useChangeRequestTerm(binding.contexts[0]?.provider);
+  const [isRepositoryConfigurationOpen, setRepositoryConfigurationOpen] = React.useState(false);
+  const identityAttention = React.useMemo(() => {
+    const read = binding.read;
+    if (!read?.binding || binding.status !== 'ready' || read.binding.state === 'bound') return null;
+    return hasConfigChangedGrant(read.binding)
+      ? t('gitView.identity.configChanged')
+      : t('gitView.context.needsAttention');
+  }, [binding.read, binding.status, t]);
+  const bindingRemoteName = binding.read?.binding?.remotes[0]?.name
+    ?? binding.read?.repository.remotes.find((remote) => remote.name === 'origin')?.name
+    ?? binding.read?.repository.remotes[0]?.name
+    ?? '';
+  const sourceControlIdentities = useSourceControlAuthStore((state) => state.identities);
+  const instanceSshHosts = React.useMemo(() => instanceSshHostsFrom(sourceControlIdentities), [sourceControlIdentities]);
+  const identityApplicabilityOf = React.useCallback((identity: GitIdentityProfile): IdentityApplicability => {
+    const remote = binding.read?.repository.remotes.find((entry) => entry.name === bindingRemoteName);
+    return remote ? identityApplicability(identity, repositoryRemoteTraits(remote), instanceSshHosts) : { applicable: true };
+  }, [binding.read, bindingRemoteName, instanceSshHosts]);
+  const sourceControlAuthEntries = useSourceControlAuthStore((state) => state.entries);
+  const refreshIdentityAccounts = useSourceControlAuthStore((state) => state.refreshIdentityAccounts);
+  const beginActiveSourceControlContextsLoad = useGitHubPrStatusStore((state) => state.beginActiveContextsLoad);
+  const commitActiveSourceControlContexts = useGitHubPrStatusStore((state) => state.commitActiveContexts);
+  const releaseActiveSourceControlContexts = useGitHubPrStatusStore((state) => state.releaseActiveContexts);
+  const sourceControlContextsOwnerId = React.useId();
+  React.useEffect(() => {
+    if (!isActive || !currentDirectory) return;
+    const capturedRuntimeKey = binding.scope.runtimeKey;
+    const contextRequestId = beginActiveSourceControlContextsLoad(
+      capturedRuntimeKey,
+      currentDirectory,
+      sourceControlContextsOwnerId,
+    );
+    commitActiveSourceControlContexts(
+      capturedRuntimeKey, currentDirectory, sourceControlContextsOwnerId, contextRequestId,
+      binding.contexts.filter((context) => getSourceControlReadContextAuthState(
+        sourceControlAuthEntries[getSourceControlAuthKey(context)], context,
+      ).connected),
+    );
+    return () => {
+      releaseActiveSourceControlContexts(capturedRuntimeKey, currentDirectory, sourceControlContextsOwnerId);
+    };
+  }, [beginActiveSourceControlContextsLoad, binding.contexts, binding.scope.runtimeKey, commitActiveSourceControlContexts, currentDirectory, isActive, releaseActiveSourceControlContexts, sourceControlAuthEntries, sourceControlContextsOwnerId]);
+  const prReadContext = binding.contexts[0] ?? null;
+
+  const prStatusBranch = status?.current ?? null;
+  const prChipStatus = useGitHubPrStatusStore((state) => {
+    if (!prStatusBranch || !prReadContext || !getSourceControlReadContextAuthState(
+      sourceControlAuthEntries[getSourceControlAuthKey(prReadContext)], prReadContext,
+    ).connected) {
+      return null;
+    }
+    return getFreshestSourceControlStatusForBranch(state.entries, prReadContext, prStatusBranch);
+  });
+  const navigateToDiff = useUIStore((state) => state.navigateToDiff);
+
+  const mountedRef = React.useRef(true);
+  React.useEffect(() => () => { mountedRef.current = false; }, []);
+
+  React.useEffect(() => {
+    if (!isActive) return;
+    if (!currentDirectory) {
+      setWorktreeBootstrapSnapshot(null);
+      return;
+    }
+
+    const bootstrapDirectory = normalizePath(currentDirectory) ?? currentDirectory;
+    const observe = (status: 'pending' | 'ready' | 'failed' | null) => setWorktreeBootstrapSnapshot((previous) => (
+      previous?.directory === bootstrapDirectory && previous.status === status ? previous : { directory: bootstrapDirectory, status }
+    ));
+    setWorktreeBootstrapSnapshot((previous) => (
+      previous?.directory === bootstrapDirectory ? previous : { directory: bootstrapDirectory, status: null }
+    ));
+
+    let cancelled = false;
+    let timeoutId: number | null = null;
+
+    const poll = async () => {
+      try {
+        const next = await getGitWorktreeBootstrapStatus(currentDirectory);
+        if (cancelled) {
+          return;
+        }
+        observe(next.status);
+        if (next.status === 'pending') {
+          timeoutId = window.setTimeout(() => {
+            void poll();
+          }, 500);
+        }
+      } catch {
+        if (!cancelled) observe(null);
+      }
+    };
+
+    void poll();
+
+    return () => {
+      cancelled = true;
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+      }
+    };
+  }, [isActive, currentDirectory]);
+
+  const normalizedDraftBootstrapPendingDirectory = normalizePath(newSessionDraft?.bootstrapPendingDirectory ?? null);
+  const isDraftBootstrapPendingForCurrentDirectory = Boolean(
+    currentDirectory && normalizedDraftBootstrapPendingDirectory && normalizedDraftBootstrapPendingDirectory === normalizePath(currentDirectory)
+  );
+  const sharedWorktreeBootstrapPending = useWorktreeBootstrapPending(currentDirectory ?? null);
+  const normalizedCurrentBootstrapDirectory = normalizePath(currentDirectory);
+  const observedWorktreeBootstrapStatus = worktreeBootstrapSnapshot?.directory === normalizedCurrentBootstrapDirectory
+    ? worktreeBootstrapSnapshot.status
+    : null;
+  const isPendingWorktreeSetup = Boolean(
+    currentDirectory
+      && (
+        sharedWorktreeBootstrapPending
+        || observedWorktreeBootstrapStatus === 'pending'
+        || (isDraftBootstrapPendingForCurrentDirectory && newSessionDraft?.pendingWorktreeRequestId)
+      )
+  );
+  const isPostBootstrapRefreshForCurrentDirectory = Boolean(
+    normalizedCurrentBootstrapDirectory
+      && postBootstrapRefresh?.directory === normalizedCurrentBootstrapDirectory
+  );
+
+  React.useEffect(() => {
+    if (!normalizedCurrentBootstrapDirectory) return;
+
+    if (observedWorktreeBootstrapStatus === 'failed') {
+      setDraftBootstrapPendingDirectory(null);
+      setPostBootstrapRefresh((current) => (
+        current?.directory === normalizedCurrentBootstrapDirectory ? null : current
+      ));
+      return;
+    }
+
+    if (isPendingWorktreeSetup) {
+      setPostBootstrapRefresh((current) => (
+        current?.directory === normalizedCurrentBootstrapDirectory && current.status === 'refreshing'
+          ? current
+          : { directory: normalizedCurrentBootstrapDirectory, status: 'refreshing' }
+      ));
+      return;
+    }
+
+    if (
+      postBootstrapRefresh?.directory !== normalizedCurrentBootstrapDirectory
+      || postBootstrapRefresh.status !== 'refreshing'
+      || !gitDirectory
+      || !git
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    void fetchStatus(gitDirectory, git, {
+      force: true,
+      silent: true,
+      throwOnError: true,
+    }).then(() => {
+      if (cancelled) return;
+      setPostBootstrapRefresh((current) => (
+        current?.directory === normalizedCurrentBootstrapDirectory ? null : current
+      ));
+    }).catch(() => {
+      if (cancelled) return;
+      setPostBootstrapRefresh((current) => (
+        current?.directory === normalizedCurrentBootstrapDirectory
+          ? { ...current, status: 'failed' }
+          : current
+      ));
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchStatus, git, gitDirectory, isPendingWorktreeSetup, normalizedCurrentBootstrapDirectory, observedWorktreeBootstrapStatus, postBootstrapRefresh, setDraftBootstrapPendingDirectory]);
+
+  const shouldHideGitState = isPendingWorktreeSetup || isPostBootstrapRefreshForCurrentDirectory;
+  const postBootstrapRefreshFailed = isPostBootstrapRefreshForCurrentDirectory
+    && postBootstrapRefresh?.status === 'failed';
+
+  const settingsGitmojiEnabled = useConfigStore((state) => state.settingsGitmojiEnabled);
+  const [rootBranchHint, setRootBranchHint] = React.useState<string | null>(null);
+  const { gitmojis: gitmojiEmojis } = useGitmojiList(settingsGitmojiEnabled);
+
+  React.useEffect(() => {
+    const projectRoot = authoritativeProjectRoot || worktreeMetadata?.projectDirectory;
+    if (!projectRoot) {
+      setRootBranchHint(null);
+      return;
+    }
+
+    let cancelled = false;
+    void getRootBranch(projectRoot)
+      .then((branch) => {
+        if (cancelled) return;
+        const normalized = branch.trim();
+        setRootBranchHint(normalized && normalized !== 'HEAD' ? normalized : null);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setRootBranchHint(null);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authoritativeProjectRoot, worktreeMetadata?.projectDirectory]);
+
+  const [visibleChangePaths] = React.useState<string[]>([]);
+  const [isGitmojiPickerOpen, setIsGitmojiPickerOpen] = React.useState(false);
+  const actionPanelScrollRef = React.useRef<HTMLElement | null>(null);
+  const [syncActionIn, setSyncActionIn] = usePerRepository<Exclude<SyncAction, null>>();
+  const syncAction = syncActionIn(gitDirectory);
+  const [isStashesDialogOpen, setIsStashesDialogOpen] = React.useState(false);
+  const logMaxCountLocal = 25;
+  const [isSettingIdentity, setIsSettingIdentity] = React.useState(false);
+  const commitCelebration = useCommitCelebration();
+
+  const autoAppliedDefaultRef = React.useRef<Map<string, string>>(new Map());
+  const identityApplyCountRef = React.useRef(0);
+
+  const beginIdentityApply = React.useCallback(() => {
+    identityApplyCountRef.current += 1;
+    if (mountedRef.current) {
+      setIsSettingIdentity(true);
+    }
+  }, []);
+
+  const endIdentityApply = React.useCallback(() => {
+    identityApplyCountRef.current = Math.max(0, identityApplyCountRef.current - 1);
+    if (mountedRef.current && identityApplyCountRef.current === 0) {
+      setIsSettingIdentity(false);
+    }
+  }, []);
+
+  const handleViewChangeDiff = React.useCallback((path: string, staged: boolean) => {
+    if (panelDirectory && !isMobile) {
+      openContextDiff(panelDirectory, path, staged);
+      return;
+    }
+    navigateToDiff(path, staged);
+  }, [panelDirectory, isMobile, navigateToDiff, openContextDiff]);
+  const {
+    changeGroups, listing: repositoryListing, contentRevisionOf, diffStatsOf: workingDiffStatsOf, selectEntry: selectWorkingEntry,
+    revealEntry: revealWorkingEntry, activateRepository: selectHeaderRepository, describeResult, picksByHand, pickerRepositories, allRepositoryDirectories, showAllRepositories, setShowAllRepositories,
+    revertAll: handleRevertAll, revertDirectory: handleRevertDirectory, revertPaths, hasPendingIndexMutation: hasPendingIndexMutationIn,
+    activeName: activeRepositoryName, headerName: headerRepositoryName,
+  } = useGitPanelRepositories({
+    owner: repositoriesOwner, root: currentDirectory ?? null, visible: isActive,
+    onViewDiff: handleViewChangeDiff, setSelectedEntry: setSelectedWorkingEntry, onChoice: dropFocusRequest,
+  });
+  const [integrateRefreshKey, setIntegrateRefreshKey] = React.useState(0);
+  const hasPendingIndexMutation = hasPendingIndexMutationIn(gitDirectory);
+
+  const scrollActionPanelToBottom = React.useCallback(() => {
+    const scrollTarget = actionPanelScrollRef.current;
+    if (!scrollTarget) return;
+
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        scrollTarget.scrollTo({ top: scrollTarget.scrollHeight, behavior: 'smooth' });
+      });
+    });
+  }, []);
+
+  const repoRootForIntegrate = authoritativeProjectRoot || worktreeMetadata?.projectDirectory || null;
+  const sourceBranchForIntegrate = status?.current || null;
+  const shouldShowIntegrateCommits = React.useMemo(() => {
+    const tracking = status?.tracking;
+    if (!tracking) return true;
+    return tracking.startsWith('origin/');
+  }, [status?.tracking]);
+  const [historyBranchDivider, setHistoryBranchDivider] = React.useState<HistoryBranchDivider>(null);
+  const [gitmojiSearch, setGitmojiSearch] = React.useState('');
+
+  const [isUpdateBranchDialogOpen, setIsUpdateBranchDialogOpen] = React.useState(false);
+  const [isIntegrateCommitsDialogOpen, setIsIntegrateCommitsDialogOpen] = React.useState(false);
+  const [removingRemoteName, setRemovingRemoteName] = React.useState<string | null>(null);
+  const [branchOperation, setBranchOperation] = React.useState<BranchOperation>(null);
+  const [operationLogs, setOperationLogs] = React.useState<OperationLogEntry[]>([]);
+  const {
+    conflict, conflictDialogOpen, setConflictDialogOpen, showConflict, openConflictDialog, keepConflictRecord, clearConflictState,
+  } = useGitConflict({ directory: gitDirectory, sessionId: currentSessionId, status });
+  const [stashDialogOpen, setStashDialogOpen] = React.useState(false);
+  const [pendingDirtySwitchBranch, setPendingDirtySwitchBranch] = React.useState<string | null>(null);
+  const [stashRetry, setStashRetry] = React.useState<{ directory: string; operation: 'merge' | 'rebase'; branch: string; label: string }>({ directory: '', operation: 'merge', branch: '', label: '' });
+
+  const handleCopyCommitHash = React.useCallback((hash: string) => {
+    void copyTextToClipboard(hash).then((result) => {
+      if (result.ok) {
+        toast.success(t('gitView.toast.commitHashCopied'));
+        return;
+      }
+      toast.error(t('gitView.toast.copyFailed'));
+    });
+  }, [t]);
+
+  React.useEffect(() => {
+    if (!isActive) return;
+    loadProfiles();
+    loadGlobalIdentity();
+    loadDefaultGitIdentityId();
+  }, [isActive, loadProfiles, loadGlobalIdentity, loadDefaultGitIdentityId]);
+
+  const refreshRemotes = React.useCallback(async () => {
+    if (!gitDirectory || !git?.getRemotes || isGitRepo !== true) {
+      setRemotes([]);
+      return;
+    }
+    try {
+      const remoteList = await git.getRemotes(gitDirectory);
+      if (mountedRef.current) {
+        setRemotes(remoteList);
+      }
+    } catch {
+      if (mountedRef.current) {
+        setRemotes([]);
+      }
+    }
+  }, [gitDirectory, git, isGitRepo]);
+
+  React.useEffect(() => {
+    if (!isActive) return;
+    void refreshRemotes();
+  }, [isActive, refreshRemotes]);
+
+  React.useEffect(() => {
+    if (!isActive) return;
+    if (currentDirectory && gitDirectory) {
+      setActiveDirectory(currentDirectory);
+      void ensureAll(gitDirectory, git);
+    }
+  }, [isActive, currentDirectory, gitDirectory, setActiveDirectory, ensureAll, git]);
+
+  const refreshStatusAndBranches = React.useCallback(
+    async (showErrors = true, isCurrentVisit?: () => boolean) => {
+      if (!gitDirectory) return;
+
+      try {
+        await Promise.all([
+          fetchStatus(gitDirectory, git),
+          fetchBranches(gitDirectory, git),
+        ]);
+      } catch (err) {
+        if (showErrors && isCurrentVisit?.() !== false) {
+          const message =
+            err instanceof Error ? err.message : t('gitView.toast.refreshRepositoryFailed');
+          toast.error(message);
+        }
+      }
+    },
+    [gitDirectory, git, fetchStatus, fetchBranches, t]
+  );
+
+  const refreshLog = React.useCallback(async () => {
+    if (!gitDirectory) return;
+    await fetchLog(gitDirectory, git, logMaxCountLocal);
+  }, [gitDirectory, git, fetchLog, logMaxCountLocal]);
+
+  const refreshAfterGitAction = React.useCallback(async (onBackgroundSettled?: () => void, options?: { force?: boolean }) => {
+    if (!gitDirectory) return;
+    const background = Promise.allSettled([fetchBranches(gitDirectory, git), refreshLog()]);
+    if (onBackgroundSettled) void background.then(onBackgroundSettled);
+    await fetchStatus(gitDirectory, git, options?.force ? { force: true } : undefined).catch(() => undefined);
+  }, [gitDirectory, git, fetchBranches, fetchStatus, refreshLog]);
+
+  const refreshIdentity = React.useCallback(async () => {
+    if (!gitDirectory) return;
+    await fetchIdentity(gitDirectory, git);
+  }, [gitDirectory, git, fetchIdentity]);
+
+  React.useEffect(() => {
+    if (!isActive) return;
+    if (!gitDirectory) return;
+    if (!git?.hasLocalIdentity) return;
+    if (isGitRepo !== true) return;
+
+    const defaultId = typeof defaultGitIdentityId === 'string' ? defaultGitIdentityId.trim() : '';
+    if (!defaultId || defaultId === 'global') return;
+
+    const runtimeKey = getRuntimeKey();
+    const attemptKey = JSON.stringify([runtimeKey, gitDirectory]);
+    const previousAttempt = autoAppliedDefaultRef.current.get(attemptKey);
+    if (previousAttempt === defaultId) return;
+
+    let cancelled = false;
+    let started = false;
+
+    const run = async () => {
+      try {
+        const hasLocal = await git.hasLocalIdentity?.(gitDirectory);
+        if (cancelled || getRuntimeKey() !== runtimeKey) return;
+        if (hasLocal === true) return;
+
+        if (git.setGitIdentity) {
+          beginIdentityApply();
+          started = true;
+          await git.setGitIdentity(gitDirectory, defaultId);
+          if (cancelled || getRuntimeKey() !== runtimeKey) return;
+          autoAppliedDefaultRef.current.set(attemptKey, defaultId);
+        }
+        await refreshIdentity();
+      } catch (error) {
+        if (!cancelled && getRuntimeKey() === runtimeKey) {
+          console.warn('Failed to auto-apply default git identity:', error);
+        }
+      } finally {
+        if (started) endIdentityApply();
+      }
+    };
+
+    void run();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isActive, beginIdentityApply, gitDirectory, defaultGitIdentityId, endIdentityApply, git, isGitRepo, refreshIdentity]);
+
+  const activeRepositoryFiles = repositoriesOwner.active?.directory === gitDirectory ? repositoriesOwner.active.files : status?.files;
+  const changeEntries = React.useMemo(() => (
+    [...(activeRepositoryFiles ?? [])].sort((a, b) => a.path.localeCompare(b.path))
+  ), [activeRepositoryFiles]);
+
+  const stagedChangeEntries = React.useMemo(
+    () => changeEntries.filter(isStagedStatusFile),
+    [changeEntries]
+  );
+
+  React.useEffect(() => {
+    if (!isActive || !gitDirectory || changeEntries.length === 0) {
+      return;
+    }
+
+    const orderedPaths: string[] = [];
+    const seen = new Set<string>();
+
+    const pushPath = (path: string) => {
+      if (!path || seen.has(path)) {
+        return;
+      }
+      seen.add(path);
+      orderedPaths.push(path);
+    };
+
+    stagedChangeEntries.forEach((entry) => pushPath(entry.path));
+    visibleChangePaths.forEach(pushPath);
+    changeEntries.slice(0, GIT_DIFF_PRIORITY_BASELINE_LIMIT).forEach((entry) => pushPath(entry.path));
+
+    if (orderedPaths.length === 0) {
+      return;
+    }
+
+    const timeoutId = window.setTimeout(() => {
+      void prefetchDiffs(gitDirectory, git, orderedPaths, { maxFiles: GIT_DIFF_PRIORITY_PREFETCH_LIMIT });
+    }, 120);
+
+    return () => {
+      window.clearTimeout(timeoutId);
+    };
+  }, [isActive, changeEntries, gitDirectory, git, prefetchDiffs, stagedChangeEntries, visibleChangePaths]);
+
+  const handleSyncAction = async (action: Exclude<SyncAction, null>, remote?: GitRemote, forceChoose = false) => {
+    if (!gitDirectory) return;
+    const recovery = operationRecovery.start();
+    if (!recovery) return;
+    setSyncActionIn(gitDirectory, action);
+    const named = (message: string) => describeResult(gitDirectory, message);
+    const actionLabel = t(action === 'fetch' ? 'gitView.sync.fetch' : action === 'pull' ? 'gitView.sync.pull' : action === 'publish' ? 'gitView.publish.title' : 'gitView.sync.syncChanges');
+    let syncOutcome: GitSyncOutcome | null = null;
+
+    try {
+      if (action === 'sync' || action === 'publish') {
+        const execute = await publishChooser.prepare(action === 'publish' ? 'push' : 'sync', { forceChoose, onOperation: recovery.onOperation });
+        syncOutcome = describeGitSyncOutcome(await execute());
+      } else if (remote && status) {
+        await runBoundGitNetworkOperation({
+          action, directory: gitDirectory, remoteName: remote.name, status, sourceControl, git, onOperation: recovery.onOperation,
+        });
+      } else {
+        throw new BoundGitNetworkOperationError('tracking-required');
+      }
+
+      if (!recovery.sameRuntime()) return;
+      if (action === 'fetch' && remote) {
+        toast.success(named(t('gitView.toast.fetchedFromRemote', { name: remote.name })));
+      } else if (action === 'pull' && remote) {
+        toast.success(named(t('gitView.toast.pulledFromRemote', { name: remote.name })));
+      } else if (action === 'sync') {
+        toast.success(named(syncOutcome?.kind === 'up-to-date'
+          ? t('gitView.toast.alreadyUpToDate')
+          : syncOutcome?.kind === 'pulled'
+            ? t('gitView.toast.pulledFromRemote', { name: syncOutcome.remoteName })
+            : syncOutcome?.kind === 'pushed'
+              ? t('gitView.toast.pushedToUpstream', { name: syncOutcome.remoteName })
+              : t('gitView.toast.syncedChanges')));
+      } else if (action === 'publish') {
+        toast.success(named(t('gitView.publish.succeeded')));
+      }
+
+      await refreshAfterGitAction();
+    } catch (err) {
+      if (err instanceof GitOperationResultError || err instanceof PendingGitOperationError) {
+        if (err instanceof GitOperationResultError && err.read.availability === 'available') {
+          toast.error(named(t('gitView.toast.syncActionFailed', { action: actionLabel })), { description: err.message || undefined });
+        }
+        if (recovery.sameRuntime()) await refreshAfterGitAction();
+        if (recovery.isCurrent() && err instanceof GitOperationResultError && err.read.availability === 'available'
+          && err.read.operation.state === 'conflicted' && err.read.operation.error.code === 'CONFLICT') {
+          const afterConflict = await git.getGitStatus(gitDirectory).catch(() => null);
+          const files = (afterConflict?.files ?? []).filter(isConflictedStatusFile).map((file) => file.path);
+          if (files.length > 0) openConflictDialog(files, 'merge');
+        }
+        return;
+      }
+      if (err instanceof BoundGitNetworkOperationError && err.code === 'stale-runtime') return;
+      if (err instanceof BoundGitNetworkOperationError && publishChooser.errorMessage(err)) {
+        toast.info(named(publishChooser.errorMessage(err) ?? ''));
+        await refreshAfterGitAction();
+        return;
+      }
+      await refreshAfterGitAction();
+      const message =
+        err instanceof BoundGitNetworkOperationError
+          ? err.code === 'contributor-publish-cancelled-after-update'
+            ? t('gitView.toast.contributorPublishCancelledAfterUpdate')
+            : err.code === 'contributor-publish-cancelled'
+              ? t('gitView.toast.contributorPublishCancelled')
+              : t('gitView.toast.syncActionFailed', { action: actionLabel })
+          : err instanceof Error
+          ? gitRequestErrorMessage(err, t)
+          : t('gitView.toast.syncActionFailed', { action: actionLabel });
+      toast.error(named(message));
+    } finally {
+      recovery.finish();
+      setSyncActionIn(gitDirectory, null);
+    }
+  };
+
+  const handleRemoveRemote = React.useCallback(async (remote: GitRemote) => {
+    if (!gitDirectory) return;
+
+    const remoteName = remote.name.trim();
+    if (!remoteName) {
+      toast.error(t('gitView.toast.remoteNameRequired'));
+      return;
+    }
+    if (remoteName === 'origin') {
+      toast.error(t('gitView.toast.cannotRemoveOriginRemote'));
+      return;
+    }
+
+    setRemovingRemoteName(remoteName);
+    const { inVisit } = captureGitActionRuntime(gitDirectory, git);
+    try {
+      await inVisit(git.removeRemote(gitDirectory, { remote: remoteName }));
+      toast.success(t('gitView.toast.removedRemote', { name: remoteName }));
+      await Promise.all([
+        refreshStatusAndBranches(false),
+        refreshRemotes(),
+      ]);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : `Failed to remove ${remoteName}`;
+      toast.error(message);
+    } finally {
+      setRemovingRemoteName(null);
+    }
+  }, [gitDirectory, git, refreshRemotes, refreshStatusAndBranches, t]);
+
+  const subjectWithGitmoji = React.useCallback((subject: string): string => {
+    const match = subject && settingsGitmojiEnabled && gitmojiEmojis.length > 0 ? matchGitmojiFromSubject(subject, gitmojiEmojis) : null;
+    return match && !subject.startsWith(match.code) && !subject.startsWith(match.emoji) ? `${match.code} ${subject}` : subject;
+  }, [gitmojiEmojis, settingsGitmojiEnabled]);
+  const {
+    commitMessage, setCommitMessage, generatedHighlights, clearGeneratedHighlights, commitAction, isGeneratingMessage,
+    commit: handleCommit, generate: handleGenerateCommitMessage,
+  } = useCommitBox({
+    directory: gitDirectory,
+    stagedPaths: stagedChangeEntries.map((file) => file.path),
+    logMaxCount: logMaxCountLocal,
+    recovery: operationRecovery,
+    publish: publishChooser,
+    celebration: commitCelebration,
+    subjectFor: subjectWithGitmoji,
+    describeResult,
+    setPublishing: (directory, publishing) => setSyncActionIn(directory, publishing ? 'publish' : null),
+    onCommitted: () => setIntegrateRefreshKey((v) => v + 1),
+    onGenerated: scrollActionPanelToBottom,
+  });
+
+  const handleCreateBranch = async (branchName: string) => {
+    if (!gitDirectory || !status) return;
+
+    const blockingReasons = getMutationBlockingReasons(worktreeAttachment);
+    if (blockingReasons.length > 0) {
+      toast.error(t('gitView.toast.cannotCreateBranch', { reason: formatGitMutationBlockingReason(blockingReasons[0]) }));
+      return;
+    }
+
+    const checkoutBase = status.current ?? null;
+    const { inVisit } = captureGitActionRuntime(gitDirectory, git);
+
+    try {
+      await inVisit(git.createBranch(gitDirectory, branchName, checkoutBase ?? 'HEAD'));
+      toast.success(t('gitView.toast.createdBranch', { name: branchName }));
+
+      if (!git.checkoutBranch) throw new Error('Branch checkout is unavailable on this runtime');
+      await inVisit(git.checkoutBranch(gitDirectory, branchName));
+
+      await inVisit(refreshStatusAndBranches());
+      await refreshLog();
+    } catch (err) {
+      if (err instanceof BoundGitNetworkOperationError && err.code === 'stale-runtime') return;
+      const message = err instanceof Error ? err.message : t('gitView.toast.createBranchFailed');
+      toast.error(message);
+      throw err;
+    }
+  };
+
+  const handleRenameBranch = async (oldName: string, newName: string) => {
+    if (!gitDirectory) return;
+
+    const blockingReasons = getMutationBlockingReasons(worktreeAttachment);
+    if (blockingReasons.length > 0) {
+      toast.error(t('gitView.toast.cannotRenameBranch', { reason: formatGitMutationBlockingReason(blockingReasons[0]) }));
+      return;
+    }
+
+    const { inVisit } = captureGitActionRuntime(gitDirectory, git);
+    try {
+      await inVisit(git.renameBranch(gitDirectory, oldName, newName));
+      toast.success(t('gitView.toast.renamedBranch', { oldName, newName }));
+      await inVisit(refreshStatusAndBranches());
+      await refreshLog();
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : t('gitView.toast.renameBranchFailed', { oldName, newName });
+      toast.error(message);
+    }
+  };
+
+  const handleCheckoutBranch = async (branch: string) => {
+    if (!gitDirectory) return;
+
+    const blockingReasons = getMutationBlockingReasons(worktreeAttachment);
+    if (blockingReasons.length > 0) {
+      toast.error(t('gitView.toast.cannotCheckout', { reason: formatGitMutationBlockingReason(blockingReasons[0]) }));
+      return;
+    }
+
+    const normalized = branch.replace(/^remotes\//, '');
+
+    if (status?.current === normalized) {
+      return;
+    }
+
+    if ((status?.files?.length ?? 0) > 0) {
+      setPendingDirtySwitchBranch(normalized);
+      return;
+    }
+
+    await performCheckout(normalized);
+  };
+
+  const performCheckout = async (branch: string, isCurrentVisit = captureRuntimeInstance()) => {
+    if (!gitDirectory) return;
+    await checkoutAndReport(gitDirectory, branch, {
+      git,
+      toast,
+      t,
+      isCurrentVisit,
+      refresh: async (checkedOut) => {
+        if (!checkedOut) {
+          void fetchBranches(gitDirectory, git);
+          return;
+        }
+        await refreshStatusAndBranches(true, isCurrentVisit);
+        if (isCurrentVisit()) await refreshLog();
+      },
+    });
+  };
+
+  const handleApplyIdentity = async (profile: GitIdentityProfile) => {
+    if (!gitDirectory) return;
+    const runtimeKey = getRuntimeKey();
+    beginIdentityApply();
+
+    try {
+      const outcome = await applyIdentityToRepository(
+        { directory: gitDirectory, identity: profile, remoteName: bindingRemoteName || null },
+        { git, sourceControl },
+      );
+      if (getRuntimeKey() !== runtimeKey) return;
+      if (outcome.status === 'failed') toast.error(t('gitView.toast.applyIdentityFailed'));
+      else toast.success(t('gitView.toast.appliedIdentity', { name: identityDisplayName(profile, t) }));
+      await refreshIdentity();
+    } catch (err) {
+      if (getRuntimeKey() !== runtimeKey) return;
+      const message = err instanceof Error ? err.message : t('gitView.toast.applyIdentityFailed');
+      toast.error(message);
+    } finally {
+      endIdentityApply();
+    }
+  };
+
+  const localBranches = React.useMemo(() => {
+    if (!branches?.all) return [];
+    return branches.all
+      .filter((branchName: string) => !branchName.startsWith('remotes/'))
+      .sort();
+  }, [branches]);
+
+  const remoteBranches = React.useMemo(() => {
+    if (!branches?.all) return [];
+    return branches.all
+      .filter((branchName: string) => branchName.startsWith('remotes/'))
+      .map((branchName: string) => branchName.replace(/^remotes\//, ''))
+      .sort();
+  }, [branches]);
+
+
+  const branchIntegrationRemoteBranches = React.useMemo<BranchIntegrationRemoteBranch[]>(() => {
+    return createRemoteBranchIntegrationTargets(remotes.map((remote) => remote.name), remoteBranches);
+  }, [remotes, remoteBranches]);
+
+  const currentBranch = status?.current ?? null;
+
+  const defaultBranch = React.useMemo(() => {
+    const primaryRemote = binding.contexts[0]?.primaryRemote;
+    return primaryRemote ? branches?.defaultBranches?.[primaryRemote] : undefined;
+  }, [binding.contexts, branches]);
+
+  const derivedBaseBranch = React.useMemo(() => deriveBaseBranch({
+    remoteNames: new Set(binding.contexts[0]?.primaryRemote ? [binding.contexts[0].primaryRemote] : []),
+    knownRemoteNames: new Set(binding.read?.repository.remotes.map((remote) => remote.name) ?? []),
+    localBranches,
+    worktreeCreatedFromBranch: worktreeMetadata?.createdFromBranch,
+    rootBranchHint,
+    defaultBranch,
+    headBranch: currentBranch,
+    fallbackToConventional: false,
+  }), [
+    currentBranch,
+    defaultBranch,
+    binding.contexts,
+    localBranches,
+    binding.read,
+    rootBranchHint,
+    worktreeMetadata?.createdFromBranch,
+  ]);
+  const baseBranch = useBranchPullRequestBase(gitDirectory ?? null, currentBranch, isActive, binding, branches, derivedBaseBranch);
+  const defaultTargetBranch = baseBranch || currentBranch || 'HEAD';
+  useBranchPullRequestRequest(isActive ? gitDirectory ?? null : null, isActive ? currentBranch : null, binding);
+
+  const updateTargetBranch = React.useMemo(() => {
+    const primaryRemote = binding.contexts[0]?.primaryRemote;
+    const remoteCandidate = primaryRemote ? `${primaryRemote}/${baseBranch}` : null;
+    return remoteCandidate && remoteBranches.includes(remoteCandidate) ? remoteCandidate : baseBranch;
+  }, [baseBranch, binding.contexts, remoteBranches]);
+
+  const connectedAccountIds = useConnectedAccountIds();
+  const availableIdentities = React.useMemo(
+    () => offeredAuthors(profiles, globalIdentity, connectedAccountIds),
+    [profiles, globalIdentity, connectedAccountIds],
+  );
+
+  const boundAccountId = binding.read
+    ? binding.read.binding?.providers.find((provider) => provider.readiness === 'ready')?.accountId ?? null
+    : undefined;
+  const activeIdentityProfile = React.useMemo(
+    () => activeAuthor(profiles, globalIdentity, currentIdentity, boundAccountId),
+    [boundAccountId, currentIdentity, profiles, globalIdentity],
+  );
+
+  const stagedCount = stagedChangeEntries.length;
+  const isBusy = isLoading || syncAction !== null || commitAction !== null;
+  const canShowIntegrateCommitsSection = Boolean(
+    worktreeMetadata && repoRootForIntegrate && sourceBranchForIntegrate && shouldShowIntegrateCommits
+  );
+  const canShowBranchWorkflows = Boolean(currentBranch);
+  const integrateConflicts = useIntegrateConflicts(gitDirectory, isGitRepo === true);
+  const integrateCommitsProps =
+    canShowIntegrateCommitsSection && repoRootForIntegrate && sourceBranchForIntegrate && worktreeMetadata
+      ? {
+          repoRoot: repoRootForIntegrate,
+          sourceBranch: sourceBranchForIntegrate,
+          worktreeMetadata,
+        }
+      : null;
+
+  React.useEffect(() => {
+    if (!gitDirectory || !git || !log?.all?.length || !currentBranch || !baseBranch || currentBranch === baseBranch) {
+      setHistoryBranchDivider(null);
+      return;
+    }
+
+    let cancelled = false;
+
+    const resolveBranchDivider = async () => {
+      try {
+        if (!git.getGitLog) return;
+        const branchOnlyLog = await git.getGitLog(gitDirectory, {
+          from: baseBranch,
+          to: 'HEAD',
+          maxCount: logMaxCountLocal,
+        });
+
+        if (cancelled) {
+          return;
+        }
+
+        const branchHashes = new Set(
+          (branchOnlyLog?.all ?? [])
+            .map((entry) => entry.hash)
+            .filter((hash) => typeof hash === 'string' && hash.length > 0)
+        );
+
+        if (branchHashes.size === 0) {
+          setHistoryBranchDivider(null);
+          return;
+        }
+
+        const firstBase = log.all.find((entry) => !branchHashes.has(entry.hash));
+        if (!firstBase) {
+          setHistoryBranchDivider(null);
+          return;
+        }
+
+        setHistoryBranchDivider({
+          firstBaseHash: firstBase.hash,
+          branchName: currentBranch,
+          baseName: baseBranch,
+          direction: 'up',
+        });
+      } catch {
+        if (!cancelled) {
+          setHistoryBranchDivider(null);
+        }
+      }
+    };
+
+    void resolveBranchDivider();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [baseBranch, currentBranch, gitDirectory, git, log, logMaxCountLocal]);
+
+
+  const openStashes = React.useCallback(() => setIsStashesDialogOpen(true), []);
+
+  const handleInsertHighlights = React.useCallback((sourceHighlights: string[]) => {
+    if (sourceHighlights.length === 0) return;
+    const normalizedHighlights = sourceHighlights
+      .map((text) => text.trim())
+      .filter(Boolean);
+    if (normalizedHighlights.length === 0) {
+      clearGeneratedHighlights();
+      return;
+    }
+    setCommitMessage((current) => {
+      const base = current.trim();
+      const separator = base.length > 0 ? '\n\n' : '';
+      return `${base}${separator}${normalizedHighlights.join('\n')}`.trim();
+    });
+    clearGeneratedHighlights();
+  }, [clearGeneratedHighlights, setCommitMessage]);
+
+  const handleSelectGitmoji = React.useCallback((emoji: string, code: string) => {
+    const token = code || emoji;
+    setCommitMessage((current) => {
+      const trimmed = current.trimStart();
+      if (trimmed.startsWith(emoji) || (code && trimmed.startsWith(code))) {
+        return current;
+      }
+      const prefix = token.endsWith(' ') ? token : `${token} `;
+      return `${prefix}${current}`.trimStart();
+    });
+    setGitmojiSearch('');
+    setIsGitmojiPickerOpen(false);
+  }, [setCommitMessage]);
+
+
+
+  const isUncommittedChangesError = React.useCallback((error: unknown): boolean => {
+    const message = error instanceof Error ? error.message.toLowerCase() : '';
+    return (
+      message.includes('uncommitted changes') ||
+      message.includes('local changes') ||
+      message.includes('your local changes would be overwritten') ||
+      message.includes('please commit your changes or stash them') ||
+      message.includes('cannot rebase: you have unstaged changes') ||
+      message.includes('error: cannot pull with rebase')
+    );
+  }, []);
+
+  const addOperationLog = React.useCallback((message: string, status: OperationLogEntry['status']) => {
+    setOperationLogs(prev => [...prev, { message, status, timestamp: Date.now() }]);
+  }, []);
+
+  const updateLastLog = React.useCallback((status: OperationLogEntry['status'], message?: string) => {
+    setOperationLogs(prev => {
+      if (prev.length === 0) return prev;
+      const updated = [...prev];
+      updated[updated.length - 1] = {
+        ...updated[updated.length - 1],
+        status,
+        ...(message ? { message } : {}),
+      };
+      return updated;
+    });
+  }, []);
+
+  const resetOperationLogs = React.useCallback(() => {
+    setOperationLogs([]);
+  }, []);
+
+  const handleOperationComplete = React.useCallback(() => {
+    setOperationLogs([]);
+    setBranchOperation(null);
+  }, []);
+
+  const handleBranchIntegration = React.useCallback(
+    async (operation: Exclude<BranchOperation, null>, target: BranchIntegrationTarget) => {
+      if (!gitDirectory) return;
+      const recovery = target.kind === 'remote' ? operationRecovery.start() : null;
+      if (target.kind === 'remote' && !recovery) return;
+      const { inVisit, isCurrentVisit } = captureGitActionRuntime(gitDirectory, git);
+      setBranchOperation(operation);
+      resetOperationLogs();
+
+      const currentBranch = status?.current;
+      let integrationRef = target.branch;
+
+      try {
+        integrationRef = await resolveBranchIntegrationRef({
+          directory: gitDirectory,
+          git,
+          target,
+          runPlannedFetch: async (remoteTarget) => {
+            addOperationLog(`Fetching ${remoteTarget.label}...`, 'running');
+            if (!status || !recovery) throw new BoundGitNetworkOperationError('branch-required');
+            await runBoundGitNetworkOperation({
+              action: 'fetch',
+              directory: gitDirectory,
+              fetchTarget: {
+                remoteName: remoteTarget.remote,
+                sourceRef: remoteTarget.sourceRef,
+                destinationRef: remoteTarget.destinationRef,
+              },
+              remoteName: remoteTarget.remote,
+              status,
+              sourceControl,
+              git,
+              onOperation: recovery.onOperation,
+              isCurrentVisit,
+            });
+            if (!recovery.isCurrent()) throw new BoundGitNetworkOperationError('stale-runtime');
+            updateLastLog('done', `Fetched ${remoteTarget.label}`);
+          },
+        });
+        if (recovery && !recovery.isCurrent()) throw new BoundGitNetworkOperationError('stale-runtime');
+
+        if (operation === 'merge') {
+          addOperationLog(`Merging ${target.label} into ${currentBranch}...`, 'running');
+          if (!git.merge) throw new Error('Git merge is unavailable on this runtime');
+          const result = await inVisit(git.merge(gitDirectory, { branch: integrationRef }).then(keepConflictRecord(gitDirectory, 'merge')));
+
+          if (result.conflict) {
+            updateLastLog('error', 'Merge conflicts detected');
+            openConflictDialog(result.conflictFiles ?? [], 'merge');
+          } else {
+            updateLastLog('done', `Merged ${target.label} into ${currentBranch}`);
+            addOperationLog('Refreshing repository status...', 'running');
+            await inVisit(refreshStatusAndBranches());
+            await refreshLog();
+            updateLastLog('done', 'Repository status updated');
+          }
+        } else {
+          addOperationLog(`Rebasing ${currentBranch} onto ${target.label}...`, 'running');
+          if (!git.rebase) throw new Error('Git rebase is unavailable on this runtime');
+          const result = await inVisit(git.rebase(gitDirectory, { onto: integrationRef }).then(keepConflictRecord(gitDirectory, 'rebase')));
+
+          if (result.conflict) {
+            updateLastLog('error', 'Rebase conflicts detected');
+            openConflictDialog(result.conflictFiles ?? [], 'rebase');
+          } else {
+            updateLastLog('done', `Rebased ${currentBranch} onto ${target.label}`);
+            addOperationLog('Refreshing repository status...', 'running');
+            await inVisit(refreshStatusAndBranches());
+            await refreshLog();
+            updateLastLog('done', 'Repository status updated');
+          }
+        }
+      } catch (err) {
+        if (isUncommittedChangesError(err)) {
+          updateLastLog('error', 'Uncommitted changes detected');
+          setStashRetry({ directory: gitDirectory, operation, branch: integrationRef, label: target.label });
+          setStashDialogOpen(true);
+        } else {
+          const message = err instanceof BoundGitNetworkOperationError
+            ? t('gitView.toast.syncActionFailed', { action: t('gitView.sync.fetch') })
+            : err instanceof Error
+              ? err.message
+              : operation === 'merge'
+                ? `Failed to merge ${target.label}`
+                : `Failed to rebase onto ${target.label}`;
+          updateLastLog('error', message);
+        }
+      } finally {
+        recovery?.finish();
+      }
+    },
+    [gitDirectory, git, sourceControl, status, operationRecovery, refreshStatusAndBranches, refreshLog, isUncommittedChangesError, openConflictDialog, keepConflictRecord, addOperationLog, updateLastLog, resetOperationLogs, t]
+  );
+
+  const handleMerge = React.useCallback(
+    (target: BranchIntegrationTarget) => {
+      void handleBranchIntegration('merge', target);
+    },
+    [handleBranchIntegration]
+  );
+
+  const handleRebase = React.useCallback(
+    (target: BranchIntegrationTarget) => {
+      void handleBranchIntegration('rebase', target);
+    },
+    [handleBranchIntegration]
+  );
+
+  const handleAbortConflict = React.useCallback(async () => {
+    const { directory, operation } = conflict;
+    if (!directory) return;
+    const { inVisit } = captureGitActionRuntime(directory, git);
+    try {
+      const abort = operation === 'merge' ? git.abortMerge : git.abortRebase;
+      if (!abort) throw new Error(`Git abort ${operation} is unavailable on this runtime`);
+      await inVisit(abort(directory).then(() => clearConflictState(directory)));
+      toast.success(t(operation === 'merge' ? 'gitView.toast.mergeAborted' : 'gitView.toast.rebaseAborted'));
+      await inVisit(Promise.all([fetchStatus(directory, git), fetchBranches(directory, git)]));
+      await fetchLog(directory, git, logMaxCountLocal);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : `Failed to abort ${operation}`;
+      toast.error(message);
+    }
+  }, [conflict, git, fetchStatus, fetchBranches, fetchLog, logMaxCountLocal, clearConflictState, t]);
+
+  const conflictCount = React.useMemo(
+    () => (status?.files ?? []).filter(isConflictedStatusFile).length,
+    [status?.files]
+  );
+
+  const handleContinueOperation = React.useCallback(async () => {
+    if (!gitDirectory) return;
+    const { inVisit } = captureGitActionRuntime(gitDirectory, git);
+
+    try {
+      const isMerge = !!status?.mergeInProgress?.head;
+      const isRebase = !!(status?.rebaseInProgress?.headName || status?.rebaseInProgress?.onto);
+
+      if (isMerge) {
+        const result = git.continueMerge
+          ? await inVisit(git.continueMerge(gitDirectory).then(keepConflictRecord(gitDirectory, 'merge')))
+          : null;
+        if (result?.conflict) {
+          openConflictDialog(result.conflictFiles ?? [], 'merge');
+          toast.error(t('gitView.toast.mergeConflictsDetected'));
+        } else if (result) {
+          toast.success(t('gitView.toast.mergeCompleted'));
+          await inVisit(refreshStatusAndBranches());
+          await refreshLog();
+        }
+      } else if (isRebase) {
+        const result = git.continueRebase
+          ? await inVisit(git.continueRebase(gitDirectory).then(keepConflictRecord(gitDirectory, 'rebase')))
+          : null;
+        if (result?.conflict) {
+          openConflictDialog(result.conflictFiles ?? [], 'rebase');
+          toast.error(t('gitView.toast.rebaseConflictsDetected'));
+        } else if (result) {
+          toast.success(t('gitView.toast.rebaseStepCompleted'));
+          await inVisit(refreshStatusAndBranches());
+          await refreshLog();
+        }
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : t('gitView.toast.continueOperationFailed');
+      toast.error(message);
+    }
+  }, [gitDirectory, git, status, refreshStatusAndBranches, refreshLog, openConflictDialog, keepConflictRecord, t]);
+
+  const handleAbortOperation = React.useCallback(async () => {
+    if (!gitDirectory) return;
+    const { inVisit } = captureGitActionRuntime(gitDirectory, git);
+
+    try {
+      const isMerge = !!status?.mergeInProgress?.head;
+      const abort = isMerge ? git.abortMerge : git.abortRebase;
+      if (!abort) throw new Error(`Git abort ${isMerge ? 'merge' : 'rebase'} is unavailable on this runtime`);
+      await inVisit(abort(gitDirectory).then(() => clearConflictState(gitDirectory)));
+      toast.success(t(isMerge ? 'gitView.toast.mergeAborted' : 'gitView.toast.rebaseAborted'));
+      await inVisit(refreshStatusAndBranches());
+      await refreshLog();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : t('gitView.toast.abortOperationFailed');
+      toast.error(message);
+    }
+  }, [gitDirectory, git, status, refreshStatusAndBranches, refreshLog, clearConflictState, t]);
+
+  const handleResolveWithAIFromBanner = React.useCallback(() => {
+    if (!gitDirectory) return;
+
+    const isMerge = !!status?.mergeInProgress?.head;
+    const operation = isMerge ? 'merge' : 'rebase';
+
+    const filesWithConflicts = (status?.files ?? []).filter(isConflictedStatusFile).map((f) => f.path);
+
+    showConflict((held) => ({ directory: gitDirectory, files: filesWithConflicts.length > 0 || held.directory !== gitDirectory ? filesWithConflicts : held.files, operation }));
+  }, [gitDirectory, status, showConflict]);
+
+  const handleStashAndRetry = React.useCallback(
+    async (restoreAfter: boolean) => {
+      const { directory, operation, branch } = stashRetry;
+      if (!directory) return;
+      const held = useGitStore.getState().directories.get(directory)?.status;
+      const currentBranch = held?.current;
+      const branchLabel = stashRetry.label || branch;
+      const hadStagedChanges = (held?.files ?? []).some(isStagedStatusFile);
+      const { inVisit } = captureGitActionRuntime(directory, git);
+      const retry = createRetryStash(git, directory, operation, branchLabel, inVisit);
+      let stash: RetryStash;
+      try {
+        stash = await retry.push(restoreAfter);
+        if (hadStagedChanges) bumpIndexRevision(directory);
+      } catch (stashErr) {
+        toast.error(stashErr instanceof Error ? stashErr.message : 'Failed to stash changes');
+        if (await retry.mayHaveStashed()) toast.info(t('gitView.toast.restoreStashManually'));
+        return;
+      }
+
+      let operationSucceeded = false;
+      let restoreAttempted = false;
+      const restoreStash = async (hash: string) => {
+        restoreAttempted = true;
+        try {
+          const drop = await retry.restore(hash);
+          if (drop.dropped) return true;
+          toast.warning(t('gitView.toast.stashedRestored'), {
+            description: drop.error instanceof Error ? drop.error.message : t('gitView.stashes.toast.dropFailed'),
+          });
+        } catch (applyErr) {
+          toast.error(applyErr instanceof Error ? applyErr.message : t('gitView.toast.restoreStashFailed'));
+        } finally {
+          bumpIndexRevision(directory);
+        }
+        return false;
+      };
+
+      try {
+        if (operation === 'merge') {
+          if (!git.merge) throw new Error('Git merge is unavailable on this runtime');
+          const result = await inVisit(git.merge(directory, { branch }));
+          if (result.conflict) {
+            showConflict({ directory, files: result.conflictFiles ?? [], operation: 'merge' });
+          } else {
+            operationSucceeded = true;
+            toast.success(t('gitView.toast.mergedIntoBranch', { branch: branchLabel, currentBranch: currentBranch || '' }));
+          }
+        } else {
+          if (!git.rebase) throw new Error('Git rebase is unavailable on this runtime');
+          const result = await inVisit(git.rebase(directory, { onto: branch }));
+          if (result.conflict) {
+            showConflict({ directory, files: result.conflictFiles ?? [], operation: 'rebase' });
+          } else {
+            operationSucceeded = true;
+            toast.success(t('gitView.toast.rebasedOntoBranch', { currentBranch: currentBranch || '', branch: branchLabel }));
+          }
+        }
+
+        if (restoreAfter && operationSucceeded && stash.pending && stash.hash && await restoreStash(stash.hash)) {
+          toast.success(t('gitView.toast.stashedRestored'));
+        }
+
+        await inVisit(Promise.all([fetchStatus(directory, git), fetchBranches(directory, git)]));
+        await fetchLog(directory, git, logMaxCountLocal);
+      } catch (err) {
+        if (restoreAfter && !restoreAttempted && stash.pending && stash.hash) await restoreStash(stash.hash);
+        throw err;
+      } finally {
+        if (restoreAfter && !restoreAttempted && stash.pending) toast.info(t('gitView.toast.restoreStashManually'));
+      }
+    },
+    [bumpIndexRevision, git, stashRetry, showConflict, fetchStatus, fetchBranches, fetchLog, logMaxCountLocal, t]
+  );
+
+  const handleCommitActionSuccess = React.useCallback(() => {
+    if (gitDirectory) {
+      fetchStatus(gitDirectory, git);
+      fetchBranches(gitDirectory, git);
+      fetchLog(gitDirectory, git, logMaxCountLocal);
+    }
+  }, [gitDirectory, fetchStatus, fetchBranches, fetchLog, logMaxCountLocal, git]);
+
+  const handleCommitConflict = React.useCallback((result: CommitConflictResult) => {
+    if (!result.conflict) return;
+
+    if (result.operation === 'cherry-pick' || result.operation === 'revert') {
+      toast.error(t('gitView.history.actions.conflictToastTitle'), {
+        description: t('gitView.history.actions.conflictToastDescription', {
+          files: result.conflictFiles?.join(', ') ?? 'unknown files',
+        }),
+      });
+      if (gitDirectory) {
+        fetchStatus(gitDirectory, git);
+        fetchBranches(gitDirectory, git);
+        fetchLog(gitDirectory, git, logMaxCountLocal);
+      }
+      return;
+    }
+
+    openConflictDialog(result.conflictFiles ?? [], result.operation);
+  }, [t, openConflictDialog, gitDirectory, fetchStatus, fetchBranches, fetchLog, logMaxCountLocal, git]);
+
+  const handleToggleExpandAllWorking = React.useCallback(() => {
+    if (expandedWorkingKeys.size > 0) {
+      setExpandedWorkingKeys(new Set());
+      return;
+    }
+    setExpandedWorkingKeys(new Set(changeGroups.flatMap((group) => group.entries.map((file) => workingEntryKey(entryOf(group, file.path))))));
+  }, [changeGroups, expandedWorkingKeys.size, setExpandedWorkingKeys]);
+
+  const openWorkingWalkthrough = React.useCallback(() => {
+    const directory = gitDirectory ?? currentDirectory ?? '';
+    if (!directory) return;
+    const target: WalkthroughTarget = {
+      source: { kind: 'working-tree', scope: 'all' },
+    };
+    requestWalkthroughTarget(directory, target);
+    openContextPanelTab(panelDirectory ?? directory, { mode: 'walkthrough', targetDirectory: null });
+  }, [currentDirectory, gitDirectory, openContextPanelTab, panelDirectory, requestWalkthroughTarget]);
+
+  const activateRepository = repositoriesOwner.activate;
+  const handleOpenWorkingFileInEditor = React.useCallback((repository: string, filePath: string, diffData: DiffData | null, staged: boolean) => {
+    activateRepository(repository);
+    void openEditorAtWorking(filePath, diffData, staged, repository);
+  }, [activateRepository, openEditorAtWorking]);
+
+  const effectiveDiffLayout: 'inline' | 'side-by-side' = diffLayoutPreference === 'side-by-side' ? 'side-by-side' : 'inline';
+  const totalWorkingFileCount = changeEntries.length;
+  const hasWorkingChanges = totalWorkingFileCount > 0;
+  const showWorkingReviewAction = hasWorkingChanges && Boolean(currentSessionId) && !isMobile && !isVSCodeRuntime();
+  const showWorkingWalkthroughAction = hasWorkingChanges && !isMobile && !isVSCodeRuntime();
+
+  const { scopeControl: workingScopeControl, trailingControls: workingTrailingControls } = useWorkingHeaderControls({
+    workingCount: totalWorkingFileCount, stagedCount, turnCount: lastTurnCount, showBranchOption: Boolean(branches?.all?.length),
+    changeRequestTerm: prChangeRequestTerm, onScopeChange: handleScopeChange,
+    unreviewedOnly: changeGroups.length > 0 ? unreviewedOnly : undefined, onChangeUnreviewedOnly: setUnreviewedOnly,
+    showAllRepositories, onChangeShowAllRepositories: setShowAllRepositories,
+    diffWrapLines, onToggleWrapLines: () => setDiffWrapLines(!diffWrapLines),
+    diffHideWhitespace, onToggleHideWhitespace: () => setDiffHideWhitespace(!diffHideWhitespace),
+    layoutForAllFiles: effectiveDiffLayout, onLayoutChange: handleHeaderLayoutChange,
+    showExpandCollapseAll: changeGroups.length > 0 && !isWide, anyExpanded: expandedWorkingKeys.size > 0,
+    onToggleExpandCollapseAll: handleToggleExpandAllWorking,
+  });
+  const headerRemotes = React.useMemo(
+    () => withRepositorySshHostNames(remotes, binding.read?.repository),
+    [binding.read?.repository, remotes],
+  );
+  const headerActions = useGitHeaderActions({
+    runSyncAction: handleSyncAction, removeRemote: handleRemoveRemote, checkoutBranch: handleCheckoutBranch,
+    createBranch: handleCreateBranch, renameBranch: handleRenameBranch, applyIdentity: handleApplyIdentity,
+    configureRepository: () => setRepositoryConfigurationOpen(true),
+    openIdentityMenu: () => void refreshIdentityAccounts(sourceControl, profiles.map((profile) => profile.account)),
+    openUpdateBranch: () => setIsUpdateBranchDialogOpen(true), openReintegrateCommits: () => setIsIntegrateCommitsDialogOpen(true),
+    startReview: () => setReviewDialogOpen(true), openWalkthrough: openWorkingWalkthrough,
+    openPullRequest: () => { if (gitDirectory) openContextPanelTab(panelDirectory ?? gitDirectory, { mode: 'pr' }); },
+    selectRepository: selectHeaderRepository,
+  });
+
+  if (draftSpace?.kind === 'preparing') {
+    return <SpacePreparing />;
+  }
+
+  if (!currentDirectory) {
+    return (
+      <div className="flex h-full items-center justify-center px-4 text-center">
+        <p className="typography-ui-label text-muted-foreground">
+          {t('gitView.empty.selectSessionOrDirectory')}
+        </p>
+      </div>
+    );
+  }
+
+  if (shouldHideGitState) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center px-4 text-center">
+        {!postBootstrapRefreshFailed ? (
+          <Spinner className="mb-3 size-6 text-muted-foreground" />
+        ) : null}
+        <p className="typography-ui-label font-semibold text-foreground">
+          {postBootstrapRefreshFailed
+            ? t('gitView.toast.refreshRepositoryFailed')
+            : t('gitView.empty.worktreeSetupInProgress')}
+        </p>
+        {!postBootstrapRefreshFailed ? (
+          <p className="typography-meta mt-1 text-muted-foreground">
+            {t('gitView.empty.worktreeSetupDescription')}
+          </p>
+        ) : (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="mt-3"
+            onClick={() => {
+              if (!normalizedCurrentBootstrapDirectory) return;
+              setPostBootstrapRefresh({
+                directory: normalizedCurrentBootstrapDirectory,
+                status: 'refreshing',
+              });
+            }}
+          >
+            {t('gitView.empty.retryDiscovery')}
+          </Button>
+        )}
+      </div>
+    );
+  }
+
+  if (unreadable) {
+    return <GitRepositoryUnreadableState directory={unreadable.directory} message={unreadable.message} />;
+  }
+
+  if (activeScope !== 'turn' && (isGitRepo === null || (isGitRepo === true && !status))) {
+    return (
+      <div className="flex h-full items-center justify-center">
+        <div className="flex items-center gap-2 text-muted-foreground">
+          <Spinner className="size-4" />
+          <span className="typography-ui-label">{t('gitView.loading.checkingRepository')}</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (activeScope !== 'turn' && isGitRepo === false) {
+    return picksByHand && repositoryListing ? <RepositoryPickList listing={repositoryListing} /> : (
+      <NestedRepoResolutionStates
+        root={currentDirectory}
+        rootIsGitRepo={rootIsGitRepo}
+        resolvedIsGitRepo={isGitRepo}
+        nestedRepos={nestedRepos}
+        onRetryDiscovery={() => {
+          if (currentDirectory) {
+            void ensureNestedRepos(currentDirectory, { force: true });
+          }
+        }}
+        emptyStateFooter={
+          repairActions.includes('open-without-worktree-features') ? (
+            <p className="typography-meta mt-2 text-muted-foreground">
+              {t('gitView.empty.worktreeFeaturesUnavailable')}
+            </p>
+          ) : undefined
+        }
+      />
+    );
+  }
+
+  const commitSlot = (
+    <CommitSection
+      stagedCount={stagedCount}
+      commitMessage={commitMessage}
+      onCommitMessageChange={setCommitMessage}
+      generatedHighlights={generatedHighlights}
+      onInsertHighlights={handleInsertHighlights}
+      onGenerateMessage={handleGenerateCommitMessage}
+      isGeneratingMessage={isGeneratingMessage}
+      onCommit={(origin) => handleCommit({ pushAfter: false, origin })}
+      onCommitAndPush={(origin) => handleCommit({ pushAfter: true, origin })}
+      commitAction={commitAction}
+      networkOperationBlocked={operationRecovery.blocked}
+      hasPendingIndexMutation={hasPendingIndexMutation}
+      gitmojiEnabled={settingsGitmojiEnabled}
+      onOpenGitmojiPicker={() => setIsGitmojiPickerOpen(true)}
+      collapsible
+      repositoryName={activeRepositoryName}
+    />
+  );
+
+  return (
+    <div ref={setRootRef} className={cn('flex h-full flex-col overflow-hidden bg-background')}>
+      {activeScope === 'working' ? (
+        <>
+          <GitHeader
+            directory={gitDirectory ?? ''}
+            status={status}
+            localBranches={localBranches}
+            remoteBranches={remoteBranches}
+            branchInfo={branches?.branches}
+            syncAction={operationRecovery.entry?.executing ? syncAction : null}
+            operationBlocked={operationRecovery.blocked}
+            remotes={headerRemotes}
+            onFetch={headerActions.onFetch}
+            onPull={headerActions.onPull}
+            onSync={headerActions.onSync}
+            onPublish={headerActions.onPublish}
+            onChooseSyncTargets={headerActions.onChooseSyncTargets}
+            onRemoveRemote={headerActions.onRemoveRemote}
+            removingRemoteName={removingRemoteName}
+            onCheckoutBranch={headerActions.onCheckoutBranch}
+            onCreateBranch={headerActions.onCreateBranch}
+            onRenameBranch={headerActions.onRenameBranch}
+            activeIdentityProfile={activeIdentityProfile}
+            availableIdentities={availableIdentities}
+            onSelectIdentity={headerActions.onSelectIdentity}
+            isApplyingIdentity={isSettingIdentity}
+            identityAttention={identityAttention}
+            identityApplicability={identityApplicabilityOf}
+            onConfigureRepository={runtime.isVSCode ? undefined : headerActions.onConfigureRepository}
+            onIdentityMenuOpen={headerActions.onIdentityMenuOpen}
+            isWorktreeMode={!!worktreeMetadata}
+            onOpenStashes={openStashes}
+            onOpenUpdateBranch={canShowBranchWorkflows ? headerActions.onOpenUpdateBranch : undefined}
+            onOpenReintegrateCommits={integrateCommitsProps || integrateConflicts.conflicts.length > 0 ? headerActions.onOpenReintegrateCommits : undefined}
+            scopeControl={workingScopeControl}
+            trailingControls={workingTrailingControls}
+            onStartReview={showWorkingReviewAction ? headerActions.onStartReview : undefined}
+            reviewSubmitting={reviewFlowSubmitting}
+            onOpenWalkthrough={showWorkingWalkthroughAction ? headerActions.onOpenWalkthrough : undefined}
+            pullRequest={prChipStatus?.changeRequest ?? prChipStatus?.pr ?? null}
+            pullRequestProvider={prChipStatus?.changeRequest?.provider ?? null}
+            prChecks={prChipStatus?.ci?.summary ?? prChipStatus?.checks ?? null}
+            pullRequestStack={prChipStatus?.stack ?? null}
+            onOpenPullRequest={gitDirectory ? headerActions.onOpenPullRequest : undefined}
+            repositoryName={headerRepositoryName} repositoryOptions={pickerRepositories} repositoryRoot={currentDirectory} onSelectRepository={headerActions.onSelectRepository}
+          />
+
+          <GitOperationStatus className="mx-4 mt-3" entry={operationRecovery.entry} onRefresh={() => void operationRecovery.refresh(() => refreshAfterGitAction(undefined, { force: true }))} onCancel={() => void operationRecovery.cancel()} />
+
+          {currentDirectory && (
+            (status?.mergeInProgress?.head) ||
+            (status?.rebaseInProgress?.headName || status?.rebaseInProgress?.onto)
+          ) && (
+            <InProgressOperationBanner
+              mergeInProgress={status?.mergeInProgress}
+              rebaseInProgress={status?.rebaseInProgress}
+              onContinue={handleContinueOperation}
+              onAbort={handleAbortOperation}
+              onResolveWithAI={handleResolveWithAIFromBanner}
+              conflictCount={conflictCount}
+              isLoading={isLoading}
+            />
+          )}
+
+          {(repositoryListing || hasWorkingChanges || Boolean(focusRequest)) && gitDirectory ? (
+            <UnifiedWorkingChangesBody
+              unreviewedOnly={unreviewedOnly}
+              onChangeUnreviewedOnly={setUnreviewedOnly}
+              scopeDirectory={repositoryListing ? currentDirectory : gitDirectory}
+              projectRoot={currentDirectory}
+              visible={isActive}
+              isWide={isWide}
+              groups={changeGroups}
+              repositories={repositoryListing} knownRepositories={allRepositoryDirectories}
+              activeRepository={gitDirectory}
+              diffStatsOf={workingDiffStatsOf}
+              hasPendingIndexMutation={hasPendingIndexMutation}
+              onRevertAll={handleRevertAll}
+              onRevertDirectory={handleRevertDirectory}
+              getLayoutForFile={getWorkingLayoutForFile}
+              diffWrapLines={diffWrapLines}
+              diffHideWhitespace={diffHideWhitespace}
+              contentRevisionOf={contentRevisionOf}
+              focusRequest={focusRequest}
+              onFocusRequestExpired={dropFocusRequest}
+              onWantRepository={activateRepository}
+              expandedKeys={expandedWorkingKeys}
+              onToggleExpandedKey={handleToggleWorkingEntryExpanded}
+              selectedEntry={selectedWorkingEntry}
+              onSelectEntry={selectWorkingEntry}
+              onRevealEntry={revealWorkingEntry}
+              openingEditor={openingEditor ? { repository: openingEditor.directory, path: openingEditor.path } : null}
+              onOpenInEditor={handleOpenWorkingFileInEditor}
+              commitSlot={commitSlot}
+              emptySlot={<GitEmptyState key={opening.count} onOpenStashes={openStashes} />}
+            />
+          ) : (
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-4 pb-4">
+              <GitEmptyState key={opening.count} onOpenStashes={() => setIsStashesDialogOpen(true)} />
+            </div>
+          )}
+        </>
+      ) : (
+        <UnifiedReviewScopeView
+          unreviewedOnly={unreviewedOnly}
+          onChangeUnreviewedOnly={setUnreviewedOnly}
+          visible={isActive}
+          isWide={isWide}
+          rootDirectory={currentDirectory}
+          effectiveDirectory={gitDirectory ?? currentDirectory}
+          repositoryOptions={pickerRepositories ?? repositoryOptions ?? undefined}
+          repositoryName={headerRepositoryName}
+          onSelectRepository={pickerRepositories ? selectHeaderRepository : undefined}
+          activeDiffScope={activeScope}
+          onScopeChange={handleScopeChange}
+          totalWorkingFileCount={totalWorkingFileCount}
+          onStartReview={currentSessionId ? () => setReviewDialogOpen(true) : undefined}
+          reviewSubmitting={reviewFlowSubmitting}
+          onCopyCommitHash={handleCopyCommitHash}
+          onCommitConflict={handleCommitConflict}
+          onCommitActionSuccess={handleCommitActionSuccess}
+          branchDivider={historyBranchDivider}
+          rootIsGitRepo={rootIsGitRepo} repositoriesPending={repositoriesOwner.rootRead.kind === 'pending' || repositoriesOwner.discovery.kind === 'pending'}
+          nestedRepos={nestedRepos}
+        />
+      )}
+
+      {!runtime.isVSCode ? <RepositoryConfigurationDialog
+        open={isRepositoryConfigurationOpen}
+        onOpenChange={setRepositoryConfigurationOpen}
+        directory={isActive ? gitDirectory ?? '' : ''}
+      /> : null}
+
+      <ReviewFlowDialog
+        open={reviewDialogOpen}
+        onOpenChange={setReviewDialogOpen}
+        projectDirectory={gitDirectory ?? currentDirectory ?? null}
+        submitting={reviewFlowSubmitting}
+        onConfirm={handleStartReviewFlow}
+      />
+
+      <Dialog
+        open={isUpdateBranchDialogOpen}
+        onOpenChange={(open) => {
+          if (!open && branchOperation !== null) {
+            return;
+          }
+          setIsUpdateBranchDialogOpen(open);
+        }}
+      >
+        <DialogContent className="max-w-2xl min-h-[26rem]">
+          <DialogHeader>
+            <DialogTitle>{t('gitView.branch.updateTitle')}</DialogTitle>
+            <DialogDescription>
+              {t('gitView.branch.updateDescriptionPrefix')}{' '}
+              <span className="font-mono text-foreground">{status?.current ?? ''}</span>.
+            </DialogDescription>
+          </DialogHeader>
+          {canShowBranchWorkflows ? (
+            <BranchIntegrationSection
+              mode="bare"
+              currentBranch={status?.current}
+              localBranches={localBranches}
+              remoteBranches={branchIntegrationRemoteBranches}
+              defaultTargetBranch={updateTargetBranch}
+              onMerge={handleMerge}
+              onRebase={handleRebase}
+              disabled={isBusy || operationRecovery.blocked}
+              isOperating={branchOperation !== null}
+              operationLogs={operationLogs}
+              onOperationComplete={handleOperationComplete}
+            />
+          ) : (
+            <p className="typography-meta text-muted-foreground">{t('gitView.branch.actionsUnavailable')}</p>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {gitDirectory ? (
+        <IntegrateCommitsDialog
+          open={isIntegrateCommitsDialogOpen}
+          onOpenChange={setIsIntegrateCommitsDialogOpen}
+          directory={gitDirectory}
+          source={integrateCommitsProps}
+          conflicts={integrateConflicts.conflicts}
+          onReloadConflicts={integrateConflicts.reload}
+          localBranches={localBranches}
+          defaultTargetBranch={defaultTargetBranch}
+          refreshKey={integrateRefreshKey}
+          onRefresh={() => {
+            fetchStatus(gitDirectory, git);
+            fetchBranches(gitDirectory, git);
+            fetchLog(gitDirectory, git, logMaxCountLocal);
+          }}
+        />
+      ) : null}
+
+      <StashesDialog
+        open={isStashesDialogOpen}
+        onOpenChange={setIsStashesDialogOpen}
+        directory={gitDirectory}
+        hasUncommittedChanges={(status?.files?.length ?? 0) > 0}
+        hasStagedChanges={stagedChangeEntries.length > 0}
+        uncommittedFileCount={status?.files?.length ?? 0}
+        onChanged={async (change) => {
+          if (gitDirectory && change?.affectsIndex) {
+            bumpIndexRevision(gitDirectory);
+          }
+          await Promise.all([refreshStatusAndBranches(false), refreshLog()]);
+        }}
+      />
+
+      <Dialog open={isGitmojiPickerOpen} onOpenChange={setIsGitmojiPickerOpen}>
+        <DialogContent className="max-w-md p-0 overflow-hidden">
+          <DialogHeader className="px-4 pt-4">
+            <DialogTitle>{t('gitView.gitmoji.title')}</DialogTitle>
+          </DialogHeader>
+          {/* external: https://github.com/dip/cmdk#command-commandmenu Disable cmdk filtering to preserve rankByQuery's ordering. */}
+          <Command className="h-[420px]" shouldFilter={false}>
+            <CommandInput
+              placeholder={t('gitView.gitmoji.searchPlaceholder')}
+              value={gitmojiSearch}
+              onValueChange={setGitmojiSearch}
+            />
+            <CommandList>
+              <CommandEmpty>{t('gitView.gitmoji.empty')}</CommandEmpty>
+              <CommandGroup>
+                {rankByQuery(gitmojiEmojis, gitmojiSearch, (entry) => [entry.code, entry.description, entry.emoji]).map((entry) => (
+                  <CommandItem
+                    key={entry.code}
+                    onSelect={() => handleSelectGitmoji(entry.emoji, entry.code)}
+                  >
+                    <span className="text-lg">{entry.emoji}</span>
+                    <span className="typography-ui-label text-foreground">{entry.code}</span>
+                    <span className="typography-meta text-muted-foreground">{entry.description}</span>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            </CommandList>
+          </Command>
+        </DialogContent>
+      </Dialog>
+
+      {publishChooser.context ? <PublishDialog context={publishChooser.context} onSelect={publishChooser.settle} /> : null}
+      {publishChooser.confirmDialog}
+      <ContributorDestinationDialog
+        candidates={contributorDestination.candidates}
+        onSelect={contributorDestination.settle}
+      />
+
+      {gitDirectory && (
+        <ConflictDialog
+          open={conflictDialogOpen}
+          onOpenChange={setConflictDialogOpen}
+          conflictFiles={conflict.files}
+          directory={conflict.directory || gitDirectory}
+          operation={conflict.operation}
+          onAbort={handleAbortConflict}
+          onClearState={() => clearConflictState(conflict.directory || gitDirectory)}
+        />
+      )}
+
+      <DirtyBranchSwitchDialog
+        open={pendingDirtySwitchBranch !== null}
+        onOpenChange={(open) => { if (!open) setPendingDirtySwitchBranch(null); }}
+        targetBranch={pendingDirtySwitchBranch ?? ''}
+        changedFileCount={status?.files?.length ?? 0}
+        onCommitAndSwitch={(message, pushAfter) => commitAndSwitchBranch(message, pushAfter, {
+          branch: pendingDirtySwitchBranch,
+          directory: gitDirectory,
+          sourceBranch: status?.current ?? null,
+          git,
+          push: async (directory, sourceBranch, isCurrentVisit) => {
+            if (!sourceBranch) throw new Error(t('mobile.changes.noRemote'));
+            const knownRemoteNames = binding.read?.repository.remotes.map((entry) => entry.name)
+              ?? remotes.map((entry) => entry.name);
+            const target = dirtySwitchPushTarget(sourceBranch, status?.tracking, knownRemoteNames, binding.contexts[0]?.primaryRemote ?? knownRemoteNames[0] ?? null);
+            if (!target) throw new Error(t('mobile.changes.noRemote'));
+            await runContributorAwarePush({
+              directory,
+              branch: sourceBranch,
+              remoteName: target.remoteName,
+              sourceControl,
+              git,
+              choose: contributorDestination.choose,
+              destinationRef: target.destinationRef,
+              isCurrentVisit,
+            });
+            return t('gitView.toast.pushedToUpstream', { name: target.remoteName });
+          },
+          afterCommit: bumpIndexRevision,
+          toast,
+          t,
+          refresh: async (isCurrentVisit) => {
+            await refreshStatusAndBranches(true, isCurrentVisit);
+            if (isCurrentVisit()) await refreshLog();
+          },
+          closeDialog: () => setPendingDirtySwitchBranch(null),
+          performCheckout,
+        })}
+        onGenerateMessage={async () => {
+          if (!gitDirectory) return '';
+          const paths = (status?.files ?? []).map((file) => file.path).sort();
+          const { message } = await generateSessionCommitMessage(gitDirectory, paths);
+          return subjectWithGitmoji(message.subject?.trim() ?? '');
+        }}
+        onRevertAndSwitch={() => revertAndSwitchBranch({
+          branch: pendingDirtySwitchBranch,
+          directory: gitDirectory,
+          revertAll: (directory) => revertPaths(directory, (status?.files ?? []).map((file) => file.path), { everything: true, scope: 'all' }),
+          git,
+          toast,
+          t,
+          closeDialog: () => setPendingDirtySwitchBranch(null),
+          performCheckout,
+        })}
+      />
+
+      <StashDialog
+        open={stashDialogOpen}
+        onOpenChange={setStashDialogOpen}
+        operation={stashRetry.operation}
+        targetBranch={stashRetry.label || stashRetry.branch}
+        onConfirm={handleStashAndRetry}
+      />
+
+    </div>
+  );
+};
+
+export const GitView = React.memo(GitViewBody);

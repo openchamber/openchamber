@@ -1,0 +1,35 @@
+---
+title: OpenCode Connection
+description: Fix OpenChamber not connecting to its OpenCode server.
+---
+
+# OpenCode Connection
+
+If OpenChamber loads but says **OpenCode isn't answering**, or startup stops at **Startup failed** saying OpenCode is not ready, the server it talks to isn't reachable. Work through these.
+
+## It says "OpenCode isn't answering"
+
+- give it a moment right after launch; **Startup is taking longer than expected…** is normal while the server starts
+- press **Restart OpenCode**, then **Check again**
+- check whether the server is alive with `openchamber status`
+- restart it with `openchamber restart`
+- view startup details with `openchamber logs`
+
+## You're connecting to your own server
+
+If you set OpenChamber to use an existing server, double-check the setup from [OpenCode Server](/opencode-server/):
+
+- `OPENCODE_HOST` must include the port, with no path — for example `http://localhost:4096`
+- set `OPENCODE_SKIP_START=true` so OpenChamber doesn't also start its own
+- if the address is invalid, OpenChamber ignores it and starts its own server instead — look for a `[config]` warning in the logs
+
+## Still failing
+
+- confirm Node.js is version `24.14` or newer
+- reinstall the latest CLI
+- open `http://localhost:3000` directly before testing any tunnel or remote link
+
+## Related
+
+- [OpenCode Server](/opencode-server/) — how OpenChamber finds and manages the server
+- [Troubleshooting](/troubleshooting/) — other common issues

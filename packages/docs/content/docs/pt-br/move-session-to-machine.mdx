@@ -1,0 +1,14 @@
+---
+title: Mover uma sessão para outra máquina
+description: Continue uma sessão e as alterações sem commit em outro computador.
+---
+
+# Mover uma sessão para outra máquina
+
+1. No menu de uma sessão de projeto que não está em execução, escolha **Mover para ›** e selecione a [máquina](/pt-br/remote-instances/) em **Outras máquinas**. Se faltar o projeto, [prepare-o lá](/pt-br/projects-on-machines/).
+2. Confira a cópia de trabalho de destino e os arquivos que vão junto. Se a branch ainda não estiver no remoto, marque na janela a opção **Faça push para origin primeiro**, que mostra o nome da branch.
+3. Escolha **Mover**. O OpenChamber abre a sessão movida na outra máquina, e você continua lá.
+
+O histórico e as alterações sem commit em arquivos rastreados vão junto. Arquivos novos que ainda não são rastreados exigem uma conexão protegida, como HTTPS, SSH ou [Private Relay](/pt-br/private-relay/). Se a conexão não permitir, a janela lista os arquivos e bloqueia a mudança. Os arquivos e as alterações também ficam na máquina de origem.
+
+A sessão original sai de **Em andamento**. Ao abri-la depois, você vai para a sessão na outra máquina; quando essa máquina não está acessível daqui, um aviso diz **Esta sessão foi movida para** ela.

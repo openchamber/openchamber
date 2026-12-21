@@ -1,0 +1,47 @@
+---
+title: Uzaktan Erişim
+description: Tünelleri, uzak instance'ları ve OpenChamber'a başka bir cihazdan erişmeyi düzeltin.
+---
+
+# Uzaktan Erişim
+
+OpenChamber'a telefonunuzdan ya da başka bir makineden ulaşamıyorsanız, çözüm bağlantı biçiminize göre değişir.
+
+## Önce temel kontrolleri yapın
+
+- önce aynı bilgisayarda `http://localhost:3000` adresini açın. Bu da başarısız olursa sorun uzak bağlantı değildir. Bkz. [OpenCode connection](/tr/troubleshooting/opencode-connection/)
+- sunucunun çalıştığını `openchamber status` ile doğrulayın
+
+## Eşlenmiş cihaz bağlanmıyor
+
+- QR kodu veya eşleştirme bağlantısı **tek kullanımlıktır**. Kullanıldıysa ya da süresi dolduysa, **Bu bilgisayarı telefondan veya başka bir bilgisayardan kullan** üzerinden yenisini oluşturun. QR kodu için **Telefon (QR kodu)** seçeneğini seçin.
+- cihaz **Home network only** ile eşleştirildiyse o ağın dışından bağlanamaz. Tekrar **Anywhere** ile eşleştirin
+- **Her yerden** seçilemiyorsa **Ayarlar → Makineler → Bu bilgisayarı kimler kullanabilir** bölümündeki relay uyarılarına bakın
+- bir cihaz **revoked** edildiyse token kalıcı olarak silinmiştir. Yeni bir QR kod ile tekrar eşleştirin
+
+Bu bağlantıların nasıl çalıştığı için [Connect a Device](/tr/connect-devices/) ve [Private Relay](/tr/private-relay/) bölümlerine bakın.
+
+## Tunnel bağlantısı çalışmıyor
+
+- `openchamber tunnel status --all` çalıştırın
+- tüneli aynı instance ve porttan yeniden başlatın
+- önceki bağlantı zaten kullanıldıysa bağlantı linkini yeniden oluşturun
+
+Tam kurulum için [Tunnels](/tr/tunnels/) bölümüne bakın.
+
+## Makineye bağlanılamıyor
+
+**Ayarlar → Makineler** bölümünden yeniden deneyin. Erişim iptal edildiyse makineyi yeniden eşleştirin. Masaüstü uygulamasındaki [SSH bağlantısında](/tr/ssh-hosts-proxying/) hangi adımın başarısız olduğu gösterilir:
+
+- **auth** — SSH ya da UI parolanız reddedildi. Tekrar girin
+- **install / start** — OpenChamber uzak makinede sunucuyu kuramadı ya da başlatamadı. O makinenin gereksinimlerini kontrol edin
+- **forwarding** — bağlantı kuruludur ama port size ulaşmıyordur. Farklı bir local port deneyin
+
+## Kendi sunucunuzun arkasında
+
+OpenChamber'ı bir reverse proxy arkasına koyduysanız ve garip açılıyorsa ya da bağlanmıyorsa, [Reverse Proxy](/tr/reverse-proxy/) bölümüne bakın.
+
+## İlgili
+
+- [Cihaz bağlama](/tr/connect-devices/) · [Private Relay](/tr/private-relay/) · [Tüneller](/tr/tunnels/) · [Makineler](/tr/remote-instances/) · [Reverse Proxy](/tr/reverse-proxy/)
+- [Security](/tr/security/) — UI'ı dışarı açmadan önce koruyun

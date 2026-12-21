@@ -1,0 +1,374 @@
+import React from 'react';
+import { ModelSelector } from '@/components/sections/agents/ModelSelector';
+import { AgentSelector } from '@/components/sections/commands/AgentSelector';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
+import { Switch } from '@/components/ui/switch';
+import { Icon } from '@/components/icon/Icon';
+import { cn } from '@/lib/utils';
+import {
+  SETTINGS_DESCRIPTION_CLASS,
+  SETTINGS_FIELDS_STACK_CLASS,
+  SETTINGS_HELPER_CLASS,
+  SETTINGS_OPTION_STACK_CLASS,
+  SettingsCheckboxRow,
+  SettingsFieldRow,
+  SettingsSection,
+  SettingsStackedField,
+  SettingsTwoColumn,
+} from '@/components/sections/shared/SettingsSection';
+import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
+import { isPrimaryMode } from '@/components/chat/mobileControlsUtils';
+import { useI18n } from '@/lib/i18n';
+import { reportSettingsSaveState } from '@/lib/persistence';
+import { getRuntimeKey } from '@/lib/runtime-switch';
+import type { RoutingCategory, RoutingConfig } from '@/lib/routing/routingApi';
+import { useConfigStore } from '@/stores/useConfigStore';
+import { modelVariantNames } from '@/lib/modelVariants';
+import { useRoutingStore } from '@/stores/useRoutingStore';
+import { JevAccessNote } from '@/components/sections/classification/JevAccessNote';
+import { useFallbackPrefill } from '@/hooks/useFallbackPrefill';
+
+const SAVE_DEBOUNCE_MS = 500;
+
+
+const isStoredFormOf = (server: RoutingConfig, draft: RoutingConfig): boolean => {
+  const trimmed = (config: RoutingConfig) => JSON.stringify({
+    ...config,
+    categories: config.categories.map((category) => ({ ...category, name: category.name.trim(), description: category.description.trim() })),
+  });
+  return trimmed(server) === trimmed(draft);
+};
+
+const slugify = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 64);
+
+const useModelVariants = (providerID: string | null | undefined, modelID: string | null | undefined): string[] => {
+  const providers = useConfigStore((state) => state.providers);
+  return React.useMemo(() => {
+    if (!providerID || !modelID) return [];
+    const provider = providers.find((entry) => entry.id === providerID);
+    const model = provider?.models.find((entry) => entry.id === modelID);
+    return modelVariantNames(model);
+  }, [modelID, providerID, providers]);
+};
+
+const knownVariant = (value: string | null | undefined, variants: string[]): string | null => (
+  value && (variants.length === 0 || variants.includes(value)) ? value : null
+);
+
+
+const CategoryRow: React.FC<{
+  category: RoutingCategory;
+  expanded: boolean;
+  onToggle: () => void;
+  onChange: (patch: Partial<RoutingCategory>) => void;
+  onReset: (() => void) | null;
+  onRemove: () => void;
+}> = ({ category, expanded, onToggle, onChange, onReset, onRemove }) => {
+  const { t } = useI18n();
+  const variants = useModelVariants(category.model?.providerID, category.model?.modelID);
+  const shownVariant = knownVariant(category.variant, variants);
+  const modelLabel = category.model
+    ? `${category.model.modelID}${shownVariant ? ` / ${shownVariant}` : ''}`
+    : t('settings.routing.model.useFallback');
+  const summary = [modelLabel, category.agent].filter(Boolean).join(' · ');
+  return (
+    <div className={cn('py-1', !category.enabled && 'opacity-60')}>
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-expanded={expanded}
+          className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1.5 text-start hover:bg-interactive-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Icon name={expanded ? 'arrow-down-s' : 'arrow-right-s'} className="size-4 flex-shrink-0 text-muted-foreground" />
+          <span className="typography-ui-label font-medium text-foreground truncate">{category.name || category.id}</span>
+          <span className="typography-meta text-muted-foreground truncate">{summary}</span>
+        </button>
+        <Switch
+          checked={category.enabled}
+          onCheckedChange={(checked) => onChange({ enabled: checked })}
+          aria-label={t('settings.routing.category.enabledAria', { name: category.name })}
+        />
+      </div>
+      {expanded ? (
+        <div className="space-y-4 px-1 pb-4 pt-2">
+          <SettingsTwoColumn>
+            <SettingsStackedField label={t('settings.routing.category.name')} controlClassName="max-w-none">
+              <Input
+                value={category.name}
+                onChange={(event) => onChange({ name: event.target.value })}
+                aria-label={t('settings.routing.category.name')}
+                className="h-8 w-full rounded-md px-3"
+                maxLength={60}
+              />
+            </SettingsStackedField>
+            <SettingsStackedField label={t('settings.routing.category.agent')} info={t('settings.routing.category.agentInfo')} controlClassName="max-w-none">
+              <AgentSelector
+                agentName={category.agent ?? ''}
+                onChange={(agentName) => onChange({ agent: agentName || null })}
+                filter={(agent) => isPrimaryMode(agent.mode)}
+              />
+            </SettingsStackedField>
+            <SettingsStackedField label={t('settings.routing.category.model')} info={t('settings.routing.category.modelInfo')} controlClassName="max-w-none">
+              <ModelSelector
+                providerId={category.model?.providerID ?? ''}
+                modelId={category.model?.modelID ?? ''}
+                onChange={(providerID, modelID) => onChange({ model: providerID && modelID ? { providerID, modelID } : null, variant: null })}
+                variant={category.variant}
+                onVariantChange={(variant) => onChange({ variant: variant ?? null })}
+                placeholder={t('settings.routing.model.useFallback')}
+              />
+            </SettingsStackedField>
+          </SettingsTwoColumn>
+          <SettingsStackedField
+            label={t('settings.routing.category.description')}
+            info={t('settings.routing.category.descriptionInfo')}
+            controlClassName="max-w-none"
+          >
+            <Textarea
+              value={category.description}
+              onChange={(event) => onChange({ description: event.target.value })}
+              aria-label={t('settings.routing.category.description')}
+              rows={5}
+              maxLength={2000}
+              className="w-full"
+            />
+          </SettingsStackedField>
+          <div className="flex flex-wrap items-center gap-2">
+            {onReset ? (
+              <Button size="sm" variant="outline" onClick={onReset}>{t('settings.routing.category.reset')}</Button>
+            ) : null}
+            <Button size="sm" variant="ghost" onClick={onRemove}>{t('settings.routing.category.remove')}</Button>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+};
+
+export const RoutingPage: React.FC = () => {
+  const { t } = useI18n();
+  const available = useRoutingStore((state) => state.available);
+  const autoReady = useRoutingStore((state) => state.autoReady);
+  const serverConfig = useRoutingStore((state) => state.config);
+  const builtins = useRoutingStore((state) => state.builtins);
+  const loaded = useRoutingStore((state) => state.loaded);
+  const loadError = useRoutingStore((state) => state.loadError);
+  const load = useRoutingStore((state) => state.load);
+  const saveConfig = useRoutingStore((state) => state.saveConfig);
+
+  const [draft, setDraft] = React.useState<RoutingConfig | null>(serverConfig);
+  const [newCategoryName, setNewCategoryName] = React.useState('');
+  const [expandedId, setExpandedId] = React.useState<string | null>(null);
+  const pendingRef = React.useRef<{ config: RoutingConfig; runtimeKey: string } | null>(null);
+  const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveChainRef = React.useRef<Promise<void>>(Promise.resolve());
+  const savesInFlightRef = React.useRef(0);
+
+  React.useEffect(() => {
+    void load();
+  }, [load]);
+
+  React.useEffect(() => {
+    if (pendingRef.current || savesInFlightRef.current > 0) return;
+    setDraft((current) => (current && serverConfig && isStoredFormOf(serverConfig, current) ? current : serverConfig));
+  }, [serverConfig]);
+
+  const flush = React.useCallback(() => {
+    const pending = pendingRef.current;
+    if (!pending) return saveChainRef.current;
+    pendingRef.current = null;
+    if (pending.runtimeKey !== getRuntimeKey()) return saveChainRef.current;
+    savesInFlightRef.current += 1;
+    reportSettingsSaveState('saving');
+    const run = saveChainRef.current.then(async () => {
+      try {
+        if (pending.runtimeKey !== getRuntimeKey()) {
+          reportSettingsSaveState('saved');
+          return;
+        }
+        await saveConfig(pending.config);
+        reportSettingsSaveState('saved');
+      } catch {
+        reportSettingsSaveState('error');
+      } finally {
+        savesInFlightRef.current -= 1;
+      }
+    });
+    saveChainRef.current = run;
+    return run;
+  }, [saveConfig]);
+
+  React.useEffect(() => () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    void flush();
+  }, [flush]);
+
+  const settingsDefaultModel = useConfigStore((state) => state.settingsDefaultModel);
+  const settingsDefaultVariant = useConfigStore((state) => state.settingsDefaultVariant);
+  const update = React.useCallback((mutate: (config: RoutingConfig) => RoutingConfig) => {
+    setDraft((current) => {
+      if (!current) return current;
+      const next = mutate(current);
+      pendingRef.current = { config: next, runtimeKey: getRuntimeKey() };
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => { timerRef.current = null; void flush(); }, SAVE_DEBOUNCE_MS);
+      return next;
+    });
+  }, [flush]);
+
+  const chooseFallback = useFallbackPrefill(loaded, serverConfig, settingsDefaultModel, settingsDefaultVariant, update);
+
+  const updateCategory = React.useCallback((id: string, patch: Partial<RoutingCategory>) => {
+    update((config) => ({ ...config, categories: config.categories.map((category) => (category.id === id ? { ...category, ...patch } : category)) }));
+  }, [update]);
+
+  const addCategory = () => {
+    const name = newCategoryName.trim();
+    if (!name || !draft) return;
+    const base = slugify(name) || `category-${Date.now()}`;
+    let id = base;
+    let counter = 2;
+    while (draft.categories.some((category) => category.id === id)) id = `${base}-${counter++}`;
+    update((config) => ({
+      ...config,
+      categories: [...config.categories, { id, builtin: false, enabled: true, name, description: '', model: null, variant: null, agent: null }],
+    }));
+    setNewCategoryName('');
+    setExpandedId(id);
+  };
+
+  const resetCategory = (id: string) => {
+    const builtin = builtins.find((entry) => entry.id === id);
+    if (!builtin) return;
+    updateCategory(id, { name: builtin.name, description: builtin.description, model: null, variant: null, agent: null, enabled: true });
+  };
+
+  const restoreCategory = (id: string) => {
+    const builtin = builtins.find((entry) => entry.id === id);
+    if (!builtin) return;
+    update((config) => ({
+      ...config,
+      categories: [...config.categories, { id, builtin: true, enabled: true, name: builtin.name, description: builtin.description, model: null, variant: null, agent: null }],
+    }));
+  };
+
+  const removeCategory = (id: string) => {
+    update((config) => ({ ...config, categories: config.categories.filter((category) => category.id !== id) }));
+  };
+
+  const enabledCount = draft?.categories.filter((category) => category.enabled).length ?? 0;
+  const removedBuiltins = builtins.filter((builtin) => !draft?.categories.some((category) => category.id === builtin.id));
+
+  const readinessText = !draft?.enabled
+      ? t('settings.routing.status.disabled')
+      : !draft.fallback
+        ? t('settings.routing.status.noFallback')
+        : enabledCount < 2
+          ? t('settings.routing.status.tooFewCategories')
+          : autoReady
+            ? t('settings.routing.status.ready')
+            : t('settings.routing.status.notReady');
+
+  return (
+    <SettingsPageLayout
+      title={t('settings.page.routing.title')}
+      namedBySidebar
+      showSaveStatus
+    >
+      {loadError ? <p className={SETTINGS_DESCRIPTION_CLASS}>{t('settings.routing.loadError', { error: loadError })}</p> : null}
+      {!loaded || !draft ? null : !available ? (
+        <p className={SETTINGS_DESCRIPTION_CLASS}>{t('settings.routing.unavailable')}</p>
+      ) : (
+        <>
+          <SettingsSection title={t('settings.routing.auto.title')}>
+            <div className={SETTINGS_FIELDS_STACK_CLASS}>
+              <JevAccessNote />
+              <div className={SETTINGS_OPTION_STACK_CLASS}>
+                <SettingsCheckboxRow
+                  settingsItem="routing.enabled"
+                  checked={draft.enabled}
+                  onChange={(checked) => update((config) => ({ ...config, enabled: checked }))}
+                  label={t('settings.routing.auto.enable')}
+                  ariaLabel={t('settings.routing.auto.enable')}
+                  info={t('settings.routing.auto.enableInfo')}
+                />
+                {draft.preserveCache === undefined ? null : (
+                  <SettingsCheckboxRow
+                    settingsItem="routing.preserve-cache"
+                    checked={draft.preserveCache}
+                    onChange={(checked) => update((config) => ({ ...config, preserveCache: checked }))}
+                    label={t('settings.routing.auto.preserveCache')}
+                    ariaLabel={t('settings.routing.auto.preserveCache')}
+                    info={t('settings.routing.auto.preserveCacheInfo')}
+                  />
+                )}
+              </div>
+              <p className={SETTINGS_HELPER_CLASS}>{readinessText}</p>
+              <SettingsFieldRow
+                settingsItem="routing.fallback-model"
+                label={t('settings.routing.auto.fallbackModel')}
+                info={t('settings.routing.auto.fallbackModelInfo')}
+              >
+                <ModelSelector
+                  providerId={draft.fallback?.model.providerID ?? ''}
+                  modelId={draft.fallback?.model.modelID ?? ''}
+                  onChange={chooseFallback}
+                  variant={draft.fallback?.variant ?? undefined}
+                  onVariantChange={(variant) => update((config) => (config.fallback ? { ...config, fallback: { ...config.fallback, variant: variant ?? null } } : config))}
+                  placeholder={t('settings.routing.model.placeholder')}
+                />
+              </SettingsFieldRow>
+            </div>
+          </SettingsSection>
+
+          <SettingsSection title={t('settings.routing.categories.title')}>
+            <div className={SETTINGS_FIELDS_STACK_CLASS}>
+              <p className={SETTINGS_HELPER_CLASS}>{t('settings.routing.categories.description')}</p>
+              <div className="divide-y divide-edge-muted border-y border-edge-muted">
+                {draft.categories.map((category) => (
+                  <CategoryRow
+                    key={category.id}
+                    category={category}
+                    expanded={expandedId === category.id}
+                    onToggle={() => setExpandedId((current) => (current === category.id ? null : category.id))}
+                    onChange={(patch) => updateCategory(category.id, patch)}
+                    onReset={category.builtin ? () => resetCategory(category.id) : null}
+                    onRemove={() => removeCategory(category.id)}
+                  />
+                ))}
+              </div>
+              {removedBuiltins.length > 0 ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  {removedBuiltins.map((builtin) => (
+                    <Button key={builtin.id} size="sm" variant="outline" onClick={() => restoreCategory(builtin.id)}>
+                      {t('settings.routing.category.restore', { name: builtin.name })}
+                    </Button>
+                  ))}
+                </div>
+              ) : null}
+              <SettingsFieldRow label={t('settings.routing.categories.addLabel')} settingsItem="routing.add-category">
+                <div className="flex w-full min-w-0 items-center gap-2">
+                  <Input
+                    value={newCategoryName}
+                    onChange={(event) => setNewCategoryName(event.target.value)}
+                    onKeyDown={(event) => { if (event.key === 'Enter') addCategory(); }}
+                    placeholder={t('settings.routing.categories.addPlaceholder')}
+                    aria-label={t('settings.routing.categories.addLabel')}
+                    className="h-8 rounded-md px-3 min-w-0 flex-1"
+                    maxLength={60}
+                  />
+                  <Button size="sm" variant="outline" onClick={addCategory} disabled={newCategoryName.trim().length === 0}>
+                    {t('settings.routing.categories.add')}
+                  </Button>
+                </div>
+              </SettingsFieldRow>
+            </div>
+          </SettingsSection>
+        </>
+      )}
+    </SettingsPageLayout>
+  );
+};

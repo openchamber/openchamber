@@ -1,0 +1,101 @@
+---
+title: Percorso guidato delle modifiche
+description: Leggi un diff nell'ordine in cui ha senso, non in ordine alfabetico.
+---
+
+# Percorso guidato delle modifiche
+
+Un diff è ordinato per percorso dei file, che non è quasi mai l'ordine in cui la modifica ha senso. Il percorso guidato lo riordina: le modifiche collegate vengono raggruppate in **tappe**, ogni tappa spiega cosa fa ora il codice di diverso, e le tappe sono ordinate in modo che ognuna si basi sulla precedente.
+
+Spiega e ordina. Non giudica il tuo codice e non emette verdetti: a questo serve la [revisione](/it/git/).
+
+Aprilo dall'icona **Percorso guidato** nella barra dei pannelli, oppure dal pulsante **Percorso guidato** nei pannelli Modifiche e Pull request. Entrambi aprono soltanto il pannello; non viene generato nulla finché non premi **Genera percorso guidato**.
+
+## Come è contrassegnata una tappa
+
+Ogni tappa dice di cosa parla, lo spiega in una o due frasi e poi mostra esattamente il codice che descrive. Alcune tappe hanno una piccola etichetta accanto al titolo:
+
+| Etichetta | Cosa significa |
+| --- | --- |
+| **Modifica chiave** | Questa tappa guida il resto della modifica, o ne porta la maggior parte del rischio. Leggila con attenzione e leggila per prima. |
+| **Contesto** | Una modifica di supporto, inclusa perché il resto abbia senso. Puoi scorrerla velocemente. |
+| *(nessuna etichetta)* | Un passo normale nell'ordine di lettura. |
+
+L'etichetta indica **dove concentrare l'attenzione**, non la qualità del codice. Una tappa non viene mai contrassegnata perché ci si è trovato qualcosa di sbagliato: il percorso guidato non riporta problemi, gravità né verdetti. Se vuoi che il codice venga giudicato, usa l'azione **Revisione** in [Flussi di lavoro Git](/it/git/).
+
+Gli unici contrassegni che segnalano un problema sono **Obsoleto** e **Modifiche escluse dalla revisione**, ed entrambi riguardano il percorso guidato che non è più aggiornato, non il tuo codice: vedi sotto.
+
+## Osservazioni
+
+Alcune tappe riportano un'**osservazione**: qualcosa che accetti accettando la modifica e che la sola spiegazione ti farebbe perdere. La maggior parte delle tappe non ne ha.
+
+| Tipo | Cosa segnala |
+| --- | --- |
+| **Decisione** | Una scelta di prodotto o di design fatta qui che sarebbe potuta andare diversamente |
+| **Costo** | Qualcosa che il progetto dovrà mantenere d'ora in poi, come codice in un altro linguaggio o una nuova dipendenza |
+| **Limite** | Qualcosa che gli utenti dopo la modifica non possono ancora fare, o che vedranno fallire |
+| **Differenza** | Due versioni della stessa cosa che si comportano in modo diverso, per esempio su due piattaforme |
+| **Non testato** | La promessa principale della modifica non ha un test |
+
+Le osservazioni descrivono fatti sulla modifica e non dicono nulla sulla correttezza del codice. Cercare bug è il compito della **Revisione**. Il motivo per cui una modifica esiste viene ricavato dal codice stesso, dalle sue stringhe, dalla documentazione e dai test, così una descrizione della pull request non aggiornata non lo trae in inganno.
+
+## Cosa può esaminare
+
+| Ambito | Cosa copre |
+| --- | --- |
+| Tutto il non committato | Tutto ciò che non è ancora stato committato: file in stage, fuori stage e nuovi |
+| In stage | Solo ciò che finirebbe in un commit in questo momento |
+| Fuori stage | La working tree e i nuovi file |
+| Questo branch | Ogni commit di questo branch che non è nel branch di base |
+| Pull request | La modifica così com'è sul suo host (GitHub, GitLab, Gitea, Forgejo, o l'ultimo patchset di Gerrit) |
+
+**Questo branch** non significa "commit non ancora pushati": è tutto ciò che il branch aggiunge alla sua base, pushato o no. Quindi dopo un commit ma prima del push, questo ambito e la pull request differiscono di proposito: uno mostra cosa hai fatto, l'altra ciò che i revisori vedono in questo momento.
+
+Ogni ambito viene conservato separatamente, quindi passare dall'uno all'altro non fa perdere nulla.
+
+## Scegliere il modello
+
+Per impostazione predefinita i percorsi guidati usano il tuo modello piccolo. Scegline uno diverso in **Impostazioni → Sessioni → Modello per la panoramica delle modifiche**, oppure per una singola revisione nell'intestazione del pannello: utile quando una modifica è abbastanza rischiosa da meritare un modello più potente.
+
+Il selettore propone solo modelli in grado di restituire output strutturato, perché senza di esso il percorso guidato non può essere assemblato. Se un modello è troppo piccolo per il diff, la generazione viene rifiutata con una spiegazione invece di troncare l'input in silenzio: un percorso guidato scritto su mezzo diff suona sicuro ed è sbagliato.
+
+Quando riapri un pannello, vedi il modello che ha prodotto ciò che stai guardando, quindi **Rigenera** usa lo stesso, a meno che tu non lo cambi.
+
+## Scegliere la lingua
+
+Per impostazione predefinita i percorsi guidati sono scritti nella lingua della tua interfaccia. Il selettore della lingua nell'intestazione del pannello parte da lì, e per una singola revisione puoi scegliere qualsiasi altra lingua in cui OpenChamber è tradotto: una spiegazione guidata serve solo in una lingua che leggi con facilità.
+
+Viene tradotta solo la prosa. Identificatori, percorsi dei file e nomi delle API restano esattamente come compaiono nel tuo codice, così ciò che una tappa nomina è ancora qualcosa che puoi cercare.
+
+Quando nella lingua scelta non è ancora stato generato nulla, il pannello continua a mostrare il percorso guidato che ha e lo dice, invece di svuotarsi. Premi **Genera percorso guidato** per ottenerne uno nella nuova lingua.
+
+## Costi e cache
+
+Nulla viene generato da solo. La generazione parte solo quando lo chiedi tu, e anche la rigenerazione è manuale.
+
+I risultati sono memorizzati in cache in base al contenuto esatto del diff. Riporta la working tree a uno stato precedente e il percorso guidato di allora torna gratis, senza chiamare il modello. Lingua e modello fanno entrambi parte di quella chiave, quindi ogni combinazione viene conservata separatamente: quando un diff ha un percorso guidato in due lingue, passare dall'una all'altra è istantaneo e non costa nulla.
+
+La generazione avviene sul server di OpenChamber, non nella scheda del browser. Ricarica la pagina o chiudi il pannello e continua; quando torni, il risultato ti aspetta. Solo premendo **Annulla** la fermi.
+
+## Onestà sui contenuti obsoleti
+
+Ogni tappa è ancorata al contenuto esatto del codice che descrive, così il pannello può dirti quando quel codice è cambiato:
+
+- **Passi obsoleti**: il codice descritto da una tappa è cambiato o non c'è più. Il percorso guidato resta visibile, contrassegnato, così puoi decidere se rigenerarlo.
+- **Modifiche escluse dalla revisione**: modifiche del diff attuale che nessuna tappa descrive. Ci rientrano le modifiche fatte dopo la generazione, quelle che il percorso guidato ha giudicato di routine, e i lockfile e gli altri file generati, che vengono esclusi di proposito dall'input del modello. Sono tutte elencate alla fine, così nulla sparisce in silenzio. Un file escluso dal percorso guidato riporta una nota di una riga su cosa è cambiato, come "Traduzioni per le nuove stringhe".
+
+Rigenerare significa riscrivere, non rattoppare: il percorso guidato precedente va al modello come contesto, così le parti corrette sopravvivono, e tutto viene riancorato al codice attuale. Rigenerare con un altro modello o in un'altra lingua riparte da zero, così ottieni la lettura propria di quel modello.
+
+## Note
+
+- Commenta qualsiasi riga del percorso guidato esattamente come nella vista del diff; i commenti vengono allegati al compositore della chat. Per commentare un intero file, usa l'icona del commento nella sua intestazione; il commento indica la pull request, il commit o il branch da cui proviene.
+- Disponibile su desktop, tablet e telefono. Sul telefono, tocca l'icona **Percorso guidato** in cima a Modifiche; copre ciò che mostra l'elenco. Non è disponibile nell'estensione per VS Code.
+- Salva il percorso guidato sullo schermo come file da leggere offline o condividere: l'icona di download nell'intestazione del pannello (in **Altro** quando il pannello è stretto, o nel foglio delle opzioni sul telefono) offre **Esporta come Markdown** ed **Esporta come HTML**. Il file contiene ogni passo con la sua spiegazione, le osservazioni, gli avvisi e il codice, più le modifiche escluse dal percorso guidato. L'esportazione non chiama alcun modello. Il file HTML è una sola pagina senza script né risorse esterne.
+- La revisione di una pull request richiede un account collegato sull'host del repository. Vedi [Host Git](/it/github/).
+- Aggiungi le tue preferenze su tono ed enfasi in **Impostazioni → Prompt magici → Percorso guidato**.
+
+## Correlati
+
+- [Flussi di lavoro Git](/it/git/): il pannello Modifiche da cui legge, e l'azione Revisione che invece giudica il codice
+- [Host Git](/it/github/): collega un host per esaminare le pull request
+- [Provider, modelli e agenti](/it/providers/): da dove viene il modello piccolo

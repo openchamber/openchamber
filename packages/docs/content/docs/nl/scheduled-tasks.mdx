@@ -1,0 +1,102 @@
+---
+title: Geplande taken
+description: Laat een prompt automatisch op vaste momenten uitvoeren.
+---
+
+# Geplande taken
+
+Een geplande taak voert op ingestelde momenten een prompt uit, bijvoorbeeld dagelijks een samenvatting van de wijzigingen van gisteren of wekelijks een opruimtaak. OpenChamber start daarvoor zelf een nieuwe sessie en verstuurt de prompt. Open de planner met de knop bovenaan de sessiezijbalk.
+
+## Een taak maken
+
+1. Open het venster voor geplande taken vanuit de sessiezijbalk.
+2. Voeg een taak toe en geef die een naam.
+3. Kies wanneer de taak draait:
+   - **dagelijks** op een of meer tijdstippen
+   - **wekelijks** op gekozen weekdagen en tijdstippen
+   - **eenmalig** op een specifieke datum en tijd
+   - **cron** volgens een zelfgekozen cron-expressie
+4. Stel de prompt, provider, het model en de agent in. De prompt mag een slash-opdracht zijn, zoals `/review`.
+5. Sla de taak op en controleer of deze is ingeschakeld.
+
+Met **Nu uitvoeren** kunt u elke taak meteen starten om te controleren of die doet wat u verwacht.
+
+Vink **Uitvoeren als doel** aan om de prompt tot voltooiing te laten uitvoeren in plaats van na één antwoord te stoppen. Zie [Sessiedoelen](/nl/session-goals/).
+
+## Alleen uitvoeren als er iets te doen is
+
+Zet een shellopdracht in **Alleen uitvoeren als**, en de taak voert die vóór elke uitvoering uit. Een taak die maar op sommige dagen werk heeft, start dan op rustige dagen geen sessie.
+
+```bash
+gh issue list --label bug --state open --json number,title --jq '.[] | "#\(.number) \(.title)"'
+```
+
+Deze opdracht drukt één regel af voor elke open issue met het label `bug`, en niets als die er niet zijn. Hiermee draait de taak alleen zolang zulke issues bestaan, en krijgt de prompt de lijst.
+
+| Resultaat van de opdracht | Wat er gebeurt |
+|---|---|
+| Afsluitcode 0 met uitvoer | De taak draait. De uitvoer wordt aan het einde van de prompt toegevoegd. |
+| Geen uitvoer, of afsluitcode 1 | De uitvoering wordt overgeslagen. Er start geen sessie, en de taak toont **Overgeslagen** met de reden. |
+| Elke andere afsluitcode, meer dan 60 seconden, of een opdracht die niet start | De uitvoering mislukt, en de taak toont de fout. |
+
+`grep` en `jq -e` sluiten af met code 1 als ze niets vinden, dus ze werken zoals ze zijn als voorwaarde. Een opdracht die bij succes niets afdrukt, heeft een `echo` nodig, bijvoorbeeld `test -f release-notes.md && echo ready`. Een verkeerd getypte opdracht of een verlopen login sluit af met een andere code en verschijnt dus als mislukte uitvoering.
+
+- De opdracht draait in de projectmap. Bij een taak die haar prompt naar een bestaande sessie stuurt, draait ze in de map van die sessie.
+- Ze ziet dezelfde omgeving als de andere opdrachten van de app: het `PATH` van uw loginshell, de variabelen uit **Instellingen → Algemeen → Omgevingsvariabelen** (zie [Omgevingsvariabelen](/nl/environment/)) en de [projectomgeving](/nl/projects/#projectomgeving).
+- **Nu uitvoeren** controleert ook, en laat dus zien wat de volgende geplande uitvoering zou doen.
+- Is de prompt een slash-opdracht, dan beslist de opdracht alleen of de taak draait. Haar uitvoer wordt niet toegevoegd.
+
+## Loops: geplande taken als Markdown-bestanden
+
+Een **loop** is een geplande taak in een overdraagbaar Markdown-bestand dat u in uw repository kunt committen. Plaats een bestand in `.agents/loops/` en open de lijst met geplande taken om het te synchroniseren. Een serverherstart is niet nodig:
+
+```markdown
+---
+name: daily-digest
+schedule: "0 9 * * *"
+enabled: true
+model: anthropic/claude-sonnet-4-5
+agent: plan
+timezone: Europe/Kyiv
+---
+Summarize repository changes since yesterday and post the digest.
+```
+
+### Waar bestanden staan
+
+- **Per project:** `.agents/loops/*.md` in de projectmap of een bovenliggende map, tot en met de hoofdmap van de Git-worktree.
+- **Per gebruiker:** `~/.agents/loops/*.md` geldt voor elk project dat u opent.
+
+Hebben een projectloop en een gebruikersloop dezelfde naam, dan krijgt de projectloop voorrang.
+
+### Velden
+
+| Veld | Betekenis |
+|---|---|
+| `name` | Taaknaam, verplicht en maximaal 80 tekens. |
+| `schedule` | Cron-expressie, verplicht. Loopbestanden ondersteunen alleen cron. |
+| `enabled` | Stel in op `true` om de taak uit te voeren. Loops staan **standaard uit**, zodat het committen van een bestand niet vanzelf een taak start. Een loop die met een repository meekomt, wacht bovendien tot u hem op uw eigen machine aanzet in Geplande taken, en opnieuw na een wijziging in schema, model of prompt. Loops in `~/.agents/loops` draaien al met alleen `true`. |
+| `model` | `provider/model`, verplicht, bijvoorbeeld `anthropic/claude-sonnet-4-5`. |
+| `agent` | Te gebruiken agent, optioneel. |
+| `timezone` | IANA-tijdzone, optioneel. Standaard wordt de tijdzone van de server gebruikt. |
+| `check` | Shellopdracht voor **Alleen uitvoeren als**, optioneel. Een loop die met een repository meekomt, voert hem pas uit nadat u de loop op uw eigen machine hebt aangezet, en een wijziging van de opdracht vraagt opnieuw om uw goedkeuring. |
+| inhoud | De uit te voeren prompt, verplicht. Mag een slash-opdracht zijn, zoals `/review src/`. |
+
+### Hoe loops werken
+
+- Zolang het bestand bestaat, **bepaalt het bestand de taakdefinitie**. **Bewerken** opent de ingebouwde bestandseditor, de aan/uit-schakelaar wijzigt de frontmatter en het verwijderen van de taak wist na bevestiging het Markdown-bestand. **Nu uitvoeren** blijft beschikbaar.
+- Uitvoeringsgegevens, zoals de vorige en volgende uitvoering en de status, staan in de projectconfiguratie en worden nooit in het Markdown-bestand teruggeschreven.
+- Een wijziging van `name` hernoemt de bestaande taak. Kan een bestand tijdelijk niet worden gelezen, bijvoorbeeld tijdens het bewerken of door een mergeconflict, dan blijft de laatst geldige taakdefinitie in gebruik totdat het bestand is hersteld.
+- Schema's van het type `daily`, `weekly` en `once`, en doelinstellingen, zijn alleen via de interface beschikbaar. Loopbestanden gebruiken altijd cron.
+
+## Het resultaat controleren
+
+Na een uitvoering toont de taak wanneer die voor het laatst draaide, of dat is gelukt en een link naar de aangemaakte sessie. Als de uitvoering mislukt, ziet u daar ook de fout. Een uitvoering die **Alleen uitvoeren als** heeft overgeslagen, staat er als **Overgeslagen** met de reden.
+
+## Om te onthouden
+
+Taken starten alleen zolang de OpenChamber-server draait. Als u die sluit, worden geplande uitvoeringen onderbroken totdat de server weer draait.
+
+## Zie ook
+
+- [Chatinvoer](/nl/chat-input/) om een slash-opdracht als prompt te hergebruiken

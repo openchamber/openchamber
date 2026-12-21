@@ -1,0 +1,35 @@
+{
+  "code": "7K2M-9QXR-4HVT",
+  "normalized": "7K2M9QXR4HVT",
+  "enrolNonce": "dYme2h7K1IM_hiss6DO4Ug",
+  "codeKey": "vl5ApR2rmsbpmTM76CAdboma2NtpWhpAuv9oPDdnOxM",
+  "keyspace": "acct:user_01JVECTORS0000000000000000",
+  "enrolmentId": "enrol_vectors_0000001",
+  "deviceId": "devB_vectors_000000000002",
+  "encPub": "BMOhPmGTgTMW8Q9xny32rUf9XYaRu2WMzt1fbBSaeBbw4AlkZ9a2MRMZd6NgLCvyJXvlZYLcOPk611G4Q_u87Y4",
+  "signPub": "BGFZ3V3o6ULK8G1D1Kgk0p-GYtADqn81x99Co94M1nYK2DppLi0IY3229OqkxIX6vO4gFygxLNtpinlJVmz3LxI",
+  "tag": "_cHEkONQz4Ak9gJbi4vbGCOfz5GobupV-7OvpYykDYM",
+  "otherEncPub": "BNo6uQcXyOr0Edw0foadOD079Oih1dWPU9ut_ySWyvxmep-hMO9ZT93e36kPFxTspKE8ftJa4qUoAow4wy4zodU",
+  "normalization": [
+    {
+      "input": "7k2m 9qxr 4hvt",
+      "expected": "7K2M9QXR4HVT"
+    },
+    {
+      "input": "oil0-ILO1-xyzw",
+      "expected": "01101101XYZW"
+    },
+    {
+      "input": "7K2M-9QXR-4HVU",
+      "expected": null
+    },
+    {
+      "input": "7K2M-9QXR-4HV",
+      "expected": null
+    },
+    {
+      "input": "7K2M-9QXR-4HVTT",
+      "expected": null
+    }
+  ]
+}

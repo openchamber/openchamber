@@ -1,0 +1,182 @@
+import React, { useEffect, useSyncExternalStore } from 'react';
+import type { HighlighterTypes, SupportedLanguages } from '@pierre/diffs';
+import type { WorkerPoolManager } from '@pierre/diffs/worker';
+
+import { useOptionalThemeSystem } from './useThemeSystem';
+import { getDefaultTheme } from '@/lib/theme/themes';
+import type { Theme } from '@/types/theme';
+
+const PRELOAD_LANGS: SupportedLanguages[] = [
+  'typescript',
+  'javascript',
+  'tsx',
+  'jsx',
+  'json',
+  'markdown',
+];
+
+interface DiffWorkerProviderProps {
+  children: React.ReactNode;
+}
+
+type WorkerPoolStyle = 'unified' | 'split';
+
+const MAIN_THREAD_MAX_CHARACTERS = 64 * 1024;
+
+const LINE_DIFF_TYPE = 'word-line';
+
+const WORKER_POOL_CONFIG: Record<WorkerPoolStyle, { poolSize: number; totalASTLRUCacheSize: number }> = {
+  unified: {
+    poolSize: 1,
+    totalASTLRUCacheSize: 24,
+  },
+  split: {
+    poolSize: 2,
+    totalASTLRUCacheSize: 56,
+  },
+};
+
+type PoolModules = {
+  WorkerPoolManager: typeof WorkerPoolManager;
+  workerFactory: () => Worker;
+  ensurePierreThemeRegistered: (theme: Theme) => string;
+  highlighter: HighlighterTypes;
+};
+
+let poolModulesPromise: Promise<PoolModules> | null = null;
+
+const loadPoolModules = (): Promise<PoolModules> => {
+  poolModulesPromise ??= Promise.all([
+    import('@pierre/diffs/worker'),
+    import('@/lib/diff/workerFactory').then(({ workerFactory }) => workerFactory),
+    import('@/lib/shiki/appThemeRegistry'),
+    import('@/lib/shiki/diffsHighlighter'),
+  ]).then(([workerModule, workerFactory, themeRegistryModule, highlighterModule]) => ({
+    WorkerPoolManager: workerModule.WorkerPoolManager,
+    workerFactory,
+    ensurePierreThemeRegistered: themeRegistryModule.ensurePierreThemeRegistered,
+    highlighter: highlighterModule.DIFFS_HIGHLIGHTER,
+  }));
+  return poolModulesPromise;
+};
+
+const pools: Partial<Record<WorkerPoolStyle, WorkerPoolManager>> = {};
+const poolsRequested = new Set<WorkerPoolStyle>();
+const poolListeners = new Set<() => void>();
+
+let appThemes: { light: Theme; dark: Theme } | null = null;
+
+const renderThemeOf = (modules: PoolModules): { light: string; dark: string } => ({
+  light: modules.ensurePierreThemeRegistered(appThemes?.light ?? getDefaultTheme(false)),
+  dark: modules.ensurePierreThemeRegistered(appThemes?.dark ?? getDefaultTheme(true)),
+});
+
+const notifyPoolListeners = () => {
+  for (const listener of poolListeners) listener();
+};
+
+const ensurePool = (style: WorkerPoolStyle): void => {
+  if (typeof window === 'undefined' || poolsRequested.has(style)) return;
+  poolsRequested.add(style);
+  void loadPoolModules().then((modules) => {
+    if (pools[style]) return;
+    const config = WORKER_POOL_CONFIG[style];
+    const pool = new modules.WorkerPoolManager(
+      {
+        workerFactory: modules.workerFactory,
+        poolSize: config.poolSize,
+        totalASTLRUCacheSize: config.totalASTLRUCacheSize,
+        mainThreadMaxCharacters: MAIN_THREAD_MAX_CHARACTERS,
+      },
+      {
+        theme: renderThemeOf(modules),
+        langs: PRELOAD_LANGS,
+        lineDiffType: LINE_DIFF_TYPE,
+        preferredHighlighter: modules.highlighter,
+      }
+    );
+    void pool.initialize();
+    pools[style] = pool;
+    notifyPoolListeners();
+  });
+};
+
+const subscribeToPools = (listener: () => void): (() => void) => {
+  poolListeners.add(listener);
+  return () => poolListeners.delete(listener);
+};
+
+const applyRenderTheme = (modules: PoolModules) => {
+  const theme = renderThemeOf(modules);
+  for (const pool of Object.values(pools)) {
+    void pool.setRenderOptions({ theme, lineDiffType: LINE_DIFF_TYPE });
+  }
+};
+
+export const DiffWorkerProvider: React.FC<DiffWorkerProviderProps> = ({ children }) => {
+  const themeSystem = useOptionalThemeSystem();
+
+  const fallbackLight = getDefaultTheme(false);
+  const fallbackDark = getDefaultTheme(true);
+
+  const lightThemeId = themeSystem?.lightThemeId ?? fallbackLight.metadata.id;
+  const darkThemeId = themeSystem?.darkThemeId ?? fallbackDark.metadata.id;
+
+  const lightTheme =
+    themeSystem?.availableThemes.find((theme) => theme.metadata.id === lightThemeId) ??
+    fallbackLight;
+  const darkTheme =
+    themeSystem?.availableThemes.find((theme) => theme.metadata.id === darkThemeId) ??
+    fallbackDark;
+
+  useEffect(() => {
+    appThemes = { light: lightTheme, dark: darkTheme };
+    let cancelled = false;
+    void loadPoolModules().then((modules) => {
+      if (!cancelled) applyRenderTheme(modules);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [darkTheme, lightTheme]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const warm = () => {
+      void import('@/components/chat/markdown/highlightsEngine').then(({ loadHighlights }) => loadHighlights());
+    };
+    if (typeof window.requestIdleCallback === 'function') {
+      const handle = window.requestIdleCallback(warm, { timeout: 5000 });
+      return () => window.cancelIdleCallback(handle);
+    }
+    const timeout = window.setTimeout(warm, 2000);
+    return () => window.clearTimeout(timeout);
+  }, []);
+
+  return <>{children}</>;
+};
+
+// oxlint-disable-next-line react/only-export-components
+export const terminateWorkerPoolsForTests = async (): Promise<void> => {
+  if (poolModulesPromise) await poolModulesPromise;
+  pools.unified?.terminate();
+  pools.split?.terminate();
+  delete pools.unified;
+  delete pools.split;
+  poolsRequested.clear();
+  notifyPoolListeners();
+};
+
+// oxlint-disable-next-line react/only-export-components
+export const useWorkerPool = (style: WorkerPoolStyle = 'unified'): WorkerPoolManager | undefined => {
+  const pool = useSyncExternalStore(
+    subscribeToPools,
+    () => pools[style],
+    () => undefined,
+  );
+  useEffect(() => {
+    ensurePool('unified');
+    ensurePool(style);
+  }, [style]);
+  return pool;
+};

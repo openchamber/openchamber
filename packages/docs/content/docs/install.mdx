@@ -1,0 +1,87 @@
+---
+title: Install
+description: Install OpenChamber on desktop, web, VS Code, or your phone.
+---
+
+# Install
+
+Pick the app that fits how you work:
+
+- desktop app for macOS, Windows, and Linux
+- web app run by the CLI, which you can install like a phone app (a PWA)
+- VS Code extension, also for Cursor, Windsurf, and Trae
+- mobile apps for iPhone and Android, in public beta
+
+## Desktop
+
+Download the latest build from the [download page](https://openchamber.dev/download/) or [GitHub Releases](https://github.com/openchamber/openchamber/releases/latest), then open it. Linux builds come as `.deb`, `.rpm`, and AppImage.
+
+On macOS you can install it with Homebrew, and on Windows with winget:
+
+```bash
+brew install --cask openchamber
+winget install OpenChamber.OpenChamber
+```
+
+Both get each Stable release within a few hours. After the install, the app updates itself the same way as a downloaded build.
+
+The desktop app brings its own copy of [OpenCode](https://opencode.ai) (the AI coding agent OpenChamber runs on), so there is nothing else to install.
+
+### When you quit
+
+On macOS, Windows and the `.deb` and `.rpm` Linux builds, the server runs as its own process. When you quit the app, it keeps working: agents, schedules, terminals and remote access go on, and the app opens at once next time.
+
+- To stop the server whenever the app quits, turn off **Settings → General → Keep working after you quit**. **Restart server** sits next to it.
+- To stop it once, choose **Quit and Stop Server** in the app menu or the tray menu.
+- With **Start OpenChamber when you log in** on as well, only the server starts at login, without a window or tray icon. macOS lists it as a background item under Login Items in System Settings.
+- In Activity Monitor or Task Manager it shows as **OpenChamber Server**, next to **OpenCode** and **OpenChamber Git**.
+
+The AppImage stops the server when the app quits. An administrator can turn the background server off for everyone, see [Security](/security/#keep-the-desktop-server-from-running-in-the-background).
+
+## Web + PWA
+
+The web app needs Node.js 24.14 or newer on the machine that runs it. It bundles the matching [OpenCode](https://opencode.ai) server, so there is nothing else to install.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/openchamber/openchamber/main/scripts/install.sh | bash
+openchamber --ui-password be-creative-here
+```
+
+Open the URL the CLI prints (usually `http://localhost:3000`). You should see the OpenChamber session list. To keep it handy, use your browser's "Install" option in the address bar to add it as an app.
+
+## VS Code
+
+Install OpenChamber from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=fedaykindev.openchamber). Cursor, Windsurf, and Trae install it from [Open VSX](https://open-vsx.org/extension/FedaykinDev/openchamber). The extension needs [OpenCode](https://opencode.ai) installed; the OpenChamber view then opens in the sidebar.
+
+## Mobile
+
+Install the iPhone app through TestFlight or the Android app from the latest release, then pair it with your computer. [Mobile Apps](/mobile/) walks through both.
+
+## Docker
+
+Each release publishes the web app as a container image, `ghcr.io/openchamber/openchamber`, for Linux x86_64 and ARM64. It includes OpenCode and runs as a non-root user. The container listens beyond itself, so it needs a UI password:
+
+```bash
+docker run -d --name openchamber -p 127.0.0.1:3000:3000 \
+  -e OPENCHAMBER_UI_PASSWORD=be-creative-here \
+  -v openchamber-config:/home/openchamber/.config \
+  -v openchamber-data:/home/openchamber/.local \
+  -v openchamber-ssh:/home/openchamber/.ssh \
+  -v openchamber-workspaces:/home/openchamber/workspaces \
+  ghcr.io/openchamber/openchamber:latest
+```
+
+Open `http://localhost:3000`. The volumes keep settings, sessions, the SSH key and your projects when you replace the container; clone projects into `/home/openchamber/workspaces`. `latest` is the newest release. To pin one, use its version as the tag, for example `:2.8.0`.
+
+## Nix
+
+On NixOS, or any Linux with Nix, the flake in the OpenChamber repository builds the same apps:
+
+```bash
+nix run github:openchamber/openchamber        # web server on http://localhost:3000
+nix run github:openchamber/openchamber#gui    # desktop app
+```
+
+The flake also exposes `packages.openchamber` and `packages.openchamber-desktop`, and a `nixosModules.openchamber` systemd module with `host`, `port`, `openFirewall` and `uiPasswordFile`. The password file is read through systemd's `LoadCredential`, so a root-owned 0400 secret works with the default dynamic user.
+
+Updates go through the flake. The packaged OpenCode CLI has its in-app updater turned off, because a Nix store path cannot update itself, so pull the flake and rebuild to update.

@@ -1,0 +1,48 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "timezone": "Europe/Kyiv",
+  "minimumReleaseAge": "1 day",
+  "dependencyDashboard": true,
+  "prConcurrentLimit": 5,
+  "prHourlyLimit": 2,
+  "packageRules": [
+    {
+      "description": "Group non-major development dependency updates",
+      "matchDepTypes": ["devDependencies"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "development dependencies"
+    },
+    {
+      "description": "androidx.core 1.17+ needs compileSdk 36+ (1.19 needs 37 and AGP 9.1); lift together with the Android SDK baseline",
+      "matchPackageNames": ["androidx.core:core"],
+      "allowedVersions": "<1.17.0"
+    },
+    {
+      "description": "@types/node follows the oldest Node we run on (engines >=24.14, CI, Electron 44); lift it with the runtime floor",
+      "matchPackageNames": ["@types/node"],
+      "allowedVersions": "<25"
+    },
+    {
+      "description": "plugin-react majors track Vite majors (v6 needs Vite 8), so they land together",
+      "matchPackageNames": ["vite", "@vitejs/plugin-react"],
+      "matchUpdateTypes": ["major"],
+      "groupName": "vite"
+    },
+    {
+      "description": "Effect follows the version the pinned @opencode packages depend on; a second Effect runtime in the bundle breaks the embedded OpenCode. Lift it with the OpenCode bump",
+      "matchPackageNames": ["effect", "@effect/**"],
+      "enabled": false
+    },
+    {
+      "description": "@lydell/node-pty must equal the version @opencode/core pins (prepare-opencode-server.mjs refuses any other); lift it with the OpenCode bump",
+      "matchPackageNames": ["@lydell/node-pty"],
+      "enabled": false
+    },
+    {
+      "description": "streamdown carries our patch (bun-patches/streamdown@*.patch) with exports the chat imports; a version bump drops the patch and breaks the build. Lift it by porting the patch",
+      "matchPackageNames": ["streamdown"],
+      "enabled": false
+    }
+  ]
+}

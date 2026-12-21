@@ -1,0 +1,16 @@
+---
+title: Sposta una sessione su un'altra macchina
+description: Continua una sessione e il suo lavoro non committato su un altro computer.
+---
+
+# Sposta una sessione su un'altra macchina
+
+Sposta una sessione di progetto inattiva su una [macchina che hai aggiunto](/it/remote-instances/).
+
+1. Apri il menu della sessione e seleziona **Sposta in ›**. Scegli un computer sotto **Altre macchine**. Se lì manca il progetto, [configuralo](/it/projects-on-machines/) quando ti viene chiesto.
+2. Controlla il checkout di destinazione e i file che verranno portati con la sessione. Se il branch non è ancora sul remoto, seleziona **Prima fai push su origin** nella finestra di dialogo, che indica il nome del branch.
+3. Seleziona **Sposta**. OpenChamber apre la sessione spostata sull'altro computer, e continui lì.
+
+La conversazione e le modifiche non committate ai file tracciati vengono portate con la sessione. I file nuovi, non tracciati, viaggiano solo su una connessione privata come HTTPS, SSH o il [Relay privato](/it/private-relay/). Se quei file non possono passare dalla connessione attuale, la finestra di dialogo li elenca e blocca lo spostamento. Usa una connessione supportata e riprova. I file e le modifiche originali restano sul computer di origine.
+
+La conversazione originale esce da **In lavorazione**. Se la apri in seguito, ti porta alla sessione sull'altro computer; quando quel computer non è raggiungibile da qui, un avviso dice invece **Questa sessione è stata spostata su** quel computer.

@@ -1,0 +1,53 @@
+---
+title: Chat
+description: Semplici conversazioni con l'agente, fuori da qualsiasi progetto.
+---
+
+# Chat
+
+Una chat è una semplice conversazione con l'agente, fuori da qualsiasi progetto. Usala per cose che non hanno nulla a che fare con i tuoi codebase: come applicare una patch a KDE per FreeBSD, cosa fa una regex, la bozza di un'email. L'agente lavora in una cartella usa e getta, senza repository, senza branch e senza il contesto del tuo progetto a pesare sulla conversazione.
+
+## Iniziare una chat
+
+Il modo diretto è il **+** sulla sezione **Chat** nella sidebar. Sul telefono, tocca **Nuova chat** in cima all'elenco delle sessioni.
+
+**Mod+N** (Cmd+N su macOS, Ctrl+N altrove) e **Nuova sessione** nella palette dei comandi aprono una nuova sessione dalla parte che hai usato l'ultima volta: una chat se la tua ultima nuova sessione era una chat, altrimenti il tuo progetto. Puoi passarla a Chat prima di inviare il primo messaggio.
+
+## Modello e agente
+
+Le nuove chat partono con il modello, il livello di ragionamento e l'agente impostati in **Impostazioni → Sessioni → Chat**. Li usano anche le chat avviate da un agente, e così le chat di un'attività pianificata impostata per usare i valori predefiniti delle sessioni. Un campo vuoto usa **Nuove sessioni** nella stessa pagina. Un livello di ragionamento appartiene al suo modello: con il modello di Chat vuoto, una chat prende il modello di Nuove sessioni con il suo livello. Con vuoto solo il livello di Chat, una chat usa il livello che hai scelto l'ultima volta per quel modello, poi il livello di Nuove sessioni quando entrambi indicano lo stesso modello. Puoi comunque scegliere un altro modello o agente in una chat prima di inviare.
+
+## Dove stanno le chat
+
+Le chat hanno una sezione tutta loro in cima alla sidebar, sopra [In lavorazione](/it/sessions-in-work/) e i tuoi progetti. Sono ordinate come le altre sessioni, dall'attività più recente, e le chat fissate restano in cima. La sezione mostra le tre chat più recenti; **Mostra altro** carica le altre. La sezione si comprime come tutte le altre.
+
+Sul telefono, le Chat stanno sopra l'elenco dei progetti nel pannello delle sessioni.
+
+## Cosa può e non può fare una chat
+
+Ogni chat ha la propria cartella vuota, quindi l'agente può comunque creare e modificare file lì: uno script, un prototipo veloce, un documento convertito. Ciò che una chat non ha:
+
+- stato git, branch o worktree
+- l'ingresso in lavorazione: le chat non compaiono mai in [In lavorazione](/it/sessions-in-work/)
+- l'implementazione di un piano in una nuova sessione
+- l'avvio da una issue di Linear
+
+Note, todo e piani funzionano. Tutte le chat ne condividono un unico insieme, separato dai tuoi progetti.
+
+Una chat resta una chat. Non c'è modo di spostare una chat finita in un progetto; se una conversazione diventa lavoro vero, avvia una sessione nel progetto e portaci la parte utile.
+
+## Archiviare ed eliminare
+
+Archivia una chat per nasconderla dall'elenco. Eliminala per rimuoverla definitivamente, insieme alla sua cartella, una volta che nessun'altra sessione (un fork o un subagente) usa più quella cartella.
+
+## Dove sono le cartelle
+
+Le cartelle delle chat stanno in `~/.config/openchamber/chats`, una cartella datata per ogni giorno. Se hai spostato i dati di OpenChamber con `OPENCHAMBER_DATA_DIR`, si trovano invece sotto quella cartella. Per tenere le chat altrove, imposta `OPENCHAMBER_CHATS_DIR`; vedi [Variabili d'ambiente](/it/environment/). Questo conta quando OpenCode gira come un altro utente e non può leggere la tua cartella home.
+
+> VS Code non ha le chat. L'estensione lavora sempre nella cartella che hai aperto. I valori predefiniti delle Chat si impostano nell'app; l'estensione non ha la sezione Chat.
+
+## Correlati
+
+- [Progetti](/it/projects/): sessioni legate a un codebase
+- [Sessioni in lavorazione](/it/sessions-in-work/): tieni in vista il lavoro vero
+- [Note, todo e piani](/it/notes-todos-plans/): note che funzionano anche nelle chat

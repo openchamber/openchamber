@@ -1,0 +1,340 @@
+import { isSkillTool } from '@/lib/opencode/tools';
+import React from 'react';
+import { ChatExternalLink } from './ChatExternalLink';
+import { useMobileAppActions } from '@/apps/mobileAppContext';
+import { cn } from '@/lib/utils';
+import type { TurnActivityRecord as TurnActivityPart } from '../../lib/turns/types';
+import { MinDurationShineText } from './MinDurationShineText';
+import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
+import { Text } from '@/components/ui/text';
+import { getToolIcon } from './toolPresentation';
+import { getToolMetadata, isImageFile } from '@/lib/toolHelpers';
+import { Icon } from '@/components/icon/Icon';
+import { HoverTooltip } from '@/components/ui/row-tooltip';
+import { useI18n } from '@/lib/i18n';
+import { useDeviceInfo } from '@/lib/device';
+import { useGuestToolPresentation } from '@/lib/guests/tool-presentation';
+import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
+import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
+import { useUIStore } from '@/stores/useUIStore';
+import { useSkillsStore } from '@/stores/useSkillsStore';
+import { isSkillFilePath } from '../../work-status/loadedSkills';
+import { openSkillSettings } from '@/components/sections/skills/openSkillSettings';
+import { areRenderRelevantPartsEqual } from '../renderCompare';
+import { getExternalFaviconUrl } from '@/lib/url';
+import { getRelativeFilePath } from '@/lib/path-utils';
+import {
+    getToolFilePath, getToolReadOffset, getToolShortDescription, getToolSkillMetadata,
+    isActivityRunning, openStaticToolFile, openStaticToolImage, resolveSkillFilePath,
+} from './staticToolDetails';
+
+const TOOL_ROW_TEXT_CLASS = '!text-[length:var(--text-meta)] !leading-5 sm:!leading-6 tracking-normal';
+const TOOL_ROW_TITLE_CLASS = cn('typography-meta font-normal', TOOL_ROW_TEXT_CLASS);
+const TOOL_ROW_DESCRIPTION_CLASS = cn('typography-meta', TOOL_ROW_TEXT_CLASS);
+
+const ExternalLinkFavicon: React.FC<{ href: string }> = ({ href }) => {
+    const [failed, setFailed] = React.useState(false);
+    const faviconUrl = React.useMemo(() => getExternalFaviconUrl(href), [href]);
+
+    if (!faviconUrl || failed) {
+        return null;
+    }
+
+    return (
+        <span className="inline-flex size-[18px] flex-shrink-0 items-center justify-center rounded oc-tile-inset">
+            <img
+                src={faviconUrl}
+                alt=""
+                aria-hidden="true"
+                loading="lazy"
+                decoding="async"
+                className="size-3.5 rounded-sm"
+                onError={() => setFailed(true)}
+            />
+        </span>
+    );
+};
+
+const renderReadFilePath = (displayPath: string, animate = true) => {
+    const lastSlash = displayPath.lastIndexOf('/');
+
+    if (lastSlash === -1) {
+        return (
+            <Text
+                variant={animate ? 'generate-effect' : 'static'}
+                className={cn('min-w-0 flex-1 truncate whitespace-nowrap', TOOL_ROW_DESCRIPTION_CLASS)}
+                style={{ color: 'var(--tools-title)' }}
+                title={displayPath}
+            >
+                {displayPath}
+            </Text>
+        );
+    }
+
+    const dir = displayPath.slice(0, lastSlash);
+    const name = displayPath.slice(lastSlash + 1);
+    const hasAbsoluteRoot = dir.startsWith('/');
+    const displayDir = hasAbsoluteRoot ? dir.slice(1) : dir;
+
+    return (
+        <span dir="ltr" className={cn('min-w-0 inline-flex max-w-full flex-1 items-baseline overflow-hidden', TOOL_ROW_DESCRIPTION_CLASS)} title={displayPath}>
+            {hasAbsoluteRoot ? <span className="flex-shrink-0" style={{ color: 'var(--tools-description)' }}>/</span> : null}
+            <span
+                className="oc-ui-start-align min-w-0 shrink truncate whitespace-nowrap"
+                style={{
+                    color: 'var(--tools-description)',
+                    direction: 'rtl',
+                    unicodeBidi: 'plaintext',
+                }}
+            >
+                {displayDir}
+            </span>
+            <span className="flex-shrink-0" style={{ color: 'var(--tools-description)' }}>/</span>
+            <Text
+                variant={animate ? 'generate-effect' : 'static'}
+                className="flex-shrink-0"
+                style={{ color: 'var(--tools-title)' }}
+            >
+                {name}
+            </Text>
+        </span>
+    );
+};
+
+const areActivityListsEqual = (left: TurnActivityPart[], right: TurnActivityPart[]): boolean => {
+    if (left === right) {
+        return true;
+    }
+
+    if (left.length !== right.length) {
+        return false;
+    }
+
+    for (let index = 0; index < left.length; index += 1) {
+        const leftActivity = left[index];
+        const rightActivity = right[index];
+
+        if (leftActivity.id !== rightActivity.id) {
+            return false;
+        }
+
+        if (leftActivity.kind !== rightActivity.kind || leftActivity.endedAt !== rightActivity.endedAt) {
+            return false;
+        }
+
+        if (!areRenderRelevantPartsEqual([leftActivity.part], [rightActivity.part])) {
+            return false;
+        }
+    }
+
+    return true;
+};
+
+const StaticToolRowInner: React.FC<{
+    toolName: string;
+    activities: TurnActivityPart[];
+    animateTailText: boolean;
+}> = ({ toolName, activities, animateTailText }) => {
+    const showToolFileIcons = useUIStore((state) => state.showToolFileIcons);
+    const { t } = useI18n();
+    const { isMobile } = useDeviceInfo();
+    const firstPart = activities[0]?.part;
+    const presentation = useGuestToolPresentation(firstPart?.type === 'tool' ? firstPart.tool : null);
+    const displayName = presentation?.name ?? getToolMetadata(toolName).displayName;
+    const icon = getToolIcon(toolName, presentation);
+    const isReadGroup = toolName.toLowerCase() === 'read';
+    const runtime = React.useContext(RuntimeAPIContext);
+    const mobileActions = useMobileAppActions();
+    const currentDirectory = useEffectiveDirectory() ?? '';
+    const skills = useSkillsStore((state) => state.skills);
+    const hasRunningActivity = React.useMemo(() => activities.some((activity) => isActivityRunning(activity)), [activities]);
+    const skillByName = React.useMemo(() => new Map(skills.map((skill) => [skill.name, skill])), [skills]);
+
+    const descriptions = React.useMemo(() => {
+        const descs: string[] = [];
+        for (const activity of activities) {
+            const desc = getToolShortDescription(activity);
+            if (desc && !descs.includes(desc)) {
+                descs.push(desc);
+            }
+        }
+        return descs;
+    }, [activities]);
+
+    const skillEntries = React.useMemo(() => {
+        const entries: Array<{ name: string; path: string }> = [];
+        if (!isSkillTool(toolName)) return entries;
+        for (const activity of activities) {
+            const metadata = getToolSkillMetadata(activity);
+            const name = metadata.name ?? getToolShortDescription(activity);
+            if (!name) continue;
+
+            const skill = skillByName.get(name);
+            const rawPath = skill?.path || metadata.directory;
+            const path = !rawPath ? '' : isSkillFilePath(rawPath) ? resolveSkillFilePath(rawPath) : '';
+            if ((!path && !skill) || entries.some((entry) => entry.name === name && entry.path === path)) continue;
+            entries.push({ name, path });
+        }
+
+        return entries;
+    }, [activities, skillByName, toolName]);
+
+    const readFileEntries = React.useMemo(() => {
+        const entries: Array<{ path: string; displayPath: string; offset?: number }> = [];
+        if (!isReadGroup) return entries;
+        for (const activity of activities) {
+            const filePath = getToolFilePath(activity);
+            const offset = getToolReadOffset(activity);
+            if (!filePath) continue;
+            if (entries.some((entry) => entry.path === filePath)) continue;
+            const displayPath = getRelativeFilePath(filePath, currentDirectory);
+            if (!displayPath) continue;
+            entries.push({ path: filePath, displayPath, offset });
+        }
+        return entries;
+    }, [activities, currentDirectory, isReadGroup]);
+
+    const handleFileClick = React.useCallback((filePath: string, offset?: number) => {
+        openStaticToolFile(currentDirectory, runtime, mobileActions, filePath, offset);
+    }, [currentDirectory, mobileActions, runtime]);
+
+    const canOpenImageExpanded = !runtime?.editor && !mobileActions && !isMobile;
+    const handleOpenImageExpanded = React.useCallback((filePath: string) => {
+        openStaticToolImage(currentDirectory, filePath);
+    }, [currentDirectory]);
+
+    const normalizedToolName = toolName.toLowerCase();
+    const isSearchGroup = normalizedToolName === 'grep'
+        || normalizedToolName === 'search'
+        || normalizedToolName === 'find'
+        || normalizedToolName === 'ripgrep'
+        || normalizedToolName === 'glob';
+    const isFetchGroup = normalizedToolName === 'webfetch' || normalizedToolName === 'fetch' || normalizedToolName === 'curl' || normalizedToolName === 'wget';
+    const isSkillGroup = isSkillTool(normalizedToolName);
+
+    return (
+        <div
+            className={cn(
+                'oc-static-tool-row flex w-full items-center gap-x-1.5 pe-2 ps-px py-1.5 sm:py-1 rounded-xl min-w-0'
+            )}
+        >
+            <div className="inline-flex h-5 items-center flex-shrink-0" style={{ color: 'var(--tools-icon)' }}>
+                {icon}
+            </div>
+            <MinDurationShineText
+                active={hasRunningActivity}
+                minDurationMs={1000}
+                className={cn(TOOL_ROW_TITLE_CLASS, 'inline-flex items-center flex-shrink-0')}
+                style={{ color: 'var(--tools-description)' }}
+                title={displayName}
+            >
+                {displayName}
+            </MinDurationShineText>
+            {isReadGroup && readFileEntries.length > 0
+                ? readFileEntries.map((entry) => (
+                    <React.Fragment key={entry.path}>
+                        {canOpenImageExpanded && isImageFile(entry.path) ? (
+                            <HoverTooltip label={t('contextTooltips.chat.openImage')}>
+                                <button
+                                    type="button"
+                                    onClick={(event) => {
+                                        event.preventDefault();
+                                        event.stopPropagation();
+                                        handleOpenImageExpanded(entry.path);
+                                    }}
+                                    className={cn(
+                                        'oc-row-icon-button flex-shrink-0 inline-flex h-4 w-4 items-center justify-center rounded transition-opacity',
+                                        'opacity-60 hover:opacity-100 focus-visible:opacity-100',
+                                    )}
+                                    style={{ color: 'var(--tools-icon)' }}
+                                    aria-label={t('chat.toolPart.openImageExpanded')}
+                                >
+                                    <Icon name="fullscreen" className="h-3 w-3" />
+                                </button>
+                            </HoverTooltip>
+                        ) : null}
+                        <button
+                            type="button"
+                            onClick={(event) => {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                handleFileClick(entry.path, entry.offset);
+                            }}
+                            className={cn('inline-flex !min-h-0 items-center justify-start gap-1 min-w-0 flex-1 text-start hover:opacity-90', TOOL_ROW_DESCRIPTION_CLASS)}
+                            style={{ color: 'var(--tools-description)' }}
+                            title={entry.offset ? `${entry.displayPath}:${entry.offset}` : entry.displayPath}
+                        >
+                            {showToolFileIcons ? <FileTypeIcon filePath={entry.path} className="h-3.5 w-3.5" /> : null}
+                            {renderReadFilePath(entry.displayPath, animateTailText)}
+                        </button>
+                    </React.Fragment>
+                ))
+                : null}
+            {isSearchGroup && descriptions.length > 0
+                ? descriptions.map((desc, index) => (
+                    <span key={`${desc}-${index}`} className="inline-flex min-w-0 flex-1">
+                        <Text
+                            variant={animateTailText ? 'generate-effect' : 'static'}
+                            className={cn('min-w-0 flex-1 truncate whitespace-nowrap', TOOL_ROW_DESCRIPTION_CLASS)}
+                            style={{ color: 'var(--tools-title)' }}
+                            title={desc}
+                        >
+                            "{desc}"
+                        </Text>
+                    </span>
+                ))
+                : null}
+            {isFetchGroup && descriptions.length > 0
+                ? descriptions.map((url, index) => (
+                    <ChatExternalLink
+                        key={`${url}-${index}`}
+                        href={url}
+                        className={cn(
+                            'min-w-0 flex-1 inline-flex items-center gap-1.5 underline decoration-[color:var(--tools-description)] underline-offset-2 hover:opacity-90',
+                            'truncate whitespace-nowrap', TOOL_ROW_DESCRIPTION_CLASS
+                        )}
+                        style={{ color: 'var(--tools-title)' }}
+                        title={url}
+                    >
+                        <ExternalLinkFavicon href={url} />
+                        <span className="min-w-0 truncate">{url}</span>
+                    </ChatExternalLink>
+                ))
+                : null}
+            {isSkillGroup && skillEntries.length > 0
+                ? skillEntries.map((entry, index) => (
+                    <button
+                        key={`${entry.name}-${entry.path}-${index}`}
+                        type="button"
+                        onClick={(event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            if (entry.path) handleFileClick(entry.path);
+                            else openSkillSettings(entry.name, currentDirectory);
+                        }}
+                        className={cn('!min-h-0 min-w-0 flex-1 truncate whitespace-nowrap text-start hover:opacity-90', TOOL_ROW_DESCRIPTION_CLASS)}
+                        style={{ color: 'var(--tools-title)' }}
+                        title={entry.path}
+                    >
+                        {entry.name}
+                    </button>
+                ))
+                : null}
+            {!isReadGroup && !isSearchGroup && !isFetchGroup && !isSkillGroup && descriptions.length > 0 ? (
+                <Text
+                    variant={animateTailText ? 'generate-effect' : 'static'}
+                    className={cn('min-w-0 flex-1 truncate whitespace-nowrap', TOOL_ROW_DESCRIPTION_CLASS)}
+                    style={{ color: 'var(--tools-title)' }}
+                >
+                    {descriptions.join(' ')}
+                </Text>
+            ) : null}
+        </div>
+    );
+};
+
+export const StaticToolRow = React.memo(StaticToolRowInner, (prev, next) => {
+    return prev.toolName === next.toolName
+        && prev.animateTailText === next.animateTailText
+        && areActivityListsEqual(prev.activities, next.activities);
+});

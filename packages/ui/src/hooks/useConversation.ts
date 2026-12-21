@@ -1,0 +1,78 @@
+import React from 'react';
+import { useChatColumnSession } from '@/components/chat/chatColumnSession';
+import { useDictationAudioSource } from '@/lib/dictation/use-dictation-audio-source';
+import { Conversation, prefersConversation, rememberConversation, type Phase } from '@/lib/voice/conversation';
+import { useSessionUIStore } from '@/sync/session-ui-store';
+import { useDurationTickerNow } from './useDurationTicker';
+import type { LatestReplyRecord } from '@/lib/messages/latestReply';
+import type { VoicePublications } from '@/lib/voice/conversationSpeech';
+import { flattenAssistantTextParts } from '@/lib/messages/messageText';
+import { useSessionDirectory, useSessionPartsForMessages } from '@/sync/sync-context';
+import type { UseDictationResult } from './useDictation';
+
+export function useConversation(allowed: boolean) {
+    const target = useChatColumnSession();
+    const [phase, setPhase] = React.useState<Phase | null>(null);
+    const ref = React.useRef<Conversation | null>(null);
+    const mic = useDictationAudioSource({
+        onFrame: frame => ref.current?.accept(frame),
+        onPcmSegment: () => {},
+        onError: () => ref.current?.pause(true),
+    });
+    const running = phase !== null && phase !== 'paused' && phase !== 'failed';
+    const now = useDurationTickerNow(running);
+    const duration = Math.max(0, Math.floor((now - (ref.current?.startedAt ?? now)) / 1000));
+    const start = React.useCallback((takeRecording?: UseDictationResult['takeRecording'], transfer = false) => {
+        const previous = ref.current;
+        if (!allowed || !target || (previous && (!transfer || !previous.canSwitch()))) return;
+        const ui = useSessionUIStore.getState();
+        if (target.sessionId ? target.sessionId !== ui.currentSessionId : !ui.newSessionDraft.open) return;
+        previous?.end();
+        rememberConversation(true);
+        const instance = new Conversation({ ...target }, mic, next => {
+            if (ref.current !== instance) return;
+            if (!next) ref.current = null;
+            setPhase(next);
+        });
+        ref.current = instance;
+        instance.start(takeRecording, transfer && !running);
+    }, [allowed, mic, target, running]);
+    React.useLayoutEffect(() => () => {
+        const instance = ref.current;
+        ref.current = null;
+        instance?.end();
+    }, []);
+    const detached = Boolean(ref.current && ref.current.target.sessionId !== target?.sessionId);
+    return { allowed: allowed && Boolean(target), start, phase, duration, running, instance: ref.current, detached, preferred: prefersConversation };
+}
+
+export function useVoiceDirectory(conversation: Conversation, sessionId: string) {
+    const directory = useSessionDirectory(sessionId) || conversation.target.directory;
+    React.useLayoutEffect(() => {
+        if (directory) conversation.target.directory = directory;
+        else conversation.end();
+    }, [conversation, directory]);
+    return directory;
+}
+
+export function useConversationSession(conversation: Conversation | null, sessionId: string | null, working: boolean, blocked: boolean) {
+    React.useLayoutEffect(() => {
+        if (!conversation) return;
+        if (conversation.target.sessionId === sessionId) conversation.activity(working, blocked);
+    }, [conversation, sessionId, working, blocked]);
+}
+
+export function useConversationSpeech(conversation: Conversation | null, history: LatestReplyRecord[], ready: boolean,
+    chat: boolean, id: string | null, directory?: string, published?: VoicePublications) {
+    const ids = React.useMemo(() => conversation && id ? [id] : [], [conversation, id]);
+    const parts = useSessionPartsForMessages(ids, directory);
+    React.useLayoutEffect(() => {
+        if (conversation && ready) conversation.observe(history, chat, published);
+    }, [conversation, history, ready, chat, published]);
+    React.useEffect(() => {
+        const tail = history.at(-1);
+        if (!conversation || !ready || !id || !parts[id] || tail?.info.id !== id) return;
+        conversation.stream(tail, parts[id]);
+        conversation.prepare(id, flattenAssistantTextParts(parts[id]));
+    }, [conversation, id, parts, history, ready]);
+}

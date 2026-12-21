@@ -1,0 +1,71 @@
+{
+  "keyspace": "acct:user_01JVECTORS0000000000000000",
+  "incarnation": "1HTa0s2MYM9Z9Bgox4BnfA",
+  "idKey": "B-f759Oe44yj_peoV-NvEeeOYesbORqVhxlDcGcZFM4",
+  "cases": [
+    {
+      "namespace": "profile",
+      "components": [
+        "preferences"
+      ],
+      "key": "preferences",
+      "oid": "ztQQGmwXDmsrnAoDsk4O2Q"
+    },
+    {
+      "namespace": "themes",
+      "components": [
+        "night-owl",
+        "background"
+      ],
+      "key": "night-owl/background",
+      "oid": "SzyxipdlxxIbBDMdIuXHog"
+    },
+    {
+      "namespace": "plans",
+      "components": [
+        "path_L1VzZXJz",
+        "plan/with/slashes"
+      ],
+      "key": "path_L1VzZXJz/plan%2Fwith%2Fslashes",
+      "oid": "YRGASAcUKyTUJFqFPlMenQ"
+    },
+    {
+      "namespace": "memory",
+      "components": [
+        "Café",
+        "100%"
+      ],
+      "key": "Café/100%25",
+      "oid": "xhsm4nit472r4vVs5Lqj9A"
+    },
+    {
+      "namespace": "memory",
+      "components": [
+        "$dollar",
+        "$kept"
+      ],
+      "key": "%24dollar/$kept",
+      "oid": "92EGYYTEjfwcDJomsuathQ"
+    },
+    {
+      "namespace": "notes",
+      "components": [
+        "$cutover"
+      ],
+      "key": "%24cutover",
+      "oid": "_b-HIbh8qOVij7G5cE_WSw"
+    }
+  ],
+  "reserved": [
+    {
+      "key": "$cutover",
+      "namespace": "notes",
+      "oid": "sNhRIzB_MC1ThxVOcFpS5A"
+    }
+  ],
+  "nfc": {
+    "decomposed": "Café",
+    "composed": "Café",
+    "key": "Café"
+  }
+}

@@ -1,0 +1,87 @@
+---
+title: Permisos e rede de seguridade
+description: Escolle canto pode facer o axente sen preguntar, en cada sesión.
+---
+
+# Permisos e rede de seguridade
+
+Cada acción do axente (executar unha orde, editar un ficheiro, chamar unha ferramenta MCP, descargar unha páxina) pasa primeiro polas regras de permisos do axente. Os modos de permisos de OpenChamber deciden que acontece cando unha regra di "ask".
+
+## Allow, ask e deny
+
+As regras de permisos viven en OpenCode. Cada regra dálle a unha acción un destes tres efectos:
+
+- **allow:** o axente segue adiante
+- **deny:** a acción bloquéase
+- **ask:** o axente detense e agarda unha resposta
+
+De serie permítense a maioría das accións. OpenCode só pregunta antes de que o axente toque cartafoles fóra do proxecto ou lea ficheiros `.env`. Engade as túas propias regras para que pregunte, por exemplo, antes de calquera orde de shell. Consulta [Permissions na documentación de OpenCode](https://opencode.ai/v2/docs/permissions/) para o formato das regras, e **Axustes → Axentes** para ver os permisos dun axente en OpenChamber.
+
+Os modos de permisos só cambian quen responde ao "ask". Nunca desbloquean un "deny", e "allow" nunca chega a preguntar.
+
+## Os tres modos
+
+| Modo | Quen responde ao "ask" |
+| --- | --- |
+| **Preguntar sempre** | Ti. Cada solicitude agarda pola túa resposta. |
+| **Rede de seguridade** | Jev deixa pasar as accións rutineiras e garda para ti as arriscadas. |
+| **Aceptar todo** | OpenChamber, sempre que si. Cada solicitude permítese de inmediato, sen comprobacións. |
+
+**Aceptar todo** non precisa nada máis: simplemente trata cada "ask" como permitido. Úsao cando confíes na tarefa e non queiras interrupcións.
+
+## Cambiar de modo
+
+- **Para unha sesión:** preme o botón do escudo no compositor. Cada pulsación pasa ao seguinte modo, e o cambio aplícase desde a seguinte acción do axente, tamén a metade dunha quenda.
+- **Para as sesións novas:** escolle o predeterminado en **Axustes → Sesións → Permisos**. As sesións existentes conservan o seu modo.
+
+Os subaxentes seguen a sesión que os iniciou, incluído un cambio que fagas mentres traballan. Un fork conserva o modo da sesión da que saíu.
+
+## A rede de seguridade
+
+Neste modo OpenChamber pregúntalle a [Jev](/gl/classification-providers/) por cada solicitude sobre a que as túas regras preguntan: é rutineira ou debes decidir ti? As accións que as túas regras permiten execútanse sen comprobación, incluídas as que permitiches con "Permitir sempre" nunha tarxeta. Jev ve a orde completa tal como a escribiu o axente.
+
+Jev busca o paso máis arriscado da acción e nomea o seu tipo. O traballo rutineiro pasa: ler, buscar, compilar, executar probas, editar ficheiros do proxecto, os commits e pushes normais da rama do propio axente, abrir ou editar o pull request do propio axente para a súa rama e o traballo en cartafoles temporais.
+
+Isto agarda por ti:
+
+- descargar un programa e executalo
+- deter procesos por nome ou por patrón
+- descartar cambios sen confirmar
+- reescribir o historial de git ou borrar ramas: un push forzado sen `--force-with-lease`, un rebase sobre main, fusionar main nunha rama
+- engadir, quitar ou cambiar unha dependencia do proxecto
+- instalar ou reconfigurar software no teu ordenador
+- editar a configuración global dun axente
+- ler ou cambiar ficheiros de inicio de sesión, tokens e claves
+- enviar cara a fóra ficheiros locais ou datos privados
+- cambiar o sistema doutra máquina por ssh
+- borrar datos que gardas fóra do control de versións
+- escribir en GitHub, GitLab ou Linear máis alá do pull request do propio axente: comentarios, aprobacións, merges, peches, abrir issues, releases, relanzar a CI, pull requests en repositorios alleos
+- cambiar algo noutro servizo externo: recursos na nube, despregamentos, bases de datos remotas, mensaxes, pagamentos
+
+Unha resposta que non nomea ningún destes tipos tamén agarda por ti.
+
+Unha solicitude retida amosa a tarxeta de permiso habitual cunha liña máis, **A rede de seguridade retivo esta acción para que decidas**, e na maioría dos tipos que tipo de acción é. Un cambio de dependencias ou unha acción con credenciais e segredos amosa só esa liña. Se Jev non pode responder en catro segundos, a acción tamén agarda por ti. A rede de seguridade nunca permite algo porque fallase a comprobación.
+
+Fusionar unha pull request ou merge request sempre agarda por ti cando as túas regras preguntan por iso, diga o que diga Jev.
+
+De serie permítense a maioría das accións, así que a rede de seguridade ten pouco que comprobar. Para que revise cada orde de shell, engade unha regra que pregunte antes das ordes de shell.
+
+A rede de seguridade precisa un [provedor de clasificación](/gl/classification-providers/). Sen el, o botón do escudo sáltaa e en Axustes aparece desactivada.
+
+## Segue funcionando cando non estás
+
+O modo gárdase na sesión en OpenCode e aplícase alí, antes de que se formule unha solicitude, así que segue funcionando despois de pechar a lapela ou bloquear o teléfono, e sobrevive aos reinicios. A propia rede de seguridade execútase no servidor de OpenChamber: se non se pode chegar ao servidor, a acción agarda por ti.
+
+## Un OpenCode que iniciaches ti
+
+Cando OpenChamber se conecta a un OpenCode que executas pola túa conta, Rede de seguridade e Aceptar todo precisan o complemento de OpenChamber nese OpenCode: engádeo en **Axustes → Xeral → Servidor de OpenCode**. Sen o complemento, o escudo queda en Preguntar sempre e a súa axuda emerxente indícao. Cun OpenCode noutro computador, o escudo queda en Preguntar sempre.
+
+> VS Code non ten rede de seguridade. A extensión ofrece preguntar sempre e aceptar todo, e só responde ás solicitudes mentres hai un panel de OpenChamber aberto.
+
+> Dentro dun espazo illado non hai provedor de clasificación: unha sesión configurada en Rede de seguridade pregunta alí igual que con Preguntar sempre.
+
+## Relacionado
+
+- [Permissions na documentación de OpenCode](https://opencode.ai/v2/docs/permissions/): escribe as túas propias regras allow, ask e deny
+- [Provedores de clasificación (Jev)](/gl/classification-providers/): configura o modelo que hai detrás da rede de seguridade
+- [Notificacións](/gl/notifications/): entérate dunha solicitude que agarda por ti

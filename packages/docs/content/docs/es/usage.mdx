@@ -1,0 +1,36 @@
+---
+title: Uso y cuotas
+description: Controla cuánto de tu plan de proveedor has consumido.
+---
+
+# Uso y cuotas
+
+La página de uso muestra cuánto del plan de cada proveedor has consumido, para que veas qué tan cerca estás de un límite. Ábrela en **Settings → Usage**.
+
+## Lo que ves
+
+Para cada proveedor conectado, OpenChamber muestra:
+
+- cuánto de la ventana actual has usado, como una barra
+- un desglose por modelo
+- un indicador de ritmo, para saber si vas camino de agotarlo
+
+Puedes elegir qué proveedores aparecen, y el mismo resumen está disponible desde un menú desplegable en el encabezado de la app.
+
+## Proveedores compatibles
+
+El uso funciona con los proveedores que publican una cuota, entre ellos Claude, Codex, GitHub Copilot, OpenRouter, Kimi, NanoGPT, z.ai, Zhipu, MiniMax, Ollama Cloud y Wafer.
+
+Un proveedor solo muestra el uso una vez que has iniciado sesión en él en la página de [Proveedores](/es/providers/). Algunos proveedores necesitan una credencial propia, que introduces en Settings → Usage: exe.dev, Cursor y ZenMux. Si un proveedor no muestra datos, normalmente significa que falta esa credencial.
+
+Una [extensión](/es/extensions/) puede añadir un proveedor de uso propio. Su tarjeta aparece después de las integradas, con el nombre y el icono de la extensión, y funciona igual; el diálogo de permisos de la extensión nombra los proveedores cuyas credenciales lee.
+
+## Deja que los agentes lo lean
+
+Activa **Herramienta de uso para agentes** en **Configuración → General → Herramientas de OpenChamber** y los agentes podrán leer las mismas cifras: las ventanas de cada proveedor, cuánto se ha usado de cada una y cuándo se restablece. Pide a un agente que revise un límite antes de una tarea larga, o haz que una [tarea programada](/es/scheduled-tasks/) informe de cómo van tus planes.
+
+El agente ve lo mismo que esta página, sin la cuenta con la que está conectado cada proveedor. Cada consulta vuelve a preguntar a tus proveedores, igual que abrir esta página. La herramienta está desactivada por defecto y funciona en las instalaciones de escritorio y web que usan el servidor OpenCode propio de OpenChamber.
+
+## Relacionado
+
+- [Proveedores, modelos y agentes](/es/providers/) — inicia sesión antes de que aparezca el uso

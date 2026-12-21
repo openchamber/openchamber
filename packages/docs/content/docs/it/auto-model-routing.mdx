@@ -1,0 +1,61 @@
+---
+title: Instradamento automatico dei modelli
+description: Lascia che OpenChamber scelga modello, livello di ragionamento e agente per ogni prompt.
+---
+
+# Instradamento automatico dei modelli
+
+Scegli **Auto** nel selettore dei modelli e OpenChamber sceglierà il modello per ogni prompt che invii. La correzione di un refuso va a un modello economico e veloce; un bug ostico va al tuo modello più potente. Decidi tu quale modello gestisce quale tipo di attività, una volta sola, nelle Impostazioni.
+
+## Attivalo
+
+1. Assicurati di aver configurato un [provider di classificazione](/it/classification-providers/). Auto ha bisogno di Jev per smistare i prompt.
+2. Apri **Impostazioni → Routing** e seleziona **Attiva la modalità Auto**.
+3. Scegli un **Modello di riserva** (e il suo livello di ragionamento). Finché non lo fai, Auto resta nascosto.
+4. Scorri le categorie qui sotto e assegna un modello dedicato a quelle che ti interessano.
+
+Quando tutto è a posto, la pagina mostra **Pronto**. Scegli **Auto** in cima al selettore dei modelli in qualsiasi sessione.
+
+## Categorie
+
+Ogni prompt finisce in una categoria. Quattro sono già incluse:
+
+| Categoria | Per |
+| --- | --- |
+| Trivial | lavoro meccanico: rinomine, refusi, formattazione, commenti, comandi semplici |
+| Research | leggere e spiegare il codice senza modificarlo |
+| Implement | una modifica chiara: una funzionalità dalla forma nota, test, una correzione di cui si conosce la causa |
+| Hard | bug di causa ignota, progettazione e pianificazione, sicurezza, autenticazione, concorrenza, migrazioni, denaro |
+
+Per ogni categoria puoi impostare:
+
+- **Modello:** se vuoto, si usa il modello di riserva
+- **Ragionamento:** il livello di ragionamento per quel modello
+- **Agente:** l'agente che esegue queste attività; se vuoto, resta l'agente che userebbe il compositore
+
+Jev smista i prompt leggendo i nomi e le descrizioni delle categorie, quindi le descrizioni funzionano come istruzioni. Scrivi cosa rientra nella categoria e cosa no. Puoi modificare, disattivare, rimuovere o aggiungere categorie, e ripristinare una categoria predefinita se cambi idea. Auto richiede almeno due categorie attive.
+
+## Cosa succede quando invii
+
+1. OpenChamber invia a Jev il tuo messaggio e un breve estratto degli ultimi scambi.
+2. Jev sceglie una categoria e indica quanto ne è sicuro.
+3. La sessione passa al modello, al livello di ragionamento e all'agente di quella categoria, e il tuo messaggio parte.
+
+Ogni messaggio viene smistato di nuovo, quindi una sessione può passare da un modello economico per una domanda veloce al tuo modello più potente per la richiesta successiva. Il compositore continua a mostrare **Auto** e i controlli di agente e ragionamento restano nascosti, perché li decide la categoria.
+
+Il modello di riserva risponde quando:
+
+- Jev non è abbastanza sicuro (sotto il 60% di confidenza)
+- Jev fallisce o impiega più di quattro secondi
+- la categoria non ha un modello proprio
+
+Se scegli un modello vero e proprio nel selettore, la sessione esce da Auto. Scegli di nuovo **Auto** per tornarci. Puoi anche rendere Auto il predefinito per le nuove sessioni in **Impostazioni → Sessioni**.
+
+## Dove funziona
+
+Auto gira nel server di OpenChamber: l'app desktop, l'app web e il tuo telefono collegato a una delle due. VS Code non offre Auto, perché l'estensione comunica direttamente con OpenCode.
+
+## Correlati
+
+- [Provider di classificazione (Jev)](/it/classification-providers/): configura il modello che smista i prompt
+- [Provider, modelli e agenti](/it/providers/): collega i modelli tra cui Auto può scegliere

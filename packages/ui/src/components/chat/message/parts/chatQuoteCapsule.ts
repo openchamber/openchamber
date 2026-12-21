@@ -1,0 +1,1 @@
+export const CHAT_QUOTE_CAPSULE_CLASS = 'inline-flex h-[18px] shrink-0 select-none items-center justify-center rounded-full text-[10px] font-semibold leading-none tabular-nums bg-[var(--primary-base)] text-[var(--primary-foreground)] shadow-sm';

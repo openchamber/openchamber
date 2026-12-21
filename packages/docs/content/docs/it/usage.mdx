@@ -1,0 +1,34 @@
+---
+title: Utilizzo e quote
+description: Tieni traccia di quanto del piano del tuo provider hai usato.
+---
+
+# Utilizzo e quote
+
+La pagina Utilizzo mostra quanto del piano di ogni provider hai usato, così puoi vedere quanto sei vicino a un limite. Aprila in **Impostazioni → Utilizzo**.
+
+## Cosa vedi
+
+Per ogni provider collegato, OpenChamber mostra:
+
+- quanto della finestra corrente hai usato, come barra
+- una suddivisione per modello
+- un indicatore di ritmo, per capire se rischi di esaurire la quota
+
+Puoi scegliere quali provider mostrare, e lo stesso riepilogo è disponibile da un menu a tendina nell'intestazione dell'app.
+
+## Provider supportati
+
+L'utilizzo funziona per i provider che pubblicano una quota, tra cui Claude, Codex, GitHub Copilot, OpenRouter, Kimi, NanoGPT, z.ai, Zhipu, MiniMax, Ollama Cloud e Wafer.
+
+Un provider mostra l'utilizzo solo dopo che hai effettuato l'accesso nella pagina [Provider](/it/providers/). Alcuni provider richiedono una credenziale propria, da inserire nelle impostazioni di Utilizzo: sono tre, exe.dev, Cursor e ZenMux. Se un provider non mostra dati, di solito manca quella credenziale.
+
+## Consenti agli agenti di leggerlo
+
+Attiva **Strumento di utilizzo agenti** in **Impostazioni → Generali → Strumenti di OpenChamber** e gli agenti potranno leggere gli stessi numeri: le finestre di ogni provider, quanto è stato usato di ciascuna e quando si azzera. Chiedi a un agente di controllare un limite prima di un'attività lunga, oppure fai riferire a un'[attività pianificata](/it/scheduled-tasks/) a che punto sono i tuoi piani.
+
+L'agente vede ciò che mostra questa pagina, senza l'account con cui è stato effettuato l'accesso a ciascun provider. Ogni controllo interroga di nuovo i tuoi provider, come quando apri questa pagina. Lo strumento è disattivato per impostazione predefinita e funziona nelle installazioni desktop e web che usano il server OpenCode di OpenChamber.
+
+## Correlati
+
+- [Provider, modelli e agenti](/it/providers/) — accedi prima che compaia l'utilizzo

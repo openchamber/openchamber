@@ -1,0 +1,89 @@
+---
+title: Prompt magici
+description: Personalizza i prompt integrati dietro i flussi automatici di OpenChamber.
+---
+
+# Prompt magici
+
+Dietro le quinte, OpenChamber usa prompt integrati ogni volta che fa qualcosa in automatico: scrivere un messaggio di commit, preparare una PR, esaminare una issue, risolvere un conflitto, riassumere una sessione. Nei Prompt magici puoi leggere e riscrivere questi prompt. Li trovi in **Impostazioni → Prompt magici**.
+
+Per l'uso normale questa pagina non ti serve. Usala quando vuoi che un flusso si comporti in modo diverso, per esempio messaggi di commit in uno stile particolare.
+
+## Modificare un prompt
+
+1. Apri **Impostazioni → Prompt magici**.
+2. Scegli un prompt dai gruppi nella barra laterale: Git, Pianificazione e Sessione.
+3. Modifica il testo e salva.
+
+Alcuni prompt hanno una parte visibile (il messaggio che vedresti) e una parte di istruzioni (indicazioni nascoste per l'agente). I prompt possono contenere `{{placeholders}}` che OpenChamber compila, come il diff o il titolo della issue: lasciali al loro posto.
+
+## Ripristino
+
+Hai cambiato idea? Ogni prompt ha **Ripristina il valore predefinito**, e c'è anche **Ripristina tutto** se vuoi ricominciare da capo ovunque.
+
+## Prompt di progetto
+
+Un prompt può avere anche un override per un singolo progetto. OpenChamber usa l'override del progetto se c'è, altrimenti il tuo override globale, altrimenti il testo integrato. Un override salvato conta anche se è vuoto.
+
+Per aggiungerne uno, scegli il progetto nel selettore in cima alla barra laterale, poi scegli **Progetto** sotto **Ambito**. Fai clic su **Salva** sotto ogni blocco che modifichi. I pulsanti di ripristino agiscono solo sull'ambito aperto. In **Progetto**, **Rimuovi l'override di progetto** e **Rimuovi tutti gli override di progetto** riportano il tuo override globale o il testo integrato. Salvare il testo integrato in **Globale** rimuove il tuo override globale. In **Progetto**, quel testo resta salvato, quindi il progetto mantiene il testo integrato anche quando il tuo override globale dice altro.
+
+Gli override di progetto sono salvati nella chiave `magicPrompts` di `.openchamber/project.json` nel checkout del progetto, lo stesso file della [configurazione del repository](/it/repository-config/). Fanne il commit per condividere i prompt con il tuo team. Gli override globali restano in `magic-prompts.json` nella cartella dati del server.
+
+Un worktree usa i prompt del progetto nel suo checkout principale, a meno che tu non abbia aggiunto il worktree come progetto a sé. Una chat senza progetto, una cartella che non appartiene a nessun progetto e il lavoro in uno spazio isolato usano solo i prompt globali. L'estensione per VS Code non ha una pagina Prompt magici. Lì modifichi i file a mano, e il file globale è sempre `~/.config/openchamber/magic-prompts.json`.
+
+Quando il file del progetto non si può leggere, per esempio perché non è JSON valido, i flussi che ne hanno bisogno si fermano con un errore e non ripiegano sul testo integrato. Le impostazioni mostrano il motivo e un pulsante **Riprova**. Un file di progetto mancante non è un errore, e in quel caso il progetto eredita tutti i prompt.
+
+## Dove si usa ogni prompt
+
+Per ogni prompt qui sotto sono indicati dove viene eseguito e cosa lo attiva. Controlla l'attivazione prima di modificarlo, così sai quale flusso stai cambiando.
+
+### Git
+
+| Prompt | Dove viene eseguito | Quando si attiva |
+| --- | --- | --- |
+| Generazione del commit | Il pulsante di generazione nel riquadro del commit della vista Git, e la schermata Modifiche sul telefono | Generi un messaggio di commit. Vengono inseriti i file selezionati e gli oggetti dei commit recenti del branch, così l'oggetto rispetta lo stile già usato nel tuo repository. |
+| Generazione della PR | Il modulo di creazione della pull request nella scheda PR della vista Git | Generi titolo e corpo di una PR. Viene compilato con i branch di base e di destinazione, i commit e i file modificati tra i due, il tuo contesto aggiuntivo e il modello di PR del repository, se esiste. |
+| Percorso guidato | Il pannello del percorso guidato delle modifiche | Generi un percorso guidato. Vuoto per impostazione predefinita. Ciò che scrivi viene aggiunto al prompt del percorso guidato come tue preferenze su tono, enfasi e su cosa soffermarsi; non può cambiarne il formato. |
+| Risoluzione dei conflitti di merge/rebase | La finestra dei conflitti nella vista Git, quando un merge o un rebase si ferma per conflitti | Scegli "Risolvi nella sessione attuale" o "Risolvi in una nuova sessione". L'agente legge i file in conflitto, propone una strategia di risoluzione per ogni file e aspetta la tua conferma prima di modificare, mettere in stage o proseguire l'operazione. |
+| Risoluzione dei conflitti di cherry-pick | La sezione "Reintegra i commit" di una sessione in un worktree | Lo spostamento dei commit della sessione sul branch di destinazione incontra un conflitto e lo affidi all'agente. L'agente lo risolve nel worktree temporaneo, mette in stage i file risolti e prosegue il cherry-pick. |
+
+### Pianificazione
+
+| Prompt | Dove viene eseguito | Quando si attiva |
+| --- | --- | --- |
+| Pianificazione di un'attività | Il pannello Attività nella barra laterale del progetto | Invii un'attività a una sessione o a una nuova sessione in un worktree. Il testo dell'attività diventa il messaggio visibile; le istruzioni lo trasformano in un dialogo di pianificazione che parte dalle domande invece di passare subito all'implementazione. |
+| Migliora il piano | L'azione "Migliora" su un piano salvato nella vista Piani | Invii un piano salvato a un flusso di miglioramento. L'agente legge prima il file del piano, poi propone modifiche basate sullo stato attuale del repository e si offre di modificare lo stesso file. |
+| Implementa il piano | L'azione "Implementa" su un piano salvato | Invii un piano salvato a un flusso di implementazione. L'agente legge il file del piano e lo implementa dall'inizio alla fine senza allargarne l'ambito, salvando nel file le correzioni al piano quando è il piano stesso a rivelarsi sbagliato. |
+
+### Sessione
+
+La maggior parte di questi prompt alimenta comandi slash digitati nel compositore. La maggior parte compare anche come suggerimento iniziale nella bozza di una nuova sessione.
+
+| Prompt | Dove viene eseguito | Quando si attiva |
+| --- | --- | --- |
+| Tour del codice | `/explore` | Chiedi un orientamento generale sul codice. |
+| Riepilogo della sessione | `/summary`, eventualmente `/summary <topic>` | Riassumi la conversazione fin qui, utile per passare il lavoro a una nuova sessione. Richiede una sessione esistente. |
+| Revisione dello spazio di lavoro | `/workspace-review` | Chiedi all'agente di esaminare il diff attuale dello spazio di lavoro per intento, correttezza e sicurezza. |
+| Pianificazione di una funzionalità | `/plan-feature` | Trasformi un'idea di funzionalità ancora grezza in un piano di implementazione attraverso un dialogo guidato di domande e risposte. |
+| Definizione di un obiettivo | `/craft-goal`, eventualmente `/craft-goal <idea>` | Trasformi un'idea in un obiettivo verificabile per la finestra Obiettivo. |
+| Aggiornamento | `/catch-up` | Torni a un progetto e chiedi a che punto sono le cose e cosa riprendere. |
+| Debug | `/debug` | Indaghi su un bug: l'agente formula ipotesi, conferma la causa principale dal codice e solo allora propone una correzione. |
+| Valutare le opzioni | `/weigh` | Sai cosa vuoi costruire ma non come. L'agente confronta due o tre approcci e ne consiglia uno. |
+| Fusione | L'azione "Fondi i risultati" su un gruppo multi-run | Combini gli output di più esecuzioni in un'unica risposta. Gli output delle esecuzioni vengono aggiunti dopo le istruzioni. |
+
+### Prompt senza una voce nelle impostazioni
+
+Alcuni prompt si attivano automaticamente e non hanno una pagina modificabile nelle impostazioni:
+
+| Prompt | Quando si attiva |
+| --- | --- |
+| Attività pianificata | `/schedule-task`, eventualmente con un'idea iniziale. Guida il dialogo che definisce un'attività pianificata. |
+| Passaggio alla revisione | `/handoff-review`, oppure il pulsante di revisione nella vista del diff con il passaggio attivato. Genera il passaggio nella sessione di lavoro. |
+| Avvio della sessione di revisione | Il messaggio iniziale della sessione di revisione generata, con il passaggio quando è stato prodotto e senza negli altri casi. |
+| Feedback della revisione / risposta dell'implementazione | Messaggi che fanno la spola tra le due sessioni: il feedback del revisore torna alla sessione che implementa, e la risposta di chi implementa torna alla sessione di revisione. |
+
+## Correlati
+
+- [Flussi di lavoro Git](/it/git/): molti di questi prompt alimentano i flussi Git
+- [Note, attività e piani](/it/notes-todos-plans/): le attività e i piani dietro i prompt di Pianificazione
+- [Multi-run](/it/multi-run/): gruppi di esecuzioni e fusione

@@ -1,0 +1,80 @@
+{
+  "zone": "machines",
+  "name": "Machines settings",
+  "sources": [
+    "packages/ui/src/components/sections/machines/AddMachineDialog.tsx",
+    "packages/ui/src/components/sections/machines/MachinesSection.tsx",
+    "packages/ui/src/components/sections/remote-instances/ConnectComputerDialog.tsx",
+    "packages/ui/src/components/sections/remote-instances/DesktopMachineConnectionDialog.tsx",
+    "packages/ui/src/components/sections/remote-instances/RemoteInstancesPage.tsx"
+  ],
+  "features": [
+    {
+      "id": "connection",
+      "name": "Machine connection direction and method",
+      "what": "The Machines page separates reaching another machine from giving a computer or phone access here. Each dialog displays the chosen method's fields and keeps its height when the method changes.",
+      "reach": "Settings → Machines, then either connection action.",
+      "proof": "Switch methods in each dialog and check which fields are mounted and whether the dialog keeps its height.",
+      "scenarios": [
+        {
+          "id": "methods",
+          "kind": "path",
+          "title": "Connection dialogs swap forms without shifting the window",
+          "steps": [
+            {"do": "open"},
+            {"do": "click", "on": "sidebar.settings"},
+            {"do": "click", "on": "dialog.button", "text": "Machines", "exact": true, "timeout": 60},
+            {"do": "click", "on": "dialog.button", "text": "Add machine", "exact": true},
+            {"do": "see", "on": "machines.connectionField", "label": "machine-link"},
+            {"do": "gone", "on": "machines.connectionField", "label": "machine-address"},
+            {"do": "remember", "on": "machines.connectionDialog", "text": "Use another machine from here", "property": "height", "as": "outgoingHeight"},
+            {"do": "click", "on": "dialog.button", "text": "Address", "exact": true},
+            {"do": "see", "on": "machines.connectionField", "label": "machine-address"},
+            {"do": "gone", "on": "machines.connectionField", "label": "machine-link"},
+            {"do": "style", "on": "machines.connectionDialog", "text": "Use another machine from here", "property": "height", "equals": "{outgoingHeight}"},
+            {"do": "click", "on": "dialog.button", "text": "SSH", "exact": true},
+            {"do": "see", "on": "machines.connectionField", "label": "machine-destination"},
+            {"do": "gone", "on": "machines.connectionField", "label": "machine-address"},
+            {"do": "style", "on": "machines.connectionDialog", "text": "Use another machine from here", "property": "height", "equals": "{outgoingHeight}"},
+            {"do": "click", "on": "dialog.button", "text": "Cancel", "exact": true},
+            {"do": "click", "on": "dialog.button", "text": "Connect a device", "exact": true},
+            {"do": "see", "on": "dialog.button", "text": "Create link", "exact": true, "disabled": false},
+            {"do": "gone", "on": "machines.connectionTransport"},
+            {"do": "remember", "on": "machines.connectionDialog", "text": "Use this computer from a phone or another computer", "property": "height", "as": "incomingHeight"},
+            {"do": "click", "on": "dialog.button", "text": "Phone (QR code)", "exact": true},
+            {"do": "see", "on": "machines.connectionTransport"},
+            {"do": "gone", "on": "dialog.button", "text": "Create link", "exact": true, "detached": true},
+            {"do": "style", "on": "machines.connectionDialog", "text": "Use this computer from a phone or another computer", "property": "height", "equals": "{incomingHeight}"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "capacity",
+      "name": "Auto machine selection and the session limit",
+      "what": "This computer always shows its concurrent session limit, including when excluded from auto machine selection.",
+      "reach": "Settings → Machines → This computer.",
+      "proof": "Exclude and include this computer and verify that the session limit remains visible while the inclusion setting changes.",
+      "scenarios": [
+        {
+          "id": "local-limit",
+          "kind": "path",
+          "title": "Keep this computer's session limit visible regardless of auto machine selection",
+          "steps": [
+            {"do": "open"},
+            {"do": "click", "on": "sidebar.settings"},
+            {"do": "click", "on": "dialog.button", "text": "Machines", "exact": true, "timeout": 60},
+            {"do": "see", "on": "machines.localLimit"},
+            {"do": "click", "on": "machines.autoInclude"},
+            {"do": "settings", "expect": {"autoIncludesLocal": false}},
+            {"do": "see", "on": "machines.localLimit"},
+            {"do": "see", "on": "machines.autoInclude", "disabled": false},
+            {"do": "click", "on": "machines.autoInclude"},
+            {"do": "see", "on": "machines.localLimit"},
+            {"do": "settings", "expect": {"autoIncludesLocal": true}}
+          ]
+        }
+      ]
+    }
+  ]
+}

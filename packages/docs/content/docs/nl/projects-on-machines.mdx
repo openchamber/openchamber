@@ -1,0 +1,23 @@
+---
+title: Een project op een andere machine gebruiken
+description: Zet een Git-project eenmalig klaar op een andere machine of houd het actueel voor toekomstige sessies.
+---
+
+# Een project op een andere machine gebruiken
+
+Gebruik het menu van een project in de zijbalk om het klaar te zetten op een [machine die u hebt toegevoegd](/nl/remote-instances/).
+
+1. Kies **Op een machine gebruiken…** en selecteer de machine.
+2. Gebruik een werkkopie die er al staat, of laat OpenChamber de Git-repository klonen met de eigen Git-inloggegevens van de machine.
+3. Laat **Actueel houden** uit voor een eenmalige installatie. Zet het aan om de machine regelmatig en vóór elke nieuwe sessie te laten ophalen van de Git-remote. Nieuwe sessies op een actueel gehouden project beginnen in een eigen [worktree](/nl/worktrees/) op basis van de nieuwste standaardbranch.
+4. Selecteer onder **Bestanden die git negeert** de bestanden die de machine nodig heeft, zoals `.env` als Git dat negeert. Kies **Op … gebruiken** met de naam van de machine.
+
+Zodra het dialoogvenster **Klaar op** de machine meldt, kunt u daar een sessie starten, [een sessie ernaartoe verplaatsen](/nl/move-session-to-machine/) of [een agent vragen er een te starten](/nl/agent-control-tool/#een-sessie-op-een-andere-machine-starten).
+
+## Welke bestanden mee kunnen
+
+De Git-werkkopie komt uit de repository. De extra bestanden die u selecteert, moeten niet-gevolgde bestanden zijn die Git negeert. OpenChamber stuurt die bestanden via HTTPS, SSH of de [privérelay](/nl/private-relay/), nooit via gewone HTTP over het netwerk. Een bestand dat op de bestemming al bestaat, blijft zoals het is. **Actueel houden** haalt Git-updates op; het kopieert uw lokale genegeerde bestanden niet steeds opnieuw.
+
+## Een project niet meer actueel houden
+
+Open **Instellingen → Machines**, klap de rij van de machine open en kies **Niet meer actueel houden** bij het project. De werkkopie en de sessies blijven op de machine.

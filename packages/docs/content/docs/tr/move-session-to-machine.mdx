@@ -1,0 +1,14 @@
+---
+title: Oturumu başka bir makineye taşıma
+description: Bir oturuma ve commit edilmemiş değişikliklere başka bir bilgisayarda devam edin.
+---
+
+# Oturumu başka bir makineye taşıma
+
+1. Çalışmayan bir proje oturumunun menüsünden **Şuraya taşı ›** seçeneğini açın ve **Diğer makineler** altında [hedefi](/tr/remote-instances/) seçin. Proje orada yoksa [önce hazırlayın](/tr/projects-on-machines/).
+2. Hedef çalışma kopyasını ve taşınacak dosyaları kontrol edin. Dal henüz uzak depoda yoksa pencerede dalın adını gösteren **Önce dalını origin hedefine push edin** seçeneğini işaretleyin.
+3. **Taşı** seçeneğini belirleyin. OpenChamber taşınan oturumu diğer bilgisayarda açar ve oradan devam edersiniz.
+
+Konuşma geçmişi ve izlenen dosyalardaki commit edilmemiş değişiklikler taşınır. Yeni, izlenmeyen dosyalar için HTTPS, SSH veya [Private Relay](/tr/private-relay/) gibi korumalı bir bağlantı gerekir. Bağlantı uygun değilse pencere dosyaları listeler ve taşımayı engeller. Dosyalar ve değişiklikler kaynak makinede de kalır.
+
+Eski oturum **Devam eden** bölümünden çıkar. Onu daha sonra açtığınızda diğer bilgisayardaki oturuma yönlendirilirsiniz. O bilgisayara buradan ulaşılamıyorsa bunun yerine oturumun oraya taşındığını bildiren bir uyarı (**Bu oturum … makinesine taşındı**) görünür.

@@ -1,0 +1,124 @@
+---
+title: Esempio
+description: Un'estensione OpenChamber completa di tre file da copiare. Collega un token GitHub, elenca i repository e ne allega uno alla chat.
+---
+
+# Esempio
+
+Questi tre file formano un'estensione funzionante. Collega un token GitHub, elenca i tuoi repository e ti permette di allegarne uno alla chat. Copiali in una cartella, poi cambia l'API e l'elenco per il tuo provider. Per i campi del manifest e l'installazione, vedi [Crea un'estensione](/it/sdk/); per ogni metodo, vedi [Host API](/it/sdk/host/).
+
+`package.json`:
+
+```json
+{
+  "name": "my-repos",
+  "version": "1.0.0",
+  "private": true,
+  "openchamber": {
+    "apiVersion": 1,
+    "id": "my-repos",
+    "name": "Repos",
+    "icon": "github",
+    "contributes": {
+      "panel": { "entry": "panel/index.html" },
+      "attach": "panel",
+      "integration": {
+        "name": "GitHub (token)",
+        "description": "Lists your repositories.",
+        "token": {
+          "apiOrigin": "https://api.github.com",
+          "account": { "path": "/user", "name": "login" },
+          "scheme": "bearer"
+        }
+      }
+    }
+  },
+  "dependencies": { "@openchamber/sdk": "^1.24.0" }
+}
+```
+
+`panel/index.html`:
+
+```html
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>html, body { margin: 0; height: 100%; } #root { height: 100%; padding: 12px; box-sizing: border-box; }</style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script src="main.js"></script>
+  </body>
+</html>
+```
+
+`panel/main.ts`:
+
+```ts
+import { connectHost, HostRequestError } from "@openchamber/sdk";
+import { applyHostReady, mountBanner, mountEmpty, mountList, mountSpinner } from "@openchamber/sdk/ui";
+
+type Repo = { full_name: string; html_url: string; description: string | null };
+
+const host = connectHost();
+const root = document.querySelector("#root")!;
+let mounted: Array<{ dispose: () => void }> = [];
+
+const clear = () => {
+  for (const block of mounted) block.dispose();
+  mounted = [];
+};
+
+let generation = 0;
+const paint = async (connected: boolean) => {
+  const currentGeneration = ++generation;
+  clear();
+  if (!connected) {
+    mounted.push(mountEmpty(root, {
+      title: "Not connected",
+      body: "Paste a GitHub token in Settings → Integrations → GitHub (token).",
+    }));
+    return;
+  }
+  const spinner = mountSpinner(root, { label: "Loading repositories" });
+  mounted.push(spinner);
+  try {
+    const result = await host.request({ method: "GET", path: "/user/repos", query: { per_page: "30", sort: "updated" } });
+    if (currentGeneration !== generation) return;
+    spinner.dispose();
+    if (result.status !== 200) {
+      mounted.push(mountBanner(root, { tone: "error", title: `GitHub answered ${result.status}` }));
+      return;
+    }
+    const repos = JSON.parse(result.body) as Repo[];
+    mounted.push(mountList(root, {
+      items: repos.map((repo) => ({ id: repo.full_name, title: repo.full_name, subtitle: repo.description ?? undefined })),
+      onSelect: (id) => {
+        const repo = repos.find((item) => item.full_name === id);
+        if (repo) void host.attach({ providerId: "my-repos", id: repo.full_name, title: repo.full_name, url: repo.html_url });
+      },
+    }));
+  } catch (error) {
+    if (currentGeneration !== generation) return;
+    spinner.dispose();
+    const text = error instanceof HostRequestError ? `${error.code}: ${error.message}` : String(error);
+    mounted.push(mountBanner(root, { tone: "error", title: "Request failed", body: text }));
+  }
+};
+
+host.onReady((ctx) => {
+  applyHostReady(ctx, document.documentElement);
+});
+let previousConnection: string | undefined;
+host.onConnection((connection) => {
+  const key = JSON.stringify(connection);
+  if (key === previousConnection) return;
+  previousConnection = key;
+  void paint(connection.connected);
+});
+```
+
+Per le installazioni e gli aggiornamenti da URL Git, fai commit del `panel/main.js` compilato insieme all'HTML e al manifest. OpenChamber non installa dipendenze npm né compila TypeScript quando installa un'estensione. Fai commit del lockfile, tieni `node_modules/` in `.gitignore` e includi le dipendenze per il browser nell'IIFE. Per distribuire un aggiornamento, aumenta la versione nel `package.json` dell'estensione, ricompila, fai commit e push. In Impostazioni → Estensioni, scegli Aggiorna. Un URL fissato a un tag Git resta su quel tag.
+
+Compilala dalla cartella con `bunx openchamber-guest-bundle panel/main.ts panel/main.js`, poi aggiungi la cartella in Impostazioni → Estensioni. Altri sei esempi (tutti i controlli UI, un elenco di attività con azioni e un comando slash, un servizio locale, un editor di file di configurazione, un pacchetto fatto solo di strumenti, una sezione di Stato del lavoro con un grafo git) sono su [github.com/openchamber/openchamber/tree/main/packages/sdk/examples](https://github.com/openchamber/openchamber/tree/main/packages/sdk/examples).

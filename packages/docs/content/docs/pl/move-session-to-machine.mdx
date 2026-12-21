@@ -1,0 +1,14 @@
+---
+title: Przenoszenie sesji na inną maszynę
+description: Kontynuuj sesję i niezapisane w commicie zmiany na innym komputerze.
+---
+
+# Przenoszenie sesji na inną maszynę
+
+1. Z menu nieaktywnej sesji projektu wybierz **Przenieś do ›**, a potem [maszynę](/pl/remote-instances/) z sekcji **Inne komputery**. Jeśli projektu tam nie ma, [przygotuj go](/pl/projects-on-machines/).
+2. Sprawdź docelową kopię roboczą i listę przenoszonych plików. Jeśli gałęzi nie ma jeszcze w zdalnym repozytorium, zaznacz w oknie opcję **Najpierw wypchnij gałąź do origin**, która podaje nazwę gałęzi.
+3. Wybierz **Przenieś**. OpenChamber otworzy przeniesioną sesję na drugim komputerze i tam kontynuujesz pracę.
+
+Przenoszona jest historia rozmowy oraz niezacommitowane zmiany w śledzonych plikach. Nowe, nieśledzone pliki wymagają chronionego połączenia, takiego jak HTTPS, SSH lub [Private Relay](/pl/private-relay/). W przeciwnym razie okno pokaże te pliki i zablokuje przeniesienie. Pliki i zmiany pozostaną też na maszynie źródłowej.
+
+Pierwotna sesja przestaje być widoczna w sekcji **W toku**. Gdy otworzysz ją później, OpenChamber przeniesie Cię do sesji na drugim komputerze; jeśli tego komputera nie da się stąd osiągnąć, zamiast tego pojawi się komunikat **Tę sesję przeniesiono na** ten komputer.

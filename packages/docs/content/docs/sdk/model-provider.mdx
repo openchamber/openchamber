@@ -1,0 +1,228 @@
+---
+title: Add a model provider
+description: Ship an OpenCode plugin in your extension that registers a model provider, its models and a sign-in method, so Settings → Providers shows its status and its models can be picked.
+---
+
+# Add a model provider
+
+An extension can add a model provider that OpenChamber does not ship. Its OpenCode plugin registers the provider and its models, an integration with a sign-in method, and a connection once an account is signed in. Settings → Providers then shows the provider's status and models, and the models are in the model picker.
+
+The example was run on OpenChamber 2.8.2 with OpenCode 2.4.3.
+
+## Before you start
+
+- You know where an extension's plugin loads. [An OpenCode plugin in your package](/sdk/#an-opencode-plugin-in-your-package) has the limits: VS Code and sessions in an isolated space never get it, and enterprise mode installs it only from a repository the administrator listed.
+- You have the code that calls your provider as an AI SDK language model. The example uses a stand-in.
+
+## Create the package
+
+`package.json`:
+
+```json
+{
+  "name": "@acme/acme-cloud",
+  "version": "1.0.0",
+  "type": "module",
+  "openchamber": {
+    "apiVersion": 1,
+    "engines": { "openchamber": ">=2.8.2" },
+    "contributes": {
+      "panel": { "id": "acme-cloud", "name": "Acme Cloud", "icon": "cloud" },
+      "opencodePlugin": "plugin",
+      "providerLogos": { "acme-cloud": "assets/acme-cloud.svg" }
+    }
+  }
+}
+```
+
+`opencodePlugin` names the plugin folder. The extension needs an `id`, `name` and `icon` even with no page. With no `panel.entry` it has no rail icon, and its card in Settings → Extensions says **No panel**.
+
+`assets/acme-cloud.svg`:
+
+```svg
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#2563eb" d="M7 18a4 4 0 0 1-.7-7.94A6 6 0 0 1 18 11a3.5 3.5 0 0 1-.5 7z"/></svg>
+```
+
+`providerLogos` maps the provider ID your plugin registers to this file, a `.svg` or `.png` of up to 1 MB. If the file is missing, the install fails with "package.json is not a valid extension manifest". [Your provider's logo](/sdk/#your-providers-logo) has the other rules.
+
+## Write the plugin
+
+`plugin/index.js` is the whole plugin. It imports nothing and needs no `package.json` of its own.
+
+```js
+const ID = "acme-cloud";
+const NAME = "Acme Cloud";
+const SDK_PACKAGE = "acme-cloud-sdk";
+const METHOD = { id: "acme-cli", type: "external", label: "Acme CLI sign-in" };
+
+let modelNames = ["Large", "Small"];
+
+const toModel = (name) => ({
+  id: name.toLowerCase(),
+  modelID: name.toLowerCase(),
+  providerID: ID,
+  name: `Acme ${name}`,
+  capabilities: { tools: false, input: ["text"], output: ["text"] },
+  variants: [],
+  time: { released: 0 },
+  cost: [],
+  status: "active",
+  enabled: true,
+  limit: { context: 131072, output: 1024 },
+});
+
+// A stand-in that always answers "Hello from Acme". Replace it with the model that calls your provider.
+const USAGE = {
+  inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+  outputTokens: { total: 1, text: 1, reasoning: 0 },
+};
+const FINISH = { unified: "stop", raw: "stop" };
+const createLanguageModel = (modelId) => ({
+  specificationVersion: "v3",
+  provider: ID,
+  modelId,
+  supportedUrls: {},
+  async doGenerate() {
+    return { content: [{ type: "text", text: "Hello from Acme" }], finishReason: FINISH, usage: USAGE, warnings: [] };
+  },
+  async doStream() {
+    const parts = [
+      { type: "stream-start", warnings: [] },
+      { type: "text-start", id: "reply" },
+      { type: "text-delta", id: "reply", delta: "Hello from Acme" },
+      { type: "text-end", id: "reply" },
+      { type: "finish", finishReason: FINISH, usage: USAGE },
+    ];
+    return {
+      stream: new ReadableStream({
+        start(controller) {
+          for (const part of parts) controller.enqueue(part);
+          controller.close();
+        },
+      }),
+    };
+  },
+});
+
+const LOCK = Symbol.for("acme-cloud.external-connect");
+
+async function ensureConnection(ctx) {
+  const previous = globalThis[LOCK] ?? Promise.resolve();
+  let unlock;
+  const next = new Promise((resolve) => { unlock = resolve; });
+  globalThis[LOCK] = next;
+  try {
+    await previous;
+    const active = await ctx.integration.connection.active(ID);
+    if (!active) {
+      await ctx.integration.connect.external({ integrationID: ID, methodID: METHOD.id });
+    }
+  } finally {
+    unlock();
+    if (globalThis[LOCK] === next) delete globalThis[LOCK];
+  }
+}
+
+export default {
+  id: ID,
+  async setup(ctx) {
+    await ctx.provider.transform((editor) => {
+      editor.add({
+        info: { id: ID, name: NAME, activation: "auto", package: `aisdk:${SDK_PACKAGE}` },
+        models: modelNames.map(toModel),
+      });
+    });
+
+    await ctx.aisdk.hook("sdk", (input) => {
+      if (input.package !== SDK_PACKAGE) return;
+      input.sdk = { languageModel: (modelId) => createLanguageModel(modelId) };
+    }, { providerID: ID });
+
+    await ctx.integration.transform((editor) => {
+      editor.update(ID, (integration) => { integration.name = NAME; });
+      editor.method.update({ integrationID: ID, method: METHOD });
+    });
+    // The model is a local stub; there is no external sign-in to check.
+    await ensureConnection(ctx);
+  },
+};
+```
+
+Nothing is installed next to this file, so bundle your real model code into it.
+
+## Install it and check
+
+1. Open Settings → Extensions, add your folder, and choose **Allow and enable**. The dialog has one row, **Add a plugin to OpenCode**. Plugin code runs inside OpenCode with the user's full access, and only once they allow it.
+2. Open Settings → Providers. The Acme Cloud card reads **Connected** and shows your logo and 2 models.
+3. Open the card. It lists both models and 1 account, **Acme Cloud**, marked **External credentials**, with no API key form.
+4. Start a chat, choose **Acme Large** in the model picker and send a message. The reply is "Hello from Acme".
+
+If the provider is on neither the grid nor **Connect provider**, the plugin did not register it. **Enabled** in Settings → Extensions confirms only your approval. OpenCode's `/api/plugin` response for the project lists `acme-cloud` once the plugin has loaded, and Settings → Plugins can leave out a plugin that an extension delivers.
+
+## The provider and its models
+
+`ctx.provider.transform` adds the provider and its models. The `sdk` hook gets the name after `aisdk:` as `input.package`, and its `languageModel` returns your model. OpenCode runs the transform callback again whenever it rebuilds its provider list, so the models live in a variable the callback reads.
+
+When your plugin learns a new model list, change the variable and reload. These lines go in the callback that receives the list, inside `setup` where `ctx` is in scope:
+
+```js
+modelNames = ["Large", "Medium"];
+await ctx.provider.reload();
+```
+
+A provider screen that is already open shows the new models at once.
+
+## The integration and its sign-in method
+
+`ctx.integration.transform` creates the integration, which is the provider's sign-in. OpenChamber pairs the two by ID, so the integration takes the provider's ID. The first account is labelled with the integration's name, and later ones get a different default label.
+
+A method's type is `key`, `oauth`, `command`, `env` or `external`. Use `external` when the credentials live outside OpenCode, such as a CLI's own login. OpenCode stores `{ type: "external", methodID }` for it, plus the answers as metadata if the method has a `form`, so don't ask for secrets in one.
+
+Once the integration exists, OpenCode leaves an `activation: "auto"` provider and its models out of its lists until the integration has a connection. The provider is then off the Providers grid and listed under **Connect provider**, with your method and a **Connect** button. `activation: "enabled"` keeps the models selectable with no connection.
+
+## The connection
+
+`setup` calls `ensureConnection` after the integration transform, because `connect.external` throws `External method not found` for a method that is not registered yet. The stand-in has no outside sign-in, so the example connects at once. A real plugin first runs its own check that the account is signed in, such as asking the CLI, and calls `ensureConnection(ctx)` only when that check succeeds. The [Google Antigravity extension](https://github.com/mattv8/openchamber-plugins/tree/main/plugins/antigravity) does this from version 0.1.1, for a provider whose sign-in lives in a local CLI.
+
+Each call to `connect.external` adds an account, and with 2 the card reads **Accounts: 2**. OpenCode runs `setup` for each project location it loads, and again after a location unloads and loads again, and all of them share credentials and plugin storage. Two locations that check and connect at the same moment each add an account, so the helper holds one process-wide lock around both steps.
+
+When the user removes the last account, the provider is hidden again and OpenCode's state looks the same as before the first connection, so the helper connects again on its next call. To connect on your own only once, keep a record in `ctx.storage`, which survives a restart, and read it inside the lock.
+
+## Report a sign-in problem
+
+Run this from the code that finds the account signed out, inside `setup` where `ctx` is in scope:
+
+```js
+const connection = await ctx.integration.connection.active(ID);
+if (connection) {
+  await ctx.integration.connection.status({
+    integrationID: ID,
+    connection,
+    status: { status: "needs_auth", message: "Acme CLI is signed out. Run acme login in a terminal." },
+  });
+}
+```
+
+The card reads **Sign in again**, and the account row shows your message. With a `url` next to `message`, the row gets a **Sign in** button that opens it. With no `url` the row has no such button, so put the command to run in the message.
+
+When sign-in works again, clear the report from the code that sees it recover:
+
+```js
+const connection = await ctx.integration.connection.active(ID);
+if (connection) {
+  await ctx.integration.connection.status({ integrationID: ID, connection, status: undefined });
+}
+```
+
+OpenCode drops the report when it restarts and keeps the connection, so report it again once your plugin finds the account still signed out. In OpenChamber 2.8.2 a Providers screen that is already open keeps the old status, set or cleared, until the user opens Providers again.
+
+## What the card shows
+
+| On the card | When |
+| --- | --- |
+| No card | An `auto` provider whose integration has no connection. It is under **Connect provider**. |
+| No status | This example with the integration left out. The detail offers an API key form and hides the model list, and the models stay selectable in chat. |
+| **Not signed in** | A listed provider whose integration has no connection, as with `activation: "enabled"`. |
+| **Connected** | 1 account. |
+| **Accounts: 2** | 2 accounts. |
+| **Sign in again** | Any account has a `needs_auth` report. |

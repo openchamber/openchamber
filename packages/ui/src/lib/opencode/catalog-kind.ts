@@ -1,0 +1,12 @@
+export type CatalogKind =
+  | "config"
+  | "agent"
+  | "command"
+  | "skill"
+  | "plugin"
+  | "provider"
+  | "model"
+  | "credential"
+  | "integration"
+  | "project"
+  | "websearch"

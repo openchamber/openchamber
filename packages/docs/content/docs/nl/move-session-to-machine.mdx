@@ -1,0 +1,14 @@
+---
+title: Een sessie naar een andere machine verplaatsen
+description: Ga verder met een sessie en wijzigingen zonder commit op een andere computer.
+---
+
+# Een sessie naar een andere machine verplaatsen
+
+1. Kies **Verplaatsen naar ›** in het menu van een projectsessie die niet actief is. Kies de [machine](/nl/remote-instances/) onder **Andere machines**. Als het project ontbreekt, [zet je het eerst klaar](/nl/projects-on-machines/).
+2. Controleer de werkkopie op de bestemming en de bestanden die meegaan. Staat de branch nog niet op de remote, vink dan in het venster **Push eerst naar origin** aan; de optie noemt de branch.
+3. Kies **Verplaatsen**. OpenChamber opent de verplaatste sessie op de andere machine en daar ga je verder.
+
+De geschiedenis en wijzigingen zonder commit in gevolgde bestanden gaan mee. Nieuwe, niet-gevolgde bestanden gaan alleen via HTTPS, SSH of de [privérelay](/nl/private-relay/). Als de verbinding daarvoor niet geschikt is, toont het venster de bestanden en blokkeert het de verplaatsing. De oorspronkelijke bestanden en wijzigingen blijven op de bronmachine.
+
+De oorspronkelijke sessie verdwijnt uit **In bewerking**. Open je die later, dan kom je bij de sessie op de andere machine; is die machine van hieruit niet bereikbaar, dan meldt een bericht in plaats daarvan **Deze sessie is verplaatst naar** die machine.

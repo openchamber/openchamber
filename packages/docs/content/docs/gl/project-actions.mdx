@@ -1,0 +1,44 @@
+---
+title: Accións do proxecto
+description: Garda as ordes que executas a miúdo e lánzaas cun clic.
+---
+
+# Accións do proxecto
+
+Unha acción do proxecto é unha orde de shell que gardas unha vez e executas cun clic: o teu servidor de desenvolvemento, unha compilación, unha tanda de probas. Cada proxecto ten a súa propia lista. Configúraas en **Axustes → Proxectos → Accións do proxecto**.
+
+## Engadir unha acción
+
+1. Abre **Axustes → Proxectos** e busca a sección **Accións do proxecto**.
+2. Engade unha acción, ponlle un nome, escolle unha icona e introduce a orde que se vai executar.
+3. Garda.
+
+Podes limitar unha acción a certos sistemas operativos se unha orde só ten sentido nun deles.
+
+## Executar unha acción
+
+A sección **Proxecto** do panel Estado do traballo, a tarxeta á dereita do chat, ten unha fila de accións. Preme a acción para executala e prémea de novo para detela. O chevron do lado escolle outra acción, e o seu elemento **Engadir unha nova acción** abre **Axustes → Proxectos**. A fila amosa a última acción que escolliches e, mentres unha acción se executa, amosa esa. Cando unha execución ten un enderezo de vista previa, un botón co globo xunto á fila ábreo.
+
+Desde o teclado, preme **⌘⌥R** en macOS ou **Ctrl+Alt+R** en Windows e Linux para abrir o diálogo de accións do proxecto. Lista as accións do proxecto actual co seu estado. As frechas moven o resalte, Enter executa unha acción inactiva ou detén unha en execución, e Esc pecha o diálogo. Un campo de busca filtra a lista, e **Configurar as accións** ao final abre os axustes de accións do proxecto. O diálogo ábrese coa acción do Estado do traballo resaltada, así que o atallo e despois Enter repite a túa última execución. Para cambiar o atallo, busca **Abrir as accións do proxecto** en **Axustes → Atallos**.
+
+Na paleta de ordes, que se abre con ⌘P ou Ctrl+P, escribe "executar" ou o nome dunha acción para atopar entradas como **Executar: dev** e **Deter: dev**. **Accións do proxecto** na paleta abre o diálogo.
+
+Cada acción execútase nun terminal no cartafol da sesión, que é o worktree cando a sesión está nun, ou o checkout principal para as accións configuradas para executarse alí. O terminal ábrese para que poidas ver a saída. As accións do proxecto están dispoñibles no escritorio e na app web. VS Code, os teléfonos e as sesións de Chats non as teñen.
+
+## Abrir automaticamente un servidor de desenvolvemento
+
+Activa **Abrir o URL que imprime** nunha acción que inicia un servidor. OpenChamber vixía a saída á procura dun enderezo local e ofrécese a abrilo: consulta [Vista previa e servidores de desenvolvemento](/gl/preview/). No escritorio tamén podes encamiñalo por un reenvío de portos SSH.
+
+Se o servidor ten un enderezo fixo, pono no campo URL da acción. `{worktree}` e `{branch}` enchen o checkout no que se executa a acción, así que unha soa acción funciona en todos os worktrees. Con [portless](https://github.com/vercel-labs/portless), `https://{worktree}.myapp.localhost` abre `https://auth.myapp.localhost` nun worktree en `feature/auth` e `https://myapp.localhost` no checkout principal. Pode que nin sequera necesites o campo: cando portless imprime o seu enderezo, OpenChamber abre ese en vez do porto que hai detrás. Nun escritorio conectado a unha instancia remota abre o porto, xa que só os portos de loopback viaxan polo túnel ata a máquina remota.
+
+## Deixar que o axente execute accións
+
+Un axente tamén pode executar as accións do proxecto, así que inicia o teu servidor de desenvolvemento coa orde que gardaches. Activa **Accións do proxecto** en **Axustes → Xeral → Ferramentas de OpenChamber**; está desactivado de serie. Entón as sesións dun proxecto que ten accións reciben información sobre elas.
+
+O axente lista as accións para este computador, executa unha no mesmo cartafol que ti, le o que imprimiu e volve detela. A súa execución aparece no menú de accións marcada **polo axente**, para que non inicies unha segunda copia. Cando xa estás executando a acción, o axente usa a túa execución e non pode detela. As execucións do axente detéñense cando se arquiva a súa sesión ou OpenChamber se pecha. As sesións dun espazo illado non reciben a ferramenta.
+
+## Relacionado
+
+- [Configuración do repositorio](/gl/repository-config/) — garda accións e ordes de configuración no repositorio para todo o equipo
+
+- [Vista previa e servidores de desenvolvemento](/gl/preview/) — abre un servidor de desenvolvemento en execución dentro de OpenChamber

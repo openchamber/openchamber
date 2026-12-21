@@ -1,0 +1,63 @@
+---
+title: Fournisseurs, modèles et agents
+description: Connectez des fournisseurs IA, choisissez des modèles et configurez des agents.
+---
+
+# Fournisseurs, modèles et agents
+
+Avant qu’OpenChamber puisse faire quoi que ce soit, au moins un fournisseur IA doit être connecté. Cette page explique comment connecter un fournisseur, choisir un modèle et adapter les agents.
+
+## Connecter un fournisseur
+
+1. Ouvrez **Paramètres → Fournisseurs**.
+2. Ouvrez le menu **Connecter un fournisseur** et choisissez un fournisseur qui n’est pas encore connecté, ou choisissez **Fournisseur personnalisé** pour un point de terminaison compatible OpenAI.
+3. Connectez-vous de l’une des deux façons, selon le fournisseur :
+   - **Clé API** — collez votre clé et enregistrez.
+   - **Connexion (device flow)** — OpenChamber affiche un lien et un code court. Ouvrez le lien, saisissez le code et approuvez. OpenChamber termine la connexion tout seul.
+
+### Fournisseurs personnalisés
+
+Pour les passerelles, les LLM de campus, Ollama, LiteLLM et autres API compatibles OpenAI :
+
+1. Choisissez **Fournisseur personnalisé** dans la liste des fournisseurs.
+2. Saisissez un ID de fournisseur, un nom affiché, une URL de base (`http://` ou `https://`), une clé API (ou `{env:VAR_NAME}`) et au moins un ID/nom de modèle.
+3. Indiquez si vous le souhaitez les niveaux de raisonnement d’un modèle (par exemple `low, medium, high`). Chaque niveau apparaît dans le sélecteur de variantes du modèle dans le chat, comme pour les fournisseurs intégrés.
+4. Ajoutez si besoin des en-têtes de requête. Pour une passerelle qui exige le TLS mutuel, ajoutez les chemins de son certificat client et de sa clé privée sous **Certificat client** (OpenCode 2.3.0 ou plus récent) ; une clé chiffrée a aussi besoin de sa phrase secrète, de préférence sous la forme `{env:VAR_NAME}`.
+5. Enregistrez — OpenChamber écrit le bloc du fournisseur dans la configuration d’OpenCode et stocke la clé dans l’authentification d’OpenCode (clés en clair) ou enregistre une référence `{env:VAR}`.
+6. Pour modifier un fournisseur personnalisé existant, ouvrez-le et choisissez **Modifier**.
+
+Les fournisseurs personnalisés ont besoin d’une clé API ou de `{env:VAR_NAME}` avant d’apparaître comme entièrement connectés. Sans identifiants, des modèles peuvent s’afficher, mais les appels du chat échoueront.
+
+Quand un fournisseur apparaît comme connecté, ses modèles deviennent disponibles dans le chat.
+
+Pour vous déconnecter, ouvrez le fournisseur et choisissez de supprimer sa connexion.
+
+## Choisir un modèle
+
+Vous choisissez le modèle là où vous travaillez :
+
+- dans le chat, utilisez le sélecteur de modèle dans la barre de message pour définir le fournisseur et le modèle de cette session
+- par agent, définissez un modèle par défaut (ci-dessous)
+
+## Configurer des agents
+
+Un agent est une configuration nommée — un modèle, une personnalité et ce qu’il est autorisé à faire.
+
+1. Ouvrez **Paramètres → Agents**.
+2. Choisissez un agent ou créez-en un nouveau.
+3. Modifiez au besoin :
+   - **description** — à quoi sert l’agent
+   - **modèle** — son modèle par défaut
+   - **température** — le niveau de créativité de ses réponses
+   - **prompt** — les instructions permanentes qu’il suit toujours
+   - **règles d’outils** — les outils qu’il peut utiliser
+
+## Où vivent vos connexions
+
+Les connexions aux fournisseurs sont stockées par OpenCode, pas OpenChamber ; elles sont donc partagées avec la CLI OpenCode. Si vous définissez le même fournisseur à plusieurs endroits, le réglage le plus spécifique gagne : un réglage par projet remplace votre réglage personnel.
+
+## Pages liées
+
+- [Intégrations](/fr/integrations/) — connecter GitHub et Linear
+- [Serveurs MCP](/fr/mcp/) — ajouter des outils supplémentaires aux agents
+- [Utilisation et quotas](/fr/usage/) — suivre votre consommation

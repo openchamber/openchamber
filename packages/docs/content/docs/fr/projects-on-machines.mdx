@@ -1,0 +1,23 @@
+---
+title: Utiliser un projet sur une autre machine
+description: Préparez un projet Git sur une autre machine une seule fois ou tenez-le à jour pour les prochaines sessions.
+---
+
+# Utiliser un projet sur une autre machine
+
+Utilisez le menu d'un projet dans la barre latérale pour le préparer sur une [machine que vous avez ajoutée](/fr/remote-instances/).
+
+1. Choisissez **Utiliser sur une machine…** et sélectionnez la machine.
+2. Utilisez une copie de travail déjà présente, ou laissez OpenChamber cloner le dépôt Git avec les identifiants Git de la machine elle-même.
+3. Laissez **Garder à jour** désactivé pour une préparation ponctuelle. Activez-le pour que la machine récupère régulièrement les mises à jour du remote Git, et avant chaque nouvelle session. Les nouvelles sessions d'un projet tenu à jour démarrent dans leur propre [worktree](/fr/worktrees/), à partir de la dernière version de la branche par défaut.
+4. Sous **Fichiers ignorés par git**, sélectionnez les fichiers dont la machine a besoin, par exemple `.env` si Git l'ignore. Choisissez **Utiliser sur** suivi du nom de la machine.
+
+Quand la boîte de dialogue indique **Prêt sur** la machine, vous pouvez y démarrer une session, [y déplacer une session](/fr/move-session-to-machine/) ou [demander à un agent d'en démarrer une](/fr/agent-control-tool/#démarrer-une-session-sur-une-autre-machine).
+
+## Quels fichiers peuvent suivre
+
+La copie de travail Git vient du dépôt. Les fichiers supplémentaires que vous sélectionnez doivent être des fichiers non suivis que Git ignore. OpenChamber envoie ces fichiers par HTTPS, SSH ou le [Relais privé](/fr/private-relay/), jamais en HTTP non chiffré sur le réseau. Un fichier qui existe déjà à destination reste tel quel. **Garder à jour** récupère les mises à jour Git ; il ne continue pas à copier vos fichiers ignorés locaux.
+
+## Ne plus tenir un projet à jour
+
+Ouvrez **Paramètres → Machines**, développez la ligne de la machine et choisissez **Ne plus garder à jour** sur le projet. La copie de travail et ses sessions restent sur la machine.
