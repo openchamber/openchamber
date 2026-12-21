@@ -148,7 +148,7 @@ public class UbuntuRuntimeProvisionerTest {
         );
 
         String cleanRootEnvironment =
-            "\\\"$BB\\\" chroot \\\"$ROOTFS\\\" /usr/bin/env -i "
+            "\"$BB\" chroot \"$ROOTFS\" /usr/bin/env -i "
             + "HOME=/root USER=root LOGNAME=root SHELL=/bin/sh TERM=dumb "
             + "LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR=/tmp TMP=/tmp TEMP=/tmp PATH=";
         assertEquals(3, countOccurrences(script, cleanRootEnvironment));
