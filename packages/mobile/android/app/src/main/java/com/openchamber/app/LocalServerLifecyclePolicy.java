@@ -7,4 +7,8 @@ final class LocalServerLifecyclePolicy {
     static boolean shouldStartServer(String currentState) {
         return !"running".equals(currentState);
     }
+
+    static boolean shouldLaunchProcess(boolean stopping) {
+        return !stopping;
+    }
 }
