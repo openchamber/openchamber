@@ -65,7 +65,7 @@ import type { MobileTreeGeometry } from './mobileSidebarGeometry';
 import { useMobileRowSwipe, useMobileSidebarActions, useMobileSidebarRowsStore } from './mobileSidebarState';
 import { MobileRowMenu } from './MobileRowMenu';
 import { copySessionLink } from '@/lib/sessionClipboard';
-import { MOBILE_ACTIVE_ROW_CLASS, MobileRowChevron, MobileSlotChevron, MobileTwoLineLayout } from './mobileRowParts';
+import { MOBILE_ACTIVE_ROW_CLASS, MobileRowChevron, MobileSlotChevron, MobileSlotMark, MobileTwoLineLayout } from './mobileRowParts';
 import { rowPlaceIcon } from '@/components/session/sidebar/sessions/rowPlace';
 
 type SessionRowModel = Extract<SessionSidebarRow, { kind: 'session' }>;
@@ -301,12 +301,20 @@ export const MobileSessionRow: React.FC<{
       />
     );
   } else {
+    const placeMark = machineMark ?? (place === 'space'
+      ? <Icon name={rowPlaceIcon(place)} className="size-3.5 shrink-0 text-muted-foreground" aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.space')} />
+      : null);
+    const leadingMarks = [
+      leadAvatar ? <LeadAvatarIcon key="lead" sessionId={session.id} avatar={leadAvatar} className="size-3.5 shrink-0" role="img" aria-hidden={false} aria-label={t('sessions.sidebar.session.leadMark')} /> : null,
+      placeMark ? <React.Fragment key="place">{placeMark}</React.Fragment> : null,
+    ].filter((mark) => mark !== null);
+    const [slotMark = null, ...marksAfterSlot] = leadingMarks;
     content = <>
       {toggle ? (
         <MobileSlotChevron slotLeft={geometry.slotLeft(depth)}>
           <MobileRowChevron expanded={expanded} label={title} kind="session" onToggle={toggle} />
         </MobileSlotChevron>
-      ) : null}
+      ) : slotMark ? <MobileSlotMark slotLeft={geometry.slotLeft(depth)}>{slotMark}</MobileSlotMark> : null}
       {renaming ? renameForm(geometry.textLeft(depth)) : (
         <button
           type="button"
@@ -314,12 +322,11 @@ export const MobileSessionRow: React.FC<{
           style={{ paddingInlineStart: geometry.textLeft(depth), touchAction: 'manipulation' }}
           onClick={select}
         >
-          {leadMarker}
+          {toggle ? leadingMarks : marksAfterSlot}
           {titleText}
           {doneHint}
           <MobileSessionGoalGlyph session={session} />
           {refMark(false)}
-          {machineMark}
           {marks}
           {pendingBadgeButtons ? null : <MobileSessionPendingBadges {...pendingRequests} />}
           {pinMarker}

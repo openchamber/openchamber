@@ -275,15 +275,27 @@ test('a tap on the row away from the badge still opens the parent', async () => 
   expect(opened).toEqual([['ses_parent', '/project']]);
 });
 
-test('a lead row puts the lead mark right before the title, in one-line and detailed rows', async () => {
+test('a lead row puts the lead mark in the slot of a one-line row and right before the title of a detailed one', async () => {
   const lead = parentNode([]);
   lead.session = { ...lead.session, metadata: { openchamber: { lead: { at: 1 } } } };
-  for (const detailed of [false, true]) {
-    await render({ ...row(undefined, lead), detailed });
-    const mark = host.querySelector('[aria-label="Lead"]');
-    expect(mark).not.toBeNull();
-    expect(mark?.nextElementSibling?.textContent).toBe('ses_parent');
-  }
+  await render({ ...row(undefined, lead), detailed: true });
+  expect(host.querySelector('[aria-label="Lead"]')?.nextElementSibling?.textContent).toBe('ses_parent');
+  await render(row(undefined, lead));
+  const mark = host.querySelector('[aria-label="Lead"]');
+  expect(mark).not.toBeNull();
+  expect(mark?.closest('button')).toBeNull();
+});
+
+test('a one-line lead row on another machine leads with the lead, then the machine, then the title, after its chevron', async () => {
+  const lead = parentNode();
+  lead.session = { ...lead.session, metadata: { openchamber: { lead: { at: 1 } } } };
+  await render({ ...row(false, lead), secondaryMeta: { machineName: 'island', place: 'machine' } });
+  const machine = host.querySelector('[aria-label="Machine: island"]');
+  const mark = host.querySelector('[aria-label="Lead"]');
+  const title = Array.from(host.querySelectorAll('span')).find((span) => span.textContent === 'ses_parent');
+  expect(machine).not.toBeNull();
+  expect(mark?.compareDocumentPosition(machine ?? host) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(machine?.compareDocumentPosition(title ?? host) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 });
 
 test('the row stands in for the open hidden subagent', async () => {

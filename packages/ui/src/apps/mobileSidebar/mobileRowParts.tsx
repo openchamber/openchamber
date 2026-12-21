@@ -48,6 +48,12 @@ export const MobileSlotChevron: React.FC<{ slotLeft: number; children: React.Rea
   </span>
 );
 
+export const MobileSlotMark: React.FC<{ slotLeft: number; children: React.ReactNode }> = ({ slotLeft, children }) => (
+  <span className="pointer-events-none absolute inset-y-0 z-10 flex w-3.5 items-center justify-center" style={{ insetInlineStart: slotLeft }}>
+    {children}
+  </span>
+);
+
 export const MobileTwoLineLayout: React.FC<{
   indent: number;
   onSelect?: () => void;

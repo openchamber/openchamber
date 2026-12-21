@@ -23,7 +23,8 @@ type SessionRowRenameProps = {
   tooltipBranchLabel: string | null;
   branchPlace: RowPlace | null;
   machineName: string | null;
-  placeBesideLead: React.ReactNode;
+  leadingMarks: React.ReactNode;
+  leadFace: React.ReactNode;
   primaryRef: SessionRefLine | null;
   moreRefCount: number;
   goal: React.ReactNode;
@@ -47,7 +48,8 @@ export function SessionRowRename({
   tooltipBranchLabel,
   branchPlace,
   machineName,
-  placeBesideLead,
+  leadingMarks,
+  leadFace,
   primaryRef,
   moreRefCount,
   goal,
@@ -114,6 +116,7 @@ export function SessionRowRename({
           project={timelineProject}
           projectLabel={tooltipProjectLabel}
           title={renameForm}
+          titleMark={leadFace}
           titleClassName="text-foreground"
           branchLabel={tooltipBranchLabel}
           placeMark={placeMark}
@@ -142,12 +145,11 @@ export function SessionRowRename({
   }
   return (
     <div
-          data-session-row-box=""
+      data-session-row-box=""
       style={{ paddingInlineStart: sessionTreeRowPaddingLeft(depth) }}
       className="group relative my-0.5 flex items-center gap-1.5 rounded-md py-[5px] pe-2.5"
     >
-      <span aria-hidden className="h-3.5 w-3.5 flex-shrink-0" />
-      {placeBesideLead}
+      {leadingMarks}
       <div className="flex min-w-0 flex-1 flex-col gap-0">
         {renameForm}
       </div>

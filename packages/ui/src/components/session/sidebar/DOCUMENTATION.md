@@ -262,14 +262,18 @@ shows only in tooltips, and the branch is the branch the machine's checkout is
 on. The machine reports no branch in its project list, so the row reads it from
 the machine's own Git status through the hub (`hooks/useMachineBranch.ts`, which asks
 once per folder and shows nothing for a detached head or a folder that never
-answered). A one-line zone row puts the server icon in the row's lead slot,
-named in its tooltip ("Machine: <name>"). A chevron or a lead's avatar wins the
-lead slot; the place icon then stands right after it, so on every row it is the
-last thing before the title. The row's end marks are no place for it: they fade
-under the hover actions, so its tooltip could not be reached there. Such a
-title starts one icon further in than its siblings. A two-line row reads "server, project, branch", never the
-machine's name as text. The phone shows the same icon among a one-line row's
-end marks. The phone lists the same rows
+answered). A one-line row leads with its marks in one order on every row
+kind: a lead's face, then the place (server or space icon, named in its
+tooltip, "Machine: <name>"), then a work row's kind (worktree or space icon),
+then the title. The face goes first so every lead's face, local or on another
+machine, sits in the slot and the faces line up down the list. Every mark is a 12px glyph in a 14px box with the row's 6px
+gap. The first mark sits in the tree slot and a subsession or work chevron
+covers it on hover or focus; the others follow it, so each extra mark starts
+the title one icon further in than its siblings. The row's end marks are no
+place for the place icon: they fade under the hover actions, so its tooltip
+could not be reached there. A two-line row reads "server, project, branch",
+never the machine's name as text. The phone keeps the same order, with its
+chevron always in the slot and every mark after it. The phone lists the same rows
 (see The phone). VS Code excludes
 worktrees and, when a workspace folder is open, managed Chats. Empty VS Code
 windows show Chats. Folder windows retain their workspace-scoped grouped list
@@ -534,20 +538,18 @@ one session the user may want to open.
 A lead (`metadata.openchamber.lead`, `lib/sessionLead.ts`, server side in
 `packages/web/server/lib/session-lead/`) is a session the user marked to run
 a direction through its own workers. Its one mark is its face, drawn by
-`LeadAvatarIcon` from the OpenChamber pack or an approved extension pack, in
-the one-line row's chevron slot, the way the worktree icon
-sits in a group header: the title starts where every row's title starts, and
-with workers under it the mark gives way to the chevron on hover or focus
-(`SessionLeadSlot`); on touch the mark stays and a tap on it still toggles.
-Two-line rows show the mark on the first line right before the title
-(`titleMark` of `SessionTimelineRowBody`), as the session tab does, and moves
-the title's hover mask in by its width (`--oc-actions-inset`). The
-phone's row (`MobileSessionRow`) puts it right before the title too, in its
-one-line and detailed layouts alike. A worktree's or space's work row with a
-lead in it shows that lead's face right before its title the same way, keeping
-the worktree icon in its slot, because a folded work row hides the lead's own
-row; a click on the work row opens the lead, and the row's menu has the
-lead's Appearance.
+`LeadAvatarIcon` from the OpenChamber pack or an approved extension pack, at
+the 12px of every row mark (`SessionLeadFace`). It is the first of a one-line
+row's leading marks (see the place mark above), so it sits in the chevron
+slot, and with workers under it the face gives way to the
+chevron on hover or focus (`SessionRowSlot`); on touch the mark stays and a
+tap on it still toggles. Two-line rows show the mark on the first line right
+before the title (`titleMark` of `SessionTimelineRowBody`), as the session tab
+does, and moves the title's hover mask in by its width (`--oc-actions-inset`).
+The phone's detailed row puts it there too. A worktree's or space's work row
+with a lead in it shows that lead's face in its slot, before the server and worktree icons,
+because a folded work row hides the lead's own row; a click on the work row
+opens the lead, and the row's menu has the lead's Appearance.
 The row's states are any session's: no count of workers. The face's color
 is the lead's identity, never a state: the row's state marks (running,
 unread, waiting on you, failed) keep their own slots and colors and never
@@ -2310,8 +2312,9 @@ icon with the machine named in its tooltip, never as visible text (`place:
 worktree is an ordinary worktree group, ranked among the local worktrees; its
 row is laid out like a local worktree's (worktree icon before the branch, the
 same "Name worktrees by branch" naming) with the server icon added: it takes the
-one-line row's leading slot, with the local worktree icon right after it so the
-row still reads as a worktree, and leads the detailed meta line; the tooltip
+one-line row's leading slot (after a lead's face when the work has one), with the local worktree icon right after it so the
+row still reads as a worktree (on touch too, where the slot keeps the server
+icon and a tap on it toggles), and leads the detailed meta line; the tooltip
 names the machine and the branch. The owning machine reports the worktree's
 task name, branch and pin, and only a worktree in that report is a worktree
 group. A session in any other folder of the machine (a worktree the machine no

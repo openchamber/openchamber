@@ -30,7 +30,7 @@ import { isPinnedZoneRowKey, sessionExpansionKey } from '../sessionSidebarRowMod
 import { formatSessionCompactDateLabel, formatSessionDateLabel } from '../utils';
 import { DirectoryActionIndicator } from './DirectoryActionIndicator';
 import { GuestRowMarks } from './GuestRowMarks';
-import { SessionLeadSlot, SessionLeadToggle, SessionTreeChevron } from './SessionRowChevrons';
+import { RowMarkBox, SessionLeadFace, SessionLeadToggle, SessionRowSlot, SessionTreeChevron } from './SessionRowChevrons';
 import { SessionRowActions } from './SessionRowActions';
 import { SessionRowPrBadge } from './SessionRowPrBadge';
 import { SessionRowRename } from './SessionRowRename';
@@ -253,7 +253,12 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
   const sessionCompactUpdatedLabel = formatSessionCompactDateLabel(sessionTimestamp);
   const goalMark = sessionGoal ? <SessionGoalMark goal={sessionGoal} /> : null;
   const leadAvatar = getLeadAvatar(session);
-  const placeBesideLead = placeMark && !isTwoLineRow && (leadAvatar || hasChildren) ? <RowPlaceSlot mark={placeMark} /> : null;
+  const leadFace = leadAvatar ? <SessionLeadFace sessionId={session.id} avatar={leadAvatar} /> : null;
+  const [slotMark = null, ...markRest] = [
+    leadFace ? <RowMarkBox key="lead">{leadFace}</RowMarkBox> : null,
+    placeMark ? <RowPlaceSlot key="place" mark={placeMark} /> : null,
+  ].filter((mark) => mark !== null);
+  const marksAfterSlot = isTwoLineRow || markRest.length === 0 ? null : markRest;
 
   if (isEditing) {
     return (
@@ -269,7 +274,8 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
         tooltipBranchLabel={tooltipBranchLabel}
         branchPlace={branchPlace}
         machineName={machineName}
-        placeBesideLead={placeBesideLead}
+        leadingMarks={<>{slotMark ?? <span aria-hidden className="size-3.5 flex-shrink-0" />}{marksAfterSlot}</>}
+        leadFace={leadFace}
         primaryRef={primaryRef}
         moreRefCount={moreRefCount}
         goal={goalMark}
@@ -296,9 +302,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
     : null;
   const treeSlot = isTwoLineRow
     ? null
-    : leadAvatar
-      ? <SessionLeadSlot sessionId={session.id} avatar={leadAvatar} chevron={treeChevron} alwaysShowActions={alwaysShowActions} />
-      : treeChevron ?? (placeMark ? <RowPlaceSlot mark={placeMark} /> : <span aria-hidden className="h-3.5 w-3.5 flex-shrink-0" />);
+    : <SessionRowSlot mark={slotMark} chevron={treeChevron} alwaysShowActions={alwaysShowActions} />;
 
   const streamingIndicator = isZombie
     ? <Icon name="error-warning" className="h-4 w-4 text-status-warning" />
@@ -338,7 +342,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
       project={timelineProject}
       projectLabel={tooltipProjectLabel}
       title={sessionTitle}
-      titleMark={isTwoLineRow && leadAvatar ? <SessionLeadSlot sessionId={session.id} avatar={leadAvatar} chevron={null} alwaysShowActions={alwaysShowActions} /> : null}
+      titleMark={isTwoLineRow ? leadFace : null}
       titleClassName={isRowSelected || (isHighlighted && !repeat)
         ? 'text-interactive-selection-foreground'
         : isHighlighted
@@ -403,7 +407,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
             }
           >
           {treeSlot}
-          {placeBesideLead}
+          {marksAfterSlot}
           <div className="flex min-w-0 flex-1 items-center">
             <Tooltip actionsRef={rowTooltip.actionsRef} onOpenChange={rowTooltip.onOpenChange}>
               <TooltipTrigger asChild closeDelay={0} disabled={isVSCode}>
