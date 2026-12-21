@@ -1,4 +1,4 @@
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { z } from 'zod';
 
 import { getClientPlatform } from '@/lib/platform';
@@ -50,9 +50,18 @@ const rootfsInstallResultSchema = z.object({
   version: z.string(),
   rootfsPath: z.string().nullable().optional(),
   downloadedBytes: z.number(),
+  error: z.string().nullable().optional(),
 });
 
 const LOCAL_SERVER_STATES = ['preparing', 'starting', 'running', 'stopped', 'failed'] as const;
+
+const runtimeProgressSchema = z.object({
+  phase: z.string().min(1),
+  artifact: z.string().default(''),
+  downloadedBytes: z.number(),
+  totalBytes: z.number(),
+  bytesPerSecond: z.number(),
+});
 
 const localServerResultSchema = z.object({
   status: z.enum(['running', 'root_capability_not_verified', 'runtime_not_ready', 'phone_storage_permission_required', 'local_password_unavailable', 'service_start_failed', 'failed', 'cancelled', 'start_timeout']),
@@ -164,6 +173,9 @@ export type RuntimeProvisionResult = z.infer<typeof runtimeProvisionResultSchema
 export type ChrootVerifyStatus = (typeof CHROOT_VERIFY_STATUSES)[number];
 export type ChrootVerifyResult = z.infer<typeof chrootVerifyResultSchema>;
 
+export type LocalLinuxRuntimeProgress = z.infer<typeof runtimeProgressSchema>;
+export type LocalLinuxRuntimeProgressSubscription = Pick<PluginListenerHandle, 'remove'>;
+
 export type LocalLinuxRuntimeDiagnosticRequest = {
   component: string;
   status: string;
@@ -179,6 +191,10 @@ interface LocalLinuxRuntimePlugin {
   verifyUbuntuRootfs(): Promise<unknown>;
   provisionUbuntuRuntime(): Promise<unknown>;
   exportFailureDiagnostics(request: LocalLinuxRuntimeDiagnosticRequest): Promise<unknown>;
+  addListener(
+    eventName: 'runtimeProgress',
+    listenerFunc: (event: unknown) => void,
+  ): Promise<PluginListenerHandle>;
   inspectPhoneStorageAccess(): Promise<unknown>;
   requestPhoneStorageAccess(): Promise<unknown>;
   startLocalServer(): Promise<unknown>;
@@ -196,6 +212,21 @@ const pluginAvailable = (): boolean => (
 
 /** True only when the native Android runtime plugin is registered in this app. */
 export const isLocalLinuxRuntimeAvailable = (): boolean => pluginAvailable();
+
+/** Subscribes to native progress events emitted while rootfs/runtime downloads and installs run. */
+export const listenForLocalLinuxRuntimeProgress = async (
+  listener: (progress: LocalLinuxRuntimeProgress) => void,
+): Promise<LocalLinuxRuntimeProgressSubscription | null> => {
+  if (!pluginAvailable()) return null;
+  try {
+    return await LocalLinuxRuntime.addListener('runtimeProgress', (event) => {
+      const parsed = runtimeProgressSchema.safeParse(event);
+      if (parsed.success) listener(parsed.data);
+    });
+  } catch {
+    return null;
+  }
+};
 
 export const parseRootProbeResult = (value: unknown): RootProbeResult | null => {
   const parsed = rootProbeResultSchema.safeParse(value);
@@ -616,6 +647,8 @@ export const prepareAndStartLocalUbuntuServer = async (
         'ubuntu_rootfs:' + rootfs.status,
         'ubuntu_rootfs',
         rootfs.status,
+        undefined,
+        rootfs.error ?? undefined,
       );
     }
 
