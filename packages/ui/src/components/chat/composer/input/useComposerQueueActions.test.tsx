@@ -11,8 +11,9 @@ import { useInputStore } from '@/sync/input-store';
 import type { MessageQueueTarget, QueuedMessage } from '@/stores/messageQueueStore';
 import type { ComposerSendHandlers } from './composerSendHandlers';
 import { useComposerQueueActions } from './useComposerQueueActions';
+import type { ComposerReference } from '../composerReferences';
 
-type Session = { identity: ChatDraftIdentity; target: MessageQueueTarget; text: string };
+type Session = { identity: ChatDraftIdentity; target: MessageQueueTarget; text: string; references?: ComposerReference[]; reveal?: React.Dispatch<React.SetStateAction<string | null>> };
 const sessionA: Session = {
     identity: { runtimeKey: 'runtime', directory: '/repo', sessionId: 'ses_a' },
     target: { runtimeKey: 'runtime', directory: '/repo', sessionId: 'ses_a' },
@@ -105,7 +106,8 @@ function Probe({ session }: { session: Session }) {
             },
         },
         language: {
-            guestCommands: [], readSessionMentionsBeforeSend: async () => true, linkedReferences: [],
+            guestCommands: [], readSessionMentionsBeforeSend: async () => true, linkedReferences: session.references ?? [],
+            setOpenSharedPageKey: session.reveal ?? (() => {}),
             availableSkills: [], referenceLinksIn: () => [], sessionMentionsIn: () => [], rememberSessionMentions: () => {},
         },
         selection: { currentProviderId: 'provider', currentModelId: 'model', mailboxTarget: null, currentAgentName: undefined, currentVariant: 'high' },
@@ -154,6 +156,25 @@ beforeEach(() => {
     releaseFileReads = () => {};
     fileReadWaits = 0;
     render(sessionA);
+});
+
+test('queueing stops on a pending page, then keeps its position with a marker when ready', async () => {
+    const link = 'https://share.test/p/rp_1';
+    const text = `explain ${link} please`;
+    const page: ComposerReference = {
+        kind: 'shared-page', shareKey: 'rp_1', receivedId: null, host: 'share.test', link,
+        title: null, opened: false, contextText: '',
+    };
+    const revealed: React.SetStateAction<string | null>[] = [];
+    render({ ...sessionA, text, references: [page], reveal: (key) => revealed.push(key) });
+    await act(async () => { await queueActions.handleQueueMessage(); });
+    expect(queued).toEqual([]);
+    expect(revealed).toEqual(['shared-page:rp_1']);
+    render({ ...sessionA, text, references: [{ ...page, receivedId: 'rp_1', opened: true, title: 'Page', contextText: 'prepared page' }] });
+    await act(async () => { await queueActions.handleQueueMessage(); });
+    expect(/^explain \[Page [a-f0-9]{8}\] please$/.test(queued[0].content)).toBe(true);
+    expect(queuedInputs[0]).toMatchObject({ text: queued[0].content });
+    expect(queuedContext[0]).toMatchObject({ text: `${queued[0].content.slice(8, -7)}\nprepared page` });
 });
 
 afterEach(() => {

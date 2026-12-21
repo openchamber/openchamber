@@ -25,7 +25,7 @@ import { formatMoment, formatTimeLeft, useMinuteClock } from './recipientTime';
 type Translate = ReturnType<typeof useI18n>['t'];
 
 export type RowRecipient = Pick<ShareRecipient, 'recipientId' | 'label' | 'delivery' | 'email' | 'status' | 'link' | 'pin' | 'opens' | 'error' | 'expiresAt'>
-  & Partial<Pick<ShareRecipient, 'answeredAt' | 'answerSummary'>>;
+  & Partial<Pick<ShareRecipient, 'answeredAt' | 'answerSummary' | 'sentAt' | 'openedAt' | 'delivered' | 'dismissed'>>;
 
 type StatusLook = { icon: IconName | null; text: string; color?: string };
 
@@ -40,7 +40,7 @@ function recipientLook(recipient: RowRecipient, now: number, t: Translate): Stat
     case 'no-account':
       return { icon: 'time', text: t('chat.sharePage.status.waitingForYou'), color: 'var(--status-warning)' };
     case 'open': {
-      const opened = recipient.opens.length ? Math.max(...recipient.opens) : null;
+      const opened = recipient.openedAt ?? (recipient.opens.length ? Math.max(...recipient.opens) : null);
       if (opened === null) return account ? { icon: 'check', text: t('chat.sharePage.status.delivered') } : { icon: 'time', text: t('chat.sharePage.status.notOpened') };
       const { time, sameDay } = formatMoment(opened, now);
       return { icon: 'eye', text: sameDay ? t('chat.sharePage.status.openedAt', { time }) : t('chat.sharePage.status.openedOn', { date: time }) };
@@ -55,7 +55,7 @@ function recipientLook(recipient: RowRecipient, now: number, t: Translate): Stat
     case 'locked':
       return { icon: 'lock', text: t('chat.sharePage.status.locked'), color: 'var(--status-error)' };
     case 'expired':
-      return { icon: 'time', text: t('chat.sharePage.status.expired') };
+      return { icon: 'time', text: t(recipient.dismissed ? 'chat.sharePage.status.dismissed' : 'chat.sharePage.status.expired') };
     case 'cancelled':
       return { icon: 'close-circle', text: account ? t('chat.sharePage.status.withdrawn') : t('chat.sharePage.status.cancelled') };
     case 'failed':
@@ -66,12 +66,13 @@ function recipientLook(recipient: RowRecipient, now: number, t: Translate): Stat
 const RESENDABLE = new Set<RowRecipient['status']>(['open', 'locked', 'expired', 'failed']);
 const CANCELLABLE = new Set<RowRecipient['status']>(['open', 'locked', 'failed', 'confirm', 'no-account']);
 
-export function RecipientRow({ sessionId, callId, recipient, documentReady, dismissable = false, onGroup, reload, onTurnedOff, children }: {
+export function RecipientRow({ sessionId, callId, recipient, documentReady, dismissable = false, viewer = false, onGroup, reload, onTurnedOff, children }: {
   sessionId: string;
   callId: string;
   recipient: RowRecipient;
   documentReady: boolean;
   dismissable?: boolean;
+  viewer?: boolean;
   onGroup: (group: SharePageGroup) => void;
   reload: () => void | Promise<void>;
   onTurnedOff: (error?: Error) => void;
@@ -146,19 +147,20 @@ export function RecipientRow({ sessionId, callId, recipient, documentReady, dism
 
   const canResend = documentReady && RESENDABLE.has(recipient.status);
   const canCancel = CANCELLABLE.has(recipient.status);
-  const canDismiss = dismissable && recipient.status === 'expired';
+  const canDismiss = dismissable && recipient.status === 'expired' && !recipient.dismissed;
+  const sent = viewer && recipient.sentAt ? formatMoment(recipient.sentAt, now) : null;
 
   return (
     <li className="min-w-0">
-      <div className="flex min-w-0 items-center gap-2 text-[0.8125rem]">
-        <span className="flex min-w-0 max-w-[55%] shrink-0 items-center gap-1.5">
-          <span className="min-w-0 truncate font-medium text-foreground" dir="auto" title={recipient.email ?? undefined}>{recipient.label}</span>
-          {account && recipient.email && recipient.email !== recipient.label ? <span className="min-w-0 truncate text-muted-foreground" dir="ltr">{recipient.email}</span> : null}
+      <div className={viewer ? 'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 text-[0.8125rem]' : 'flex min-w-0 items-center gap-2 text-[0.8125rem]'}>
+        <span className={viewer ? 'flex min-w-0 flex-wrap items-center gap-1.5 [overflow-wrap:anywhere]' : 'flex min-w-0 max-w-[55%] shrink-0 items-center gap-1.5'}>
+          <span className={viewer ? 'font-medium text-foreground' : 'min-w-0 truncate font-medium text-foreground'} dir="auto" title={recipient.email ?? undefined}>{recipient.label}</span>
+          {account && recipient.email && recipient.email !== recipient.label ? <span className={viewer ? 'text-muted-foreground' : 'min-w-0 truncate text-muted-foreground'} dir="ltr">{recipient.email}</span> : null}
           {account ? <OpenChamberBadge /> : null}
         </span>
-        <span className="flex min-w-0 flex-1 items-center gap-1 text-muted-foreground" style={look.color ? { color: look.color } : undefined}>
+        <span className="col-start-1 row-start-2 flex min-w-0 flex-1 items-center gap-1 text-muted-foreground" style={look.color ? { color: look.color } : undefined}>
           {recipient.status === 'preparing' || busy ? <Spinner className="size-3 shrink-0" aria-hidden /> : look.icon ? <Icon name={look.icon} className="size-3.5 shrink-0" /> : null}
-          <span className="min-w-0 truncate">
+          <span className={viewer ? 'min-w-0' : 'min-w-0 truncate'}>
             {look.text}
             {timeLeft ? <span className="text-muted-foreground"> · {t('chat.sharePage.expires', { time: timeLeft })}</span> : null}
           </span>
@@ -166,7 +168,7 @@ export function RecipientRow({ sessionId, callId, recipient, documentReady, dism
         {canResend || canCancel || canDismiss ? (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button type="button" size="xs" variant="ghost" className="shrink-0 pointer-coarse:size-9" disabled={busy} aria-label={t('chat.sharePage.recipientActions', { label: recipient.label })}>
+              <Button type="button" size="xs" variant="ghost" className="col-start-2 row-span-2 row-start-1 shrink-0 pointer-coarse:size-9" disabled={busy} aria-label={t('chat.sharePage.recipientActions', { label: recipient.label })}>
                 <Icon name="more" className="size-3.5" />
               </Button>
             </DropdownMenuTrigger>
@@ -193,7 +195,11 @@ export function RecipientRow({ sessionId, callId, recipient, documentReady, dism
           </DropdownMenu>
         ) : null}
       </div>
-      {recipient.status === 'answered' && recipient.answerSummary ? (
+      {sent ? <p className="text-xs text-muted-foreground">
+        {sent.sameDay ? t('chat.sharePage.waiting.sentAt', { time: sent.time }) : t('chat.sharePage.waiting.sentOn', { date: sent.time })}
+        {recipient.delivered != null ? <> · {recipient.delivered ? t('chat.sharePage.viewer.delivered') : t('chat.sharePage.viewer.pending')}</> : null}
+      </p> : null}
+      {!viewer && recipient.status === 'answered' && recipient.answerSummary ? (
         <p dir="auto" className="mt-0.5 line-clamp-4 whitespace-pre-line text-[0.8125rem] text-foreground oc-ui-start-align">{recipient.answerSummary}</p>
       ) : null}
       {recipient.status === 'failed' && recipient.error ? (

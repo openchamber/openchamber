@@ -11,6 +11,7 @@ import { sessionLinkKey } from '@/lib/sessionLinks';
 import { SessionMentionChipsContext } from '../message/parts/sessionMentionChips';
 import { SessionMentionChipButton } from '../message/parts/SessionMentionChipButton';
 import { ReferenceLinkChipsContext } from '../message/parts/referenceLinkChips';
+import { ReceivedPagePill } from '../sharePages/received/ReceivedPagePill';
 import { ReferenceLinkChipButton } from '../message/parts/ReferenceLinkChipButton';
 import { useUIStore } from '@/stores/useUIStore';
 import { HoverTooltip } from '@/components/ui/row-tooltip';
@@ -175,6 +176,7 @@ function ScreenMarkdownHref({ href, children: originalChildren, node, ...props }
     return <SessionMentionChipButton chip={mentionChip} target={session} />;
   }
   if (referenceLink) {
+    if ('page' in referenceLink) return <ReceivedPagePill payload={referenceLink.page} />;
     return <ReferenceLinkChipButton chip={referenceLink.chip} url={referenceLink.url} />;
   }
   if (agent) {

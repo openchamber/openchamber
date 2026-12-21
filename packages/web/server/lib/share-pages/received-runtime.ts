@@ -72,9 +72,7 @@ export const createReceivedPagesRuntime = ({
     return run;
   };
 
-  const persist = async (record: ReceivedPage) => {
-    record.updatedAt = now();
-    await store.save(record);
+  const announce = (record: ReceivedPage) => {
     try {
       broadcast({ type: 'openchamber:received-page', properties: { receivedId: record.id } });
     } catch (error) {
@@ -82,8 +80,15 @@ export const createReceivedPagesRuntime = ({
     }
   };
 
+  const persist = async (record: ReceivedPage) => {
+    record.updatedAt = now();
+    await store.save(record);
+    announce(record);
+  };
+
   const viewOf = (record: ReceivedPage) => ({
     receivedId: record.id,
+    archivedAt: record.archivedAt ?? null,
     host: record.host,
     status: record.status === 'open' && record.expiresAt !== null && now() >= record.expiresAt ? 'expired' : record.status,
     kind: record.kind,
@@ -194,6 +199,15 @@ export const createReceivedPagesRuntime = ({
   };
 
   const get = async (id: string | undefined) => viewOf(await findRecord(id));
+
+  const setArchived = (id: string | undefined, archived: boolean) => withLock(id, async () => {
+    const record = await findRecord(id);
+    if ((record.archivedAt != null) !== archived) {
+      await store.save(record, { archivedAt: archived ? now() : null });
+      announce(record);
+    }
+    return { archived };
+  });
 
   const list = async () => {
     requireAvailable();
@@ -321,5 +335,5 @@ export const createReceivedPagesRuntime = ({
     return viewOf(record);
   };
 
-  return { config, register, refreshStatus, get, list, document, open, answer };
+  return { config, register, refreshStatus, get, list, setArchived, document, open, answer };
 };

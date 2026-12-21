@@ -223,24 +223,25 @@ export function createUserMessageBody(showPopup: (content: ToolPopupContent, tri
         disposeParts();
         const textParts = input.parts.filter((part): part is TextPart => part.type === 'text' && !isEmptyTextPart(part)
             && readContextPart(part)?.kind !== 'lead-return');
-        parts = textParts;
         const filenames = input.parts.flatMap((part) => part.type === 'file' && part.filename ? [attachmentBasename(part.filename)] : []);
         const files = input.parts.filter((part): part is FilePart => part.type === 'file' && Boolean(part.url));
         const openable = collectOpenableAttachmentNames(files);
         const sessions = sessionMentionChipsOf(input.parts);
         const user = context.user;
         const references = user ? referenceLinkChipsOf(
-            parts.flatMap((part) => readContextPart(part) ? [] : [extractTextContent(part)]),
+            textParts.flatMap((part) => readContextPart(part) ? [] : [extractTextContent(part)]),
             input.parts, user.urls, user.trackerUrls,
         ) : NO_REFERENCES;
         const inlineReferenceParts = new Set([...references.values()].map(({ part }) => part));
+        const visible = inlineReferenceParts.size ? textParts.filter((part) => !inlineReferenceParts.has(part)) : textParts;
+        parts = visible;
         const fileStripParts = input.parts.filter((part): part is FilePart => part.type === 'file' && Boolean(part.mime || part.url) && !inlineReferenceParts.has(part));
         const deps: TextPartDependencies = {
             filenames, files, isOpenable: (name) => isOpenableAttachmentName(openable, name),
             sessions, references, expand, onMeasure: syncCollapse, openAttachment,
         };
         let unusedMention = input.agentMention;
-        rendered = textParts.map((part) => {
+        rendered = visible.map((part) => {
             const mention = unusedMention?.token && extractTextContent(part).includes(unusedMention.token) ? unusedMention : undefined;
             if (mention) unusedMention = undefined;
             const payload = readContextPart(part);
@@ -314,7 +315,7 @@ export function createUserMessageBody(showPopup: (content: ToolPopupContent, tri
                 || user?.skillPaths !== oldUser?.skillPaths || user?.themeVariant !== oldUser?.themeVariant
                 || user?.theme !== oldUser?.theme || user?.guestLinks !== oldUser?.guestLinks
                 || user?.commentSource !== oldUser?.commentSource || user?.quoteHighlights !== oldUser?.quoteHighlights
-                || user?.openAttachment !== oldUser?.openAttachment;
+                || user?.openAttachment !== oldUser?.openAttachment || user?.openReceivedPage !== oldUser?.openReceivedPage;
             if (contentChanged) stopWatchingFiles?.();
             const fileStripParts = contentChanged ? renderParts(input) : undefined;
 

@@ -310,34 +310,56 @@ memory's tab goes with its tool.
 
 ## Shared pages
 
-The `pages` surface holds the pages the agents shared that still wait for
-someone's answer (`components/chat/sharePages/WaitingAnswersList.tsx`) and the
-pages other people shared with the user by link or account
-(`components/chat/sharePages/received/`). It is on the rail while either list
-has anything (`receivedPagesShown`, computed by `sharePages/sharedPagesShown.ts`
-from `waitingAnswersStore.ts` and `receivedPagesStore.ts`), or a tab of it is
-open. Opened with no tab, it shows the list tab (no `targetPath`): the
-waiting pages first under their own caption, each with Open chat and its
-recipients' rows, then every received page, newest
-first, with its title, the sender's name or the link's host,
-and where it stands: not opened (sent without its PIN), waiting for your
-answer, answer sent, read only, expired, withdrawn, locked after wrong PINs,
-already answered elsewhere, or a link that no longer works
-(`received/status.ts`); a row opens the page's tab. A page tab keeps its
-`receivedId` as `targetPath` and its title as the label (a tab opened before
-the PIN takes the title once the page opens), so persisted tabs reopen from
-the server's store. Each page tab is a keep-alive pane in
-`ContextSurfacePanes`, mounted the first time it shows, so a form's unsent
-choices survive switching away; the list tab is rendered by the zone and
-remounts. Received pages belong to the server, not a project: a link names
-no folder, so every project lists them all. The rail and phone workspace tab
-show a count of account pages still waiting for this person's answer.
+The `pages` surface is one inbox for the pages the agents shared
+(`components/chat/sharePages/sentPagesStore.ts`, every retained group of this
+server) and the pages other people shared with the user by link or account
+(`received/receivedPagesStore.ts`). It is on the rail and in the phone's
+workspace drawer wherever a server can hold pages, empty or not, so its +
+stays reachable: everywhere but VS Code, and gone only when the policy turns
+both feeds off (`sharePages/sharedPagesShown.ts`).
+
+The list tab (no `targetPath`, `sharePages/inbox/`) has one toolbar row: All,
+Received and Sent, a search toggle that opens a field in place of those three
+(title, person, and for a sent page the chat it came from), the archive toggle
+and +. Below it is one flat list in three captioned groups, each newest first
+(`inbox/inboxModel.ts`): Needs you (a page waiting for the user's answer or
+PIN, a message draft not sent, a recipient whose delivery needs the user's
+choice, a failed send, an answer that never reached its chat), Waiting for
+others (a sent page with a recipient still able to answer), and Recent. The
+archive shows archived pages only, as one list. Each row is two lines: the
+title with a muted direction mark and a muted status glyph (red only for a
+failed send or a lost answer), then the status in words for Needs you rows,
+the person (the sender, a non-default link host, or the recipients) and the
+date. A changed sender key shows in warning colour ahead of that line. The
+filter, query and archive view live in memory outside the list, so Back from a
+page finds the list as it was.
+
++ opens a dialog that takes a share link (with its PIN pasted alongside, or
+asked next) and opens the page without a chat or an agent. The server keeps
+one record per share, so the same link again reuses the page, and an archived
+one comes back out of the archive.
+
+A page tab keeps its route in `targetPath` (`sharePages/pageRoute.ts`): a
+received page its bare `receivedId`, so tabs persisted before sent pages
+existed still open, a sent page `sent:<sessionId>:<callId>` escaped. Its title
+is the label (a tab opened before the PIN or before the group loads takes the
+title once known, `hooks/useSharedPageTabTitle.ts`). Each page tab is a
+keep-alive pane in `ContextSurfacePanes`, mounted the first time it shows, so a
+form's unsent choices survive switching away; the list tab is rendered by the
+zone and remounts with its scroll remembered. Below 24rem of width the header
+shows one title with a back arrow to the list in place of the tabs. Each viewer
+keeps its own actions together, including Archive or Restore and Open chat for sent pages.
+Pages belong to the server, not a project, so every project lists them all.
+The rail and phone workspace tab show a count of account pages still waiting
+for this person's answer, archived ones excluded.
 
 On the phone the list is a tab of the workspace drawer (`pages` in
-`lib/mobileWorkspaceTabs.ts`, never stored in the user's order), shown while
-either list has anything; Open chat closes the drawer, always right after Status (first when Status is
-hidden) so the strip, which scrolls past five tabs, never hides it; a row opens the page full screen with Back to the
-drawer, as a card's Open does from the chat.
+`lib/mobileWorkspaceTabs.ts`, never stored in the user's order), always right
+after Status (first when Status is hidden) so the strip, which scrolls past
+five tabs, never hides it; a row opens the page full screen
+(`inbox/SharedPageView.tsx`) with Back to the drawer and the same viewer actions,
+as a card's Open does from the chat. Open chat and Ask agent close the
+page and the drawer.
 
 ## Panel header
 

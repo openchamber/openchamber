@@ -166,6 +166,40 @@ describe('pages to the phone\'s own account', () => {
     expect(JSON.parse(stored ?? '{}').pins[sender.accountId].root).toBe(sender.root);
   });
 
+  test('archives only on this device and keeps the archive through sync and failed restores', async () => {
+    const { pages, sender, send, gate, calls } = world;
+    await send(sender);
+    await pages.sync();
+    const id = (await pages.list())[0]?.receivedId ?? '';
+    const count = calls.length;
+    let changes = 0;
+    const stop = pages.subscribe(() => { changes++; });
+    await pages.setArchived(id, true);
+    expect(calls).toHaveLength(count);
+    const archivedAt = (await pages.get(id)).archivedAt;
+    expect(Number.isFinite(archivedAt)).toBe(true);
+    await pages.sync();
+    gate.blocked = true;
+    await expect(pages.setArchived(id, false)).rejects.toThrow();
+    gate.blocked = false;
+    expect((await pages.list())[0]?.archivedAt).toBe(archivedAt);
+    expect(changes).toBe(1);
+    await pages.setArchived(id, false);
+    expect((await pages.get(id)).archivedAt).toBeNull();
+    stop();
+  });
+
+  test('does not replace a damaged phone index with an empty inbox', async () => {
+    const { pages, sender, send, secrets } = world;
+    await send(sender);
+    await pages.sync();
+    const key = [...secrets.keys()][0] ?? '';
+    secrets.set(key, '{"v":1}');
+    await expect(pages.list()).rejects.toThrow();
+    await pages.sync();
+    expect(secrets.get(key)).toBe('{"v":1}');
+  });
+
   test('answers through the relay with a reply the sender can open, once', async () => {
     const { pages, send, sender, answers } = world;
     const sent = await send(sender);

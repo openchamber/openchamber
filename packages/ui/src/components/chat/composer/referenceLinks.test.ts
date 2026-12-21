@@ -5,8 +5,9 @@ import { createRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMa
 import { linearLikeTrackerDescriptor } from '@/lib/trackers/descriptor.fixture';
 import { createTrackerUrlMatcher } from '@/lib/trackers/matchTrackerUrl';
 
-import type { ComposerReference } from './composerReferences';
-import { findReferenceLinks, referenceLinkChip, referenceLinksInText, referencesLinkedIn, referenceTextLink, withMissingReferenceLinks, withReferencesFromText, withoutReferenceSourceLinks, withoutSharedPageLinks } from './referenceLinks';
+import { toContextReference, type ComposerReference } from './composerReferences';
+import { buildComposerContext } from './submit/buildOutgoingMessage';
+import { findReferenceLinks, referenceLinkChip, referenceLinksInText, referencesLinkedIn, referenceTextLink, withMissingReferenceLinks, withReferencesFromText, withoutReferenceSourceLinks, markSharedPages, restoreSharedPageLinks, withSharedPageMarkers, withSharedPageTitles } from './referenceLinks';
 
 const urls = createRepositoryUrlMatcher([githubLikeDescriptor(), gitlabLikeDescriptor()], []);
 const trackers = createTrackerUrlMatcher([linearLikeTrackerDescriptor()]);
@@ -139,9 +140,23 @@ describe('items as links in the composer text', () => {
         expect(referenceTextLink({ ...page, link: undefined })).toBe('https://relay.dev/p/abc');
     });
 
-    test('a shared page leaves the sent text, the rest stays', () => {
-        expect(withoutSharedPageLinks('read https://relay.dev/p/abc and https://github.com/o/r/issues/7', [issue, page]))
-            .toBe('read and https://github.com/o/r/issues/7');
-        expect(withoutSharedPageLinks('https://relay.dev/p/abc', [page])).toBe('');
+    test('the collapsed draft shows page titles in place of local links and keeps unrelated URLs', () => {
+        const restored = { ...page, link: undefined, receivedId: 'rp_1', title: 'Orchard notes' };
+        expect(withSharedPageTitles(`See https://relay.dev/p/rp_1, ${page.link} and ${issue.url}.`, [restored, page, issue]))
+            .toBe(`See Orchard notes, relay.dev and ${issue.url}.`);
+    });
+
+    test('each page keeps its position through queue, edit and resend without sharing its URL', () => {
+        const pages = markSharedPages([issue, { ...page, receivedId: 'rp_1', contextText: 'first' },
+            { ...page, receivedId: 'rp_2', link: 'https://relay.dev/p/other', contextText: 'second' }]);
+        const text = withSharedPageMarkers(`read ${page.link}, ${issue.url} and https://relay.dev/p/other.`, pages);
+        const context = buildComposerContext({ inlineComments: [], synthetic: [], references: pages.map(toContextReference) });
+        const labels = text.match(/\[Page [0-9a-f]{8}\]/g) ?? [];
+        expect(new Set(labels).size).toBe(2);
+        expect(text).toBe(`read ${labels[0]}, ${issue.url} and ${labels[1]}.`);
+        expect(withSharedPageMarkers(page.link, pages)).toBe(labels[0]);
+        expect(context.map((part) => part.text)).toEqual(['', `${labels[0]}\nfirst`, `${labels[1]}\nsecond`]);
+        expect(JSON.stringify(context)).not.toContain('/p/');
+        expect(restoreSharedPageLinks(text, context)).toBe(`read https://relay.dev/p/rp_1, ${issue.url} and https://relay.dev/p/rp_2.`);
     });
 });

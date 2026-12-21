@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { devtools, persist, type StorageValue } from 'zustand/middleware';
 import { z } from 'zod';
 import type { SyncEvent } from '@/lib/opencode/events';
-import { createInputHistoryIdentity, createInputHistorySubmission, useInputHistoryStore } from './useInputHistoryStore';
+import { createInputHistoryIdentity, queuedHistorySubmission, useInputHistoryStore } from './useInputHistoryStore';
 import { createDeferredSafeJSONStorage } from './utils/safeStorage';
 import { toServerAttachment, type ServerQueueAttachmentInput } from './messageQueueAttachments';
 import { copyQueuedMentions, type QueuedMentions } from './messageQueueMentions';
@@ -475,7 +475,7 @@ export const useMessageQueueStore = create<MessageQueueStore>()(
                             throw new Error('A queued message needs a provider and model to be delivered later.');
                         }
                         const historyIdentity = createInputHistoryIdentity(target.runtimeKey, target.directory, target.sessionId);
-                        const historySubmission = createInputHistorySubmission(message.content, message.attachments ?? []);
+                        const historySubmission = queuedHistorySubmission(message.content, message.attachments ?? [], message.context);
                         const isRuntime = captureRuntimeInstance();
                         const enqueueKey = queueRowKey(key, id);
                         try {

@@ -1,5 +1,5 @@
 import React from 'react';
-import { ReceivedPagesTab } from '@/components/chat/sharePages/received/ReceivedPagesTab';
+import { PagesTab } from '@/components/chat/sharePages/inbox/PagesTab';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { formatShortcutForDisplay } from '@/lib/shortcuts';
 
@@ -982,7 +982,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
             : activeTab?.mode === 'workflows'
                 ? <ContextPanelHeaderSlotProvider value={headerSlotEl}><WorkflowsPanel directory={effectiveDirectory || null} /></ContextPanelHeaderSlotProvider>
             : activeTab?.mode === 'pages' && !activeTab.targetPath
-                ? <ReceivedPagesTab />
+                ? <PagesTab />
         : null;
 
   const panelStyle: React.CSSProperties | undefined = variant === 'center'

@@ -179,7 +179,7 @@ export const createAccountSender = ({ keys, client, contacts, sealed, ownName, i
       manifest: { context: contextBytes, digest: await pageContextDigest(contextBytes), signature: fromBase64Url(account.signature), deviceId: identity.deviceId },
     });
     account.posted = true;
-    Object.assign(recipient, { status: 'open', error: null, reached: true });
+    Object.assign(recipient, { status: 'open', error: null, reached: true, sentAt: now() });
   };
 
   const settleSealed = async (group: ShareGroup) => {

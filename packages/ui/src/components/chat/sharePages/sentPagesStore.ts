@@ -2,16 +2,16 @@ import { create } from 'zustand';
 
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
-import { fetchWaitingAnswers, isSharingTurnedOff, type WaitingPage } from '@/lib/share-pages/api';
+import { fetchSentPages, isSharingTurnedOff, type SentPageItem } from '@/lib/share-pages/api';
 import { getRuntimeKey, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
 
-type WaitingAnswersState = {
-  pages: WaitingPage[] | null;
+type SentPagesState = {
+  pages: SentPageItem[] | null;
   error: string | null;
   turnedOff: boolean;
 };
 
-export const useWaitingAnswersStore = create<WaitingAnswersState>()(() => ({ pages: null, error: null, turnedOff: false }));
+export const useSentPagesStore = create<SentPagesState>()(() => ({ pages: null, error: null, turnedOff: false }));
 
 let sequence = 0;
 let feedKey: string | null = null;
@@ -20,30 +20,30 @@ let stopFeed: (() => void) | null = null;
 const reload = async () => {
   const request = ++sequence;
   try {
-    const pages = await fetchWaitingAnswers();
-    if (request === sequence) useWaitingAnswersStore.setState({ pages, error: null, turnedOff: false });
+    const pages = await fetchSentPages();
+    if (request === sequence) useSentPagesStore.setState({ pages, error: null, turnedOff: false });
   } catch (error) {
     if (request !== sequence) return;
     const failure = error instanceof Error ? error : new Error(String(error));
-    useWaitingAnswersStore.setState(isSharingTurnedOff(failure)
+    useSentPagesStore.setState(isSharingTurnedOff(failure)
       ? { pages: [], error: null, turnedOff: true }
       : { error: failure.message });
   }
 };
 
-export const ensureWaitingAnswersFeed = (enterpriseMode: boolean) => {
+export const ensureSentPagesFeed = (enterpriseMode: boolean) => {
   if (isVSCodeRuntime()) return;
   const key = `${getRuntimeKey()}\n${enterpriseMode}`;
   if (feedKey === key) return;
   stopFeed?.();
   feedKey = key;
   sequence += 1;
-  useWaitingAnswersStore.setState({ pages: null, error: null, turnedOff: false });
+  useSentPagesStore.setState({ pages: null, error: null, turnedOff: false });
   void reload();
   let connected = false;
   const stopEvents = subscribeOpenchamberEvents((event) => {
     if (event.type === 'event-stream-ready') {
-      if (connected || useWaitingAnswersStore.getState().pages === null) void reload();
+      if (connected || useSentPagesStore.getState().pages === null) void reload();
       connected = true;
     }
     if (event.type === 'share-page-changed') void reload();
@@ -52,6 +52,8 @@ export const ensureWaitingAnswersFeed = (enterpriseMode: boolean) => {
     stopFeed?.();
     stopFeed = null;
     feedKey = null;
+    sequence += 1;
+    useSentPagesStore.setState({ pages: null, error: null, turnedOff: false });
   });
   stopFeed = () => {
     stopEvents();
@@ -59,6 +61,11 @@ export const ensureWaitingAnswersFeed = (enterpriseMode: boolean) => {
   };
 };
 
-export const hasWaitingAnswers = (state: WaitingAnswersState): boolean => !state.turnedOff && (state.pages?.length ?? 0) > 0;
+export const reloadSentPages = () => { void reload(); };
 
-export const reloadWaitingAnswers = () => { void reload(); };
+export const markSentPageArchived = (sessionId: string, callId: string, archivedAt: number | null) => {
+  useSentPagesStore.setState((state) => ({
+    pages: state.pages?.map((page) => (page.sessionId === sessionId && page.callId === callId ? { ...page, archivedAt } : page)) ?? null,
+  }));
+  void reload();
+};

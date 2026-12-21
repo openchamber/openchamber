@@ -3,6 +3,7 @@ import type { ReferenceLinkTarget } from '@/components/references/resolveCompose
 import { referenceLinkChip as presentReferenceLinkChip } from '@/lib/messages/referenceLinkChip';
 import type { RepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
 import type { TrackerUrlMatcher } from '@/lib/trackers/matchTrackerUrl';
+import type { QueuedContextPart } from '@/stores/messageQueueStore';
 
 import { composerReferenceKey, withReferenceSourceLinks, type ComposerReference } from './composerReferences';
 
@@ -125,15 +126,43 @@ export const withMissingReferenceLinks = (text: string, references: readonly Com
     return head ? `${head} ${missing.join(' ')}` : missing.join(' ');
 };
 
-export const withoutSharedPageLinks = (text: string, references: readonly ComposerReference[]): string => {
-    const links = new Set(references.filter((reference) => reference.kind === 'shared-page').map(referenceTextLink));
-    if (links.size === 0) return text;
-    const ranges = findWebLinks(text).filter((range) => links.has(range.link));
-    let result = text;
-    for (const range of ranges.reverse()) {
-        const before = result.slice(0, range.start).replace(/[ \t]+$/, '');
-        const after = result.slice(range.end).replace(/^[ \t]+/, '');
-        result = before && after && !/\n$/.test(before) && !/^\n/.test(after) ? `${before} ${after}` : `${before}${after}`;
+export const markSharedPages = (references: readonly ComposerReference[]): ComposerReference[] =>
+    references.map((reference) => reference.kind === 'shared-page'
+        ? { ...reference, marker: `[Page ${crypto.getRandomValues(new Uint32Array(1))[0].toString(16).padStart(8, '0')}]` }
+        : reference);
+
+const replaceSharedPageLinks = (text: string, references: readonly ComposerReference[], mode: 'preview' | 'send'): string => {
+    const markers = new Map<string, string>();
+    for (const reference of references) {
+        if (reference.kind !== 'shared-page') continue;
+        const label = mode === 'preview' ? reference.title || reference.host : reference.marker;
+        if (label) markers.set(referenceTextLink(reference), label);
     }
-    return result.trim() ? result : '';
+    if (!markers.size) return text;
+    let result = '';
+    let cursor = 0;
+    for (const range of findWebLinks(text)) {
+        const marker = markers.get(range.link);
+        if (!marker) continue;
+        result += text.slice(cursor, range.start) + marker;
+        cursor = range.end;
+    }
+    return result + text.slice(cursor);
+};
+
+export const withSharedPageMarkers = (text: string, references: readonly ComposerReference[]) =>
+    replaceSharedPageLinks(text, references, 'send');
+
+export const withSharedPageTitles = (text: string, references: readonly ComposerReference[]) =>
+    replaceSharedPageLinks(text, references, 'preview');
+
+export const restoreSharedPageLinks = (text: string, context: readonly QueuedContextPart[] = []): string => {
+    for (const part of context) {
+        if (part.kind !== 'context') continue;
+        const page = part.metadata.openchamberContext;
+        if (page.kind !== 'shared-page' || !page.marker) continue;
+        const link = referenceTextLink({ ...page, shareKey: page.receivedId ?? page.host, contextText: part.text });
+        text = text.replaceAll(page.marker, () => link);
+    }
+    return text;
 };

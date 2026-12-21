@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isMissingFileError } from './file-errors.js';
+import { pageSnapshot, parseStoredJson } from './json-file.js';
 import type { ShareStoreOptions } from './contracts.js';
 
 const DIRECTORY_NAME = 'share-pages';
@@ -90,6 +91,7 @@ const groupSchema = z.object({
   expectAnswer: z.boolean(),
   summary: z.string().nullable(),
   createdAt: z.number(),
+  archivedAt: z.number().nullish(),
   expiresAt: z.number(),
   relayBase: z.string().min(1),
   documentState: z.enum(['preparing', 'ready']),
@@ -126,7 +128,8 @@ export const createSharePageStore = ({ fsPromises, path, dataDir, now = Date.now
     for (const name of names) {
       if (!name.startsWith('sp_') || !name.endsWith('.json')) continue;
       const filePath = path.join(directory, name);
-      const parsed = groupSchema.safeParse(await fsPromises.readFile(filePath, 'utf8').then(JSON.parse).catch(() => null));
+      const raw = await fsPromises.readFile(filePath, 'utf8');
+      const parsed = parseStoredJson(raw, groupSchema);
       if (parsed.success) {
         groups.set(parsed.data.id, parsed.data);
       } else {
@@ -170,11 +173,13 @@ export const createSharePageStore = ({ fsPromises, path, dataDir, now = Date.now
     }
   };
 
-  const save = async (group: ShareGroup) => {
-    const snapshot = JSON.stringify(groupSchema.parse(group));
+  const save = async (group: ShareGroup, archive?: { archivedAt: number | null }) => {
+    const snapshot = pageSnapshot(groupSchema.parse(group));
     await load();
     return enqueue(async () => {
-      await writeAtomic(jsonFile(group.id), snapshot);
+      if (archive && groups.get(group.id) !== group) throw new Error('The shared page is no longer available');
+      await writeAtomic(jsonFile(group.id), snapshot(archive ? archive.archivedAt : group.archivedAt));
+      if (archive) group.archivedAt = archive.archivedAt;
       groups.set(group.id, group);
       await prune(group.id).catch((error) => {
         console.warn('[share-pages] failed to prune groups:', error?.message ?? error);

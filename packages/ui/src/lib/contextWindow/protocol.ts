@@ -70,13 +70,12 @@ export const contextWindowMessageSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('focus-composer'), ownerId: z.string() }),
   z.object({ kind: z.literal('pending-text'), ownerId: z.string(), text: z.string() }),
   z.object({
-    kind: z.literal('pending-references'),
+    kind: z.literal('ask-about-page'),
     ownerId: z.string(),
-    references: z.array(z.unknown()),
-    target: z.discriminatedUnion('kind', [
-      z.object({ kind: z.literal('session'), sessionId: z.string() }),
-      z.object({ kind: z.literal('draft'), workDraftId: z.string(), runtimeKey: z.string() }),
-    ]),
+    runtimeKey: z.string(),
+    sessionId: z.string().nullable(),
+    draftId: z.number().nullable(),
+    page: z.object({ receivedId: z.string().min(1), host: z.string(), title: z.string().nullable(), opened: z.boolean() }),
   }),
   z.object({ kind: z.literal('prefs'), ownerId: z.string(), fields: z.record(z.string(), z.unknown()) }),
   z.object({ kind: z.literal('follow'), ownerId: z.string(), state: followStateSchema }),

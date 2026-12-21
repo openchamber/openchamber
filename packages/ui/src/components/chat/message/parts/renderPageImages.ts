@@ -124,7 +124,10 @@ const rememberPage = (partId: string, html: string, inlined: string) => {
 };
 
 export function useRenderPageHtml(part: ToolPart, html: string): string | null {
-    const directory = useEffectiveDirectory() ?? '';
+    return useRenderPageHtmlInDirectory(part, html, useEffectiveDirectory() ?? '');
+}
+
+export function useRenderPageHtmlInDirectory(part: ToolPart, html: string, directory: string): string | null {
     const sources = React.useMemo(() => renderPageImageSources(html), [html]);
     const [loaded, setLoaded] = React.useState(() => rememberedPages.get(part.id) ?? null);
     const { id: partId, sessionID: sessionId, messageID: messageId, callID: callId } = part;

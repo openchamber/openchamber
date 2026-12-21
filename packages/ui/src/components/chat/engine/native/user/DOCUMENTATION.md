@@ -67,5 +67,5 @@ sheet lists both rewind actions directly.
 ### Which user content still uses row islands
 
 The attachment box and scroller are native. The existing attachment tiles,
-measured scrollbar, and selection checkbox still mount in their slots. Shared
-page and rich context previews keep their own renderers.
+measured scrollbar, and selection checkbox still mount in their slots. A
+received page uses a native inline button. It opens the same viewer as React.

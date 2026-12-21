@@ -9,8 +9,7 @@ import { useInputStore } from '@/sync/input-store';
 import { resolveEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { focusDesktopWindow, invokeDesktop, isElectronShell } from '@/lib/desktop';
 import { focusChatInput } from '@/components/chat/composer/editor/dom';
-import { usePendingComposerReferences } from '@/components/chat/composer/pendingComposerReferences';
-import type { ComposerReference } from '@/components/chat/composer/composerReferences';
+import { addReceivedPageToChat } from '@/components/chat/sharePages/received/addReceivedPageToChat';
 import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import type { GuestOpenSurfaceResult } from '@/lib/guests/open-surface';
 import { afterDelay } from '@/lib/timing/afterDelay';
@@ -427,10 +426,11 @@ const onMessage = (event: MessageEvent): void => {
     case 'pending-text':
       if (detached) useInputStore.getState().setPendingInputText(message.text, 'append');
       return;
-    case 'pending-references': {
-      if (!detached) return;
-      // SAFETY: the panel window posts the references its own composer code built (pendingComposerReferences.ts), copied by the channel's structured clone.
-      usePendingComposerReferences.getState().push(message.references as ComposerReference[], message.target);
+    case 'ask-about-page': {
+      if (!detached || message.runtimeKey !== contextWindowRuntimeKey()) return;
+      const { currentSessionId, newSessionDraft } = useSessionUIStore.getState();
+      if (message.sessionId !== currentSessionId || message.draftId !== (newSessionDraft.open ? newSessionDraft.draftId : null)) return;
+      addReceivedPageToChat(message.page);
       return;
     }
     case 'prefs': {

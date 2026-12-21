@@ -1,90 +1,59 @@
 import React from 'react';
-
 import { useI18n } from '@/lib/i18n';
-import { cn } from '@/lib/utils';
+import { pinFromPaste } from '@/lib/received-pages/link';
 
-const LENGTH = 6;
-
-export function PinField({ onComplete, disabled, invalid, resetKey }: {
+export function PinField({ onComplete, disabled, invalid, autoFocus, describedBy, resetKey }: {
   onComplete: (pin: string) => void;
-  disabled?: boolean;
-  invalid?: boolean;
-  resetKey?: number;
+  disabled: boolean;
+  invalid: boolean;
+  autoFocus: boolean;
+  describedBy: string;
+  resetKey: number;
 }) {
   const { t } = useI18n();
-  const [digits, setDigits] = React.useState<string[]>(() => Array(LENGTH).fill(''));
-  const [edited, setEdited] = React.useState(false);
-  const inputs = React.useRef<Array<HTMLInputElement | null>>([]);
+  const [digits, setDigits] = React.useState('');
+  const input = React.useRef<HTMLInputElement>(null);
+  React.useLayoutEffect(() => {
+    setDigits('');
+    if (autoFocus || resetKey > 0) input.current?.focus({ preventScroll: true });
+  }, [autoFocus, resetKey]);
 
-  React.useEffect(() => {
-    if (resetKey === undefined) return;
-    setDigits(Array(LENGTH).fill(''));
-    setEdited(false);
-    inputs.current[0]?.focus();
-  }, [resetKey]);
-
-  const fill = (incoming: string, from: number) => {
-    const next = [...digits];
-    const typed = incoming.replace(/\D/g, '').split('');
-    typed.forEach((digit, offset) => {
-      if (from + offset < LENGTH) next[from + offset] = digit;
-    });
-    setDigits(next);
-    setEdited(true);
-    inputs.current[Math.min(from + typed.length, LENGTH - 1)]?.focus();
-    if (next.every(Boolean)) onComplete(next.join(''));
+  const fill = (value: string) => {
+    if (disabled) return;
+    const pin = value.replace(/\D/g, '').slice(0, 6);
+    setDigits(pin);
+    if (pin.length === 6) onComplete(pin);
   };
 
   return (
-    <div dir="ltr" className="flex items-center gap-1" role="group" aria-label={t('chat.sharedPage.pin.label')}>
-      {digits.map((digit, index) => (
-        <input
-          key={index}
-          ref={(node) => { inputs.current[index] = node; }}
-          value={digit}
-          disabled={disabled}
-          inputMode="numeric"
-          autoComplete={index === 0 ? 'one-time-code' : 'off'}
-          maxLength={LENGTH}
-          aria-label={t('chat.sharedPage.pin.digit', { n: index + 1 })}
-          aria-invalid={invalid && !edited ? true : undefined}
-          className={cn(
-            'oc-raised oc-field h-7 w-6 rounded-md bg-[var(--surface-elevated)] p-0 text-center font-mono text-sm text-foreground outline-none',
-            'pointer-coarse:h-9 pointer-coarse:w-8 disabled:opacity-50',
-          )}
-          onChange={(event) => {
-            const typed = event.target.value.replace(/\D/g, '');
-            if (typed) fill(typed.slice(digit && typed.length > 1 ? 1 : 0), index);
-            else {
-              const next = [...digits];
-              next[index] = '';
-              setDigits(next);
-            }
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Backspace' && !digit && index > 0) {
-              event.preventDefault();
-              const next = [...digits];
-              next[index - 1] = '';
-              setDigits(next);
-              inputs.current[index - 1]?.focus();
-            }
-            if (event.key === 'Enter') {
-              event.preventDefault();
-              event.stopPropagation();
-              if (digits.every(Boolean)) onComplete(digits.join(''));
-            }
-          }}
-          onPaste={(event) => {
-            const pasted = event.clipboardData.getData('text').replace(/\D/g, '');
-            if (!pasted) return;
-            event.preventDefault();
-            event.stopPropagation();
-            fill(pasted, index);
-          }}
-          onFocus={(event) => event.currentTarget.select()}
-        />
-      ))}
-    </div>
+    <input
+      ref={input}
+      dir="ltr"
+      inputMode="numeric"
+      autoComplete="one-time-code"
+      aria-label={t('chat.sharedPage.pin.label')}
+      aria-invalid={invalid && !digits}
+      aria-describedby={describedBy}
+      value={digits}
+      readOnly={disabled}
+      className="oc-raised oc-field h-9 w-full max-w-52 rounded-md bg-surface-elevated ps-[0.55em] text-center font-mono text-base tracking-[0.55em] text-foreground outline-none"
+      onChange={(event) => fill(event.currentTarget.value)}
+      onPaste={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const text = event.clipboardData.getData('text');
+        const pin = pinFromPaste(text);
+        if (pin) fill(pin);
+        else if (/^\d{1,5}$/.test(text.trim())) {
+          const { selectionStart, selectionEnd } = event.currentTarget;
+          fill(digits.slice(0, selectionStart ?? 0) + text.trim() + digits.slice(selectionEnd ?? 0));
+        }
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+    />
   );
 }

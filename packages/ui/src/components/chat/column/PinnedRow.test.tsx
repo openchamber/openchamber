@@ -157,7 +157,7 @@ describe('the pinned row above the chat', () => {
     await act(async () => root.render(
       <ParityProviders sessionId={sessionId ?? ''} directory={directory}>
         <DedicatedMobileAppProvider actions={{
-          openChanges: () => {}, openFiles: () => {}, openSourceBoard: () => {}, openReceivedPage: () => {},
+          openChanges: () => {}, openFiles: () => {}, openSourceBoard: () => {}, openSharedPage: () => {},
           openPlan: (plan) => { openedPlans.push(plan.id); openedPlanProjects.push(plan.projectRef.path); },
         }}>
           <PinnedRow

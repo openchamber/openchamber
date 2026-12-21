@@ -78,9 +78,9 @@ const createAuthorShare = async ({ wantsAnswer = true, document = { v: 1, title:
   return { link: `${PUBLIC_SHARE_ORIGIN}/p/${SHARE_ID}#${toBase64Url(linkKey)}`, keys, share, relay };
 };
 
-const createApp = async ({ relay, enterprise = false, pinned = null, now = Date.now }) => {
-  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-received-'));
-  directories.push(dataDir);
+const createApp = async ({ relay, enterprise = false, pinned = null, now = Date.now, restore }) => {
+  const dataDir = restore ?? await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-received-'));
+  if (!restore) directories.push(dataDir);
   const policy = { enterprise, pinned };
   const events = [];
   const runtime = createReceivedPagesRuntime({
@@ -214,6 +214,7 @@ describe('received page routes', () => {
       request(app).post(BASE).send({ url: author.link }),
       request(app).get(`${BASE}/${id}`),
       request(app).post(`${BASE}/${id}/open`).send({ pin: PIN }),
+      request(app).post(`${BASE}/${id}/archive`).send({ archived: true }),
       request(app).get(`${BASE}/${id}/document`),
       request(app).get(BASE),
     ]) {
@@ -227,6 +228,32 @@ describe('received page routes', () => {
     expect((await request(app).get(`${BASE}/config`).expect(200)).body).toEqual({ available: true, bases: ['https://relay.acme.test'] });
     expect((await request(app).get(`${BASE}/${id}`).expect(403)).body.code).toBe('enterprise_mode');
     expect((await request(app).post(BASE).send({ url: author.link }).expect(403)).body.code).toBe('enterprise_mode');
+  });
+
+  it('keeps archive changes local, broadcasts only committed writes and restores after a failed write', async () => {
+    const author = await createAuthorShare();
+    const { app, events, dataDir } = await createApp({ relay: author.relay, now: () => 500 });
+    const { receivedId } = (await request(app).post(BASE).send({ url: author.link })).body;
+    const archive = (archived) => request(app).post(`${BASE}/${receivedId}/archive`).send({ archived });
+    const disk = () => createReceivedPageStore({ fsPromises: fs, path, dataDir }).get(receivedId);
+    events.length = 0;
+    await archive(null).expect(400);
+    await archive(true).expect(200, { archived: true });
+    await archive(true).expect(200);
+    expect((await disk()).archivedAt).toBe(500);
+    const restart = async () => (await createApp({ relay: author.relay, restore: dataDir })).app;
+    expect((await request(await restart()).get(BASE)).body.pages[0]).toMatchObject({ receivedId, archivedAt: 500 });
+    const temporary = path.join(dataDir, 'received-pages', `${receivedId}.json.${process.pid}.tmp`);
+    await fs.mkdir(temporary);
+    await archive(false).expect(500);
+    expect((await request(app).get(BASE)).body.pages[0].archivedAt).toBe(500);
+    expect((await disk()).archivedAt).toBe(500);
+    expect(events).toEqual([{ type: 'openchamber:received-page', properties: { receivedId } }]);
+    await fs.rmdir(temporary);
+    await archive(false).expect(200, { archived: false });
+    expect((await disk()).archivedAt).toBeNull();
+    expect((await request(await restart()).get(`${BASE}/${receivedId}`)).body.archivedAt).toBeNull();
+    expect(author.relay.calls).toEqual([]);
   });
 
   it('list every received page newest first, with what a row shows and nothing of the page itself', async () => {

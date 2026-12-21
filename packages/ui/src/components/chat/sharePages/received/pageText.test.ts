@@ -2,15 +2,30 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
 import type { ReceivedPage } from '@/lib/received-pages/api';
-import { findShareLink } from '@/lib/received-pages/link';
+import { findShareLink, findShareLinks, pinFromPaste, withoutShareLinkKeys } from '@/lib/received-pages/link';
 
-import { htmlHeadings, htmlReadableText, openedPageAgentText, unopenedPageAgentText } from './pageText';
+import { htmlReadableText, openedPageAgentText, unopenedPageAgentText } from './pageText';
 
 const KEY = 'Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFyYmE';
 const ID = 'AbCdEfGhIjKlMnOpQrStUv';
 const BASES = ['https://share.openchamber.dev'];
 
 describe('findShareLink', () => {
+  test('separates the labelled code from the URL and removes both secrets even on an unsupported relay', () => {
+    const url = `${BASES[0]}/p/${ID}#${KEY}`;
+    for (const text of [`see ${url}\nPIN: 012 345`, `pin 012345\n${url}`, `${url} **PIN:** \`012345\``]) {
+      expect(findShareLink(text, BASES)).toMatchObject({ url, pin: '012345' });
+      expect(withoutShareLinkKeys(text)).not.toContain(KEY);
+      expect(withoutShareLinkKeys(text)).not.toContain('012');
+      expect(withoutShareLinkKeys(text.replace(BASES[0], 'https://other.test'))).not.toContain('012');
+    }
+    expect(findShareLink(`${url} ticket 123456`, BASES)?.pin).toBeUndefined();
+    expect([...findShareLinks(`${url} PIN: 012345\n${url}`, BASES)].map((link) => link.pin)).toEqual(['012345', undefined]);
+    expect(withoutShareLinkKeys('pin: 123456')).toBe('pin: 123456');
+    expect(pinFromPaste('012-345')).toBe('012345');
+    expect(pinFromPaste(`${url}\nPIN: 012345`)).toBe('012345');
+    expect(pinFromPaste('1234567')).toBeNull();
+  });
   test('finds a whole link on an allowed relay where it stands', () => {
     const text = `see https://share.openchamber.dev/p/${ID}#${KEY} please`;
     expect(findShareLink(text, BASES)).toEqual({
@@ -87,7 +102,6 @@ describe('agent text', () => {
   test('reads a page without a source from its document, without scripts or styles', () => {
     const html = '<html><head><style>p{}</style></head><body><h1>Q3 report</h1><p>Revenue <b>up</b></p><script>steal()</script><table><tr><td>a</td><td>b</td></tr></table></body></html>';
     expect(htmlReadableText(html)).toBe('Q3 report\nRevenue up\n| a | b');
-    expect(htmlHeadings(html)).toEqual(['Q3 report']);
     expect(openedPageAgentText(page({ source: null, kind: 'page', wantsAnswer: false }), html)).toContain('Page text:\nQ3 report');
   });
 
