@@ -27,6 +27,13 @@ public class LocalServerLifecyclePolicyTest {
     }
 
     @Test
+    public void preservesProcessGroupMarkerWhenPersistedStateSaysServerWasRunning() {
+        assertTrue(LocalServerLifecyclePolicy.shouldPreserveProcessGroupMarker("running"));
+        assertFalse(LocalServerLifecyclePolicy.shouldPreserveProcessGroupMarker("starting"));
+        assertFalse(LocalServerLifecyclePolicy.shouldPreserveProcessGroupMarker("stopped"));
+    }
+
+    @Test
     public void refusesToLaunchWhenStopWasRequestedBeforeProcessCreation() {
         assertFalse(LocalServerLifecyclePolicy.shouldLaunchProcess(true));
         assertTrue(LocalServerLifecyclePolicy.shouldLaunchProcess(false));
