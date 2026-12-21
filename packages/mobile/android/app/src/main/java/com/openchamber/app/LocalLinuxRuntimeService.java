@@ -374,8 +374,8 @@ public final class LocalLinuxRuntimeService extends Service {
         RuntimeDiagnostics.ExportResult diagnostics = RuntimeDiagnostics.exportFailure(
             this, "local_server", errorCode, Integer.MIN_VALUE, false, ""
         );
-        String reportedError = diagnostics == null
-            ? errorCode
+        String reportedError = diagnostics == null || diagnostics.location == null
+            ? errorCode + " (diagnostic export failed)"
             : errorCode + " (logs: " + diagnostics.location + ")";
         setState(this, "failed", reportedError);
         updateNotification("Local runtime stopped: " + errorCode, false);

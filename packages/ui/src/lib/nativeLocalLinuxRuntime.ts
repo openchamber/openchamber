@@ -124,6 +124,7 @@ const runtimeProvisionResultSchema = z.object({
   installDirectory: z.string().nullable().optional(),
   downloadedBytes: z.number(),
   diagnosticLocation: z.string().nullable().optional(),
+  diagnosticExportError: z.string().nullable().optional(),
 });
 
 const CHROOT_VERIFY_STATUSES = [

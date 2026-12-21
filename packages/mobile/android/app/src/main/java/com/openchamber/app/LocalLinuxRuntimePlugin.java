@@ -280,6 +280,7 @@ public class LocalLinuxRuntimePlugin extends Plugin {
             result.put("installDirectory", provision.installDirectory);
             result.put("downloadedBytes", provision.downloadedBytes);
             result.put("diagnosticLocation", diagnostics == null ? null : diagnostics.location);
+            result.put("diagnosticExportError", diagnostics == null ? "diagnostic_export_unavailable" : diagnostics.exportError);
             call.resolve(result);
         });
     }
