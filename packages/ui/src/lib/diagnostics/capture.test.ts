@@ -421,6 +421,51 @@ describe('local diagnostic runtime', () => {
     }
   });
 
+  test('reports HTTP 403 from local diagnostics routes as non-loopback instead of unavailable', async () => {
+    const originalWindow = globalThis.window;
+    const originalResolver = getRuntimeUrlResolver();
+    const originalFetch = globalThis.fetch;
+    try {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: {
+          location: { origin: 'http://127.0.0.1:3000', href: 'http://127.0.0.1:3000/' },
+          __OPENCHAMBER_LOCAL_ORIGIN__: 'http://127.0.0.1:3000',
+        },
+      });
+      setRuntimeUrlResolver(createRuntimeUrlResolver({ apiBaseUrl: 'http://127.0.0.1:3000' }));
+      globalThis.fetch = async (input) => {
+        const url = new URL(input instanceof Request ? input.url : input.toString());
+        if (url.pathname === '/api/diagnostics/opencode-load' || url.pathname === '/api/diagnostics/local-files') {
+          return Response.json({ error: 'Local diagnostics require a loopback connection' }, { status: 403 });
+        }
+        return Response.json({});
+      };
+      clearDiagnosticEvents();
+      const forbidden = await buildDiagnosticLog();
+      expect(forbidden).toContain('OpenCode load: not read for a non-loopback connection');
+      expect(forbidden).toContain('- Local file/SSH diagnostics: not read for a non-loopback connection');
+      expect(forbidden).not.toContain('request failed or response invalid');
+      expect(forbidden).not.toContain('route or IPC failed');
+
+      globalThis.fetch = async (input) => {
+        const url = new URL(input instanceof Request ? input.url : input.toString());
+        if (url.pathname === '/api/diagnostics/opencode-load' || url.pathname === '/api/diagnostics/local-files') {
+          return new Response('unavailable', { status: 503 });
+        }
+        return Response.json({});
+      };
+      const failed = await buildDiagnosticLog();
+      expect(failed).toContain('OpenCode load: unavailable (request failed or response invalid)');
+      expect(failed).toContain('- Local file/SSH diagnostics: unavailable (route or IPC failed)');
+    } finally {
+      clearDiagnosticEvents();
+      globalThis.fetch = originalFetch;
+      setRuntimeUrlResolver(originalResolver);
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: originalWindow });
+    }
+  });
+
   test('names the kind of a startup error without its paths or process output', () => {
     expect(classifyStartError('OpenCode process exited before serving with signal SIGKILL. Binary used: /Users/me/bin/opencode.')).toBe('exited before serving (signal SIGKILL)');
     expect(classifyStartError('spawn /Users/me/bin/opencode ENOENT')).toBe('binary not found');
