@@ -75,7 +75,7 @@ export function useComposerFileIntake({
             return;
         }
         const openEnded = !/\s$/.test(bounded);
-        const followingWhitespace = openEnded ? /^\s+/.exec(after)?.[0].length ?? 0 : 0;
+        const followingWhitespace = openEnded ? /^[ \t]+/.exec(after)?.[0].length ?? 0 : 0;
         const insertionText = openEnded && followingWhitespace === 0 ? `${bounded} ` : bounded;
         if (!editor) {
             insertTextAtSelection(insertionText, getFileMentionInputSourceForInsertedText(insertionText));

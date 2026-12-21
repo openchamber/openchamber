@@ -401,5 +401,14 @@ describe('useComposerFileIntake', () => {
             expect(draft).toBe(`see ${link} the note`);
             expect(referencesLinkedIn(typed('x'), [reference])).toEqual([reference]);
         });
+
+        test('does not carry the caret to the next line over a newline', async () => {
+            draft = 'line one\nline two';
+            caret = 'line one'.length;
+            await act(async () => intake?.insertCitationAtSelection(link, '', { keepTokenBoundary: true }));
+            expect(draft).toBe(`line one ${link} \nline two`);
+            expect(caret).toBe(`line one ${link} `.length);
+            expect(referencesLinkedIn(typed('x'), [reference])).toEqual([reference]);
+        });
     });
 });
