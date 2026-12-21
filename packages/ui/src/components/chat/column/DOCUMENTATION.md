@@ -207,6 +207,8 @@ Chat reads `metadata.openchamber.leadPublished` by assistant ID on both live upd
 
 Rendered pages and complete UI blocks are addressed to the reader even when the lead stops before publishing text. Project those parts in place under their original message and call IDs so form state survives a view switch. A later publication replaces that projection, and the live tail must never substitute unfiltered parts for it. In lead Chat a settled form stays visible even on a direct turn. A reply block's recorded answer opens a human exchange without a second prompt bubble.
 
+Chat also shows a background secret request while it waits. For a script, keep only the card with its own call ID so the answer reaches the waiting call and the script stays in Activity. The live comparison checks both sides so the card disappears when the call settles.
+
 ### Why the live message has a slot in the lead projection
 
 The ordered pass decides who owns the streaming message at its own position. A newer input may have changed who owns the end of the transcript. Direct text streams through the regular live tail. A page change or a possible closing fence updates the background slot without classifying the history again. Compare appends with the last **read**, not the last displayed text: several private chunks may separate two visible changes. Markdown still decides whether the candidate really draws. A replacement snapshot has no append guarantee, even with the same ID.
