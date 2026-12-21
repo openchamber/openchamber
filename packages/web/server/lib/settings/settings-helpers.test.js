@@ -245,8 +245,12 @@ describe('settings helpers', () => {
         work: ['in-work'],
         exclude: {
           states: ['running', 'running', 'unknown', 42], activity: 'stalled',
-          work: ['done'], pins: [' list ', 'list'], kinds: ['scheduled'], links: ['plan'],
-          projectIds: ['p1'], folders: ['f1'], text: [' noise ', 'noise'],
+          work: ['done', 'in-work', 'done', 'unknown', null],
+          pins: [' list ', 'list', '', 42, 'x'.repeat(65)],
+          kinds: ['scheduled', 'lead', 'scheduled', 'unknown', false],
+          links: ['plan', 'pr', 'plan', 'unknown', {}],
+          projectIds: [' p1 ', 'p1', '', 42, 'x'.repeat(4097)],
+          folders: [' f1 ', 'f1', '', null, 'x'.repeat(65)], text: [' noise ', 'noise'],
           exclude: { states: ['unread'] },
         },
       },
@@ -255,8 +259,8 @@ describe('settings helpers', () => {
     const reloaded = helpers.formatSettingsResponse(JSON.parse(JSON.stringify(saved)));
     expect(reloaded.sidebarSections[0].filter).toEqual({
       work: ['in-work'],
-      exclude: { states: ['running'], activity: 'stalled', work: ['done'], pins: ['list'], kinds: ['scheduled'],
-        links: ['plan'], projectIds: ['p1'], folders: ['f1'], text: ['noise'] },
+      exclude: { states: ['running'], activity: 'stalled', work: ['done', 'in-work'], pins: ['list'], kinds: ['scheduled', 'lead'],
+        links: ['plan', 'pr'], projectIds: ['p1'], folders: ['f1'], text: ['noise'] },
     });
     const updated = helpers.mergePersistedSettings(saved, helpers.sanitizeSettingsUpdate({ sidebarShowChatsSection: false }));
     expect(helpers.formatSettingsResponse(updated).sidebarSections).toEqual(reloaded.sidebarSections);
@@ -265,6 +269,12 @@ describe('settings helpers', () => {
       expect(clean.sidebarSections[0].filter.states).toEqual(['unread']);
       expect(clean.sidebarSections[0].filter.exclude).toBeUndefined();
     }
+    const invalidLists = { states: null, work: 'done', pins: 42, kinds: {}, links: false, projectIds: 'p1', folders: null };
+    const clean = helpers.sanitizeSettingsUpdate({ sidebarSections: [{
+      kind: 'custom', id: 'invalid', name: 'Invalid', filter: { ...invalidLists, exclude: invalidLists },
+    }] });
+    const emptyLists = { states: [], work: [], pins: [], kinds: [], links: [], projectIds: [], folders: [] };
+    expect(clean.sidebarSections[0].filter).toEqual({ ...emptyLists, exclude: emptyLists });
   });
   it('round-trips telemetry opt-in with the hidden list and preserves it across unrelated writes', () => {
     const helpers = createTestHelpers();
