@@ -234,7 +234,7 @@ final class UbuntuRuntimeProvisioner {
             "apt-get update || { echo OPENCHAMBER_APT_UPDATE_FAILED >&2; exit 91; }",
             "apt-get install -y --no-install-recommends bash ca-certificates curl git less libatomic1 libstdc++6 libgcc-s1 openssh-client python3 build-essential xz-utils unzip util-linux ripgrep || { echo OPENCHAMBER_APT_INSTALL_FAILED >&2; exit 91; }",
             "rm -rf /opt/node /opt/node-v" + NODE_VERSION + "-linux-arm64 /opt/bun /opt/openchamber/node_modules /opt/openchamber/package-lock.json",
-            "mkdir -p /opt /usr/local/bin /opt/openchamber /home/openchamber /home/openchamber/.npm-cache",
+            "mkdir -p /opt /usr/local/bin /opt/openchamber /home/openchamber /home/openchamber/.npm-cache /home/openchamber/.openchamber",
             "tar -xJf /tmp/" + NODE_ARCHIVE + " -C /opt || { echo OPENCHAMBER_NODE_EXTRACT_FAILED >&2; exit 92; }",
             "mv /opt/node-v" + NODE_VERSION + "-linux-arm64 /opt/node",
             "ln -sf /opt/node/bin/node /usr/local/bin/node",
