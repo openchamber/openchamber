@@ -1,4 +1,5 @@
 import type { useI18n } from '@/lib/i18n';
+import type { QueueDelivery } from './chatInputProps';
 import { isChatActionUnavailable } from '@/components/connection/connectionRecovery';
 import type { useComposerSessionScope } from './useComposerSessionScope';
 import type { useComposerSendAvailability } from './useComposerSendAvailability';
@@ -52,6 +53,8 @@ import { collectInlineSkillMentions } from './composerMentionTokens';
 import { recordLinkedReferences } from './recordLinkedReferences';
 import { saveAttachmentsHeldForSend } from './saveAttachmentsHeldForSend';
 import { isAutoModel } from '@/lib/routing/autoModel';
+
+const restoredQueueRows = new WeakMap<QueuedMessage, string>();
 
 type QueuedContextOwner = {
     runtimeKey: string;
@@ -463,18 +466,29 @@ export function useComposerQueueActions({
             restoreQueuedContext(context.filter((part) => part.kind !== 'synthetic'), owner);
             holdForDraft(chatDraftIdentity, {
                 goal: queued.goal ? { objective: queued.goal.objective ?? null } : null,
-                synthetic: context.flatMap((part) => part.kind === 'synthetic' ? [{ text: part.text, synthetic: true as const, ...(part.id && { id: part.id }) }] : []),
+                synthetic: withContextIds(context.flatMap((part) => part.kind === 'synthetic' ? [{ text: part.text, synthetic: true, id: part.id }] : [])),
             });
+            if (chatDraftIdentity) restoredQueueRows.set(queued, getChatDraftIdentityKey(chatDraftIdentity));
         }
     }, [chatDraftIdentity, inlineDraftTarget, restoreDraft, restoreQueuedContext, updateLinkedReferencesFor]);
 
     const handleQueuedMessageEdit = React.useCallback((messageId: string) => {
         if (!messageQueueTarget) return;
         const editRuntimeKey = getRuntimeKey();
+        const draftAtClick = getCurrentInputSnapshot().message;
         void popQueuedToInput(messageQueueTarget, messageId, queueActionScope.current ?? undefined).then((queued) => {
             if (!queued) return;
             const shownDraft = currentChatDraftIdentityRef.current;
-            if (chatDraftIdentity && (!shownDraft || getChatDraftIdentityKey(shownDraft) !== getChatDraftIdentityKey(chatDraftIdentity))) {
+            const draftKey = chatDraftIdentity && getChatDraftIdentityKey(chatDraftIdentity);
+            const switched = draftKey && (!shownDraft || getChatDraftIdentityKey(shownDraft) !== draftKey);
+            const queuedText = withMissingCitations(queued.content, queued.attachments ?? []);
+            const draft = (switched ? draftAtClick : getCurrentInputSnapshot().message).trimEnd();
+            if (draftKey && restoredQueueRows.get(queued) === draftKey
+                && (!queuedText || `\n\n${draft}\n\n`.includes(`\n\n${queuedText.trimEnd()}\n\n`))) {
+                if (!switched) composerRef.current?.focus();
+                return;
+            }
+            if (switched) {
                 restoreQueuedToDraft([queued], editRuntimeKey);
                 return;
             }
@@ -482,8 +496,6 @@ export function useComposerQueueActions({
                 const currentAttachments = useInputStore.getState().attachedFiles;
                 useInputStore.getState().setAttachedFiles([...currentAttachments, ...queued.attachments.map(withOriginalAttachment)]);
             }
-            const queuedText = withMissingCitations(queued.content, queued.attachments ?? []);
-            const draft = getCurrentInputSnapshot().message.replace(/\s+$/, '');
             setMessage(draft.trim() ? `${draft}\n\n${queuedText}` : queuedText);
             if (queued.goal) useSessionGoalArmStore.getState().setArmed(true, queued.goal.objective ?? null);
             restoreQueuedContext(queued.context ?? []);
@@ -496,12 +508,12 @@ export function useComposerQueueActions({
         });
     }, [messageQueueTarget, queueActionScope, popQueuedToInput, currentChatDraftIdentityRef, chatDraftIdentity, restoreQueuedToDraft, restoreQueuedContext, t, getCurrentInputSnapshot, setMessage, composerRef]);
 
-    const handleQueuedMessageSend = React.useCallback((messageId: string) => {
+    const handleQueuedMessageSend = React.useCallback((messageId: string, delivery: QueueDelivery) => {
         if (!messageQueueTarget || isChatActionUnavailable()) return;
         const queue = useMessageQueueStore.getState();
         const pending = queue.capturePendingQueueItem(messageQueueTarget, messageId, queueActionScope.current ?? undefined);
         void handleSubmitRef.current({
-            queuedOnly: true, queuedMessageId: messageId, delivery: 'steer',
+            queuedOnly: true, queuedMessageId: messageId, delivery,
             ...(pending && { pendingQueueItem: { ...pending, sendConfig: queue.getQueueForTarget(messageQueueTarget).find(({ id }) => id === messageId)?.sendConfig } }),
         });
     }, [handleSubmitRef, messageQueueTarget, queueActionScope]);

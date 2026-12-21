@@ -7,12 +7,14 @@ export interface ChatInputProps {
     draftPresentationExiting?: boolean;
 }
 
+export type QueueDelivery = 'steer' | 'fork' | 'detach';
+
 export type SubmitOptions = {
     queuedOnly?: boolean;
     spaceSendModel?: SpaceSendModel;
     queuedMessageId?: string;
     pendingQueueItem?: PendingQueueItem & { sendConfig?: QueuedMessageSendConfig };
-    delivery?: 'steer';
+    delivery?: QueueDelivery;
     presetText?: string;
     startedInDraft?: string | null;
     composerTextAtStart?: string;

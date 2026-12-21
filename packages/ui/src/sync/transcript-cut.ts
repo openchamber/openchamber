@@ -35,19 +35,19 @@ const isTurnBoundary = (message: Message): boolean =>
   || readWorkflowReport(message) !== undefined
   || readShareAnswer(message) !== undefined
 
-export function transcriptCutForMessage(messages: readonly Message[], messageID: string): string {
+export function transcriptCutForMessage(messages: readonly Message[], messageID: string, includeContext = false): string {
   const index = messages.findIndex((message) => message.id === messageID)
-  if (messages[index]?.role !== "user") return messageID
+  if (!includeContext && messages[index]?.role !== "user") return messageID
   let first = index
   while (first > 0 && messages[first - 1].role === "synthetic") first -= 1
   return first >= 0 ? messages[first].id : messageID
 }
 
-export function transcriptCutAfterMessage(messages: readonly Message[], messageID: string): string | undefined {
+export function transcriptCutAfterMessage(messages: readonly Message[], messageID: string, queued = false): string | undefined {
   const index = messages.findIndex((message) => message.id === messageID)
   if (index < 0) throw new Error("Fork source message is not loaded")
   const boundary = messages.slice(index + 1).find(isTurnBoundary)
-  return boundary ? transcriptCutForMessage(messages, boundary.id) : undefined
+  return boundary ? transcriptCutForMessage(messages, boundary.id, queued) : undefined
 }
 
 type TurnState = "running" | "ended" | "unknown"
@@ -78,7 +78,7 @@ function completedTurnMatcher(turn: TurnState) {
   }
 }
 
-export function findLastCompletedTurnMessageId(messages: readonly Message[], turnRunning: boolean): string | null {
+function findLastCompletedTurnMessageId(messages: readonly Message[], turnRunning: boolean): string | null {
   const matches = completedTurnMatcher(turnRunning ? "running" : "ended")
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const match = matches(messages[index])
@@ -87,22 +87,54 @@ export function findLastCompletedTurnMessageId(messages: readonly Message[], tur
   return null
 }
 
-export async function readLastCompletedTurnCut(
+export class NothingToForkError extends Error {
+  constructor() {
+    super("No completed turn to fork from")
+    this.name = "NothingToForkError"
+  }
+}
+
+export async function lastCompletedTurnCut(
+  sessionId: string,
+  directory: string | undefined,
+  messages: readonly Message[],
+  turnRunning: boolean,
+  isCurrent: () => boolean,
+  queued: boolean,
+) {
+  const localAnswer = findLastCompletedTurnMessageId(messages, turnRunning)
+  const cut = localAnswer
+    ? { before: transcriptCutAfterMessage(messages, localAnswer, queued), head: messages.at(-1)?.id ?? localAnswer, answer: localAnswer }
+    : await readTurnCut(sessionId, directory, turnRunning, isCurrent, queued)
+  return async () => {
+    if (cut.before !== undefined) return cut.before
+    if (queued) return (await readTurnCut(sessionId, directory, turnRunning, isCurrent, queued, cut)).before
+    return localAnswer ? undefined : readFirstRecordAfter(sessionId, cut.head, directory, isCurrent)
+  }
+}
+
+async function readTurnCut(
   sessionId: string,
   directory: string | undefined,
   turnRunning: boolean,
   isCurrent: () => boolean,
-): Promise<{ before: string | undefined } | null> {
+  queued: boolean,
+  target?: { head: string; answer: string },
+) {
   const match = completedTurnMatcher(turnRunning ? "running" : "unknown")
   let head: string | undefined
   let before: string | undefined
-  let extendsOverContext = false
+  let foundHead = false
+  let extendsOverContext = target !== undefined
   const answer = await findMessagePageItem(sessionId, ({ info, parts }) => {
     head ??= info.id
-    if (match(info, parts) === "answer") return true
+    if (target) {
+      foundHead ||= info.id === target.head
+      if (info.id === target.answer) return true
+    } else if (match(info, parts) === "answer") return true
     if (isTurnBoundary(info)) {
       before = info.id
-      extendsOverContext = info.role === "user"
+      extendsOverContext = queued || info.role === "user"
     } else if (extendsOverContext && info.role === "synthetic") {
       before = info.id
     } else {
@@ -110,9 +142,9 @@ export async function readLastCompletedTurnCut(
     }
     return false
   }, { order: "desc", requireComplete: true, isCurrent }, directory)
-  if (!answer) return null
-  if (before !== undefined) return { before }
-  return { before: await readFirstRecordAfter(sessionId, head ?? answer.info.id, directory, isCurrent) }
+  if (target && (!foundHead || !answer)) throw new Error("Session history changed while /fork read it")
+  if (!answer) throw new NothingToForkError()
+  return { before, head: head ?? answer.info.id, answer: answer.info.id }
 }
 
 async function readFirstRecordAfter(

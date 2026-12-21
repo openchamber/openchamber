@@ -7,19 +7,21 @@ import { OpenCode } from '@opencode/client';
 import { installHookTestDom } from '@/components/session/sidebar/test-utils/testDom';
 import { useConnectionRecoveryStore } from '@/components/connection/connectionRecovery';
 import { I18nProvider } from '@/lib/i18n';
+import { useQueueActionScope } from '@/hooks/useQueueActionScope';
 import { opencodeClient } from '@/lib/opencode/client';
 import type { PermissionRequest, Session } from '@/lib/opencode/model';
 import { useAuthSessionStore } from '@/lib/runtime-auth-expiry';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import type { QueuedMessage } from '@/stores/messageQueueStore';
 import { useConfigStore } from '@/stores/useConfigStore';
+import { useProjectsStore } from '@/stores/useProjectsStore';
 import { toast } from '@/components/ui';
 import type { SpaceTarget } from '@/lib/spaces/space-model-offer';
 import type { SpaceEntry } from '@/lib/spaces/spaces-api';
 import { useSpacesStore } from '@/lib/spaces/spaces-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { ChildStoreManager } from '@/sync/child-store';
-import { setActionRefs } from '@/sync/session-actions';
+import { setActionRefs, setOptimisticRefs } from '@/sync/session-actions';
 import { setSyncRefs } from '@/sync/sync-refs';
 import { createComposerText } from '../state/composerText';
 import { useParallelComposer } from '../parallel/useParallelComposer';
@@ -90,6 +92,7 @@ type ProbeProps = {
     text: string;
     sessionPhase: 'idle' | 'busy' | 'retry';
     queuedMessages?: QueuedMessage[];
+    autoReviewRunning?: boolean;
     waitForPendingAttachments?: () => Promise<boolean>;
     sessionId?: string;
     directory?: string;
@@ -101,6 +104,7 @@ function Probe({
     text,
     sessionPhase,
     queuedMessages = [],
+    autoReviewRunning = false,
     waitForPendingAttachments,
     sessionId = PARENT_ID,
     directory = DIR,
@@ -215,9 +219,10 @@ function Probe({
             spaceTarget,
         },
         parallelRun: { parallel },
-        sessionLifecycle: { sessionPhase, autoReviewRunning: false },
+        sessionLifecycle: { sessionPhase, autoReviewRunning },
         queueState: {
             messageQueueTarget: target,
+            queueActionScope: useQueueActionScope(sessionId),
             takeForSend: async (_target, messageId) => {
                 const taken = queuedMessages.filter((message) => !takenRows.has(message.id) && (!messageId || message.id === messageId));
                 for (const message of taken) takenRows.add(message.id);
@@ -299,6 +304,7 @@ beforeEach(() => {
 
     childStores = new ChildStoreManager();
     setActionRefs(childStores, () => DIR);
+    setOptimisticRefs(() => {}, () => {});
     setSyncRefs(OpenCode.make({ baseUrl: 'https://sync.test' }), childStores, DIR);
 
     sendHandlers.handleQueueMessageRef.current = async (draftKey) => {
@@ -482,6 +488,152 @@ describe('useComposerSubmission overlapping send (#8939)', () => {
         childStores.ensureChild(DIR, { bootstrap: false }).setState({
             session: [makeSession(PARENT_ID), makeSession(OTHER_ID)],
         });
+    });
+
+    const sendToNewChat = async (delivery: 'fork' | 'detach', navigating = false) => {
+        const directory = '/repo/worktree';
+        const selected: QueuedMessage = {
+            ...queuedRow('selected'), text: 'expanded prompt',
+            sendConfig: { providerID: 'saved', modelID: 'large', variant: 'high', agent: 'plan', keepSessionAgent: true, keepSessionModel: true },
+            context: [{ kind: 'synthetic', text: 'attached context' }],
+            attachments: [{
+                id: 'file', filename: 'note.txt', mimeType: 'text/plain', dataUrl: 'data:text/plain;base64,eA==',
+                size: 1, source: 'local', file: new File(['x'], 'note.txt'),
+            }],
+        };
+        const store = childStores.ensureChild(directory, { bootstrap: false });
+        store.setState({
+            session: [makeSession(PARENT_ID, { directory })],
+            session_status: { [PARENT_ID]: { type: 'busy' } },
+            message: { [PARENT_ID]: [
+                { id: 'answer', sessionID: PARENT_ID, role: 'assistant', agent: 'build', providerID: 'prov', modelID: 'mod', time: { created: 1, completed: 2 } },
+                { id: 'running', sessionID: PARENT_ID, role: 'user', time: { created: 3 } },
+            ] },
+        });
+        const previous = useSessionUIStore.getState();
+        const projects = useProjectsStore.getState().projects;
+        useProjectsStore.setState({ projects: [{ id: 'worktree', path: directory }] });
+        const network = spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'));
+        const destination = async () => {
+            if (navigating) await useSessionUIStore.getState().setCurrentSession('ses_pending', '/unlisted');
+            return makeSession('ses_fresh', { directory });
+        };
+        const create = spyOn(opencodeClient, 'createSession').mockImplementation(destination);
+        const fork = spyOn(opencodeClient, 'forkSession').mockImplementation(destination);
+        const get = spyOn(opencodeClient, 'getSession').mockResolvedValue(makeSession('ses_fresh', { directory, agent: 'build' }));
+        const send = spyOn(opencodeClient, 'sendMessage').mockResolvedValue('msg_new');
+        try {
+            renderProbe({ directory, text: 'unsent', sessionPhase: 'busy', autoReviewRunning: navigating, queuedMessages: [queuedRow('keep'), selected] });
+            const submit = () => submission.handleSubmit({ queuedOnly: true, queuedMessageId: selected.id, delivery });
+            await act(async () => { await Promise.all([submit(), submit()]); });
+            expect([...takenRows]).toEqual(['selected']);
+            if (delivery === 'fork') {
+                expect(create).not.toHaveBeenCalled();
+                expect(fork.mock.calls).toEqual([[PARENT_ID, { before: 'running', directory }]]);
+            } else {
+                expect(fork).not.toHaveBeenCalled();
+                expect(create.mock.calls).toEqual([[{
+                    model: { providerID: 'saved', id: 'large', variant: 'high' }, agent: 'plan',
+                    id: undefined, title: undefined, metadata: undefined,
+                }, directory]]);
+            }
+            expect(send).toHaveBeenCalledTimes(1);
+            expect(await send.mock.calls[0][0].resolveSelection?.()).toEqual({
+                model: { providerID: 'saved', id: 'large', variant: 'high' }, agent: 'plan',
+            });
+            expect(send.mock.calls[0][0]).toMatchObject({
+                id: 'ses_fresh', directory, text: 'expanded prompt',
+                files: [{ filename: 'note.txt', url: 'data:text/plain;base64,eA==' }],
+                context: [{ text: 'attached context' }],
+            });
+            expect(useSessionUIStore.getState().currentSessionId).toBe(navigating ? previous.currentSessionId : 'ses_fresh');
+            expect(store.getState().session_status[PARENT_ID]?.type).toBe('busy');
+            expect(liveText.get()).toBe('unsent');
+            expect(sentCalls).toEqual([]);
+        } finally {
+            create.mockRestore();
+            fork.mockRestore();
+            get.mockRestore();
+            send.mockRestore();
+            network.mockRestore();
+            useSessionUIStore.setState(previous);
+            useProjectsStore.setState({ projects });
+        }
+    };
+
+    for (const delivery of ['fork', 'detach'] as const) {
+        test(`${delivery} sends only the selected row in the same worktree`, () => sendToNewChat(delivery));
+        test(`${delivery} works during auto-review and respects navigation during creation`, () => sendToNewChat(delivery, true));
+    }
+
+    test('fork keeps the message queued when no reply has finished', async () => {
+        const history = spyOn(opencodeClient, 'getSessionMessages').mockResolvedValue({ items: [], cursor: {} });
+        const notice = spyOn(toast, 'error');
+        try {
+            renderProbe({ text: 'unsent', sessionPhase: 'busy', queuedMessages: [queuedRow('q')] });
+            await act(async () => { await submission.handleSubmit({ queuedOnly: true, queuedMessageId: 'q', delivery: 'fork' }); });
+            expect(notice.mock.calls[0]?.[0]).toBe('chat.chatInput.toast.forkNothingToFork');
+            expect(takenRows.size).toBe(0);
+            expect(sentCalls).toEqual([]);
+        } finally {
+            history.mockRestore();
+            notice.mockRestore();
+        }
+    });
+
+    test('a failed new chat restores the taken row without sending to the busy session', async () => {
+        const create = spyOn(opencodeClient, 'createSession').mockRejectedValue(new Error('offline'));
+        try {
+            renderProbe({ text: 'unsent', sessionPhase: 'busy', queuedMessages: [queuedRow('q')] });
+            await act(async () => { await submission.handleSubmit({ queuedOnly: true, queuedMessageId: 'q', delivery: 'detach' }); });
+            expect(restoredQueuedCalls).toEqual([{ count: 1, runtimeKey: getRuntimeKey() }]);
+            expect(sentCalls).toEqual([]);
+            expect(liveText.get()).toBe('unsent');
+        } finally {
+            create.mockRestore();
+        }
+    });
+
+    for (const [outcome, error, key] of [
+        ['rejected', new Error('prompt rejected'), 'chat.queuedMessage.newChatFailed'],
+        ['unconfirmed', new TypeError('Failed to fetch'), 'chat.queuedMessage.transferUnconfirmed'],
+    ] as const) test(`${outcome} fork delivery restores the row and offers to open the destination`, async () => {
+        const previous = useSessionUIStore.getState();
+        const projects = useProjectsStore.getState().projects;
+        useProjectsStore.setState({ projects: [{ id: 'proj_1', path: DIR }] });
+        const get = spyOn(opencodeClient, 'getSession').mockResolvedValue(makeSession('ses_fork'));
+        const history = spyOn(opencodeClient, 'getSessionMessages').mockResolvedValue({
+            cursor: {}, items: [
+                { info: { id: 'prompt', role: 'user', sessionID: PARENT_ID, time: { created: 3 } }, parts: [] },
+                { info: { id: 'reply', role: 'assistant', sessionID: PARENT_ID, agent: 'build', providerID: 'prov', modelID: 'mod', time: { created: 1, completed: 2 } }, parts: [] },
+            ],
+        });
+        const fork = spyOn(opencodeClient, 'forkSession').mockResolvedValue(makeSession('ses_fork'));
+        const send = spyOn(opencodeClient, 'sendMessage').mockRejectedValue(error);
+        const notice = spyOn(toast, 'error').mockImplementation(() => 'toast');
+        try {
+            renderProbe({ text: 'unsent', sessionPhase: 'busy', queuedMessages: [queuedRow('q')] });
+            await act(async () => { await submission.handleSubmit({ queuedOnly: true, queuedMessageId: 'q', delivery: 'fork' }); });
+            expect(send.mock.calls.map(([params]) => params.id)).toEqual(['ses_fork']);
+            expect(restoredQueuedCalls).toEqual([{ count: 1, runtimeKey: getRuntimeKey() }]);
+            expect(useSessionUIStore.getState().currentSessionId).toBe(previous.currentSessionId);
+            expect(notice.mock.calls.at(-1)?.[0]).toBe(key);
+            const action = notice.mock.calls.at(-1)?.[1]?.action;
+            if (!isToastAction(action)) throw new Error('missing destination action');
+            await act(async () => {
+                // SAFETY: Open chat reads nothing from the click event.
+                action.onClick(new Event('click') as never);
+            });
+            expect(useSessionUIStore.getState().currentSessionId).toBe('ses_fork');
+        } finally {
+            notice.mockRestore();
+            get.mockRestore();
+            useProjectsStore.setState({ projects });
+            history.mockRestore();
+            fork.mockRestore();
+            send.mockRestore();
+            useSessionUIStore.setState(previous);
+        }
     });
 
     test('a second Enter during intake sends the message and its image once', async () => {

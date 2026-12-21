@@ -659,6 +659,16 @@ OpenCode's commit also deletes every inbox item admitted after the boundary. Con
 
 ## Forking after an answer
 
+The queue's fork action identifies the same completed reply as `/fork` before
+reserving or taking the message. If there is no such reply, the queue stays
+intact. Once VS Code reserves the row or the server hands it to the
+composer, the composer reads the transcript again if the next turn
+boundary was unknown. The fork keeps the reply's `idle`
+record and excludes any new prompt and its synthetic context, even if only
+the context has arrived. If that read, the fork or delivery fails, the
+composer restores the message to the original draft. After delivery the
+originating column opens the fork if it still shows the source.
+
 `/fork` and the fork action on an answer keep the answer in the fork. OpenCode's fork `before` leaves out the record it names, so `transcriptCutAfterMessage` in `transcript-cut.ts` names the next turn boundary, the first record after the answer that starts something new, such as a prompt, a compaction, a background command's result or a workflow report. An idle transcript without a later boundary is copied whole. A locally visible cut may not be persisted yet. Both paths retry a 404 once with the same cut and captured runtime, then propagate the error so the user can try again.
 
 `/btw` forks at HEAD (`lib/btw.ts`), so a side question asked mid-turn sees the work in progress. OpenCode copies only settled records into any fork: a step still running, a running shell and a running compaction stay in the parent. A step settles only after all its tool calls returned, so the copy never holds a call without a result. The running step left out reaches the fork's first question as a synthetic text snapshot (its text so far and its tool calls with their status), read from the server right before the fork.

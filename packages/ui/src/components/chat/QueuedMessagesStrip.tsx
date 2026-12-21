@@ -30,6 +30,7 @@ import { getQueuedMessagePreview } from '@/lib/messages/queuedMessagePreview';
 import { withAttachmentChips } from './message/parts/attachmentCitationChips';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { countShownAttachments } from '@/sync/attachment-files';
+import type { QueueDelivery } from './composer/input/chatInputProps';
 
 const ROW_ACTION_CLASS = 'shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground';
 
@@ -60,7 +61,7 @@ interface QueuedMessageRowProps {
     target: MessageQueueTarget;
     composerAgentName: string | null | undefined;
     onEdit?: (message: QueuedMessage) => void;
-    onSend?: (message: QueuedMessage) => void;
+    onSend?: (messageId: string, delivery: QueueDelivery) => void;
     lead: React.ReactNode;
 }
 
@@ -70,6 +71,7 @@ const QueuedMessageRow: React.FC<QueuedMessageRowProps> = ({ message, target, co
     const removeFromQueue = useMessageQueueStore((state) => state.removeFromQueue);
     const firstLine = getQueuedMessagePreview(message);
     const capturedAgentName = message.sendConfig?.agent;
+    const otherAgent = capturedAgentName && capturedAgentName !== composerAgentName ? capturedAgentName : null;
     const attachmentCount = countShownAttachments(message.attachments ?? []);
     const attachmentFilenames = React.useMemo(
         () => (message.attachments ?? []).map((file) => file.filename),
@@ -77,64 +79,55 @@ const QueuedMessageRow: React.FC<QueuedMessageRowProps> = ({ message, target, co
     );
 
     return (
-        <>
-            {lead}
-            {message.goal ? (
-                <span
-                    role="img"
-                    className="flex shrink-0 text-[var(--status-info)]"
-                    title={t('chat.queuedMessage.goal')}
-                    aria-label={t('chat.queuedMessage.goal')}
-                >
-                    <Icon name="target-fill" className="size-3.5" aria-hidden="true" />
+        <div className="oc-composer-row flex min-w-0 items-center justify-end gap-x-2 @max-[20rem]:h-auto! @max-[20rem]:flex-wrap">
+            <div className="flex min-w-0 grow basis-20 items-center gap-2 @max-[20rem]:basis-full @max-[20rem]:pt-1">
+                {lead}
+                {message.goal ? (
+                    <span
+                        role="img"
+                        className="flex shrink-0 text-[var(--status-info)]"
+                        title={t('chat.queuedMessage.goal')}
+                        aria-label={t('chat.queuedMessage.goal')}
+                    >
+                        <Icon name="target-fill" className="size-3.5" aria-hidden="true" />
+                    </span>
+                ) : null}
+                <span className="min-w-0 grow basis-14 truncate text-sm text-foreground">
+                    {firstLine ? withAttachmentChips(firstLine, attachmentFilenames, `queued-${message.id}`) : t('chat.queuedMessage.empty')}
+                    {attachmentCount > 0 && (
+                        <span className="ms-1 text-muted-foreground">{t('chat.queuedMessage.attachments', { count: attachmentCount })}</span>
+                    )}
                 </span>
-            ) : null}
-            <span className="min-w-0 flex-1 truncate text-sm text-foreground">
-                {firstLine ? withAttachmentChips(firstLine, attachmentFilenames, `queued-${message.id}`) : t('chat.queuedMessage.empty')}
-                {attachmentCount > 0 && (
-                    <span className="ms-1 text-muted-foreground">{t('chat.queuedMessage.attachments', { count: attachmentCount })}</span>
-                )}
-            </span>
-            {capturedAgentName && capturedAgentName !== composerAgentName ? (
-                <QueuedMessageAgentBadge agentName={capturedAgentName} />
-            ) : null}
-            {!message.scheduledTask && !message.action && onEdit && onSend ? (
-                <>
-                    <Tooltip>
+                {otherAgent ? <QueuedMessageAgentBadge agentName={otherAgent} /> : null}
+            </div>
+            {!message.scheduledTask && !message.action && onEdit && onSend ? ([
+                { action: 'edit', icon: 'edit', label: 'chat.queuedMessage.edit', hint: 'contextTooltips.chat.queueEdit' },
+                { action: 'fork', icon: 'git-branch', label: 'chat.queuedMessage.fork', hint: 'chat.queuedMessage.forkHint' },
+                { action: 'detach', icon: 'chat-new', label: 'chat.queuedMessage.detach', hint: 'chat.queuedMessage.detachHint' },
+                { action: 'steer', icon: 'send-plane', label: 'chat.queuedMessage.send', hint: 'contextTooltips.chat.queueSend' },
+            ] as const).map(({ action, icon, label, hint }) => {
+                const disabled = offline && action !== 'edit';
+                return (
+                    <Tooltip key={action}>
                         <TooltipTrigger asChild>
                             <Button
                                 type="button"
                                 variant="ghost"
                                 size="sm"
-                                onClick={() => onEdit(message)}
+                                onClick={() => action === 'edit' ? onEdit(message) : onSend(message.id, action)}
+                                disabled={disabled}
+                                aria-label={t(label)}
                                 onMouseDown={(event) => event.preventDefault()}
-                                className={ROW_ACTION_CLASS}
+                                className={cn(ROW_ACTION_CLASS, 'min-w-0 shrink')}
                             >
-                                <Icon name="edit" className="size-3.5" aria-hidden="true" />
-                                {t('chat.queuedMessage.edit')}
+                                <Icon name={icon} className="size-3.5" aria-hidden="true" />
+                                <span className="hidden truncate @[32rem]:inline">{t(label)}</span>
                             </Button>
                         </TooltipTrigger>
-                        <TooltipContent side="top" sideOffset={6}>{t('contextTooltips.chat.queueEdit')}</TooltipContent>
+                        <TooltipContent side="top" sideOffset={6}>{t(disabled ? 'connection.unavailable.reconnectToSend' : hint)}</TooltipContent>
                     </Tooltip>
-                    <Tooltip>
-                        <TooltipTrigger asChild>
-                            <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => onSend(message)}
-                                disabled={offline}
-                                onMouseDown={(event) => event.preventDefault()}
-                                className={ROW_ACTION_CLASS}
-                            >
-                                <Icon name="send-plane" className="size-3.5" aria-hidden="true" />
-                                {t(offline ? 'connection.unavailable.reconnectToSend' : 'chat.queuedMessage.send')}
-                            </Button>
-                        </TooltipTrigger>
-                        <TooltipContent side="top" sideOffset={6}>{t('contextTooltips.chat.queueSend')}</TooltipContent>
-                    </Tooltip>
-                </>
-            ) : null}
+                );
+            }) : null}
             <Tooltip>
                 <TooltipTrigger asChild>
                     <Button
@@ -151,11 +144,11 @@ const QueuedMessageRow: React.FC<QueuedMessageRowProps> = ({ message, target, co
                 </TooltipTrigger>
                 <TooltipContent side="top" sideOffset={6}>{t('chat.queuedMessage.removeAria')}</TooltipContent>
             </Tooltip>
-        </>
+        </div>
     );
 };
 
-const ROW_CLASS = 'flex oc-composer-row min-w-0 items-center gap-2 ps-3 pe-1.5';
+const ROW_CLASS = '@container min-w-0 ps-3 pe-1.5';
 
 const SortableQueuedMessageRow = memo((props: Omit<QueuedMessageRowProps, 'lead'>) => {
     const { t } = useI18n();
@@ -196,7 +189,7 @@ interface QueuedMessagesStripProps {
     target: MessageQueueTarget | null;
     composerAgentName: string | null | undefined;
     onEditMessage?: (messageId: string) => void;
-    onSendMessage?: (messageId: string) => void;
+    onSendMessage?: QueuedMessageRowProps['onSend'];
 }
 
 const EMPTY_QUEUE: QueuedMessage[] = [];
@@ -250,10 +243,7 @@ export const QueuedMessagesStrip = memo(({ target, composerAgentName, onEditMess
         onEditMessage?.(message.id);
     }, [onEditMessage]);
 
-    const handleSend = React.useCallback((message: QueuedMessage) => {
-        onSendMessage?.(message.id);
-    }, [onSendMessage]);
-    const writable = Boolean(onEditMessage && onSendMessage);
+    const writable = onEditMessage && onSendMessage;
 
     if (!target || queuedMessages.length === 0) return null;
 
@@ -265,7 +255,7 @@ export const QueuedMessagesStrip = memo(({ target, composerAgentName, onEditMess
                     target={target}
                     composerAgentName={composerAgentName}
                     onEdit={writable ? handleEdit : undefined}
-                    onSend={writable ? handleSend : undefined}
+                    onSend={writable}
                     lead={<Icon name="time" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />}
                 />
             </div>
@@ -320,7 +310,7 @@ export const QueuedMessagesStrip = memo(({ target, composerAgentName, onEditMess
                                     target={target}
                                     composerAgentName={composerAgentName}
                                     onEdit={writable ? handleEdit : undefined}
-                                    onSend={writable ? handleSend : undefined}
+                                    onSend={writable}
                                 />
                             ))}
                         </ScrollableOverlay>

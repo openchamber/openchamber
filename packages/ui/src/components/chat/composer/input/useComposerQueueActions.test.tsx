@@ -300,6 +300,34 @@ describe('editing a queued message', () => {
         expect(composerMessage).toBe('question in A\n\nqueued follow-up');
     });
 
+    test('Edit does not append the held row that already restored this draft and its context', async () => {
+        const row: QueuedMessage = {
+            id: 'held', content: 'follow-up', text: 'follow-up', createdAt: 0,
+            context: [{ kind: 'synthetic', text: 'saved context' }],
+        };
+        await act(async () => queueActions.restoreQueuedToDraft([row], sessionA.target.runtimeKey));
+        const draft = `${sessionA.text}\n\n${restoredDrafts[0].text}`;
+        composerMessage = draft;
+        await render({ ...sessionA, text: draft });
+        takenForEdit = row;
+        await act(async () => { queueActions.handleQueuedMessageEdit(row.id); });
+        expect(composerMessage).toBe(draft);
+        expect(useInputStore.getState().getPendingSyntheticParts(null)?.map((part) => part.text)).toEqual(['saved context']);
+
+        await editQueued(row.content);
+        expect(composerMessage).toBe(`${draft}\n\nfollow-up`);
+    });
+
+    test('Edit can recover a held row again after its paragraph was removed', async () => {
+        const row = { id: 'held', content: 'question', text: 'question', createdAt: 0 };
+        await act(async () => queueActions.restoreQueuedToDraft([row], sessionA.target.runtimeKey));
+        await render({ ...sessionA, text: `${sessionA.text}\n\n${restoredDrafts[0].text}` });
+        await render(sessionA);
+        takenForEdit = row;
+        await act(async () => { queueActions.handleQueuedMessageEdit(row.id); });
+        expect(composerMessage).toBe('question in A\n\nquestion');
+    });
+
     test('fills an empty composer with the queued text', async () => {
         render({ ...sessionA, text: '  \n' });
         await editQueued('queued follow-up');
@@ -330,6 +358,17 @@ describe('editing a queued message', () => {
 });
 
 describe('queueing hidden context', () => {
+    test('a failed transfer keeps previously unsent context with its source draft', async () => {
+        await act(async () => queueActions.restoreQueuedToDraft([{
+            id: 'q', content: 'resolve', text: 'resolve', createdAt: 1,
+            context: [{ kind: 'synthetic', text: 'conflict details' }],
+        }], sessionA.target.runtimeKey));
+        render(sessionB);
+        expect(useInputStore.getState().getPendingSyntheticParts(null)).toBeNull();
+        render(sessionA);
+        expect(useInputStore.getState().getPendingSyntheticParts(null)?.map((part) => part.text)).toEqual(['conflict details']);
+    });
+
     test('keeps the id a part already went out with, and gives none to a part that never went out', async () => {
         useInputStore.getState().setPendingSyntheticParts([
             { text: 'conflict details', synthetic: true, id: 'msg_0000000000aaRecovered1' },

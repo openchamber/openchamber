@@ -6,7 +6,7 @@ import { createInputHistoryIdentity, createInputHistorySubmission, useInputHisto
 import { createDeferredSafeJSONStorage } from './utils/safeStorage';
 import { toServerAttachment, type ServerQueueAttachmentInput } from './messageQueueAttachments';
 import { copyQueuedMentions, type QueuedMentions } from './messageQueueMentions';
-import { isQueuedDelivered, mergeStoredQueue, retireQueuedRows } from './messageQueuePanels';
+import { canTakeQueuedMessage, isQueuedDelivered, mergeStoredQueue, retireQueuedRows, withQueueEditLock } from './messageQueuePanels';
 import { broadcastOwner, readOwnerSnapshot, requestJson, serverEnqueueResponseSchema, serverSessionResponseSchema, serverSessionSchema, serverTakeAllResponseSchema, serverTakeResponseSchema, sessionPath, type ServerQueueSession, type ServerQueueSnapshot } from './messageQueueServer';
 import { updateDesktopSettings } from '@/lib/persistence';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
@@ -170,7 +170,7 @@ interface MessageQueueActions {
     removeFromQueue: (target: MessageQueueTarget, messageId: string) => void;
     reorderQueue: (target: MessageQueueTarget, fromId: string, toId: string, drag?: PendingQueueDrag) => void;
     popToInput: (target: MessageQueueTarget, messageId: string, signal?: AbortSignal) => Promise<QueuedMessage | null>;
-    takeForSend: (target: MessageQueueTarget, messageId?: string, pending?: PendingQueueItem) => Promise<QueuedMessage[]>;
+    takeForSend: (target: MessageQueueTarget, messageId?: string, pending?: PendingQueueItem, reserve?: (id: string) => Promise<boolean>) => Promise<QueuedMessage[]>;
     clearQueue: (target: MessageQueueTarget) => void;
     forgetQueue: (target: MessageQueueTarget) => void;
     clearAllQueues: () => void;
@@ -226,7 +226,7 @@ const storedQueueEnvelopeSchema = z.object({ state: z.unknown(), version: z.numb
 let flushedQueues: Record<string, QueuedMessage[]> = {};
 const clearedQueueKeys = new Set<string>();
 
-const readStoredQueues = (stored: string | null): Record<string, QueuedMessage[]> | null => {
+export const readStoredQueues = (stored: string | null): Record<string, QueuedMessage[]> | null => {
     if (stored === null) return null;
     let json: unknown;
     try {
@@ -511,7 +511,7 @@ export const useMessageQueueStore = create<MessageQueueStore>()(
                             set((state) => removeMessageLocally(state, localKey, itemId));
                             if (isServerOwnedMessageQueue()) void serverMutation(target, `${sessionPath(target.sessionId)}/items/${encodeURIComponent(itemId)}`, jsonInit('DELETE'));
                         };
-                        if (!isServerOwnedMessageQueue()) retireQueuedRows([messageId]);
+                        if (!isServerOwnedMessageQueue() && !isQueuedDelivered(messageId)) retireQueuedRows([messageId]);
                         if (!pending) return remove(messageId);
                         set((state) => removeMessageLocally(state, key, messageId));
                         removedEnqueues.add(queueRowKey(key, messageId));
@@ -578,11 +578,12 @@ export const useMessageQueueStore = create<MessageQueueStore>()(
                     },
 
                     popToInput: async (target, messageId, signal) => {
-                        const [message] = await get().takeForSend(target, messageId, capturePendingQueueItem(target, messageId, signal));
-                        return message ?? null;
+                        const take = () => get().takeForSend(target, messageId, capturePendingQueueItem(target, messageId, signal));
+                        const taken = isServerOwnedMessageQueue() ? await take() : await withQueueEditLock(messageId, take);
+                        return taken?.[0] ?? null;
                     },
 
-                    takeForSend: async (target, messageId, capturedItem) => {
+                    takeForSend: async (target, messageId, capturedItem, reserve) => {
                         const key = getMessageQueueKey(target);
                         if (isServerOwnedMessageQueue()) {
                             try {
@@ -608,13 +609,11 @@ export const useMessageQueueStore = create<MessageQueueStore>()(
                             }
                         }
 
-                        const state = get();
-                        const sending = state.sendingIds[key] ?? [];
-                        const taken = (state.queuedMessages[key] ?? []).filter((message) => (
-                            (messageId ? message.id === messageId : true)
-                            && !message.action && !message.scheduledTask
-                            && !sending.includes(message.id) && !isQueuedDelivered(message.id)
-                        ));
+                        const candidates = get().getSendableQueue(target).filter((row) =>
+                            (!messageId || row.id === messageId) && !row.action && !row.scheduledTask && canTakeQueuedMessage(row.id, !!messageId));
+                        const reserved = reserve ? await Promise.all(candidates.map(({ id }) => reserve(id))) : null;
+                        const current = get().getSendableQueue(target);
+                        const taken = reserved ? candidates.filter((row, i) => reserved[i] && current.includes(row) && canTakeQueuedMessage(row.id, !!messageId)) : candidates;
                         if (taken.length === 0) return [];
                         const takenIds = new Set(taken.map((message) => message.id));
                         set((prevState) => {

@@ -6,7 +6,8 @@ import { z } from 'zod';
 import { OpenCode } from '@opencode/client';
 import type { Agent, Message, Session } from '@/lib/opencode/model';
 import type { SlashRoute } from '@/sync/send-message-options';
-import { createMessageQueueTarget, getMessageQueueKey, useMessageQueueStore, type QueuedMessage } from '../stores/messageQueueStore';
+import { createMessageQueueTarget, getMessageQueueKey, migrateMessageQueueState, useMessageQueueStore, type QueuedMessage } from '../stores/messageQueueStore';
+import { CHAT_DRAFTS_STORAGE_KEY, writeChatDraft } from '@/lib/chatDraftPersistence';
 import { claimQueuedDelivery, markQueuedSentByHand } from '../stores/messageQueuePanels';
 import { flushDeferredStorage, getSafeStorage } from '../stores/utils/safeStorage';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
@@ -19,6 +20,8 @@ import { SyncRuntimeContext, type SyncRuntime } from '@/sync/sync-runtime-contex
 import { setSyncRefs } from '@/sync/sync-refs';
 import { getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import { useSelectionStore } from '@/sync/selection-store';
+import { sendQueuedToNewChat } from '@/components/chat/composer/input/sendQueuedToNewChat';
+import { toast } from '@/components/ui';
 
 let visibleAgents: Agent[] = [];
 const sendMessageCalls: unknown[][] = [];
@@ -53,6 +56,7 @@ mock.module('@/sync/session-ui-store', () => ({
         return sendMessageResult(async () => { await progress?.requestLeaving(); });
       },
       sessionAbortFlags: new Map(),
+      markSessionAsOpenChamberCreated: () => {},
     }),
   },
 }));
@@ -660,6 +664,192 @@ describe('auto-send in VS Code editor panels, which share one stored queue', () 
       if (descriptor) Object.defineProperty(globalThis, name, descriptor);
       else Reflect.deleteProperty(globalThis, name);
     }
+  });
+
+  test('detach leaves a row alone when another panel owns or may have delivered it', async () => {
+    const target = queue('one turn');
+    const [row] = useMessageQueueStore.getState().getQueueForTarget(target);
+    const claim = await claimQueuedDelivery(row.id, claimOptions);
+    if (claim.kind !== 'send') throw new Error('Could not start auto-send');
+    const move = () => sendQueuedToNewChat({
+      delivery: 'detach', target, messageId: row.id, queueSignal: null, selection: sendConfig,
+      takeForSend: useMessageQueueStore.getState().takeForSend,
+      restoreQueuedToDraft: () => { throw new Error('row already claimed'); },
+      openSession: () => { throw new Error('row already claimed'); }, t: (key) => key,
+    });
+    const notice = spyOn(toast, 'error').mockImplementation(() => 'toast');
+    try {
+      await move();
+      await claim.dispatched();
+      await claim.settle('uncertain');
+      await move();
+      expect(notice.mock.calls.map(([key]) => key)).toEqual(['chat.queuedMessage.transferBusy', 'chat.queuedMessage.transferHeld']);
+    } finally {
+      notice.mockRestore();
+    }
+    expect(useMessageQueueStore.getState().getQueueForTarget(target)).toEqual([row]);
+    expect(sendMessageCalls).toEqual([]);
+  });
+
+  const usePanelStorage = () => {
+    const storage = getSafeStorage();
+    storage.removeItem('openchamber.queuedDeliveries.v1');
+    storage.removeItem('message-queue-store');
+    Object.defineProperty(window, 'localStorage', { configurable: true, value: storage });
+  };
+
+  const reopen = async (snapshot: string | null, deliveries: string | null) => {
+    const saved = storedQueueSchema.parse(JSON.parse(snapshot ?? 'null'));
+    const { queuedMessages } = migrateMessageQueueState(saved.state, saved.version);
+    if (!deliveries) throw new Error('missing delivery hold');
+    window.localStorage.setItem('openchamber.queuedDeliveries.v1', deliveries);
+    useMessageQueueStore.setState({ queuedMessages, sendingIds: {} });
+    await mountAutoSend();
+  };
+
+  test('a panel closing while detach creates the session leaves a recoverable row that cannot auto-send', async () => {
+    usePanelStorage();
+    const target = queue('move once');
+    const [row] = useMessageQueueStore.getState().getQueueForTarget(target);
+    let saved: string | null = null;
+    let deliveries: string | null = null;
+    let editedElsewhere: QueuedMessage | null | undefined;
+    const create = spyOn(opencodeClient, 'createSession').mockImplementation(async () => {
+      saved = window.localStorage.getItem('message-queue-store');
+      deliveries = window.localStorage.getItem('openchamber.queuedDeliveries.v1');
+      useMessageQueueStore.setState({ sendingIds: {} });
+      editedElsewhere = await useMessageQueueStore.getState().popToInput(target, row.id);
+      throw new Error('creation refused');
+    });
+    const restored: QueuedMessage[] = [];
+    try {
+      await sendQueuedToNewChat({
+        delivery: 'detach', target, messageId: row.id, queueSignal: null, selection: sendConfig,
+        takeForSend: useMessageQueueStore.getState().takeForSend,
+        restoreQueuedToDraft: (messages) => {
+          restored.push(...messages);
+          writeChatDraft(target, messages[0].content, []);
+        },
+        openSession: () => { throw new Error('unexpected navigation'); }, t: (key) => key,
+      });
+      expect(editedElsewhere).toBeNull();
+      expect(restored).toEqual([row]);
+      expect(window.localStorage.getItem(CHAT_DRAFTS_STORAGE_KEY)).toContain('move once');
+      expect(useMessageQueueStore.getState().getQueueForTarget(target)).toEqual([]);
+      await reopen(saved, deliveries);
+      expect(sendMessageCalls).toEqual([]);
+      expect(useMessageQueueStore.getState().getSendableQueue(target)).toMatchObject([{ id: row.id, content: 'move once', context: row.context }]);
+    } finally {
+      create.mockRestore();
+    }
+  });
+
+  test('when the restored draft cannot be saved the original row stays held on reload', async () => {
+    usePanelStorage();
+    const target = queue('retain on failure');
+    const [row] = useMessageQueueStore.getState().getQueueForTarget(target);
+    const create = spyOn(opencodeClient, 'createSession').mockRejectedValue(new Error('creation refused'));
+    const save = window.localStorage.setItem.bind(window.localStorage);
+    const write = spyOn(window.localStorage, 'setItem').mockImplementation((key, value) => {
+      if (key !== CHAT_DRAFTS_STORAGE_KEY) save(key, value);
+    });
+    try {
+      await sendQueuedToNewChat({
+        delivery: 'detach', target, messageId: row.id, queueSignal: null, selection: sendConfig,
+        takeForSend: useMessageQueueStore.getState().takeForSend,
+        restoreQueuedToDraft: ([message]) => writeChatDraft(target, message.content, []),
+        openSession: () => { throw new Error('unexpected navigation'); }, t: (key) => key,
+      });
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(await useMessageQueueStore.getState().takeForSend(target)).toEqual([]);
+      await reopen(window.localStorage.getItem('message-queue-store'), window.localStorage.getItem('openchamber.queuedDeliveries.v1'));
+      expect(useMessageQueueStore.getState().getSendableQueue(target)).toMatchObject([{ content: row.content, context: row.context }]);
+      expect(sendMessageCalls).toEqual([]);
+      await act(async () => {
+        expect(await useMessageQueueStore.getState().takeForSend(target, row.id)).toMatchObject([{ id: row.id }]);
+      });
+    } finally {
+      write.mockRestore();
+      create.mockRestore();
+    }
+  });
+
+  for (const blocked of ['message-queue-store', 'openchamber.queuedDeliveries.v1']) test(`detach leaves the row queued if ${blocked} cannot be saved`, async () => {
+    usePanelStorage();
+    const target = queue('keep queued');
+    const [row] = useMessageQueueStore.getState().getQueueForTarget(target);
+    const restored: QueuedMessage[] = [];
+    const create = spyOn(opencodeClient, 'createSession').mockRejectedValue(new Error('unexpected creation'));
+    const save = window.localStorage.setItem.bind(window.localStorage);
+    const write = spyOn(window.localStorage, 'setItem').mockImplementation((key, value) => {
+      if (key !== blocked) save(key, value);
+      else if (key !== 'message-queue-store') throw new Error('quota exceeded');
+    });
+    try {
+      await sendQueuedToNewChat({
+        delivery: 'detach', target, messageId: row.id, queueSignal: null, selection: sendConfig,
+        takeForSend: useMessageQueueStore.getState().takeForSend,
+        restoreQueuedToDraft: (messages) => { restored.push(...messages); },
+        openSession: () => { throw new Error('unexpected navigation'); }, t: (key) => key,
+      });
+      expect(create).not.toHaveBeenCalled();
+      expect(restored).toEqual([]);
+      expect(useMessageQueueStore.getState().getSendableQueue(target)).toEqual([row]);
+    } finally {
+      write.mockRestore();
+      create.mockRestore();
+    }
+  });
+
+  test('a failed final storage write cannot auto-send a stale copy after successful detach', async () => {
+    usePanelStorage();
+    const target = queue('move once');
+    const [row] = useMessageQueueStore.getState().getQueueForTarget(target);
+    const create = spyOn(opencodeClient, 'createSession').mockResolvedValue({
+      id: 'ses_detached', projectID: 'project', directory: DIRECTORY, title: 'Detached', cost: 0,
+      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      time: { created: 1, updated: 1 },
+    });
+    const opened: string[] = [];
+    let saved: string | null = null;
+    let deliveries: string | null = null;
+    const write = spyOn(window.localStorage, 'setItem');
+    sendMessageResult = async () => {
+      saved = window.localStorage.getItem('message-queue-store');
+      deliveries = window.localStorage.getItem('openchamber.queuedDeliveries.v1');
+      write.mockImplementation(() => { throw new Error('quota exceeded'); });
+    };
+    try {
+      await sendQueuedToNewChat({
+        delivery: 'detach', target, messageId: row.id, queueSignal: null, selection: sendConfig,
+        takeForSend: useMessageQueueStore.getState().takeForSend,
+        restoreQueuedToDraft: () => { throw new Error('already delivered'); },
+        openSession: (id) => { opened.push(id); }, t: (key) => key,
+      });
+    } finally {
+      write.mockRestore();
+      create.mockRestore();
+    }
+    expect(opened).toEqual(['ses_detached']);
+    expect(useMessageQueueStore.getState().getQueueForTarget(target)).toEqual([]);
+    await reopen(saved, deliveries);
+    const notice = spyOn(toast, 'error').mockImplementation(() => 'toast');
+    try {
+      await sendQueuedToNewChat({
+        delivery: 'detach', target, messageId: row.id, queueSignal: null, selection: sendConfig,
+        takeForSend: useMessageQueueStore.getState().takeForSend,
+        restoreQueuedToDraft: () => { throw new Error('already delivered'); },
+        openSession: (id) => { opened.push(id); }, t: (key) => key,
+      });
+      const action = notice.mock.calls.at(-1)?.[1]?.action;
+      if (!action || !(action instanceof Object) || !('onClick' in action)) throw new Error('missing destination');
+      // SAFETY: the toast handler ignores its click event.
+      action.onClick(new Event('click') as never);
+      expect(opened).toEqual(['ses_detached', 'ses_detached']);
+    } finally {
+      notice.mockRestore();
+    }
+    expect(sendMessageCalls).toHaveLength(1);
   });
 
   test('sends a message this panel just queued once and takes it out of the stored queue', async () => {

@@ -3748,9 +3748,45 @@ describe("forkFromLastCompletedTurn", () => {
     }])
   })
 
+  const context: SyntheticMessage = { id: "context-for-u2", sessionID: sourceSession.id, role: "synthetic", text: "Context", time: { created: 3 } }
+  const compaction: Message = { id: "auto-compact", role: "compaction", sessionID: sourceSession.id, time: { created: 3 }, reason: "auto", status: "completed", summary: "Running context" }
+  for (const history of ["live", "reloaded"] as const) {
+    test(`a queued fork excludes context before an existing compaction in ${history} history`, async () => {
+      const transcript = [user("u1"), assistant("a1", 2, "stop"), ended, context, compaction]
+      const { prepareForkFromLastCompletedTurn } = await import("./session-actions")
+      await setupFork(history === "live" ? transcript : [compaction], "idle")
+      cursorMessagePages = [page(transcript.slice().reverse())]
+      const fork = await prepareForkFromLastCompletedTurn(sourceSession.id, sourceSession)
+      expect(await fork()).toEqual(sessionForkResult)
+      expect(replyCalls.find((call) => call.method === "session.fork")?.params.messageID).toBe(context.id)
+    })
+
+    for (const [change, tail, before] of [
+      ["no new prompt", [], undefined],
+      ["a new prompt", [runningPrompt, liveStep], "u2"],
+      ["context still waiting for its prompt", [context], "context-for-u2"],
+      ["context followed by compaction", [context, compaction], "context-for-u2"],
+      ["a new prompt with context", [context, runningPrompt, liveStep], "context-for-u2"],
+    ] as const) {
+      test(`a queued fork keeps idle in ${history} history with ${change} during take`, async () => {
+        const answer = assistant("a1", 2, "stop")
+        const local = history === "live" ? [user("u1"), answer] : [user("u1"), answer, ended]
+        const { source } = await setupFork(local, "idle")
+        const { prepareForkFromLastCompletedTurn } = await import("./session-actions")
+        const fork = await prepareForkFromLastCompletedTurn(sourceSession.id, sourceSession)
+        const server = [user("u1"), answer, ended, ...tail].reverse()
+        cursorMessagePages = [page(server.slice(0, 2), "1"), page(server.slice(2))]
+        source.setState({ message: { [sourceSession.id]: [...local, ...tail] } })
+
+        expect(await fork()).toEqual(sessionForkResult)
+        expect(replyCalls.find((call) => call.method === "session.fork")?.params.messageID).toBe(before)
+        expect(selectedSessions).toEqual([])
+      })
+    }
+  }
+
   for (const [window, local] of [["trimmed", activeTurn], ["evicted", activeTurn.slice(1)]] as const) {
     test(`forks before the running turn when the old answer is outside the ${window} window`, async () => {
-      const context: Message = { id: "context-for-u2", sessionID: sourceSession.id, role: "synthetic", text: "Context for the running prompt", time: { created: 1 } }
       cursorMessagePages = [
         page([liveStep, toolStep], "1"),
         page([runningPrompt], "2"),
@@ -3773,7 +3809,6 @@ describe("forkFromLastCompletedTurn", () => {
   for (const continuation of ["output-limit note", "reworded note", "local tool result", "compaction without a note"] as const) {
     test(`leaves the length-limited step in the running turn after a ${continuation}`, async () => {
       const lateSteer = user("u3")
-      const compaction: Message = { id: "auto-compact", role: "compaction", sessionID: sourceSession.id, time: { created: 3 }, reason: "auto", status: "completed", summary: "Running context" }
       const note = continuation === "output-limit note" ? [outputLimitNote]
         : continuation === "reworded note" ? [{ ...outputLimitNote, text: "The reply was cut at the output limit; continue in smaller steps." }]
         : []

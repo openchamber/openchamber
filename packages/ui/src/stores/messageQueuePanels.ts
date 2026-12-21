@@ -29,6 +29,7 @@ const claimSchema = z.object({
     at: z.number().optional(),
     key: z.string().optional(),
     route: routeSchema.optional(),
+    destination: z.string().nullable().optional(),
 });
 const deliveriesSchema = z.object({ floor: z.number(), live: z.record(z.string(), claimSchema), settled: z.array(z.string()) });
 type Deliveries = z.infer<typeof deliveriesSchema>;
@@ -109,19 +110,76 @@ const holdAttemptLock = (queuedId: string): Promise<(() => Promise<void>) | null
     });
 };
 
-type Stop = { kind: 'delivered' } | { kind: 'held' } | { kind: 'busy' };
+export const withQueueEditLock = async <T,>(id: string, take: () => Promise<T>): Promise<T | null> => {
+    const locks = globalThis.navigator?.locks;
+    if (!locks) return take();
+    return locks.request(`${ATTEMPT_LOCK_PREFIX}${id}`, { ifAvailable: true }, (lock) => lock ? take() : null);
+};
 
-const decide = (deliveries: Deliveries, queuedId: string, options: ClaimOptions): Stop | { kind: 'proceed' } => {
+export const createManualQueueSend = () => {
+    const releases: Array<() => Promise<void>> = [];
+    let confirmation: Promise<void> | undefined;
+    return {
+        reserve: async (id: string) => {
+            const release = await holdAttemptLock(id).catch(console.warn);
+            if (release) releases.push(release);
+            return release !== null;
+        },
+        confirmed: (ids: string[]) => { confirmation = markQueuedSentByHand(ids).catch(console.warn); },
+        release: async () => {
+            await confirmation;
+            await Promise.all(releases.map((release) => release()));
+        },
+    };
+};
+
+type Stop = { kind: 'delivered' } | { kind: 'held'; destination?: string } | { kind: 'busy' };
+
+const decide = (deliveries: Deliveries, queuedId: string, isIdle: () => boolean): Stop | { kind: 'proceed' } => {
     if (isSettled(deliveries, queuedId)) return { kind: 'delivered' };
     const claim = deliveries.live[queuedId];
-    if (claim?.state === 'uncertain') return { kind: 'held' };
+    if (claim?.state === 'uncertain') return { kind: 'held', destination: claim.destination ?? undefined };
     if (claim?.state === 'dispatched') {
         deliveries.live[queuedId] = { ...claim, state: 'uncertain', since: Date.now() };
         writeDeliveries(deliveries);
-        return { kind: 'held' };
+        return { kind: 'held', destination: claim.destination ?? undefined };
     }
-    if (!options.isIdle()) return { kind: 'busy' };
+    if (!isIdle()) return { kind: 'busy' };
     return { kind: 'proceed' };
+};
+
+export type ReservedQueueTransfer = {
+    kind: 'reserved';
+    release: () => Promise<void>;
+    setDestination: (sessionId: string) => Promise<void>;
+};
+
+export const reserveQueuedTransfer = async (queuedId: string, canTransfer: () => boolean): Promise<ReservedQueueTransfer | Stop | { kind: 'attempting' }> => {
+    const release = await holdAttemptLock(queuedId);
+    if (!release) return { kind: 'attempting' };
+    let reserved = false;
+    try {
+        const decision = await withDeliveriesLock(() => {
+            const deliveries = readDeliveries();
+            const result = decide(deliveries, queuedId, canTransfer);
+            if (result.kind !== 'proceed') return result;
+            deliveries.live[queuedId] = { state: 'dispatched', since: Date.now(), destination: null };
+            writeDeliveries(deliveries);
+            return result;
+        });
+        if (decision.kind !== 'proceed') return decision;
+        reserved = true;
+        const setDestination = (sessionId: string) => withDeliveriesLock(() => {
+            const deliveries = readDeliveries();
+            const claim = deliveries.live[queuedId];
+            if (claim?.state !== 'dispatched') throw new Error('Queued transfer is no longer reserved');
+            claim.destination = sessionId;
+            writeDeliveries(deliveries);
+        });
+        return { kind: 'reserved', release, setDestination };
+    } finally {
+        if (!reserved) await release();
+    }
 };
 
 const keptRoute = (claimed: SlashRoute, fresh: SlashRoute): SlashRoute => (claimed.kind === 'prompt' && fresh.kind === 'skill' ? fresh : claimed);
@@ -150,14 +208,14 @@ export const claimQueuedDelivery = async (queuedId: string, options: ClaimOption
     try {
         const first = await withDeliveriesLock(() => {
             const deliveries = readDeliveries();
-            return { decision: decide(deliveries, queuedId, options), route: deliveries.live[queuedId]?.route };
+            return { decision: decide(deliveries, queuedId, options.isIdle), route: deliveries.live[queuedId]?.route };
         });
         if (first.decision.kind !== 'proceed') return first.decision;
         const claimedRoute = first.route;
         const fresh = claimedRoute ? await options.resolveRoute().catch(() => claimedRoute) : await options.resolveRoute();
         const claimed = await withDeliveriesLock((): Stop | { kind: 'send'; ids: MessageIds; route: SlashRoute } => {
             const deliveries = readDeliveries();
-            const again = decide(deliveries, queuedId, options);
+            const again = decide(deliveries, queuedId, options.isIdle);
             if (again.kind !== 'proceed') return again;
             const prior = deliveries.live[queuedId];
             const route = prior?.route ? keptRoute(prior.route, fresh) : fresh;
@@ -205,4 +263,10 @@ export const isQueuedDelivered = (queuedId: string): boolean => {
     } catch {
         return false;
     }
+};
+
+export const canTakeQueuedMessage = (queuedId: string, explicit: boolean): boolean => {
+    if (explicit) return !isQueuedDelivered(queuedId);
+    const deliveries = readDeliveries();
+    return !isSettled(deliveries, queuedId) && deliveries.live[queuedId]?.destination === undefined;
 };

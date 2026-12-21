@@ -158,6 +158,12 @@ preferences are inputs to these owners.
   the way a failed queued send does. Scheduled or
   already-delivering items stay outside manual delivery to prevent duplicates.
 - Send and Edit waiting for a queued row's server ID belong to the composer that started them. Leaving that session or runtime cancels the wait quietly. The phone's collapsed and expanded composer share the same scope. Send captures the pending receipt and model at the click, because the optimistic row may be replaced while Send prepares.
+- Fork and detach send one ordinary row with its saved prompt, context, files
+  and selection in the same directory. Fork copies history through the last
+  completed reply. If none exists, the message stays queued. Detach starts
+  without history. Both leave the original turn, other rows and unsent draft
+  in place. After delivery, only the originating column switches chats, and
+  only if it still shows the source.
 - A queued goal travels with its captured message. A queued-only send leaves
   the normal composer's armed goal and remembered effort unchanged. When it
   fails, the restored message arms its own goal, as Edit does.
@@ -273,6 +279,20 @@ every pick whose row takes the click.
 ### Why a failed send puts taken queued messages in the composer and not back in the queue
 
 The take removes each message from its queue before the prompt goes out. When the response is lost, OpenCode may hold the prompt anyway: a steer waits in its inbox, and the send's confirmation reads only history. Queued again, the message would then reach the agent a second time with nobody asking. In the composer it waits for the user, the same as typed text.
+
+### Why fork and detach keep the VS Code row during delivery
+
+Closing the panel during creation would lose a row already removed from
+storage. A Web Lock blocks competing sends while the panel is open. A
+stored hold prevents auto-send after it closes. The hold needs no prompt
+IDs or slash command route. The send resolves the route in the new chat.
+If delivery fails, the composer restores the message to the original draft.
+Once the destination exists, the notice offers to open it. A lost response
+can mean the message is already running, so the user can check before
+retrying. After reopening a panel, trying fork or detach again offers
+Open chat only if the row is still held and the destination ID was saved.
+If saving the recovered draft failed, Edit focuses the copy already in
+the composer instead of adding the same row and its context twice.
 
 ### Why recovered hidden context keeps its id and not a record of what was admitted
 

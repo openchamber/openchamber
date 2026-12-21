@@ -7,7 +7,8 @@ import { isAutoModel } from "@/lib/routing/autoModel"
 import { Binary } from "./binary"
 import { dropSessionCaches } from "./session-cache"
 import { readForkMessages, updateSessionMetadataFromCurrent } from "./session-metadata-helpers"
-import { findLastCompletedTurnMessageId, forkAtTranscriptCut, readLastCompletedTurnCut, transcriptCutAfterMessage, transcriptCutForMessage } from "./transcript-cut"
+import { forkAtTranscriptCut, lastCompletedTurnCut, transcriptCutAfterMessage, transcriptCutForMessage } from "./transcript-cut"
+export { NothingToForkError } from "./transcript-cut"
 import { useSessionUIStore, type SendMessageOptions, type SentMessage } from "./session-ui-store"
 import { sessionReadDirectory } from "./session-read-directory"
 import { useSelectionStore } from "./selection-store"
@@ -2462,7 +2463,7 @@ export async function refetchSessionMessages(sessionId: string): Promise<void> {
   })
 }
 
-async function openForkedSession(store: DirectoryStoreApi, sourceSessionId: string, forkedSession: Session, directory: string | null | undefined, expectedRuntimeKey: string, isCurrent: () => boolean): Promise<boolean> {
+async function registerForkedSession(store: DirectoryStoreApi, sourceSessionId: string, forkedSession: Session, directory: string | null | undefined, expectedRuntimeKey: string, isCurrent: () => boolean, navigation: "open" | "preserve" = "open"): Promise<boolean> {
   const sessions = [...store.getState().session]
   const searchResult = Binary.search(sessions, forkedSession.id, (s) => s.id)
   if (!searchResult.found) {
@@ -2471,7 +2472,7 @@ async function openForkedSession(store: DirectoryStoreApi, sourceSessionId: stri
   }
   await inheritForkState(sourceSessionId, forkedSession, directory, expectedRuntimeKey, isCurrent)
   if (!isCurrent()) return false
-  useSessionUIStore.getState().setCurrentSession(forkedSession.id, directory)
+  if (navigation === "open") useSessionUIStore.getState().setCurrentSession(forkedSession.id, directory)
   return true
 }
 
@@ -2502,11 +2503,11 @@ async function inheritForkState(sourceSessionId: string, forkedSession: Session,
   })
 }
 
-async function forkAndOpen(sessionId: string, before: string | undefined, store: DirectoryStoreApi, directory: string | undefined, expectedRuntimeKey: string, isCurrent: () => boolean): Promise<Session | null> {
+async function createFork(sessionId: string, before: string | undefined, store: DirectoryStoreApi, directory: string | undefined, expectedRuntimeKey: string, isCurrent: () => boolean, navigation: "open" | "preserve" = "open"): Promise<Session | null> {
   const forkedSession = await forkAtTranscriptCut(sessionId, before, directory, isCurrent)
   if (!isCurrent()) return null
   const forkDirectory = resolveSessionOwnedDirectory(forkedSession) ?? directory
-  if (!await openForkedSession(store, sessionId, forkedSession, forkDirectory, expectedRuntimeKey, isCurrent)) return null
+  if (!await registerForkedSession(store, sessionId, forkedSession, forkDirectory, expectedRuntimeKey, isCurrent, navigation)) return null
   return forkedSession
 }
 
@@ -2514,32 +2515,31 @@ export async function forkAfterMessage(sessionId: string, messageId: string): Pr
   const expectedRuntimeKey = getRuntimeKey()
   const isCurrent = captureRuntimeInstance()
   const { store, directory } = dirStoreForSession(sessionId)
-  return forkAndOpen(sessionId, transcriptCutAfterMessage(store.getState().message[sessionId] ?? [], messageId), store, directory, expectedRuntimeKey, isCurrent)
+  return createFork(sessionId, transcriptCutAfterMessage(store.getState().message[sessionId] ?? [], messageId), store, directory, expectedRuntimeKey, isCurrent)
 }
 
-export class NothingToForkError extends Error {
-  constructor() {
-    super("No completed turn to fork from")
-    this.name = "NothingToForkError"
-  }
-}
-
-export async function forkFromLastCompletedTurn(sessionId: string): Promise<Session | null> {
+export async function prepareForkFromLastCompletedTurn(sessionId: string, queued?: { directory: string }) {
   const expectedRuntimeKey = getRuntimeKey()
   const isCurrent = captureRuntimeInstance()
-  const { store, directory } = dirStoreForSession(sessionId)
+  const { store, directory } = queued
+    ? { store: dirStoreForDirectory(queued.directory), directory: queued.directory }
+    : dirStoreForSession(sessionId)
   const state = store.getState()
   const status = state.session_status?.[sessionId]
   const turnRunning = status !== undefined && status.type !== "idle"
   const messages = state.message[sessionId] ?? []
-  const messageId = findLastCompletedTurnMessageId(messages, turnRunning)
+  const resolveCut = await lastCompletedTurnCut(sessionId, directory, messages, turnRunning, isCurrent, !!queued)
+  return async () => {
+    const before = await resolveCut()
+    return createFork(sessionId, before, store, directory, expectedRuntimeKey, isCurrent, queued ? "preserve" : "open")
+  }
+}
+
+export async function forkFromLastCompletedTurn(sessionId: string): Promise<Session | null> {
+  const isCurrent = captureRuntimeInstance()
   try {
-    const cut = messageId
-      ? { before: transcriptCutAfterMessage(messages, messageId) }
-      : await readLastCompletedTurnCut(sessionId, directory, turnRunning, isCurrent)
-    if (!isCurrent()) return null
-    if (!cut) throw new NothingToForkError()
-    return await forkAndOpen(sessionId, cut.before, store, directory, expectedRuntimeKey, isCurrent)
+    const fork = await prepareForkFromLastCompletedTurn(sessionId)
+    return await fork()
   } catch (error) {
     if (!isCurrent()) return null
     throw error
@@ -2569,7 +2569,7 @@ export async function forkFromMessage(sessionId: string, messageId: string): Pro
   const target = createChatDraftIdentity(expectedRuntimeKey, resolveSessionOwnedDirectory(forkedSession) ?? directory, forkedSession.id)
   if (!target) throw new Error("Forked session has no composer directory")
 
-  if (!await openForkedSession(store, sessionId, forkedSession, target.directory, expectedRuntimeKey, isCurrent)) return
+  if (!await registerForkedSession(store, sessionId, forkedSession, target.directory, expectedRuntimeKey, isCurrent)) return
 
   useInputStore.setState({
     pendingComposerRestore: {

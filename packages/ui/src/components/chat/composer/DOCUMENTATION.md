@@ -433,8 +433,9 @@ the server. One message is its own row; several collapse into a count with
 Restore on the header and a read-only list that expands in place, collapsed
 again for a new revert point.
 
-`QueuedMessagesStrip` shows one queued message as its own row with edit, send
-and remove. Several collapse into a count that expands in place into a list
+`QueuedMessagesStrip` shows one queued message as its own row with edit, fork,
+detach, send and remove. Narrow rows keep the icons and accessible names.
+Several messages collapse into a count that expands in place into a list
 with drag-to-reorder, capped at four rows before it scrolls. Its open/closed
 state is one persisted preference in `useUIStore` (`messageQueueExpanded`,
 collapsed by default), shared by every session and surviving session switches
@@ -442,7 +443,7 @@ and reloads. It receives the composer's main-session queue target instead of
 resolving the global selection, so a chat pinned in the side panel addresses
 its own queue. It stays visible under the form and permission docks. A row
 whose captured agent differs from the agent the composer would send as now
-shows that agent before edit, because the item still sends as captured; the
+shows that agent before the actions, because the item still sends as captured; the
 strip compares against the composer's `currentAgentName`, the same value
 queueing captures.
 

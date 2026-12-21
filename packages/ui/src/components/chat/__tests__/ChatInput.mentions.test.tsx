@@ -341,6 +341,7 @@ const clickQueuedSend = async (container: HTMLElement) => {
 test('the queued row Send preserves the newer remembered effort', async () => {
   const send = spyOn(opencodeClient, 'sendMessage').mockImplementation(sendResolvingSelection);
   const queued = { id: 'queued-effort', content: 'queued low', text: 'queued low', createdAt: 1, sendConfig: { providerID: 'provider', modelID: 'model', variant: 'low' } };
+  const { takeForSend } = useMessageQueueStore.getState();
   const take = spyOn(useMessageQueueStore.getState(), 'takeForSend').mockResolvedValue([queued]);
   try {
     await withComposer(async ({ sessionId, container }) => {
@@ -356,7 +357,7 @@ test('the queued row Send preserves the newer remembered effort', async () => {
       expect(useUIStore.getState().lastUsedEfforts['provider/model']).toBe('high');
     });
   } finally {
-    useMessageQueueStore.setState({ queuedMessages: {} });
+    useMessageQueueStore.setState({ queuedMessages: {}, takeForSend });
     take.mockRestore();
     send.mockRestore();
   }
@@ -365,30 +366,46 @@ test('the queued row Send preserves the newer remembered effort', async () => {
 test('in VS Code, a queued row Send marks the row delivered once OpenCode confirms it as a prompt; a failed Send, an Edit or a shell run marks nothing, and a failed mark leaves the send alone', async () => {
   registerRuntimeAPIs({ ...runtimeAPIs, runtime: { ...runtimeAPIs.runtime, isVSCode: true } });
   const locks = Object.getOwnPropertyDescriptor(browser.navigator, 'locks');
+  const held = new Set<string>();
   let lockFails = false;
   Object.defineProperty(browser.navigator, 'locks', { configurable: true, value: {
     query: async () => ({ held: [], pending: [] }),
-    request: async <T,>(_name: string, run: () => T) => {
+    request: async <T,>(name: string, ...args: [() => T] | [{ ifAvailable: boolean }, (lock: { name: string } | null) => T]) => {
       if (lockFails) throw new Error('lock refused');
-      return run();
+      if (args.length === 1) return args[0]();
+      const run = args[1];
+      if (held.has(name)) return run(null);
+      held.add(name);
+      try { return await run({ name }); } finally { held.delete(name); }
     },
   } });
   const row = (id: string) => ({ id, content: id, text: id, createdAt: 1, sendConfig: { providerID: 'provider', modelID: 'model' } });
   const send = spyOn(opencodeClient, 'sendMessage').mockImplementation(sendResolvingSelection);
-  const take = spyOn(useMessageQueueStore.getState(), 'takeForSend');
   const shell = spyOn(opencodeClient, 'shellSession').mockResolvedValue('msg_shell');
+  const create = spyOn(opencodeClient, 'createSession').mockRejectedValue(new Error('unexpected duplicate'));
   try {
     await withComposer(async ({ sessionId, container, view, key: pressKey }) => {
       const key = getMessageQueueKey({ runtimeKey: getRuntimeKey(), directory: DIRECTORY, sessionId });
       const press = async (queued: ReturnType<typeof row>, action: 'send' | 'edit') => {
-        take.mockResolvedValueOnce([queued]);
         await act(async () => useMessageQueueStore.setState({ queuedMessages: { [key]: [queued] } }));
         const group = container.querySelector('[role="group"][aria-label="Queued messages"]');
         const button = Array.from(group?.querySelectorAll('button') ?? []).find((candidate) => candidate.textContent?.trim() === action);
         await act(async () => button?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
         await settle();
       };
-      await press(row('queued-confirmed'), 'send');
+      const { sendQueuedToNewChat } = await import('../composer/input/sendQueuedToNewChat');
+      const queued = row('queued-confirmed');
+      send.mockImplementationOnce(async (params) => {
+        await sendQueuedToNewChat({
+          target: { runtimeKey: getRuntimeKey(), sessionId, directory: DIRECTORY },
+          delivery: 'detach', messageId: queued.id, queueSignal: null,
+          selection: queued.sendConfig, takeForSend: async () => [queued],
+          restoreQueuedToDraft: () => {}, openSession: () => {}, t: (key) => key,
+        });
+        return sendResolvingSelection(params);
+      });
+      await press(queued, 'send');
+      expect(create).not.toHaveBeenCalled();
       send.mockRejectedValueOnce(new Error('session.prompt failed: unexpected status'));
       await press(row('queued-rejected'), 'send');
       await press(row('queued-edited'), 'edit');
@@ -413,8 +430,8 @@ test('in VS Code, a queued row Send marks the row delivered once OpenCode confir
     if (locks) Object.defineProperty(browser.navigator, 'locks', locks);
     else Reflect.deleteProperty(browser.navigator, 'locks');
     registerRuntimeAPIs(null);
+    create.mockRestore();
     shell.mockRestore();
-    take.mockRestore();
     send.mockRestore();
   }
 });

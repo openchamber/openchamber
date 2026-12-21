@@ -666,7 +666,38 @@ remove the message on the server and retrieve its complete captured payload.
 
 ### Why VS Code panels send a queued message under ids minted once, and do not follow each other live
 
-Every editor panel runs its own auto-send over the queues it holds, and a panel that opens or reloads while a message waits loads that message too, so two panels deliver the same message. OpenCode answers a second admission of a message id with the first one, as the server's queue relies on for its context ids (`packages/web/server/lib/message-queue/DOCUMENTATION.md`). So the first attempt mints the prompt's id and its context ids once and records them, and every attempt from any panel sends under them, so two panels that race admit the message once. An attempt holds a Web Lock of its own for the message until its outcome is recorded, so a second panel waits for it instead of sending; a panel that closes releases the lock. A message is retried automatically only when it provably never reached OpenCode: its request never left, or OpenCode refused it. Once a request has left and its outcome is unknown (a lost acknowledgement, an attempt that hangs for a minute, or a panel that closed mid-send), the message is held for the user's Send or Remove and the rows after it go on: OpenCode deletes a prompt it admitted and then cancelled, so even a repeat under the same id could admit a message the user had stopped, and a command takes no id at all. A manual send is not a claim, so one that lands while another panel's attempt is in flight puts the message in twice, as before this change. The ids are minted when the first attempt starts, not at queue time, because message ids are time-ordered and the context ids sort just ahead of the prompt. Making one panel the only sender was rejected: that panel would have to follow every other panel's queue live. Having the extension host claim each message was rejected too: each VS Code window has its own extension host, while the editor panels of two windows share one webview storage.
+Every editor panel runs its own auto-send over the queues it holds. A panel
+that opens or reloads while a message waits can load the same message.
+OpenCode answers a second admission of a message ID with the first one,
+so the first attempt records the prompt and context IDs for all retries.
+It mints them at the start of delivery because IDs are time-ordered and
+context must sort just ahead of the prompt.
+
+Each VS Code window has its own extension host, so no single host can
+coordinate sends across windows. Panels share webview storage and use a
+Web Lock per message for Edit, auto-send, manual send, fork and detach.
+Edit and manual send skip rows another panel holds. Manual send keeps
+each lock until OpenCode answers and the panel records the outcome.
+
+Fork and detach flush the queue and check that storage contains the row.
+They record `dispatched` before creating a chat and save its session ID
+before sending. A failed initial write stops the transfer. If the panel
+closes or the final write fails, the hold prevents another panel from
+automatically sending its copy in the source chat. The stored session ID
+lets the user open the destination to check for delivery.
+
+After a failed transfer the composer restores the original draft and
+flushes its text to storage before retiring the row. If the draft write
+cannot be verified or the row has no text, the row stays held for manual
+recovery. Sending the draft skips held transfers so it cannot include the
+same message twice. The row's own Send and Edit actions still work.
+The draft's in-memory goal and synthetic context do not persist across reloads.
+
+An automatic retry needs proof the request never left or OpenCode
+refused it. After a lost acknowledgement, an attempt that hangs for a minute,
+or a panel closing mid-request, auto-send leaves the row for manual handling
+and continues with the next one. Even a repeat under the same ID can admit
+a prompt OpenCode deleted after cancellation, and commands take no ID.
 
 ### Why Send and Edit wait for one row's receipt, and Remove does not
 
@@ -681,7 +712,63 @@ context-only messages without carrying full quotes or diffs. VS Code derives
 the same preview from its local full item. Preview text is display-only;
 editing and delivery always use the original content and captured context.
 
-A queued message is captured whole, so whoever delivers it sends exactly what the composer would have: `text` (the content with its agent mention stripped and `@file` mentions already resolved into `attachments`), `agentMention`, `skills` (the `$name` skills in the text, which the delivery attaches to the prompt), and `context` — every chip the composer had attached (inline comments, terminal selections, browser annotations, PR comments/checks, quotes, linked issue/PR/tracker item references, pending synthetic parts). `QueuedContextPart` distinguishes attached items (restored to the chips when the message is edited) from derived instructions (re-derived on send, never restored) and from synthetic parts other surfaces handed the composer (restored as pending). Context is captured by `buildComposerContext` and delivered by `queuedContextToParts` (`components/chat/composer/submit/buildOutgoingMessage.ts`), the same functions the composer uses for its own send. An armed "run as goal" is captured as `goal` and consumed from `useSessionGoalArmStore` at queue time, so the goal starts with this message and not with whatever is sent next; a send of taken items passes their goal to `sendMessage` as `queuedGoal`, and a send of taken items alone passes `null` when they have none, so it never consumes the arm that belongs to the composer text. Editing the item arms the composer again. Nothing is re-resolved at delivery: the server has no agent list, no confirmed mentions, and no draft store. The one lookup is a skill name to its OpenCode id, which the delivery asks OpenCode for, so a skill renamed or removed while the item waits falls back to the instruction instead of failing the send. Messages a previous build left in this browser are uploaded once on the first hydration of a runtime and then dropped from persistence for that runtime (`partialize` skips server-owned runtime keys). VS Code has no server and keeps the local queue with the foreground auto-send hook (`useQueuedMessageAutoSend`, enabled only there). VS Code's editor panels share one webview origin and so one `message-queue-store` key, each writing it from its own memory; a save therefore takes what storage holds and, in each queue this panel changed since its last save, keeps this panel's changes together with the messages another panel queued there and the ones it removed (`mergeQueuesWithStored` with `mergeStoredQueue` from `messageQueuePanels.ts`, applied by the deferred storage at flush). So a save does not erase another panel's queued messages or bring back one another panel sent, unless two panels save at the same moment: the key has no lock. Panels do not follow each other's queues live, so a panel that opens while a message waits holds its own copy of it. Each delivery therefore claims the message in `messageQueuePanels.ts`, under a Web Lock and in its own storage key that queue saves never touch. Every row a panel holds is registered there as soon as the panel sees it. The first attempt records the route `resolveSlashRoute` gives the text (a command or skill with its registered name, or a plain prompt; the same lookup `routeMessage` does) and mints the prompt and context ids. Later attempts from any panel send under those ids, and a settled mark, read before any catalog lookup, makes the other panels drop their copy. A message claimed as a command stays one; a message claimed as a prompt or skill never becomes a command or loses its skill, and a prompt picks up a skill the catalog knows by then. The instruction for skills OpenCode does not know gets an id from its missing names, so a retry that misses another skill admits a second instruction for it and one that misses the same skills admits nothing new. Only an attempt that holds the claim marks its row as sending. A claim that cannot be read or saved starts no send and keeps the message queued. The attempt records `dispatched` right before its request leaves (`SendProgress.requestLeaving`, awaited by the client), and then `delivered`, back to `claimed` when the request never left or OpenCode refused it (a transport failure marked definite, or a 4xx other than 408 and 409), or `uncertain` otherwise: a lost or unreadable acknowledgement and a server error may follow an admitted message. A claim found `dispatched` with no attempt lock held, or held for over a minute, becomes uncertain. An uncertain row is skipped by every panel's auto-send and keeps its Send and Remove. Delivered, removed (Remove, or the session's deletion) and hand-sent rows are settled: their live claim goes and their id joins the 1000 most recent settled ones. An id pushed out of those raises a floor on queue time (the time in the `queued-<ms>-` id), and a row queued at or before the floor without a live claim counts as settled. Since every held row is registered live, the floor never covers a row still waiting, so a stale copy of a settled row is never sent again however many messages are settled after it, and storage stays bounded: live claims belong to rows some panel still holds. A manual send leaves out a settled row. Once OpenCode confirms a manual send as a prompt or command (`onSent`), `useComposerSubmission` settles the rows it included (`markQueuedSentByHand`), so another panel that holds one drops it. A take alone marks nothing: an edit, a rejected send, a shell run of the row's text (which leaves its attachments and context behind), or a send whose panel closes before OpenCode answers leaves the row live, because one panel must not make another drop a message that never went out. A mark that cannot be saved is only logged, and the send stands. A manual send merges its rows with the composer text into one new message, so it cannot reuse a claim's ids: one that lands while another panel's attempt is in flight puts the message in twice. An edited row goes out as composer text, so another panel's copy of the original stays live and is sent too. Telling a stale copy apart by its absence from the shared stored queue was rejected: that queue is written without a lock and loses rows when two panels save at once or one save fails over the storage quota, and the panel would then drop a message that was never sent. A save that finds no stored queue at all, which is what a failed save leaves, writes this panel's queues whole. VS Code runs a webview only in a secure context, so Web Locks are always there. Without them a claim fails closed: nothing is sent, the message stays queued and the hook tries again with its usual backoff, and the user can still send it from its row. While an auto-review runs, the server holds that session's queue itself (`packages/web/server/lib/auto-review/DOCUMENTATION.md`).
+The queue captures `text` with the agent mention stripped, resolved `@file`
+attachments, `agentMention`, `$name` skills and all attached context.
+`buildComposerContext` and `queuedContextToParts` in
+`components/chat/composer/submit/buildOutgoingMessage.ts` also serve the
+ordinary composer. `QueuedContextPart` distinguishes chips (comments,
+terminal selections, annotations, quotes, PR checks and linked references)
+from derived instructions and pending synthetic parts. Editing restores
+chips and pending parts. The next send derives instructions again.
+
+Queueing consumes an armed goal from `useSessionGoalArmStore` and saves it
+as `goal`. Editing arms it again. A queued-only send passes `queuedGoal`
+or `null` so the goal armed for the unsent composer text stays there.
+The queue server has no agent catalog, confirmed mentions or draft store.
+Delivery only resolves skill names to OpenCode IDs. A skill renamed or
+removed while waiting falls back to the instruction.
+
+The first hydration uploads legacy browser messages once per runtime.
+`partialize` then skips server-owned runtime keys. VS Code keeps the queue
+locally and runs `useQueuedMessageAutoSend` in the foreground. Panels share
+one `message-queue-store` key. At flush, `mergeQueuesWithStored` and
+`mergeStoredQueue` merge each changed queue with other panels' additions
+and removals. The key has no lock. Concurrent saves or a quota failure can
+lose rows, so absence from storage cannot prove delivery. A panel that
+finds no stored queue writes its queues whole.
+
+`messageQueuePanels.ts` registers each visible row in a separate storage
+key. Auto-send checks settled IDs before looking up the catalog and drops
+settled copies. The first claim saves `resolveSlashRoute` and the message
+IDs. A command stays a command. Prompts and skills cannot turn into
+commands. A prompt can acquire a newly known skill, and a skill keeps its
+name. The instruction ID depends on the missing skill names, so a retry
+adds an instruction only if the missing set changes.
+
+Only the claim holder marks the row as sending. Failed reads or writes
+leave the message queued. The client awaits `SendProgress.requestLeaving`
+to record `dispatched` before sending. Success settles the row. A definite
+transport failure or a 4xx response other than 408 or 409 returns the claim
+to `claimed`. Other failures are `uncertain`, including server errors and
+lost or unreadable acknowledgements. Auto-send skips uncertain rows and
+dispatched rows whose lock has gone or lasted over a minute.
+
+Settlement removes the live claim and keeps the latest 1,000 settled IDs.
+Evicted IDs raise a floor based on the timestamp in `queued-<ms>-`.
+Older rows without live claims count as settled. Registering waiting rows
+keeps the floor from covering them. Removing a row or deleting its session
+also settles it.
+
+A manual send merges its rows with composer text into a new message, so it
+cannot reuse a claim's IDs. Once OpenCode confirms a prompt or command
+(`onSent`), `markQueuedSentByHand` settles the included rows before the
+panel releases their locks. A failed mark is logged and the send stands.
+Taking a row alone marks nothing. An edit, a rejection, a shell run that
+sends only the text, or a panel closing before confirmation leaves the row
+live. An edited row goes out as composer text, so another panel's copy can
+still go out. Without Web Locks, auto-send retries later, fork and detach
+stop, and users can still send manually. The server holds automatic
+delivery during auto-review (`packages/web/server/lib/auto-review/DOCUMENTATION.md`).
 
 `/compact` is stored as `action: "compact"`, outside the composer-send subset.
 It captures the main chat's concrete model and variant only when the user has

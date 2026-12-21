@@ -31,12 +31,12 @@ describe('QueuedMessagesStrip', () => {
   let windowInstance: Window;
   let host: HTMLDivElement;
   let root: Root;
-  let sent: string[];
+  let sent: [string, string][];
 
   const renderStrip = (composerAgentName: string) => act(async () => {
     root.render(
       <I18nProvider><ThemeSystemContext.Provider value={themeContext}>
-        <QueuedMessagesStrip target={target} composerAgentName={composerAgentName} onEditMessage={() => {}} onSendMessage={(id) => { sent.push(id); }} />
+        <QueuedMessagesStrip target={target} composerAgentName={composerAgentName} onEditMessage={() => {}} onSendMessage={(id, delivery) => { sent.push([id, delivery]); }} />
       </ThemeSystemContext.Provider></I18nProvider>,
     );
   });
@@ -82,9 +82,11 @@ describe('QueuedMessagesStrip', () => {
     expect(host.textContent).toContain('Also pull main');
     expect(host.querySelector('[aria-expanded]')).toBeNull();
     expect(button('Drag to reorder')).toBeUndefined();
+    expect(buttons().map((item) => item.getAttribute('aria-label'))).toEqual(['edit', 'fork', 'detach', 'send', 'Remove from queue']);
+    await act(async () => button('fork')?.click());
+    await act(async () => button('detach')?.click());
     await act(async () => button('send')?.click());
-    expect(sent).toEqual(['q1']);
-    expect(button('Remove from queue')).toBeDefined();
+    expect(sent).toEqual([['q1', 'fork'], ['q1', 'detach'], ['q1', 'steer']]);
   });
 
   test('several messages collapse into a count that expands into a reorderable list', async () => {
@@ -100,6 +102,8 @@ describe('QueuedMessagesStrip', () => {
     expect(host.textContent).toContain('First');
     expect(host.textContent).toContain('Second');
     expect(buttons().filter((item) => item.getAttribute('aria-label') === 'Drag to reorder')).toHaveLength(2);
+    await act(async () => buttons().filter((item) => item.getAttribute('aria-label') === 'fork')[1]?.click());
+    expect(sent).toEqual([['q2', 'fork']]);
   });
 
   test('a row names its captured agent only while the composer is on another one', async () => {
@@ -111,12 +115,12 @@ describe('QueuedMessagesStrip', () => {
 
     expect(rowText('First')).not.toContain('Build');
     expect(rowText('Second')).toContain('Plan');
-    expect(rowText('Third')).toBe('Thirdeditsend');
+    expect(rowText('Third')).toBe('Thirdeditforkdetachsend');
 
     await renderStrip('plan');
     expect(rowText('First')).toContain('Build');
     expect(rowText('Second')).not.toContain('Plan');
-    expect(rowText('Third')).toBe('Thirdeditsend');
+    expect(rowText('Third')).toBe('Thirdeditforkdetachsend');
   });
 
   test('queued audio with the note to its saved copy counts as one attachment and keeps the note for delivery', async () => {
