@@ -40,6 +40,7 @@ import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
+import { workStatusLayoutI18n } from './work-status-layout.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
@@ -3724,14 +3725,11 @@ export const dict = {
   'chat.workStatus.subagent.needsPermission': 'צריך הרשאה',
   'chat.workStatus.subagent.askedQuestion': 'שאל שאלה',
   'chat.workStatus.section.contextBreakdown': 'מקורות ההקשר',
-  'chat.workStatus.breakdown.skills': 'מיומנויות',
   'chat.workStatus.breakdown.pinnedNote': 'הערה',
   'chat.workStatus.breakdown.unpin': 'בטל הצמדה להקשר',
   'chat.workStatus.breakdown.pinnedPlan': 'תוכנית',
-  'chat.workStatus.breakdown.memory': 'זיכרון הסוכן',
   'chat.workStatus.breakdown.pinnedKnowledgeSingle': '{count} מוצמד',
   'chat.workStatus.breakdown.pinnedKnowledgePlural': '{count} מוצמדים',
-  'chat.workStatus.breakdown.mcp': 'שרתי MCP',
   'chat.workStatus.action.openChanges': 'פתח שינויים',
   'chat.workStatus.action.openGit': 'פתח את חלונית Git',
   'chat.workStatus.action.openPr': 'פתח בקשת משיכה',
@@ -4137,6 +4135,7 @@ export const dict = {
   ...machineUsageI18n.he,
   ...openCodeProxyI18n.he,
   ...workStatusAccountsI18n.he,
+  ...workStatusLayoutI18n.he,
   ...compactionSettingsI18n.he,
   ...usageAccountSourceI18n.he,
   ...heapSnapshotI18n.he,

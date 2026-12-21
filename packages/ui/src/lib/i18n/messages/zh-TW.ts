@@ -41,6 +41,7 @@ import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
+import { workStatusLayoutI18n } from './work-status-layout.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
@@ -283,6 +284,7 @@ export const dict: Record<I18nKey, string> = {
   ...machineUsageI18n['zh-TW'],
   ...openCodeProxyI18n['zh-TW'],
   ...workStatusAccountsI18n['zh-TW'],
+  ...workStatusLayoutI18n['zh-TW'],
   ...compactionSettingsI18n['zh-TW'],
   ...usageAccountSourceI18n['zh-TW'],
   ...heapSnapshotI18n['zh-TW'],
@@ -3862,14 +3864,11 @@ export const dict: Record<I18nKey, string> = {
   'chat.workStatus.subagent.needsPermission': '需要授權',
   'chat.workStatus.subagent.askedQuestion': '提出了問題',
   'chat.workStatus.section.contextBreakdown': '上下文來源',
-  'chat.workStatus.breakdown.skills': '技能',
   'chat.workStatus.breakdown.pinnedNote': '筆記',
   'chat.workStatus.breakdown.unpin': '從脈絡取消釘選',
   'chat.workStatus.breakdown.pinnedPlan': '計畫',
-  'chat.workStatus.breakdown.memory': '代理記憶',
   'chat.workStatus.breakdown.pinnedKnowledgeSingle': '已釘選 {count}',
   'chat.workStatus.breakdown.pinnedKnowledgePlural': '已釘選 {count}',
-  'chat.workStatus.breakdown.mcp': 'MCP 伺服器',
   'chat.workStatus.action.openChanges': '開啟變更',
   'chat.workStatus.action.openGit': '開啟 Git 面板',
   'chat.workStatus.action.openPr': '開啟提取請求',

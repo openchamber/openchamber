@@ -675,15 +675,6 @@ button:enabled:hover > .oc-action-disc:not([data-idle]) {
   margin-inline-start: 0;
 }
 
-.dark .oc-status-column {
-  --oc-status-tint: 1%;
-}
-
-.oc-status-column {
-  --background: color-mix(in srgb, var(--surface-foreground) var(--oc-status-tint, 1.5%), var(--oc-chat-background));
-  --surface-background: var(--background);
-}
-
 /* Dark themes add a faint lit top line to the hairline. */
 .dark .oc-chat-frame::after,
 .dark .oc-panel-edge::after {
@@ -932,6 +923,24 @@ button:enabled:hover > .oc-action-disc:not([data-idle]) {
    longer list would spill past the box, a scroller would flash its bar. */
 [data-height-morphing] {
   overflow: hidden !important;
+}
+
+/* Rows a Work status card reveals fade in while the card eases into its new
+   height, on the same spring. */
+.oc-status-reveal {
+  transition: opacity var(--oc-motion-layout-duration) var(--oc-motion-layout-easing);
+}
+
+@starting-style {
+  .oc-status-reveal {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .oc-status-reveal {
+    transition: none;
+  }
 }
 
 /* Keyboard focus draws no ring anywhere in the app. Chromium matches

@@ -138,7 +138,7 @@ function lookRules(theme: Theme, look: ThemeStateVariant & { background?: Partia
   }
   if (paintsBackdrop(look.background)) {
     rules.push([`.oc-chat-frame .oc-status-column${part('work-status')}`, [
-      'background-color: color-mix(in srgb, var(--oc-status-fill, var(--background)) 40%, transparent) !important;',
+      'background-color: color-mix(in srgb, var(--oc-status-fill, transparent) 40%, transparent) !important;',
     ]]);
   }
   if (variables.length > 0) rules.push(['', variables]);

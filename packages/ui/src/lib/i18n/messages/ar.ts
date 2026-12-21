@@ -41,6 +41,7 @@ import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
+import { workStatusLayoutI18n } from './work-status-layout.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
@@ -3725,14 +3726,11 @@ export const dict: Record<I18nKey, string> = {
   'chat.workStatus.subagent.needsPermission': 'يحتاج إلى إذن',
   'chat.workStatus.subagent.askedQuestion': 'طرح سؤالًا',
   'chat.workStatus.section.contextBreakdown': 'مصادر السياق',
-  'chat.workStatus.breakdown.skills': 'المهارات',
   'chat.workStatus.breakdown.pinnedNote': 'ملاحظة',
   'chat.workStatus.breakdown.unpin': 'إلغاء التثبيت من السياق',
   'chat.workStatus.breakdown.pinnedPlan': 'خطة',
-  'chat.workStatus.breakdown.memory': 'ذاكرة الوكيل',
   'chat.workStatus.breakdown.pinnedKnowledgeSingle': '{count} مثبّت',
   'chat.workStatus.breakdown.pinnedKnowledgePlural': '{count} مثبّتة',
-  'chat.workStatus.breakdown.mcp': 'خوادم MCP',
   'chat.workStatus.action.openChanges': 'فتح التغييرات',
   'chat.workStatus.action.openGit': 'فتح لوحة Git',
   'chat.workStatus.action.openPr': 'فتح طلب السحب',
@@ -4138,6 +4136,7 @@ export const dict: Record<I18nKey, string> = {
   ...machineUsageI18n.ar,
   ...openCodeProxyI18n.ar,
   ...workStatusAccountsI18n.ar,
+  ...workStatusLayoutI18n.ar,
   ...compactionSettingsI18n.ar,
   ...usageAccountSourceI18n.ar,
   ...heapSnapshotI18n.ar,

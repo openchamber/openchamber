@@ -104,6 +104,38 @@ test('the collapsed headline shows the compacted count the row shows', async () 
   }
 });
 
+test('providers follow the saved order, so one dragged to the top stays there', async () => {
+  const { root, container, close } = mountUsage();
+  const WorkStatusUsageSection = await loadUsageSection();
+  const previousQuota = useQuotaStore.getState();
+  const previousSections = useUIStore.getState().workStatusExpandedSections;
+  const load = spyOn(useQuotaStore.getState(), 'ensureLoadedForRuntime').mockImplementation(async () => {});
+  const reading = (providerId: string, providerName: string): ProviderResult => ({
+    // SAFETY: both ids are built-in quota provider ids.
+    providerId: providerId as ProviderResult['providerId'], providerName, ok: true, configured: true, fetchedAt: 0,
+    usage: { windows: { '5h': { usedPercent: 10, remainingPercent: 90, windowSeconds: 18000, resetAfterSeconds: null, resetAt: null, resetAtFormatted: null, resetAfterFormatted: null } } },
+  });
+  const order = () => Array.from(container.querySelectorAll('button[aria-expanded]'))
+    .map((button) => document.getElementById(button.getAttribute('aria-labelledby') ?? '')?.textContent ?? button.textContent ?? '')
+    .filter((text) => /^(Claude|Codex)/.test(text))
+    .map((text) => text.startsWith('Claude') ? 'claude' : 'codex');
+  try {
+    useUIStore.setState({ workStatusExpandedSections: { ...previousSections, usage: true } });
+    useQuotaStore.setState({ savedDropdownProviderIds: ['codex', 'claude'] });
+    seedScope({ results: [reading('claude', 'Claude'), reading('codex', 'Codex')] });
+    await act(async () => root.render(await withWebRuntime(<WorkStatusUsageSection directory={null} />)));
+    expect(order()).toEqual(['codex', 'claude']);
+    await act(async () => { useQuotaStore.getState().orderDropdownProviders(['claude', 'codex']); });
+    expect(order()).toEqual(['claude', 'codex']);
+    expect(useQuotaStore.getState().savedDropdownProviderIds).toEqual(['claude', 'codex']);
+  } finally {
+    await close();
+    load.mockRestore();
+    useUIStore.setState({ workStatusExpandedSections: previousSections });
+    useQuotaStore.setState({ savedDropdownProviderIds: previousQuota.savedDropdownProviderIds, scopes: previousQuota.scopes });
+  }
+});
+
 test('provider folds are independent, remembered, and leave the active headline and refresh available', async () => {
   const { dom, root, container, close } = mountUsage();
   const WorkStatusUsageSection = await loadUsageSection();
@@ -165,6 +197,14 @@ test('provider folds are independent, remembered, and leave the active headline 
     seedScope({ results });
     await act(async () => root.render(await withWebRuntime(<WorkStatusUsageSection visible={false} directory={null} />)));
     await click(usage());
+
+    // Providers start folded, each on the limit closest to running out.
+    expect(labelFor(provider('Codex'))?.textContent).toBe('Codex5-Hour42%');
+    expect(labelFor(provider('Claude'))?.textContent).toBe('Claude5-Hour27%');
+    expect(bodyFor(provider('Codex')).hidden).toBe(true);
+    expect(bodyFor(provider('Claude')).hidden).toBe(true);
+    await click(provider('Codex'));
+    await click(provider('Claude'));
 
     const codexButton = provider('Codex');
     expect(codexButton.hasAttribute('aria-label')).toBe(false);

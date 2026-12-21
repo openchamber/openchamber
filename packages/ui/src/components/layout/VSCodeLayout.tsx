@@ -41,7 +41,8 @@ import { useSessionListSync } from '@/components/session/sidebar/list/useSession
 import { RunOverview } from '@/components/multirun/RunOverview';
 import { RunAutoFusion } from '@/lib/multirun/autoFusion';
 import { WORK_STATUS_COLUMN_WIDTH } from '@/components/chat/work-status/useWorkStatusVisibility';
-import { beginLayoutAnimation, LAYOUT_ANIMATION_EASING } from '@/lib/layoutAnimation';
+import { LAYOUT_ANIMATION_EASING } from '@/lib/layoutAnimation';
+import { useLayoutAnimationOnChange } from '@/hooks/useLayoutAnimationOnChange';
 import { useLayoutAnimationMs } from '@/hooks/useLayoutAnimationMs';
 import { setChatCovered, setWorkStatusHost, useRightSlotStore } from './rightSlot';
 import { useVSCodeSidebarResize } from './useVSCodeSidebarResize';
@@ -499,12 +500,7 @@ const VSCodeChatArea: React.FC<{ active: boolean }> = ({ active }) => {
     return () => setChatCovered(false);
   }, [runOverviewOpen]);
   const column = reserved && !runOverviewOpen;
-  const columnRef = React.useRef(column);
-  React.useLayoutEffect(() => {
-    if (columnRef.current === column) return;
-    columnRef.current = column;
-    beginLayoutAnimation(layoutAnimationMs);
-  }, [column, layoutAnimationMs]);
+  useLayoutAnimationOnChange(column, layoutAnimationMs);
 
   return (
     <div className="relative flex min-h-0 flex-1 overflow-hidden" data-chat-area="true">

@@ -1,4 +1,7 @@
 import React from 'react';
+import { DndContext, MouseSensor, TouchSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
+import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -20,12 +23,13 @@ import { UsageLimitResetButton } from '@/components/usage/UsageLimitResetButton'
 import { useLimitResets } from '@/hooks/useLimitResets';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useEnterpriseMode } from '@/stores/useEnterprisePolicyStore';
+import { updateDesktopSettings } from '@/lib/persistence';
 import type { QuotaProviderId, UsageLimitReset } from '@/types';
 import type { LimitResetList } from '@/lib/quota/fetchQuota';
 import type { QuotaAccountUsage } from '@/lib/quota/fetchQuota';
-import { pickUsageHeadline } from './usageHeadline';
+import { pickProviderGlanceRow, pickUsageHeadline } from './usageHeadline';
 import { placeLimitResets } from './limitResetPlacement';
-import { WorkStatusRow, WorkStatusCollapsibleSection, WorkStatusValue } from './WorkStatusPrimitives';
+import { WorkStatusRow, WorkStatusRowFold, WorkStatusCollapsibleSection, WorkStatusValue } from './WorkStatusPrimitives';
 import { useReportWorkStatusPresence } from './presenceContext';
 import { WorkStatusTouchContext } from './touchContext';
 import { usageValueTone } from './usageValueTone';
@@ -37,39 +41,46 @@ const accountSourceNames = {
 };
 
 const READING_MAX_AGE_MS = 3 * 60 * 1000;
+const PROVIDERS_SHOWN = 3;
 
 type DisplayMode = 'usage' | 'remaining';
 
 const UsageProviderFold: React.FC<React.PropsWithChildren<{
   providerId: QuotaProviderId;
   label: React.ReactNode;
+  glance?: React.ReactNode;
   tooltip?: React.ReactNode;
   foldable: boolean;
-  className?: string;
+  sortable?: boolean;
   onClick?: () => void;
   ariaLabel?: string;
-}>> = ({ providerId, label, tooltip, foldable, className, onClick, ariaLabel, children }) => {
+}>> = ({ providerId, label, glance, tooltip, foldable, sortable = false, onClick, ariaLabel, children }) => {
   const bodyId = React.useId();
   const touch = React.useContext(WorkStatusTouchContext);
+  const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: providerId, disabled: !sortable });
   const sectionId = `usage:provider:${providerId}`;
-  const expanded = useUIStore((state) => state.workStatusExpandedSections[sectionId]) ?? true;
+  const expanded = useUIStore((state) => state.workStatusExpandedSections[sectionId]) ?? false;
   const setExpanded = useUIStore((state) => state.setWorkStatusSectionExpanded);
 
   return (
-    <>
+    <div
+      ref={setNodeRef}
+      {...(sortable ? listeners : undefined)}
+      style={{ transform: CSS.Translate.toString(transform && { ...transform, x: 0 }), transition }}
+      className={cn(foldable && expanded && 'mb-2 last:mb-0', isDragging && 'relative z-10 rounded-lg bg-background shadow-[var(--oc-elevation-raised)]')}
+    >
       <WorkStatusRow
-        className={className}
         leading={<QuotaProviderLogo providerId={providerId} className="size-[0.8125rem] shrink-0 text-muted-foreground" tint />}
-        label={label}
+        label={foldable && !expanded && glance ? glance : label}
         tooltip={tooltip}
         onClick={foldable ? () => setExpanded(sectionId, !expanded) : onClick}
         ariaLabel={foldable ? undefined : ariaLabel}
         expanded={foldable ? expanded : undefined}
         controlsId={foldable ? bodyId : undefined}
-        value={foldable ? <Icon name={expanded ? 'arrow-down-s' : 'arrow-right-s'} className={cn(touch ? 'size-3.5' : 'size-[0.8125rem]', 'text-muted-foreground rtl:-scale-x-100')} /> : undefined}
+        value={foldable && (expanded || !glance) ? <Icon name={expanded ? 'arrow-down-s' : 'arrow-right-s'} className={cn(touch ? 'size-3.5' : 'size-[0.8125rem]', 'text-muted-foreground rtl:-scale-x-100')} /> : undefined}
       />
-      {foldable ? <div id={bodyId} hidden={!expanded}>{children}</div> : null}
-    </>
+      {foldable ? <div id={bodyId} hidden={!expanded} className="oc-status-reveal">{children}</div> : null}
+    </div>
   );
 };
 
@@ -79,8 +90,8 @@ const CompactProviderGroup: React.FC<{
   displayMode: DisplayMode;
   machine: QuotaMachine;
   onResetsSettled: () => Promise<void>;
-  className?: string;
-}> = ({ group, resetList, displayMode, machine, onResetsSettled, className }) => {
+  sortable?: boolean;
+}> = ({ group, resetList, displayMode, machine, onResetsSettled, sortable }) => {
   const { t } = useI18n();
   const enterpriseLocked = useEnterpriseMode();
   const resets = resetList?.limitResets ?? [];
@@ -114,11 +125,14 @@ const CompactProviderGroup: React.FC<{
     />
   );
 
+  const glanceRow = hasRows && group.loginExpired === null ? pickProviderGlanceRow(group) : null;
+  const providerName = <span className="shrink-0 truncate text-foreground">{group.providerName}</span>;
   return (
     <UsageProviderFold
       providerId={group.providerId}
-      className={className}
       foldable={hasRows}
+      sortable={sortable}
+      glance={glanceRow ? <UsageGlance providerId={group.providerId} row={glanceRow} displayMode={displayMode} name={providerName} /> : undefined}
       onClick={loginExpired ? reconnect : undefined}
       ariaLabel={loginExpired ? reconnectAria : undefined}
       label={loginExpired ? (
@@ -237,15 +251,15 @@ export const WorkStatusUsageSection: React.FC<{ visible?: boolean; directory: st
       displayMode,
     )
     : null;
-  const compactGroup = (group: UsageProviderGroup, index: number) => (
+  const compactGroup = (group: UsageProviderGroup, sortable = false) => (
     <CompactProviderGroup
       key={group.providerId}
+      sortable={sortable}
       group={group}
       resetList={limitResets.lists[group.providerId]}
       displayMode={displayMode}
       machine={machine}
       onResetsSettled={() => limitResets.refresh(group.providerId)}
-      className={index > 0 ? 'mt-2' : undefined}
     />
   );
 
@@ -319,8 +333,32 @@ export const WorkStatusUsageSection: React.FC<{ visible?: boolean; directory: st
           machine={machine}
           compactGroup={compactGroup}
         />
-      ) : groups.map(compactGroup)}
+      ) : (
+        <SortableProviders ids={providerIds}>
+          <WorkStatusRowFold resetKey={machine} limit={PROVIDERS_SHOWN} rows={groups.map((group) => compactGroup(group, true))} />
+        </SortableProviders>
+      )}
     </WorkStatusCollapsibleSection>
+  );
+};
+
+const SortableProviders: React.FC<React.PropsWithChildren<{ ids: QuotaProviderId[] }>> = ({ ids, children }) => {
+  const orderDropdownProviders = useQuotaStore((state) => state.orderDropdownProviders);
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 8 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 6 } }),
+  );
+  const onDragEnd = ({ active, over }: DragEndEvent) => {
+    if (!over || active.id === over.id) return;
+    const from = ids.findIndex((id) => id === active.id);
+    const to = ids.findIndex((id) => id === over.id);
+    if (from === -1 || to === -1) return;
+    void updateDesktopSettings({ usageDropdownProviders: orderDropdownProviders(arrayMove(ids, from, to)) });
+  };
+  return (
+    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
+      <SortableContext items={ids} strategy={verticalListSortingStrategy}>{children}</SortableContext>
+    </DndContext>
   );
 };
 
@@ -344,21 +382,20 @@ function AccountView({ accounts, groups, displayMode, failed, machine, compactGr
   displayMode: DisplayMode;
   failed: boolean;
   machine: QuotaMachine;
-  compactGroup: (group: UsageProviderGroup, index: number) => React.ReactNode;
+  compactGroup: (group: UsageProviderGroup) => React.ReactNode;
 }) {
   const providers = useQuotaProviders(machine);
   const readable = (accounts ?? []).filter(({ status }) => status !== 'unsupported');
   const groupById = new Map(groups.map((group) => [group.providerId, group]));
   const shown = providers.filter(({ id }) => groupById.has(id) || readable.some(({ providerId }) => providerId === id));
-  return shown.map((provider, index) => {
+  return shown.map((provider) => {
     const own = readable.filter(({ providerId }) => providerId === provider.id);
     const group = groupById.get(provider.id);
-    if (own.length === 0 && group) return compactGroup(group, index);
+    if (own.length === 0 && group) return compactGroup(group);
     return (
       <UsageProviderFold
         key={provider.id}
         providerId={provider.id}
-        className={index > 0 ? 'mt-2' : undefined}
         foldable
         label={<span className="min-w-0 truncate text-foreground">{provider.name}</span>}
       >
@@ -439,6 +476,53 @@ function ProviderAccounts({ providerId, providerName, accounts, displayMode, fai
   });
 }
 
+type UsageRowTextSettings = {
+  t: ReturnType<typeof useI18n>['t'];
+  displayMode: DisplayMode;
+  timeFormatPreference: ReturnType<typeof useUIStore.getState>['timeFormatPreference'];
+  resetDisplay: ReturnType<typeof useQuotaStore.getState>['resetDisplay'];
+  now: number;
+};
+
+const useUsageRowTextSettings = (displayMode: DisplayMode): UsageRowTextSettings => {
+  const { t } = useI18n();
+  const timeFormatPreference = useUIStore((state) => state.timeFormatPreference);
+  const resetDisplay = useQuotaStore((state) => state.resetDisplay);
+  const now = useMinuteTickerNow(resetDisplay === 'relative');
+  return { t, displayMode, timeFormatPreference, resetDisplay, now };
+};
+
+function describeUsageRow(providerId: QuotaProviderId, row: UsageLimitRow, settings: UsageRowTextSettings) {
+  const { t, displayMode, timeFormatPreference, resetDisplay, now } = settings;
+  const displayPercent = displayMode === 'remaining' ? row.window.remainingPercent : row.window.usedPercent;
+  const metricLabel = formatQuotaWindowValueLabel(row.window, displayPercent, t, displayMode);
+  const shownMetric = compactQuotaValueLabel(metricLabel);
+  const resetFallback = row.window.resetAfterFormatted ?? row.window.resetAtFormatted;
+  const { resetAt } = row.window;
+  const resetLabel = (resetDisplay === 'relative' ? formatQuotaResetRelative(resetAt, { now }) : null)
+    ?? formatQuotaResetShort(resetAt, resetFallback, timeFormatPreference, { providerId });
+  const resetFull = formatQuotaResetLabel(resetAt, resetFallback, timeFormatPreference, providerId);
+  const rowLabel = row.subtitle ? `${row.subtitle} · ${row.label}` : row.label;
+  const tooltipLines = [
+    shownMetric !== metricLabel ? `${rowLabel}: ${metricLabel}` : null,
+    resetFull && resetFull !== resetLabel ? resetFull : null,
+  ].filter((line): line is string => line !== null);
+  return { metricLabel, shownMetric, resetLabel, rowLabel, tooltipLines };
+}
+
+const UsageRowLabel: React.FC<{ label: string; reset: string | null }> = ({ label, reset }) => (
+  <span className="inline-flex min-w-0 items-baseline gap-1.5">
+    <span className="truncate">{label}</span>
+    {reset ? (
+      <span className="shrink-0 text-[0.6875rem] text-muted-foreground">{reset}</span>
+    ) : null}
+  </span>
+);
+
+const UsageTooltipLines: React.FC<{ lines: string[] }> = ({ lines }) => (
+  <span className="flex flex-col gap-0.5">{lines.map((line) => <span key={line}>{line}</span>)}</span>
+);
+
 function UsageRows({ providerId, rows, displayMode, giftResetMachine, actions }: {
   providerId: QuotaProviderId;
   rows: UsageLimitRow[];
@@ -446,41 +530,17 @@ function UsageRows({ providerId, rows, displayMode, giftResetMachine, actions }:
   giftResetMachine?: QuotaMachine;
   actions?: (row: UsageLimitRow) => React.ReactNode;
 }) {
-  const { t } = useI18n();
-  const timeFormatPreference = useUIStore((state) => state.timeFormatPreference);
-  const resetDisplay = useQuotaStore((state) => state.resetDisplay);
-  const now = useMinuteTickerNow(resetDisplay === 'relative');
+  const settings = useUsageRowTextSettings(displayMode);
   return rows.map((row) => {
-    const displayPercent = displayMode === 'remaining' ? row.window.remainingPercent : row.window.usedPercent;
-    const metricLabel = formatQuotaWindowValueLabel(row.window, displayPercent, t, displayMode);
-    const shownMetric = compactQuotaValueLabel(metricLabel);
-    const resetFallback = row.window.resetAfterFormatted ?? row.window.resetAtFormatted;
-    const { resetAt } = row.window;
-    const resetLabel = (resetDisplay === 'relative' ? formatQuotaResetRelative(resetAt, { now }) : null)
-      ?? formatQuotaResetShort(resetAt, resetFallback, timeFormatPreference, { providerId });
-    const resetFull = formatQuotaResetLabel(resetAt, resetFallback, timeFormatPreference, providerId);
-    const rowLabel = row.subtitle ? `${row.subtitle} · ${row.label}` : row.label;
-    const tooltipLines = [
-      shownMetric !== metricLabel ? `${rowLabel}: ${metricLabel}` : null,
-      resetFull && resetFull !== resetLabel ? resetFull : null,
-    ].filter((line): line is string => line !== null);
+    const { metricLabel, shownMetric, resetLabel, rowLabel, tooltipLines } = describeUsageRow(providerId, row, settings);
     const rowActions = actions?.(row);
     return (
       <WorkStatusRow
         key={row.key}
         leading={<span aria-hidden className="size-[0.8125rem] shrink-0" />}
         muted
-        label={(
-          <span className="inline-flex min-w-0 items-baseline gap-1.5">
-            <span className="truncate">{rowLabel}</span>
-            {resetLabel ? (
-              <span className="shrink-0 text-[0.6875rem] text-muted-foreground">{resetLabel}</span>
-            ) : null}
-          </span>
-        )}
-        tooltip={tooltipLines.length > 0 ? (
-          <span className="flex flex-col gap-0.5">{tooltipLines.map((line) => <span key={line}>{line}</span>)}</span>
-        ) : undefined}
+        label={<UsageRowLabel label={rowLabel} reset={resetLabel} />}
+        tooltip={tooltipLines.length > 0 ? <UsageTooltipLines lines={tooltipLines} /> : undefined}
         value={metricLabel === '-' && !rowActions ? undefined : (
           <span className="inline-flex items-center gap-1">
             {rowActions}
@@ -492,3 +552,18 @@ function UsageRows({ providerId, rows, displayMode, giftResetMachine, actions }:
     );
   });
 }
+
+const UsageGlance: React.FC<{ providerId: QuotaProviderId; row: UsageLimitRow; displayMode: DisplayMode; name: React.ReactNode }> = ({ providerId, row, displayMode, name }) => {
+  const settings = useUsageRowTextSettings(displayMode);
+  const { shownMetric, resetLabel, rowLabel, metricLabel } = describeUsageRow(providerId, row, settings);
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+        {name}
+        <span className="min-w-0 shrink-[9999] truncate text-muted-foreground">{rowLabel}</span>
+        {resetLabel ? <span className="shrink-0 text-[0.6875rem] text-muted-foreground">{resetLabel}</span> : null}
+      </span>
+      {metricLabel === '-' ? null : <WorkStatusValue tone={usageValueTone(row.window)}>{shownMetric}</WorkStatusValue>}
+    </span>
+  );
+};

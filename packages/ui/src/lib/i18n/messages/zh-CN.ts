@@ -41,6 +41,7 @@ import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
+import { workStatusLayoutI18n } from './work-status-layout.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
@@ -283,6 +284,7 @@ export const dict: Record<I18nKey, string> = {
   ...machineUsageI18n['zh-CN'],
   ...openCodeProxyI18n['zh-CN'],
   ...workStatusAccountsI18n['zh-CN'],
+  ...workStatusLayoutI18n['zh-CN'],
   ...compactionSettingsI18n['zh-CN'],
   ...usageAccountSourceI18n['zh-CN'],
   ...heapSnapshotI18n['zh-CN'],
@@ -3863,14 +3865,11 @@ export const dict: Record<I18nKey, string> = {
   'chat.workStatus.subagent.needsPermission': '需要授权',
   'chat.workStatus.subagent.askedQuestion': '提出了问题',
   'chat.workStatus.section.contextBreakdown': '上下文来源',
-  'chat.workStatus.breakdown.skills': '技能',
   'chat.workStatus.breakdown.pinnedNote': '笔记',
   'chat.workStatus.breakdown.unpin': '从上下文取消固定',
   'chat.workStatus.breakdown.pinnedPlan': '计划',
-  'chat.workStatus.breakdown.memory': '智能体记忆',
   'chat.workStatus.breakdown.pinnedKnowledgeSingle': '已固定 {count}',
   'chat.workStatus.breakdown.pinnedKnowledgePlural': '已固定 {count}',
-  'chat.workStatus.breakdown.mcp': 'MCP 服务器',
   'chat.workStatus.action.openChanges': '打开更改',
   'chat.workStatus.action.openGit': '打开 Git 面板',
   'chat.workStatus.action.openPr': '打开拉取请求',

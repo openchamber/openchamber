@@ -167,11 +167,52 @@ Every readout is a **labelled row**: icon, name, trailing value. A number
 without a name is unreadable at a glance, which is what an unlabelled stream of
 values degenerates into.
 
-Rows are grouped into **named sections**, one component each, composed in
-order by `WorkStatusPanel`. They are parted by space alone, no rule. The gap
-is a `:not(:first-child)` CSS rule rather than a prop, because every section renders
+Rows are grouped into **sections**, one component each, composed in order by
+`WorkStatusPanel`. On desktop each section is a card (`WorkStatusCard`): a
+flat `oc-tile` one tone step above the chat background, its caption a muted word inside
+the card's top line with no icon, cards parted by 8px. The gap is a
+`:not(:first-child)` CSS rule rather than a prop, because every section renders
 conditionally; passing "am I first?" down would mean each one tracking what the
-sections above it decided to render.
+sections above it decided to render. The phone keeps its captions above toned
+cards (`WorkStatusTouchContext`).
+
+Session and Project carry no caption on desktop: their rows name themselves
+(the project, the branch, Context). When they stand next to each other in the
+saved order, `WorkStatusSectionList` hands `mergedAt` to
+`WorkStatusPrimaryGroup`, which draws them as one card at the first of the two
+places, Project rows first and Context last.
+
+A card eases into its new height when the user folds or unfolds something in
+it, the same height motion an open dropdown uses
+(`useInteractionHeightMorphRef`), and rows it reveals fade in on the same
+spring (`oc-status-reveal`). Content that arrives on its own, such as figures
+loading after the panel opens or a subagent finishing, lands in place: a panel
+that springs on open reads as unsettled.
+
+The docked column has no fill and no edge of its own; the cards carry the
+tone, and a second tone and a rule behind them made the column read as a box
+of boxes. A theme look
+that colours the `work-status` part still paints it.
+
+### Why lists fold and live rows never do
+
+A session with dozens of subagents or workflow runs turned the column into one
+long list where the work happening now was buried under history. Each list now
+keeps what needs the user or is happening in view and folds the rest behind one
+row (`WorkStatusRowFold`, `WorkStatusFoldRow`), reset when the panel shows
+another session (`useListFold`):
+
+- Subagents and Workflows show every running, blocked or waiting entry, then
+  the newest finished ones (two subagents, one run), then "N earlier".
+- Tasks shows five, active and pending first; Pinned and Context sources show
+  three; Usage shows three providers.
+- MCP shows servers that are on or need the user (sign-in, failure, busy) and
+  folds the ones switched off. A server the user switched in this view stays in
+  it, so switching it off does not fold it away under the pointer.
+- A fold that would hide a single row shows that row instead.
+
+Scrolling a capped list was the alternative and kept the history in view, at
+the cost of a scroller inside a scroller.
 
 Sections render nothing when they have no rows, so the panel collapses upward
 instead of reserving empty space. Turn stats keeps its header for a
@@ -181,8 +222,8 @@ selected session even without metrics, so a saved collapsed state can reopen.
 
 It is **not** a context-panel surface. It is not registered in
 `lib/surfaces/registry.ts`, has no rail icon, no tab, no persisted width and no
-resizer. The inline column fills the chat frame from top to bottom, with a
-quiet divider and a slight tint. Sections flow from the top in the configured
+resizer. The inline column fills the chat frame from top to bottom on the chat
+background, with no divider or tint: its cards set it apart. Sections flow from the top in the configured
 order, even when there are only a few. Over the transcript it takes the dropdown's
 full edge, lit top and tight shadows included (`data-edge-floating`).
 When it overlays the transcript, it uses the shared `oc-glass-panel` surface;
@@ -205,6 +246,12 @@ Opening the panel slides it in from the window's edge
 while the card moves with the chat's edge; closing reverses that. The
 answer is known while the panel is closed too, so the commit that opens it
 already animates to the final width.
+
+Opening or closing the column starts the shared layout animation
+(`beginLayoutAnimation`), so the transcript's width pin moves the text to its
+final width in the first frame while the column slides, as it does for the
+context panel. Without it the column's own width transition left the pin
+idle and the transcript re-wrapped on every frame of the slide.
 
 The card has the lowest priority in the row: it claims no room from the left
 zone and never makes the session sidebar fold. A panel dragged wider stops
@@ -380,7 +427,7 @@ its own read when requested.
 | Subagent report | the newest subagent report (`<background-result kind="subagent">`) in the parent: a report message for a background run, the call's own result for a foreground one (`useSubagentReports`) | recomputed when the parent's message list changes (per message, never per streamed part), with each message's and each part array's reports cached; nothing is read while the session has no subagents |
 | Subagent blockers | directory `permission` / `question` maps | one subscription covers every child |
 | Workflows | `useSessionWorkflowRuns` (`lib/workflows/store.ts`): the session's runs read once from the server, then kept current by `openchamber:workflow-run` events | only while workflows are shown: not in VS Code, and only with the workflow tool on (`selectWorkflowsShown`) |
-| Usage | `components/usage/usageGroups.ts` over `useQuotaStore`, the scope of the session's machine (`nodeIdOfLocation` of the section list's directory), switching with the session; a machine that stopped answering keeps its last figures with *Last known* as the summary | grouping shared with the mobile popover; presentation is not: a provider line in the text colour with its logo muted (`ProviderLogo tint`), groups set apart by 8px, limit rows under the name at the label x with a short reset time (`formatQuotaResetShort`) and compacted counts (`compactQuotaValueLabel`), full figures in the row tooltip; the collapsed headline compacts the same way and truncates its label before its value; values muted unless a limit is in its warning or critical band (`usageValueTone`) |
+| Usage | `components/usage/usageGroups.ts` over `useQuotaStore`, the scope of the session's machine (`nodeIdOfLocation` of the section list's directory), switching with the session; a machine that stopped answering keeps its last figures with *Last known* as the summary | grouping shared with the mobile popover; presentation is not: a provider line in the text colour with its logo muted (`ProviderLogo tint`), each provider folded by default to one line on the limit closest to running out (`pickProviderGlanceRow`), folded providers stacked like plain rows and an opened one followed by 8px, below only, so the row just clicked stays under the pointer; providers drag into the order people want (`SortableProviders`), saved as the order of `usageDropdownProviders`, so it survives reloads and every surface that lists usage follows it, opened to its limit rows under the name at the label x with a short reset time (`formatQuotaResetShort`) and compacted counts (`compactQuotaValueLabel`), full figures in the row tooltip; the collapsed headline compacts the same way and truncates its label before its value; values muted unless a limit is in its warning or critical band (`usageValueTone`) |
 | Linked plans | `useProjectContextStore` plans of the session's project whose `session.sessionId` is this session | refreshed through `observeProjectContext` |
 | Linked threads | `lib/linkedIssues.ts` over session metadata; state from tracked items | written by the flows that attach an issue or PR, and removable from the row; a linked PR that is also the checked-out branch's PR shows the branch summary, as its sidebar row does |
 | Turn stats | `telemetry.ts` over `useSessionMessageRecords` | computed while authoritatively idle, including when collapsed; active mounts read warm records once for the previous turn; either rate above 5,000 tok/s is reported as unknown (see the two-rate description below) |
@@ -625,9 +672,13 @@ There is no cost-only fallback row. A row labelled "Context" showing nothing but
 a price is not a context reading; cost rides along with the percentage or waits
 for it.
 
-### Why the cache row shows the last reply and not session totals
+### Why the cache reading shows the last reply and not session totals
 
-The row under the context meter answers "what is the provider caching now":
+On desktop the Context row carries its meter between the label and the
+reading, and the cache hit sits at the end of the muted line under it, after
+the session and subagent cost split when there is one. Hidden in a tooltip it
+went unread, and it is a figure people watch. It is a row of its own on the
+phone and when there is no context reading to attach it to. The cache reading answers "what is the provider caching now":
 the cache hit of the reply the context reading comes from, on every surface.
 Its output was dropped as uninteresting for one reply. Whole-session totals
 were tried here and dropped too: they span every
@@ -777,12 +828,13 @@ a body portal, so an unmarked press on one reads as an outside click and closes
 the card before the item's action runs. A menu added to the panel later has to
 carry the marker too.
 
-The first rendered section heading reserves space on its right for the panel's
-settings button. The scroller selects the first actual section DOM node, so
-hidden and empty sections do not claim that space. Both heading variants expose
-`data-work-status-heading`; only the heading is inset, leaving body rows at full
-width. Heading summaries truncate within a bounded share of the available width
-so project names and usage summaries cannot push actions under settings.
+The first line of the first rendered card reserves space on its right for the
+panel's settings button: its heading, or its first row when the card has no
+caption (Session and Project). The scroller selects the first actual section
+DOM node, so hidden and empty sections do not claim that space, and only that
+line is inset, leaving the rows under it at full width. Heading summaries
+truncate within a bounded share of the available width so project names and
+usage summaries cannot push actions under settings.
 
 ## Extension sections
 

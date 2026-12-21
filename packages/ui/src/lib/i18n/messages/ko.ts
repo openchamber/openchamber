@@ -41,6 +41,7 @@ import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
+import { workStatusLayoutI18n } from './work-status-layout.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
@@ -283,6 +284,7 @@ export const dict: Record<I18nKey, string> = {
   ...machineUsageI18n.ko,
   ...openCodeProxyI18n.ko,
   ...workStatusAccountsI18n.ko,
+  ...workStatusLayoutI18n.ko,
   ...compactionSettingsI18n.ko,
   ...usageAccountSourceI18n.ko,
   ...heapSnapshotI18n.ko,
@@ -3862,14 +3864,11 @@ export const dict: Record<I18nKey, string> = {
   'chat.workStatus.subagent.needsPermission': '권한 필요',
   'chat.workStatus.subagent.askedQuestion': '질문함',
   'chat.workStatus.section.contextBreakdown': '컨텍스트 소스',
-  'chat.workStatus.breakdown.skills': '스킬',
   'chat.workStatus.breakdown.pinnedNote': '노트',
   'chat.workStatus.breakdown.unpin': '컨텍스트에서 고정 해제',
   'chat.workStatus.breakdown.pinnedPlan': '계획',
-  'chat.workStatus.breakdown.memory': '에이전트 메모리',
   'chat.workStatus.breakdown.pinnedKnowledgeSingle': '{count}개 고정',
   'chat.workStatus.breakdown.pinnedKnowledgePlural': '{count}개 고정',
-  'chat.workStatus.breakdown.mcp': 'MCP 서버',
   'chat.workStatus.action.openChanges': '변경 사항 열기',
   'chat.workStatus.action.openGit': 'Git 패널 열기',
   'chat.workStatus.action.openPr': '풀 리퀘스트 열기',

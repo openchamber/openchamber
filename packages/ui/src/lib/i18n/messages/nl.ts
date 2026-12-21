@@ -41,6 +41,7 @@ import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
+import { workStatusLayoutI18n } from './work-status-layout.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
@@ -283,6 +284,7 @@ export const dict: LocaleDictionary = {
   ...machineUsageI18n.nl,
   ...openCodeProxyI18n.nl,
   ...workStatusAccountsI18n.nl,
+  ...workStatusLayoutI18n.nl,
   ...compactionSettingsI18n.nl,
   ...usageAccountSourceI18n.nl,
   ...heapSnapshotI18n.nl,
@@ -3863,14 +3865,11 @@ export const dict: LocaleDictionary = {
   'chat.workStatus.subagent.needsPermission': 'heeft toestemming nodig',
   'chat.workStatus.subagent.askedQuestion': 'heeft een vraag gesteld',
   'chat.workStatus.section.contextBreakdown': 'Contextbronnen',
-  'chat.workStatus.breakdown.skills': 'Skills',
   'chat.workStatus.breakdown.pinnedNote': 'notitie',
   'chat.workStatus.breakdown.unpin': 'Uit context halen',
   'chat.workStatus.breakdown.pinnedPlan': 'plan',
-  'chat.workStatus.breakdown.memory': 'Agentgeheugen',
   'chat.workStatus.breakdown.pinnedKnowledgeSingle': '{count} vastgezet',
   'chat.workStatus.breakdown.pinnedKnowledgePlural': '{count} vastgezet',
-  'chat.workStatus.breakdown.mcp': 'MCP-servers',
   'chat.workStatus.action.openChanges': 'Wijzigingen openen',
   'chat.workStatus.action.openGit': 'Git-paneel openen',
   'chat.workStatus.action.openPr': 'Pull request openen',

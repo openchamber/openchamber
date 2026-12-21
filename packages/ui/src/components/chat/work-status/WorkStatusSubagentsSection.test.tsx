@@ -180,6 +180,27 @@ describe('subagent status rows', () => {
     expect(/build\s*·\s*Opus/.test(rowContent().textContent ?? '')).toBe(true);
   });
 
+  test('keeps live subagents in view and folds all but the two newest finished ones', async () => {
+    const at = (id: string, created: number): Session => ({ ...child, id, title: id, time: { created, updated: created } });
+    const titles = () => rowButtons().map((button) => button.parentElement?.textContent?.replace(/(\$.*|\d+s)$/, ''));
+    const foldButton = () => [...container.querySelectorAll('button')].find((button) => /earlier|Show less/.test(button.parentElement?.textContent ?? ''));
+    await publish({
+      session: [parent, at('live', 1), at('done-a', 2), at('done-b', 3), at('done-c', 4), at('done-d', 5)],
+      sessionStatusReady: true,
+      session_status: { live: { type: 'busy' } },
+    });
+    expect(titles()).toEqual(['live', 'done-d', 'done-c']);
+    expect(foldButton()?.parentElement?.textContent).toBe('2 earlier');
+    await act(async () => foldButton()?.click());
+    expect(titles()).toEqual(['live', 'done-d', 'done-c', 'done-b', 'done-a']);
+    expect(foldButton()?.parentElement?.textContent).toBe('Show less');
+    // A single hidden row is shown instead of a fold row that would take its place.
+    await publish({ session: [parent, at('live', 1), at('done-a', 2), at('done-b', 3), at('done-c', 4)] });
+    await act(async () => foldButton()?.click());
+    expect(titles()).toEqual(['live', 'done-c', 'done-b', 'done-a']);
+    expect(foldButton()).toBeUndefined();
+  });
+
   test('renders a child seeded from the session cache without usage counters', async () => {
     const { tokens: _tokens, cost: _cost, ...cached } = { ...child, id: 'cached', title: 'Cached' };
     // SAFETY: the session cache stores records without `cost` and `tokens`, and seeds them as `Session` before bootstrap.
