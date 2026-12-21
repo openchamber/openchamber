@@ -290,15 +290,20 @@ export const WorkStatusPrimaryGroup: React.FC<Props> = ({ sessionId, directory, 
           {touch && showCostBreakdown ? <WorkStatusNote truncate>{costBreakdown}</WorkStatusNote> : null}
           {!touch && (showCostBreakdown || cacheHitText !== null) ? (
             <div className="mx-1 mb-1 flex min-w-0 items-baseline gap-3 text-[0.6875rem] leading-4 tabular-nums text-muted-foreground">
-              <span className="min-w-0 flex-1 truncate">{showCostBreakdown ? costBreakdown : null}</span>
               {cacheHitText !== null ? (
                 <Tooltip delayDuration={300}>
                   <TooltipTrigger asChild>
-                    <span tabIndex={0} className="shrink-0">{`${t('chat.workStatus.replyCacheHit')} ${cacheHitText}`}</span>
+                    <span tabIndex={0} className="shrink-0">{t('chat.workStatus.replyCacheShort', { value: cacheHitText })}</span>
                   </TooltipTrigger>
-                  <TooltipContent side="top" sideOffset={4}>{t('chat.workStatus.replyCacheHitDescription')}</TooltipContent>
+                  <TooltipContent side="top" sideOffset={4}>
+                    <span className="flex flex-col gap-0.5">
+                      <span>{t('chat.workStatus.replyCacheHit')}</span>
+                      <span className="text-muted-foreground">{t('chat.workStatus.replyCacheHitDescription')}</span>
+                    </span>
+                  </TooltipContent>
                 </Tooltip>
               ) : null}
+              <span className="min-w-0 flex-1 truncate text-end">{showCostBreakdown ? costBreakdown : null}</span>
             </div>
           ) : null}
         </>

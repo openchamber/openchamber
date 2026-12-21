@@ -5,6 +5,7 @@ export const workStatusLayoutI18n = {
     'chat.workStatus.list.earlier': '{count} earlier',
     'chat.workStatus.breakdown.memoryCountSingle': '{count} memory',
     'chat.workStatus.breakdown.memoryCountPlural': '{count} memories',
+    'chat.workStatus.replyCacheShort': 'Cache {value}',
   },
   ar: {
     'chat.workStatus.list.showMore': 'عرض {count} أخرى',
@@ -12,6 +13,7 @@ export const workStatusLayoutI18n = {
     'chat.workStatus.list.earlier': 'الأقدم: {count}',
     'chat.workStatus.breakdown.memoryCountSingle': 'ذاكرة: {count}',
     'chat.workStatus.breakdown.memoryCountPlural': 'ذكريات: {count}',
+    'chat.workStatus.replyCacheShort': 'التخزين المؤقت {value}',
   },
   de: {
     'chat.workStatus.list.showMore': '{count} weitere anzeigen',
@@ -19,6 +21,7 @@ export const workStatusLayoutI18n = {
     'chat.workStatus.list.earlier': '{count} frühere',
     'chat.workStatus.breakdown.memoryCountSingle': '{count} Erinnerung',
     'chat.workStatus.breakdown.memoryCountPlural': '{count} Erinnerungen',
+    'chat.workStatus.replyCacheShort': 'Cache {value}',
   },
   es: {
     'chat.workStatus.list.showMore': 'Mostrar {count} más',
@@ -26,6 +29,7 @@ export const workStatusLayoutI18n = {
     'chat.workStatus.list.earlier': '{count} anteriores',
     'chat.workStatus.breakdown.memoryCountSingle': '{count} recuerdo',
     'chat.workStatus.breakdown.memoryCountPlural': '{count} recuerdos',
+    'chat.workStatus.replyCacheShort': 'Caché {value}',
   },
   fr: {
     'chat.workStatus.list.showMore': 'Afficher {count} de plus',
@@ -33,6 +37,7 @@ export const workStatusLayoutI18n = {
     'chat.workStatus.list.earlier': '{count} plus anciens',
     'chat.workStatus.breakdown.memoryCountSingle': '{count} souvenir',
     'chat.workStatus.breakdown.memoryCountPlural': '{count} souvenirs',
+    'chat.workStatus.replyCacheShort': 'Cache {value}',
   },
   gl: {
     'chat.workStatus.list.showMore': 'Amosar {count} máis',
@@ -40,6 +45,7 @@ export const workStatusLayoutI18n = {
     'chat.workStatus.list.earlier': '{count} anteriores',
     'chat.workStatus.breakdown.memoryCountSingle': '{count} lembranza',
     'chat.workStatus.breakdown.memoryCountPlural': '{count} lembranzas',
+    'chat.workStatus.replyCacheShort': 'Caché {value}',
   },
   he: {
     'chat.workStatus.list.showMore': 'הצגת {count} נוספים',
@@ -47,6 +53,7 @@ export const workStatusLayoutI18n = {
     'chat.workStatus.list.earlier': 'קודמים: {count}',
     'chat.workStatus.breakdown.memoryCountSingle': 'זיכרונות: {count}',
     'chat.workStatus.breakdown.memoryCountPlural': 'זיכרונות: {count}',
+    'chat.workStatus.replyCacheShort': 'מטמון {value}',
   },
   it: {
     'chat.workStatus.list.showMore': 'Mostra altri {count}',
@@ -54,6 +61,7 @@ export const workStatusLayoutI18n = {
     'chat.workStatus.list.earlier': '{count} precedenti',
     'chat.workStatus.breakdown.memoryCountSingle': '{count} ricordo',
     'chat.workStatus.breakdown.memoryCountPlural': '{count} ricordi',
+    'chat.workStatus.replyCacheShort': 'Cache {value}',
   },
   ja: {
     'chat.workStatus.list.showMore': 'さらに {count} 件を表示',
@@ -61,6 +69,7 @@ export const workStatusLayoutI18n = {
     'chat.workStatus.list.earlier': '以前の {count} 件',
     'chat.workStatus.breakdown.memoryCountSingle': 'メモリー {count} 件',
     'chat.workStatus.breakdown.memoryCountPlural': 'メモリー {count} 件',
+    'chat.workStatus.replyCacheShort': 'キャッシュ {value}',
   },
   ko: {
     'chat.workStatus.list.showMore': '{count}개 더 보기',
@@ -68,6 +77,7 @@ export const workStatusLayoutI18n = {
     'chat.workStatus.list.earlier': '이전 {count}개',
     'chat.workStatus.breakdown.memoryCountSingle': '메모리 {count}개',
     'chat.workStatus.breakdown.memoryCountPlural': '메모리 {count}개',
+    'chat.workStatus.replyCacheShort': '캐시 {value}',
   },
   nl: {
     'chat.workStatus.list.showMore': 'Nog {count} tonen',
@@ -75,6 +85,7 @@ export const workStatusLayoutI18n = {
     'chat.workStatus.list.earlier': '{count} eerdere',
     'chat.workStatus.breakdown.memoryCountSingle': '{count} herinnering',
     'chat.workStatus.breakdown.memoryCountPlural': '{count} herinneringen',
+    'chat.workStatus.replyCacheShort': 'Cache {value}',
   },
   pl: {
     'chat.workStatus.list.showMore': 'Pokaż jeszcze {count}',
@@ -82,6 +93,7 @@ export const workStatusLayoutI18n = {
     'chat.workStatus.list.earlier': 'Wcześniejsze: {count}',
     'chat.workStatus.breakdown.memoryCountSingle': 'Wspomnienia: {count}',
     'chat.workStatus.breakdown.memoryCountPlural': 'Wspomnienia: {count}',
+    'chat.workStatus.replyCacheShort': 'Cache {value}',
   },
   'pt-BR': {
     'chat.workStatus.list.showMore': 'Mostrar mais {count}',
@@ -89,6 +101,7 @@ export const workStatusLayoutI18n = {
     'chat.workStatus.list.earlier': '{count} anteriores',
     'chat.workStatus.breakdown.memoryCountSingle': '{count} memória',
     'chat.workStatus.breakdown.memoryCountPlural': '{count} memórias',
+    'chat.workStatus.replyCacheShort': 'Cache {value}',
   },
   tr: {
     'chat.workStatus.list.showMore': '{count} tane daha göster',
@@ -96,6 +109,7 @@ export const workStatusLayoutI18n = {
     'chat.workStatus.list.earlier': '{count} önceki',
     'chat.workStatus.breakdown.memoryCountSingle': '{count} anı',
     'chat.workStatus.breakdown.memoryCountPlural': '{count} anı',
+    'chat.workStatus.replyCacheShort': 'Önbellek {value}',
   },
   uk: {
     'chat.workStatus.list.showMore': 'Показати ще {count}',
@@ -103,6 +117,7 @@ export const workStatusLayoutI18n = {
     'chat.workStatus.list.earlier': 'Раніші: {count}',
     'chat.workStatus.breakdown.memoryCountSingle': 'Спогадів: {count}',
     'chat.workStatus.breakdown.memoryCountPlural': 'Спогадів: {count}',
+    'chat.workStatus.replyCacheShort': 'Кеш {value}',
   },
   'zh-CN': {
     'chat.workStatus.list.showMore': '再显示 {count} 项',
@@ -110,6 +125,7 @@ export const workStatusLayoutI18n = {
     'chat.workStatus.list.earlier': '更早的 {count} 项',
     'chat.workStatus.breakdown.memoryCountSingle': '{count} 条记忆',
     'chat.workStatus.breakdown.memoryCountPlural': '{count} 条记忆',
+    'chat.workStatus.replyCacheShort': '缓存 {value}',
   },
   'zh-TW': {
     'chat.workStatus.list.showMore': '再顯示 {count} 項',
@@ -117,5 +133,6 @@ export const workStatusLayoutI18n = {
     'chat.workStatus.list.earlier': '更早的 {count} 項',
     'chat.workStatus.breakdown.memoryCountSingle': '{count} 則記憶',
     'chat.workStatus.breakdown.memoryCountPlural': '{count} 則記憶',
+    'chat.workStatus.replyCacheShort': '快取 {value}',
   },
 };
