@@ -1,0 +1,10 @@
+package com.openchamber.app;
+
+/** Pure state policy for local server starts; kept separate from Android service APIs. */
+final class LocalServerLifecyclePolicy {
+    private LocalServerLifecyclePolicy() {}
+
+    static boolean shouldStartServer(String currentState) {
+        return !"running".equals(currentState);
+    }
+}
