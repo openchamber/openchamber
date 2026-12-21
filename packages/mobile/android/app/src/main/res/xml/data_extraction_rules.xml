@@ -2,12 +2,14 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="local-linux/" />
+        <exclude domain="file" path="runtime-diagnostics/" />
         <exclude domain="file" path="openchamber-workspace/" />
         <exclude domain="sharedpref" path="openchamber_local_linux_runtime.xml" />
         <exclude domain="sharedpref" path="openchamber_local_linux_service.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="local-linux/" />
+        <exclude domain="file" path="runtime-diagnostics/" />
         <exclude domain="file" path="openchamber-workspace/" />
         <exclude domain="sharedpref" path="openchamber_local_linux_runtime.xml" />
         <exclude domain="sharedpref" path="openchamber_local_linux_service.xml" />

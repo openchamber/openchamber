@@ -63,7 +63,7 @@ const createDependencies = () => {
       verifyChroot: async () => { calls.push('verifyChroot'); return readyVerify; },
       provisionRuntime: async () => { calls.push('provisionRuntime'); return readyProvision; },
       startServer: async () => { calls.push('startServer'); return readyServer; },
-      exportDiagnostics: async () => null,
+      exportDiagnostics: async () => ({ location: null, error: null }),
     } as LocalUbuntuRuntimeSetupDependencies,
   };
 };
@@ -235,7 +235,10 @@ describe('prepareAndStartLocalUbuntuServer', () => {
     });
     deps.exportDiagnostics = async ({ component, status, exitCode, output }) => {
       calls.push(`exportDiagnostics:${component}:${status}:${exitCode}:${output}`);
-      return 'Download/OpenChamber/openchamber-runtime-diagnostics-chroot.zip';
+      return {
+        location: 'Download/OpenChamber/openchamber-runtime-diagnostics-chroot.zip',
+        error: null,
+      };
     };
 
     const result = await prepareAndStartLocalUbuntuServer(deps);

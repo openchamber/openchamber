@@ -330,15 +330,26 @@ export const verifyLocalUbuntuRootfs = async (): Promise<ChrootVerifyResult> => 
 /** Installs Node, Bun and the published OpenChamber server inside Ubuntu after RootFS setup. */
 export const exportLocalLinuxRuntimeDiagnostics = async (
   request: LocalLinuxRuntimeDiagnosticRequest,
-): Promise<string | null> => {
-  if (!pluginAvailable()) return null;
+): Promise<{ location: string | null; error: string | null }> => {
+  if (!pluginAvailable()) return { location: null, error: 'native_plugin_unavailable' };
   try {
-    const value = await LocalLinuxRuntime.exportFailureDiagnostics(request) as { location?: unknown } | null;
-    return typeof value?.location === 'string' && value.location.length > 0
-      ? value.location
-      : null;
-  } catch {
-    return null;
+    const value = await LocalLinuxRuntime.exportFailureDiagnostics(request) as {
+      location?: unknown;
+      error?: unknown;
+    } | null;
+    return {
+      location: typeof value?.location === 'string' && value.location.length > 0
+        ? value.location
+        : null,
+      error: typeof value?.error === 'string' && value.error.length > 0
+        ? value.error
+        : null,
+    };
+  } catch (failure) {
+    return {
+      location: null,
+      error: failure instanceof Error ? failure.message : 'diagnostic_export_failed',
+    };
   }
 };
 
@@ -513,16 +524,18 @@ export const prepareAndStartLocalUbuntuServer = async (
     exitCode?: number,
     output?: string,
   ): Promise<LocalServerStartResult> => {
-    const location = await dependencies.exportDiagnostics({
+    const diagnostics = await dependencies.exportDiagnostics({
       component,
       status,
       exitCode,
       output,
     });
-    return {
-      ...fallback,
-      error: location ? error + '; logs: ' + location : error,
-    };
+    const suffix = diagnostics.location
+      ? '; logs: ' + diagnostics.location
+      : diagnostics.error
+        ? '; log export failed: ' + diagnostics.error
+        : '';
+    return { ...fallback, error: error + suffix };
   };
 
   let setupServiceStarted = false;
@@ -536,12 +549,17 @@ export const prepareAndStartLocalUbuntuServer = async (
       if (!serverReachedRunning) {
         const error = reused.error || 'local_server:' + reused.status;
         if (error.includes('; logs: ')) return reused;
-        const location = await dependencies.exportDiagnostics({
+        const diagnostics = await dependencies.exportDiagnostics({
           component: 'local_server',
           status: reused.status,
           output: error,
         });
-        return { ...reused, error: location ? error + '; logs: ' + location : error };
+        const suffix = diagnostics.location
+          ? '; logs: ' + diagnostics.location
+          : diagnostics.error
+            ? '; log export failed: ' + diagnostics.error
+            : '';
+        return { ...reused, error: error + suffix };
       }
       return reused;
     }
@@ -619,6 +637,12 @@ export const prepareAndStartLocalUbuntuServer = async (
       if (runtime.diagnosticLocation) {
         return { ...fallback, error: 'runtime_provision:' + runtime.status + '; logs: ' + runtime.diagnosticLocation };
       }
+      if (runtime.diagnosticExportError) {
+        return {
+          ...fallback,
+          error: 'runtime_provision:' + runtime.status + '; log export failed: ' + runtime.diagnosticExportError,
+        };
+      }
       return failWithDiagnostics(
         'runtime_provision:' + runtime.status,
         'runtime_provision',
@@ -632,12 +656,17 @@ export const prepareAndStartLocalUbuntuServer = async (
     if (!serverReachedRunning) {
       const error = started.error || 'local_server:' + started.status;
       if (error.includes('; logs: ')) return started;
-      const location = await dependencies.exportDiagnostics({
+      const diagnostics = await dependencies.exportDiagnostics({
         component: 'local_server',
         status: started.status,
         output: error,
       });
-      return { ...started, error: location ? error + '; logs: ' + location : error };
+      const suffix = diagnostics.location
+        ? '; logs: ' + diagnostics.location
+        : diagnostics.error
+          ? '; log export failed: ' + diagnostics.error
+          : '';
+      return { ...started, error: error + suffix };
     }
     return started;
   } catch (error) {

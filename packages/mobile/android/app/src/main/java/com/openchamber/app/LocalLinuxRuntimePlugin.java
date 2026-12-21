@@ -102,8 +102,9 @@ public class LocalLinuxRuntimePlugin extends Plugin {
                 output
             );
             JSObject result = new JSObject();
-            result.put("location", diagnostics == null ? null : diagnostics.location);
-            result.put("exported", diagnostics != null && diagnostics.exported);
+            result.put("location", diagnostics.location);
+            result.put("exported", diagnostics.exported);
+            result.put("error", diagnostics.exportError);
             call.resolve(result);
         });
     }
