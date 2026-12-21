@@ -480,6 +480,13 @@ copy before a local branch. Explicit `refs/heads/` choices stay local, and refs
 on other remotes are rejected because matching names can belong to different
 projects. The shared base-selection precedence remains documented in the parent.
 
+### Why an explicit choice of the branch's own remote copy and not hiding it
+
+The picker lists every branch except the local branch itself, and comparing a
+branch with what was pushed is a real comparison. Automatic detection still
+skips the copy so a fresh tab never defaults to comparing a branch with itself,
+while a person choosing it asks for the unpushed range.
+
 ### Why a create form after closure and not a read-only preview
 
 A closed or merged request remains visible as branch history while the form
