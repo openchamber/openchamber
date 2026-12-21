@@ -30,7 +30,10 @@ import {
 } from './mobileConnections';
 import {
   isLocalLinuxRuntimeAvailable,
+  listenForLocalLinuxRuntimeProgress,
   prepareAndStartLocalUbuntuServer,
+  type LocalLinuxRuntimeProgress,
+  type LocalLinuxRuntimeProgressSubscription,
   type LocalUbuntuSetupStage,
 } from '@/lib/nativeLocalLinuxRuntime';
 import { forgetPushTokenForConnection } from './mobilePushTokens';
@@ -91,6 +94,10 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
   const [isStartingLocalServer, setIsStartingLocalServer] = React.useState(false);
   const [localServerStage, setLocalServerStage] = React.useState<LocalUbuntuSetupStage | null>(null);
   const [localServerPassword, setLocalServerPassword] = React.useState<string | null>(null);
+  const [localServerProgress, setLocalServerProgress] = React.useState<LocalLinuxRuntimeProgress | null>(null);
+  const [localServerStartedAt, setLocalServerStartedAt] = React.useState<number | null>(null);
+  const [localServerElapsedSeconds, setLocalServerElapsedSeconds] = React.useState(0);
+  const localServerProgressSubscriptionRef = React.useRef<LocalLinuxRuntimeProgressSubscription | null>(null);
   const localServerUrlRef = React.useRef<string | null>(null);
   const localServerAvailable = mode === 'welcome' && isLocalLinuxRuntimeAvailable();
 
@@ -207,11 +214,33 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
     return () => window.clearTimeout(timeout);
   }, [localServerPassword, pendingConnection, submitPassword]);
 
+  React.useEffect(() => {
+    if (!isStartingLocalServer || localServerStartedAt === null) return;
+    const updateElapsed = () => {
+      setLocalServerElapsedSeconds(Math.max(0, Math.floor((Date.now() - localServerStartedAt) / 1000)));
+    };
+    updateElapsed();
+    const timer = window.setInterval(updateElapsed, 1000);
+    return () => window.clearInterval(timer);
+  }, [isStartingLocalServer, localServerStartedAt]);
+
+  React.useEffect(() => () => {
+    const subscription = localServerProgressSubscriptionRef.current;
+    localServerProgressSubscriptionRef.current = null;
+    if (subscription) void subscription.remove().catch(() => undefined);
+  }, []);
+
   const startLocalServer = async () => {
     if (isStartingLocalServer || isBusy) return;
     setError(null);
+    setLocalServerProgress(null);
+    setLocalServerElapsedSeconds(0);
+    setLocalServerStartedAt(Date.now());
     setIsStartingLocalServer(true);
+    let subscription: LocalLinuxRuntimeProgressSubscription | null = null;
     try {
+      subscription = await listenForLocalLinuxRuntimeProgress(setLocalServerProgress);
+      localServerProgressSubscriptionRef.current = subscription;
       const result = await prepareAndStartLocalUbuntuServer({}, setLocalServerStage);
       if (result.status !== 'running' || !result.url || !result.password) {
         const reason = result.status === 'phone_storage_permission_required'
@@ -228,8 +257,15 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
       setLocalServerPassword(null);
       setError(t('mobile.connect.localRuntime.failed', { reason: 'unknown_error' }));
     } finally {
+      if (subscription) {
+        await subscription.remove().catch(() => undefined);
+        if (localServerProgressSubscriptionRef.current === subscription) {
+          localServerProgressSubscriptionRef.current = null;
+        }
+      }
       setIsStartingLocalServer(false);
       setLocalServerStage(null);
+      setLocalServerStartedAt(null);
     }
   };
 
@@ -245,6 +281,107 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
       default: return t('mobile.connect.localRuntime.starting');
     }
   };
+
+  const localRuntimeProgressLabel = (): string => {
+    switch (localServerProgress?.phase) {
+      case 'download_ubuntu': return t('mobile.connect.localRuntime.progress.downloadingUbuntu');
+      case 'extracting_ubuntu': return t('mobile.connect.localRuntime.progress.extractingUbuntu');
+      case 'ubuntu_ready': return t('mobile.connect.localRuntime.progress.ubuntuReady');
+      case 'download_node': return t('mobile.connect.localRuntime.progress.downloadingNode');
+      case 'download_bun': return t('mobile.connect.localRuntime.progress.downloadingBun');
+      case 'starting_provision': return t('mobile.connect.localRuntime.progress.preparingPackages');
+      case 'apt_update': return t('mobile.connect.localRuntime.progress.aptUpdating');
+      case 'apt_install': return t('mobile.connect.localRuntime.progress.aptInstalling');
+      case 'extract_node': return t('mobile.connect.localRuntime.progress.extractingNode');
+      case 'extract_bun': return t('mobile.connect.localRuntime.progress.extractingBun');
+      case 'verify_node_bun': return t('mobile.connect.localRuntime.progress.verifyingBinaries');
+      case 'npm_install': return t('mobile.connect.localRuntime.progress.installingOpenChamber');
+      case 'verify_runtime': return t('mobile.connect.localRuntime.progress.verifyingRuntime');
+      case 'runtime_ready': return t('mobile.connect.localRuntime.progress.runtimeReady');
+      default: return localServerStageLabel();
+    }
+  };
+
+  const formatRuntimeBytes = (bytes: number): string => {
+    if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+    if (bytes >= 1024) return `${Math.round(bytes / 1024)} KiB`;
+    return `${bytes} B`;
+  };
+
+  const formatRuntimeDuration = (seconds: number): string => {
+    const minutes = Math.floor(seconds / 60);
+    const remainder = seconds % 60;
+    return minutes > 0 ? `${minutes}:${String(remainder).padStart(2, '0')}` : `${remainder}s`;
+  };
+
+  const runtimeProgressPercent = localServerProgress && localServerProgress.totalBytes > 0
+    ? Math.min(100, Math.max(0, Math.round(
+      localServerProgress.downloadedBytes / localServerProgress.totalBytes * 100,
+    )))
+    : null;
+
+  const runtimeProgressDetail = (() => {
+    if (!localServerProgress) {
+      return localServerStage ? null : null;
+    }
+    if (localServerProgress.phase === 'apt_install' && localServerProgress.totalBytes === 100) {
+      return t('mobile.connect.localRuntime.progress.aptPackage', {
+        package: localServerProgress.artifact,
+        percent: localServerProgress.downloadedBytes,
+      });
+    }
+    if (localServerProgress.phase.startsWith('download_')) {
+      const downloaded = formatRuntimeBytes(localServerProgress.downloadedBytes);
+      const detail = localServerProgress.totalBytes > 0
+        ? t('mobile.connect.localRuntime.progress.downloadedOf', {
+          downloaded,
+          total: formatRuntimeBytes(localServerProgress.totalBytes),
+        })
+        : t('mobile.connect.localRuntime.progress.downloaded', { downloaded });
+      if (localServerProgress.bytesPerSecond > 0) {
+        return detail + ' · ' + t('mobile.connect.localRuntime.progress.speed', {
+          speed: formatRuntimeBytes(localServerProgress.bytesPerSecond),
+        }) + '/s';
+      }
+      return detail;
+    }
+    return null;
+  })();
+
+  const localRuntimeProgressView = isStartingLocalServer ? (
+    <div className="mt-3 space-y-2 rounded-lg bg-background/60 p-3" role="status" aria-live="polite">
+      <div className="flex items-center justify-between gap-2">
+        <span className="min-w-0 truncate typography-meta font-medium text-foreground">
+          {localRuntimeProgressLabel()}
+        </span>
+        <span className="shrink-0 typography-micro tabular-nums text-muted-foreground">
+          {t('mobile.connect.localRuntime.progress.elapsed', {
+            elapsed: formatRuntimeDuration(localServerElapsedSeconds),
+          })}
+        </span>
+      </div>
+      <div
+        role="progressbar"
+        aria-label={localRuntimeProgressLabel()}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={runtimeProgressPercent ?? undefined}
+        className="h-1.5 overflow-hidden rounded-full bg-edge"
+      >
+        <div
+          className={cn('h-full rounded-full bg-[var(--interactive-accent)] transition-[width] duration-300', runtimeProgressPercent === null && 'w-[35%] animate-pulse')}
+          style={runtimeProgressPercent === null ? undefined : { width: `${runtimeProgressPercent}%` }}
+        />
+      </div>
+      {runtimeProgressDetail ? (
+        <p className="typography-micro tabular-nums text-muted-foreground">{runtimeProgressDetail}</p>
+      ) : (
+        <p className="typography-micro text-muted-foreground">
+          {t('mobile.connect.localRuntime.progress.stepInProgress')}
+        </p>
+      )}
+    </div>
+  ) : null;
 
   const handleScan = async () => {
     if (scanAbortRef.current || isBusy) return;
@@ -488,10 +625,13 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
       {errorLine}
 
       {mode === 'welcome' && localServerAvailable ? (
-        <Button type="button" variant="outline" disabled={isStartingLocalServer || isBusy} onClick={() => void startLocalServer()}>
-          <Icon name="server" className={cn('size-4', isStartingLocalServer && 'animate-pulse')} />
-          {isStartingLocalServer ? localServerStageLabel() : t('mobile.connect.localRuntime.title')}
-        </Button>
+        <>
+          <Button type="button" variant="outline" disabled={isStartingLocalServer || isBusy} onClick={() => void startLocalServer()}>
+            <Icon name="server" className={cn('size-4', isStartingLocalServer && 'animate-pulse')} />
+            {isStartingLocalServer ? localRuntimeProgressLabel() : t('mobile.connect.localRuntime.title')}
+          </Button>
+          {localRuntimeProgressView}
+        </>
       ) : null}
       {qrScanSupported ? (
         <>
