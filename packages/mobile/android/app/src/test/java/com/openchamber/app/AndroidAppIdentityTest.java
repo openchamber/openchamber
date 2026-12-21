@@ -5,7 +5,6 @@ import static org.junit.Assert.assertTrue;
 
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.List;
 
 import org.junit.Test;
 
@@ -14,18 +13,18 @@ public class AndroidAppIdentityTest {
     public void parsesTheEffectiveGroupIdFromProcStatus() {
         assertEquals(
             11023,
-            AndroidAppIdentity.parseEffectiveGidLine("Gid:\\t10234\\t11023\\t11023\\t11023")
+            AndroidAppIdentity.parseEffectiveGidLine("Gid:\t10234\t11023\t11023\t11023")
         );
     }
 
     @Test(expected = IllegalArgumentException.class)
     public void rejectsAProcStatusGidFieldWithoutAnEffectiveId() {
-        AndroidAppIdentity.parseEffectiveGidLine("Gid:\\t10234");
+        AndroidAppIdentity.parseEffectiveGidLine("Gid:\t10234");
     }
 
     @Test(expected = IllegalArgumentException.class)
     public void rejectsAnOutOfRangeEffectiveGid() {
-        AndroidAppIdentity.parseEffectiveGidLine("Gid:\\t10234\\t999999999999");
+        AndroidAppIdentity.parseEffectiveGidLine("Gid:\t10234\t999999999999");
     }
 
     @Test
@@ -33,7 +32,7 @@ public class AndroidAppIdentityTest {
         assertEquals(
             Arrays.asList(1015, 1028, 3003),
             AndroidAppIdentity.parseSupplementaryGroups(
-                "Name:\\tapp_process\\nUid:\\t10234\\t10234\\t10234\\t10234\\nGroups:\\t1015 1028 3003\\n"
+                "Name:\tapp_process\nUid:\t10234\t10234\t10234\t10234\nGroups:\t1015 1028 3003\n"
             )
         );
     }
@@ -42,7 +41,7 @@ public class AndroidAppIdentityTest {
     public void handlesAnAppWithNoSupplementaryGroups() {
         assertEquals(
             Collections.emptyList(),
-            AndroidAppIdentity.parseSupplementaryGroups("Name:\\tapp_process\\nGroups:\\n")
+            AndroidAppIdentity.parseSupplementaryGroups("Name:\tapp_process\nGroups:\n")
         );
     }
 
@@ -50,7 +49,7 @@ public class AndroidAppIdentityTest {
     public void ignoresDuplicateGroupsAndKeepsOnlyValidNumericIds() {
         assertEquals(
             Arrays.asList(1015, 1028),
-            AndroidAppIdentity.parseSupplementaryGroups("Groups:\\t1015 1015 1028 -1 invalid 999999999999\\n")
+            AndroidAppIdentity.parseSupplementaryGroups("Groups:\t1015 1015 1028 -1 invalid 999999999999\n")
         );
     }
 
