@@ -40,6 +40,7 @@ public final class LocalLinuxRuntimeService extends Service {
     private Thread processOutputReader;
     private volatile Thread launcherThread;
     private volatile boolean stopping;
+    private final Object processStartLock = new Object();
     private final java.util.concurrent.atomic.AtomicBoolean groupCleanupScheduled =
         new java.util.concurrent.atomic.AtomicBoolean(false);
 
@@ -158,10 +159,21 @@ public final class LocalLinuxRuntimeService extends Service {
                 supplementaryGroups,
                 PORT
             );
-            java.lang.Process process = new ProcessBuilder(suPath, "-c", command)
-                .redirectErrorStream(true)
-                .start();
-            activeProcess = process;
+            java.io.File processGroupFile = LocalServerCredentialStore.processGroupFile(app);
+            java.lang.Process process;
+            synchronized (processStartLock) {
+                if (!LocalServerLifecyclePolicy.shouldLaunchProcess(stopping)) return;
+                // A marker left by a previously killed app process must never be treated as
+                // ownership of a newly reused PID/process-group ID.
+                if (processGroupFile.exists() && !processGroupFile.delete()) {
+                    fail("process_group_marker_unavailable");
+                    return;
+                }
+                process = new ProcessBuilder(suPath, "-c", command)
+                    .redirectErrorStream(true)
+                    .start();
+                activeProcess = process;
+            }
             serverProcessStarted = true;
             processOutputReader = new Thread(
                 () -> drainOutput(process.getInputStream()),
@@ -240,9 +252,15 @@ public final class LocalLinuxRuntimeService extends Service {
     }
 
     private void stopServer() {
-        stopping = true;
+        synchronized (processStartLock) {
+            stopping = true;
+            if (activeProcess == null) {
+                // No launch process owns this marker; discard stale state rather than signaling
+                // a process group whose numeric ID may have been reused by Android.
+                LocalServerCredentialStore.processGroupFile(getApplicationContext()).delete();
+            }
+        }
         scheduleServerProcessGroupTermination();
-        java.lang.Process process = activeProcess;
         Thread launcher = launcherThread;
         if (launcher != null && launcher != Thread.currentThread()) {
             launcher.interrupt();
@@ -259,21 +277,25 @@ public final class LocalLinuxRuntimeService extends Service {
         if (!groupCleanupScheduled.compareAndSet(false, true)) return;
         Context app = getApplicationContext();
         java.io.File groupFile = LocalServerCredentialStore.processGroupFile(app);
-        String processGroup = null;
-        try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.FileReader(groupFile))) {
-            processGroup = reader.readLine();
-        } catch (IOException unavailable) {
-            // The command may have failed before setsid wrote the process-group marker.
-        }
-        if (processGroup != null && !processGroup.matches("[1-9][0-9]{0,8}")) {
-            processGroup = null;
-        }
-
-        final String capturedGroup = processGroup;
         final java.lang.Process process = activeProcess;
         Thread cleanup = new Thread(() -> {
+            String processGroup = readProcessGroup(groupFile);
+            // setsid writes its marker as the first command in the child session. A stop can
+            // arrive between ProcessBuilder.start() and that write, so wait briefly for it
+            // instead of killing only the su parent and leaking the chroot descendants.
+            long markerDeadline = System.nanoTime() + 2_000_000_000L;
+            while (processGroup == null && process != null && isRunning(process)
+                && System.nanoTime() < markerDeadline) {
+                try {
+                    Thread.sleep(50L);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+                processGroup = readProcessGroup(groupFile);
+            }
             try {
-                if (capturedGroup != null) terminateServerProcessGroup(capturedGroup);
+                if (processGroup != null) terminateServerProcessGroup(processGroup);
             } finally {
                 if (process != null && isRunning(process)) process.destroy();
                 if (activeProcess == process) activeProcess = null;
@@ -283,6 +305,15 @@ public final class LocalLinuxRuntimeService extends Service {
         }, "openchamber-server-process-cleanup");
         cleanup.setDaemon(true);
         cleanup.start();
+    }
+
+    private static String readProcessGroup(java.io.File groupFile) {
+        try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.FileReader(groupFile))) {
+            String value = reader.readLine();
+            return value != null && value.matches("[1-9][0-9]{0,8}") ? value : null;
+        } catch (IOException unavailable) {
+            return null;
+        }
     }
 
     private void terminateServerProcessGroup(String processGroup) {
@@ -439,8 +470,14 @@ public final class LocalLinuxRuntimeService extends Service {
 
     @Override
     public void onDestroy() {
-        boolean wasStopping = stopping;
-        stopping = true;
+        boolean wasStopping;
+        synchronized (processStartLock) {
+            wasStopping = stopping;
+            stopping = true;
+            if (activeProcess == null) {
+                LocalServerCredentialStore.processGroupFile(getApplicationContext()).delete();
+            }
+        }
         scheduleServerProcessGroupTermination();
         activeProcess = null;
         Thread launcher = launcherThread;
