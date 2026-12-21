@@ -225,6 +225,28 @@ describe('prepareAndStartLocalUbuntuServer', () => {
     );
   });
 
+  test('exports a diagnostic bundle when Chroot verification fails', async () => {
+    const { deps, calls } = createDependencies();
+    deps.verifyChroot = async () => ({
+      status: 'storage_mount_failed' as const,
+      exitCode: 84,
+      output: 'mount: permission denied',
+    });
+    deps.exportDiagnostics = async (component, status, exitCode, output) => {
+      calls.push(`exportDiagnostics:${component}:${status}:${exitCode}:${output}`);
+      return 'Download/OpenChamber/openchamber-runtime-diagnostics-chroot.zip';
+    };
+
+    const result = await prepareAndStartLocalUbuntuServer(deps);
+    expect(result.status).toBe('failed');
+    expect(result.error).toBe(
+      'ubuntu_chroot:storage_mount_failed; logs: Download/OpenChamber/openchamber-runtime-diagnostics-chroot.zip',
+    );
+    expect(calls).toContain(
+      'exportDiagnostics:chroot_verification:storage_mount_failed:84:mount: permission denied',
+    );
+  });
+
   test('does not start the server when Node/Bun/OpenChamber provisioning fails', async () => {
     const { calls, deps } = createDependencies();
     deps.provisionRuntime = async () => {
