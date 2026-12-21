@@ -119,6 +119,8 @@ height estimates.
   `NestedRow` draws its indent and lines. The turn's fold adds no depth: the
   rows it shows stay at the turn's indent, with no side line. Turn rows keep
   that wrapper at depth 0, so a live call joining a group is not remounted.
+  `lineKeys` names those enclosing folds from outside in, so clicking a line
+  closes the corresponding group or reply.
 - `keepEarlierReplies` folds nothing: replaced turns stay whole, with their
   wake rows.
 - A line is unread when its answer finished after `readVisitBaseline`, the view
