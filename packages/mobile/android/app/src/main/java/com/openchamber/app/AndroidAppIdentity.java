@@ -19,7 +19,35 @@ final class AndroidAppIdentity {
     }
 
     static int gid() {
-        return Process.myGid();
+        try (BufferedReader reader = new BufferedReader(new FileReader("/proc/self/status"))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (line.startsWith("Gid:")) return parseEffectiveGidLine(line);
+            }
+        } catch (IOException error) {
+            throw new IllegalStateException("Could not read the Android app group ID", error);
+        }
+        throw new IllegalStateException("Could not find the Android app group ID in /proc/self/status");
+    }
+
+    static int parseEffectiveGidLine(String procStatusLine) {
+        if (procStatusLine == null || !procStatusLine.startsWith("Gid:")) {
+            throw new IllegalArgumentException("Expected a Gid field from /proc/self/status");
+        }
+        String raw = procStatusLine.substring("Gid:".length()).trim();
+        String[] values = raw.isEmpty() ? new String[0] : raw.split("\\s+");
+        if (values.length < 2) {
+            throw new IllegalArgumentException("The Gid field does not contain an effective group ID");
+        }
+        try {
+            long parsed = Long.parseLong(values[1]);
+            if (parsed < 0 || parsed > Integer.MAX_VALUE) {
+                throw new NumberFormatException("GID is outside the supported integer range");
+            }
+            return (int) parsed;
+        } catch (NumberFormatException error) {
+            throw new IllegalArgumentException("The effective GID is not a valid integer", error);
+        }
     }
 
     static List<Integer> supplementaryGroups() throws IOException {
