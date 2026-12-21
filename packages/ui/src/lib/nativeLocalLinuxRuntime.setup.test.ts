@@ -58,7 +58,7 @@ const createDependencies = () => {
       inspectRoot: async () => { calls.push('inspectRoot'); return { suAvailable: true, status: 'not_requested' as const }; },
       requestRoot: async () => { calls.push('requestRoot'); return readyProbe; },
       inspectStorage: async () => { calls.push('inspectStorage'); return readyStorage; },
-      requestStorage: async () => { calls.push('requestStorage'); return { status: 'settings_opened' as const }; },
+      requestStorage: async () => { calls.push('requestStorage'); return 'settings_opened' as const; },
       installRootfs: async () => { calls.push('installRootfs'); return readyInstall; },
       verifyChroot: async () => { calls.push('verifyChroot'); return readyVerify; },
       provisionRuntime: async () => { calls.push('provisionRuntime'); return readyProvision; },
@@ -173,7 +173,7 @@ describe('prepareAndStartLocalUbuntuServer', () => {
     };
     deps.requestStorage = async () => {
       calls.push('requestStorage');
-      return { status: 'settings_opened' as const };
+      return 'settings_opened' as const;
     };
 
     const result = await prepareAndStartLocalUbuntuServer(deps);
