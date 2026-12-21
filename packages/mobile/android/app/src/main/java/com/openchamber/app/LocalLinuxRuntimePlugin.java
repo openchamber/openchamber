@@ -24,6 +24,22 @@ public class LocalLinuxRuntimePlugin extends Plugin {
         return thread;
     });
 
+    private void publishRuntimeProgress(
+        String phase,
+        String artifact,
+        long downloadedBytes,
+        long totalBytes,
+        long bytesPerSecond
+    ) {
+        JSObject event = new JSObject();
+        event.put("phase", phase);
+        event.put("artifact", artifact == null ? "" : artifact);
+        event.put("downloadedBytes", downloadedBytes);
+        event.put("totalBytes", totalBytes);
+        event.put("bytesPerSecond", bytesPerSecond);
+        notifyListeners("runtimeProgress", event);
+    }
+
     /** Reads only whether a su executable is present. This method never starts su or requests Root. */
     @PluginMethod
     public void inspectRoot(PluginCall call) {
@@ -211,13 +227,15 @@ public class LocalLinuxRuntimePlugin extends Plugin {
         WORKER.execute(() -> {
             UbuntuRootfsInstaller.Result install = UbuntuRootfsInstaller.install(
                 appContext,
-                busyboxPath
+                busyboxPath,
+                this::publishRuntimeProgress
             );
             JSObject result = new JSObject();
             result.put("status", installStatusName(install.status));
             result.put("version", UbuntuRootfsInstaller.VERSION);
             result.put("rootfsPath", install.rootfsPath);
             result.put("downloadedBytes", install.downloadedBytes);
+            result.put("error", install.error);
             if ((install.status == UbuntuRootfsInstaller.Status.READY
                 || install.status == UbuntuRootfsInstaller.Status.ALREADY_READY)
                 && install.rootfsPath != null) {
@@ -262,7 +280,8 @@ public class LocalLinuxRuntimePlugin extends Plugin {
                 return;
             }
             UbuntuRuntimeProvisioner.Result provision = UbuntuRuntimeProvisioner.install(
-                appContext, busyboxPath, appUid, appGid, supplementaryGroups
+                appContext, busyboxPath, appUid, appGid, supplementaryGroups,
+                this::publishRuntimeProgress
             );
             String status = provisionStatusName(provision.status);
             RuntimeDiagnostics.ExportResult diagnostics = null;
