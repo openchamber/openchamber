@@ -241,3 +241,43 @@ test('a machine worktree is named like a local one, with the machine only as a m
     useSessionDisplayStore.setState({ worktreeNameByBranch: originalNameByBranch });
   }
 });
+
+test('a local expandable worktree with alwaysShowActions keeps its worktree mark between the chevron and lead avatar', async () => {
+  const leadSession: SessionGroup['sessions'][number] = {
+    session: {
+      id: 'ses_lead', projectID: 'project-a', title: 'Fix focus ring', directory: WORKTREE, cost: 0,
+      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      time: { created: 1, updated: 1 },
+      metadata: { openchamber: { lead: { at: 1_700_000_000_000, avatar: { icon: 'bear', color: 'type' } } } },
+    },
+    children: [],
+    worktree: null,
+  };
+  await act(async () => root.render(
+    <I18nProvider>
+      <WorktreeWorkRow
+        group={group([leadSession])}
+        groupKey="project-a:worktree:feature-login"
+        projectId="project-a"
+        depth={0}
+        detailed={false}
+        mixed={false}
+        inPinnedZone={false}
+        collapsed
+        empty={false}
+        alwaysShowActions
+        mobileVariant={false}
+        onToggle={noop}
+        setSessionSwitcherOpen={noop}
+      />
+    </I18nProvider>,
+  ));
+  const chevron = host.querySelector('[role="button"][aria-expanded]');
+  const worktreeMark = host.querySelector('[aria-label="Worktree"]');
+  const leadMark = host.querySelector('[aria-label="Lead"]');
+  expect(chevron).not.toBeNull();
+  expect(worktreeMark).not.toBeNull();
+  expect(leadMark).not.toBeNull();
+  expect(chevron?.compareDocumentPosition(worktreeMark ?? host) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(worktreeMark?.compareDocumentPosition(leadMark ?? host) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+});

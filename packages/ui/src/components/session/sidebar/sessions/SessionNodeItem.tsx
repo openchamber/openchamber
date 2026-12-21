@@ -30,7 +30,7 @@ import { isPinnedZoneRowKey, sessionExpansionKey } from '../sessionSidebarRowMod
 import { formatSessionCompactDateLabel, formatSessionDateLabel } from '../utils';
 import { DirectoryActionIndicator } from './DirectoryActionIndicator';
 import { GuestRowMarks } from './GuestRowMarks';
-import { SessionLeadSlot, SessionLeadToggle, SessionTreeChevron } from './SessionRowChevrons';
+import { SessionLeadSlot, SessionLeadToggle, SessionSlotWithChevron, SessionTreeChevron } from './SessionRowChevrons';
 import { SessionRowActions } from './SessionRowActions';
 import { SessionRowPrBadge } from './SessionRowPrBadge';
 import { SessionRowRename } from './SessionRowRename';
@@ -253,7 +253,17 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
   const sessionCompactUpdatedLabel = formatSessionCompactDateLabel(sessionTimestamp);
   const goalMark = sessionGoal ? <SessionGoalMark goal={sessionGoal} /> : null;
   const leadAvatar = getLeadAvatar(session);
-  const placeBesideLead = placeMark && !isTwoLineRow && (leadAvatar || hasChildren) ? <RowPlaceSlot mark={placeMark} /> : null;
+  const placeMarkSlot = placeMark ? <RowPlaceSlot mark={placeMark} /> : null;
+  const persistentLeadParent = alwaysShowActions && hasChildren && Boolean(placeMarkSlot && leadAvatar);
+  const placeBesideLead = !isTwoLineRow
+    ? leadAvatar && placeMarkSlot
+      ? persistentLeadParent
+        ? <>{placeMarkSlot}<SessionLeadSlot sessionId={session.id} avatar={leadAvatar} chevron={null} alwaysShowActions={alwaysShowActions} /></>
+        : <SessionLeadSlot sessionId={session.id} avatar={leadAvatar} chevron={null} alwaysShowActions={alwaysShowActions} />
+      : !leadAvatar && hasChildren
+        ? placeMarkSlot
+        : null
+    : null;
 
   if (isEditing) {
     return (
@@ -296,9 +306,13 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
     : null;
   const treeSlot = isTwoLineRow
     ? null
-    : leadAvatar
-      ? <SessionLeadSlot sessionId={session.id} avatar={leadAvatar} chevron={treeChevron} alwaysShowActions={alwaysShowActions} />
-      : treeChevron ?? (placeMark ? <RowPlaceSlot mark={placeMark} /> : <span aria-hidden className="h-3.5 w-3.5 flex-shrink-0" />);
+    : persistentLeadParent
+      ? treeChevron
+      : placeMarkSlot && leadAvatar
+        ? <SessionSlotWithChevron mark={placeMarkSlot} chevron={treeChevron} alwaysShowActions={alwaysShowActions} />
+        : leadAvatar
+          ? <SessionLeadSlot sessionId={session.id} avatar={leadAvatar} chevron={treeChevron} alwaysShowActions={alwaysShowActions} />
+          : treeChevron ?? placeMarkSlot ?? <span aria-hidden className="h-3.5 w-3.5 flex-shrink-0" />;
 
   const streamingIndicator = isZombie
     ? <Icon name="error-warning" className="h-4 w-4 text-status-warning" />

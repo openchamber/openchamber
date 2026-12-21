@@ -56,7 +56,7 @@ export function SessionDraftRow({ draft, depth, detailed: detailedRequested, mix
       <div className={cn('flex w-full min-w-0 flex-1 items-center gap-1.5', detailed && 'h-5')}>
       {detailed ? null : (
         <span className="inline-flex size-3.5 flex-shrink-0 items-center justify-center text-muted-foreground">
-          <Icon name="edit" className="h-3 w-3" />
+          <Icon name="edit" className="h-3.5 w-3.5" />
         </span>
       )}
       <div

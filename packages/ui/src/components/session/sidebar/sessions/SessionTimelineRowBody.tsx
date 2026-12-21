@@ -96,7 +96,7 @@ export const TimelineProjectName: React.FC<{ project: TimelineRowProject; fallba
 export const RowPlaceSlot: React.FC<{ mark: RowPlaceMark }> = ({ mark }) => (
   <RowMarkTooltip label={mark.label}>
     <span className="inline-flex h-3.5 w-3.5 flex-shrink-0 items-center justify-center">
-      <Icon name={rowPlaceIcon(mark.place)} className="h-3 w-3 text-muted-foreground" aria-hidden={false} role="img" aria-label={mark.label} />
+      <Icon name={rowPlaceIcon(mark.place)} className="h-3.5 w-3.5 text-muted-foreground" aria-hidden={false} role="img" aria-label={mark.label} />
     </span>
   </RowMarkTooltip>
 );
@@ -164,7 +164,7 @@ export const SessionTimelineRowBody: React.FC<Props> = ({
     </span>
   ) : leadIcon;
   const titleLine = (
-    <div dir="auto" className={cn('oc-ui-start-align min-w-0 flex-1 truncate typography-ui-label font-normal', titleMark && !compact && '[--oc-actions-inset:1rem]', actionsMaskClass, titleClassName)}>{title}</div>
+    <div dir="auto" className={cn('oc-ui-start-align min-w-0 flex-1 truncate typography-ui-label font-normal', titleMark && !compact && '[--oc-actions-inset:1.25rem]', actionsMaskClass, titleClassName)}>{title}</div>
   );
   if (compact) {
     return <div className={cn('@container relative flex w-full min-w-0 items-center gap-1', actionsReserveClass)}>
@@ -175,8 +175,8 @@ export const SessionTimelineRowBody: React.FC<Props> = ({
   }
   const secondLine = Boolean(leadToggle || leadIcon || branchLine || goal || zombieIndicator || prBadge || badges);
   return <div className="flex w-full min-w-0 flex-col gap-px">
-    <div className={cn('@container relative flex h-5 w-full min-w-0 items-center gap-1', actionsReserveClass)}>
-      {titleMark ? <span className="inline-flex size-3 flex-shrink-0 items-center justify-center">{titleMark}</span> : null}
+    <div className={cn('@container relative flex h-5 w-full min-w-0 items-center gap-1.5', actionsReserveClass)}>
+      {titleMark ? <span className="inline-flex size-3.5 flex-shrink-0 items-center justify-center">{titleMark}</span> : null}
       {titleLine}
       {meta(!secondLine, true)}
     </div>

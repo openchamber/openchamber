@@ -122,8 +122,13 @@ design within it; the budget only tells you when a zone has grown loud.
   not lines.
 - **One icon size per row.** Glyphs that sit side by side share a size: 16px
   in the desktop composer footer, 17px on the context rail, 13px in message
-  footers, 12px for sidebar row marks. A provider logo may take a pixel more,
-  because logos fill less of their box.
+  footers, 14px for one-line sidebar leading icons (and line 1 lead marks in
+  detailed rows), and 12px for secondary sidebar row marks and line 2 metadata.
+  A provider logo may take a pixel more, because logos fill less of their box.
+  Solid filled marks (such as lead avatars) read heavier than hollow 2px line
+  icons (`server`, `worktree`, `instance`, `edit`) at the same pixel box; keep
+  row marks on one box size per line rather than drifting sizes between sibling
+  row components.
 - **A shortcut shows where its action lives.** An action with a keyboard
   shortcut shows it, formatted as the Keyboard Shortcuts dialog writes it
   (`formatShortcutForDisplay(getEffectiveShortcutCombo(id, overrides))`, so

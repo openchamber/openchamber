@@ -455,8 +455,8 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
     </form>
   ) : (<>
     {workLead ? (
-      <span className="inline-flex size-3 flex-shrink-0 items-center justify-center">
-        <LeadAvatarIcon sessionId={workLead.session.id} avatar={workLead.avatar} className="size-3" role="img" aria-hidden={false} aria-label={t('sessions.sidebar.session.leadMark')} />
+      <span className="inline-flex size-3.5 flex-shrink-0 items-center justify-center">
+        <LeadAvatarIcon sessionId={workLead.session.id} avatar={workLead.avatar} className="size-3.5" role="img" aria-hidden={false} aria-label={t('sessions.sidebar.session.leadMark')} />
       </span>
     ) : null}
     <span
@@ -464,7 +464,7 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
       className={cn(
         'oc-ui-start-align min-w-0 flex-1 truncate',
         'typography-ui-label',
-        workLead && '[--oc-actions-inset:1rem]',
+        workLead && '[--oc-actions-inset:1.25rem]',
         selected
           ? 'text-interactive-selection-foreground'
           : activityState === 'unread' || activityState === 'permission' || activityState === 'form'
@@ -495,13 +495,13 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
         <div className={cn('flex w-full min-w-0 flex-1 items-center gap-1.5', detailed && 'h-5')}>
         {detailed ? null : slot}
         {!detailed && markedMachine && expandable && alwaysShowActions ? <span className="inline-flex size-3.5 flex-shrink-0 items-center justify-center">{machineMark('h-3.5 w-3.5')}</span> : null}
-        {!detailed && markedMachine ? <span className="inline-flex size-3.5 flex-shrink-0 items-center justify-center">{workMark('h-3.5 w-3.5')}</span> : null}
+        {!detailed && (markedMachine || (expandable && alwaysShowActions)) ? <span className="inline-flex size-3.5 flex-shrink-0 items-center justify-center">{workMark('h-3.5 w-3.5')}</span> : null}
         <Tooltip>
           <TooltipTrigger asChild closeDelay={SIDEBAR_REF_TOOLTIP_CLOSE_DELAY_MS}>
             <div
               role="button"
               tabIndex={0}
-              className={cn('@container relative flex h-5 min-w-0 flex-1 items-center gap-1 focus-visible:outline-none', actionsReserve)}
+              className={cn('@container relative flex h-5 min-w-0 flex-1 items-center gap-1.5 focus-visible:outline-none', actionsReserve)}
               aria-label={t('sessions.sidebar.work.openAria', { label })}
               onClick={openWork}
               onDoubleClick={(event) => {

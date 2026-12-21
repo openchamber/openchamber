@@ -315,3 +315,32 @@ test('a parent row of a session on another machine keeps its chevron and carries
   expect(mark?.closest('[data-session-row-main]')).toBeNull();
 });
 
+test('a one-line lead session on another machine places the machine mark before the lead avatar and the title', async () => {
+  const props = rowProps({
+    renderContext: 'mixed-compact',
+    secondaryMeta: { projectLabel: 'mh-proj', machineName: 'island-sideboard', place: 'machine' },
+  }, '/nodes/f0f00f5875a1/home/exedev/mh-proj');
+  const leadSession = {
+    ...props.node.session,
+    metadata: { openchamber: { lead: { at: 1_700_000_000_000, avatar: { icon: 'antlers', color: 'string' } } } },
+  };
+  const child = { ...props.node.session, id: 'ses_child', parentID: 'ses_row', title: 'Review' };
+
+  for (const children of [[], [{ session: child, children: [], worktree: null }]]) {
+    await render({ ...props, node: { ...props.node, session: leadSession, children }, nodeStructureKey: `children:${children.length}` });
+    const machine = host.querySelector('[aria-label="Machine: island-sideboard"]');
+    const lead = host.querySelector('[aria-label="Lead"]');
+    const title = host.querySelector('.oc-title-rest');
+    expect(machine).not.toBeNull();
+    expect(lead).not.toBeNull();
+    expect(title).not.toBeNull();
+    expect(machine?.compareDocumentPosition(lead ?? host) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(lead?.compareDocumentPosition(title ?? host) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    if (children.length > 0) {
+      const chevron = host.querySelector('[role="button"][aria-expanded]');
+      expect(chevron).not.toBeNull();
+      expect(chevron?.compareDocumentPosition(lead ?? host) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    }
+  }
+});
+
