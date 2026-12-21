@@ -11,4 +11,8 @@ final class LocalServerLifecyclePolicy {
     static boolean shouldLaunchProcess(boolean stopping) {
         return !stopping;
     }
+
+    static boolean isServerProcessActive(String currentState, boolean processAlive) {
+        return "running".equals(currentState) && processAlive;
+    }
 }
