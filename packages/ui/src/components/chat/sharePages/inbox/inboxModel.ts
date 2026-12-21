@@ -25,7 +25,7 @@ const sectionOf = (status: InboxStatus): InboxSection => (
   NEEDS_YOU.has(status) ? 'needsYou' : status === 'waiting' ? 'waiting' : 'recent'
 );
 
-export function receivedInboxStatus(page: ReceivedPageItem, now: number): InboxStatus {
+function receivedInboxStatus(page: ReceivedPageItem, now: number): InboxStatus {
   if (page.answer) return 'answerSent';
   switch (page.status) {
     case 'locked': return 'locked';
@@ -44,7 +44,7 @@ const waitsForAnswer = (recipient: SentPageRecipient) => (
   recipient.answeredAt === null && (recipient.status === 'open' || recipient.status === 'preparing')
 );
 
-export function sentInboxStatus(page: SentPageItem): InboxStatus {
+function sentInboxStatus(page: SentPageItem): InboxStatus {
   const { recipients } = page;
   const any = (test: (recipient: SentPageRecipient) => boolean) => recipients.some(test);
   if (any((recipient) => recipient.status === 'draft')) return 'draft';
@@ -87,7 +87,7 @@ export function inboxPeople(entry: InboxEntry): string[] {
 
 const normalized = (text: string) => text.toLocaleLowerCase().normalize('NFKD');
 
-export function matchesInboxQuery(entry: InboxEntry, query: string, sessionTitle: (sessionId: string) => string | null): boolean {
+function matchesInboxQuery(entry: InboxEntry, query: string, sessionTitle: (sessionId: string) => string | null): boolean {
   const words = normalized(query).split(/\s+/).filter(Boolean);
   if (words.length === 0) return true;
   const haystack = [entry.title, ...inboxPeople(entry)];

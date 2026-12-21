@@ -26,7 +26,7 @@ const TouchCard: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <div className="flex flex-col rounded-xl bg-foreground/[0.03] py-0.5">{children}</div>
 );
 
-export const WorkStatusCard: React.FC<{
+const WorkStatusCard: React.FC<{
   label: string;
   sectionId?: string;
   hold?: boolean;

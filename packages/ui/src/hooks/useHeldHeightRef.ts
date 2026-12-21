@@ -1,7 +1,7 @@
 import React from 'react';
 import { afterDelay } from '@/lib/timing/afterDelay';
 
-export const HOLD_LIMIT_MS = 1000;
+const HOLD_LIMIT_MS = 1000;
 
 type Held = { element: HTMLElement | null; last: number | null; holding: boolean; observer: ResizeObserver | null };
 
