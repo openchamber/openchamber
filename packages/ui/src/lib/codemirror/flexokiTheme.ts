@@ -130,6 +130,11 @@ export function createFlexokiCodeMirrorTheme(
     },
     '.cm-activeLine': {
       backgroundColor: `color-mix(in srgb, ${theme.colors.syntax.base.foreground} 5%, transparent)`,
+      boxShadow: `inset 2px 0 0 ${theme.colors.interactive.cursor}`,
+    },
+    '.cm-activeLine.oc-cm-selected-line': {
+      backgroundColor: 'var(--interactive-selection)',
+      color: 'var(--interactive-selection-foreground)',
     },
     '.cm-panels': {
       backgroundColor: 'transparent',

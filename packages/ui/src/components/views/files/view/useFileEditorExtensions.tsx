@@ -2,7 +2,7 @@ import React from 'react';
 import { toast } from '@/components/ui';
 import { syncVimMappings } from '@/lib/codemirror/vimModeExtension';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
-import { EditorView } from '@codemirror/view';
+import { EditorView, highlightActiveLine, highlightActiveLineGutter } from '@codemirror/view';
 import { useUIStore, normalizeContextPanelDirectoryKey } from '@/stores/useUIStore';
 import { useGitStore, useEffectiveGitDirectory } from '@/stores/useGitStore';
 import { useI18n } from '@/lib/i18n';
@@ -207,6 +207,8 @@ export function useFileEditorExtensions({ editor, fileComments, fileLanguage, mo
         close: t('filesView.editor.gitHunk.close'),
       }),
       highlightSelectionMatches({ highlightWordAroundCursor: true, minSelectionLength: 2 }),
+      highlightActiveLine(),
+      highlightActiveLineGutter(),
       pinPreviewOnEditExtension,
       bracketAids(),
       indentGuides(),
