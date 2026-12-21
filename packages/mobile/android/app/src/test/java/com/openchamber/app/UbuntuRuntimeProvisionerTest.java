@@ -131,4 +131,40 @@ public class UbuntuRuntimeProvisionerTest {
         assertTrue(verifyPathPosition > aptPosition && verifyPathPosition < nodeVerifyPosition);
     }
 
+
+    @Test
+    public void clearsAndroidHostEnvironmentBeforeEveryUbuntuChrootStage() {
+        String script = UbuntuRuntimeProvisioner.buildProvisionScript(
+            "/data/adb/ksu/bin/busybox",
+            "/data/user/0/com.openchamber.app/files/local-linux/rootfs",
+            "/data/user/0/com.openchamber.app/files/openchamber-workspace",
+            "/storage/emulated/0",
+            "/data/user/0/com.openchamber.app/cache/node.tar.xz",
+            "/data/user/0/com.openchamber.app/cache/bun.zip",
+            10234,
+            10234,
+            Arrays.asList(1015, 1028),
+            Arrays.asList("192.0.2.53")
+        );
+
+        String cleanRootEnvironment =
+            "\\\"$BB\\\" chroot \\\"$ROOTFS\\\" /usr/bin/env -i "
+            + "HOME=/root USER=root LOGNAME=root SHELL=/bin/sh TERM=dumb "
+            + "LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR=/tmp TMP=/tmp TEMP=/tmp PATH=";
+        assertEquals(3, countOccurrences(script, cleanRootEnvironment));
+        assertTrue(script.contains("setpriv --reuid 10234 --regid 10234"));
+        assertTrue(script.contains("USER=openchamber LOGNAME=openchamber"));
+        assertTrue(script.contains("TMPDIR=/tmp TMP=/tmp TEMP=/tmp"));
+    }
+
+    private static int countOccurrences(String value, String needle) {
+        int count = 0;
+        int offset = 0;
+        while ((offset = value.indexOf(needle, offset)) >= 0) {
+            count++;
+            offset += needle.length();
+        }
+        return count;
+    }
+
 }
