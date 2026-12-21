@@ -1,6 +1,23 @@
 /** The Mobile app section of Settings > General in the native phone app, merged into each locale's settings dictionary. */
+/** English fallback for local runtime onboarding; locale-specific entries override these values below. */
+const localRuntimeFallback = {
+  'mobile.connect.localRuntime.title': 'Run on this phone',
+  'mobile.connect.localRuntime.description': 'Requires Root and permission to access phone storage. First use installs Ubuntu and the local server.',
+  'mobile.connect.localRuntime.stage.checkingRoot': 'Checking Root and mount capabilities…',
+  'mobile.connect.localRuntime.stage.checkingStorage': 'Checking phone storage access…',
+  'mobile.connect.localRuntime.stage.requestingStorage': 'Opening phone storage permission settings…',
+  'mobile.connect.localRuntime.stage.installingUbuntu': 'Installing Ubuntu 24.04…',
+  'mobile.connect.localRuntime.stage.verifyingChroot': 'Verifying Chroot and phone storage mounts…',
+  'mobile.connect.localRuntime.stage.installingRuntime': 'Installing Node.js, Bun and OpenChamber…',
+  'mobile.connect.localRuntime.stage.startingServer': 'Starting the local server…',
+  'mobile.connect.localRuntime.starting': 'Starting local server…',
+  'mobile.connect.localRuntime.failed': 'Local server could not start: {reason}',
+  'mobile.connect.localRuntime.permissionRequired': 'Allow OpenChamber to access phone storage in Android Settings, then tap again.',
+} as const;
+
 export const mobileAppSettingsI18n = {
   en: {
+    ...localRuntimeFallback,
     'settings.layout.general.mobileApp.title': 'Mobile app',
     'settings.mobileApp.keepScreenAwake.label': 'Keep screen awake',
     'settings.mobileApp.keepScreenAwake.info': '"While working" keeps the screen on while the open session or one of its subagents runs. Applies on this device only.',
@@ -21,6 +38,7 @@ export const mobileAppSettingsI18n = {
     'mobile.connect.localRuntime.permissionRequired': 'Allow OpenChamber to access phone storage in Android Settings, then tap again.',
   },
   nl: {
+    ...localRuntimeFallback,
     'settings.layout.general.mobileApp.title': 'Mobiele app',
     'settings.mobileApp.keepScreenAwake.label': 'Scherm aan houden',
     'settings.mobileApp.keepScreenAwake.info': 'Met "Tijdens werk" blijft het scherm aan zolang de geopende sessie of een van haar subagents draait. Geldt alleen voor dit apparaat.',
@@ -29,6 +47,7 @@ export const mobileAppSettingsI18n = {
     'settings.mobileApp.keepScreenAwake.option.always': 'Altijd',
   },
   de: {
+    ...localRuntimeFallback,
     'settings.layout.general.mobileApp.title': 'Mobile App',
     'settings.mobileApp.keepScreenAwake.label': 'Bildschirm eingeschaltet lassen',
     'settings.mobileApp.keepScreenAwake.info': 'Mit "Während der Arbeit" bleibt der Bildschirm an, solange die geöffnete Sitzung oder einer ihrer Subagenten läuft. Gilt nur auf diesem Gerät.',
@@ -37,6 +56,7 @@ export const mobileAppSettingsI18n = {
     'settings.mobileApp.keepScreenAwake.option.always': 'Immer',
   },
   fr: {
+    ...localRuntimeFallback,
     'settings.layout.general.mobileApp.title': 'Application mobile',
     'settings.mobileApp.keepScreenAwake.label': "Garder l'écran allumé",
     'settings.mobileApp.keepScreenAwake.info': "Avec \"Pendant le travail\", l'écran reste allumé tant que la session ouverte ou l'un de ses sous-agents s'exécute. Uniquement sur cet appareil.",
@@ -45,6 +65,7 @@ export const mobileAppSettingsI18n = {
     'settings.mobileApp.keepScreenAwake.option.always': 'Toujours',
   },
   es: {
+    ...localRuntimeFallback,
     'settings.layout.general.mobileApp.title': 'App móvil',
     'settings.mobileApp.keepScreenAwake.label': 'Mantener la pantalla encendida',
     'settings.mobileApp.keepScreenAwake.info': 'Con "Mientras trabaja", la pantalla sigue encendida mientras se ejecuta la sesión abierta o uno de sus subagentes. Solo se aplica en este dispositivo.',
@@ -53,6 +74,7 @@ export const mobileAppSettingsI18n = {
     'settings.mobileApp.keepScreenAwake.option.always': 'Siempre',
   },
   ja: {
+    ...localRuntimeFallback,
     'settings.layout.general.mobileApp.title': 'モバイルアプリ',
     'settings.mobileApp.keepScreenAwake.label': '画面をオンのままにする',
     'settings.mobileApp.keepScreenAwake.info': '「作業中」では、開いているセッションまたはそのサブエージェントの実行中は画面がオンのままになります。このデバイスにのみ適用されます。',
@@ -61,6 +83,7 @@ export const mobileAppSettingsI18n = {
     'settings.mobileApp.keepScreenAwake.option.always': '常に',
   },
   ko: {
+    ...localRuntimeFallback,
     'settings.layout.general.mobileApp.title': '모바일 앱',
     'settings.mobileApp.keepScreenAwake.label': '화면 켜짐 유지',
     'settings.mobileApp.keepScreenAwake.info': '"작업 중"을 선택하면 열려 있는 세션이나 그 보조 에이전트가 실행되는 동안 화면이 켜진 상태로 유지됩니다. 이 기기에만 적용됩니다.',
@@ -69,6 +92,7 @@ export const mobileAppSettingsI18n = {
     'settings.mobileApp.keepScreenAwake.option.always': '항상',
   },
   pl: {
+    ...localRuntimeFallback,
     'settings.layout.general.mobileApp.title': 'Aplikacja mobilna',
     'settings.mobileApp.keepScreenAwake.label': 'Nie wygaszaj ekranu',
     'settings.mobileApp.keepScreenAwake.info': 'W trybie "Podczas pracy" ekran pozostaje włączony, gdy działa otwarta sesja lub jeden z jej podagentów. Dotyczy tylko tego urządzenia.',
@@ -77,6 +101,7 @@ export const mobileAppSettingsI18n = {
     'settings.mobileApp.keepScreenAwake.option.always': 'Zawsze',
   },
   'pt-BR': {
+    ...localRuntimeFallback,
     'settings.layout.general.mobileApp.title': 'App para celular',
     'settings.mobileApp.keepScreenAwake.label': 'Manter a tela ligada',
     'settings.mobileApp.keepScreenAwake.info': 'Com "Durante o trabalho", a tela fica ligada enquanto a sessão aberta ou um de seus subagentes estiver em execução. Aplica-se apenas a este dispositivo.',
@@ -85,6 +110,7 @@ export const mobileAppSettingsI18n = {
     'settings.mobileApp.keepScreenAwake.option.always': 'Sempre',
   },
   uk: {
+    ...localRuntimeFallback,
     'settings.layout.general.mobileApp.title': 'Мобільний застосунок',
     'settings.mobileApp.keepScreenAwake.label': 'Не вимикати екран',
     'settings.mobileApp.keepScreenAwake.info': 'У режимі "Під час роботи" екран не гасне, поки працює відкрита сесія або один з її субагентів. Лише на цьому пристрої.',
@@ -93,6 +119,7 @@ export const mobileAppSettingsI18n = {
     'settings.mobileApp.keepScreenAwake.option.always': 'Завжди',
   },
   'zh-CN': {
+    ...localRuntimeFallback,
     'settings.layout.general.mobileApp.title': '移动应用',
     'settings.mobileApp.keepScreenAwake.label': '保持屏幕常亮',
     'settings.mobileApp.keepScreenAwake.info': '选择"工作时"后，打开的会话或其子智能体运行期间屏幕保持常亮。仅在此设备上生效。',
@@ -113,6 +140,7 @@ export const mobileAppSettingsI18n = {
     'mobile.connect.localRuntime.permissionRequired': '请在 Android 设置中允许 OpenChamber 访问手机存储，然后再次点击。',
   },
   'zh-TW': {
+    ...localRuntimeFallback,
     'settings.layout.general.mobileApp.title': '行動應用程式',
     'settings.mobileApp.keepScreenAwake.label': '保持螢幕常亮',
     'settings.mobileApp.keepScreenAwake.info': '選擇「工作時」後，開啟的工作階段或其子代理執行期間螢幕保持常亮。僅在此裝置上生效。',
@@ -133,6 +161,7 @@ export const mobileAppSettingsI18n = {
     'mobile.connect.localRuntime.permissionRequired': '請在 Android 設定中允許 OpenChamber 存取手機儲存空間，然後再次點擊。',
   },
   tr: {
+    ...localRuntimeFallback,
     'settings.layout.general.mobileApp.title': 'Mobil uygulama',
     'settings.mobileApp.keepScreenAwake.label': 'Ekranı açık tut',
     'settings.mobileApp.keepScreenAwake.info': '"Çalışırken" seçildiğinde açık oturum veya alt agent\'larından biri çalıştığı sürece ekran açık kalır. Yalnızca bu cihazda geçerlidir.',
@@ -141,6 +170,7 @@ export const mobileAppSettingsI18n = {
     'settings.mobileApp.keepScreenAwake.option.always': 'Her zaman',
   },
   ar: {
+    ...localRuntimeFallback,
     'settings.layout.general.mobileApp.title': 'تطبيق الجوال',
     'settings.mobileApp.keepScreenAwake.label': 'إبقاء الشاشة مضاءة',
     'settings.mobileApp.keepScreenAwake.info': 'مع «أثناء العمل» تبقى الشاشة مضاءة ما دامت الجلسة المفتوحة أو أحد وكلائها الفرعيين قيد التشغيل. ينطبق على هذا الجهاز فقط.',
@@ -149,6 +179,7 @@ export const mobileAppSettingsI18n = {
     'settings.mobileApp.keepScreenAwake.option.always': 'دائمًا',
   },
   he: {
+    ...localRuntimeFallback,
     'settings.layout.general.mobileApp.title': 'אפליקציה לנייד',
     'settings.mobileApp.keepScreenAwake.label': 'השאר את המסך דולק',
     'settings.mobileApp.keepScreenAwake.info': 'באפשרות "בזמן עבודה" המסך נשאר דולק כל עוד הסשן הפתוח או אחד מסוכני המשנה שלו פועלים. חל על המכשיר הזה בלבד.',
@@ -157,6 +188,7 @@ export const mobileAppSettingsI18n = {
     'settings.mobileApp.keepScreenAwake.option.always': 'תמיד',
   },
   it: {
+    ...localRuntimeFallback,
     'settings.layout.general.mobileApp.title': 'App mobile',
     'settings.mobileApp.keepScreenAwake.label': 'Mantieni lo schermo attivo',
     'settings.mobileApp.keepScreenAwake.info': '"Mentre lavora" mantiene lo schermo acceso mentre la sessione aperta o uno dei suoi subagent è in esecuzione. Vale solo su questo dispositivo.',
@@ -165,6 +197,7 @@ export const mobileAppSettingsI18n = {
     'settings.mobileApp.keepScreenAwake.option.always': 'Sempre',
   },
   gl: {
+    ...localRuntimeFallback,
     "settings.layout.general.mobileApp.title": "App móbil",
     "settings.mobileApp.keepScreenAwake.label": "Manter a pantalla acesa",
     "settings.mobileApp.keepScreenAwake.info": "Con \"Mentres traballa\", a pantalla segue acesa mentres se executa a sesión aberta ou un dos seus subaxentes. Só se aplica neste dispositivo.",
