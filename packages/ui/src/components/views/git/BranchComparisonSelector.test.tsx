@@ -40,7 +40,7 @@ const checkBranchSelection = async (mobile: boolean, tablet = false) => {
     const [base, setBase] = useState<string | null>(null);
     return <BranchComparisonSelector
       mobile={mobile}
-      branches={['feature', 'main', 'parent', 'remotes/origin/main']}
+      branches={['feature', 'main', 'parent', 'remotes/origin/feature', 'remotes/origin/main']}
       currentBranch="feature"
       base={base}
       onSelect={(ref) => { choices.push(ref); setBase(ref); }}
@@ -68,6 +68,7 @@ const checkBranchSelection = async (mobile: boolean, tablet = false) => {
       if (!tablet) expect(document.activeElement).not.toBe(document.querySelector('input'));
     }
     expect(document.querySelector('[data-value="refs/heads/feature"]')).toBeNull();
+    expect(document.querySelector('[data-value="refs/remotes/origin/feature"]')).not.toBeNull();
     await press('ArrowDown');
     const afterDown = selectedRef();
     expect(afterDown).toBe('refs/heads/parent');

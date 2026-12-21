@@ -150,18 +150,21 @@ export const resolveBranchComparisonBase = (candidates: {
   pullRequest: string | null;
   createdFrom: string | null;
   defaultBranch: string | null;
-}, options: Parameters<typeof qualifyBaseRef>[1] & { headBranch: string }): { ref: string; source: BranchComparisonBaseSource } | null => {
+}, options: Parameters<typeof qualifyBaseRef>[1] & { headBranch: string; allowChosenHeadRemoteCopy?: boolean }): { ref: string; source: BranchComparisonBaseSource } | null => {
   const order: Array<[BranchComparisonBaseSource, string | null]> = [
     ['chosen', candidates.chosen],
     ['pull-request', candidates.pullRequest],
     ['created-from', candidates.createdFrom],
     ['default', candidates.defaultBranch],
   ];
+  const headRef = `refs/heads/${options.headBranch}`;
+  const headRemoteRef = options.primaryRemote ? `${options.primaryRemote}/${options.headBranch}` : null;
+  const allowChosenHeadRemoteCopy = options.allowChosenHeadRemoteCopy !== false;
   for (const [source, candidate] of order) {
     const ref = qualifyBaseRef(candidate, options);
-    if (!ref) continue;
-    const branch = ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : ref.slice(`${options.primaryRemote}/`.length);
-    if (branch !== options.headBranch) return { ref, source };
+    if (!ref || ref === headRef) continue;
+    if (ref === headRemoteRef && (source !== 'chosen' || !allowChosenHeadRemoteCopy)) continue;
+    return { ref, source };
   }
   return null;
 };

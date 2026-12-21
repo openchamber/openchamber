@@ -14,6 +14,7 @@ export interface BranchComparisonRepository {
   remoteNames: ReadonlySet<string>;
   primaryRemote: string | null | undefined;
   readContext: SourceControlReadContext | null;
+  allowChosenHeadRemoteCopy?: boolean;
 }
 
 export function useBranchComparisonBase(
@@ -23,7 +24,7 @@ export function useBranchComparisonBase(
   repository: BranchComparisonRepository,
   shownBase?: string | null,
 ) {
-  const { branches, remoteNames, primaryRemote, readContext } = repository;
+  const { branches, remoteNames, primaryRemote, readContext, allowChosenHeadRemoteCopy } = repository;
   const runtimeKey = useGitStore((state) => state.runtimeKey);
   const statusFetchedAt = useGitStore((state) => enabled && directory
     ? state.directories.get(directory)?.lastStatusFetch ?? 0
@@ -75,8 +76,9 @@ export function useBranchComparisonBase(
       remoteNames,
       primaryRemote,
       headBranch: branch,
+      allowChosenHeadRemoteCopy,
     });
-  }, [branch, branches, createdFrom, detectedSettled, override, primaryRemote, pullRequestBase, remoteNames, shownBase]);
+  }, [allowChosenHeadRemoteCopy, branch, branches, createdFrom, detectedSettled, override, primaryRemote, pullRequestBase, remoteNames, shownBase]);
 
   const source: BranchComparisonBaseSource | null = resolution?.source ?? null;
   return {
@@ -92,7 +94,7 @@ export function useBranchPullRequestBase(
   directory: string | null,
   branch: string | null,
   enabled: boolean,
-  binding: ReturnType<typeof useRepositoryBinding>,
+  binding: Pick<ReturnType<typeof useRepositoryBinding>, 'contexts' | 'read'>,
   branches: GitBranch | null,
   fallback: string,
 ): string {
@@ -102,7 +104,7 @@ export function useBranchPullRequestBase(
     [binding.read],
   );
   const { base, source } = useBranchComparisonBase(directory, branch, enabled, {
-    branches, remoteNames, primaryRemote, readContext: binding.contexts[0] ?? null,
+    branches, remoteNames, primaryRemote, readContext: binding.contexts[0] ?? null, allowChosenHeadRemoteCopy: false,
   });
   return base && source && source !== 'default' ? comparisonBaseBranchName(base, primaryRemote) : fallback;
 }

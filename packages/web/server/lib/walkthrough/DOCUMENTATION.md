@@ -137,8 +137,9 @@ API names refs literally, a bare name resolves to the bound remote's copy
 (`origin/main`, what the pull request compares against) and to the local branch
 only when the remote has none, an explicit `refs/heads/` choice stays local, and
 a base outside the bound remote is not a comparison this repository can make. A
-chosen base that no longer resolves, or a candidate naming the branch or its own
-remote copy, gives way to the next. The toolbars use
+chosen base that no longer resolves, or one naming the local branch itself,
+gives way to the next; a detected candidate naming the branch or its own remote
+copy also gives way, while an explicit choice of that remote copy is kept. The toolbars use
 `packages/ui/src/components/views/git/BranchComparisonSelector.tsx` to select or
 change the base directly; its Automatic item drops the choice. Walkthrough allows selecting Branch before a base is
 known and waits for a valid choice before loading or generating. Opening

@@ -13,8 +13,10 @@ operation contracts belong to the runtime APIs and source-control modules.
 
 ### Comparison references
 
-- A comparison base must resolve to an existing ref and must differ from both
-  the current branch and its remote copy. A guessed `main` cannot make a
+- A comparison base must resolve to an existing ref and must never be the
+  current branch itself. Automatic detection also skips the current branch's
+  remote-tracking copy; an explicit choice may name that copy, which compares
+  the local branch with what was pushed. A guessed `main` cannot make a
   comparison available by itself.
 - Remote branch matching compares the whole branch name after the remote
   prefix. A suffix match would mistake `origin/feature/main` for `main`.

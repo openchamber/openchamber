@@ -72,11 +72,19 @@ describe('openGuestWalkthrough', () => {
 
   test('a base the view would skip fails and keeps the previous choice and scope', async () => {
     await open('develop');
-    for (const base of ['nope', 'feature', 'origin/feature', 'upstream/main']) {
+    for (const base of ['nope', 'refs/heads/feature', 'upstream/main']) {
       expect(await open(base)).toMatchObject({ ok: false, code: 'NOT_FOUND' });
     }
     expect(chosenBase()).toBe('refs/heads/develop');
     expect(requested()?.source).toEqual({ kind: 'branch', baseRef: 'refs/heads/develop', headRef: 'feature' });
+  });
+
+  test('opens the comparison against the current branch\'s own remote-tracking copy', async () => {
+    for (const base of ['feature', 'origin/feature', 'refs/remotes/origin/feature']) {
+      expect(await open(base)).toEqual({ ok: true });
+      expect(chosenBase()).toBe('origin/feature');
+      expect(requested()?.source).toEqual({ kind: 'branch', baseRef: 'origin/feature', headRef: 'feature' });
+    }
   });
 
   test('a remote ref the bound remote lacks fails even when a local branch has the same name', async () => {
