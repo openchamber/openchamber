@@ -123,6 +123,7 @@ const runtimeProvisionResultSchema = z.object({
   openchamberVersion: z.string(),
   installDirectory: z.string().nullable().optional(),
   downloadedBytes: z.number(),
+  diagnosticLocation: z.string().nullable().optional(),
 });
 
 const CHROOT_VERIFY_STATUSES = [
@@ -534,7 +535,10 @@ export const prepareAndStartLocalUbuntuServer = async (
     onStage?.('installing_runtime');
     const runtime = await dependencies.provisionRuntime();
     if (runtime.status !== 'installed' && runtime.status !== 'already_ready') {
-      return { ...fallback, error: 'runtime_provision:' + runtime.status };
+      const diagnosticSuffix = runtime.diagnosticLocation
+        ? '; logs: ' + runtime.diagnosticLocation
+        : '';
+      return { ...fallback, error: 'runtime_provision:' + runtime.status + diagnosticSuffix };
     }
 
     onStage?.('starting_server');

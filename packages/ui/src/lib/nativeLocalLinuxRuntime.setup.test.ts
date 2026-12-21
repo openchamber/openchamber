@@ -210,6 +210,21 @@ describe('prepareAndStartLocalUbuntuServer', () => {
     ]);
   });
 
+  test('includes the automatically exported diagnostics location when runtime provisioning fails', async () => {
+    const { deps } = createDependencies();
+    deps.provisionRuntime = async () => ({
+      ...readyProvision,
+      status: 'apt_failed' as const,
+      diagnosticLocation: 'Download/OpenChamber/openchamber-runtime-diagnostics-20261221-130000-000.zip',
+    });
+
+    const result = await prepareAndStartLocalUbuntuServer(deps);
+    expect(result.status).toBe('failed');
+    expect(result.error).toBe(
+      'runtime_provision:apt_failed; logs: Download/OpenChamber/openchamber-runtime-diagnostics-20261221-130000-000.zip',
+    );
+  });
+
   test('does not start the server when Node/Bun/OpenChamber provisioning fails', async () => {
     const { calls, deps } = createDependencies();
     deps.provisionRuntime = async () => {

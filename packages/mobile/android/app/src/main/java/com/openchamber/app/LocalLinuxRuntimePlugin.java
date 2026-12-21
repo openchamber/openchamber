@@ -233,13 +233,23 @@ public class LocalLinuxRuntimePlugin extends Plugin {
             UbuntuRuntimeProvisioner.Result provision = UbuntuRuntimeProvisioner.install(
                 appContext, busyboxPath, appUid, appGid, supplementaryGroups
             );
+            String status = provisionStatusName(provision.status);
+            RuntimeDiagnostics.ExportResult diagnostics = null;
+            if (provision.status != UbuntuRuntimeProvisioner.Status.READY
+                && provision.status != UbuntuRuntimeProvisioner.Status.ALREADY_READY) {
+                diagnostics = RuntimeDiagnostics.exportFailure(
+                    appContext, "runtime_provision", status,
+                    provision.exitCode, provision.timedOut, provision.output
+                );
+            }
             JSObject result = new JSObject();
-            result.put("status", provisionStatusName(provision.status));
+            result.put("status", status);
             result.put("nodeVersion", UbuntuRuntimeProvisioner.NODE_VERSION);
             result.put("bunVersion", UbuntuRuntimeProvisioner.BUN_VERSION);
             result.put("openchamberVersion", UbuntuRuntimeProvisioner.OPENCHAMBER_VERSION);
             result.put("installDirectory", provision.installDirectory);
             result.put("downloadedBytes", provision.downloadedBytes);
+            result.put("diagnosticLocation", diagnostics == null ? null : diagnostics.location);
             call.resolve(result);
         });
     }

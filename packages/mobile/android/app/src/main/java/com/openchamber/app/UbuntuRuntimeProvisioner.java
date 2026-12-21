@@ -51,6 +51,7 @@ final class UbuntuRuntimeProvisioner {
     private static final long INSTALL_TIMEOUT_MS = 20L * 60L * 1000L;
     private static final String NODE_ARCHIVE = "node-v" + NODE_VERSION + "-linux-arm64.tar.xz";
     private static final String BUN_ARCHIVE = "bun-linux-aarch64.zip";
+    private static final String GUEST_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
     enum Status {
         READY,
@@ -75,11 +76,21 @@ final class UbuntuRuntimeProvisioner {
         final Status status;
         final String installDirectory;
         final long downloadedBytes;
+        final int exitCode;
+        final boolean timedOut;
+        final String output;
 
         Result(Status status, String installDirectory, long downloadedBytes) {
+            this(status, installDirectory, downloadedBytes, Integer.MIN_VALUE, false, "");
+        }
+
+        Result(Status status, String installDirectory, long downloadedBytes, int exitCode, boolean timedOut, String output) {
             this.status = status;
             this.installDirectory = installDirectory;
             this.downloadedBytes = downloadedBytes;
+            this.exitCode = exitCode;
+            this.timedOut = timedOut;
+            this.output = output == null ? "" : output;
         }
     }
 
@@ -158,17 +169,18 @@ final class UbuntuRuntimeProvisioner {
                 dnsServers
             );
             CommandResult command = runAsRoot(suPath, script, INSTALL_TIMEOUT_MS);
-            if (command.timedOut) return new Result(Status.TIMEOUT, null, downloadedBytes);
-            if (command.exitCode == 77) return new Result(Status.ROOT_DENIED, null, downloadedBytes);
-            if (command.exitCode == 78) return new Result(Status.BUSYBOX_MISSING, null, downloadedBytes);
-            if (command.exitCode == 91) return new Result(Status.APT_FAILED, null, downloadedBytes);
-            if (command.exitCode == 94) return new Result(Status.NPM_FAILED, null, downloadedBytes);
+            if (command.timedOut) return new Result(Status.TIMEOUT, null, downloadedBytes, command.exitCode, true, command.output);
+            if (command.exitCode == 77) return new Result(Status.ROOT_DENIED, null, downloadedBytes, command.exitCode, false, command.output);
+            if (command.exitCode == 78) return new Result(Status.BUSYBOX_MISSING, null, downloadedBytes, command.exitCode, false, command.output);
+            if (command.exitCode == 91) return new Result(Status.APT_FAILED, null, downloadedBytes, command.exitCode, false, command.output);
+            if (command.exitCode == 94) return new Result(Status.NPM_FAILED, null, downloadedBytes, command.exitCode, false, command.output);
             if (command.exitCode != 0 || !isReady(rootfs)) {
-                return new Result(Status.INSTALL_FAILED, null, downloadedBytes);
+                return new Result(Status.INSTALL_FAILED, null, downloadedBytes, command.exitCode, false, command.output);
             }
             return new Result(Status.READY, "/opt/openchamber", downloadedBytes);
         } catch (IOException | NoSuchAlgorithmException | RuntimeException error) {
-            return new Result(Status.DOWNLOAD_FAILED, null, downloadedBytes);
+            return new Result(Status.DOWNLOAD_FAILED, null, downloadedBytes, -1, false,
+                error.getClass().getSimpleName() + ": " + error.getMessage());
         } finally {
             nodeArchive.delete();
             bunArchive.delete();
@@ -230,9 +242,10 @@ final class UbuntuRuntimeProvisioner {
 
         String guestSetup = ShellStrings.joinLines(
             "set -eu",
+            "export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             "export DEBIAN_FRONTEND=noninteractive",
-            "apt-get update || { echo OPENCHAMBER_APT_UPDATE_FAILED >&2; exit 91; }",
-            "apt-get install -y --no-install-recommends bash ca-certificates curl git less libatomic1 libstdc++6 libgcc-s1 openssh-client python3 build-essential xz-utils unzip util-linux ripgrep || { echo OPENCHAMBER_APT_INSTALL_FAILED >&2; exit 91; }",
+            "if apt-get update; then :; else APT_EXIT_CODE=$?; echo OPENCHAMBER_APT_UPDATE_FAILED >&2; echo OPENCHAMBER_APT_EXIT_CODE=$APT_EXIT_CODE >&2; exit 91; fi",
+            "if apt-get install -y --no-install-recommends bash ca-certificates curl git less libatomic1 libstdc++6 libgcc-s1 openssh-client python3 build-essential xz-utils unzip util-linux ripgrep; then :; else APT_EXIT_CODE=$?; echo OPENCHAMBER_APT_INSTALL_FAILED >&2; echo OPENCHAMBER_APT_EXIT_CODE=$APT_EXIT_CODE >&2; exit 91; fi",
             "rm -rf /opt/node /opt/node-v" + NODE_VERSION + "-linux-arm64 /opt/bun /opt/openchamber/node_modules /opt/openchamber/package-lock.json",
             "mkdir -p /opt /usr/local/bin /opt/openchamber /home/openchamber /home/openchamber/.npm-cache /home/openchamber/.openchamber",
             "tar -xJf /tmp/" + NODE_ARCHIVE + " -C /opt || { echo OPENCHAMBER_NODE_EXTRACT_FAILED >&2; exit 92; }",
@@ -266,12 +279,14 @@ final class UbuntuRuntimeProvisioner {
             "/usr/bin/env",
             "HOME=/home/openchamber",
             "NPM_CONFIG_CACHE=/home/openchamber/.npm-cache",
-            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "PATH=" + GUEST_PATH,
             "/bin/sh -c " + shellQuote("cd /opt/openchamber && npm install --omit=dev --no-audit --no-fund --no-progress @openchamber/web@" + OPENCHAMBER_VERSION)
         );
 
         String mobileServerScript = shellQuote(LocalServerCommandBuilder.serverEntryScript());
         String guestVerify = ShellStrings.joinLines(
+            "set -eu",
+            "export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             "[ -f /opt/openchamber/node_modules/@openchamber/web/build/server/index.js ]",
             "[ -f /opt/openchamber/node_modules/@openchamber/web/build/bin/cli.js ]",
             "[ -f /opt/openchamber/node_modules/@openchamber/web/build/opencode-server/serve.mjs ]",

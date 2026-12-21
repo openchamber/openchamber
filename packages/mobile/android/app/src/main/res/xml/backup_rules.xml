@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<full-backup-content>
-    <exclude domain="file" path="local-linux/" />
-    <exclude domain="file" path="openchamber-workspace/" />
-    <exclude domain="sharedpref" path="openchamber_local_linux_runtime.xml" />
-    <exclude domain="sharedpref" path="openchamber_local_linux_service.xml" />
-</full-backup-content>

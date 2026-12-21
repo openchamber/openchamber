@@ -64,6 +64,26 @@ public class UbuntuRuntimeProvisionerTest {
     }
 
     @Test
+    public void aptFailureMarkersPreserveTheOriginalPackageManagerExitCode() {
+        String script = UbuntuRuntimeProvisioner.buildProvisionScript(
+            "/data/adb/ksu/bin/busybox",
+            "/data/user/0/com.openchamber.app/files/local-linux/rootfs",
+            "/data/user/0/com.openchamber.app/files/openchamber-workspace",
+            "/storage/emulated/0",
+            "/data/user/0/com.openchamber.app/cache/node.tar.xz",
+            "/data/user/0/com.openchamber.app/cache/bun.zip",
+            10234,
+            10234,
+            Arrays.asList(1015, 1028),
+            Arrays.asList("192.0.2.53")
+        );
+
+        assertTrue(script.contains("OPENCHAMBER_APT_UPDATE_FAILED"));
+        assertTrue(script.contains("OPENCHAMBER_APT_INSTALL_FAILED"));
+        assertTrue(script.contains("OPENCHAMBER_APT_EXIT_CODE=$APT_EXIT_CODE"));
+    }
+
+    @Test
     public void rejectsMissingDnsAndInvalidIds() {
         assertFalse(UbuntuRuntimeProvisioner.hasValidDnsServers(null));
         assertFalse(UbuntuRuntimeProvisioner.hasValidDnsServers(Arrays.asList("not-an-ip")));

@@ -371,7 +371,13 @@ public final class LocalLinuxRuntimeService extends Service {
     }
 
     private void fail(String errorCode) {
-        setState(this, "failed", errorCode);
+        RuntimeDiagnostics.ExportResult diagnostics = RuntimeDiagnostics.exportFailure(
+            this, "local_server", errorCode, Integer.MIN_VALUE, false, ""
+        );
+        String reportedError = diagnostics == null
+            ? errorCode
+            : errorCode + " (logs: " + diagnostics.location + ")";
+        setState(this, "failed", reportedError);
         updateNotification("Local runtime stopped: " + errorCode, false);
     }
 
