@@ -34,8 +34,20 @@ jobs:
       - name: Lint mobile package
         run: bun run lint:mobile
 
+      - name: Type-check mobile UI
+        run: bun run type-check:ui
+
+      - name: Test local Linux runtime TypeScript API
+        run: bun test --conditions=openchamber-source packages/ui/src/lib/nativeLocalLinuxRuntime.test.ts
+
+      - name: Test local Linux runtime setup orchestration
+        run: bun test --conditions=openchamber-source packages/ui/src/lib/nativeLocalLinuxRuntime.setup.test.ts
+
       - name: Build Android debug APK
         run: bun run mobile:build:android:debug
+
+      - name: Run Android local runtime unit tests
+        run: ./packages/mobile/android/gradlew -p packages/mobile/android testDebugUnitTest
 
       - name: Upload Android debug APK
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
