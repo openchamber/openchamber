@@ -233,7 +233,7 @@ describe('prepareAndStartLocalUbuntuServer', () => {
       exitCode: 84,
       output: 'mount: permission denied',
     });
-    deps.exportDiagnostics = async (component, status, exitCode, output) => {
+    deps.exportDiagnostics = async ({ component, status, exitCode, output }) => {
       calls.push(`exportDiagnostics:${component}:${status}:${exitCode}:${output}`);
       return 'Download/OpenChamber/openchamber-runtime-diagnostics-chroot.zip';
     };
