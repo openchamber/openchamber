@@ -20,6 +20,13 @@ public class LocalServerLifecyclePolicyTest {
     }
 
     @Test
+    public void trustsRunningStateOnlyWhileTheTrackedServerProcessIsAlive() {
+        assertTrue(LocalServerLifecyclePolicy.isServerProcessActive("running", true));
+        assertFalse(LocalServerLifecyclePolicy.isServerProcessActive("running", false));
+        assertFalse(LocalServerLifecyclePolicy.isServerProcessActive("stopped", true));
+    }
+
+    @Test
     public void refusesToLaunchWhenStopWasRequestedBeforeProcessCreation() {
         assertFalse(LocalServerLifecyclePolicy.shouldLaunchProcess(true));
         assertTrue(LocalServerLifecyclePolicy.shouldLaunchProcess(false));
