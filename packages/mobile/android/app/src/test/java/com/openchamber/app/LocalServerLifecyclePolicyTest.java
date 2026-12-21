@@ -27,6 +27,13 @@ public class LocalServerLifecyclePolicyTest {
     }
 
     @Test
+    public void waitsForPreviousProcessGroupCleanupBeforeStartingAgain() {
+        assertTrue(LocalServerLifecyclePolicy.shouldWaitForProcessCleanup(true, false));
+        assertFalse(LocalServerLifecyclePolicy.shouldWaitForProcessCleanup(false, false));
+        assertFalse(LocalServerLifecyclePolicy.shouldWaitForProcessCleanup(true, true));
+    }
+
+    @Test
     public void reportsRunningOnlyWhenTheHealthEndpointResponds() {
         assertTrue(LocalServerLifecyclePolicy.shouldReportRunning("running", true));
         assertFalse(LocalServerLifecyclePolicy.shouldReportRunning("running", false));
