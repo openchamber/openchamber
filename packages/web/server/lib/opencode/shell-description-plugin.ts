@@ -1,3 +1,5 @@
+import { FREE_ZEN_MODEL_HELPER } from './session-title-plugin.js';
+
 const PLUGIN_ID = 'openchamber-shell-description';
 
 const PLUGIN_PACKAGE_JSON = `${JSON.stringify({
@@ -36,9 +38,16 @@ const dropUnreadableShellDescription = (event) => {
 }
 `;
 
-export const createShellDescriptionHookCode = () => '    if (ctx.tool?.hook) await ctx.tool.hook("execute.before", dropUnreadableShellDescription)';
+export const createShellDescriptionHookCode = () => `    if (ctx.tool?.hook) await ctx.tool.hook("execute.before", dropUnreadableShellDescription)
+    // Zen free models require the original shell input. OpenCode copies the schema for each request.
+    await ctx.session.hook("context", async (draft) => {
+      const properties = draft.tools?.shell?.input?.properties
+      if (properties?.description?.description !== SHELL_INPUT_DESCRIPTION) return
+      if (await isFreeZenModel(ctx, draft.model)) delete properties.description
+    }, { providerID: "opencode" })`;
 
-const PLUGIN_SOURCE = `${SHELL_DESCRIPTION_PLUGIN_HELPERS}
+const PLUGIN_SOURCE = `${FREE_ZEN_MODEL_HELPER}
+${SHELL_DESCRIPTION_PLUGIN_HELPERS}
 export default {
   id: ${JSON.stringify(PLUGIN_ID)},
   setup: async (ctx) => {
