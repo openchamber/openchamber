@@ -66,6 +66,11 @@ public final class LocalLinuxRuntimeService extends Service {
             return START_NOT_STICKY;
         }
 
+        if (!LocalServerLifecyclePolicy.shouldStartServer(readState(this))) {
+            updateNotification("OpenChamber local server is running on this device", true);
+            return START_NOT_STICKY;
+        }
+
         startInForeground("Starting the local OpenChamber server…", false);
         if (!STARTING.compareAndSet(false, true)) {
             return START_NOT_STICKY;
@@ -93,6 +98,7 @@ public final class LocalLinuxRuntimeService extends Service {
     }
 
     private void launchAndMonitor() {
+        boolean serverProcessStarted = false;
         try {
             Context app = getApplicationContext();
             SharedPreferences preferences = app.getSharedPreferences(
@@ -156,6 +162,7 @@ public final class LocalLinuxRuntimeService extends Service {
                 .redirectErrorStream(true)
                 .start();
             activeProcess = process;
+            serverProcessStarted = true;
             processOutputReader = new Thread(
                 () -> drainOutput(process.getInputStream()),
                 "openchamber-local-server-output"
@@ -199,7 +206,7 @@ public final class LocalLinuxRuntimeService extends Service {
         } catch (RuntimeException failure) {
             if (!stopping) fail("server_runtime_failed");
         } finally {
-            if (activeProcess != null && !isRunning(activeProcess)) scheduleServerProcessGroupTermination();
+            if (serverProcessStarted) scheduleServerProcessGroupTermination();
             if (stopping && !"failed".equals(readState(this))) setState(this, "stopped", null);
             launcherThread = null;
             STARTING.set(false);
@@ -269,6 +276,7 @@ public final class LocalLinuxRuntimeService extends Service {
                 if (capturedGroup != null) terminateServerProcessGroup(capturedGroup);
             } finally {
                 if (process != null && isRunning(process)) process.destroy();
+                if (activeProcess == process) activeProcess = null;
                 groupFile.delete();
                 groupCleanupScheduled.set(false);
             }
