@@ -27,6 +27,13 @@ public class LocalServerLifecyclePolicyTest {
     }
 
     @Test
+    public void reportsRunningOnlyWhenTheHealthEndpointResponds() {
+        assertTrue(LocalServerLifecyclePolicy.shouldReportRunning("running", true));
+        assertFalse(LocalServerLifecyclePolicy.shouldReportRunning("running", false));
+        assertFalse(LocalServerLifecyclePolicy.shouldReportRunning("starting", true));
+    }
+
+    @Test
     public void preservesProcessGroupMarkerWhenPersistedStateSaysServerWasRunning() {
         assertTrue(LocalServerLifecyclePolicy.shouldPreserveProcessGroupMarker("running"));
         assertFalse(LocalServerLifecyclePolicy.shouldPreserveProcessGroupMarker("starting"));
