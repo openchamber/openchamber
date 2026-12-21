@@ -161,7 +161,7 @@ describe('prepareAndStartLocalUbuntuServer', () => {
 
     const result = await prepareAndStartLocalUbuntuServer(deps);
     expect(result.status).toBe('failed');
-    expect(result.error).toBe('mount_unavailable');
+    expect(result.error).toBe('root_probe:mount_unavailable');
     expect(calls).toEqual(['inspectServer', 'beginSetup', 'inspectRoot', 'requestRoot', 'stopSetup']);
   });
 
@@ -191,8 +191,8 @@ describe('prepareAndStartLocalUbuntuServer', () => {
 
     const result = await prepareAndStartLocalUbuntuServer(deps);
     expect(result.status).toBe('phone_storage_permission_required');
-    expect(result.error).toBe('scoped_storage_limited');
-    expect(calls).toEqual(['inspectServer', 'beginSetup', 'inspectRoot', 'requestRoot', 'inspectStorage', 'stopSetup']);
+    expect(result.error).toBe('grant_phone_storage_and_tap_again');
+    expect(calls).toEqual(['inspectServer', 'beginSetup', 'inspectRoot', 'requestRoot', 'inspectStorage', 'requestStorage', 'stopSetup']);
   });
 
   test('stops before provisioning when the Chroot storage mount check fails', async () => {
