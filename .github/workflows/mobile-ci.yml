@@ -49,6 +49,9 @@ jobs:
       - name: Run Android local runtime unit tests
         run: ./packages/mobile/android/gradlew -p packages/mobile/android testDebugUnitTest
 
+      - name: Compile Android instrumentation tests
+        run: ./packages/mobile/android/gradlew -p packages/mobile/android assembleDebugAndroidTest
+
       - name: Upload Android debug APK
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
