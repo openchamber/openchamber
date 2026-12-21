@@ -139,7 +139,9 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
   }, [draftProject, isDraft, loadProjectContext]);
 
   const projectRef = useProjectContextOwner(directory);
-  const knowledge = useSessionKnowledge(directory, sessionId, { project: sessionId ? projectRef : null }).entry?.summary ?? NO_KNOWLEDGE;
+  const knowledgeEntry = useSessionKnowledge(directory, sessionId, { project: sessionId ? projectRef : null }).entry;
+  const knowledge = knowledgeEntry?.summary ?? NO_KNOWLEDGE;
+  const knowledgePending = Boolean(sessionId && directory) && !knowledgeEntry?.summary && knowledgeEntry?.status !== 'failed';
   React.useEffect(() => {
     const memoryChanged = readMemoryRevisionRef.current !== memoryRevision;
     readMemoryRevisionRef.current = memoryRevision;
@@ -299,8 +301,12 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
 
   const hasSources = linked.length > 0 || linkedPlans.length > 0 || loadedSkills.length > 0 || skills.length > 0 || mcpCount > 0 || pinnedCount > 0 || memoryCount > 0;
   const contextOpen = useUIStore((state) => state.workStatusExpandedSections['context-sources'] === true);
-  const gallery = useSessionImages(sessionId, directory, visible && (contextOpen || !hasSources), contextOpen, session?.revert?.messageID);
-  const present = hasSources || gallery.count > 0;
+  const galleryWanted = visible && (contextOpen || !hasSources);
+  const gallery = useSessionImages(sessionId, directory, galleryWanted, contextOpen, session?.revert?.messageID);
+  const pending = knowledgePending || (galleryWanted && Boolean(sessionId && directory) && !gallery.known);
+  const [shownBefore, setShownBefore] = React.useState(false);
+  const present = hasSources || gallery.count > 0 || (pending && shownBefore);
+  if (present !== shownBefore) setShownBefore(present);
   useReportWorkStatusPresence('context-sources', present);
 
   if (!present) {
@@ -427,6 +433,7 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
       title={t('chat.workStatus.section.contextBreakdown')}
       icon="stack"
       summary={ambientSummary && contextOpen ? undefined : summaryParts.join(' · ')}
+      hold={pending}
     >
       {visible && sessionId && directory && gallery.count > 0 ? (
         <WorkStatusImages key={gallery.owner} sessionId={sessionId} directory={directory} gallery={gallery} />

@@ -9,6 +9,7 @@ import { useSettledHeightMorphRef } from '@/lib/motion/useSizeMorph';
 import { useI18n } from '@/lib/i18n';
 import { shouldFoldRows, useListFold } from './listFold';
 import { WorkStatusSettleKeyContext } from './settleContext';
+import { useHeldHeightRef } from '@/hooks/useHeldHeightRef';
 import { WorkStatusTouchContext } from './touchContext';
 
 
@@ -28,11 +29,17 @@ const TouchCard: React.FC<{ children: React.ReactNode }> = ({ children }) => (
 export const WorkStatusCard: React.FC<{
   label: string;
   sectionId?: string;
+  hold?: boolean;
   children: React.ReactNode;
-}> = ({ label, sectionId, children }) => {
+}> = ({ label, sectionId, hold = false, children }) => {
   const morph = useSettledHeightMorphRef(React.useContext(WorkStatusSettleKeyContext));
+  const held = useHeldHeightRef(hold);
+  const ref = React.useCallback((element: HTMLElement | null) => {
+    morph(element);
+    held(element);
+  }, [held, morph]);
   return (
-    <section ref={morph} aria-label={label} data-work-status-section={sectionId} className={CARD_CLASS}>
+    <section ref={ref} aria-label={label} data-work-status-section={sectionId} className={CARD_CLASS}>
       {children}
     </section>
   );
@@ -88,8 +95,9 @@ export const WorkStatusCollapsibleSection: React.FC<{
   actionLayout?: 'inline' | 'below';
   defaultExpanded?: boolean;
   collapsedContent?: React.ReactNode;
+  hold?: boolean;
   children: React.ReactNode;
-}> = ({ id, title, icon, iconNode, iconColor, summary, titleAction, action, actionLayout = 'inline', defaultExpanded = false, collapsedContent, children }) => {
+}> = ({ id, title, icon, iconNode, iconColor, summary, titleAction, action, actionLayout = 'inline', defaultExpanded = false, collapsedContent, hold = false, children }) => {
   const titleId = React.useId();
   const summaryId = React.useId();
   const stored = useUIStore(
@@ -100,9 +108,10 @@ export const WorkStatusCollapsibleSection: React.FC<{
   const expanded = stored ?? defaultExpanded;
   const hasSummary = summary !== undefined && summary !== null;
   const toggle = () => setExpandedInStore(id, !expanded);
+  const touchHeld = useHeldHeightRef(touch && hold);
   if (!touch) {
     return (
-      <WorkStatusCard label={title} sectionId={id}>
+      <WorkStatusCard label={title} sectionId={id} hold={hold}>
         <div data-work-status-heading className={cn('flex items-center gap-1', actionLayout === 'inline' && 'h-7')}>
           <div className="group/section relative flex min-w-0 flex-1 items-center self-stretch">
             <button
@@ -139,7 +148,7 @@ export const WorkStatusCollapsibleSection: React.FC<{
     );
   }
   return (
-    <section data-work-status-section={id} className={TOUCH_SECTION_CLASS}>
+    <section ref={touchHeld} data-work-status-section={id} className={TOUCH_SECTION_CLASS}>
       <div data-work-status-heading className={cn('mb-1.5 flex min-h-9 items-center gap-1 ps-2.5')}>
         <div className="group/section relative flex min-w-0 flex-1 items-center">
           <button

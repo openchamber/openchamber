@@ -48,6 +48,7 @@ import { resolvePrRowTarget } from './prRowTarget';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { openExternalUrl } from '@/lib/url';
 import { DiffCount } from '@/components/ui/diff-count';
+import { useWorkStatusGoalObjective } from './goalObjective';
 
 type Props = {
   sessionId: string | null;
@@ -243,7 +244,8 @@ export const WorkStatusPrimaryGroup: React.FC<Props> = ({ sessionId, directory, 
     ? sessionCostLevel(cost, { warn: costSettings.sessionCostWarnThreshold, critical: costSettings.sessionCostCriticalThreshold })
     : null;
   const showCostBreakdown = cost !== null && subagentCount > 0 && subagentCost > 0;
-  const hasSession = showSession && (contextUsage !== null || cost !== null || Boolean(goalRow));
+  const hasGoal = useWorkStatusGoalObjective(sessionId, directory) !== null;
+  const hasSession = showSession && (contextUsage !== null || cost !== null || hasGoal);
   const hasRepository = showRepository && Boolean(spaceName || machineName || branch || changed || prSummary || attentionLabel);
 
   useReportWorkStatusPresence('session-repository', hasSession || hasRepository);

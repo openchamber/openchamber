@@ -184,10 +184,20 @@ places, Project rows first and Context last.
 
 A card eases into its new height when the user folds or unfolds something in
 it, the same height motion an open dropdown uses
-(`useInteractionHeightMorphRef`), and rows it reveals fade in on the same
+(`useSettledHeightMorphRef`), and rows it reveals fade in on the same
 spring (`oc-status-reveal`). Content that arrives on its own, such as figures
 loading after the panel opens or a subagent finishing, lands in place: a panel
 that springs on open reads as unsettled.
+
+Switching sessions changes a card once. While the new session's own sources
+are still on their way (pinned knowledge, the image count), Context sources
+keeps the height and presence it had, rows that arrive early clipped to it
+(`useHeldHeightRef`, at most
+`HOLD_LIMIT_MS`) and takes its new size when they answer. Without the hold
+the section shrank and grew back in steps as each answer landed, and every
+card below it jumped with it. The hold keeps a height, never the previous
+session's rows. The Session card appears only for a context reading, a cost
+or a goal the session really has, so an empty session shows no blank tile.
 
 The docked column has no fill and no edge of its own; the cards carry the
 tone, and a second tone and a rule behind them made the column read as a box
@@ -1462,4 +1472,4 @@ animation frame.
 
 ## Session images
 
-Context sources reads one distinct image count while the gallery is collapsed. If other sources already establish the section's presence, opening Context sources starts that read. Only the expanded grid pages through the image index. OpenCode 2.6 applies `distinct` before reversing the order, so the grid deduplicates the descending results by key to keep the newest message link. Visible cells use the background network lane for previews. The viewer snapshots the gallery at open. A missing or disabled index never triggers a transcript scan.
+Context sources reads one distinct image count while the gallery is collapsed. The last answer per session is kept for the app's lifetime (the 50 latest sessions), so coming back to a session shows its count at once while a fresh read runs. If other sources already establish the section's presence, opening Context sources starts that read. Only the expanded grid pages through the image index. OpenCode 2.6 applies `distinct` before reversing the order, so the grid deduplicates the descending results by key to keep the newest message link. Visible cells use the background network lane for previews. The viewer snapshots the gallery at open. A missing or disabled index never triggers a transcript scan.
