@@ -67,10 +67,16 @@ public final class LocalLinuxRuntimeService extends Service {
             return START_NOT_STICKY;
         }
 
-        if (!LocalServerLifecyclePolicy.shouldStartServer(readState(this))) {
+        String currentState = readState(this);
+        java.lang.Process trackedProcess = activeProcess;
+        boolean trackedProcessAlive = trackedProcess != null && isRunning(trackedProcess);
+        if (LocalServerLifecyclePolicy.isServerProcessActive(currentState, trackedProcessAlive)) {
             updateNotification("OpenChamber local server is running on this device", true);
             return START_NOT_STICKY;
         }
+        // SharedPreferences survives process death, but the static Process handle does not.
+        // Never treat a persisted "running" value as proof that the server still exists.
+        if ("running".equals(currentState)) setState(this, "stopped", null);
 
         startInForeground("Starting the local OpenChamber server…", false);
         if (!STARTING.compareAndSet(false, true)) {
