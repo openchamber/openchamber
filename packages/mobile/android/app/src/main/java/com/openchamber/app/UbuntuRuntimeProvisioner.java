@@ -10,22 +10,13 @@ import android.os.StatFs;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetAddress;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Locale;
-import java.util.concurrent.TimeUnit;
 
-import okhttp3.OkHttpClient;
-import okhttp3.Request;
-import okhttp3.Response;
-import okhttp3.ResponseBody;
 
 /**
  * Installs Node, Bun and the published OpenChamber server inside the installed Ubuntu userland.
@@ -110,6 +101,17 @@ final class UbuntuRuntimeProvisioner {
         int appGid,
         List<Integer> supplementaryGroups
     ) {
+        return install(context, busyboxPath, appUid, appGid, supplementaryGroups, null);
+    }
+
+    static Result install(
+        Context context,
+        String busyboxPath,
+        int appUid,
+        int appGid,
+        List<Integer> supplementaryGroups,
+        RuntimeProgressListener progress
+    ) {
         if (!supportsArm64()) return new Result(Status.UNSUPPORTED_ABI, null, 0L);
         if (!isSafeId(appUid) || !isSafeId(appGid)) {
             return new Result(Status.INSTALL_FAILED, null, 0L);
@@ -150,17 +152,38 @@ final class UbuntuRuntimeProvisioner {
         File nodeArchive = new File(context.getCacheDir(), NODE_ARCHIVE);
         File bunArchive = new File(context.getCacheDir(), BUN_ARCHIVE);
         long downloadedBytes = 0L;
+        boolean provisioned = false;
         try {
-            DownloadResult node = download(NODE_URL, NODE_SHA256, nodeArchive, MAX_NODE_BYTES);
-            downloadedBytes += node.bytes;
+            RuntimeArtifactDownloader.Result node = RuntimeArtifactDownloader.download(
+                NODE_URL, NODE_SHA256, nodeArchive, MAX_NODE_BYTES,
+                "download_node", "Node.js " + NODE_VERSION, progress
+            );
+            downloadedBytes += node.downloadedBytes;
             if (!node.success) {
-                return new Result(node.checksumFailure ? Status.CHECKSUM_FAILED : Status.DOWNLOAD_FAILED, null, downloadedBytes);
+                return new Result(
+                    node.checksumFailure ? Status.CHECKSUM_FAILED : Status.DOWNLOAD_FAILED,
+                    null,
+                    downloadedBytes,
+                    -1,
+                    false,
+                    "Node.js download: " + node.error
+                );
             }
 
-            DownloadResult bun = download(BUN_URL, BUN_SHA256, bunArchive, MAX_BUN_BYTES);
-            downloadedBytes += bun.bytes;
+            RuntimeArtifactDownloader.Result bun = RuntimeArtifactDownloader.download(
+                BUN_URL, BUN_SHA256, bunArchive, MAX_BUN_BYTES,
+                "download_bun", "Bun " + BUN_VERSION, progress
+            );
+            downloadedBytes += bun.downloadedBytes;
             if (!bun.success) {
-                return new Result(bun.checksumFailure ? Status.CHECKSUM_FAILED : Status.DOWNLOAD_FAILED, null, downloadedBytes);
+                return new Result(
+                    bun.checksumFailure ? Status.CHECKSUM_FAILED : Status.DOWNLOAD_FAILED,
+                    null,
+                    downloadedBytes,
+                    -1,
+                    false,
+                    "Bun download: " + bun.error
+                );
             }
 
             String script = buildProvisionScript(
@@ -175,7 +198,8 @@ final class UbuntuRuntimeProvisioner {
                 supplementaryGroups,
                 dnsServers
             );
-            CommandResult command = runAsRoot(suPath, script, INSTALL_TIMEOUT_MS);
+            reportProgress(progress, "starting_provision", "Preparing Ubuntu packages", 0L, -1L, 0L);
+            CommandResult command = runAsRoot(suPath, script, INSTALL_TIMEOUT_MS, progress);
             if (command.timedOut) return new Result(Status.TIMEOUT, null, downloadedBytes, command.exitCode, true, command.output);
             if (command.exitCode == 77) return new Result(Status.ROOT_DENIED, null, downloadedBytes, command.exitCode, false, command.output);
             if (command.exitCode == 78) return new Result(Status.BUSYBOX_MISSING, null, downloadedBytes, command.exitCode, false, command.output);
@@ -184,13 +208,16 @@ final class UbuntuRuntimeProvisioner {
             if (command.exitCode != 0 || !isReady(rootfs)) {
                 return new Result(Status.INSTALL_FAILED, null, downloadedBytes, command.exitCode, false, command.output);
             }
+            provisioned = true;
+            nodeArchive.delete();
+            new File(nodeArchive.getParentFile(), nodeArchive.getName() + ".part").delete();
+            bunArchive.delete();
+            new File(bunArchive.getParentFile(), bunArchive.getName() + ".part").delete();
+            reportProgress(progress, "runtime_ready", "OpenChamber runtime", 1L, 1L, 0L);
             return new Result(Status.READY, "/opt/openchamber", downloadedBytes);
-        } catch (IOException | NoSuchAlgorithmException | RuntimeException error) {
+        } catch (IOException | RuntimeException error) {
             return new Result(Status.DOWNLOAD_FAILED, null, downloadedBytes, -1, false,
                 error.getClass().getSimpleName() + ": " + error.getMessage());
-        } finally {
-            nodeArchive.delete();
-            bunArchive.delete();
         }
     }
 
@@ -209,6 +236,17 @@ final class UbuntuRuntimeProvisioner {
         } catch (IOException error) {
             return false;
         }
+    }
+
+    private static void reportProgress(
+        RuntimeProgressListener progress,
+        String phase,
+        String artifact,
+        long downloadedBytes,
+        long totalBytes,
+        long bytesPerSecond
+    ) {
+        if (progress != null) progress.onProgress(phase, artifact, downloadedBytes, totalBytes, bytesPerSecond);
     }
 
     static String buildProvisionScript(
@@ -251,8 +289,11 @@ final class UbuntuRuntimeProvisioner {
             "set -eu",
             "export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             "export DEBIAN_FRONTEND=noninteractive",
-            "if apt-get update; then :; else APT_EXIT_CODE=$?; echo OPENCHAMBER_APT_UPDATE_FAILED >&2; echo OPENCHAMBER_APT_EXIT_CODE=$APT_EXIT_CODE >&2; exit 91; fi",
-            "if apt-get install -y --no-install-recommends bash ca-certificates curl git less libatomic1 libstdc++6 libgcc-s1 openssh-client python3 build-essential xz-utils unzip util-linux ripgrep; then :; else APT_EXIT_CODE=$?; echo OPENCHAMBER_APT_INSTALL_FAILED >&2; echo OPENCHAMBER_APT_EXIT_CODE=$APT_EXIT_CODE >&2; exit 91; fi",
+            "echo OPENCHAMBER_STAGE:apt_update",
+            "if apt-get -o APT::Status-Fd=1 update; then :; else APT_EXIT_CODE=$?; echo OPENCHAMBER_APT_UPDATE_FAILED >&2; echo OPENCHAMBER_APT_EXIT_CODE=$APT_EXIT_CODE >&2; exit 91; fi",
+            "echo OPENCHAMBER_STAGE:apt_install",
+            "if apt-get -o Dpkg::Progress-Fancy=0 -o APT::Status-Fd=1 install -y --no-install-recommends bash ca-certificates curl git less libatomic1 libstdc++6 libgcc-s1 openssh-client python3 build-essential xz-utils unzip util-linux ripgrep; then :; else APT_EXIT_CODE=$?; echo OPENCHAMBER_APT_INSTALL_FAILED >&2; echo OPENCHAMBER_APT_EXIT_CODE=$APT_EXIT_CODE >&2; exit 91; fi",
+            "echo OPENCHAMBER_STAGE:extract_node",
             "rm -rf /opt/node /opt/node-v" + NODE_VERSION + "-linux-arm64 /opt/bun /opt/openchamber/node_modules /opt/openchamber/package-lock.json",
             "mkdir -p /opt /usr/local/bin /opt/openchamber /home/openchamber /home/openchamber/.npm-cache /home/openchamber/.openchamber",
             "tar -xJf /tmp/" + NODE_ARCHIVE + " -C /opt || { echo OPENCHAMBER_NODE_EXTRACT_FAILED >&2; exit 92; }",
@@ -260,12 +301,14 @@ final class UbuntuRuntimeProvisioner {
             "ln -sf /opt/node/bin/node /usr/local/bin/node",
             "ln -sf /opt/node/bin/npm /usr/local/bin/npm",
             "ln -sf /opt/node/bin/npx /usr/local/bin/npx",
+            "echo OPENCHAMBER_STAGE:extract_bun",
             "rm -rf /opt/bun-unpack /opt/bun && mkdir -p /opt/bun-unpack /opt/bun",
             "unzip -oq /tmp/" + BUN_ARCHIVE + " -d /opt/bun-unpack || { echo OPENCHAMBER_BUN_EXTRACT_FAILED >&2; exit 93; }",
             "if [ -f /opt/bun-unpack/bun ]; then mv /opt/bun-unpack/bun /opt/bun/bun; elif [ -f /opt/bun-unpack/bun-linux-aarch64/bun ]; then mv /opt/bun-unpack/bun-linux-aarch64/bun /opt/bun/bun; else echo OPENCHAMBER_BUN_BINARY_MISSING >&2; exit 93; fi",
             "rm -rf /opt/bun-unpack",
             "chmod 0755 /opt/bun/bun",
             "ln -sf /opt/bun/bun /usr/local/bin/bun",
+            "echo OPENCHAMBER_STAGE:verify_node_bun",
             "[ \"$(node --version)\" = \"v" + NODE_VERSION + "\" ] || { echo OPENCHAMBER_NODE_VERIFY_FAILED >&2; exit 93; }",
             "[ \"$(bun --version)\" = \"" + BUN_VERSION + "\" ] || { echo OPENCHAMBER_BUN_VERIFY_FAILED >&2; exit 93; }",
             "APP_UID=" + appUid,
@@ -284,12 +327,13 @@ final class UbuntuRuntimeProvisioner {
             AndroidAppIdentity.setprivGroupArguments(supplementaryGroups),
             "--no-new-privs",
             APP_GUEST_ENV,
-            "/bin/sh -c " + shellQuote("cd /opt/openchamber && npm install --omit=dev --no-audit --no-fund --no-progress @openchamber/web@" + OPENCHAMBER_VERSION)
+            "/bin/sh -c " + shellQuote("echo OPENCHAMBER_STAGE:npm_install; cd /opt/openchamber && npm install --omit=dev --no-audit --no-fund @openchamber/web@" + OPENCHAMBER_VERSION)
         );
 
         String mobileServerScript = shellQuote(LocalServerCommandBuilder.serverEntryScript());
         String guestVerify = ShellStrings.joinLines(
             "set -eu",
+            "echo OPENCHAMBER_STAGE:verify_runtime",
             "export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             "[ -f /opt/openchamber/node_modules/@openchamber/web/build/server/index.js ]",
             "[ -f /opt/openchamber/node_modules/@openchamber/web/build/bin/cli.js ]",
@@ -397,66 +441,19 @@ final class UbuntuRuntimeProvisioner {
         }
     }
 
-    private static DownloadResult download(String url, String sha256, File archive, long maxBytes)
-        throws IOException, NoSuchAlgorithmException {
-        if (archive.exists() && !archive.delete()) return new DownloadResult(false, false, 0L);
-        OkHttpClient client = new OkHttpClient.Builder()
-            .followRedirects(true)
-            .followSslRedirects(false)
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(120, TimeUnit.SECONDS)
-            .callTimeout(5, TimeUnit.MINUTES)
-            .build();
-        Request request = new Request.Builder()
-            .url(url)
-            .header("User-Agent", "OpenChamber-Android/LocalLinuxRuntime")
-            .build();
-        try (Response response = client.newCall(request).execute()) {
-            if (!response.isSuccessful()) return new DownloadResult(false, false, 0L);
-            ResponseBody body = response.body();
-            if (body == null) return new DownloadResult(false, false, 0L);
-            long declaredLength = body.contentLength();
-            if (declaredLength > maxBytes) return new DownloadResult(false, false, 0L);
-
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            long total = 0L;
-            byte[] buffer = new byte[64 * 1024];
-            try (InputStream input = body.byteStream(); FileOutputStream output = new FileOutputStream(archive)) {
-                int count;
-                while ((count = input.read(buffer)) >= 0) {
-                    if (count == 0) continue;
-                    total += count;
-                    if (total > maxBytes) {
-                        output.close();
-                        archive.delete();
-                        return new DownloadResult(false, false, total);
-                    }
-                    digest.update(buffer, 0, count);
-                    output.write(buffer, 0, count);
-                }
-                output.getFD().sync();
-            }
-            if (declaredLength >= 0 && total != declaredLength) {
-                archive.delete();
-                return new DownloadResult(false, false, total);
-            }
-            String actual = toHex(digest.digest());
-            if (!sha256.equals(actual)) {
-                archive.delete();
-                return new DownloadResult(false, true, total);
-            }
-            return new DownloadResult(true, false, total);
-        }
-    }
-
-    private static CommandResult runAsRoot(String suPath, String command, long timeoutMs) {
+    private static CommandResult runAsRoot(
+        String suPath,
+        String command,
+        long timeoutMs,
+        RuntimeProgressListener progress
+    ) {
         Process process = null;
         BoundedOutput output = new BoundedOutput();
         Thread reader = null;
         try {
             process = new ProcessBuilder(suPath, "-c", command).redirectErrorStream(true).start();
             Process running = process;
-            reader = new Thread(() -> output.read(running.getInputStream()), "openchamber-runtime-provision-output");
+            reader = new Thread(() -> output.read(running.getInputStream(), progress), "openchamber-runtime-provision-output");
             reader.setDaemon(true);
             reader.start();
             long deadline = System.nanoTime() + timeoutMs * 1_000_000L;
@@ -508,12 +505,6 @@ final class UbuntuRuntimeProvisioner {
         return "'" + value.replace("'", "'\\''") + "'";
     }
 
-    private static String toHex(byte[] bytes) {
-        StringBuilder result = new StringBuilder(bytes.length * 2);
-        for (byte value : bytes) result.append(String.format(Locale.ROOT, "%02x", value & 0xff));
-        return result.toString();
-    }
-
     private static boolean isRunning(Process process) {
         try {
             process.exitValue();
@@ -532,17 +523,6 @@ final class UbuntuRuntimeProvisioner {
         return !isRunning(process);
     }
 
-    private static final class DownloadResult {
-        final boolean success;
-        final boolean checksumFailure;
-        final long bytes;
-        DownloadResult(boolean success, boolean checksumFailure, long bytes) {
-            this.success = success;
-            this.checksumFailure = checksumFailure;
-            this.bytes = bytes;
-        }
-    }
-
     private static final class CommandResult {
         final int exitCode;
         final boolean timedOut;
@@ -558,8 +538,9 @@ final class UbuntuRuntimeProvisioner {
         private static final int MAX_BYTES = 24 * 1024;
         private final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
 
-        void read(InputStream input) {
+        void read(InputStream input, RuntimeProgressListener progress) {
             byte[] chunk = new byte[1024];
+            StringBuilder line = new StringBuilder();
             try (InputStream stream = input) {
                 int count;
                 while ((count = stream.read(chunk)) >= 0) {
@@ -568,9 +549,40 @@ final class UbuntuRuntimeProvisioner {
                         int remaining = MAX_BYTES - buffer.size();
                         if (remaining > 0) buffer.write(chunk, 0, Math.min(remaining, count));
                     }
+                    for (int index = 0; index < count; index++) {
+                        char character = (char) (chunk[index] & 0xff);
+                        if (character == '\\n') {
+                            publishLine(line.toString(), progress);
+                            line.setLength(0);
+                        } else if (line.length() < 2048) {
+                            line.append(character);
+                        }
+                    }
                 }
+                if (line.length() > 0) publishLine(line.toString(), progress);
             } catch (IOException ignored) {
                 // Process termination closes the stream.
+            }
+        }
+
+        private static void publishLine(String line, RuntimeProgressListener progress) {
+            if (progress == null || line.isEmpty()) return;
+            if (line.startsWith("OPENCHAMBER_STAGE:")) {
+                String stage = line.substring("OPENCHAMBER_STAGE:".length()).trim();
+                if (!stage.isEmpty()) progress.onProgress(stage, "", 0L, -1L, 0L);
+                return;
+            }
+            if (line.startsWith("pmstatus:")) {
+                String[] fields = line.split(":", 4);
+                if (fields.length >= 3) {
+                    try {
+                        long percent = Math.max(0L, Math.min(100L, Math.round(Double.parseDouble(fields[2]))));
+                        String packageName = fields[1].isEmpty() ? "APT" : fields[1];
+                        progress.onProgress("apt_install", packageName, percent, 100L, 0L);
+                    } catch (NumberFormatException ignored) {
+                        // Not every APT status line contains a numeric percentage.
+                    }
+                }
             }
         }
 
