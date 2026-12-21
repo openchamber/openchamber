@@ -19,4 +19,8 @@ final class LocalServerLifecyclePolicy {
     static boolean shouldPreserveProcessGroupMarker(String currentState) {
         return "running".equals(currentState);
     }
+
+    static boolean shouldReportRunning(String currentState, boolean healthReady) {
+        return "running".equals(currentState) && healthReady;
+    }
 }
