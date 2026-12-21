@@ -11,7 +11,6 @@ import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
-import android.os.Process;
 
 import androidx.core.app.NotificationCompat;
 
@@ -35,7 +34,7 @@ public final class LocalLinuxRuntimeService extends Service {
     private static final int NOTIFICATION_ID = 43821;
     private static final long STARTUP_TIMEOUT_MS = 60_000L;
 
-    private static volatile Process activeProcess;
+    private static volatile java.lang.Process activeProcess;
     private static final AtomicBoolean STARTING = new AtomicBoolean(false);
 
     private Thread processOutputReader;
@@ -153,7 +152,7 @@ public final class LocalLinuxRuntimeService extends Service {
                 supplementaryGroups,
                 PORT
             );
-            Process process = new ProcessBuilder(suPath, "-c", command)
+            java.lang.Process process = new ProcessBuilder(suPath, "-c", command)
                 .redirectErrorStream(true)
                 .start();
             activeProcess = process;
@@ -236,7 +235,7 @@ public final class LocalLinuxRuntimeService extends Service {
     private void stopServer() {
         stopping = true;
         scheduleServerProcessGroupTermination();
-        Process process = activeProcess;
+        java.lang.Process process = activeProcess;
         Thread launcher = launcherThread;
         if (launcher != null && launcher != Thread.currentThread()) {
             launcher.interrupt();
@@ -264,7 +263,7 @@ public final class LocalLinuxRuntimeService extends Service {
         }
 
         final String capturedGroup = processGroup;
-        final Process process = activeProcess;
+        final java.lang.Process process = activeProcess;
         Thread cleanup = new Thread(() -> {
             try {
                 if (capturedGroup != null) terminateServerProcessGroup(capturedGroup);
@@ -294,7 +293,7 @@ public final class LocalLinuxRuntimeService extends Service {
             + bb + " rm -f " + LinuxChrootCommandBuilder.shellQuote(
                 LocalServerCredentialStore.processGroupFile(app).getAbsolutePath()
             );
-        Process killer = null;
+        java.lang.Process killer = null;
         try {
             String command = bb + " ash -c " + LinuxChrootCommandBuilder.shellQuote(cleanup);
             killer = new ProcessBuilder(su, "-c", command).redirectErrorStream(true).start();
@@ -373,7 +372,7 @@ public final class LocalLinuxRuntimeService extends Service {
         }
     }
 
-    private static boolean isRunning(Process process) {
+    private static boolean isRunning(java.lang.Process process) {
         try {
             process.exitValue();
             return false;
@@ -382,7 +381,7 @@ public final class LocalLinuxRuntimeService extends Service {
         }
     }
 
-    private static int exitCodeOrRunning(Process process) {
+    private static int exitCodeOrRunning(java.lang.Process process) {
         try {
             return process.exitValue();
         } catch (IllegalThreadStateException stillRunning) {
