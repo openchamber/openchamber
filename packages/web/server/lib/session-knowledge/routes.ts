@@ -58,7 +58,7 @@ export const registerSessionKnowledgeRoutes = (app: Application, dependencies: S
         ? await sessionKnowledgeRuntime.collectSummaryForSession(sessionId, directory)
         : await sessionKnowledgeRuntime.collectSummary(directory));
     } catch {
-      return res.json({ notes: [], plans: [], memory: { global: 0, project: 0 } });
+      return res.status(500).json({ error: 'Unable to read session knowledge' });
     }
   });
 

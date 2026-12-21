@@ -3,6 +3,7 @@ import { sessionCookieNameForRequest } from '../ui-auth/session-cookie.js';
 import { readAdvertisedLanUrl } from './bind-host.js';
 import { guardServerHosts } from './host-guard.js';
 import { hasRelayProvenance } from '../relay/provenance.js';
+import { PREVIEW_HOSTNAME } from '../nodes/preview-host.js';
 import type { Socket } from 'node:net';
 import type { Duplex } from 'node:stream';
 
@@ -42,7 +43,9 @@ export const isOpaqueOriginRequest = (req: Pick<SecurityRequest, 'headers'> | nu
 };
 
 export const allowsLocalDevOrigins = (env: NodeJS.ProcessEnv) => env.OPENCHAMBER_ELECTRON_DEV === '1' || env.OPENCHAMBER_ALLOW_DEV_ORIGINS === '1';
-export const isLocalDevClientOrigin = (origin: string) => /^https?:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin);
+const LOCAL_DEV_ORIGIN_HOSTS = ['localhost', '127.0.0.1', PREVIEW_HOSTNAME].map((host) => host.replace(/\./g, '\\.'));
+const LOCAL_DEV_ORIGIN = new RegExp(`^https?://(${LOCAL_DEV_ORIGIN_HOSTS.join('|')}):\\d+$`);
+export const isLocalDevClientOrigin = (origin: string) => LOCAL_DEV_ORIGIN.test(origin);
 
 const PACKAGED_FRAME_ANCESTORS = ['openchamber-ui://app', 'capacitor://localhost', 'https://localhost'];
 const FRAME_ANCESTOR_SOURCE = /^(?:\*|https?:\/\/[a-z0-9.-]+(?::(?:\d{1,5}|\*))?)$/i;

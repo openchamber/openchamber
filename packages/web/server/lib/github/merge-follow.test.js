@@ -24,8 +24,11 @@ describe('user merge follows', () => {
   });
   it('survives restart, follows without clients, notifies failure/removal and ends on merge', async () => {
     const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-merge-follow-')); folders.push(dataDir);
+    const file = path.join(dataDir, 'github-merge-follow.json');
+    await fs.writeFile(file, '{"version":');
     let runtime = createMergeFollowRuntime({ dataDir, notify: vi.fn(), now: () => 100 });
     await runtime.attach(service());
+    expect(await fs.readFile(`${file}.corrupt-100`, 'utf8')).toBe('{"version":');
     await runtime.onMutationSucceeded(mutation());
     await runtime.stop();
     const notify = vi.fn(); const tracked = service();
@@ -139,13 +142,14 @@ describe('user merge follows', () => {
     await restored.stop();
   });
 
-  it('keeps a malformed snapshot intact and refuses replacement writes', async () => {
+  it('keeps a malformed snapshot intact and refuses replacement writes if backup fails', async () => {
     const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-merge-follow-')); folders.push(dataDir);
     const file = path.join(dataDir, 'github-merge-follow.json');
     await fs.writeFile(file, '{broken');
+    await fs.mkdir(`${file}.corrupt-100`);
     const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
-      const runtime = createMergeFollowRuntime({ dataDir, notify: vi.fn() });
+      const runtime = createMergeFollowRuntime({ dataDir, notify: vi.fn(), now: () => 100 });
       await expect(runtime.attach(service())).rejects.toThrow();
       await expect(runtime.onMutationSucceeded(mutation())).rejects.toThrow();
       expect(await fs.readFile(file, 'utf8')).toBe('{broken');

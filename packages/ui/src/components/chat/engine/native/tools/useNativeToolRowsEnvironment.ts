@@ -6,14 +6,17 @@ import { ClockPausedContext } from '@/hooks/clockPausedContext';
 import { useGuestsHere } from '@/lib/guests/machine-scope-context';
 import { matchGuestToolRule, rulesForCatalog } from '@/lib/guests/tool-presentation';
 import { useSkillsStore } from '@/stores/useSkillsStore';
+import { useSessionPermissions } from '@/sync/sync-context';
 import { useOpenChatLink } from '../../../useOpenChatLink';
 import { useOpenSubtask } from '../../../message/parts/toolRow/useOpenSubtask';
 import type { NativeContext } from '../types';
 
-export function useNativeToolRowsEnvironment(directory: string | undefined): NonNullable<NativeContext['toolRows']> {
+export function useNativeToolRowsEnvironment(sessionId: string, directory: string | undefined): NonNullable<NativeContext['toolRows']> {
     const runtime = React.useContext(RuntimeAPIContext);
     const mobileActions = useMobileAppActions();
     const clockPaused = React.useContext(ClockPausedContext);
+    const permissions = useSessionPermissions(sessionId, directory);
+    const callsAwaitingPermission = React.useMemo(() => new Set(permissions.flatMap(({ source }) => source?.type === 'tool' ? [source.id] : [])), [permissions]);
     const openChatLink = useOpenChatLink(directory ?? '');
     const openSubtask = useOpenSubtask();
     const skills = useSkillsStore((state) => state.skills);
@@ -29,5 +32,6 @@ export function useNativeToolRowsEnvironment(directory: string | undefined): Non
         themeVariant,
         resolvePresentation: (name) => matchGuestToolRule(rules, name),
         clockPaused,
-    }), [runtime, mobileActions, openChatLink, openSubtask, skillsByName, themeVariant, rules, clockPaused]);
+        callsAwaitingPermission,
+    }), [runtime, mobileActions, openChatLink, openSubtask, skillsByName, themeVariant, rules, clockPaused, callsAwaitingPermission]);
 }

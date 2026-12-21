@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { guestStatusControlsSchema } from './status-control-schemas.ts';
+import { GUEST_STATUS_SUMMARY_MAX } from './status-summary.ts';
 import {
   GUEST_STATUS_CONTROL_ID,
   GUEST_STATUS_CONTROL_LABEL_MAX,
@@ -132,7 +133,7 @@ const controlIds = (view: GuestStatusView): string[] => [
 export const guestStatusViewSchema = z.object({
   rows: z.array(rowSchema).max(GUEST_STATUS_VIEW_ROWS_MAX),
   controls: guestStatusControlsSchema.optional(),
-  summary: z.string().trim().min(1).max(60).optional(),
+  summary: z.string().trim().min(1).max(GUEST_STATUS_SUMMARY_MAX).optional(),
 }).strict().refine(
   (view) => new Set(view.rows.map((row) => row.id)).size === view.rows.length,
   { message: 'row ids must be unique', path: ['rows'] },

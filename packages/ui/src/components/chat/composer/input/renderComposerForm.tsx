@@ -73,12 +73,12 @@ type Dependencies = {
     editorState: Pick<ReturnType<typeof useComposerEditorState>, 'composerRef' | 'composerViewStore'>;
     draftText: Pick<ReturnType<typeof useComposerDraftText>, 'composerText' | 'editorValueRevision' | 'editorHistoryRevision'>;
     mobilePanels: Pick<ReturnType<typeof useComposerMobilePanels>, 'mobileControlsPanel' | 'setMobileControlsPanel'>;
-    sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'isBtwActive' | 'claimAttachmentSlot' | 'messageSelectionActive' | 'currentSessionId' | 'currentSessionDirectoryForSync' | 'currentDirectory' | 'newSessionDraftOpen' | 'inputMode' | 'btwComposerSessionId' | 'isBtwPanelVisible' | 'hasPendingPermission' | 'btwPanel'>;
+    sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'isBtwActive' | 'claimAttachmentSlot' | 'messageSelectionActive' | 'currentSessionId' | 'currentSessionDirectoryForSync' | 'currentDirectory' | 'newSessionDraftOpen' | 'inputMode' | 'btwComposerSessionId' | 'isBtwPanelVisible' | 'hasPendingPermission' | 'btwPanel' | 'snippetDirectory'>;
     sessionLifecycle: Pick<ReturnType<typeof useComposerSessionLifecycle>, 'handleExitBtw' | 'currentSessionPhase' | 'autoReviewRunning'>;
     draftHistory: Pick<ReturnType<typeof useComposerDraftHistory>, 'isPromptHistorySearchOpen' | 'historyValues'>;
     mobileActions: Pick<ReturnType<typeof useComposerMobileActions>, 'mobileCommentActive' | 'mobileComment' | 'pickPromptHistoryCandidate' | 'closePromptHistorySearch' | 'handleDictationSendStart' | 'handleDictationActiveChange'>;
     inlineContext: Pick<ReturnType<typeof useComposerInlineContext>, 'attachMobileCommentRef'>;
-    sendActions: Pick<ReturnType<typeof useComposerSendActions>, 'handlePrimaryAction' | 'handlePresetChipSubmit' | 'localCommand'>;
+    sendActions: Pick<ReturnType<typeof useComposerSendActions>, 'handlePrimaryAction' | 'handlePresetChipSubmit' | 'localCommand' | 'queueableLocalCommand'>;
     expansion: Pick<ReturnType<typeof useComposerExpansion>, 'isDesktopExpanded' | 'isMobileExpanded' | 'isComposerExpanded'>;
     preferences: Pick<ReturnType<typeof useComposerPreferences>, 'isMobile' | 'inputBarOffset' | 'currentTheme' | 'chatInputRadius' | 'hasHardwareKeyboard' | 'mobileReturnKeySends' | 'inputSpellcheckEnabled'>;
     draftTarget: Pick<ReturnType<typeof useComposerDraftTarget>, 'showDesktopDraftPresentation' | 'draftPresentationClassName' | 'draftHeading' | 'draftProjectLabel' | 'showDraftTargetSelectors' | 'selectedDraftProject' | 'draftProjects' | 'selectedMachineId' | 'machineOptions' | 'handleDraftMachineChange' | 'selectedDraftDirectory' | 'selectedDraftBranchLabel' | 'selectedDraftBranchIsKnown' | 'selectedDraftDirectoryHasUncommittedChanges' | 'projectRootBranchOption' | 'worktreeBranchOptions' | 'spaceBranchOptions' | 'machineBranchOptions' | 'machineWorktreeOptions' | 'handleCreateMachineWorktree' | 'draftBranchItems' | 'shouldShowDraftBranchSelector' | 'handleDraftProjectChange' | 'handleDraftDirectoryChange' | 'refreshDraftTarget' | 'handleCreateSpace' | 'handleCreateCustomWorktree' | 'handleMobileDraftPickerChange' | 'unavailableDraftMachine'>;
@@ -124,7 +124,7 @@ export function renderComposerForm({
     const {
         isBtwActive, claimAttachmentSlot, messageSelectionActive, currentSessionId,
         currentSessionDirectoryForSync, currentDirectory, newSessionDraftOpen, inputMode,
-        btwComposerSessionId, isBtwPanelVisible, hasPendingPermission, btwPanel,
+        btwComposerSessionId, isBtwPanelVisible, hasPendingPermission, btwPanel, snippetDirectory,
     } = sessionScope;
     const { handleExitBtw, currentSessionPhase, autoReviewRunning } = sessionLifecycle;
     const { isPromptHistorySearchOpen, historyValues } = draftHistory;
@@ -133,7 +133,7 @@ export function renderComposerForm({
         handleDictationSendStart, handleDictationActiveChange,
     } = mobileActions;
     const { attachMobileCommentRef } = inlineContext;
-    const { handlePrimaryAction, handlePresetChipSubmit, localCommand } = sendActions;
+    const { handlePrimaryAction, handlePresetChipSubmit, localCommand, queueableLocalCommand } = sendActions;
     const { isDesktopExpanded, isMobileExpanded, isComposerExpanded } = expansion;
     const {
         isMobile, inputBarOffset, currentTheme, chatInputRadius, hasHardwareKeyboard,
@@ -161,7 +161,7 @@ export function renderComposerForm({
     const { hasContent, pendingFirstSend, canAbort, canSend, isPageWaiting } = sendAvailability;
     const canQueueFollowUp = !pendingFirstSend && hasContent && Boolean(currentSessionId)
         && !isBtwActive && !isPageWaiting && inputMode === 'normal'
-        && (currentSessionPhase !== 'idle' || autoReviewRunning) && !localCommand;
+        && (currentSessionPhase !== 'idle' || autoReviewRunning) && (!localCommand || queueableLocalCommand);
     const { isVSCode } = runtime;
     const { trackerPickers, guestAttachItems, openGuestAttach } = referenceActions;
     const { composerTopRows, contextRows, mobileModelAgentRow } = rows;
@@ -346,6 +346,7 @@ export function renderComposerForm({
                         onCommandSelect={handleCommandSelect}
                         onSkillSelect={handleSkillSelect}
                         onSnippetSelect={handleSnippetSelect}
+                        snippetDirectory={snippetDirectory}
                         snippetDraftText={snippetDraftText}
                         onSnippetDraftSaved={handleSnippetDraftSaved}
                         onFileSelect={handleFileSelect}
@@ -418,7 +419,10 @@ export function renderComposerForm({
                     )}
 
                     <div className={cn('relative flex flex-col', isComposerExpanded && 'flex-1 min-h-0')} data-dictation-chain="true">
-                    <div className={cn("overflow-hidden", isComposerExpanded && 'flex flex-1 min-h-0 flex-col')}>
+                    <div
+                        className={cn("overflow-hidden", isComposerExpanded && 'flex flex-1 min-h-0 flex-col')}
+                        data-composer-rows={isMobile ? 'true' : undefined}
+                    >
                         {parallel.isActive ? <ParallelComposerStrip parallel={parallel} project={parallelProjectRef} /> : null}
                         {composerTopRows}
                         {isVSCode && !isBtwActive ? (

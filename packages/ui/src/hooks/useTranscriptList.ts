@@ -12,7 +12,7 @@ import { isTouchLayout } from '@/components/chat/timeline/timelineMetrics';
 import { useStableEvent } from '@/components/chat/timeline/useStableEvent';
 import { TranscriptList } from '@/components/chat/engine/transcriptList';
 import type { RowsMotionIntent } from '@/components/chat/engine/rowMotion';
-import type { IslandHub } from '@/components/chat/engine/native/islandHub';
+import type { Island, IslandHub } from '@/components/chat/engine/native/islandHub';
 import { NativeRowRenderer } from '@/components/chat/engine/native/nativeRowRenderer';
 import type { NativeContext } from '@/components/chat/engine/native/types';
 import { onNextFrame } from '@/lib/timing/onNextFrame';
@@ -114,6 +114,7 @@ export const useTranscriptList = ({
         let engine = engineRef.current;
         const created = !engine;
         if (!engine) {
+            const totalSizeListeners = new Set<(value: number) => void>();
             engine = new TranscriptList({
                 scroller,
                 list,
@@ -122,7 +123,7 @@ export const useTranscriptList = ({
                 memoryScope: `${getRuntimeKey()}\u0000${sessionKey}`,
                 renderer: rendererRef.current ??= new NativeRowRenderer(hub, environmentRef.current.rowContext, environmentRef.current.nativeContext),
                 sizeAnchoring: () => endPinningReleasedRef.current || releasedAheadRef.current,
-                onTotalSize: () => {},
+                onTotalSize: () => { for (const listener of totalSizeListeners) listener(0); },
                 onIsAtEndChange: reportAtEnd,
                 onMetricsChange: reportMetrics,
                 sizeMetrics: () => sizeMetricsRef.current,
@@ -133,6 +134,7 @@ export const useTranscriptList = ({
             motionRef.current = (intent) => built.intendMotion(intent);
             listRef.current = {
                 getState: () => built.getState(),
+                listenTotalSize: (callback) => { totalSizeListeners.add(callback); return () => { totalSizeListeners.delete(callback); }; },
                 getScrollableNode: () => scroller,
                 rows: () => rowsRef.current.rows,
                 resumeEnd: () => {
@@ -149,6 +151,8 @@ export const useTranscriptList = ({
             };
             engine.setRows(rowsRef.current.rows, rowsRef.current.stickyRowIndices);
         }
+        const renderer = rendererRef.current;
+        renderer?.setSuspended(false);
         engine.connect();
         const disconnectBlur = connectCodeActionBlur(scroller);
         const connected = engine;
@@ -164,6 +168,7 @@ export const useTranscriptList = ({
             scroller.removeEventListener('pointerdown', settleAnchor, { capture: true });
             disconnectBlur();
             hub.setRowHolder(null);
+            renderer?.setSuspended(true);
             engine.disconnect();
             registerList?.(null);
         };
@@ -172,4 +177,10 @@ export const useTranscriptList = ({
     useTranscriptSelectionHold(engineRef, scroller);
 
     return { setScroller, setHeader, setList, setFooter, scroller };
+};
+
+export const useIslandCommit = (islands: readonly Island[], onCommit?: () => void): void => {
+    React.useLayoutEffect(() => {
+        onCommit?.();
+    }, [islands, onCommit]);
 };

@@ -2,9 +2,9 @@ import { create } from "zustand"
 import type { LeadAvatar } from "@/lib/leadAvatar"
 import { captureRuntimeInstance } from "@/lib/runtime-switch"
 
-export type LeadAvatarPick = { at: number; avatar: LeadAvatar }
+export type LeadAvatarPick = { at: number; avatar: LeadAvatar; directory: string }
 
-type ShownPick = { avatar: LeadAvatar; isCurrent: () => boolean }
+type ShownPick = { pick: LeadAvatarPick; isCurrent: () => boolean }
 
 type PickLane = { isCurrent: () => boolean; waiting: LeadAvatarPick | null; onFailed: () => void }
 
@@ -19,9 +19,9 @@ const showPick = (sessionId: string, pick: ShownPick | null): void => {
   useLeadAvatarPicks.setState({ shown })
 }
 
-export const useShownLeadAvatar = (sessionId: string, stored: LeadAvatar): LeadAvatar => {
-  const pick = useLeadAvatarPicks((state) => state.shown.get(sessionId))
-  return pick && pick.isCurrent() ? pick.avatar : stored
+export const useShownLeadAvatar = (sessionId: string, stored: LeadAvatar, at: number, directory: string): LeadAvatar => {
+  const shown = useLeadAvatarPicks((state) => state.shown.get(sessionId))
+  return shown && shown.pick.at === at && shown.pick.directory === directory && shown.isCurrent() ? shown.pick.avatar : stored
 }
 
 export function createLeadAvatarPicks(send: (sessionId: string, pick: LeadAvatarPick, isCurrent: () => boolean) => Promise<void>) {
@@ -41,7 +41,7 @@ export function createLeadAvatarPicks(send: (sessionId: string, pick: LeadAvatar
 
   return (sessionId: string, pick: LeadAvatarPick, onFailed: () => void): void => {
     const isCurrent = captureRuntimeInstance()
-    showPick(sessionId, { avatar: pick.avatar, isCurrent })
+    showPick(sessionId, { pick, isCurrent })
     const running = lanes.get(sessionId)
     if (running && running.isCurrent()) {
       running.waiting = pick

@@ -198,7 +198,7 @@ async function draw(value: AssistantMessageInput, surface: ChatSurfaceMode = 'de
     await act(async () => {
         root.render(
             <RuntimeAPIContext.Provider value={getRegisteredRuntimeAPIs() ?? runtime}>
-                <SyncProvider sdk={sdk} directory="">
+                <SyncProvider sdk={sdk} directory="/project">
                     <ThemeSystemContext.Provider value={themeContext}>
                         <I18nProvider>
                             <ChatColumnSessionContext.Provider value={{ sessionId, directory: directory ?? null }}>
@@ -247,8 +247,8 @@ function markup(node: Element): string {
     return canonicalChildren(copy);
 }
 
-async function compare(value: AssistantMessageInput, surface?: ChatSurfaceMode) {
-    const { react, native } = await draw(value, surface);
+async function compare(value: AssistantMessageInput, surface?: ChatSurfaceMode, directory?: string) {
+    const { react, native } = await draw(value, surface, undefined, directory);
     expect(markup(native)).toBe(markup(react));
 }
 
@@ -771,7 +771,8 @@ test('an answer pinned into context shows the pressed action', async () => {
         time: { created, updated: completed },
         metadata: { openchamber: { context_obligatory_messages: [{ id: messageId, createdAt: created, role: 'assistant' }] } },
     }) });
-    await compare(assistant());
+    // Opening a session gives the column the folder of this record.
+    await compare(assistant(), undefined, '/project');
     expect(host.querySelector('[data-native] [data-message-footer] button[aria-pressed="true"]')).not.toBeNull();
 });
 test('selected answer keeps its checkbox and highlight mark as direct children', async () => {

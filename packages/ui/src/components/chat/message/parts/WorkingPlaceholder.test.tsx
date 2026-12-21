@@ -1,4 +1,5 @@
-import { afterAll, describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, jest, spyOn, test } from 'bun:test';
+import { setImmediate } from 'node:timers';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Window } from 'happy-dom';
@@ -56,35 +57,43 @@ describe('WorkingPlaceholder provider mark', () => {
     useUIStore.setState({ customProviderIcons: {} });
   });
 
-  test('a failed remote logo leaves the chip empty and is not announced', async () => {
+  test('a failed remote logo leaves the chip empty and unannounced through retries', async () => {
+    jest.useFakeTimers();
+    const requests = spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 503 }));
     useUIStore.setState({ customProviderIcons: {} });
     const container = document.createElement('div');
     document.body.append(container);
     const root = createRoot(container);
-    await act(async () => {
-      root.render(
-        <I18nProvider>
-          <WorkingPlaceholder
-            isWorking
-            status={{ key: 'chat.agentStatus.thinking' }}
-            providerId="sharellm"
-          />
-        </I18nProvider>,
-      );
-    });
-
-    const image = container.querySelector('img');
-    expect(image?.getAttribute('alt')).toBe('');
-    expect(image?.getAttribute('aria-hidden')).toBe('true');
-    await act(async () => {
-      image?.dispatchEvent(new Event('error'));
-    });
-    expect(container.querySelector('img')).toBeNull();
-    expect(container.querySelector('use')).toBeNull();
-
-    await act(async () => {
-      root.unmount();
-    });
-    container.remove();
+    try {
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <WorkingPlaceholder
+              isWorking
+              status={{ key: 'chat.agentStatus.thinking' }}
+              providerId="sharellm"
+            />
+          </I18nProvider>,
+        );
+      });
+      const expectEmptyMark = () => {
+        expect(container.querySelector('img, [role="img"], use')).toBeNull();
+        expect(container.querySelector('[role="status"]')?.getAttribute('aria-label')).not.toContain('sharellm');
+      };
+      expectEmptyMark();
+      for (const delay of [1_500, 5_000, 30_000]) {
+        await act(async () => {
+          jest.advanceTimersByTime(delay);
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        });
+        expectEmptyMark();
+      }
+      expect(requests.mock.calls.filter(([url]) => url === 'https://models.dev/logos/sharellm.svg')).toHaveLength(4);
+    } finally {
+      await act(async () => { root.unmount(); });
+      container.remove();
+      requests.mockRestore();
+      jest.useRealTimers();
+    }
   });
 });

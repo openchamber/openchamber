@@ -2,7 +2,7 @@
 import { z } from "zod"
 
 import { unwrapBackgroundResult } from "./background-result"
-import type { Message, Metadata, ToolPart } from "./model"
+import type { Message, Metadata, ToolInput, ToolPart } from "./model"
 
 export type RunningShell = {
   id: string
@@ -10,6 +10,8 @@ export type RunningShell = {
   command: string
   file: string
   startedAt: number
+  callID?: string
+  title?: string
 }
 
 export type ShellEnd =
@@ -112,13 +114,13 @@ export function shellCancellationNote(shells: readonly [StoppedShell, ...Stopped
     text: (single
       ? [
         `The user stopped the background command ${describeStoppedShell(shells[0])}.`,
-        "The completion notice for it that follows reports it as cancelled, or on an older server as an error such as Shell.NotFoundError.",
+        "Older servers may report cancellation or Shell.NotFoundError.",
         "That is how the stop shows up: the command did not fail on its own, the user cancelled it.",
         "Do not start it again just because of that notice. The command itself is fine to run later when the task or the user needs it.",
       ]
       : [
         `The user stopped these background commands together: ${shells.map(describeStoppedShell).join(", ")}.`,
-        "The completion notices for them that follow report them as cancelled, or on an older server as errors such as Shell.NotFoundError.",
+        "Older servers may report cancellations or Shell.NotFoundError.",
         "That is how the stop shows up: the commands did not fail on their own, the user cancelled them.",
         "Do not start them again just because of those notices. The commands themselves are fine to run later when the task or the user needs them.",
       ]).join(" "),
@@ -141,7 +143,21 @@ export function findShellCancellation(messages: readonly Message[], shellID: str
   return undefined
 }
 
-const shellOwnerSchema = z.object({ sessionID: z.string().min(1) })
+const shellOwnerSchema = z.object({
+  sessionID: z.string().min(1),
+  callID: z.string().min(1).optional().catch(undefined),
+})
+
+const shellCallInputSchema = z.object({
+  command: z.string().min(1),
+  description: z.string().optional().catch(undefined),
+})
+
+export function shellTitleFromCallInput(input: ToolInput | undefined): string | undefined {
+  const parsed = shellCallInputSchema.safeParse(input)
+  if (!parsed.success) return undefined
+  return parsed.data.description?.trim() || undefined
+}
 
 type ShellInfoWire = {
   id: string
@@ -156,5 +172,13 @@ export function runningShellFromWire(info: ShellInfoWire): RunningShell | undefi
   if (info.status !== "running") return undefined
   const owner = shellOwnerSchema.safeParse(info.metadata)
   if (!owner.success) return undefined
-  return { id: info.id, sessionID: owner.data.sessionID, command: info.command, file: info.file, startedAt: info.time.started }
+  const shell: RunningShell = {
+    id: info.id,
+    sessionID: owner.data.sessionID,
+    command: info.command,
+    file: info.file,
+    startedAt: info.time.started,
+  }
+  if (owner.data.callID) shell.callID = owner.data.callID
+  return shell
 }

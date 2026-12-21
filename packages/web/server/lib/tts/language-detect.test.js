@@ -5,7 +5,24 @@ describe('detectTextLanguage', () => {
   it.each([
     ['en', 'The build is green and the tests pass, so you can merge this now.'],
     ['uk', 'Привіт! Це тестове повідомлення, і воно написане українською мовою.'],
+    ['uk', 'Тестуємо Dictation Engine, framework і Ukrainian.'],
+    ['uk', 'Він читає Dictation Engine.'],
+    ['en', 'The English translation of “Він читає” is “He reads”.'],
     ['ru', 'Привет! Это тестовое сообщение, и оно написано на русском языке.'],
+    ['ru', 'Да, на сервере всё готово.'],
+    ['bg', 'Това е готово и вече може да го видите.'],
+    ['da', 'Jeg har fundet fejlen og kan rette den.'],
+    ['et', 'Kas see on nüüd valmis?'],
+    ['fi', 'Tämä on nyt valmis ja voit jatkaa.'],
+    ['hr', 'Želiš li da provjerim što nije u redu?'],
+    ['hu', 'Ez egy új változat és már kész.'],
+    ['id', 'Saya sudah memeriksa ini dan tidak ada masalah.'],
+    ['lt', 'Tai yra nauja versija ir jau galite tęsti.'],
+    ['lv', 'Vai tas ir gatavs un var turpināt?'],
+    ['ro', 'Am verificat și acum este gata.'],
+    ['sk', 'Tento súbor je už pripravený pre vás.'],
+    ['sl', 'Zdaj lahko odprem datoteko ali pa jo shranim.'],
+    ['vi', 'Tôi đã kiểm tra và bạn có thể tiếp tục.'],
     ['de', 'Die Änderung ist fertig und die Tests laufen ohne Fehler durch.'],
     ['fr', 'La modification est prête et les tests passent sans erreur.'],
     ['es', 'El cambio está listo y las pruebas pasan sin errores.'],
@@ -31,6 +48,12 @@ describe('detectTextLanguage', () => {
     ['ru', 'Готово, всё запушено.'],
   ])('tells short %s phrases apart by letters', (language, text) => {
     expect(detectTextLanguage(text).language).toBe(language);
+  });
+
+  it('keeps a Chinese or Japanese voice for a short sentence made mostly of acronyms', () => {
+    expect(detectTextLanguage('使用 OpenAI API。').language).toBe('zh');
+    expect(detectTextLanguage('OpenAI API を使用').language).toBe('ja');
+    expect(detectTextLanguage('The API name 使用 means use here').language).toBe('en');
   });
 
   it('falls back to English for text without letters', () => {

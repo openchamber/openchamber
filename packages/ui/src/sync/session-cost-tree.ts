@@ -53,6 +53,9 @@ const readMembership = (directory: string, slice: SessionSlice): SliceMembership
   return next
 }
 
+export const directoryCostMembership = (directory: string, slice: SessionSlice) =>
+  readMembership(directory, slice).childIdsByParent
+
 export const withDirectorySessions = (
   global: SessionTree,
   isListed: (sessionId: string) => boolean,
@@ -76,15 +79,15 @@ export const withDirectorySessions = (
     },
     childIdsOf: (sessionId) => {
       const listed = global.childIdsOf(sessionId)
-      let unlisted: string[] | undefined
+      let unlisted: Set<string> | undefined
       for (const membership of memberships) {
         for (const childId of membership.childIdsByParent.get(sessionId) ?? []) {
-          if (isListed(childId) || listed?.includes(childId) || unlisted?.includes(childId)) continue
-          ;(unlisted ??= []).push(childId)
+          if (isListed(childId) || listed?.includes(childId)) continue
+          ;(unlisted ??= new Set()).add(childId)
         }
       }
       if (!unlisted) return listed
-      return listed ? [...listed, ...unlisted] : unlisted
+      return listed ? [...listed, ...unlisted] : [...unlisted]
     },
   }
 }

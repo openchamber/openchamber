@@ -15,7 +15,7 @@ import { LeadResults } from './LeadResults';
 import { LeadSection } from './LeadSection';
 import { useLeadDate } from './useLeadDate';
 import { directionLabel, leadPresentation } from './leadPresentation';
-import type { LeadDirection, OverviewState } from './useOverview';
+import { useDirection, type DirectionPreview, type OverviewState } from './useOverview';
 
 type Selection = 'overview' | 'questions' | 'brief' | { id: string };
 const clampWidth = (value: number) => Math.max(200, Math.min(360, value));
@@ -23,14 +23,14 @@ const row = 'flex min-h-8 w-full min-w-0 items-center gap-1.5 rounded-md px-2 py
 
 function Directions({ directions, selected, select, list = false, intro }: {
   intro?: string;
-  directions: LeadDirection[]; selected?: string; select: (next: Selection) => void; list?: boolean;
+  directions: DirectionPreview[]; selected?: string; select: (next: Selection) => void; list?: boolean;
 }) {
   const { t } = useI18n();
   return (['active', 'closed'] as const).map((state) => {
     const rows = directions.filter((item) => item.state === state);
     if (!rows.length) return null;
     const closed = state === 'closed';
-    const buttons = rows.map((item) => {
+    const buttons = () => rows.map((item) => {
           const label = directionLabel(item);
           const line = item.line.trim();
           return (
@@ -53,7 +53,7 @@ function Directions({ directions, selected, select, list = false, intro }: {
           {t(closed ? 'chat.todo.completed' : 'chat.leadDigest.now')}
           {list ? <span className="ms-auto typography-micro tabular-nums">{rows.length}</span> : null}
         </h3>
-        {buttons}
+        {buttons()}
       </section>
     );
   });
@@ -74,6 +74,7 @@ export function LeadScope({ overview, sessionId, directory, onNavigate, count, q
   const directions = overview.data?.directions ?? [];
   const wide = !mobile && wideEnough;
   const direction = typeof selection === 'object' ? directions.find((item) => item.id === selection.id) : undefined;
+  const { detail, failed } = useDirection(sessionId, directory, direction?.id, overview.data);
   const needs = selection === 'questions' && count > 0;
   const stats = direction?.stats ?? overview.data?.stats;
   const brief = selection === 'brief';
@@ -124,7 +125,10 @@ export function LeadScope({ overview, sessionId, directory, onNavigate, count, q
           {brief ? <LeadBrief key={sessionId} sessionId={sessionId} directory={directory} /> : null}
           {!direction && !brief ? questions : null}
           {overall ? children : null}
-          {!needs && !brief ? <LeadResults sessionId={sessionId} overview={overview} direction={direction} presentation={presentation} onNavigate={onNavigate}>
+          {direction && !detail && !failed ? <Spinner className="size-4" /> : null}
+          {!needs && !brief && (!direction || detail || failed) ? <LeadResults sessionId={sessionId} directory={directory}
+            overview={direction && failed ? { ...overview, failed: true, data: detail ? overview.data : undefined } : overview}
+            direction={detail} presentation={presentation} onNavigate={onNavigate}>
             {overall && directions.length ? <Directions directions={directions} select={select} intro={intro} /> : null}
           </LeadResults> : null}
         </ScrollableOverlay>

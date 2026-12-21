@@ -9,7 +9,7 @@ import { repositoryBindingOwner } from '@/lib/source-control/repository-binding'
 import { getWorktreeBootstrapState } from '@/lib/worktrees/worktreeBootstrap';
 import { useGitBaseBranchStore } from '@/stores/useGitBaseBranchStore';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
-import { selectNestedRepos } from '@/stores/nestedRepoDiscovery';
+import { selectAutoNestedRepoExclusions, selectNestedRepos } from '@/stores/nestedRepoDiscovery';
 import { useGitStore } from '@/stores/useGitStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useWalkthroughStore } from '@/stores/useWalkthroughStore';
@@ -94,8 +94,10 @@ const autoSelectedRepository = async (root: string): Promise<string | null> => {
   const repositories = selectNestedRepos(state, root);
   if (repositories === null) throw new Error('The repositories in this folder could not be listed.');
   if (!Array.isArray(repositories)) return null;
-  const staleCleared = state.staleClearedSelections.get(root);
-  return chooseAutoNestedRepo(root, staleCleared ? repositories.filter((repository) => !staleCleared.has(repository)) : repositories);
+  const pickOutside = (excluded: ReadonlySet<string> | null | undefined) =>
+    chooseAutoNestedRepo(root, repositories.filter((repository) => !excluded?.has(repository)));
+  const notKnownAsFailed = pickOutside(selectAutoNestedRepoExclusions(state, root));
+  return notKnownAsFailed ?? pickOutside(state.staleClearedSelections.get(root));
 };
 
 const resolveRepositoryDirectory = async (git: StoreGitAPI, root: string): Promise<{ directory: string; autoSelected: boolean } | null> => {

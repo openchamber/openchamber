@@ -55,6 +55,28 @@ test('a question of a run without a session opens that run, on the server that s
   expect(notificationTapIntent({ serverId: 'srv-b', sessionId: 'ses_b', url: 'openchamber://session/ses_b?workflowRun=wf_2' })).toEqual({ type: 'session', sessionId: 'ses_b', workflowRunId: 'wf_2', serverId: 'srv-b' });
 });
 
+test('an extension notification tap opens that extension on the server that sent it and rejects invalid ids', () => {
+  expect(notificationTapIntent({ serverId: 'srv-b', instanceId: 'inst-1', url: 'openchamber://extension/codex-forecast' }))
+    .toEqual({ type: 'extension', guestId: 'codex-forecast', serverId: 'srv-b', instanceId: 'inst-1' });
+  expect(notificationTapIntent({ serverId: 'srv-b', url: 'openchamber://extension/NotKebab' })).toBeNull();
+  expect(notificationTapIntent({ serverId: 'srv-b', url: 'openchamber://extension/' })).toBeNull();
+});
+
+test('a declined or unavailable server switch drops the queued extension intent without opening it', async () => {
+  const opened: string[] = [];
+  const queue = createDeepLinkQueue<DeepLinkIntent>((next) => {
+    if (next.type === 'extension') opened.push(next.guestId);
+    return true;
+  });
+  await queue.setReady('initialized', async () => 'unavailable');
+  const intent = notificationTapIntent({ serverId: 'srv-b', url: 'openchamber://extension/codex-forecast' });
+  if (!intent) throw new Error('expected extension intent');
+  await queue.apply(intent);
+  expect(opened).toEqual([]);
+  await queue.setReady('initialized', null);
+  expect(opened).toEqual([]);
+});
+
 test('a link outside the sealed url field does not decide what a tap opens', () => {
   const clear = { sessionId: 'ses-b', deeplink: 'openchamber://tracker-item?url=https%3A%2F%2Fgithub.com%2Facme%2Fapp%2Fpull%2F7' };
   expect(notificationTapIntent(clear)).toEqual({ type: 'session', sessionId: 'ses-b' });
@@ -145,6 +167,64 @@ test('a tap on a cold start connects its own server instead of waiting for the l
   expect(queue.hasPendingSession()).toBe(false);
   await queue.setReady('initialized', switchToServer);
   expect(opened).toEqual(['ses-b']);
+});
+
+test('a held tap keeps the identity the app resolved it to, not the one in the push', async () => {
+  const opened: string[] = [];
+  let activeServer: string | null = 'srv-new';
+  const queue = createDeepLinkQueue<DeepLinkIntent>((intent) => {
+    if (intent.type === 'session') opened.push(intent.sessionId);
+    return true;
+  }, ({ serverId }) => activeServer !== null && activeServer !== serverId, () => ({ serverId: 'srv-new', instanceId: 'machine-1' }));
+  const switchToServer = async (): Promise<SavedInstanceSwitchOutcome> => 'active';
+  const heldOldPush = async () => {
+    await queue.setReady('offline', switchToServer);
+    const intent = notificationTapIntent({ serverId: 'srv-old', instanceId: 'machine-1', sessionId: 'ses-a' });
+    if (!intent) throw new Error('no intent');
+    await queue.apply(intent);
+  };
+
+  await heldOldPush();
+  await queue.setReady('connected', switchToServer);
+  expect(opened).toEqual(['ses-a']);
+
+  await heldOldPush();
+  activeServer = 'srv-b';
+  await queue.setReady('connected', switchToServer);
+  expect(opened).toEqual(['ses-a']);
+});
+
+test('a tap held for the active server opens unless the app then connects to a server known to be another one', async () => {
+  const opened: string[] = [];
+  let activeServer: string | null = 'srv-a';
+  const queue = createDeepLinkQueue<DeepLinkIntent>((intent) => {
+    if (intent.type === 'session') opened.push(intent.sessionId);
+    return true;
+  }, ({ serverId }) => activeServer !== null && activeServer !== serverId);
+  const switchToServer = async (): Promise<SavedInstanceSwitchOutcome> => 'active';
+  const heldTapFromA = async () => {
+    await queue.setReady('offline', switchToServer);
+    const intent = notificationTapIntent({ serverId: 'srv-a', sessionId: 'ses-a' });
+    if (!intent) throw new Error('no intent');
+    await queue.apply(intent);
+    expect(queue.hasPendingSession()).toBe(true);
+  };
+
+  await heldTapFromA();
+  activeServer = 'srv-b';
+  await queue.setReady('connected', switchToServer);
+  expect(opened).toEqual([]);
+  expect(queue.hasPendingSession()).toBe(false);
+
+  await heldTapFromA();
+  activeServer = 'srv-a';
+  await queue.setReady('connected', switchToServer);
+  expect(opened).toEqual(['ses-a']);
+
+  await heldTapFromA();
+  activeServer = null;
+  await queue.setReady('connected', switchToServer);
+  expect(opened).toEqual(['ses-a', 'ses-a']);
 });
 
 test('the Dictate quick action asks only the draft it opens to record', () => {

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -68,7 +68,7 @@ describe('SessionActivityIndicator', () => {
     await renderIndicator({ state: 'unread' });
     expect(iconHref('unread')).toBe('#oc-checkbox-circle');
     expect(host.querySelector('[data-session-activity-indicator]')?.classList).toContain('shrink-0');
-    expect(host.querySelector('[data-spinner]')).toBeNull();
+    expect(host.querySelector('[data-progress-glyph]')).toBeNull();
   });
 
   test('a session waiting on its pull request shows the running circle under its own label', async () => {
@@ -96,25 +96,37 @@ describe('SessionActivityIndicator', () => {
     expect(host.querySelector('svg')?.classList).not.toContain('pulse');
   });
 
-  test('the spinner preference replaces every running kind and keeps the unread icon', async () => {
+  test('a mounted indicator switches animations with its activity and keeps the unread icon', async () => {
     useSessionDisplayStore.setState({ animatedActivityIndicators: true });
 
-    for (const state of ['running', 'subagent', 'shell'] as const) {
+    for (const state of ['running', 'subagent', 'workflow', 'shell', 'image', 'pullRequest', 'extensionWait'] as const) {
       await renderIndicator({ state });
-      expect(host.querySelector(`[data-session-activity-indicator="${state}"] [data-spinner]`)).not.toBeNull();
+      expect(host.querySelector('[data-progress-glyph]')?.getAttribute('data-progress-glyph')).toBe(state);
     }
     await renderIndicator({ state: 'unread' });
     expect(iconHref('unread')).toBe('#oc-checkbox-circle');
-    expect(host.querySelector('[data-spinner]')).toBeNull();
+    expect(host.querySelector('[data-progress-glyph]')).toBeNull();
   });
 
   test('switches a mounted running indicator immediately and restores the icon', async () => {
     useSessionDisplayStore.setState({ animatedActivityIndicators: false });
     await renderIndicator({ state: 'running' });
     await act(async () => useSessionDisplayStore.getState().setAnimatedActivityIndicators(true));
-    expect(host.querySelector('[data-spinner]')?.classList).toContain('text-status-info');
+    expect(host.querySelector('[data-progress-glyph]')?.classList).toContain('text-status-info');
     await act(async () => useSessionDisplayStore.getState().setAnimatedActivityIndicators(false));
-    expect(host.querySelector('[data-spinner]')).toBeNull();
+    expect(host.querySelector('[data-progress-glyph]')).toBeNull();
     expect(iconHref('running')).toBe('#oc-circle');
+  });
+
+  test('a running mark needs no timer of its own', async () => {
+    useSessionDisplayStore.setState({ animatedActivityIndicators: true });
+    const timer = spyOn(window, 'setInterval');
+    try {
+      await renderIndicator({ state: 'running' });
+      expect(host.querySelector('[data-progress-glyph]')).not.toBeNull();
+      expect(timer).not.toHaveBeenCalled();
+    } finally {
+      timer.mockRestore();
+    }
   });
 });

@@ -21,6 +21,7 @@ import { runtimeFetch } from "@/lib/runtime-fetch";
 import { z } from "zod";
 import { formatModelSelection, parseModelSelection } from "@/lib/modelIdentifier";
 import { captureRuntimeInstance, getRuntimeKey } from "@/lib/runtime-switch";
+import type { AgentMutationResult, AgentOverrideGuard } from "@/stores/agentMutation";
 
 const getCurrentDirectory = (): string | null => {
   const opencodeDirectory = opencodeClient.getDirectory();
@@ -158,10 +159,7 @@ export interface AgentEntity {
   permissions?: PermissionRule[] | null;
 }
 
-export interface AgentConfig extends AgentEntity {
-  name: string;
-  scope?: AgentScope;
-}
+export type AgentConfig = Omit<AgentEntity, 'mode'> & { name: string; scope?: AgentScope; mode?: AgentEntity['mode'] | null };
 
 export interface AgentEntityEnvelope {
   source: 'md' | 'json' | 'none';
@@ -169,6 +167,8 @@ export interface AgentEntityEnvelope {
   path: string | null;
   legacy: boolean;
   config: AgentEntity;
+  revision?: string;
+  builtInMode?: AgentEntity['mode'];
 }
 
 interface AgentPermissionsEnvelope {
@@ -177,15 +177,10 @@ interface AgentPermissionsEnvelope {
   effective: Array<PermissionRule & { source: 'global' | 'agent' }>;
   source: 'md' | 'json' | 'none';
   path: string | null;
-}
-
-export interface AgentMutationResult {
-  ok: boolean;
-  requiresManualRestart?: boolean;
+  revision?: string;
 }
 
 export type AgentWithExtras = Agent & {
-  native?: boolean;
   options?: { hidden?: boolean };
   scope?: AgentScope;
   group?: string;
@@ -310,7 +305,7 @@ interface AgentsStore {
   fetchAgentEntity: (name: string, directory?: string | null) => Promise<AgentEntityEnvelope | null>;
   fetchAgentPermissions: (name: string, directory?: string | null) => Promise<AgentPermissionsEnvelope | null>;
   createAgent: (config: AgentConfig, directory?: string | null) => Promise<AgentMutationResult>;
-  updateAgent: (name: string, config: Partial<AgentConfig>, directory?: string | null) => Promise<AgentMutationResult>;
+  updateAgent: (name: string, config: Partial<AgentConfig>, directory?: string | null, guard?: AgentOverrideGuard) => Promise<AgentMutationResult>;
   deleteAgent: (name: string, scope?: AgentScope, directory?: string | null) => Promise<AgentMutationResult>;
   getAgentByName: (name: string, directory?: string | null) => Agent | undefined;
   disabledAgentsByDirectory: Record<string, DisabledAgent[]>;
@@ -524,7 +519,7 @@ export const useAgentsStore = create<AgentsStore>()(
                     } catch (err) {
                       console.warn(`[AgentsStore] Failed to fetch config for agent ${agent.name}:`, err);
                     }
-                    return agent;
+                    return { ...agent, native: previousAgents?.find((entry) => entry.name === agent.name)?.native };
                   })
                 );
 
@@ -639,7 +634,7 @@ export const useAgentsStore = create<AgentsStore>()(
           }
         },
 
-        updateAgent: async (name: string, config: Partial<AgentConfig>, requestedDirectory?: string | null) => {
+        updateAgent: async (name: string, config: Partial<AgentConfig>, requestedDirectory?: string | null, guard?: AgentOverrideGuard) => {
           try {
             const agentConfig: Record<string, unknown> = {};
 
@@ -663,10 +658,11 @@ export const useAgentsStore = create<AgentsStore>()(
                 'Content-Type': 'application/json',
                 ...(configDirectory ? { 'x-opencode-directory': configDirectory } : {}),
               },
-              body: JSON.stringify(agentConfig)
+              body: JSON.stringify({ ...agentConfig, ...guard })
             });
 
             const payload = await response.json().catch(() => null);
+            if (payload?.conflict === true) return { ok: false, conflict: true };
             if (!response.ok) {
               const message = payload?.error || 'Failed to update agent';
               throw new Error(message);
@@ -676,7 +672,7 @@ export const useAgentsStore = create<AgentsStore>()(
 
             if (payload?.requiresManualRestart) {
               upsertOptimisticAgentLocal(set, get, name, config);
-              return { ok: true, requiresManualRestart: true };
+              return { ok: true, written: true, revision: payload.revision, requiresManualRestart: true };
             }
 
             const [loaded] = await Promise.all([
@@ -686,7 +682,7 @@ export const useAgentsStore = create<AgentsStore>()(
             if (loaded) {
               emitConfigChange("agents", { source: CONFIG_EVENT_SOURCE });
             }
-            return { ok: loaded };
+            return { ok: loaded, written: true, revision: payload?.revision };
           } catch (error) {
             console.error('Failed to update agent:', error);
             throw error;

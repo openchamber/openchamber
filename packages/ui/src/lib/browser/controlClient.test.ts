@@ -5,6 +5,8 @@ type Listener = (event: { type: string } & Record<string, unknown>) => void;
 
 const posted: Array<{ requestId: string; ok: boolean; data?: unknown; error?: string }> = [];
 const claims: string[] = [];
+let captureResultStatus = 200;
+const resultPaths: string[] = [];
 /** Flipped to false to play the client that lost the race for a request. */
 let grantClaims = true;
 let listener: Listener | null = null;
@@ -16,8 +18,10 @@ mock.module('@/lib/runtime-fetch', () => ({
       claims.push(body.requestId);
       return { ok: true, status: 200, json: async () => ({ granted: grantClaims }) };
     }
+    resultPaths.push(path);
     posted.push(body);
-    return { ok: true, status: 200 };
+    const status = path.endsWith('/capture-result') ? captureResultStatus : 200;
+    return { ok: status === 200, status };
   }),
 }));
 mock.module('@/lib/openchamberEvents', () => ({
@@ -81,9 +85,32 @@ const tab = (
 const resetRequests = (): void => {
   posted.length = 0;
   claims.length = 0;
+  resultPaths.length = 0;
+  captureResultStatus = 200;
   grantClaims = true;
   setShownBrowserTab(REPO, null);
 };
+
+test('answers a rejected screenshot delivery with a small error for the same request', async () => {
+  resetRequests();
+  captureResultStatus = 413;
+  const ran: string[] = [];
+  const remove = tab('capture-tab', ran);
+  try {
+    emit('browser.capture', { tabId: 'capture-tab' }, { directory: REPO, sessionId: null });
+    await wait(50);
+    expect(ran).toEqual(['capture-tab:browser.capture']);
+    expect(resultPaths).toEqual(['/api/browser-control/capture-result', '/api/browser-control/result']);
+    expect(posted[1]).toEqual({
+      requestId: 'req-1',
+      ok: false,
+      error: 'The server rejected the browser screenshot (HTTP 413). No screenshot was saved.',
+    });
+  } finally {
+    remove();
+    resetRequests();
+  }
+});
 
 describe('opening a page before any view exists', () => {
   beforeEach(resetRequests);
@@ -220,9 +247,35 @@ describe('opening a page before any view exists', () => {
     // Past the client's own attach deadline.
     await wait(2_400);
 
-    const data = posted[0]?.data as { viewportApplied?: boolean; note?: string };
-    expect(data.viewportApplied).toBe(false);
-    expect(typeof data.note).toBe('string');
+    // browser.resize cannot run on a host that only displays pages, so the note must not ask for it.
+    expect(posted[0]?.data).toEqual({
+      url: 'https://example.test',
+      opened: true,
+      tabId: 'tab-new',
+      viewportApplied: false,
+      note: 'This client can display a page but cannot drive one, so the viewport was not applied. '
+        + 'browser.resize is not available here.',
+      drivable: false,
+    });
+  });
+
+  test('tells a desktop host with no view yet to apply the layout with browser.resize', async () => {
+    Object.defineProperty(globalThis, 'window', { value: desktopWindow(), configurable: true, writable: true });
+    cleanups.push(() => Reflect.deleteProperty(globalThis, 'window'));
+    cleanups.push(registerBrowserOpener(() => 'tab-new'));
+
+    emitOpen({ url: 'https://example.test', viewport: 'mobile' });
+    // Past the client's own attach deadline.
+    await wait(2_400);
+
+    expect(posted[0]?.data).toEqual({
+      url: 'https://example.test',
+      opened: true,
+      tabId: 'tab-new',
+      viewportApplied: false,
+      note: 'The panel had no browser view yet, so the viewport was not applied. Call browser.resize now that one exists.',
+      drivable: true,
+    });
   });
 });
 

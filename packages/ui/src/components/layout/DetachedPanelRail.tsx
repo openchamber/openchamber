@@ -32,10 +32,9 @@ export const DetachedPanelRail: React.FC<{ horizontal: boolean }> = ({ horizonta
   return (
     <nav
       aria-label={t('contextRail.aria.rail')}
-      data-theme-part="icon-rail"
       className={cn(
         'flex flex-shrink-0 items-center justify-between',
-        horizontal ? 'h-11 w-full flex-row px-2' : 'h-full w-11 flex-col pb-2 pt-2',
+        horizontal ? 'h-11 w-full flex-row px-2' : 'h-full w-10 flex-col pe-1 pb-2 pt-2',
       )}
     >
       <RailButton icon="external-link" label={t('contextPanel.window.show')} pressed tooltipSide={tooltipSide} onClick={showContextPanelWindow} />

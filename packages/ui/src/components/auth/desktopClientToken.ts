@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { isDesktopShell } from '@/lib/desktop';
 import { getRuntimeBearerTokenSync, getRuntimeExtraHeadersSync } from '@/lib/runtime-auth';
+import { isRelayModeActive } from '@/lib/relay/runtime-tunnel';
 import { getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import { desktopHostsGet, desktopHostsSet, getDesktopHostApiUrl, normalizeHostUrl } from '@/lib/desktopHosts';
 import { runtimeIdentityMatches, type RuntimeIdentity } from './sessionAuthGateState';
@@ -35,7 +36,7 @@ const persistDesktopClientToken = async (runtime: RuntimeIdentity, clientToken: 
   if (!isDesktopShell() || !clientToken || !isRuntimeIdentityActive(runtime)) return false;
   const cfg = await desktopHostsGet().catch(() => null);
   if (!cfg || !isRuntimeIdentityActive(runtime)) return false;
-  if (cfg.localOrigin && sameServer(cfg.localOrigin, runtime.apiBaseUrl)) {
+  if (cfg.localOrigin && !isRelayModeActive() && sameServer(cfg.localOrigin, runtime.apiBaseUrl)) {
     await desktopHostsSet({
       hosts: cfg.hosts,
       defaultHostId: cfg.defaultHostId,
@@ -47,7 +48,7 @@ const persistDesktopClientToken = async (runtime: RuntimeIdentity, clientToken: 
   }
   let changed = false;
   const hosts = cfg.hosts.map((host) => {
-    if (!sameServer(getDesktopHostApiUrl(host), runtime.apiBaseUrl)) {
+    if (`host:${host.id}` !== runtime.runtimeKey && !sameServer(getDesktopHostApiUrl(host), runtime.apiBaseUrl)) {
       return host;
     }
     if (host.clientToken === clientToken) {
@@ -80,6 +81,7 @@ export const applyDesktopClientToken = async (
     clientToken,
     requestHeaders: Object.keys(requestHeaders).length > 0 ? requestHeaders : null,
     runtimeKey: runtime.runtimeKey,
+    keepRelay: true,
   });
   return true;
 };
@@ -88,6 +90,7 @@ const adoptRenewedClientToken = (event: Event): void => {
   if (!(event instanceof CustomEvent)) return;
   const parsed = renewedClientTokenSchema.safeParse(event.detail);
   if (!parsed.success) return;
+  if (isRelayModeActive()) return;
   const apiBaseUrl = getRuntimeApiBaseUrl();
   if (!sameServer(apiBaseUrl, parsed.data.apiBaseUrl)) return;
   if (parsed.data.clientToken === getRuntimeBearerTokenSync()) return;

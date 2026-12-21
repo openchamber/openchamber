@@ -2,9 +2,11 @@ import { describe, expect, test } from 'bun:test';
 
 import type { AssistantMessage, Message, Part } from '@/lib/opencode/model';
 import { unwrapBackgroundResult } from '@/lib/opencode/background-result';
-import { keepCommandSubagentReports } from '@/lib/opencode/subagent-run';
+import { projectSubagentHistory } from '@/lib/opencode/subagent-run';
+import { readSessionReportPart } from '@/lib/opencode/session-notices';
 import { leadConversation, leadPublications } from '@/lib/leadConversation';
 import { attachSyntheticContext } from '../attachSyntheticContext';
+import { projectColumnHistory } from '../../column/useColumnHistory';
 import { shellCommandOf } from '../../message/shellCommandOf';
 import { planExchanges } from './exchanges';
 import { projectTurnRecords } from './projectTurnRecords';
@@ -112,6 +114,26 @@ describe('rows of replaced replies', () => {
     };
     const keys = (messages: ChatMessageEntry[], expanded: string[] = []) => buildTimelineRows(...options(messages, expanded), []).map((row) => row.key);
 
+    test('a follow-up folds with the work around it, its report included, and a later wake opens a turn', () => {
+        const followUp: Part = {
+            type: 'tool', tool: 'subagent', id: 'again', callID: 'again', sessionID: 's', messageID: 'a2',
+            state: { status: 'completed', input: { sessionID: 'child' }, output: '', metadata: { sessionID: 'child', status: 'running' }, time: { start: 1, end: 2 } },
+        };
+        const read = { ...followUp, tool: 'read', id: 'file', callID: 'file', messageID: 'a1' };
+        const history = [user('u'), answer('a1', 'tool-calls', [read]), answer('a2', 'tool-calls', [text('a2', 'Checking'), followUp]),
+            report('during', 'subagent'), answer('a3'), report('after', 'subagent'), answer('a4')];
+        const messages = attachSyntheticContext(projectSubagentHistory(history, () => undefined).messages);
+        const step = messages.find((message) => message.info.id === 'a2');
+        expect(step?.parts.map((part) => readSessionReportPart(part)?.id ?? part.id)).toEqual(['a2-text', 'again', 'during']);
+        expect(keys(messages)).toContain('turn:after');
+        const firstCall: Part = { ...followUp, state: { ...followUp.state, input: {} } };
+        const asFirst = messages.map((message) => message === step
+            ? { ...message, parts: message.parts.map((part) => (part.id === followUp.id ? firstCall : part)) }
+            : message);
+        for (const expanded of [[], ['line:u'], ['line:u', 'u']]) expect(keys(messages, expanded)).toEqual(keys(asFirst, expanded));
+        expect(keys(messages, ['line:u'])).toEqual(['turn:u', 'line:u', 'fold:u', 'step:a3', 'turn:after', 'step:a4']);
+    });
+
     test('a line stands for the reply, below the prompt it answers', () => {
         const messages = [user('u'), answer('a1'), report('r1'), answer('a2'), report('r2'), answer('a3')];
         expect(keys(messages)).toEqual(['turn:u', 'line:u', 'line:r1', 'turn:r2', 'step:a3']);
@@ -192,11 +214,17 @@ test('a subagent report that wakes the agent opens its turn, so waiting is not p
     };
     const started = answer('a1', 'stop', [call, text('a1', 'Reviewing')]);
     const wake = report('r', 'subagent');
-    const kept = keepCommandSubagentReports([user('u'), started, idle('i'), wake, answer('a2')], () => undefined);
+    const kept = projectSubagentHistory([user('u'), started, idle('i'), wake, answer('a2')], () => undefined).messages;
     const { turns } = projectTurnRecords(kept);
     expect(turns.map((turn) => turn.turnId)).toEqual(['u', 'r']);
     expect(turns[1].startedAt).toBe(wake.info.time.created);
 
+    const followUp: Part = { ...call, messageID: 'again', id: 'next', callID: 'next', state: { ...call.state, input: { sessionID: 'child' } } };
+    const lead = [user('lead'), started, idle('i'), wake, answer('again', 'tool-calls', [followUp]), report('late', 'subagent')];
+    const chat = projectColumnHistory(lead, leadConversation(lead).messages, new Map());
+    expect(chat.viewportMessages.map(({ info }) => info.id)).toEqual(['lead', 'a1', 'i']);
+    expect(chat.subagentHistory.get('child')).toMatchObject({ reportedAt: wake.info.time.created, output: 'done' });
+
     const onTheWay = [user('u'), answer('a1', 'tool-calls', [call]), report('r', 'subagent'), answer('a2')];
-    expect(projectTurnRecords(keepCommandSubagentReports(onTheWay, () => undefined)).turns).toHaveLength(1);
+    expect(projectTurnRecords(projectSubagentHistory(onTheWay, () => undefined).messages).turns).toHaveLength(1);
 });

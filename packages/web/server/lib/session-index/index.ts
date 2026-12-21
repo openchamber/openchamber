@@ -6,6 +6,7 @@ import { asNonEmptyString, isRecord } from '../shared/guards.js';
 import type { JsonValue } from '../shared/json-values.js';
 
 export interface IndexedSession {
+  model?: string | undefined;
   tokens?: number | undefined;
   cacheReadTokens?: number | undefined;
   cost?: number | undefined;
@@ -41,7 +42,7 @@ export interface SessionIndexDependencies {
   listPage: (cursor: string | null) => Promise<ListPage>;
   getSession: (sessionID: string) => Promise<JsonValue | null>;
   readArchiveOverlay: () => Promise<ArchiveOverlay>;
-  onEntry?: (entry: IndexedSession) => void;
+  onEntry?: (entry: IndexedSession, record: JsonValue) => void;
   onChange?: (change?: SessionIndexChange) => void;
   onStale?: () => void;
   refreshDelayMs?: number;
@@ -58,7 +59,11 @@ const totalTokens = (value: z.infer<typeof sessionTokens>) => value.input + valu
 export const sessionTokenCount = sessionTokens.transform(totalTokens);
 const usage = z.object({ sessionID: z.string(), tokens: sessionTokens, cost: amount });
 
+const modelSchema = z.object({ providerID: z.string(), id: z.string(), variant: z.string().nullish() })
+  .transform(({ providerID, id, variant }) => `${providerID}/${id}${variant ? `#${variant}` : ''}`);
+
 const recordSchema = z.object({
+  model: modelSchema.optional().catch(undefined),
   tokens: sessionTokens.optional().catch(undefined),
   cost: amount.optional().catch(undefined),
   id: z.string().min(1),
@@ -106,6 +111,7 @@ export const toIndexedSession = (value: JsonValue, overlay: ArchiveOverlay): Ind
     : null;
   return {
     id: record.id,
+    model: record.model,
     tokens: record.tokens && totalTokens(record.tokens),
     cacheReadTokens: record.tokens?.cache.read,
     cost: record.cost,
@@ -165,6 +171,7 @@ export function createSessionIndex({
   maxPages = 10_000,
 }: SessionIndexDependencies) {
   const entries = new Map<string, IndexedSession>();
+  const usageListeners = new Set<(entry: IndexedSession) => void>();
   const children = new Map<string, Set<string>>();
   const unlink = (entry: IndexedSession | undefined) => {
     if (!entry?.parentID) return;
@@ -190,7 +197,7 @@ export function createSessionIndex({
   const indexed = (record: JsonValue, archiveOverlay: ArchiveOverlay) => {
     const entry = toIndexedSession(record, archiveOverlay);
     if (!entry) throw new Error('Invalid session record');
-    onEntry(entry);
+    onEntry(entry, record);
     return entry;
   };
 
@@ -215,9 +222,13 @@ export function createSessionIndex({
         children.set(entry.parentID, siblings);
       }
     }
-    if (state === 'ready' && (!previous || listedFieldsDiffer(previous, entry))) onChange({ before: previous ?? null, after: entry });
     if (entry.leadDirectory === null) leads.delete(entry.id);
     else leads.set(entry.id, entry);
+    if (state === 'ready' && (!previous || listedFieldsDiffer(previous, entry))) onChange({ before: previous ?? null, after: entry });
+    if (previous && (previous.idle !== entry.idle || previous.created !== entry.created || previous.poolId !== entry.poolId
+      || previous.tokens !== entry.tokens || previous.cacheReadTokens !== entry.cacheReadTokens || previous.cost !== entry.cost)) {
+      for (const listener of usageListeners) listener(entry);
+    }
   };
 
   const readInto = async (target: Map<string, IndexedSession>, walk: number, sessionID: string, archiveOverlay: ArchiveOverlay) => {
@@ -347,14 +358,21 @@ export function createSessionIndex({
 
   return {
     rebuild,
+    onUsage(listener: (entry: IndexedSession) => void) {
+      usageListeners.add(listener);
+      return () => usageListeners.delete(listener);
+    },
     observe(payload: JsonValue | undefined) {
       if (isRecord(payload) && payload.type === 'session.usage.updated') {
         const update = usage.safeParse(payload.data).data;
         const entry = update && entries.get(update.sessionID);
         if (entry && update) {
-          entry.tokens = totalTokens(update.tokens);
+          const tokens = totalTokens(update.tokens);
+          if (entry.tokens === tokens && entry.cacheReadTokens === update.tokens.cache.read && entry.cost === update.cost) return;
+          entry.tokens = tokens;
           entry.cacheReadTokens = update.tokens.cache.read;
           entry.cost = update.cost;
+          for (const listener of usageListeners) listener(entry);
         }
         return;
       }

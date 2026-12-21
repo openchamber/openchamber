@@ -17,6 +17,7 @@ export const buildGuestReadyFeatures = (args: {
   isPopover: boolean;
   hasStorageId: boolean;
   hasStatusControls: boolean;
+  hasStatusSummary?: boolean;
 }): NonNullable<HostReadyContext['features']> => {
   const features: NonNullable<HostReadyContext['features']> = {
     openSessionAnchor: true,
@@ -25,6 +26,9 @@ export const buildGuestReadyFeatures = (args: {
   };
   if (args.hasStorageId && globalThis.indexedDB) features.deviceStorage = true;
   if (args.surface === 'status' && args.hasStatusControls) features.statusControls = true;
+  if (args.surface === 'status' && !args.headless && !args.isPopover && !isVSCodeRuntime() && args.hasStatusSummary) {
+    features.statusSummary = true;
+  }
   if (!args.isPopover && !args.headless && !isVSCodeRuntime()
     && (args.surface === 'panel' || args.surface === 'page' || args.surface === 'status')) {
     features.popovers = true;

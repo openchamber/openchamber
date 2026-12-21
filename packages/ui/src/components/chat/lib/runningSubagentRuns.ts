@@ -2,8 +2,8 @@
 import React from 'react';
 
 import { isFinalToolStatus, type Message, type Part, type SyntheticMessage } from '@/lib/opencode/model';
-import { readSubagentRun, runningSubagentRunMessage } from '@/lib/opencode/subagent-run';
-import { isSubagentTool, subagentSessionId } from '@/lib/opencode/tools';
+import { readSubagentRun, runningSubagentRunMessage, subagentCallChildID } from '@/lib/opencode/subagent-run';
+import { isSubagentTool } from '@/lib/opencode/tools';
 import { useSessionWorkflowRuns } from '@/lib/workflows/store';
 import { useDirectorySync } from '@/sync/sync-context';
 import { readChildSessions } from '@/sync/scoped-blocking-requests';
@@ -31,7 +31,7 @@ const accountedChildren = (state: Pick<State, 'part'>, messages: readonly Messag
         if (message.role !== 'assistant') continue;
         for (const part of state.part[message.id] ?? []) {
             if (part.type !== 'tool' || !isSubagentTool(part.tool)) continue;
-            const childID = part.state.status === 'pending' ? undefined : subagentSessionId(part.state.metadata);
+            const childID = subagentCallChildID(part);
             if (childID) {
                 known.add(childID);
             } else if (!isFinalToolStatus(part.state.status)) {

@@ -12,6 +12,7 @@ export async function completeGitStashRequest<T>(
   directory: string,
   path: string,
   complete: (directory: string, response: Response) => Promise<T>,
+  runtimeKey: string,
 ): Promise<T> {
   try {
     const response = await request;
@@ -24,7 +25,7 @@ export async function completeGitStashRequest<T>(
     }
     throw new Error(`Failed to ${path}`);
   } catch (error) {
-    if (path !== 'stash/drop') notifyGitStatusInvalidated(directory);
+    if (path !== 'stash/drop') notifyGitStatusInvalidated(directory, runtimeKey);
     throw error;
   }
 }

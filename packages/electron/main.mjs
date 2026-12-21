@@ -1,5 +1,5 @@
 import { canReuseManagedOpenCodePreflight } from './opencode-readiness.mjs';
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, MessageChannelMain, nativeTheme, net as electronNet, Notification, powerMonitor, powerSaveBlocker, protocol, screen, session, shell, systemPreferences, webContents } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, MessageChannelMain, nativeImage, nativeTheme, net as electronNet, Notification, powerMonitor, powerSaveBlocker, protocol, screen, session, shell, systemPreferences, webContents } from 'electron';
 import contextMenu from 'electron-context-menu';
 import log from 'electron-log/main.js';
 import dgram from 'node:dgram';
@@ -13,9 +13,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import updaterPkg from 'electron-updater';
 import { createDesktopIdleUpdate } from './idle-update-window.mjs';
-import { createKeepAwake, watchLocalWork } from './keep-awake.mjs';
+import { createKeepAwake, createWindowsStayAwake, watchLocalWork } from './keep-awake.mjs';
 import { attachSystemIdleMonitor, readSystemIdleState } from './system-idle.mjs';
 import { installDownloadedDesktopUpdate } from './update-install.mjs';
+import { makeAppImageInstallAtomic } from './appimage-install.mjs';
 import { z } from 'zod';
 import { ElectronSshManager } from './ssh-manager.mjs';
 import { createDesktopMachines } from './desktop-machines.mjs';
@@ -25,7 +26,7 @@ import { captureQuakeRestoreState, clearQuakeState, persistMainWindowState, quak
 import { createContextWindowController } from './context-window-controller.mjs';
 import { createClientTokenSharing } from './client-token-sharing.mjs';
 import { createWindowGeometryState } from './window-geometry-state.mjs';
-import { attachWindowEvents, isNativeWindowVisible } from './window-events.mjs';
+import { attachWindowEvents, isNativeWindowVisible, setWindowTheme } from './window-events.mjs';
 import { createTrayController, createTrayLocaleRouter } from './tray.mjs';
 import { buildDockMenuTemplate, buildUnreadJumpList, isJumpListSessionId } from './dock-menu.mjs';
 import { createSessionLinkGate } from './session-link-gate.mjs';
@@ -39,9 +40,10 @@ import { createUnsavedPageGuard } from './unsaved-page-guard.mjs';
 import { createDesktopServerService, isServerServiceEnabled, resolveNotifierPath, serverServiceSwitch, serviceAnswers, resolveServiceEntry, serviceBuildId, stopRunningService } from './server-service/desktop.mjs';
 import { createBackgroundServer, createServerServiceCommands } from './server-service/background.mjs';
 import { createMacLoginAgent, reconcileMacLoginItems } from './server-service/login-agent.mjs';
-import { createNativeNotifier, createPermissionRequest, requestPermissionWhilePresent } from './server-service/notifier.mjs';
+import { createPermissionRequest, requestPermissionWhilePresent } from './server-service/notifier.mjs';
+import { createHelperNotifications } from './helper-notifications.mjs';
 import { createNotificationClicks, NOTIFICATION_LINK_TYPE } from './notification-clicks.mjs';
-import { createBackgroundWindowClose, FLUSH_WINDOW_STATE, isLastVisibleMacWindow, requiresDesktopTrayListener, retainWindowRuntimes, targetForWindowReopen, updateWindowRuntime } from './background-window-close.mjs';
+import { createBackgroundWindowClose, FLUSH_WINDOW_STATE, isLastVisibleMacWindow, bootAddressForWindow, bootRuntimeForWindow, requiresDesktopTrayListener, retainWindowRuntimes, targetForWindowReopen, updateWindowRuntime } from './background-window-close.mjs';
 import { createBackgroundWindowNotifications } from './background-window-notifications.mjs';
 import { ensureToastActivatorShortcut, resolveStartMenuShortcutPath } from './windows-toast-shortcut.mjs';
 import { serverServiceLabel } from './server-service/locales.mjs';
@@ -49,6 +51,8 @@ import { DEFAULT_DESKTOP_PORT, LOOPBACK_BIND_HOST, applyLocalServerEnv, isPortFr
 import { describeStartupEnvironmentOverrides, resolveStartupUrlProbePlan } from './startup-url-selection.mjs';
 import { clearAppCache } from './app-cache.mjs';
 import { hideWindow, isWindowHidePending, showWindow } from './window-hide.mjs';
+import { macTrafficLightPosition, macosMajorVersion } from './macos-titlebar.mjs';
+import { attachMacTrafficLightRefreshers, setMacTrafficLightHeaderHeight } from './window-traffic-lights.mjs';
 import { parseExternalUrl } from './external-url-policy.mjs';
 import { createBrowserPanelDriver } from './browser-panel-driver.mjs';
 import {
@@ -68,8 +72,6 @@ import {
   installStartupMarkSink,
   isDev,
   isMacMenuBarEnabled,
-  macTrafficLightPosition,
-  macosMajorVersion,
   readLoginItemSettings,
   readSettingsRoot,
   readPreferredLocale,
@@ -101,9 +103,9 @@ import { createBrowserPanelWindowOpen } from './browser-panel-window-open.mjs';
 import { createBrowserPanelChallenges } from './browser-panel-challenges.mjs';
 import { COMMANDS_SAFE_FOR_REMOTE, isSplashColor, parseTrayLocale, redactHostsConfigForRemote } from './remote-page-policy.mjs';
 import { connectDefaultSshInstanceAtStartup, resolveDefaultSshInstanceId } from './startup-ssh.mjs';
-import { findReusableHostWindowIndex, normalizeNotificationInput, notificationOpenSessionPayload, readDeepLinkQueryParam, readTrimmedString, sessionDeepLinkTarget, workflowRunDeepLink, workflowRunLinkTarget, trackerItemClickArguments, resolveHostEntryForRuntimeKey, resolveWindowHostId, stampForwardedNotification, windowRouteEvent, withWindowRoute, deepLinkHostForRuntimeKey } from './notification-host-routing.mjs';
+import { findReusableHostWindowIndex, hostReuseCandidate, normalizeNotificationInput, notificationOpenSessionPayload, notificationTargetDeepLink, readDeepLinkQueryParam, readTrimmedString, runtimeKeyForDeepLinkHost, sessionDeepLinkTarget, trackerItemClickArguments, resolveHostEntryForRuntimeKey, resolveWindowHostId, stampForwardedNotification, windowRouteEvent, withWindowRoute, deepLinkHostForRuntimeKey } from './notification-host-routing.mjs';
 import { createTrackerItemClicks } from './notification-tracker-item.mjs';
-import { createWorkflowRunClicks } from './notification-workflow-run.mjs';
+import { createDesktopTargetClicks } from './notification-extension.mjs';
 import { isPackagedUiRuntimeRequest } from './packaged-ui-routing.mjs';
 import { openWindowProjectInSshEditor } from './ssh-editor-url.mjs';
 import { RUNTIME_CONFIG_SCRIPT, RUNTIME_CONFIG_SCRIPT_PATHNAME, createRuntimeConfigGate, injectRuntimeConfig, isRuntimeConfigFrame, readPackagedWindowRuntimeConfig, windowCredentials } from './packaged-runtime-config.mjs';
@@ -112,7 +114,7 @@ import { probeDirectHostWithRetry } from './host-probe-policy.mjs';
 import { probeElectronHostWithDeadline } from './electron-host-probe.mjs';
 import { requestRemoteHostUpdate } from './remote-host-update.mjs';
 import { assertUpdaterCapability, enableMacosDirectContentsUpdates, readLinuxPackageType } from './updater-capability.mjs';
-import { relaunchAfterExit } from './linux-relaunch.mjs';
+import { relaunchInstalledApp, runsFromAppImage } from './linux-relaunch.mjs';
 import { installLinuxPackage } from './linux-package-install.mjs';
 import { checkForDesktopUpdate, markDesktopUpdateDownloaded } from './updater-check.mjs';
 import { createSystemShutdownTracker, downloadDesktopUpdateWithProgress, handleDesktopUpdatePreferenceCommand, isAutoUpdateSupported, readAutoUpdateEnabled, startBackgroundDesktopUpdateDownload, tryInstallUpdateOnQuit } from './auto-update.mjs';
@@ -165,7 +167,7 @@ import { unsupportedAppSpecificOpenError, validateLocalPath } from './path-open-
 import { keepSessionCookies } from './browser-panel-cookies.mjs';
 import {
   applyBrowserPanelUserAgent, browserPanelUserAgentOptions, keepCameraFromAppWindows,
-  browserPanelPermissionAuditDetails,
+  browserPanelPermissionAuditDetails, resolveBrowserPanelContents as requireBrowserPanelContents,
   shouldAllowBrowserPanelPermission,
 } from './browser-panel-security.mjs';
 import { browserPanelKeyAction, browserPanelMouseAction, runBrowserPanelAction } from './browser-panel-navigation.mjs';
@@ -297,7 +299,7 @@ const GITHUB_FEATURE_REQUEST_URL = 'https://github.com/openchamber/openchamber/i
 const DISCORD_INVITE_URL = 'https://discord.gg/ZYRSdnwwKA';
 const INSTALLED_APPS_CACHE_TTL_SECS = 60 * 60 * 24;
 const INSTALLED_APPS_CACHE_FILE = 'discovered-apps.json';
-const INSTALLED_APPS_CACHE_VERSION = 3;
+const INSTALLED_APPS_CACHE_VERSION = 4;
 const LINUX_DESKTOP_ENTRIES_CACHE_TTL_MS = 30_000;
 const { autoUpdater } = updaterPkg;
 
@@ -345,7 +347,7 @@ const state = {
 };
 
 const keepAwake = createKeepAwake({
-  blocker: powerSaveBlocker,
+  blocker: process.platform === 'win32' ? createWindowsStayAwake({ log }) : powerSaveBlocker,
   power: powerMonitor,
   watch: (report) => watchLocalWork(() => state.sidecarUrl, readDesktopLocalClientToken, report),
   save: (mutate) => mutateSettingsRoot(mutate),
@@ -485,12 +487,7 @@ const isLinuxPackageInstall = () => process.platform === 'linux'
 
 const devRelaunchExitCode = Number(process.env.OPENCHAMBER_ELECTRON_DEV_RELAUNCH_EXIT_CODE) || null;
 
-const relaunchApp = () => {
-  if (devRelaunchExitCode) return devRelaunchExitCode;
-  if (isLinuxPackageInstall()) relaunchAfterExit();
-  else app.relaunch();
-  return 0;
-};
+const relaunchApp = () => devRelaunchExitCode || relaunchInstalledApp({ app, isLinuxPackageInstall });
 
 const systemShutdown = createSystemShutdownTracker({ log, onCommitted: () => { state.quitRequested = true; } });
 const unsavedPageGuard = createUnsavedPageGuard({
@@ -531,10 +528,12 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   });
 }
 
-const confirmUserExit = ({ stopServer = false, checkQuitRisk = true } = {}) => unsavedPageGuard.confirmUserExit({
-  state, quitRisk,
+const confirmUserExit = ({ stopServer = false, checkQuitRisk = true, isCurrent } = {}) => unsavedPageGuard.confirmUserExit({
+  state, quitRisk, isCurrent,
   shouldCheckRisk: checkQuitRisk && (stopServer || (state.pendingUpdate?.downloaded === true && isDesktopAutoUpdateEnabled()) || !keepsServerAfterQuit()),
 });
+
+const confirmUnsavedPages = async (isCurrent) => !unsavedPageGuard.hasAny() || confirmUserExit({ checkQuitRisk: false, isCurrent });
 
 const requestQuitWithConfirmation = async ({ stopServer = false, relaunch = false, installOnQuit = true } = {}) => {
   if (!(await confirmUserExit({ stopServer, checkQuitRisk: !relaunch }))) return false;
@@ -825,18 +824,11 @@ const FAVICON_MIME_TYPES = new Set([
   'image/svg+xml',
 ]);
 
-const resolveBrowserPanelContents = (rawId) => {
-  const id = Number.isFinite(rawId) ? Math.trunc(rawId) : null;
-  if (id === null || id < 0) throw new Error('webContentsId is required');
-  const target = webContents.fromId(id);
-  if (!target || target.isDestroyed()) throw new Error('WebContents not found');
-  if (!isPanelSession(target.session)) {
-    throw new Error('That view is not a browser panel page');
-  }
-  return target;
-};
+const resolveBrowserPanelContents = (rawId) => requireBrowserPanelContents(rawId, (id) => webContents.fromId(id), isPanelSession);
 
-const browserPanelDriver = createBrowserPanelDriver();
+const browserPanelDriver = createBrowserPanelDriver({
+  measureCapture: (base64) => nativeImage.createFromBuffer(Buffer.from(base64, 'base64')).getSize(),
+});
 
 const browserPanelAgentActions = createBrowserPanelAgentActions();
 const browserPanelWindowOpen = createBrowserPanelWindowOpen({ BrowserWindow, log, isBrowsingSession, agentActions: browserPanelAgentActions });
@@ -1098,15 +1090,13 @@ const activeNotifications = new Set();
 const nativeNotificationClaims = new Map();
 const NATIVE_NOTIFICATION_DEDUPE_TTL_MS = 5000;
 const deliveredNotificationIdsBySession = new Map();
-const macNotifier = process.platform === 'darwin' && app.isPackaged
-  ? createNativeNotifier({ binary: resolveNotifierPath({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, mainDirectory: __dirname }), appId: '', log }) : null;
+const helperNotifications = createHelperNotifications({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, mainDirectory: __dirname, log, onClick: (url) => handleOpenUrl(url) });
 const notificationClicks = createNotificationClicks({ protocol: DEEP_LINK_PROTOCOL });
-const sessionsWithHelperNotifications = new Set();
 let resolveServerHandle = () => {};
 const serverHandleReady = new Promise((resolve) => { resolveServerHandle = resolve; });
 
 const clearSessionNotifications = (sessionId) => {
-  if (sessionsWithHelperNotifications.delete(sessionId)) macNotifier.removeSessions([sessionId]);
+  helperNotifications.clearSession(sessionId);
   const ids = deliveredNotificationIdsBySession.get(sessionId);
   if (!ids) return;
   deliveredNotificationIdsBySession.delete(sessionId);
@@ -1150,7 +1140,7 @@ const maybeShowNativeNotification = (rawInput) => {
     return;
   }
 
-  if (!Notification.isSupported()) {
+  if (!helperNotifications.replacesElectron && !Notification.isSupported()) {
     return;
   }
 
@@ -1178,21 +1168,20 @@ const maybeShowNativeNotification = (rawInput) => {
     } else if (process.platform === 'darwin') {
       app.focus({ steal: true });
     }
-    const runLink = workflowRunDeepLink(payload, DEEP_LINK_PROTOCOL, deepLinkHostForRuntimeKey(runtimeKey));
-    if (runLink) handleOpenUrl(runLink);
+    const targetLink = notificationTargetDeepLink(payload, DEEP_LINK_PROTOCOL, deepLinkHostForRuntimeKey(runtimeKey));
+    if (targetLink) handleOpenUrl(targetLink);
     const sessionTarget = notificationOpenSessionPayload(payload);
     if (sessionTarget && isMainWindowReadyForDeepLink() && mainWindowSessionLinkGate.isListening()) emitToWindow(state.mainWindow, 'openchamber:open-session', sessionTarget);
-    else if (sessionTarget && !runLink) handleOpenUrl(notificationClicks.link(notificationId, onClick, { sessionId, hostId: deepLinkHostForRuntimeKey(runtimeKey), messageId: readTrimmedString(payload.messageId) }));
-    else if (!runLink && !state.mainWindow) void revealMainWindow();
+    else if (sessionTarget && !targetLink) handleOpenUrl(notificationClicks.link(notificationId, onClick, { sessionId, hostId: deepLinkHostForRuntimeKey(runtimeKey), messageId: readTrimmedString(payload.messageId) }));
+    else if (!targetLink && !state.mainWindow) void revealMainWindow();
     release();
   };
 
-  if (macNotifier?.available) {
+  if (helperNotifications.replacesElectron) {
     const tag = readTrimmedString(payload.tag) || null;
-    const url = workflowRunDeepLink(payload, DEEP_LINK_PROTOCOL, deepLinkHostForRuntimeKey(runtimeKey))
+    const url = notificationTargetDeepLink(payload, DEEP_LINK_PROTOCOL, deepLinkHostForRuntimeKey(runtimeKey))
       ?? notificationClicks.link(notificationId, onClick, { sessionId: sessionId ?? '', hostId: deepLinkHostForRuntimeKey(runtimeKey), messageId: readTrimmedString(payload.messageId) });
-    macNotifier.show({ title, body, sessionId, tag, id: notificationId, url, sound: 'Glass' });
-    if (sessionId) sessionsWithHelperNotifications.add(sessionId);
+    helperNotifications.show({ title, body, sessionId, tag, id: notificationId, url, sound: 'Glass' });
     return;
   }
 
@@ -1312,9 +1301,7 @@ const startServerService = async (serverConfig) => {
     clientToken: localPreflight.ownToken(),
     getRuntimeConfig: localRuntimeConfig,
     onNotification: showLocalNotification,
-    onSessionsNotifiedWithoutMain: (sessionIds) => {
-      if (macNotifier?.available) for (const sessionId of sessionIds) sessionsWithHelperNotifications.add(sessionId);
-    },
+    onSessionsNotifiedWithoutMain: helperNotifications.trackSessions,
     updater: localDesktopUpdater,
     openSshForward: openSshForwardForHub,
     onPortChanged: () => void handleInvoke(null, 'desktop_restart'),
@@ -1758,10 +1745,7 @@ const dispatchDeepLink = (link) => {
     void openNotificationLink(link);
     return;
   }
-  if (link.type === 'workflow-run') {
-    void workflowRunClicks.open(workflowRunLinkTarget(link));
-    return;
-  }
+  if (desktopTargetClicks.dispatchLink(link)) return;
   if (INSTALL_LINK_TYPES.has(link.type)) {
     const url = installLinkUrl(link);
     if (!url) {
@@ -1807,7 +1791,7 @@ const handleDeepLinks = (urls) => {
   for (const raw of urls) {
     const parsed = parseDeepLink(raw);
     if (!parsed) continue;
-    if (parsed.type === NOTIFICATION_LINK_TYPE || parsed.type === 'workflow-run') {
+    if (parsed.type === NOTIFICATION_LINK_TYPE || desktopTargetClicks.isImmediateLink(parsed.type)) {
       dispatchDeepLink(parsed);
       continue;
     }
@@ -2187,7 +2171,7 @@ const createAllowedBrowserWindow = ({ label, restoreGeometry, url, runtimeConfig
   }));
   browserWindow.__ocLabel = label || nextWindowLabel();
   fileDownloadSink.watchWindow(browserWindow.webContents);
-  browserWindow.__ocRuntimeConfig = { ...runtimeConfig, apiBaseUrl: desktopApiBaseUrl, clientToken: desktopClientToken, requestHeaders: desktopRequestHeaders, runtimeKey: runtimeConfig.runtimeKey || (label === 'main' && !isLocalRuntimeUrl(desktopApiBaseUrl) && state.bootOutcome?.hostId ? `host:${state.bootOutcome.hostId}` : '') };
+  browserWindow.__ocRuntimeConfig = { ...runtimeConfig, apiBaseUrl: desktopApiBaseUrl, clientToken: desktopClientToken, requestHeaders: desktopRequestHeaders, runtimeKey: runtimeConfig.runtimeKey || (label === 'main' && !isLocalRuntimeUrl(desktopApiBaseUrl || state.sidecarUrl) && state.bootOutcome?.hostId ? `host:${state.bootOutcome.hostId}` : '') };
   browserWindow.__ocInitScript = buildInitScript(desktopLocalOrigin, state.bootOutcome, desktopApiBaseUrl, desktopClientToken, desktopRequestHeaders);
   browserWindow.__ocTitleBarOverlayEnabled = titleBarOverlayEnabled;
   browserWindow.on('app-command', (event, command) => {
@@ -2204,26 +2188,9 @@ const createAllowedBrowserWindow = ({ label, restoreGeometry, url, runtimeConfig
   browserWindow.on('blur', () => {
     state.focusedWindowIds.delete(browserWindow.id);
   });
-  attachWindowEvents(browserWindow, emitToWindow);
+  attachWindowEvents(browserWindow, emitToWindow, process.platform, { app, isLocalSender, log, readSettingsRoot, mutateSettingsRoot });
 
-  if (process.platform === 'darwin') {
-    const refreshTrafficLights = () => {
-      if (browserWindow.isDestroyed()) return;
-      try {
-        browserWindow.setWindowButtonVisibility(true);
-        browserWindow.setTrafficLightPosition(macTrafficLightPosition());
-      } catch {}
-    };
-    browserWindow.on('minimize', () => {
-      refreshTrafficLights();
-    });
-    browserWindow.on('restore', () => {
-      refreshTrafficLights();
-      setTimeout(refreshTrafficLights, 250);
-    });
-    browserWindow.on('show', refreshTrafficLights);
-    browserWindow.on('focus', refreshTrafficLights);
-  }
+  attachMacTrafficLightRefreshers(browserWindow, { restore: true });
 
   browserWindow.on('resize', () => {
     debounceWindowStatePersist(browserWindow, false);
@@ -2521,10 +2488,7 @@ const openHostWindow = async (host, route = null, { reuseOpenWindow = false } = 
   const allWindows = reuseOpenWindow ? BrowserWindow.getAllWindows() : [];
   const reusableIndex = reuseOpenWindow
     ? findReusableHostWindowIndex(
-      allWindows.map((window) => (window.isDestroyed() ? null : {
-        runtimeKey: window.__ocRuntimeKey,
-        hostWindowId: window.__ocHostWindowId,
-      })),
+      allWindows.map((window) => hostReuseCandidate(window, route)),
       host.id,
       hostRoutingContext(),
     )
@@ -2564,7 +2528,7 @@ const openHostWindow = async (host, route = null, { reuseOpenWindow = false } = 
       requestHeaders: sanitizeRuntimeRequestHeaders(host.requestHeaders || {}),
     };
   }
-  const browserWindow = await createAdditionalWindow(withWindowRoute(windowUrl, route), { ...runtimeConfig, explicitRuntime: true, runtimeKey: `host:${host.id}` });
+  const browserWindow = await createAdditionalWindow(withWindowRoute(windowUrl, route), { ...runtimeConfig, explicitRuntime: true, runtimeKey: runtimeKeyForDeepLinkHost(host.id) });
   if (browserWindow) {
     browserWindow.__ocHostWindowId = host.id;
     browserWindow.__ocHostWindowBaseUrl = windowUrl;
@@ -2576,7 +2540,7 @@ const clickDependencies = {
   isMainWindowReady: isMainWindowReadyForDeepLink,
 };
 const trackerItemClicks = createTrackerItemClicks(clickDependencies);
-const workflowRunClicks = createWorkflowRunClicks(clickDependencies);
+const desktopTargetClicks = createDesktopTargetClicks(clickDependencies);
 
 const createAdditionalWindow = async (url, runtimeConfig = {}) => {
   if (!state.startupResolved || !url) return null;
@@ -2700,17 +2664,7 @@ const createMiniChatWindow = async ({ mode, sessionId = '', directory = '', proj
       BrowserWindow.getAllWindows().every((window) => window.__ocIdleUpdate)) performConfirmedQuit();
   });
 
-  if (process.platform === 'darwin') {
-    const refreshTrafficLights = () => {
-      if (browserWindow.isDestroyed()) return;
-      try {
-        browserWindow.setWindowButtonVisibility(true);
-        browserWindow.setTrafficLightPosition(macTrafficLightPosition());
-      } catch {}
-    };
-    browserWindow.on('show', refreshTrafficLights);
-    browserWindow.on('focus', refreshTrafficLights);
-  }
+  attachMacTrafficLightRefreshers(browserWindow);
 
   attachWindowNavigationGuards({
     webContents: browserWindow.webContents,
@@ -2907,11 +2861,10 @@ const resolveInitialUrl = async ({ onPlainLocalBoot = null } = {}) => {
     }
   }
 
-  const defaultHostRelayCapable = Boolean(
-    config.defaultHostId
-    && config.defaultHostId !== LOCAL_HOST_ID
-    && sanitizeHostRelayForStorage(config.hosts.find((entry) => entry.id === config.defaultHostId)?.relay),
-  );
+  const defaultHostRelay = config.defaultHostId && config.defaultHostId !== LOCAL_HOST_ID
+    ? sanitizeHostRelayForStorage(config.hosts.find((entry) => entry.id === config.defaultHostId)?.relay)
+    : null;
+  const expectedServerId = envTarget ? '' : defaultHostRelay?.serverId;
   if (apiBaseUrl && apiBaseUrl !== localUrl) {
     const remoteLabel = envTarget
       ? null
@@ -2923,11 +2876,11 @@ const resolveInitialUrl = async ({ onPlainLocalBoot = null } = {}) => {
       // A malformed stored URL fails the probe below; the label is cosmetic.
     }
     showSplashConnecting(remoteLabel || remoteHostName || apiBaseUrl);
-    remoteProbe = await probeHostWithTimeout(apiBaseUrl, 2_000, clientToken, requestHeaders);
-    if (remoteProbe.status === 'unreachable' && !defaultHostRelayCapable) {
+    remoteProbe = await probeHostWithTimeout(apiBaseUrl, 2_000, clientToken, requestHeaders, expectedServerId);
+    if (remoteProbe.status === 'unreachable' && !defaultHostRelay) {
       remoteProbe = await probeHostWithTimeout(apiBaseUrl, 10_000, clientToken, requestHeaders);
     }
-    if (remoteProbe.status !== 'ok' && defaultHostRelayCapable) {
+    if (remoteProbe.status !== 'ok' && defaultHostRelay) {
       apiBaseUrl = localUrl || '';
       clientToken = localUrl ? readDesktopLocalClientToken() : '';
       requestHeaders = {};
@@ -3009,6 +2962,7 @@ const setupAutoUpdater = () => {
   autoUpdater.fullChangelog = true;
   autoUpdater.disableWebInstaller = false;
   autoUpdater.logger = log;
+  if (runsFromAppImage({ app, isLinuxPackageInstall })) makeAppImageInstallAtomic({ updater: autoUpdater, log });
   applyUpdaterChannel(readUpdateChannel());
 
   autoUpdater.on('download-progress', (progress) => {
@@ -3075,6 +3029,7 @@ const idleUpdateController = createDesktopIdleUpdate({
   state,
   emitToAllWindows,
   isLocalRuntimeUrl,
+  confirmInstall: confirmUnsavedPages,
   install: installDownloadedUpdate,
   locale: () => appMenuLocale, hasUnsavedChanges: () => unsavedPageGuard.hasAny(),
 });
@@ -3749,7 +3704,7 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
 
     case 'desktop_browser_capture_page': {
       const wc = resolveBrowserPanelContents(args.webContentsId);
-      return browserPanelDriver.captureViewport(wc);
+      return browserPanelDriver.captureViewport(wc, args.fullViewport === true);
     }
 
     case 'desktop_capture_page_rect': {
@@ -3782,57 +3737,6 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
         width: image.getSize().width,
         height: image.getSize().height,
       };
-    }
-
-    case 'desktop_read_file': {
-      const rawPath = typeof args.path === 'string' ? args.path : '';
-      if (!rawPath) throw new Error('Path is required');
-      const filePath = path.resolve(rawPath);
-      const home = os.homedir() || '';
-      const tmp = os.tmpdir() || '';
-      const underHome = home && (filePath === home || filePath.startsWith(home + path.sep));
-      const underTmp = tmp && (filePath === tmp || filePath.startsWith(tmp + path.sep));
-      if (!underHome && !underTmp) {
-        throw new Error('File is outside the allowed workspace');
-      }
-      const DENIED_SEGMENTS = ['.ssh', '.aws', '.gnupg', '.gpg', '.config/gh', '.config/openchamber/credentials'];
-      const relFromHome = underHome ? filePath.slice(home.length + 1) : '';
-      const relNormalized = relFromHome.split(path.sep).join('/');
-      if (DENIED_SEGMENTS.some((segment) => relNormalized === segment || relNormalized.startsWith(`${segment}/`))) {
-        throw new Error('Access to this path is not allowed');
-      }
-      const basename = path.basename(filePath).toLowerCase();
-      if (basename === '.env' || basename.startsWith('.env.') || basename.endsWith('.pem') || basename.endsWith('.key')) {
-        throw new Error('Access to this path is not allowed');
-      }
-      const stats = await fsp.stat(filePath);
-      if (stats.size > 50 * 1024 * 1024) {
-        throw new Error('File is too large. Maximum size is 50MB.');
-      }
-      const bytes = await fsp.readFile(filePath);
-      const ext = path.extname(filePath).toLowerCase();
-      const mime = ({
-        '.png': 'image/png',
-        '.jpg': 'image/jpeg',
-        '.jpeg': 'image/jpeg',
-        '.gif': 'image/gif',
-        '.webp': 'image/webp',
-        '.svg': 'image/svg+xml',
-        '.bmp': 'image/bmp',
-        '.ico': 'image/x-icon',
-        '.pdf': 'application/pdf',
-        '.txt': 'text/plain',
-        '.md': 'text/markdown',
-        '.json': 'application/json',
-        '.js': 'text/javascript',
-        '.ts': 'text/typescript',
-        '.tsx': 'text/typescript-jsx',
-        '.jsx': 'text/javascript-jsx',
-        '.html': 'text/html',
-        '.css': 'text/css',
-        '.py': 'text/x-python',
-      })[ext] || 'application/octet-stream';
-      return { mime, base64: bytes.toString('base64'), size: bytes.length };
     }
 
     case 'desktop_notify': {
@@ -4087,10 +3991,9 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
         cache = JSON.parse(await fsp.readFile(cachePath, 'utf8'));
       } catch {
       }
-      const cachedApps = Array.isArray(cache?.apps) ? cache.apps : [];
-      const hasCache = Boolean(cache);
-      const isCacheStale = !cache
-        || cache.version !== INSTALLED_APPS_CACHE_VERSION
+      const hasCache = cache?.version === INSTALLED_APPS_CACHE_VERSION;
+      const cachedApps = hasCache && Array.isArray(cache.apps) ? cache.apps : [];
+      const isCacheStale = !hasCache
         || (now - Number(cache.updatedAt || 0)) > INSTALLED_APPS_CACHE_TTL_SECS;
       const refresh = async () => {
         const apps = await buildPlatformInstalledApps(Array.isArray(args.apps) ? args.apps : []);
@@ -4186,7 +4089,7 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
       const mode = typeof args.themeMode === 'string' ? args.themeMode : '';
       const variant = typeof args.themeVariant === 'string' ? args.themeVariant : '';
       const splash = args.splash && typeof args.splash === 'object' ? args.splash : null;
-      if (splash) {
+      if (splash && (process.platform !== 'darwin' || browserWindow === state.mainWindow)) {
         const colors = {};
         for (const key of ['bgLight', 'fgLight', 'bgDark', 'fgDark']) {
           if (isSplashColor(splash[key])) colors[key] = splash[key];
@@ -4200,19 +4103,9 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
           }
         }
       }
-      if (mode === 'system') {
-        nativeTheme.themeSource = 'system';
-      } else if (mode === 'light') {
-        nativeTheme.themeSource = 'light';
-      } else if (mode === 'dark') {
-        nativeTheme.themeSource = 'dark';
-      } else if (variant === 'light') {
-        nativeTheme.themeSource = 'light';
-      } else if (variant === 'dark') {
-        nativeTheme.themeSource = 'dark';
-      } else {
-        nativeTheme.themeSource = 'system';
-      }
+      const source = ['system', 'light', 'dark'].includes(mode) ? mode
+        : variant === 'light' || variant === 'dark' ? variant : 'system';
+      setWindowTheme(browserWindow, source, { app, nativeTheme, log });
       if (canUseTitleBarOverlay(browserWindow)) {
         const useDark = nativeTheme.shouldUseDarkColors;
         browserWindow.setTitleBarOverlay({
@@ -4311,10 +4204,7 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
       const applyUpdate = Boolean(state.pendingUpdate?.downloaded && app.isPackaged);
       log.info(`[electron] desktop_restart applyUpdate=${applyUpdate} packaged=${app.isPackaged}`);
       if (state.updateInstallPending || state.installingUpdate) return null;
-      if (unsavedPageGuard.hasAny()) {
-        const confirmed = await confirmUserExit({ checkQuitRisk: false });
-        if (!confirmed) return null;
-      }
+      if (!(await confirmUnsavedPages())) return null;
       if (applyUpdate) return await idleUpdateController.beginInstall();
       setImmediate(() => {
         void performConfirmedQuit({ relaunch: true });
@@ -4440,10 +4330,10 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
     case 'desktop_open_host_tracker_item':
       return trackerItemClicks.openInHostWindow(args);
 
-    case 'desktop_open_host_workflow_run':
-      return workflowRunClicks.openInHostWindow(args);
-    case 'desktop_take_pending_workflow_run':
-      return workflowRunClicks.take(browserWindow);
+    case 'desktop_open_host_workflow_run': return desktopTargetClicks.workflowRun.openInHostWindow(args);
+    case 'desktop_take_pending_workflow_run': return desktopTargetClicks.workflowRun.take(browserWindow);
+    case 'desktop_open_host_extension': return desktopTargetClicks.extension.openInHostWindow(args);
+    case 'desktop_take_pending_extension': return desktopTargetClicks.extension.take(browserWindow);
 
     case 'desktop_focus_main_window': {
       const target = await focusMainWindowWithSession(readTrimmedString(args.sessionId), readTrimmedString(args.directory), readTrimmedString(args.mode), readTrimmedString(args.projectId));
@@ -4851,7 +4741,20 @@ const isLocalSender = (webContents) => {
   }
 };
 
+const appDocumentUrls = (browserWindow) => [
+  packagedUiOrigin(),
+  state.localUiUrl,
+  state.localOrigin,
+  state.sidecarUrl,
+  browserWindow?.__ocRuntimeConfig?.apiBaseUrl,
+  ...(readDesktopHostsConfig()?.hosts || []).flatMap((host) => [host.url, host.apiUrl]),
+];
+
 ipcMain.handle('openchamber:invoke', async (event, command, args) => {
+  if (command === 'desktop_set_traffic_light_header_height') {
+    const ownWindow = BrowserWindow.fromWebContents(event.sender);
+    return setMacTrafficLightHeaderHeight(ownWindow, event.senderFrame, args?.height, () => appDocumentUrls(ownWindow));
+  }
   if (!isLocalSender(event.sender) && !COMMANDS_SAFE_FOR_REMOTE.has(command)) {
     log.warn(`[ipc] rejected ${command} from non-local origin: ${event.sender?.getURL?.() || '(unknown)'}`);
     throw new Error('IPC not available for this origin');
@@ -4869,12 +4772,12 @@ ipcMain.on('openchamber:take-safe-start', (event) => {
 ipcMain.on('openchamber:take-boot-session-status', (event) => {
   const senderWindow = BrowserWindow.fromWebContents(event.sender);
   const ownWindow = isRuntimeConfigFrame(event.senderFrame) && senderWindow === state.mainWindow;
-  event.returnValue = ownWindow && sameOrigin(senderWindow.__ocRuntimeConfig?.apiBaseUrl || state.apiBaseUrl, state.sidecarUrl) ? takeBootStatusSnapshot() : null;
+  event.returnValue = ownWindow && sameOrigin(bootAddressForWindow(senderWindow, hostRoutingContext(), state), state.sidecarUrl) ? takeBootStatusSnapshot() : null;
 });
 
 ipcMain.on('openchamber:read-runtime-config', (event) => {
   const senderWindow = BrowserWindow.fromWebContents(event.sender);
-  event.returnValue = readPackagedWindowRuntimeConfig(event.senderFrame, senderWindow, state, serverServiceEnabled);
+  event.returnValue = readPackagedWindowRuntimeConfig(event.senderFrame, senderWindow, state, serverServiceEnabled, bootRuntimeForWindow(senderWindow, hostRoutingContext()));
 });
 
 ipcMain.handle('openchamber:dialog:open', async (event, options) => {
@@ -5247,7 +5150,7 @@ const scheduleCompileCacheSettle = () => {
 };
 
 app.whenReady().then(async () => {
-  requestPermissionWhilePresent({ app, focusedWindow: () => BrowserWindow.getFocusedWindow(), request: createPermissionRequest({ notifier: macNotifier, isEnabled: () => readSettingsRoot().nativeNotificationsEnabled === true, log }) });
+  requestPermissionWhilePresent({ app, focusedWindow: () => BrowserWindow.getFocusedWindow(), request: createPermissionRequest({ notifier: helperNotifications.permissionNotifier, isEnabled: () => readSettingsRoot().nativeNotificationsEnabled === true, log }) });
   if (wasEarlyWindowClosed()) return;
   const loginItemSettings = readLoginItemSettings();
   const isBackgroundStart = shouldStartInBackground(loginItemSettings);

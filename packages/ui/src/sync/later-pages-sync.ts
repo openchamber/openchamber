@@ -6,14 +6,17 @@ import { applyLaterPages, applyLaterPagesSnapshot, laterPagesSnapshotSchema } fr
 
 const isLaterPagesAvailable = (): boolean => !isVSCodeRuntime();
 
+let newestRead = 0;
+
 const hydrateLaterPages = async (): Promise<void> => {
   if (!isLaterPagesAvailable()) return;
   const runtimeKey = getRuntimeKey();
+  const read = ++newestRead;
   const response = await runtimeFetch('/api/openchamber/render/later', { signal: AbortSignal.timeout(15_000) });
   if (!response.ok) throw new Error(`Later pages failed to load (${response.status})`);
   const parsed = laterPagesSnapshotSchema.safeParse(await response.json());
   if (!parsed.success) throw new Error('Invalid later pages response');
-  if (runtimeKey !== getRuntimeKey()) return;
+  if (read !== newestRead || runtimeKey !== getRuntimeKey()) return;
   applyLaterPagesSnapshot(parsed.data);
 };
 

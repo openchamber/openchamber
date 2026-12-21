@@ -3,11 +3,21 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Window } from 'happy-dom';
 import { Streamdown } from 'streamdown';
+import { I18nProvider } from '@/lib/i18n';
+import { getDefaultTheme } from '@/lib/theme/themes';
+import { MarkdownPresentationContext, type MarkdownPresentation } from './MarkdownPresentationContext';
+import { MarkdownTable } from './MarkdownTable';
+import { createMarkdownCodePlugin } from './streamdownCode';
 import { getMarkdownCjk, getMarkdownProcessingOptions, markdownMath } from './streamdownPlugins';
 
 const dom = new Window();
+const presentation: MarkdownPresentation = {
+  directory: '', fileReferences: false, fileNavigation: false, settled: true, loopbackPreview: false, purpose: 'copy',
+  uiBlocks: false, svgFences: false, settledReply: null, guestLinks: null, chatTableExpansion: false,
+  theme: getDefaultTheme(false), mermaidControls: {}, confirmFile: async () => null, code: createMarkdownCodePlugin({ isVSCode: false }),
+};
 function render(source: string, raw = false, vscode = false, singleTilde = false) {
-  const html = renderToStaticMarkup(<Streamdown
+  const html = renderToStaticMarkup(<I18nProvider><MarkdownPresentationContext.Provider value={presentation}><Streamdown
     mode="static" parseIncompleteMarkdown={false} controls={false}
     plugins={{ math: markdownMath, cjk: getMarkdownCjk(singleTilde) }}
     {...getMarkdownProcessingOptions(raw, vscode, singleTilde)}
@@ -19,8 +29,9 @@ function render(source: string, raw = false, vscode = false, singleTilde = false
       inlineCode: ({ node: _node, ...props }) => <code {...props} />,
       pre: ({ node: _node, ...props }) => <pre {...props} />,
       strong: ({ node: _node, ...props }) => <strong {...props} />,
+      table: MarkdownTable,
     }}
-  >{source}</Streamdown>);
+  >{source}</Streamdown></MarkdownPresentationContext.Provider></I18nProvider>);
   const body = dom.document.createElement('div');
   body.innerHTML = html;
   return body;

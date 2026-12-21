@@ -154,6 +154,12 @@ openchamber tunnel stop --port 3000
 
 Een tunnel stoppen herstart de service of de app niet.
 
+## Een plugin werkt in de OpenCode CLI maar niet in OpenChamber op Windows
+
+De losse OpenCode CLI draait op Bun. De OpenCode-server die OpenChamber meelevert, draait op Node.js. Als een plugin een programma rechtstreeks probeert te starten en daarvoor op Windows alleen een `.cmd`- of `.bat`-bestand beschikbaar is, kan het laden van de plugin mislukken, ook als de opdracht in de terminal werkt.
+
+Staat de plugin onder **Instellingen → Plugins**? Kijk dan bij die plugin of OpenCode een fout bij het laden meldt.
+
 ## 'OpenCode reageert niet'
 
 Start OpenChamber traag op, dan meldt het **Het opstarten duurt langer dan verwacht…** totdat OpenCode klaar is. Reageert OpenCode later niet meer, dan toont OpenChamber **OpenCode reageert niet** met **OpenCode opnieuw starten**, **Opnieuw controleren** en **Logs kopiëren**. U kunt intussen blijven lezen en schrijven; versturen wacht totdat OpenCode terug is. Komt OpenCode niet terug? Zie [Verbinding met OpenCode](/nl/troubleshooting/opencode-connection/).

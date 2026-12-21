@@ -513,6 +513,34 @@ describe('questions in the chat', () => {
     }
   });
 
+  test('answers two sessions sharing a form id from the parent dock and transcript', async () => {
+    const parent = { ...noteOnly(), id: 'form-shared', title: 'Parent question' };
+    const child = { ...parent, sessionID: 'session-child', title: 'Child question' };
+
+    for (const inChat of [false, true]) {
+      await render(null);
+      resetFormDrafts();
+      calls = [];
+      pendingForms = [parent, child];
+      await render(inChat
+        ? <TranscriptForms sessionId={parent.sessionID} directory="/project" />
+        : <FormDock sessionId={parent.sessionID} directory="/project" hidden={false} />);
+      const panel = () => inChat
+        ? dom.container.querySelector<HTMLElement>('[data-waiting-page]')!
+        : [...dom.container.querySelectorAll<HTMLElement>('[role="dialog"]')].at(-1)!;
+      await type(panel(), 'first');
+      await click(button(panel(), en['chat.formCard.submit']));
+      await act(async () => refreshPendingForms([child]));
+      await type(panel(), 'second');
+      await click(button(panel(), en['chat.formCard.submit']));
+
+      expect(calls).toEqual([
+        { kind: 'reply', sessionID: parent.sessionID, formID: parent.id, answer: { note: 'first' } },
+        { kind: 'reply', sessionID: child.sessionID, formID: child.id, answer: { note: 'second' } },
+      ]);
+    }
+  });
+
   // A question deferred on send: dismissing its card closes it and its draft here, and sends nothing,
   // so the agent never gets an answer the user did not give.
   test('dismissing a deferred card in the dock or the chat closes it and sends nothing', async () => {

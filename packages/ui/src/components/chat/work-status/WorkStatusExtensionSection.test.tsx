@@ -19,6 +19,7 @@ import { SyncProvider } from '@/sync/sync-context';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useInputStore } from '@/sync/input-store';
+import { useSessionUIStore } from '@/sync/session-ui-store';
 import { WorkStatusExtensionSection } from './WorkStatusExtensionSection';
 import { PresenceContext } from './presenceContext';
 
@@ -155,7 +156,7 @@ test('a status frame keeps subscriptions and storage alive while project changes
     expect(messages.find((message) => message.type === 'ready')).toMatchObject({
       payload: {
         surface: 'status', item: null,
-        features: { deviceStorage: true, statusControls: true },
+        features: { deviceStorage: true, statusControls: true, statusSummary: true },
         theme: { tokens: { syntaxKeyword: theme.colors.syntax.base.keyword, syntaxString: theme.colors.syntax.base.string } },
       },
     });
@@ -218,6 +219,10 @@ test('a status frame keeps subscriptions and storage alive while project changes
         channel: 'openchamber.sdk', v: 1, type: 'popover-open', id: 'nested-preview',
         payload: { id: 'nested-1', anchor: { x: 1, y: 1, width: 10, height: 10 }, width: 200, height: 80, data: {} },
       });
+      sendChild({
+        channel: 'openchamber.sdk', v: 1, type: 'status-summary', id: 'popover-summary',
+        payload: { summary: 'Child summary', scope: 1 },
+      });
       window.dispatchEvent(new MessageEvent('message', {
         source: window,
         data: { channel: 'openchamber.sdk', v: 1, type: 'popover-close', id: 'forged-close', payload: { id: 'preview-1' } },
@@ -226,6 +231,9 @@ test('a status frame keeps subscriptions and storage alive while project changes
     });
     expect(document.querySelectorAll('[data-guest-popover-overlay]')).toHaveLength(1);
     expect(childMessages.find((message) => message.type === 'result' && message.id === 'nested-preview')).toMatchObject({ ok: false });
+    expect(childMessages.find((message) => message.type === 'result' && message.id === 'popover-summary')).toMatchObject({ ok: false, code: 'UNSUPPORTED' });
+    const childReady = childMessages.find((message) => message.type === 'ready');
+    expect(childReady?.type === 'ready' ? childReady.payload.features?.statusSummary : 'missing').toBeUndefined();
 
     // The popover's own resize affects only its wrapper, not the status frame.
     await act(async () => { sendChild({ channel: 'openchamber.sdk', v: 1, type: 'resize', id: 'child-height', payload: { height: 180 } }); });
@@ -601,6 +609,246 @@ test('a project-required status section reports absent without the actual Work S
   } finally {
     await act(async () => root.unmount());
     await dom.happyDOM.close();
+    for (const [key, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});
+
+test('a folded iframe status section keeps its last summary for the same scope and clears on null or scope change', async () => {
+  await import('@/components/layout/PluginPane');
+  const dom = new Window({ url: 'http://guest-summary.test', settings: { disableIframePageLoading: true } });
+  const iframeWindows = new Map<HTMLIFrameElement, Window>();
+  const iframeMessages = new Map<HTMLIFrameElement, HostMessage[]>();
+  const iframePosts: Array<ReturnType<typeof spyOn>> = [];
+  const originals = new Map<string, PropertyDescriptor | undefined>();
+  for (const [key, value] of Object.entries({
+    window: dom, document: dom.document, navigator: dom.navigator,
+    localStorage: dom.localStorage, getComputedStyle: dom.getComputedStyle.bind(dom),
+    Event: dom.Event, MessageEvent: dom.MessageEvent,
+    Element: dom.Element, HTMLElement: dom.HTMLElement, Node: dom.Node, DocumentFragment: dom.DocumentFragment,
+    MutationObserver: dom.MutationObserver,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })) {
+    originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  }
+  const fetch = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const target = String(input instanceof Request ? input.url : input);
+    if (target.includes('/frame-grant')) return Response.json({ grant: 'grant-summary', expiresAt: Date.now() + 60_000 });
+    if (target.includes('/auth/url-token')) return Response.json({ token: 'scoped-summary', expiresAt: Date.now() + 60_000 });
+    if (target.includes('/event')) return new Response(new ReadableStream(), { headers: { 'content-type': 'text/event-stream' } });
+    if (target.includes('/session/active')) return Response.json({ data: {} });
+    if (new URL(target).pathname.endsWith('/shell')) return Response.json({ location: { directory: null }, data: [] });
+    if (target.includes('/location')) return Response.json({ directory: '/alpha', project: { id: 'alpha', directory: '/alpha', canonical: '/alpha' } });
+    if (target.includes('/fs/home')) return Response.json({ home: '/home/test' });
+    if (target.includes('/config')) return Response.json([]);
+    if (target.includes('/project')) return Response.json([]);
+    if (target.includes('/vcs')) return Response.json({ data: { branch: { current: 'main', default: 'main' } } });
+    return Response.json({ data: [], cursor: {} });
+  });
+  const sdk = OpenCode.make({ baseUrl: 'http://sync-summary.test', fetch: async (request) => {
+    const path = new URL(request instanceof Request ? request.url : request.toString()).pathname;
+    if (path.endsWith('/shell')) return Response.json({ location: { directory: null }, data: [] });
+    if (path.endsWith('/event')) return new Response(new ReadableStream(), { headers: { 'content-type': 'text/event-stream' } });
+    return Response.json(path.endsWith('/session/active') ? {} : { data: [] });
+  } });
+  const theme = getDefaultTheme(false);
+  const themeContext: ThemeContextValue = {
+    currentTheme: theme, availableThemes: [theme], customThemeIds: [], setTheme: () => {}, customThemesLoading: false,
+    reloadCustomThemes: async () => {}, importTheme: async () => theme, deleteImportedTheme: async () => {},
+    isSystemPreference: false, setSystemPreference: () => {}, themeMode: 'light', setThemeMode: () => {},
+    lightThemeId: theme.metadata.id, darkThemeId: theme.metadata.id, setLightThemePreference: () => {}, setDarkThemePreference: () => {},
+  };
+  const guest: InstalledGuest = {
+    id: 'iframe-clock', name: 'Clock', icon: 'time', statusEntry: 'status/index.html', statusTitle: 'Clock', statusHeight: 96,
+    storageId: '33333333-3333-4333-8333-333333333333', version: '1.0.0', revision: 1,
+    capabilities: { requested: [], granted: [] },
+  };
+  const previousRuntimeUrlResolver = getRuntimeUrlResolver();
+  configureRuntimeUrlResolver({ apiBaseUrl: 'http://sync-summary.test' });
+  opencodeClient.reconnectToRuntimeBaseUrl();
+  const runtimeKey = getRuntimeKey();
+  const previousExpanded = useUIStore.getState().workStatusExpandedSections;
+  const previousSessionId = useSessionUIStore.getState().currentSessionId;
+  useGuestsStore.getState().resetForRuntimeSwitch(runtimeKey);
+  useGuestsStore.getState().replaceCatalog([guest], runtimeKey);
+  useUIStore.setState({ workStatusExpandedSections: {} });
+  useSessionUIStore.setState({ currentSessionId: 'ses_1' });
+  const contentWindowDescriptor = Object.getOwnPropertyDescriptor(dom.HTMLIFrameElement.prototype, 'contentWindow');
+  Object.defineProperty(dom.HTMLIFrameElement.prototype, 'contentWindow', {
+    configurable: true,
+    get(this: HTMLIFrameElement) {
+      let frameWindow = iframeWindows.get(this);
+      if (!frameWindow) {
+        frameWindow = new Window();
+        iframeWindows.set(this, frameWindow);
+        const frameMessages: HostMessage[] = [];
+        iframeMessages.set(this, frameMessages);
+        iframePosts.push(spyOn(frameWindow, 'postMessage').mockImplementation((data) => {
+          frameMessages.push(hostMessageSchema.parse(data));
+        }));
+      }
+      return frameWindow;
+    },
+  });
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const renderSection = (directory: string, sessionId: string | null, activeGuest: InstalledGuest = guest) => act(async () => root.render(
+    <I18nProvider><ThemeSystemContext.Provider value={themeContext}>
+      <SyncProvider sdk={sdk} directory={directory}>
+        <WorkStatusExtensionSection guest={activeGuest} directory={directory} sessionId={sessionId} />
+      </SyncProvider>
+    </ThemeSystemContext.Provider></I18nProvider>,
+  ));
+  const waitForFrame = async () => {
+    for (let attempt = 0; attempt < 50 && !container.querySelector('iframe'); attempt += 1) {
+      await act(async () => { await Promise.resolve(); });
+    }
+    const frame = container.querySelector<HTMLIFrameElement>('iframe');
+    if (!frame?.contentWindow) throw new Error('Status iframe did not mount');
+    return frame;
+  };
+  const header = () => container.querySelector<HTMLButtonElement>('button[aria-expanded]');
+  const toggle = () => act(async () => {
+    const button = header();
+    if (!button) throw new Error('Header missing');
+    button.click();
+  });
+  const summaryText = () => {
+    const id = header()?.getAttribute('aria-describedby');
+    return id ? container.querySelector(`[id="${id}"]`)?.textContent ?? null : null;
+  };
+  const sendFrom = (frame: HTMLIFrameElement, message: GuestMessage) => act(async () => {
+    window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow, data: message }));
+    await Promise.resolve();
+  });
+  // The scope the frame last heard, which is what its SDK sends back with a summary.
+  const scopeOf = (frame: HTMLIFrameElement) => (iframeMessages.get(frame) ?? []).flatMap((message) => (
+    message.type === 'ready' && message.payload.statusScope !== undefined ? [message.payload.statusScope] : []
+  )).at(-1) ?? 1;
+  const publish = (frame: HTMLIFrameElement, id: string, summary: string | null, scope = scopeOf(frame)) => (
+    sendFrom(frame, { channel: 'openchamber.sdk', v: 1, type: 'status-summary', id, payload: { summary, scope } })
+  );
+  try {
+    await renderSection('/alpha', 'ses_1');
+    const firstFrame = await waitForFrame();
+    await sendFrom(firstFrame, { channel: 'openchamber.sdk', v: 1, type: 'hello' });
+    const firstMessages = iframeMessages.get(firstFrame) ?? [];
+    expect(firstMessages.find((message) => message.type === 'ready')).toMatchObject({
+      payload: { surface: 'status', features: { statusSummary: true } },
+    });
+
+    await publish(firstFrame, 'sum-1', '  UTC 10:15  ');
+    expect(firstMessages.find((message) => message.type === 'result' && message.id === 'sum-1')).toMatchObject({ ok: true });
+    expect(summaryText()).toBeNull();
+
+    await toggle();
+    expect(container.querySelector('iframe')).toBeNull();
+    expect(summaryText()).toBe('UTC 10:15');
+
+    await publish(firstFrame, 'sum-late', 'Late after fold');
+    expect(summaryText()).toBe('UTC 10:15');
+
+    await toggle();
+    expect(summaryText()).toBeNull();
+    const secondFrame = await waitForFrame();
+    await sendFrom(secondFrame, { channel: 'openchamber.sdk', v: 1, type: 'hello' });
+    await publish(secondFrame, 'sum-2', 'UTC 10:47');
+    await toggle();
+    expect(container.querySelector('iframe')).toBeNull();
+    expect(summaryText()).toBe('UTC 10:47');
+
+    await toggle();
+    const thirdFrame = await waitForFrame();
+    await sendFrom(thirdFrame, { channel: 'openchamber.sdk', v: 1, type: 'hello' });
+    await publish(thirdFrame, 'sum-clear', null);
+    await toggle();
+    expect(summaryText()).toBeNull();
+
+    await toggle();
+    const fourthFrame = await waitForFrame();
+    await sendFrom(fourthFrame, { channel: 'openchamber.sdk', v: 1, type: 'hello' });
+    const fourthMessages = iframeMessages.get(fourthFrame) ?? [];
+    const pushedSessionIds = () => fourthMessages.flatMap((message) => (
+      message.type === 'session' ? [message.payload.session?.id ?? null] : []
+    ));
+    expect(pushedSessionIds().at(-1)).toBe('ses_1');
+    await publish(fourthFrame, 'sum-3', 'UTC 11:05');
+    await act(async () => { useSessionUIStore.setState({ currentSessionId: 'ses_2' }); await Promise.resolve(); });
+    expect(pushedSessionIds().at(-1)).toBe('ses_1');
+    await renderSection('/alpha', 'ses_2');
+    expect(container.querySelector('iframe')).toBe(fourthFrame);
+    expect(pushedSessionIds().at(-1)).toBe('ses_2');
+    await publish(fourthFrame, 'sum-4', 'UTC 11:05');
+    await toggle();
+    expect(summaryText()).toBe('UTC 11:05');
+
+    await renderSection('/alpha', 'ses_1');
+    expect(summaryText()).toBeNull();
+    await renderSection('/alpha', 'ses_2');
+    expect(summaryText()).toBeNull();
+
+    // A summary the frame sent before a switch arrives after it, with the same frame still open.
+    for (const [directory, sessionId] of [['/alpha', 'ses_1'], ['/beta', 'ses_1']] as const) {
+      await toggle();
+      const openFrame = await waitForFrame();
+      await sendFrom(openFrame, { channel: 'openchamber.sdk', v: 1, type: 'hello' });
+      const oldScope = scopeOf(openFrame);
+      await renderSection(directory, sessionId);
+      expect(container.querySelector('iframe')).toBe(openFrame);
+      const staleId = `stale-${directory}`;
+      await publish(openFrame, staleId, 'Previous work', oldScope);
+      expect((iframeMessages.get(openFrame) ?? []).find((message) => message.type === 'result' && message.id === staleId))
+        .toMatchObject({ ok: false, code: 'HOST_REJECTED' });
+      await toggle();
+      expect(summaryText()).toBeNull();
+
+      await toggle();
+      const reopened = await waitForFrame();
+      await sendFrom(reopened, { channel: 'openchamber.sdk', v: 1, type: 'hello' });
+      await publish(reopened, `current-${directory}`, `Now in ${directory}`);
+      await toggle();
+      expect(summaryText()).toBe(`Now in ${directory}`);
+    }
+    await renderSection('/alpha', 'ses_2');
+
+    await toggle();
+    const fifthFrame = await waitForFrame();
+    await sendFrom(fifthFrame, { channel: 'openchamber.sdk', v: 1, type: 'hello' });
+    await publish(fifthFrame, 'sum-5', 'UTC 11:20');
+    await toggle();
+    expect(summaryText()).toBe('UTC 11:20');
+
+    await renderSection('/beta', 'ses_2');
+    expect(summaryText()).toBeNull();
+
+    await toggle();
+    const sixthFrame = await waitForFrame();
+    await sendFrom(sixthFrame, { channel: 'openchamber.sdk', v: 1, type: 'hello' });
+    await publish(sixthFrame, 'sum-6', 'JST 20:20');
+    await toggle();
+    expect(summaryText()).toBe('JST 20:20');
+
+    const upgraded = { ...guest, revision: 2 };
+    await act(async () => { useGuestsStore.getState().replaceCatalog([upgraded], runtimeKey); });
+    await renderSection('/beta', 'ses_2', upgraded);
+    expect(summaryText()).toBeNull();
+  } finally {
+    await act(async () => { root.unmount(); });
+    for (const post of iframePosts) post.mockRestore();
+    fetch.mockRestore();
+    if (contentWindowDescriptor) Object.defineProperty(dom.HTMLIFrameElement.prototype, 'contentWindow', contentWindowDescriptor);
+    else Reflect.deleteProperty(dom.HTMLIFrameElement.prototype, 'contentWindow');
+    setRuntimeUrlResolver(previousRuntimeUrlResolver);
+    opencodeClient.reconnectToRuntimeBaseUrl();
+    useGuestsStore.getState().resetForRuntimeSwitch(runtimeKey);
+    useUIStore.setState({ workStatusExpandedSections: previousExpanded });
+    useSessionUIStore.setState({ currentSessionId: previousSessionId });
+    await dom.happyDOM.close();
+    for (const frameWindow of iframeWindows.values()) await frameWindow.happyDOM.close();
     for (const [key, descriptor] of originals) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
       else Reflect.deleteProperty(globalThis, key);

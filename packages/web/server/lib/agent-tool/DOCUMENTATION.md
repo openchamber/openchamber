@@ -209,7 +209,9 @@ the user can want independently:
   default: enabled only while `agentWorkflowToolEnabled` is `true`, and the
   workflow runtime refuses every action while it is not. How to write a script is the `script`
   input's description, read while the agent writes one, for the same reason
-  render's page rules sit on `html`.
+  render's page rules sit on `html`. With `roundPlan` or `workflow.advance`,
+  the managed callback takes the calling session ID and resolves its directory
+  itself. A context override cannot redirect a round to another owner.
 - `openchamber_workflow_answer` — `workflow.answer`, how a workflow agent
   asked for a schema answer hands it over. The `answer` input is a JSON object
   rather than JSON text in a string: as text, models escaped JSON inside JSON
@@ -222,8 +224,8 @@ the user can want independently:
 - `openchamber_report` — `report.send`, how a session another agent runs
   states where it stands as its turn ends: `state` (`done`, `waiting`,
   `needs-decision`, `failed`) with `summary`, plus `waitingFor`, `minutes`
-  and `waitingOn` (the ids the wait is bound to) for a wait and `question` for
-  a decision
+  and `waitingOn` (the ids the wait is bound to) for a wait, `question` for
+  a decision and `waitOver` when an earlier wait has ended
   (`../openchamber-control/session-report.ts`). A report that cannot reach
   the server (no connection at all) is sent again every half second for up
   to a minute: after a restart OpenCode wakes sessions before the server
@@ -235,10 +237,10 @@ the user can want independently:
   session created with `ownWork` or handed to a lead allows it
   (`OPERATOR_CHILD_RULES`), so no other session carries its declaration.
   A subagent of such a session copies that allow rule with its parent's
-  permissions until the lead runtime strips it, so the plugin's `context`
-  hook (`REPORT_SUBAGENT_HOOK`, and the bridge's gate for an external
-  OpenCode) also removes the tool from any session with a `parentID`: a
-  subagent reports to the session that started it.
+  permissions until the lead runtime strips it, so each plugin's `context`,
+  `compaction` and `generate` hooks (`REPORT_SUBAGENT_HOOK`, and the bridge's
+  gate for an external OpenCode) also remove the tool from any session with a
+  `parentID`: a subagent reports to the session that started it.
   Direct, never behind Code Mode: the session's standing note names it, and
   one call at the end of every turn should not take a script to write. The
   callback takes the session OpenCode reported, never a payload field, so one
@@ -261,6 +263,19 @@ from the schema rather than leaving them visible. The plugin is injected only
 when OpenChamber launches and owns the OpenCode process, and not at all when
 both settings are `false`.
 
+- `openchamber_interim` (`interim-note.ts`) — how a subagent says the turn it
+  ends is only a pause for its own background work. It takes no input and
+  never calls the OpenChamber server: it marks the session in a registry that the bundled OpenCode
+  publishes as `globalThis[Symbol.for("openchamber.subagent.interim")]`, and
+  the bundle then leaves that report unread in the parent's inbox
+  (`packages/web/opencode-server/DOCUMENTATION.md`, *Why a declared interim note
+  waits in an agent-run parent's inbox*). An OpenCode without the registry gets
+  no such tool. Only a subagent whose parent is a top-level `ownWork` session
+  is offered it; a subagent copies its parent's metadata, so the check reads
+  the parent. Any other tool call or a new message clears the mark, so a
+  question or a result that follows is delivered at once. Models skipped the
+  tool when only its description named it, so the result of a shell command
+  that goes to the background reminds such a subagent of it.
 - `openchamber`, `openchamber_schedule`, `openchamber_web`,
   `openchamber_memory`, `openchamber_knowledge` and `openchamber_notify` are
   registered with `codemode: true`, behind OpenCode's Code Mode `execute`
@@ -268,13 +283,18 @@ both settings are `false`.
   models this cut the first request of a session by about 30% with the same or
   better use of the tools, and one provider's tool-call streaming stalled on
   their direct schemas. `openchamber_render`, `openchamber_secret`,
-  `openchamber_image`, `openchamber_workflow` and
-  `openchamber_workflow_answer` stay direct (`codemode: false`): the chat
-  draws a page, a secret card, images or a run card from the tool's own call,
-  and inside an `execute` script that call is only an entry in `execute`'s
-  list. `openchamber_report` is direct for the reason in its entry above.
+  `openchamber_image` and `openchamber_workflow` use Code Mode on hosts with
+  nested chat cards (`card-tools.ts`). Other hosts keep direct calls. A
+  script without a visible row, including a background check, can call
+  `workflow.status`, `workflow.result`, `workflow.list` and `workflow.check`
+  through the usual session-scoped callback. These reads need no card.
+  All other actions of the four tools require a visible row before the
+  callback. Only the host can mark a call as visible. The result
+  adds saved image paths or the proposed run ID to the row; no secret value
+  or command output goes into card metadata. `openchamber_workflow_answer`,
+  `openchamber_report` and `openchamber_interim` stay direct for the reasons in their entries above.
 - Behind Code Mode each tool also registers a namespace of its own name with
-  a one-line description (`CODE_MODE_CATALOG_LINES`). The catalog always
+  a one-line description (`toolNamespaces`). The catalog always
   lists namespaces with their descriptions but tools only within a small
   budget, and with large MCP servers connected ours showed as bare rows such
   as `openchamber_web (1 tool, none shown)`; agents asked to open a page in the
@@ -515,7 +535,7 @@ OpenCode's Plan mode reminder names `~/.opencode/plan` as the only place for
 plan files, and the Project knowledge panel does not read it. An agent asked to
 save a plan followed the reminder with its file tools and never opened the
 knowledge tool's description (#7465). So the destination sits in the tool's
-`CODE_MODE_CATALOG_LINES` entry, in view before a tool is chosen and shared by
+`toolNamespaces` catalog entry, in view before a tool is chosen and shared by
 the managed plugin and the bridge for an external OpenCode. The description
 repeats it for an agent without `execute`, which sees no catalog. The catalog
 alone was not enough: the reminder says "write them only in", and
@@ -575,9 +595,22 @@ while an external OpenCode went on) answers with the tool's connection-lost
 note in place of the raw fetch error, which an agent read as a reason to ask
 again.
 
+### Why the render callback says accepted before its result
+
+The chat may draw a `ui` page before its call ends, but only one the server
+accepted, and the client cannot tell: it would have to repeat every refusal
+rule. So once `render.page` waits for the draw, the route sends the headers
+early with `x-openchamber-render-accepted: 1`, and the plugin puts
+`accepted: true` in the call's progress metadata, where `renderedPage` reads
+it. The last progress repeats it, so the page does not turn back into a row
+just before the result. An event on the control stream was rejected: it needs
+its own store and its own path to paired machines, and can arrive before the
+call it names. Code Mode drops nested progress, so the bundled OpenCode passes
+a card's progress to its row (`packages/web/opencode-server/DOCUMENTATION.md`).
+
 ## Security invariants
 
-- `pool.*` uses the calling `sessionID` even when a payload supplies another
+- `squad.*` uses the calling `sessionID` even when a payload supplies another
   context. Worker claims and outcomes belong to the server execution channel.
 
 - The callback accepts same-machine requests only and requires the current
@@ -709,8 +742,9 @@ own rules. The managed rules deny the workflow answer tool and the report tool
 globally, while a workflow agent's session allows the first and a session
 another agent runs allows the second. A tool left visible to every session
 costs its schema on every request and gets called where the server refuses it.
-An external OpenCode has no managed config, so the bridge plugin's `context`
-hook removes both from a request unless the session's rules allow them
+An external OpenCode has no managed config, so the bridge plugin's `context`,
+`compaction` and `generate` hooks remove both from a request unless the
+session's rules allow them
 (`external-plugin-fragment.ts`). Both plugins also remove the report tool from
 a session with a `parentID`, because OpenCode copies a parent's rules into a
 subagent and the allow rule would otherwise reach it.

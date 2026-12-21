@@ -8,6 +8,7 @@ import { stripSessionDiffSnapshots } from "./sanitize"
 import { upsertSessionRecord } from "./session-records"
 import { syncDebug } from "./debug"
 import { opencodeClient } from "@/lib/opencode/client"
+import { serverCapabilities } from "@/lib/opencode/server-capabilities"
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
 import { isDirectoryOffline } from "@/lib/locations/liveness"
 import { upstreamKeyOf, upstreamRootDirectory, type UpstreamKey } from "@/lib/locations/location"
@@ -29,12 +30,16 @@ const RECONNECT_MESSAGE_LIMIT = 30
 export const createUpstreamStreamHandler = (
   runtimeKey: string,
   childStores: ChildStoreManager,
-  messageLoader: SessionMessageLoader,
+  messageLoader: Pick<SessionMessageLoader, "markHistoryStale">,
   resync: (directory: string, reason: SessionMaterializationReason) => void,
 ) => (stream: UpstreamStream): void => {
   followUpstreamStream(stream, runtimeKey)
-  if (stream.status !== "gap" && !(stream.status === "connected" && stream.wasReady)) return
   const owner: UpstreamKey = stream.kind === "node" ? `node:${stream.nodeId}` : `space:${stream.spaceId}`
+  if (stream.status === "connected" || stream.status === "gap" || stream.status === "disconnected") {
+    const capabilityDirectory = upstreamRootDirectory(owner)
+    if (capabilityDirectory) serverCapabilities.invalidateLocation(capabilityDirectory)
+  }
+  if (stream.status !== "gap" && !(stream.status === "connected" && stream.wasReady)) return
   retireStatusPolls(owner)
   void reconcileActivityAfterGap(childStores, owner)
   messageLoader.markHistoryStale(dir => upstreamKeyOf(dir) === owner)
@@ -95,7 +100,7 @@ export async function resyncDirectoryAfterReconnect(
   }))
 
   if (isStale()) return
-  const blockingRequestsSucceeded = await resyncBlockingRequestsForDirectory(directory, store, requestSessionIds)
+  const blockingRequestsSucceeded = (await resyncBlockingRequestsForDirectory(directory, store, requestSessionIds)).succeeded
 
   if (isStale()) return
   ingestDirectoryStateIntoRoutingIndex(routingIndex, directory, store.getState())

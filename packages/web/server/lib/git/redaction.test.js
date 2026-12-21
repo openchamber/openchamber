@@ -39,4 +39,18 @@ describe('Git redaction', () => {
     expect(result.stdout).not.toContain('tail-secret');
     expect(result.stdout).toContain('[truncated]');
   });
+
+  it('redacts form-urlencoded secrets, including after URL query re-serialization', () => {
+    const secret = 'tok+/= secret!';
+    const formEncoded = new URLSearchParams({ value: secret }).toString().slice('value='.length);
+    const safe = redactGitText(
+      `fatal: https://example.com/repo.git?access_token=abc&note=${encodeURIComponent(secret)} body=${formEncoded}`,
+      { secrets: [secret] },
+    );
+    expect(safe).not.toContain(secret);
+    expect(safe).not.toContain(encodeURIComponent(secret));
+    expect(safe).not.toContain(formEncoded);
+    expect(safe).toContain('note=[redacted]');
+    expect(safe).toContain('body=[redacted]');
+  });
 });

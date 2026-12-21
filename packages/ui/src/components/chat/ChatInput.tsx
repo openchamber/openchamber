@@ -2,6 +2,7 @@ import React from 'react';
 import { usePendingDraftDictation } from '@/hooks/usePendingDraftDictation';
 import { usePendingSharedDraftContent } from '@/hooks/usePendingSharedDraftContent';
 import { useI18n } from '@/lib/i18n';
+import { ComposerSnippetDirectoryContext } from '@/components/comments/commentSnippets';
 import type { ChatInputProps } from './composer/input/chatInputProps';
 import { createComposerKeyHandler } from './composer/input/createComposerKeyHandler';
 import { renderComposerDialogs } from './composer/input/renderComposerDialogs';
@@ -126,7 +127,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         inlineContext, attachmentWork, largePasteState, i18n, draftText, editorState, sendAvailability,
         sessionScope, queueState, language, selection, mentionAttachments, props, referenceDrafts, preferences,
         historySearchState, column, parallelRun, sessionLifecycle, expansion, permissionSettings,
-        runtime, draftHistory,
+        runtime, draftHistory, mobileShell,
     });
     const sendActions = useComposerSendActions({
         inlineContext, sendAvailability, sendHandlers: sending, sessionScope, sessionLifecycle,
@@ -208,7 +209,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         editorActions, createComposerKeyHandler: keyHandler, largePasteState, editorState, mobileShell,
     });
     return (
-        <>
+        <ComposerSnippetDirectoryContext.Provider value={sessionScope.snippetDirectory}>
             {renderComposerForm({
                 historySearchState, largePasteState, column, autocompleteState, dropState, i18n,
                 editorState, draftText, mobilePanels, sessionScope, sessionLifecycle, draftHistory,
@@ -222,7 +223,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                 sessionScope, reviewFlow, attachmentPreview, preferences, referenceActions, filePicker,
                 mobilePanels, i18n, draftTarget,
             })}
-        </>
+        </ComposerSnippetDirectoryContext.Provider>
     );
 };
 

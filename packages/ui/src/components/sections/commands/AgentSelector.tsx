@@ -29,6 +29,7 @@ interface AgentSelectorProps {
     filter?: (agent: Agent) => boolean;
     dropdownPortalToBody?: boolean;
     directory?: string | null;
+    loadFailed?: boolean;
 }
 
 export const AgentSelector: React.FC<AgentSelectorProps> = ({
@@ -38,10 +39,13 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
     filter,
     dropdownPortalToBody = false,
     directory,
+    loadFailed = false,
 }) => {
     const { t } = useI18n();
     const getAgentColor = useAgentColors();
-    const { isReady, isUnavailable } = useOpenCodeReadiness('agents', directory, true);
+    const readiness = useOpenCodeReadiness('agents', directory, true);
+    const isReady = readiness.isReady;
+    const isUnavailable = readiness.isUnavailable || loadFailed;
     const configAgents = useConfigStore((state) => selectConfigAgentsForDirectory(state, directory));
     const agentsStoreAgents = useAgentsStore((state) => state.agents);
     const loadAgentsStore = useAgentsStore((state) => state.loadAgents);

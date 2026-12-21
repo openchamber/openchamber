@@ -37,7 +37,7 @@ import {
   isOpenCodeProviderId,
   linkOriginValidator,
 } from '@openchamber/sdk';
-import { guestToolCardSchema, guestToolInputCodeSchema, openCodePluginOptionFieldSchema } from '@openchamber/sdk/schemas';
+import { guestBlockArgNamesSchema, guestIconPacksSchema, guestSettingsSectionsSchema, guestToolCardSchema, guestToolInputCodeSchema, openCodePluginOptionFieldSchema } from '@openchamber/sdk/schemas';
 import { z } from 'zod';
 
 import type { GuestCatalog, InstalledGuest } from './types.ts';
@@ -150,6 +150,7 @@ const guestBlockSchema = z.object({
   name: z.string().regex(GUEST_BLOCK_NAME),
   description: z.string().trim().min(1),
   args: z.array(z.string().regex(GUEST_BLOCK_ARG_NAME)).max(GUEST_BLOCK_ARGS_MAX),
+  jsonArgs: guestBlockArgNamesSchema.optional().catch(undefined),
   entry: z.string().trim().min(1),
   height: z.number().int().positive().optional(),
   answers: z.boolean().optional(),
@@ -222,6 +223,7 @@ const installedGuestSchema = z.object({
   statusDefaultExpanded: z.boolean().optional(),
   statusRequiresProject: z.boolean().optional(),
   integration: publicIntegrationSchema.optional(),
+  settings: guestSettingsSectionsSchema.optional(),
   filesystem: z.array(z.string().trim().min(1)).optional(),
   origins: z.array(z.string().trim().min(1)).optional(),
   urlSchemes: z.array(z.string().refine(isAppUrlScheme)).optional().catch(undefined),
@@ -250,6 +252,7 @@ const installedGuestSchema = z.object({
   tools: z.array(guestToolSchema).max(GUEST_TOOLS_MAX).optional(),
   toolLinkSettings: z.record(z.string().regex(PANEL_ID), z.string().min(1).max(GUEST_TOOL_LINK_SETTING_MAX)).optional().catch(undefined),
   providerLogos: z.record(z.string().refine(isOpenCodeProviderId), z.string().refine(isGuestProviderLogoPath)).optional().catch(undefined),
+  iconPacks: guestIconPacksSchema.optional().catch(undefined),
   fileEditors: z.array(guestFileEditorSchema).max(GUEST_FILE_EDITORS_MAX).optional(),
   capabilities: z.object({
     requested: z.array(z.enum(GUEST_CAPABILITIES)),

@@ -3,7 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { useChatTimelineScroll, type TimelineListHandle } from './useChatTimelineScroll';
-import { requestGuestSessionFocus, requestMessageFocus, releaseMessageFocusOutside } from '@/lib/router/messageFocus';
+import { peekMessageFocus, readMessageFocusInFlight, requestGuestSessionFocus, requestMessageFocus, releaseMessageFocusOutside } from '@/lib/router/messageFocus';
 import { dispatchNavigationRelease, dispatchPageWaiting, dispatchTabStep } from '@/components/chat/lib/scroll/timelineScrollIntent';
 import { isWaitingPageRevealPending, releaseWaitingPageRevealOutside, revealWaitingPage } from '@/sync/request-reveal';
 import { KeepAlive } from '@/components/ui/KeepAlive';
@@ -20,25 +20,30 @@ let writes: number;
 let listOffsets: number[];
 let loads: number;
 let missing: number;
+let offeredHidden: boolean[];
+let sessionId: string;
 let checkLinkedMessage: (() => Promise<'exists' | 'missing'>) | undefined;
 let loadLinkedHistory: NonNullable<Parameters<typeof useChatTimelineScroll>[0]['loadHistoryUntilMessage']>;
 let contentLength: number;
 let lastRowBottom: number | null;
 let working: boolean;
 let dom: Window;
-let alignAnchor: (anchor: MessageViewportAnchor) => 'aligned' | 'missing';
+let alignAnchor: (anchor: MessageViewportAnchor) => 'aligned' | 'moved' | 'missing';
 const descriptors = new Map<string, PropertyDescriptor | undefined>();
 
 function Harness() {
     scroll = useChatTimelineScroll({
-        currentSessionId: 'session', currentSessionKey: 'runtime\n/repo\nsession', composerOverlayHeight: 0,
+        currentSessionId: sessionId, currentSessionKey: `runtime\n/repo\n${sessionId}`, composerOverlayHeight: 0,
         messageListRef: { current: { alignViewportAnchor: (anchor) => alignAnchor(anchor) } }, sessionIsWorking: working,
         checkLinkedMessage,
         loadHistoryUntilMessage: (messageId, options) => {
             loads += 1;
             return loadLinkedHistory(messageId, options);
         },
-        onLinkedMessageMissing: () => { missing += 1; },
+        onLinkedMessageMissing: (_messageId, showHidden) => {
+            missing += 1;
+            offeredHidden.push(showHidden);
+        },
     });
     const { registerList } = scroll;
     React.useLayoutEffect(() => {
@@ -72,7 +77,7 @@ const frame = async () => {
 
 beforeEach(() => {
     dom = new Window({ url: 'https://app.test' });
-    frames = new Map(); subscribers = new Set(); writes = 0; listOffsets = []; loads = 0; missing = 0; checkLinkedMessage = undefined; contentLength = 2000; lastRowBottom = null; working = true; alignAnchor = () => 'missing';
+    frames = new Map(); subscribers = new Set(); writes = 0; listOffsets = []; loads = 0; missing = 0; offeredHidden = []; sessionId = 'session'; checkLinkedMessage = undefined; contentLength = 2000; lastRowBottom = null; working = true; alignAnchor = () => 'missing';
     loadLinkedHistory = async () => false;
     let nextFrame = 0;
     const request = (callback: FrameRequestCallback) => { frames.set(++nextFrame, callback); return nextFrame; };
@@ -100,7 +105,7 @@ beforeEach(() => {
         Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
     }
     node = document.createElement('div'); document.body.append(node);
-    Object.defineProperties(node, { scrollHeight: { value: 2000 }, clientHeight: { value: 500 } });
+    Object.defineProperties(node, { scrollHeight: { configurable: true, value: 2000 }, clientHeight: { value: 500 } });
     node.scrollTo = () => { writes += 1; };
     const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
 });
@@ -337,6 +342,21 @@ test('does not start a history search from a linked-message check completed afte
     expect(missing).toBe(0);
 });
 
+test('a message the server has and the transcript never draws is offered to the hidden view only when the link asked for it', async () => {
+    checkLinkedMessage = async () => 'exists';
+    loadLinkedHistory = async () => false;
+    await render('visible'); await frame();
+    await act(async () => requestMessageFocus('session', 'hidden-by-the-view', true));
+    expect(offeredHidden).toEqual([true]);
+    await act(async () => requestMessageFocus('session', 'hidden-by-the-view'));
+    expect(offeredHidden).toEqual([true, false]);
+
+    checkLinkedMessage = async () => 'missing';
+    await render('visible'); await frame();
+    await act(async () => requestMessageFocus('session', 'gone', true));
+    expect(offeredHidden).toEqual([true, false, false]);
+});
+
 test('a missing extension anchor opens the end while an ordinary message link reports the miss', async () => {
     checkLinkedMessage = async () => 'missing';
     await render('visible'); await frame();
@@ -350,6 +370,54 @@ test('a missing extension anchor opens the end while an ordinary message link re
     expect(writes).toBe(before + 1);
     expect(missing).toBe(1);
     expect(loads).toBe(0);
+});
+
+test('a message whose row never comes into place clears the jump and reports it', async () => {
+    await render('visible'); await frame();
+    let seen = 0;
+    alignAnchor = () => (seen++ === 0 ? 'moved' : 'missing');
+    act(() => requestMessageFocus('session', 'lost-message'));
+    expect(readMessageFocusInFlight('session')).toBe('lost-message');
+    for (let i = 0; i < 179; i++) await frame();
+    expect(missing).toBe(0);
+    await frame();
+    expect(missing).toBe(1);
+    expect(peekMessageFocus('session')).toBeNull();
+    expect(readMessageFocusInFlight('session')).toBeNull();
+});
+
+test('a row that is gone for a moment while the list takes new rows does not end the jump', async () => {
+    await render('visible'); await frame();
+    const results: ('aligned' | 'moved' | 'missing')[] = ['moved', 'missing', 'missing'];
+    let step = 0;
+    alignAnchor = () => {
+        const result = results[step++] ?? 'aligned';
+        if (result === 'aligned') node.scrollTop = 200;
+        return result;
+    };
+    act(() => requestMessageFocus('session', 'old-message'));
+    for (let i = 0; i < 6; i++) await frame();
+    expect(node.scrollTop).toBe(200);
+    expect(readMessageFocusInFlight('session')).toBeNull();
+    expect(missing).toBe(0);
+});
+
+test('a message found in the history but absent from the list reports the failure', async () => {
+    loadLinkedHistory = async () => true;
+    await render('visible'); await frame();
+    await act(async () => requestMessageFocus('session', 'old-message'));
+    expect(missing).toBe(1);
+    expect(peekMessageFocus('session')).toBeNull();
+});
+
+test('sending a message ends a jump that is still loading history, without a failure notice', async () => {
+    loadLinkedHistory = () => new Promise(() => undefined);
+    await render('visible'); await frame();
+    await act(async () => requestMessageFocus('session', 'old-message'));
+    expect(readMessageFocusInFlight('session')).toBe('old-message');
+    act(() => scroll.scrollToBottomOnSend());
+    expect(readMessageFocusInFlight('session')).toBeNull();
+    expect(missing).toBe(0);
 });
 
 test('an unanchored extension open replaces an in-flight anchor', async () => {
@@ -442,6 +510,24 @@ test('a question card named by its dock line comes into view, past a card above 
     // Whole, ending at the viewport's bottom (1700 - 500); the block above would aim at 1088.
     expect(targets).toEqual([1200]);
     expect(isWaitingPageRevealPending('session')).toBe(false);
+});
+
+test('a question form in the chat taller than the screen shows its end, where Submit and Cancel are, above the composer', async () => {
+    await render('visible'); await frame();
+    node.scrollTop = 300;
+    const { block, targets } = waitingPage(1100);
+    // In the chat a form sits in the list footer, above the 100 px spacer the composer covers.
+    const footer = document.createElement('div');
+    footer.dataset.listRow = 'footer';
+    const tailReserve = document.createElement('div');
+    tailReserve.dataset.tailReserve = '';
+    Object.defineProperty(tailReserve, 'getBoundingClientRect', { value: () => ({ height: 100 }) });
+    node.append(footer);
+    footer.append(block, tailReserve);
+    act(() => dispatchPageWaiting(block));
+    await frame();
+    // The form's bottom (1800) ends 100 px above the viewport's bottom; its top would aim at 1088.
+    expect(targets).toEqual([1400]);
 });
 
 test('leaves a reader who scrolled up away from a page waiting for an answer', async () => {
@@ -587,6 +673,18 @@ test('an end the list reports mid-pass does not bring a released reader down', a
     expect(scroll.userOwnsScroll).toBe(true);
 });
 
+test('a chat opened after one the reader had scrolled up in is held at its end', async () => {
+    working = false;
+    await render('visible'); await frame();
+    node.scrollTop = 600;
+    act(() => { node.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 })); });
+    expect([scroll.isPinned, scroll.userOwnsScroll]).toEqual([false, true]);
+
+    sessionId = 'another';
+    await render('visible'); await frame();
+    expect([scroll.isPinned, scroll.userOwnsScroll]).toEqual([true, false]);
+});
+
 test('a released reader who scrolls to the end is followed again', async () => {
     await render('visible'); await frame();
     node.scrollTop = 1300;
@@ -616,44 +714,51 @@ test('while the turn runs, a reader who scrolls back to the end is followed at o
 const stubObservers = () => {
     let grew: (() => void) | null = null;
     class StubObserver {
-        constructor(callback?: () => void) { if (callback) grew = callback; }
-        observe() {}
+        constructor(private callback: () => void) {}
+        observe(target: Element) { if (target === node.firstElementChild) grew = this.callback; }
         disconnect() {}
     }
     Object.defineProperty(globalThis, 'MutationObserver', { configurable: true, writable: true, value: StubObserver });
     Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, writable: true, value: StubObserver });
-    return () => grew;
+    return () => {
+        if (!grew) throw new Error('The timeline did not observe its content');
+        contentLength += 300;
+        grew();
+    };
 };
 
-const tallReply = (top = () => 300) => {
+const streamTallReply = async () => {
+    const content = document.createElement('div');
+    node.append(content);
+    Object.defineProperty(node, 'scrollHeight', { get: () => contentLength });
+    contentLength = 500;
+    await render('visible'); await frame();
+    contentLength = 2000;
     const reply = document.createElement('div');
     reply.dataset.streamingReply = '';
-    node.append(reply);
+    content.append(reply);
     // 1,200 px tall: its start sits 16 px above its top, and it outgrows the
     // 500 px viewport.
     Object.defineProperty(reply, 'getBoundingClientRect', {
-        value: () => ({ top: top() - node.scrollTop, bottom: top() + 1200 - node.scrollTop, height: 1200 }),
+        value: () => ({ top: 300 - node.scrollTop, bottom: 1500 - node.scrollTop, height: 1200 }),
     });
-    return reply;
 };
 
 test('the follow stops at the start of a reply taller than the screen, and growth does not move the reader', async () => {
     const mutation = stubObservers();
-    tallReply();
-    await render('visible'); await frame();
+    await streamTallReply();
     node.scrollTop = 0;
     act(() => scroll.onTimelineDataChange());
     expect(node.scrollTop).toBe(284);
     expect(scroll.userOwnsScroll).toBe(true);
 
-    act(() => mutation()?.());
+    act(mutation);
     await frame();
     expect(node.scrollTop).toBe(284);
 });
 
 test('a reply whose start was already above the viewport does not stop the follow', async () => {
-    tallReply();
-    await render('visible'); await frame();
+    await streamTallReply();
     node.scrollTop = 600;
     act(() => scroll.onTimelineDataChange());
     expect(node.scrollTop).toBe(1500);
@@ -662,8 +767,7 @@ test('a reply whose start was already above the viewport does not stop the follo
 
 test('a waiting page revealed after a stop keeps the question in view as the list grows', async () => {
     const mutation = stubObservers();
-    tallReply();
-    await render('visible'); await frame();
+    await streamTallReply();
     node.scrollTop = 0;
     act(() => scroll.onTimelineDataChange());
     // The stop released the follow at the reply's start.
@@ -676,7 +780,7 @@ test('a waiting page revealed after a stop keeps the question in view as the lis
     // Where the reveal put the reader, below the reply's start at 284.
     node.scrollTop = 1300;
 
-    act(() => mutation()?.());
+    act(mutation);
     await frame();
     expect(node.scrollTop).toBe(1300);
 });

@@ -276,7 +276,7 @@ function TooltipContent({
   return (
     <TooltipPartBoundary>
       <BaseTooltip.Portal>
-        <BaseTooltip.Positioner sideOffset={sideOffset} side={side} align={align} anchor={anchor} className="z-50">
+        <BaseTooltip.Positioner sideOffset={sideOffset} side={side} align={align} anchor={anchor} className="z-[130]">
           <BaseTooltip.Popup
             data-slot="tooltip-content"
             className={cn(

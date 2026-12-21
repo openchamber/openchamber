@@ -2,13 +2,14 @@
 import type { ContextPartMetadata } from "@/lib/messages/contextParts"
 import { readEffortRevision, rememberEffort } from "@/lib/modelEfforts"
 import { draftSessionMetadata } from "./draft-session-metadata"
+import { activateKeepingPick, enterDraftDirectory, leaveDraftSelection, rememberDraftSelectionOnLeave, resolveDraftConfigDirectory, restoreDraftSelection, resumeDraftSelection } from "./draft-selection"
 import { promptParts } from "./lead-return"
 import { create } from "zustand"
 import { type Metadata, type Part, type Session, type TextPart } from "@/lib/opencode/model"
 import type { AttachedFile, SessionWorktreeAttachment } from "@/stores/types/sessionTypes"
 import { permissionModeForNewSession, type PermissionMode } from "@/stores/utils/permissionAutoAccept"
 import type { WorktreeMetadata } from "@/types/worktree"
-import { opencodeClient, type SkillMentions } from "@/lib/opencode/client"
+import { opencodeClient } from "@/lib/opencode/client"
 import { buildSkillMentionInstruction } from "@/lib/skillMentionInstruction"
 import { runtimeFetch } from "@/lib/runtime-fetch"
 import { useConfigStore } from "@/stores/useConfigStore"
@@ -35,7 +36,7 @@ import { markPendingUserSendAnimation } from "@/lib/userSendAnimation"
 import { prepareUserMessageResume } from "./user-message-resume"
 import { normalizePath } from "@/lib/pathNormalization"
 import { descendingId } from "@/lib/opencode/ids"
-import { CHAT_DRAFT_PROJECT_ID, captureChatDirectoryCleanup as captureChatCleanup, createChatDirectory, deleteChatDirectory, getChatsRoot, isChatDirectoryPath, resolveChatsRootDirectory, warmChatsRootDirectory } from "@/lib/chatDirectories"
+import { CHAT_DRAFT_PROJECT_ID, captureChatDirectoryCleanup as captureChatCleanup, createChatDirectory, deleteChatDirectory, isChatDirectoryPath, resolveChatsRootDirectory, warmChatsRootDirectory } from "@/lib/chatDirectories"
 import { isSpaceArchiveDirectory } from "@/lib/spaces/space-archives"
 import { traitsOf } from "@/lib/locations/traits"
 import { isSameUpstream, machineProjectOf, nodeIdOfLocation } from "@/lib/locations/location"
@@ -113,17 +114,19 @@ import { useSelectionStore } from "./selection-store"
 import { getViewportSessionMemory, useViewportStore, viewportSessionKey } from "./viewport-store"
 import { useSessionWorktreeStore } from "./session-worktree-store"
 import { getAttachedSessionDirectory } from "./session-worktree-contract"
+import type { SetCurrentSessionOptions } from "./session-selection-options"
 import { captureRuntimeInstance, getRuntimeKey, isTransientRuntimeKey } from "@/lib/runtime-switch"
 import { clearLastActiveSession, persistLastActiveSession, readLastActiveSession } from "./last-session-cache"
 import { createSessionDraftId, useSessionDraftsStore } from "@/stores/useSessionDraftsStore"
 import { persistWorktreeTopology, readPersistedWorktreeTopology } from "./worktree-topology-cache"
 import { rememberRuntimeLiveStatus } from "./runtime-live-memory"
+import { showChatsSectionForNewChat } from "./chats-section-visibility"
 import {
   createInputHistoryIdentity,
   useInputHistoryStore,
 } from '@/stores/useInputHistoryStore'
 
-export async function routeMessage(params: Pick<SendMessageOptions, "isCurrentRuntime" | "keepSessionModel" | "keepSessionAgent" | "shownModelFallback" | "messageIds" | "slashRoute"> & {
+export async function routeMessage(params: Pick<SendMessageOptions, "isCurrentRuntime" | "keepSessionModel" | "keepSessionAgent" | "shownModelFallback" | "messageIds" | "slashRoute" | "delivery" | "skills" | "metadata"> & {
   runtimeKey?: string
   sessionId: string
   directory?: string | null
@@ -137,9 +140,6 @@ export async function routeMessage(params: Pick<SendMessageOptions, "isCurrentRu
   files?: Array<{ type: "file"; mime: string; url: string; filename: string }>
   additionalParts?: Array<{ id?: string; text: string; synthetic?: boolean; metadata?: ContextPartMetadata; files?: Array<{ type: "file"; mime: string; url: string; filename: string }> }>
   appendSubmissions?: () => void
-  delivery?: 'steer'
-  skills?: SkillMentions
-  metadata?: Metadata
   ready?: Promise<void>
   beforeSend?: () => void | Promise<void>
   onMessageMinted?: (messageId: string) => void
@@ -242,6 +242,7 @@ export async function routeMessage(params: Pick<SendMessageOptions, "isCurrentRu
         messageId: messageID,
         directory: sendDirectory(),
         skills: skills && { ...skills, instructionId: params.messageIds?.skillInstruction },
+        assertPending: assertRuntimeCurrent,
         beforeSend: params.beforeSend,
         commitRevert,
       }).then(() => {})
@@ -305,12 +306,6 @@ export type NewSessionDraftState = {
   preparedChatDirectory?: string | null
   workDraftId?: string
   lead?: boolean
-}
-
-export type SetCurrentSessionOptions = {
-  transition?: "submitted-draft"
-  keepSingleProject?: boolean
-  confirmedDirectory?: boolean
 }
 
 export type SessionUIState = {
@@ -390,7 +385,7 @@ export type SessionUIState = {
   unarchiveSession: (id: string) => Promise<boolean>
   unarchiveSessions: (ids: string[], options?: UnarchiveSessionsOptions) => Promise<{ restoredIds: string[]; failedIds: string[] }>
   updateSessionTitle: (sessionId: string, title: string) => Promise<void>
-  revertToMessage: (sessionId: string, messageId: string) => Promise<{ filesUnchanged: boolean }>
+  revertToMessage: (sessionId: string, messageId: string, options?: { files?: boolean }) => Promise<{ filesUnchanged: boolean }>
   forkFromMessage: (sessionId: string, messageId: string) => Promise<void>
   forkAfterMessage: (sessionId: string, messageId: string) => Promise<void>
   handleSlashUndo: (sessionId: string) => Promise<void>
@@ -545,13 +540,6 @@ const activateConfigForDirectory = async (
   await useConfigStore.getState().activateDirectory(normalizePath(directory), options)
 }
 
-const resolveDraftConfigDirectory = (
-  draft: NewSessionDraftState,
-  project: { path?: string | null } | null | undefined,
-): string | null => normalizePath(draft.directoryOverride ?? null)
-  ?? normalizePath(project?.path ?? null)
-  ?? (draft.target === "chat" ? normalizePath(draft.preparedChatDirectory ?? null) ?? getChatsRoot() : null)
-
 const applyDraftTargetSelectionDefaults = (
   draft: NewSessionDraftState,
   availableWorktreesByProject: Map<string, WorktreeMetadata[]>,
@@ -591,7 +579,7 @@ const applyDraftTargetSelectionDefaults = (
   const projectChanged = !previousDraft || previousDraft.target !== draft.target
     || previousDraft.selectedProjectId !== draft.selectedProjectId
   const applyDefaults = () => {
-    if (!projectChanged) return
+    if (!projectChanged || (!previousDraft && draft.workDraftId && restoreDraftSelection(draft.workDraftId))) return
     const currentProject = selectedProject?.path
       ? useProjectsStore.getState().projects.find((project) => normalizePath(project.path) === normalizePath(selectedProject.path))
       : undefined
@@ -605,6 +593,7 @@ const applyDraftTargetSelectionDefaults = (
   const worktreeProject = projectOfWorktreeRoot(configDirectory, draft.selectedProjectId, availableWorktreesByProject)
   if (configDirectory && worktreeProject) {
     useSessionUIStore.getState().setDraftWorktreeStartDirectory(draft.draftId, configDirectory, null)
+    if (projectChanged) enterDraftDirectory(configDirectory)
   }
   const isDraftStillCurrent = () => {
     const current = useSessionUIStore.getState()
@@ -615,7 +604,8 @@ const applyDraftTargetSelectionDefaults = (
     ? resolveStartDirectory(worktreeProject, configDirectory).then(({ directory }) => directory, () => configDirectory).then(async (directory) => {
       if (!isDraftStillCurrent()) return
       useSessionUIStore.getState().setDraftWorktreeStartDirectory(draft.draftId, configDirectory, directory)
-      await activateConfigForDirectory(directory, activationOptions)
+      const activate = () => activateConfigForDirectory(directory, activationOptions)
+      await (projectChanged ? activateKeepingPick(activate, applyDefaults) : activate())
     })
     : !configDirectory && draft.target === "chat"
       ? resolveChatsRootDirectory().then(async (chatsRoot) => {
@@ -934,14 +924,7 @@ const finishDraftSession = (
   const isChatDraft = draft.target === "chat"
   const createdDirectory = normalizePath(created.directory ?? requestedDirectory ?? null)
 
-  if (isChatDraft && !useSessionDisplayStore.getState().showChatsSection) {
-    useSessionDisplayStore.getState().setShowChatsSection(true)
-    void import("@/lib/persistence")
-      .then(({ updateDesktopSettings }) => updateDesktopSettings({ sidebarShowChatsSection: true }))
-      .catch((error) => {
-        console.warn("Failed to save the shown Chats section:", error)
-      })
-  }
+  if (isChatDraft) showChatsSectionForNewChat()
 
   persistDraftTarget({
     projectId: draft.selectedProjectId ?? null,
@@ -1261,6 +1244,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
     } else {
       setActiveSession("", "")
     }
+    options?.onSelected?.()
   },
 
   clearMaterializedDraftSession: (sessionId) => {
@@ -1325,6 +1309,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
       setActiveSession(restoredDirectory ?? opencodeClient.getDirectory() ?? "", restoredSessionId)
     } else {
       setActiveSession("", "")
+      if (!restoredSessionId) resumeDraftSelection(restoredDraft)
       if (!restoredSessionId && restoredDraft.open && restoredDraft.worktreeStartDirectory?.directory === null) {
         applyDraftTargetSelectionDefaults(restoredDraft, availableWorktreesByProject, undefined, restoredDraft)
       }
@@ -1423,6 +1408,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
       persistDraftTarget({ projectId: selectedProject?.id ?? null, directory, target })
     }
 
+    leaveDraftSelection(get().newSessionDraft)
     const nextDraft: NewSessionDraftState = {
       draftId: nextDraftId++,
       workDraftId: options?.workDraftId ?? createSessionDraftId(),
@@ -1501,6 +1487,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
 
   closeNewSessionDraft: () => {
     const currentDraft = get().newSessionDraft
+    leaveDraftSelection(currentDraft)
     if (currentDraft.preparedChatDirectory) {
       void deleteChatDirectory(currentDraft.preparedChatDirectory).catch(() => undefined)
     }
@@ -1774,7 +1761,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
           if (getRuntimeKey() !== capturedRuntimeKey) throw new Error("Message was not sent because the runtime changed.")
           directory = (await resolveDraftTargetDirectory(draft)) ?? opencodeClient.getDirectory() ?? null
           if (!directory) throw new Error("Failed to create session")
-          if (getRuntimeKey() !== capturedRuntimeKey) {
+          if (getRuntimeKey() !== capturedRuntimeKey || !isCurrentRuntimeInstance()) {
             throw new Error("Message was not sent because the runtime changed.")
           }
         } catch (error) {
@@ -2057,7 +2044,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
     await updateSessionTitleAction(sessionId, title, { byUser: true })
   },
 
-  revertToMessage: (sessionId, messageId) => revertAndReportFiles(sessionId, messageId),
+  revertToMessage: (sessionId, messageId, options) => revertAndReportFiles(sessionId, messageId, options?.files),
 
   handleSlashUndo: async (sessionId) => {
     const messages = getSyncMessages(sessionId)
@@ -2106,7 +2093,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
     const targetMessage = revertIndex >= 0 ? userMessages[revertIndex + 1] : undefined
 
     if (targetMessage) {
-      await revertToMessageAction(sessionId, targetMessage.id, { refresh: true })
+      await revertToMessageAction(sessionId, targetMessage.id, { refresh: true, redoFrom: revertToId })
       const { toast } = await import("sonner")
       const { useI18nStore, formatMessage } = await import("@/lib/i18n/store")
       const { dictionary } = useI18nStore.getState()
@@ -2343,6 +2330,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
   },
 }))
 
+rememberDraftSelectionOnLeave(() => useSessionUIStore.getState().newSessionDraft)
 const lastPersistedWorktreeSerializedByRuntime = new Map<string, string>()
 useSessionUIStore.subscribe((state, prev) => {
   if (state.availableWorktreesByProject !== prev.availableWorktreesByProject) {

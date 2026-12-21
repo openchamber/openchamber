@@ -1,4 +1,5 @@
 import React from 'react';
+import { flushSync } from 'react-dom';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
@@ -120,7 +121,7 @@ export function useSessionMarkdownExport(): {
     const known = knownTree && knownTree.children.length > 0 ? knownTree : null;
     const tree = known && countDescendants(known) >= countDescendants(cached) ? known : cached;
     if (tree.children.length > 0) {
-      setTarget({ session, directory, tree });
+      flushSync(() => setTarget({ session, directory, tree }));
       setIncludeSubtasks(true);
       setDialogOpen(true);
       return;
@@ -140,7 +141,7 @@ export function useSessionMarkdownExport(): {
   }, [openExport, t]);
 
   const descendantCount = target ? countDescendants(target.tree) : 0;
-  const dialog = (
+  const dialog = target ? (
     <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
       <DialogContent showCloseButton={false} className="max-w-sm gap-5">
         <DialogHeader>
@@ -177,7 +178,7 @@ export function useSessionMarkdownExport(): {
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  );
+  ) : null;
 
   return { requestExport, dialog };
 }

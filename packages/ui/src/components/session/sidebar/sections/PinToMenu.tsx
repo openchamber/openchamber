@@ -15,12 +15,14 @@ type PinToMenuSlots = {
 
 export const PinToMenu: React.FC<{
   slots: PinToMenuSlots;
+  label?: string;
+  unpinLabel?: string;
   current: string | null;
   onPin: (list: string | null) => void;
   onUnpin: () => void;
   triggerClassName?: string;
   itemClassName?: string;
-}> = ({ slots: { Item, Separator, Sub, SubTrigger, SubContent }, current, onPin, onUnpin, triggerClassName, itemClassName }) => {
+}> = ({ slots: { Item, Separator, Sub, SubTrigger, SubContent }, label, unpinLabel, current, onPin, onUnpin, triggerClassName, itemClassName }) => {
   const { t } = useI18n();
   const pinLists = useSessionDisplayStore((state) => state.pinLists);
   const canCreateList = useSessionDisplayStore((state) => state.pinLists.length < SIDEBAR_PIN_LISTS_MAX && canAddSidebarSection(state.sections));
@@ -29,7 +31,7 @@ export const PinToMenu: React.FC<{
     <Sub>
       <SubTrigger className={triggerClassName}>
         <Icon name="pushpin" className="h-4 w-4" />
-        <span>{t('sessions.sidebar.pinTo.label')}</span>
+        <span>{label ?? t('sessions.sidebar.pinTo.label')}</span>
       </SubTrigger>
       <SubContent className="min-w-[180px]">
         <Item className={itemClassName} onClick={() => { if (current !== DEFAULT_PIN_LIST) onPin(null); }}>
@@ -52,7 +54,7 @@ export const PinToMenu: React.FC<{
         {current ? (
           <Item className={itemClassName} onClick={onUnpin}>
             <Icon name="unpin" className="h-4 w-4" />
-            <span>{t('sessions.sidebar.session.menu.unpin')}</span>
+            <span>{unpinLabel ?? t('sessions.sidebar.session.menu.unpin')}</span>
           </Item>
         ) : null}
       </SubContent>

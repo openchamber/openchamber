@@ -1,12 +1,13 @@
 import express from 'express';
 import { guestStorageRequestSchema } from '@openchamber/sdk/schemas';
 import { runGuestStorage } from './storage.js';
+import { registerExtensionSettingsRoute } from './settings-routes.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import { z } from 'zod';
 import type { Application, Request, Response, QueryValue } from '../shared/http-contracts.js';
 import type { InstalledGuest } from './catalog.js';
-import type { GuestRecord, JsonValue } from './contracts.js';
+import type { JsonValue } from './contracts.js';
 import type { TrackerRegistry } from '../trackers/tracker-contract.js';
 import { hasErrorCode, hasErrorMessage, hasErrorName, hasStatusCode, isString } from './input-guards.js';
 import { isRecord } from '../shared/object-guards.js';
@@ -43,6 +44,7 @@ import { guestMarks, mayGuestShowMarks } from './marks.js';
 import { createGuestPackageWatch } from './package-watch.js';
 import { runGuestFileOperation } from './files.js';
 import { createGuestFrameGrants } from './frame-grants.js';
+import { registerGuestWorkflowReads } from './workflow-reads.js';
 import { injectGuestAssetTokens, parseGuestUrlToken } from './html-tokens.js';
 import { injectGuestDocumentStyles } from './html-styles.js';
 import { installGuest, installGuestFromZipBuffer, parseInstallRequest, uninstallGuest } from './install.js';
@@ -216,11 +218,6 @@ const sendInstallResult = (res: Response, result: Awaited<ReturnType<typeof inst
   res.status(result.replaced ? 200 : 201).json({ guest: result.guest });
 };
 
-const declaredSettings = (guest: GuestRecord) => {
-  const fields = guest.integration?.settings ?? [];
-  return new Map(fields.map((field) => [field.id, field]));
-};
-
 export type GuestDeactivation = { guestId: string; guestName: string; removed?: boolean };
 export const settleGuestDeactivationListeners = (listeners: { name: string; listener: (event: GuestDeactivation) => void }[]) => async (event: GuestDeactivation) => {
   const results = await Promise.allSettled(listeners.map(async ({ listener }) => listener(event)));
@@ -262,8 +259,8 @@ export type GuestRoutesOptions = {
     refreshManagedConfig?: (() => Promise<{ updated: boolean }>) | undefined;
   };
   marks?: typeof guestMarks; guestNotifier?: Parameters<typeof registerGuestAvailabilityRoutes>[1]['guestNotifier'];
+  workflowReads?: Omit<Parameters<typeof registerGuestWorkflowReads>[1], 'loadGuest'> | undefined;
 };
-
 export const registerGuestRoutes = (app: Application, {
   openchamberDataDir,
   openchamberVersion,
@@ -284,7 +281,7 @@ export const registerGuestRoutes = (app: Application, {
     addGlobalEntry: () => { throw new Error('No global OpenCode config here.'); },
   },
   pluginSecretVault,
-  marks = guestMarks, guestNotifier = null,
+  marks = guestMarks, guestNotifier = null, workflowReads,
 }: GuestRoutesOptions) => {
   const persistPath = extensionsPersistPath(openchamberDataDir);
   const authPath = guestAuthPersistPath(openchamberDataDir);
@@ -348,14 +345,13 @@ export const registerGuestRoutes = (app: Application, {
     })
     : null;
   void packageWatch?.sync();
-
   const loadGuest = async (id: string | undefined) => {
     if (!isGuestPanelId(id)) {
       return null;
     }
     return findInstalledGuest(id, persistPath);
   };
-
+  if (workflowReads) registerGuestWorkflowReads(app, { ...workflowReads, loadGuest });
   app.post('/api/guests/mentions/search', json16, async (req, res) => {
     const body = isRecord(req.body) ? req.body : {};
     const query = isString(body.query) ? body.query.slice(0, 200) : '';
@@ -523,7 +519,7 @@ export const registerGuestRoutes = (app: Application, {
       const stored = await takeUsableGuestAuth(guest, authPath);
       const auth = resolveIntegrationAuth(guest.integration ?? {});
       res.json({
-        ...await toGuestAuthResponse(guest.integration, stored, trackers),
+        ...await toGuestAuthResponse(guest.integration, stored, trackers, guest.settings),
         redirectUri: auth === 'oauth' && origin ? guestRedirectUri(origin, guest.id) : '',
       });
     } catch (error) {
@@ -551,7 +547,7 @@ export const registerGuestRoutes = (app: Application, {
         clientId: parsed.data.clientId,
         clientSecret: parsed.data.clientSecret,
       });
-      res.json(toPublicGuestAuth(stored, guest.integration));
+      res.json(toPublicGuestAuth(stored, guest.integration, guest.settings));
     } catch (error) {
       console.error('Failed to save guest oauth client:', error);
       res.status(500).json({ error: 'Failed to save guest oauth client' });
@@ -573,7 +569,7 @@ export const registerGuestRoutes = (app: Application, {
       }
       await saveGuestAccessToken({ guest, persistPath: authPath, token: parsed.data.token, username: parsed.data.username });
       const stored = await getGuestAuth(guest.id, authPath);
-      res.json(await toGuestAuthResponse(guest.integration, stored, trackers));
+      res.json(await toGuestAuthResponse(guest.integration, stored, trackers, guest.settings));
     } catch (error) {
       if (error instanceof GuestOAuthError) {
         const status = 400;
@@ -584,6 +580,8 @@ export const registerGuestRoutes = (app: Application, {
     }
   });
 
+  registerExtensionSettingsRoute(app, { authPath, loadGuest, trackers });
+
   app.put('/api/guests/:id/settings', json16, async (req, res) => {
     try {
       const guest = await loadGuest(req.params.id);
@@ -593,7 +591,7 @@ export const registerGuestRoutes = (app: Application, {
       if (!isRecord(req.body)) {
         return res.status(400).json({ error: 'invalid-settings' });
       }
-      const allowed = declaredSettings(guest);
+      const allowed = new Map(guest.integration.settings?.map((field) => [field.id, field]));
       const settings: Record<string, string> = {};
       for (const [key, value] of Object.entries(req.body)) {
         if (!allowed.has(key) || !isString(value)) {
@@ -614,7 +612,7 @@ export const registerGuestRoutes = (app: Application, {
         };
       }, authPath);
       if (JSON.stringify(linkSettingsBefore) !== JSON.stringify(toolLinkSettingsOf(stored, guest))) announce();
-      res.json(await toGuestAuthResponse(guest.integration, stored, trackers));
+      res.json(await toGuestAuthResponse(guest.integration, stored, trackers, guest.settings));
     } catch (error) {
       console.error('Failed to save guest settings:', error);
       res.status(500).json({ error: 'Failed to save guest settings' });
@@ -687,7 +685,7 @@ export const registerGuestRoutes = (app: Application, {
       await disconnectHostGuest(guest.integration, trackers);
       await disconnectGuestAuth(guest.id, authPath);
       const stored = await getGuestAuth(guest.id, authPath);
-      res.json(await toGuestAuthResponse(guest.integration, stored, trackers));
+      res.json(await toGuestAuthResponse(guest.integration, stored, trackers, guest.settings));
     } catch (error) {
       console.error('Failed to disconnect guest oauth:', error);
       res.status(500).json({ error: 'Failed to disconnect guest oauth' });
@@ -1018,7 +1016,7 @@ export const registerGuestRoutes = (app: Application, {
         return res.status(404).json({ error: 'not-found' });
       }
       res.setHeader('Cache-Control', 'no-store');
-      res.json(frameGrants.mint(guest.id));
+      res.json(frameGrants.mintFrame(guest.id, req.query.inline === '1'));
     } catch (error) {
       console.error('Failed to grant extension frame:', error);
       res.status(500).json({ error: 'Failed to grant extension frame' });

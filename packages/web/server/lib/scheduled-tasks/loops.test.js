@@ -3,7 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { mkdtemp, rm, writeFile, mkdir } from 'fs/promises';
-import { parseLoopDefinition, discoverLoops, discoverLoopFiles, setLoopFileEnabled } from './loops.js';
+import { parseLoopDefinition, discoverLoops, discoverLoopFiles, isLoopCheckApproved, setLoopFileEnabled } from './loops.js';
 import { createPersonalLoopFiles, personalLoopNeedsApproval } from './personal-loop-files.js';
 import { parseMdFile } from '../opencode/markdown-files.js';
 
@@ -61,6 +61,106 @@ describe('parseLoopDefinition', () => {
       ]);
     } finally {
       mock.mockRestore();
+      await cleanup();
+    }
+  });
+
+  const report = '---\nname: Report\nschedule: "0 0 * * *"\nmodel: provider/model\nenabled: true\n---\nSummarize changes.\n';
+
+  it.each([
+    ['an approved loop', report, { definition: expect.objectContaining({ name: 'Report' }), accountImportId: expect.any(String) }],
+    ['an unparseable loop awaiting approval', '---\nname: [\n---\n', { definition: null, held: true }],
+  ])('discovers %s imported into the home folder once, in project scope, when the project is the home folder', async (_case, raw, expected) => {
+    const { projectPath, cleanup } = await createProject();
+    const store = createPersonalLoopFiles(projectPath, 5_000_000);
+    const mock = vi.spyOn(os, 'homedir').mockReturnValue(projectPath);
+    try {
+      await store.importFile('report.md', Buffer.from(raw), (current) => current === null);
+      const filePath = path.join(store.root, 'report.md');
+      if (expected.definition) setLoopFileEnabled(filePath, true);
+      expect(discoverLoops(projectPath)).toEqual([expect.objectContaining({ scope: 'project', filePath, ...expected })]);
+    } finally {
+      mock.mockRestore();
+      await cleanup();
+    }
+  });
+
+  it('treats a repository loop with an import marker beside it as repository content', async () => {
+    const { projectPath, cleanup } = await createProject();
+    const home = await mkdtemp(path.join(os.tmpdir(), 'oc-loops-home-'));
+    const mock = vi.spyOn(os, 'homedir').mockReturnValue(home);
+    try {
+      await writeLoop(projectPath, 'report.md', report);
+      await mkdir(path.join(projectPath, '.agents', 'loops', '.account-sync'));
+      await writeFile(path.join(projectPath, '.agents', 'loops', '.account-sync', 'report.md'), 'approved');
+      const [discovered] = discoverLoops(projectPath);
+      expect(discovered).toMatchObject({ scope: 'project', definition: { enabled: true } });
+      expect(discovered).not.toHaveProperty('accountImportId');
+    } finally {
+      mock.mockRestore();
+      await rm(home, { recursive: true, force: true });
+      await cleanup();
+    }
+  });
+
+  it('keeps an imported loop beside a same-named local file when the project is the home folder', async () => {
+    const { projectPath, cleanup } = await createProject();
+    const store = createPersonalLoopFiles(projectPath, 5_000_000);
+    const mock = vi.spyOn(os, 'homedir').mockReturnValue(projectPath);
+    try {
+      await store.importFile('z-report.md', Buffer.from(report), (current) => current === null);
+      await writeFile(path.join(store.root, 'a-report.md'), report);
+      expect(discoverLoops(projectPath)).toMatchObject([
+        { scope: 'project', filePath: path.join(store.root, 'z-report.md'), accountImportId: expect.any(String) },
+        { scope: 'project', filePath: path.join(store.root, 'a-report.md') },
+      ]);
+    } finally {
+      mock.mockRestore();
+      await cleanup();
+    }
+  });
+
+  it('refuses the check of a repository loop without approval when the home folder is a symlink to the project folder', async () => {
+    const { projectPath, cleanup } = await createProject();
+    const linkParent = await mkdtemp(path.join(os.tmpdir(), 'oc-loops-link-'));
+    const home = path.join(linkParent, 'home');
+    fs.symlinkSync(projectPath, home, 'junction');
+    const mock = vi.spyOn(os, 'homedir').mockReturnValue(home);
+    try {
+      await writeLoop(projectPath, 'report.md', '---\nname: Report\nschedule: "0 0 * * *"\nmodel: provider/model\ncheck: bun test\nenabled: true\n---\nSummarize changes.\n');
+      const repository = discoverLoops(projectPath).find((loop) => loop.scope === 'project');
+      expect(repository?.filePath).toBe(path.join(projectPath, '.agents', 'loops', 'report.md'));
+      if (!repository?.fingerprint) throw new Error('expected a parsed repository loop');
+      expect(isLoopCheckApproved(repository.filePath, 'bun test', {})).toBe(false);
+      expect(isLoopCheckApproved(repository.filePath, 'bun test', { [repository.filePath]: repository.fingerprint })).toBe(true);
+    } finally {
+      mock.mockRestore();
+      await rm(linkParent, { recursive: true, force: true });
+      await cleanup();
+    }
+  });
+
+  it('discovers an imported loop once when the home folder and the project reach it by different paths', async () => {
+    const { projectPath, cleanup } = await createProject();
+    const linkParent = await mkdtemp(path.join(os.tmpdir(), 'oc-loops-link-'));
+    const home = path.join(linkParent, 'home');
+    fs.symlinkSync(projectPath, home, 'junction');
+    const mock = vi.spyOn(os, 'homedir').mockReturnValue(home);
+    try {
+      await createPersonalLoopFiles(home, 5_000_000).importFile('report.md', Buffer.from(report), (current) => current === null);
+      const filePath = path.join(projectPath, '.agents', 'loops', 'report.md');
+      const [held, ...others] = discoverLoops(projectPath);
+      expect(others).toEqual([]);
+      expect(held).toMatchObject({ scope: 'project', filePath, definition: { enabled: false }, accountImportId: expect.any(String) });
+      expect(isLoopCheckApproved(filePath, undefined, { [filePath]: held.fingerprint })).toBe(false);
+
+      setLoopFileEnabled(filePath, true);
+      expect(discoverLoops(projectPath)).toEqual([{ ...held, definition: { ...held.definition, enabled: true } }]);
+      expect(isLoopCheckApproved(filePath, undefined, {})).toBe(false);
+      expect(isLoopCheckApproved(filePath, undefined, { [filePath]: held.fingerprint })).toBe(true);
+    } finally {
+      mock.mockRestore();
+      await rm(linkParent, { recursive: true, force: true });
       await cleanup();
     }
   });

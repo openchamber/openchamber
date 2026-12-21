@@ -299,7 +299,7 @@ export const MobileWorkspaceDrawer: React.FC<{
           </p>
         ) : null}
       </div>
-      <div className="min-h-0 flex-1 overflow-hidden">
+      <div className="oc-below-window-top min-h-0 flex-1 overflow-hidden">
         {visitedTabs.has('status') ? (
           <div className={cn('h-full', tab !== 'status' && 'hidden')}>
             <ErrorBoundary>
@@ -356,7 +356,12 @@ export const MobileWorkspaceDrawer: React.FC<{
         {visitedTabs.has('notes') ? (
           <div className={cn('h-full', tab !== 'notes' && 'hidden')}>
             <ErrorBoundary>
-              <ProjectContextPanel visible={open && tab === 'notes'} onActionComplete={onClose} onOpenPlan={onOpenPlan} />
+              <ProjectContextPanel
+                visible={open && tab === 'notes'}
+                onActionComplete={onClose}
+                onNavigatedToChat={variant === 'drawer' ? onClose : undefined}
+                onOpenPlan={onOpenPlan}
+              />
             </ErrorBoundary>
           </div>
         ) : null}
@@ -414,7 +419,7 @@ export const MobileWorkspaceDrawer: React.FC<{
       aria-modal="true"
       aria-label={t('mobile.header.openWorkspaceAria')}
       aria-hidden={!open}
-      className="oc-keyboard-inset-surface oc-bottom-safe-surface oc-side-safe-area fixed inset-0 z-50 flex flex-col bg-background text-foreground"
+      className="oc-keyboard-inset-surface oc-bottom-safe-surface oc-side-safe-area oc-window-top fixed inset-0 z-50 flex flex-col bg-background text-foreground"
       style={{
         paddingTop: 'var(--oc-safe-area-top, 0px)',
         transform: entered ? 'none' : direction === 'rtl' ? 'translateX(-100%)' : 'translateX(100%)',

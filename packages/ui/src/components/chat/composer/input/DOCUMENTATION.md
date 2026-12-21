@@ -21,6 +21,9 @@ preferences are inputs to these owners.
   layers. The file picker stays mounted outside the pill/full-editor branch.
 - Submission captures its target and recovery state before asynchronous work.
   Extracted action and failure handlers receive that same captured state.
+- `/catch-up` chooses its instructions from the send target before a draft
+  becomes a session. A draft receives only the project overview and asks
+  before Done. Only an existing session receives task maintenance instructions.
 - Dependency types select the fields a module consumes. Type-only imports do
   not introduce runtime dependencies between the composing hooks.
 - `useComposerSending` creates and publishes both outgoing handler refs. Queue
@@ -34,6 +37,18 @@ preferences are inputs to these owners.
   session during the wait never sends that session's unfinished draft. The
   first draft keeps its text; nothing is sent until the user presses Enter
   again (#8013).
+- A draft has one send or queue write in preparation at a time. A second Enter
+  or Send in it is ignored from before the pending-input, attachment and
+  held-file waits until the draft is taken (#8939). Waits resume through
+  `submitComposerRef` or `queueComposerRef` inside the same preparation. A send
+  that becomes a queue write, or a queued command that becomes a send, ends its
+  preparation right before the handoff, or the other side would ignore it. Another draft prepares and sends on its own, and so
+  does each queued row's Send. Command work that runs after the draft was
+  taken holds nothing.
+- A preset that arrives while its draft is being prepared, from a starter or a
+  ready Start and Send, goes into the composer text. The waiting send takes it
+  along if it has not read the draft yet; otherwise it stays for the user.
+  Repeating the preset already in preparation does nothing.
 - Abort prompt ownership follows the session being left. Abort acknowledgement
   and shortcut reach belong to controls; file-drop eligibility belongs to drop.
 
@@ -54,12 +69,21 @@ preferences are inputs to these owners.
   until the composition ends.
 - Shell-mode entry consumes its trigger in the same transaction, including
   mobile keyboard and paste paths, so a later caret write cannot use stale text.
-- In normal mode, empty-composer history recall edits the newest queued message
+- Plain Up starts prompt recall only in an empty composer with no files or
+  pending comments. Up and Down step at either end of an unchanged recall.
+  Editing the text or attachments ends browsing so the arrows move the caret.
+  Clearing the draft starts the next recall at the newest prompt. History
+  skips entries without text or restorable files, including old comment-only
+  sends. Only the draft endpoint can restore a blank field.
+- In normal mode, empty-composer history recall edits the newest editable queued message
   when present; recalling a copy would queue it twice. Shell mode leaves the
   queue alone and recalls the session's shell commands, and a shell submission
   sends only the typed command without taking queued prompts, so Enter never
   runs a queued prompt as a command. Local and extension action commands
-  execute before attached context or queue items are consumed.
+  execute before attached context or queue items are consumed. `/compact` is
+  the one queued action: Queue follow-up captures it without consuming attached
+  context, while Steer and idle submission keep the direct action path. Typed
+  actions stay outside bulk/manual Send and input history.
 - A new worktree stays pinned while its list refreshes so target validation
   cannot reset the draft to the project root. Target dialogs retain the project
   they opened for even if the draft changes.
@@ -77,7 +101,10 @@ preferences are inputs to these owners.
   mentions, snippets and context against what the user saw when typing.
 - Session-link and reference resolution publishes results synchronously to refs
   so an immediate send sees them. A second send cannot overtake an outstanding
-  resolution, and an unreadable link remains literal text.
+  resolution, and an unreadable link remains literal text. Pasted reference
+  links reset on runtime switch, drop a tracker entry when its re-paste fails or
+  when `useTrackerAuthStore` disconnects their tracker provider or site, and
+  outgoing send and queue assembly filter out disconnected tracker references.
 - Shared-page keys go only to server intake and never remain in queued or sent
   text. A pasted shared page replaces a selection directly; wrapping it as a
   Markdown link could leave its key in the draft.
@@ -143,8 +170,9 @@ preferences are inputs to these owners.
 - Dictation belongs to its starting draft. Its composed text reaches draft state
   before submission so failure recovery retains it; an absent mobile editor
   cannot stand in for the pending draft. A draft moved
-  after Insert and send was confirmed keeps the text unsent. All dictation exits
-  release submit holds.
+  after Insert and send was confirmed keeps the text unsent. A dictation exit
+  releases only the dictation hold, even when an ordinary send is waiting for
+  the editor.
 - Mobile panel state publishes before blur so keyboard dismissal cannot collapse
   the editor beneath the sheet. Native picker handoffs avoid briefly restoring
   the keyboard between overlays, and iOS focus restoration stays inside the tap.
@@ -255,6 +283,15 @@ A send admits each hidden part with its own request before the prompt, so a fail
 Their identity lasts for the composer lifetime while the closure updates with
 the latest render. Calling one during render can observe the previous closure;
 event-time draft reads use the live text store or editor.
+
+### Why the submit guard is per draft and not per composer
+
+The composer stays mounted when the user opens another session, so one lock for
+the whole composer swallowed an explicit Send in B while A waited for a file.
+The guard is a ref because a second Enter can arrive before a render, and
+`pendingFirstSend` covers only a new session's first message. A preset does not
+wait for its turn: it already carries the draft's text, so sending it after the
+first send would deliver that text twice.
 
 ### Why hooks and render helpers share the composer instance
 

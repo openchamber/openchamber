@@ -19,7 +19,7 @@ afterEach(async () => {
 const write = (root, file, content) => fs.mkdir(path.dirname(path.join(root, file)), { recursive: true })
   .then(() => fs.writeFile(path.join(root, file), content));
 
-const folderInstall = async ({ fail = false } = {}) => {
+const folderInstall = async ({ fail = false, iconPack } = {}) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-guest-watch-'));
   roots.push(root);
   await write(root, 'package.json', JSON.stringify({
@@ -31,10 +31,12 @@ const folderInstall = async ({ fail = false } = {}) => {
         panel: { id: 'hello', name: 'Hello', icon: 'window', entry: 'panel/index.html' },
         service: { entry: 'service/main.js', runtime: 'host' },
         providerLogos: { acme: 'assets/acme.svg' },
+        ...(iconPack && { iconPacks: ['pack/manifest.json'] }),
       },
     },
   }));
   await write(root, 'assets/acme.svg', 'one');
+  if (iconPack) await write(root, 'pack/manifest.json', JSON.stringify(iconPack));
   await write(root, 'panel/index.html', '<link rel="stylesheet" href="styles.css"><img src="logo.png"><script src="../dist/main.js"></script>');
   await write(root, 'panel/styles.css', 'one');
   await write(root, 'panel/logo.png', 'one');
@@ -98,6 +100,20 @@ describe('createGuestPackageWatch', () => {
     await write(root, 'assets/acme.svg', 'two two');
     await settle();
     expect(changes).toEqual([root]);
+  });
+
+  test('a new pack manifest and its details count when the files appear', async () => {
+    const iconPack = { id: 'painted', name: 'Painted', icons: { cat: 'cat.png' }, details: { cat: 'details/cat.png' } };
+    const { root, changes, settle } = await folderInstall({ iconPack });
+
+    await write(root, 'details/cat.png', 'beside the manifest folder');
+    await settle();
+    expect(changes).toEqual([]);
+    await write(root, 'pack/details/cat.png', 'beside the manifest');
+    await settle();
+    await write(root, 'pack/manifest.json', JSON.stringify({ ...iconPack, name: 'Monochrome' }));
+    await settle();
+    expect(changes).toEqual([root, root]);
   });
 
   test('a build that removes its output folder is reported again when the output comes back', async () => {

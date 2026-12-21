@@ -1,8 +1,10 @@
 import React, { useRef, useCallback } from "react"
 import type { Session, SessionStatus } from "@/lib/opencode/model"
+import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
 import { ChildStoreManager } from "./child-store"
-import { aggregateLiveSessions, aggregateLiveSessionStatuses, areSessionListsEquivalent, areStatusMapsEquivalent, findLiveSession } from "./live-aggregate"
+import { aggregateLiveSessions, aggregateLiveSessionStatuses, areSessionListsEquivalent, areStatusMapsEquivalent, findLiveSession, indexedSession } from "./live-aggregate"
 import { countSyncPerformance } from "./performance-diagnostics"
+import { withGlobalRecord } from "./session-records"
 import { getAllSyncSessions } from "./sync-refs"
 import type { State } from "./types"
 import { useSyncRuntime } from "./sync-runtime-context"
@@ -148,16 +150,8 @@ export function useSessionStartTimes(directory?: string): ReadonlyMap<string, nu
   return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }
 
-const sessionsByIdCache = new WeakMap<State["session"], Map<string, Session>>()
-
 const getSessionById = (sessions: State["session"], sessionID?: string | null): Session | undefined => {
-  if (!sessionID) return undefined
-  let sessionsById = sessionsByIdCache.get(sessions)
-  if (!sessionsById) {
-    sessionsById = new Map(sessions.map((session) => [session.id, session]))
-    sessionsByIdCache.set(sessions, sessionsById)
-  }
-  return sessionsById.get(sessionID)
+  return sessionID ? indexedSession(sessions, sessionID) : undefined
 }
 
 export function useParentSession(sessionID: string | null, directory?: string): Session | null {
@@ -229,6 +223,24 @@ export function useSessionSelector<T>(
   }, [childStores, directory])
 
   return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+}
+
+export function useLeadSessionSelector<T>(
+  sessionID: string | null | undefined,
+  directory: string | undefined,
+  select: (session: Session | undefined) => T,
+): T {
+  const { childStores } = useSyncRuntime()
+  const selectShown = useCallback((local: Session | undefined) => {
+    const state = directory ? childStores.getChild(directory)?.getState() : undefined
+    const deleted = Boolean(sessionID && state?.sessionDeletedRevision?.[sessionID] !== undefined)
+    return select(sessionID && directory && !deleted ? withGlobalRecord(sessionID, local, directory) : local)
+  }, [childStores, directory, select, sessionID])
+  useGlobalSessionsStore(useCallback(
+    () => selectShown(directory ? getSessionById(childStores.getChild(directory)?.getState().session ?? [], sessionID) : undefined),
+    [childStores, directory, selectShown, sessionID],
+  ))
+  return useSessionSelector(sessionID, directory, selectShown)
 }
 
 const sameSessions = (left: readonly (Session | undefined)[], right: readonly (Session | undefined)[]) => (

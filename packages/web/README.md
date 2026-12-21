@@ -4,7 +4,7 @@
 [![GitHub release](https://img.shields.io/github/v/release/openchamber/openchamber?style=flat&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzMiIgaGVpZ2h0PSIzMiIgZmlsbD0iI2YxZWNlYyIgdmlld0JveD0iMCAwIDI1NiAyNTYiPjxwYXRoIGQ9Ik0xMjgsMTI5LjA5VjIzMmE4LDgsMCwwLDEtMy44NC0xbC04OC00OC4xOGE4LDgsMCwwLDEtNC4xNi03VjgwLjE4YTgsOCwwLDAsMSwuNy0zLjI1WiIgb3BhY2l0eT0iMC4yIj48L3BhdGg%2BPHBhdGggZD0iTTIyMy42OCw2Ni4xNSwxMzUuNjgsMThhMTUuODgsMTUuODgsMCwwLDAtMTUuMzYsMGwtODgsNDguMTdhMTYsMTYsMCwwLDAtOC4zMiwxNHY5NS42NGExNiwxNiwwLDAsMCw4LjMyLDE0bDg4LDQ4LjE3YTE1Ljg4LDE1Ljg4LDAsMCwwLDE1LjM2LDBsODgtNDguMTdhMTYsMTYsMCwwLDAsOC4zMi0xNFY4MC4xOEExNiwxNiwwLDAsMCwyMjMuNjgsNjYuMTVaTTEyOCwzMmw4MC4zNCw0NC0yOS43NywxNi4zLTgwLjM1LTQ0Wk0xMjgsMTIwLDQ3LjY2LDc2bDMzLjktMTguNTYsODAuMzQsNDRaTTQwLDkwbDgwLDQzLjc4djg1Ljc5TDQwLDE3NS44MlptMTc2LDg1Ljc4aDBsLTgwLDQzLjc5VjEzMy44MmwzMi0xNy41MVYxNTJhOCw4LDAsMCwwLDE2LDBWMTA3LjU1TDIxNiw5MHY4NS43N1oiPjwvcGF0aD48L3N2Zz4%3D&logoColor=FFFCF0&labelColor=100F0F&color=205EA6)](https://github.com/openchamber/openchamber/releases/latest)
 [![Discord](https://img.shields.io/badge/Discord-join.svg?style=flat&labelColor=100F0F&color=8B7EC8&logo=discord&logoColor=FFFCF0)](https://discord.gg/ZYRSdnwwKA)
 
-Run [OpenCode](https://opencode.ai) in your browser. Install the CLI, open `localhost:3000`, done. Works on desktop browsers, tablets, and phones as a PWA.
+Run OpenChamber on your own machine or server. Open a project in your browser to work with one coding agent or coordinate dozens. [Connect your phone](https://docs.openchamber.dev/connect-devices/) to continue the same conversation and review changes away from your desk.
 
 Full project overview, screenshots, and all features: [github.com/openchamber/openchamber](https://github.com/openchamber/openchamber)
 
@@ -61,6 +61,18 @@ openchamber update                   # Update to latest version
 `startup enable` saves provider tokens, SSH agent settings, and other CLI configuration from your shell into the native service. The snapshot does not save `PATH`. Use `--no-env-snapshot` for a minimal service environment.
 
 On Linux the snapshot also leaves out login-session values such as `DISPLAY`, `WAYLAND_DISPLAY` and input-method settings. If you enabled the service on Linux with an earlier version, run `openchamber startup enable` again with your original flags, and `OPENCHAMBER_UI_PASSWORD` again if you set it inline, from the shell whose environment the service should use. That rewrites the snapshot; restarting the service alone keeps the old one.
+
+### LAN without a UI password
+
+The web server refuses a LAN bind without a UI password unless
+`OPENCHAMBER_ALLOW_UNAUTHENTICATED_LAN=true`. With that opt-in, the server
+warns after it starts listening. The warning goes to the server log in daemon
+and quiet foreground modes. The daemon CLI also reports the exposure in its
+startup output, including a `UI_PASSWORD_MISSING` message with `--json`.
+
+Desktop keeps its local server on loopback when no Desktop UI password is set.
+The VS Code extension runs a separate runtime. The mobile app connects to an
+existing server and does not start a listener.
 
 When OpenChamber launches the local OpenCode server, it also registers a native
 `openchamber` agent tool for project, session, and scheduled-task orchestration.
@@ -151,10 +163,49 @@ OPENCHAMBER_OPENCODE_HOSTNAME=0.0.0.0 openchamber --port 3000
 **Optional env vars:**
 ```yaml
 environment:
-  UI_PASSWORD: your_secure_password
+  OPENCHAMBER_UI_PASSWORD: your_secure_password
   OPENCHAMBER_TUNNEL_MODE: quick # quick | managed-remote | managed-local
   OPENCHAMBER_TUNNEL_PROVIDER: cloudflare
 ```
+
+To keep the UI password in a file, create `./data/secrets/openchamber_ui_password`
+with the password on the Docker host. Git and the Docker build both exclude
+`./data`. The image runs as UID and GID 1000:
+
+```bash
+sudo chown 1000:1000 ./data/secrets/openchamber_ui_password
+sudo chmod 0400 ./data/secrets/openchamber_ui_password
+```
+
+In `docker-compose.yml`, remove the required `OPENCHAMBER_UI_PASSWORD` line,
+set `OPENCHAMBER_UI_PASSWORD_FILE` and add the read-only bind mount to the
+existing `openchamber` service:
+
+```yaml
+services:
+  openchamber:
+    environment:
+      OPENCHAMBER_UI_PASSWORD_FILE: /run/secrets/openchamber_ui_password
+    volumes:
+      - type: bind
+        source: ./data/secrets/openchamber_ui_password
+        target: /run/secrets/openchamber_ui_password
+        read_only: true
+        bind:
+          create_host_path: false
+```
+
+The file takes precedence over `--ui-password` and the password environment
+variables. With no file, Docker uses `OPENCHAMBER_UI_PASSWORD`, or the legacy
+`UI_PASSWORD` if the canonical variable is unset or empty. The server reads the
+file at startup, trims surrounding whitespace, and keeps the value out of
+process arguments and the environment. A configured file that is missing,
+unreadable or blank stops startup, even with
+`OPENCHAMBER_ALLOW_UNAUTHENTICATED_LAN=true`.
+
+With a password file, start OpenChamber first, then sign in to the UI and start
+the tunnel there. `openchamber tunnel start` cannot auto-start a file-backed
+server.
 
 For `managed-remote` mode, also set:
 

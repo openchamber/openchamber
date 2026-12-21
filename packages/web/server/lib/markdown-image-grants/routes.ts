@@ -200,10 +200,34 @@ const spilledPageHtml = (input: JsonObject | undefined) => {
     : revived.html;
 };
 
+function* imageToolParts(message: JsonObject) {
+  for (const part of messageContent(message)) {
+    if (!isJsonRecord(part) || part.type !== 'tool') continue;
+    yield part;
+    if (part.name !== 'execute' || !isJsonRecord(part.state)) continue;
+    const metadata = part.state.metadata;
+    if (!isJsonRecord(metadata) || !Array.isArray(metadata.toolCalls)) continue;
+    for (const row of metadata.toolCalls) {
+      if (!isJsonRecord(row) || !isJsonRecord(row.metadata)) continue;
+      const id = asNonEmptyString(row.metadata.openchamberCallID);
+      if (!id) continue;
+      if (row.tool === 'openchamber_render' && isJsonRecord(row.input)) {
+        yield { type: 'tool', id, name: row.tool, state: { input: row.input } };
+      }
+      const result = row.metadata.openchamber;
+      if (row.tool === 'openchamber_image' && row.status === 'completed' && isJsonRecord(result)
+        && result.action === 'image.generate' && result.ok === true) {
+        const text = JSON.stringify({ ...result, data: { images: result.images } });
+        yield { type: 'tool', id, name: row.tool, state: { status: 'completed', content: [{ type: 'text', text }] } };
+      }
+    }
+  }
+}
+
 const renderPages = (message: JsonObject) => {
   const pages = new Map<JsonValue | undefined, string>();
-  for (const part of messageContent(message)) {
-    if (!isJsonRecord(part) || part.type !== 'tool' || part.name !== 'openchamber_render') continue;
+  for (const part of imageToolParts(message)) {
+    if (part.name !== 'openchamber_render') continue;
     const state = isJsonRecord(part.state) ? part.state : undefined;
     const input = isJsonRecord(state?.input) ? state.input : undefined;
     const parameters = isJsonRecord(input?.parameters) ? input.parameters : undefined;
@@ -229,6 +253,18 @@ const decodeComparablePath = (value: string) => {
   }
 };
 
+const savedImagePaths = (message: JsonObject) => {
+  const metadata = message.metadata;
+  if (message.type !== 'synthetic' || !isJsonRecord(metadata) || metadata.state !== 'completed'
+    || (metadata.source !== 'generate_image' && metadata.source !== 'experimental_image_generate')
+    || !isString(message.text)) return null;
+  const match = /Saved (?:image|(\d+)(?: of \d+)? images): (.+?) \([^()\r\n]+\)(?:\.$|; stopped at )/m.exec(message.text);
+  if (!match?.[2]) return null;
+  const files = match[2].split(', ');
+  if (files.length !== Number(match[1] ?? 1) || !files.every((file) => /^(?:\/|[a-z]:[\\/])/i.test(file))) return null;
+  return new Set(files);
+};
+
 const comparablePath = (value: string) => {
   let text = value;
   if (/^file:\/\//i.test(text)) {
@@ -250,8 +286,7 @@ const TOOL_RESULT_IMAGE_PATHS = new Map([
 
 const toolResultImageSources = (message: JsonObject) => {
   const sources = new Set<string>();
-  for (const part of messageContent(message)) {
-    if (!isJsonRecord(part)) continue;
+  for (const part of imageToolParts(message)) {
     const readPaths = part.type === 'tool' && isString(part.name) ? TOOL_RESULT_IMAGE_PATHS.get(part.name) : undefined;
     if (!readPaths || !isJsonRecord(part.state) || part.state.status !== 'completed') continue;
     for (const item of Array.isArray(part.state.content) ? part.state.content : []) {
@@ -320,7 +355,8 @@ export const registerMarkdownImageGrantRoutes = (app: Application, dependencies:
           buildOpenCodeUrl,
           getOpenCodeAuthHeaders,
         });
-        if (!message || message.id !== messageId || message.type !== 'assistant') {
+        const saved = message && !callId ? savedImagePaths(message) : null;
+        if (!message || message.id !== messageId || (message.type !== 'assistant' && !saved)) {
           return res.status(404).json({ error: 'Assistant message not found' });
         }
         const inspect = (source: string) => inspectLocalImage({
@@ -330,7 +366,9 @@ export const registerMarkdownImageGrantRoutes = (app: Application, dependencies:
           path,
         }).catch((): LocalImageInspection => ({ status: 'error' }));
         let check: (source: string) => LocalImageInspection | PageImageInspection | Promise<LocalImageInspection>;
-        if (callId) {
+        if (saved) {
+          check = (source) => saved.has(source) ? inspect(encodeURIComponent(source)) : { status: 'error' };
+        } else if (callId) {
           const html = renderPages(message).get(callId);
           if (html === undefined) return res.status(404).json({ error: 'Page not found' });
           const { images } = await fitRenderPageImages(html, inspect);

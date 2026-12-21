@@ -55,7 +55,7 @@ Uses the AI Gateway API key saved in OpenCode, billed to your Vercel account. A 
 
 ### Google Gemini
 
-Uses Gemini Decision 1, Google's own decision model, through Google's Decisions API, billed to your Google account. OpenChamber asks it the same questions it asks Jev. On Google's free tier, Google may use what it receives to improve its products ([Gemini API terms](https://ai.google.dev/gemini-api/terms#data-use-unpaid)).
+Uses Google's Decisions API, billed to your Google account. Gemini Decision 1 is the default. Choose Decision 2 in the Gemini decision model setting to try it, or switch back to Decision 1 at any time. The model choice doesn't change your key or provider. Decision 2 can classify the same input differently; check its behavior before relying on your existing thresholds. OpenChamber asks it the same questions it asks Jev. On Google's free tier, Google may use what it receives to improve its products ([Gemini API terms](https://ai.google.dev/gemini-api/terms#data-use-unpaid)).
 
 1. Get an API key from [Google AI Studio](https://aistudio.google.com/apikey).
 2. Paste it into the **Gemini API key** field and press **Save**.

@@ -3,7 +3,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { GUEST_PROVIDER_LOGO_BYTES_MAX } from '@openchamber/sdk';
-import { guestAssetContentType, hasGuestFrame, inspectGuestPackage, listInstalledGuests, noteGuestPackageChanged, resolveGuestAssetPath, resolveGuestServedFile, toPublicGuest } from './catalog.js';
+import { hasGuestFrame, inspectGuestPackage, listInstalledGuests, noteGuestPackageChanged, toPublicGuest } from './catalog.js';
+import { guestAssetContentType, resolveGuestAssetPath, resolveGuestServedFile } from './package-assets.js';
 import { setCapabilityGrants, writeExtensionPaths } from './persist.js';
 
 const writeBuiltGuest = async (root) => {

@@ -2,12 +2,14 @@ import { buildExternalManualRestartResponse } from '../opencode/config-mutation-
 import { collectLocalFileDiagnostics } from '../diagnostics/local-files.js';
 import { serverDiagnosticJournal } from '../diagnostics/server-journal.js';
 import { getBearerTokenFromRequest } from '../ui-auth/ui-auth.js';
+import { createSessionStatusHandler } from '../ui-auth/session-status-response.js';
 import { candidateUrlType, isLocalOnlyCandidateSet, isLoopbackCandidateUrl, normalizeCandidateUrl } from '../client-auth/pairing-candidates.js';
 import { isBoolean, isString } from '../shared/object-guards.js';
 import { resolveClientCreation } from '../client-auth/hub-clients.js';
 import { createApiAuthGate, isRouteGatedApiRequest } from './api-auth-gate.js';
 import { createBrowserSessionAuth } from './browser-session-auth.js';
 import { registerHealthRoute } from './health-route.js';
+import { serverCompatibility } from './server-compatibility.js';
 import type { Application, ExpressFactory, NextFunction, Request, RequestHandler, Response } from '../shared/http-contracts.js';
 import type { DiagnosticJournal, OpenCodeLoad } from '../diagnostics/contracts.js';
 import type { AuthContext, createUiAuth } from '../ui-auth/ui-auth.js';
@@ -27,6 +29,7 @@ import type { RelayPairingCandidate } from '../relay/service.js';
 import type { TunnelRoutesDependencies } from '../tunnels/routes.js';
 import type { createClientPushAccess } from '../notifications/client-push-access.js';
 import type { createOpenCodeLifecycleRuntime } from '../opencode/lifecycle.js';
+import type { OpenCodeCapabilitySnapshot } from '../opencode/server-capabilities.js';
 
 const FORWARDING_HEADERS = ['forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-real-ip'];
 
@@ -44,8 +47,10 @@ export interface ServerStatusDependencies {
   openchamberVersion: string;
   runtimeName: string;
   serverStartedAt: string;
+  containerInstanceId?: string | undefined;
   gracefulShutdown: (options: { exitProcess: boolean }) => Promise<void>;
-  getHealthSnapshot: () => object;
+  getHealthSnapshot: () => OpenCodeCapabilitySnapshot;
+  readConversationRewindSupport?: () => Promise<boolean | undefined>;
   getServerPort?: () => number | null;
   getTunnelUrl?: () => string | null;
   getServerId?: () => Promise<string | null>;
@@ -98,14 +103,8 @@ interface ServerIdentity {
   serverId?: string;
 }
 
-interface ServerInfo {
-  openchamberVersion: string;
-  runtime: string;
-  pid: number;
-  startedAt: string;
-  port?: number | null;
-  tunnelUrl?: string | null;
-}
+type ServerInfo = Pick<ServerStatusDependencies, 'openchamberVersion' | 'containerInstanceId'> &
+  { runtime: string; pid: number; startedAt: string; port?: number | null; tunnelUrl?: string | null };
 
 const hasRouteInput = (value: unknown): value is RouteInput => value != null;
 const readBody = (req: Request) => hasRouteInput(req.body) ? req.body : undefined;
@@ -167,6 +166,7 @@ export const registerServerStatusRoutes = (app: Application, dependencies: Serve
     openchamberVersion,
     runtimeName,
     serverStartedAt,
+    containerInstanceId,
     gracefulShutdown,
     getHealthSnapshot,
     getServerPort = () => null,
@@ -175,31 +175,17 @@ export const registerServerStatusRoutes = (app: Application, dependencies: Serve
     tunnelAuthController = null,
     uiAuthController = null,
     readOpenCodeLoad = null,
+    readConversationRewindSupport,
   } = dependencies;
 
   const resolveServerId = () => readServerId(getServerId);
-
-  const compatibility = {
-    apiVersion: 1,
-    minClientApiVersion: 1,
-    capabilities: [
-      'api.health.v1',
-      'api.runtime-url.v1',
-      'api.raw-file.v1',
-      'api.notifications.emit.v1',
-      'realtime.sse.v1',
-      'realtime.websocket.global-events.v1',
-      'terminal.websocket.v1',
-      'api.message-part-shells.v1', 'api.cold-message-window.v1', 'api.session-index.v1', 'api.session-roots-only.v1',
-    ],
-  };
 
   const isLocalPeer = (req: Request) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket?.remoteAddress ?? '')
     && !req.headers['x-openchamber-relay-connection']
     && !FORWARDING_HEADERS.some((header) => req.headers[header] !== undefined)
     && (!tunnelAuthController?.classifyRequestScope || tunnelAuthController.classifyRequestScope(req) === 'local');
 
-  registerHealthRoute({ app, getHealthSnapshot, resolveServerId, openchamberVersion, runtimeName, compatibility, isLocalPeer });
+  registerHealthRoute({ app, getHealthSnapshot, resolveServerId, openchamberVersion, runtimeName, getCompatibility: () => serverCompatibility(getHealthSnapshot()), isLocalPeer });
 
   const requireLocalDiagnostics: RequestHandler = (req, res, next) => {
     if (!isLocalPeer(req)) {
@@ -240,7 +226,7 @@ export const registerServerStatusRoutes = (app: Application, dependencies: Serve
       openchamberVersion,
       runtime: runtimeName,
       startedAt: serverStartedAt,
-      compatibility,
+      compatibility: await serverCompatibility(getHealthSnapshot(), readConversationRewindSupport),
       ...identity,
     });
   });
@@ -280,6 +266,7 @@ export const registerServerStatusRoutes = (app: Application, dependencies: Serve
       runtime: runtimeName,
       pid: process.pid,
       startedAt: serverStartedAt,
+      containerInstanceId,
     };
     if (await isRequestAuthorized(req, res, { tunnelAuthController, uiAuthController }).catch(() => false)) {
       info.port = getServerPort();
@@ -425,23 +412,7 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
 
   const requireApiAuth = createApiAuthGate({ tunnelAuthController, uiAuthController });
 
-  app.get('/auth/session', async (req, res) => {
-    const requestScope = tunnelAuthController.classifyRequestScope(req);
-    if (requestScope === 'tunnel' || requestScope === 'unknown-public') {
-      const tunnelSession = tunnelAuthController.getTunnelSessionFromRequest(req);
-      if (tunnelSession) {
-        return res.json({ authenticated: true, scope: 'tunnel' });
-      }
-      tunnelAuthController.clearTunnelSessionCookie(req, res);
-      return res.status(401).json({ authenticated: false, locked: true, tunnelLocked: true, accountLogin: uiAuthController.accountLoginStatus() });
-    }
-
-    try {
-      await uiAuthController.handleSessionStatus(req, res);
-    } catch {
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  });
+  app.get('/auth/session', createSessionStatusHandler(tunnelAuthController, uiAuthController));
 
   app.post('/auth/session', (req, res) => {
     const requestScope = tunnelAuthController.classifyRequestScope(req);

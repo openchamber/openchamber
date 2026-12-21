@@ -24,6 +24,9 @@ const isValidationError = (error: Error | null) => {
 
 const respondWithError = (res: Response, error: Error | null, fallbackMessage: string) => {
   const message = error ? error.message : fallbackMessage;
+  if (error && 'status' in error && error.status === 409) {
+    return res.status(409).json({ error: message });
+  }
   if (isValidationError(error)) {
     return res.status(400).json({ error: message });
   }

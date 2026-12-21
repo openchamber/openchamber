@@ -3,8 +3,9 @@ import type { SyncEvent } from '@/lib/opencode/events';
 import { normalizeProjectPath } from '@/lib/projectResolution';
 import type { FormRequest, PermissionRequest } from '@/lib/opencode/model';
 import type { HostSessionStatusSnapshot } from '@/lib/opencode/session-status';
-import { nodeIdOfLocation } from '@/lib/locations/location';
+import { isSameUpstream, nodeIdOfLocation } from '@/lib/locations/location';
 import { traitsOf } from '@/lib/locations/traits';
+import { afterDelay } from '@/lib/timing/afterDelay';
 import { collectSessionAndAncestorIds } from './global-session-status';
 import { promoteSessionAttentionOrdering } from './session-ordering';
 import { sessionReadDirectory } from './session-read-directory';
@@ -25,6 +26,8 @@ export type HostBlockingSnapshotScope = { all: boolean; machines: Set<string> };
 type GlobalBlockingRequestsState = {
   bySession: ReadonlyMap<string, PendingBlockingRequests>;
 };
+
+export type BlockingRequestKinds = { hasPermission: boolean; hasForm: boolean };
 
 const EMPTY: readonly never[] = [];
 type WaitingPageEvent = Extract<SyncEvent, { type: 'openchamber.page-waiting' | 'openchamber.page-settled' | 'session.deleted' }>;
@@ -267,6 +270,77 @@ export const applyWaitingPageEvent = (
   }
   reducer.publish();
   if (promotedIds.length > 0) promoteSessionAttentionOrdering(promotedIds);
+};
+
+export const replaceWaitingPages = (
+  sessionId: string,
+  directory: string,
+  pages: readonly { id: string; title: string }[],
+  resolveDirectory: (sessionId: string) => string | null,
+): void => {
+  const reducer = new Reducer(useGlobalBlockingRequestsStore.getState());
+  const existing = reducer.current(sessionId);
+  const owner = existing?.directory ?? resolveDirectory(sessionId);
+  if (owner && !isSameUpstream(owner, directory)) return;
+  for (const { id } of existing?.pages ?? EMPTY) {
+    if (pages.some((page) => page.id === id)) continue;
+    recordWaitingPageEvent({ type: 'openchamber.page-settled', properties: { sessionID: sessionId, pageID: id } });
+    reducer.settle('pages', sessionId, id);
+  }
+  for (const { id, title } of pages) {
+    recordWaitingPageEvent({ type: 'openchamber.page-waiting', properties: { sessionID: sessionId, directory, page: { id, title } } });
+    reducer.ask(normalizeDirectory(directory), sessionId, { kind: 'page', request: { id, sessionID: sessionId, title } });
+  }
+  reducer.publish();
+};
+
+type WaitingPage = { id: string; title: string };
+
+const WAITING_PAGES_RETRY_MS = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000];
+
+const pause = (ms: number, signal: AbortSignal): Promise<void> => new Promise((resolve) => {
+  const done = () => {
+    cancel();
+    signal.removeEventListener('abort', done);
+    resolve();
+  };
+  const cancel = afterDelay(ms, done);
+  signal.addEventListener('abort', done, { once: true });
+});
+
+export const readWaitingPages = async (
+  sessionId: string,
+  directory: string,
+  read: () => Promise<readonly WaitingPage[] | null>,
+  resolveDirectory: (sessionId: string) => string | null,
+  signal: AbortSignal,
+): Promise<void> => {
+  for (const retryMs of [...WAITING_PAGES_RETRY_MS, null]) {
+    const changes = new Map<string, WaitingPage | null>();
+    let deleted = false;
+    const observe = (event: WaitingPageEvent): void => {
+      if (event.properties.sessionID !== sessionId) return;
+      if (event.type === 'session.deleted') deleted = true;
+      else if (event.type === 'openchamber.page-settled') changes.set(event.properties.pageID, null);
+      else changes.set(event.properties.page.id, event.properties.page);
+    };
+    pageSnapshotObservers.add(observe);
+    const listed = await read().catch(() => null);
+    const observed = pageSnapshotObservers.delete(observe);
+    if (signal.aborted || !observed || deleted) return;
+    if (listed) {
+      const pages = new Map(listed.map((page) => [page.id, page]));
+      for (const [id, page] of changes) {
+        if (page) pages.set(id, page);
+        else pages.delete(id);
+      }
+      replaceWaitingPages(sessionId, directory, [...pages.values()], resolveDirectory);
+      return;
+    }
+    if (retryMs === null) return;
+    await pause(retryMs, signal);
+    if (signal.aborted) return;
+  }
 };
 
 const withHostRequests = <T extends { id: string }>(

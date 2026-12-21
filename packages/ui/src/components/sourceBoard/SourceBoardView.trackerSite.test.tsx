@@ -32,7 +32,7 @@ const { SyncContext, SyncRuntimeContext } = await import('@/sync/sync-runtime-co
 const { MobileSourceBoard } = await import('./SourceBoardView');
 
 const syncSystem = () => {
-  const childStores = new ChildStoreManager({ seedsSessions: () => false });
+  const childStores = new ChildStoreManager({ seedSessions: () => [] });
   const runtimeKey = 'tracker-site-test';
   return {
     childStores, runtimeKey, sdk: OpenCode.make({ baseUrl: 'http://tracker-site.test' }), directory: '/work',

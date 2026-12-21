@@ -3,7 +3,8 @@ import type { TrackerAPI, TrackerAuthStatus } from "@/lib/api/types"
 
 mock.module("@/lib/runtime-fetch", () => ({ runtimeFetch: async () => new Response("{}") }))
 
-const { trackerAccountIdOn, useTrackerAuthStore } = await import("./useTrackerAuthStore")
+const { refreshTrackers, trackerAccountIdOn, useTrackerAuthStore } = await import("./useTrackerAuthStore")
+const { unknownTrackerDescriptor } = await import("@/lib/trackers/descriptor")
 
 const deferred = <T>() => {
   let resolve!: (value: T) => void
@@ -164,6 +165,23 @@ describe("tracker auth is scoped to the connected instance", () => {
     expect(entry("linear")?.status?.connected).toBe(true)
     expect(entry("acme-tickets")?.status?.connected).toBe(false)
   })
+
+  test("refreshTrackers marks a removed extension tracker disconnected once the provider list is authoritative", async () => {
+    useTrackerAuthStore.getState().setStatus("ext-jira", {
+      connected: true,
+      account: { id: "https://a.example.com:u-1", name: "Alice", instance: "https://a.example.com", current: true },
+    })
+
+    const api: TrackerAPI = {
+      ...trackersApi(async () => ({ connected: true })),
+      providers: async () => [unknownTrackerDescriptor("linear")],
+    }
+    await refreshTrackers(api)
+
+    expect(entry("linear")?.status?.connected).toBe(true)
+    expect(entry("ext-jira")?.status?.connected).toBe(false)
+    expect(entry("ext-jira")?.hasChecked).toBe(true)
+  })
 })
 
 describe("the account a call on a site goes through", () => {
@@ -180,7 +198,37 @@ describe("the account a call on a site goes through", () => {
     const entry = { status, isLoading: false, hasChecked: true }
     expect(trackerAccountIdOn(entry, undefined)).toBe("a-1")
     expect(trackerAccountIdOn(entry, A)).toBe("a-1")
+    expect(trackerAccountIdOn(entry, "HTTPS://A.EXAMPLE.COM")).toBe("a-1")
     expect(trackerAccountIdOn(entry, B)).toBe("b-1")
+    expect(trackerAccountIdOn(entry, "https://B.example.com")).toBe("b-1")
     expect(trackerAccountIdOn(entry, "https://c.example.com")).toBe("")
+  })
+
+  test("returns no account for a disconnected site or disconnected tracker while keeping a site-less tracker's current account", () => {
+    const onlySiteB = {
+      status: { connected: true, account: account("b-1", B, true), accounts: [account("b-1", B, true)] },
+      isLoading: false,
+      hasChecked: true,
+    }
+    expect(trackerAccountIdOn(onlySiteB, A)).toBe("")
+    expect(trackerAccountIdOn(onlySiteB, B)).toBe("b-1")
+
+    const disconnectedWithLeftover = {
+      status: { connected: false, accounts: [account("b-1", B, false)] },
+      isLoading: false,
+      hasChecked: true,
+    }
+    expect(trackerAccountIdOn(disconnectedWithLeftover, B)).toBe("")
+
+    const linearEntry = {
+      status: {
+        connected: true,
+        account: { id: "ws-1", name: "Acme", current: true },
+        accounts: [{ id: "ws-1", name: "Acme", current: true }],
+      },
+      isLoading: false,
+      hasChecked: true,
+    }
+    expect(trackerAccountIdOn(linearEntry, "https://linear.app")).toBe("ws-1")
   })
 })

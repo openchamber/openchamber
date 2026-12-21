@@ -24,6 +24,7 @@ import { createServer } from "node:http"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import process from "node:process"
+import { acquireMacHeavyJob } from "./lib/mac-check-coordination.mjs"
 
 import { CdpClient, createPageTarget, launchChrome, reservePort, resolveChrome, resolveProfileDir, wait } from "./perf/cdp.mjs"
 import { metricMap, round } from "./perf/metrics.mjs"
@@ -32,6 +33,7 @@ import { createProcessCpuSampler, openBrowserClient } from "./perf/process-cpu.m
 
 const scriptDirectory = dirname(fileURLToPath(import.meta.url))
 const fixturePath = join(scriptDirectory, "perf", "animation-fixture.html")
+const assetDirectory = resolve(scriptDirectory, "..", "packages", "ui", "src", "assets")
 
 const DEFAULT_VARIANTS = [
   "none",
@@ -75,6 +77,8 @@ Options:
                        profile per run, removed afterwards)
   --headed             Show the browser (default: headless). Headless runs
                        without a GPU, so compare process CPU only with --headed.
+  --headless-gpu       Headless with the GPU on: no window shows, and the GPU
+                       process draws on the real GPU. Prints the GPU status.
   --json               Print results as JSON
   --help               Show this help
 
@@ -91,12 +95,14 @@ const parseArgs = (argv) => {
     chrome: null,
     profileDir: null,
     headless: true,
+    headlessGpu: false,
     json: false,
   }
   for (let index = 0; index < argv.length; index += 1) {
     const value = argv[index]
     if (value === "--help") return { ...options, help: true }
     else if (value === "--headed") options.headless = false
+    else if (value === "--headless-gpu") options.headlessGpu = true
     else if (value === "--json") options.json = true
     else if (value === "--variant") options.variants.push(argv[++index])
     else if (value === "--count") options.count = Number(argv[++index])
@@ -115,7 +121,14 @@ const parseArgs = (argv) => {
 
 /** Serves only the fixture, on an ephemeral loopback port. */
 const startFixtureServer = () => new Promise((resolvePromise, reject) => {
-  const server = createServer((_request, response) => {
+  const server = createServer((request, response) => {
+    // The activity masks the app ships, so variants measure the real images.
+    const asset = /^\/assets\/([\w-]+\.png)$/.exec(new URL(request.url ?? "/", "http://fixture").pathname)?.[1]
+    if (asset) {
+      response.writeHead(200, { "content-type": "image/png" })
+      createReadStream(join(assetDirectory, asset)).on("error", () => response.destroy()).pipe(response)
+      return
+    }
     response.writeHead(200, { "content-type": "text/html; charset=utf-8" })
     createReadStream(fixturePath).pipe(response)
   })
@@ -175,6 +188,7 @@ const main = async () => {
     return
   }
 
+  using coordination = { [Symbol.dispose]: await acquireMacHeavyJob("profile") }
   const chrome = resolveChrome(options.chrome)
   const { server, port: fixturePort } = await startFixtureServer()
   const debuggingPort = await reservePort()
@@ -183,7 +197,9 @@ const main = async () => {
     chrome,
     profileDir: profile.dir,
     port: debuggingPort,
-    headless: options.headless,
+    // Plain headless adds --disable-gpu, which moves compositing to the CPU.
+    headless: options.headless && !options.headlessGpu,
+    extraArgs: options.headlessGpu ? ["--headless=new", "--enable-gpu", "--ignore-gpu-blocklist"] : [],
   })
 
   let client
@@ -203,6 +219,11 @@ const main = async () => {
       width: 1200, height: 800, deviceScaleFactor: 1, mobile: false,
     })
 
+    if (options.headlessGpu) {
+      const { gpu } = await browserClient.send("SystemInfo.getInfo")
+      const status = gpu?.featureStatus ?? {}
+      console.log(`GPU: ${gpu?.devices?.[0]?.deviceString ?? "unknown"}; compositing ${status.gpu_compositing}, raster ${status.rasterization}`)
+    }
     console.log(`Measuring ${options.variants.length} variants, ${options.count} element(s) each, ${options.duration}s per variant.\n`)
     for (const variant of options.variants) {
       const url = `http://127.0.0.1:${fixturePort}/?variant=${encodeURIComponent(variant)}&count=${options.count}&filler=${options.filler}`

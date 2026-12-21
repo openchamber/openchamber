@@ -14,6 +14,7 @@ import {
   continueMerge,
   continueRebase,
   createBranch,
+  createGitCommit,
   deleteGitBranch,
   dropGitStash,
   getGitBranches,
@@ -59,7 +60,8 @@ import {
   type GitNetworkOperationStep,
 } from './api/types';
 import { listGitDirectories } from './gitDirectories';
-import { switchRuntimeEndpoint } from './runtime-switch';
+import { getRuntimeApiBaseUrl, switchRuntimeEndpoint } from './runtime-switch';
+import { markAmbiguousTransportFailure } from './relay/transport-error';
 
 const diffsRequestSchema = z.object({ paths: z.array(z.string()), staged: z.boolean(), context: z.number().optional() });
 
@@ -462,31 +464,31 @@ test('nested repository discovery scopes the workspace to the requested root and
 });
 
 describe('gitApiHttp index mutations', () => {
-  test('sends bulk stage payloads as paths', async () => {
+  test('sends bulk stage payloads as paths, each by its exact name', async () => {
     installWindowMock();
     const calls = installFetchMock();
     try {
-      await stageGitFiles('/repo', ['a.ts', 'b.ts']);
+      await stageGitFiles('/repo', ['note', 'note ', ' lead', '  ']);
 
       expect(calls).toHaveLength(1);
       expect(String(calls[0].input)).toBe('/api/git/stage?directory=%2Frepo');
       expect(calls[0].init?.method).toBe('POST');
-      expect(JSON.parse(String(calls[0].init?.body))).toEqual({ paths: ['a.ts', 'b.ts'] });
+      expect(JSON.parse(String(calls[0].init?.body))).toEqual({ paths: ['note', 'note ', ' lead', '  '] });
     } finally {
       restoreMocks();
     }
   });
 
-  test('sends bulk unstage payloads as paths', async () => {
+  test('sends bulk unstage payloads as paths, each by its exact name', async () => {
     installWindowMock();
     const calls = installFetchMock();
     try {
-      await unstageGitFiles('/repo', ['a.ts', 'b.ts']);
+      await unstageGitFiles('/repo', ['note', 'note ', ' lead', '  ']);
 
       expect(calls).toHaveLength(1);
       expect(String(calls[0].input)).toBe('/api/git/unstage?directory=%2Frepo');
       expect(calls[0].init?.method).toBe('POST');
-      expect(JSON.parse(String(calls[0].init?.body))).toEqual({ paths: ['a.ts', 'b.ts'] });
+      expect(JSON.parse(String(calls[0].init?.body))).toEqual({ paths: ['note', 'note ', ' lead', '  '] });
     } finally {
       restoreMocks();
     }
@@ -510,7 +512,7 @@ describe('gitApiHttp index mutations', () => {
     installWindowMock();
     const calls = installFetchMock();
     try {
-      const stageError = await captureError(() => stageGitFiles('/repo', [' ', '']));
+      const stageError = await captureError(() => stageGitFiles('/repo', ['', '']));
       const unstageError = await captureError(() => unstageGitFiles('/repo', []));
 
       expect(stageError).toBeInstanceOf(Error);
@@ -1915,6 +1917,8 @@ describe('gitApiHttp network operations', () => {
     let resolveExecute: (response: Response) => void = () => {
       throw new Error('execute request did not start');
     };
+    let executeSent: () => void = () => {};
+    const executing = new Promise<void>((resolve) => { executeSent = resolve; });
     const statusRequests = new Map<string, number>();
     // SAFETY: This test double implements the fetch arguments and always returns a Response.
     globalThis.fetch = (async (input) => {
@@ -1933,6 +1937,7 @@ describe('gitApiHttp network operations', () => {
         });
       }
       if (url.endsWith('/execute')) {
+        executeSent();
         return new Promise<Response>((resolve) => {
           resolveExecute = resolve;
         });
@@ -1946,7 +1951,7 @@ describe('gitApiHttp network operations', () => {
       await getGitStatus(request.directory);
       const plan = await planNetworkOperation(request);
       const completion = executeNetworkOperation(plan.operationId);
-      await Promise.resolve();
+      await executing;
 
       switchRuntimeEndpoint({ apiBaseUrl: 'https://runtime-b.example', runtimeKey: 'runtime-b' });
       await getGitStatus(request.directory);
@@ -1965,6 +1970,138 @@ describe('gitApiHttp network operations', () => {
       restoreMocks();
     }
   });
+  test('a mutation answered after a server switch leaves the status read of the new server for the same path current', async () => {
+    const { useGitStore } = await import('@/stores/useGitStore');
+    const { registerRuntimeAPIs } = await import('@/contexts/runtimeAPIRegistry');
+    const { createWebAPIs } = await import('../../../web/src/api/index');
+    const facade = await import('./gitApi');
+    const mutations = {
+      checkout: (directory: string) => checkoutBranch(directory, 'feature'),
+      stage: (directory: string) => stageGitFiles(directory, ['a.ts']),
+      // The phone stages through the facade, over the web APIs the app registers.
+      'stage through the facade': (directory: string) => facade.stageGitFiles(directory, ['a.ts']),
+    };
+    registerRuntimeAPIs(createWebAPIs());
+    try {
+      for (const [name, mutate] of Object.entries(mutations)) {
+        installWindowMock();
+        const directory = `/repo-answered-${name.replaceAll(' ', '-')}`;
+        const statusRequests = new Map<string, number>();
+        const answers = new Map<string, (response: Response) => void>();
+        const asked = new Map<string, () => void>();
+        const askedFor = (route: string) => new Promise<void>((resolve) => { asked.set(route, resolve); });
+        const held = (route: string) => new Promise<Response>((answer) => {
+          answers.set(route, answer);
+          asked.get(route)?.();
+        });
+        // SAFETY: This test double implements the fetch arguments and always returns a Response.
+        globalThis.fetch = (async (input) => {
+          const url = String(input);
+          if (url.includes('/auth/url-token')) return Response.json({});
+          if (url.includes('/api/git/status')) {
+            const runtime = new URL(url).hostname;
+            statusRequests.set(runtime, (statusRequests.get(runtime) ?? 0) + 1);
+            if (runtime === 'runtime-b.example') return held('status');
+            return Response.json({ current: 'main', tracking: null, ahead: 0, behind: 0, files: [], isClean: true });
+          }
+          if (url.includes('/api/git/checkout') || url.includes('/api/git/stage')) return held('mutation');
+          if (url.includes('/api/git/projects')) return Response.json({ projects: [{ directory, isGitRepository: true }] });
+          return Response.json({});
+        }) as typeof fetch;
+        try {
+          switchRuntimeEndpoint({ apiBaseUrl: 'https://runtime-a.example', runtimeKey: 'runtime-a' });
+          await getGitStatus(directory);
+          const mutationAsked = askedFor('mutation');
+          const answered = mutate(directory);
+          await mutationAsked;
+
+          switchRuntimeEndpoint({ apiBaseUrl: 'https://runtime-b.example', runtimeKey: 'runtime-b' });
+          useGitStore.getState().resetForRuntimeSwitch('runtime-b');
+          const statusAsked = askedFor('status');
+          const read = useGitStore.getState().fetchStatus(directory, createWebAPIs().git);
+          await statusAsked;
+          answers.get('mutation')?.(Response.json({ success: true, branch: 'feature' }));
+          await answered;
+          answers.get('status')?.(Response.json({ current: 'second-server', tracking: null, ahead: 0, behind: 0, files: [], isClean: true }));
+          await read;
+          expect(useGitStore.getState().getDirectoryState(directory)?.status?.current).toBe('second-server');
+          await getGitStatus(directory);
+          expect(statusRequests.get('runtime-b.example')).toBe(1);
+
+          switchRuntimeEndpoint({ apiBaseUrl: 'https://runtime-a.example', runtimeKey: 'runtime-a' });
+          await getGitStatus(directory);
+          expect(statusRequests.get('runtime-a.example')).toBe(2);
+        } finally {
+          restoreMocks();
+        }
+      }
+    } finally {
+      registerRuntimeAPIs(null);
+      useGitStore.getState().resetForRuntimeSwitch(getRuntimeKey());
+    }
+  });
+});
+
+test('a lost commit reply fences the next status read on its own server only', async () => {
+  installWindowMock();
+  const original = { apiBaseUrl: getRuntimeApiBaseUrl(), runtimeKey: getRuntimeKey() };
+  const a = { apiBaseUrl: 'https://commit-a.example', runtimeKey: 'commit-a' };
+  const b = { apiBaseUrl: 'https://commit-b.example', runtimeKey: 'commit-b' };
+  const directory = '/repo-with-interrupted-commit';
+  const dirty = { current: 'main', tracking: null, ahead: 0, behind: 0, files: [{ path: 'notes.txt', index: ' ', working_dir: 'M' }], isClean: false };
+  const clean = { ...dirty, files: [], isClean: true };
+  const lostReply = markAmbiguousTransportFailure(new Error('relay tunnel closed'));
+  let accepted = () => {};
+  let disconnected = () => {};
+  let readStarted = () => {};
+  let finishCommit = () => {};
+  const acceptedWrite = new Promise<void>((resolve) => { accepted = resolve; });
+  const disconnectedClient = new Promise<void>((resolve) => { disconnected = resolve; });
+  const reconciliation = new Promise<string>((resolve) => { readStarted = () => resolve('fenced'); });
+  const settledWrite = new Promise<void>((resolve) => { finishCommit = resolve; });
+  const writes: string[] = [];
+  const fencedReads: string[] = [];
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input));
+    if (url.pathname === '/api/git/commit') {
+      writes.push(url.origin);
+      accepted();
+      await disconnectedClient;
+      throw lostReply;
+    }
+    if (url.pathname === '/api/git/status' && url.searchParams.get('afterIndexWrites') === '1') {
+      fencedReads.push(url.origin);
+      readStarted();
+      await settledWrite;
+      return Response.json(clean);
+    }
+    return Response.json(url.pathname === '/api/git/status' ? dirty : {});
+  }, previousFetch);
+
+  try {
+    switchRuntimeEndpoint(a);
+    expect(await getGitStatus(directory)).toEqual(dirty);
+    const reply = createGitCommit(directory, 'Save work', { addAll: true }).catch((error: unknown) => error);
+    await acceptedWrite;
+    switchRuntimeEndpoint(b);
+    disconnected();
+    expect(await reply).toBe(lostReply);
+    expect(await getGitStatus(directory)).toEqual(dirty);
+    expect(fencedReads).toEqual([]);
+
+    switchRuntimeEndpoint(a);
+    const returnedStatus = getGitStatus(directory);
+    expect(await Promise.race([reconciliation, returnedStatus.then(() => 'unfenced')])).toBe('fenced');
+    finishCommit();
+    expect(await returnedStatus).toEqual(clean);
+    expect(writes).toEqual([a.apiBaseUrl]);
+    expect(fencedReads).toEqual([a.apiBaseUrl]);
+  } finally {
+    disconnected();
+    finishCommit();
+    switchRuntimeEndpoint(original);
+    restoreMocks();
+  }
 });
 
 describe('gitApiHttp request priority', () => {

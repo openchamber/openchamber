@@ -28,6 +28,7 @@ export function installNativeElectron({ directory, app: appOverrides = {}, fetch
       this.options = options;
       this.webContents = Object.assign(new EventEmitter(), {
         id: this.id, session: nativeSession, getURL: () => this.url || '',
+        ipc: Object.assign(new EventEmitter(), { handle: (name, handler) => handlers.set(`${this.id}:${name}`, handler) }),
         isDestroyed: () => this.isDestroyed(),
         setWindowOpenHandler() {}, send() {}, setZoomMode() {},
         executeJavaScript: async () => {}, insertCSS: async () => '',

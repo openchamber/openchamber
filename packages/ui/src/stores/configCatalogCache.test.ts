@@ -195,6 +195,12 @@ describe('configCatalogCache', () => {
     expect(agent?.permissions).toEqual([{ action: 'edit', resource: '*', effect: 'ask' }]);
   });
 
+  test('keeps whether an agent is runtime-provided', async () => {
+    await writeCachedCatalog('runtime-a', '/project', { agents: [{ ...build, native: false }] });
+    const cached = await readCachedCatalog('runtime-a', '/project');
+    expect(cached?.agents?.[0]?.native).toBe(false);
+  });
+
   test('credentials, headers, request bodies and system prompts are never stored', async () => {
     await writeCachedCatalog('runtime-a', '/project', { providers: [zen], agents: [build] });
     const stored = records.get('runtime-a\n/project');

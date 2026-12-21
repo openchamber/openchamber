@@ -1,6 +1,6 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
-import { Spinner } from '@/components/ui/spinner';
+import { ProgressGlyph } from '@/components/ui/progress-glyph';
 import type { IconName } from '@/components/icon/icons';
 import { useI18n } from '@/lib/i18n';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -41,7 +41,7 @@ export const SessionActivityIndicator: React.FC<{
       data-session-activity-indicator={state}
     >
       {running && animated ? (
-        <Spinner className="h-3 w-3 text-status-info" />
+        <ProgressGlyph state={state} className="text-status-info" />
       ) : (
         <Icon
           name={presentation.icon}

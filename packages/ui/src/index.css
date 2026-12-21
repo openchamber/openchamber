@@ -369,12 +369,24 @@ button,
   background-color: color-mix(in srgb, var(--interactive-selection) 35%, transparent);
 }
 
-/* Chat quotes waiting in the composer stay marked in their message, tinted
-   like a text selection. The hovered or just-revealed one is painted in both
-   layers, so the translucent fills stack into a stronger mark. */
-::highlight(oc-chat-quote),
+/* Chat quotes waiting in the composer stay marked in their message with a
+   primary-accent underline and a light accent tint. The hovered or just-revealed
+   one is painted in both layers, so the translucent fills stack into a stronger
+   mark with a heavier underline. */
+::highlight(oc-chat-quote) {
+  background-color: color-mix(in srgb, var(--primary-base) 16%, transparent);
+  text-decoration-line: underline;
+  text-decoration-color: var(--primary-base);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 2px;
+}
+
 ::highlight(oc-chat-quote-focus) {
-  background-color: var(--oc-text-selection);
+  background-color: color-mix(in srgb, var(--primary-base) 27%, transparent);
+  text-decoration-line: underline;
+  text-decoration-color: var(--primary-base);
+  text-decoration-thickness: 3px;
+  text-underline-offset: 2px;
 }
 
 /* In-conversation search (chat/search): every occurrence tinted, the current
@@ -1819,6 +1831,29 @@ diffs-container {
   line-height: round(1.625em, 1px);
 }
 
+/* Settings > Appearance > Chat line height. The chat column carries the
+   attribute only while the setting is not 100%, so the default keeps every rule
+   above as it is. Each text scales from its own default: 1.625em for replies
+   and Markdown, the fixed body line height for a plain prompt. Engines without
+   round() (VS Code 1.85 ships Chromium 118) use the unrounded value. */
+[data-chat-line-height] :is(.message-content-text.leading-relaxed, .message-content-text .leading-relaxed, .tool-prose-text, .markdown-content) {
+  line-height: calc(1.625em * var(--chat-line-height-scale));
+}
+
+[data-chat-line-height] [data-user-message-bubble] [data-user-text-part] {
+  line-height: calc(var(--markdown-body-line-height) * var(--chat-line-height-scale));
+}
+
+@supports (line-height: round(1px, 1px)) {
+  [data-chat-line-height] :is(.message-content-text.leading-relaxed, .message-content-text .leading-relaxed, .tool-prose-text, .markdown-content) {
+    line-height: round(calc(1.625em * var(--chat-line-height-scale)), 1px);
+  }
+
+  [data-chat-line-height] [data-user-message-bubble] [data-user-text-part] {
+    line-height: round(calc(var(--markdown-body-line-height) * var(--chat-line-height-scale)), 1px);
+  }
+}
+
 /* Prose sits one small step under the full text colour, so headings, which
    take it in full, read darker (lighter in dark themes) than the paragraphs
    they introduce. Muted grey stays for captions and paths. */
@@ -2335,7 +2370,7 @@ diffs-container {
 
 /* The table keeps its usual flow width while its scroll frame reaches into
    spare transcript space. Release only the message text's horizontal clip. */
-.message-content-text:has(.markdown-content [data-streamdown="table-wrapper"][data-table-expanded="true"]) {
+.message-content-text[data-table-expanded="true"] {
   overflow-x: visible;
   overflow-y: clip;
 }
@@ -2499,7 +2534,7 @@ diffs-container {
 }
 
 /* The run button is a third action in the header. */
-[data-streamdown="code-block"]:has([data-reply-command-run]) [data-streamdown="code-block-header"] {
+[data-streamdown="code-block"][data-has-command-run] [data-streamdown="code-block-header"] {
   padding-inline-end: 7.25rem;
 }
 
@@ -2581,7 +2616,7 @@ diffs-container {
 
 /* Native counters keep numbers out of source text. Only numbered blocks
    reserve a gutter; noLineNumbers fences keep their full content width. */
-.markdown-content [data-streamdown="code-block-body"] code:has(> .before\:content-\[counter\(line\)\]) {
+.markdown-content [data-streamdown="code-block-body"] code.\[counter-reset\:line\] {
   display: block;
   padding-inline-start: 2.75rem;
   background-image: linear-gradient(
@@ -2667,6 +2702,97 @@ diffs-container {
     animation: none;
   }
 }
+
+/* A live label: the text takes the title color under an animated sweep mask
+   that the browser plays itself (scripts/activity-masks.mjs draws it). */
+[data-oc-shimmer] {
+  -webkit-text-fill-color: var(--tools-title);
+  mask: url('./assets/sweep.png?inline') center / 100% 100% no-repeat;
+}
+
+[data-oc-shimmer]:where(:dir(rtl)) {
+  mask-image: url('./assets/sweep-rtl.png?inline');
+}
+
+@media (forced-colors: active) {
+  [data-oc-shimmer] {
+    mask: none;
+    -webkit-text-fill-color: currentColor;
+  }
+}
+
+/* Activity glyphs (components/ui/progress-glyph.tsx). Each moving part animates
+   transform or opacity only, so the compositor draws the motion and the page
+   does no work per frame. Transforms are in the 24-unit icon space. Every
+   segment eases in and out like a sine. */
+[data-progress-glyph] * {
+  animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1);
+  animation-iteration-count: infinite;
+}
+
+[data-progress-glyph][data-paused] * {
+  animation-play-state: paused;
+}
+
+@keyframes oc-glyph-pulse {
+  0%, 100% { transform: scale(0.39); opacity: 0.54; }
+  48%, 55% { transform: scale(1); opacity: 1; }
+}
+.oc-glyph-pulse { transform-origin: 12px 12px; animation-name: oc-glyph-pulse; animation-duration: 1.65s; }
+
+@keyframes oc-glyph-node {
+  0%, 42%, 100% { opacity: 0; }
+  12%, 24% { opacity: 1; }
+}
+.oc-glyph-node { opacity: 0; animation-name: oc-glyph-node; animation-duration: 2.4s; }
+
+@keyframes oc-glyph-eyes {
+  0%, 12%, 80%, 86%, 100% { transform: translate(0, 13px) scale(1, 1); }
+  20%, 42% { transform: translate(1.55px, 13px) scale(1, 1); }
+  52%, 74% { transform: translate(-1.55px, 13px) scale(1, 1); }
+  83% { transform: translate(0, 13px) scale(1, 0.14); }
+}
+.oc-glyph-eyes { transform-origin: 0 0; animation-name: oc-glyph-eyes; animation-duration: 3.8s; }
+
+@keyframes oc-glyph-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.23; }
+}
+.oc-glyph-blink { animation-name: oc-glyph-blink; animation-duration: 2s; }
+[data-progress-glyph="shell"] .oc-glyph-blink { animation-duration: 1.25s; }
+
+@keyframes oc-glyph-hand {
+  to { transform: rotate(360deg); }
+}
+.oc-glyph-hand { transform-origin: 12px 13px; animation-name: oc-glyph-hand; animation-duration: 4s; animation-timing-function: linear; }
+
+@keyframes oc-glyph-beat {
+  0%, 18%, 55%, 100% { transform: scale(1, 0.66); opacity: 0.72; }
+  27% { transform: scale(1, 1.1); opacity: 1; }
+  35% { transform: scale(1, 0.82); opacity: 0.82; }
+  43% { transform: scale(1, 1); opacity: 0.94; }
+}
+.oc-glyph-beat { transform-origin: 12px 12px; animation-name: oc-glyph-beat; animation-duration: 2s; }
+
+@keyframes oc-glyph-sway {
+  0%, 54%, 100% { transform: rotate(0); }
+  12% { transform: rotate(-16deg); }
+  28% { transform: rotate(14deg); }
+  42% { transform: rotate(-7deg); }
+}
+.oc-glyph-sway { transform-origin: 12px 12px; animation-name: oc-glyph-sway; animation-duration: 2.4s; }
+
+@keyframes oc-glyph-fill {
+  0% { transform: scale(0.12); }
+  55%, 100% { transform: scale(1); }
+}
+@keyframes oc-glyph-fade {
+  0%, 100% { opacity: 0; }
+  35% { opacity: 0.8; }
+  55% { opacity: 0.65; }
+}
+.oc-glyph-fill { transform-origin: 12px 12px; animation-name: oc-glyph-fill; animation-duration: 2.4s; }
+.oc-glyph-fade { opacity: 0; animation-name: oc-glyph-fade; animation-duration: 2.4s; }
 
 .oc-sh-cmd { color: color-mix(in oklab, var(--syntax-function) 40%, var(--tools-title)); }
 .oc-sh-kw { color: color-mix(in oklab, var(--syntax-keyword) 40%, var(--tools-title)); }
@@ -3065,10 +3191,12 @@ html.desktop-runtime .markdown-content [data-openchamber-file-link="true"] {
    every gap inside the viewport drags the window again. The gap box is the
    slot's ::after, apart from the separator's ::before, so it spans the full
    tab height whatever the separator shows. A strip that fits keeps per-tab
-   regions, so its gaps drag through the header. */
+   regions, so its gaps drag through the header. The region is inherited, so
+   the content element, as wide as all tabs, resets it too. */
 html.desktop-runtime .session-tabs-scroll[data-tabs-overflow] {
   -webkit-app-region: no-drag;
 }
+html.desktop-runtime .session-tabs-scroll[data-tabs-overflow] > *,
 html.desktop-runtime .session-tabs-scroll[data-tabs-overflow] .app-region-no-drag {
   -webkit-app-region: initial;
 }

@@ -40,14 +40,19 @@ finds the named processes by their path under the install folder.
   away.
 - `launch.mjs` is the contract between main and a service it starts: what main
   puts in the environment and what the service takes out of it again.
+- `oom-scope.mjs` gives the service a systemd scope of its own on Linux, so an
+  out-of-memory kill of one process leaves the app running.
 - `background.mjs` decides whether the server outlives the app, and serves the
   Settings commands. `locales.mjs` holds its native strings.
+- `detached-update.mjs` answers a remote update check while no main is attached.
 
 The server's HTTP API, its auth and everything behind it stay in
 `packages/web`. Windows, menus, the tray, dialogs, notifications while a window
 is open, the updater and SSH stay in main.
 
 ## Invariants
+
+- Session notifications posted while the app is closed name `host=local` in the link. The window that receives the click may have restored a remote machine.
 
 - One service per Electron profile (`userData`). The control endpoint is the
   lock: whoever binds it is the service; a second starter that finds it
@@ -114,6 +119,23 @@ is open, the updater and SSH stay in main.
   `app.asar` without `O_CLOEXEC` in both processes, and closing the service's
   own copy kills its module loading. macOS and Windows children inherit
   nothing by default.
+- On Linux the service starts in a systemd scope of its own with
+  `OOMPolicy=continue` (`oom-scope.mjs`). Chromium puts everything the app
+  starts into one scope, `app-openchamber-<pid>.scope`, and with the default
+  `OOMPolicy=stop` systemd stops a scope when the kernel kills any process in
+  it. One runaway agent command then ends the window, the server and every
+  session, with exit code 0 and no crash dump. In a scope of its own, only the
+  process the kernel picked dies, and the server, OpenCode and the other
+  sessions keep running.
+  `systemd-run --scope` replaces itself with the server, so the pid main holds
+  is the server's and the quit path still stops its process group. Before every
+  start main tries the scope with a harmless command, without blocking its
+  event loop and for at most two seconds. When that fails, because there is no
+  systemd, no user bus, a systemd older than 253, a sandbox or a user manager
+  that does not answer in time, the server starts directly as before, and the
+  next start tries again. The AppImage, development
+  builds and `OPENCHAMBER_DESKTOP_SERVICE=0` keep the server in main, inside
+  Electron's scope, and are not covered.
 - A service without an attached main stops after the grace period
   (`OPENCHAMBER_SERVICE_LEASE_GRACE_MS`, 10 s), unless the background setting,
   the policy and the platform allow it to keep running; it checks them when the
@@ -138,13 +160,59 @@ is open, the updater and SSH stay in main.
   attaches at once instead of waiting for the first page to load; that wait
   only keeps a cold server start from competing with the page.
 
+- With main attached, its electron-updater answers every update check and
+  install. Without it the service only says what is offered: the installed app
+  version against the desktop manifest of this platform and architecture, on the
+  saved `desktopUpdateChannel`, from the mirror and then GitHub. The answer
+  always carries `installBlocked: 'desktop-host'`, reports no usage, and a
+  manifest neither source could give is an error, never "up to date".
+
 ## Decisions
+
+### Why a closed app's update check reads the manifest and not npm
+
+npm and the desktop app are published separately and have separate channels, so
+the server package's check can offer a version with no desktop build, or miss
+one. electron-updater itself needs Electron's `app`, which a process running as
+Node does not have; the service reads the same manifests from the feeds in
+`updater-feed.mjs`.
 
 ### Why the app's own executable as Node and not a bundled Node or Bun
 
 It ships nothing new, runs the asar archive as is, and measured the lowest
 total memory of the separate-process options (study on the Linux VM). Node and
 Bun cannot resolve modules inside `app.asar` without a physical copy.
+
+### Why the server gets its own systemd scope on Linux
+
+Chromium creates `app-openchamber-<pid>.scope` before any app code runs, so the
+app cannot give it a policy. A drop-in under
+`~/.config/systemd/user/app-openchamber-.scope.d/` can, but that is the user's
+systemd configuration and the app does not write there. Agent commands run
+under the server, so a scope of its own with `OOMPolicy=continue` covers what
+was seen: a build inside an agent session fills memory, the kernel kills it,
+and the window, the server, OpenCode and the other sessions keep running. A
+kill inside Electron's own scope, such as a renderer on a machine that is out
+of memory altogether, still stops the app. The server then keeps running in its
+scope for the grace period, or for good when the background setting allows it.
+
+`systemd-run --user --scope` becomes the server in place, so the process
+group, the inherited descriptors and the quit path are the ones a plain spawn
+has. A transient service would make the user manager the server's parent, and
+main could no longer stop its process group. The unit name is left to systemd,
+since a fixed one collides with the scope of a server that is still stopping.
+
+systemd 258 and newer expand `${NAME}` in a scope's command line, the
+executable's path included, unless `--expand-environment=no` is passed; 253 has
+no such option and never expands. The check therefore runs `test -n` on a
+reference to a variable nobody sets, first with the option and then without
+it, and uses a form only when the reference arrives unchanged. Reading the
+version number instead would miss a distribution that changes the default.
+
+The check for systemd is not remembered. One failure, such as a user manager
+that is restarting or a machine under heavy load, would otherwise leave every
+later start of the server in Electron's scope for the rest of the run. The
+check takes tens of milliseconds and runs only when the server starts.
 
 ### Why the control endpoint is the lock and not a PID or lock file
 

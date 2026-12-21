@@ -71,13 +71,19 @@ export const createSessionListing = ({
     assertSingleScope(input);
     const inWork = input.inWork === true;
     const busy = input.busy === true;
+    const peers = input.peers === true;
     const mine = input.mine === true;
     const leads = input.leads === true;
-    const owner = asNonEmptyString(contextSessionId);
-    if (mine && !owner) throw new OpenChamberControlError('mine lists the sessions the calling session created, so it needs a calling session', 400);
+    const caller = asNonEmptyString(contextSessionId);
+    if (mine && peers) throw new OpenChamberControlError('Use mine or peers, not both', 400);
+    if (mine && !caller) throw new OpenChamberControlError('mine lists the sessions the calling session created, so it needs a calling session', 400);
+    if (peers && !caller) throw new OpenChamberControlError('peers lists the other sessions of the agent that runs the calling session, so it needs a calling session', 400);
+    const owner = peers && caller ? sessionParentId(await assertSessionExists(await getClient(), caller)) : caller;
+    if (peers && !owner) throw new OpenChamberControlError('peers needs a session another agent on this machine runs; this one has no such owner', 400);
     const terms = (asNonEmptyString(input.query) ?? '').toLowerCase().split(/\s+/).filter(Boolean);
     const scoped = Boolean(asNonEmptyString(input.projectId) || asNonEmptyString(input.directory));
-    const filtered = inWork || busy || leads || mine;
+    const owned = mine || peers;
+    const filtered = inWork || busy || leads || owned;
     const everywhere = filtered && !scoped;
     const directory = everywhere ? null : await resolveReadDirectory(input, contextDirectory);
     const limit = positiveInteger(input.limit, filtered ? null : 10, 'limit');
@@ -85,7 +91,7 @@ export const createSessionListing = ({
     if (inWork && !workEnabled) throw new OpenChamberControlError('In work is turned off in Settings', 409);
 
     const client = await getClient(directory ?? '');
-    const wantStatus = busy || mine || input.withStatus === true;
+    const wantStatus = busy || owned || input.withStatus === true;
     const statuses = wantStatus ? await activeSessions(client).catch(() => null) : null;
     if (busy && !statuses) throw new OpenChamberControlError('Could not read which sessions are running', 503);
     const runningCount = busy ? Object.keys(statuses ?? {}).length : 0;
@@ -107,8 +113,8 @@ export const createSessionListing = ({
       for (const record of page) {
         const id = asNonEmptyString(record?.id);
         if (isHiddenSession(id, record)) continue;
-        if (mine && !(isOperatorChildSession(record) && sessionParentId(record) === owner)) continue;
-        if (!mine && input.children !== true && isListedAsChild(record)) continue;
+        if (owned && !(isOperatorChildSession(record) && sessionParentId(record) === owner && id !== (peers ? caller : null))) continue;
+        if (!owned && input.children !== true && isListedAsChild(record)) continue;
         if (id) {
           if (seenSessionIds.has(id)) continue;
           seenSessionIds.add(id);

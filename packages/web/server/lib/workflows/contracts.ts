@@ -6,6 +6,7 @@ import type { WorkTarget } from '../nodes/delegation.js';
 import { isPlainObject, isString } from '../shared/guards.js';
 import type { JsonValue } from '../shared/json-values.js';
 import type { summarizeRun } from './engine/report.js';
+import type { createRoundQueue } from './engine/round.js';
 import type { createLimiter } from './limiter.js';
 import type { runWorkflowSandbox } from './sandbox.js';
 import type { WorkflowRunStore, WorkflowRun, WorkflowAgent } from './store.js';
@@ -65,6 +66,7 @@ export interface WorkflowAgentSessions {
     title: string;
     agent?: string | undefined;
     model?: string | undefined;
+    approvedRound?: boolean;
     allowTools?: string[];
     readOnly?: boolean;
     remoteOwner?: { hub: string; hubLabel: string } | undefined;
@@ -109,6 +111,7 @@ export type AgentOptions = Pick<WorkflowAgent, 'agent' | 'model'> & { id?: strin
 export type RunInput = { runId?: unknown };
 
 export interface WorkflowInput extends RunInput {
+  roundPlan?: unknown;
   name?: unknown;
   script?: unknown;
   args?: unknown;
@@ -173,6 +176,7 @@ export interface WorkflowCallActivity {
 }
 
 export interface Execution {
+  round?: ReturnType<typeof createRoundQueue> | undefined;
   controller: AbortController;
   limiter: ReturnType<typeof createLimiter>;
   sessions: Set<string>;
@@ -224,7 +228,7 @@ export interface WorkflowRuntimeOptions {
   agentSessions: WorkflowAgentSessions;
   postSynthetic: (sessionId: string, body: SyntheticReport) => Promise<void>;
   broadcast?: (event: { type: 'openchamber:workflow-run'; properties: { run: ReturnType<typeof summarizeRun> } }
-    | { type: 'openchamber:workflow-run-removed'; properties: { runId: string; parentSessionId: string | null } }) => void;
+    | { type: 'openchamber:workflow-run-removed'; properties: { runId: string; parentSessionId: string | null } }, identity?: Pick<WorkflowRun, 'id'>) => void;
   isEnabled?: () => Promise<boolean>;
   startsWithoutApproval?: (sessionId: string) => Promise<boolean>;
   onQuestionChange?: (change: WorkflowQuestionChange) => void;

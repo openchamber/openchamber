@@ -1,3 +1,4 @@
+import { VOICE_PROVIDER_LABEL_KEYS } from '@/lib/voice/providerLabel';
 import React from 'react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -90,14 +91,7 @@ export const AssistantMessageActionButtons = React.memo(({
         if (isTTSPlaying) {
             return t('chat.messageBody.tts.stopSpeaking');
         }
-        const providerLabel = voiceProvider === 'browser'
-            ? 'Browser'
-            : voiceProvider === 'openai'
-                ? 'OpenAI'
-                : voiceProvider === 'openai-compatible'
-                    ? 'Custom'
-                    : 'Say';
-        return t('chat.messageBody.tts.readAloudWithProvider', { provider: providerLabel });
+        return t('chat.messageBody.tts.readAloudWithProvider', { provider: t(VOICE_PROVIDER_LABEL_KEYS[voiceProvider]) });
     }, [isTTSPlaying, t, voiceProvider]);
 
     const handleTTSClick = React.useCallback(

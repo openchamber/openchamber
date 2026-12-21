@@ -53,8 +53,11 @@ OpenCode access.
 - Reasoning shown inside an answer is its own hit and never part of the
   answer's matches, also when it is drawn as plain text with collapsible
   thinking off. Hoisted step text is a copy and never a row of its step.
-- A match inside a box with its own scroll scrolls that box first; a match a
-  collapsed prompt clips brings the prompt into view.
+- A match inside a box with its own scroll scrolls that box first. Vertically
+  the match is centred; sideways (a wide table, unwrapped code) the box moves
+  only when the match is not fully visible, so a column the reader already
+  sees stays in place. A match a collapsed prompt clips brings the prompt into
+  view.
 - Presses that arrive while the chat is still moving to a match wait and apply
   one at a time as each lands. An input of the reader (wheel, also inside an
   embedded page, touch, any press or key outside the search bar) ends the
@@ -172,8 +175,9 @@ OpenCode access.
   bottom back into measurement. Bounds include visual-viewport panning, with a
   minimum visible height during transient keyboard geometry.
 - The expanded `/btw` panel and the form and permission docks use the measured
-  floating frame. Only `/btw` uses the lead digest row and reconstructs the
-  body's bottom from the frame anchor. Both measurements give the same bottom
+  floating frame. Only `/btw` stays below the strips above the transcript (the
+  lead strip and the phone's pinned row, whichever ends lowest) and reconstructs
+  the body's bottom from the frame anchor. Both measurements give the same bottom
   while the body has height. The docks, autocompletes, and prompt history search
   still measure their own bottom edge against `<main>` and the visual viewport.
   VS Code mounts `/btw`, but its layout has no `<main>` ancestor, so the clamp
@@ -248,6 +252,17 @@ The model trigger once carried "/ medium" inside it, and effort changed only by
 clicking the chip on a row of the model picker. People missed the direct pick:
 a click on the level now opens a menu of levels, while the chip in the picker
 still cycles. Settings' `ModelSelector` draws the same pair of triggers.
+
+### Why chat line height is its own rule set and not a variable in the default ones
+
+Chat line height (Settings → Appearance) puts `data-chat-line-height` and
+`--chat-line-height-scale` on the chat column only while it is not 100%. The
+default rules stay literal: a `var()` inside them turns invalid at computed time
+in an engine without `round()` (VS Code 1.85), which drops the line height to the
+inherited one even at 100%. Each text scales from its own default, so a plain
+prompt starts from `--markdown-body-line-height` and replies from 1.625em.
+Markdown outside the chat column never matches. The check is
+`scripts/perf/chat-line-height.browser.test.mjs`.
 
 ### Why composer highlighting uses positional emphasis and not every delimiter
 

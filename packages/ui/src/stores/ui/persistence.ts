@@ -16,6 +16,7 @@ import {
 } from './preferences';
 import { withoutForeignComparisons, sanitizeContextPanelByDirectory } from './contextPanelState';
 import type { LegacyZoneSizes, UIStore } from './types';
+import { resetLocalChangesView } from './changesViewMode';
 import { parseAttachmentSaveMode } from '@/lib/settings/attachmentSaveMode';
 
 let adoptingDepth = 0;
@@ -41,12 +42,14 @@ const skippingAdoptions = <S>(storage: DeferredPersistStorage<S> | undefined): D
 
 const uiStorePersistOptions = {
   name: 'ui-store',
-  version: 34,
+  version: 35,
   migrate: (persistedState, version) => {
     if (!persistedState || typeof persistedState !== 'object') {
       return persistedState;
     }
     const state = persistedState as Record<string, unknown>;
+    if (version < 35) Object.assign(state, resetLocalChangesView(state));
+
     if (version < 34) {
       state.attachmentSaveMode = parseAttachmentSaveMode(state.attachmentSaveMode, state) ?? 'none';
       delete state.savePastedImagesAsFiles;
@@ -264,9 +267,6 @@ const uiStorePersistOptions = {
     }
 
     if (version < 8) {
-      if (state.gitChangesViewMode !== 'flat' && state.gitChangesViewMode !== 'tree') {
-        state.gitChangesViewMode = 'flat';
-      }
       if (
         state.lastGitPanelScope !== 'working'
         && state.lastGitPanelScope !== 'branch'
@@ -315,8 +315,8 @@ const uiStorePersistOptions = {
   },
   partialize: (state) => ({
     theme: state.theme,
-    isSidebarOpen: state.isSidebarOpen,
-    sidebarFoldedForExpandedZone: state.sidebarFoldedForExpandedZone,
+    isSidebarOpen: state.isSidebarOpen || state.sidebarFoldedForExpandedZone,
+    sidebarFoldedForExpandedZone: false,
     sidebarWidth: state.sidebarWidth,
     contextPanelByDirectory: withoutForeignComparisons(state.contextPanelByDirectory),
     contextRailOrder: state.contextRailOrder,
@@ -384,6 +384,7 @@ const uiStorePersistOptions = {
     messageLimit: state.messageLimit,
     fontSize: state.fontSize,
     chatFontSize: state.chatFontSize,
+    chatLineHeight: state.chatLineHeight,
     globalDraftStarters: state.globalDraftStarters,
     terminalFontSize: state.terminalFontSize,
     terminalShell: state.terminalShell,
@@ -418,6 +419,7 @@ const uiStorePersistOptions = {
     diffFileTreeWidth: state.diffFileTreeWidth,
     walkthroughTocWidth: state.walkthroughTocWidth,
     gitChangesViewMode: state.gitChangesViewMode,
+    gitChangesViewModeExplicit: state.gitChangesViewModeExplicit,
     gitShowAllRepositories: state.gitShowAllRepositories,
     lastGitPanelScope: state.lastGitPanelScope,
     toolJsonViewMode: state.toolJsonViewMode,
@@ -437,6 +439,7 @@ const uiStorePersistOptions = {
     notifyOnWaitingOnYou: state.notifyOnWaitingOnYou,
     notifyOnPullRequests: state.notifyOnPullRequests,
     notifyOnError: state.notifyOnError,
+    notifyOnSubagentErrors: state.notifyOnSubagentErrors,
     notifyOnQuestion: state.notifyOnQuestion,
     notificationTemplates: state.notificationTemplates,
     summarizeLastMessage: state.summarizeLastMessage,

@@ -1,14 +1,13 @@
 # Work-status panel
 
-A card rendered to the right of the transcript, in the right slot it shares
-with the context panel. It reports the state of the current session, its branch, its quotas and its
+A column inside the chat frame beside the transcript. It reports the state of the current session, its branch, its quotas and its
 subagents.
 
 ## Ownership
 
 This module owns work-status readouts, section composition and the shared row
 controls used by the desktop card and phone Status tab. Stores and sync modules
-own data fetching and reconciliation; the layout's right slot owns column width.
+own data fetching and reconciliation; Work status owns its column width.
 
 ## Invariants
 
@@ -37,7 +36,8 @@ own data fetching and reconciliation; the layout's right slot owns column width.
   cannot unlink an item.
 - Pinned-message selectors retain only pinned text. Selecting the entire parts
   map would redraw on every stream update and retain evicted transcript parts
-  through render closures.
+  through render closures. They return the text as written; its readable form is
+  made outside the selector, so a stream update never parses a pinned block again.
 - Repository readouts use the Git tab's selected nested repository while
   navigation stays keyed to the project root. Project ownership uses the shared
   worktree-aware resolver because worktrees can sit beside their project.
@@ -64,7 +64,7 @@ own data fetching and reconciliation; the layout's right slot owns column width.
 - A total is shown only when every session under it has a known cost. A child
   the server's index lists and the window has not loaded, and a record restored
   from the saved session list (it carries no cost), make the total unknown
-  (`isSubtreeCostKnown`): the readouts then show no cost, as for a session with
+  (`computeRollup`): the readouts then show no cost, as for a session with
   no spend, until the child window has read those children
   (`sync/DOCUMENTATION.md`, *Child sessions on demand*). A subagent row whose
   own subtree is unknown shows no cost either. Summing the unread children as
@@ -122,10 +122,9 @@ own data fetching and reconciliation; the layout's right slot owns column width.
 - Overlay dismissal listeners run only while visible and ignore the header
   toggle, which closes the overlay itself. Otherwise a press can be swallowed or
   close and immediately reopen it.
-- The card clips its internal scroll shadows to its rounded edge and hides the
-  scrollbar, which would consume trailing-value space. Horizontal margins leave
-  room for its shadow, and the overlay stays outside flex flow so it cannot push
-  the transcript.
+- The column clips its scroll shadows and hides the scrollbar, which would
+  consume trailing-value space. The overlay stays outside flex flow so it
+  cannot push the transcript.
 
 ## Decisions
 
@@ -182,34 +181,27 @@ selected session even without metrics, so a saved collapsed state can reopen.
 
 It is **not** a context-panel surface. It is not registered in
 `lib/surfaces/registry.ts`, has no rail icon, no tab, no persisted width and no
-resizer. It is a card inside the chat column — rounded, with the dropdown's
-hairline ring (`oc-panel-edge`, shared with the context panel card), a faint
-fill and its own margin — rather than a docked pane flush against the window
-edge. Opened over the transcript it is a dropdown and takes the dropdown's
+resizer. The inline column fills the chat frame from top to bottom, with a
+quiet divider and a slight tint. Sections flow from the top in the configured
+order, even when there are only a few. Over the transcript it takes the dropdown's
 full edge, lit top and tight shadows included (`data-edge-floating`).
 When it overlays the transcript, it uses the shared `oc-glass-panel` surface;
 the inline card keeps its lighter, non-blurred fill instead.
 
 ## Placement
 
-`ChatContainer` owns the card's state, but the inline card renders through a
-portal into the right slot (`components/layout/rightSlot.ts`): the context
-panel's `aside` in `MainLayout`, which holds a right-anchored host for the card
-under the panel's content. The slot animates one width for both, from the
-card's column (`WORK_STATUS_COLUMN_WIDTH`, the card and its margins) to the
-panel's width and back, while the card fades out and the panel fades in over
-it. The chat column therefore narrows or widens once, in one direction.
+`ChatContainer` owns the state and renders through a portal into the chat
+frame in `MainLayout`, outside the transcript's width pin. The pin includes
+both the column and the right zone in its calculation of the final width.
 
 The card tells the slot whether it wants its column through `reserved`:
 switched on, room beside the chat (`roomy`, see below), and something to
-show. It stays reserved while the context panel covers it, so closing the
-panel goes straight back to the card's column instead of to nothing first.
+show. The layout remembers this preference while the context panel covers
+it, but the column itself shrinks to zero.
 
 When the chat area also fits the context panel (`roomyBesidePanel`), the card
-keeps its column beside the open panel (`besidePanel`). The slot then grows
-to the panel plus the card's column, the card's host anchors to the slot's
-start and the panel card is offset past it, so the card stays between the
-chat and the panel. Opening the panel slides it in from the window's edge
+keeps its column beside the open panel (`besidePanel`).
+Opening the panel slides it in from the window's edge
 while the card moves with the chat's edge; closing reverses that. The
 answer is known while the panel is closed too, so the commit that opens it
 already animates to the final width.
@@ -249,7 +241,7 @@ overlay.
 - the runtime is mobile. The phone shows the sections in its own tab, see
   below;
 - the row cannot fit `WORK_STATUS_MIN_CHAT_WIDTH` of transcript alongside
-  `WORK_STATUS_PANEL_WIDTH` of panel. Only the threshold decisions are state
+  `WORK_STATUS_COLUMN_WIDTH` of panel. Only the threshold decisions are state
   (`roomy`, `roomyBesidePanel`); the width itself is not, because it changes
   on every frame of a sidebar animation and storing it re-rendered the whole
   chat each frame;
@@ -395,7 +387,8 @@ its own read when requested.
 | Keep-warm switch | `useSessionWarmingStore`, mirrored from the server's `lib/session-warming` | on the Context row, shown only while Settings chose per-session warming and for a root session outside an isolated space; the tooltip's countdown ticks only while it is open |
 | Goal | `useSessionGoal` | respects the Settings toggle |
 | MCP | `useMcpStore` | the switch reuses `useMcpStore.setEnabled`; a failed toggle shows its error in a toast and leaves the switch usable |
-| Pinned messages | `getContextObligatoryMessages` + `state.part`, else one `getSessionMessage` read | see below |
+| Pinned messages | `getContextObligatoryMessages` + `state.part`, else one `getSessionMessage` read (`hooks/usePinnedMessageLabels.ts`, shared with the phone's pinned row) | see below |
+| Pinned notes and plans, memory counts | `useSessionKnowledge` over `useSessionKnowledgeStore`, the server's summary for the session | one store with the pin toggles in Project knowledge and the phone's pinned row; read again when the session's pins change, when the owning project's notes or plans change and when the stored memories change (`storedRevision` of `useAgentMemoryStore`, moved only after the server confirmed a delete, because a count read during it is the old one). A failed read keeps the last answer |
 | Tasks | `useSessionTodosStore`: the server's list for the session (`packages/web/server/lib/session-todos`), read once by `useLoadSessionTodos` in `WorkStatusPanel` and in the mobile Status pane (outside the section list, which the pane unmounts while an `off` Tasks leaves every section hidden) while the panel is visible and Tasks is enabled in its section layout, or while the Panel sections dialog is open (so a hidden Tasks section can still be discovered and turned back on), then kept current by `openchamber:session-todos` events | listed only once the server says OpenCode's experimental `todowrite` tool is on in the session's directory; while it is off nothing is read or shown. VS Code has no such route, so the loader never reads there and Tasks stays unlisted |
 
 ### Subagent rows
@@ -659,7 +652,11 @@ That read targets only the displayed session and never walks to a parent, and th
 row keeps only a text part whose session and message ids match the pin, so a
 parent's text cannot supply the label. No session is materialised for it, a loaded pin
 costs nothing, and a failed read leaves the placeholder until the section mounts
-again.
+again. The reads live in `hooks/usePinnedMessageLabels.ts`, keyed by host, session and
+message, and the phone's pinned row uses the same ones: a label either surface
+read is not read again by the other. A read the server answered with not found
+is kept as missing. The section still lists that pin, so it can be unpinned,
+while the row leaves it out.
 
 ### Why pin ownership filtering applies only to child sessions
 
@@ -751,13 +748,13 @@ The default order is by durability:
    spent quota stops the work outright, and Context sources because it holds the
    linked issue and PR, which tell what the session is about;
 2. **Subagents**, **Tasks** and **Workflows** — what is happening right now;
-3. **MCP** and **Pinned messages** — supporting material.
+3. **MCP** and **Pinned messages** provide supporting material.
 
 The sections dialog has drag handles for changing this order, including hidden
 sections. A drop updates the panel immediately. `workStatusSectionOrder` is a
 profile preference persisted through the settings registry and the local UI
 store. Missing or empty order uses the default; duplicate and obsolete ids are
-discarded, and newly introduced sections append in default order, except those listed in `PLACED_AFTER` (`sections.ts`), which go right after their default neighbour: Tasks lands after Subagents in every saved list, where the default puts it. Visibility
+discarded, and new sections append in default order. Tasks goes immediately after Subagents in saved lists that lack it. Visibility
 changes never alter positions.
 
 Clients saved the default as their order without the user choosing it, so a
@@ -834,7 +831,7 @@ A failed read keeps the last view on screen, faded, under an error note; before 
 
 #### Why the summary stays with the header
 
-The folded header can show the latest successful `GuestStatusView.summary` read while its body was open. The section records the summary when the reader delivers it, even if the rows have yet to render, and ignores results delivered after the fold. Keeping only that text lets folding stop all reads and unmount the body. A successful view without a summary clears it; a failed read leaves the last successful value. An unopened section has no sample. A language change keeps the sample until the next successful read, and an expanded section keeps its pending actions while it reads in the new locale.
+The folded header can show the latest summary supplied while the section body was open, either from a source-backed `GuestStatusView.summary` or from an expanded status iframe calling `host.setStatusSummary`. The section records the value when it arrives, even if source rows have yet to render, and ignores deliveries after a fold. Keeping only that text lets folding unmount the iframe or stop source reads. A source view without `summary`, or `setStatusSummary(null)` / blank text, clears it; a failed source read leaves the last successful value. An unopened section has no sample. Changing project, session, or extension installation/revision clears the remembered summary without remounting an open iframe, so subscriptions and in-flight requests survive the switch while no stale reading carries across work. `PluginPane` numbers each project and session switch (`useGuestStatusSummary`) and refuses a summary sent under an earlier number, since a message from the still-open iframe can arrive after the switch. A language change keeps the sample until the next update, and an expanded source section keeps its pending actions while it reads in the new locale.
 
 #### Why the host polls and not the service pushing
 
@@ -888,8 +885,9 @@ describes the current frame, not a preference.
 
 ## Appearing and disappearing
 
-The card keeps its width and only fades, on the slot's duration and curve
-(`LAYOUT_ANIMATION_MS` and `LAYOUT_ANIMATION_EASING` through `useLayoutAnimationMs`; zero when the `layoutAnimations` setting is off); the slot animates the width. It stays
+The column reveals fixed-width content by animating its own width and opacity
+on the sidebar's duration and curve (`LAYOUT_ANIMATION_MS` and
+`LAYOUT_ANIMATION_EASING`; zero when `layoutAnimations` is off). It stays
 mounted wherever it could ever show, so the fade has something to animate;
 its content is dropped once the fade finishes. A card whose sections all
 reported nothing gives its column back. When it is shown again the presence
@@ -954,6 +952,18 @@ fix ran past the panel edge and pushed the provider name out. The status keeps
 its full width while it fits, the name truncates first, and a status longer
 than the row less a stub of the name truncates too, with the full text in the
 row's tooltip.
+
+Claude, when its latest refresh failed while its earlier limit rows stay on
+screen, reads "Stale" beside its name, with the time of the last successful read
+and the failure in the tooltip, as an account row does in the expanded view. The
+phone's usage popover has no tooltips, so its card shows the time as text. The
+result carries that read's own `fetchedAt` when the server answers with kept
+numbers (a rate limit, or a Claude access token that ran out while its login can
+renew it). Other providers keep their earlier display.
+A provider whose result says `loginExpired` reads "Login expired. Reconnect in
+Providers", on its own row without limits and as the first row over kept ones.
+It opens the login the verdict names, whatever login the kept numbers came from:
+the Claude Agent page for `'claude-code'`, the Providers list otherwise.
 
 Providers with limit rows have a disclosure on their name row. They start open
 and fold independently of the Usage section. The active headline and refresh
@@ -1098,7 +1108,7 @@ Rows that name something the app can already show are buttons:
 | Subagents heading button | the Subagents panel (`openSubagentsPanel`) |
 | Goal (row) | the composer's own `SessionGoalDialog` |
 | Goal (pause/resume) | `setSessionGoalStatus(sessionId, directory, status)` |
-| MCP switch | turns the server on or off in its config file (`useMcpStore.setEnabled`); switching on a `needs_auth` server signs in instead |
+| MCP switch | turns the server on or off in its config file (`useMcpStore.setEnabled`), or only in the running OpenCode while the MCP page's `mcpSwitchRuntimeOnly` checkbox is on; switching on a `needs_auth` server signs in instead |
 | MCP status | the state doubles as the button: "Sign in" starts the server's OAuth sign-in under the row, "Failed" reconnects |
 | Pinned (pin icon) | unpins the message |
 | Pinned (text) | jumps the transcript to that message |
@@ -1300,9 +1310,11 @@ store that never needs refreshing. A repository row opens its link in the
 Tracker. Its live colour comes from the same repository thread the sidebar
 follows (`getRepositoryThreadRef`, `repositoryThread`), whatever the provider,
 and the heading speaks a provider's word for change requests only when every
-attached change shares it, else pull requests. A tracker row (a Linear issue)
-wears its tracker's mark and, once the server follows it, the tracker's own
-state name in the colour of its category (`getTrackerItemStateLook`). It opens
+attached change shares it, else pull requests. Repository rows share compact
+status labels with session and group references, leaving more room for titles.
+A tracker row (a Linear issue) wears its tracker's mark and, once the server
+follows it, the tracker's own state name in the colour of its category
+(`getTrackerItemStateLook`). It opens
 as a Tracker tab beside the chat on desktop and web, on the issues and PRs
 board on the phone, and in the browser otherwise (VS Code, a tracker the
 server does not serve, or one that is disconnected).
@@ -1394,3 +1406,7 @@ animation frame.
 
 - Test/build/dev-server status and LSP diagnostics — a separate track. Note
   that `state.lsp` already exists in the sync state.
+
+## Session images
+
+Context sources reads one distinct image count while the gallery is collapsed. If other sources already establish the section's presence, opening Context sources starts that read. Only the expanded grid pages through the image index. OpenCode 2.6 applies `distinct` before reversing the order, so the grid deduplicates the descending results by key to keep the newest message link. Visible cells use the background network lane for previews. The viewer snapshots the gallery at open. A missing or disabled index never triggers a transcript scan.

@@ -101,8 +101,9 @@ export function useWorktreeWork({ group, projectId, collapsed, onNavigate }: Arg
   const selected = isCurrent && (collapsed || (current !== CURRENT_SESSION && !openDraftHasRow));
   const [finishing, setFinishing] = React.useState(false);
 
-  const latestSession = React.useMemo(() => pickLatestWorkSession(group.sessions), [group.sessions]);
-  const leadSession = React.useMemo(() => findWorkLead(group.sessions), [group.sessions]);
+  const listed = group.listedSessions ?? group.sessions;
+  const latestSession = React.useMemo(() => pickLatestWorkSession(listed), [listed]);
+  const leadSession = React.useMemo(() => findWorkLead(listed), [listed]);
   const leadAvatar = getLeadAvatar(leadSession);
   const sessionToOpen = leadSession ?? latestSession;
   const machineBranch = useMachineBranch(machine ? directory : null);

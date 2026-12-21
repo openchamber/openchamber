@@ -8,7 +8,7 @@ import type { useComposerDraftText } from './useComposerDraftText';
 import type { useComposerColumn } from './useComposerColumn';
 import type { useComposerAttachmentWork } from './useComposerAttachmentWork';
 import React from 'react';
-import { useSnippetsStore } from '@/stores/useSnippetsStore';
+import { selectSnippetsForDirectory, useSnippetsStore } from '@/stores/useSnippetsStore';
 import { getChatDraftIdentityKey } from '@/lib/chatDraftPersistence';
 import { toast } from '@/components/ui';
 import { isVSCodeRuntime } from '@/lib/desktop';
@@ -16,6 +16,7 @@ import { useReadReferenceLink, useReferenceScope } from '@/components/references
 import { trackerItemLabel } from '@/components/sourceBoard/openTrackerItem';
 import { useRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
 import { useTrackerUrlMatcher } from '@/lib/trackers/matchTrackerUrl';
+import { isTrackerInstanceDisconnected, lostSiteLessTrackerProviders, useTrackerAuthStore, watchTrackerDisconnects } from '@/stores/useTrackerAuthStore';
 import { type ComposerReference } from '../../composer/composerReferences';
 import { findReferenceLinks, findWebLinks, referenceLinkChip, referenceLinksInText, referenceTextLinks, withoutReferenceSourceLinks } from '../../composer/referenceLinks';
 import { loadSessionLinkReference, sessionReferenceKey, sessionReferencesInText, sessionTargetsToRead, type SessionReference } from '../../composer/sessionReferences';
@@ -36,10 +37,91 @@ import { useComposerTextEffect } from '../../composer/state/composerText';
 import { useStableHandler } from './useStableHandler';
 
 const EMPTY_COMPOSER_SKILLS: [] = [];
+const EMPTY_REFERENCE_LINKS: ReadonlyMap<string, ComposerReference> = new Map();
+
+const createPastedReferenceLinks = () => {
+    let runtimeKey = '';
+    let links: ReadonlyMap<string, ComposerReference> = EMPTY_REFERENCE_LINKS;
+    const listeners = new Set<() => void>();
+
+    const notify = () => {
+        for (const listener of listeners) listener();
+    };
+
+    const prune = (
+        entries = useTrackerAuthStore.getState().entries,
+        lostSiteLess?: ReadonlySet<string>,
+    ): boolean => {
+        if (links.size === 0) return false;
+        let changed = false;
+        const next = new Map<string, ComposerReference>();
+        for (const [link, reference] of links) {
+            if (
+                reference.kind === 'tracker-item'
+                && (
+                    Boolean(lostSiteLess?.has(reference.provider) && !reference.instance)
+                    || isTrackerInstanceDisconnected(entries[reference.provider], reference.instance)
+                )
+            ) {
+                changed = true;
+                continue;
+            }
+            next.set(link, reference);
+        }
+        if (!changed) return false;
+        links = next.size === 0 ? EMPTY_REFERENCE_LINKS : next;
+        return true;
+    };
+
+    return {
+        subscribe: (listener: () => void) => {
+            listeners.add(listener);
+            prune();
+            const stopAuth = useTrackerAuthStore.subscribe((next, previous) => {
+                if (next.entries === previous.entries) return;
+                if (prune(next.entries, lostSiteLessTrackerProviders(previous.entries, next.entries))) {
+                    notify();
+                }
+            });
+            return () => {
+                stopAuth();
+                listeners.delete(listener);
+            };
+        },
+        read: (activeRuntime: string): ReadonlyMap<string, ComposerReference> => (
+            runtimeKey === activeRuntime ? links : EMPTY_REFERENCE_LINKS
+        ),
+        remember: (activeRuntime: string, entries: ReadonlyArray<readonly [string, ComposerReference | null]>) => {
+            if (entries.length === 0) return;
+            const authEntries = useTrackerAuthStore.getState().entries;
+            const current = runtimeKey === activeRuntime ? links : EMPTY_REFERENCE_LINKS;
+            let changed = runtimeKey !== activeRuntime && links.size > 0;
+            const next = new Map(current);
+            for (const [link, candidate] of entries) {
+                const reference = candidate && candidate.kind === 'tracker-item'
+                    && isTrackerInstanceDisconnected(authEntries[candidate.provider], candidate.instance)
+                    ? null
+                    : candidate;
+                if (reference) {
+                    if (next.get(link) !== reference) {
+                        next.set(link, reference);
+                        changed = true;
+                    }
+                } else if (next.delete(link)) {
+                    changed = true;
+                }
+            }
+            runtimeKey = activeRuntime;
+            if (!changed) return;
+            links = next.size === 0 ? EMPTY_REFERENCE_LINKS : next;
+            notify();
+        },
+    };
+};
 
 type Dependencies = {
     selection: Pick<ReturnType<typeof useComposerSelection>, 'agents'>;
-    sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'currentDirectory' | 'currentSessionId' | 'newSessionDraftOpen' | 'newSessionDraft' | 'attachedFiles' | 'chatDraftIdentity' | 'currentSessionDirectoryForSync' | 'inputMode'>;
+    sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'activeRuntimeKey' | 'currentDirectory' | 'currentSessionId' | 'newSessionDraftOpen' | 'newSessionDraft' | 'attachedFiles' | 'chatDraftIdentity' | 'currentSessionDirectoryForSync' | 'inputMode' | 'snippetDirectory'>;
     column: Pick<ReturnType<typeof useComposerColumn>, 'columnPinned'>;
     i18n: Pick<ReturnType<typeof useI18n>, 't'>;
     draftText: Pick<ReturnType<typeof useComposerDraftText>, 'composerText' | 'confirmedMentionsRef'>;
@@ -54,8 +136,8 @@ export function useComposerLanguage({
 }: Dependencies) {
     const { agents } = selection;
     const {
-        currentDirectory, currentSessionId, newSessionDraftOpen, newSessionDraft, attachedFiles,
-        chatDraftIdentity, currentSessionDirectoryForSync, inputMode,
+        activeRuntimeKey, currentDirectory, currentSessionId, newSessionDraftOpen, newSessionDraft, attachedFiles,
+        chatDraftIdentity, currentSessionDirectoryForSync, inputMode, snippetDirectory,
     } = sessionScope;
     const { columnPinned } = column;
     const { t } = i18n;
@@ -113,7 +195,7 @@ export function useComposerLanguage({
         return names;
     }, [guestCommands, knownSlashNames]);
 
-    const availableSnippets = useSnippetsStore((s) => s.snippets);
+    const availableSnippets = useSnippetsStore((s) => selectSnippetsForDirectory(s, snippetDirectory));
 
     const knownSnippetTriggers = React.useMemo(() => {
         const triggers = new Set<string>();
@@ -241,39 +323,45 @@ export function useComposerLanguage({
 
     const readReferenceLink = useReadReferenceLink(referenceScope.folders);
 
-    const [referenceLinks, setReferenceLinks] = React.useState<ReadonlyMap<string, ComposerReference>>(() => new Map());
+    const [pastedReferenceLinks] = React.useState(createPastedReferenceLinks);
 
-    const referenceLinksRef = React.useRef(referenceLinks);
+    const activeRuntimeKeyRef = React.useRef(activeRuntimeKey);
 
-    React.useLayoutEffect(() => {
-        referenceLinksRef.current = referenceLinks;
-    }, [referenceLinks]);
+    if (activeRuntimeKeyRef.current !== activeRuntimeKey) {
+        activeRuntimeKeyRef.current = activeRuntimeKey;
+        referenceLinkReadsRef.current.clear();
+    }
 
-    const rememberReferenceLinks = React.useCallback((entries: ReadonlyArray<readonly [string, ComposerReference | null]>) => {
-        if (entries.length === 0) return;
-        const next = new Map(referenceLinksRef.current);
-        for (const [link, reference] of entries) {
-            if (reference) next.set(link, reference);
-            else next.delete(link);
-        }
-        referenceLinksRef.current = next;
-        setReferenceLinks(next);
-    }, []);
+    const referenceLinks = React.useSyncExternalStore(
+        pastedReferenceLinks.subscribe,
+        () => pastedReferenceLinks.read(activeRuntimeKey),
+        () => EMPTY_REFERENCE_LINKS,
+    );
 
     const readPastedReferenceLinks = useStableHandler(async (text: string) => {
         const pending = findReferenceLinks(text, repositoryUrls, trackerUrls);
         if (pending.length === 0) return;
+        const runtimeKeyAtRead = activeRuntimeKeyRef.current;
         const draft = chatDraftIdentity;
         const draftKey = chatDraftIdentityKeyRef.current;
         const reads = referenceLinkReadsRef.current;
+        const { obsolete, stop } = watchTrackerDisconnects(pending.flatMap(({ link, target }) => (
+            target.source === 'tracker' ? [{ key: link, provider: target.provider, instance: target.instance }] : []
+        )));
         const read = Promise.allSettled(pending.map(({ link, target }) => readReferenceLink(target, link)));
         for (const { link } of pending) reads.set(link, read);
         const results = await read;
+        stop();
         for (const { link } of pending) if (reads.get(link) === read) reads.delete(link);
+        if (runtimeKeyAtRead !== activeRuntimeKeyRef.current) return;
         const answered = results.flatMap((result, index) => (
-            result.status === 'fulfilled' ? [[pending[index].link, result.value] as const] : []
+            result.status === 'fulfilled' && !obsolete.has(pending[index].link) ? [[pending[index].link, result.value] as const] : []
         ));
-        rememberReferenceLinks(answered);
+        const failedTrackerLinks = results.flatMap((result, index) => (
+            result.status === 'rejected' && pending[index].target.source === 'tracker' && !obsolete.has(pending[index].link)
+                ? [[pending[index].link, null] as const] : []
+        ));
+        pastedReferenceLinks.remember(runtimeKeyAtRead, [...answered, ...failedTrackerLinks]);
         if (draftKey === chatDraftIdentityKeyRef.current) {
             const linked = readLinkedReferences(draft);
             const text = composerRef.current?.getValue() ?? composerText.get();
@@ -289,9 +377,13 @@ export function useComposerLanguage({
         }
     });
 
-    const referenceLinksIn = React.useCallback((text: string): ComposerReference[] => (
-        isVSCodeRuntime() ? [] : referenceLinksInText(text, referenceLinksRef.current)
-    ), []);
+    const referenceLinksIn = React.useCallback((text: string): ComposerReference[] => {
+        if (isVSCodeRuntime()) return [];
+        const authEntries = useTrackerAuthStore.getState().entries;
+        return referenceLinksInText(text, pastedReferenceLinks.read(activeRuntimeKeyRef.current)).filter((reference) => (
+            reference.kind !== 'tracker-item' || !isTrackerInstanceDisconnected(authEntries[reference.provider], reference.instance)
+        ));
+    }, [pastedReferenceLinks]);
 
     const linkedReferences = useDraftLinkedReferences(chatDraftIdentity);
 

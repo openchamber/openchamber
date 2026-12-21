@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Window } from 'happy-dom';
-import { Streamdown } from 'streamdown';
+import { parseMarkdownTree, Streamdown } from 'streamdown';
 import { getMarkdownCjk, getMarkdownProcessingOptions, markdownMath, remarkLiteralText } from './streamdownPlugins';
 import { parseMarkdownBlocksWithMath } from './mathBlocks';
 import { prepareUserMarkdownContent } from '../message/parts/userTextPartContent';
@@ -165,6 +165,17 @@ describe('Streamdown processing policy', () => {
   test('keeps processing arrays stable and policy-specific', () => {
     expect(getMarkdownProcessingOptions(false, false)).toBe(getMarkdownProcessingOptions(false, false));
     expect(getMarkdownProcessingOptions(true, false).rehypePlugins).not.toBe(getMarkdownProcessingOptions(false, false).rehypePlugins);
+  });
+
+  test('a block scrolled back into view reuses its parsed tree until 400 newer blocks push it out', () => {
+    const options = getMarkdownProcessingOptions(false, false);
+    const parse = (source: string) => parseMarkdownTree(source, { ...options });
+    const tree = parse('Reused **block**');
+    expect(parse('Reused **block**')).toBe(tree);
+    for (let index = 0; index < 400; index += 1) parse(`Newer block ${index}`);
+    const again = parse('Reused **block**');
+    expect(again).not.toBe(tree);
+    expect(again).toEqual(tree);
   });
 
   test('shows chat HTML as text and parses only restricted nested disclosures', () => {

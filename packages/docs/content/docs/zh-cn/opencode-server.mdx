@@ -154,6 +154,12 @@ openchamber tunnel stop --port 3000
 
 停止隧道不会重启服务或应用。
 
+## Windows 上的插件能在 OpenCode CLI 中运行，却无法在 OpenChamber 中加载
+
+独立的 OpenCode CLI 使用 Bun，OpenChamber 自带的 OpenCode 服务器使用 Node.js。如果 Windows 上某个工具只有 `.cmd` 或 `.bat` 启动脚本，插件尝试直接启动该工具时，即使命令能在终端中运行，插件也可能加载失败。
+
+如果**设置 → 插件**中列出了该插件，请查看相应条目中是否有 OpenCode 报告的加载错误。
+
 ## “OpenCode 没有响应”
 
 如果 OpenChamber 启动较慢，会显示 **启动时间比预期更长…**，直到 OpenCode 就绪。如果 OpenCode 之后停止响应，OpenChamber 会显示 **OpenCode 没有响应**，并提供 **重启 OpenCode**、**重新检查** 和 **复制日志**。在此期间你仍然可以阅读和输入；发送会等到 OpenCode 恢复后再进行。如果它一直没有恢复，请参阅 [OpenCode 连接](/zh-cn/troubleshooting/opencode-connection/)。

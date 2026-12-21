@@ -57,14 +57,17 @@ const createMockPluginContext = (initialTools = []) => {
     const added = {};
     const removed = [];
     const namespaces = [];
+    const tools = initialTools.map((tool) => ({ ...tool }));
     const editor = {
-      list: () => initialTools,
+      list: () => tools,
+      get: (id) => tools.find((tool) => tool.id === id),
+      update: (id, fn) => fn(tools.find((tool) => tool.id === id)),
       namespace: (ns) => namespaces.push(ns),
       add: (tool) => { added[tool.name] = tool; },
       remove: (id) => { removed.push(id); },
     };
     for (const transform of toolTransforms) transform(editor);
-    return { added, removed, namespaces };
+    return { added, removed, namespaces, tools };
   };
 
   const runAgentTransform = (originalSystem = 'Original OpenCode title prompt') => {
@@ -272,6 +275,41 @@ describe('external-plugin-bridge', () => {
     }
   });
 
+  it('asks for shell descriptions only while connected, and always lets an unreadable one through as a plain call', async () => {
+    const dataDir = await createTempDir('oc-ext-shell-');
+    const runtime = createExternalPluginBridgeRuntime({
+      fsPromises: fs,
+      path,
+      dataDir,
+      readSettings: () => ({}),
+      ensureCredentials: () => ({ url: 'http://127.0.0.1:41234/api/openchamber/agent-tool', token: 'bridge-secret-token' }),
+      isExternalLocal: () => true,
+    });
+    const pluginDir = await runtime.materializePlugin();
+    const mod = await import(`${path.join(pluginDir, 'index.js')}?t=${Date.now()}`);
+    const inputOf = (fields) => ({ fields, mapFields: (fn) => inputOf(fn(fields)) });
+    const text = { annotate: (note) => note };
+    const mock = createMockPluginContext([{ id: 'shell', options: {}, input: inputOf({ command: text, workdir: text }) }]);
+    let beforeExecute;
+    mock.ctx.tool.hook = async (name, fn) => { if (name === 'execute.before') beforeExecute = fn; };
+    const shellFields = () => Object.keys(mock.runToolTransform().tools.find((tool) => tool.id === 'shell').input.fields);
+    const cleanup = await mod.default.setup(mock.ctx);
+
+    try {
+      expect(shellFields()).toEqual(['command', 'workdir']);
+      await runtime.syncBridge();
+      await vi.waitFor(() => expect(shellFields()).toEqual(['command', 'workdir', 'description']));
+      await runtime.cleanupBridge();
+      await vi.waitFor(() => expect(shellFields()).toEqual(['command', 'workdir']));
+
+      const event = { tool: 'shell', input: { command: 'ls', description: null } };
+      await beforeExecute(event);
+      expect(event.input).toEqual({ command: 'ls' });
+    } finally {
+      await cleanup?.();
+    }
+  });
+
   it('ignores a stale bridge file whose pid is dead', async () => {
     const dataDir = await createTempDir('oc-ext-dead-pid-');
     const runtime = createExternalPluginBridgeRuntime({
@@ -297,6 +335,124 @@ describe('external-plugin-bridge', () => {
       expect(result.removed).toEqual([]);
     } finally {
       await cleanup?.();
+    }
+  });
+
+  it('replaces a stale bridge and gives the plugin its tools while the skills are still being collected', async () => {
+    const dataDir = await createTempDir('oc-ext-early-write-');
+    const bridgePath = path.join(dataDir, EXTERNAL_BRIDGE_FILE_NAME);
+    const readBridgeFile = async () => JSON.parse(await fs.readFile(bridgePath, 'utf8'));
+    const skill = (id) => ({ id, name: id, path: `/skills/${id}.md`, content: `# ${id}` });
+    // This pid, held earlier by another process: nothing it advertised is ours.
+    await fs.writeFile(bridgePath, JSON.stringify({
+      version: 1, pid: process.pid, instance: 'linux:00000000-0000-0000-0000-000000000000:1',
+      url: 'http://127.0.0.1:1/old', token: 'old-token', tools: { control: true },
+      skills: [skill('former-owner')], commands: [{ name: 'former', description: 'former', template: 'former' }],
+    }));
+    let collection = Promise.withResolvers();
+    const runtime = createExternalPluginBridgeRuntime({
+      fsPromises: fs,
+      path,
+      dataDir,
+      readSettings: () => ({ agentControlToolEnabled: true }),
+      ensureCredentials: () => ({ url: 'http://127.0.0.1:41234/api/openchamber/agent-tool', token: 'live-token' }),
+      isExternalLocal: () => true,
+      collectSkillsAndCommands: () => collection.promise,
+    });
+    const pluginDir = await runtime.materializePlugin();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const mod = await import(`${path.join(pluginDir, 'index.js')}?t=${Date.now()}`);
+    const mock = createMockPluginContext();
+    const cleanup = await mod.default.setup(mock.ctx);
+    try {
+      expect(mock.runToolTransform().added).toEqual({});
+
+      const first = runtime.syncBridge();
+      await vi.waitFor(() => expect(mock.runToolTransform().added).toHaveProperty('openchamber'));
+      await vi.waitFor(() => expect(runtime.readActiveToken()).toBe('live-token'));
+      expect(runtime.isActive()).toBe(true);
+      expect(await readBridgeFile()).toMatchObject({ token: 'live-token', skills: [], commands: [] });
+      collection.resolve({ skills: [skill('first')], commands: [] });
+      await first;
+      expect((await readBridgeFile()).skills).toEqual([skill('first')]);
+
+      // A later sync keeps what this process advertised until the new set is in.
+      collection = Promise.withResolvers();
+      await fs.rm(bridgePath);
+      const second = runtime.syncBridge();
+      await vi.waitFor(async () => expect((await readBridgeFile()).skills).toEqual([skill('first')]));
+      collection.resolve({ skills: [skill('second')], commands: [] });
+      await second;
+      expect((await readBridgeFile()).skills).toEqual([skill('second')]);
+    } finally {
+      await cleanup?.();
+      warn.mockRestore();
+    }
+  });
+
+  it('stays active on the published connection when writing the collected skills fails', async () => {
+    const dataDir = await createTempDir('oc-ext-second-write-');
+    const bridgePath = path.join(dataDir, EXTERNAL_BRIDGE_FILE_NAME);
+    let bridgeWrites = 0;
+    const runtime = createExternalPluginBridgeRuntime({
+      fsPromises: {
+        ...fs,
+        rename: async (from, to) => {
+          if (to === bridgePath && (bridgeWrites += 1) === 2) throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' });
+          await fs.rename(from, to);
+        },
+      },
+      path,
+      dataDir,
+      readSettings: () => ({}),
+      ensureCredentials: () => ({ url: 'http://127.0.0.1:41234/api/openchamber/agent-tool', token: 'live-token' }),
+      isExternalLocal: () => true,
+      collectSkillsAndCommands: async () => ({ skills: [{ id: 's', name: 's', path: '/s.md', content: 's' }], commands: [] }),
+    });
+
+    await expect(runtime.syncBridge()).rejects.toThrow('no space left');
+    expect(JSON.parse(await fs.readFile(bridgePath, 'utf8'))).toMatchObject({ token: 'live-token', skills: [] });
+    expect(runtime.isActive()).toBe(true);
+    expect(runtime.readActiveToken()).toBe('live-token');
+  });
+
+  it('says why it is dormant at setup, and stays silent when the dormancy is deliberate', async () => {
+    const dataDir = await createTempDir('oc-ext-dormant-warn-');
+    const runtime = createExternalPluginBridgeRuntime({
+      fsPromises: fs,
+      path,
+      dataDir,
+      pid: 99999999,
+      readSettings: () => ({ agentControlToolEnabled: true }),
+      ensureCredentials: () => ({ url: 'http://127.0.0.1:41234/api/openchamber/agent-tool', token: 'tok' }),
+      isExternalLocal: () => true,
+    });
+    const pluginDir = await runtime.materializePlugin();
+    await runtime.syncBridge();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const mod = await import(`${path.join(pluginDir, 'index.js')}?t=${Date.now()}`);
+      const mock = createMockPluginContext([]);
+      const cleanup = await mod.default.setup(mock.ctx);
+      try {
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('plugin dormant at setup'));
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('dead pid'));
+      } finally {
+        await cleanup?.();
+      }
+      warn.mockClear();
+      process.env.OPENCHAMBER_AGENT_TOOL_URL = 'http://127.0.0.1:1/agent-tool';
+      const deliberate = await import(`${path.join(pluginDir, 'index.js')}?t=${Date.now() + 1}`);
+      const deliberateMock = createMockPluginContext([]);
+      const deliberateCleanup = await deliberate.default.setup(deliberateMock.ctx);
+      try {
+        expect(warn).not.toHaveBeenCalled();
+      } finally {
+        await deliberateCleanup?.();
+      }
+    } finally {
+      warn.mockRestore();
+      delete process.env.OPENCHAMBER_AGENT_TOOL_URL;
     }
   });
 
@@ -713,7 +869,7 @@ describe('external-plugin-bridge', () => {
     }
   });
 
-  it('hides openchamber_workflow_answer from ordinary sessions while allowing workflow schema sessions', async () => {
+  it('hides openchamber_workflow_answer from ordinary requests and compactions while allowing workflow schema sessions', async () => {
     const dataDir = await createTempDir('oc-ext-workflow-answer-');
     const runtime = createExternalPluginBridgeRuntime({
       fsPromises: fs,
@@ -730,29 +886,37 @@ describe('external-plugin-bridge', () => {
     const mock = createMockPluginContext();
     const cleanup = await mod.default.setup(mock.ctx);
     try {
-      const contextHook = mock.getRequestHook('context');
-      const ordinaryDraft = { sessionID: 'ses_ordinary', messages: [], tools: { openchamber_workflow_answer: { description: 'x' }, openchamber_workflow: { description: 'y' } } };
-      await contextHook(ordinaryDraft);
-      expect(ordinaryDraft.tools).not.toHaveProperty('openchamber_workflow_answer');
-      expect(ordinaryDraft.tools).toHaveProperty('openchamber_workflow');
+      for (const hookName of ['context', 'compaction', 'generate']) {
+        mock.setSessionPermissions([]);
+        mock.setSessionParentID(undefined);
+        const hook = mock.getRequestHook(hookName);
+        const ordinaryDraft = { sessionID: 'ses_ordinary', messages: [], tools: { openchamber_workflow_answer: { description: 'x' }, openchamber_workflow: { description: 'y' } } };
+        await hook(ordinaryDraft);
+        expect(ordinaryDraft.tools).not.toHaveProperty('openchamber_workflow_answer');
+        expect(ordinaryDraft.tools).toHaveProperty('openchamber_workflow');
 
-      mock.setSessionPermissions([{ action: 'openchamber_workflow_answer', resource: '*', effect: 'allow' }]);
-      const workflowDraft = { sessionID: 'ses_workflow', messages: [], tools: { openchamber_workflow_answer: { description: 'x' }, openchamber_report: { description: 'z' } } };
-      await contextHook(workflowDraft);
-      expect(workflowDraft.tools).toHaveProperty('openchamber_workflow_answer');
-      expect(workflowDraft.tools).not.toHaveProperty('openchamber_report');
+        mock.setSessionPermissions([{ action: 'openchamber_workflow_answer', resource: '*', effect: 'allow' }]);
+        const workflowDraft = { sessionID: 'ses_workflow', messages: [], tools: { openchamber_workflow_answer: { description: 'x' }, openchamber_report: { description: 'z' } } };
+        await hook(workflowDraft);
+        expect(workflowDraft.tools).toHaveProperty('openchamber_workflow_answer');
+        expect(workflowDraft.tools).not.toHaveProperty('openchamber_report');
 
-      // The report tool shows only in a session another agent runs.
-      mock.setSessionPermissions([{ action: 'openchamber_report', resource: '*', effect: 'allow' }]);
-      const childDraft = { sessionID: 'ses_child', messages: [], tools: { openchamber_report: { description: 'z' }, openchamber_workflow_answer: { description: 'x' } } };
-      await contextHook(childDraft);
-      expect(Object.keys(childDraft.tools)).toEqual(['openchamber_report']);
+        // The report tool shows only in a session another agent runs.
+        mock.setSessionPermissions([{ action: 'openchamber_report', resource: '*', effect: 'allow' }]);
+        const childDraft = { sessionID: 'ses_child', messages: [], tools: { openchamber_report: { description: 'z' }, openchamber_workflow_answer: { description: 'x' } } };
+        await hook(childDraft);
+        expect(Object.keys(childDraft.tools)).toEqual(['openchamber_report']);
 
-      // A subagent of that session inherits its allow rule but reports to it, not here.
-      mock.setSessionParentID('ses_child');
-      const subagentDraft = { sessionID: 'ses_sub', messages: [], tools: { openchamber_report: { description: 'z' } } };
-      await contextHook(subagentDraft);
-      expect(subagentDraft.tools).not.toHaveProperty('openchamber_report');
+        // A subagent of that session inherits its allow rule but reports to it, not here.
+        mock.setSessionParentID('ses_child');
+        const subagentDraft = { sessionID: 'ses_sub', messages: [], tools: { openchamber_report: { description: 'z' } } };
+        await hook(subagentDraft);
+        expect(subagentDraft.tools).not.toHaveProperty('openchamber_report');
+
+        const reviewDraft = { sessionID: 'ses_child', agent: 'build', messages: [], tools: { shell: { description: 's' }, review_read: { description: 'r' }, review_submit: { description: 'w' } } };
+        await hook(reviewDraft);
+        expect(Object.keys(reviewDraft.tools)).toEqual(['shell']);
+      }
     } finally {
       await cleanup?.();
     }

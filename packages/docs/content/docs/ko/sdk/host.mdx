@@ -31,7 +31,7 @@ const host = connectHost();
 | `surface` | 레일은 `panel`, 첨부 창은 `dialog`, 전체 화면은 `page`, 작업 상태 패널은 `status`, 파일의 파일 편집기는 `file`, 채팅의 UI 블록은 `block` |
 | `item` | 이 화면이 무엇 때문에 열렸는지, 또는 `null`. 사용자가 클릭한 첨부 항목(`attach`에 넘긴 것과 같은 필드, `data` 포함), 또는 선언한 작업에서 온 메시지(`kind: "message"`)나 세션(`kind: "session"`). `contributes.links`로 맡은 링크에서는 `kind: "link"`, 내 도구 카드의 열기 버튼에서는 `kind: "tool"`이 됩니다. [작업](/ko/sdk/#작업-명령-배지) 참고. |
 | `connection` | 여러분의 통합에 대한 `{ connected, account }` |
-| `settings` | `integration.settings`에 선언한 입력란의 값 |
+| `settings` | 공개 필드: `contributes.settings`, `integration.settings` |
 | `device` | `{ formFactor, pointer, insets, keyboard }`: `phone`, `tablet`, `desktop`; `coarse` 또는 `fine`; px 단위 안전 영역; 화면 키보드가 가리는 px. 회전이나 키보드처럼 값이 바뀌면 다시 보냅니다. 이전 호스트에는 없습니다. [휴대폰에서](/ko/sdk/#휴대폰에서)를 참고하세요. |
 
 액세스 토큰은 여기에도, `request` 결과에도 절대 나타나지 않습니다.
@@ -39,6 +39,8 @@ const host = connectHost();
 `ready.session`과 `onSession`에는 선택적 `context`, `tokens` 값도 포함됩니다. `context: { tokens, limit } | null`은 마지막 어시스턴트 단계 후의 컨텍스트 창 사용량이며, 모델 창 크기를 알 수 없으면 `limit`은 `null`입니다. 컨텍스트 압축 후에는 다음 측정된 응답까지 `null`입니다. `tokens: { prompt, output, reasoning, cacheRead, cacheWrite, cacheHitPercent } | null`은 세션의 누적 사용량입니다. `prompt`에는 캐시되지 않은 입력과 캐시 읽기 및 쓰기가 포함되며, 프롬프트 토큰이 없으면 `cacheHitPercent`는 `null`입니다. 측정 전에는 두 값 모두 `null`이며 이전 호스트에서는 생략됩니다. 변경 사항은 `onSession`으로 전달됩니다.
 
 `onDirectory`, `onSession`, `onSessionLifecycle`, `onConnection`, `onSettings`, `onItem`은 늦게 구독해도 최신 값을 다시 보내주고, 이후 값이 바뀔 때마다 계속 실행됩니다.
+
+`contributes.settings`를 선언하면 연동 없이 설정 → 확장 프로그램에 옵션을 표시할 수 있습니다. 각 섹션에는 `title`과 `fields`가 있고 각 필드에는 `id`, `label`, `type`이 있습니다. 유형은 `text`, `boolean` 또는 고정 `options`가 있는 `select`입니다. `onSettings`는 문자열을 반환합니다. `secret: true`로 표시한 텍스트는 서비스만 읽을 수 있습니다.
 
 `theme.tokens`에는 `primaryText`, `successText`, `warningText`, `errorText`, `infoText`가 포함됩니다. 이 필수 필드에는 호스트가 계산한 텍스트 색상이 들어 있습니다. 중립적인 배경과 UI 키트의 옅은 색상 컨트롤용이며, 진한 단색 배경용은 아닙니다. `applyHostReady`가 매 스냅샷에 이 값을 적용합니다. CSS 변수는 [UI 키트](/ko/sdk/ui/)를 참고하세요.
 
@@ -211,6 +213,20 @@ if (projectId) {
 
 OpenCode는 디렉터리마다 최근에 끝난 명령 25개의 출력만 보관합니다. 중지된 명령은 출력을 바로 잃습니다. OpenChamber가 본 적 없는 셸이나 OpenCode에 더 이상 없는 출력을 읽으면 `NOT_FOUND`입니다. 실행 중이 아닌 셸을 중지해도 마찬가지입니다. `shells` 권한이 승인되지 않았으면 `NOT_GRANTED`입니다.
 
+## 워크플로 실행
+
+`contributes.capabilities`에 `workflows`를 선언하고 사용자의 승인을 받습니다. 연결된 서버가 알고 있는 세션의 ID를 사용합니다. 예를 들어 `ready.session.id`를 사용할 수 있습니다. 페어링된 기기의 확장 프로그램에는 `UNSUPPORTED`가 반환됩니다.
+
+| 메서드 | 결과 |
+| --- | --- |
+| `listWorkflowRuns(sessionId, options?)` | 해당 세션의 실행을 최신 상태로 한 페이지 읽습니다. 기본값은 최신 100개입니다. 다음 페이지는 `runsOffset: 100`을 넘겨 읽습니다. 하위 세션의 실행은 따로 조회합니다. |
+| `onWorkflowRuns(sessionId, listener)` | 첫 페이지와 그 변경 사항을 전달합니다. await해서 구독 해제 함수를 받으세요. |
+| `openWorkflowRun(sessionId, runId)` | 현재 프로젝트의 목록에 있는 실행을 채팅 전환 없이 엽니다. 휴대폰에서는 워크플로 탭을 엽니다. Electron 미니 채팅에서는 `UNSUPPORTED`를 반환합니다. |
+
+`runsTotal`은 페이지를 나누기 전의 전체 실행 수입니다. 스냅샷이 준비되었고 보관된 모든 실행과 그 단계, 에이전트가 포함되며 잘린 단계 제목이 없을 때만 `complete`가 `true`입니다. 실행마다 단계와 에이전트가 각각 최대 100개 포함됩니다. 빠진 에이전트가 있는지 확인하려면 `agentsTotal`과 `agents.length`를 비교하세요. 이름, 설명, 단계 제목은 에이전트가 작성하며 각각 64자, 500자, 120자로 제한됩니다. 현재 단계와 각 에이전트의 단계에도 같은 제한이 적용됩니다. 각 에이전트 항목에는 `index`(0부터 시작), `phase`, `state`, `sessionId`, `startedAt`, `endedAt`이 포함됩니다. 에이전트 키와 레이블, 스크립트, 프롬프트, 로그, 결과, 답변은 공개되지 않습니다.
+
+스냅샷의 상태는 `loading`, `ready`, `error`, `unavailable` 중 하나입니다. `error`에서는 이전 실행이 유지됩니다. `unavailable` 스냅샷은 비어 있습니다. 세션이 사라지면 마지막으로 `unavailable` 스냅샷을 보내고 구독을 종료합니다. 상태, 필드, 오류 코드는 [워크플로 실행 참조 문서](https://github.com/openchamber/openchamber/blob/main/packages/sdk/WORKFLOW_RUNS.md)를 확인하세요.
+
 ## 프로젝트 지식
 
 `contributes.capabilities`에 `knowledge`를 선언하세요. 승인 대화 상자에는 "추가한 모든 프로젝트의 프로젝트 지식에서 개인 계획을 포함한 계획과 할 일을 보고 계획을 열 수 있습니다. 노트와 에이전트 메모리는 비공개로 유지됩니다. 내용은 변경할 수 없습니다."라고 표시됩니다. 프로젝트 ID는 `listProjects()`에서 가져오세요. 절대 파일 경로와 Chats의 지식 루트도 비공개로 유지됩니다.
@@ -368,7 +384,7 @@ await host.emit('deploy-finished', { id: 42 });
 
 `setInstructions`에는 `contributes.instructions`가 필요하며, 에이전트가 읽는 내용을 폴더 하나에, 또는 `null`을 주면 모든 곳에 추가합니다.
 
-`emit`은 `host.onServiceEvent`를 통해 열려 있는 프레임에 전달되므로 패널이 폴링을 멈출 수 있습니다. 다시 보내는 일은 없으므로 나중에 열린 프레임은 먼저 현재 상태를 읽습니다. `readSettings`는 `secret` 필드를 포함한 통합 설정을 서비스에 주고, `needsConfiguration`은 확장 카드에 메시지를 표시합니다.
+`emit`은 `host.onServiceEvent`를 통해 열려 있는 프레임에 전달되므로 패널이 폴링을 멈출 수 있습니다. 다시 보내는 일은 없으므로 나중에 열린 프레임은 먼저 현재 상태를 읽습니다. `readSettings`는 `secret` 필드를 포함한 확장 프로그램 및 통합 설정을 서비스에 주고, `needsConfiguration`은 확장 카드에 메시지를 표시합니다.
 
 ## 아무도 요청하지 않아도 실행하기
 

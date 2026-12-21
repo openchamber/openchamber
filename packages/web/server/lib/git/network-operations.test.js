@@ -9,9 +9,11 @@ import https from 'node:https';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fingerprintRemoteUrl } from '../source-control/url-redaction.js';
+import { directoryReachability } from '../directory-reachability/index.js';
 import { createHttpsCredentialReference, createSshCredentialReference } from './credential-resolver.js';
 import { createNetworkOperations, createTrustedDirectoriesConfig } from './network-operations.js';
 import { createGitNetworkOperationStore } from './network-operation-storage.js';
@@ -2392,6 +2394,134 @@ process.exit(safe ? 0 : 1);
     expect(checkout.options.cwd).toBe(childDirectory);
   });
 
+  it.each(['shared', 'sibling', 'offline sibling', 'failed reference', 'timed-out reference'])('hydrates independently of a %s store', async (kind) => {
+    const { parent: temporaryParent, directory, env, git } = await createLocalRepository();
+    const parent = await fs.realpath(temporaryParent);
+    const source = await createLocalRepository();
+    const gitlink = await source.git('rev-parse', 'HEAD');
+    await source.git('commit', '--allow-empty', '-m', 'newer remote tip');
+    const modulePath = 'vendor/alpha';
+    const endpoint = 'https://example.com/owner/alpha.git';
+    await fs.writeFile(path.join(directory, '.gitmodules'), `[submodule "alpha"]\n\tpath = ${modulePath}\n\turl = ${endpoint}\n`);
+    await git('add', '.gitmodules');
+    await git('update-index', '--add', '--cacheinfo', `160000,${gitlink},${modulePath}`);
+    await git('commit', '-m', 'pin older submodule commit');
+    const target = path.join(parent, 'target');
+    await git('worktree', 'add', '--detach', target);
+    const sibling = path.join(parent, 'sibling');
+    const shared = kind !== 'sibling' && kind !== 'offline sibling';
+    const store = shared ? path.join(directory, '.git', 'modules', 'alpha') : path.join(sibling, modulePath);
+    if (!shared) await git('worktree', 'add', '--detach', sibling);
+    await fs.mkdir(path.dirname(store), { recursive: true });
+    await git('clone', '--no-local', ...(shared ? ['--bare'] : []), source.directory, store);
+    const packetTrace = path.join(parent, 'packets');
+    let privateTip;
+    let missingTip;
+    if (kind === 'sibling') {
+      await git('-C', store, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+        'commit', '--no-gpg-sign', '--allow-empty', '-m', 'private sibling commit');
+      privateTip = await git('-C', store, 'rev-parse', 'HEAD');
+      await source.git('commit', '--allow-empty', '-m', 'only on remote');
+      missingTip = await source.git('rev-parse', 'HEAD');
+    }
+
+    const auditStore = { plan: vi.fn(async () => {}), start: vi.fn(async () => {}), finish: vi.fn(async () => {}) };
+    const clones = [];
+    const failedClone = createSpawn([{ code: 128, stderr: 'error: could not repack borrowed objects' }]);
+    const stalledClone = createSpawn([{ manual: true }]);
+    let stalledClosed = false;
+    let staging;
+    let timedOut;
+    const operations = createNetworkOperations({
+      runtimeIdentity: { id: 'fixture', platform: 'web' },
+      platform: kind === 'timed-out reference' ? 'darwin' : process.platform,
+      inheritedEnv: env,
+      auditStore,
+      validateGitTransportContext: vi.fn(),
+      credentialResolver: { resolve: vi.fn() },
+      validateGitAuxiliaryContext: async ({ rawEndpoint }) => ({
+        endpoint: rawEndpoint, endpointFingerprint: fingerprintRemoteUrl(rawEndpoint),
+        transportMode: 'anonymous', transportRevision: 'transport_one',
+      }),
+      spawnImpl: (binary, args, options) => {
+        const cloning = args.includes('clone');
+        const assisted = cloning && args.includes('--reference-if-able');
+        if (!cloning && !args.includes('ls-remote')) return spawn(binary, args, options);
+        if (cloning) clones.push({ args, auditStarts: auditStore.start.mock.calls.length });
+        if (assisted && kind === 'failed reference') return failedClone.spawnImpl(binary, args, options);
+        if (assisted && kind === 'timed-out reference') {
+          staging = args.at(-1);
+          fsSync.mkdirSync(path.join(staging, '.git'));
+          const child = stalledClone.spawnImpl(binary, args, options);
+          child.once('close', () => { stalledClosed = true; });
+          timedOut = Promise.resolve().then(() => vi.advanceTimersByTimeAsync(30_001));
+          return child;
+        }
+        if (cloning && kind === 'timed-out reference') {
+          expect(stalledClosed).toBe(true);
+          expect(fsSync.existsSync(staging)).toBe(false);
+        }
+        return spawn(binary, args.map((arg) => arg === endpoint ? pathToFileURL(source.directory).href : arg), {
+          ...options, env: { ...options.env, GIT_ALLOW_PROTOCOL: 'file', GIT_TRACE_PACKET: packetTrace },
+        });
+      },
+    });
+    const check = directoryReachability.check.bind(directoryReachability);
+    const reachability = vi.spyOn(directoryReachability, 'check').mockImplementation(
+      (root) => kind === 'offline sibling' && root === sibling ? Promise.resolve('unreachable') : check(root),
+    );
+    let result;
+    if (kind === 'timed-out reference') vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      result = await operations.hydrateBoundCheckout({
+        directory: target, parentRemoteName: 'publish', parentEndpoint: ENDPOINT,
+        repositoryAuthority: { repositoryId: 'repo_one', bindingRevision: 2, configRevision: 'config_one' },
+      });
+      await timedOut;
+    } finally {
+      vi.useRealTimers();
+      reachability.mockRestore();
+    }
+    expect(result, JSON.stringify(result)).toMatchObject({
+      status: 'succeeded', submodules: [{ path: modulePath, status: 'succeeded' }],
+    });
+    const retried = kind === 'failed reference' || kind === 'timed-out reference';
+    expect(clones).toHaveLength(retried ? 2 : 1);
+    if (kind === 'offline sibling') {
+      expect(clones[0].args).not.toContain('--reference-if-able');
+    } else {
+      const reference = clones[0].args[clones[0].args.indexOf('--reference-if-able') + 1];
+      expect(reference).toBeDefined();
+      await expect(fs.realpath(reference)).resolves.toBe(await fs.realpath(store));
+    }
+    if (retried) {
+      expect(clones[1].args).not.toContain('--reference-if-able');
+      expect(clones[1].auditStarts).toBe(clones[0].auditStarts + 1);
+    }
+    if (kind === 'sibling') {
+      const packets = await fs.readFile(packetTrace, 'utf8');
+      expect(packets).toContain(`want ${missingTip}`);
+      expect(packets).not.toContain(privateTip);
+    }
+    if (kind === 'shared') {
+      const packets = await fs.readFile(packetTrace, 'utf8');
+      expect(packets).not.toContain('> want ');
+    }
+
+    if (shared) {
+      await git('-C', store, 'update-ref', '-d', 'refs/heads/published');
+      await git('-C', store, 'gc', '--prune=now');
+      await expect(git('-C', store, 'cat-file', '-e', gitlink)).rejects.toThrow();
+    } else {
+      await git('worktree', 'remove', '--force', sibling);
+      await expect(fs.stat(store)).rejects.toMatchObject({ code: 'ENOENT' });
+    }
+    const child = path.join(target, modulePath);
+    await expect(git('-C', child, 'rev-parse', 'HEAD')).resolves.toBe(gitlink);
+    await expect(git('-C', child, 'fsck', '--full')).resolves.toBe('');
+    await expect(fs.stat(path.join(child, '.git', 'objects', 'info', 'alternates'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
   it('quarantines and removes an operation-created child after clone failure', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-submodule-cleanup-'));
     temporaryDirectories.push(root);
@@ -2926,6 +3056,218 @@ process.exit(safe ? 0 : 1);
       }));
       expect(lfsTransfers(setupValue.calls).map((call) => call.args.slice(call.args.indexOf(`lfs.url=${LFS_ENDPOINT}`) + 1)))
         .toEqual([['lfs', 'fetch', 'publish', 'HEAD'], ['-c', 'filter.lfs.clean=git-lfs clean -- %f', 'lfs', 'checkout']]);
+    });
+
+    it.each([
+      ['asks the SSH server for credentials only after a cloned submodule\'s LFS audit has started', false, ['audit-plan', 'audit-start', 'ssh', 'lfs-fetch'], 'succeeded'],
+      ['contacts neither the SSH server nor the LFS endpoint when a cloned submodule\'s LFS audit cannot be written', true, ['audit-plan'], 'failed'],
+    ])('%s', async (_name, auditFails, expected, status) => {
+      const root = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-submodule-ssh-lfs-'));
+      temporaryDirectories.push(root);
+      const gitlink = 'b'.repeat(40);
+      const events = [];
+      let listed = false;
+      const { service } = setup({
+        mode: 'system',
+        transport: 'ssh',
+        auditStore: {
+          plan: vi.fn(async (record) => {
+            if (!record.id.includes(':auxiliary:')) return { status: 'planned', record };
+            events.push('audit-plan');
+            if (auditFails) throw new Error('audit write failed');
+            return { status: 'planned', record };
+          }),
+          start: vi.fn(async (id) => { if (id.includes(':auxiliary:')) events.push('audit-start'); }),
+          finish: vi.fn(async () => {}),
+        },
+        validateGitAuxiliaryContext: vi.fn(async ({ rawEndpoint }) => ({
+          endpoint: rawEndpoint, endpointFingerprint: fingerprintRemoteUrl(rawEndpoint),
+          transportMode: 'system', transportRevision: 'transport_one',
+        })),
+        spawnResponder: ({ args, options }) => {
+          const command = args.join(' ');
+          const inRoot = options.cwd === root;
+          if (command.includes('git-lfs-authenticate')) { events.push('ssh'); return { code: 0, stdout: '{}' }; }
+          if (args.includes('lfs') && args.includes('fetch')) { events.push('lfs-fetch'); return { code: 0 }; }
+          if (command.includes('HEAD:.gitmodules')) return inRoot
+            ? { code: 0, stdout: 'submodule.alpha.path\nvendor/alpha\0submodule.alpha.url\n../alpha.git\0' } : { code: 1 };
+          if (command.includes('ls-tree -rz')) return { code: 0, stdout: inRoot ? `160000 commit ${gitlink}\tvendor/alpha\0` : '' };
+          if (command.includes('rev-parse --verify HEAD')) return { code: 0, stdout: gitlink };
+          if (args.includes('ls-files')) {
+            listed ||= !inRoot;
+            return { code: 0, stdout: inRoot ? '' : 'asset.bin\0' };
+          }
+          if (args.includes('check-attr')) return { code: 0, stdout: 'asset.bin\0filter\0lfs\0' };
+          if (args.includes('--batch-check')) return { code: 0, stdout: listed ? `${SHA} blob ${Buffer.byteLength(LFS_POINTER)}\n` : `${gitlink} commit 240\n` };
+          if (args.includes('--batch')) return { code: 0, stdout: `${SHA} blob ${Buffer.byteLength(LFS_POINTER)}\n${LFS_POINTER}\n` };
+          if (command.includes('lfs version')) return { code: 0, stdout: 'git-lfs/3.0' };
+          if (command.includes('config --includes')) return { code: 0, stdout: LFS_FILTER_CONFIG };
+          if (command.includes('HEAD:.lfsconfig')) return { code: 1 };
+          return { code: 0 };
+        },
+      });
+
+      const result = await service.hydrateBoundCheckout({
+        directory: root, parentRemoteName: 'publish',
+        repositoryAuthority: { repositoryId: 'repo_one', bindingRevision: 2, configRevision: 'config_one' },
+      });
+
+      expect(result, JSON.stringify(result)).toMatchObject({ status, lfs: expect.arrayContaining([expect.objectContaining({ path: 'vendor/alpha', status })]) });
+      expect(events).toEqual(expected);
+    });
+
+    const AUTHORIZED_ENDPOINT = 'https://lfs.example.test/owner/repository.git/info/lfs';
+    const hydrateOverSsh = async (skip, { href = AUTHORIZED_ENDPOINT, namedGrant = 'system', auditFails = false } = {}) => {
+      const { parent, directory, env, git } = await createLocalRepository();
+      try { await git('lfs', 'version'); } catch (error) {
+        if (error.code === 1 && error.stderr.includes("'lfs' is not a git command")) skip('git-lfs is not installed');
+        throw error;
+      }
+      const content = 'SSH authenticated LFS payload\n';
+      const oid = crypto.createHash('sha256').update(content).digest('hex');
+      const pointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${oid}\nsize ${content.length}\n`;
+      const sshParent = 'ssh://git@lfs.example.test:2222/owner/repository.git';
+      const token = 'Bearer ssh-lfs-session-token';
+      const key = path.join(parent, 'server.key');
+      const cert = path.join(parent, 'server.crt');
+      await execFileAsync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+        '-subj', '/CN=lfs.example.test', '-keyout', key, '-out', cert]);
+      const requests = [];
+      const audited = [];
+      const server = https.createServer({ key: await fs.readFile(key), cert: await fs.readFile(cert) }, (req, res) => {
+        const url = `https://${req.headers.host}${req.url}`;
+        requests.push({ url, authorization: req.headers.authorization });
+        if (req.headers.authorization !== token) {
+          res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Git LFS"' }).end();
+        } else if (req.method === 'POST' && url.endsWith('/objects/batch')) {
+          res.writeHead(200, { 'Content-Type': 'application/vnd.git-lfs+json' }).end(JSON.stringify({
+            transfer: 'basic',
+            objects: [{ oid, size: content.length, actions: { download: {
+              href: `https://lfs.example.test/objects/${oid}`, header: { Authorization: token },
+            } } }],
+          }));
+        } else if (req.url === `/objects/${oid}`) res.end(content);
+        else res.writeHead(404).end();
+      });
+      // Every host reaches this server, so a request to another endpoint would be recorded too.
+      const proxy = http.createServer((req, res) => {
+        requests.push({ url: req.url, authorization: req.headers.authorization });
+        res.writeHead(404).end();
+      });
+      proxy.on('connect', (_request, socket) => {
+        socket.on('error', () => {});
+        socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+        server.emit('connection', socket);
+      });
+      await new Promise((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+      try {
+        const sshLog = path.join(parent, 'ssh-args.json');
+        const sshScript = path.join(parent, 'fake-ssh.mjs');
+        await fs.writeFile(sshScript, [
+          'import fs from "node:fs";',
+          `fs.writeFileSync(${JSON.stringify(sshLog)}, JSON.stringify(process.argv.slice(2)));`,
+          `process.stdout.write(${JSON.stringify(JSON.stringify({ href, header: { Authorization: token } }))});`,
+        ].join('\n'));
+        Object.assign(env, {
+          GIT_CONFIG_GLOBAL: path.join(parent, 'global.gitconfig'), GIT_TERMINAL_PROMPT: '0', NO_PROXY: '', no_proxy: '',
+          GIT_SSH_COMMAND: `${JSON.stringify(process.execPath)} ${JSON.stringify(sshScript)}`,
+        });
+        await fs.writeFile(env.GIT_CONFIG_GLOBAL, `[http]\n\tproxy = http://127.0.0.1:${proxy.address().port}\n\tsslVerify = false\n[filter "lfs"]\n\tclean = git-lfs clean -- %f\n\tsmudge = git-lfs smudge -- %f\n\tprocess = git-lfs filter-process\n\trequired = true\n`);
+        await git('remote', 'add', 'publish', sshParent);
+        await fs.writeFile(path.join(directory, '.gitattributes'), '*.bin filter=lfs diff=lfs merge=lfs -text\n');
+        await fs.writeFile(path.join(directory, 'asset.bin'), pointer);
+        await git('add', '.');
+        await git('commit', '-m', 'LFS pointer');
+
+        const systemAuthority = (endpoint) => ({
+          endpoint, endpointFingerprint: fingerprintRemoteUrl(endpoint), transportMode: 'system', transportRevision: 'transport_one',
+        });
+        const result = await createNetworkOperations({
+          validateGitTransportContext: async () => systemAuthority(sshParent),
+          validateGitAuxiliaryContext: async ({ rawEndpoint }) => {
+            if (rawEndpoint === AUTHORIZED_ENDPOINT || namedGrant === 'system') return systemAuthority(rawEndpoint);
+            if (namedGrant) return { ...systemAuthority(rawEndpoint), transportMode: 'managed', credentialId: 'other-account' };
+            throw Object.assign(new Error('Missing grant'), { code: 'GIT_AUXILIARY_AUTHORIZATION_REQUIRED' });
+          },
+          auditStore: {
+            plan: async (record) => {
+              if (auditFails && record.id.includes(':auxiliary:')) throw new Error('audit write failed');
+              audited.push({ id: record.id, endpoints: record.target.auxiliaries.map((entry) => entry.endpointFingerprint) });
+              return { status: 'planned', record };
+            },
+            start: async (id) => { Object.assign(audited.find((record) => record.id === id), { requestsBefore: requests.length }); },
+            finish: async () => {},
+          },
+          credentialResolver: { resolve: vi.fn() },
+          inheritedEnv: env,
+          runtimeIdentity: { id: 'fixture', platform: 'web' },
+        }).hydrateBoundCheckout({
+          directory, parentRemoteName: 'publish',
+          repositoryAuthority: { repositoryId: 'repo_one', bindingRevision: 1, configRevision: 'config_one' },
+        });
+        return {
+          result, requests, audited, token, content, pointer, oid,
+          sshArgs: JSON.parse(await fs.readFile(sshLog, 'utf8')),
+          asset: await fs.readFile(path.join(directory, 'asset.bin'), 'utf8'),
+        };
+      } finally {
+        server.closeAllConnections();
+        await new Promise((resolve) => proxy.close(resolve));
+      }
+    };
+    it('hydrates an uncached object at the authorized endpoint with the credential the SSH server issues', async ({ skip }) => {
+      const { result, requests, token, content, oid, sshArgs, asset } = await hydrateOverSsh(skip);
+
+      expect(result, JSON.stringify({ result, requests })).toMatchObject({
+        status: 'succeeded', lfs: [{ path: '.', status: 'succeeded', endpoint: { displayUrl: AUTHORIZED_ENDPOINT } }],
+      });
+      expect(sshArgs).toEqual(['-p', '2222', 'git@lfs.example.test', 'git-lfs-authenticate /owner/repository.git download']);
+      expect(requests).toEqual([
+        { url: `${AUTHORIZED_ENDPOINT}/objects/batch`, authorization: token },
+        { url: `https://lfs.example.test/objects/${oid}`, authorization: token },
+      ]);
+      expect(asset).toBe(content);
+    });
+
+    it.for([
+      ['on another host, as github.com does', 'https://lfs.other.test/owner/repository', 'https://lfs.other.test/owner/repository'],
+      ['at another path of its own host, as bitbucket.org does', 'https://lfs.example.test/{}/{5b1c}/info/lfs', 'https://lfs.example.test/%7B%7D/%7B5b1c%7D/info/lfs'],
+    ])('authorizes and audits the endpoint the SSH server names %s before sending it the token', async ([, href, endpoint], { skip }) => {
+      const { result, requests, audited, token, content, oid, asset } = await hydrateOverSsh(skip, { href });
+
+      expect(result, JSON.stringify({ result, requests })).toMatchObject({ status: 'succeeded', lfs: [{ path: '.', status: 'succeeded' }] });
+      expect(audited).toEqual([
+        expect.objectContaining({ endpoints: [fingerprintRemoteUrl(AUTHORIZED_ENDPOINT)], requestsBefore: 0 }),
+        expect.objectContaining({ endpoints: [fingerprintRemoteUrl(endpoint)], requestsBefore: 0 }),
+      ]);
+      expect(requests).toEqual([
+        { url: `${endpoint}/objects/batch`, authorization: token },
+        { url: `https://lfs.example.test/objects/${oid}`, authorization: token },
+      ]);
+      expect(asset).toBe(content);
+    });
+
+    it.for([
+      ['that has no grant', { href: 'https://lfs.other.test/owner/repository', namedGrant: null }],
+      ['whose saved grant is another account', { href: 'https://lfs.other.test/owner/repository', namedGrant: 'managed' }],
+      ['over plain HTTP', { href: 'http://lfs.other.test/owner/repository' }],
+      ['over plain HTTP on its own host', { href: 'http://lfs.example.test/owner/repository.git/info/lfs' }],
+    ])('sends the token nowhere when the SSH server names an endpoint %s', async ([, options], { skip }) => {
+      const { result, requests, audited, token, pointer, asset } = await hydrateOverSsh(skip, options);
+
+      expect(result).toMatchObject({ status: 'failed', lfs: [{ path: '.', status: 'failed', endpoint: { displayUrl: AUTHORIZED_ENDPOINT } }] });
+      expect(audited).toHaveLength(1);
+      expect(requests.length).toBeGreaterThan(0);
+      expect(requests.filter(({ url, authorization }) => !url.startsWith(`${AUTHORIZED_ENDPOINT}/`) || authorization === token)).toEqual([]);
+      expect(asset).toBe(pointer);
+    });
+
+    it('sends nothing when the named endpoint cannot be audited', async ({ skip }) => {
+      const { result, requests, asset, pointer } = await hydrateOverSsh(skip, { href: 'https://lfs.other.test/owner/repository', auditFails: true });
+
+      expect(result).toMatchObject({ status: 'failed' });
+      expect(requests).toEqual([]);
+      expect(asset).toBe(pointer);
     });
 
     it('starts no transfer without an auxiliary grant', async () => {

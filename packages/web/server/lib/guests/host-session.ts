@@ -4,6 +4,7 @@ import { GuestOAuthError, toPublicGuestAuth } from './oauth.js';
 import type { IntegrationContribution } from '@openchamber/sdk';
 import type { TrackerRegistry } from '../trackers/tracker-contract.js';
 import type { GuestAuthEntry } from './auth-store.js';
+import type { GuestRecord } from './contracts.js';
 
 type Integration = IntegrationContribution | undefined;
 
@@ -17,8 +18,8 @@ const hostAccessOf = async (integration: Integration, trackers: TrackerRegistry 
   return tracker?.hostAccess ? { name: descriptor.name, access: tracker.hostAccess } : null;
 };
 
-export const toGuestAuthResponse = async (integration: Integration, stored: GuestAuthEntry | null, trackers: TrackerRegistry | null) => {
-  const published = toPublicGuestAuth(stored, integration);
+export const toGuestAuthResponse = async (integration: Integration, stored: GuestAuthEntry | null, trackers: TrackerRegistry | null, sections?: GuestRecord['settings']) => {
+  const published = toPublicGuestAuth(stored, integration, sections);
   const host = await hostAccessOf(integration, trackers);
   if (!host) {
     return published;

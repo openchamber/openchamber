@@ -61,6 +61,7 @@ test('a change request review takes comments on a file only when its name is rea
     localStorage: dom.localStorage,
     Element: dom.Element,
     Document: dom.Document,
+    ShadowRoot: dom.ShadowRoot,
     HTMLElement: dom.HTMLElement,
     HTMLButtonElement: dom.HTMLButtonElement,
     HTMLDivElement: dom.HTMLDivElement,

@@ -2,7 +2,8 @@ import { z } from 'zod';
 
 import type { ScheduledTask } from '../../projects/contracts.js';
 import { createPersonalLoopFiles } from '../../scheduled-tasks/personal-loop-files.js';
-import type { ApplyOp, Listing, MergeResult, SyncAdapter } from '../contracts.js';
+import type { ApplyOp, ItemBody, Listing, MergeResult } from '../contracts.js';
+import type { AccountSyncAdapter } from './index.js';
 import { applyEntries, entryId, entryResult, keyParts, knowledgeDefaults, listedScope, mergeRecords, portableProject, projectsFor, revision, snapshotItems, watchTogether, withRevision } from './knowledge-support.js';
 import { mergeLoop } from './loop-merge.js';
 import type { AccountSyncServices } from './services.js';
@@ -14,14 +15,19 @@ const taskSchema = z.strictObject({
   runInWorktree: z.literal(true).optional(), baseBranch: entryId.optional(),
 });
 const taskRecord = z.record(z.string(), z.json());
+const activationSchema = z.object({ enabled: z.boolean().default(false), runsOn: entryId.nullable().default(null) });
+const activationOf = (item: ItemBody | null) => item && activationSchema.parse(parseJsonItem(item, taskRecord));
 const scopeOf = (key: string) => keyParts(key)[0] ?? '';
 
 type Services = Pick<AccountSyncServices, 'projectConfigRuntime' | 'projectIdentityRuntime' | 'scheduledTasksRuntime' | 'homeDir' | 'deviceId'>;
 type PortableTask = Pick<ScheduledTask, 'id' | 'name' | 'schedule' | 'execution' | 'enabled' | 'runInWorktree' | 'baseBranch'> & { runsOn: string | null };
 
-export const createTasksSyncAdapter = ({ projectConfigRuntime: store, projectIdentityRuntime: identity, scheduledTasksRuntime: scheduler, homeDir, deviceId }: Services): SyncAdapter => {
+export const createTasksSyncAdapter = ({ projectConfigRuntime: store, projectIdentityRuntime: identity, scheduledTasksRuntime: scheduler, homeDir, deviceId }: Services, previousDeviceIds: string[] = []): AccountSyncAdapter => {
   const loops = createPersonalLoopFiles(homeDir, MAX_ITEM_BYTES);
-  store.configureTaskSyncDevice(deviceId);
+  store.configureTaskSyncDevice(deviceId, previousDeviceIds);
+  const ownDevices = new Set([...previousDeviceIds, deviceId]);
+  const pauseMayBeClaim = (baseOwner: string | null, pausedHere: boolean) => baseOwner === null || ownDevices.has(baseOwner) === pausedHere;
+  void scheduler.syncAllProjects().catch((error) => console.warn('[account-sync] tasks were not refreshed for this device:', error instanceof Error ? error.message : error));
   const itemOf = (task: ScheduledTask) => {
     const definition: PortableTask = {
       id: task.id, name: task.name, schedule: task.schedule, execution: task.execution,
@@ -80,7 +86,8 @@ export const createTasksSyncAdapter = ({ projectConfigRuntime: store, projectIde
     if (result === 'applied') await scheduler.syncAllProjects();
     return entryResult(op, result);
   };
-  const adapter: SyncAdapter = {
+  const adapter: AccountSyncAdapter = {
+    release: () => store.configureTaskSyncDevice(null),
     ...knowledgeDefaults, namespace: 'tasks', upload: { mode: 'debounce', ms: 5000 }, scopeOf,
     merge(input): MergeResult {
       if (scopeOf(input.key) !== 'loops') {
@@ -90,7 +97,10 @@ export const createTasksSyncAdapter = ({ projectConfigRuntime: store, projectIde
         });
         if (!merged) return { type: 'take-remote' };
         const { activation, ...definition } = merged;
-        const owner = z.object({ enabled: z.boolean(), runsOn: entryId.nullable() }).parse(activation);
+        const [before, here, there] = [input.base, input.local.item, input.remote.item].map(activationOf);
+        const onlyOneEnabled = before?.enabled === false && here && there && here.enabled !== there.enabled;
+        const keepEnabled = onlyOneEnabled && pauseMayBeClaim(before.runsOn, there.enabled);
+        const owner = keepEnabled ? (here.enabled ? here : there) : activationSchema.parse(activation);
         return { type: 'merged', item: jsonItem({ ...definition, ...owner }) };
       }
       return mergeLoop(input);

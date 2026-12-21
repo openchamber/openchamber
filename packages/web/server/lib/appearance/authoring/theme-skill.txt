@@ -19,7 +19,7 @@ The folder is on the machine that runs the OpenChamber server. Create it if it i
 1. **Ask.** If the request does not say the look, ask in one question: the mood or a reference (a palette, an editor theme, a picture), and dark or light. A light and a dark version are two files.
 2. **Write the file.** Start from the example below. Give it a new `metadata.id` (lowercase, dashes) and a `name`, and name the file `<id>.json`. Write it whole each time: a half-written file keeps the last good version on screen. Never edit or delete theme files you did not write unless the user asks.
 3. **Tell the user how to turn it on.** Settings, Appearance, then the dark or light theme dropdown that matches `metadata.variant`. Once it is selected, later saves apply live.
-4. **Tune.** Colors first. Then, only where the look asks for it: `background`, `corners`, `parts`, `states` and `fontFiles`, described below. There is no CSS: a theme is values, and the lists below are everything OpenChamber accepts.
+4. **Tune.** Colors first. Then, only where the look asks for it: `background`, `corners`, `windowTint`, `parts`, `states` and `fontFiles`, described below. There is no CSS: a theme is values, and the lists below are everything OpenChamber accepts.
 
 ## Example
 
@@ -75,15 +75,16 @@ Replacing the image file updates open windows. Remove `image` and the file to dr
 
 `corners` scales every corner: `0` square, `1` the app's own, `2` twice as round.
 
+`windowTint` sets the shared color behind the header, sidebar, icon rail and panel gaps. Use `"windowTint": "#18406080"` for blue at 50% opacity over native blur or the solid window background. The last byte is opacity (`00` clear, `ff` opaque). Omit it for automatic tinting. A state can override it. Leave individual part backgrounds unset where the tint should show.
+
 ## Parts
 
 `parts` sets options on parts of the app; every option is optional. An edge is `{ "color": "...", "width": 1 }` (width 0 to 4 pixels). A shadow is `{ "color": "...", "x": 0, "y": 0, "blur": 0, "spread": 0 }` in pixels (`x`, `y` -32 to 32, `blur` 0 to 64, `spread` -16 to 16).
 
 - `header`: `background`, the bar above the chat. Without it the bar shows the background.
-- `iconRail`: `background`, the column of panel icons at the window's edge.
-- `sidebar`: `background`; `edge` on the side facing the chat.
+- `sidebar`: `background`.
 - `chat`: `background`, the chat column behind the messages and the composer.
-- `contextPanel`: `background`, a side or bottom panel.
+- `contextPanel`: `background`, the open side or bottom card. The gaps around it use `windowTint`.
 - `workStatus`: `background`, the work status panel beside the chat.
 - `userMessage`: `background`, `foreground`, `border`, `accentEdge` (a stronger edge where the text starts), `corners`: `round` or `square`.
 - `composer`: `background`, `border`, `shadow`; `focusBorderColor` and `focusShadow` while the user types.
@@ -95,7 +96,7 @@ Keep what floats over the scrolling chat opaque (the composer, the work status p
 
 ## States
 
-`states` changes the theme while something holds. Each state takes `colors` (any color role except `syntax`, merged over the theme's own), `background` (`dim`, `dimColor`, `pattern`) and `parts`, all optional.
+`states` changes the theme while something holds. Each state takes `colors` (any color role except `syntax`, merged over the theme's own), `background` (`dim`, `dimColor`, `pattern`), `windowTint` and `parts`, all optional.
 
 - `activity`: the open session. `busy` while the agent works, `waiting` while a permission or a question waits on the user, `failed` after a run that ended in an error, `idle` otherwise.
 - `agent`: the agent the composer has selected, by name, such as `build` or `plan`.

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fetchOpenCodeGoUsage, isOpenCodeGoKeyRefusal, isOpenCodeGoUnsubscribed, OPENCODE_GO_KEY_EXPIRED, type OpenCodeGoApiKeyCredential, type OpenCodeGoConsoleCredential } from './opencodeGoQuota';
 import { fetchOpenCodeZenUsage, type OpenCodeZenCredential } from '../../web/server/lib/quota/providers/opencode-zen.js';
+import { asKimiPayload, kimiUsageWindows } from '../../web/server/lib/quota/providers/kimi-windows.js';
 import { fetchMistralUsage } from '../../web/server/lib/quota/providers/mistral-billing.js';
 import { deleteLegacyOllamaCloudCredential, deleteLegacyOpenCodeGoCredential, readCredential } from './quotaCredentials';
 import { readOpenCodeCredentials } from './opencodeAuth';
@@ -18,6 +19,8 @@ import { codexAccessToken, codexCredentialEntry } from '../../web/server/lib/quo
 import { codexStoredLabel, codexUsageWindows } from '../../web/server/lib/quota/providers/codex-usage.js';
 import { isUsageTimeout, requestCodexUsage, requestUsageWithDeadline, type UsageResponse } from './usageRequest';
 import { fetchCursorSummaryWindow } from '../../web/server/lib/quota/providers/cursor-summary.js';
+import { CLAUDE_ACCESS_EXPIRED_ERROR, CLAUDE_HOME_UNREADABLE_ERROR, CLAUDE_SESSION_EXPIRED_ERROR, claudeAccessState, claudeAccountSource, claudeLoginExpiry, isClaudeConnected, type ClaudeCredential } from '../../web/server/lib/quota/providers/claude/auth.js';
+import { findClaudeLogin } from './claudeLogin';
 
 type AuthEntry = Record<string, unknown> | string;
 type AuthFile = Record<string, AuthEntry>;
@@ -246,7 +249,8 @@ type ProviderResult = {
   error?: string;
   planLabel?: string | null;
   accountLabel?: string | null;
-  accountSource?: 'codex-cli';
+  accountSource?: 'codex-cli' | 'claude-code' | 'claude-env';
+  loginExpired?: 'claude-code' | 'opencode';
 };
 
 const XAI_USAGE_ENDPOINT = 'https://grok.com/grok_api_v2.GrokBuildBilling/GetGrokCreditsConfig';
@@ -409,7 +413,7 @@ const buildResult = (data: {
   error?: string;
   planLabel?: string | null;
   accountLabel?: string | null;
-  accountSource?: 'codex-cli';
+  accountSource?: ProviderResult['accountSource'];
 }): ProviderResult => {
   const result: ProviderResult = {
     providerId: data.providerId,
@@ -674,22 +678,6 @@ const formatMoney = (value: number | null) => {
   return value.toFixed(2);
 };
 
-const durationToLabel = (duration?: number, unit?: string) => {
-  if (!duration || !unit) return 'limit';
-  if (unit === 'TIME_UNIT_MINUTE') return `${duration}m`;
-  if (unit === 'TIME_UNIT_HOUR') return `${duration}h`;
-  if (unit === 'TIME_UNIT_DAY') return `${duration}d`;
-  return 'limit';
-};
-
-const durationToSeconds = (duration?: number, unit?: string) => {
-  if (!duration || !unit) return null;
-  if (unit === 'TIME_UNIT_MINUTE') return duration * 60;
-  if (unit === 'TIME_UNIT_HOUR') return duration * 3600;
-  if (unit === 'TIME_UNIT_DAY') return duration * 86400;
-  return null;
-};
-
 const KIMI_AUTH_ALIASES = ['kimi-code-plan-cn', 'kimi-for-coding', 'kimi', 'kimi-code-plan-global'];
 
 const collectKimiApiKeys = (auth: AuthFile): { apiKey: string; endpoint: string }[] => {
@@ -723,8 +711,8 @@ export const listConfiguredQuotaProviders = async () => {
     configured.add('ollama-cloud');
   }
 
-  const anthropicAuth = normalizeAuthEntry(getAuthEntry(auth, ['anthropic', 'claude']));
-  if (anthropicAuth && ((anthropicAuth as Record<string, unknown>).access || (anthropicAuth as Record<string, unknown>).token)) {
+  const claudeLogin = findClaudeLogin(auth);
+  if (isClaudeConnected(auth) && (claudeLogin.context.configDir || claudeLogin.credential)) {
     configured.add('claude');
   }
 
@@ -889,7 +877,7 @@ const fetchCodexQuota = async (): Promise<ProviderResult> => {
 const CLAUDE_DEFAULT_COOLDOWN_MS = 5 * 60 * 1000;
 const CLAUDE_MAX_COOLDOWN_MS = 60 * 60 * 1000;
 let claudeCredentialFingerprint: string | null = null;
-let claudeCachedUsage: ProviderUsage | null = null;
+let claudeCachedUsage: { usage: ProviderUsage; fetchedAt: number } | null = null;
 let claudeCooldownUntil = 0;
 
 const claudeCooldownFromResponse = (response: UsageResponse): number => {
@@ -907,16 +895,9 @@ const claudeCooldownFromResponse = (response: UsageResponse): number => {
   return CLAUDE_DEFAULT_COOLDOWN_MS;
 };
 
-const buildClaudeRateLimitResult = (accountLabel: string | null): ProviderResult => (
+const buildClaudeRateLimitResult = (accountLabel: string | null, credential: ClaudeCredential): ProviderResult => (
   claudeCachedUsage
-    ? buildResult({
-        providerId: 'claude',
-        providerName: 'Claude',
-        ok: true,
-        configured: true,
-        usage: claudeCachedUsage,
-        accountLabel,
-      })
+    ? { ...buildResult({ providerId: 'claude', providerName: 'Claude', ok: true, configured: true, accountLabel, ...claudeAccountSource(credential) }), ...claudeCachedUsage }
     : buildResult({
         providerId: 'claude',
         providerName: 'Claude',
@@ -993,13 +974,13 @@ const buildClaudeUsage = (payload: Record<string, unknown>): ProviderUsage => {
   return Object.keys(models).length ? { windows, models } : { windows };
 };
 
+const claudeFailure = (error: string): ProviderResult => buildResult({ providerId: 'claude', providerName: 'Claude', ok: false, configured: true, error });
+
 const fetchClaudeQuota = async (): Promise<ProviderResult> => {
   const auth = await readOpenCodeCredentials();
-  const entry = normalizeAuthEntry(getAuthEntry(auth, ['anthropic', 'claude'])) as Record<string, unknown> | null;
-  const accessToken = (entry?.access as string | undefined) ?? (entry?.token as string | undefined);
-  const accountLabel = asNonEmptyString(entry?.label);
-
-  if (!accessToken) {
+  const { credential, context } = findClaudeLogin(auth);
+  if (!credential) {
+    if (isClaudeConnected(auth) && context.configDir) return claudeFailure(CLAUDE_HOME_UNREADABLE_ERROR);
     return buildResult({
       providerId: 'claude',
       providerName: 'Claude',
@@ -1008,25 +989,21 @@ const fetchClaudeQuota = async (): Promise<ProviderResult> => {
       error: 'Not configured',
     });
   }
+  const { accessToken } = credential;
+  const accountLabel = credential.accountLabel ?? null;
 
-  const refreshToken = typeof entry?.refresh === 'string' ? entry.refresh : '';
-  const fingerprint = `${accessToken}\0${refreshToken}`;
+  const fingerprint = `${accessToken}\0${credential.refreshToken ?? ''}`;
   if (claudeCredentialFingerprint !== fingerprint) {
     claudeCredentialFingerprint = fingerprint;
     claudeCachedUsage = null;
     claudeCooldownUntil = 0;
   }
-  const expiresAt = normalizeTimestamp(entry?.expires);
-  if (expiresAt !== null && expiresAt > 0 && expiresAt <= Date.now()) {
-    return buildResult({
-      providerId: 'claude',
-      providerName: 'Claude',
-      ok: false,
-      configured: true,
-      error: 'Claude session expired. Open Claude Code to sign in again.',
-    });
+  const access = claudeAccessState(credential);
+  if (access === 'renewable') {
+    return { ...buildResult({ providerId: 'claude', providerName: 'Claude', ok: false, configured: true, error: CLAUDE_ACCESS_EXPIRED_ERROR, accountLabel, ...claudeAccountSource(credential) }), ...claudeCachedUsage };
   }
-  if (Date.now() < claudeCooldownUntil) return buildClaudeRateLimitResult(accountLabel);
+  if (access === 'login-expired') return { ...claudeFailure(CLAUDE_SESSION_EXPIRED_ERROR), ...claudeLoginExpiry(credential, context) };
+  if (Date.now() < claudeCooldownUntil) return buildClaudeRateLimitResult(accountLabel, credential);
 
   try {
     const response = await requestUsageWithDeadline('https://api.anthropic.com/api/oauth/usage', {
@@ -1039,18 +1016,10 @@ const fetchClaudeQuota = async (): Promise<ProviderResult> => {
 
     if (response.status === 429) {
       claudeCooldownUntil = Date.now() + claudeCooldownFromResponse(response);
-      return buildClaudeRateLimitResult(accountLabel);
+      return buildClaudeRateLimitResult(accountLabel, credential);
     }
 
-    if (response.status === 401) {
-      return buildResult({
-        providerId: 'claude',
-        providerName: 'Claude',
-        ok: false,
-        configured: true,
-        error: 'Claude session expired. Open Claude Code to sign in again.',
-      });
-    }
+    if (response.status === 401) return { ...claudeFailure(CLAUDE_SESSION_EXPIRED_ERROR), ...claudeLoginExpiry(credential, context) };
 
     if (response.status === 403) {
       return buildResult({
@@ -1074,15 +1043,9 @@ const fetchClaudeQuota = async (): Promise<ProviderResult> => {
 
     const payload = await response.json() as Record<string, unknown>;
     const usage = buildClaudeUsage(payload);
-    claudeCachedUsage = usage;
-    return buildResult({
-      providerId: 'claude',
-      providerName: 'Claude',
-      ok: true,
-      configured: true,
-      usage,
-      accountLabel,
-    });
+    const result = buildResult({ providerId: 'claude', providerName: 'Claude', ok: true, configured: true, usage, accountLabel, ...claudeAccountSource(credential) });
+    claudeCachedUsage = { usage, fetchedAt: result.fetchedAt };
+    return result;
   } catch (error) {
     const timedOut = isUsageTimeout(error);
     return buildResult({
@@ -1337,81 +1300,6 @@ const fetchCopilotAddonQuota = async (): Promise<ProviderResult> => {
   }
 };
 
-const computeKimiUsedPercent = (
-  total: number | null,
-  used: number | null,
-  remaining: number | null,
-): number | null => {
-  if (!total) return null;
-  if (used !== null) {
-    return Math.max(0, Math.min(100, (used / total) * 100));
-  }
-  if (remaining !== null) {
-    return Math.max(0, Math.min(100, 100 - (remaining / total) * 100));
-  }
-  return null;
-};
-
-type KimiRatioWindow = { key: string; label: string; windowSeconds: number | null };
-
-const KIMI_RATIO_WINDOWS: KimiRatioWindow[] = [
-  { key: 'limit_5h', label: '5h', windowSeconds: 5 * 60 * 60 },
-  { key: 'limit_7d', label: 'weekly', windowSeconds: 7 * 24 * 60 * 60 },
-  { key: 'limit_month_total', label: 'monthly', windowSeconds: null },
-];
-
-const toKimiRatioPercent = (entry: Record<string, unknown> | null): number | null => {
-  const ratio = toNumber(entry?.used_ratio);
-  return ratio === null ? null : Math.max(0, Math.min(100, ratio * 100));
-};
-
-const kimiRatioWindows = (usages: Record<string, unknown>) => {
-  const windows: Record<string, UsageWindow> = {};
-  for (const { key, label, windowSeconds } of KIMI_RATIO_WINDOWS) {
-    const entry = asObject(usages[key]);
-    if (!entry) continue;
-    const usedPercent = toKimiRatioPercent(entry);
-    if (usedPercent === null) continue;
-    windows[label] = toUsageWindow({
-      usedPercent,
-      windowSeconds,
-      resetAt: toTimestamp(entry.reset_time),
-    });
-  }
-  return windows;
-};
-
-const kimiLegacyWindows = (payload: Record<string, unknown> | null) => {
-  const windows: Record<string, UsageWindow> = {};
-  const usage = asObject(payload?.usage);
-  if (usage) {
-    windows.weekly = toUsageWindow({
-      usedPercent: computeKimiUsedPercent(toNumber(usage.limit), toNumber(usage.used), toNumber(usage.remaining)),
-      windowSeconds: null,
-      resetAt: toTimestamp(usage.resetTime),
-    });
-  }
-
-  const rawLimits = payload?.limits;
-  const limits = Array.isArray(rawLimits) ? rawLimits : [];
-  for (const raw of limits) {
-    const limit = asObject(raw);
-    const window = asObject(limit?.window);
-    const detail = asObject(limit?.detail);
-    const duration = toNumber(window?.duration) ?? undefined;
-    const timeUnit = asNonEmptyString(window?.timeUnit) ?? undefined;
-    const rawLabel = durationToLabel(duration, timeUnit);
-    const windowSeconds = durationToSeconds(duration, timeUnit);
-    const label = windowSeconds === 5 * 60 * 60 ? `Rate Limit (${rawLabel})` : rawLabel;
-    windows[label] = toUsageWindow({
-      usedPercent: computeKimiUsedPercent(toNumber(detail?.limit), toNumber(detail?.used), toNumber(detail?.remaining)),
-      windowSeconds,
-      resetAt: toTimestamp(detail?.resetTime),
-    });
-  }
-  return windows;
-};
-
 type KimiQuotaDependencies = {
   readAuth?: () => AuthFile | Promise<AuthFile>;
   fetchImpl?: (url: string, options: RequestInit) => Promise<Response>;
@@ -1493,9 +1381,7 @@ export const fetchKimiQuota = async ({ readAuth = readOpenCodeCredentials, fetch
       });
 
       if (response.ok) {
-        const payload = asObject(await response.json());
-        const usages = asObject(payload?.usages);
-        const windows = usages ? kimiRatioWindows(usages) : kimiLegacyWindows(payload);
+        const windows = kimiUsageWindows(asKimiPayload(await response.json()));
 
         return buildResult({
           providerId: 'kimi-for-coding',

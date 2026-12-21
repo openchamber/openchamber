@@ -45,12 +45,17 @@ import type { GalleryItem } from './imagePreviewSource';
 import { exceedsPreviewLimits } from './imagePreviewSource';
 import type { ToolPopupContent } from './types';
 import type { ImagePreviewGallery, ImageSize } from './useImagePreviewGallery';
+import { ImageAnnotationCanvas } from './ImageAnnotationCanvas';
+import { AnnotationConfirmation, AnnotationDock, AnnotationToggle } from './ImageAnnotationTools';
+import { canExportPicture } from './imageAnnotationExport';
+import type { Annotation } from './useImageAnnotation';
 import { ViewerImage } from './ViewerImage';
 
 type ImagePreviewProps = ToolPreviewLifecycle & {
     popup: ToolPopupContent;
-    onOpenChange: (open: boolean) => void;
     gallery: ImagePreviewGallery;
+    editor: Annotation;
+    onOpenChange: (open: boolean) => void;
 };
 
 const BAR_HEIGHT = 56;
@@ -58,7 +63,7 @@ const CHECKER_SQUARE = 12;
 const PAGE_GAP = 24;
 const SR_ONLY = 'sr-only';
 const EDGE_RESISTANCE = 0.3;
-const CONTROL_SELECTOR = 'button, a, input, textarea, [data-image-strip]';
+const CONTROL_SELECTOR = 'button, a, input, textarea, [data-image-strip], [data-image-annotator-ui]';
 
 type PhoneDrag = { kind: 'undecided' | 'page' | 'dismiss' | 'pan'; base: ImageView };
 
@@ -89,7 +94,7 @@ const NeighbourPage: React.FC<{
     </div>
 );
 
-export const ImagePreviewPhone: React.FC<ImagePreviewProps> = ({ popup, onOpenChange, onOpenChangeComplete, returnFocus, gallery }) => {
+export const ImagePreviewPhone: React.FC<ImagePreviewProps> = ({ popup, editor, onOpenChange, onOpenChangeComplete, returnFocus, gallery }) => {
     const { t, direction } = useI18n();
     const { items, index, current, select, view, setView, sizeOf, recordSize, bytesOf, bytesFailed, requestBytes, retryBytes, bytesTooLarge, download, share, shareSheetOpen } = gallery;
     const natural = sizeOf(current.url);
@@ -114,6 +119,7 @@ export const ImagePreviewPhone: React.FC<ImagePreviewProps> = ({ popup, onOpenCh
     const failed = failedKey === loadKey || bytesFailed(index);
     const [tooLargeKey, setTooLargeKey] = React.useState<string | null>(null);
     const tooLarge = tooLargeKey === loadKey || bytesTooLarge(index) || exceedsPreviewLimits(currentBytes);
+    const canAnnotate = natural !== null && !failed && !tooLarge && canExportPicture(current, currentBytes);
     const afterOpen = useShownAfterFrame(popup.open);
     const rtl = direction === 'rtl';
 
@@ -122,7 +128,7 @@ export const ImagePreviewPhone: React.FC<ImagePreviewProps> = ({ popup, onOpenCh
     const insetsFor = (hidden: boolean): Insets => ({
         top: hidden ? 0 : headerHeight,
         right: 0,
-        bottom: hidden || !hasMultipleImages ? 0 : bottomBarHeight,
+        bottom: hidden || (!hasMultipleImages && !editor.active) ? 0 : bottomBarHeight,
         left: 0,
     });
 
@@ -186,18 +192,21 @@ export const ImagePreviewPhone: React.FC<ImagePreviewProps> = ({ popup, onOpenCh
     const stepTo = (delta: number) => {
         const state = liveRef.current;
         const next = stepIndex(state.index, delta, state.count);
-        if (next === null) return;
-        select(next);
+        if (next === null || next === state.index) return;
+        editor.guard(() => {
+            select(next);
+        });
     };
 
-    const close = React.useCallback(() => onOpenChange(false), [onOpenChange]);
+    const close = editor.requestClose;
     const stepBack = (): boolean => {
+        if (editor.escape()) return true;
         if (liveRef.current.view === null) return false;
         commit(null);
         setChromeHidden(false);
         return true;
     };
-    usePreviewDismissLayer(popup.open, onOpenChange, stepBack);
+    usePreviewDismissLayer(popup.open, close, stepBack, onOpenChange);
 
     const focalOf = (client: Point): Point => {
         const element = frameElementRef.current;
@@ -252,6 +261,7 @@ export const ImagePreviewPhone: React.FC<ImagePreviewProps> = ({ popup, onOpenCh
             commit(stage.view);
         },
         pinchStart: (at) => {
+            editor.cancelStroke.current?.();
             if (!liveRef.current.natural) return;
             gestureRef.current.drag = null;
             gestureRef.current.pinch = { base: startFrom(), focal: focalOf(at) };
@@ -273,6 +283,7 @@ export const ImagePreviewPhone: React.FC<ImagePreviewProps> = ({ popup, onOpenCh
             commit(isAtFit(settled.scale, liveRef.current.fit) ? null : settled, true);
         },
         dragStart: (_from, _pointer, afterPinch) => {
+            if (editor.active) return false;
             if (afterPinch && liveRef.current.view === null) return false;
             gestureRef.current.drag = { kind: 'undecided', base: startFrom() };
             return true;
@@ -312,7 +323,10 @@ export const ImagePreviewPhone: React.FC<ImagePreviewProps> = ({ popup, onOpenCh
                 const outcome = cancelled ? 'return' : releaseDrag('page', delta, velocity, state.frame, rtl
                     ? { previous: neighbourExists(true), next: neighbourExists(false) }
                     : { previous: neighbourExists(false), next: neighbourExists(true) });
-                if (outcome === 'next' || outcome === 'previous') pageTo(towardNext, shifted);
+                if (editor.dirty && (outcome === 'next' || outcome === 'previous')) {
+                    placeShift(pagesRef.current, { x: 0, y: 0 });
+                    stepTo(towardNext ? 1 : -1);
+                } else if (outcome === 'next' || outcome === 'previous') pageTo(towardNext, shifted);
                 else void settleShift(pagesRef.current, { x: shifted, y: 0 }, { x: 0, y: 0 });
                 return;
             }
@@ -320,13 +334,14 @@ export const ImagePreviewPhone: React.FC<ImagePreviewProps> = ({ popup, onOpenCh
                 const pull = Math.max(0, delta.y);
                 if (!cancelled && releaseDrag('dismiss', delta, velocity, state.frame, { previous: false, next: false }) === 'dismiss') {
                     close();
-                    return;
+                    if (!editor.dirty) return;
                 }
                 void stage.settle(drag.base);
                 void settleShift(backdropRef.current, { x: 0, y: 0, opacity: 1 - dismissProgress(pull, state.frame.height) }, { x: 0, y: 0, opacity: 1 });
             }
         },
         tap: () => {
+            if (editor.active) return;
             const state = liveRef.current;
             const nextHidden = !chromeHidden;
             const nextInsets = insetsFor(nextHidden);
@@ -343,6 +358,7 @@ export const ImagePreviewPhone: React.FC<ImagePreviewProps> = ({ popup, onOpenCh
             setChromeHidden(nextHidden);
         },
         doubleTap: (at) => {
+            if (editor.active) return;
             const state = liveRef.current;
             if (!state.natural || !state.frame) return;
             const base = startFrom();
@@ -358,12 +374,12 @@ export const ImagePreviewPhone: React.FC<ImagePreviewProps> = ({ popup, onOpenCh
     const rootRef = React.useCallback((node: HTMLDivElement | null) => {
         if (!node) return undefined;
         const detachInput = inputRef(node);
-        const unregister = registerCloseTabTarget(() => onOpenChange(false), { current: node }, 2);
+        const unregister = registerCloseTabTarget(close, { current: node }, 2);
         return () => {
             detachInput?.();
             unregister();
         };
-    }, [inputRef, onOpenChange]);
+    }, [inputRef, close]);
 
     const onLoad = (image: HTMLImageElement) => {
         const size = { width: image.naturalWidth, height: image.naturalHeight };
@@ -397,10 +413,12 @@ export const ImagePreviewPhone: React.FC<ImagePreviewProps> = ({ popup, onOpenCh
             <DialogContent
                 aria-label={title}
                 showCloseButton={false}
+                onKeyUp={event => { if (event.key === ' ') editor.space.current = false; }}
+                onKeyDown={editor.keyDown}
                 fullWindow
                 layerClassName="items-start p-0 z-[70]"
                 backdropProps={{ className: 'z-[70] bg-transparent backdrop-blur-none' }}
-                finalFocus={returnFocus ? { current: returnFocus } : undefined}
+                finalFocus={() => editor.finalFocus(returnFocus)}
                 className="oc-side-safe-area h-full w-full max-h-none max-w-none gap-0 overflow-clip rounded-none bg-transparent p-0 shadow-none data-[starting-style]:scale-100 data-[ending-style]:scale-100"
             >
                 <div ref={rootRef} className="relative h-full w-full touch-none select-none overscroll-contain" data-image-viewer="phone">
@@ -425,6 +443,7 @@ export const ImagePreviewPhone: React.FC<ImagePreviewProps> = ({ popup, onOpenCh
                                             onLoad={onLoad}
                                             onError={() => setFailedKey(loadKey)}
                                         />
+                                        {natural && (editor.active || editor.dirty) && <ImageAnnotationCanvas editor={editor} size={natural} fit={fit} scale={shown.scale} />}
                                     </div>
                                 )}
                                 {neighbours.map(({ delta, item, neighbourIndex }) => {
@@ -484,13 +503,14 @@ export const ImagePreviewPhone: React.FC<ImagePreviewProps> = ({ popup, onOpenCh
                         ref={headerRef}
                         data-image-title-row=""
                         inert={chromeHidden}
-                        className={cn('absolute inset-x-0 top-0 bg-background pt-[var(--oc-safe-area-top)]', chromeClass)}
+                        className={cn('oc-window-top absolute inset-x-0 top-0 bg-background pt-[var(--oc-safe-area-top)]', chromeClass)}
                     >
                         <div className={MOBILE_HEADER_CLASS}>
                             <button type="button" className={MOBILE_HEADER_BUTTON_CLASS} aria-label={t('chat.toolOutputDialog.image.closeAria')} onClick={close}>
                                 <Icon name="close" className="size-5" />
                             </button>
                             <div dir="auto" className={cn(MOBILE_HEADER_TITLE_CLASS, 'min-w-0 flex-1 truncate')}>{title}</div>
+                            {canAnnotate ? <AnnotationToggle editor={editor} phone /> : null}
                             {showsActualSize ? (
                                 <button
                                     type="button"
@@ -515,7 +535,11 @@ export const ImagePreviewPhone: React.FC<ImagePreviewProps> = ({ popup, onOpenCh
                         </div>
                     </div>
 
-                    {hasMultipleImages && afterOpen ? (
+                    {editor.active ? (
+                        <div ref={bottomBarRef} className="absolute inset-x-0 bottom-0 pb-[var(--oc-safe-area-bottom)]">
+                            <AnnotationDock editor={editor} fit={fit} />
+                        </div>
+                    ) : hasMultipleImages && afterOpen ? (
                         <div ref={bottomBarRef} data-image-bottom-bar="" inert={chromeHidden} className={cn('absolute inset-x-0 bottom-0 bg-background pb-[var(--oc-safe-area-bottom)]', chromeClass)}>
                             <ImagePreviewStrip
                                 items={items}
@@ -543,6 +567,7 @@ export const ImagePreviewPhone: React.FC<ImagePreviewProps> = ({ popup, onOpenCh
                     </div>
                     <div aria-live="polite" className="sr-only">{announcement}</div>
                 </div>
+                <AnnotationConfirmation editor={editor} />
             </DialogContent>
         </Dialog>
     );

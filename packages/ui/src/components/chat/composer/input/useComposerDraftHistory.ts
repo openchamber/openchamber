@@ -13,6 +13,7 @@ import { getChatDraftIdentityKey } from '@/lib/chatDraftPersistence';
 import { withMissingCitations } from '@/lib/attachmentIdentity';
 import { useUnconfirmedSendRecovery } from '@/hooks/useUnconfirmedSendRecovery';
 import { useMessageHistory, type MessageHistoryValue } from '../../composer/state/useMessageHistory';
+import { useComposerTextEffect } from '../state/composerText';
 import { useComposerDraft } from '../../composer/state/useComposerDraft';
 import { followMovedNewSessionDraft } from '../../composer/state/useDictationOrigin';
 import { useSessionDraftPublishing } from '../../composer/state/useSessionDraftPublishing';
@@ -23,8 +24,8 @@ import { useTranscriptHistory } from '@/sync/sync-context';
 
 type Dependencies = {
     dictationState: Pick<ReturnType<typeof useComposerDictationState>, 'dictationOriginRef'>;
-    sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'activeRuntimeKey' | 'currentSessionDirectoryForSync' | 'currentDirectory' | 'isBtwActive' | 'btwSessionId' | 'btwDirectory' | 'currentSessionId' | 'chatDraftIdentity' | 'inputMode' | 'isBtwPanelVisible' | 'newSessionDraftOpen' | 'newSessionDraft' | 'draftCaretModeRef'>;
-    inlineContext: Pick<ReturnType<typeof useComposerInlineContext>, 'inlineDraftSessionKey'>;
+    sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'activeRuntimeKey' | 'currentSessionDirectoryForSync' | 'currentDirectory' | 'isBtwActive' | 'btwSessionId' | 'btwDirectory' | 'currentSessionId' | 'chatDraftIdentity' | 'inputMode' | 'isBtwPanelVisible' | 'newSessionDraftOpen' | 'newSessionDraft' | 'draftCaretModeRef' | 'attachedFiles'>;
+    inlineContext: Pick<ReturnType<typeof useComposerInlineContext>, 'inlineDraftSessionKey' | 'hasDrafts'>;
     historySearchState: Pick<ReturnType<typeof useComposerHistorySearchState>, 'promptHistorySearch' | 'setPromptHistorySearch' | 'setHistoryFocusPending'>;
     draftText: Pick<ReturnType<typeof useComposerDraftText>, 'setMessage' | 'currentChatDraftIdentityRef' | 'composerText' | 'confirmedMentionsRef' | 'initialDraftRef' | 'initialDraftIdentityRef' | 'setInputMode'>;
     editorState: Pick<ReturnType<typeof useComposerEditorState>, 'composerRef'>;
@@ -40,7 +41,8 @@ export function useComposerDraftHistory({
         currentSessionId, chatDraftIdentity, inputMode, isBtwPanelVisible, newSessionDraftOpen,
         newSessionDraft, draftCaretModeRef,
     } = sessionScope;
-    const { inlineDraftSessionKey } = inlineContext;
+    const { inlineDraftSessionKey, hasDrafts } = inlineContext;
+    const { attachedFiles } = sessionScope;
     const { promptHistorySearch, setPromptHistorySearch, setHistoryFocusPending } = historySearchState;
     const {
         setMessage, currentChatDraftIdentityRef, composerText, confirmedMentionsRef, initialDraftRef,
@@ -85,6 +87,21 @@ export function useComposerDraftHistory({
     );
 
     const messageHistory = useMessageHistory<AttachedFile>(historyValues, messageHistoryIdentity);
+    const { isBrowsing, reset } = messageHistory;
+    const recalled = React.useRef<MessageHistoryValue<AttachedFile> | null>(null);
+
+    useComposerTextEffect(composerText, (text) => {
+        if (isBrowsing && inputMode === 'normal' && text !== recalled.current?.text) reset();
+    }, [inputMode, isBrowsing, reset]);
+
+    const canBrowsePrompts = () => {
+        if (hasDrafts) return false;
+        if (!isBrowsing) return composerText.get() === '' && attachedFiles.length === 0;
+        const value = recalled.current;
+        return value?.text === composerText.get()
+            && value.attachments.length === attachedFiles.length
+            && value.attachments.every((file, index) => file === attachedFiles[index]);
+    };
 
     const promptHistorySearchIdentity = `${chatDraftIdentity ? getChatDraftIdentityKey(chatDraftIdentity) : 'none'}:${messageHistoryIdentity}:${inputMode}:${isBtwActive}:${isBtwPanelVisible}`;
 
@@ -121,17 +138,19 @@ export function useComposerDraftHistory({
 
     const applyHistoryValue = React.useCallback((value: MessageHistoryValue<AttachedFile>, selection: 'start' | 'end') => {
         const identity = promptHistorySearchIdentityRef.current;
-        setMessage(withMissingCitations(value.text, value.attachments));
+        const text = withMissingCitations(value.text, value.attachments).replace(/\r\n?/g, '\n');
+        recalled.current = { text, attachments: value.attachments };
+        setMessage(text);
         useInputStore.getState().setAttachedFiles([...value.attachments], chatDraftIdentity);
         scheduleHistoryFocusFrame(() => {
-            if (promptHistorySearchIdentityRef.current !== identity) return;
+            if (promptHistorySearchIdentityRef.current !== identity || composerText.get() !== text) return;
             const editor = composerRef.current;
             if (!editor) return;
             const position = selection === 'start' ? 0 : editor.getValue().length;
             editor.focus();
             editor.setSelection(position, position);
         });
-    }, [chatDraftIdentity, scheduleHistoryFocusFrame, setMessage, composerRef]);
+    }, [chatDraftIdentity, scheduleHistoryFocusFrame, setMessage, composerRef, composerText]);
 
     React.useEffect(() => {
         currentChatDraftIdentityRef.current = chatDraftIdentity;
@@ -187,7 +206,7 @@ export function useComposerDraftHistory({
     });
 
     return {
-        restoreDraft, handoffDraft, persistDraftImmediately, clearDraft, messageHistory, migrateDraft, applyHistoryValue,
+        restoreDraft, handoffDraft, persistDraftImmediately, clearDraft, messageHistory, migrateDraft, applyHistoryValue, canBrowsePrompts,
         isPromptHistorySearchOpen, promptHistorySearchIdentity, cancelHistoryFocusFrame,
         promptHistorySearchIdentityRef, scheduleHistoryFocusFrame, historyValues,
     };

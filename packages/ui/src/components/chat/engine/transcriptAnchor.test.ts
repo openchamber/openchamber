@@ -57,3 +57,9 @@ test('a removed anchor passes to the next kept row below it, else above it', () 
     expect(nearestKeptAnchor(slots, new Set(['row-0', 'row-2']), { slot: slots[1], offset: -20 })).toEqual({ slot: slots[2], offset: 180 });
     expect(nearestKeptAnchor(slots, new Set(['row-0']), { slot: slots[1], offset: -20 })).toEqual({ slot: slots[0], offset: -120 });
 });
+
+test('a removed anchor counts every removed row between it and the kept row', () => {
+    const slots = slotsOf([100, 200, 300, 50, 100]);
+    expect(nearestKeptAnchor(slots, new Set(['row-0', 'row-4']), { slot: slots[1], offset: -20 })).toEqual({ slot: slots[4], offset: 530 });
+    expect(nearestKeptAnchor(slots, new Set(['row-0']), { slot: slots[3], offset: 10 })).toEqual({ slot: slots[0], offset: -590 });
+});

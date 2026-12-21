@@ -53,7 +53,9 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>OpenChamber connects to OpenChamber servers on your local network.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>OpenChamber uses the microphone for voice dictation in the chat composer.</string>
+	<string>OpenChamber uses the microphone for dictation and voice conversations. Conversations continue when you lock the screen.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>OpenChamber saves images you choose to keep to your photo library.</string>
 	<key>UIApplicationSceneManifest</key>
@@ -112,6 +114,7 @@
 	</array>
 	<key>UIBackgroundModes</key>
 	<array>
+		<string>audio</string>
 		<string>remote-notification</string>
 	</array>
 	<key>UILaunchStoryboardName</key>

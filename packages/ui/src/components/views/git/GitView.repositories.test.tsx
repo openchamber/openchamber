@@ -1,5 +1,5 @@
 import React, { act } from 'react';
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, spyOn, test } from 'bun:test';
 import { plugin } from 'bun';
 import { Window } from 'happy-dom';
 import type { GitStatus } from '@/lib/api/types';
@@ -42,10 +42,10 @@ const mountGitView = async (options: {
   statuses: Array<[string, GitStatus]>;
   hold?: string[];
   routes?: Route;
+  view?: 'git' | 'pull-request';
 }) => {
   const { root, nested = [], complete } = options;
   const dom = new Window({ url: 'http://localhost' });
-  const originals = new Map<string, PropertyDescriptor | undefined>();
   const globals = {
     window: dom, document: dom.document, navigator: dom.navigator, location: dom.location, localStorage: dom.localStorage,
     sessionStorage: dom.sessionStorage, customElements: dom.customElements, CSSStyleSheet: dom.CSSStyleSheet,
@@ -54,10 +54,11 @@ const mountGitView = async (options: {
     cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom), IS_REACT_ACT_ENVIRONMENT: true,
   };
   const domClasses = Object.fromEntries(Object.getOwnPropertyNames(dom)
-    .filter((name) => /^(?:HTML\w*|SVG\w*)Element$|^\w*Event$|^(?:Element|Node|Document|DocumentFragment|ShadowRoot|Range|Selection|Text|Comment|NodeFilter|DOMParser)$/.test(name))
+    .filter((name) => /^(?:HTML\w*|SVG\w*)Element$|^\w*Event$|^(?:Element|Node|Document|DocumentFragment|ShadowRoot|Range|Selection|Text|Comment|NodeFilter|DOMParser|DOMRect)$/.test(name))
     .map((name) => [name, Object.getOwnPropertyDescriptor(dom, name)?.value]));
+  // The DOM globals stay after the test: a repository read still out when the
+  // view unmounted can settle in a later task, and React reads `window` for it.
   for (const [name, value] of Object.entries({ ...domClasses, ...globals })) {
-    originals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
   }
   const server = createRepositoriesServer(root, nested, complete, new Map(options.statuses), options.hold ?? [], options.routes);
@@ -74,13 +75,14 @@ const mountGitView = async (options: {
   const { useContextWindowStore } = await import('@/lib/contextWindow/store');
   useContextWindowStore.setState({ followedDirectory: root });
   const { GitView } = await import('../GitView');
+  const { PullRequestView } = await import('../PullRequestView');
 
   // The mode menu lives in the panel's toolbar, outside this view; the panel hands the chosen mode down as `diffScope`.
   let chooseScope: (scope: PendingDiffScope | null) => void = () => {};
   const Scoped: React.FC = () => {
     const [scope, setScope] = React.useState<PendingDiffScope | null>(null);
     chooseScope = setScope;
-    return <GitView isActive diffScope={scope} />;
+    return options.view === 'pull-request' ? <PullRequestView /> : <GitView isActive diffScope={scope} />;
   };
   const container = document.createElement('div');
   document.body.append(container);
@@ -96,16 +98,15 @@ const mountGitView = async (options: {
     globalThis.fetch = originalFetch;
     useContextWindowStore.setState({ followedDirectory: null });
     await dom.happyDOM.abort();
-    for (const [name, value] of originals) {
-      if (value) Object.defineProperty(globalThis, name, value);
-      else Reflect.deleteProperty(globalThis, name);
-    }
   });
-  await act(async () => {
-    reactRoot.render(<SyncProvider sdk={sdk} directory={root}><I18nProvider><RuntimeAPIContext.Provider value={createWebAPIs()}>
+  // A runtime switch remounts the app below a key that changes with each switch, as App.tsx does.
+  let runtimeEpoch = 0;
+  const render = () => act(async () => {
+    reactRoot.render(<SyncProvider key={runtimeEpoch} sdk={sdk} directory={root}><I18nProvider><RuntimeAPIContext.Provider value={createWebAPIs()}>
       <Scoped />
     </RuntimeAPIContext.Provider></I18nProvider></SyncProvider>);
   });
+  await render();
 
   const repositoryRows = () => [...container.querySelectorAll<HTMLElement>('[data-repository-row]')];
   const rowOf = (directory: string) => repositoryRows().find((row) => row.getAttribute('data-repository-row') === directory);
@@ -161,7 +162,7 @@ const mountGitView = async (options: {
   return {
     container, dom, posted: server.posted, requests: server.requests, fileReads: server.fileReads, statusReads: server.statusReads, statuses: server.statuses, release: server.release, held: server.held,
     until, frames, repositoryRows, rowOf, stageButtonIn, scope: (next: PendingDiffScope) => act(async () => chooseScope(next)), commitTitle, click, messageField, draft, activate, writeDraft, button,
-    repositoryOf, headerIn, expandedFiles,
+    repositoryOf, headerIn, expandedFiles, remount: () => { runtimeEpoch += 1; return render(); }, unmount: () => act(async () => reactRoot.render(null)),
   };
 };
 
@@ -308,6 +309,285 @@ test('Revert all acts in the active repository, names it, and is not offered whe
   expect(view.container.querySelectorAll('button[aria-label^="Stage src/"]').length).toBe(2);
   expect(view.posted.filter((post) => post.route === 'revert').length).toBe(1);
 }, 60_000);
+
+// A held request still ends when its caller aborts it, as a real request does.
+const heldUntil = (answered: Promise<void>, init?: RequestInit) => Promise.race([answered, new Promise((_, reject) => {
+  init?.signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+})]);
+
+// The desktop window can switch to another server while Revert all waits on
+// its first reverts, or switch away and come back. The paths still queued
+// belong to the visit Revert all was confirmed in, so none of them is sent
+// after the switch. Once the reverts already sent have answered, the window
+// is left usable: on the other server, and on the first one after coming back.
+const revertSwitchRoutes = [
+  { route: 'to another server', replies: [0, 1] },
+  { route: 'away and back, the first reply first', replies: [0, 1] },
+  { route: 'away and back, the second reply first', replies: [1, 0] },
+] as const;
+for (const [index, { route, replies }] of revertSwitchRoutes.entries()) test(`Revert all sends no queued revert after a switch ${route}, and leaves the Git view usable`, async () => {
+  const root = `/project-revert-switch-${index}`;
+  const view = await mountGitView({
+    root,
+    statuses: [[root, status('main', Array.from({ length: 8 }, (_, index) => changed(`src/file-${index}.ts`)))]],
+  });
+  const { getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+  const { useGitStore } = await import('@/stores/useGitStore');
+  const { createWebAPIs } = await import('../../../../../web/src/api/index');
+  const homeKey = getRuntimeKey();
+  cleanups.push(() => act(async () => {
+    switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null });
+    useGitStore.getState().resetForRuntimeSwitch(getRuntimeKey());
+  }));
+  const revertOrigins: string[] = [];
+  const revertReplies: Array<() => void> = [];
+  const checkouts: string[] = [];
+  let holdStatus = false;
+  let heldStatusReads = 0;
+  let answerStatus: () => void = () => {};
+  const statusAnswers = new Promise<void>((resolve) => { answerStatus = resolve; });
+  cleanups.push(() => { answerStatus(); revertReplies.forEach((reply) => reply()); });
+  const serve = globalThis.fetch;
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
+    if (url.pathname === '/api/git/checkout') checkouts.push(url.origin);
+    if (url.pathname === '/api/git/revert') {
+      revertOrigins.push(url.origin);
+      await new Promise<void>((resolve) => { revertReplies.push(resolve); });
+    }
+    if (holdStatus && url.pathname.startsWith('/api/git/status')) {
+      heldStatusReads += 1;
+      await heldUntil(statusAnswers, init);
+    }
+    return serve(input, init);
+  }, serve);
+  const buttons = (text: string) => [...document.querySelectorAll<HTMLElement>('button')].filter((button) => button.textContent?.trim() === text);
+  const stageButtons = () => view.container.querySelectorAll('button[aria-label^="Stage src/"]').length;
+  const loading = () => useGitStore.getState().directories.get(root)?.isLoadingStatus;
+  await view.until(() => buttons('Revert all').length === 1);
+  await view.click(buttons('Revert all')[0]);
+  await view.until(() => buttons('Revert all').length === 2);
+  await view.click(buttons('Revert all')[1]);
+  await view.until(() => revertReplies.length === 2);
+  await act(async () => {
+    holdStatus = route === 'to another server';
+    switchRuntimeEndpoint({ apiBaseUrl: 'http://other-server.test', runtimeKey: `server:${route}`, clientToken: null });
+    useGitStore.getState().resetForRuntimeSwitch(`server:${route}`);
+  });
+  await view.remount();
+  if (route === 'to another server') {
+    await view.until(() => heldStatusReads > 0);
+  } else {
+    // Coming back after the first server's status cache (1.2 s) expired, as a person would.
+    const realNow = Date.now.bind(Date);
+    const later = spyOn(Date, 'now').mockImplementation(() => realNow() + 1300);
+    cleanups.push(() => later.mockRestore());
+    await act(async () => {
+      switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null });
+      useGitStore.getState().resetForRuntimeSwitch(homeKey);
+    });
+    await view.remount();
+    await view.until(() => stageButtons() === 8 && loading() === false);
+    holdStatus = true;
+    // The Git view's own read, sent past its cache, is the one in flight when the old replies land.
+    void useGitStore.getState().fetchStatus(root, createWebAPIs().git, { force: true });
+    await view.until(() => heldStatusReads === 1 && loading() === true);
+  }
+  const readsBeforeReplies = heldStatusReads;
+  await act(async () => { replies.forEach((index) => revertReplies[index]()); });
+  await view.until(() => view.posted.filter((post) => post.route === 'revert').length === 2);
+  if (route === 'to another server') {
+    await view.frames(5);
+    expect(heldStatusReads).toBe(readsBeforeReplies);
+  } else {
+    await view.until(() => heldStatusReads === 2);
+  }
+  await act(async () => { answerStatus(); });
+  await view.until(() => stageButtons() === 6 && loading() === false);
+  await view.frames(5);
+  expect(revertOrigins).toEqual(['http://localhost', 'http://localhost']);
+  expect(checkouts).toEqual([]);
+  if (route !== 'to another server') expect(heldStatusReads).toBe(2);
+}, 60_000);
+
+test('a Revert all status refresh from another server shows no result', async () => {
+  const root = '/project-late-revert-refresh';
+  const view = await mountGitView({
+    root,
+    statuses: [[root, status('main', [changed('src/file-0.ts'), changed('src/file-1.ts')])]],
+  });
+  const { getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+  const { useGitStore } = await import('@/stores/useGitStore');
+  cleanups.push(() => act(async () => {
+    switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null });
+    useGitStore.getState().resetForRuntimeSwitch(getRuntimeKey());
+  }));
+  const toasts = await recordToasts();
+  const elsewhere: string[] = [];
+  let holding = false;
+  let heldRequests = 0;
+  let answer: () => void = () => {};
+  const answered = new Promise<void>((resolve) => { answer = resolve; });
+  cleanups.push(() => answer());
+  const serve = globalThis.fetch;
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
+    if (url.origin !== 'http://localhost') elsewhere.push(url.pathname);
+    else if (holding && url.pathname === '/api/git/status') {
+      heldRequests += 1;
+      await heldUntil(answered, init);
+    }
+    return serve(input, init);
+  }, serve);
+  const buttons = (text: string) => [...document.querySelectorAll<HTMLElement>('button')].filter((button) => button.textContent?.trim() === text);
+  await view.until(() => view.container.querySelectorAll('button[aria-label^="Stage src/"]').length === 2);
+  holding = true;
+  await view.until(() => buttons('Revert all').length === 1);
+  await view.click(buttons('Revert all')[0]);
+  await view.until(() => buttons('Revert all').length === 2);
+  await view.click(buttons('Revert all')[1]);
+  await view.until(() => heldRequests > 0);
+  toasts.splice(0);
+  await act(async () => {
+    switchRuntimeEndpoint({ apiBaseUrl: 'http://other-server.test', runtimeKey: 'server:late-revert', clientToken: null });
+    useGitStore.getState().resetForRuntimeSwitch('server:late-revert');
+  });
+  await view.remount();
+  await view.until(() => elsewhere.includes('/api/git/status'));
+  // The other server's own view reads its repositories in several passes and
+  // lists them again on its own schedule; the late answer goes through once
+  // that view has gone quiet, and its own listing is not the answer's doing.
+  for (let quiet = 0, seen = -1; quiet < 30; seen = elsewhere.length) {
+    await view.frames(1);
+    quiet = elsewhere.length === seen ? quiet + 1 : 0;
+  }
+  const asked = elsewhere.length;
+  await act(async () => { answer(); });
+  await view.frames(10);
+  expect(toasts).toEqual([]);
+  expect(elsewhere.slice(asked).filter((path) => path !== '/api/git/projects')).toEqual([]);
+}, 60_000);
+
+// Switches the window to another server with the view unmounted, as App.tsx
+// does, then answers the held request; every Git request after that is the
+// answer's own.
+const answerOnAnotherServer = async (view: Awaited<ReturnType<typeof mountGitView>>, answer: () => void) => {
+  const { getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+  const { useGitStore } = await import('@/stores/useGitStore');
+  cleanups.push(() => act(async () => {
+    switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null });
+    useGitStore.getState().resetForRuntimeSwitch(getRuntimeKey());
+  }));
+  await view.unmount();
+  await act(async () => {
+    switchRuntimeEndpoint({ apiBaseUrl: 'http://other-server.test', runtimeKey: 'server:other', clientToken: null });
+    useGitStore.getState().resetForRuntimeSwitch('server:other');
+  });
+  const sent = view.requests.length;
+  await act(async () => answer());
+  await view.frames(10);
+  return view.requests.slice(sent).filter((request) => request.startsWith('/api/git/'));
+};
+
+// Opens the Git view on the other server, or on the first one again, as a switch in App.tsx does.
+const openOnServer = async (view: Awaited<ReturnType<typeof mountGitView>>, server: 'first' | 'other') => {
+  const { getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+  const { useGitStore } = await import('@/stores/useGitStore');
+  await view.unmount();
+  await act(async () => {
+    switchRuntimeEndpoint(server === 'first' ? { apiBaseUrl: '', clientToken: null } : { apiBaseUrl: 'http://other-server.test', runtimeKey: 'server:other', clientToken: null });
+    useGitStore.getState().resetForRuntimeSwitch(getRuntimeKey());
+  });
+  await view.remount();
+};
+
+// Holds every answer `holds` picks from now on, after the server has seen its
+// request, until `answer` runs.
+const holdFrom = (holds: (path: string, init?: RequestInit) => boolean) => {
+  let answer: () => void = () => {};
+  const answered = new Promise<void>((resolve) => { answer = resolve; });
+  const hold = { held: 0, answer: () => answer() };
+  const serve = globalThis.fetch;
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const response = await serve(input, init);
+    if (!holds(new URL(input instanceof Request ? input.url : String(input), 'http://localhost').pathname, init)) return response;
+    hold.held += 1;
+    return answered.then(() => response);
+  }, serve);
+  return hold;
+};
+
+for (const action of ['Create branch', 'Check out']) test(`${action} answered after a switch to another server sends nothing more and shows nothing`, async () => {
+  const root = `/project-late-${action.replace(' ', '-')}`;
+  const view = await mountGitView({
+    root, statuses: [[root, status('main')]],
+    routes: ({ url }) => (url.pathname === '/api/git/branches' || url.pathname === '/api/git/checkout' ? Response.json({ all: ['main', 'feature'], current: 'main', branches: {}, success: true, branch: 'topic' }) : undefined),
+  });
+  const toasts = await recordToasts();
+  const held = holdFrom((path, init) => (action === 'Check out' || init?.method === 'POST') && path === (action === 'Check out' ? '/api/git/checkout' : '/api/git/branches'));
+  const pressed = (label: string) => [...document.querySelectorAll<HTMLElement>('button, [role="option"]')].find((entry) => entry.textContent?.trim() === label);
+  for (const label of ['main', action === 'Check out' ? 'feature' : 'Create new branch...']) {
+    await view.until(() => Boolean(pressed(label)));
+    await view.click(pressed(label));
+  }
+  if (action === 'Create branch') {
+    const name = document.querySelector<HTMLInputElement>('input[placeholder="New branch name"]');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(view.dom.HTMLInputElement.prototype, 'value')?.set?.call(name, 'topic');
+      name?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await view.click(document.querySelector<HTMLElement>('button[aria-label="Create"]'));
+  }
+  await view.until(() => held.held === 1);
+  expect({ late: await answerOnAnotherServer(view, held.answer), toasts }).toEqual({ late: [], toasts: [] });
+}, 60_000);
+
+test('a Commit-mode Revert answered after a switch to another server shows and refreshes nothing', async () => {
+  const root = '/project-late-history-revert';
+  const entry = { hash: 'c'.repeat(40), date: '2026-01-01T00:00:00Z', message: 'Add the change', refs: '', body: '', author_name: 'Dev', author_email: 'dev@example.com', filesChanged: 1, insertions: 1, deletions: 0, parents: ['b'.repeat(40)] };
+  const view = await mountGitView({
+    root, statuses: [[root, status('main')]], hold: ['/api/git/revert-commit'],
+    routes: ({ url }) => (url.pathname === '/api/git/log' ? Response.json({ all: [entry], latest: entry, total: 1 }) : url.pathname === '/api/git/revert-commit' ? Response.json({ success: true, conflict: false }) : undefined),
+  });
+  const toasts = await recordToasts();
+  const pressed = (label: string) => [...document.querySelectorAll<HTMLElement>('button, [role="menuitem"]')].find((item) => item.textContent?.trim() === label);
+  const row = () => [...view.container.querySelectorAll<HTMLElement>('button')].find((item) => item.textContent?.includes('Add the change'));
+  await view.scope('commit');
+  await view.until(() => Boolean(row()));
+  await act(async () => { row()?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 })); });
+  for (const label of ['Revert', 'Confirm']) {
+    await view.until(() => Boolean(pressed(label)));
+    await view.click(pressed(label));
+  }
+  await view.until(() => view.held('/api/git/revert-commit') === 1);
+  expect({ late: await answerOnAnotherServer(view, () => view.release('/api/git/revert-commit')), toasts }).toEqual({ late: [], toasts: [] });
+}, 60_000);
+
+for (const late of ['commit', 'refresh after a failed commit']) test(`Commit and sync whose ${late} answers after a switch to another server sends and shows nothing`, async () => {
+  const root = `/project-late-${late.length}`;
+  const api = `${root}/api`;
+  const toasts = await recordToasts();
+  const view = await mountGitView({ root, nested: [api, `${root}/web`], complete: true, statuses: publishingProject(root), hold: ['/api/git/commit'], routes: remoteRoutes('late-push') });
+  await view.until(() => view.repositoryRows().length === 3);
+  await view.activate(api);
+  await view.writeDraft('api: change');
+  await view.until(() => view.button('Commit and sync')?.disabled === false);
+  await view.click(view.button('Commit and sync'));
+  await view.until(() => view.held('/api/git/commit') === 1);
+  let answer = () => view.release('/api/git/commit');
+  if (late !== 'commit') {
+    // A commit hook outlasts the 1.2 s status cache, so the refresh reads again.
+    const now = Date.now;
+    Date.now = () => now() + 1300;
+    cleanups.push(() => { Date.now = now; });
+    const refresh = holdFrom((path) => path.startsWith('/api/git/status'));
+    await act(async () => view.release('/api/git/commit', Response.json({ error: 'The hook refused the commit' }, { status: 500 })));
+    await view.until(() => refresh.held > 0);
+    answer = refresh.answer;
+  }
+  toasts.splice(0);
+  expect({ late: await answerOnAnotherServer(view, answer), toasts }).toEqual({ late: [], toasts: [] });
+}, 120_000);
 
 const commitBoxProject = (root: string): Array<[string, GitStatus]> => [
   [root, status('main', [changed('README.md')])],
@@ -612,14 +892,15 @@ test('a discard in a repository that is not active goes to that repository and l
   expect(view.commitTitle()).toBe('Commit to web');
 }, 90_000);
 
-test('a stage that fails is put back in its own repository only', async () => {
+test('a stage that fails can be retried without changing the other repository', async () => {
   const root = '/project-failed-stage';
   const [api, web] = [`${root}/api`, `${root}/web`];
+  let refuseApiStage = true;
   const view = await mountGitView({
     root, nested: [api, web], complete: true,
     statuses: [[root, status('main')], [api, status('main', [changed('src/index.ts')])], [web, status('main', [changed('src/index.ts')])]],
     routes: ({ url, directory, body, posted }) => {
-      if (url.pathname !== '/api/git/stage' || directory !== api) return undefined;
+      if (url.pathname !== '/api/git/stage' || directory !== api || !refuseApiStage) return undefined;
       posted.push({ route: 'stage refused', directory, body });
       return Response.json({ error: 'The index is locked' }, { status: 500 });
     },
@@ -643,6 +924,12 @@ test('a stage that fails is put back in its own repository only', async () => {
   expect(unstageIn(api)).toBeUndefined();
   expect(unstageIn(web)).toBeDefined();
   expect(view.stageButtonIn(web, 'src/index.ts')).toBeUndefined();
+
+  refuseApiStage = false;
+  await view.click(view.stageButtonIn(api, 'src/index.ts'));
+  await view.until(() => Boolean(unstageIn(api)));
+  expect(view.posted.filter((post) => post.route === 'stage').map((post) => post.directory)).toEqual([web, api]);
+  expect(unstageIn(web)).toBeDefined();
 }, 90_000);
 
 test('a fetch is reported and refreshed in the repository it started in, whichever is open when it returns', async () => {
@@ -1071,6 +1358,151 @@ test('stash and retry acts in the repository the merge was refused in, after ano
   expect(view.posted.filter((post) => post.route === 'stash').map((post) => post.directory)).toEqual([api]);
 }, 120_000);
 
+for (const [operation, late] of [['Merge', 'binding'], ['Merge', 'plan'], ['Rebase', 'plan']] as const) test(`Update branch whose remote ${late} answers after a switch away and back runs no fetch, ref lookup or ${operation.toLowerCase()}`, async () => {
+  const root = `/project-late-update-${operation}-${late}`;
+  const remote = remoteRoutes(`late-update-${operation}-${late}`);
+  const view = await mountGitView({
+    root, complete: true, statuses: [[root, status('feature')]],
+    routes: (request) => {
+      if (request.url.pathname === '/api/git/branches') {
+        return Response.json({ all: ['feature', 'main', 'remotes/origin/main'], current: 'feature', branches: { main: { commit: 'abc1234' }, feature: { commit: 'def5678' } } });
+      }
+      if (request.url.pathname === '/api/git/branch-base') return Response.json({ base: 'main' });
+      return remote(request);
+    },
+  });
+  cleanups.push(() => openOnServer(view, 'first'));
+  await view.until(() => Boolean(view.button('Repository views')));
+  await view.click(view.button('Repository views'));
+  await view.until(() => Boolean(item('Update branch')));
+  await view.click(item('Update branch'));
+  if (operation === 'Rebase') {
+    const rebase = () => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+      .find((button) => button.textContent?.trim().startsWith('Rebase') && button.textContent.trim() !== 'Rebase');
+    await view.until(() => Boolean(rebase()));
+    await view.click(rebase());
+  }
+  await view.until(() => Boolean(pressIn('Update branch', 'main')));
+  await view.click(pressIn('Update branch', 'main'));
+  const remoteMain = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((entry) => entry.textContent?.trim() === 'origin/main');
+  await view.until(() => Boolean(remoteMain()));
+  await view.click(remoteMain());
+  await view.until(() => pressIn('Update branch', operation)?.disabled === false);
+  let holding = true;
+  const held = holdFrom((path) => holding && path === (late === 'binding' ? '/api/source-control/binding' : '/api/git/network-operations'));
+  await view.click(pressIn('Update branch', operation));
+  await view.until(() => held.held === 1);
+  holding = false;
+  const asked: string[] = [];
+  const serve = globalThis.fetch;
+  globalThis.fetch = Object.assign((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
+    if (url.pathname.endsWith('/execute') || url.searchParams.has('to') || /^\/api\/git\/(merge|rebase)$/.test(url.pathname)) asked.push(url.pathname);
+    return serve(input, init);
+  }, serve);
+  await openOnServer(view, 'other');
+  await openOnServer(view, 'first');
+  const planned = view.posted.length;
+  await act(async () => held.answer());
+  await view.frames(20);
+  expect({ asked, planned: view.posted.length - planned }).toEqual({ asked: [], planned: 0 });
+}, 60_000);
+
+// Two servers with the same session ID and repository path, each with a merge in conflict.
+const mountMergeInConflict = async (root: string) => {
+  const { useSessionUIStore } = await import('@/sync/session-ui-store');
+  const conflicted: GitStatus = { ...status('main', [changed('src/index.ts')]), mergeInProgress: { head: 'abc1234', message: 'Merge feature' } };
+  const view = await mountGitView({
+    root, complete: true, statuses: [[root, conflicted]],
+    routes: ({ url }) => {
+      if (url.pathname === '/api/git/merge/continue') return Response.json({ success: false, conflict: true, conflictFiles: ['src/index.ts'] });
+      if (url.pathname === '/api/git/conflict-details') return Response.json({ error: 'not read here' }, { status: 500 });
+      if (url.pathname === '/api/git/merge/abort') return Response.json({ success: true });
+      return undefined;
+    },
+  });
+  cleanups.push(async () => {
+    await act(async () => useSessionUIStore.setState({ currentSessionId: null }));
+    await openOnServer(view, 'first');
+  });
+  await act(async () => useSessionUIStore.setState({ currentSessionId: 'ses_shared_id' }));
+  const named = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find((entry) => entry.textContent?.trim() === label);
+  const press = async (label: string) => {
+    await view.until(() => named(label)?.disabled === false);
+    await view.click(named(label));
+  };
+  return { view, press, dialogOpen: () => Boolean(named('Abort Merge')), mergeShown: () => Boolean(named('Continue')) };
+};
+
+for (const answer of ['abort', 'conflict'] as const) test(`a late ${answer} on one server leaves the saved conflict of another server with the same session and path alone`, async () => {
+  const { view, press, dialogOpen, mergeShown } = await mountMergeInConflict(`/project-conflict-record-${answer}`);
+  const route = answer === 'abort' ? '/api/git/merge/abort' : '/api/git/merge/continue';
+  let holding = true;
+  const held = holdFrom((path) => holding && path === route);
+  await press('Continue');
+  if (answer === 'abort') await press('Abort Merge');
+  await view.until(() => held.held === 1);
+  holding = false;
+
+  await openOnServer(view, 'other');
+  await view.until(mergeShown);
+  await view.frames(5);
+  expect(dialogOpen()).toBe(false);
+  if (answer === 'abort') {
+    await press('Continue');
+    await view.until(dialogOpen);
+  }
+  await act(async () => held.answer());
+  await view.frames(5);
+  await openOnServer(view, 'other');
+  await view.until(mergeShown);
+  await view.frames(5);
+  expect(dialogOpen()).toBe(answer === 'abort');
+}, 60_000);
+
+test('a conflict dialog reopened after a switch away and back closes when the abort sent before the switch lands', async () => {
+  const root = '/project-conflict-return';
+  const { view, press, dialogOpen, mergeShown } = await mountMergeInConflict(root);
+  const held = holdFrom((path) => path === '/api/git/merge/abort');
+  await press('Continue');
+  await press('Abort Merge');
+  await view.until(() => held.held === 1);
+  await openOnServer(view, 'other');
+  await openOnServer(view, 'first');
+  await view.until(() => mergeShown() && dialogOpen());
+  await view.frames(5);
+  expect(dialogOpen()).toBe(true);
+
+  view.statuses.set(root, status('main'));
+  await act(async () => held.answer());
+  await view.until(() => !dialogOpen());
+  await openOnServer(view, 'first');
+  await view.until(() => view.container.textContent?.includes('Working tree clean') === true);
+  expect(dialogOpen()).toBe(false);
+}, 60_000);
+
+test('a conflict dialog reopened after the merge ended elsewhere closes with the next status read, though the status did not change', async () => {
+  const root = '/project-conflict-ended-elsewhere';
+  const { view, press, dialogOpen, mergeShown } = await mountMergeInConflict(root);
+  const { useSessionUIStore } = await import('@/sync/session-ui-store');
+  const { sessionEvents } = await import('@/lib/sessionEvents');
+  const openSession = (id: string) => act(async () => useSessionUIStore.setState({ currentSessionId: id }));
+  await press('Continue');
+  await view.until(dialogOpen);
+  await view.click([...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find((entry) => entry.textContent?.trim() === 'Close' || entry.getAttribute('aria-label') === 'Close'));
+  await view.until(() => !dialogOpen());
+  view.statuses.set(root, status('main'));
+  await act(async () => sessionEvents.requestGitRefresh({ directory: root }));
+  await view.until(() => !mergeShown());
+
+  await openSession('ses_other_id');
+  await view.frames(5);
+  await openSession('ses_shared_id');
+  expect(dialogOpen()).toBe(true);
+  await act(async () => sessionEvents.requestGitRefresh({ directory: root }));
+  await view.until(() => !dialogOpen());
+}, 60_000);
+
 type Stash = { hash: string; message: string };
 
 // Each stash and retry names its stash with an id of its own; the assertions compare the rest.
@@ -1082,12 +1514,13 @@ const DROP_NEEDS_NEWER_GIT = 'Dropping a stash by hash needs Git 2.33.1 or later
 // Update branch on `feature` with README.md changed, through the stash dialog.
 // `stashes` is the list every worktree shares, newest first; `push` adds to it
 // and returns whether it stashed anything.
-const updateBranchWithStash = async (root: string, stashes: Stash[], push: (message: string) => boolean, { listFailsBeforePush = false, listFailsAfterPush = false, pushFails = false, retryFails = false, retryConflicts = false, applyFails = false, dropError = '', operation = 'Merge' } = {}) => {
+const updateBranchWithStash = async (root: string, stashes: Stash[], push: (message: string) => boolean, { listFailsBeforePush = false, listFailsAfterPush = false, pushFails = false, retryFails = false, retryConflicts = false, applyFails = false, dropError = '', operation = 'Merge', across = false } = {}) => {
   const popped: string[] = [];
   const applied: (string | undefined)[] = [];
   const dropAttempts: (string | undefined)[] = [];
   let merges = 0;
   let pushed = false;
+  let late: string[] = [];
   let revisionAtApply = -1;
   const { useGitStore } = await import('@/stores/useGitStore');
   const indexRevision = () => useGitStore.getState().directories.get(root)?.indexRevision ?? 0;
@@ -1153,11 +1586,26 @@ const updateBranchWithStash = async (root: string, stashes: Stash[], push: (mess
   await view.until(() => pressIn('Update branch', operation)?.disabled === false);
   await view.click(pressIn('Update branch', operation));
   await view.until(() => Boolean(pressIn('Uncommitted Changes', operation)));
+  const held = across ? holdFrom((path) => (pushFails ? pushed && path === '/api/git/stashes' : path === '/api/git/stash')) : null;
   await view.click(pressIn('Uncommitted Changes', operation));
+  if (held) {
+    await view.until(() => held.held === 1);
+    toasts.splice(0);
+    late = await answerOnAnotherServer(view, held.answer);
+  }
   // The dialog closes when the retry ends, and stays with its Merge button back when the retry fails.
   await view.until(() => !document.querySelector('[aria-label="Restore stashed changes after operation"]') || Boolean(pressIn('Uncommitted Changes', operation)));
-  return { popped, applied, dropAttempts, merges, toasts, revisionAtApply, indexRevision };
+  return { popped, applied, dropAttempts, merges, toasts, revisionAtApply, indexRevision, late };
 };
+
+for (const pushFails of [false, true]) test(`stash and retry whose ${pushFails ? 'lookup after a failed stash' : 'stash'} answers after a switch to another server sends and shows nothing`, async () => {
+  const stashes: Stash[] = [];
+  const { merges, applied, dropAttempts, toasts, late } = await updateBranchWithStash(`/project-stash-switch-${pushFails}`, stashes, (message) => {
+    stashes.unshift({ hash: 'a'.repeat(40), message: `On feature: ${message}` });
+    return true;
+  }, { across: true, pushFails });
+  expect({ merges, applied, dropAttempts, toasts, late }).toEqual({ merges: 1, applied: [], dropAttempts: [], toasts: [], late: [] });
+}, 60_000);
 
 test('stash and retry applies its own stash once and drops it when cleanup is available', async () => {
   const stashes: Stash[] = [];
@@ -1620,3 +2068,102 @@ test('turning off Show all repositories keeps only the active repository in the 
   expect(view.container.querySelector('[data-git-header-repository]')?.textContent).toBe('project-single-mode');
   await act(async () => { useUIStore.getState().setGitShowAllRepositories(true); });
 }, 90_000);
+
+test('turn scope keeps its own surface in a directory that is not a repository', async () => {
+  const root = '/project-not-a-repository';
+  const view = await mountGitView({ root, complete: true, statuses: [] });
+  // Working scope in a non-repo directory still shows the repository empty state.
+  await view.until(() => view.container.textContent?.includes('This directory is not a Git repository') === true);
+
+  // A turn diff comes from the session's tool parts, not from git: the turn
+  // scope must render its own surface instead of the repository empty state.
+  await view.scope('turn');
+  await view.until(() => view.container.textContent?.includes('No last turn changes to display') === true);
+  expect(view.container.textContent?.includes('This directory is not a Git repository')).toBe(false);
+
+  // Other scopes keep the guard: back to working, the empty state returns.
+  await view.scope('working');
+  await view.until(() => view.container.textContent?.includes('This directory is not a Git repository') === true);
+}, 60_000);
+
+// A chip clicked in a project that is no repository, while the search for repositories inside it is still out.
+const clickTurnChip = async (root: string, diffs: Array<{ file: string; patch: string; status: 'modified'; additions: number; deletions: number }>, nested: string[] = []) => {
+  const { opencodeClient } = await import('@/lib/opencode/client');
+  const { useSessionUIStore } = await import('@/sync/session-ui-store');
+  const { useUIStore } = await import('@/stores/useUIStore');
+  const turnRead = spyOn(opencodeClient, 'getSessionTurnDiff').mockImplementation(async () => diffs);
+  const before = useSessionUIStore.getState().currentSessionId;
+  cleanups.push(() => {
+    turnRead.mockRestore();
+    useSessionUIStore.setState({ currentSessionId: before });
+    useUIStore.setState({ pendingTurnDiffFile: null, pendingFileFocusPath: null });
+  });
+  useSessionUIStore.setState({ currentSessionId: 'chip-session' });
+  useUIStore.setState({ pendingFileFocusPath: null });
+  const view = await mountGitView({
+    root, nested, complete: true, statuses: nested.map((directory) => [directory, status('main')]), hold: ['/api/fs/git-dirs'],
+    routes: ({ url }) => {
+      if (url.pathname === '/api/fs/stat') return Response.json({ path: `${root}/src/b.ts`, isFile: true, size: 6 });
+      return url.pathname === '/api/fs/read' ? new Response('hello\n') : undefined;
+    },
+  });
+  await view.until(() => view.held('/api/fs/git-dirs') > 0);
+  await act(async () => useUIStore.getState().setPendingTurnDiffFile({
+    file: `${root}/src/b.ts`, sessionId: 'chip-session', turnId: 'turn-one', panelSessionId: 'chip-session',
+  }));
+  await view.until(() => turnRead.mock.calls.length > 0);
+  await view.frames(5);
+  return { view, pending: () => useUIStore.getState().pendingTurnDiffFile, openedFile: () => useUIStore.getState().pendingFileFocusPath };
+};
+const notARepository = 'This directory is not a Git repository';
+
+test('a chip reveals its file of the turn diff while the search for repositories is still out, and the file stays open when a repository is found', async () => {
+  const root = '/project-chip-listed';
+  const diffOf = (file: string) => ({
+    file, status: 'modified' as const, additions: 1, deletions: 0,
+    patch: `--- a/${file}\n+++ b/${file}\n@@ -1,1 +1,2 @@\n first line\n+added line\n`,
+  });
+  const { view, pending, openedFile } = await clickTurnChip(root, [diffOf('src/a.ts'), diffOf('src/b.ts')], [`${root}/api`]);
+  const expanded = () => [...view.container.querySelectorAll('[role="button"][aria-expanded="true"]')].map((header) => header.textContent ?? '');
+  await view.until(() => expanded().length > 0);
+
+  expect(expanded()).toHaveLength(1);
+  expect(expanded()[0]).toContain('b.ts');
+  expect(view.held('/api/fs/git-dirs')).toBeGreaterThan(0);
+  expect(pending()).toBeNull();
+  expect(openedFile()).toBeNull();
+
+  const { useGitStore } = await import('@/stores/useGitStore');
+  await act(async () => view.release('/api/fs/git-dirs'));
+  await view.until(() => useGitStore.getState().nestedRepoSelection.get(root) === `${root}/api`);
+  await view.frames(5);
+  expect(expanded()).toHaveLength(1);
+  expect(expanded()[0]).toContain('b.ts');
+}, 60_000);
+
+test('a chip whose turn diff is empty waits for the search for repositories, then opens its file', async () => {
+  const root = '/project-chip-unlisted';
+  const { view, pending, openedFile } = await clickTurnChip(root, []);
+  expect(pending()).not.toBeNull();
+  expect(openedFile()).toBeNull();
+  expect(view.container.textContent).toContain('No last turn changes to display');
+
+  await act(async () => view.release('/api/fs/git-dirs'));
+  await view.until(() => openedFile() === `${root}/src/b.ts`);
+  await view.until(() => pending() === null);
+  expect(view.container.textContent).toContain('No last turn changes to display');
+  expect(view.container.textContent).not.toContain(notARepository);
+
+  await view.scope('working');
+  await view.until(() => view.container.textContent?.includes(notARepository) === true);
+}, 60_000);
+
+test('a chip whose turn diff is empty goes to Changed when the search for repositories fails', async () => {
+  const { view, pending, openedFile } = await clickTurnChip('/project-chip-failed-search', []);
+  expect(pending()).not.toBeNull();
+
+  await act(async () => view.release('/api/fs/git-dirs', Response.json({ error: 'Permission denied' }, { status: 500 })));
+  await view.until(() => pending() === null);
+  await view.until(() => view.container.textContent?.includes('No last turn changes to display') === false);
+  expect(openedFile()).toBeNull();
+}, 60_000);

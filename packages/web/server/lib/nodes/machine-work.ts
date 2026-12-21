@@ -12,9 +12,10 @@ import type { AutoLive, AutoSources } from './auto.js';
 import { MachineCallError, RESULT_NOT_SCHEDULED, agentsOff, RESULT_PENDING_NOTE, parseWorkTarget } from './delegation.js';
 import type { Delegation, ResolvedTarget } from './delegation.js';
 import type { Delegations } from './delegations.js';
+import { NODE_SESSION_READ_TIMEOUT_MS } from './host.js';
 import { nodeKeyOf, parseNodeKey } from './paths.js';
 import type { NodeRecord } from './registry.js';
-import { HOLDER_AGENT_ACTIONS, TARGETED_AGENT_ACTIONS, SCHEDULER_ACTIONS, NODE_AGENT_TOOLS_CAPABILITY } from './agent-actions.js';
+import { HOLDER_AGENT_ACTIONS, TARGETED_AGENT_ACTIONS, SCHEDULER_ACTIONS, NODE_AGENT_TOOLS_CAPABILITY, NODE_SCHEDULE_APPROVAL_CAPABILITY } from './agent-actions.js';
 import { NODE_QUOTA_CAPABILITY } from '../node-self/status.js';
 
 export const MACHINE_ACTIONS = new Set(['machines.list']);
@@ -39,6 +40,7 @@ const statusSchema = z.object({
 });
 const listSchema = z.object({ sessions: z.array(listedRecordSchema), directory: z.string().nullable().optional() }).passthrough();
 const directoryFieldSchema = z.object({ directory: z.string() }).passthrough();
+const machineStatusSchema = z.object({ serverId: z.string().min(1), capabilities: z.array(z.string()) });
 
 interface MachineWorkContext {
   contextSessionId: string | null;
@@ -103,6 +105,12 @@ export function createMachineWork(dependencies: MachineWorkDependencies) {
     if (!capabilities?.includes(NODE_AGENT_TOOLS_CAPABILITY) || (action === 'usage.read' && !capabilities.includes(NODE_QUOTA_CAPABILITY))) {
       throw new OpenChamberControlError(`Update OpenChamber on ${node.name} to use ${action} there`, 409, { code: 'needs_update' });
     }
+  };
+
+  const requireScheduleApproval = async (node: NodeRecord) => {
+    const status = machineStatusSchema.safeParse(await delegation.callJson(node.id, { method: 'GET', path: '/api/openchamber/node/status', timeoutMs: NODE_SESSION_READ_TIMEOUT_MS })).data;
+    if (status?.serverId === node.serverId && status.capabilities.includes(NODE_SCHEDULE_APPROVAL_CAPABILITY)) return;
+    throw new OpenChamberControlError(`Update OpenChamber on ${node.name} to turn its scheduled tasks on from here, or turn this task on in Scheduled tasks on ${node.name}`, 409, { code: 'needs_update' });
   };
 
   const machinesList = async ({ contextDirectory }: MachineWorkContext) => {
@@ -225,17 +233,18 @@ export function createMachineWork(dependencies: MachineWorkDependencies) {
     if (input.returnResult === true && action !== 'session.send') throw new OpenChamberControlError('returnResult on another machine works with session.send to a session you created there with ownWork', 400);
     if (input.returnResult === true && !owned) throw new OpenChamberControlError(`${sessionId} runs on another machine and was not created by you with ownWork, so its answer cannot come back here`, 400);
     const forwarded = withoutFields(input, ['returnResult', 'ownWork', 'target', 'directory', 'projectId']);
-    const startDelivery = input.returnResult === true && owned?.returnResult === false ? owned : null;
-    if (startDelivery) forwarded.remoteOwner = { sessionId: startDelivery.parentSessionId };
+    const startDelivery = input.returnResult === true && owned?.returnResult === false;
+    if (input.returnResult === true && owned) forwarded.remoteOwner = { sessionId: owned.parentSessionId };
+    else if (action === 'session.send' && owned && owned.returnResult !== false) forwarded.remoteOwner = { sessionId: owned.parentSessionId, returnResult: false };
     try {
       const answer = asKeyed(nodeId, await delegation.control(nodeId, action, forwarded, action === 'session.status' ? STATUS_TIMEOUT_MS : undefined));
       if (action === 'session.status') {
         const { session: _, ...status } = answer;
         return status;
       }
-      if (input.returnResult !== true) return answer;
-      const { remoteResultScheduled, baselineIdleRecordId: _idle, baselineAssistantMessageId: _assistant, ...sent } = answer;
-      const scheduled = sent.promptDispatched === true && (!startDelivery || remoteResultScheduled === true);
+      const { remoteResultScheduled, baselineIdleRecordId: _idle, baselineAssistantMessageId: _assistant, commandPosition: _position, ...sent } = answer;
+      if (input.returnResult !== true) return sent;
+      const scheduled = sent.promptDispatched === true && remoteResultScheduled === true;
       if (scheduled && startDelivery) await delegations.enableDelivery(nodeId, sessionId);
       if (!scheduled && sent.promptDispatched === true) return {
         ...sent, resultDelivery: { status: 'not-scheduled', note: 'The prompt was dispatched, but its result could not be scheduled.' },
@@ -306,6 +315,7 @@ export function createMachineWork(dependencies: MachineWorkDependencies) {
       if (input.projectId != null) throw new OpenChamberControlError('Provide only one of projectId or directory', 400);
       forwarded.directory = await delegation.folderOn(node, input, context.contextDirectory);
     }
+    if ((action === 'schedule.toggle' || action === 'schedule.update') && input.disabled === false) await requireScheduleApproval(node);
     if (action === 'session.list' && input.mine === true) {
       if (!context.contextSessionId) throw new OpenChamberControlError('mine needs a calling session', 400);
       if (input.projectId != null) {

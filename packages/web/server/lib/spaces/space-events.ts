@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { UPSTREAM_STALL_TIMEOUT_CONCURRENT_MS } from '../event-stream/upstream-reader.js';
 import { createUpstreamEventSources, readCappedText } from '../upstreams/event-sources.js';
+import { createNoticePacer } from '../upstreams/notice-pacer.js';
 import { SPACE_TASK_TITLE_EVENT, SPACE_TASK_TITLE_ROUTE, sanitizeSpaceTaskTitle } from './task-title.js';
 import { spaceErrorProperty } from './errors.js';
 import type { createSpaceDispatcher } from './dispatcher.js';
@@ -16,12 +17,15 @@ type RequestInside = ReturnType<typeof createSpaceDispatcher>['requestInside'];
 type WithSpace<Event extends { properties: object }> = Omit<Event, 'properties'> & { properties: Event['properties'] & { spaceId: string } };
 type UiEvent =
   | { type: 'openchamber:space-queue-stream'; properties: { spaceId: string; status: 'connected' } }
+  | { type: typeof LEAD_OVERVIEW_CHANGED; properties: { sessionId: string; spaceId: string } }
+  | { type: typeof LEAD_BRIEF_CHANGED; properties: { sessionId: string } }
+  | { type: typeof TERMINAL_SESSIONS_CHANGED; properties: { spaceId: string } }
   | WithSpace<z.infer<typeof queueUpdateSchema>>
   | WithSpace<z.infer<typeof autoReviewUpdateSchema>>;
 
 export interface SpaceEventSourcesOptions {
   requestInside: RequestInside;
-  index: Pick<ReturnType<typeof createSpaceSessionIndex>, 'acceptSpaceEvent' | 'spaceSessionDropCode' | 'forget'>;
+  index: Pick<ReturnType<typeof createSpaceSessionIndex>, 'acceptSpaceEvent' | 'spaceSessionDropCode' | 'claimedBy' | 'forget'>;
   hub: Pick<ReturnType<typeof createGlobalMessageStreamHub>, 'injectEvent'>;
   broadcastUiEvent?: ((event: UiEvent) => void) | null;
   onTaskTitle?: ((spaceId: string, title: string) => void) | null;
@@ -39,11 +43,15 @@ const CONTROL_PATH = '/api/openchamber/events';
 const STATUS_PATH = '/api/sessions/status';
 const QUEUE_UPDATED = 'openchamber:message-queue.updated';
 const AUTO_REVIEW_UPDATED = 'openchamber:auto-review.updated';
+const LEAD_OVERVIEW_CHANGED = 'openchamber:lead-overview-changed';
+const LEAD_BRIEF_CHANGED = 'openchamber:lead-brief-changed';
+const TERMINAL_SESSIONS_CHANGED = 'openchamber:terminal-sessions-changed';
 const SPACE_PROGRESS = 'openchamber:space-progress';
 const SPACE_STATE_STALL_TIMEOUT_MS = UPSTREAM_STALL_TIMEOUT_CONCURRENT_MS;
 const STATUS_TIMEOUT_MS = 10_000;
 
 const eventPayloadSchema = z.object({ location: z.object({ directory: z.string() }).passthrough().optional() }).passthrough();
+const leadChangeEventSchema = z.object({ properties: z.object({ sessionId: z.string().min(1) }) });
 export const queueUpdateSchema = z.object({
   type: z.literal(QUEUE_UPDATED),
   properties: z.object({
@@ -99,6 +107,7 @@ export function createSpaceEventSources({ requestInside, index, hub, broadcastUi
   };
 
   const inject = (spaceId: string, payload: JsonValue, directory: string) => hub.injectEvent({ payload, directory, spaceId });
+  const terminalNotices = createNoticePacer((spaceId) => broadcastUiEvent?.({ type: TERMINAL_SESSIONS_CHANGED, properties: { spaceId } }));
 
   const announce = (spaceId: string, status: 'connected' | 'disconnected', wasReady: boolean) => {
     inject(spaceId, { type: 'openchamber:space-stream', properties: { spaceId, status, wasReady, timestamp: now() } }, 'global');
@@ -167,6 +176,7 @@ export function createSpaceEventSources({ requestInside, index, hub, broadcastUi
       path: CONTROL_PATH,
       onConnect(spaceId, isRunning) {
         broadcastUiEvent({ type: 'openchamber:space-queue-stream', properties: { spaceId, status: 'connected' } });
+        terminalNotices.note(spaceId);
         if (!onTaskTitle) return;
         const revision = bumpTitle(spaceId);
         seedTaskTitle(spaceId, () => isRunning() && revision === titleRevisions.get(spaceId))
@@ -176,6 +186,19 @@ export function createSpaceEventSources({ requestInside, index, hub, broadcastUi
         const type = payloadType(payload) ? payload.type : undefined;
         if (type === QUEUE_UPDATED) forwardQueueUpdate(spaceId, payload);
         else if (type === AUTO_REVIEW_UPDATED) forwardAutoReviewUpdate(spaceId, payload);
+        else if (type === LEAD_OVERVIEW_CHANGED || type === LEAD_BRIEF_CHANGED) {
+          const parsed = leadChangeEventSchema.safeParse(payload);
+          if (!parsed.success) return;
+          const { sessionId } = parsed.data.properties;
+          const change = type === LEAD_OVERVIEW_CHANGED ? 'a lead overview change' : 'a lead brief change';
+          if (!speaksFor(spaceId, change, sessionId)) return;
+          if (index.claimedBy(sessionId) !== spaceId) {
+            logger.warn?.(`[spaces] dropped ${change} of space ${spaceId}: space_session_unclaimed`);
+            return;
+          }
+          if (type === LEAD_OVERVIEW_CHANGED) broadcastUiEvent({ type, properties: { sessionId, spaceId } });
+          else broadcastUiEvent({ type, properties: { sessionId } });
+        } else if (type === TERMINAL_SESSIONS_CHANGED) terminalNotices.note(spaceId);
         else if (type === SPACE_TASK_TITLE_EVENT && onTaskTitle) {
           const proposal = titleProposalSchema.safeParse(payload);
           if (!proposal.success || proposal.data.properties.spaceId !== spaceId) return;
@@ -190,10 +213,11 @@ export function createSpaceEventSources({ requestInside, index, hub, broadcastUi
     if (sources.stop(spaceId)) bumpTitle(spaceId);
   };
 
+  let followedSpaces = new Set<string>();
   return {
     sync(spaceIds: Iterable<string>, { paused = new Set<string>() }: { paused?: ReadonlySet<string> } = {}) {
       const wanted = new Set(spaceIds);
-      for (const spaceId of sources.keys()) {
+      for (const spaceId of followedSpaces) {
         if (!wanted.has(spaceId)) {
           stop(spaceId);
           index.forget(spaceId);
@@ -201,6 +225,7 @@ export function createSpaceEventSources({ requestInside, index, hub, broadcastUi
           stop(spaceId);
         }
       }
+      followedSpaces = wanted;
       for (const spaceId of wanted) {
         if (!paused.has(spaceId)) sources.start(spaceId);
       }
@@ -208,6 +233,7 @@ export function createSpaceEventSources({ requestInside, index, hub, broadcastUi
     has: (spaceId: string) => sources.has(spaceId),
     close() {
       for (const spaceId of sources.keys()) stop(spaceId);
+      terminalNotices.close();
     },
   };
 }

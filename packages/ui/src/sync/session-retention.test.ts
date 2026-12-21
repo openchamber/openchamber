@@ -156,6 +156,15 @@ describe('retention execution', () => {
     expect(useGlobalSessionsStore.getState().entityById.has('old')).toBe(true);
   });
 
+  test('does not stamp the run clock when the run never reaches the candidates', async () => {
+    seed([session('old')]);
+    useUIStore.setState({ autoDeleteLastRunAt: 123 });
+    useGlobalSessionsStore.setState({ status: 'error' });
+    await expect(runSessionRetentionCleanup({ force: true })).rejects.toThrow('complete session list');
+    expect(useUIStore.getState().autoDeleteLastRunAt).toBe(123);
+    expect(storedClock()).toBeNull();
+  });
+
   test('requests fresh authority instead of relying on a previously loaded candidate', async () => {
     seed([session('old')]);
     const remove = spyOn(opencodeClient, 'deleteSession');

@@ -60,8 +60,10 @@ const conflicts = new Set();
 const onHub = new Set();
 const confirmed = new Map();
 
+const bounded = [];
 const requester = {
-  request: (_nodeId, { method, path, headers, body }) => new Promise((resolve, reject) => {
+  request: (_nodeId, { method, path, headers, body, signal }) => new Promise((resolve, reject) => {
+    if (signal) bounded.push(path);
     const request = http.request({ host: '127.0.0.1', port: machineServer.address().port, method, path, headers }, (response) => {
       resolve({ status: response.statusCode, headers: response.headers, body: response });
     });
@@ -119,6 +121,14 @@ const send = async (path, { method = 'GET', headers = {}, body } = {}) => {
 const key = (machinePath, nodeId = NODE) => nodeKeyOf(nodeId, machinePath);
 
 describe('routing', () => {
+  it('bounds the open pages snapshot of a machine and no other read', async () => {
+    bounded.length = 0;
+    const directory = encodeURIComponent(key('/Users/me/project'));
+    await send(`/api/openchamber/render/later?directory=${directory}&sessionId=ses_1`);
+    await send(`/api/file/list?directory=${directory}`);
+    expect(bounded).toEqual([expect.stringMatching(/^\/api\/openchamber\/render\/later\?/)]);
+  });
+
   it('leaves a request that names no machine to the host', async () => {
     const answer = await send('/api/session?directory=/Users/me/project');
     expect(answer.status).toBe(299);
@@ -132,6 +142,17 @@ describe('routing', () => {
     const url = new URL(seen.url, 'http://machine');
     expect(url.searchParams.get('directory')).toBe('/Users/me/project');
     expect(url.searchParams.get('path')).toBe('/Users/me/project/src');
+  });
+
+  it('names the machine that answered a status read, over whatever the machine itself says', async () => {
+    const snapshot = { sessions: {}, pending: {}, complete: true, serverTime: 0 };
+    machine.answer = () => ({ status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...snapshot, machine: OTHER }) });
+    try {
+      const answer = await send('/api/sessions/status', { headers: { 'x-opencode-directory': key('/srv/repo') } });
+      expect(answer.json()).toEqual({ ...snapshot, machine: NODE });
+    } finally {
+      machine.answer = null;
+    }
   });
 
   it('translates the directory header and sends it URI-encoded', async () => {
@@ -257,6 +278,8 @@ describe('policy', () => {
     ['PUT', '/api/openchamber/node/satellite/projects', { projects: [] }],
     ['PUT', '/api/openchamber/node/satellite/files', { files: [] }],
     ['POST', '/api/openchamber/node/projects/files', { files: [] }],
+    ['POST', '/api/openchamber/node/secret/answer', { sessionId: 'ses_1', callId: 'call_1', sealed: 'x' }],
+    ['GET', '/api/openchamber/node/secret/fields'],
     ['POST', '/api/openchamber/control', { action: 'session.create', input: { remoteOwner: { sessionId: 'ses_parent' } } }],
     ['POST', '/api/OpenChamber/Control/', { action: 'session.create', input: { requireSlot: false } }],
   ])('reserves %s %s for the internal port', async (method, pathname, payload) => {
@@ -677,6 +700,7 @@ describe('bodies', () => {
     'DELETE /api/git/worktrees', 'POST /api/git/worktrees/teardown', 'POST /api/git/worktrees/archives',
     'POST /api/git/validate-directory', 'POST /api/git/canonicalize-worktree-state', 'POST /api/git/status/batch',
     'POST /api/git/integrate/plan', 'POST /api/git/integrate/abort', 'POST /api/git/projects', 'POST /api/git/project-worktrees',
+    'POST /api/walkthrough/generate', 'POST /api/walkthrough/cancel',
   ].map((entry) => {
     const [method, pathname] = entry.split(' ');
     return { method, pathname, route: BODY_PATH_FIELDS.find((route) => route.method === method && route.pattern.test(pathname)) };

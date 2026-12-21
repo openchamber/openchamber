@@ -59,26 +59,48 @@ export const createRuntimeConfigGate = () => {
   };
 };
 
-export const isRuntimeConfigFrame = (frame) => {
+const toOrigin = (value) => {
+  if (!value) return '';
   try {
-    return Boolean(frame) && frame.parent === null && frame.origin === PACKAGED_UI_ORIGIN;
+    return new URL(String(value)).origin;
+  } catch {
+    return '';
+  }
+};
+
+export const isRuntimeConfigFrame = (frame, allowedOrigins = []) => {
+  try {
+    if (!frame || frame.parent !== null) return false;
+    if (frame.origin === PACKAGED_UI_ORIGIN) return true;
+    if (!frame.origin || frame.origin === 'null') return false;
+    return allowedOrigins.some((candidate) => {
+      const origin = toOrigin(candidate);
+      return Boolean(origin) && origin === frame.origin;
+    });
   } catch {
     return false;
   }
 };
 
-export const readPackagedWindowRuntimeConfig = (frame, senderWindow, state, isServerServiceEnabled) => {
-  if (!isRuntimeConfigFrame(frame)) return null;
-  const windowConfig = senderWindow?.__ocRuntimeConfig;
+export const readPackagedWindowRuntimeConfig = (frame, senderWindow, state, isServerServiceEnabled, windowConfig = senderWindow?.__ocRuntimeConfig) => {
+  if (!isRuntimeConfigFrame(frame, [state?.localUiUrl, state?.localOrigin, state?.sidecarUrl])) return null;
+  const relayHostId = windowConfig?.relayHostId || '';
+  const localOrigins = [state.localOrigin, state.sidecarUrl].map(toOrigin);
+  const devProxyPage = frame.origin !== PACKAGED_UI_ORIGIN && !localOrigins.includes(frame.origin);
+  const apiBaseUrl = devProxyPage && windowConfig?.apiBaseUrl === ''
+    ? ''
+    : windowConfig?.apiBaseUrl || state.apiBaseUrl || state.sidecarUrl || '';
+  const withoutEndpoint = Boolean(relayHostId)
+    || (devProxyPage && (!apiBaseUrl || localOrigins.includes(toOrigin(apiBaseUrl))));
   return {
     localOrigin: state.localOrigin || state.sidecarUrl || '',
-    apiBaseUrl: windowConfig?.apiBaseUrl || state.apiBaseUrl || state.sidecarUrl || '',
+    apiBaseUrl: withoutEndpoint ? '' : apiBaseUrl,
     localServerStarted: Boolean(state.sidecarUrl),
-    clientToken: windowConfig ? windowConfig.clientToken || '' : state.clientToken || '',
-    requestHeaders: sanitizeRuntimeRequestHeaders(windowConfig?.requestHeaders || {}),
+    clientToken: withoutEndpoint ? '' : (windowConfig ? windowConfig.clientToken || '' : state.clientToken || ''),
+    requestHeaders: withoutEndpoint ? {} : sanitizeRuntimeRequestHeaders(windowConfig?.requestHeaders || {}),
     runtimeKey: windowConfig?.runtimeKey || '',
     explicitRuntime: windowConfig?.explicitRuntime === true,
-    relayHostId: windowConfig?.relayHostId || '',
+    relayHostId,
     bootOutcome: !state.startupResolved && senderWindow === state.mainWindow ? state.bootOutcome ?? null : null,
     serverService: isServerServiceEnabled(),
   };

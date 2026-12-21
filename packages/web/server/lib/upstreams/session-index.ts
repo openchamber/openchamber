@@ -117,13 +117,14 @@ export interface UpstreamSessionIndexOptions {
   ownsDirectory: (directory: string, key: string) => boolean;
   codes: SessionDropCodes;
   keepClaimsUntilForgotten?: boolean;
+  keepClaimsOnPartialList?: boolean;
   onClaimsChange?: (change: 'added' | 'released') => void;
   onDeleted?: ((key: string, sessionId: string) => void) | null;
   quietDrop?: <Payload>(code: string, payload: Payload) => boolean;
   logger?: { warn?: (message: string) => void };
 }
 
-export function createUpstreamSessionIndex({ logTag, describe, ownsDirectory, codes, keepClaimsUntilForgotten = false, onClaimsChange = () => undefined, onDeleted = null, quietDrop = () => false, logger = console }: UpstreamSessionIndexOptions) {
+export function createUpstreamSessionIndex({ logTag, describe, ownsDirectory, codes, keepClaimsUntilForgotten = false, keepClaimsOnPartialList = false, onClaimsChange = () => undefined, onDeleted = null, quietDrop = () => false, logger = console }: UpstreamSessionIndexOptions) {
   const hostIds = new Map<unknown, boolean>();
   const lists = new Map<string, UpstreamSessionList>();
   const claims = new Map<unknown, string>();
@@ -207,7 +208,7 @@ export function createUpstreamSessionIndex({ logTag, describe, ownsDirectory, co
     acceptList<Record>(key: string, records: Record[], { complete, adapt }: { complete: boolean; adapt?: (record: Record) => Record }) {
       const filtered = filterUpstreamSessionRecords({ ...ownership(key), records, claimedBy, adapt });
       logDropped(key, filtered.dropped);
-      if (!keepClaimsUntilForgotten) releaseClaims(key);
+      if (!keepClaimsUntilForgotten && (complete || !keepClaimsOnPartialList)) releaseClaims(key);
       for (const record of filtered.records) claim(requiredSessionFields(record, 'id').id, key);
       const entry = entryOf(key);
       entry.records = filtered.records;

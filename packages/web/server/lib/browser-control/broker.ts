@@ -48,6 +48,7 @@ type Outcome = { ok: true; data: unknown } | { ok: false; message: string; statu
 
 export interface BrowserControlBrokerOptions {
   emitRequest: (request: BrowserControlRequest) => number;
+  connectedClientCount?: () => number;
   createId?: () => string;
   setTimer?: (callback: () => void, timeout: number) => ReturnType<typeof setTimeout>;
   clearTimer?: (timer: ReturnType<typeof setTimeout>) => void;
@@ -65,6 +66,7 @@ export class BrowserControlError extends Error {
 
 export const createBrowserControlBroker = ({
   emitRequest,
+  connectedClientCount,
   createId,
   setTimer = setTimeout,
   clearTimer = clearTimeout,
@@ -105,14 +107,17 @@ export const createBrowserControlBroker = ({
         },
       });
       if (!listenerCount) {
-        return Promise.reject(new BrowserControlError(
-          'No OpenChamber client connected here can control a page. Reading and '
-          + 'interacting with a page works when OpenChamber runs as its desktop '
-          + 'application; a web browser tab can display a page but cannot be '
-          + 'driven. Nothing was changed. Mention this to the user only if it '
-          + 'affects what they asked for.',
-          503,
-        ));
+        const message = connectedClientCount?.() === 0
+          ? 'No OpenChamber window is connected here. Reading and interacting '
+            + 'with a page works when OpenChamber runs as its desktop '
+            + 'application with its window open. Nothing was changed. Mention '
+            + 'this to the user only if it affects what they asked for.'
+          : 'No OpenChamber client connected here can control a page. Reading and '
+            + 'interacting with a page works when OpenChamber runs as its desktop '
+            + 'application; a web browser tab can display a page but cannot be '
+            + 'driven. Nothing was changed. Mention this to the user only if it '
+            + 'affects what they asked for.';
+        return Promise.reject(new BrowserControlError(message, 503));
       }
 
       return new Promise<unknown>((resolve, reject) => {

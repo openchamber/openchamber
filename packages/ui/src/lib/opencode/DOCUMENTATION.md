@@ -51,6 +51,9 @@ generic rendering.
 - Every mutation in a multi-request send checks the captured runtime identity.
   A switch after context admission or a cancellation note must stop the remaining
   requests before they reach another server.
+- An expiring send, such as a voice turn, also checks its owner during selection
+  and before the first context or prompt write. Once the context is submitted,
+  ending capture lets the matching prompt follow. Runtime checks stay active.
 - Directory-scoped reads and location eviction name the folder the user is
   working in. An unscoped location request starts or evicts OpenCode's own
   working directory, including its MCP servers.
@@ -59,6 +62,7 @@ generic rendering.
   timeout on WebViews without `AbortSignal.any`. Long-lived streams are excluded.
 - Folder trust refusal suspends the request until an answer. Saved trust permits
   a retry, including trust saved in another window; a decline remains a refusal.
+  `folder-trust-fetch.ts` owns this wait and retry for every client request.
 - `LocationNotFoundError` stays outside the HTTP 404 tag map. Permission readers
   interpret 404 as settled, so mapping a missing location to it would let
   auto-accept fail open. Other permission and form read failures preserve state.
@@ -180,6 +184,34 @@ generic rendering.
   those snapshots and paths restored from an already staged revert's original
   tree. A missing boundary fails the check. Restore without staging a new
   boundary needs only the original snapshot paths.
+- Conversation-only rewind uses the bundled server's
+  `/api/session/:id/revert/conversation-only` route. The runtime transport carries it
+  through the normal OpenCode bridge; an unsupported response never falls back
+  to `session.revert.stage` with `files: false`. The OpenCode 2 wire format
+  preserves the legacy `partID` field across restarts and stock CLI reads.
+  The reserved `openchamber:conversation-revert:v1` value is distinct from
+  legacy `prt_` IDs and identifies a conversation-only boundary.
+- `ServerCapabilities` reads `/api/version` for the host,
+  `/api/openchamber/node/version` for a paired machine, and
+  `/api/spaces/<id>/version` for an isolated space, keeping capability state
+  per runtime and upstream. Capabilities listed in `pendingCapabilities`
+  (such as while OpenCode is starting or restarting) and failed or malformed
+  reads remain unknown (`undefined`), so rewind actions stay disabled instead
+  of falling back to one-click file rewind. Capability requests abort after 15 s
+  (or on invalidation) so a stalled fetch or body read clears in-flight state
+  and becomes eligible for retry. Subscribers and retry timers are tracked per
+  scope key; transient failures and pending capabilities retry with bounded
+  exponential backoff and on window focus/visibility, and a scope's timer
+  cancels immediately when its last subscriber unmounts. Runtime reconnect, host
+  stream disconnect/gap, `server.connected`, server restart, and node or space
+  stream connect/disconnect/gap invalidate only the matching scope and advance
+  its observable revision; an older in-flight answer cannot restore invalidated
+  state. `api.session-revert-conversation-only.v1` enables the 2-mode rewind
+  menu; its confirmed absence keeps standard file-restoring rewind as the
+  direct action. A server that answers without `pendingCapabilities` predates
+  this contract (v2.11.0 and earlier) and has no read that tells whether its
+  OpenCode has the route, so both modes stay offered there. The dedicated route
+  answers the user's own choice: it rewinds, or refuses without changing anything.
 - Context records are admitted before their prompt or slash command. Visible
   context IDs precede the prompt ID. A staged revert commits before any context
   is admitted because committing deletes records beyond its boundary. The
@@ -189,15 +221,23 @@ generic rendering.
   retrying the same message ID without that attachment.
 - Cancellation notes explain the user's stop without forbidding future work or
   resuming the session. Grouped shell stops post one note before concurrent
-  kills. A failed note stops nothing; a failed kill leaves successful kills in
+  kills. `job.cancel` requests `quiet: true` so OpenCode 2.6.4 and later skip
+  the second notice that would wake the agent. A failed note stops nothing; a failed kill leaves successful kills in
   effect. A runtime switch after the note leaves work running on the old server.
 - Synthetic running-subagent entries are client-only and cannot be revert or
-  fork boundaries. A completion finishes an existing call's row; command-started
+  fork boundaries. A report can finish the launch row until an explicit
+  follow-up reaches the child. A follow-up that failed with only the requested
+  ID owns nothing: the child keeps its running row and report. Later reports belong to the session. Command-started
   children get a standalone report only when their start falls in loaded history
   and no call names them. Older or unknown starts remain reachable in the child
   session list.
 - Image tool metadata and synthetic completion messages provide live job
   boundaries. The global job list supplies authority after a stream gap.
+- A running shell from the wire keeps the optional call id OpenCode puts in its
+  metadata (`RunningShell.callID`); its optional title is only a trimmed
+  non-blank shell call `input.description`, never a synthesized summary.
+  Our OpenCode plugin asks the model for it, and a call without it keeps the
+  raw command.
 - Notice rows avoid duplicating context chips, tool completions, child reports
   and specialized cards. Instruction changes appear only for an environment
   move; plugin descriptions remain verbatim. Page answers parse the JSON line
@@ -244,6 +284,10 @@ generic rendering.
   server implementations. Waiting pages survive interruption; shared pages
   appear as cards and cannot wait for answers in this chat. User-facing cards
   remain visible with Activity collapsed while they need an answer.
+- `scriptCards` projects only rows carrying a host-issued `openchamberCallID`.
+  A sole card replaces the script row unless the script failed. Multiple cards
+  follow the expandable group in start order. Each has its own status and
+  answer. A stopped parent cannot leave a running secret prompt in history.
 - A Code Mode call can replace a direct tool row only when exactly one completed
   call supplies the successful script's result. The call's own status remains
   authoritative even when its script catches a failure. Direct-name matching
@@ -262,6 +306,15 @@ generic rendering.
   completed calls count. The host that draws them is `lib/mcpApps`.
 
 ## Decisions
+
+### Why a follow-up does not take the child's result
+
+OpenCode can start another run or join one still working. Its background
+reports identify the child alone ([OpenCode #62588](https://github.com/anomalyco/opencode/issues/62588)).
+The parent transcript supplies a boundary: keep the launch row's report as
+it stood before the first follow-up. If none had arrived, leave the outcome
+unknown. Matching by arrival time would put a delayed answer on the wrong call.
+An older foreground call still owns its recorded result and duration.
 
 ### Why unchanged catalog and form types use domain aliases
 

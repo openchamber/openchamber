@@ -106,7 +106,7 @@ const readCredentialsFile = (configDir: string | null) => {
   return parseClaudeCodeBlob(isCredentialBlob(blob) ? blob : null, 'credentials-file');
 };
 
-const readOpenCodeCredential = (auth: LegacyAuthFile): ClaudeCredential | null => {
+export const readOpenCodeCredential = (auth: LegacyAuthFile): ClaudeCredential | null => {
   const entry: OpenCodeAuthFields | null = normalizeAuthEntry(getAuthEntry(auth, OPENCODE_AUTH_ALIASES));
   const accessToken = asNonEmptyString(entry?.access) ?? asNonEmptyString(entry?.token);
   if (!accessToken) return null;
@@ -125,6 +125,23 @@ const readEnvCredential = (): ClaudeCredential | null => {
   if (!accessToken) return null;
   return { accessToken, refreshToken: null, expiresAt: null, planLabel: null, source: 'env' };
 };
+
+export const CLAUDE_SESSION_EXPIRED_ERROR = 'Claude session expired. Open Claude Code to sign in again.';
+export const CLAUDE_HOME_UNREADABLE_ERROR = 'Claude usage is unavailable for CLAUDE_CONFIG_DIR. Sign in to Claude Code using that directory.';
+export const CLAUDE_ACCESS_EXPIRED_ERROR = 'Claude access token expired. Send a Claude message to renew it.';
+
+export const claudeAccessState = ({ expiresAt, refreshToken }: ClaudeCredential) => {
+  if (expiresAt === null || !Number.isFinite(expiresAt) || expiresAt <= 0 || expiresAt > Date.now()) return 'valid' as const;
+  return refreshToken === null ? 'login-expired' as const : 'renewable' as const;
+};
+
+export const claudeAccountSource = ({ source }: ClaudeCredential) =>
+  source === 'keychain' || source === 'credentials-file' ? { accountSource: 'claude-code' as const }
+    : source === 'env' ? { accountSource: 'claude-env' as const } : {};
+
+export const claudeLoginExpiry = (credential: ClaudeCredential, context = readClaudeCredentialContext()) => credential.source === 'env' || context.configDir !== null
+  ? {}
+  : { ...claudeAccountSource(credential), loginExpired: credential.source === 'opencode-auth' ? 'opencode' as const : 'claude-code' as const };
 
 export const isClaudeConnected = (auth: LegacyAuthFile) => getAuthEntry(auth, CONNECTED_AUTH_ALIASES) !== null;
 

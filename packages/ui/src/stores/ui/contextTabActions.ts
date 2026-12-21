@@ -6,7 +6,10 @@ import { isVSCodeRuntime } from '@/lib/desktop';
 import { discardFileDrafts, readFileDraft } from '@/lib/fileDrafts';
 import { commentComparisonScope } from '@/lib/commentLocation';
 import { forgetBrowserTabOpenedWithAddress, noteBrowserTabOpenedWithAddress, requestBrowserTabLoad } from '@/lib/browser/devServerWait';
-import { CONTEXT_ZONES, getZoneView, resolveZoneActiveTab, resolveZoneActiveTabId, withZoneView, zoneOfMode } from '@/lib/workspace/zones';
+import { CONTEXT_ZONES, getZoneView, resolveZoneActiveTab, resolveZoneActiveTabId, shownContextModes, withZoneView, zoneOfMode } from '@/lib/workspace/zones';
+import { openMobileWorkspaceAfterLeave } from '@/lib/mobileWorkspaceTabs';
+import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
+import { useWorkflowPanelStore } from '@/lib/workflows/panel-selection';
 import type { ContextPanelTab, ContextPanelDirectoryState, UIStore, UIStoreSlice } from './types';
 import {
   normalizeDirectoryPath,
@@ -63,6 +66,7 @@ const openFileTab = (state: UIStore, directory: string, filePath: string, previe
 export const createContextTabActions: UIStoreSlice<
   | 'openContextSurface'
   | 'openContextPanelTab'
+  | 'openWorkflowRunInPanel'
   | 'openTrackerItem'
   | 'openContextDiff'
   | 'openCommentLocation'
@@ -162,6 +166,24 @@ export const createContextTabActions: UIStoreSlice<
     }
 
     state.openContextPanelTab(normalizedDirectory, { mode }, { recordReturn: false });
+  },
+
+  openWorkflowRunInPanel: async (directory, selectionKey, runId, scope, revalidate) => {
+    const key = normalizeDirectoryPath(directory.trim());
+    if (!key) return false;
+    const opening = get().isMobile ? openMobileWorkspaceAfterLeave({ tab: 'workflows' }, revalidate) : null;
+    if (opening) {
+      if (!await opening) return 'cancelled';
+    } else {
+      if (isMobileSurfaceRuntime()) return false;
+      get().openContextPanelTab(directory, { mode: 'workflows' });
+      const state = get();
+      if (!shownContextModes(state.contextPanelByDirectory[key], state.contextSurfaceZones).has('workflows')) return false;
+    }
+    const workflow = useWorkflowPanelStore.getState();
+    workflow.select(selectionKey, runId);
+    workflow.reveal(scope);
+    return true;
   },
 
   openContextPanelTab: (directory, tab, options) => {
@@ -295,7 +317,7 @@ export const createContextTabActions: UIStoreSlice<
     if (options?.expanded) {
       const zone = zoneOfMode(get().contextSurfaceZones, 'file');
       const panel = get().contextPanelByDirectory[normalizedDirectory];
-      if (panel && !getZoneView(panel, zone).expanded) {
+      if (panel && get().expandedContextZone !== zone) {
         get().toggleContextPanelExpanded(normalizedDirectory, zone);
       }
     }

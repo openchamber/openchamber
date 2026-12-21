@@ -300,14 +300,18 @@ test('a detailed row of a session on another machine reads like the local row: m
   expect(mark?.compareDocumentPosition(branch ?? host) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 });
 
-test('a parent row of a session on another machine keeps its chevron and carries the machine mark after the title', async () => {
+test('a parent row of a session on another machine keeps its chevron and carries the machine mark between it and the title', async () => {
   const props = rowProps({ secondaryMeta: { machineName: 'island-sideboard', place: 'machine' } }, '/nodes/f0f00f5875a1/home/exedev/mh-proj');
   const child = { ...props.node.session, id: 'ses_child', parentID: 'ses_row', title: 'Review' };
   await render({ ...props, node: { ...props.node, children: [{ session: child, children: [], worktree: null }] } });
-  expect(host.querySelector('[aria-expanded]')).not.toBeNull();
+  const chevron = host.querySelector('[aria-expanded]');
+  expect(chevron).not.toBeNull();
   const mark = host.querySelector('[aria-label="Machine: island-sideboard"]');
   expect(mark).not.toBeNull();
   expect(host.textContent).not.toContain('island-sideboard');
-  expect(mark?.compareDocumentPosition(host.querySelector('.oc-title-rest') ?? host) ?? 0).toBe(Node.DOCUMENT_POSITION_PRECEDING);
+  expect(mark?.compareDocumentPosition(chevron ?? host) ?? 0).toBe(Node.DOCUMENT_POSITION_PRECEDING);
+  expect(mark?.compareDocumentPosition(host.querySelector('.oc-title-rest') ?? host) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  // Inside the row's main button the whole-row tooltip and the hover actions cover the mark.
+  expect(mark?.closest('[data-session-row-main]')).toBeNull();
 });
 

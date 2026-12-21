@@ -1,11 +1,13 @@
 import React from 'react';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
+import { createShimmerSlot } from '@/components/ui/shimmer';
 import { getFileTypeIconHref } from '@/lib/fileTypeIcons';
 import type { GuestToolRule } from '@/lib/guests/tool-presentation';
 import { cn } from '@/lib/utils';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { resolveToolIcon, TOOL_ICON_CLASS } from '../../../message/parts/toolPresentation';
 import { SHELL_TOKEN_CLASS, tokenizeShellCommand } from '../../../message/parts/toolRow/shellCommandPreview';
+import { SHELL_LABEL_COMMAND_CLASS, shellCallLabelClasses, shellCallTooltip } from '../../../message/parts/toolRow/shellCallLabelClasses';
 import { el, iconElement, syncAttribute, syncChildren, syncClass, syncText } from '../dom';
 import type { IslandHandle, IslandSink } from '../islandHub';
 
@@ -40,10 +42,10 @@ export function shellCommandSpan() {
     let lastValue: string | undefined;
     return {
         node,
-        sync(value: string, className: string, color: string, title: string, animate = false) {
+        sync(value: string, className: string, color?: string, title?: string, animate = false) {
             syncClass(node, animate ? cn('oc-text-generate inline-block align-baseline', className) : className);
             syncAttribute(node, 'title', title);
-            syncColor(node, color);
+            if (color !== undefined) syncColor(node, color);
             if (value === lastValue) return;
             lastValue = value;
             const children: Node[] = [];
@@ -61,16 +63,42 @@ export function shellCommandSpan() {
     };
 }
 
+export function shellCallLabel() {
+    const node = el('span');
+    const title = textSpan();
+    const command = shellCommandSpan();
+    const space = document.createTextNode(' ');
+    syncAttribute(title.node, 'dir', 'auto');
+    syncAttribute(command.node, 'dir', 'ltr');
+    return {
+        node,
+        sync(description: string, preview: string, open: boolean, className: string, animate: boolean) {
+            const classes = shellCallLabelClasses(open);
+            syncClass(node, cn(classes.label, className));
+            syncAttribute(node, 'title', shellCallTooltip(description, preview));
+            title.sync(description, cn(classes.title), TOOL_COLOR, undefined, animate);
+            if (!open) command.sync(preview, cn(SHELL_LABEL_COMMAND_CLASS), undefined, undefined, animate);
+            syncChildren(node, open ? [title.node] : [title.node, space, command.node]);
+        },
+    };
+}
+
 export function busyTitle(node: HTMLSpanElement) {
+    const shimmer = createShimmerSlot();
     let active = false;
     let started: number | undefined;
     let cancelDelay: (() => void) | undefined;
     let busy = false;
+    let paused = false;
     let baseClass = '';
-    const sync = () => syncClass(node, cn('transition-opacity duration-200', busy && 'opacity-70', baseClass));
+    const sync = () => {
+        syncClass(node, cn('transition-opacity duration-200', busy && 'opacity-70', baseClass));
+        shimmer(busy && !paused ? node : undefined);
+    };
     return {
-        update(nextActive: boolean, nextBaseClass: string, minimum: number) {
+        update(nextActive: boolean, nextBaseClass: string, minimum: number, nextPaused = false) {
             baseClass = nextBaseClass;
+            paused = nextPaused;
             if (nextActive !== active) {
                 active = nextActive;
                 cancelDelay?.();
@@ -92,7 +120,10 @@ export function busyTitle(node: HTMLSpanElement) {
             }
             sync();
         },
-        dispose: () => cancelDelay?.(),
+        dispose() {
+            cancelDelay?.();
+            shimmer(undefined);
+        },
     };
 }
 

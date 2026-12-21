@@ -57,6 +57,7 @@ describe('webview navigation failures', () => {
       closeDevTools: () => {},
       isDevToolsOpened: () => false,
       executeJavaScript: async () => undefined,
+      capturePage: async () => ({ toDataURL: () => '' }),
     });
 
     const Harness = () => {

@@ -31,8 +31,20 @@ entries (`../session-knowledge/`), the control service routes the actions
 
 ### Decisions and Overview
 
+- Workflow announcements keep their public summary. The server passes run
+  identity separately so `roster` can compare the last committed remote
+  members for that run. Apply changes in one transaction; only then publish
+  invalidations and advance the comparison point. Disconnect discards it.
+- Live sessions and background jobs track their path to a lead, including
+  a missing ancestor. Revisit that branch on a tree change. A full rebuild
+  reconciles all paths. A ready, empty lead index skips activity recovery;
+  adding the first lead must recover jobs and sessions already running.
+- Squad events carry one committed summary. Only a complete owner listing
+  can remove a missing squad. Reconcile reservations and remote members per
+  squad so one update cannot settle workers in its siblings.
+
 - `lead.poolDetails` is a user read, never an agent action. Validate the
-  lead before reading its pool. The overview carries only pool summaries
+  lead before reading its squad. The overview carries only squad summaries
   and revisions. See `../pools/DOCUMENTATION.md` for the two detail levels.
 
 - `journal.ts` owns the `lead_` tables in `<dataDir>/openchamber.sqlite`.
@@ -51,29 +63,73 @@ entries (`../session-knowledge/`), the control service routes the actions
   confirm the same batch transactionally. After reconnect, pending batches
   are compared with the synthetic inbox item or stored message by session,
   message ID and reply contents. A missing or unreadable message cannot
-  confirm a batch. Rollback checks admission first.
+  confirm a batch. Rollback checks admission first and clears only revisions
+  staged under the message ID it reconciles.
   A lost response cannot reopen a confirmed card. Older clients can still
   send revision keys alone. A user note stays a note, since it can add a
   condition without giving a reason.
 - `recordReport` receives the original report before Watch chooses delivery.
   Deduplication uses owner and original message ID on local and remote paths.
   Only quota events come back from Watch. Their cursor commits with each page.
-  A Pool revision contributes its goal and counts. Its questions stay with the
+  A Squad revision contributes its goal and counts. Its questions stay with the
   owner agent. A failed source marks the projection stale and keeps prior facts.
-  New reports and changes to the Pool snapshot emit `openchamber:lead-overview-changed`
+  New reports and changes to the Squad snapshot emit `openchamber:lead-overview-changed`
   with `properties.sessionId` after storage. Reading the panel never emits it.
 - Reading or paging `lead.overview` costs no model call. Only a visible panel
-  requests `lead.refreshOverview`. New facts, direction changes and decisions permit a refresh after the
-  15-minute cooldown. A durable claim precedes catalog discovery. Clients
+  requests `lead.refreshOverview`. New facts, direction changes, decisions and
+  UI locale changes permit a refresh after the 15-minute cooldown. Clients send
+  the active locale on Overview reads and refreshes. Older clients omit it and
+  use the saved server setting; an unrecognized tag falls back to English with a
+  warning. A durable claim precedes catalog discovery. Clients
   share a pending generation and a failed attempt retains the previous summary.
   `configured-only` accepts the user's Small Model or OpenCode's configured
   title model. The default chat model and other providers are never substitutes.
+
+### The team as the lead reads it
+
+`lead.team` (`team-status.ts`) answers only the calling lead, about itself. It
+is a projection over injected reads: `inventory` and `held` requests, the live
+roster, recorded reports and assignments, the dispatch entries and the open
+Squads. It writes nothing and calls no model.
+
+- A member is a direct child: a local, unarchived `operator-child` of the lead,
+  or an open delegation. What runs below a member is summed into its `subtree`.
+  Squad and workflow workers are no members.
+- `totals` counts every session once, archived ones and Squad workers included,
+  and leaves the lead's own usage in `totals.lead`. A Squad's `tokens` and
+  `cost` are already in there: never add them.
+- The first matching state wins: `blocked` (a held request, or its wait needs
+  an answer), `working`, `waiting`, then the latest report (`done`, `failed`,
+  `needs-decision`), `unknown`, `idle`. A failed turn without a status counts
+  as `failed`. A report older than the newest assignment decides nothing, so a
+  reused child does not look done. A member with an observed background job or
+  a running descendant is `waiting`, since that work will wake it. A wait that
+  check-ins could not end no longer counts as one.
+- A member the roster has not observed is `unknown`, never `idle`.
+  `complete: false` says the index or the roster snapshot is not ready.
+- `stalled` is the dispatch rule (`isOverEstimate`): a wait at least twice its
+  first estimate old. It is null for a wait without an estimate, which a held
+  answer and a note from an older machine are. It overlaps the states.
+- `wait` shows the episode as `../dispatch-results/` measures it: the age from
+  its first report and its first estimate, also for a local child whose turn
+  is still open, which stays `working`. A machine's child in an open turn
+  shows its last delivered note.
+- `lastProgressAt` is the last usage update this server saw. It is kept in
+  memory, so after a restart it is the last report or idle time.
+- A remote member's `model` is null: the hub holds no record of that session.
+- Squads that are done or stopped are left out. `waiting` shows 20 tasks, and
+  `waitingOmitted` counts the rest.
+
+Freshness: usage and live state are current. What a wait is bound to is
+refreshed by the wait poll, so a wait whose work just ended can still read
+`waiting` for about a minute. A remote wait is as old as its last note.
 
 ### Why an outdated summary stays visible
 
 The summary describes the lead's current directions, results and decisions.
 Worker excerpts provide context, not the current state. A fingerprint of the
-lead's input at generation time and the fact cursor travel with the summary.
+lead's input, including the requested UI locale, and the fact cursor travel with
+the summary.
 `summaryOutdated` marks the last success if either changed, a source is stale or
 an older summary lacks a fingerprint. `refresh.needed` compares the same inputs
 and requires something to summarize. Incomplete sources prevent a start.
@@ -82,13 +138,69 @@ Changes during generation stay pending for the next visible Overview refresh,
 at least 15 minutes after the attempt started. Failures keep the previous success.
 Writing a summary does not change its own inputs.
 
+### Why the summary fingerprint includes the UI locale
+
+The summary is prose for the person reading Overview. The same facts can need a
+new summary after that person changes language, so locale is part of the input
+identity. Keeping it in the fingerprint makes the previous summary visibly
+outdated and lets the normal cooldown govern the replacement.
+
+### Why Overview keeps one summary across client locales
+
+A lead has one shared summary row. Clients normally share the saved profile
+locale. If two clients request different languages, each compares the stored
+summary with its own locale, so the 15-minute cooldown bounds regeneration and
+one client can still see the summary as outdated. Per-language summary storage
+would require a journal migration and is outside this fix.
+
 ### Directions and team statistics
+
+`lead.overview` without selectors keeps the full response. `compact: true`
+on Overview, refresh or strategy returns direction previews (including results,
+stats and machine-qualified session labels). `directionId` reads one complete
+direction or null. With `compact: true`, `before` returns just the decision
+page. A successful brief write emits `openchamber:lead-brief-changed` for that
+session independently of statistics.
+
+### Why activity changes reuse history
+
+The projection belongs to one server instance and lead. Its bounded working
+set holds indexed intervals and assignments, not a copy per client. Refresh
+only the changed member's persisted tail, keeping the live interval separate
+from minute checkpoints. Rebuild affected rows on transitions and advance
+the union once while a matching live span remains open. A measured parent
+does not inherit its next turn. A descendant's live state can still change
+whether its own usage was contained in a measured window.
+
+Structure, ownership, assignment changes, index replacement, external database
+writes and reconnect invalidate historical inputs. Usage and idle changes use
+a dedicated index listener, never the session-list notification channel.
+Evidence pages deduplicate citations, assignments and Squad membership before
+applying the per-direction limit. An older client can still request every
+direction in one query batch. On restart SQLite supplies history and only
+new live observations supply activity.
+
+Keep up to four owners with a five-minute reuse window. Above 10,000 workers,
+500 directions, 50,000 assignment and measurement rows or 100,000 intervals,
+serve the complete result without retaining the projection. Retain only the
+last detail page per owner, up to 500,000 serialized characters. Remote waits
+also depend on background events that can change without a status transition,
+so those pages are read fresh. An older decision page never asks for a tree.
+
+### Why publication recovery walks once per owner
+
+Several staged steps can belong to the same chat. A descending walk keeps
+the nearest idle marker and at most two intervening non-system steps: a
+second step already rules out publication. Another idle during the walk
+requests one follow-up, so a newly completed turn is not lost.
+
+### Directions and team statistics: attribution
 
 Track IDs survive closure. Reusing one resumes that direction. Pass
 `directionId` with an owned create or a send with result delivery. The hub
 records the returned prompt message ID (`assignmentId`) against the caller,
 machine and worker. `lead.digest` accepts `assignmentIds` for previous work,
-`reportIds` for citations only and `poolIds` for complete pools. Reading it
+`reportIds` for citations only and `squadIds` for complete squads (stored as `poolIds`, see `../pools/DOCUMENTATION.md`). Reading it
 also lists recent report references. `sessionIds` are navigation only:
 sharing a session never imports its previous work. Decisions and questions
 use `directionId`.
@@ -140,11 +252,12 @@ with nonzero or unknown usage and no observed interval, not missing minutes.
 ### Strategic review
 
 - Team time is the union of active intervals from the lead, its descendants,
-  delegated workers and running Pool tasks. A pending permission or form
+  delegated workers and running Squad tasks. A pending permission or form
   suspends that participant. A disconnect checkpoints elapsed time and clears
   live membership. Reconnect reconciles active sessions with outstanding
   requests and the current index. Stored history cannot start a clock.
-- `lead.strategy` takes `sessionId` and boolean `enabled`. Every lead starts
+- `lead.strategy` takes `sessionId`, boolean `enabled` and an optional `locale`
+  for the returned Overview projection. Every lead starts
   opted out. Only enabled time advances its independent three-hour clock.
   Disabling pauses that clock and cancels outstanding work. A review starts
   with a fresh prompt, the lead's exact model and variant, the brief, current
@@ -156,6 +269,10 @@ with nonzero or unknown usage and no observed interval, not missing minutes.
   provider access and `review_read` and `review_submit`. The context hook
   removes unrelated tools, instructions and injected user messages. Ordinary
   sessions do not see either private tool.
+- The shared session index reports hidden private reviews, including those
+  left by a crash. There is no second list walk. Before deleting an expired
+  candidate, recheck its ID, agent, hidden mark, kind and expiry. Keep failed
+  deletes for retry and cancel scheduled cleanup on disconnect.
 - Only a live review ID can use the authenticated callback. Its server closure
   fixes the owner, upper sequence and interval. The first input includes
   interval counts, queue changes, waiting episodes and their first reports.
@@ -286,8 +403,11 @@ page and lets other clients pay only for the digest they already show.
 - `avatar` (`{ icon, color }`) is the face the user picked, written only by
   `lead.avatar`, which is the user's alone (it refuses a call from a session,
   `403`). It takes `sessionId`, `at` (the `lead.at` the user saw), `icon`
-  (one of `LEAD_BOT_KEYS`) and `color` (one of `LEAD_COLOR_KEYS`, a `#rrggbb`
-  hex, or null) and refuses anything else (`400`). Under the metadata lock it
+  (one of `LEAD_BOT_KEYS` or an `extensionId:packId:iconId` reference) and
+  `color` (one of `LEAD_COLOR_KEYS`, a `#rrggbb` hex, or null) and refuses
+  anything else (`400`). A reference must name an icon of an enabled, approved
+  extension on the machine that holds the lead: `400` when it does not, `503`
+  when the catalog cannot be read. Under the metadata lock it
   refuses with `409` when the session is no lead or its `at` differs, and
   otherwise writes the whole avatar, null as `none`. The key lists mirror
   `packages/ui/src/lib/leadAvatar.ts`; a test pins them equal. Digest and
@@ -320,7 +440,11 @@ page and lets other clients pay only for the digest they already show.
   instead of compacting, and the next readable read decides. The wait
   follows the model of the last turn, the threshold the one selected when it ends. A turn that starts
   cancels the timer; a session the user keeps warm, one that is running again,
-  one that is archived and one that is no lead any more are left alone. Overflow compaction during
+  one that is archived and one that is no lead any more are left alone.
+  Sleep requires a confirmed empty OpenCode inbox just before the request.
+  Compaction drains queued input, including quiet `waiting` reports sent with
+  `resume: false`, and can start an assistant turn. Leave that input for the
+  next turn, whose idle event schedules sleep again. Overflow compaction during
   a turn stays with the model. A sleep compaction is a quiet turn
   (`../event-stream/quiet-compaction.ts`): the lead shows no activity, no
   notification goes out, and a lead that was read stays read.
@@ -367,6 +491,13 @@ Users ask their agent to start a lead for a direction. A new session carries
 no history that the mark would re-frame, and the user asked for it. Marking an existing session
 would hand an agent the choice of who directs work, so that stays in the
 session menu.
+
+### Why the lead reads its team and not its reports
+
+A report says what an agent claims at the end of its turn. An agent that
+stands idle, a wait that outgrew its estimate and spend without a result
+produce no report of their own, so they show only from outside. Reports still
+carry the results and the proof.
 
 ### Why the digest is metadata and not part of the brief entry
 
@@ -450,34 +581,81 @@ folder, whose event arrives only after the request went out, can still race
 the compaction; closing that needs OpenCode to refuse to compact an archived
 session.
 
-### Why the lead rules draw the line by kind of work and not by size
+### Why the lead's own acts are named and not judged by cost
 
-A lead decides; finding out how the project works and changing it is work at
-any size. Rules that let a lead do "small" work itself failed both ways: a
-model judged a whole task small and rewrote seven files, and a lead asked
-mid-direction to reread the code kept half of the investigation for itself
-next to a subagent doing the other half. A size is judged before the work
-starts, always toward "this looks small". The user can still say "do it
-yourself". Refusals are a rule in the text and never a ceiling on what a
-child's agent may do: users give their subagents permissions on purpose.
+An earlier rule sent every piece of work to an agent, whatever its size,
+because a lead allowed "small" work judged a whole task small and rewrote
+seven files. That made a lead with a small standing duty hire a worker to
+move two files. A rule that let the lead weigh "would a brief cost more
+than the act" failed the other way in live runs: a lead read it, called a
+whole site build quick and spent twelve minutes building it, with nobody
+checking the result. So the rule names what a lead does itself: a quick
+check, the one routine act a duty it designed calls for, and its answers
+to the user. Producing or changing what the goal asks for goes to an
+agent, however short. That costs more on a tiny job (a worker and a check
+took about four times the tokens of the lead sorting twelve notes itself),
+and it bought a second pair of eyes: in the same runs the lead's check
+caught a mistake its worker had reported as clean. The user can still say
+"do it yourself". Refusals are a rule in the text and never a ceiling on
+what a child's agent may do: users give their subagents permissions on
+purpose.
 
-### Why the user agrees the models and the lead does not pick them alone
+### Why a lead's "keep waiting" carries a deadline
+
+In a live run a worker asked "keep waiting for the slow service, or ship
+without its data?" and the lead answered "keep waiting" with no limit, then
+told the worker to stay idle when the server reported the wait as far past
+its estimate. The goal stood unfinished for over an hour and the user was
+never asked. Whether a result may ship without an awaited part, and how long
+to wait for it, changes what the user gets, so it is theirs; a wait the lead
+does extend has a deadline and a next step. The server's overdue notice
+tells the child to find the cause, and the rules tell the lead not to
+countermand that.
+
+### Why the user agrees the models once and the lead does not pick them alone
 
 A lead left to pick "a strong one" and "a cheaper one" chose differently from
 one child to the next, a cheap model where the user wanted their strong one,
 and the user saw the mix only in the sidebar. Which model spends whose money
-is the user's call, so the lead settles it once per direction. It brings a
-proposal built from the user's favorites, recent models and limits, so the
-user answers "yes" or changes one line, and it keeps the agreement in the
-brief, so it survives compaction.
+is the user's call, so the lead settles it once per lead session, on one
+card with a proposal built from the user's default and favorites and from
+remaining quota, and keeps the agreement in the brief, so it survives
+compaction. Later tasks reuse it. The agreement is due before the first
+agent starts, not before anything happens: a duty that needs no agent, and
+the design itself, go on without it, so a user with a small duty is not
+asked to choose models for work that uses none; models the user already
+named need no card. In live trials a lead that was only told to agree on
+models dispatched immediately, so the rule says no agent starts before the
+answer. Nothing here is enforced in code: a Squad checks its roles against a
+list the lead itself writes.
 
-### Why the rules are ordered by what woke the lead
+### Why authority comes first and constraints carry their scope
 
-A lead's turns start from five things: a new goal, the user's question or
-request, a child's report, a wait it started, and a compaction. Rules written
-as one list of equal paragraphs left models to work out which applied;
-sections per wake say what to do in each, and limits and schemas stay in the
-tool descriptions, which enforce them.
+With the lead's mandate described as "routine matters" far below the
+procedures, a lead took an unfamiliar technical choice for the user's, passed
+its children's questions on, and applied a limit kept for other work as a ban.
+So what it decides stands before the procedures, an earlier constraint is
+checked at its source before it is carried over, and the brief keeps whose it
+is and what it covers. Leave to work autonomously was not made a blanket
+approval: a prohibition that does cover the work, a refusal and a limit the
+user set on models stay the user's to lift.
+
+### Why the rules start from designing the organization
+
+Rules ordered by what woke the lead ("a report: do this; a wait: do that")
+produced a dispatcher: it reacted to each message and never asked how the
+work should be organized, proved or supervised, so a team of twelve met the
+same broken build path one by one. The rules now state the role (own the
+goal, organize, judge), have the lead design the organization before
+anything starts, in proportion to the goal, and supervise that organization
+from `lead.team`. Particular lessons (time the proof path, one owner per
+shared part, hand out chores) are left out on purpose: they follow from
+"design how results are proved and who owns what is shared", and a list of
+them would fit one kind of work only. What to do when something arrives is
+one short section after that. A duty with no end and work that is not code
+are named in the role, because rules that spoke of branches and pull
+requests read as if a lead were only for repositories; the code-specific
+part is its own section.
 
 ### Why questions and tracks are patched by id and not replaced whole
 
@@ -501,6 +679,11 @@ what the UI shows, and lands on whatever `lead` is stored when it arrives, so
 no color was lost, a lone color could be stored, and a pick could land on a
 mark made again. The action writes the whole avatar under the metadata lock,
 only for the mark the user saw, as `lead.answer` does for answers.
+
+An extension's icon key stays in metadata while the extension is missing or
+paused, so the same choice can render when the pack returns. The catalog is
+needed only when the user saves an extension icon. A remote lead's request
+goes to its own machine and checks that machine's catalog.
 
 ### Why the server records answers, before the lead is woken
 
@@ -535,27 +718,39 @@ to one line, and the user does not open them. Prose a lead wrote there was
 never read, and a later "see the cards above" pointed at nothing the user had
 seen. So in those turns the lead updates the digest and ends with the one
 line the chat shows, and everything that waits on the user is a question
-card.
+card. The rules have it settle who the reply is for first: leads greeted the
+user in such notes and later counted the result as told. A finished answer to
+a user's request goes out through `lead.publish`, also while other work runs.
 
-### Why the lead rules name wait.start and leave its children to the server
+### Why the lead is woken by exception and looks at its own cadence
 
-A lead that ran overnight said it could only react when someone wrote to it,
-so the lead rules name `wait.start` and its sources themselves; a lead gets
-no general wake guidance. Children are the exception: each ends its turn with
-a status, the lead is woken for the ones that need it, and the server checks
-in with a child whose wait runs long or whose work ended without waking the
-lead (`../dispatch-results/`). A watchdog of the lead's own over its
-children, a script wait or a shell loop, would repeat that, so the rules keep
-`wait.start` for what no child reports on. The rules still
-say that a child that ended its turn has stopped, because a lead read
-"continuing unless you say otherwise" in a report as work under way.
+Every finished result used to start a lead turn, so the lead's attention
+followed its agents' turn ends. Finished results now arrive together
+(`../watch/`, the default batch for a lead), and at once when nobody works
+(each one waits or has stopped); a decision, a failure, a stall or an agent that stopped without a
+status still wakes it at once, and it can ask for one result immediately.
+What reports cannot show (idleness, the age of a wait, spend) the lead reads
+in `lead.team` when woken and at moments it sets with a timer wait. The
+server still checks in with a child whose wait runs long
+(`../dispatch-results/`), so the lead needs no watchdog of its own over its
+agents. For a duty with no end the rules name a scheduled task with a check
+command (`../scheduled-tasks/`): it costs no model call while the check
+finds nothing, which a wait that the lead re-arms each time would.
+
+### Why Squad is one of the lead's own means
+
+Three texts said a Squad was only for an explicit request, so a lead with
+many similar tasks over shared resources never weighed one and ran a dozen
+separate children instead. Choosing how to organize the work is the lead's
+technical call, like choosing between an owner and a subagent, so the rules
+list its means side by side with what each fits.
 
 ### Why a lead gets no general dispatch, wake and workflow guidance
 
 Those texts tell an ordinary session to do small work itself, to repeat what
-waits on the user in every reply after a wake, and never to start a workflow
-unasked. A lead's rules say the opposite on all three: work goes out, the
-digest holds what waits, and a lead starts a workflow its direction needs.
+waits on the user in every reply after a wake, and to ask through forms and
+pages that hold the turn. A lead's rules differ: work goes out, the digest
+holds what waits, and questions go on its cards.
 Both in one context, models followed whichever they read last, so a lead
 gets its own rules only (`buildGuidance` in `../session-knowledge/`).
 

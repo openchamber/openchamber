@@ -1,0 +1,52 @@
+diff --git a/dist/cjs/index.cjs b/dist/cjs/index.cjs
+index bcaad656fc0f21ea1334f36b8425d96fa50f6ddd..6786fd6347b50eddda5a649ecdebe5b53a64634f 100644
+--- a/dist/cjs/index.cjs
++++ b/dist/cjs/index.cjs
+@@ -996,7 +996,10 @@ class Virtualizer {
+         if (lanes === 1) {
+           const need = count * 2;
+           let flat = (_a = this._singleLaneMeasurements) == null ? void 0 : _a.flat;
+-          if (!flat || flat.length < need) {
++          // A full rebuild gets a fresh array: a view handed out earlier reads
++          // the entries nobody touched yet from this one, so rewriting it in
++          // place made an older layout answer with the new layout's numbers.
++          if (!flat || flat.length < need || min === 0) {
+             const next = new Float64Array(need);
+             if (flat && min > 0) next.set(flat.subarray(0, min * 2));
+             flat = next;
+@@ -1114,6 +1117,9 @@ class Virtualizer {
+           this.range = null;
+           return null;
+         }
++        // Until the element reports a clamped position (the list shrank, a
++        // rubber-band bounce), the offset can sit past the last row, which
++        // would leave only that row in the range.
+         const maxScrollOffset = Math.max(listEnd + trailing - outerSize, 0);
+         this.range = calculateRangeImpl(
+           measurements,
+diff --git a/dist/esm/index.js b/dist/esm/index.js
+index 81fb94685a698777f9ff2f670f06d3a64e5b30b9..662e355ceb59b8e123d3a9391ea863e97e6f40bc 100644
+--- a/dist/esm/index.js
++++ b/dist/esm/index.js
+@@ -995,7 +995,10 @@ class Virtualizer {
+         if (lanes === 1) {
+           const need = count * 2;
+           let flat = (_a = this._singleLaneMeasurements) == null ? void 0 : _a.flat;
+-          if (!flat || flat.length < need) {
++          // A full rebuild gets a fresh array: a view handed out earlier reads
++          // the entries nobody touched yet from this one, so rewriting it in
++          // place made an older layout answer with the new layout's numbers.
++          if (!flat || flat.length < need || min === 0) {
+             const next = new Float64Array(need);
+             if (flat && min > 0) next.set(flat.subarray(0, min * 2));
+             flat = next;
+@@ -1113,6 +1116,9 @@ class Virtualizer {
+           this.range = null;
+           return null;
+         }
++        // Until the element reports a clamped position (the list shrank, a
++        // rubber-band bounce), the offset can sit past the last row, which
++        // would leave only that row in the range.
+         const maxScrollOffset = Math.max(listEnd + trailing - outerSize, 0);
+         this.range = calculateRangeImpl(
+           measurements,

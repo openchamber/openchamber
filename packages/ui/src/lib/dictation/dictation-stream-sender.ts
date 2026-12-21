@@ -67,6 +67,10 @@ export class DictationStreamSender {
         return this.segments.length > 0;
     }
 
+    recordedSegments(): readonly string[] {
+        return this.segments.slice();
+    }
+
     clearAll(): void {
         this.cancel();
         this.segments = [];
@@ -178,6 +182,10 @@ export class DictationStreamSender {
 
     async resumeStream(): Promise<void> {
         if (this.reopenOnNextSegment) {
+            return;
+        }
+        if (this.startPromise && !this.streamReady) {
+            await this.startPromise.catch(() => undefined);
             return;
         }
         const dictationId = this.dictationId;

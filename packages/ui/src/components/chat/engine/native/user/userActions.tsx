@@ -14,6 +14,7 @@ import { isUnechoedOptimistic } from '@/sync/optimistic';
 import { runPendingSteerAction, type PendingSteerAction } from '@/sync/pending-steer-actions';
 import { setContextObligatoryMessage } from '@/sync/session-actions';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { rewindModesFor } from '../../../message/rewindModes';
 import { formatTimestampForDisplay } from '../../../message/timeFormat';
 import { el, iconElement, syncAttribute, syncChildren, syncClass, syncText } from '../dom';
 import type { OverlayHandle } from '../islandHub';
@@ -66,6 +67,7 @@ export function createUserActions(shell: HTMLElement) {
     let cancelCopied: (() => void) | undefined;
     let cancelHint: (() => void) | undefined;
     let overlay: OverlayHandle | undefined;
+    let overlayAnchor: HTMLButtonElement | undefined;
     let stopPin: (() => void) | undefined;
     let initialItem: 'first' | 'last' | undefined;
 
@@ -86,22 +88,31 @@ export function createUserActions(shell: HTMLElement) {
         }
         return true;
     };
-    const revertMessage = () => {
+    const rewind = (files: boolean) => {
         const { id, sessionID } = input.message.info;
-        if (id && sessionID) void useSessionUIStore.getState().revertToMessage(sessionID, id).catch(() => undefined);
+        void useSessionUIStore.getState().revertToMessage(sessionID, id, { files }).catch(() => undefined);
+    };
+    const rewindActions = (): UserAction[] => {
+        return rewindModesFor(context.conversationOnlyRewind).map(({ label, files }) => ({
+            id: label, label: context.i18n.t(label), icon: 'arrow-go-back', run: () => {
+                rewind(files);
+            }, disabled: context.conversationOnlyRewind === undefined,
+        }));
     };
     const close = (restoreFocus: boolean) => {
-        if (!overlay) return;
+        const anchor = overlayAnchor;
+        if (!overlay || !anchor) return;
         const handle = overlay;
         overlay = undefined;
+        overlayAnchor = undefined;
         handle.close();
         stopPin?.();
         stopPin = undefined;
-        syncAttribute(more, 'data-popup-open', undefined);
-        syncAttribute(more, 'aria-expanded', sheet ? undefined : 'false');
-        syncAttribute(more, 'aria-controls', undefined);
-        syncAttribute(more, 'id', undefined);
-        if (restoreFocus && more.isConnected) more.focus();
+        syncAttribute(anchor, 'data-popup-open', undefined);
+        syncAttribute(anchor, 'aria-expanded', anchor === more && sheet ? undefined : 'false');
+        syncAttribute(anchor, 'aria-controls', undefined);
+        syncAttribute(anchor, 'id', undefined);
+        if (restoreFocus && anchor.isConnected) anchor.focus();
     };
 
     const guestActions = () => input.message.info.sessionID ? context.user?.guestActions ?? [] : [];
@@ -134,7 +145,10 @@ export function createUserActions(shell: HTMLElement) {
                 void copyText().then((ok) => { if (ok) toast.success(t('chat.messageBody.toast.copied')); });
             } });
             actions.push({ id: 'save-as-snippet', label: t('snippets.quickCreate.action'), icon: 'hashtag',
-                run: () => useSnippetsStore.getState().openQuickCreate({ content: text }) });
+                run: () => useSnippetsStore.getState().openQuickCreate({
+                    content: text,
+                    directory: useSessionUIStore.getState().getDirectoryForSession(sessionID) ?? context.directory ?? undefined,
+                }) });
             if (selectionKey) actions.push({ id: 'select-messages', label: t('chat.messageSelection.action'), icon: 'checkbox-multiple',
                 run: () => useMessageSelectionStore.getState().begin(sessionID, selectionKey) });
             if (createdAt && canPin()) {
@@ -145,7 +159,7 @@ export function createUserActions(shell: HTMLElement) {
                         const atStart = generation;
                         const focusInput = context.user?.focusInput;
                         pinPending = true;
-                        if (overlay) overlay.update(drawOverlay());
+                        refreshMenu();
                         try {
                             const directory = useSessionUIStore.getState().getDirectoryForSession(sessionID);
                             await setContextObligatoryMessage(sessionID, directory, { id, createdAt, role: 'user' }, !pinned);
@@ -156,7 +170,7 @@ export function createUserActions(shell: HTMLElement) {
                         } finally {
                             if (atStart === generation) {
                                 pinPending = false;
-                                if (overlay) overlay.update(drawOverlay());
+                                refreshMenu();
                             }
                         }
                     } });
@@ -165,7 +179,7 @@ export function createUserActions(shell: HTMLElement) {
         if (canFork()) actions.push({ id: 'fork', label: t('chat.messageBody.actions.fork'), icon: 'git-branch', run: () => {
             if (id && sessionID) void useSessionUIStore.getState().forkFromMessage(sessionID, id);
         } });
-        if (sheet && !input.historyLocked) actions.push({ id: 'revert', label: t('chat.messageBody.actions.revert'), icon: 'arrow-go-back', run: revertMessage });
+        if (sheet && !input.historyLocked) actions.push(...rewindActions());
         for (const entry of guestActions()) actions.push({ id: `guest:${entry.guest.id}:${entry.action.id}`, label: entry.action.label, icon: entry, run: () => {
             const sessionTitle = useGlobalSessionsStore.getState().entityById.get(sessionID)?.title ?? null;
             const directory = useSessionUIStore.getState().getDirectoryForSession(sessionID);
@@ -175,21 +189,38 @@ export function createUserActions(shell: HTMLElement) {
             timestamp={timestamp} actions={actions} close={close} initialItem={initialItem} />;
     };
 
-    const open = (item?: 'first' | 'last') => {
-        if (overlay || !more.isConnected || !context.overlays) return;
+    function refreshMenu() {
+        if (overlayAnchor === more) overlay?.update(drawOverlay());
+        if (overlayAnchor === revert) overlay?.update(drawRewindMenu());
+    }
+
+    const drawRewindMenu = () => <UserActionOverlay anchor={revert} sheet={false}
+        title={context.i18n.t('chat.messageBody.actions.revert')} timestamp={null}
+        actions={rewindActions()} close={close} initialItem={initialItem} />;
+
+    const open = (anchor: HTMLButtonElement, item?: 'first' | 'last') => {
+        if (!anchor.isConnected || !context.overlays) return;
+        if (overlayAnchor === anchor) { close(true); return; }
+        close(false);
         initialItem = item;
-        if (!sheet) more.id = `oc-user-actions-${++nextTriggerId}`;
-        syncAttribute(more, 'data-popup-open', sheet ? undefined : '');
-        syncAttribute(more, 'aria-expanded', sheet ? undefined : 'true');
-        syncAttribute(more, 'aria-controls', sheet ? undefined : `${more.id}-menu`);
-        overlay = context.overlays.open(more, drawOverlay());
-        if (canPin() && input.text) {
+        if (!sheet) anchor.id = `oc-user-actions-${++nextTriggerId}`;
+        syncAttribute(anchor, 'data-popup-open', sheet ? undefined : '');
+        syncAttribute(anchor, 'aria-expanded', sheet ? undefined : 'true');
+        syncAttribute(anchor, 'aria-controls', sheet ? undefined : `${anchor.id}-menu`);
+        overlayAnchor = anchor;
+        overlay = context.overlays.open(anchor, anchor === revert ? drawRewindMenu() : drawOverlay());
+        if (anchor === more && canPin() && input.text) {
             const { sessionID, id } = input.message.info;
-            stopPin = context.user?.watchPin(sessionID, id, () => overlay?.update(drawOverlay()));
+            stopPin = context.user?.watchPin(sessionID, id, refreshMenu);
         }
     };
     const stopPointer = (event: PointerEvent) => event.stopPropagation();
-    const onRevert = (event: MouseEvent) => { event.stopPropagation(); revertMessage(); };
+    const onRevert = (event: MouseEvent) => {
+        event.stopPropagation();
+        if (context.conversationOnlyRewind === undefined) return;
+        if (!context.conversationOnlyRewind) { rewind(true); return; }
+        open(revert, event.detail === 0 ? 'first' : undefined);
+    };
     const onCopy = (event: MouseEvent) => {
         event.stopPropagation();
         event.preventDefault();
@@ -204,13 +235,14 @@ export function createUserActions(shell: HTMLElement) {
     const onCopyBlur = () => { if (!copied) { copyHint = false; syncCopy(); } };
     const onMore = (event: MouseEvent) => {
         event.stopPropagation();
-        if (overlay) close(true);
-        else open(!sheet && event.detail === 0 ? 'first' : undefined);
+        open(more, !sheet && event.detail === 0 ? 'first' : undefined);
     };
-    const onMoreKey = (event: KeyboardEvent) => {
-        if (sheet || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return;
+    const onMenuKey = (event: KeyboardEvent) => {
+        const anchor = event.currentTarget === revert ? revert : more;
+        if (sheet || (anchor === revert && !context.conversationOnlyRewind) || overlayAnchor === anchor
+            || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return;
         event.preventDefault();
-        open(event.key === 'ArrowDown' ? 'first' : 'last');
+        open(anchor, event.key === 'ArrowDown' ? 'first' : 'last');
     };
     const buttons = [revert, copy, more];
     const bind = (active: boolean) => {
@@ -220,7 +252,7 @@ export function createUserActions(shell: HTMLElement) {
         copy.onfocus = active ? onCopyFocus : null;
         copy.onblur = active ? onCopyBlur : null;
         more.onclick = active ? onMore : null;
-        more.onkeydown = active ? onMoreKey : null;
+        more.onkeydown = revert.onkeydown = active ? onMenuKey : null;
     };
 
     return {
@@ -234,6 +266,7 @@ export function createUserActions(shell: HTMLElement) {
             sheet = isMobile || isTablet;
             if (wasSheet !== sheet || value.message.info.id !== prev?.message.info.id
                 || value.message.info.sessionID !== prev?.message.info.sessionID) close(false);
+            if (overlayAnchor === revert && !next.conversationOnlyRewind) close(false);
             const surface = next.user?.surface;
             const hasActions = surface !== 'peek' && (value.text || !value.historyLocked || canWithdraw() || guestActions().length);
             if (!hasActions) {
@@ -253,13 +286,16 @@ export function createUserActions(shell: HTMLElement) {
             syncClass(block, `group/user-actions flex items-start justify-end ${isMobile ? 'h-11 pt-0 in-data-[turn-sticky-header]:h-9' : 'h-8 pt-2'}`);
             syncClass(row, `${ROW_CLASS} ${sheet ? 'pointer-events-auto opacity-100' : HOVER_CLASS}`);
             syncAttribute(revert, 'aria-label', t('chat.messageBody.actions.revertAria'));
+            syncAttribute(revert, 'disabled', next.conversationOnlyRewind === undefined ? '' : undefined);
+            syncAttribute(revert, 'aria-haspopup', next.conversationOnlyRewind ? 'menu' : undefined);
+            syncAttribute(revert, 'aria-expanded', next.conversationOnlyRewind ? String(overlayAnchor === revert) : undefined);
             syncAttribute(revert, 'data-row-tooltip', t('chat.messageBody.actions.revert'));
             syncAttribute(copy, 'aria-label', t('chat.messageBody.actions.copyMessageAria'));
             syncAttribute(copy, 'data-row-tooltip', t('chat.messageBody.actions.copyMessage'));
             syncAttribute(more, 'aria-label', t('chat.messageBody.actions.moreActions'));
             syncAttribute(more, 'data-row-tooltip', sheet ? undefined : t('chat.messageBody.actions.moreActions'));
             syncAttribute(more, 'aria-haspopup', sheet ? undefined : 'menu');
-            syncAttribute(more, 'aria-expanded', sheet ? undefined : String(Boolean(overlay)));
+            syncAttribute(more, 'aria-expanded', sheet ? undefined : String(overlayAnchor === more));
             syncAttribute(more, 'tabindex', sheet ? undefined : '0');
             syncAttribute(more, 'data-slot', sheet ? 'button' : undefined);
             syncAttribute(revert, 'data-slot', undefined);
@@ -273,11 +309,12 @@ export function createUserActions(shell: HTMLElement) {
             ]);
             if (!block.parentElement) { bind(true); shell.append(block); }
             if (overlay) {
-                if (more.parentElement !== row) close(false);
+                if (overlayAnchor?.parentElement !== row) close(false);
                 else if (value.message.info !== prev?.message.info || value.message.parts !== prev?.message.parts || value.text !== prev?.text
                     || value.historyLocked !== prev?.historyLocked || value.selectionKey !== prev?.selectionKey || value.createdAt !== prev?.createdAt
                     || (sheet && (value.pending !== prev?.pending || next.settings?.timeFormatPreference !== old?.settings?.timeFormatPreference))
-                    || t !== old?.i18n.t || surface !== old?.user?.surface || next.user?.guestActions !== old?.user?.guestActions) overlay.update(drawOverlay());
+                    || t !== old?.i18n.t || surface !== old?.user?.surface || next.user?.guestActions !== old?.user?.guestActions
+                    || next.conversationOnlyRewind !== old?.conversationOnlyRewind) refreshMenu();
             }
         },
         dispose() {

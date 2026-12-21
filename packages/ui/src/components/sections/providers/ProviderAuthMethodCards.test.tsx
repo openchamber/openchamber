@@ -18,7 +18,12 @@ for (const [name, value] of Object.entries({
 }
 const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
+const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
+const { ThemeSystemContext } = await import('@/contexts/theme-system-context');
 const { ProviderAuthMethodCards } = await import('./ProviderAuthMethodCards');
+const { toConfigDirectoryKey } = await import('@/stores/config/directories');
+const { useConfigStore } = await import('@/stores/useConfigStore');
+const { quotaScopeKey, quotaScopeOf, useQuotaStore } = await import('@/stores/useQuotaStore');
 const { ProviderAuthMethodsLoading } = await import('./ProviderAuthMethodsLoading');
 
 afterAll(async () => {
@@ -39,7 +44,11 @@ const consoleSignIn: SignInMethod = { id: 'console', type: 'oauth', label: 'Open
 const goKey: CredentialConnection = { type: 'credential', id: 'cred_key', label: 'OpenCode Go', method: 'key' };
 const consoleAccount: CredentialConnection = { type: 'credential', id: 'cred_console', label: 'Default', method: 'oauth' };
 
+const { createTestRuntimeAPIs, testThemeContext } = await import('@/contexts/testing/appContexts');
+const apis = createTestRuntimeAPIs({ runtime: { platform: 'vscode', isDesktop: false, isVSCode: true } });
+
 const render = async (input: {
+  integrationId?: string;
   showApiKey?: boolean;
   signInMethods?: SignInMethod[];
   credentials?: CredentialConnection[];
@@ -54,12 +63,12 @@ const render = async (input: {
   document.body.append(host);
   const root = createRoot(host);
   await act(async () => root.render(
-    <I18nProvider>
+    <RuntimeAPIContext.Provider value={apis}><ThemeSystemContext.Provider value={testThemeContext}><I18nProvider>
       <ProviderAuthMethodCards
-        integrationId="opencode-go"
+        integrationId={input.integrationId ?? 'opencode-go'}
         showApiKey={input.showApiKey ?? true}
         keyMethod={{ type: 'key' }}
-        signInIntegrationId="opencode"
+        signInIntegrationId={input.integrationId ?? 'opencode'}
         signInMethods={input.signInMethods ?? [consoleSignIn]}
         credentials={input.credentials ?? []}
         accounts={input.credentials ? {
@@ -82,7 +91,7 @@ const render = async (input: {
         onKeySaved={() => {}}
         onSignedIn={() => {}}
       />
-    </I18nProvider>,
+    </I18nProvider></ThemeSystemContext.Provider></RuntimeAPIContext.Provider>,
   ));
   cleanups.push(() => {
     act(() => root.unmount());
@@ -308,4 +317,36 @@ test('an OAuth account offers Check / renew, shows renewal results, and swaps to
   await staleRenewedView.click(staleRenewedView.card('OpenCode Console account'));
   expect(staleRenewedView.host.textContent).toContain('Session expired');
   expect(staleRenewedView.host.textContent).not.toContain('Sign-in renewed.');
+});
+
+test('only a refused Claude Code login in the home Claude Agent uses marks its row signed out', async () => {
+  const signedOut = 'Not signed in to Claude Code';
+  const previousQuota = useQuotaStore.getState().scopes;
+  const { settingsOnlyProviders } = useConfigStore.getState();
+  const open = async (loginExpired: 'claude-code' | 'opencode', configDir?: string) => {
+    const settings = configDir === undefined ? {} : { settings: { configDir } };
+    await act(async () => {
+      useQuotaStore.setState((state) => ({ scopes: { ...state.scopes, [quotaScopeKey(null)]: { ...quotaScopeOf(state), results: [{
+        providerId: 'claude', providerName: 'Claude', ok: false, configured: true, usage: null, fetchedAt: 1, loginExpired,
+      }] } } }));
+      useConfigStore.setState({ settingsOnlyProviders: { [toConfigDirectoryKey(null)]: [{ id: 'claude-agent', name: 'Claude Agent', activation: 'enabled', package: 'claude-agent', models: [], ...settings }] } });
+    });
+    const view = await render({
+      integrationId: 'claude-agent', showApiKey: false,
+      signInMethods: [{ id: 'claude-login', type: 'external', label: 'Claude Code login (claude auth login)' }],
+      credentials: [{ type: 'credential', id: 'cred_claude', label: 'Claude Agent', method: 'external' }],
+    });
+    expect(view.host.textContent).toContain('claude auth login');
+    return view.host.textContent;
+  };
+  try {
+    expect(await open('claude-code')).toContain(signedOut);
+    expect(await open('opencode')).not.toContain(signedOut);
+    expect(await open('claude-code', '/work/claude-home')).not.toContain(signedOut);
+  } finally {
+    await act(async () => {
+      useQuotaStore.setState({ scopes: previousQuota });
+      useConfigStore.setState({ settingsOnlyProviders });
+    });
+  }
 });

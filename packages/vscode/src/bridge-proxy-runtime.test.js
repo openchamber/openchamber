@@ -31,6 +31,32 @@ describe('bridge proxy runtime', () => {
     expect(deps.buildUnavailableApiResponse).not.toHaveBeenCalled();
   });
 
+  it('forwards a conversation rewind refusal without retrying a file rewind', async () => {
+    const originalFetch = globalThis.fetch;
+    const requests = [];
+    const manager = {
+      getStatus: () => 'connected',
+      getApiUrl: () => 'http://opencode.test',
+      getOpenCodeAuthHeaders: () => ({}),
+    };
+    globalThis.fetch = async (url, init) => {
+      requests.push({ path: new URL(url).pathname, method: init.method, body: JSON.parse(init.body.toString()) });
+      return Response.json({ code: 'openchamber:staged-file-revert' }, { status: 409 });
+    };
+    try {
+      const path = '/api/session/ses_1/revert/conversation-only';
+      const body = { messageID: 'msg_1' };
+      const response = await handleProxyBridgeMessage({
+        id: '1', type: 'api:proxy', payload: { method: 'POST', path, bodyBase64: Buffer.from(JSON.stringify(body)).toString('base64') },
+      }, { manager }, createDeps());
+      expect(response?.data).toMatchObject({ status: 409 });
+      expect(JSON.parse(response.data.bodyText)).toEqual({ code: 'openchamber:staged-file-revert' });
+      expect(requests).toEqual([{ path, method: 'POST', body }]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it('never hands the stored credential list to the webview', async () => {
     for (const path of ['/api/credential', '/API//%63redential/', '/http:api/credential', 'HTTP:/api/credential', '/api/x/../credential']) {
       const response = await handleProxyBridgeMessage(

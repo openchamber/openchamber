@@ -239,7 +239,7 @@ export interface ProviderImplementation<MutationInput = Json, ProviderTarget = J
   descriptor: ProviderDescriptor;
   classifyFailure?(error: Error): string;
   auth: {
-    capabilities(input: { instance: string }): Promise<{ authentication: boolean; authenticationMethods: Json }>;
+    capabilities(input: { instance: string; noDeviceGrant?: boolean }): Promise<{ authentication: boolean; authenticationMethods: Json }>;
     status(input: { instance: string }): Promise<object>;
     accounts(input: { instance: string }): Promise<readonly object[]>;
     startDeviceFlow?(input: { instance: string }): Promise<{

@@ -1,4 +1,4 @@
-export const SCHEDULE_ONLY_PARAMETER_NAMES = ['taskId', 'name', 'targetSessionId', 'daily', 'weekly', 'once', 'time', 'cron', 'timezone', 'disabled', 'permissionAutoAccept', 'check', 'runInWorktree', 'baseBranch', 'cleanupWorktree'];
+export const SCHEDULE_ONLY_PARAMETER_NAMES = ['taskId', 'name', 'targetSessionId', 'daily', 'weekly', 'once', 'time', 'cron', 'timezone', 'disabled', 'permissionAutoAccept', 'check', 'checkOnChange', 'runInWorktree', 'baseBranch', 'cleanupWorktree'];
 export const SCHEDULE_PARAMETER_NAMES = [...SCHEDULE_ONLY_PARAMETER_NAMES, 'projectId', 'directory', 'prompt', 'model', 'variant', 'agent', 'goal', 'goalTokenBudget', 'target'];
 
 export const SCHEDULE_PARAMETER_OVERRIDES = {
@@ -16,6 +16,7 @@ export const SCHEDULE_FIELD_PROPERTIES = {
   disabled: { type: 'boolean' },
   permissionAutoAccept: { type: 'boolean', description: 'New task sessions auto-accept permission requests; only when the user asks. Not with targetSessionId' },
   check: { type: 'string', description: 'Shell command run in the project folder before each run, up to 60 s. Prints nothing or exits 1: the run is skipped, no session. Exit 0 with output: the run goes ahead with the output added to the prompt. Any other exit is a failed run. Empty on update removes it' },
+  checkOnChange: { type: 'boolean', description: 'Also skip a run whose check output is the same as at the last run that sent the prompt' },
   runInWorktree: { type: 'boolean', description: 'Run each run in a fresh worktree of the project (git only); conflicts with targetSessionId' },
   baseBranch: { type: 'string', description: 'Source ref the isolated run branches from (git only); default the checked-out HEAD at run time' },
   cleanupWorktree: { type: 'boolean', description: 'False keeps the run\'s worktree and branch for review; default removes them when the run settles (git only)' },

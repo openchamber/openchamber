@@ -26,7 +26,14 @@ const WINDOWS_APP_EXECUTABLES = {
   zed: ['zed.exe', 'zed.cmd'],
   'visual-studio': ['devenv.exe'],
   'sublime-text': ['subl.exe', 'sublime_text.exe'],
+  antigravity: ['Antigravity.exe'],
+  'antigravity-ide': ['Antigravity IDE.exe'],
 };
+
+const WINDOWS_USER_PROGRAM_DIR_BY_APP_ID = new Map([
+  ['antigravity', 'antigravity'],
+  ['antigravity-ide', 'Antigravity IDE'],
+]);
 
 const WINDOWS_APP_ID_BY_NAME = new Map([
   ['finder', 'finder'],
@@ -40,6 +47,8 @@ const WINDOWS_APP_ID_BY_NAME = new Map([
   ['zed', 'zed'],
   ['visual studio', 'visual-studio'],
   ['sublime text', 'sublime-text'],
+  ['antigravity', 'antigravity'],
+  ['antigravity ide', 'antigravity-ide'],
 ]);
 
 const getWindowsAppIdForName = (appName) => WINDOWS_APP_ID_BY_NAME.get(String(appName || '').trim().toLowerCase()) || '';
@@ -84,14 +93,21 @@ export const createWindowsAppDiscovery = ({ run = execFileAsync, getFileIcon, en
   };
 
   const findWindowsExecutable = async (appId) => {
+    const userDir = WINDOWS_USER_PROGRAM_DIR_BY_APP_ID.get(appId);
     for (const program of WINDOWS_APP_EXECUTABLES[appId] || []) {
+      if (userDir && env.LOCALAPPDATA) {
+        const installed = path.join(env.LOCALAPPDATA, 'Programs', userDir, program);
+        const info = await fs.promises.stat(installed).catch(() => null);
+        if (info?.isFile()) return installed;
+      }
       const resolved = await runWhere(program);
       if (resolved) return resolved;
     }
     return null;
   };
 
-  const findWindowsAppNameExecutable = async (appName) => {
+  const findWindowsAppNameExecutable = async (appId, appName) => {
+    if (WINDOWS_USER_PROGRAM_DIR_BY_APP_ID.has(appId)) return null;
     const program = `${String(appName || '').trim()}.exe`.replace(/\s+/g, '');
     return program === '.exe' ? null : runWhere(program);
   };
@@ -176,7 +192,7 @@ export const createWindowsAppDiscovery = ({ run = execFileAsync, getFileIcon, en
       return resolveWindowsTerminalExecutable();
     }
 
-    const executable = await findWindowsExecutable(appId) || await findWindowsAppNameExecutable(appName);
+    const executable = await findWindowsExecutable(appId) || await findWindowsAppNameExecutable(appId, appName);
     if (!executable) return null;
     if (/\.exe$/i.test(executable)) return executable;
     return resolveWindowsScriptIconExecutable(executable) || executable;
@@ -206,7 +222,7 @@ export const createWindowsAppDiscovery = ({ run = execFileAsync, getFileIcon, en
     if (appId === 'finder') return true;
     if (appId === 'terminal') return Boolean(await findWindowsExecutable('terminal'));
     if (await findWindowsExecutable(appId)) return true;
-    return Boolean(await findWindowsAppNameExecutable(appName));
+    return Boolean(await findWindowsAppNameExecutable(appId, appName));
   };
 
   const buildWindowsInstalledApps = async (apps) => {
@@ -279,7 +295,7 @@ export const createWindowsAppDiscovery = ({ run = execFileAsync, getFileIcon, en
     if (exe) {
       specs.push({ program: exe, args: [targetPath] });
     }
-    const namedExe = await findWindowsAppNameExecutable(appName);
+    const namedExe = await findWindowsAppNameExecutable(appId, appName);
     if (namedExe && !specs.some((spec) => spec.program === namedExe)) {
       specs.push({ program: namedExe, args: [targetPath] });
     }

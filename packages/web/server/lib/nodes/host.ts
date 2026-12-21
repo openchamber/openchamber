@@ -57,6 +57,7 @@ const projectSchema = z.object({
   color: z.string().optional(),
   identity: z.string().nullable(),
   identityUnread: z.boolean().optional(),
+  prefix: z.string().optional(),
   worktreesUnread: z.boolean().optional(),
   defaultBranch: z.string().nullable(),
   worktrees: z.array(z.object({ directory: z.string(), branch: z.string().nullable(), title: z.string().optional(), pinnedAt: z.number().optional(), pinList: z.string().optional() })),
@@ -774,6 +775,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     reachOf: (nodeId: string) => states.get(nodeId)?.reach ?? null,
     request, openSocket, hostOf, want, open, isWanted, setControlConnected, acceptStatus, rereadProjects, keepRelayProjectsFresh, liveOf, demandStatus, onChange,
     tokenOf: (nodeId: string) => registry.tokenOf(nodeId),
+    nameOf: async (nodeId: string) => (isBlocked() ? '' : (await readKnown()).find((node) => node.id === nodeId)?.name ?? ''),
     isBlocked,
   };
 }

@@ -53,7 +53,10 @@ export async function receivedPageOutline(page: ReceivedPage, html: string | nul
     return sharePageQuestions(source.text).slice(0, OUTLINE_LIMIT);
   }
   if (source?.format === 'plan' && source.steps) return source.steps.map((step) => step.title).slice(0, OUTLINE_LIMIT);
-  if (source?.format === 'message') return source.text.split('\n').map((line) => line.trim()).filter(Boolean).slice(0, 1);
+  if (source?.format === 'message') {
+    const { readableReplyText } = await import('../../uiBlocks/replyBlocks');
+    return readableReplyText(source.text).split('\n').map((line) => line.trim()).filter(Boolean).slice(0, 1);
+  }
   const headings = htmlHeadings(source?.text ?? html ?? '');
   if (headings.length > 0) return headings;
   return source?.summary ? [source.summary] : [];

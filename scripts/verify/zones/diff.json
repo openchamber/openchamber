@@ -352,9 +352,9 @@
       "id": "view",
       "name": "View options and the wide layout",
       "sources": ["packages/ui/src/components/views/GitView.tsx", "packages/ui/src/components/views/git/UnifiedWorkingChangesBody.tsx", "packages/ui/src/components/views/diffView/MultiFileDiffEntry.tsx", "packages/ui/src/components/views/diffView/DiffViewOptionsMenu.tsx", "packages/ui/src/components/views/git/useUnifiedGitPanel.ts", "packages/ui/src/components/views/git/ChangesPanel.tsx", "packages/ui/src/components/views/git/ChangesTreeRows.tsx", "packages/ui/src/components/views/git/GitSidebarColumn.tsx", "packages/ui/src/components/views/git/useGitPanelRepositories.ts", "packages/ui/src/components/views/git/useRepositoryChangeGroups.ts", "packages/ui/src/components/views/git/useWorkingChangeActions.ts", "packages/ui/src/components/views/git/workingChangeGroups.ts", "packages/ui/src/components/views/git/workingEntry.ts", "packages/ui/src/components/views/git/useCommitBox.ts", "packages/ui/src/hooks/useProjectRepositories.ts", "packages/ui/src/lib/projectRepositories.ts"],
-      "what": "Diff view options in the Git panel header wrap long lines, hide whitespace-only changes and put every diff side by side. A panel wide enough (expanded over the chat) shows the changed files as a folder tree beside one file's diff.",
-      "reach": "Open the Git panel with changed files, click Diff view options in its header and pick an option; or click Expand panel in the panel header for the tree.",
-      "proof": "The expanded panel shows folders and one file's diff at a time, Wrap lines wraps the diff, Hide whitespace changes drops whitespace-only lines from the diff, Side-by-side view splits every diff.",
+      "what": "Diff view options in the Git panel header wrap long lines, hide whitespace-only changes and put every diff side by side. A panel wide enough (expanded over the chat) shows the changed files beside one file's diff, as whole paths or as a folder tree by the Changes view setting.",
+      "reach": "Open the Git panel with changed files, click Diff view options in its header and pick an option; or click Expand panel in the panel header for the sidebar; Settings > Git > Changes view picks Flat list or Tree view.",
+      "proof": "The expanded panel shows one file's diff at a time beside whole paths in Flat list and folders in Tree view, Wrap lines wraps the diff, Hide whitespace changes drops whitespace-only lines from the diff, Side-by-side view splits every diff.",
       "scenarios": [
         {
           "id": "tree",
@@ -378,6 +378,34 @@
             {"do": "click", "on": "diff.treeRow", "path": "src/api"},
             {"do": "gone", "on": "diff.treeRow", "path": "src/api/client.ts"},
             {"do": "see", "on": "diff.treeRow", "path": "src/new-module.ts"}
+          ]
+        },
+        {
+          "id": "flat-list",
+          "kind": "path",
+          "title": "Flat list shows whole paths in the expanded panel and its review button opens the next file; Tree view shows the folders",
+          "steps": [
+            {"do": "settings", "values": {"gitChangesViewMode": "flat"}},
+            {"do": "file.write", "path": "src/api/client.ts", "content": ["import { withRetry } from \"./retry\"", "", "export const rewrittenOutside = true", ""]},
+            {"do": "file.write", "path": "src/new-module.ts", "content": ["export const added = 1", ""]},
+            {"do": "session.create", "as": "s", "title": "Diff flat list"},
+            {"do": "open", "session": "s"},
+            {"do": "click", "on": "panel.surface", "surface": "git"},
+            {"do": "click", "on": "diff.expandPanel"},
+            {"do": "see", "on": "diff.flatRow", "path": "src/api/client.ts", "text": "src/api"},
+            {"do": "see", "on": "diff.flatRow", "path": "src/new-module.ts", "text": "+1"},
+            {"do": "see", "on": "diff.treeRow", "path": "src/api", "count": 0},
+            {"do": "see", "on": "diff.added", "text": "export const rewrittenOutside = true"},
+            {"do": "hover", "on": "diff.flatRow", "path": "src/api/client.ts"},
+            {"do": "click", "on": "diff.flatRowReview", "path": "src/api/client.ts", "label": "Mark as reviewed"},
+            {"do": "see", "on": "diff.added", "text": "export const added = 1"},
+            {"do": "see", "on": "diff.flatRowReview", "path": "src/api/client.ts", "label": "Unmark as reviewed"},
+            {"do": "settings", "values": {"gitChangesViewMode": "tree"}},
+            {"do": "reload"},
+            {"do": "click", "on": "diff.expandPanel"},
+            {"do": "see", "on": "diff.treeRow", "path": "src/api"},
+            {"do": "see", "on": "diff.treeRow", "path": "src/api/client.ts"},
+            {"do": "gone", "on": "diff.flatRow", "path": "src/api/client.ts"}
           ]
         },
         {

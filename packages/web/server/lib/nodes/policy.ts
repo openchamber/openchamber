@@ -37,6 +37,7 @@ const INTERNAL_NODE_ROUTES = [
   '/api/openchamber/node/satellite',
   '/api/openchamber/node/projects/files',
   '/api/openchamber/node/session-move',
+  '/api/openchamber/node/secret',
 ];
 
 const READ_METHODS = new Set(['GET', 'HEAD']);

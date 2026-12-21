@@ -75,7 +75,7 @@ function useCapabilities(context: SourceControlReadContext | null): SourceContro
     React.useEffect(() => {
         if (!context) return;
         let cancelled = false;
-        void sourceControl.capabilities(context)
+        void sourceControl.capabilities(context, context.directory, { noDeviceGrant: true })
             .then((capabilities) => { if (!cancelled) setState({ context, capabilities }); })
             .catch(() => undefined);
         return () => { cancelled = true; };

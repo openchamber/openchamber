@@ -35,6 +35,15 @@ Server-owned scheduled task runtime and routes for OpenChamber-only automation.
   chat folder, the worktree and the session for a new-session task, and before
   the prompt is queued for an existing-session task. A skipped run leaves
   `lastStatus: 'skipped'` with the reason in `lastError` and no session.
+- With `execution.checkOnChange`, a run whose check output equals the output of
+  the last run that sent the prompt is skipped. `state.lastCheckDigest` holds
+  that output as a hash, together with the check command and the target session.
+  It is server-owned and never taken from a client's save. A check that finds
+  nothing clears it, and so does a queued prompt that failed or was cancelled; a check
+  that errors leaves it.
+- A prompt sent to an existing session names its task. Its text starts with
+  `Scheduled task "<name>":` and its metadata is
+  `{ source: 'openchamber-schedule', schedule: { id, name } }`.
 
 ## The check before a run
 
@@ -71,6 +80,41 @@ read with `refresh`, like the exec route, so a project's Environment command
 runs on a cold server too.
 
 ## Decisions
+
+### Why task counts come from their own route and leave out what they cannot read
+
+The Scheduled tasks page marks the projects that have tasks, and one task list
+per project would sync every project, loop files included, each time the page
+opens. `counts` reads only the stored project configs, which hold the loops of
+the last sync too, so a project folder on an unreachable disk cannot hold the
+answer up. A project whose config fails to read is missing from the answer: 0
+would claim it has no tasks. Chats are counted under their public id.
+
+### Why skipping an unchanged finding is opt-in
+
+Many checks print the same text while there is still work: a list of open
+issues the task handles one at a time, a counter, `echo ready`. Skipping those
+by default would stop existing tasks after their first run. A standing duty
+("keep my disk free") turns `checkOnChange` on, and the author makes the check
+print only what should wake the session, without a timestamp or an exact byte
+count. Run now follows the same rule, because it shows what the next scheduled
+run would do.
+
+The state keeps a hash, since the output can be 64 KB, can hold private data,
+and the state goes to every client that lists tasks. The whole captured output
+is hashed, not the 8,000 characters the prompt gets. The check command and the
+target are part of the hash, so an edited check or another session starts
+fresh. The digest is written when the prompt enters the queue and compared with
+the stored task, so a second server does not repeat the finding.
+
+### Why the schedule is named in the text and in metadata
+
+OpenCode does not show prompt metadata to the model, so the first line of the
+text tells the session that nobody typed the message; the person reading the
+chat sees the same line. Metadata carries the `schedule: { id }` marker of
+OpenCode's own scheduler, which lead chats and waiting pages already read as a
+message the user did not write. A slash command has to start the text and its
+endpoint takes no metadata, so a hidden note before the command names the task.
 
 ### Why exit 1 skips and every other failure is an error
 
@@ -171,6 +215,15 @@ limit (`../message-queue/DOCUMENTATION.md`, *Scheduled items*) and then reports
 task off: only a claimed occurrence (`lastScheduledFor` equal to the due time)
 does. A check that finds nothing to do still uses the task up at once.
 
+### Why using up a one-time task rereads it
+
+A run can outlast an edit or a delete of its task. Writing back the task the run
+started with lost the edit and recreated the deleted task, so `consume` turns off
+the stored task, and only while it still names the same time. A task moved to
+another time keeps that time armed, and a deleted one stays deleted. The write's
+`guard` refuses when the definition changed after the read, and `consume` reads
+it again.
+
 ### Why target discovery caches directory membership and not each session
 
 Many candidate sessions share directories. Resolving ownership once per directory
@@ -191,6 +244,30 @@ person saving the file.
 The approval fingerprint covers the name, schedule and execution that the user
 approves. The enabled flag is the value approval gates, so toggling it does not
 change the approved definition.
+
+### Why a loop takes over only a task this device owns
+
+A takeover keeps the task's auto-accept, agent, variant and `runsOn`, and
+loop approval covers only the file. A task synced from another device would
+then run here, as that device's task, with settings nobody turned on here.
+Loop tasks are not synced, so the next sync would also delete the task on the
+device that owns it. The takeover checks ownership. A check in the scheduler
+was the alternative, and it would stop too much: every task saved while signed
+in carries this device's id, so the scheduler would skip all of them while
+that id is unknown (at startup before account sync loads its keys, or signed
+out). When account sync starts and supplies the id, it syncs every project,
+so a task this device owns that the takeover skipped is taken over then.
+
+### Why a loop task carries no `runsOn`
+
+A takeover drops `runsOn` and `syncEnabled`, since loop tasks are not synced. A
+stored loop task whose `runsOn` names another device was therefore bound by an
+older build that did not check ownership. Reconciliation drops that row and
+the loop gets a task with only the file's settings, or keeps the separate one
+it already has. The older build overwrote the other device's definition, so
+nothing here tries to rebuild it. While the file does not parse, the row stays
+paused. While this device's id is unknown the row is left alone: it could be
+this device's own, and pausing it would stop that loop for anyone signed out.
 
 ### Why repository scope wins when the project is also the user folder
 
@@ -230,6 +307,18 @@ checks the model before rewriting the file so rejection leaves the loop off.
 
 A loop file can be tracked in Git. A request matching the task's enabled state
 preserves both that file and its local approval without rewriting either.
+
+### Why a hub's save compares the task it read and not loop names
+
+Discovery adopts a plain task by name and keeps its UI-only fields,
+`permissionAutoAccept` among them (*Loop reconciliation rules*). A hub that
+names its task after a loop that shows up later puts its settings on that loop,
+which gives it nothing it lacks already: under the same switches its plain task
+runs any prompt with auto-accept, and its own `check` with no approval, since
+only a loop's check needs one. A name check at save time cannot close that
+window, because a loop file can arrive by a pull any time after the save, and
+it refused saves it had no reason to: a loop folder on a volume it could not
+read, a malformed loop, a loop bound to another task.
 
 ### Why browser capability and follow identity belong to the SSE connection
 
@@ -467,6 +556,43 @@ settlement separately.
 A failed or timed-out dispatch records `'error'`. The task-run event preserves
 `sent` through the shared client translator. Stored `success` values from older
 runs remain unchanged.
+
+### Why a run checks its agent before sending
+
+OpenCode creates a session, or switches one, to an agent its location lacks and
+only fails the turn (`Agent not found`), so the task would record `sent`.
+`assertAgentAvailable` in `session-defaults.ts` looks the agent up in the run
+folder's agent list where the agent to send is final: for a new session before
+the session is created (pinned or from the session defaults), or on Auto after
+routing and before the session switches model or agent, because routing can
+replace a missing pinned agent; for an existing session in
+`beforeSend`, right before the queue sends the prompt, so admission never waits
+on OpenCode and an agent removed while the prompt waited is still caught
+(pinned only: `useDefaults` keeps the target's agent). `beforeSend` checks the
+target and its trust first, so a revoked folder stays a retryable 403, then the
+agent, then the target again, whose 403 outranks the agent's 422, then the task
+again, so a retarget or pause that lands while the agent lookup waits refuses
+the send. A pause followed by a resume leaves no trace in the task, so the queue
+marks the attempt itself as cancelled (message queue documentation, *Scheduled
+items*). The queue drops a scheduled item refused with 422 as `failed` instead of retrying
+it. A cold
+location answers that list empty before it has loaded, so an empty list or one
+without the agent waits for the location with `waitForLocationPlugins`, the
+readiness the control API's session selection waits on, and reads the list
+again. The run fails, `error` (Run now answers 422) for a new session and
+`failed` for an existing one, only when the location is ready and a non-empty
+list lacks the agent. A location that is not ready, a plugin list that can't be
+read, or an agent list that can't be read or holds entries without an id, lets
+the run through: a false failure loses a
+scheduled run, and a false `sent` is what happened before this check. An
+existing-session task on Auto gets its agent from routing inside the queue's
+send, so the queue's first `beforeSend` leaves the pinned agent out. Routing
+runs it with the agent it is about to send, a category agent, the one Auto
+keeps or none, before it changes its record of the agent to go back to; chat sends
+through the same routing skip it. Saving a task
+does not check its agent: that would need a live OpenCode call on every save,
+and the run-time check also covers a task moved to another project with its old
+agent.
 
 ## Worktree isolation
 
@@ -762,7 +888,19 @@ project write lock on every `syncProject` when the project path is known:
   the task in place instead of leaving a stale duplicate behind. A loop whose
   name matches a JSON task (no `loopFile`) takes that task over instead: its
   schedule/execution/enabled are overwritten from the file while the task's
-  `id` and runtime `state` are preserved (markdown wins on conflict).
+  `id` and runtime `state` are preserved (markdown wins on conflict). It takes
+  over only a task this device owns (`ownsScheduledTask`: no `runsOn`, a
+  `runsOn` naming this device now or under an earlier id, or a task that is
+  enabled here). A same-named task another device owns stays as it is and the
+  loop gets its own task beside it, as an account-imported loop does. So does a
+  synced task marked `takenOver` (`../projects/DOCUMENTATION.md`): it is left
+  alone and the loop gets its own row. While the loop's own task is running or
+  queued, a same-named task waits for the next reconciliation, so the run keeps
+  the task it records into. While account sync has not given the
+  store this device's id yet, a paused task with a `runsOn` counts as another
+  device's. Only reconciliation sets `loopFile`: a save keeps the stored value
+  and ignores the one a client sends, so a save cannot bind a task to a loop
+  file past this check.
 - **UI-only fields survive adoption.** Execution fields the file format does
   not define (`goalEnabled`, `goalTokenBudget`, `permissionAutoAccept`,
   `variant`) are preserved from the task when a loop adopts it; only fields the
@@ -775,10 +913,31 @@ project write lock on every `syncProject` when the project path is known:
   its last good definition — a transiently malformed file (mid-edit, bad merge)
   never deletes a task or its runtime state.
 - **Creation.** Loops without a matching task are created under a deterministic
-  `loop:<scope>:<name>` id so runtime state survives restarts. At most one task
-  is driven per loop file; orphan duplicates of the same file are unscheduled.
+  `loop:<scope>:<name>` id so runtime state survives restarts. When another
+  task already holds that id (one created or synced with it, or a renamed loop
+  whose old name another file now uses), the loop gets a fresh id: two rows
+  with one id collapse into one at the next write. When account sync brings a
+  task whose id a loop here already holds, the synced task keeps the id and
+  the loop's task moves to a fresh one with its state. The import waits while
+  the loop's run is `running` or `queued`, because that run reports back by
+  id. Run now on a loop claims `running` only while the id still belongs to
+  that loop file, so a move that got there first stops the run instead of
+  starting the synced task. At most one task is driven per loop file; orphan
+  duplicates of the same file are unscheduled.
+  A takeover, by path or by name, claims the file in the same round, so a task
+  already on the file is dropped right away. A loop renamed to the name of a
+  task listed before its own, or a same-named task that has just become this
+  device's, never leaves two enabled tasks on one file.
 - **Scope precedence.** Project-scope loops shadow user-scope loops with the
-  same name; among project files the nearest ancestor wins.
+  same name; among project files the nearest ancestor wins. When the project is
+  the home folder, a file in `~/.agents/loops` is found in both scopes and
+  counts once, in project scope, under the project's path. Folders are compared
+  by their real path, so a home reached through a symlink counts as the same
+  folder. An account-imported file there (one with an import marker in
+  `~/.agents/loops`) runs only with both its import approval and the repository
+  one. It keeps its own task beside a same-named local loop, as in any other
+  project, and one that waits for approval and does not parse still holds its
+  task back.
 - **Malformed files** (missing `name`/`schedule`/`model`/body, invalid cron,
   unreadable) are reported to the scheduler as `definition: null` entries and
   warned about; they never block valid loops in the same or other scopes.
@@ -799,12 +958,56 @@ project write lock on every `syncProject` when the project path is known:
   enable a paused project-scope loop: the approval is the user's decision in
   Scheduled tasks, never an agent's or a script's. Disabling works for every
   loop.
+- **Paired hub.** A hub's `schedule.toggle` reaches `setEnabled` with
+  `fromHub`. Then it also refuses (409, `approve_on_machine`) to enable a
+  personal loop that account sync holds (`.account-sync/<file>` is not
+  `approved`), because enabling it writes that approval and lets its `check`
+  run. Every refusal to enable runs again inside the loop file's write lock,
+  which account sync's import also takes: a sync or a checkout can replace the
+  file between the first check and the write. The model check runs before the
+  lock, so nothing awaits between that recheck and the approval write: another
+  server on the same home takes over a lock older than a minute. Under the
+  lock the file must still match what the model check read, or the enable is
+  refused (409) and nothing is written. This server advertises
+  `node.schedule-approval.v1` so a hub knows it refuses; a hub sends no enable
+  to a machine without it (`../nodes/DOCUMENTATION.md`, *Delegation*).
+- **Agent saves.** An agent's `schedule.update`, and `schedule.toggle` of a
+  plain task, save only the task the agent read. `upsert` checks the target and
+  model before the project write lock, since both wait on OpenCode, and the task
+  can change meanwhile. Under the lock (`ScheduledTaskWriteOptions.guard`) the
+  stored task is compared with the one the call read (`basedOn`), leaving out
+  run state and loop approval, which the scheduler writes. A deleted task
+  answers 404 instead of being written back. Any other change answers 409 and
+  the agent reads the task again: a person's edit, a loop taking the task over,
+  account sync giving it to another device, a once task its run turned off. A
+  toggle sends no run state, so the write keeps the stored run instead of the
+  one it read. For a paired hub (`fromHub`) the same place refuses (409) a task
+  that belongs to another device, since account sync can move it after the
+  hub's access check and before the read, and an enable would take it back. It
+  also checks again that this machine's agent scheduler tool is on and that the
+  hub's own credential still authenticates with its agents on (`recheck`, from
+  the control service), on `schedule.create` too, and for a loop task inside
+  the loop file's write lock. A hub's `schedule.delete` runs both checks under
+  the project write lock (`deleteScheduledTask`'s `guard`). Its `schedule.run`
+  runs them before dispatch and again inside the run (`MayStart`,
+  `start-guard.ts`), because the run itself still waits: on the second session
+  lookup, OpenCode's readiness, a new worktree, the task's own check, and the
+  model that shortens a long goal. They run before the check, before a session
+  is created, before its goal is, and right before each prompt or command goes
+  out. A task deleted in between answers 404. A refused session-bound run
+  leaves the task's run history alone; a refused new-session run has already
+  been recorded as started, so it ends as an error. Run now on a one-time task
+  that is already due and waiting (for its folder, or for a retry) is checked
+  only before dispatch: that occurrence belongs to the task's schedule and goes
+  out without the hub too.
 - **Loop-file mutations.** The loop file remains authoritative. The scheduled-
   tasks UI opens it in the built-in file editor, updates its `enabled`
   frontmatter through the loop-file endpoint, and deletes the file through the
   loop-file endpoint after confirmation. Each mutation reconciles the project.
   The general task deletion API still rejects loop-sourced tasks while their
-  file exists; once the file is gone, deleting an orphan task is allowed.
+  file exists; once the file is gone, deleting an orphan task is allowed. The
+  check runs again on the stored task under the project write lock, because
+  discovery can adopt the task while the delete waits for that lock.
 
 ## Public exports (runtime.js)
 
@@ -827,6 +1030,7 @@ project write lock on every `syncProject` when the project path is known:
   - `PATCH /api/projects/:projectId/scheduled-tasks/:taskId/loop-file`
   - `DELETE /api/projects/:projectId/scheduled-tasks/:taskId/loop-file`
   - `POST /api/projects/:projectId/scheduled-tasks/:taskId/run`
+  - `GET /api/openchamber/scheduled-tasks/counts`
   - `GET /api/openchamber/scheduled-tasks/status`
   - `GET /api/openchamber/events`
 

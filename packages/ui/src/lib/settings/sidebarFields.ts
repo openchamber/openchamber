@@ -37,6 +37,7 @@ export const createSidebarFields = (field: <T>(spec: SettingsFieldSpec<T>) => Se
     ...sessionDisplayField('showOtherMachines'),
     write: (value) => useSessionDisplayStore.getState().setShowOtherMachines(value),
   } }),
+  sidebarGroupWorktreeSessions: field({ scope: 'profile', perSurface: true, parse: parseBoolean, ui: sessionDisplayField('groupWorktreeSessions') }),
   sidebarWorktreeNameByBranch: field({ scope: 'profile', parse: parseBoolean, ui: sessionDisplayField('worktreeNameByBranch') }),
   sidebarSections: field({ scope: 'profile', parse: fromSchema(sidebarSectionsSchema), ui: { read: () => useSessionDisplayStore.getState().sections, write: (value) => useSessionDisplayStore.getState().setSections(value), autoSave: false } }),
   sidebarPinLists: field({ scope: 'profile', parse: fromSchema(sidebarPinListsSchema), ui: { read: () => useSessionDisplayStore.getState().pinLists, write: (value) => useSessionDisplayStore.getState().setPinLists(value), autoSave: false } }),

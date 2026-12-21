@@ -430,6 +430,32 @@ describe('project-config runtime', () => {
     }
   });
 
+  it('writes only the device of a task it claims for sync and keeps the rest of the stored record', async () => {
+    const { runtime, cleanup } = await createRuntime();
+    try {
+      const projectID = 'path_claim';
+      const filePath = runtime.resolveProjectConfigPath(projectID);
+      const claimed = {
+        id: 'claimed', name: 'nightly', enabled: true, runsOn: 'device_a', targetSessionId: 'ses_bound', futureField: { kept: true },
+        schedule: { kind: 'daily', time: '09:00', timezone: 'UTC' },
+        execution: { prompt: 'x'.repeat(20_001), providerID: 'openai', modelID: 'gpt-4.1', futureOption: 1 },
+        state: { lastStatus: 'idle', futureState: 'kept' },
+        createdAt: 1, updatedAt: 2,
+      };
+      const paused = { ...claimed, id: 'paused', enabled: false };
+      await writeFile(filePath, JSON.stringify({ scheduledTasks: [claimed, paused] }), 'utf8');
+      runtime.configureTaskSyncDevice('device_b');
+      expect(await runtime.listSyncTasks(projectID)).toMatchObject([
+        { id: 'claimed', runsOn: 'device_b', syncEnabled: true },
+        { id: 'paused', runsOn: 'device_a' },
+      ]);
+      const raw = JSON.parse(await readFile(filePath, 'utf8'));
+      expect(raw.scheduledTasks).toEqual([{ ...claimed, runsOn: 'device_b', syncEnabled: true }, paused]);
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('preserves unknown project config keys when writing scheduled tasks', async () => {
     const { runtime, cleanup } = await createRuntime();
     try {
@@ -891,7 +917,9 @@ describe('project-config loop reconciliation', () => {
     try {
       const first = await runtime.reconcileLoopTasks('project-test', [loop('daily-digest')]);
       const original = first[0];
-      await runtime.upsertScheduledTask('project-test', {
+      const configPath = runtime.resolveProjectConfigPath('project-test');
+      const stored = JSON.parse(await readFile(configPath, 'utf8'));
+      stored.scheduledTasks.push({
         id: 'zombie-copy',
         name: 'daily-digest-copy',
         enabled: true,
@@ -899,6 +927,7 @@ describe('project-config loop reconciliation', () => {
         schedule: { kind: 'daily', time: '09:30', timezone: 'UTC' },
         execution: { prompt: 'Stale copy', providerID: 'openai', modelID: 'gpt-4.1' },
       });
+      await writeFile(configPath, JSON.stringify(stored));
 
       const after = await runtime.reconcileLoopTasks('project-test', [loop('daily-digest')]);
 
@@ -910,8 +939,185 @@ describe('project-config loop reconciliation', () => {
     }
   });
 
-  it('preserves UI-only execution fields when adopting a JSON task', async () => {
+  const syncedExecution = { prompt: 'Synced prompt', providerID: 'openai', modelID: 'gpt-5', agent: 'build', variant: 'high', permissionAutoAccept: true };
+  const syncedInput = { name: 'daily-digest', schedule: { kind: 'daily', time: '09:00', timezone: 'UTC' }, execution: syncedExecution };
+  const importSynced = (runtime, runsOn) => runtime.importScheduledTask('project-test', 'synced-task',
+    { input: syncedInput, runsOn, enabled: true }, (current) => current === null, () => true, () => true);
+
+  it.each([
+    ['it runs on another device', 'device_d', 'device_m'],
+    ['the device id is not known yet', null, 'device_d'],
+  ])('leaves a same-named task as it is when %s, and gives the loop its own task', async (_case, device, runsOn) => {
     const { runtime, cleanup } = await createRuntime();
+    if (device) runtime.configureTaskSyncDevice(device);
+    try {
+      await importSynced(runtime, runsOn);
+      const discovered = { ...loop('daily-digest'), fingerprint: 'approved' };
+      await runtime.setLoopApproval('project-test', discovered.filePath, discovered.fingerprint);
+
+      await runtime.reconcileLoopTasks('project-test', [discovered]);
+      const tasks = await runtime.reconcileLoopTasks('project-test', [discovered]);
+
+      expect(tasks).toEqual([
+        expect.objectContaining({ id: 'synced-task', enabled: false, runsOn, execution: expect.objectContaining(syncedExecution) }),
+        expect.objectContaining({ id: 'loop:project:daily-digest', enabled: true, loopFile: discovered.filePath }),
+      ]);
+      expect(tasks[0].loopFile).toBeUndefined();
+      expect(tasks[1].runsOn).toBeUndefined();
+      expect(tasks[1].execution).not.toHaveProperty('permissionAutoAccept');
+      expect(tasks[1].execution).not.toHaveProperty('agent');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it.each([
+    ['a synced task is enabled here', async (runtime) => {
+      runtime.configureTaskSyncDevice('device_d');
+      await importSynced(runtime, 'device_m');
+      return { firstName: 'daily-digest', survivor: 'synced-task', change: () => runtime.upsertScheduledTask('project-test', { ...syncedInput, id: 'synced-task', enabled: true }, { origin: 'user' }) };
+    }],
+    ['the device id becomes known', async (runtime) => {
+      await importSynced(runtime, 'device_d');
+      return { firstName: 'daily-digest', survivor: 'synced-task', change: () => runtime.configureTaskSyncDevice('device_d') };
+    }],
+    ['the loop is renamed to an earlier task\'s name', async (runtime) => {
+      await runtime.upsertScheduledTask('project-test', { ...syncedInput, enabled: true });
+      return { firstName: 'digest', survivor: 'task-fixed-id', change: () => undefined };
+    }],
+  ])('never binds two tasks to one loop file: %s', async (_case, prepare) => {
+    const { runtime, cleanup } = await createRuntime();
+    try {
+      const { firstName, survivor, change } = await prepare(runtime);
+      const discovered = loop('daily-digest');
+      await runtime.reconcileLoopTasks('project-test', [{ ...discovered, definition: { ...discovered.definition, name: firstName } }]);
+      await change();
+      const tasks = await runtime.reconcileLoopTasks('project-test', [discovered]);
+      expect(tasks.map(({ id, loopFile }) => [id, loopFile])).toEqual([[survivor, discovered.filePath]]);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('keeps a running loop\'s task until its run ends when a same-named synced task is enabled here', async () => {
+    const { runtime, cleanup } = await createRuntime();
+    runtime.configureTaskSyncDevice('device_d');
+    try {
+      await importSynced(runtime, 'device_m');
+      const discovered = { ...loop('daily-digest'), fingerprint: 'approved' };
+      await runtime.setLoopApproval('project-test', discovered.filePath, discovered.fingerprint);
+      const [, own] = await runtime.reconcileLoopTasks('project-test', [discovered]);
+      await runtime.updateScheduledTaskState('project-test', own.id, { lastStatus: 'running' });
+      await runtime.upsertScheduledTask('project-test', { ...syncedInput, id: 'synced-task', enabled: true }, { origin: 'user' });
+
+      const during = await runtime.reconcileLoopTasks('project-test', [discovered]);
+      expect(during.map(({ id, loopFile }) => [id, loopFile])).toEqual([['synced-task', undefined], [own.id, discovered.filePath]]);
+      expect((await runtime.updateScheduledTaskState('project-test', own.id, { lastStatus: 'success' })).task).toMatchObject({ id: own.id });
+
+      const after = await runtime.reconcileLoopTasks('project-test', [discovered]);
+      expect(after.map(({ id, loopFile }) => [id, loopFile])).toEqual([['synced-task', discovered.filePath]]);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('gives a loop a fresh id when another task already has its usual one', async () => {
+    const { runtime, cleanup } = await createRuntime();
+    try {
+      const renamed = loop('daily-digest');
+      await runtime.reconcileLoopTasks('project-test', [renamed]);
+      const reused = { ...loop('daily-digest'), filePath: '/repo/.agents/loops/other.md' };
+      const tasks = await runtime.reconcileLoopTasks('project-test', [{ ...renamed, definition: { ...renamed.definition, name: 'digest' } }, reused]);
+      expect(tasks.map(({ id, loopFile }) => [id, loopFile])).toEqual([
+        ['loop:project:daily-digest', renamed.filePath], ['task-fixed-id', reused.filePath],
+      ]);
+      await runtime.updateScheduledTaskState('project-test', 'task-fixed-id', { lastStatus: 'running' });
+      expect((await runtime.listScheduledTasks('project-test')).map(({ id, loopFile }) => [id, loopFile])).toEqual([
+        ['loop:project:daily-digest', renamed.filePath], ['task-fixed-id', reused.filePath],
+      ]);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  const withLegacyBinding = async (runtime, runsOn) => {
+    const discovered = { ...loop('daily-digest'), fingerprint: 'approved' };
+    await runtime.setLoopApproval('project-test', discovered.filePath, discovered.fingerprint);
+    const [own] = await runtime.reconcileLoopTasks('project-test', [discovered]);
+    await runtime.updateScheduledTaskState('project-test', own.id, { lastStatus: 'success', lastRunAt: 111 });
+    const configPath = runtime.resolveProjectConfigPath('project-test');
+    const stored = JSON.parse(await readFile(configPath, 'utf8'));
+    const legacy = { ...own, id: 'synced-task', execution: { ...own.execution, ...syncedExecution }, runsOn, syncEnabled: true };
+    return { discovered, own, write: (tasks) => writeFile(configPath, JSON.stringify({ ...stored, scheduledTasks: tasks(legacy, stored.scheduledTasks[0]) })) };
+  };
+
+  it.each([
+    ['beside the loop\'s own task', (legacy, own) => [legacy, own], 111],
+    ['alone', (legacy) => [legacy], undefined],
+  ])('drops an older build\'s binding to another device\'s task: %s', async (_case, tasks, lastRunAt) => {
+    const { runtime, cleanup } = await createRuntime();
+    try {
+      const { discovered, own, write } = await withLegacyBinding(runtime, 'device_m');
+      await write(tasks);
+      runtime.configureTaskSyncDevice('device_d');
+
+      const unparsed = await runtime.reconcileLoopTasks('project-test', [{ ...discovered, definition: null }]);
+      expect(unparsed.find(({ id }) => id === 'synced-task').enabled).toBe(false);
+      expect((await runtime.listScheduledTasks('project-test')).find(({ id }) => id === 'synced-task').enabled).toBe(false);
+
+      const after = await runtime.reconcileLoopTasks('project-test', [discovered]);
+      expect(after).toHaveLength(1);
+      expect(after[0]).toMatchObject({ id: own.id, enabled: true, loopFile: discovered.filePath, execution: own.execution });
+      expect(after[0].execution).not.toHaveProperty('permissionAutoAccept');
+      expect(after[0].state.lastRunAt).toBe(lastRunAt);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it.each([
+    ['this device owns it', 'device_d'],
+    ['the device id is not known yet', null],
+  ])('keeps a loop task with its own settings when %s', async (_case, device) => {
+    const { runtime, cleanup } = await createRuntime();
+    try {
+      const { discovered, write } = await withLegacyBinding(runtime, 'device_d');
+      await write((legacy) => [legacy]);
+      if (device) runtime.configureTaskSyncDevice(device);
+      expect(await runtime.reconcileLoopTasks('project-test', [discovered])).toMatchObject([
+        { id: 'synced-task', enabled: true, execution: { permissionAutoAccept: true, variant: 'high' } },
+      ]);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('keeps the stored loop file when a client sends another one', async () => {
+    const { runtime, cleanup } = await createRuntime();
+    runtime.configureTaskSyncDevice('device_d');
+    try {
+      await importSynced(runtime, 'device_m');
+      const discovered = { ...loop('daily-digest'), fingerprint: 'approved' };
+      await runtime.setLoopApproval('project-test', discovered.filePath, discovered.fingerprint);
+      const [synced, own] = await runtime.reconcileLoopTasks('project-test', [discovered]);
+      expect((await runtime.upsertScheduledTask('project-test', { ...synced, loopFile: discovered.filePath }, { origin: 'user' })).task.loopFile).toBeUndefined();
+      expect((await runtime.upsertScheduledTask('project-test', { ...own, loopFile: '/repo/.agents/loops/other.md' })).task.loopFile).toBe(discovered.filePath);
+      const tasks = await runtime.reconcileLoopTasks('project-test', [discovered]);
+      expect(tasks.map(({ id, enabled, loopFile, runsOn }) => ({ id, enabled, loopFile, runsOn }))).toEqual([
+        { id: 'synced-task', enabled: false, loopFile: undefined, runsOn: 'device_m' },
+        { id: 'loop:project:daily-digest', enabled: true, loopFile: discovered.filePath, runsOn: undefined },
+      ]);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it.each([
+    ['without a device id', null],
+    ['owned by this device', 'device_d'],
+  ])('preserves UI-only execution fields when adopting a JSON task %s', async (_case, device) => {
+    const { runtime, cleanup } = await createRuntime();
+    if (device) runtime.configureTaskSyncDevice(device);
     try {
       const created = await runtime.upsertScheduledTask('project-test', {
         name: 'daily-digest',
@@ -930,6 +1136,7 @@ describe('project-config loop reconciliation', () => {
 
       const adopted = await runtime.reconcileLoopTasks('project-test', [loop('daily-digest')]);
       const task = adopted.find((entry) => entry.id === created.task.id);
+      expect(task.runsOn).toBeUndefined();
       expect(task.execution.prompt).toBe('Loop prompt for daily-digest');
       expect(task.execution.variant).toBe('fast');
       expect(task.execution.goalEnabled).toBe(true);

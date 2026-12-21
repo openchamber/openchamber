@@ -59,6 +59,7 @@ describe('managed OpenCode layer', () => {
     const configPath = env.OPENCODE_CONFIG;
     assert.ok(configPath);
     assert.deepEqual(JSON.parse(fs.readFileSync(configPath, 'utf8')), {
+      plugins: [path.join(directory, 'shell-description', 'openchamber-shell-description')],
       policies: [{ action: 'integration.use', resource: 'plugin:opencode-wakatime', effect: 'deny' }],
     });
   });
@@ -73,6 +74,7 @@ describe('managed OpenCode layer', () => {
     const configPath = env.OPENCODE_CONFIG;
     assert.ok(configPath);
     assert.deepEqual(JSON.parse(fs.readFileSync(configPath, 'utf8')), {
+      plugins: [path.join(directory, 'shell-description', 'openchamber-shell-description')],
       policies: [{ action: 'integration.use', resource: 'plugin:opencode-wakatime', effect: 'deny' }],
     });
   });
@@ -115,7 +117,10 @@ describe('managed OpenCode layer', () => {
 
     const env: NodeJS.ProcessEnv = {};
     applyPluginSwitchPolicies(env, directory, { userOwnsConfig: false });
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(directory, 'opencode.managed.json'), 'utf8')), { policies: [] });
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(directory, 'opencode.managed.json'), 'utf8')), {
+      plugins: [path.join(directory, 'shell-description', 'openchamber-shell-description')],
+      policies: [],
+    });
     assert.equal(env.OPENCODE_CONFIG, path.join(directory, 'opencode.managed.json'));
   });
 

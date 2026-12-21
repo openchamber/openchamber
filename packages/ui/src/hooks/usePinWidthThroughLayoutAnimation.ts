@@ -1,7 +1,7 @@
 import React from 'react';
 import { cancelWhenLayoutSettled, onLayoutAnimationStart, onWidthDragStart, runWhenLayoutSettled } from '@/lib/layoutAnimation';
 
-const ANIMATED_WIDTH_SIBLINGS = '[data-left-sidebar], [data-context-panel][data-zone-axis="width"]';
+const ANIMATED_WIDTH_SIBLINGS = '[data-left-sidebar], [data-context-panel][data-zone-axis="width"], .oc-status-host > .oc-status-column';
 
 const renderedWidthOf = (root: HTMLElement, selector: string): number | null => {
   for (const element of root.querySelectorAll<HTMLElement>(selector)) {
@@ -12,7 +12,18 @@ const renderedWidthOf = (root: HTMLElement, selector: string): number | null => 
 };
 
 const targetWidthOf = (element: HTMLElement): number | null => {
+  const targetAttr = element.dataset.targetWidth;
+  if (targetAttr !== undefined && targetAttr !== '') {
+    const parsed = Number(targetAttr);
+    if (Number.isFinite(parsed)) {
+      const parentWidth = element.parentElement?.clientWidth;
+      return parentWidth ? Math.min(parsed, parentWidth) : parsed;
+    }
+  }
   const declared = element.style.width;
+  if (declared.endsWith('rem')) {
+    return parseFloat(declared) * parseFloat(getComputedStyle(document.documentElement).fontSize);
+  }
   const pixels = /(-?\d+(?:\.\d+)?)px/.exec(declared);
   if (!pixels) return null;
   const width = Number(pixels[1]);
@@ -21,9 +32,20 @@ const targetWidthOf = (element: HTMLElement): number | null => {
 
 type Growth = { total: number; beforeArea: number; afterArea: number };
 
-const pendingGrowth = (area: DOMRect): Growth => {
+const siblingTargetsKey = (siblings: readonly HTMLElement[]): string => {
+  let key = '';
+  for (let index = 0; index < siblings.length; index += 1) {
+    const element = siblings[index];
+    const targetAttr = element.dataset.targetWidth;
+    key += `${targetAttr !== undefined ? `t:${targetAttr}` : `s:${element.style.width}`}|`;
+  }
+  return key;
+};
+
+const pendingGrowth = (area: DOMRect, siblings: readonly HTMLElement[]): Growth => {
   const growth: Growth = { total: 0, beforeArea: 0, afterArea: 0 };
-  for (const element of document.querySelectorAll<HTMLElement>(ANIMATED_WIDTH_SIBLINGS)) {
+  for (let index = 0; index < siblings.length; index += 1) {
+    const element = siblings[index];
     const target = targetWidthOf(element);
     if (target === null) continue;
     const rect = element.getBoundingClientRect();
@@ -45,17 +67,22 @@ export function usePinWidthThroughLayoutAnimation(): React.RefCallback<HTMLEleme
     let pinnedWidth: number | null = null;
     let anchor: 'left' | 'right' = 'left';
     let siblingWatch: MutationObserver | null = null;
+    let watchedSiblings: HTMLElement[] = [];
+    let lastTargetsKey: string | null = null;
 
     const unpin = () => {
       if (pinnedWidth === null) return;
       pinnedWidth = null;
       for (const property of ['width', 'left', 'right']) node.style.removeProperty(property);
     };
-    const repin = () => {
+    const repin = (force = false) => {
       if (!animating || dragging) return;
+      const nextTargetsKey = siblingTargetsKey(watchedSiblings);
+      if (!force && nextTargetsKey === lastTargetsKey) return;
+      lastTargetsKey = nextTargetsKey;
       const area = node.parentElement?.getBoundingClientRect();
       if (!area) return;
-      const growth = pendingGrowth(area);
+      const growth = pendingGrowth(area, watchedSiblings);
       const end = area.width - growth.total;
       if (pinnedWidth === null) {
         if (Math.abs(growth.total) < 1) return;
@@ -74,23 +101,31 @@ export function usePinWidthThroughLayoutAnimation(): React.RefCallback<HTMLEleme
     const settle = () => {
       animating = false;
       dragging = false;
+      lastTargetsKey = null;
+      watchedSiblings = [];
       siblingWatch?.disconnect();
       siblingWatch = null;
       unpin();
     };
     const stopStart = onLayoutAnimationStart(() => {
       animating = true;
+      lastTargetsKey = null;
       startWidth = node.parentElement?.getBoundingClientRect().width ?? node.getBoundingClientRect().width;
       const columnWidth = renderedWidthOf(node, '.chat-message-column') ?? renderedWidthOf(node, '.chat-input-column');
       columnCap = columnWidth !== null && columnWidth < startWidth - 1 ? columnWidth : null;
       siblingWatch?.disconnect();
-      siblingWatch = typeof MutationObserver === 'undefined' ? null : new MutationObserver(repin);
-      for (const sibling of document.querySelectorAll<HTMLElement>(ANIMATED_WIDTH_SIBLINGS)) {
-        siblingWatch?.observe(sibling, { attributes: true, attributeFilter: ['style'] });
+      watchedSiblings = [...document.querySelectorAll<HTMLElement>(ANIMATED_WIDTH_SIBLINGS)];
+      siblingWatch = typeof MutationObserver === 'undefined' ? null : new MutationObserver(() => repin(false));
+      for (const sibling of watchedSiblings) {
+        const hasTargetAttr = sibling.dataset.targetWidth !== undefined;
+        siblingWatch?.observe(sibling, {
+          attributes: true,
+          attributeFilter: hasTargetAttr ? ['data-target-width'] : ['data-target-width', 'style'],
+        });
       }
-      repin();
+      repin(true);
       runWhenLayoutSettled(settle);
-    });
+    }, { phase: 'write' });
     const stopDrag = onWidthDragStart(() => {
       dragging = true;
       unpin();

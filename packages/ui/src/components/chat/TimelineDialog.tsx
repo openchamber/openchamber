@@ -20,6 +20,9 @@ import { foldPromptEntries } from './lib/promptPreviews';
 import { useDeviceInfo } from '@/lib/device';
 import { cn } from '@/lib/utils';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
+import { rewindModesFor } from './message/rewindModes';
+import { CONVERSATION_ONLY_REWIND_CAPABILITY } from '@/lib/opencode/server-capabilities';
+import { useServerCapability } from '@/lib/opencode/useServerCapability';
 
 interface TimelineDialogProps {
     open: boolean;
@@ -114,6 +117,7 @@ const TimelineDialogBody: React.FC<TimelineDialogBodyProps> = ({
     const forkFromMessage = useSessionUIStore((state) => state.forkFromMessage);
     const { isMobile, isTablet } = useDeviceInfo();
     const alwaysShowActions = isMobile || isTablet;
+    const conversationOnlyRewind = useServerCapability(CONVERSATION_ONLY_REWIND_CAPABILITY, currentSessionDirectory);
 
     const [forkingMessageId, setForkingMessageId] = React.useState<string | null>(null);
     const itemRefs = React.useRef<(HTMLDivElement | null)[]>([]);
@@ -373,7 +377,7 @@ const TimelineDialogBody: React.FC<TimelineDialogBodyProps> = ({
                                         }}
                                         data-timeline-message-id={message.info.id}
                                         className={cn(
-                                            "group flex items-center gap-3 py-1.5 hover:bg-interactive-hover/30 rounded transition-colors cursor-pointer",
+                                            "group grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 py-1.5 hover:bg-interactive-hover/30 rounded transition-colors cursor-pointer",
                                             isSelected && "bg-interactive-selection text-interactive-selection-foreground"
                                         )}
                                         onClick={() => void navigateToMessage(message.info.id)}
@@ -399,27 +403,6 @@ const TimelineDialogBody: React.FC<TimelineDialogBodyProps> = ({
                                                     <TooltipTrigger asChild>
                                                         <button
                                                             type="button"
-                                                            className="h-5 w-5 flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors"
-                                                            onClick={async (e) => {
-                                                                e.stopPropagation();
-                                                                try {
-                                                                    await revertToMessage(currentSessionId, message.info.id);
-                                                                    onOpenChange(false);
-                                                                } catch {
-                                                                    return;
-                                                                }
-                                                            }}
-                                                        >
-                                                            <Icon name="arrow-go-back" className="h-4 w-4" />
-                                                        </button>
-                                                    </TooltipTrigger>
-                                                    <TooltipContent sideOffset={6}>{t('chat.timeline.actions.revertFromHere')}</TooltipContent>
-                                                </Tooltip>
-
-                                                <Tooltip>
-                                                    <TooltipTrigger asChild>
-                                                        <button
-                                                            type="button"
                                                             className="h-5 w-5 flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50"
                                                             onClick={(e) => {
                                                                 e.stopPropagation();
@@ -437,6 +420,17 @@ const TimelineDialogBody: React.FC<TimelineDialogBodyProps> = ({
                                                     <TooltipContent sideOffset={6}>{t('chat.timeline.actions.forkFromHere')}</TooltipContent>
                                                 </Tooltip>
                                             </div>
+                                        </div>
+                                        <div className="col-span-full flex flex-wrap justify-end gap-x-1 pe-2">
+                                            {rewindModesFor(conversationOnlyRewind).map(({ label, files }) => (
+                                                <Button key={label} size="xs" variant="ghost" disabled={conversationOnlyRewind === undefined} onClick={(event) => {
+                                                    event.stopPropagation();
+                                                    void revertToMessage(currentSessionId, message.info.id, { files })
+                                                        .then(() => onOpenChange(false)).catch(() => undefined);
+                                                }}>
+                                                    {t(label)}
+                                                </Button>
+                                            ))}
                                         </div>
                                     </div>
                                 </React.Fragment>
@@ -458,10 +452,6 @@ const TimelineDialogBody: React.FC<TimelineDialogBodyProps> = ({
                         <div className="flex flex-col gap-1.5 typography-meta text-muted-foreground">
                             <div className="flex items-center gap-2">
                                 <span>{t('chat.timeline.help.clickMessage')}</span>
-                            </div>
-                            <div className="flex items-center gap-2">
-                                <Icon name="arrow-go-back" className="h-4 w-4 flex-shrink-0" />
-                                <span>{t('chat.timeline.help.undoToPoint')}</span>
                             </div>
                             <div className="flex items-center gap-2">
                                 <Icon name="git-branch" className="h-4 w-4 flex-shrink-0" />

@@ -6,6 +6,7 @@ export type SessionNode = {
   session: Session;
   children: SessionNode[];
   worktree: WorktreeMetadata | null;
+  unlisted?: boolean;
 };
 
 export type SessionGroupFolderScope = {
@@ -37,4 +38,7 @@ export type SessionGroup = {
   draftTarget?: 'chat' | 'project';
   emptyMessage?: string;
   sessions: SessionNode[];
+  listedSessions?: SessionNode[];
 };
+
+export type WorktreePin = { directory: string; list: string };

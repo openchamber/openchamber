@@ -6,8 +6,9 @@ import { z } from 'zod';
 
 import { DIRECTORY_UNREACHABLE, directoryReachability, directoryUnreachableError } from '../directory-reachability/index.js';
 import { assessOpenCodeConfig } from './assessment.js';
+import { createMcpWriteTrust } from './mcp-writes.js';
 import { createOpenCodeTrustStore, hasMessage } from './store.js';
-import type { ConfigAssessment, OpenCodeTrustAssessment, OpenCodeTrustAnswer, OpenCodeTrustRequest, OpenCodeTrustRouteRequest, ReadTrustBody, TrustOptions } from './contracts.js';
+import type { ConfigAssessment, McpEntryUpdate, OpenCodeTrustAssessment, OpenCodeTrustAnswer, OpenCodeTrustRefusal, OpenCodeTrustRequest, OpenCodeTrustRouteRequest, ReadTrustBody, TrustEvaluation, TrustOptions } from './contracts.js';
 
 export type { OpenCodeTrust, OpenCodeTrustItemKind, OpenCodeTrustItem, OpenCodeTrustAssessment, OpenCodeTrustRefusal, OpenCodeTrustAnswer, OpenCodeTrustJsonBody, OpenCodeTrustRequest, OpenCodeTrustRouteRequest } from './contracts.js';
 
@@ -35,6 +36,7 @@ const GLOBAL_MUTATIONS = [
   { method: 'DELETE', pattern: /^\/api\/debug\/location$/ },
 ];
 const SESSION_MOVE = /^\/api\/session\/([^/]+)\/move$/;
+const MCP_CONNECT = /^\/api\/experimental\/mcp\/([^/]+)\/connect\/?$/i;
 const MOVE_BODY_ERROR = 'A session move needs a JSON body naming its directory';
 const moveBodySchema = z.object({ directory: z.string() });
 
@@ -42,6 +44,7 @@ const SESSION_SCOPED = /^\/api\/(?:experimental\/)?session\/([^/]+)\/.+$/;
 const LOCATION_SCOPED_FORM_OWNER = 'global';
 
 const trustQuerySchema = z.object({ directory: z.string().trim().min(1) });
+const activationQuerySchema = z.object({ activation: z.literal('true') });
 const trustAnswerSchema = z.object({ directory: z.string().trim().min(1), fingerprint: z.string().nullable() });
 const PERCENT_ESCAPE = /%[0-9a-fA-F]{2}/;
 
@@ -79,16 +82,23 @@ const bodyOrNothing = async (readBody: ReadTrustBody | undefined) => {
   }
 };
 
-export const sessionMoveOf = (method: string, pathname: string) => {
-  if (String(method || '').toUpperCase() !== 'POST') return null;
-  const sessionID = SESSION_MOVE.exec(pathname)?.[1];
-  if (!sessionID) return null;
+const decodedParameter = (value: string | undefined) => {
+  if (!value) return null;
   try {
-    return decodeURIComponent(sessionID);
+    return decodeURIComponent(value);
   } catch {
-    return sessionID;
+    return value;
   }
 };
+
+export const sessionMoveOf = (method: string, pathname: string) => {
+  if (String(method || '').toUpperCase() !== 'POST') return null;
+  return decodedParameter(SESSION_MOVE.exec(pathname)?.[1]);
+};
+
+const connectedMcpServerOf = (method: string, pathname: string) => (
+  method === 'POST' ? decodedParameter(MCP_CONNECT.exec(pathname)?.[1]) : null
+);
 
 export const readMoveDestination = async (readBody: ReadTrustBody | undefined, sessionDirectory: string | null, homeDirectory = os.homedir()): Promise<
   { refusal: OpenCodeTrustAnswer; destination?: never } | { refusal?: never; destination: string | null }
@@ -107,12 +117,18 @@ const lowercaseKeys = (headers: OpenCodeTrustRequest['headers']) => Object.fromE
   Object.entries(headers ?? {}).map(([name, value]) => [name.toLowerCase(), Array.isArray(value) ? value[0] : value]),
 );
 
-const publicAssessment = (assessment: ConfigAssessment, trusted: boolean): OpenCodeTrustAssessment => ({
+const publicAssessment = (assessment: Pick<ConfigAssessment, 'directory' | 'fingerprint' | 'items'>, trusted: boolean): OpenCodeTrustAssessment => ({
   directory: assessment.directory,
   trusted,
   fingerprint: assessment.fingerprint,
   items: assessment.items.map(({ kind, source, name, detail }) => ({ kind, source, name, detail })),
 });
+
+const trustRequired = ({ directory, activation }: { directory: string; activation: boolean }) => {
+  const body: OpenCodeTrustRefusal = { error: TRUST_REQUIRED_ERROR, code: OPENCODE_TRUST_REQUIRED, directory };
+  if (activation) body.activation = true;
+  return { status: 403, body };
+};
 
 export const createOpenCodeTrust = ({
   storePath,
@@ -124,10 +140,9 @@ export const createOpenCodeTrust = ({
   checkDirectory = directoryReachability.check,
 }: TrustOptions) => {
   const store = createOpenCodeTrustStore({ filePath: storePath, fsPromises });
-  type Evaluation = { assessment: ConfigAssessment; trusted: boolean };
   interface CacheEntry {
     at: number;
-    result: Promise<Evaluation>;
+    result: Promise<TrustEvaluation>;
     trusted: boolean | null;
     resolved: string | null;
   }
@@ -154,7 +169,7 @@ export const createOpenCodeTrust = ({
     if (!listKnownDirectories || await store.isSeeded()) return;
     const assessments = await Promise.all((await listKnownDirectories()).map(assessWithin));
     await store.seed(assessments.flatMap((assessment): [string, string][] => (
-      assessment?.fingerprint ? [[assessment.repositoryKey, assessment.fingerprint]] : []
+      assessment?.activation.fingerprint ? [[assessment.repositoryKey, assessment.activation.fingerprint]] : []
     )));
   };
   const ensureSeeded = () => {
@@ -164,14 +179,31 @@ export const createOpenCodeTrust = ({
     return seeding;
   };
 
-  const evaluate = async (directory: string) => {
+  const adoptRecordedApproval = async (repositoryKey: string, fingerprint: string, recorded: string | null) => {
+    if (recorded === null || !await store.has(repositoryKey, recorded)) return false;
+    await store.add(repositoryKey, fingerprint).catch((error) => {
+      console.warn('[opencode-trust] Could not renew an earlier approval:', hasMessage(error) ? error.message ?? error : error);
+    });
+    return true;
+  };
+
+  const evaluateNow = async (directory: string) => {
     await ensureSeeded();
     if (await checkDirectory(directory) === 'unreachable') throw directoryUnreachableError(directory);
     const assessment = await assessOpenCodeConfig(directory, { fsPromises, homeDirectory });
-    const trusted = assessment.fingerprint === null
+    const { repositoryKey, fingerprint, activation } = assessment;
+    const activationTrusted = activation.fingerprint === null
       || await isOwnFolder(assessment)
-      || await store.has(assessment.repositoryKey, assessment.fingerprint);
-    return { assessment, trusted };
+      || await store.has(repositoryKey, activation.fingerprint)
+      || await adoptRecordedApproval(repositoryKey, activation.fingerprint, activation.recordedFingerprint);
+    const trusted = activationTrusted || fingerprint === null || await store.has(repositoryKey, fingerprint);
+    return { assessment, trusted, activationTrusted };
+  };
+
+  const mcpWrites = createMcpWriteTrust({ evaluate: evaluateNow, store, fsPromises });
+  const evaluate = async (directory: string) => {
+    await mcpWrites.recorded();
+    return evaluateNow(directory);
   };
 
   let followsLocations = false;
@@ -212,22 +244,42 @@ export const createOpenCodeTrust = ({
     followsLocations = following;
   };
 
-  const firstUntrusted = async (directories: string[]) => {
+  const reviewActivation = async (directory: string, server: string) => {
+    const evaluation = await evaluate(directory);
+    if (!evaluation.assessment.disabledMcp.has(server)) return null;
+    return { directory: evaluation.assessment.directory, approved: await mcpWrites.coversServer(evaluation, server) };
+  };
+
+  const firstUntrusted = async (directories: string[], connectedServer: string | null = null) => {
     for (const directory of new Set(directories)) {
+      const activation = connectedServer === null ? null : await reviewActivation(directory, connectedServer);
+      if (activation) {
+        if (!activation.approved) return { directory: activation.directory, activation: true };
+        continue;
+      }
       const { assessment, trusted } = await assess(directory);
-      if (!trusted) return assessment;
+      if (!trusted) return { directory: assessment.directory, activation: false };
     }
     return null;
   };
 
   const isTrusted = async (directory: string) => (await assess(directory)).trusted;
 
-  const trust = async (directory: string, fingerprint: string | null) => {
-    const { assessment, trusted } = await assess(directory, { fresh: true });
+  const review = async (directory: string, activation: boolean) => {
+    if (!activation) return { ...await assess(directory, { fresh: true }), opening: null };
+    const { assessment, activationTrusted } = await evaluate(directory);
+    return { assessment: { ...assessment, ...assessment.activation }, trusted: activationTrusted, opening: assessment.fingerprint };
+  };
+
+  const trust = async (directory: string, fingerprint: string | null, activation = false) => {
+    const { assessment, trusted, opening } = await review(directory, activation);
     if (assessment.fingerprint !== fingerprint) {
       return { ok: false, assessment: publicAssessment(assessment, trusted) };
     }
-    if (!trusted && assessment.fingerprint !== null) await store.add(assessment.repositoryKey, assessment.fingerprint);
+    if (!trusted && assessment.fingerprint !== null) {
+      if (opening !== null) await store.add(assessment.repositoryKey, opening);
+      await store.add(assessment.repositoryKey, assessment.fingerprint);
+    }
     cache.delete(directory);
     return { ok: true, assessment: publicAssessment(assessment, true) };
   };
@@ -259,26 +311,29 @@ export const createOpenCodeTrust = ({
         return { status: 503, body: { error: directoryUnreachableError(directory).message, code: DIRECTORY_UNREACHABLE, directory } };
       }
     }
-    const untrusted = await firstUntrusted(directories);
+    const untrusted = await firstUntrusted(directories, connectedMcpServerOf(normalizedMethod, url.pathname));
     if (!untrusted) return null;
-    return {
-      status: 403,
-      body: { error: TRUST_REQUIRED_ERROR, code: OPENCODE_TRUST_REQUIRED, directory: untrusted.directory },
-    };
+    return trustRequired(untrusted);
+  };
+
+  const refusalForMcpUpdate = async (directory: string, server: string, updates: McpEntryUpdate, writtenDirectory = directory) => {
+    const refused = await mcpWrites.refusedMcpUpdate(directory, server, updates, writtenDirectory);
+    return refused === null ? null : trustRequired({ directory: refused, activation: true });
   };
 
   const handleRoute = async ({ method, query, body }: OpenCodeTrustRouteRequest): Promise<OpenCodeTrustAnswer> => {
     const normalizedMethod = String(method || 'GET').toUpperCase();
+    const activation = activationQuerySchema.safeParse(query).success;
     if (normalizedMethod === 'GET') {
       const parsed = trustQuerySchema.safeParse(query);
       if (!parsed.success) return { status: 400, body: { error: 'directory is required' } };
-      const { assessment, trusted } = await assess(parsed.data.directory, { fresh: true });
+      const { assessment, trusted } = await review(parsed.data.directory, activation);
       return { status: 200, body: publicAssessment(assessment, trusted) };
     }
     if (normalizedMethod === 'POST') {
       const parsed = trustAnswerSchema.safeParse(body);
       if (!parsed.success) return { status: 400, body: { error: 'directory and fingerprint are required' } };
-      const result = await trust(parsed.data.directory, parsed.data.fingerprint);
+      const result = await trust(parsed.data.directory, parsed.data.fingerprint, activation);
       return result.ok
         ? { status: 200, body: result.assessment }
         : { status: 409, body: { error: 'The configuration changed since it was shown', ...result.assessment } };
@@ -286,5 +341,5 @@ export const createOpenCodeTrust = ({
     return { status: 405, body: { error: 'Method not allowed' } };
   };
 
-  return { assess, isTrusted, firstUntrusted, trust, refusalFor, handleRoute, forget, followLocations };
+  return { assess, isTrusted, firstUntrusted, trust, refusalFor, refusalForMcpUpdate, trackMcpWrite: mcpWrites.trackMcpWrite, handleRoute, forget, followLocations };
 };

@@ -3,7 +3,7 @@ import type { Extension, Transaction } from '@codemirror/state';
 import { Compartment, RangeSetBuilder } from '@codemirror/state';
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view';
 
-import { highlightsLanguage, loadHighlights } from '@/components/chat/markdown/highlightsEngine';
+import { MAX_HIGHLIGHTED_LINE_LENGTH, highlightsLanguage, loadHighlights } from '@/components/chat/markdown/highlightsEngine';
 
 
 type CodeHighlightOptions = {
@@ -109,7 +109,13 @@ export const codeHighlightExtension = (options: CodeHighlightOptions): Extension
         const lang = highlightsLanguage(highlights, options.language);
         view.dispatch({
           effects: engine.reconfigure(liveHighlightPlugin((code) => (
-            new highlights.LiveTokenizer({ code, lang, theme: options.theme, renderRange: visibleLines(view) })
+            new highlights.LiveTokenizer({
+              code,
+              lang,
+              theme: options.theme,
+              renderRange: visibleLines(view),
+              tokenizeMaxLineLength: MAX_HIGHLIGHTED_LINE_LENGTH,
+            })
           ))),
         });
       });

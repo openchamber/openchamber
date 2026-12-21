@@ -78,3 +78,5 @@ export const createOpenCodeTrustStore = ({ filePath, fsPromises = fs.promises }:
 
   return { has, add, isSeeded, seed };
 };
+
+export type OpenCodeTrustStore = ReturnType<typeof createOpenCodeTrustStore>;

@@ -62,18 +62,21 @@ export function useSessionMessagesResolved(sessionID: string, directory?: string
 }
 
 const EMPTY_PARTS_BY_MESSAGE: Record<string, Part[]> = {}
+export const LivePartsVisible = React.createContext(true)
 
 export function useSessionPartsForMessages(
   messageIDs: readonly string[],
   directory?: string,
-  isEqual?: (previous: Record<string, Part[]>, next: Record<string, Part[]>) => boolean,
+  isEqual?: (previous: Record<string, Part[]>, next: Record<string, Part[]>, lastRead: Record<string, Part[]>) => boolean,
 ): Record<string, Part[]> {
+  const visible = React.useContext(LivePartsVisible)
   const store = useDirectoryStore(directory)
   const cacheRef = React.useRef<{ ids: readonly string[]; read: Record<string, Part[]>; parts: Record<string, Part[]> } | null>(null)
   const getSnapshot = useCallback(() => {
     if (messageIDs.length === 0) return EMPTY_PARTS_BY_MESSAGE
     const state = store.getState()
     const cached = cacheRef.current
+    if (!visible && cached?.ids === messageIDs) return cached.parts
     if (
       cached
       && cached.ids === messageIDs
@@ -83,12 +86,12 @@ export function useSessionPartsForMessages(
     }
     const read: Record<string, Part[]> = {}
     for (const id of messageIDs) read[id] = state.part[id] ?? EMPTY_PARTS
-    const parts = cached?.ids === messageIDs && isEqual?.(cached.parts, read) ? cached.parts : read
+    const parts = cached?.ids === messageIDs && isEqual?.(cached.parts, read, cached.read) ? cached.parts : read
     cacheRef.current = { ids: messageIDs, read, parts }
     return parts
-  }, [isEqual, messageIDs, store])
+  }, [isEqual, messageIDs, store, visible])
   const subscribe = useCallback((notify: () => void) => {
-    if (messageIDs.length === 0) return () => undefined
+    if (!visible || messageIDs.length === 0) return () => undefined
     return store.subscribe((state, previous) => {
       for (const id of messageIDs) {
         if (state.part[id] !== previous.part[id]) {
@@ -97,7 +100,7 @@ export function useSessionPartsForMessages(
         }
       }
     })
-  }, [messageIDs, store])
+  }, [messageIDs, store, visible])
   return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }
 

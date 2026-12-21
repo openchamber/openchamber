@@ -1,4 +1,4 @@
-import { SEMANTIC_TYPOGRAPHY, getTypographyVariable } from '@/lib/typography';
+import { SEMANTIC_TYPOGRAPHY, clampChatLineHeight, getTypographyVariable } from '@/lib/typography';
 import type { SemanticTypographyKey } from '@/lib/typography';
 import type { UIStoreSlice } from './types';
 
@@ -6,6 +6,7 @@ export const createAppearanceActions: UIStoreSlice<
   | 'setTheme'
   | 'setFontSize'
   | 'setChatFontSize'
+  | 'setChatLineHeight'
   | 'setTerminalFontSize'
   | 'setEditorFontSize'
   | 'setUiFont'
@@ -32,6 +33,10 @@ export const createAppearanceActions: UIStoreSlice<
 
   setChatFontSize: (size) => {
     set({ chatFontSize: Math.max(50, Math.min(200, Math.round(size))) });
+  },
+
+  setChatLineHeight: (percent) => {
+    set({ chatLineHeight: clampChatLineHeight(percent) });
   },
 
   setTerminalFontSize: (size) => {

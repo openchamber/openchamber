@@ -5,6 +5,7 @@ import { scrollTabsWithWheel } from '@/components/ui/tab-strip-wheel';
 import { formatShortcutForDisplay, getEffectiveShortcutCombo, getEffectiveShortcutPrefix, UNASSIGNED_SHORTCUT } from '@/lib/shortcuts';
 import { collectSessionAndAncestorIds, useSessionTurnActivity } from '@/sync/global-session-status';
 import { useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests';
+import { PendingRequestIcon } from '@/components/session/PendingRequestIcon';
 import { SessionActivityIndicator } from '@/components/session/SessionActivityIndicator';
 import {
   DndContext,
@@ -64,6 +65,20 @@ export type SessionTabMenuArgs = {
   select: () => void;
   closeOtherTabs: () => void;
   components: SessionMenuSlots;
+};
+
+const PendingRequestMark: React.FC<{ kind: 'permission' | 'form' }> = ({ kind }) => {
+  const { t } = useI18n();
+  return (
+    <span
+      className="ms-1.5 inline-flex shrink-0 items-center text-status-warning"
+      aria-label={t(kind === 'permission'
+        ? 'sessions.sidebar.session.status.permissionRequired'
+        : 'sessions.sidebar.session.status.questionPending')}
+    >
+      <PendingRequestIcon kind={kind} />
+    </span>
+  );
 };
 
 const SessionTabItem: React.FC<{
@@ -204,11 +219,12 @@ const SessionTabItem: React.FC<{
                     {leadAvatar ? (
                       <LeadAvatarIcon sessionId={tab.id} avatar={leadAvatar} className="me-1 size-3 shrink-0" role="img" aria-hidden={false} aria-label={t('sessions.sidebar.session.leadMark')} />
                     ) : null}
-                    <div className={cn(
-                      'min-w-0 flex-1 overflow-hidden whitespace-nowrap',
-                      !suppressControls && 'session-tab-title',
-                      isPreview && !suppressControls && 'italic',
-                    )}
+                    <div
+                      className={cn(
+                        'min-w-0 flex-1 overflow-hidden whitespace-nowrap',
+                        !suppressControls && 'session-tab-title',
+                        isPreview && !suppressControls && 'italic',
+                      )}
                     >
                       {isActive ? children : (
                         <div className="flex min-w-0 flex-col justify-center">
@@ -219,14 +235,7 @@ const SessionTabItem: React.FC<{
                     {isAiRenaming ? (
                       <Icon name="loader-4" className="ms-1.5 size-3 shrink-0 animate-spin text-primary" aria-label={t('sessions.aiRename.generating')} />
                     ) : pendingRequest ? (
-                      <span
-                        className="ms-1.5 inline-flex shrink-0 items-center text-status-warning"
-                        aria-label={t(pendingRequest === 'permission'
-                          ? 'sessions.sidebar.session.status.permissionRequired'
-                          : 'sessions.sidebar.session.status.questionPending')}
-                      >
-                        <Icon name={pendingRequest === 'permission' ? 'shield' : 'question'} className="size-3" />
-                      </span>
+                      <PendingRequestMark kind={pendingRequest} />
                     ) : showDot ? (
                       <SessionActivityIndicator state={turnActivity ?? (isFailed ? 'failed' : 'unread')} className="ms-1.5 shrink-0" />
                     ) : null}

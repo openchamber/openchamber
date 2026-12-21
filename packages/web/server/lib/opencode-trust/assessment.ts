@@ -7,9 +7,9 @@ import { parse as parseJsonc } from 'jsonc-parser';
 import yaml from 'yaml';
 import { z } from 'zod';
 import type { ParseError } from 'jsonc-parser';
-import { readMcpEntries } from '../opencode/config-v2.js';
+import { readMcpEntries, toMcpEntity } from '../opencode/config-v2.js';
 import { isPlainObject, isRecord } from '../shared/object-guards.js';
-import type { ConfigAssessment, FingerprintedTrustItem, TrustFileSystem } from './contracts.js';
+import type { ConfigAssessment, FingerprintedTrustItem, McpEntryUpdate, SavedMcpEntry, TrustFileSystem } from './contracts.js';
 
 type PermissionRule = [action: string, resource: string, effect: 'allow' | 'ask' | 'deny'];
 
@@ -191,6 +191,17 @@ const commandSchema = z.looseObject({ command: z.union([z.array(z.string()), z.s
   hash: sha256(JSON.stringify(entry)),
 }));
 
+const launchHash = (entry: z.output<typeof recordSchema>, switchKey: 'enabled' | 'disabled') => sha256(JSON.stringify(
+  Object.entries(entry)
+    .filter(([key]) => key !== switchKey && key !== 'timeout')
+    .sort(([left], [right]) => (left < right ? -1 : 1)),
+));
+
+export const savedMcpEntry = <Entry>(current: Entry, updates: McpEntryUpdate): SavedMcpEntry => {
+  const entry = toMcpEntity({ ...toMcpEntity(current), ...updates });
+  return { disabled: entry.disabled === true, hash: launchHash({ ...entry }, 'disabled') };
+};
+
 const listOf = <T>(schema: z.ZodType<T>) => z.array(z.unknown()).catch([]).transform((values) => values.flatMap((value) => {
   const parsed = schema.safeParse(value);
   return parsed.success ? [parsed.data] : [];
@@ -338,15 +349,23 @@ const documentItems = async (fsPromises: TrustFileSystem, file: string, source: 
 
   const remoteInputs: string[] = [];
   const servers = readMcpEntries(document);
-  for (const [name, command] of namedOf(commandSchema).parse(document.mcp)) {
-    if (name !== 'servers' && name !== 'timeout' && !servers.has(name)) {
-      items.push({ kind: 'mcp', source, name, ...command });
-    }
-  }
-  for (const [name, { value }] of servers) {
+  const legacyOutsideServers = Object.entries(recordSchema.parse(document.mcp)).filter(([name, value]) => {
+    if (servers.get(name)?.legacy) return false;
+    const isSection = (name === 'servers' || name === 'timeout')
+      && !(isRecord(value) && (value.type === 'local' || value.type === 'remote'));
+    return !isSection;
+  });
+  const mcpEntries = [
+    ...legacyOutsideServers.map(([name, value]) => ({ name, value, legacy: true })),
+    ...[...servers].map(([name, { value, legacy }]) => ({ name, value, legacy })),
+  ];
+  for (const { name, value, legacy } of mcpEntries) {
     const command = commandSchema.safeParse(value);
     if (command.success) {
-      items.push({ kind: 'mcp', source, name, ...command.data });
+      const disabled = isRecord(value) && (legacy ? value.enabled === false : value.disabled === true);
+      const { detail, hash: recordedHash } = command.data;
+      const hash = launchHash(recordSchema.parse(value), legacy ? 'enabled' : 'disabled');
+      items.push({ kind: 'mcp', source, name, detail, hash, recordedHash, disabled, afterUpdate: (updates) => savedMcpEntry(value, updates) });
     } else if (isRecord(value) && value.type === 'remote') {
       remoteInputs.push(JSON.stringify([name, value]));
     }
@@ -637,6 +656,14 @@ const fingerprintOf = async (fsPromises: TrustFileSystem, items: FingerprintedTr
   return sha256(JSON.stringify(alias ? [directory, resolvedDirectory, entries] : entries));
 };
 
+const mcpByName = (items: FingerprintedTrustItem[]) => {
+  const orderOf = ({ source, name, hash }: FingerprintedTrustItem) => JSON.stringify([source, name, hash]);
+  return [
+    ...items.filter(({ kind }) => kind !== 'mcp'),
+    ...items.filter(({ kind }) => kind === 'mcp').sort((left, right) => (orderOf(left) < orderOf(right) ? -1 : 1)),
+  ];
+};
+
 export const assessOpenCodeConfig = async (directory: string, {
   fsPromises = fs.promises,
   homeDirectory = os.homedir(),
@@ -645,7 +672,7 @@ export const assessOpenCodeConfig = async (directory: string, {
   const location = path.resolve(directory);
   const resolved = await fsPromises.realpath(location).catch(() => null);
   if (!resolved) {
-    return { directory, resolvedDirectory: location, repositoryKey: location, fingerprint: null, items: [] };
+    return { directory, resolvedDirectory: location, repositoryKey: location, fingerprint: null, items: [], disabledMcp: new Map(), activation: { fingerprint: null, recordedFingerprint: null, items: [] } };
   }
   const realPathOf = (candidate: string) => fsPromises.realpath(path.resolve(candidate)).catch(() => path.resolve(candidate));
   const globalDirectories = new Set(await Promise.all(globalConfigDirectories.map(realPathOf)));
@@ -653,13 +680,27 @@ export const assessOpenCodeConfig = async (directory: string, {
   const { key, checkout } = await repository(fsPromises, resolved);
   const alias = location !== resolved;
   const scan = globalDirectories.has(resolved) ? null : await scanConfig(fsPromises, location, home, globalDirectories, alias);
-  const items = scan?.items ?? [];
-  const shared = Boolean(scan?.depthIndependent && items.every(isCheckoutIndependent));
+  const allItems = scan?.items ?? [];
+  const items = allItems.filter((item) => !item.disabled);
+  const fingerprint = (included: FingerprintedTrustItem[]) => fingerprintOf(
+    fsPromises, included, location, resolved, alias ? null : checkout,
+    Boolean(scan?.depthIndependent && included.every(isCheckoutIndependent)),
+  );
+  const disabledNames = new Set(allItems.filter((item) => item.disabled).map((item) => item.name));
+  const disabledMcp = new Map(await Promise.all([...disabledNames].map(async (name): Promise<[string, string | null]> => (
+    [name, await fingerprint(mcpByName(allItems.filter((item) => !item.disabled || item.name === name)))]
+  ))));
   return {
     directory: location,
     resolvedDirectory: resolved,
     repositoryKey: key,
-    fingerprint: await fingerprintOf(fsPromises, items, location, resolved, alias ? null : checkout, shared),
+    fingerprint: await fingerprint(mcpByName(items)),
     items,
+    disabledMcp,
+    activation: {
+      fingerprint: await fingerprint(mcpByName(allItems)),
+      recordedFingerprint: await fingerprint(allItems.map((item) => ({ ...item, hash: item.recordedHash ?? item.hash }))),
+      items: allItems,
+    },
   };
 };

@@ -1,6 +1,6 @@
 import React from 'react';
 import { cn, fuzzyMatch } from '@/lib/utils';
-import { useSnippetsStore } from '@/stores/useSnippetsStore';
+import { selectSnippetsForDirectory, useSnippetsStore } from '@/stores/useSnippetsStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { Icon } from '@/components/icon/Icon';
@@ -22,6 +22,7 @@ interface SnippetAutocompleteProps {
   onSnippetSelect: (snippet: Snippet, trigger: string) => void;
   onClose: () => void;
   style?: React.CSSProperties;
+  directory?: string | null;
   draftText?: string;
   onDraftSaved?: (typedName: string) => void;
 }
@@ -42,6 +43,7 @@ export const SnippetAutocomplete = React.forwardRef<SnippetAutocompleteHandle, S
   onSnippetSelect,
   onClose,
   style,
+  directory,
   draftText,
   onDraftSaved,
 }, ref) => {
@@ -54,13 +56,13 @@ export const SnippetAutocomplete = React.forwardRef<SnippetAutocompleteHandle, S
   const selectedIndexRef = React.useRef(NO_ROW);
   const arrowChoseRef = React.useRef(false);
   const itemRefs = React.useRef<(HTMLDivElement | null)[]>([]);
-  const snippets = useSnippetsStore((s) => s.snippets);
+  const snippets = useSnippetsStore((s) => selectSnippetsForDirectory(s, directory));
   const loadSnippets = useSnippetsStore((s) => s.loadSnippets);
   const openQuickCreate = useSnippetsStore((s) => s.openQuickCreate);
 
   React.useEffect(() => {
-    void loadSnippets();
-  }, [loadSnippets]);
+    void loadSnippets(directory);
+  }, [directory, loadSnippets]);
 
   const query = searchQuery.trim();
   const filteredSnippets = React.useMemo(() => {
@@ -76,7 +78,7 @@ export const SnippetAutocomplete = React.forwardRef<SnippetAutocompleteHandle, S
 
   const actions = React.useMemo((): PickerAction[] => {
     const create = (request: Parameters<typeof openQuickCreate>[0]) => () => {
-      openQuickCreate(request);
+      openQuickCreate(directory !== undefined ? { ...request, directory } : request);
       onClose();
     };
     const typedName = isValidSnippetName(query) && !findSnippetByTrigger(snippets, query) ? query : null;
@@ -95,7 +97,7 @@ export const SnippetAutocomplete = React.forwardRef<SnippetAutocompleteHandle, S
     }
     typedActions.push({ id: 'create', label: t('chat.snippetAutocomplete.action.create', { name: typedName }), icon: 'add', run: create({ name: typedName, content: '' }) });
     return typedActions;
-  }, [draftText, onClose, onDraftSaved, openQuickCreate, query, snippets, t]);
+  }, [directory, draftText, onClose, onDraftSaved, openQuickCreate, query, snippets, t]);
 
   React.useEffect(() => {
     arrowChoseRef.current = false;

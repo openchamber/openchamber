@@ -1,7 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import type { AssistantMessage, Part, ToolPart, ToolStateCompleted } from '@/lib/opencode/model';
 import { attachSyntheticContext } from '../attachSyntheticContext';
-import { leadConversation } from '@/lib/leadConversation';
+import { leadConversation, withLeadStream } from '@/lib/leadConversation';
+import { replacesScriptRow, scriptCards } from '@/lib/opencode/script-cards';
+import { scriptCalls } from '@/lib/opencode/script-calls';
+import { markPartAppend } from '@/sync/part-appends';
+import { compareLeadStream } from '../../column/leadStream';
 import { loadProgramCheck, replyBlockFences } from '../../uiBlocks/taggedBlocks';
 import { buildLiveStreamingEntry } from './streamingTailEntry';
 import { getLiveFinalMessage, getShownPages, getTurnsWithLaterAssistant, hasLiveActivity } from './liveActivity';
@@ -71,6 +75,45 @@ test('an interrupted lead keeps pages and only drawn blocks between the original
     });
     expect(entry.turn.assistantMessages[0].parts).toEqual([page('a'), { ...mixed, text: `${first}\n\n${second}` }, page('b')]);
     expect(step.parts).toHaveLength(4);
+    const suspended = records.map((entry) => entry === step ? { ...entry, parts: [] } : entry);
+    const base = leadConversation(suspended, undefined, blocks, 'shown');
+    expect(withLeadStream(base, step.parts, blocks).messages).toEqual(messages);
+    expect(withLeadStream(base, [], blocks).messages.some(({ info }) => info.id === 'shown')).toBe(false);
+});
+
+test('the background tail updates at a split closing fence, not on prose or private suffixes', async () => {
+    const check = await loadProgramCheck();
+    const same = compareLeadStream('step', true);
+    const direct = compareLeadStream('step', false);
+    let value = '```openui-lang\nroot = Stack([Text("one")])\n';
+    const snapshot = () => ({ step: [{ ...text(value), id: 'body' }] });
+    let last = snapshot();
+    let shown = last;
+    const append = (chunk: string) => {
+        value += chunk;
+        const next = snapshot();
+        markPartAppend(last.step, next.step, 0);
+        expect(direct(shown, next, last)).toBe(true);
+        if (!same(shown, next, last)) shown = next;
+        last = next;
+    };
+    const initial = shown;
+    for (let index = 0; index < 100; index++) append(' ');
+    append('\n``');
+    expect(shown).toBe(initial);
+    append('`');
+    const complete = shown;
+    expect(complete).not.toBe(initial);
+    expect(replyBlockFences(value, check)).toContain('one');
+    append('not a closer');
+    expect(shown).not.toBe(complete);
+    append('\n```');
+    const restored = shown;
+    append('\n');
+    for (let index = 0; index < 100; index++) append(' private');
+    expect(shown).toBe(restored);
+    value = 'replacement';
+    expect(same(shown, snapshot(), last)).toBe(false);
 });
 
 function tool(id: string, name: string, options: {
@@ -94,6 +137,34 @@ function tool(id: string, name: string, options: {
 const diff = '@@ -1,1 +1,2 @@\n-before\n+after\n+added';
 
 describe('live turn boundaries', () => {
+    test('single-action tools report failures even when the script omits action', () => {
+        const calls = scriptCalls({ toolCalls: [
+            { tool: 'openchamber_image', status: 'completed', input: { parameters: { prompt: '' } },
+                metadata: { openchamber: { schemaVersion: 1, action: 'image.generate', ok: false } } },
+            { tool: 'openchamber_render', status: 'completed', input: { parameters: { html: '<p>OK</p>' } },
+                metadata: { openchamber: { schemaVersion: 1, action: 'render.page', ok: true } } },
+        ] });
+        expect(calls.map((call) => call.outcome)).toEqual([false, true]);
+    });
+
+    test('parallel cards keep their child IDs and only completed results survive interruption', () => {
+        const form = { tool: 'openchamber_render', status: 'running', input: { parameters: { html: '<p>Choose</p>', awaitAnswer: true } } };
+        const metadata: ToolStateCompleted['metadata'] = { toolCalls: [
+            { ...form, metadata: { openchamberCallID: 'first' } },
+            { ...form, metadata: { openchamberCallID: 'second' } },
+            { ...form, metadata: {} },
+            { tool: 'openchamber_workflow', status: 'completed', metadata: { openchamberCallID: 'third', openchamber: { ok: true, action: 'workflow.run', runId: 'wf_1' } } },
+            { tool: 'openchamber_secret', status: 'running', input: { action: 'secret.request', parameters: { label: 'Key', reason: 'Demo' } }, metadata: { openchamberCallID: 'fourth' } },
+        ] };
+        const running = tool('script', 'execute', { status: 'running', metadata });
+        const cards = scriptCards(running);
+        expect(cards.map((card) => card.callID)).toEqual(['first', 'second', 'third', 'fourth']);
+        expect(replacesScriptRow(running, cards)).toBe(false);
+        expect(getShownPages([assistant('step', [running])])).toEqual([running]);
+        const stopped = tool('script', 'execute', { status: 'error', metadata });
+        expect(scriptCards(stopped).map((card) => card.state.status)).toEqual(['error', 'error', 'completed']);
+    });
+
     test('a queued user message does not collapse the previous turn', () => {
         const turns = projectTurnRecords([user(), assistant('a', [tool('read', 'read')]), user('next')]).turns;
         expect(getTurnsWithLaterAssistant(turns).size).toBe(0);

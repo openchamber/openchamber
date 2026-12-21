@@ -6,7 +6,7 @@ import { useNestedGitDirectory } from '@/hooks/useNestedGitDirectory';
 import { useWorktreeBootstrapPending } from '@/hooks/useWorktreeBootstrapPending';
 import { runBackgroundNetworkTask } from '@/lib/background-network';
 import { useFreshestSourceControlVisualSummaryForBranch } from '@/stores/useGitHubPrStatusStore';
-import { useSessionMessages } from '@/sync/sync-context';
+import { useSessionMessagesSelector } from '@/sync/sync-context';
 import { useContextWindowLimits } from '@/hooks/useContextWindowLimits';
 import { useUIStore } from '@/stores/useUIStore';
 import { useSpaceNameOf } from '@/lib/spaces/space-mark';
@@ -141,15 +141,28 @@ export const WorkStatusPrimaryGroup: React.FC<Props> = ({ sessionId, directory, 
   const prDescriptor = useSourceControlProvider(prSummary?.provider);
   const prTerm = prDescriptor.terminology.changeRequest;
 
-  const sessionMessages = useSessionMessages(sessionId ?? '', directory ?? undefined);
   const { context: contextLimit } = useContextWindowLimits(sessionId, directory ?? undefined);
 
-  const contextUsage = React.useMemo(
-    () => computeContextUsage(sessionMessages, contextLimit),
-    [sessionMessages, contextLimit],
+  const selectContextMetrics = React.useCallback(
+    (messages: Parameters<typeof computeContextUsage>[0]) => ({
+      contextUsage: computeContextUsage(messages, contextLimit),
+      lastReplyCacheHit: computeLastReplyCacheHit(messages),
+    }),
+    [contextLimit],
   );
-
-  const lastReplyCacheHit = React.useMemo(() => computeLastReplyCacheHit(sessionMessages), [sessionMessages]);
+  const { contextUsage, lastReplyCacheHit } = useSessionMessagesSelector(
+    showSession ? (sessionId ?? '') : '',
+    directory ?? undefined,
+    selectContextMetrics,
+    (prev, next) => {
+      if (prev.lastReplyCacheHit !== next.lastReplyCacheHit) return false;
+      const a = prev.contextUsage;
+      const b = next.contextUsage;
+      if (a === b) return true;
+      if (!a || !b || a.state !== b.state || a.limit !== b.limit) return false;
+      return a.state === 'compacted' || (b.state === 'measured' && a.totalTokens === b.totalTokens);
+    },
+  );
 
   const openContextSurface = useUIStore((state) => state.openContextSurface);
   const openContextOverview = useUIStore((state) => state.openContextOverview);

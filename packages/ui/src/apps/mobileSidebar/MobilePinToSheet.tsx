@@ -16,7 +16,7 @@ export const MobilePinToSheet: React.FC = () => {
     action();
   };
   return (
-    <MobileOverlayPanel open={request !== null} title={t('sessions.sidebar.pinTo.label')} onClose={closePinToRequest}>
+    <MobileOverlayPanel open={request !== null} title={request?.title ?? t('sessions.sidebar.pinTo.label')} onClose={closePinToRequest}>
       {request ? (
         <>
           <MobileSheetRow icon="pushpin" selected={request.current === DEFAULT_PIN_LIST} onClick={() => choose(() => { if (request.current !== DEFAULT_PIN_LIST) request.pin(null); })}>
@@ -34,7 +34,7 @@ export const MobilePinToSheet: React.FC = () => {
           ) : null}
           {request.current ? (
             <MobileSheetRow icon="unpin" onClick={() => choose(request.unpin)}>
-              {t('sessions.sidebar.session.menu.unpin')}
+              {request.unpinLabel ?? t('sessions.sidebar.session.menu.unpin')}
             </MobileSheetRow>
           ) : null}
         </>

@@ -4,7 +4,8 @@ import { z } from 'zod';
 import { assertOpenCodeApiResponse } from '../opencode/prompt-response.js';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { createSessionActivityProbe } from '../opencode/session-activity.js';
-import { createMessageId, readDispatchOutcome } from '../dispatch-results/runtime.js';
+import { createMessageId } from '../dispatch-results/runtime.js';
+import { readDispatchOutcome } from '../dispatch-results/turns.js';
 import { createHubSubscription } from '../event-stream/hub-subscription.js';
 
 const FILE_NAME = 'auto-review.json';
@@ -305,7 +306,7 @@ export function createAutoReviewRuntime({
       loadPromise = readFile()
         .then((stored) => {
           for (const run of stored.runs) if (!runs.has(run.originalSessionID)) runs.set(run.originalSessionID, run);
-          revision = Math.max(revision, stored.revision);
+          revision = Math.max(revision, stored.revision, now());
         })
         .catch((error) => {
           loadPromise = null;

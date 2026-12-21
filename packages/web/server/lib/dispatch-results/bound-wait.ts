@@ -99,6 +99,8 @@ export interface EndedEvidence {
 
 export const endedLine = (item: BoundItem, { notices, jobs, shells }: EndedEvidence) => {
   const name = describeItem(item);
+  const lost = item.kind === 'subagent' ? jobs.find((job) => job.sessionID === item.id && job.status === 'running') : undefined;
+  if (lost) return `${name} stopped: its ${lost.kind === 'shell' ? 'background command' : lost.kind} ${lost.childSessionID ?? lost.id} is gone, as after an OpenCode restart, and will not wake it. Send the subagent a message if you still need its work.`;
   const notice = noticeOf(item, notices);
   if (notice) {
     const ended = `${name} ended${notice.state ? ` (${notice.state})` : ''}`;

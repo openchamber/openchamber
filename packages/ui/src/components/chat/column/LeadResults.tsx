@@ -13,7 +13,8 @@ import { openSessionLink, openSessionOnMachine } from '@/lib/router/openSessionF
 import type { LeadDirection, OverviewState } from './useOverview';
 import { directionLabel, outcome, type leadPresentation } from './leadPresentation';
 import { LeadSources } from './LeadSources';
-import { LeadAgentWait } from './LeadAgentWait';
+import { useAgentWaits } from '@/hooks/useAgentWaits';
+import { SessionActivityIndicator } from '@/components/session/SessionActivityIndicator';
 import { LeadPool } from './LeadPool';
 import { LeadSection } from './LeadSection';
 import { useLeadDate } from './useLeadDate';
@@ -56,7 +57,7 @@ export function LeadSettings({ overview }: { overview: OverviewState }) {
   );
 }
 
-export function LeadResults(props: { overview: OverviewState; sessionId: string; direction?: LeadDirection; presentation: ReturnType<typeof leadPresentation>; onNavigate?: () => void; children: React.ReactNode }) {
+export function LeadResults(props: { overview: OverviewState; sessionId: string; directory: string; direction?: LeadDirection; presentation: ReturnType<typeof leadPresentation>; onNavigate?: () => void; children: React.ReactNode }) {
   const { t } = useI18n();
   const date = useLeadDate();
   const { data, busy, failed, reload, run } = props.overview;
@@ -87,6 +88,7 @@ export function LeadResults(props: { overview: OverviewState; sessionId: string;
     void openSessionLink(sessionId, messageId ?? null);
   };
   const direction = props.direction;
+  const waits = useAgentWaits(direction?.sessions);
   const scope = direction ?? data;
   const lines = direction ? outcome(direction) : [];
   const heading = direction ? directionLabel(direction) : '';
@@ -112,7 +114,7 @@ export function LeadResults(props: { overview: OverviewState; sessionId: string;
         </section>
         {direction.sessions.length ? <section className="@container">
           <h3 className="typography-micro text-muted-foreground">{t('chat.autocomplete.tabs.agents')}</h3>
-          {direction.sessions.map((session) => (
+          {direction.sessions.map((session, index) => (
             <button key={`${session.machineId ?? ''}:${session.sessionId}`} type="button" onClick={() => open(session.sessionId, undefined, session.machineId)}
               className="flex min-h-8 w-full items-center gap-2 rounded-md px-1 text-start hover:bg-interactive-hover">
               <Icon name="ai-agent" className="size-3.5 shrink-0 text-muted-foreground" />
@@ -123,7 +125,7 @@ export function LeadResults(props: { overview: OverviewState; sessionId: string;
               {session.active ? <span className="flex shrink-0 items-center gap-1 typography-micro text-status-info">
                 <span className="size-1.5 rounded-full bg-status-info" aria-hidden="true" />
                 {t('multirun.overview.status.working')}
-              </span> : <LeadAgentWait agent={session} />}
+              </span> : waits[index] ? <SessionActivityIndicator state={waits[index]} tooltip /> : null}
               <Icon name="arrow-right-s" className="size-3.5 shrink-0 text-muted-foreground rtl:rotate-180" />
             </button>
           ))}
@@ -131,10 +133,11 @@ export function LeadResults(props: { overview: OverviewState; sessionId: string;
       </> : <>
         {!data && busy ? <Spinner className="size-3.5" /> : null}
       </>}
-      {scope?.pools.map(pool => <LeadPool key={`${props.sessionId}:${pool.poolId}`} pool={pool} sessionId={props.sessionId} status={status} open={open} />)}
+      {scope?.pools.map(pool => <LeadPool key={`${props.sessionId}:${pool.poolId}`} pool={pool} sessionId={props.sessionId} directory={props.directory} status={status} open={open} />)}
       <div>
         {props.children}
         {scope?.decisions.length ? <LeadSection kind="decisions" count={scope.decisions.length} more={!!before}>
+          {() => <>
           <div className="pt-1">
             {scope.decisions.map((item, index) => <article key={item.id} className="relative flex flex-col items-start gap-1 ps-8 pe-2 pb-4 last:pb-1">
               {index + 1 < scope.decisions.length ? <span aria-hidden="true" className="absolute start-4 top-2.5 -bottom-2.5 w-px bg-[var(--interactive-border)]" /> : null}
@@ -153,6 +156,7 @@ export function LeadResults(props: { overview: OverviewState; sessionId: string;
           {before ? <Button variant="outline" size="sm" disabled={!!busy} onClick={() => void run({ before })}>
             {t('inlineComment.actions.showMore')}{busy === 'older' ? <Spinner className="size-3" /> : null}
           </Button> : null}
+          </>}
         </LeadSection> : null}
         {scope && data ? <LeadSources data={data} evidence={scope.evidence}
           updates={direction ? [] : updates}

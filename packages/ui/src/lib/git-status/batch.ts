@@ -4,6 +4,7 @@ import { runtimeFetch } from '../runtime-fetch';
 import { getRuntimeKey, subscribeRuntimeEndpointWillChange } from '../runtime-switch';
 import { upstreamKeyOf } from '../locations/location';
 import { GIT_REPOSITORY_UNREADABLE, GitRepositoryUnreadableError } from '../gitRepositoryUnreadable';
+import { indexWriteReconciliation } from './mutation';
 
 const lineStats = z.record(z.string(), z.object({ insertions: z.number(), deletions: z.number() }));
 const statusSchema = z.object({
@@ -25,7 +26,8 @@ type Read = {
   directory: string;
   mode?: 'light';
   runtime: string;
-  single: (signal: AbortSignal) => Promise<GitStatus>;
+  single: (signal: AbortSignal, afterIndexWrites: boolean) => Promise<GitStatus>;
+  reconciled?: () => void;
   resolve: (result: { status: GitStatus; isGitRepository?: boolean }) => void;
   reject: (error: Error) => void;
 };
@@ -88,9 +90,10 @@ async function flush() {
 
   const first = pending[0];
   const upstream = upstreamKeyOf(first.directory);
-  const limit = withoutBatchRoute.has(serverKey(first)) ? 1 : 200;
+  const limit = first.reconciled || withoutBatchRoute.has(serverKey(first)) ? 1 : 200;
   const directories = new Set<string>();
   const batch = pending.filter((read) => {
+    if (read !== first && read.reconciled) return false;
     if (directories.size === limit || directories.has(read.directory) || read.runtime !== first.runtime || read.mode !== first.mode || upstreamKeyOf(read.directory) !== upstream) return false;
     directories.add(read.directory);
     return true;
@@ -105,8 +108,9 @@ async function flush() {
   try {
     if (first.runtime !== getRuntimeKey()) throw new Error('Git status runtime changed');
     if (batch.length === 1) {
-      const status = await first.single(controller.signal);
+      const status = await first.single(controller.signal, Boolean(first.reconciled));
       if (controller.signal.aborted) throw new Error('Git status runtime changed');
+      first.reconciled?.();
       first.resolve({ status });
       unsettled.delete(first);
     } else {
@@ -144,7 +148,8 @@ async function flush() {
 
 export function readGitStatus(directory: string, mode: 'light' | undefined, single: Read['single']): Promise<{ status: GitStatus; isGitRepository?: boolean }> {
   return new Promise((resolve, reject) => {
-    pending.push({ directory, mode, runtime: getRuntimeKey(), single, resolve, reject });
+    const runtime = getRuntimeKey();
+    pending.push({ directory, mode, runtime, single, reconciled: indexWriteReconciliation(runtime, directory), resolve, reject });
     if (active.size < 2 && timer === null) timer = setTimeout(() => { void flush(); }, 0);
   });
 }

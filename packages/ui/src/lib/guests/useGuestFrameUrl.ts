@@ -2,9 +2,11 @@ import React from 'react';
 
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { FRAME_LOAD_TIMEOUT_MS, resolveGuestFrameUrl, type GuestFrameUrl } from './frame-url';
+import { useGuestOauthStore } from './oauth-store';
 
 type GuestFrameOptions = {
   reuseDocument?: boolean;
+  requiresSettings?: boolean;
   guestId: string;
   entry: string | null;
   instanceKey: string;
@@ -17,9 +19,11 @@ type FrameState =
   | { key: string; status: 'loading' | 'error' }
   | { key: string; status: 'ready'; source: GuestFrameUrl };
 
-export const useGuestFrameUrl = ({ guestId, entry, instanceKey, enabled, origins, reuseDocument = false }: GuestFrameOptions) => {
+export const useGuestFrameUrl = ({ guestId, entry, instanceKey, enabled, origins, reuseDocument = false, requiresSettings = false }: GuestFrameOptions) => {
   const originsRef = React.useRef(origins);
   originsRef.current = origins;
+  const requiresSettingsRef = React.useRef(requiresSettings);
+  requiresSettingsRef.current = requiresSettings;
   const [state, setState] = React.useState<FrameState | null>(null);
   const [reloadGeneration, setReloadGeneration] = React.useState(0);
   const recoveryAttempted = React.useRef(false);
@@ -45,9 +49,12 @@ export const useGuestFrameUrl = ({ guestId, entry, instanceKey, enabled, origins
       abort.abort();
       setState({ key, status: 'error' });
     }, FRAME_LOAD_TIMEOUT_MS);
-    void resolveGuestFrameUrl(guestId, entry, abort.signal, originsRef.current, reuseDocument ? key : undefined)
-      .then((next) => {
-        if (!cancelled) setState({ key, status: 'ready', source: next });
+    void Promise.all([
+      resolveGuestFrameUrl(guestId, entry, abort.signal, originsRef.current, reuseDocument ? key : undefined),
+      requiresSettingsRef.current ? useGuestOauthStore.getState().refresh(guestId) : true,
+    ])
+      .then(([source, settings]) => {
+        if (!cancelled) setState(settings ? { key, status: 'ready', source } : { key, status: 'error' });
       })
       .catch(() => {
         if (!cancelled) setState({ key, status: 'error' });

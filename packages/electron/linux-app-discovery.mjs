@@ -28,6 +28,8 @@ const LINUX_CLI_BY_APP_ID = {
   'sublime-text': 'subl',
 };
 
+const EXACT_DESKTOP_NAMES = new Set(['antigravity', 'antigravity ide']);
+
 const uniqueStrings = (values) => {
   const seen = new Set();
   const result = [];
@@ -170,6 +172,12 @@ export const readLinuxDesktopEntries = async (options = {}) => {
 };
 
 const desktopEntryMatchesApp = (entry, appName, appId = '') => {
+  const normalizedAppName = normalizeComparable(appName);
+  if (EXACT_DESKTOP_NAMES.has(normalizedAppName)) {
+    const entryId = normalizeComparable(entry.id);
+    if (EXACT_DESKTOP_NAMES.has(entryId)) return entryId === normalizedAppName;
+    return normalizeComparable(entry.name) === normalizedAppName;
+  }
   const needles = uniqueStrings([appName, appId]).flatMap((value) => [normalizeComparable(value), normalizeCompactComparable(value)]).filter(Boolean);
   const haystacks = [entry.name, entry.id, path.basename(entry.filePath || ''), entry.exec]
     .flatMap((value) => [normalizeComparable(value), normalizeCompactComparable(value)])
@@ -255,7 +263,13 @@ const resolveCommandPath = (program, env = process.env) => {
 
 const commandExists = (program, env = process.env) => resolveCommandPath(program, env) !== null;
 
-const findEntry = (entries, appId, appName) => entries.find((entry) => desktopEntryMatchesApp(entry, appName, appId)) || null;
+const findEntry = (entries, appId, appName) => {
+  const normalizedAppName = normalizeComparable(appName);
+  const canonicalEntry = EXACT_DESKTOP_NAMES.has(normalizedAppName)
+    ? entries.find((entry) => normalizeComparable(entry.id) === normalizedAppName)
+    : null;
+  return canonicalEntry || entries.find((entry) => desktopEntryMatchesApp(entry, appName, appId)) || null;
+};
 
 const isTerminalEmulatorEntry = (entry) => {
   const categories = Array.isArray(entry?.categories) ? entry.categories : [];

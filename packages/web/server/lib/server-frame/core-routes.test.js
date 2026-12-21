@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
+import { once } from 'node:events';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
@@ -16,6 +17,7 @@ import { registerHubExchangeRoute } from '../client-auth/hub-exchange-route.js';
 import { createPluginNotificationEmitter, registerNotificationEmitRoutes } from '../notifications/emit-route.js';
 import { createServerDiagnosticJournal } from '../diagnostics/server-journal.js';
 import { createUiAuth } from '../ui-auth/ui-auth.js';
+import { publishDockerHealthTarget } from './docker-health-target.js';
 
 // A client such as a proxy sends the whole URL as the request target; supertest cannot.
 const requestAbsoluteForm = async (app, method, path) => {
@@ -174,6 +176,42 @@ describe('core-routes', () => {
     }
 
     await request(createApp()).get('/api/diagnostics/opencode-load').set('X-Forwarded-For', '127.0.0.1').expect(403);
+  });
+
+  it('marks conversation-only rewind pending during startup/restart and advertises it only once OpenCode is ready', async () => {
+    let snapshot = { openCodeRunning: false, opencodeBinarySource: null, opencodeLaunchWrapperType: null };
+    let upstreamSupport = false;
+    const app = express();
+    registerServerStatusRoutes(app, {
+      process,
+      openchamberVersion: '1.2.3',
+      runtimeName: 'web',
+      getHealthSnapshot: () => snapshot,
+      readConversationRewindSupport: async () => upstreamSupport,
+      gracefulShutdown: vi.fn(),
+    });
+
+    const starting = await request(app).get('/api/version').expect(200);
+    expect(starting.body.compatibility.capabilities).toContain('api.runtime-url.v1');
+    expect(starting.body.compatibility.capabilities).not.toContain('api.session-revert-conversation-only.v1');
+    expect(starting.body.compatibility.pendingCapabilities).toEqual(['api.session-revert-conversation-only.v1']);
+
+    snapshot = { openCodeRunning: true, opencodeBinarySource: 'external', opencodeLaunchWrapperType: null };
+    const stock = await request(app).get('/api/version').expect(200);
+    expect(stock.body.compatibility.capabilities).not.toContain('api.session-revert-conversation-only.v1');
+    expect(stock.body.compatibility.pendingCapabilities).toEqual([]);
+
+    upstreamSupport = true;
+    const capable = await request(app).get('/api/version').expect(200);
+    expect(capable.body.compatibility.capabilities).toContain('api.session-revert-conversation-only.v1');
+
+    snapshot = { openCodeRunning: true, opencodeBinarySource: 'bundled', opencodeLaunchWrapperType: 'bundled-server' };
+    const extended = await request(app).get('/api/version').expect(200);
+    expect(extended.body.compatibility.capabilities).toContain('api.session-revert-conversation-only.v1');
+    expect(extended.body.compatibility.pendingCapabilities).toEqual([]);
+    const health = await request(app).get('/health').expect(200);
+    expect(health.body.compatibility.capabilities).toContain('api.session-revert-conversation-only.v1');
+    expect(health.body.compatibility.pendingCapabilities).toEqual([]);
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -415,6 +453,28 @@ describe('core-routes', () => {
     const hook = `/api/hooks/${'a'.repeat(22)}`;
     await request(app).post(hook).set('Sec-Fetch-Site', 'cross-site').expect(204);
     await request(app).post(`${hook}/extra`).set('Sec-Fetch-Site', 'cross-site').expect(403);
+  });
+
+  it('accepts writes from the built-in browser preview only on a development server', async () => {
+    const post = (origin, devFlags) => {
+      vi.stubEnv('OPENCHAMBER_ALLOW_DEV_ORIGINS', '');
+      vi.stubEnv('OPENCHAMBER_ELECTRON_DEV', '');
+      for (const flag of devFlags) vi.stubEnv(flag, '1');
+      const app = express();
+      registerCommonRequestMiddleware(app, { express });
+      app.use((_req, res) => res.sendStatus(204));
+      return request(app).post('/api/terminal/create').set('Host', 'localhost:3000').set('Origin', origin);
+    };
+    const preview = 'http://openchamber-preview.localhost:42889';
+    try {
+      for (const flag of ['OPENCHAMBER_ALLOW_DEV_ORIGINS', 'OPENCHAMBER_ELECTRON_DEV']) {
+        await post(preview, [flag]).expect(204);
+        await post('http://app.localhost:42889', [flag]).expect(403);
+      }
+      await post(preview, []).expect(403);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('requires a verified bearer for untrusted browser writes', async () => {
@@ -1188,6 +1248,79 @@ describe('client auth routes', () => {
     };
   };
 
+  const expectFreshSessionStatus = async (pending, status, body) => {
+    const response = await pending
+      .expect('Content-Type', /application\/json/)
+      .expect('Cache-Control', 'no-store')
+      .expect(status, body);
+    expect(response.headers.etag).toBeUndefined();
+    return response;
+  };
+
+  it('returns the current password session status on conditional requests', async () => {
+    const app = express();
+    const uiAuthController = createUiAuth({ password: 'secret' });
+    app.use(express.json());
+    registerAuthAndAccessRoutes(app, { ...createDependencies(), uiAuthController });
+    const status = () => request(app).get('/auth/session').set('Host', 'localhost');
+
+    try {
+      const login = await request(app).post('/auth/session').set('Host', 'localhost').send({ password: 'secret' }).expect(200);
+      const cookie = login.headers['set-cookie'][0].split(';')[0];
+      for (const validator of ['*', 'W/"16-sJz8uwjdDv0wvm7//BYdNw8vMbU"']) {
+        await expectFreshSessionStatus(
+          status().set('Cookie', cookie).set('If-None-Match', validator), 200, { authenticated: true },
+        );
+      }
+
+      const locked = await expectFreshSessionStatus(
+        status().set('Cookie', 'oc_ui_session=expired').set('If-None-Match', '*'), 401,
+        { authenticated: false, locked: true, accountLogin: { available: false } },
+      );
+      expect(locked.headers['set-cookie'][0]).toMatch(/^oc_ui_session=;.*Max-Age=0/);
+    } finally {
+      uiAuthController.dispose();
+    }
+  });
+
+  it('returns the passwordless session status on a conditional request', async () => {
+    const app = express();
+    registerAuthAndAccessRoutes(app, { ...createDependencies(), uiAuthController: createUiAuth() });
+
+    await expectFreshSessionStatus(
+      request(app).get('/auth/session').set('If-None-Match', '*'), 200,
+      { authenticated: true, disabled: true },
+    );
+  });
+
+  it('returns fresh JSON for valid and locked tunnel sessions on conditional requests', async () => {
+    const app = express();
+    const tunnelAuthController = createTunnelAuth();
+    const tunnelHost = 'tunnel.example.com';
+    tunnelAuthController.setActiveTunnel({ tunnelId: 'tunnel-1', publicUrl: `https://${tunnelHost}` });
+    registerAuthAndAccessRoutes(app, {
+      ...createDependencies(),
+      tunnelAuthController,
+      uiAuthController: createUiAuth(),
+      normalizeTunnelSessionTtlMs: () => 60_000,
+    });
+    const status = (host) => request(app).get('/auth/session').set('Host', host).set('If-None-Match', '*');
+
+    const { token } = tunnelAuthController.issueBootstrapToken({ ttlMs: 60_000 });
+    const connected = await request(app).get(`/connect?t=${token}`).set('Host', tunnelHost).expect(302);
+    const cookie = connected.headers['set-cookie'][0].split(';')[0];
+    await expectFreshSessionStatus(
+      status(tunnelHost).set('Cookie', cookie), 200, { authenticated: true, scope: 'tunnel' },
+    );
+
+    for (const host of [tunnelHost, 'other.example.com']) {
+      const locked = await expectFreshSessionStatus(status(host), 401, {
+        authenticated: false, locked: true, tunnelLocked: true, accountLogin: { available: false },
+      });
+      expect(locked.headers['set-cookie'][0]).toMatch(/^oc_tunnel_session=;.*Max-Age=0/);
+    }
+  });
+
   it('creates, lists, and revokes remote client tokens', async () => {
     const app = express();
     const dependencies = createDependencies();
@@ -1724,7 +1857,44 @@ describe('client auth routes', () => {
     expect(response.status).toBe(200);
     // The CLI identifies its own server by pid before it has any credential.
     expect(response.body.pid).toBe(process.pid);
+    expect(response.body).not.toHaveProperty('containerInstanceId');
     expect(response.body).not.toHaveProperty('port');
     expect(response.body).not.toHaveProperty('tunnelUrl');
+  });
+
+  it('publishes the foreground listener address, assigned port and unauthenticated Docker identity', async () => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-health-target-'));
+    const targetPath = path.join(directory, 'target.json');
+    const app = express();
+    const server = http.createServer(app);
+    try {
+      const containerInstanceId = publishDockerHealthTarget(server, targetPath);
+      registerServerStatusRoutes(app, {
+        process,
+        serverStartedAt: '2026-01-01T00:00:00.000Z',
+        gracefulShutdown: vi.fn(async () => {}),
+        getHealthSnapshot: () => ({ status: 'ok' }),
+        openchamberVersion: '1.0.0',
+        runtimeName: 'web',
+        containerInstanceId,
+        uiAuthController: { resolveAuthContext: async () => null },
+      });
+      await expect(fs.readFile(targetPath)).rejects.toMatchObject({ code: 'ENOENT' });
+      const listening = once(server, 'listening');
+      server.listen(0, '127.0.0.1');
+      await listening;
+      const { address, port } = server.address();
+      const { body } = await request(server).get('/api/system/info').expect(200);
+      expect(body.containerInstanceId).toEqual(expect.any(String));
+      expect(JSON.parse(await fs.readFile(targetPath, 'utf8'))).toEqual({
+        address,
+        port,
+        instanceId: body.containerInstanceId,
+      });
+      expect(body).not.toHaveProperty('port');
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+      await fs.rm(directory, { recursive: true, force: true });
+    }
   });
 });

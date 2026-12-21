@@ -1,20 +1,21 @@
 import { z } from 'zod';
 
 import { OPENCHAMBER_SDK_MANIFEST_API_VERSIONS } from './api-version.ts';
+import { blocksSchema } from './block-contribution-schema.ts';
+import { checkSettingIds, guestSettingsSectionsSchema, integrationSettingSchema } from './settings-schemas.ts';
 import { sourceControlCapabilitiesSchema } from './source-control-capabilities.ts';
 import { GUEST_URL_SCHEMES_MAX, isApprovableOrigin, isAppUrlScheme, isHttpsOrigin } from './external-addresses.ts';
 import { OPENCHAMBER_ENGINE_PATTERN } from './host-version.ts';
 import { inspectManifestDocument, type HostTooOld } from './manifest-document.ts';
+import { GUEST_ICON_PACKS_MAX } from './icon-packs.ts';
+import { guestProviderLogosSchema, iconPackPath } from './icon-schemas.ts';
 import {
   DECLARED_GUEST_CAPABILITIES,
   GUEST_ACTIONS_MAX,
   GUEST_ACTION_LABEL_MAX,
   GUEST_BLOCKS_MAX,
   GUEST_BLOCK_ARGS_MAX,
-  GUEST_BLOCK_ARG_NAME,
   GUEST_BLOCK_DESCRIPTION_MAX,
-  GUEST_BLOCK_HEIGHT_MAX,
-  GUEST_BLOCK_NAME,
   GUEST_COMMANDS_MAX,
   GUEST_COMMAND_DESCRIPTION_MAX,
   GUEST_COMMAND_NAME,
@@ -31,7 +32,6 @@ import {
   hasGuestPage,
   isGuestFilesystemPattern,
   isGuestIcon,
-  isGuestProviderLogoPath,
   isSafeAssetPath,
   resolveIntegrationAuth,
   type ServicePermissions,
@@ -123,29 +123,22 @@ const panelSchema = z.object({
   mobile: z.literal(true).optional(),
 });
 
-const integrationSettingSchema = z.object({
-  id: z.string().trim().regex(PANEL_ID),
-  label: z.string().trim().min(1),
-  secret: z.literal(true).optional(),
-});
+const integrationAccountSchema = z.object({
+  path: z.string().trim().refine(isSafeApiPath),
+  name: z.string().trim().regex(ACCOUNT_NAME),
+}).optional();
 
 const integrationOauthSchema = z.object({
   authorizeUrl: z.string().trim().refine(isHttpsUrl),
   tokenUrl: z.string().trim().refine(isHttpsUrl),
   apiOrigin: z.string().trim().refine(isHttpsOrigin),
   scopes: z.array(z.string().trim().min(1)).optional(),
-  account: z.object({
-    path: z.string().trim().refine(isSafeApiPath),
-    name: z.string().trim().regex(ACCOUNT_NAME),
-  }).optional(),
+  account: integrationAccountSchema,
 });
 
 const integrationTokenSchema = z.object({
   apiOrigin: z.string().trim().refine(isHttpsOrigin),
-  account: z.object({
-    path: z.string().trim().refine(isSafeApiPath),
-    name: z.string().trim().regex(ACCOUNT_NAME),
-  }).optional(),
+  account: integrationAccountSchema,
   scheme: z.enum(['raw', 'bearer', 'basic']).optional(),
   usernameLabel: z.string().trim().min(1).max(64).optional(),
 });
@@ -484,12 +477,6 @@ const commandSchema = z.object({
 export const commandsSchema = z.array(commandSchema).min(1).max(GUEST_COMMANDS_MAX)
   .refine((commands) => uniqueBy(commands, (command) => command.name), { message: 'command names must be unique' });
 
-export const guestProviderLogosSchema = z.record(z.string().refine(isOpenCodeProviderId), z.string().trim().refine(isGuestProviderLogoPath))
-  .refine((logos) => {
-    const count = Object.keys(logos).length;
-    return count >= 1 && count <= GUEST_PROVIDER_LOGOS_MAX;
-  });
-
 const fileEditorSchema = z.object({
   id: z.string().trim().regex(PANEL_ID),
   title: z.string().trim().min(1).max(GUEST_FILE_EDITOR_TITLE_MAX),
@@ -500,16 +487,6 @@ const fileEditorSchema = z.object({
 
 const fileEditorsSchema = z.array(fileEditorSchema).min(1).max(GUEST_FILE_EDITORS_MAX)
   .refine((editors) => uniqueBy(editors, (editor) => editor.id), { message: 'file editor ids must be unique' });
-
-const blockSchema = z.object({
-  name: z.string().trim().regex(GUEST_BLOCK_NAME),
-  description: z.string().trim().min(1).max(GUEST_BLOCK_DESCRIPTION_MAX),
-  args: z.array(z.string().trim().regex(GUEST_BLOCK_ARG_NAME)).max(GUEST_BLOCK_ARGS_MAX)
-    .refine((args) => new Set(args).size === args.length, { message: 'argument names must be unique' }),
-  entry: z.string().trim().refine((value) => isSafeAssetPath(value) && value.toLowerCase().endsWith('.html')),
-  height: z.number().int().min(24).max(GUEST_BLOCK_HEIGHT_MAX).optional(),
-  answers: z.boolean().optional(),
-}).strict();
 
 const IPV4_HOSTNAME = /^\d+(?:\.\d+){3}$/;
 const isLinkOrigin = linkOriginValidator((value) => isApprovableOrigin(value) && !IPV4_HOSTNAME.test(new URL(value).hostname));
@@ -553,8 +530,6 @@ export const guestLinksSchema = z.object({
   }
 });
 
-const blocksSchema = z.array(blockSchema).min(1).max(GUEST_BLOCKS_MAX)
-  .refine((blocks) => uniqueBy(blocks, (block) => block.name), { message: 'block names must be unique' });
 const waitSchema = z.object({
   id: z.string().regex(GUEST_WAIT_ID),
   title: z.string().trim().min(1).max(GUEST_WAIT_TITLE_MAX),
@@ -597,6 +572,7 @@ const contributesSchema = z.object({
   }).refine((section) => section.entry !== undefined || section.source !== undefined)]).optional(),
   capabilities: z.array(z.enum(DECLARED_GUEST_CAPABILITIES)).max(DECLARED_GUEST_CAPABILITIES.length).optional(),
   integration: integrationSchema.optional(),
+  settings: guestSettingsSectionsSchema.optional(),
   service: serviceSchema.optional(),
   filesystem: z.array(
     z.string().max(GUEST_FILESYSTEM_PATTERN_MAX).refine(isGuestFilesystemPattern),
@@ -611,6 +587,8 @@ const contributesSchema = z.object({
   commands: commandsSchema.optional(),
   tools: guestToolsSchema.optional(),
   providerLogos: guestProviderLogosSchema.optional(),
+  iconPacks: z.array(iconPackPath.regex(/\.json$/i)).min(1).max(GUEST_ICON_PACKS_MAX)
+    .refine((paths) => new Set(paths).size === paths.length, 'Icon pack paths must be unique').optional(),
   fileEditors: fileEditorsSchema.optional(),
   sourceControl: sourceControlSchema.optional(),
   sessionEvents: z.object({
@@ -669,6 +647,7 @@ export const openChamberManifestSchema = z.object({
     openchamber: z.string().trim().regex(OPENCHAMBER_ENGINE_PATTERN),
   }).strict().optional(),
   contributes: contributesSchema.superRefine((contributes, ctx) => {
+    checkSettingIds(contributes, ctx);
     for (const issue of toolRuleIssues(contributes)) ctx.addIssue({ code: 'custom', ...issue });
     const providesSourceControl = contributes.service?.provides?.includes('source-control') === true;
     if (providesSourceControl !== (contributes.sourceControl !== undefined)) {
@@ -811,7 +790,7 @@ export const openChamberManifestSchema = z.object({
     ctx.addIssue({
       code: 'custom',
       path: ['panel'],
-      message: `${needsRuntime.map((key) => `contributes.${key}`).join(', ')} needs panel.entry or background.entry; an extension without either may only declare tools and provider logos.`,
+      message: `${needsRuntime.map((key) => `contributes.${key}`).join(', ')} needs panel.entry or background.entry; an extension without either may only declare tools, provider logos and icon packs.`,
     });
   }),
 });
@@ -968,6 +947,9 @@ const failureFromIssue = (issue: ManifestIssue): ParseManifestFailure => {
       ? `${fieldPath(issue.path)}: ${issue.message}`
       : `contributes.tools lists up to 16 entries with a match of 1 to 128 characters ([A-Za-z0-9_.:-], "*" only at the end), optional name (1 to 40), icon (Remixicon name or package .svg path), title and subtitle templates (1 to 200), output "auto" | "text" | "json" | "markdown" | "code" | "table" | "card", language (code only), columns (table only, 1 to 16), and card (card only): { label?, title?, status?: { value, tones?: up to ${GUEST_TOOL_CARD_TONES_MAX} of "status text": ${GUEST_TONES.map((tone) => `"${tone}"`).join(' | ')} }, fields?: 1 to ${GUEST_TOOL_CARD_FIELDS_MAX} of { label, value }, link?: { label, url }, open?: { label, item } } with no other keys, where label, title, status.value, fields[].value, link.url and open.item are templates (1 to 200) and the other labels are text (1 to 40).`);
   }
+  if (path.startsWith('contributes.iconPacks')) {
+    return fail('invalid-icon-packs', `contributes.iconPacks lists 1 to ${GUEST_ICON_PACKS_MAX} distinct JSON paths inside the package.`);
+  }
   if (path.startsWith('contributes.providerLogos')) {
     return fail(
       'invalid-provider-logos',
@@ -1001,6 +983,7 @@ const failureFromIssue = (issue: ManifestIssue): ParseManifestFailure => {
     return fail('invalid-mentions', issue.code === 'custom' ? issue.message : `contributes.mentions is { label: 1 to ${GUEST_MENTIONS_LABEL_MAX} characters }.`);
   }
   if (path === 'contributes.blocks' || path.startsWith('contributes.blocks')) {
+    if (path.endsWith('.jsonArgs')) return fail('invalid-blocks', `${path} must list unique names from args.`);
     return fail(
       'invalid-blocks',
       `contributes.blocks lists 1 to ${GUEST_BLOCKS_MAX} components, each with a unique PascalCase name, a description of 1 to ${GUEST_BLOCK_DESCRIPTION_MAX} characters, up to ${GUEST_BLOCK_ARGS_MAX} unique camelCase args, an entry ending in .html inside the package, and an optional height.`,
@@ -1016,6 +999,9 @@ const failureFromIssue = (issue: ManifestIssue): ParseManifestFailure => {
     return fail('invalid-waits', issue.code === 'custom' && path === 'contributes.waits'
       ? issue.message
       : `${fieldPath(issue.path)} is invalid: contributes.waits lists 1 to ${GUEST_WAITS_MAX} entries with a unique kebab-case id, a title of 1 to ${GUEST_WAIT_TITLE_MAX} characters, a description of 1 to ${GUEST_WAIT_DESCRIPTION_MAX}, up to ${GUEST_WAIT_PARAMS_MAX} params of type ${GUEST_WAIT_PARAM_TYPES.map((type) => `"${type}"`).join(', ')}, an optional interval of ${WAIT_CHECK_INTERVAL_MIN} to ${WAIT_CHECK_INTERVAL_MAX} ms, and optional stop: true.`);
+  }
+  if (path.startsWith('contributes.settings')) {
+    return fail('invalid-settings', `${fieldPath(issue.path)}: ${issue.message}`);
   }
   if (path.startsWith('contributes.integration')) {
     return fail(

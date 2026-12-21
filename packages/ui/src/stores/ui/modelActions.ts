@@ -195,6 +195,9 @@ export const createModelActions: UIStoreSlice<
 
   addRecentModel: (providerID, modelID) => {
     set((state) => {
+      if (state.recentModels[0]?.providerID === providerID && state.recentModels[0]?.modelID === modelID) {
+        return state;
+      }
       const filtered = state.recentModels.filter(
         (m) => !(m.providerID === providerID && m.modelID === modelID)
       );

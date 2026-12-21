@@ -22,15 +22,16 @@ function saveDraft(key: string, draft: UiBlockReplyDraft | null) {
   }
 }
 
-export function ReplyUiBlock({ code, complete, reply, directory }: {
+export function ReplyUiBlock({ code, originalSource, complete, reply, directory }: {
   code: string;
+  originalSource: string;
   complete: boolean;
   reply: { sessionId: string; messageId: string } | null;
   directory: string;
 }) {
   const target = React.useMemo(() => (reply && directory
-    ? { sessionId: reply.sessionId, messageId: reply.messageId, directory, block: uiBlockKey(code) }
-    : null), [reply, directory, code]);
+    ? { sessionId: reply.sessionId, messageId: reply.messageId, directory, block: uiBlockKey(originalSource) }
+    : null), [reply, directory, originalSource]);
   const answered = useUiBlockReplyAnswer(target);
   const runtimeKey = React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeKey, getRuntimeKey);
   const draftKey = target && complete

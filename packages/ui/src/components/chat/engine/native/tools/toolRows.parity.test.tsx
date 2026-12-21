@@ -163,7 +163,7 @@ test('native tool rows match React markup and keep tool interactions on their or
         const directory = useEffectiveDirectory();
         const device = useDeviceInfo();
         const runtime = React.useContext(RuntimeAPIContext);
-        const toolRows = useNativeToolRowsEnvironment(directory);
+        const toolRows = useNativeToolRowsEnvironment('session-parity', directory);
         const showToolFileIcons = useUIStore((state) => state.showToolFileIcons);
         collected = {
             islands: hub, i18n, directory, device, sessionId: 'session-parity',
@@ -226,7 +226,11 @@ test('native tool rows match React markup and keep tool interactions on their or
             toolPart('shell', { command: 'pwd' }, 'running', { shellID: 'sh_foreground_parity', output: 'live output' }),
             toolPart('shell', { command: 'pwd' }, 'completed', { status: 'running', shellID: 'sh_parity' }, 'Background'),
             toolPart('shell', { command: 'pwd' }, 'error', { interrupted: true }),
+            toolPart('shell', { command: 'bun test packages/web', description: 'Run the web package tests' }, 'completed', {}, 'ok'),
+            toolPart('shell', { command: 'bun run dev', description: 'Start the dev server' }, 'completed', { status: 'running', shellID: 'sh_described_parity' }, 'Background'),
+            toolPart('shell', { command: 'exit 1', description: 'Fail on purpose' }, 'error'),
             toolPart('subagent', { agent: 'explore', description: 'Find references', prompt: 'Find usage examples.' }, 'completed', { sessionID: 'ses_child_parity' }, 'Found two references.'),
+            toolPart('subagent', { sessionID: 'ses_child_parity', agent: 'explore', description: 'Check changes', prompt: 'Check again.' }, 'completed', { sessionID: 'ses_child_parity', status: 'running' }, 'Launch notice'),
             toolPart('task', { subagent_type: 'explore', description: 'Find references' }),
             toolPart('todowrite', { todos: [{ content: 'Write tests', status: 'in_progress' }] }),
             toolPart('question', { questions: [{ header: 'Theme', question: 'Which theme?' }] }),
@@ -266,6 +270,12 @@ test('native tool rows match React markup and keep tool interactions on their or
                                 await attach(view.element);
                                 const label = `${part.tool}/${part.state.status} (${part.id}), mobile=${isMobile}, expanded=${isExpanded}, fileIcons=${showToolFileIcons}`;
                                 expectParity(view.element, label);
+                                if (part.tool === 'subagent' && part.state.input.sessionID) {
+                                    expect(view.element.textContent).toContain('Agent Task');
+                                    expect(view.element.textContent).not.toContain('Launch notice');
+                                    expect(view.element.textContent).not.toContain('No output produced');
+                                    if (isExpanded) expect(view.element.textContent).toContain('Check again.');
+                                }
                                 if (part.tool === 'parity_catalog_list' && isExpanded) {
                                     expect(view.element.querySelector('.tool-input-surface code')?.textContent).toBe(catalogQuery);
                                     expect(view.element.querySelector('.tool-input-text')).toBeNull();

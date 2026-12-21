@@ -230,7 +230,7 @@ Ship `service/main.js` already built. Same packaging rule as `panel/main.js`.
 | `providerAccounts.list()` | `contributes.providerAccounts` | Lists connected model providers with stored accounts. See [Switch provider accounts](#switch-provider-accounts) |
 | `providerAccounts.activate({ providerId, accountId, expectedActiveAccountId? })` | `contributes.providerAccounts` | Switches the provider's active account and returns its current state |
 | `emit(topic, data?)` | nothing | Sends `data` to the extension's open frames, which hear it through `host.onServiceEvent`. Up to `SERVICE_EVENT_RATE_MAX` (30) a second and `SERVICE_EVENT_DATA_MAX` (64 000) characters of JSON. Nothing replays: a frame that opens later reads the current state from the service |
-| `readSettings()` | nothing | The fields of `contributes.integration.settings`, the `secret` ones included |
+| `readSettings()` | nothing | String values from `contributes.settings` and `contributes.integration.settings`, including defaults and `secret` fields |
 | `readLocale()` | nothing | The app's language tag saved in OpenChamber's settings, `"en"` when none is set. Optional on the `ServiceHost` type, so call it as `host.readLocale?.()` |
 | `opencodePlugin.getOptions()` | `contributes.opencodePlugin` | Effective options of this extension's OpenCode plugin without the `secret: true` fields, and `secretsSet`, the ids of the secret fields that have a value. Optional on `ServiceHost`: call `host.opencodePlugin?.getOptions()` |
 | `opencodePlugin.setOptions(options, update?)` | `contributes.opencodePlugin` | Persists option updates (`{ unset?, replace? }`) to declared fields only; a secret is write-only, and `replace: true` keeps a stored secret unless `unset` lists it. Ordinary non-secret changes save even when the vault is unavailable or failing. Setting a secret answers 503 `VAULT_UNAVAILABLE` when the vault is unavailable or fails (a missing value is not a failure); the new version is not activated, and its cleanup intent is retried later. `unset` or an empty secret detaches the active version and queues cleanup even when the vault is unavailable or failing, and a later save creates a new version that the old cleanup task never deletes. Answers as `getOptions`, rewrites OpenChamber's managed OpenCode config to hot-reload the plugin when delivery is `"file"`, and broadcasts the change to Settings and frames. Up to 30 changes a minute |
@@ -743,7 +743,7 @@ The panel can start the service through `serviceRequest`. A service-only declara
 
 | Request | Returns |
 | --- | --- |
-| `GET /api/session` | Sessions, with OpenCode's filters and paging, such as `parentID` for a session's subagents |
+| `GET /api/session` | Sessions, with OpenCode's filters and paging, such as `parentID` for a session's subagents. A page over `GUEST_REQUEST_RESPONSE_MAX` omits heavy fields such as `revert.files`, `revert.snapshot` and `permissions` to fit; read `GET /api/session/<sessionID>` for the full record |
 | `GET /api/session/active` | Sessions running right now |
 | `GET /api/session/<sessionID>` | One session |
 | `GET /api/session/<sessionID>/message` | A session's messages, with tool calls |
@@ -774,7 +774,7 @@ const sessions = await client.session.list();
 
 Missing environment variables are a failure. Do not discover or start another OpenCode server as a fallback.
 
-Requests carry only the path, the query and `Accept`. Each request goes to the OpenCode selected when it arrives and makes one upstream request. Redirects are not followed. Responses keep OpenCode's HTTP status and body, with no extra envelope. WebSockets are unsupported.
+Requests carry only the path, the query and `Accept`. Each request goes to the OpenCode selected when it arrives and makes one upstream request. Redirects are not followed. Responses keep OpenCode's HTTP status and body, with no extra envelope; only a session list over the size limit is trimmed, as the table above says. WebSockets are unsupported.
 
 ### Lifetime and failures
 
@@ -784,7 +784,7 @@ When the host moves to another OpenCode, new requests go there and a stream stil
 
 The host rechecks approval and extension policy on every request and on every chunk of a response, so a stream closes at its next chunk once approval is gone, an administrator's policy change included. Missing or revoked authorization, unlisted requests and an unavailable OpenCode fail explicitly. OpenCode's HTTP failures keep their status and body; a stream failure after headers closes the stream. No failure becomes an empty successful response.
 
-Each response, the event stream included, is limited to `GUEST_REQUEST_RESPONSE_MAX` bytes, so a long-lived event subscription has to reconnect. OpenCode inactivity is limited to `GUEST_REQUEST_TIMEOUT_MS`. Exceeding either limit terminates the transfer.
+Each response, the event stream included, is limited to `GUEST_REQUEST_RESPONSE_MAX` bytes, so a long-lived event subscription has to reconnect. Finite responses over the limit answer `502` with code `RESPONSE_TOO_LARGE` before writing a body; an oversized or interrupted event stream terminates the transfer. Finite responses are buffered by the host, and when too many large ones are in progress at once a further read answers `503` with code `TOO_MANY_READS`; retry it once others finish. OpenCode inactivity is limited to `GUEST_REQUEST_TIMEOUT_MS`. A service that stops reading a finite response loses the connection within twice that time.
 
 Web and Electron desktop use the connected OpenChamber backend in direct and relay modes. The connection stays on loopback between that backend and its service and is unavailable through UI APIs, relay routes or tunnels. VS Code keeps the guest catalog unsupported. Hosted mobile and Capacitor mobile load the catalog from the backend they are connected to and do not spawn services: a service and its connection stay on that backend.
 

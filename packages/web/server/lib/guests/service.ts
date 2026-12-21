@@ -28,6 +28,7 @@ import {
 } from './service-registry.js';
 import { resolveServiceSocketEnv } from './sockets.js';
 import { guestDataDir } from './storage.js';
+import { waitForOrphanSweep } from '../opencode/managed-process-registry.js';
 import type { ChildProcess } from 'node:child_process';
 import type { ServiceContribution } from '@openchamber/sdk';
 import type { createGuestOpenCodeProvider } from './opencode-provider/index.js';
@@ -52,6 +53,7 @@ type ServiceRuntime = {
 };
 type HostLifecycle = {
   accepting: boolean;
+  stopping: AbortController;
   registryDir: string | null;
   orphansReaped: Promise<void | Awaited<ReturnType<typeof reapOrphanedGuestServices>>>;
   readSettings: () => Promise<{ locale?: unknown }>;
@@ -89,7 +91,7 @@ const startingByGuest = new Map<string, Promise<ServiceRuntime>>();
 const stoppingByGuest = new Map<string, Promise<void>>();
 
 const noSettings = async () => ({});
-let hostLifecycle: HostLifecycle = { accepting: true, registryDir: null, orphansReaped: Promise.resolve(), readSettings: noSettings };
+let hostLifecycle: HostLifecycle = { accepting: true, stopping: new AbortController(), registryDir: null, orphansReaped: Promise.resolve(), readSettings: noSettings };
 let openCodeProvider: ReturnType<typeof createGuestOpenCodeProvider> | null = null;
 
 export const configureGuestOpenCodeProvider = (provider: ReturnType<typeof createGuestOpenCodeProvider>) => {
@@ -97,22 +99,38 @@ export const configureGuestOpenCodeProvider = (provider: ReturnType<typeof creat
   openCodeProvider = provider;
 };
 
-export const beginGuestServiceHost = ({ registryDir = null, readSettings = noSettings }: {
+export const beginGuestServiceHost = ({ registryDir = null, readSettings = noSettings, orphanSignal }: {
   registryDir?: string | null;
   readSettings?: () => Promise<{ locale?: unknown }>;
+  orphanSignal?: AbortSignal | Promise<AbortSignal>;
 } = {}) => {
   if (runtimes.size || startingByGuest.size || stoppingByGuest.size) {
     throw new Error('Guest services must finish stopping before a new host starts.');
   }
   hostLifecycle.accepting = false;
+  hostLifecycle.stopping.abort();
+  const stopping = new AbortController();
   hostLifecycle = {
     accepting: true,
+    stopping,
     registryDir,
     orphansReaped: registryDir
-      ? reapOrphanedGuestServices(registryDir, { log: (message) => console.log(message) })
+      ? waitForOrphanSweep(stopping.signal, async () => {
+        const startupSignal = await orphanSignal;
+        const signal = startupSignal ? AbortSignal.any([startupSignal, stopping.signal]) : stopping.signal;
+        if (signal.aborted) return;
+        await reapOrphanedGuestServices(registryDir, { log: (message) => console.log(message), signal });
+      }, () => {})
       : Promise.resolve(),
     readSettings,
   };
+};
+
+export const beginGuestServiceHostWithDeferredSweep = (options: Parameters<typeof beginGuestServiceHost>[0]) => {
+  let startSweep: (signal: AbortSignal) => void = () => {};
+  const orphanSignal = new Promise<AbortSignal>((resolve) => { startSweep = resolve; });
+  beginGuestServiceHost({ ...options, orphanSignal });
+  return startSweep;
 };
 
 export const readGuestServiceLocale = async (requested?: string): Promise<string> => {
@@ -123,6 +141,7 @@ export const readGuestServiceLocale = async (requested?: string): Promise<string
 
 export const beginGuestServiceShutdown = () => {
   hostLifecycle.accepting = false;
+  hostLifecycle.stopping.abort();
   openCodeProvider?.revokeAll();
 };
 
@@ -381,11 +400,13 @@ export const stopAllGuestServices = async () => {
 const recordServiceProcess = (registryDir: string | null, child: ChildProcess, service: { guestId: string; token: string; entry: string }) => {
   const { pid } = child;
   if (!registryDir || pid === undefined || !Number.isInteger(pid)) return Promise.resolve();
-  const recorded = recordGuestService(registryDir, { pid, ...service });
+  const recorded = recordGuestService(registryDir, { pid, execPath: child.spawnfile, child, ...service });
   const exited = new Promise<number | null>((resolve) => {
     child.once('exit', resolve);
   });
-  return Promise.all([recorded, exited]).then(() => releaseGuestService(registryDir, pid));
+  return Promise.all([recorded, exited]).then(async ([filePath]) => {
+    if (filePath) await releaseGuestService(filePath);
+  });
 };
 
 const collectProcessOutput = (child: ChildProcess, maxChars = 2_000) => {

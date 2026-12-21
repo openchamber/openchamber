@@ -61,11 +61,11 @@ import {
   desktopSshDisconnect,
   desktopSshInstancesGet,
   desktopSshStatus,
+  SSH_CONNECT_CANCELLED_ERROR,
   type DesktopSshInstanceStatus,
 } from '@/lib/desktopSsh';
 import {
   connectDesktopSshHost,
-  SSH_CONNECT_CANCELLED_ERROR,
   SSH_CONNECT_TIMEOUT_MS,
   waitForSshReady,
 } from './desktopSshConnection';
@@ -352,11 +352,8 @@ export function DesktopHostSwitcherDialog({
       } catch (err) {
         if (selectionToken !== selectionTokenRef.current) return;
         const message = err instanceof Error ? err.message : String(err);
-        if (message !== SSH_CONNECT_CANCELLED_ERROR) {
-          toast.error(t('desktopHostSwitcher.toast.sshFailedToConnect', { host: redactSensitiveUrl(host.label) }), {
-            description: message,
-          });
-        }
+        if (message === SSH_CONNECT_CANCELLED_ERROR) setSwitchModal((prev) => ({ ...prev, open: false, hostId: null }));
+        else toast.error(t('desktopHostSwitcher.toast.sshFailedToConnect', { host: redactSensitiveUrl(host.label) }), { description: message });
         setSwitchingHostId(null);
         return;
       }
@@ -628,9 +625,8 @@ export function DesktopHostSwitcherDialog({
         try {
           host = await connectSshHost(host);
         } catch (err) {
-          toast.error(t('desktopHostSwitcher.toast.sshFailedToConnect', { host: redactSensitiveUrl(host.label) }), {
-            description: err instanceof Error ? err.message : String(err),
-          });
+          const description = err instanceof Error ? err.message : String(err);
+          if (description !== SSH_CONNECT_CANCELLED_ERROR) toast.error(t('desktopHostSwitcher.toast.sshFailedToConnect', { host: redactSensitiveUrl(host.label) }), { description });
           return;
         }
         finishSshWindowConnect(host);

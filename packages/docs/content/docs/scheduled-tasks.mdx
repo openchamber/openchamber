@@ -44,6 +44,7 @@ This command prints one line for each open issue labelled `bug`, and nothing whe
 - The command runs in the project folder. For a task that sends its prompt to an existing session, it runs in that session's folder.
 - It sees the same environment as the app's other commands: your login shell's `PATH`, the variables from **Settings → General → Environment variables** (see [Environment Variables](/environment/)) and the [project's environment](/projects/#project-environment).
 - **Run now** checks too, so it shows what the next scheduled run would do.
+- A check that keeps finding the same thing runs the task every time. Turn on **Skip if the output hasn't changed since the last sent prompt** to run it again only when the output changes, or when the check finds something after finding nothing.
 - When the prompt is a slash command, the command only decides whether the task runs. Its output is not added.
 
 ## Loops: scheduled tasks as markdown files

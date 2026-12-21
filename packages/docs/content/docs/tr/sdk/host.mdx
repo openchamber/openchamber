@@ -31,7 +31,7 @@ Bu, yalnızca bir kez çalışan bir bağlama callback'i değildir. Arayüzü ve
 | `surface` | şeritte `panel`, iliştirme penceresinde `dialog`, tam ekranda `page`, Çalışma durumu panelinde `status`, Dosyalar içinde dosya düzenleyici olarak `file`, sohbetteki UI bloğunda `block` |
 | `item` | bu yüzeyin ne için açıldığı veya `null`: kullanıcının tıkladığı iliştirilmiş öğe (`attach` çağrısına verdiğiniz alanların aynısı, `data` dahil), tanımladığınız eylemlerden birinden gelen bir mesaj (`kind: "message"`) veya oturum (`kind: "session"`). `contributes.links` ile sahiplendiğiniz bir bağlantı `kind: "link"`, araç kartlarınızdan birinin açma düğmesi ise `kind: "tool"` verir. Bkz. [Eylemler](/tr/sdk/#eylemler-komutlar-ve-rozet). |
 | `connection` | entegrasyonunuz için `{ connected, account }` |
-| `settings` | `integration.settings` içinde tanımladığınız alanların değerleri |
+| `settings` | Herkese açık alanlar: `contributes.settings`, `integration.settings` |
 | `device` | `{ formFactor, pointer, insets, keyboard }`: `phone`, `tablet` veya `desktop`; `coarse` veya `fine`; px cinsinden güvenli alan boşlukları; ekran klavyesinin kapladığı px. Döndürme veya klavye gibi bir değişiklikte yeniden gönderilir. Eski sunucular bunu göndermez. Bkz. [Telefonda](/tr/sdk/#telefonda). |
 
 Erişim token'ları burada da, `request` sonucunda da asla görünmez.
@@ -39,6 +39,8 @@ Erişim token'ları burada da, `request` sonucunda da asla görünmez.
 `ready.session` ve `onSession` isteğe bağlı `context` ve `tokens` alanlarını da sağlar. `context: { tokens, limit } | null`, son asistan adımından sonra bağlam penceresinin doluluk oranını gösterir; model sınırı bilinmiyorsa `limit` değeri `null` olur. Sıkıştırmadan sonra yeni ölçüme kadar `context` değeri `null` kalır. `tokens: { prompt, output, reasoning, cacheRead, cacheWrite, cacheHitPercent } | null`, oturumun birikimli token kullanımını içerir. `prompt` önbelleksiz girdiyi ve önbellek okuma/yazmalarını kapsar. Prompt tokenı yoksa `cacheHitPercent` değeri `null` olur. Ölçümden önce iki alan da `null` olur; eski host'lar bu alanları içermez. Değişiklikler `onSession` üzerinden bildirilir.
 
 `onDirectory`, `onSession`, `onSessionLifecycle`, `onConnection`, `onSettings` ve `onItem` geç abone olduğunuzda en son değeri yeniden gönderir, sonra değiştikçe tetiklenmeye devam eder.
+
+Entegrasyon olmadan Ayarlar → Uzantılar altında seçenek göstermek için `contributes.settings` tanımlayın. Her bölümde `title` ve `fields`, her alanda `id`, `label` ve `type` bulunur. Türler `text`, `boolean` ve sabit `options` içeren `select` olabilir. `onSettings` dizeler döndürür. `secret: true` işaretli metni yalnızca hizmet okuyabilir.
 
 `theme.tokens`, `primaryText`, `successText`, `warningText`, `errorText` ve `infoText` alanlarını içerir. Bu zorunlu alanlar, host'un nötr arka planlar ve UI kit'in hafif renkli kontrolleri için hesapladığı metin renklerini taşır; düz renk dolguları için değildir. `applyHostReady` her durum güncellemesinde bunları uygular. CSS değişkenleri için [UI kit](/tr/sdk/ui/) sayfasına bakın.
 
@@ -211,6 +213,20 @@ Anlık görüntü `{ kind: "shells", scope, shells, ended }` biçimindedir; `sco
 
 OpenCode, bitmiş bir komutun çıktısını her dizin için son 25 bitmiş komut boyunca saklar. Durdurulan bir komut çıktısını hemen kaybeder. OpenChamber'ın hiç görmediği bir kabuğu ya da OpenCode'un artık tutmadığı bir çıktıyı okumak `NOT_FOUND` olur. Çalışmayan bir kabuğu durdurmak da öyle. Onaylanmamış bir `shells` yeteneği `NOT_GRANTED` olur.
 
+## İş akışı çalıştırmaları
+
+`contributes.capabilities` içinde `workflows` bildirin ve kullanıcının onayını alın. Bağlı sunucunun tanıdığı bir oturumun kimliğini kullanın, örneğin `ready.session.id`. Eşleştirilmiş makinelerin uzantılarına `UNSUPPORTED` döner.
+
+| Metod | Sonuç |
+| --- | --- |
+| `listWorkflowRuns(sessionId, options?)` | O oturumdaki çalıştırmaların güncel bir sayfasını okur; varsayılan olarak en yeni 100 çalıştırma. Sonraki sayfa için `runsOffset: 100` verin. Alt oturumlardaki çalıştırmalar ayrı okunur. |
+| `onWorkflowRuns(sessionId, listener)` | İlk sayfayı ve o sayfadaki değişiklikleri iletir. Aboneliği bitiren işlev için çağrıyı `await` ile bekleyin. |
+| `openWorkflowRun(sessionId, runId)` | Görünür projede listelenen bir çalıştırmayı sohbet değiştirmeden açar. Telefonda İş Akışları sekmesini açar. Electron Mini Chat'te `UNSUPPORTED` döndürür. |
+
+`runsTotal` sayfalara bölünmeden önceki çalıştırma sayısıdır. `complete` yalnızca anlık görüntü hazırsa ve saklanan tüm çalıştırmaları, bütün aşamaları ve ajanlarıyla birlikte, hiçbir aşama başlığı kısaltılmadan içeriyorsa `true` olur. Her çalıştırma en fazla 100 aşama ve 100 ajan içerir. Eksik ajan olup olmadığını anlamak için `agentsTotal` ile `agents.length` değerlerini karşılaştırın. Adları, açıklamaları ve aşama başlıklarını ajanlar yazar. Bunlar sırasıyla 64, 500 ve 120 karakterle sınırlıdır; aşama sınırı geçerli aşama ve her ajanın aşaması için de geçerlidir. Ajan kaydı `index` (0'dan başlar), `phase`, `state`, `sessionId`, `startedAt` ve `endedAt` alanlarını içerir. Ajan anahtarları ve etiketleri, betikler, istemler, günlükler, sonuçlar ve yanıtlar gizli kalır.
+
+Anlık görüntünün durumu `loading`, `ready`, `error` veya `unavailable` olabilir. `error` durumunda önceki çalıştırmalar korunur. `unavailable` anlık görüntüsü boştur. Oturum artık yoksa abonelik son bir `unavailable` anlık görüntüsü gönderip sona erer. Durumlar, alanlar ve hata kodları için [çalıştırma başvurusuna](https://github.com/openchamber/openchamber/blob/main/packages/sdk/WORKFLOW_RUNS.md) bakın.
+
 ## Proje bilgisi
 
 `contributes.capabilities` içinde `knowledge` bildirin. Onay iletişim kutusu şunu söyler: "Eklediğin her projenin proje bilgisindeki planları ve yapılacakları, kişisel planlar dahil, gör ve bir planı aç. Notlar ve ajan belleği gizli kalır. Hiçbir şey değiştirilemez." `listProjects()` ile aldığınız bir `projectId` kullanın. Mutlak dosya yolları ve Sohbetler'in bilgi kökü de gizli kalır.
@@ -368,7 +384,7 @@ Ajanın isteklerini başka bir yere, örneğin bir sohbet uygulamasına taşıma
 
 `setInstructions` için `contributes.instructions` gerekir; bu çağrı ajanların okuduklarına tek bir klasörde ya da `null` ile her yerde ekleme yapar.
 
-`emit`, `host.onServiceEvent` üzerinden açık frame'lerinize ulaşır, böylece panelin yoklama yapması gerekmez. Hiçbir şey yeniden gönderilmez, bu yüzden sonradan açılan bir frame önce güncel durumu okur. `readSettings`, servise `secret` alanları dahil entegrasyonun ayarlarını verir; `needsConfiguration` ise eklentinin kartında bir mesaj gösterir.
+`emit`, `host.onServiceEvent` üzerinden açık frame'lerinize ulaşır, böylece panelin yoklama yapması gerekmez. Hiçbir şey yeniden gönderilmez, bu yüzden sonradan açılan bir frame önce güncel durumu okur. `readSettings`, servise `secret` alanları dahil uzantı ve entegrasyon ayarlarını verir; `needsConfiguration` ise eklentinin kartında bir mesaj gösterir.
 
 ## Kimse istemeden çalışma
 

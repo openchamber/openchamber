@@ -97,7 +97,7 @@ describe('lead digest input', () => {
 });
 
 describe('lead actions', () => {
-  const setup = async (metadata = LEAD, stored = metadata) => {
+  const setup = async (metadata = LEAD, stored = metadata, hasAvailableIcon = async () => false) => {
     const briefs = createLeadBriefStore({ dataDir: await dataDir() });
     const writes = [];
     const state = { stored };
@@ -113,6 +113,7 @@ describe('lead actions', () => {
     const actions = createLeadActions({
       getSession: async (id) => ({ id, directory: '/repo', metadata: state.stored === stored ? metadata : state.stored }),
       updateMetadata,
+      hasAvailableIcon,
       briefs,
       handOver,
       createError,
@@ -287,6 +288,15 @@ describe('lead actions', () => {
     expect(updateMetadata.mock.calls.length).toBe(writes);
   });
 
+  it('keeps squad links under the stored key earlier versions read and shows them to the lead as squadIds', async () => {
+    const { actions, briefs, state } = await setup();
+    await briefs.write('ses_lead', '# Goal\n');
+    const track = { id: 'ship', title: 'Release', line: 'Building' };
+    await actions.execute('lead.digest', { tracks: [{ ...track, squadIds: ['squad_1'] }] }, 'ses_lead');
+    expect(digestOf(state).tracks).toEqual([{ ...track, poolIds: ['pool_1'] }]);
+    expect((await actions.execute('lead.digest', {}, 'ses_lead')).digest.tracks).toEqual([{ ...track, squadIds: ['squad_1'] }]);
+  });
+
   it('keeps the time a question was first asked when it is replaced', async () => {
     let clock = 10;
     const { briefs, state } = await setup();
@@ -414,6 +424,38 @@ describe('lead actions', () => {
     expect(updateMetadata).not.toHaveBeenCalled();
   });
 
+  it('saves an available extension icon and keeps the choice when the pack becomes unavailable', async () => {
+    let enabled = true;
+    const { actions, state, writes } = await setup(LEAD, LEAD, async (extensionId, packId, iconId) =>
+      enabled && extensionId === 'pokechamber' && packId === 'color' && iconId === 'Pikachu');
+    const pick = (icon, at = 1) => actions.execute('lead.avatar', { sessionId: 'ses_lead', at, icon, color: null }, null);
+    const icon = 'pokechamber:color:Pikachu';
+
+    await expect(pick(icon, 2)).rejects.toMatchObject({ status: 409 });
+    await expect(pick('pokechamber:color:Other')).rejects.toMatchObject({ status: 400 });
+    await expect(pick('pokechamber:color:../Pikachu')).rejects.toMatchObject({ status: 400 });
+    expect(writes).toHaveLength(0);
+    await expect(pick(icon)).resolves.toEqual({ sessionId: 'ses_lead', avatar: { icon, color: null } });
+    expect(readLead(state.stored).avatar).toEqual({ icon, color: 'none' });
+
+    enabled = false;
+    await expect(pick(icon)).rejects.toMatchObject({ status: 400 });
+    expect(writes).toHaveLength(1);
+    expect(readLead(state.stored).avatar).toEqual({ icon, color: 'none' });
+  });
+
+  it('keeps the saved avatar if the extension catalog cannot be read', async () => {
+    const avatar = { icon: 'pokechamber:color:Pikachu', color: 'none' };
+    const marked = { openchamber: { lead: { at: 1, avatar } } };
+    const { actions, state, writes } = await setup(marked, marked, async () => { throw new Error('unreadable catalog'); });
+    const pick = (icon) => actions.execute('lead.avatar', { sessionId: 'ses_lead', at: 1, icon, color: null }, null);
+
+    await expect(pick('pokechamber:mono:Squirtle')).rejects.toMatchObject({ status: 503 });
+    expect(writes).toHaveLength(0);
+    expect(readLead(state.stored).avatar).toEqual(avatar);
+    await expect(pick('cat')).resolves.toMatchObject({ avatar: { icon: 'cat' } });
+  });
+
   it('offers the same bots and colors as the UI, and stores no color the way the UI reads it', () => {
     expect([...LEAD_BOT_KEYS]).toEqual([...UI_LEAD_BOT_KEYS]);
     expect([...LEAD_COLOR_KEYS]).toEqual([...UI_LEAD_COLOR_KEYS]);
@@ -502,6 +544,10 @@ describe('sleep compaction', () => {
       listChildren: async () => [{ id: 'ses_child', title: 'Migrate git', status: { type: 'busy' } }],
       listLeads,
       readArchiveOverlay: overlay,
+      inboxEmpty: async () => {
+        if (failing.inbox) throw new Error('Inbox unavailable');
+        return !live.waiting;
+      },
       runInArchiveQueue: archiveQueue,
       quiet,
       clearInherited,
@@ -812,7 +858,22 @@ describe('sleep compaction', () => {
     expect(await run.runtime.sleepSummary('ses_lead', '/repo')).toBeNull();
   });
 
-  it('stands down when the lead is archived, also by dropping its legacy restore entry, or starts a turn during its last checks, or its record or archive file cannot be read, and leaves it unmarked', async () => {
+  it('leaves a quiet report for the next turn and compacts once that turn clears the inbox', async () => {
+    const live = { waiting: true };
+    const run = setup({ live });
+    await run.idle();
+    await run.fire();
+    expect(run.requests.some(({ method }) => method === 'POST')).toBe(false);
+    expect(run.quiet.unmark).toHaveBeenCalledWith('ses_lead');
+    live.waiting = false;
+    const previous = run.timers.length;
+    await run.idle();
+    await vi.waitFor(() => expect(run.timers.length).toBeGreaterThan(previous));
+    await run.fire();
+    expect(run.requests).toContainEqual({ route: '/api/session/ses_lead/compact', method: 'POST' });
+  });
+
+  it('stands down when the lead is archived, also by dropping its legacy restore entry, or starts a turn during its last checks, or its record, inbox or archive file cannot be read, and leaves it unmarked', async () => {
     const archive = { type: 'session.archived', properties: { sessionID: 'ses_lead' } };
     const legacyFile = { ses_lead: null };
     const legacyRestore = { live: { archived: 50_000 }, overlay: async () => ({ ...legacyFile }) };
@@ -842,7 +903,7 @@ describe('sleep compaction', () => {
       runs.push(run);
     }
 
-    for (const options of [{ failing: { session: true } }, { overlay: async () => { throw new Error('Could not read the legacy session archive overlay'); } }]) {
+    for (const options of [{ failing: { session: true } }, { failing: { inbox: true } }, { overlay: async () => { throw new Error('Could not read the legacy session archive overlay'); } }]) {
       const run = setup(options);
       await run.idle();
       await run.fire();

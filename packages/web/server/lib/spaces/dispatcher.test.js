@@ -11,6 +11,7 @@ import express from 'express';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import { SpaceError } from './errors.js';
+import { registerOpenChamberControlRoutes } from '../openchamber-control/routes.js';
 import { registerCommonRequestMiddleware, registerServerStatusRoutes } from '../server-frame/core-routes.js';
 import {
   classifySpacePath,
@@ -71,6 +72,9 @@ const startInside = async ({ password = TOKEN } = {}) => {
     req.on('data', (chunk) => chunks.push(chunk));
     req.on('end', () => res.json({ raw: Buffer.concat(chunks).toString('utf8') }));
   });
+  registerOpenChamberControlRoutes(app, {
+    controlService: { execute: async (action, input) => ({ action, input }) },
+  });
   app.get('/api/event', (req, res) => {
     state.sseRequests.push(req);
     state.sseResponses.push(res);
@@ -100,6 +104,7 @@ const startInside = async ({ password = TOKEN } = {}) => {
     res.setHeader('set-cookie', 'planted=1; Path=/');
     res.json({ ok: true });
   });
+  app.get('/api/version', (_req, res) => res.json({ status: 'ok', runtime: 'space', compatibility: { apiVersion: 1, minClientApiVersion: 1, capabilities: ['api.session-revert-conversation-only.v1'] } }));
   app.get('/api/session/:id', (req, res) => res.json({ id: req.params.id }));
   app.all('/api/redirect', (_req, res) => {
     res.setHeader('location', '/api/session/host-session');
@@ -494,6 +499,28 @@ describe('space dispatcher', () => {
     expect(inside.seen).toHaveLength(6);
   });
 
+  it('delivers lead control requests and their JSON body to the space named by the UI', async () => {
+    await start({ host: { commonMiddleware: true } });
+    const directory = `/spaces/${ID}/repo`;
+    for (const body of [
+      { action: 'lead.overview', input: { sessionId: 'ses_lead' } },
+      { action: 'lead.readBrief', input: { sessionId: 'ses_lead' } },
+      { action: 'lead.answer', input: { sessionId: 'ses_lead', messageId: 'msg_reply', add: ['q@1'] } },
+    ]) {
+      const response = await fetch(host.url('/api/openchamber/control'), {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-opencode-directory': encodeURIComponent(directory),
+          'x-opencode-directory-encoding': 'uri',
+        },
+        body: JSON.stringify(body),
+      });
+      expect(response.status, body.action).toBe(200);
+      expect(await response.json()).toEqual(body);
+    }
+  });
+
   it('applies the route rules to a request addressed by its directory', async () => {
     await start();
     const directory = encodeURIComponent(`/spaces/${ID}/repo`);
@@ -793,6 +820,21 @@ describe('space dispatcher', () => {
     const again = await fetch(host.url(`/api/spaces/${ID}/echo?again=1`));
     expect(again.status).toBe(200);
     expect(await again.json()).toMatchObject({ url: '/api/echo?again=1' });
+  });
+
+  it('forwards /api/spaces/<id>/version to the space server rather than answering from the host', async () => {
+    await start({ host: { commonMiddleware: true } });
+    const hostVersion = await fetch(host.url('/api/version'));
+    expect(hostVersion.status).toBe(200);
+    expect((await hostVersion.json()).compatibility.capabilities).not.toContain('api.session-revert-conversation-only.v1');
+
+    const spaceVersion = await fetch(host.url(`/api/spaces/${ID}/version`));
+    expect(spaceVersion.status).toBe(200);
+    expect(await spaceVersion.json()).toMatchObject({
+      runtime: 'space',
+      compatibility: { capabilities: ['api.session-revert-conversation-only.v1'] },
+    });
+    expect(inside.seen.map((entry) => entry.url)).toContain('/version');
   });
 
   it('keeps the space token out of every answer and every log line when the login fails', async () => {

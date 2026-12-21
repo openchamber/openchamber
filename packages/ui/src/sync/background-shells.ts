@@ -1,7 +1,8 @@
 import { useCallback } from 'react';
 import { create } from 'zustand';
-import { readBackgroundShellIDFromMetadata, readShellCancellation, type RunningShell, type ShellEnd } from '@/lib/opencode/background-shell';
+import { readBackgroundShellIDFromMetadata, readShellCancellation, shellTitleFromCallInput, type RunningShell, type ShellEnd } from '@/lib/opencode/background-shell';
 import type { SyncEvent } from '@/lib/opencode/events';
+import type { Part } from '@/lib/opencode/model';
 import { normalizeProjectPath } from '@/lib/projectResolution';
 
 
@@ -53,6 +54,44 @@ const touch = (shellID: string): void => {
 const touchedSince = (shellID: string, since: number): boolean => (touchedAt.get(shellID) ?? 0) > since;
 
 const settledInBackground = new Set<string>();
+const titlesByCallID = new Map<string, string>();
+
+const callTitleKey = (sessionID: string, callID: string): string => `${sessionID}\u0000${callID}`;
+
+const rememberCallTitle = (sessionID: string, callID: string | undefined, rawTitle: string | undefined): string | undefined => {
+  const title = rawTitle?.trim();
+  if (!callID || !title) return undefined;
+  const key = callTitleKey(sessionID, callID);
+  if (titlesByCallID.get(key) === title) return title;
+  titlesByCallID.delete(key);
+  titlesByCallID.set(key, title);
+  if (titlesByCallID.size > MAX_TOUCHED) {
+    const oldest = titlesByCallID.keys().next().value;
+    if (oldest !== undefined && oldest !== key) titlesByCallID.delete(oldest);
+  }
+  return title;
+};
+
+const callTitleFor = (sessionID: string, callID: string | undefined): string | undefined => (
+  callID ? titlesByCallID.get(callTitleKey(sessionID, callID)) : undefined
+);
+
+const withShellCallTitle = (
+  base: ReadonlyMap<string, TrackedShell>,
+  sessionID: string,
+  callID: string | undefined,
+  rawTitle: string | undefined,
+): Map<string, TrackedShell> | null => {
+  const title = rememberCallTitle(sessionID, callID, rawTitle);
+  if (!title || !callID) return null;
+  let draft: Map<string, TrackedShell> | null = null;
+  for (const [shellID, shell] of base) {
+    if (shell.sessionID !== sessionID || shell.callID !== callID || shell.title === title) continue;
+    draft ??= new Map(base);
+    draft.set(shellID, { ...shell, title });
+  }
+  return draft;
+};
 
 const rememberSettledInBackground = (shellID: string): void => {
   settledInBackground.add(shellID);
@@ -120,6 +159,8 @@ const sameShell = (left: TrackedShell | undefined, right: TrackedShell): boolean
   && left.file === right.file
   && left.startedAt === right.startedAt
   && left.background === right.background
+  && left.callID === right.callID
+  && left.title === right.title
 );
 
 type SettleOutcome = 'background' | 'ended';
@@ -155,11 +196,21 @@ export const applyBackgroundShellEvents = (rawDirectory: string, payloads: reado
   const current = (): ReadonlyMap<string, TrackedShell> => draft ?? useBackgroundShellsStore.getState().byId;
   for (const payload of payloads) {
     if (payload.type === 'shell.started') {
-      const { id } = payload.properties.shell;
-      const background = current().get(id)?.background ?? settledInBackground.has(id);
-      const shell: TrackedShell = { ...payload.properties.shell, directory: normalizeDirectory(rawDirectory), background };
+      const listed = payload.properties.shell;
+      const { id } = listed;
+      const existing = current().get(id);
+      const background = existing?.background ?? settledInBackground.has(id);
+      const listedTitle = listed.title?.trim() || undefined;
+      const title = listedTitle ?? callTitleFor(listed.sessionID, listed.callID) ?? existing?.title;
+      if (title) rememberCallTitle(listed.sessionID, listed.callID, title);
+      const shell: TrackedShell = {
+        ...listed,
+        directory: normalizeDirectory(rawDirectory),
+        background,
+      };
+      if (title) shell.title = title;
       touch(shell.id);
-      if (sameShell(current().get(shell.id), shell)) continue;
+      if (sameShell(existing, shell)) continue;
       draft ??= new Map(current());
       draft.set(shell.id, shell);
       continue;
@@ -176,6 +227,26 @@ export const applyBackgroundShellEvents = (rawDirectory: string, payloads: reado
       ended.push(endedFrom(tracked, end, endedAt));
       stopNoted.delete(shellID);
       continue;
+    }
+    if (payload.type === 'message.part.updated') {
+      const part = payload.properties.part;
+      if (part.type === 'tool') {
+        const titled = withShellCallTitle(
+          current(),
+          part.sessionID,
+          part.callID,
+          shellTitleFromCallInput(part.state.input),
+        );
+        if (titled) draft = titled;
+      }
+      continue;
+    }
+    if (payload.type === 'message.tool.transition') {
+      const { sessionID, partID, transition } = payload.properties;
+      if (transition.kind === 'called') {
+        const titled = withShellCallTitle(current(), sessionID, partID, shellTitleFromCallInput(transition.input));
+        if (titled) draft = titled;
+      }
     }
     if (payload.type === 'message.updated') {
       const stopped = readShellCancellation(payload.properties.info);
@@ -212,8 +283,17 @@ export const replaceDirectoryShells = (rawDirectory: string, shells: readonly Ru
   }
   for (const listedShell of shells) {
     if (touchedSince(listedShell.id, since)) continue;
-    const shell: TrackedShell = { ...listedShell, directory, background: state.byId.get(listedShell.id)?.background ?? true };
-    if (sameShell(state.byId.get(shell.id), shell)) continue;
+    const existing = state.byId.get(listedShell.id);
+    const listedTitle = listedShell.title?.trim() || undefined;
+    const title = listedTitle ?? callTitleFor(listedShell.sessionID, listedShell.callID) ?? existing?.title;
+    if (title) rememberCallTitle(listedShell.sessionID, listedShell.callID, title);
+    const shell: TrackedShell = {
+      ...listedShell,
+      directory,
+      background: existing?.background ?? true,
+    };
+    if (title) shell.title = title;
+    if (sameShell(existing, shell)) continue;
     draft ??= new Map(state.byId);
     draft.set(shell.id, shell);
   }
@@ -240,11 +320,30 @@ export const directoriesWithRunningShells = (): string[] => {
   return [...directories];
 };
 
+export const adoptBackgroundShellTitlesFromParts = (partsByMessage: Iterable<readonly Part[]>): void => {
+  const state = useBackgroundShellsStore.getState();
+  let draft: Map<string, TrackedShell> | null = null;
+  for (const parts of partsByMessage) {
+    for (const part of parts) {
+      if (part.type !== 'tool') continue;
+      const titled = withShellCallTitle(
+        draft ?? state.byId,
+        part.sessionID,
+        part.callID,
+        shellTitleFromCallInput(part.state.input),
+      );
+      if (titled) draft = titled;
+    }
+  }
+  if (draft) publish(draft, null);
+};
+
 export const resetBackgroundShells = (): void => {
   generation += 1;
   revision = 0;
   touchedAt.clear();
   settledInBackground.clear();
+  titlesByCallID.clear();
   stopNoted.clear();
   for (const waiter of [...settleWaiters.values()]) waiter.reject(new Error('The runtime changed.'));
   useBackgroundShellsStore.setState({ byId: new Map(), sessionIds: EMPTY_SESSION_IDS, ended: new Map() });

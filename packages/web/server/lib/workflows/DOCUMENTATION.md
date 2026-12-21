@@ -2,7 +2,7 @@
 
 ## Purpose
 
-A workflow is a JavaScript script an agent writes to fan a large task out to
+A workflow is a JavaScript or TypeScript script an agent writes to fan a large task out to
 many agents: a review per file, an audit across many routes, a migration of
 many files, research cross-checked across sources. OpenChamber runs the script
 here, in its own server, so the agent that asked stays free. The user approves
@@ -187,9 +187,9 @@ session proposed. `workflow.save` writes a script to
 
 ## Agents on other machines
 
-Pool uses the same agent sessions and machine admission protocol. Its
-`pool_` run ids route results to the pool runtime, never to script replay.
-Local pool workers inherit permissions from the owner but keep the pool's
+Squad uses the same agent sessions and machine admission protocol. Its
+`pool_` run ids route results to the squad runtime, never to script replay.
+Local squad workers inherit permissions from the owner but keep the squad's
 original checkout if the owner moves. Both local and machine workers carry
 `metadata.openchamber.poolId` so model failover respects the approved model.
 
@@ -343,7 +343,18 @@ its triggers started.
   `../pr-watch` under a session id of its own, `wftrigger_<hash>`
   (`isWorkflowTriggerOwner`), hashed from the workflow, the trigger's index and
   the approved fingerprint, so a wait of an earlier version that outlives its
-  stop wakes no trigger and is dropped. Those runtimes hand a wake for such an id to
+  stop wakes no trigger and is dropped. At startup a changed or missing file
+  still has its approved fingerprint, so the server can reconstruct the old
+  owner IDs and stop their persisted waits in both stores. A read error
+  other than a missing file leaves those waits in place for the retry, and a
+  wake that arrives meanwhile is held until the file can be read. It is held
+  instead of refused because each refusal counts toward the wait's eight
+  delivery attempts, which run out before the five-minute retry. The same holds
+  for a workflow that is already running its triggers: a read error when a
+  fire is admitted keeps the triggers armed, gives the event's claim back and
+  holds the wake, and a queued event stays queued until the file is readable.
+  A schedule time that meets the error is recorded as failed and not repeated.
+  Those runtimes hand a wake for such an id to
   `routeWake` instead of posting it to a session; the trigger fires and starts
   the wait again a second later, since one wake ends a wait. When the
   service answers `complete`, the wait runtime tells the trigger only after
@@ -706,10 +717,14 @@ delivery-id header of a `generic` sender.
   by its own name. When a save pushes a workflow past that, its oldest finished
   runs are dropped, by end time; another workflow's runs, a running, waiting or
   awaiting run, the one just saved, and one whose report has not gone out are
-  never dropped.
+  never dropped. Retention uses the same removal event as explicit deletion,
+  with the pruned run's parent session so its live list updates.
 - An agent waits for its session's idle event and falls back to a poll when an
   event is missed, such as across a reconnect of the event hub. An unknown
-  status is never taken as the turn being over.
+  status is never taken as the turn being over. A squad worker's turn without a
+  report also waits for its running background jobs (`../pools/DOCUMENTATION.md`).
+  A wait without a run id, such as a machine's attach, reads `poolId` from the
+  session's metadata.
 - An agent whose parent session cannot be read does not start, so it never runs
   on permission rules looser than the parent's. Its allow rules are appended
   after the parent's rules, so they win.
@@ -746,8 +761,8 @@ delivery-id header of a `generic` sender.
   accepts them and a missing agent count reads as 0. A version 1 file loads
   with empty `steps` and `questions` and keeps version 1 when saved again;
   new runs are version 2. A file is never upgraded in place.
-- Pruning runs after a committed save, so a retention failure is logged and
-  never turns that save into a failed one.
+- Pruning runs after a committed save. If a run file cannot be removed, the
+  run stays listed and the failure is logged without failing the save.
 - A settled run read through `get()` is held whole until the next save makes it
   light again, so a resume, a delete and retention see the same working object.
   Concurrent first reads share one read, and the full record is published only
@@ -891,7 +906,26 @@ The worker source stays JavaScript inside its evaluated string. `WorkerMessage`
 describes only messages that source emits to its private parent port. Agent
 options and results remain unchecked, while prompts, phase titles and log lines
 follow the worker's existing checks and string conversions. Checks inside the
-embedded source remain necessary because workflow scripts are untyped.
+embedded source remain necessary because the interpreter erases types without checking them.
+
+### Why scripts try JavaScript first
+
+Saved workflows keep the same `.js` path, name and approval fingerprint. JavaScript
+parses first so a valid expression keeps its meaning even if TypeScript could read
+it as a type argument. When JavaScript parsing fails, the parser and worker both
+use erasable TypeScript. The submitted text stays intact for approval and reports.
+
+Before saving or proposing a run, the compiler checks free names against the
+interpreter built-ins, `args` and the globals of the workflow prelude. The check
+does not run the script. Previously admitted runs can still resume without this
+check. Error locations account for the replaced metadata and the worker wrapper
+so the agent and the Result panel see the same line from the submitted script.
+
+`Host.observe` logs elapsed milliseconds for `agent`, `ask`, `reply` and `nextJob`
+in the Script panel. The durable call saves its start time, so waiting for a
+person counts even across a restart. A suspend produces no timing until the call
+ends. Only the operation, call number and optional agent id or label go into
+the timing entry. Prompts, replies and answers stay out.
 
 ### Why the workflow client accepts an explicitly undefined variant
 
@@ -1153,8 +1187,33 @@ would have.
 ### Why a run caps its agents
 
 A script with a loop must not be able to spend a subscription in a minute, so
-a run works at most 8 agents at once and starts at most 200 across its
-attempts. A run that needs more is split into several.
+an ordinary run works at most 8 agents at once and starts at most 200 across
+its attempts.
+
+An inline, local, session-owned proposal may supply `roundPlan` with one to
+eight groups of at most 200 globally unique job IDs each. A group is one
+assignment or `{ parts: [...] }` with up to four assignments sharing the
+same 200-ID limit. Each assignment pins its own role, lane and model. The stored script,
+arguments and group assignments (agent, model and light/edit lane) belong to
+the same approval. The sum of the group sizes is the run budget. A round
+cannot fork, target another machine, rerun from the panel or change models on
+quota exhaustion. A saved script or a trigger cannot grant itself this budget.
+
+`engine/round.ts` owns a durable ordered release log. Only the originating
+session and directory can `workflow.advance` with `args.release`, `args.read`
+or `args.close`. `args.needs` takes only released job IDs and a sequence
+number. It sends a decision notice to the owner while other work continues,
+at most once a minute. The message ID survives a lost acknowledgement.
+Release is idempotent and only wakes `nextJob()` after the
+save. At most six light and two edit calls can remain outstanding. The
+coordinator reads completed results without waiting for unrelated agents.
+The sandbox restores its cursor on restart or replays the log and reuses
+agent records. Close can persist `outcomes` as one `[number, status]` per
+approved PR, validated against the roster, in the same write that ends
+the queue. The report lists unfinished PRs separately from agent failures.
+Close makes remaining cursors return null. The script returns
+once and the usual report reaches the parent. The coordinator owns its own
+checkpoint and any separate authority for external writes.
 
 ### Why the Linux process start ticks are read after the last `)`
 

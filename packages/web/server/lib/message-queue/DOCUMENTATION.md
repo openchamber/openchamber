@@ -100,9 +100,13 @@ reads enforce these invariants without casts or non-null assertions.
 
 - `runtime.ts` — `createMessageQueueRuntime(...)` (state, persistence,
   dispatch loop, event handling).
+- `queued-compact.ts` — typed compact parsing, stable inbox-id persistence,
+  captured-model application and compact dispatch.
 - `routes.ts` — `registerMessageQueueRoutes(app, runtime)`, the HTTP boundary.
 - `enqueue-cancels.ts` — cancels by client key: the cancels that overtook their
   enqueue and the keys already delivered.
+- `scheduled-sends.ts` — the guard around one attempt to send a scheduled item:
+  its task and agent check, the cancel mark, and which refusals are final.
 - `skills.ts` — queued `$skill` mentions: parses them off an item, resolves
   them against OpenCode's catalog per send, admits the instruction for the
   unresolved ones, and sends the prompt with the attachments (including the
@@ -151,8 +155,10 @@ send never re-resolves mutable UI state:
     { kind: 'instruction', text },                       // derived from the text (skill instruction)
     { kind: 'synthetic', text, id? },                    // handed to the composer by another surface; id: a message id it already went out under
   ],
-  sendConfig: { providerID, modelID, agent?, variant?, keepSessionModel?, keepSessionAgent? },  // required
+  sendConfig?: { providerID, modelID, agent?, variant?, keepSessionModel?, keepSessionAgent? }, // required for messages and captured compact picks
   goal?: { objective?, tokenBudget },  // queued with "run as goal" armed
+  action?: 'compact', // typed action; carries no message payload
+  actionSelection?: 'captured', // sendConfig came from an explicit unsent pick
   syntheticIds?   // minted by the first delivery attempt, one per record admitted ahead of the message
   skillInstructions? // [{ id, names }], one per set of skill names admitted together; queue file only
 }
@@ -163,6 +169,34 @@ is queued so it belongs to this message and no other. `objective` is present
 only when the arming flow supplied its own (the plan flow); otherwise the
 delivered `text` is the objective. A goal needs message text. Snapshots keep
 `goal`, so the queue row can show it.
+
+A compact action carries `actionSelection: "captured"` with a concrete
+main-chat model and variant only for an explicit unsent pick. A model merely
+displayed from the session, and Auto, omit both fields. The dispatcher waits
+for idle, applies only a captured selection, then calls OpenCode's compact route with `delivery: "queue"`
+to preserve the next-boundary contract if another turn starts in the gap. It
+never resolves `/compact` as a slash command or prompt. Dispatch failure keeps
+the persisted action and its stable OpenCode inbox id, then uses the ordinary
+retry backoff; Remove cancels it before dispatch.
+
+The inbox id is saved before the first request, so an action that already has
+one may have been admitted, also by a server that stopped before the answer. A
+retry asks OpenCode first (`GET .../inbox`, then `GET .../message/:id`,
+in that order because a compaction that starts in between moves from the inbox
+to the history): a
+compaction found under that id settles the row with no model switch and no
+post, and arms the next item, because the idle event of that compaction may
+have passed already. When neither read has it, the retry posts under the same
+id. When a read fails, nothing is posted and the check backs off; the tenth
+failed attempt drops the action so later messages go out.
+
+### Why a compaction is looked up and not just posted again
+
+OpenCode answers a repeated prompt or synthetic id with the first record, but
+refuses a compaction id with `409` once that compaction left the inbox.
+Posting again would switch the session back to the captured model and then
+fail forever, holding every later message.
+Take and bulk Send leave actions in the queue.
 
 The server is a courier for `context`: it validates the shape (a kind it
 knows, a `metadata` object on `context` entries) and delivers each entry as a
@@ -199,7 +233,8 @@ context text. This optional field needs no queue-file migration.
 ## Scheduled items
 
 Scheduled tasks use the same items with an optional `scheduledTask` field
-containing `projectId` and `taskId`. Reuse does not change the target's goal or
+containing `projectId`, `taskId` and `taskName`. The prompt goes out with
+metadata `{ source: 'openchamber-schedule', schedule: { id, name } }`. Reuse does not change the target's goal or
 auto-accept policy. The queue file also records `scheduled: true` for items
 admitted by a timer. Their send guard refuses a paused task. Run now items and
 older queue entries without that marker retain their previous behavior.
@@ -209,10 +244,13 @@ keep the target session selection. Normal composer items still require their
 captured model. The UI retains both kinds in the same projection.
 
 Scheduled send guards and terminal result callbacks apply only to scheduled
-items. A definitive before-send target or task refusal with 404 or 409 removes
-that item and lets the next item proceed. This includes removed or retargeted
-tasks and moved targets. Other validation errors, an OpenCode that does not
-report the session's state, and all send failures, including model-switch 404
+items. A definitive before-send target or task refusal with 404 or 409, or 422
+for an agent the task's project lacks, removes that item and lets the next item
+proceed. This includes removed or retargeted tasks and moved targets. For a
+scheduled item on Auto that first check leaves the pinned agent out, and
+routing runs the same guard with the agent it is about to send, before it
+changes its record of the agent to go back to. Ordinary items never call it. Other validation errors,
+an OpenCode that does not report the session's state, and all send failures, including model-switch 404
 or 409 responses, use the queue's backoff with a limit: each failed attempt
 reports `queued` with the reason, and the tenth removes the item and reports
 `failed` with it, so the next item proceeds. The count is in memory and starts
@@ -221,7 +259,12 @@ Successful send reports `sent` without waiting for an assistant reply. Removing,
 clearing or evicting a waiting scheduled item reports `cancelled`. Scheduled
 items can be reordered and removed, but cannot be taken for editing or manual
 send. Bulk take returns only ordinary items and leaves scheduled items queued.
-Disable, delete and retarget use `cancelScheduledTask`. Existing composer
+Disable, delete and retarget use `cancelScheduledTask`. It removes a waiting item
+and marks the one being sent: `scheduled-sends.ts` refuses that attempt after
+every guard, after routing and right before the prompt, and a marked attempt is
+never retried. The mark holds the item's id and goes when the attempt ends, so a
+task resumed meanwhile still loses the old item and its next one is unaffected.
+Existing composer
 persistence, retries, directory query and delivery gates remain unchanged.
 
 ### Why a scheduled item gives up and an ordinary one does not

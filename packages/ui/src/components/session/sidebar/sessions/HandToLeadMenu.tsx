@@ -4,9 +4,8 @@ import { openLeadAppearance } from '@/components/session/leadAppearanceRequest';
 import { LeadAvatarIcon } from '@/components/session/LeadAvatarIcon';
 import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
-import type { LeadAvatar } from '@/lib/leadAvatar';
 import type { Session } from '@/lib/opencode/model';
-import { getLeadAvatar } from '@/lib/sessionLead';
+import { getLeadAvatar, type SessionLeadAvatar } from '@/lib/sessionLead';
 import { handSessionToLead } from '@/sync/session-lead';
 import { SessionMenuItemHint } from '../../SessionMenuItemHint';
 import type { SessionMenuSlots } from './sessionMenuSlots';
@@ -45,7 +44,7 @@ export function HandToLeadMenu({ session, projectId, slots }: { session: Session
   );
 }
 
-export function LeadAppearanceMenuItem({ session, avatar, Item }: { session: Session; avatar: LeadAvatar; Item: SessionMenuSlots['Item'] }) {
+export function LeadAppearanceMenuItem({ session, avatar, Item }: { session: Session; avatar: SessionLeadAvatar; Item: SessionMenuSlots['Item'] }) {
   const { t } = useI18n();
   return (
     <SessionMenuItemHint hint={t('sessions.sidebar.session.menuHint.leadAppearance')}>

@@ -10,7 +10,8 @@ import { I18nProvider } from '@/lib/i18n';
 import { createChatDraftIdentity } from '@/lib/chatDraftPersistence';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { useInlineCommentDraftStore } from '@/stores/useInlineCommentDraftStore';
-import { useInputStore, type ComposerAddress } from '@/sync/input-store';
+import type { ComposerAddress } from '@/sync/composer-address';
+import { useInputStore } from '@/sync/input-store';
 import { useAnnotationAttach } from './useAnnotationAttach';
 
 const directory = '/repo';

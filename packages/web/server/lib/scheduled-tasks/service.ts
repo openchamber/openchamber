@@ -1,12 +1,13 @@
 import { asNonEmptyString, isBoolean, isString } from '../shared/guards.js';
 import fs from 'node:fs';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { directoryReachability } from '../directory-reachability/index.js';
 import { discoverLoopFiles, loopFingerprint, parseLoopDefinition, setLoopFileEnabled } from './loops.js';
-import { withLoopFileWriteLock } from './personal-loop-files.js';
+import { personalLoopNeedsApproval, withLoopFileWriteLock } from './personal-loop-files.js';
 import type { resolvePrimaryWorktreeRoot as resolveGitWorktreeRoot } from '../git/service.js';
-import type { ScheduledTask, ScheduledTaskInput, ScheduledTaskStore, SessionProject } from '../projects/contracts.js';
+import type { ScheduledTask, ScheduledTaskInput, ScheduledTaskStore, ScheduledTaskWriteOptions, SessionProject } from '../projects/contracts.js';
 import type { createProjectConfigRuntime } from '../projects/project-config.js';
 import { assertTaskTextWithinLimits } from '../projects/task-text-limits.js';
 import type { createChatsScope } from './chats-scope.js';
@@ -28,6 +29,10 @@ export interface ScheduledTaskServiceDependencies {
   resolvePrimaryWorktreeRoot?: typeof resolveGitWorktreeRoot | null;
   readModelCatalog?: ((directory: string) => Promise<(ModelCatalogEntry | null | undefined)[]>) | null;
 }
+
+export type ScheduledTaskSaveHint = { origin?: 'user'; basedOn?: ScheduledTask; fromHub?: boolean; recheck?: () => Promise<void> };
+
+const savedSettings = (task: ScheduledTask) => ({ ...task, state: undefined, loopApproval: undefined });
 
 interface ModelCatalogEntry {
   providerID?: unknown;
@@ -188,14 +193,20 @@ export const createScheduledTaskService = (dependencies: ScheduledTaskServiceDep
     return { id, task };
   };
 
-  const setLoopEnabled = async (projectID: string | null, taskID: string | null, enabled: ScheduledTaskInput['enabled']) => {
+  const setLoopEnabled = async (projectID: string | null, taskID: string | null, enabled: ScheduledTaskInput['enabled'], assertMayWrite?: (loopFile: string) => Promise<void>) => {
     if (!isBoolean(enabled)) {
       throw new OpenChamberControlError('enabled must be a boolean', 400);
     }
     const { id, task } = await findLoopTask(projectID, taskID);
+    const definition = enabled ? parseLoopDefinition(task.loopFile) : null;
+    if (definition) await assertNamedModelKnown(id, { execution: definition.execution });
+    const checked = definition && loopFingerprint(definition);
     await withLoopFileWriteLock(task.loopFile, async () => {
-      const definition = enabled ? parseLoopDefinition(task.loopFile) : null;
-      if (definition) await assertNamedModelKnown(id, { execution: definition.execution });
+      await assertMayWrite?.(task.loopFile);
+      const current = enabled ? parseLoopDefinition(task.loopFile) : null;
+      if ((current && loopFingerprint(current)) !== checked) {
+        throw new OpenChamberControlError(`"${task.name}" changed while it was being turned on. Try again.`, 409);
+      }
       try {
         if (!setLoopFileEnabled(task.loopFile, enabled)) {
           throw new OpenChamberControlError('Loop file must be valid before changing its enabled state', 400);
@@ -205,7 +216,7 @@ export const createScheduledTaskService = (dependencies: ScheduledTaskServiceDep
         const message = error instanceof Error ? error.message : 'Failed to update loop file';
         throw new OpenChamberControlError(message, 500);
       }
-      await projectConfigRuntime.setLoopApproval(id, task.loopFile, definition ? loopFingerprint(definition) : null);
+      await projectConfigRuntime.setLoopApproval(id, task.loopFile, checked);
     });
     const tasks = await scheduledTasksRuntime.syncProject(id);
     return tasks.find((entry) => entry.id === taskID) || null;
@@ -222,7 +233,13 @@ export const createScheduledTaskService = (dependencies: ScheduledTaskServiceDep
     return scheduledTasksRuntime.syncProject(id);
   };
 
-  const upsert = async (projectID: string | null, taskInput: ScheduledTaskInput | null | undefined, hint?: { origin: 'user' }) => {
+  const assertHubStillAllowed = async (hint: ScheduledTaskSaveHint, readTask: () => ScheduledTask | null | Promise<ScheduledTask | null>) => {
+    await hint.recheck?.();
+    const existing = await readTask();
+    if (hint.fromHub && existing && !projectConfigRuntime.ownsScheduledTask(existing)) throw new OpenChamberControlError('This task belongs to another machine', 409);
+  };
+
+  const upsert = async (projectID: string | null, taskInput: ScheduledTaskInput | null | undefined, hint?: ScheduledTaskSaveHint) => {
     const { id } = await findProjectByID(projectID);
     if (!isTaskInput(taskInput)) {
       throw new OpenChamberControlError('task payload is required', 400);
@@ -239,9 +256,22 @@ export const createScheduledTaskService = (dependencies: ScheduledTaskServiceDep
       targetDirectory = (await scheduledTasksRuntime.validateTarget(id, taskInput.targetSessionId)).directory;
     }
     await assertNamedModelKnown(id, taskInput, previous, targetDirectory);
+    const guard = hint?.basedOn || hint?.recheck ? async (existing: ScheduledTask | null) => {
+      await assertHubStillAllowed(hint, () => existing);
+      const { basedOn } = hint;
+      if (!basedOn) return;
+      if (!existing) throw new OpenChamberControlError(`Scheduled task not found: ${basedOn.id}`, 404);
+      if (!isDeepStrictEqual(savedSettings(existing), savedSettings(basedOn))) {
+        throw new OpenChamberControlError(`"${basedOn.name}" changed while this save was checked. Read the task again and retry.`, 409);
+      }
+    } : undefined;
+    const writeOptions: ScheduledTaskWriteOptions = {};
+    if (hint?.origin) writeOptions.origin = hint.origin;
+    if (guard) writeOptions.guard = guard;
     try {
-      upserted = await projectConfigRuntime.upsertScheduledTask(id, taskInput, ...hint ? [hint] : []);
+      upserted = await projectConfigRuntime.upsertScheduledTask(id, taskInput, ...hint ? [writeOptions] : []);
     } catch (error) {
+      if (error instanceof OpenChamberControlError) throw error;
       const message = error instanceof Error ? error.message : 'Failed to save scheduled task';
       const invalid = message.toLowerCase().includes('required') || message.toLowerCase().includes('invalid');
       throw new OpenChamberControlError(message, invalid ? 400 : 500);
@@ -258,31 +288,62 @@ export const createScheduledTaskService = (dependencies: ScheduledTaskServiceDep
     };
   };
 
-  const remove = async (projectID: string | null, taskID: string | null, hint?: { origin: 'user' }) => {
+  const assertNotLoopManaged = async (task: ScheduledTask | null) => {
+    if (!task?.loopFile) return;
+    await directoryReachability.assertReachable(path.dirname(task.loopFile));
+    if (!fs.existsSync(task.loopFile)) return;
+    throw new OpenChamberControlError(
+      'Loop task is managed by its .agents/loops markdown file; delete the file to remove the task',
+      400,
+    );
+  };
+
+  const remove = async (projectID: string | null, taskID: string | null, hint?: ScheduledTaskSaveHint) => {
     const { id } = await findProjectByID(projectID);
     const normalizedTaskID = asNonEmptyString(taskID);
     if (!normalizedTaskID) throw new OpenChamberControlError('taskId is required', 400);
     const current = await projectConfigRuntime.listScheduledTasks(id);
     const existing = current.find((task) => task.id === normalizedTaskID) || null;
-    if (existing?.loopFile) await directoryReachability.assertReachable(path.dirname(existing.loopFile));
-    if (existing?.loopFile && fs.existsSync(existing.loopFile)) {
-      throw new OpenChamberControlError(
-        'Loop task is managed by its .agents/loops markdown file; delete the file to remove the task',
-        400,
-      );
-    }
-    const result = await projectConfigRuntime.deleteScheduledTask(id, normalizedTaskID, ...hint ? [hint] : []);
+    await assertNotLoopManaged(existing);
+    const options: ScheduledTaskWriteOptions = {
+      guard: async (stored) => {
+        if (hint?.recheck) await assertHubStillAllowed(hint, () => stored);
+        await assertNotLoopManaged(stored);
+      },
+    };
+    if (hint?.origin) options.origin = hint.origin;
+    const result = await projectConfigRuntime.deleteScheduledTask(id, normalizedTaskID, options);
     if (!result.deleted) throw new OpenChamberControlError('Task not found', 404);
     await scheduledTasksRuntime.cancelWaitingPrompt?.(id, normalizedTaskID);
     await scheduledTasksRuntime.syncProject(id);
     return projectConfigRuntime.listScheduledTasks(id);
   };
 
-  const run = async (projectID: string | null, taskID: string | null) => {
+  const run = async (projectID: string | null, taskID: string | null, hint?: ScheduledTaskSaveHint) => {
     const { id } = await findProjectByID(projectID);
     const normalizedTaskID = asNonEmptyString(taskID);
     if (!normalizedTaskID) throw new OpenChamberControlError('taskId is required', 400);
-    const result = await scheduledTasksRuntime.runNow(id, normalizedTaskID);
+    let refusal: { cause: unknown } | null = null;
+    const mayStart = async () => {
+      try {
+        await assertHubStillAllowed(hint ?? {}, async () => {
+          const stored = (await projectConfigRuntime.listScheduledTasks(id)).find((task) => task.id === normalizedTaskID);
+          if (!stored) throw new OpenChamberControlError('Task not found or disabled', 404);
+          return stored;
+        });
+        return true;
+      } catch (cause) {
+        refusal = { cause };
+        return false;
+      }
+    };
+    const assertNotRefused = () => {
+      if (refusal) throw refusal.cause;
+    };
+    if (hint?.recheck) await mayStart();
+    assertNotRefused();
+    const result = await scheduledTasksRuntime.runNow(id, normalizedTaskID, ...hint?.recheck ? [mayStart] : []);
+    assertNotRefused();
     if (result.running || result.queued) {
       throw new OpenChamberControlError(result.error || 'Task already running', 409, { busy: result.queued ? 'queued' : 'running' });
     }
@@ -302,22 +363,30 @@ export const createScheduledTaskService = (dependencies: ScheduledTaskServiceDep
     return response;
   };
 
-  const setEnabled = async (projectID: string | null, taskID: string | null, enabled: boolean) => {
+  const setEnabled = async (projectID: string | null, taskID: string | null, enabled: boolean, caller: { fromHub?: boolean; recheck?: () => Promise<void> } = {}) => {
     const project = await findProjectByID(projectID);
     const tasks = await scheduledTasksRuntime.syncProject(project.id);
     const task = tasks.find((entry) => entry?.id === taskID);
     if (!task) throw new OpenChamberControlError('Task not found', 404);
     if (!task.loopFile) {
-      const result = await upsert(project.id, { ...task, enabled });
+      const result = await upsert(project.id, { ...task, state: undefined, enabled }, { basedOn: task, ...caller });
       return result.task;
     }
     if (enabled === task.enabled) return task;
     await directoryReachability.assertReachable(path.dirname(task.loopFile));
     if (enabled) await directoryReachability.assertReachable(project.path);
-    if (enabled && isRepositoryLoop(project.path, task.loopFile)) {
-      throw new OpenChamberControlError(`"${task.name}" comes from this repository. Enable it in Scheduled tasks.`, 409);
-    }
-    return setLoopEnabled(project.id, task.id, enabled);
+    const assertMayWrite = async (loopFile: string) => {
+      await caller.recheck?.();
+      if (!enabled) return;
+      if (isRepositoryLoop(project.path, loopFile)) {
+        throw new OpenChamberControlError(`"${task.name}" comes from this repository. Enable it in Scheduled tasks.`, 409);
+      }
+      if (caller.fromHub && personalLoopNeedsApproval(loopFile)) {
+        throw new OpenChamberControlError(`"${task.name}" came from another device and needs this machine's approval. Enable it in Scheduled tasks on this machine.`, 409, { code: 'approve_on_machine' });
+      }
+    };
+    await assertMayWrite(task.loopFile);
+    return setLoopEnabled(project.id, task.id, enabled, assertMayWrite);
   };
 
   const status = async () => {
@@ -346,6 +415,21 @@ export const createScheduledTaskService = (dependencies: ScheduledTaskServiceDep
     };
   };
 
+  const counts = async (): Promise<Record<string, number>> => {
+    const ids = (await listProjects()).map((project) => project.id);
+    if (chatsScope) ids.push(chatsScope.id);
+    const entries = await Promise.all(ids.map(async (id): Promise<[string, number][]> => {
+      try {
+        const tasks = await projectConfigRuntime.listScheduledTasks(id);
+        return [[chatsScope ? chatsScope.toPublicID(id) : id, tasks.length]];
+      } catch (error) {
+        console.warn('[ScheduledTasks] failed to count tasks of a project:', error);
+        return [];
+      }
+    }));
+    return Object.fromEntries(entries.flat());
+  };
+
   return {
     assertPeerAccess,
     listProjects,
@@ -359,5 +443,6 @@ export const createScheduledTaskService = (dependencies: ScheduledTaskServiceDep
     setLoopEnabled,
     removeLoopFile,
     status,
+    counts,
   };
 };

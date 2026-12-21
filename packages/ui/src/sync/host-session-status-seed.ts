@@ -5,11 +5,11 @@ import { getRuntimeKey } from '@/lib/runtime-switch';
 import { getAllSyncSessionMap } from './sync-refs';
 import { traitsOf } from '@/lib/locations/traits';
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
-import { applyGlobalSessionStatusEvents, hasBackgroundWork, useGlobalSessionStatusStore, watchGlobalSessionStatusWrites } from './global-session-status';
+import { applyGlobalSessionStatusEvents, hasRunningBackgroundWork, useGlobalSessionStatusStore, watchGlobalSessionStatusWrites } from './global-session-status';
 import { readHostBlockingRequestsSnapshot, type HostBlockingSnapshotScope } from './global-blocking-requests';
 import { applyHostTurnStarts, needsHostTurnStarts } from './session-activity-timing';
 import { seedSessionContextFromHost, sessionContextRevision } from './session-live-work';
-
+import { getIndexedChildDirectory, onceChildLinksLoad } from './session-children-window';
 
 export const HOST_STATUS_SEED_MAX_AGE_MS = 30 * 60_000;
 
@@ -52,7 +52,7 @@ export const buildHostTurnStarts = (
 };
 
 const isHeldHere = (sessionId: string, activeSessionIds: ReadonlySet<string>): boolean => (
-  !activeSessionIds.has(sessionId) && hasBackgroundWork(sessionId, activeSessionIds)
+  !activeSessionIds.has(sessionId) && hasRunningBackgroundWork(sessionId, activeSessionIds)
 );
 
 let inFlight: { runtimeKey: string; promise: Promise<void>; scoped: boolean; readAgain: HostBlockingSnapshotScope | null } | null = null;
@@ -184,6 +184,18 @@ export const createBootStatusSeed = (now = Date.now, elapsed = () => performance
   };
 };
 
+let cancelIndexRetry: (() => void) | null = null;
+
+const resolvePendingDirectory = (sessionId: string): string | null => {
+  const session = useGlobalSessionsStore.getState().entityById.get(sessionId);
+  if (session) return resolveGlobalSessionDirectory(session);
+  const indexed = getIndexedChildDirectory(sessionId);
+  if (indexed) return indexed;
+  cancelIndexRetry?.();
+  cancelIndexRetry = onceChildLinksLoad(() => { void reseedGlobalSessionStatusFromHost().catch(() => undefined); });
+  return null;
+};
+
 export const seedGlobalSessionStatusFromHost = (read = readHostSnapshot, scope?: HostBlockingSnapshotScope): Promise<void> => {
   const runtimeKey = getRuntimeKey();
   if (inFlight?.runtimeKey === runtimeKey) {
@@ -199,10 +211,7 @@ export const seedGlobalSessionStatusFromHost = (read = readHostSnapshot, scope?:
     const snapshot = await readHostBlockingRequestsSnapshot(async () => {
       const response = await read(scope?.all === false ? scope.machines : undefined);
       return getRuntimeKey() === runtimeKey ? response : null;
-    }, (sessionId) => {
-      const session = useGlobalSessionsStore.getState().entityById.get(sessionId);
-      return session ? resolveGlobalSessionDirectory(session) : null;
-    }, scope);
+    }, resolvePendingDirectory, scope);
     if (!snapshot || getRuntimeKey() !== runtimeKey) return;
     const answeredAt = Date.now();
     const status = useGlobalSessionStatusStore.getState();

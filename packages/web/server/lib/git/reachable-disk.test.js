@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { directoryReachability } from '../directory-reachability/index.js';
 import { assertRepositoryReachable } from './reachable-disk.js';
-import { canonicalizeWorktreeState, getWorktrees, isGitRepository } from './service.js';
+import { canonicalizeWorktreeState, getWorktrees, isGitRepository, runGitCommand } from './service.js';
 
 const OFFLINE = path.resolve('/offline');
 let root;
@@ -95,4 +95,27 @@ it.skipIf(process.platform === 'win32')('reports a folder with an ordinary HEAD 
 it('still reports a plain folder as no repository', async () => {
   await expect(isGitRepository(root)).resolves.toBe(false);
   await expect(isGitRepository(root, { failOnGitError: true })).resolves.toBe(false);
+});
+
+it.runIf(process.platform !== 'win32')('counts the environment setup against a Git timeout and starts no Git once it is spent', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-git-slow-setup-'));
+  try {
+    fs.mkdirSync(path.join(root, 'bin'));
+    fs.writeFileSync(path.join(root, 'bin/gpgconf'), '#!/bin/sh\nsleep 0.8\n', { mode: 0o755 });
+    const trace = path.join(root, 'trace');
+    vi.stubEnv('PATH', `${path.join(root, 'bin')}:${process.env.PATH}`);
+    vi.stubEnv('SSH_AUTH_SOCK', '');
+    vi.stubEnv('GIT_TRACE', trace);
+    vi.stubEnv('HOME', fs.mkdtempSync(path.join(root, 'home-')));
+    expect(await runGitCommand(root, ['--version'], { timeoutMs: 100 })).toMatchObject({ success: false, timedOut: true });
+    expect(fs.existsSync(trace)).toBe(false);
+    vi.stubEnv('HOME', fs.mkdtempSync(path.join(root, 'home-')));
+    const started = Date.now();
+    expect(await runGitCommand(root, ['-c', 'alias.oc-wait=!sleep 5', 'oc-wait'], { timeoutMs: 1500 })).toMatchObject({ success: false, timedOut: true });
+    expect(fs.existsSync(trace)).toBe(true);
+    expect(Date.now() - started).toBeLessThan(2000);
+  } finally {
+    vi.unstubAllEnvs();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

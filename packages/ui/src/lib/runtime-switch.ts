@@ -1,9 +1,10 @@
-import { refreshRuntimeUrlAuthToken, setRuntimeAuthEndpoint } from '@/lib/runtime-auth';
+import { readInjectedRuntimeApiBaseUrl, refreshRuntimeUrlAuthToken, setRuntimeAuthEndpoint } from '@/lib/runtime-auth';
 import { configureRuntimeUrlResolver } from '@/lib/runtime-url';
 import { isVSCodeBootstrapPresent } from '@/lib/vscodeBootstrap';
 import {
   activateRelayTunnel,
   deactivateRelayTunnel,
+  isRelayModeActive,
   type RelayRuntimeDescriptor,
 } from '@/lib/relay/runtime-tunnel';
 
@@ -60,11 +61,7 @@ export const isTransientRuntimeKey = (runtimeKey: string): boolean =>
   || runtimeKey === MOBILE_DISCONNECTED_RUNTIME_KEY
   || (runtimeKey === UNINITIALIZED_RUNTIME_KEY && !isVSCodeBootstrapPresent());
 
-const readInjectedApiBaseUrl = (): string => {
-  if (typeof window === 'undefined') return '';
-  const injected = (window as typeof window & { __OPENCHAMBER_API_BASE_URL__?: string }).__OPENCHAMBER_API_BASE_URL__;
-  return typeof injected === 'string' ? injected.trim() : '';
-};
+const readInjectedApiBaseUrl = (): string => readInjectedRuntimeApiBaseUrl();
 
 const readInjectedLocalOrigin = (): string => {
   if (typeof window === 'undefined') return '';
@@ -81,7 +78,7 @@ const sameOrigin = (left: string, right: string): boolean => {
   }
 };
 
-export const getRuntimeApiBaseUrl = (): string => activeApiBaseUrl || readInjectedApiBaseUrl();
+export const getRuntimeApiBaseUrl = (): string => (activeApiBaseUrl || activeRuntimeKey ? activeApiBaseUrl : readInjectedApiBaseUrl());
 
 export const isSshForwardedRuntime = (): boolean => {
   if (activeSshForwarded !== null) return activeSshForwarded;
@@ -137,29 +134,31 @@ export const initializeRuntimeEndpoint = (options: { apiBaseUrl?: string | null;
     return;
   }
 
-  const apiBaseUrl = options.apiBaseUrl?.trim() || readInjectedApiBaseUrl();
+  const explicitRuntimeKey = options.runtimeKey?.trim() || '';
+  const hasExplicitEmptyBase = options.apiBaseUrl === '' && Boolean(explicitRuntimeKey);
+  const apiBaseUrl = hasExplicitEmptyBase ? '' : (options.apiBaseUrl?.trim() || readInjectedApiBaseUrl());
   const pageOrigin = globalThis.window?.location?.origin ?? '';
   const sameOriginBaseUrl = /^https?:\/\//.test(pageOrigin) ? pageOrigin : '';
-  if (!apiBaseUrl && !sameOriginBaseUrl) {
+  if (!apiBaseUrl && !sameOriginBaseUrl && !explicitRuntimeKey) {
     return;
   }
 
   const localOrigin = readInjectedLocalOrigin();
   const isLocal = localOrigin && (!apiBaseUrl || sameOrigin(apiBaseUrl, localOrigin));
   activeApiBaseUrl = apiBaseUrl;
-  activeRuntimeKey = options.runtimeKey?.trim() || (isLocal ? 'local' : normalizeRuntimeUrlKey(apiBaseUrl || sameOriginBaseUrl));
+  activeRuntimeKey = explicitRuntimeKey || (isLocal ? 'local' : normalizeRuntimeUrlKey(apiBaseUrl || sameOriginBaseUrl));
 };
 
-export const switchRuntimeEndpoint = (options: { apiBaseUrl: string; clientToken?: string | null; runtimeKey?: string | null; requestHeaders?: Record<string, string> | null; relay?: RelayRuntimeDescriptor | null; sshForwarded?: boolean }): void => {
+export const switchRuntimeEndpoint = (options: { apiBaseUrl: string; clientToken?: string | null; runtimeKey?: string | null; requestHeaders?: Record<string, string> | null; relay?: RelayRuntimeDescriptor | null; keepRelay?: boolean; sshForwarded?: boolean }): void => {
   const apiBaseUrl = options.apiBaseUrl.trim();
   const previousApiBaseUrl = getRuntimeApiBaseUrl();
   const previousRuntimeKey = getRuntimeKey();
   const runtimeKey = options.runtimeKey?.trim() || normalizeRuntimeUrlKey(apiBaseUrl);
   const runtimeChanged = runtimeKey !== previousRuntimeKey;
-  const sshForwarded = options.sshForwarded ?? (
-    apiBaseUrl === previousApiBaseUrl && runtimeKey === previousRuntimeKey && isSshForwardedRuntime()
-  );
-  const detail = { apiBaseUrl, previousApiBaseUrl, runtimeKey, previousRuntimeKey, privateRelay: Boolean(options.relay) };
+  const sameEndpoint = apiBaseUrl === previousApiBaseUrl && runtimeKey === previousRuntimeKey;
+  const sshForwarded = options.sshForwarded ?? (sameEndpoint && isSshForwardedRuntime());
+  const keepRelay = options.keepRelay === true && !options.relay && sameEndpoint && isRelayModeActive();
+  const detail = { apiBaseUrl, previousApiBaseUrl, runtimeKey, previousRuntimeKey, privateRelay: Boolean(options.relay) || keepRelay };
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent<RuntimeEndpointChangedDetail>(RUNTIME_ENDPOINT_WILL_CHANGE_EVENT, { detail }));
   }
@@ -178,15 +177,17 @@ export const switchRuntimeEndpoint = (options: { apiBaseUrl: string; clientToken
     setWindowRuntimeValue(runtimeWindow, '__OPENCHAMBER_RUNTIME_HEADERS__', options.requestHeaders || undefined);
   }
   configureRuntimeUrlResolver({ apiBaseUrl, realtimeBaseUrl: apiBaseUrl });
+  const relayPending = !options.relay && !keepRelay && !apiBaseUrl && runtimeKey.startsWith('host:');
   setRuntimeAuthEndpoint({
     apiBaseUrl,
     clientToken: options.clientToken,
     requestHeaders: options.requestHeaders,
     runtimeChanged,
+    relayPending,
   });
   if (options.relay) {
     activateRelayTunnel(options.relay);
-  } else {
+  } else if (!keepRelay) {
     deactivateRelayTunnel();
   }
   void refreshRuntimeUrlAuthToken().catch(() => {});

@@ -4,7 +4,7 @@ import type { SessionClient } from '../openchamber-sessions/opencode-client-cont
 import { isString } from '../shared/guards.js';
 import { createWatchRuntime } from './runtime.js';
 
-type Options = Pick<Parameters<typeof createWatchRuntime>[0], 'dataDir' | 'archiveState' | 'recordReport'> & {
+type Options = Pick<Parameters<typeof createWatchRuntime>[0], 'dataDir' | 'archiveState' | 'recordReport' | 'lead' | 'readTeam'> & {
   readSettings: UsageReadDependencies['readSettings'];
   client: () => SessionClient;
   broadcast: (event: { type: 'openchamber:watch-changed'; properties: { sessionId: string } }) => void;

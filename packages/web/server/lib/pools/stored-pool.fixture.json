@@ -1,0 +1,28 @@
+{
+  "pools": [
+    {
+      "id": "pool_5c01a923-6ec4-4d9e-a764-27dd17bf6b50",
+      "owner": "ses_owner",
+      "active": 1,
+      "body": "{\"approvedModels\":[\"provider/approved\"],\"roles\":[{\"name\":\"discover\",\"model\":\"provider/approved\"},{\"name\":\"execute\",\"model\":\"provider/approved\"},{\"name\":\"verify\",\"model\":\"provider/approved\"},{\"name\":\"integrate\",\"model\":\"provider/approved\"}],\"limit\":2,\"version\":1,\"poolId\":\"pool_5c01a923-6ec4-4d9e-a764-27dd17bf6b50\",\"owner\":\"ses_owner\",\"directory\":\"/repo\",\"goal\":\"Ship the release\",\"state\":\"running\",\"revision\":2,\"tasks\":[{\"key\":\"signing\",\"brief\":\"Check the signing key\",\"role\":\"execute\",\"dependsOn\":[],\"resources\":[],\"state\":\"blocked\",\"question\":\"Which key signs it?\",\"summary\":\"Unclear\",\"evidence\":[],\"machine\":null,\"sessionId\":\"ses_asked\",\"model\":\"provider/approved\",\"attempts\":1,\"queuedAt\":1797732329906,\"startedAt\":1797732329906,\"finishedAt\":1797732329907,\"spent\":{\"tokens\":0,\"cost\":0,\"missing\":true}},{\"key\":\"build\",\"brief\":\"Build the app\",\"role\":\"execute\",\"dependsOn\":[],\"resources\":[\"checkout\"],\"state\":\"running\",\"attempt\":{\"fence\":\"e599f8ff-557e-442b-82f2-3379fa4e9af7\",\"profile\":{\"name\":\"execute\",\"model\":\"provider/approved\"},\"prompt\":\"You are a worker in a pool. Complete only the assignment below. Nobody answers in this session. Do not start sessions, pools or workflows.\\nWhile your own background command runs you may end a turn in plain text; its result wakes you. The JSON report ends the task.\\nEnd the task with ONLY a JSON object: {\\\"summary\\\":\\\"what you found or did\\\",\\\"evidence\\\":[\\\"verified result or artifact\\\"],\\\"knowledge\\\":[\\\"fact to share\\\"],\\\"tasks\\\":[{\\\"key\\\":\\\"unique-id\\\",\\\"role\\\":\\\"execute\\\",\\\"brief\\\":\\\"work\\\",\\\"dependsOn\\\":[],\\\"resources\\\":[]}]}\\nOmit unused arrays. To ask for help include \\\"question\\\":\\\"...\\\" and optionally \\\"target\\\":\\\"role-name\\\" (default owner). Use task keys as dependencies and identical resource names for exclusive access. Do not repeat tasks already known.\\nGoal: Ship the release\\nRole: execute. \\nAvailable roles: discover, execute, verify, integrate. Existing keys: signing, build, verify\\nTask build: Build the app\\nAcceptance: Report evidence of your result.\\nOwner answer: \\nInputs: []\\nShared facts: {\\\"facts\\\":[{\\\"source\\\":\\\"signing\\\",\\\"text\\\":\\\"The certificate expires in March\\\",\\\"sessionId\\\":\\\"ses_asked\\\",\\\"attempt\\\":1,\\\"id\\\":1}],\\\"newest\\\":1,\\\"omitted\\\":0}\\nDuring this task use openchamber pool.knowledge with poolId \\\"pool_5c01a923-6ec4-4d9e-a764-27dd17bf6b50\\\" and pool:{knowledge?:[\\\"fact\\\"],query?,after?,limit?}. Read omitted facts from after:0 or updates from after:1. When hasMore use the returned after. No wake is sent.\",\"sessionId\":\"ses_worker\",\"admitted\":true,\"claimedAt\":1797732329918},\"attempts\":1,\"queuedAt\":1797732329906,\"startedAt\":1797732329918},{\"key\":\"verify\",\"brief\":\"Verify the build\",\"role\":\"execute\",\"dependsOn\":[\"build\"],\"resources\":[\"checkout\"],\"state\":\"queued\",\"attempts\":0,\"queuedAt\":1797732329906}],\"knowledge\":[],\"outbox\":[{\"id\":\"msg_2913269b3f2e0ojah7QIAQ8QET\",\"kind\":\"question\",\"key\":\"signing\",\"text\":\"Pool pool_5c01a923-6ec4-4d9e-a764-27dd17bf6b50, task signing: Which key signs it?\\nUse pool.answer with poolId and pool:{key,answer}.\"}]}",
+      "summary": "{\"poolId\":\"pool_5c01a923-6ec4-4d9e-a764-27dd17bf6b50\",\"goal\":\"Ship the release\",\"state\":\"running\",\"revision\":2,\"total\":3,\"done\":0,\"running\":1,\"blocked\":1,\"questions\":[{\"key\":\"signing\",\"question\":\"Which key signs it?\"}]}"
+    }
+  ],
+  "pool_facts": [
+    {
+      "pool": "pool_5c01a923-6ec4-4d9e-a764-27dd17bf6b50",
+      "seq": 1,
+      "body": "The certificate expires in March",
+      "author": "{\"source\":\"signing\",\"attempt\":1,\"sessionId\":\"ses_asked\"}",
+      "search": "signing\nthe certificate expires in march"
+    }
+  ],
+  "pool_schedule": [
+    {
+      "id": "pool_5c01a923-6ec4-4d9e-a764-27dd17bf6b50",
+      "revision": 2,
+      "plan": "{\"stopping\":false,\"delivery\":true,\"ready\":false,\"workers\":[{\"key\":\"build\",\"fence\":\"e599f8ff-557e-442b-82f2-3379fa4e9af7\",\"admitted\":true,\"sessionId\":\"ses_worker\",\"resources\":[\"checkout\"]}]}",
+      "queue": "[{\"key\":\"signing\",\"state\":\"blocked\",\"role\":\"execute\",\"brief\":\"Check the signing key\",\"question\":\"Which key signs it?\",\"waiting\":[],\"model\":\"provider/approved\",\"sessionId\":\"ses_asked\"},{\"key\":\"build\",\"state\":\"running\",\"role\":\"execute\",\"brief\":\"Build the app\",\"waiting\":[],\"model\":\"provider/approved\",\"sessionId\":\"ses_worker\"},{\"key\":\"verify\",\"state\":\"queued\",\"role\":\"execute\",\"brief\":\"Verify the build\",\"waiting\":[\"build\"]}]"
+    }
+  ]
+}

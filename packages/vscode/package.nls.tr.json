@@ -1,5 +1,5 @@
 {
-  "extension.description": "OpenCode destekli AI kodlama asistanı",
+  "extension.description": "VS Code içinde bir kodlama ajanıyla çalışın veya farklı modellerin çözümlerini karşılaştırın. OpenCode gerektirir.",
   "views.chat.name": "Chat",
   "command.openSidebar.title": "Kenar çubuğunu aç",
   "command.focusChat.title": "Chat'e odaklan",

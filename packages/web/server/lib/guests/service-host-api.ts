@@ -13,6 +13,7 @@ import { guestIdOfServiceToken, readGuestServiceLocale } from './service.js';
 import type { GuestCapability } from '@openchamber/sdk';
 import { z } from 'zod';
 import type { GuestRecord } from './contracts.js';
+import { serviceSettingsOf } from './settings.js';
 import type { PluginSecretVault } from './plugin-secret-vault.js';
 import type { HostCallbackRoute } from './host-callback.js';
 import type { createOpenChamberControlService } from '../openchamber-control/service.js';
@@ -330,7 +331,10 @@ export const registerServiceHostApi = ({
   createServiceHostApi({
     ...options,
     listGuests: () => listInstalledGuests({ persistPath: extensionsPersistPath(dataDir) }),
-    readSettings: async (guest) => (await getGuestAuth(guest.id, guestAuthPersistPath(dataDir)))?.settings ?? {},
+    readSettings: async (guest) => {
+      const entry = await getGuestAuth(guest.id, guestAuthPersistPath(dataDir));
+      return serviceSettingsOf(entry, guest);
+    },
     opencodePluginOptions: createGuestPluginOptionsAccess(guestPluginOptionsPersistPath(dataDir), refreshManagedConfig, (guestId) => broadcast({ type: 'openchamber:guest-plugin-options-changed', properties: { guestId } }), { vault: options.pluginSecretVault, supportsSecrets }),
     emitToFrames: (guestId, topic, data) => broadcast({ type: 'openchamber:guest-service-event', properties: { guestId, topic, data } }),
     setConfigurationNote: (guestId, message) => {

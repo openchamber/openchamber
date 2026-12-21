@@ -18,6 +18,7 @@ export function useTurnChipNavigation(options: {
   rootDirectory: string | undefined;
   effectiveDirectory: string | undefined;
   rootIsGitRepo: boolean | null;
+  repositoriesPending: boolean;
   nestedRepos: NestedRepoDiscovery | undefined;
   repositoryOptions: readonly string[] | undefined;
   files: FilesAPI;
@@ -26,7 +27,7 @@ export function useTurnChipNavigation(options: {
 }) {
   const {
     visible, isTurnScope, currentSessionId, turnDiffSettled, lastTurnDiffs, rootDirectory, effectiveDirectory,
-    rootIsGitRepo, nestedRepos, repositoryOptions, files, git, reveal,
+    rootIsGitRepo, repositoriesPending, nestedRepos, repositoryOptions, files, git, reveal,
   } = options;
   const pendingTurnDiffFile = useUIStore((state) => state.pendingTurnDiffFile);
   const [gate] = React.useState(createLatestRequestGate);
@@ -37,7 +38,9 @@ export function useTurnChipNavigation(options: {
     ...(rootIsGitRepo && rootDirectory ? [rootDirectory] : []),
     ...repositories,
   ]) : null;
-  const canOpenInProject = Array.isArray(nestedRepos) && isFilePathWithinDirectory(file, rootDirectory);
+  const inProject = isFilePathWithinDirectory(file, rootDirectory);
+  const canOpenInProject = Array.isArray(nestedRepos) && inProject;
+  const awaitsRepositories = repositoriesPending && inProject;
 
   React.useLayoutEffect(() => {
     if (!pendingTurnDiffFile || !visible || !isTurnScope) return;
@@ -57,6 +60,7 @@ export function useTurnChipNavigation(options: {
       reveal(listed);
       return;
     }
+    if (awaitsRepositories) return;
     if (rootDirectory && outsideRepositories) {
       void openChangedFileWithoutRepository(file, rootDirectory, files, isCurrent).then((opened) => {
         if (stillPending() && (opened || isLatest())) ui.setPendingTurnDiffFile(null);
@@ -97,5 +101,5 @@ export function useTurnChipNavigation(options: {
       else if (stillPending()) ui.setPendingTurnDiffFile(null);
     }, () => showWorkingChanges());
     return gate.cancel;
-  }, [canOpenInProject, currentSessionId, effectiveDirectory, file, files, gate, git, isTurnScope, lastTurnDiffs, outsideRepositories, pendingTurnDiffFile, repository, reveal, rootDirectory, turnDiffSettled, visible]);
+  }, [awaitsRepositories, canOpenInProject, currentSessionId, effectiveDirectory, file, files, gate, git, isTurnScope, lastTurnDiffs, outsideRepositories, pendingTurnDiffFile, repository, reveal, rootDirectory, turnDiffSettled, visible]);
 }

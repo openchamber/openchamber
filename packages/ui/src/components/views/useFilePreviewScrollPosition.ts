@@ -28,7 +28,7 @@ const topBlock = (scroller: HTMLElement, scrollerTop: number): PreviewScrollPosi
 const positions = new Map<string, PreviewScrollPosition>();
 const MAX_POSITIONS = 100;
 
-export function useFilePreviewScrollPosition(positionKey: string | null) {
+export function useFilePreviewScrollPosition(positionKey: string | null, layoutReady?: boolean) {
   const [scroller, setScroller] = useState<HTMLElement | null>(null);
   const restoreRef = useRef<(() => void) | null>(null);
   const rememberRef = useRef<(() => void) | null>(null);
@@ -50,7 +50,7 @@ export function useFilePreviewScrollPosition(positionKey: string | null) {
   }, [positionKey]);
 
   useLayoutEffect(() => {
-    if (!scroller || !positionKey) return;
+    if (!scroller || !positionKey || layoutReady === false) return;
 
     const target: PreviewScrollPosition = positions.get(positionKey) ?? { top: 0, left: 0 };
     let pending = true;
@@ -70,8 +70,8 @@ export function useFilePreviewScrollPosition(positionKey: string | null) {
       releaseBlock = block ? holdMarkdownBlocks(block, { block }) : null;
     };
     const stopObserving = () => {
-      resizeObserver.disconnect();
-      mutationObserver.disconnect();
+      resizeObserver?.disconnect();
+      mutationObserver?.disconnect();
       if (blockFrame !== null) cancelAnimationFrame(blockFrame);
       blockFrame = null;
       holdBlock(null);
@@ -96,7 +96,7 @@ export function useFilePreviewScrollPosition(positionKey: string | null) {
       const moved = Math.abs(scroller.scrollTop - targetTop) >= 1;
       scroller.scrollTop = targetTop;
       scroller.scrollLeft = target.left;
-      if ((!target.line || lineElement) && (!target.block || blockElement) && Math.abs(scroller.scrollTop - targetTop) < 1 && Math.abs(scroller.scrollLeft - target.left) < 1) {
+      if (layoutReady || ((!target.line || lineElement) && (!target.block || blockElement) && Math.abs(scroller.scrollTop - targetTop) < 1 && Math.abs(scroller.scrollLeft - target.left) < 1)) {
         if (inFrame) blockSteadyFrames = moved ? 0 : blockSteadyFrames + 1;
         if (blockElement && blockSteadyFrames < 2) {
           blockFrame ??= requestAnimationFrame(() => {
@@ -109,15 +109,17 @@ export function useFilePreviewScrollPosition(positionKey: string | null) {
         stopObserving();
       }
     };
-    const resizeObserver = new ResizeObserver(() => restorePosition());
-    const mutationObserver = new MutationObserver(() => {
+    const resizeObserver = layoutReady ? null : new ResizeObserver(() => restorePosition());
+    const mutationObserver = resizeObserver && new MutationObserver(() => {
       if (!pending) return;
       for (const child of scroller.children) resizeObserver.observe(child);
       restorePosition();
     });
-    resizeObserver.observe(scroller);
-    for (const child of scroller.children) resizeObserver.observe(child);
-    mutationObserver.observe(scroller, { childList: true, subtree: true });
+    if (resizeObserver && mutationObserver) {
+      resizeObserver.observe(scroller);
+      for (const child of scroller.children) resizeObserver.observe(child);
+      mutationObserver.observe(scroller, { childList: true, subtree: true });
+    }
 
     const rememberPosition = () => {
       if (pending) return;
@@ -148,6 +150,7 @@ export function useFilePreviewScrollPosition(positionKey: string | null) {
     restoreRef.current = restorePosition;
     rememberRef.current = rememberPosition;
     restorePosition();
+    if (layoutReady) rememberPosition();
     scroller.addEventListener('scroll', rememberPosition, { passive: true });
     scroller.addEventListener('wheel', cancelRestoration, { passive: true });
     scroller.addEventListener('touchstart', cancelRestoration, { passive: true });
@@ -165,7 +168,7 @@ export function useFilePreviewScrollPosition(positionKey: string | null) {
       scroller.removeEventListener('pointerdown', cancelRestoration);
       scroller.removeEventListener('keydown', cancelRestoration);
     };
-  }, [positionKey, scroller]);
+  }, [positionKey, scroller, layoutReady]);
 
   return { setScroller, restore };
 }

@@ -1029,7 +1029,7 @@ describe('ChildStoreManager persisted session seed', () => {
   test('a new store seeds from the cache only where the owner allows it', () => {
     seedCache('/workspace');
     seedCache(spaceDirectory);
-    const manager = new ChildStoreManager({ seedsSessions: (directory) => !directory.startsWith('/spaces/') });
+    const manager = new ChildStoreManager({ seedSessions: (sessions, directory) => directory.startsWith('/spaces/') ? [] : sessions });
     // Before `configure` as well: a consumer's store made during the first render is gated too.
     expect(manager.ensureChild('/workspace', { bootstrap: false }).getState().session.map((entry) => entry.id)).toEqual(['ses_10']);
     const space = manager.ensureChild(spaceDirectory, { bootstrap: false }).getState();

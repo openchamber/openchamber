@@ -18,6 +18,8 @@ import type { PreferenceReadResult, SettingsSurface } from './settings-files.js'
 import { directoryReachability } from '../directory-reachability/index.js';
 import { createProjectValidation } from './project-validation.js';
 import { projectMembershipPaths, readProjectMembershipChanges } from './settings-projects.js';
+import { markChangesViewPick } from './settings-changes-view.js';
+import { migrateSettingsDocument, migrateSettingsRemoveApprovedDirectories } from './settings-document-migrations.js';
 import { createMigratedSettingsReader } from './settings-migrated-reader.js';
 import { isBoolean, isString } from '../shared/object-guards.js';
 import type fsModule from 'node:fs/promises';
@@ -112,7 +114,7 @@ const normalizeNotificationTemplates = (templates: SettingsDocument[string]) => 
   return { templates: next, changed };
 };
 
-export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
+export { readPersistedLocale } from './locale.js'; export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
   const {
     fsPromises,
     path,
@@ -926,24 +928,6 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
     return { settings: changed ? next : settings, changed };
   };
 
-  const migrateSettingsRemoveApprovedDirectories = (current: SettingsDocument) => {
-    const settings = current;
-    if (!Object.prototype.hasOwnProperty.call(settings, 'approvedDirectories')) {
-      return { settings, changed: false };
-    }
-    const next = { ...settings };
-    delete next.approvedDirectories;
-    return { settings: next, changed: true };
-  };
-
-  const migrateSettingsScheduleToolFromControl = (settings: SettingsDocument) => {
-    const chosen = settings.agentScheduleToolEnabled === true || settings.agentScheduleToolEnabled === false;
-    if (settings.agentControlToolEnabled !== false || chosen) {
-      return { settings, changed: false };
-    }
-    return { settings: { ...settings, agentScheduleToolEnabled: false }, changed: true };
-  };
-
   const readMigratedSettings = async ({ surface = null }: SettingsReadOptions = {}) => {
     await refreshCanonicalPaths(await readSettingsFromDisk({ surface }));
     const current = await readSettingsFromDisk({ surface });
@@ -954,12 +938,11 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
     const migration5 = await migrateSettingsFromLegacyNamedTunnelKeys(migration4.settings);
     const migration6 = normalizeSettingsPaths(migration5.settings);
     const migration7 = await migrateSettingsToDeterministicProjectIds(migration6.settings);
-    const migration8 = migrateSettingsRemoveApprovedDirectories(migration7.settings);
-    const migration9 = migrateSettingsScheduleToolFromControl(migration8.settings);
-    const migrated = migration1.changed || migration2.changed || migration3.changed || migration4.changed || migration5.changed || migration6.changed || migration7.changed || migration8.changed || migration9.changed;
+    const migration8 = migrateSettingsDocument(migration7.settings);
+    const migrated = migration1.changed || migration2.changed || migration3.changed || migration4.changed || migration5.changed || migration6.changed || migration7.changed || migration8.changed;
     const sourceUnreadable = settingsFileState.isUnreadable('settings') || settingsFileState.isUnreadable('preferences');
     const externalPending = settingsFileState.hasUnreportedChanges('settings') || settingsFileState.hasUnreportedChanges('preferences');
-    return { settings: migration9.settings, writable: migrated && !sourceUnreadable && !externalPending };
+    return { settings: migration8.settings, writable: migrated && !sourceUnreadable && !externalPending };
   };
 
   const applyRuntimeSettings = createRuntimeSettingsApplier({
@@ -978,7 +961,7 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
     const changes = resolveChanges(current);
     console.log('[persistSettings] Updating fields:', Object.keys(changes || {}).join(', ') || '(none)');
     const projectMembership = readProjectMembershipChanges(changes);
-    const sanitized = sanitizeSettingsUpdate(changes);
+    const sanitized = markChangesViewPick(sanitizeSettingsUpdate(changes));
     const refusedKeys: string[] = [];
     for (const key of Object.keys(sanitized)) {
       if (isDeviceSettingsKey(key)) {

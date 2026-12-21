@@ -7,7 +7,7 @@ export const meta = {
 // args: { prs?: number[], skip?: string[], include?: number[], date?: 'YYYY-MM-DD', reviewLimit?: number, models?: { sweep?, review?, report? } }
 // reviewLimit caps review agents running at once (default 6).
 // prs narrows the run to those PRs; skip leaves out PR numbers or author logins;
-// include puts PRs the maintainer picked in the review pool whatever their bucket;
+// include puts non-draft PRs the maintainer picked in the review pool;
 // sweep is a ready sweep answer, corrected by hand, that replaces the sweep agent.
 // Agree the models with the maintainer before the run.
 const REPO = 'openchamber/openchamber';
@@ -133,7 +133,7 @@ const sweep = args.sweep || await agent(`Run the mechanical sweep of the ${REPO}
 
 ${scopeLine}
 ${skip.length > 0 ? `Leave out, into "skipped" with a note, these PR numbers or author logins: ${skip.join(', ')}.` : ''}
-${include.length > 0 ? `The maintainer pulled these PRs into the review pool: ${include.map((number) => `#${number}`).join(', ')}. Each goes into groups whatever its author, labels or bucket, never into waiting or keptDrafts.` : ''}
+${include.length > 0 ? `Include these PRs in the review pool only if they are not drafts: ${include.map((number) => `#${number}`).join(', ')}. Draft status always wins.` : ''}
 
 This is read-only: gh and git reads, no comments, labels, closes, checkouts or edits. No subagents.
 
@@ -147,6 +147,8 @@ Fill the answer:
 - groups: every other PR, the review pool, split into review groups. Order the groups smallest diff first. Put related PRs (same area, a duplicate keeper with its context) in one group of at most 4, and give a large or contentious PR its own group. note names the shared area, and for each PR with human activity beyond the bots says "pickup mode: <what was asked or answered>".`, { label: 'Sweep the queue', phase: 'Sweep', model: models.sweep, schema: sweepSchema });
 
 if (!sweep) throw new Error('The sweep agent gave no answer; nothing to review.');
+const drafts = new Set([...sweep.keptDrafts, ...sweep.mechanicalCloses.filter(pr => pr.template === 'stale-draft')].map(pr => pr.number));
+sweep.groups = sweep.groups.map(group => ({ ...group, prs: group.prs.filter(n => !drafts.has(n)) })).filter(group => group.prs.length);
 const sortedPrs = new Set([
   ...[sweep.skipped, sweep.keptDrafts, sweep.waiting, sweep.mechanicalCloses].flat().map((pr) => pr.number),
   ...sweep.groups.flatMap((group) => group.prs),
@@ -194,7 +196,7 @@ const reviewGroup = async (group) => {
 
 // Reviews run no checks, so the cap guards quota and the machine's agent
 // count rather than build load; args.reviewLimit overrides the default 6.
-const reviewLimit = Number.isInteger(args.reviewLimit) && args.reviewLimit > 0 ? args.reviewLimit : 6;
+const reviewLimit = Number.isInteger(args.reviewLimit) && args.reviewLimit > 0 ? Math.min(args.reviewLimit, 6) : 6;
 const makeLimiter = (size) => {
   let active = 0;
   const waiting = [];

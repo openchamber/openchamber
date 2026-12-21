@@ -85,16 +85,70 @@ export const isLastVisibleMacWindow = (platform, window, windows, isBrowserPanel
     && !isBrowserPanelPopup(candidate) && !candidate.__ocContextWindowOwnerId).length <= 1
 );
 
+const httpAddress = (value) => {
+  const trimmed = readTrimmedString(value);
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? trimmed : '';
+  } catch {
+    return '';
+  }
+};
+
 export function resolveClosingRuntime(window, context) {
   const key = window.__ocRuntimeKey;
   const fallback = window.__ocRuntimeConfig;
   const host = resolveHostEntryForRuntimeKey(key, context);
   if (host) {
-    const relayHostId = host.relay && window.__ocPrivateRelay !== false ? host.id : '';
-    const apiBaseUrl = host.apiUrl || host.url;
+    const directUrl = httpAddress(host.apiUrl) || httpAddress(host.url);
+    const relayHostId = host.relay && (window.__ocPrivateRelay !== false || !directUrl) ? host.id : '';
+    const apiBaseUrl = relayHostId ? '' : directUrl;
     return { apiBaseUrl, clientToken: host.clientToken || '', requestHeaders: host.requestHeaders || {}, relayHostId, explicitRuntime: true };
   }
   return fallback;
+}
+
+const sameAddress = (left, right) => left?.replace(/\/+$/, '') === right?.replace(/\/+$/, '');
+
+const resolveWindowHostRuntime = (window, context) => {
+  const host = window?.__ocEffectiveRuntime ? resolveHostEntryForRuntimeKey(window.__ocRuntimeKey, context) : null;
+  if (!host) return null;
+  const directUrl = httpAddress(host.apiUrl) || httpAddress(host.url);
+  const relayHostId = host.relay ? host.id : '';
+  const apiBaseUrl = relayHostId ? '' : directUrl;
+  return { host, relayHostId, apiBaseUrl, runtimeKey: window.__ocRuntimeKey || '' };
+};
+
+const stayedOnCreationRuntime = (created, { relayHostId, apiBaseUrl, runtimeKey }) => {
+  const createdRuntimeKey = created?.runtimeKey || (created?.relayHostId ? `host:${created.relayHostId}` : 'local');
+  const sameKey = !runtimeKey || runtimeKey === createdRuntimeKey;
+  if (!sameKey) return false;
+  if (runtimeKey === 'local' && !created?.relayHostId && created?.apiBaseUrl === '') return true;
+  return relayHostId ? relayHostId === created?.relayHostId : !created?.relayHostId && sameAddress(apiBaseUrl, created?.apiBaseUrl);
+};
+
+export function bootRuntimeForWindow(window, context) {
+  const created = window?.__ocRuntimeConfig;
+  const resolved = resolveWindowHostRuntime(window, context);
+  if (!resolved) return created;
+  const { host, relayHostId, apiBaseUrl } = resolved;
+  if (stayedOnCreationRuntime(created, resolved)) {
+    return window.__ocRuntimeSwitched ? { ...created, explicitRuntime: true, runtimeKey: window.__ocRuntimeKey || created?.runtimeKey || '' } : created;
+  }
+  return {
+    apiBaseUrl,
+    clientToken: relayHostId ? '' : host.clientToken || '',
+    requestHeaders: relayHostId ? {} : host.requestHeaders || {},
+    relayHostId,
+    explicitRuntime: true,
+    runtimeKey: window.__ocRuntimeKey,
+  };
+}
+
+export function bootAddressForWindow(window, context, { apiBaseUrl }) {
+  const runtime = bootRuntimeForWindow(window, context);
+  return runtime?.relayHostId ? null : runtime?.apiBaseUrl || apiBaseUrl;
 }
 
 export function targetForWindowReopen(previous, context) {
@@ -136,6 +190,11 @@ export function updateWindowRuntime(window, args, context, notifications) {
   }
   window.__ocRuntimeKey = readTrimmedString(args.runtimeKey);
   window.__ocPrivateRelay = args.privateRelay === true;
-  window.__ocEffectiveRuntime = resolveClosingRuntime(window, context());
+  const resolvedContext = context();
+  window.__ocEffectiveRuntime = resolveClosingRuntime(window, resolvedContext);
+  const resolved = resolveWindowHostRuntime(window, resolvedContext);
+  if (resolved && !stayedOnCreationRuntime(window.__ocRuntimeConfig, resolved)) {
+    window.__ocRuntimeSwitched = true;
+  }
   notifications.start({ runtime: window.__ocEffectiveRuntime, runtimeKey: window.__ocRuntimeKey, storage: window.webContents.session, owner: window });
 }

@@ -1,6 +1,7 @@
-import { isString } from '../shared/guards.js';
+import { asNonEmptyString, isString } from '../shared/guards.js';
 import { getRepositoryRoot } from '../git/service.js';
 import { describeSmallModel, generateSmallModelText } from '../small-model/index.js';
+import { getTrustRefusal } from '../small-model/client.js';
 import { buildSchemaInstruction, fittingChars } from '../small-model/input-budget.js';
 import { buildDigest } from './digest.js';
 import { indexHunks } from './hunks.js';
@@ -73,6 +74,7 @@ interface GenerationFailure {
 interface FailureDetails {
   code?: string;
   model?: Model;
+  directory?: string;
   requiredChars?: GenerationFailure['requiredChars'];
   availableChars?: GenerationFailure['availableChars'];
   cause?: GenerationFailure['message'];
@@ -119,6 +121,10 @@ const fail = (message: GenerationFailure['message'], statusCode: number, extra: 
   if (isSymbolMessage(message)) throw new TypeError('Cannot convert a Symbol value to a string');
   return Object.assign(new Error(message === undefined ? undefined : String(message)), { statusCode, ...extra });
 };
+
+const refusedDirectory = (refusal: ReturnType<typeof getTrustRefusal>, directory: string) => (
+  refusal ? asNonEmptyString(refusal.directory) ?? directory : undefined
+);
 
 const jobs = new Map<string, { controller: AbortController; promise: ReturnType<typeof runGeneration>; stage: Stage }>();
 
@@ -309,14 +315,18 @@ export async function getWalkthrough({ directory, source: rawSource, model: expl
   const language = normalizeLanguage(rawLanguage);
 
   const pointer = readPointer(repoRoot, key, readContext);
-  const [built, model, instructions] = await Promise.all([
+  const [built, modelOutcome, instructions] = await Promise.all([
     loadCurrentDiff(directory, source, deps, readContext),
-    resolveModel(directory, explicitModel, providerID, modelID).catch(() => null),
+    resolveModel(directory, explicitModel, providerID, modelID)
+      .then((model) => ({ model }))
+      .catch((error) => ({ error })),
     readInstructions(directory, deps).catch(() => ''),
   ]);
+  const model = 'model' in modelOutcome ? modelOutcome.model : null;
+  const trustDirectory = 'model' in modelOutcome ? undefined : refusedDirectory(getTrustRefusal(modelOutcome.error), directory);
   const { files } = built;
   const hunkIndex = indexHunks(files);
-  const readiness = computeReadiness({ ...built, model, source, language, instructions });
+  const readiness = computeReadiness({ ...built, model, source, language, instructions, trustDirectory });
 
   const base = addReadContext({
     source,
@@ -363,8 +373,12 @@ export async function getWalkthrough({ directory, source: rawSource, model: expl
   };
 }
 
-function computeReadiness({ model, digest, files, fileCount, hunkCount, generatedFileCount, source, language, instructions }: BuiltDiff & { model: Model | null; source: WalkthroughSource; language: Language; instructions: string }) {
-  if (!model) return { ready: false, reason: 'no-model' };
+function computeReadiness({ model, digest, files, fileCount, hunkCount, generatedFileCount, source, language, instructions, trustDirectory }: BuiltDiff & { model: Model | null; source: WalkthroughSource; language: Language; instructions: string; trustDirectory?: string | undefined }) {
+  if (!model) {
+    return trustDirectory
+      ? { ready: false, reason: 'trust-required', directory: trustDirectory }
+      : { ready: false, reason: 'no-model' };
+  }
 
   if (hunkCount === 0) {
     const reason = files.length > 0 && generatedFileCount === files.length ? 'only-generated' : 'empty-diff';
@@ -407,6 +421,11 @@ export async function generateWalkthrough({ directory, source: rawSource, force 
 
   const controller = new AbortController();
   const promise = runGeneration({ directory, source, repoRoot, key, force, explicitModel, providerID, modelID, language, readContext, signal: controller.signal }, deps)
+    .catch((error) => {
+      const trustDirectory = refusedDirectory(getTrustRefusal(error), directory);
+      if (!trustDirectory) throw error;
+      throw fail(error.message, 403, { code: 'trust-required', directory: trustDirectory });
+    })
     .finally(() => {
       if (jobs.get(jobKey(repoRoot, key, readContext))?.controller === controller) {
         jobs.delete(jobKey(repoRoot, key, readContext));

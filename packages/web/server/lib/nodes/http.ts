@@ -5,7 +5,7 @@ import { NodeError, failureMessage } from './errors.js';
 import { registerNodeGuestRoutes } from './guests.js';
 import type { NodesHost } from './host.js';
 import { parseNodeKey } from './paths.js';
-import { PREVIEW_HOSTNAME } from './preview-listeners.js';
+import { PREVIEW_HOSTNAME } from './preview-host.js';
 import type { PreviewListeners } from './preview-listeners.js';
 import type { createDomainPreviews } from './preview-domain.js';
 import { NODE_ID } from './registry.js';

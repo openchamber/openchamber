@@ -24,6 +24,9 @@ view, In work, Drafts, Folders with worktrees) describes how they are laid out.
   model already uses, so collapse state is shared) and `session:<id>` for a
   session. `worktreeFolderMemberId` is a worktree's or a space's member id in
   a root folder.
+- In work, `listedSessions` limits worktree navigation and visible rows to
+  roots still listed after individual Done actions. The full `sessions` list
+  remains authoritative for worktree actions, including archive and delete.
 - `workActions.ts`: the session a click opens (`findWorkLead`, the work's lead
   anywhere in its tree, because a folded row hides it and the lead is where
   the work is steered; else `pickLatestWorkSession`: past reviews and forks,
@@ -59,6 +62,18 @@ Invariants:
 - Done leaves a work before optional worktree archival, because archival cannot
   remove the checkout still on screen. Busy or unreadable activity keeps the
   worktree after its sessions leave In work.
+- With "Group sessions in worktrees" off, each root in a
+  local worktree is its own work ref. It retains its origin group for inherited
+  folder and pin-list membership. Machines and spaces stay grouped.
+  Track respects inherited worktree pins when pinned work is excluded from In work.
+  The default Pinned list keeps the worktree row if all its conversations use custom pin lists.
+  The worktree's own pin stays reachable from those rows: `worktreePin` on the
+  row adds "Pin worktree to" beside the session's "Pin to" (`worktreePin.ts`),
+  and neither changes the other.
+  Empty groups remain available for drafts and workspace actions.
+  `list/sessionRowProjection.ts` owns their pin, folder and draft projections;
+  `sessionRowFolders.ts` owns timeline folder projection and whole-work selection.
+
 - Display lineage belongs to `lib/sessionWorkLineage.ts`. Archive, delete and
   restore follow OpenCode's `parentID` plus linked reviews. Forks and promoted
   `/btw` conversations remain independent; move also carries the rendered tree.

@@ -22,12 +22,20 @@ constructor retains its existing `Object.assign` behavior.
   the filtered `OPENCHAMBER_AGENT_TOOL_*` exports. `schedule.toggle` requires
   the `disabled` boolean and replaces separate enable/disable actions; its
   `enabled` is the saved state, never the requested one. Loop tasks and the
-  refusal to enable a repository loop are the scheduled-task service's rules
-  (`../scheduled-tasks/DOCUMENTATION.md`, *Local approval*).
+  refusals to enable a loop are the scheduled-task service's rules
+  (`../scheduled-tasks/DOCUMENTATION.md`, *Local approval*, *Paired hub*); a
+  paired hub's call passes `fromHub` to them, and a `recheck` that refuses the
+  save, delete or run when the person turned the scheduler tool or this hub's
+  agents off, or revoked the hub, while it waited (*Agent saves* there). `agent-tool-gate.ts`
+  builds it from `hubStanding`, which the route gives every hub call: it
+  authenticates the hub's own request again (`identifyHubStanding`,
+  `../nodes/wiring.ts`), so a revoked or expired credential reads as revoked.
+  A hub call without `hubStanding` is refused.
   `schedule.list` also returns scheduler status as `scheduler`.
   `schedule.update` patches a task in place: only the fields the call names
   change, the id and run history stay, and a task driven by a loop file is
-  refused (the file is its source).
+  refused (the file is its source). The save is refused when the task changed
+  after the call read it.
   A standalone `time` changes a once task's time while keeping its date, or a
   single-time weekly task's time while keeping its weekdays. It must be a
   nonempty `HH:mm` value. Daily, cron and multi-time weekly tasks require an
@@ -90,7 +98,10 @@ constructor retains its existing `Object.assign` behavior.
   `parentID`), across every project unless scoped, each with its status and,
   when it stated one, its `report` (`state`, `summary`, `waitingFor`,
   `minutes`, `question`, `at`; the stored `afterIdleId` is left out), so a lead reads its children's states in one
-  call; a call without a calling session is a `400`. The same module hands
+  call; a call without a calling session is a `400`. `peers` is the same
+  list seen from a child: the other sessions of the session that runs the
+  caller, so siblings reach each other with `session.send`; children used to
+  relay through the lead because the plain list hides owned sessions. The same module hands
   `report.send` to `session-report.js`: the `openchamber_report` tool of a
   session another agent runs. It checks the input (`state` with non-empty
   `summary`; `waiting` needs `waitingFor` and whole `minutes`
@@ -105,7 +116,8 @@ constructor retains its existing `Object.assign` behavior.
   child's link and permissions, but reports to that child, not to its parent.
   An accepted report replaces `metadata.openchamber.report` on the calling
   session through the metadata store, keeping only the fields of the state
-  reported plus `afterIdleId`, the session's newest idle record at the call
+  reported plus `episode` (the wait's first report time, first estimate and
+  count, `../dispatch-results/`, *What a wait episode is*) and `afterIdleId`, the session's newest idle record at the call
   (`''` when it has none, since a `null` deletes a key in a metadata patch;
   absent when the records could not be read), which ties the report to the
   turn it was made in. The metadata broadcast takes it to every client. Dispatch
@@ -115,7 +127,7 @@ constructor retains its existing `Object.assign` behavior.
   archives the user's sessions. Its description states what it can do and
   sets no workflow; when to clean up is the lead rules' call
   (`../session-lead/guidance.ts`). `lead.brief` and
-  `lead.digest` and `lead.decisions` go to `../session-lead/` (`leadActions`).
+  `lead.digest`, `lead.decisions` and `lead.team` go to `../session-lead/` (`leadActions`).
   The user reads `lead.overview` and `lead.readBrief`, requests `lead.refreshOverview` while viewing
   it and opts into independent review through `lead.strategy`.
 - `session-folders.ts` runs `folder.list`, `folder.create` and `folder.move`
@@ -200,6 +212,18 @@ constructor retains its existing `Object.assign` behavior.
   the session's waits through `releaseAnswerWaits`: they leave the pending
   list, and a late answer is a `404`. See *Why a released page keeps its
   request open*.
+  A non-waiting `ui` call with session and call ids also waits, briefly.
+  Once every check passed, the action registers the wait and calls
+  `onAccepted`, which lets the chat draw the page while the call runs
+  (`../agent-tool/DOCUMENTATION.md`, *Why the render callback says accepted
+  before its result*). A refused call never gets there. The result is held
+  for the frame's `drawn: true` or its `notDrawn` errors through the same
+  route, up to 3 seconds: a drawn page answers `shown: true`, a `notDrawn`
+  one answers with the parser errors. With no report in time, or no call id
+  to report on, the answer is `drawn: "unconfirmed"` without `shown`; the
+  page stays in the chat. A late `drawn` is ignored and answered
+  `{ drawn: false }`. HTML, `answerLater` and share calls keep their paths
+  (see *Why a page that does not wait still waits for the chat to draw it*).
   With `answerLater` (exclusive with `awaitAnswer`, `400` together, and
   needing a call id like a wait) the call returns at once with
   `answerLater: true` and a note that the answer comes later, after
@@ -298,7 +322,12 @@ constructor retains its existing `Object.assign` behavior.
   agent's context; the agent reads the file inside its own command, so the
   card says the agent's commands can read it. `createSecretFiles().sweep()`
   deletes files 24 hours after they were written, on server start and
-  hourly. Answers `403` while `agentSecretToolEnabled` is `false`.
+  hourly. Answers `403` while `agentSecretToolEnabled` is `false`. The
+  `secret/*` routes refuse a hub (`isHubRequest`); a hub's window answers a
+  machine's card through `../machine-work/secret-answer.ts`, which seals the
+  answer to this machine and calls the same `answer`, `fields` and
+  `forgetSaved` here. `fields` names only run and forget cards, so that route
+  asks `isWaiting` to tell a waiting `secret.request` from a settled call.
 - `secret-run.js` runs `secret.run` (and `secret.forget`) for the same tool,
   through `createSecretRequests`, so one answer route and one wait registry
   serve both kinds of card. The call names a `program`, its `args`, a `reason`
@@ -382,9 +411,9 @@ constructor retains its existing `Object.assign` behavior.
 
 ## Invariants
 
-- `pool.*` uses the calling tool session only. The pool runtime resolves its
+- `squad.*` uses the calling tool session only. The squad runtime resolves its
   directory from OpenCode and checks ownership before reading or mutating a
-  team. See `../pools/DOCUMENTATION.md` for the durable execution contract.
+  squad. See `../pools/DOCUMENTATION.md` for the durable execution contract.
 
 - A directory whose OpenCode configuration runs untrusted code requires the
   user's approval in the app before the control service opens it. Agent-selected
@@ -490,6 +519,9 @@ constructor retains its existing `Object.assign` behavior.
   result carries `resultDelivery`: `pending` with a note for the agent, or
   `not-scheduled` with the reason (the prompt never landed, or registering
   failed); the session keeps running either way, so neither is thrown.
+  `result-returns.ts` holds this registration. A later `session.send` from the
+  parent without `returnResult` is only noted there, so the child's next answer
+  still reaches the parent at once.
 - `session.create` with `ownWork: true` makes a session that is part of the
   calling agent's own work (an operator's child), not one the user asked for.
   It needs a calling session (400 without one) and applies to create only.
@@ -1101,6 +1133,10 @@ had two replies and, with a real model, two agents in one session. The release
 takes the page off the list and leaves that call parked until its request
 ends: that OpenCode exits, this server restarts, or the user stops a turn in
 the session (`abortSession`).
+
+### Why a page that does not wait still waits for the chat to draw it
+
+Without `awaitAnswer` the call answered `shown: true` before anything parsed the program, so a program naming an undefined component read as success while the chat showed its source (#8965). The server cannot parse it, since `lang-core` stays out of this package (`packages/ui/src/components/chat/uiBlocks/DOCUMENTATION.md`, *Why the server gets generated text and not the catalog*), so the result waits for the frame that draws the page. That frame reports drawn only once its block stands mounted without throwing and the extension catalog is in, and reports the parser errors otherwise. Answering `shown` when nobody reported was rejected: it is the same false success for a closed chat, a slow one or the VS Code extension, which cannot report. Waiting pages already had this path, and later, shared and html pages keep theirs.
 
 ### Why a later page is its own store and not a wait that outlives its call
 

@@ -9,7 +9,7 @@ import {
   SettingsSection,
 } from '@/components/sections/shared/SettingsSection';
 import { useI18n } from '@/lib/i18n';
-import { getCurrentIntlLocale } from '@/lib/i18n/intl';
+import { formatCount, getCurrentIntlLocale } from '@/lib/i18n/intl';
 import {
   deleteMessageSearchIndex,
   readMessageSearchStatus,
@@ -78,7 +78,6 @@ export const MessageSearchSettings: React.FC = () => {
   const status = view.kind === 'ready' ? view.status : null;
   const unsupported = status?.state === 'unsupported';
   const size = formatSize(status?.sizeBytes ?? 0);
-  const countFormat = new Intl.NumberFormat(getCurrentIntlLocale());
 
   let statusText: string;
   if (view.kind === 'loading') statusText = t('settings.openchamber.messageSearch.status.loading');
@@ -91,14 +90,14 @@ export const MessageSearchSettings: React.FC = () => {
   } else if (view.status.state === 'failed') statusText = t('settings.openchamber.messageSearch.status.failed');
   else if (view.status.state === 'on' && view.status.index?.backfill.state === 'running') {
     statusText = t('settings.openchamber.messageSearch.status.indexing', {
-      done: countFormat.format(view.status.index.backfill.done),
-      total: countFormat.format(view.status.index.backfill.total),
+      done: formatCount(view.status.index.backfill.done),
+      total: formatCount(view.status.index.backfill.total),
       size,
     });
   } else if (view.status.state === 'on' && view.status.index) {
     statusText = t('settings.openchamber.messageSearch.status.ready', {
-      sessions: countFormat.format(view.status.index.sessions),
-      messages: countFormat.format(view.status.index.messages),
+      sessions: formatCount(view.status.index.sessions),
+      messages: formatCount(view.status.index.messages),
       size,
     });
   } else {

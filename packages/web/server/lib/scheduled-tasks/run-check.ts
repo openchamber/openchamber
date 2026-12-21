@@ -1,12 +1,15 @@
+import { createHash } from 'node:crypto';
 import type { spawn as nodeSpawn } from 'node:child_process';
 import { runCommandInDirectory, type CapturedCommandResult } from '../fs/exec-command.js';
 import { asNonEmptyString } from '../shared/guards.js';
+import type { ScheduledTask, ScheduledTaskStatePatch } from '../projects/contracts.js';
 
 export const CHECK_TIMEOUT_MS = 60_000;
 export const CHECK_OUTPUT_MAX_BYTES = 64 * 1024;
 const CHECK_CONTEXT_MAX_CHARS = 8_000;
 const CHECK_REASON_MAX_CHARS = 500;
 const NOTHING_TO_DO = 'The check found nothing to do';
+const SAME_AS_LAST_SENT = 'The check found the same as the last time the prompt was sent';
 
 export type RunCheckCommand = (command: string, directory: string) => Promise<CapturedCommandResult>;
 
@@ -33,8 +36,8 @@ export const createRunCheckCommand = ({ spawn, buildEnv, platform = process.plat
 });
 
 export type CheckOutcome =
-  | { kind: 'run'; context: string }
-  | { kind: 'skip'; reason: string }
+  | { kind: 'run'; context: string; output: string }
+  | { kind: 'skip'; reason: string; unchanged?: true }
   | { kind: 'error'; reason: string };
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
@@ -51,7 +54,7 @@ export const classifyCheckResult = (result: CapturedCommandResult): CheckOutcome
     if (!stdout) return { kind: 'skip', reason: NOTHING_TO_DO };
     const truncated = result.outputTruncated === true || stdout.length > CHECK_CONTEXT_MAX_CHARS;
     const context = truncated ? `${stdout.slice(0, CHECK_CONTEXT_MAX_CHARS)}\n[output cut off]` : stdout;
-    return { kind: 'run', context };
+    return { kind: 'run', context, output: stdout };
   }
   if (result.exitCode === 1) {
     const said = lastLines(result.stderr) || lastLines(result.stdout);
@@ -70,6 +73,18 @@ export const runTaskCheck = async (runCheckCommand: RunCheckCommand, command: st
   }
 };
 
+export const checkDigestOf = (task: ScheduledTask, output: string) => (task.execution.checkOnChange
+  ? createHash('sha256').update(JSON.stringify([task.execution.check, task.targetSessionId ?? null, output])).digest('hex')
+  : undefined);
+
+export const skipUnchanged = (outcome: CheckOutcome, task: ScheduledTask, lastDigest: string | undefined): CheckOutcome => (
+  outcome.kind === 'run' && lastDigest !== undefined && checkDigestOf(task, outcome.output) === lastDigest
+    ? { kind: 'skip', reason: SAME_AS_LAST_SENT, unchanged: true }
+    : outcome
+);
+
+export const forgetCheckDigest = (skipped: { unchanged?: true | undefined }): ScheduledTaskStatePatch => (skipped.unchanged ? {} : { lastCheckDigest: undefined });
+
 export class TaskCheckSkipped extends Error {
   constructor(reason: string) {
     super(reason);
@@ -77,13 +92,29 @@ export class TaskCheckSkipped extends Error {
   }
 }
 
-export const checkBeforeNewSession = async (runCheckCommand: RunCheckCommand | null, check: string | undefined, directory: string) => {
-  if (!check) return null;
-  if (!runCheckCommand) throw new Error('Scheduled task checks are unavailable on this server');
-  const outcome = await runTaskCheck(runCheckCommand, check, directory);
-  if (outcome.kind === 'skip') throw new TaskCheckSkipped(outcome.reason);
-  if (outcome.kind === 'error') throw new Error(outcome.reason);
-  return outcome.context;
+export const createNewSessionCheck = (runCheckCommand: RunCheckCommand | null) => {
+  let afterSend: ScheduledTaskStatePatch = { lastCheckDigest: undefined };
+  let afterSkip: ScheduledTaskStatePatch = {};
+  return {
+    run: async (task: ScheduledTask, directory: string) => {
+      const { check } = task.execution;
+      if (!check) return null;
+      if (!runCheckCommand) throw new Error('Scheduled task checks are unavailable on this server');
+      const outcome = skipUnchanged(await runTaskCheck(runCheckCommand, check, directory), task, task.state.lastCheckDigest);
+      if (outcome.kind === 'skip') {
+        afterSkip = forgetCheckDigest(outcome);
+        throw new TaskCheckSkipped(outcome.reason);
+      }
+      if (outcome.kind === 'error') throw new Error(outcome.reason);
+      afterSend = { lastCheckDigest: checkDigestOf(task, outcome.output) };
+      return outcome.context;
+    },
+    statePatch: (status: 'sent' | 'error' | 'skipped', error: string | undefined): ScheduledTaskStatePatch => {
+      if (status === 'sent') return { ...afterSend, lastStatus: status, lastError: undefined };
+      const ended = { lastStatus: status, lastError: error };
+      return status === 'skipped' ? { ...afterSkip, ...ended } : ended;
+    },
+  };
 };
 
 export const isCommandPrompt = (prompt: string) => prompt.trim().startsWith('/');

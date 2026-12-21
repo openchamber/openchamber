@@ -17,19 +17,25 @@ import { FileMentionAutocomplete, type FileMentionHandle } from '@/components/ch
 import { SnippetAutocomplete, type SnippetAutocompleteHandle } from '@/components/chat/SnippetAutocomplete';
 import { Icon } from "@/components/icon/Icon";
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { useConfigStore } from '@/stores/useConfigStore';
+import { selectCatalogLoadedForDirectory, selectProvidersForDirectory, useConfigStore } from '@/stores/useConfigStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useUIStore } from '@/stores/useUIStore';
+import { useChatsRootLookup } from '@/hooks/useChatsRoot';
+import { CHAT_DRAFT_PROJECT_ID } from '@/lib/chatDirectories';
+import { findCatalogModel } from '@/lib/opencode/model';
 import type { ScheduledTask } from '@/lib/scheduledTasksApi';
 import { BranchSelector, useBranchOptions } from '@/components/multirun/BranchSelector';
 import {
   buildScheduledTaskPayload,
+  enterDirectory,
+  needsDirectoryDefaults,
   toDraft,
   validateDraft,
   type ScheduledTaskDraft,
 } from './scheduledTaskEditorDraft';
 import { ScheduledTaskTargetPicker } from './ScheduledTaskTargetPicker';
-import { FieldLabel, ScheduledTaskCheckField } from './ScheduledTaskEditorFields';
+import { FieldLabel, ScheduledTaskCatalogNotice, ScheduledTaskCheckField } from './ScheduledTaskEditorFields';
+import { useScheduledTaskCatalog } from './useScheduledTaskCatalog';
 import { useScheduledTaskTargets } from './useScheduledTaskTargets';
 import { useI18n } from '@/lib/i18n';
 import { isValidCronExpression, getNextRuns, CRON_EXAMPLES } from '@/lib/cron';
@@ -172,29 +178,19 @@ export function ScheduledTaskEditorDialog(props: {
   const { open, task, scopes, onOpenChange, onSave } = props;
   const { t, locale } = useI18n();
   const [projectId, setProjectId] = React.useState(props.projectId);
-  React.useEffect(() => {
-    if (open) setProjectId(props.projectId);
-  }, [open, props.projectId]);
   const { known: knownTargets, eligible: sessions, load: targetLoad, retry: retryTargets } = useScheduledTaskTargets({ open, projectId });
-  const loadProviders = useConfigStore((state) => state.loadProviders);
-  const loadAgents = useConfigStore((state) => state.loadAgents);
-  const providers = useConfigStore((state) => state.providers);
-  const currentProviderID = useConfigStore((state) => state.currentProviderId);
-  const currentModelID = useConfigStore((state) => state.currentModelId);
-  const currentVariant = useConfigStore((state) => state.currentVariant || '');
-  const currentAgentName = useConfigStore((state) => state.currentAgentName || '');
   const isMobile = useUIStore((state) => state.isMobile);
   const projectPath = useProjectsStore((state) => state.projects.find((entry) => entry.id === projectId)?.path ?? null);
   const branchOptions = useBranchOptions(projectPath);
-
-  const [draft, setDraft] = React.useState<ScheduledTaskDraft>(() =>
-    toDraft(task, {
-      providerID: currentProviderID,
-      modelID: currentModelID,
-      variant: currentVariant,
-      agent: currentAgentName,
-    })
-  );
+  const projectRemoved = projectId !== CHAT_DRAFT_PROJECT_ID && !projectPath;
+  const chats = useChatsRootLookup(open && projectId === CHAT_DRAFT_PROJECT_ID);
+  const [draft, setDraft] = React.useState<ScheduledTaskDraft>(() => toDraft(task));
+  const targetId = draft.sessionMode === 'existing' ? draft.targetSessionId : '';
+  const scopeDirectory = projectId === CHAT_DRAFT_PROJECT_ID ? chats.root : projectPath;
+  const catalogDirectory = (projectRemoved ? null : draft.sessionMode === 'new'
+    ? scopeDirectory : sessions.find((session) => session.id === targetId)?.directory) || undefined;
+  const providers = useConfigStore((state) => selectProvidersForDirectory(state, catalogDirectory));
+  const catalogLoaded = useConfigStore((state) => Boolean(catalogDirectory) && selectCatalogLoadedForDirectory(state, 'models', catalogDirectory));
   const [saving, setSaving] = React.useState(false);
   const [showFileMention, setShowFileMention] = React.useState(false);
   const [mentionQuery, setMentionQuery] = React.useState('');
@@ -208,37 +204,30 @@ export function ScheduledTaskEditorDialog(props: {
   const snippetRef = React.useRef<SnippetAutocompleteHandle>(null);
   const { use24Hour, weekdays: orderedWeekdays } = useCalendarPreferences();
 
-  React.useEffect(() => {
-    if (!open) {
-      return;
+  const retargeted = projectId !== props.projectId || targetId !== (task?.targetSessionId ?? '');
+  const [openedTask, setOpenedTask] = React.useState<ScheduledTask | null | undefined>(open ? task : undefined);
+  if ((open ? task : undefined) !== openedTask) {
+    setOpenedTask(open ? task : undefined);
+    if (open) {
+      setProjectId(props.projectId);
+      setDraft(toDraft(task));
+      setShowCommandAutocomplete(false);
+      setShowFileMention(false);
+      setCommandQuery('');
+      setMentionQuery('');
     }
-    void loadProviders({ source: 'scheduledTaskEditor' });
-    void loadAgents({ source: 'scheduledTaskEditor' });
-  }, [open, loadProviders, loadAgents]);
+  } else if (open && catalogDirectory && draft.choicesFrom !== catalogDirectory) {
+    setDraft((prev) => enterDirectory(prev, catalogDirectory, retargeted));
+  }
+  const { defaultsPending, modelsFailed, agentsFailed } = useScheduledTaskCatalog({ directory: open ? catalogDirectory : undefined, draft, setDraft });
+  const catalogMissing = !catalogDirectory && (draft.sessionMode === 'new' || !draft.execution.useDefaults);
+  const choicesUnsettled = catalogMissing && (draft.sessionMode === 'new' || (targetId !== '' && (retargeted || needsDirectoryDefaults(draft))));
 
-  React.useEffect(() => {
-    if (!open) {
-      return;
-    }
-    setDraft(
-      toDraft(task, {
-        providerID: currentProviderID,
-        modelID: currentModelID,
-        variant: currentVariant,
-        agent: currentAgentName,
-      })
-    );
-    setShowCommandAutocomplete(false);
-    setShowFileMention(false);
-    setCommandQuery('');
-    setMentionQuery('');
-  }, [open, task, currentProviderID, currentModelID, currentVariant, currentAgentName]);
-
-  const variantOptions = React.useMemo(() => {
+  const selectedModel = React.useMemo(() => {
     const provider = providers.find((item) => item.id === draft.execution.providerID);
-    const model = provider?.models?.find((item) => item.id === draft.execution.modelID) as { variants?: ModelVariantSource } | undefined;
-    return listModelVariantIds(model?.variants);
+    return findCatalogModel(provider?.models, draft.execution.modelID) as { variants?: ModelVariantSource } | undefined;
   }, [providers, draft.execution.providerID, draft.execution.modelID]);
+  const variantOptions = React.useMemo(() => listModelVariantIds(selectedModel?.variants), [selectedModel]);
   const hasVariantOptions = variantOptions.length > 0;
   const selectedVariantValue = React.useMemo(() => {
     if (!hasVariantOptions) {
@@ -251,17 +240,9 @@ export function ScheduledTaskEditorDialog(props: {
   }, [draft.execution.variant, hasVariantOptions, variantOptions]);
 
   React.useEffect(() => {
-    if (hasVariantOptions || !draft.execution.variant) {
-      return;
-    }
-    setDraft((prev) => ({
-      ...prev,
-      execution: {
-        ...prev.execution,
-        variant: '',
-      },
-    }));
-  }, [hasVariantOptions, draft.execution.variant]);
+    if (draft.execution.useDefaults || !catalogLoaded || !selectedModel || hasVariantOptions || !draft.execution.variant) return;
+    setDraft((prev) => ({ ...prev, execution: { ...prev.execution, variant: '' } }));
+  }, [draft.execution.useDefaults, catalogLoaded, selectedModel, hasVariantOptions, draft.execution.variant]);
 
   const toggleWeekday = React.useCallback((weekday: number, nextChecked: boolean) => {
     setDraft((prev) => {
@@ -556,7 +537,7 @@ export function ScheduledTaskEditorDialog(props: {
 
   const formBody = (
     <div className="flex flex-col gap-5">
-      {scopes.length > 1 ? (
+      {scopes.length > 1 || (projectRemoved && scopes.length > 0) ? (
         <SettingsStackedField label={t('sessions.scheduledTasks.dialog.project.label')}>
           <Select value={projectId} onValueChange={changeProject}>
             <SelectTrigger>
@@ -848,7 +829,13 @@ export function ScheduledTaskEditorDialog(props: {
             <span className="typography-meta">{t('sessions.scheduledTasks.editor.useDefaults.label')}</span>
           </label>
 
-          {draft.execution.useDefaults ? (
+          {projectRemoved || catalogMissing ? (
+            <ScheduledTaskCatalogNotice
+              projectRemoved={projectRemoved}
+              target={draft.sessionMode === 'existing' ? { picked: targetId !== '', load: targetLoad } : null}
+              chats={chats}
+            />
+          ) : draft.execution.useDefaults ? (
             <p className="typography-meta text-muted-foreground">{draft.sessionMode === 'existing' ? t('sessions.scheduledTasks.editor.targetHint') : t('sessions.scheduledTasks.editor.useDefaults.hint')}</p>
           ) : (
           <>
@@ -856,6 +843,8 @@ export function ScheduledTaskEditorDialog(props: {
             <div className="flex min-w-0 flex-col gap-1">
               <FieldLabel required>{t('sessions.scheduledTasks.editor.model.label')}</FieldLabel>
               <ModelSelector
+                directory={catalogDirectory}
+                loadFailed={modelsFailed}
                 providerId={draft.execution.providerID}
                 modelId={draft.execution.modelID}
                 onChange={(providerID, modelID) => {
@@ -867,6 +856,7 @@ export function ScheduledTaskEditorDialog(props: {
                       modelID,
                       variant: '',
                     },
+                    choices: { ...prev.choices, model: 'picked', variant: 'default' },
                   }));
                 }}
               />
@@ -884,6 +874,7 @@ export function ScheduledTaskEditorDialog(props: {
                       ...prev.execution,
                       variant: value === '__default' ? '' : value,
                     },
+                    choices: { ...prev.choices, variant: 'picked' },
                   }));
                 }}
               >
@@ -907,21 +898,17 @@ export function ScheduledTaskEditorDialog(props: {
           <div className="flex min-w-0 flex-col gap-1">
             <FieldLabel>{t('sessions.scheduledTasks.editor.agent.label')}</FieldLabel>
             <AgentSelector
+              directory={catalogDirectory}
+              loadFailed={agentsFailed}
               agentName={draft.execution.agent}
               filter={(agent) => isPrimaryMode(agent.mode)}
-              onChange={(agent) => setDraft((prev) => ({
-                ...prev,
-                execution: {
-                  ...prev.execution,
-                  agent,
-                },
-              }))}
+              onChange={(agent) => setDraft((prev) => ({ ...prev, execution: { ...prev.execution, agent }, choices: { ...prev.choices, agent: 'picked' } }))}
             />
           </div>
           </>
           )}
 
-          <ScheduledTaskCheckField value={draft.execution.check} onChange={(check) => setDraft((prev) => ({ ...prev, execution: { ...prev.execution, check } }))} />
+          <ScheduledTaskCheckField execution={draft.execution} onChange={(patch) => setDraft((prev) => ({ ...prev, execution: { ...prev.execution, ...patch } }))} />
 
           <div className="flex flex-col gap-1">
             <FieldLabel htmlFor="sched-prompt" required>{t('sessions.scheduledTasks.editor.prompt.label')}</FieldLabel>
@@ -1086,7 +1073,7 @@ export function ScheduledTaskEditorDialog(props: {
         <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)} disabled={saving}>
           {t('sessions.scheduledTasks.editor.actions.cancel')}
         </Button>
-        <Button type="button" size="sm" onClick={handleSubmit} disabled={saving}>
+        <Button type="button" size="sm" onClick={handleSubmit} disabled={saving || defaultsPending || projectRemoved || choicesUnsettled}>
           {saving ? t('sessions.scheduledTasks.editor.actions.saving') : t('sessions.scheduledTasks.editor.actions.save')}
         </Button>
       </div>

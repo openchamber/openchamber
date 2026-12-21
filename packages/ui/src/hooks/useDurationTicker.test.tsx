@@ -19,6 +19,8 @@ const SpinnerProbe: React.FC = () => <span data-id="spinner">{useSpinnerPhase(tr
 
 const classOf = (id: string) => host.querySelector(`[data-id="${id}"]`)?.className ?? null;
 
+const textOf = (id: string) => host.querySelector(`[data-id="${id}"]`)?.textContent;
+
 const render = (element: React.ReactElement) => act(async () => root?.render(element));
 
 const advance = (milliseconds: number) => act(async () => {
@@ -112,6 +114,20 @@ test('waiting indicators and live counters share one 1 s timer', async () => {
   await render(<><Indicator id="blink" /><Indicator id="other" /><Counter /></>);
   expect(setInterval.mock.calls.length).toBe(1);
   expect(setInterval.mock.calls[0]?.[1]).toBe(1000);
+  setInterval.mockRestore();
+});
+
+test('the clock returns to a second when the last spinner leaves', async () => {
+  const setInterval = spyOn(window, 'setInterval');
+  const view = (spinning: boolean) => <><Indicator id="blink" />{spinning && <SpinnerProbe />}</>;
+  await render(view(true));
+  await advance(1000);
+  expect(textOf('spinner')).toBe('4');
+  expect(classOf('blink')).toBe('waiting-dim');
+  await render(view(false));
+  await advance(1000);
+  expect(classOf('blink')).toBe('');
+  expect(setInterval.mock.calls.map((call) => call[1])).toEqual([1000, 250, 1000]);
   setInterval.mockRestore();
 });
 

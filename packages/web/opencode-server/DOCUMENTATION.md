@@ -25,7 +25,7 @@ The web server owns starting and stopping it. `lib/opencode/env-runtime.js` reso
 - It imports OpenCode 1.x sessions the way the CLI does. `@opencode/core` maps its 1.x import (`#v1-migration`) to a no-op under the `node` condition, so the bundle resolves it to the Bun build, `v1-migration.bun.js`, with `bun:sqlite` served by `bun-sqlite.mjs` and `Bun.CryptoHasher` rewritten to `node:crypto`. Measured on 2.3.2: the same 1.x database imported by the bundle and by the CLI gives identical `session_v2`, `session_message` and `event_sequence` rows, `opencode-next.db` included.
 - It removes `ELECTRON_RUN_AS_NODE` from its environment before anything starts: tools, MCP servers and shells inherit it, and an Electron app they launch would otherwise start as plain Node.
 - Its TLS connections to `opencode.ai` and its subdomains offer Bun's cipher list, which `serve.mjs` adds through `tls.connect` before OpenCode loads. Without it, OpenCode Zen's free models answer 429 `FreeUsageLimitError`. All other hosts keep the runtime's default ciphers, and an explicit `--tls-cipher-list` turns the substitution off.
-- Every outbound HTTP request it makes speaks HTTP/1.1: `http1-fetch.mjs` sets an `undici` global dispatcher with `allowH2: false` before OpenCode loads. That covers Node's global `fetch` on every runtime (undici 8's `setGlobalDispatcher` also installs a wrapper under the older dispatcher symbol that Node 22 and 24's bundled undici read) and the `undici` OpenCode imports itself. When Node itself routes `fetch` through the environment proxy, which it shows by installing its own `EnvHttpProxyAgent` as the global dispatcher at startup (only with the env proxy switched on and a proxy variable set; read from that state before `undici` loads, since undici 8 replaces a dispatcher Node 22 left only under the older symbol, rather than by parsing Node's flags), the dispatcher is an `EnvHttpProxyAgent` that keeps Node's behavior: lowercase `no_proxy` over `NO_PROXY` (a `*` inside a longer list counts only where the runtime's own undici is 8 or newer, as Node 26 does and Node 24 does not), `http:` targets tunneled with CONNECT where the runtime's undici is older than 8 and forwarded where it is 8 or newer, as each Node does, HTTP/1.1 to the proxy itself as well, and loopback always direct; `NO_PROXY=*` keeps bypassing everything. OpenCode's own agent for providers with a client certificate (`client-tls.node.js`) passes its dispatcher explicitly, so `prepare-opencode-server.mjs` adds `allowH2: false` to it while bundling and fails the build when it cannot. `undici` in `packages/web/package.json` is pinned to the exact version `@opencode/core` names, so the bundle keeps one copy; a bump of OpenCode updates both.
+- Every outbound HTTP request it makes speaks HTTP/1.1: `http1-fetch.mjs` sets an `undici` global dispatcher with `allowH2: false` before OpenCode loads. That covers Node's global `fetch` on every runtime (undici 8's `setGlobalDispatcher` also installs a wrapper under the older dispatcher symbol that Node 22 and 24's bundled undici read) and the `undici` OpenCode imports itself. When Node itself routes `fetch` through the environment proxy, which it shows by installing its own `EnvHttpProxyAgent` as the global dispatcher at startup (only with the env proxy switched on and a proxy variable set; read from that state before `undici` loads, since undici 8 replaces a dispatcher Node 22 left only under the older symbol, rather than by parsing Node's flags), the dispatcher is an `EnvHttpProxyAgent` that keeps Node's behavior: lowercase `no_proxy` over `NO_PROXY` (a `*` inside a longer list counts only where the runtime's own undici is 8 or newer, as Node 26 does and Node 24 does not), `http:` targets tunneled with CONNECT where the runtime's undici is older than 8 and forwarded where it is 8 or newer, as each Node does, HTTP/1.1 to the proxy itself as well, and loopback always direct; `NO_PROXY=*` keeps bypassing everything. OpenCode's own agent for providers with a client certificate (`client-tls.node.js`) passes its dispatcher explicitly, so `prepare-opencode-server.mjs` adds `allowH2: false` to it while bundling and fails the build when it cannot. The bundle carries one `undici`, the one `packages/web/package.json` pins: `undiciPlugin` resolves every import of it, OpenCode's included, to that copy, and bundling fails when the pin is older than the version `@opencode/core` names.
 - Its TLS connections trust the operating system's CA store on top of Node's bundled list, as OpenCode's CLI does with `--use-system-ca`: `serve.mjs` calls the web server's `applySystemCertificates` (`server/lib/system-ca.ts`) before OpenCode loads. Without it, a provider behind a TLS-inspecting proxy whose root only the OS trusts fails with `SELF_SIGNED_CERT_IN_CHAIN`. A process started with `--use-openssl-ca`, in any form Node accepts on the command line or in `NODE_OPTIONS`, keeps OpenSSL's store.
 - Each address it connects to gets 5 seconds before the next one is tried, as in the web server (`server/lib/network-defaults.ts`): `serve.mjs` calls `applyConnectAttemptTimeout` before OpenCode loads. Node's default of 250 ms fails every request with `fetch failed` when the host's IPv6 is unreachable and the IPv4 handshake takes longer than that, which breaks ChatGPT sign-in and provider calls on slow or distant connections while Bun, which OpenCode's CLI runs on, connects.
 - In stdio mode the server removes both password environment variables after reading them so tools cannot inherit the lease credential.
@@ -36,6 +36,28 @@ The web server owns starting and stopping it. `lib/opencode/env-runtime.js` reso
 - The bundle carries the JavaScript of the Claude Agent SDK, at the version `@opencode/core` names as its optional peer, so OpenCode's Claude Agent provider works. The SDK's platform package (a Claude Code binary) stays out: the provider runs the user's `claude`.
 
 ## Decisions
+
+### Why SQLite caches only prepared statements
+
+The Node SQLite client uses Effect's cache, whose completed lookup fibers keep their caller's spans and stack frames. A new SQL shape can then retain the entire conversation that produced it. In a Linux Electron replay with 2,220 seeded messages, live heap grew by about 81 MiB per turn. The web and desktop bundles replace only the two cached lookups with a connection-local LRU of synchronous statements. Uncached preparation, SQL errors, capacity and expiration stay with the driver's rules. When upgrading `@effect/sql-sqlite-node` or Effect, check whether a completed lookup still retains its fiber before removing the rewrite.
+
+### Why Code Mode publishes a child ID before the tool returns
+
+OpenCode 2.6 omits the child ID in `toolCalls` and discards nested progress.
+The user needs that ID to answer a page or secret request while the script
+waits. `chatCardsPlugin` marks the foreground call context only after it
+has attached `metadata.openchamberCallID` to the matching row by call key.
+Render and secret cards need the full input, including HTML longer than
+the normal preview. Refuse a card that would exceed the row budget before
+starting it. Keep its ID when the result arrives, even when the script
+discards the result. The card's own progress replaces the rest of that
+row's metadata, because the render tool reports there that the server accepted
+a page and the chat may draw it. The plugin runtime advertises this support only in
+the bundle. On upgrades check both the live progress and final metadata.
+
+### Why session assets use the session's location
+
+The bundle defaults `session_asset` to on while respecting explicit config and environment overrides. OpenCode 2.6 checks the flag in `global.config`, which starts another copy of every local MCP server just to list images. `scopeSessionAssets` resolves it in the session's own location. The rewrite shares Bun's one load hook for the session handler with conversation rewind. External servers decide their own flag.
 
 ### Why plugin secrets resolve inside the bundled OpenCode loader
 
@@ -65,9 +87,55 @@ The bundle splits into chunks, and an entry's statically imported chunks run bef
 
 `bun install` installs the platform packages of the build host only. Fetching the target's packages by the versions their parent packages name gives a cross-architecture build the right binaries and a host build the same files a release gets.
 
+### Why a native wrapper newer than OpenCode's comes through a root override
+
+The bundle carries the JavaScript of `@parcel/watcher` and `@ff-labs/fff-node` from the copy `@opencode/core` resolves, while the web package's users get the binary of the version `packages/web/package.json` pins. The two halves talk over a private interface, so they must be one version. `@opencode/core` pins these packages exactly and can stay behind for a long time, and an entry in the root `overrides` moves its copy and ours together; the desktop's staging follows, because it reads the binary's version from the same installed copy. `assertWebNativeDependenciesMatch` compares the pin with the copy that went into the bundle and refuses an override older than the version OpenCode names. `@parcel/watcher` is held at 2.6.0 this way: it fixes a crash while loading and, on Linux, reading uninitialised memory for a file that vanished.
+
 ### Why some loaders are rewritten during bundling
 
 `ffi-rs`, FFF's binary finder, photon's wasm loader and Turndown look for files next to their own package at run time, which a bundle no longer has; `jsonc-parser`'s `main` is a UMD build that requires its parts at run time. The plugin in `prepare-opencode-server.mjs` makes the same rewrites as OpenCode's Node build (`packages/cli/vite.node.config.ts`) and takes `jsonc-parser`'s ESM entry, so each loader reads the staged file or bundled module instead.
+
+### Why a declared interim note waits in an agent-run parent's inbox
+
+OpenCode reports to the parent every time a subagent goes idle and wakes it for a model turn, also when the subagent only said "the build is running" and its own command will wake it again. The parent has nothing to act on, so that turn is wasted. `quietSubagentReportPlugin` changes `deliverReport` so that such a report is admitted to the parent's inbox without a wake; the parent reads it with whatever wakes it next, normally the subagent's final report.
+
+The report itself cannot say which kind it is: it carries the last text, the status and the list of running work, the same for a progress note, for a question asked while a command runs and for a finished task that leaves a dev server up. An earlier version held every report with running work and delivered questions and finished results up to 10 minutes late. Guessing from the text was rejected, since a wrong guess hides a question. So the subagent says it: it calls `openchamber_interim` (`server/lib/agent-tool/interim-note.ts`) before it ends a turn only to wait, and `quiet-subagent-report.mjs` holds only a report declared that way. A subagent that forgets costs its parent one turn, as upstream; nothing else is delayed.
+
+A declared note is still delivered at once when nothing is left running, when the report failed or was cancelled, under `subagent_join` (which holds reports itself), and for every parent that is not a top-level session another agent runs with `ownWork` (`metadata.openchamber.kind` `operator-child`). In an ordinary chat a user is watching, and workflow agents and Squad workers have their own stop rules.
+
+A held note has two limits. After 10 minutes the timer wakes the parent if the note is still unread and the work still runs; stopped work stays silent, like a stopped session. The timer is lost when OpenCode restarts, and `server.mjs` starts OpenCode without a `lifecycle`, so OpenCode does not recover sessions at boot. The wait check-ins of `server/lib/dispatch-results` cover that: the restart also ended the subagent's command, the check sees that and wakes the parent within about a minute, and the parent reads the note then.
+
+Bundling fails when one of the three rewritten places in `deliverReport` is gone. Drop the patch, the module and the tool once OpenCode stops waking a parent for such a note, or `subagent_join` becomes the default. External OpenCode binaries keep the upstream behavior and get no tool.
+
+### Why the bundled server releases Windows worktrees after Git unregisters them
+
+OpenCode's `worktree_remove` and a terminal's `git worktree remove` bypass
+OpenChamber's Git routes. Git for Windows can remove the registration but
+fail to delete the directory because a local MCP server still runs there.
+OpenCode then treats the missing repository as a reason to require force.
+
+`worktreeReleasePlugin` runs after a move has committed, whether applied
+immediately or by a running session at its next step. Only the last
+unarchived session leaving a linked checkout releases its locations. Open
+terminals and client connections that retain a location keep it running.
+The watch on Git's registration stays outside the checkout after the move
+so a later terminal removal also clears OpenCode's saved entry.
+
+For removal without a move, a clean status or explicit force lets the
+tool release the open folder first. This keeps Git from stopping halfway
+through a checkout when an MCP server runs in a subdirectory. Git still
+decides whether removal is allowed. On failure the service checks the missing `.git` marker and a
+successful listing of the primary checkout before recovering. For external
+Git, both the registration and the marker must disappear. Git can
+already have printed a permission error by the time the watch fires.
+
+Release only local locations at or below that checkout. Use `rmdir` on
+empty directories left on their paths, never recursive deletion. A
+replacement directory keeps its contents. If another process still holds
+the folder, the tool reports the leftover and drops the stale Git entry.
+When updating OpenCode, check `session/move`, `session/execution`, `instance`, `worktree` and the built-in
+tool's `removeFailure` together. Drop the patch when upstream covers
+both removal paths. External OpenCode binaries do not use this bundle.
 
 ### Why the server closes a Windows folder watch itself
 
@@ -90,6 +158,30 @@ FFF reports itself unavailable without its native binding, and OpenCode falls ba
 User-installed plugins can import `@opencode/plugin` without a copy installed beside them. Following OpenCode's Node build, the server publishes its Promise and Effect SDKs on `globalThis` and resolves plugin SDK specifiers to modules that re-export those copies.
 
 Plugins and their transitive dependencies (such as provider plugins built on `@opencode/ai`) also exchange `effect` values — notably `Schema` instances — directly with the server. Under Bun's compiled `opencode` binary, OpenCode redirects `effect` and `effect/*` to the host's copies; without the same redirect in the Node bundle, an npm plugin resolves its own nested `node_modules/effect`, creating a second `effect` instance whose schemas fail to decode on the server (#8599). `plugin-runtime.mjs` publishes the server's core `effect` barrels (`effect`, `effect/ai`, `effect/crypto`, `effect/encoding`, `effect/http`, `effect/net`, `effect/observability`, `effect/process`, `effect/schema`, `effect/socket`) and their subpath namespaces on `globalThis` and redirects `effect` / `effect/*` imports from plugin importers (files under `node_modules` or local plugins marked with `__opencode_reload`) to virtual ESM wrappers generated with `export { local as "name" }` (which preserves reserved-word exports such as `Effect.try` and `Effect.catch` and works for both `import` and Node 24's `require(esm)`). Unused heavy barrels (`effect/cluster`, `effect/graphql`, `effect/cli`, `effect/workflow`, etc.) are omitted to avoid adding ~5.5 MB to the bundle, and non-plugin files outside `node_modules` keep Node's default resolution.
+
+### Why conversation rewind has a bundled endpoint
+
+OpenCode 2.6.4 still stages a revert with `files: false` by replaying the prior
+file rewind from its original snapshot. The bundler adds
+`POST /api/session/:id/revert/conversation-only` to stage, move or clear a
+transcript boundary without reaching the snapshot service. It stores the mode
+in OpenCode's legacy `partID` field so an authoritative read can identify a
+conversation-only rewind after reload, even through the stock CLI. A local
+projection guard checks for a staged file rewind on initial stage and checks
+the expected conversation boundary on move or clear. This check runs inside
+the same transaction as the mutation; replay uses the recorded boundary.
+Stock routes retain their behavior. A stock or older bundled server rejects
+the distinct path. Bundling fails when a required rewrite stops matching.
+The OpenChamber server advertises
+`api.session-revert-conversation-only.v1` from `/api/version` while this
+bundled server is its ready managed or adopted process. For any other running
+upstream (external, shared service, managed CLI) it reads that server's
+`/openapi.json` and looks for this route, so a bundled server behind another
+OpenChamber or VS Code is recognized without a version check or a trial rewind.
+
+The route operates on one session. The client refuses a conversation rewind
+that would stage a subagent too, because the OpenCode bus cannot atomically
+publish across different session aggregates.
 
 ### Why the loader transforms TypeScript plugin entrypoints
 
@@ -137,9 +229,13 @@ case-sensitive volumes cannot opt a project into the Chats defaults.
 
 A plugin installed from a private Git repository first downloads the hosted tarball, which `codeload.github.com` answers with 404, and pacote then falls back to `git clone` with the user's Git credentials. pacote 21.5.1 picks that fallback by testing `er.constructor.name` against `/^Http/`, and minification renames the error class (`HttpErrorGeneral` became `V_`), so the 404 was rethrown and the plugin never installed or updated (#7966). OpenCode carries a fix in its own repository (`patches/pacote@21.5.1.patch`) that tests `statusCode >= 400` or a `TAR_` error code instead; Bun applies it only inside that repository, and the npm packages this server is built from get the unpatched pacote. `pacoteGitFallbackPlugin` in `prepare-opencode-server.mjs` ports that guard to `lib/git.js`; the patch's other hunks, for plugins in a repository subdirectory (`::path:`), are not ported. Bun's `keepNames` would keep the class name in general, but Bun 1.4.4 ignores it (the CLI flag and both `Bun.build` forms give a renamed class), and turning identifier minification off costs 3.5 MB of bundle. Bundling fails when the guard's text is gone: drop the rewrite if pacote fixed the check, or port it.
 
+### Why the bundle has its own undici pin and not OpenCode's
+
+`@opencode/core` pins `undici` exactly, and its releases move that pin later than undici publishes security fixes. Two copies in the bundle would leave OpenCode's client-certificate requests on the old one. A Bun override scoped to `@opencode/core` gives one copy too, but it moves `bun.lock` to another format version, and an unscoped override would force undici 8 on `node-gyp` and `@electron/get`, which need 6 and 7. Resolving the import while bundling leaves the lockfile alone. OpenCode uses only `Agent` and `fetch` from it, and `@effect/platform-node` accepts any 8.x from 8.12.2.
+
 ### Why outbound requests stay on HTTP/1.1
 
-undici 8, bundled in Node 26 and imported by OpenCode on every runtime, uses HTTP/2 by default. An aborted request on an established HTTP/2 session leaves a stream with no `error` listener, and when the session's idle timer fires (4 s) it throws `InformationalError: socket idle timeout` (`UND_ERR_INFO`) as an uncaught exception, so the server dies and the lifecycle restarts it every few minutes (#7997, nodejs/undici#6143). OpenCode's MCP client aborts its requests whenever it closes a remote MCP connection. Node 24 escaped only because loading `node:http` installs Node's own undici 7 agent, which has HTTP/2 off, as the global dispatcher. Turning HTTP/2 off fixes the cause; catching `UND_ERR_INFO` would hide every other informational error with it. Measured on 2026-12-09: undici 8.14 no longer crashes on any Node, and Node 26.15.0 no longer crashes even with undici 8.12, while Electron's Node 24.23 with OpenCode's undici 8.12.3 still does, as does Node 26.14 (so the test expects the crash only below Node 26.15). Drop the dispatcher once OpenCode pins undici 8.14 or newer and the oldest supported Node 26 is 26.15.
+undici 8, bundled in Node 26 and imported by OpenCode on every runtime, uses HTTP/2 by default. Before 8.14, an aborted request on an established HTTP/2 session leaves a stream with no `error` listener, and when the session's idle timer fires (4 s) it throws `InformationalError: socket idle timeout` (`UND_ERR_INFO`) as an uncaught exception, so the server dies and the lifecycle restarts it every few minutes (#7997, nodejs/undici#6143). OpenCode's MCP client aborts its requests whenever it closes a remote MCP connection. Node 24 escaped only because loading `node:http` installs Node's own undici 7 agent, which has HTTP/2 off, as the global dispatcher. Turning HTTP/2 off fixes the cause; catching `UND_ERR_INFO` would hide every other informational error with it. Measured on 2026-12-09: undici 8.14 no longer crashes on any Node, and Node 26.15.0 no longer crashes even with undici 8.12, while Node 26.14 still does. The `undici` in the bundle is past the fix, but global `fetch` without the dispatcher would run on the undici inside the host's Node. Drop the dispatcher once the oldest supported Node 26 is 26.15.
 
 ### Why `/api/experimental/generate/*` honors `x-opencode-directory`
 

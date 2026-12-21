@@ -13,6 +13,8 @@ import { formatShortcutForDisplay, getEffectiveShortcutCombo } from '@/lib/short
 import { TooltipLabelWithShortcut } from '@/components/ui/action-toolbar';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 
+export const mobileSendTarget = 'relative justify-end after:absolute after:-inset-s-1 after:-inset-e-3 after:top-1/2 after:-mt-6 after:h-[45px]';
+
 type ComposerActionButtonsProps = {
     isMobile: boolean;
     footerIconButtonClass: string;
@@ -102,7 +104,7 @@ export const ComposerActionButtons = React.memo(function ComposerActionButtons(p
                 event.preventDefault();
                 onPrimaryAction();
             }}
-            className={actionSlotClass}
+            className={cn(actionSlotClass, isMobile && mobileSendTarget)}
             aria-label={sendText}
         >
             <span className={discClass} data-idle={sendEnabled ? undefined : ''}>

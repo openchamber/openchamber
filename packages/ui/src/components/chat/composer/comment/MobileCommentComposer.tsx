@@ -1,6 +1,7 @@
 
 import React from 'react';
 
+import { useCommentSnippetTriggers } from '@/components/comments/commentSnippets';
 import { useCommentEnterSubmit } from '@/components/comments/useCommentEnterSubmit';
 import { useCommentFieldPicker } from '@/components/comments/useCommentFieldPicker';
 import { ComposerDictation } from '@/components/dictation/ComposerDictation';
@@ -9,7 +10,6 @@ import { Icon } from '@/components/icon/Icon';
 import { useI18n } from '@/lib/i18n';
 import { isIMECompositionEvent } from '@/lib/ime';
 import { cn } from '@/lib/utils';
-import { useSnippetsStore } from '@/stores/useSnippetsStore';
 import type { Theme } from '@/types/theme';
 import { composerAutoCorrect } from '../editor/autocorrect';
 import { ComposerEditor, type ComposerEditorHandle } from '../editor/ComposerEditor';
@@ -60,16 +60,9 @@ export interface MobileCommentComposerProps {
 export function MobileCommentComposer({ draft, theme: currentTheme, handlers }: MobileCommentComposerProps) {
     const { t } = useI18n();
     const editorRef = React.useRef<ComposerEditorHandle>(null);
-    const snippets = useSnippetsStore((state) => state.snippets);
+    const snippetTriggers = useCommentSnippetTriggers();
     const commentKeys = useCommentEnterSubmit();
-    const languageContext = React.useMemo(() => {
-        const triggers = new Set<string>();
-        for (const snippet of snippets) {
-            triggers.add(snippet.name.toLowerCase());
-            for (const alias of snippet.aliases ?? []) triggers.add(alias.toLowerCase());
-        }
-        return commentLanguageContext(triggers);
-    }, [snippets]);
+    const languageContext = React.useMemo(() => commentLanguageContext(snippetTriggers), [snippetTriggers]);
     const getCaret = React.useCallback(() => editorRef.current?.getSelection().start ?? 0, []);
     const replaceRange = React.useCallback((from: number, to: number, insert: string) => {
         editorRef.current?.replaceRange(from, to, insert);

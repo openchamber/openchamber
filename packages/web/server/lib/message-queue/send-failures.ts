@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 const RETRY_BASE_DELAY_MS = 2_000;
 const RETRY_MAX_DELAY_MS = 60_000;
-const SCHEDULED_MAX_ATTEMPTS = 10;
+const MAX_ATTEMPTS = 10;
 
 const getQueuedSendRetryDelayMs = (failures: number) =>
   Math.min(RETRY_BASE_DELAY_MS * 2 ** Math.max(failures - 1, 0), RETRY_MAX_DELAY_MS);
@@ -11,7 +11,7 @@ const hasMessage = (value: unknown): value is { message?: unknown } => value !==
 
 export const failureMessage = z.unknown().transform((error) => String((hasMessage(error) ? error.message : undefined) ?? error)).parse;
 
-export const createSendFailures = ({ now, retryDelayMs = getQueuedSendRetryDelayMs, scheduledMaxAttempts = SCHEDULED_MAX_ATTEMPTS }: {
+export const createSendFailures = ({ now, retryDelayMs = getQueuedSendRetryDelayMs, scheduledMaxAttempts = MAX_ATTEMPTS }: {
   now: () => number;
   retryDelayMs?: ((failures: number) => number) | undefined;
   scheduledMaxAttempts?: number | undefined;
@@ -24,12 +24,12 @@ export const createSendFailures = ({ now, retryDelayMs = getQueuedSendRetryDelay
     return failure?.itemId === headId ? Math.max(0, failure.nextAttemptAt - now()) : 0;
   };
 
-  const record = (sessionId: string, item: { id: string; scheduledTask?: object | undefined }, message: string) => {
+  const record = (sessionId: string, item: { id: string }, message: string, limited: boolean) => {
     const failure = failures.get(sessionId);
     const count = (failure?.itemId === item.id ? failure.failures : 0) + 1;
-    if (item.scheduledTask && count >= scheduledMaxAttempts) {
+    if (limited && count >= scheduledMaxAttempts) {
       failures.delete(sessionId);
-      console.warn(`[message-queue] gave up on the scheduled prompt for ${sessionId} after ${count} attempts:`, message);
+      console.warn(`[message-queue] gave up on the queued item for ${sessionId} after ${count} attempts:`, message);
       return null;
     }
     const delayMs = retryDelayMs(count);

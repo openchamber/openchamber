@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { shownId, storedId } from '../pools/names.js';
 import type { SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
 import type { SessionMetadata as KnowledgeSessionMetadata } from '../session-knowledge/contracts.js';
 
@@ -45,6 +46,8 @@ const links = {
   poolIds: z.array(z.string().trim().min(1).max(200)).max(64).optional(),
   results: z.array(z.string().trim().min(1).max(1000)).max(20).optional(),
 };
+const { poolIds: squadIds, ...plainLinks } = links;
+const givenLinks = { ...plainLinks, squadIds };
 export const trackSchema = z.object({ id: z.string(), title: z.string(), line: z.string(), sessionId: z.string().optional().catch(undefined), ...links });
 
 const newsSchema = z.object({ text: z.string(), at: z.number().finite() });
@@ -207,8 +210,9 @@ const questionInputSchema = z.union([closeInputSchema, z.object({
   recommended: optionalText,
   sessionId: optionalText,
 })]);
-const finish = closeInputSchema.extend({ ...links, line: z.string().trim().min(1).max(200).optional() });
-const trackInputSchema = z.union([finish, z.object({ id: z.string(), title: optionalText, line: optionalText, sessionId: optionalText, ...links })]);
+const withStoredLinks = <Track extends { squadIds?: string[] | undefined }>({ squadIds, ...track }: Track) => ({ ...track, poolIds: squadIds?.map(storedId) });
+const finish = closeInputSchema.extend({ ...givenLinks, line: z.string().trim().min(1).max(200).optional() }).transform(withStoredLinks);
+const trackInputSchema = z.union([finish, z.object({ id: z.string(), title: optionalText, line: optionalText, sessionId: optionalText, ...givenLinks }).transform(withStoredLinks)]);
 
 type Close = z.infer<typeof closeInputSchema>;
 export type QuestionChange = Close | Omit<LeadQuestion, 'at'>;
@@ -384,6 +388,11 @@ export const applyDigestChanges = (lead: Pick<Lead, 'digest' | 'answered' | 'dis
     droppedSuggestions: (changes.suggestions ?? []).filter((item) => refused.has(sameText(item))),
   };
 };
+
+export const digestForLead = (digest: LeadDigest) => ({
+  ...digest,
+  tracks: digest.tracks.map(({ poolIds, ...track }) => (poolIds ? { ...track, squadIds: poolIds.map(shownId) } : track)),
+});
 
 type LeadDigestPatch = { digest: LeadDigest & { needsYou: null; now: null }; answered?: string[] };
 

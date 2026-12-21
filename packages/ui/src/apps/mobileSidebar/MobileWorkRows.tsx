@@ -206,7 +206,7 @@ export const MobileWorktreeRow: React.FC<{
   }
 
   const slots = (work.workAction ? 1 : 0) + (work.canRename ? 1 : 0) + (space ? 1 : 0) + (work.canPin ? 1 : 0) + (work.canArchive ? 1 : 0) + (work.canDeleteWorktree ? 1 : 0);
-  const pinWork = () => requestPinTo({ current: work.pinList, pin: (list) => { void work.setPin(true, list); }, unpin: () => { void work.setPin(false); } });
+  const pinWork = () => requestPinTo({ unpinLabel: t('sessions.sidebar.work.menu.unpin'), current: work.pinList, pin: (list) => { void work.setPin(true, list); }, unpin: () => { void work.setPin(false); } });
   const menu = (
     <MenuAvailability reason={work.unavailable}>
       {work.canMarkUnread ? (

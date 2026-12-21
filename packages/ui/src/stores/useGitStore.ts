@@ -1,6 +1,7 @@
 import React from 'react';
 import { create } from 'zustand';
 import { devtools } from 'zustand/middleware';
+import { useShallow } from 'zustand/react/shallow';
 import type {
   GitStatus,
   GitBranch,
@@ -15,7 +16,8 @@ import { getRuntimeKey } from '@/lib/runtime-switch';
 import { GitDirectoriesUnsupportedError, listGitDirectories, type GitDirectoriesListing } from '@/lib/gitDirectories';
 import { beginDiffRead, dropIdleDiffReads, inFlightDiffReads } from './gitDiffReads';
 import { mergeGitStatus } from './gitStatusMerge';
-import { selectNestedRepos, type NestedRepoDiscoveryEntry } from './nestedRepoDiscovery';
+import { answerStatusRead, type StatusReadOutcome } from './gitStatusRead';
+import { selectAutoNestedRepoExclusions, selectNestedRepos, type NestedRepoDiscoveryEntry } from './nestedRepoDiscovery';
 import { notifyGitStatusInvalidated, subscribeGitStatusInvalidations } from '@/lib/gitStatusInvalidation';
 import { GitRepositoryUnreadableError } from '@/lib/gitRepositoryUnreadable';
 import { getWorktreeBootstrapState } from '@/lib/worktrees/worktreeBootstrap';
@@ -128,7 +130,7 @@ interface GitAPI {
 }
 
 const diffFetchGenerationByDirectory = new Map<string, number>();
-const inFlightStatusFetches = new Map<string, { promise: Promise<boolean>; statusMutationRevision: number }>();
+const inFlightStatusFetches = new Map<string, { promise: Promise<StatusReadOutcome>; statusMutationRevision: number }>();
 const inFlightEnsureAllByDirectory = new Map<string, Promise<void>>();
 const unreadableReadsInARow = new Map<string, number>();
 const directoriesAskingRemotes = new Set<string>();
@@ -186,8 +188,8 @@ const bumpStatusMutationRevision = (runtimeKey: string, directory: string): void
 const getStatusMutationRevision = (runtimeKey: string, directory: string): number =>
   statusMutationRevisionByDirectory.get(runtimeDirectoryKey(runtimeKey, directory)) ?? 0;
 
-subscribeGitStatusInvalidations((directory) => {
-  bumpStatusMutationRevision(getRuntimeKey(), directory);
+subscribeGitStatusInvalidations((directory, runtimeKey = getRuntimeKey()) => {
+  bumpStatusMutationRevision(runtimeKey, directory);
 });
 
 const getDiffFetchGeneration = (directory: string): number =>
@@ -738,13 +740,13 @@ export const useGitStore = create<GitStore>()(
           const existing = inFlightStatusFetches.get(statusFetchKey)
             ?? (statusFetchMode === 'light' ? inFlightStatusFetches.get(getStatusFetchKey(runtimeKey, directory, 'full')) : undefined);
           if (existing && existing.statusMutationRevision === statusMutationRevision) {
-            return existing.promise;
+            return answerStatusRead(existing.promise, options.throwOnError);
           }
         }
 
         const token = startRequest(directory, 'status', true);
-        const fetchPromise = (async () => {
-          const { silent = false } = options;
+        const fetchPromise = (async (): Promise<StatusReadOutcome> => {
+          const loadingToken = options.silent ? null : startRequest(directory, 'visible status');
           const { directories } = get();
           let dirState = directories.get(directory);
 
@@ -752,7 +754,7 @@ export const useGitStore = create<GitStore>()(
             dirState = createEmptyDirectoryState();
           }
 
-          if (!silent) {
+          if (loadingToken) {
             const newDirectories = new Map(get().directories);
             const d = newDirectories.get(directory) ?? createEmptyDirectoryState();
             newDirectories.set(directory, { ...d, isLoadingStatus: true });
@@ -760,6 +762,7 @@ export const useGitStore = create<GitStore>()(
           }
 
           let statusChanged = false;
+          let failure: StatusReadOutcome['failure'];
 
           try {
             const now = Date.now();
@@ -771,7 +774,7 @@ export const useGitStore = create<GitStore>()(
             let isRepo = dirState.isGitRepo === true;
             if (shouldProbeRepository) {
               isRepo = await git.checkIsGitRepository(directory);
-              if (!isRequestCurrent(token, directory)) return false;
+              if (!isRequestCurrent(token, directory)) return { changed: false };
             }
 
             if (!isRepo) {
@@ -784,12 +787,11 @@ export const useGitStore = create<GitStore>()(
                 repoUnreadable: null,
                 status: null,
                 linesOwed: false,
-                isLoadingStatus: false,
                 lastRepoCheckAt: now,
                 lastStatusFetch: now,
               });
               set({ directories: newDirectories });
-              return false;
+              return { changed: false };
             }
 
             let statusOptions: GitStatusRequestOptions | undefined;
@@ -800,8 +802,8 @@ export const useGitStore = create<GitStore>()(
             }
             const newStatus = await git.getGitStatus(directory, statusOptions);
             unreadableReadsInARow.delete(runtimeDirectoryKey(getRuntimeKey(), directory));
-            if (!isRequestCurrent(token, directory)) return false;
-            if (getWorktreeBootstrapState(directory)?.status === 'pending') return false;
+            if (!isRequestCurrent(token, directory)) return { changed: false };
+            if (getWorktreeBootstrapState(directory)?.status === 'pending') return { changed: false };
 
             const latestState = get().directories.get(directory) ?? createEmptyDirectoryState();
             const light = statusFetchMode === 'light';
@@ -877,11 +879,9 @@ export const useGitStore = create<GitStore>()(
                 set({ directories: newDirectories });
               }
             }
-            if (options.throwOnError) {
-              throw error;
-            }
+            failure = { error };
           } finally {
-            if (!silent && isRequestCurrent(token, directory)) {
+            if (loadingToken && isRequestCurrent(loadingToken, directory)) {
               const newDirectories = new Map(get().directories);
               const d = newDirectories.get(directory) ?? createEmptyDirectoryState();
               newDirectories.set(directory, { ...d, isLoadingStatus: false });
@@ -889,13 +889,13 @@ export const useGitStore = create<GitStore>()(
             }
           }
 
-          return statusChanged;
+          return { changed: statusChanged, failure };
         })();
 
         inFlightStatusFetches.set(statusFetchKey, { promise: fetchPromise, statusMutationRevision });
 
         try {
-          return await fetchPromise;
+          return await answerStatusRead(fetchPromise, options.throwOnError);
         } finally {
           if (inFlightStatusFetches.get(statusFetchKey)?.promise === fetchPromise) {
             inFlightStatusFetches.delete(statusFetchKey);
@@ -904,7 +904,7 @@ export const useGitStore = create<GitStore>()(
       },
 
       moveStatusPathsOptimistically: (directory, paths, direction) => {
-        const normalizedPaths = new Set(paths.map((path) => path.trim()).filter(Boolean));
+        const normalizedPaths = new Set(paths.filter(Boolean));
         if (normalizedPaths.size === 0) {
           return null;
         }
@@ -1555,12 +1555,8 @@ export const useAutoNestedRepoSelection = (root: string | null) => {
   return useGitStore((state) => (root ? state.autoNestedRepoSelections.has(root) : false));
 };
 
-export const useStaleClearedSelections = (root: string | null) => {
-  return useGitStore((state) => {
-    if (!root) return null;
-    return state.staleClearedSelections.get(root) ?? null;
-  });
-};
+export const useAutoNestedRepoExclusions = (root: string | null) =>
+  useGitStore(useShallow((state) => root ? selectAutoNestedRepoExclusions(state, root) : null));
 
 export const useGitBranchLabel = (directory: string | null) => {
   return useGitStore((state) => {

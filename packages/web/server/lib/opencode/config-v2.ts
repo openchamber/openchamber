@@ -3,6 +3,7 @@ import { isBoolean, isRecord, isString } from '../shared/guards.js';
 import type { JsonValue } from '../shared/json-values.js';
 import type { OpenCodeConfigLayer } from './config-files.js';
 import { toModelModalities } from './model-modalities.js';
+import { providerDiscoverySchema } from './provider-discovery-schema.js';
 import type {
   AgentEntity, AgentMode, AgentRequest, CommandEntity, ConfigField, DefinedFields,
   EffectivePermissionRule, JsonPluginEntity, McpEntity, McpOAuth, McpProtocol, McpTimeout,
@@ -272,7 +273,7 @@ export function fromAgentEntity<Entity>(entity: Entity) {
 
 export function isLegacyAgentFrontmatter<Frontmatter>(frontmatter: Frontmatter) {
   if (!isRecord(frontmatter)) return false;
-  return Object.keys(frontmatter).some((key) => key !== 'variant' && !AGENT_NATIVE_KEYS.has(key));
+  return Object.keys(frontmatter).some((key) => key !== 'name' && key !== 'variant' && !AGENT_NATIVE_KEYS.has(key));
 }
 export function toCommandEntity<Raw>(raw: Raw, body?: string): CommandEntity {
   const source = recordOrEmpty(raw);
@@ -566,6 +567,7 @@ export function toProviderEntity<Raw>(raw: Raw): ProviderEntity {
     : undefined;
   const body = source.body ?? legacyBody;
   return pickDefined({
+    discovery: providerDiscoverySchema.safeParse(source.discovery).data,
     canonical: trimmedString(source.canonical),
     name: trimmedString(source.name),
     package: toProviderPackage(source.package ?? source.npm),

@@ -3,6 +3,8 @@ import { Window } from 'happy-dom';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useConnectionRecoveryStore } from '@/components/connection/connectionRecovery';
+import { parseGuestCatalogJson } from '@/lib/guests/parse';
+import { collectExtensionBlocks } from './catalog';
 
 const realFetch = globalThis.fetch;
 globalThis.fetch = async () => new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } });
@@ -19,14 +21,26 @@ Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: tr
 type Answer = (name: string, text: string) => Promise<void>;
 let frameAnswer: Answer | null = null;
 let frameAnswered: string | null = null;
-const chart = { guestId: 'desk', guestName: 'Desk', name: 'DeskChart', description: 'A chart', args: ['title'], entry: 'chart.html', height: 100, answers: false };
+let frameArgs: Record<string, string> | null = null;
+const chart = { guestId: 'desk', guestName: 'Desk', name: 'DeskChart', description: 'A chart', args: ['title', 'values'], entry: 'chart.html', height: 100, answers: false };
+const machineCatalog = parseGuestCatalogJson(JSON.stringify({ guests: [{
+  id: 'viz', name: 'Viz', icon: 'apps', capabilities: { requested: [], granted: [] },
+  blocks: [{ name: 'DeskDiagram', description: 'A diagram', args: ['spec'], jsonArgs: ['spec'], entry: 'diagram.html' }],
+}] }));
+const blocks = collectExtensionBlocks([
+  chart,
+  ...(machineCatalog?.guests.flatMap((guest) => (guest.blocks ?? []).map((block) => ({
+    ...block, guestId: guest.id, nodeId: 'a1b2c3d4e5f6',
+  }))) ?? []),
+]);
 let unread: string | null = null;
-mock.module('./useExtensionBlocks', () => ({ useExtensionBlocks: () => ({ blocks: unread ? new Map() : new Map([[chart.name, chart]]), unread }) }));
+mock.module('./useExtensionBlocks', () => ({ useExtensionBlocks: () => ({ blocks: unread ? new Map() : blocks, unread }) }));
 // The real frame needs a browser; these tests are about what the block does with its answer.
 mock.module('./ExtensionBlockFrame', () => ({
-  ExtensionBlockFrame: ({ answer, answered }: { answer: Answer; answered: string | null }) => {
+  ExtensionBlockFrame: ({ answer, answered, args }: { answer: Answer; answered: string | null; args: Record<string, string> }) => {
     frameAnswer = answer;
     frameAnswered = answered;
+    frameArgs = args;
     return null;
   },
 }));
@@ -78,6 +92,24 @@ describe('a block of a machine that has not said what it has', () => {
     expect(container.textContent).toContain('Workshop is offline');
     unread = null;
   });
+
+  test('a drawn acknowledgement waits for the catalog of a block it could already parse', async () => {
+    unread = 'Workshop is offline';
+    let drawnCount = 0;
+    const source = 'root = Stack([badge])\nbadge = Badge("Ready")';
+    const view = () => (
+      <I18nProvider>
+        <ThemeSystemContext.Provider value={themeSystem}>
+          <UiBlock key="draw-ack" source={source} complete host={{ kind: 'page', answered: null, submit: async () => {} }} onDrawn={() => { drawnCount += 1; }} />
+        </ThemeSystemContext.Provider>
+      </I18nProvider>
+    );
+    await act(() => root.render(view()));
+    expect(drawnCount).toBe(0);
+    unread = null;
+    await act(() => root.render(view()));
+    expect(drawnCount).toBe(1);
+  });
 });
 
 describe('a page with an extension frame', () => {
@@ -90,6 +122,38 @@ describe('a page with an extension frame', () => {
     await draw({ kind: 'page', answered: null, submit: async () => {} });
     expect(send()).toBe(false);
     chart.answers = false;
+  });
+});
+
+describe('the arguments a frame receives', () => {
+  const host: Host = { kind: 'page', answered: null, submit: async () => {} };
+
+  test('a string arrives as written', async () => {
+    await draw(host, 'root = Stack([DeskChart("Sales", "3,5,8")])');
+    expect(frameArgs).toEqual({ title: 'Sales', values: '3,5,8' });
+  });
+
+  test('a machine block accepts objects or JSON text from its catalog declaration', async () => {
+    const spec = '{"direction":"row","nodes":[{"id":"a","label":"A"}],"edges":[]}';
+    for (const argument of ['{direction: "row", nodes: [{id: "a", label: "A"}], edges: []}', JSON.stringify(spec)]) {
+      frameArgs = null;
+      await draw(host, `root = Stack([DeskDiagram(${argument})])`);
+      expect(frameArgs).toEqual({ spec });
+    }
+  });
+
+  test('a JSON workflow keeps its steps, even beside a broken component in a reply', async () => {
+    const spec = '{"steps":[{"type":"custom_action","name":"Deploy"}]}';
+    const diagram = 'DeskDiagram({steps: [{type: "custom_action", name: "Deploy"}]})';
+    for (const [target, source] of [
+      [host, `root = Stack([${diagram}])`],
+      [host, `root = Stack([DeskDiagram(${JSON.stringify(spec)})])`],
+      [{ kind: 'reply', answered: null, submit: async () => {} }, `root = Stack([Text(1), ${diagram}])`],
+    ] satisfies [Host, string][]) {
+      frameArgs = null;
+      await draw(target, source);
+      expect(frameArgs).toEqual({ spec });
+    }
   });
 });
 

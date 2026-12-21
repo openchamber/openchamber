@@ -211,7 +211,7 @@ function spawnManagedOpenCodeServer(
 export function createOpenCodeManager(
   context: Pick<vscode.ExtensionContext, 'globalStorageUri' | 'extensionMode' | 'extensionPath'>,
 ): OpenCodeManager {
-  let server: ReturnType<typeof spawnManagedOpenCodeServer> | null = null;
+  let server: Awaited<ReturnType<typeof spawnManagedOpenCodeServer>> | null = null;
   let serverEnv: NodeJS.ProcessEnv | null = null;
   let startupAbort: AbortController | null = null;
   let lifecycleRevision = 0;
@@ -469,16 +469,6 @@ export function createOpenCodeManager(
       return;
     }
 
-    if (!reapedOrphansOnce) {
-      reapedOrphansOnce = true;
-      try {
-        const { reaped } = await registry.reapOrphanedProcesses({ log: (msg) => console.log(msg) });
-        if (reaped > 0) console.log(`[opencode] startup reaped ${reaped} orphaned process(es)`);
-      } catch (error) {
-        console.warn('[opencode] orphan reap failed:', error instanceof Error ? error.message : error);
-      }
-    }
-
     setStatus('connecting');
     cliMissing = false;
     cliPath = null;
@@ -488,6 +478,18 @@ export function createOpenCodeManager(
     managedApiUrlOverride = null;
 
     try {
+      if (!reapedOrphansOnce) {
+        try {
+          const { reaped } = await registry.reapOrphanedProcesses({ log: (msg) => console.log(msg), signal: startup.signal });
+          if (reaped > 0) console.log(`[opencode] startup reaped ${reaped} orphaned process(es)`);
+        } catch (error) {
+          startup.signal.throwIfAborted();
+          console.warn('[opencode] orphan reap failed:', error instanceof Error ? error.message : error);
+        }
+        startup.signal.throwIfAborted();
+        reapedOrphansOnce = true;
+      }
+
       const configuredCli = validateConfiguredOpencodeBinaryForManagedStart();
       if (configuredCli) {
         cliPath = configuredCli;
@@ -514,7 +516,7 @@ export function createOpenCodeManager(
       userOwnsOpenCodeConfig = (process.env.OPENCODE_CONFIG ?? '').trim().length > 0;
       serverEnv = withManagedOpenCodeProxy(prepareManagedOpenCodeEnv({ ...process.env }));
       applyPluginSwitchPolicies(serverEnv, serverWorkingDirectory(), { userOwnsConfig: userOwnsOpenCodeConfig });
-      server = spawnManagedOpenCodeServer(registry, serverCwd, port, READY_CHECK_TIMEOUT_MS, startup.signal, serverEnv);
+      server = await spawnManagedOpenCodeServer(registry, serverCwd, port, READY_CHECK_TIMEOUT_MS, startup.signal, serverEnv);
       await server.ready;
 
       if (server && server.url) {

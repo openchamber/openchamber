@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
+import { registerGitIndexWriteRoutes } from './index-write-routes.js';
 
 const gitLibraries = {
   getPathDiff: vi.fn(),
@@ -11,6 +12,7 @@ const gitLibraries = {
   isGitRepository: vi.fn(),
   getStatus: vi.fn(),
   createWorktree: vi.fn(),
+  getWorktreeBootstrapStatus: vi.fn(),
   seedBranchTaskTitle: vi.fn(),
   setLinkedTaskTitle: vi.fn(),
   markGeneratedBranchName: vi.fn(),
@@ -51,6 +53,7 @@ vi.mock('./index.js', () => ({
   isGitRepository: gitLibraries.isGitRepository,
   getStatus: gitLibraries.getStatus,
   createWorktree: gitLibraries.createWorktree,
+  getWorktreeBootstrapStatus: gitLibraries.getWorktreeBootstrapStatus,
   seedBranchTaskTitle: gitLibraries.seedBranchTaskTitle,
   setLinkedTaskTitle: gitLibraries.setLinkedTaskTitle,
   markGeneratedBranchName: gitLibraries.markGeneratedBranchName,
@@ -133,6 +136,60 @@ const createMockResponse = () => {
   };
 };
 
+it.each([
+  ['revert', 'revertFile', { path: 'dirty.txt' }],
+  ['commit', 'commit', { message: 'Save work', addAll: true }],
+])('waits for an accepted %s on its own repository even when its client disconnects', async (route, method, body) => {
+  const { app, getRoute } = createRouteRegistry();
+  const directory = '/returning-repository';
+  let finish;
+  const held = new Promise((resolve) => { finish = resolve; });
+  let markStarted;
+  const started = new Promise((resolve) => { markStarted = resolve; });
+  const write = vi.fn(() => {
+    markStarted();
+    return held;
+  });
+  const unexpectedWrite = vi.fn(() => { throw new Error('Unexpected Git write'); });
+  const waitForWrites = registerGitIndexWriteRoutes(app, async () => ({
+    revertFile: unexpectedWrite, commit: unexpectedWrite, [method]: write,
+  }));
+
+  const abandoned = createMockResponse();
+  const mutation = getRoute('POST', `/api/git/${route}`)({ query: { directory }, body }, abandoned);
+  abandoned.destroyed = true;
+  let settled = false;
+  const read = waitForWrites(directory).then(() => { settled = true; });
+  try {
+    await Promise.race([started, mutation]);
+    expect(await waitForWrites('/other-repository')).toEqual([]);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(settled).toBe(false);
+  } finally {
+    finish();
+    await Promise.all([mutation, read]);
+  }
+  expect(abandoned.statusCode).toBe(200);
+  expect(settled).toBe(true);
+  expect(await waitForWrites(directory)).toEqual([]);
+});
+
+it.each([
+  ['revert', { directory: ['/repo'] }, { path: 'dirty.txt' }, 400, 'directory parameter is required'],
+  ['revert', { directory: '/repo' }, { path: 1 }, 400, 'path parameter is required'],
+  ['commit', { directory: '/repo' }, { message: [] }, 400, 'message is required'],
+  ['commit', { directory: '/repo' }, null, 500, 'Request body is missing'],
+])('preserves %s validation for invalid request data', async (route, query, body, status, error) => {
+  const { app, getRoute } = createRouteRegistry();
+  const load = vi.fn();
+  registerGitIndexWriteRoutes(app, load);
+  const response = createMockResponse();
+  await getRoute('POST', `/api/git/${route}`)({ query, body }, response);
+  expect(response.statusCode).toBe(status);
+  expect(response.body).toEqual({ error });
+  expect(load).not.toHaveBeenCalled();
+});
+
 it('streams a complete non-repository status beside valid repository statuses', async () => {
   const { app, getRoute } = createRouteRegistry();
   registerGitRoutes(app);
@@ -148,7 +205,7 @@ it('streams a complete non-repository status beside valid repository statuses', 
     write(line) { lines.push(JSON.parse(line)); return true; },
   });
   await getRoute('POST', '/api/git/status/batch')({ body: { directories: ['/plain-folder', '/repo'] } }, response);
-  expect(lines).toEqual([
+  expect(lines.sort((left, right) => left.directory.localeCompare(right.directory))).toEqual([
     { directory: '/plain-folder', isGitRepository: false, status: { ...status, current: '' } },
     { directory: '/repo', isGitRepository: true, status },
   ]);
@@ -541,13 +598,22 @@ describe('git routes index mutations', () => {
     expect(gitLibraries.unstageFiles).toHaveBeenCalledWith('/repo', ['a.ts', 'b.ts']);
   });
 
+  it.each([['stage', 'stageFiles'], ['unstage', 'unstageFiles']])('accepts a file name made only of spaces to %s', async (action, library) => {
+    const { app, getRoute } = createRouteRegistry();
+    registerGitRoutes(app);
+    const response = createMockResponse();
+    await getRoute('POST', `/api/git/${action}`)({ query: { directory: '/repo' }, body: { path: '  ' } }, response);
+    expect(response.statusCode).toBe(200);
+    expect(gitLibraries[library]).toHaveBeenCalledWith('/repo', ['  ']);
+  });
+
   it('rejects invalid path payloads before calling git', async () => {
     const { app, getRoute } = createRouteRegistry();
     registerGitRoutes(app);
     const response = createMockResponse();
 
     await getRoute('POST', '/api/git/stage')(
-      { query: { directory: '/repo' }, body: { paths: [' ', null] } },
+      { query: { directory: '/repo' }, body: { paths: ['', null] } },
       response,
     );
 
@@ -1164,6 +1230,34 @@ describe('git worktree removal instance disposal', () => {
       registeredOnly: false,
       teardownCommand: undefined,
     }, { bootstrapStore: worktreeBootstrapStore });
+  });
+
+  it('passes an OpenCode instance disposer to worktree bootstrap status reads', async () => {
+    gitLibraries.getWorktreeBootstrapStatus.mockResolvedValue({
+      status: 'ready',
+      phase: 'setup-ready',
+      error: null,
+      updatedAt: 1,
+    });
+    const bootstrapStore = { read: vi.fn(), write: vi.fn(), remove: vi.fn() };
+    const { app, getRoute } = createRouteRegistry();
+    registerGitRoutes(app, {
+      worktreeBootstrapStore: bootstrapStore,
+      buildOpenCodeUrl: () => 'http://opencode.test/',
+      getOpenCodeAuthHeaders: () => ({}),
+    });
+
+    const response = createMockResponse();
+    await getRoute('GET', '/api/git/worktrees/bootstrap-status')(
+      { query: { directory: '/repo/wt' } },
+      response,
+    );
+
+    expect(response.statusCode).toBe(200);
+    expect(gitLibraries.getWorktreeBootstrapStatus).toHaveBeenCalledWith('/repo/wt', {
+      bootstrapStore,
+      disposeInstance: expect.any(Function),
+    });
   });
 });
 

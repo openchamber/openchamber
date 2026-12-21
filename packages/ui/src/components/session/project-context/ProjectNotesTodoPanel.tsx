@@ -32,6 +32,7 @@ import { matchesRankQuery } from '@/lib/search/fuzzySearch';
 import { useSessionKnowledgePins } from './useSessionKnowledgePins';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { lazyWithChunkRecovery } from '@/lib/chunkLoadRecovery';
+import { useKnowledgeNoteRequest } from '@/hooks/useKnowledgeNoteRequest';
 
 const ROW_TOOLTIP_CLASS = 'transition-none data-[starting-style]:opacity-100 data-[starting-style]:scale-100 data-[ending-style]:opacity-100 data-[ending-style]:scale-100';
 
@@ -44,6 +45,7 @@ interface ProjectNotesTodoPanelProps {
   projectLabel?: string | null;
   canCreateWorktree?: boolean;
   onActionComplete?: () => void;
+  onNavigatedToChat?: () => void;
   onOpenPlan?: (plan: { id: string; title: string; projectRef: ProjectRef }) => void;
   className?: string;
 }
@@ -60,6 +62,7 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
   projectLabel,
   canCreateWorktree = false,
   onActionComplete,
+  onNavigatedToChat,
   onOpenPlan,
   className,
 }) => {
@@ -269,6 +272,13 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
   React.useEffect(() => {
     setOpenEntry((current) => (current && current.section !== activeTab ? null : current));
   }, [activeTab]);
+
+  const heldNoteIds = React.useMemo(() => new Set(contextEntry.notes.map((note) => note.id)), [contextEntry.notes]);
+  const openRequestedNote = React.useCallback((noteId: string) => {
+    closeSearch();
+    openEntryIn('notes', noteId);
+  }, [closeSearch, openEntryIn]);
+  useKnowledgeNoteRequest({ projectRef, visible, notesShown: activeTab === 'notes', heldNoteIds, openNote: openRequestedNote });
 
   const planRequest = useUIStore((state) => state.projectKnowledgePlanRequest);
   React.useEffect(() => {
@@ -499,6 +509,7 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
             openNoteId={openIdIn('notes')}
             onOpenNote={openNote}
             split={split}
+            onNavigatedToChat={onNavigatedToChat}
           />
         ) : null}
 

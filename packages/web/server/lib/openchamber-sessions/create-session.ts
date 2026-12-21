@@ -14,8 +14,11 @@ export const OPERATOR_CHILD_RULES = [
 
 export const OPERATOR_CHILD_STATUS_NOTE = [
   `End every turn by calling ${REPORT_TOOL}. With result delivery active, the owner may batch routine results. Decisions and failures bypass batching.`,
-  '- done: what was done and the proof that it works.',
-  '- waiting: only when something you started will wake you (a background shell command, a subagent, wait.start). Name it and say how many minutes it should take.',
+  '- done: the assignment is finished; what was done and the proof that it works. A finished step or a subagent\'s interim note is progress, and the wait you reported still stands.',
+  '- waiting: only when something you started will wake you (a background shell command, a subagent, wait.start). Name it and say how many minutes it should take. When what you reported waiting for before has come or is no longer needed, add waitOver: true; otherwise that wait goes on with its first estimate, also across a question and its answer.',
+  'Woken with nothing new while what you wait for still runs: end the turn at once, with no report and no other tool. Your wait stands, and every turn rereads your whole context.',
+  'Run several builds or checks as one background command that exits when all have ended, so they wake you once. Ask a subagent to answer once, when its work is finished.',
+  'At twice your first estimate stop polling: find out why it takes so long and report needs-decision or failed with the cause.',
   '- needs-decision: put the question in plain text in the report. With result delivery active, the report can wake the parent agent when your turn ends so it can reply.',
   '- failed: what stopped you.',
   'Keep the report brief and to the point; put full details in your answer.',
@@ -26,6 +29,7 @@ const OPERATOR_CHILD_NOTE = [
   'The user does not interact with this session. Your parent agent started it as part of its own work and can reply with a follow-up message.',
   `When you need a decision to proceed, ask your parent agent. Put the question in plain text in your answer, call ${REPORT_TOOL} with state "needs-decision" and the question, then end your turn. Do not use tools that wait for an answer, and do not draw openui-lang blocks with buttons or choices.`,
   'When an action is refused, do not get it done another way: say in your answer what was refused and why the work needs it.',
+  'session.list {peers:true} lists the other sessions your parent agent runs. Settle shared files, branches or machines with one of them directly through session.send.',
   'What you start must wake you: run a long command as a background command of your shell tool, or use wait.start. A process you detach yourself (nohup, &, tmux) wakes nobody when it ends.',
   OPERATOR_CHILD_STATUS_NOTE,
 ].join('\n\n');

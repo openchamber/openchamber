@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { createBackgroundWindowClose, resolveClosingRuntime, targetForWindowReopen } from './background-window-close.mjs';
+import { bootAddressForWindow, bootRuntimeForWindow, createBackgroundWindowClose, resolveClosingRuntime, targetForWindowReopen, updateWindowRuntime } from './background-window-close.mjs';
 import { createBackgroundWindowNotifications } from './background-window-notifications.mjs';
 
 test('closing flushes the renderer once and keeps the app alive before destroying the window', async () => {
@@ -36,13 +36,24 @@ test('closing flushes the renderer once and keeps the app alive before destroyin
 
 test('close uses the live host instead of the window creation endpoint', () => {
   const window = { __ocRuntimeKey: 'host:switched', __ocRuntimeConfig: { apiBaseUrl: 'https://old.example' } };
-  const context = { hosts: [{ id: 'switched', url: 'https://new.example/prefix', relay: {}, requestHeaders: { 'X-Host': 'new' } }] };
+  const context = {
+    hosts: [
+      { id: 'switched', url: 'https://new.example/prefix', relay: {}, requestHeaders: { 'X-Host': 'new' } },
+      { id: 'relay-only', url: 'relay://server-1', relay: { serverId: 'server-1' }, clientToken: 'relay-token' },
+    ],
+  };
   expect(resolveClosingRuntime(window, context).relayHostId).toBe('switched');
   window.__ocPrivateRelay = false;
   expect(resolveClosingRuntime(window, context)).toMatchObject({
     apiBaseUrl: 'https://new.example/prefix',
     requestHeaders: { 'X-Host': 'new' },
     relayHostId: '',
+    explicitRuntime: true,
+  });
+  window.__ocRuntimeKey = 'host:relay-only';
+  expect(resolveClosingRuntime(window, context)).toMatchObject({
+    apiBaseUrl: '',
+    relayHostId: 'relay-only',
     explicitRuntime: true,
   });
 });
@@ -104,4 +115,83 @@ test('the direct notification stream is reused and becomes ready only after regi
   } finally {
     notifications.stop();
   }
+});
+
+test('a reload boots a window on the server it was switched to', () => {
+  const context = {
+    hosts: [
+      { id: 'a', url: 'https://remote.example', clientToken: 'token-a', requestHeaders: { 'X-Team': 'a' } },
+      { id: 'paired', url: 'https://paired.example', clientToken: 'token-paired', requestHeaders: { 'X-Paired': '1' }, relay: { serverId: 'srv' } },
+      { id: 'relay-only', url: 'relay://server-1', clientToken: 'token-relay', requestHeaders: { 'X-Relay': '1' }, relay: { serverId: 'server-1' } },
+    ],
+    localUrl: 'http://127.0.0.1:3000',
+    localClientToken: 'token-local',
+  };
+  const created = { apiBaseUrl: 'http://127.0.0.1:3000/', clientToken: 'token-local', requestHeaders: {} };
+  const window = { __ocRuntimeConfig: created, isDestroyed: () => false, once() {}, webContents: { session: {} } };
+  const switchTo = (runtimeKey, privateRelay = false) => {
+    updateWindowRuntime(window, { runtimeKey, privateRelay }, () => context, { start() {}, release() {} });
+    return bootRuntimeForWindow(window, context);
+  };
+
+  expect(bootRuntimeForWindow(window, context)).toBe(created);
+  expect(switchTo('local')).toBe(created);
+  expect(switchTo('host:a')).toEqual({
+    apiBaseUrl: 'https://remote.example', clientToken: 'token-a', requestHeaders: { 'X-Team': 'a' },
+    relayHostId: '', explicitRuntime: true, runtimeKey: 'host:a',
+  });
+  // A paired host always restores through relayHostId on reload so desktopRelayRestore probes direct first and falls back to relay if offline.
+  expect(switchTo('host:paired', false)).toEqual({
+    apiBaseUrl: '', clientToken: '', requestHeaders: {},
+    relayHostId: 'paired', explicitRuntime: true, runtimeKey: 'host:paired',
+  });
+  expect(bootAddressForWindow(window, context, { apiBaseUrl: 'http://127.0.0.1:3000' })).toBeNull();
+  // A paired host on private relay restores through relay without exposing remote credentials against any fallback URL.
+  expect(switchTo('host:paired', true)).toEqual({
+    apiBaseUrl: '', clientToken: '', requestHeaders: {},
+    relayHostId: 'paired', explicitRuntime: true, runtimeKey: 'host:paired',
+  });
+  expect(bootAddressForWindow(window, context, { apiBaseUrl: 'http://127.0.0.1:3000' })).toBeNull();
+  // A relay-only host stored with relay://<serverId> is never treated as a direct URL even if privateRelay was false.
+  expect(switchTo('host:relay-only', false)).toEqual({
+    apiBaseUrl: '', clientToken: '', requestHeaders: {},
+    relayHostId: 'relay-only', explicitRuntime: true, runtimeKey: 'host:relay-only',
+  });
+  // Explicitly switching back to Local preserves explicitRuntime so reload stays on Local even when a paired host is default.
+  expect(switchTo('local')).toEqual({ ...created, explicitRuntime: true, runtimeKey: 'local' });
+  expect(bootAddressForWindow(window, context, { apiBaseUrl: '' })).toBe(created.apiBaseUrl);
+  expect(switchTo('host:removed')).toBe(created);
+});
+
+test('switching between two saved entries at the same direct URL keeps the new entry credentials on reload', () => {
+  const context = {
+    hosts: [
+      { id: 'manual', url: 'https://same.example', clientToken: 'manual-token', requestHeaders: { 'X-Entry': 'manual' } },
+      { id: 'entry-2', url: 'https://same.example', clientToken: 'entry-2-token', requestHeaders: { 'X-Entry': 'two' } },
+    ],
+    localUrl: 'http://127.0.0.1:3000',
+    localClientToken: 'token-local',
+  };
+  const created = {
+    apiBaseUrl: 'https://same.example',
+    clientToken: 'manual-token',
+    requestHeaders: { 'X-Entry': 'manual' },
+    runtimeKey: 'host:manual',
+  };
+  const window = { __ocRuntimeConfig: created, isDestroyed: () => false, once() {}, webContents: { session: {} } };
+  const switchTo = (runtimeKey, privateRelay = false) => {
+    updateWindowRuntime(window, { runtimeKey, privateRelay }, () => context, { start() {}, release() {} });
+    return bootRuntimeForWindow(window, context);
+  };
+
+  expect(switchTo('host:manual')).toBe(created);
+  expect(switchTo('host:entry-2')).toEqual({
+    apiBaseUrl: 'https://same.example',
+    clientToken: 'entry-2-token',
+    requestHeaders: { 'X-Entry': 'two' },
+    relayHostId: '',
+    explicitRuntime: true,
+    runtimeKey: 'host:entry-2',
+  });
+  expect(switchTo('host:manual')).toEqual({ ...created, explicitRuntime: true, runtimeKey: 'host:manual' });
 });

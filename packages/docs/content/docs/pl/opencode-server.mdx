@@ -154,6 +154,12 @@ openchamber tunnel stop --port 3000
 
 Zatrzymanie tunelu nie restartuje usługi ani aplikacji.
 
+## Wtyczka działa w CLI OpenCode, ale nie w OpenChamber w systemie Windows
+
+Samodzielny interfejs CLI OpenCode działa w środowisku Bun. Serwer OpenCode dołączony do OpenChamber korzysta z Node.js. Jeśli wtyczka próbuje uruchomić narzędzie bezpośrednio, a w systemie Windows do jego uruchomienia służy wyłącznie plik `.cmd` lub `.bat`, wtyczka może się nie załadować, nawet gdy polecenie działa w terminalu.
+
+Jeśli wtyczka jest na liście w **Ustawienia → Plugins**, sprawdź, czy przy jej nazwie OpenCode zgłasza błąd ładowania.
+
 ## „OpenCode nie odpowiada”
 
 Gdy OpenChamber uruchamia się powoli, pokazuje **Uruchamianie trwa dłużej, niż oczekiwano...**, aż OpenCode będzie gotowy. Jeśli OpenCode przestanie odpowiadać później, OpenChamber pokaże **OpenCode nie odpowiada** z przyciskami **Uruchom ponownie OpenCode**, **Sprawdź ponownie** i **Kopiuj logi**. W tym czasie możesz dalej czytać i pisać; wysyłanie zaczeka, aż OpenCode wróci. Jeśli nie wróci, zobacz [Połączenie z OpenCode](/pl/troubleshooting/opencode-connection/).

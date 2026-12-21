@@ -53,6 +53,23 @@ describe('relay dev tunnel bridge', () => {
     expect(second).toEqual({ localPort: first.localPort, reused: true });
   });
 
+  test('shares one local listener between overlapping opens of the same target', async () => {
+    const webContents = Object.assign(new EventEmitter(), { id: 31, isDestroyed: () => false, postMessage: () => {} });
+    const bridge = createRelayDevTunnelBridge({ createMessageChannel: () => new MessageChannel() });
+    bridges.push(bridge);
+    const open = () => bridge.open({ targetKey: 'host:exe', remotePort: 4322, webContents });
+    const opened = await Promise.all([open(), open()]);
+
+    expect(opened[1].localPort).toBe(opened[0].localPort);
+    expect(opened.filter((result) => !result.reused)).toHaveLength(1);
+    expect(webContents.listenerCount('destroyed')).toBe(1);
+    expect(bridge.closeForWebContents(webContents.id)).toBe(1);
+    await expect(new Promise((resolve, reject) => {
+      const socket = net.connect({ host: '127.0.0.1', port: opened[0].localPort }, resolve);
+      socket.on('error', reject);
+    })).rejects.toThrow();
+  });
+
   test('a space\'s and a machine\'s tunnels are listeners of their own and name their upstream on every connection', async () => {
     const payloads = [];
     const webContents = {

@@ -31,7 +31,7 @@ Ce n'est pas un callback de montage unique. Montez l'interface et inscrivez les 
 | `surface` | `panel` dans la barre latérale, `dialog` dans la fenêtre d'attache, `page` en plein écran, `status` dans le panneau Work Status, `file` comme éditeur de fichiers dans Files, `block` dans un bloc d'interface du chat |
 | `item` | ce pour quoi cette surface a été ouverte, ou `null` : l'élément attaché sur lequel l'utilisateur a cliqué (les mêmes champs que vous avez passés à `attach`, y compris `data`), un message (`kind: "message"`) ou une session (`kind: "session"`) venant d'une de vos actions déclarées. Un lien que vous revendiquez avec `contributes.links` donne `kind: "link"`, et le bouton d'ouverture d'une de vos cartes d'outil donne `kind: "tool"`. Voir [Actions](/fr/sdk/#actions-commandes-et-le-badge). |
 | `connection` | `{ connected, account }` pour votre intégration |
-| `settings` | les valeurs des champs déclarés dans `integration.settings` |
+| `settings` | Champs publics de `contributes.settings`, `integration.settings` |
 | `device` | `{ formFactor, pointer, insets, keyboard }` : `phone`, `tablet` ou `desktop` ; `coarse` ou `fine` ; les marges de la zone sûre en px ; les px que couvre le clavier virtuel. Renvoyé quand l'un change, par exemple lors d'une rotation ou avec le clavier. Les hôtes plus anciens l'omettent. Voir [Sur le téléphone](/fr/sdk/#sur-le-téléphone). |
 
 Les tokens d'accès n'apparaissent jamais ici ni dans un résultat de `request`.
@@ -39,6 +39,8 @@ Les tokens d'accès n'apparaissent jamais ici ni dans un résultat de `request`.
 `ready.session` et `onSession` fournissent aussi les champs facultatifs `context` et `tokens`. `context: { tokens, limit } | null` indique le remplissage de la fenêtre de contexte après la dernière étape de l'assistant ; `limit` vaut `null` si la limite du modèle est inconnue. Après une compaction, `context` reste `null` jusqu'à une nouvelle mesure. `tokens: { prompt, output, reasoning, cacheRead, cacheWrite, cacheHitPercent } | null` contient les totaux cumulés de la session. `prompt` comprend l'entrée non mise en cache et les lectures et écritures du cache. `cacheHitPercent` vaut `null` sans tokens de prompt. Les deux valeurs sont `null` avant toute mesure ; les anciens hôtes omettent ces champs. Les changements arrivent via `onSession`.
 
 `onDirectory`, `onSession`, `onSessionLifecycle`, `onConnection`, `onSettings` et `onItem` rejouent la dernière valeur quand vous vous abonnez tard, puis continuent à se déclencher à chaque changement.
+
+Déclarez `contributes.settings` pour afficher des options dans Paramètres → Extensions sans intégration. Chaque section contient `title` et `fields`. Chaque champ a un `id`, un `label` et un `type` : `text`, `boolean` ou `select` avec des `options` fixes. `onSettings` renvoie des chaînes. Seul le service peut lire le texte marqué `secret: true`.
 
 `theme.tokens` contient `primaryText`, `successText`, `warningText`, `errorText` et `infoText`. Ces champs obligatoires contiennent les couleurs de texte calculées par l'hôte pour les fonds neutres et les contrôles légèrement teintés du kit UI, pas pour les aplats de couleur vive. `applyHostReady` les applique à chaque instantané. Consultez le [kit UI](/fr/sdk/ui/) pour les variables CSS.
 
@@ -211,6 +213,20 @@ L'instantané est `{ kind: "shells", scope, shells, ended }`, où `scope` repren
 
 OpenCode garde la sortie des 25 dernières commandes terminées par dossier. Une commande arrêtée perd sa sortie immédiatement. Lire un shell qu'OpenChamber n'a jamais vu, ou une sortie qu'OpenCode n'a plus, donne `NOT_FOUND`. Arrêter un shell qui ne tourne pas aussi. Une capacité `shells` non approuvée donne `NOT_GRANTED`.
 
+## Exécutions de workflows
+
+Déclarez `workflows` dans `contributes.capabilities` et demandez l'autorisation de l'utilisateur. Utilisez l'ID d'une session connue sur le serveur connecté, par exemple `ready.session.id`. Les extensions des machines associées reçoivent `UNSUPPORTED`.
+
+| Méthode | Résultat |
+| --- | --- |
+| `listWorkflowRuns(sessionId, options?)` | Lit une page à jour des exécutions de cette session, par défaut les 100 plus récentes. Passez `runsOffset: 100` pour lire la page suivante. Les exécutions des sessions enfants sont à consulter séparément. |
+| `onWorkflowRuns(sessionId, listener)` | Envoie la première page et ses changements. Attendez l'appel pour obtenir la fonction de désabonnement. |
+| `openWorkflowRun(sessionId, runId)` | Ouvre une exécution répertoriée pour le projet visible sans changer de chat. Sur téléphone, ouvre l'onglet Workflows. Dans le Mini Chat d'Electron, renvoie `UNSUPPORTED`. |
+
+`runsTotal` compte les exécutions avant la pagination. `complete` vaut `true` uniquement si l'instantané est prêt et contient toutes les exécutions conservées, avec toutes leurs phases et tous leurs agents, sans titre de phase raccourci. Chaque exécution contient jusqu'à 100 phases et 100 agents. Comparez `agentsTotal` à `agents.length` pour repérer les agents manquants. Les agents rédigent les noms, les descriptions et les titres des phases. Ils sont limités à 64, 500 et 120 caractères respectivement, y compris pour la phase actuelle et celle de chaque agent. Chaque agent est décrit par `index` (à partir de 0), `phase`, `state`, `sessionId`, `startedAt` et `endedAt`. Les clés et libellés des agents, les scripts, les prompts, les journaux, les résultats et les réponses restent privés.
+
+Un instantané peut être à l'état `loading`, `ready`, `error` ou `unavailable`. Une erreur conserve les exécutions précédentes. Un instantané `unavailable` est vide. Si la session disparaît, l'abonnement envoie un dernier instantané `unavailable` et se termine. Consultez la [référence des exécutions](https://github.com/openchamber/openchamber/blob/main/packages/sdk/WORKFLOW_RUNS.md) pour les états, les champs et les codes d'erreur.
+
 ## Connaissances du projet
 
 Déclarez `knowledge` dans `contributes.capabilities`. La boîte de dialogue d'approbation indique : « Consulte les plans et les tâches dans les connaissances de tous les projets que tu as ajoutés, y compris les plans personnels, et ouvre un plan. Les notes et la mémoire des agents restent privées. Rien ne peut être modifié. » Utilisez un `projectId` obtenu avec `listProjects()`. Les chemins absolus des fichiers et la racine des connaissances de Chats restent aussi privés.
@@ -368,7 +384,7 @@ Pour porter les demandes de l'agent ailleurs, par exemple dans une app de messag
 
 `setInstructions` nécessite `contributes.instructions` et complète ce que lisent les agents, dans un dossier ou, avec `null`, partout.
 
-`emit` atteint vos frames ouvertes via `host.onServiceEvent`, ce qui évite à un panneau d'interroger le service en boucle. Rien n'est rejoué, donc une frame ouverte plus tard lit d'abord l'état actuel. `readSettings` donne au service les réglages de l'intégration, champs `secret` compris, et `needsConfiguration` affiche un message sur la carte de l'extension.
+`emit` atteint vos frames ouvertes via `host.onServiceEvent`, ce qui évite à un panneau d'interroger le service en boucle. Rien n'est rejoué, donc une frame ouverte plus tard lit d'abord l'état actuel. `readSettings` donne au service les réglages de l'extension et de l'intégration, champs `secret` compris, et `needsConfiguration` affiche un message sur la carte de l'extension.
 
 ## Fonctionner sans que personne ne le demande
 

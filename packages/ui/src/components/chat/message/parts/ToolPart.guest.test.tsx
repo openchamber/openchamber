@@ -205,11 +205,12 @@ test('a Code Mode script that made one call shows as the row of that tool\'s rul
 
   try {
     useGuestsStore.setState({ status: 'ready', guests: [], runtimeKey: 'test' });
-    // Without a rule the script row stays: the namespace as the title, the script and its call list.
+    // Without a rule the call keeps its own name and the source is opt-in.
     await render(script([listCall], JSON.stringify(tasksOutput, null, 2)));
     expect(ruleShows()).toBe(false);
     expect(container.querySelector('table')).toBeNull();
-    expect(container.textContent).toContain('tools.tasks.list');
+    expect(container.textContent).toContain('Script code');
+    expect(container.textContent).not.toContain('tools.tasks.list');
 
     await act(async () => {
       useGuestsStore.getState().replaceCatalog([directRuleGuest], 'test');
@@ -249,10 +250,10 @@ test('a Code Mode script that made one call shows as the row of that tool\'s rul
     expect(ruleShows()).toBe(false);
     await render(script([{ ...listCall, status: 'error' }], 'The backend is down.'));
     expect(ruleShows()).toBe(false);
-    expect(container.textContent).toContain('tools.tasks.list');
+    expect(container.textContent).toContain('The backend is down.');
     await render(script([listCall], "TypeError: Cannot read properties of undefined (reading 'name')", 'failed'));
     expect(ruleShows()).toBe(false);
-    expect(container.textContent).toContain('tools.tasks.list');
+    expect(container.textContent).toContain('Script failed');
 
     // Pausing the extension gives the script row back.
     await render(script([listCall], JSON.stringify(tasksOutput, null, 2)));

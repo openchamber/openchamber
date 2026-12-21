@@ -95,7 +95,7 @@ const cliCapability = (available: boolean) => {
   return capability;
 };
 
-export async function probeGitLabAuth({ origin, clientId, fetch: fetchImpl = fetch, timeoutMs = 10_000, glabAvailable = false }: GitLabOAuthOptions & { glabAvailable?: boolean }) {
+export async function confirmGitLabInstance({ origin, fetch: fetchImpl = fetch, timeoutMs = 10_000 }: Omit<GitLabOAuthOptions, 'clientId'>) {
   let versionResponse;
   try {
     versionResponse = await fetchWithTimeout(fetchImpl, `${origin}/api/v4/version`, { headers: { Accept: 'application/json' } }, timeoutMs);
@@ -108,9 +108,12 @@ export async function probeGitLabAuth({ origin, clientId, fetch: fetchImpl = fet
   const versionPayload = await readJson(versionResponse);
   const requiresAuthentication = versionResponse.status === 401 || versionResponse.status === 403;
   const hasGitLabMarker = isString(versionResponse.headers.get('x-gitlab-meta'));
-  const confirmed = (versionResponse.ok && versionPayload && isString(versionPayload.version))
-    || (requiresAuthentication && hasGitLabMarker);
-  if (!confirmed) return { confirmed: false, device: { available: false, reason: 'not-gitlab' }, pat: { available: false, reason: 'not-gitlab' }, cli: { available: false, reason: 'not-gitlab' } };
+  return Boolean((versionResponse.ok && versionPayload && isString(versionPayload.version))
+    || (requiresAuthentication && hasGitLabMarker));
+}
+
+export async function probeGitLabAuth({ origin, clientId, fetch: fetchImpl = fetch, timeoutMs = 10_000, glabAvailable = false, noDeviceGrant = false }: GitLabOAuthOptions & { glabAvailable?: boolean; noDeviceGrant?: boolean }) {
+  if (!await confirmGitLabInstance({ origin, fetch: fetchImpl, timeoutMs })) return { confirmed: false, device: { available: false, reason: 'not-gitlab' }, pat: { available: false, reason: 'not-gitlab' }, cli: { available: false, reason: 'not-gitlab' } };
 
   if (!clientId) {
     return {
@@ -120,6 +123,7 @@ export async function probeGitLabAuth({ origin, clientId, fetch: fetchImpl = fet
       cli: cliCapability(glabAvailable),
     };
   }
+  if (noDeviceGrant) return { confirmed: true, device: { available: false, reason: 'not-checked' }, pat: { available: true }, cli: cliCapability(glabAvailable) };
 
   let response;
   try {

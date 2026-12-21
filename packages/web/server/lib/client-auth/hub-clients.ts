@@ -19,6 +19,13 @@ export const hubServerIdOf = ({ clientKind, dedupeKey }: { clientKind: string | 
   clientKind === HUB_CLIENT_KIND && dedupeKey?.startsWith(HUB_DEDUPE_PREFIX) ? dedupeKey.slice(HUB_DEDUPE_PREFIX.length) : null
 );
 
+export type HubStanding = 'allowed' | 'agents_off' | 'revoked';
+
+export const hubStandingOf = (authenticated: { client?: { clientKind: string | null; agentsOff?: boolean }; hubServerId?: string | null } | null): HubStanding => {
+  if (authenticated?.client?.clientKind !== HUB_CLIENT_KIND || !authenticated.hubServerId) return 'revoked';
+  return authenticated.client.agentsOff ? 'agents_off' : 'allowed';
+};
+
 export type DedupeKeyResolution = { ok: true; dedupeKey: string | null } | { ok: false; error: string };
 
 export const resolveClientDedupeKey = ({ clientKind, dedupeKey, hubServerId }: {

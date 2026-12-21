@@ -22,13 +22,15 @@ STATE=${TRIAGE_STATE:-/tmp/triage}
 REPO=openchamber/openchamber
 n=$1; subject=$2; thanks=$3; body=${4:-}
 cd "$WT"
-read -r owner branch _mcm author_head < "$STATE/cur.txt"
+read -r repository branch _mcm author_head < "$STATE/cur.txt"
 if [ -z "${author_head:-}" ]; then
   echo "$STATE/cur.txt has no author head; run prep.sh again" >&2
   exit 1
 fi
-if [ "$owner" = openchamber ] && [ "$branch" = main ]; then
-  echo "pr$n targets openchamber/openchamber main; refusing to push there" >&2
+# prep.sh writes a bare owner for <owner>/openchamber and any other repository in full.
+case $repository in */*) ;; *) repository=$repository/openchamber ;; esac
+if [ "${repository%%/*}" = openchamber ] && [ "$branch" = main ]; then
+  echo "pr$n targets $repository main; refusing to push there" >&2
   exit 1
 fi
 author=$(git log -1 --format='%an <%ae>' "pr${n}-head")
@@ -63,21 +65,22 @@ expected=$author_head
 if [ -s "$STATE/pushed.txt" ]; then
   expected=$(cat "$STATE/pushed.txt")
 fi
-if ! push_err=$(git push -q --force-with-lease="refs/heads/$branch:$expected" "https://github.com/$owner/openchamber.git" "HEAD:refs/heads/$branch" 2>&1); then
+pushed_head=$(git rev-parse HEAD)
+if ! push_err=$(git push -q --force-with-lease="refs/heads/$branch:$expected" "https://github.com/$repository.git" "$pushed_head:refs/heads/$branch" 2>&1); then
   printf '%s\n' "$push_err" >&2
   if printf '%s' "$push_err" | grep -qiE 'permission .* denied|error: 403'; then
-    echo "PUSH DENIED: GitHub refuses writes to $owner:$branch (an organization fork ignores maintainerCanModify); nothing was pushed. Land the commit on main as the author and close the PR with a comment." >&2
+    echo "PUSH DENIED: GitHub refuses writes to $repository:$branch (an organization fork ignores maintainerCanModify); nothing was pushed. Land the commit on main as the author and close the PR with a comment." >&2
     exit 4
   fi
-  echo "PUSH REFUSED: $owner:$branch moved since prep.sh (the author pushed?); nothing was overwritten. Read their new commits, then prepare the PR again (TRIAGE_DISCARD=1 prep.sh $n drops this landing commit)." >&2
+  echo "PUSH REFUSED: $repository:$branch moved since prep.sh (the author pushed?); nothing was overwritten. Read their new commits, then prepare the PR again (TRIAGE_DISCARD=1 prep.sh $n drops this landing commit)." >&2
   exit 3
 fi
-git rev-parse HEAD > "$STATE/pushed.txt"
+printf '%s\n' "$pushed_head" > "$STATE/pushed.txt"
 gh pr comment "$n" -R "$REPO" --body "$thanks" > /dev/null
 # GitHub needs a moment to see the pushed head before it accepts the merge.
 for _ in 1 2 3 4; do
   sleep 4
-  if gh pr merge "$n" -R "$REPO" --squash --admin --subject "$subject (#$n)" --body "$body" 2> "$STATE/merge.err"; then
+  if gh pr merge "$n" -R "$REPO" --squash --admin --match-head-commit "$pushed_head" --subject "$subject (#$n)" --body "$body" 2> "$STATE/merge.err"; then
     echo "merged #$n"
     exit 0
   fi

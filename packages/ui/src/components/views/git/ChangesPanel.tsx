@@ -32,6 +32,7 @@ import { useDeviceInfo } from '@/lib/device';
 import { longPressHandlers } from '@/lib/longPress';
 import { cn } from '@/lib/utils';
 import { useUIStore } from '@/stores/useUIStore';
+import { phoneChangesViewMode } from '@/stores/ui/changesViewMode';
 import { useI18n } from '@/lib/i18n';
 import { revertFileQuestion } from './workingChangeGroups';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -130,8 +131,8 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
     scrollRef.current = node;
     memoryBind(node);
   }, [memoryBind]);
-  const gitChangesViewMode = useUIStore((state) => state.gitChangesViewMode);
-  const isTreeView = alwaysTree || gitChangesViewMode === 'tree';
+  const phoneViewMode = useUIStore(phoneChangesViewMode);
+  const isTreeView = alwaysTree || phoneViewMode === 'tree';
 
   const visibleGroups = React.useMemo(() => groups.filter((group) => group.entries.length > 0), [groups]);
 
@@ -548,8 +549,10 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
       const file = row.file;
       const reverting = revertingOf(group);
       const isReverting = reverting.paths.has(file.path) || reverting.everything;
+      const review = group.review
+        ? { reviewed: group.review.isReviewed(file.path), onToggle: () => group.review?.onToggle(file.path) }
+        : undefined;
       if (alwaysTree) {
-        const review = group.review;
         return (
           <ChangesTreeFileRow
             file={file}
@@ -567,7 +570,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
                 onRevert: () => void requestRevertFile(group, file.path),
                 reverting: isReverting,
               } : null,
-              review: review ? { reviewed: review.isReviewed(file.path), onToggle: () => review.onToggle(file.path) } : undefined,
+              review,
             }}
           />
         );
@@ -588,6 +591,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
           nameOnly={isTreeView}
           showRevert={group.showRevertActions !== false}
           isSelected={selectedKey === `${group.id}:${file.path}`}
+          review={review}
         />
       );
     },

@@ -1,5 +1,5 @@
 import type { ControlInput } from '../openchamber-control/contracts.js';
-import { poolActions } from '../pools/actions.js';
+import { squadActions } from '../pools/actions.js';
 import { SCHEDULE_PARAMETER_NAMES } from './schedule-parameters.js';
 
 export const LINK_PARAMETER = {
@@ -25,12 +25,12 @@ const browser = ['tabId', 'dialog'];
 export const SECRET_RUN_FIELDS = ['program', 'args', 'reason', 'inputs', 'timeoutMs'];
 
 export const ACTION_PARAMETER_NAMES = new Map(Object.entries({
-  ...Object.fromEntries(poolActions.map(({ action }) => [action, action === 'pool.list' ? [] : action === 'pool.create' ? ['pool'] : ['poolId', 'pool']])),
+  ...Object.fromEntries(squadActions.map(({ action }) => [action, action === 'squad.list' ? [] : action === 'squad.create' ? ['squad'] : ['squadId', 'squad']])),
   'projects.list': ['target'],
   'models.list': ['target'],
   'models.search': ['directory', 'query', 'provider', 'all', 'limit', 'offset', 'target'],
   'machines.list': [],
-  'session.list': [...project, 'limit', 'all', 'query', 'inWork', 'busy', 'mine', 'leads', 'children', 'withStatus', 'target'],
+  'session.list': [...project, 'limit', 'all', 'query', 'inWork', 'busy', 'mine', 'peers', 'leads', 'children', 'withStatus', 'target'],
   'session.archive': ['sessionId'],
   'session.markDone': ['sessionId'],
   'session.track': ['sessionId'],
@@ -52,6 +52,7 @@ export const ACTION_PARAMETER_NAMES = new Map(Object.entries({
   'work.name': ['sessionId', 'title', 'branch'],
   'lead.brief': [...session, 'brief', 'edits', 'strands'],
   'lead.publish': [],
+  'lead.team': [],
   'lead.decisions': [...session, 'topic', 'decision', 'reason', 'supersedes', 'directionId', 'before'],
   'lead.digest': [...session, 'questions', 'tracks', 'news', 'suggestions'],
   'file.open': ['path', 'directory'],
@@ -103,8 +104,9 @@ export const ACTION_PARAMETER_NAMES = new Map(Object.entries({
   'actions.run': ['name'],
   'actions.logs': ['name', 'maxBytes'],
   'actions.stop': ['name'],
-  'workflow.check': ['script', 'name'],
-  'workflow.run': ['script', 'name', 'args'],
+  'workflow.check': ['script', 'name', 'roundPlan'],
+  'workflow.run': ['script', 'name', 'args', 'roundPlan'],
+  'workflow.advance': ['runId', 'args'],
   'workflow.status': ['runId'],
   'workflow.result': ['runId', 'agent'],
   'workflow.stop': ['runId'],
@@ -112,7 +114,7 @@ export const ACTION_PARAMETER_NAMES = new Map(Object.entries({
   'workflow.save': ['script', 'overwrite'],
   'workflow.list': [],
   'workflow.answer': ['answer'],
-  'report.send': ['state', 'summary', 'waitingFor', 'waitingOn', 'minutes', 'question'],
+  'report.send': ['state', 'summary', 'waitingFor', 'waitingOn', 'minutes', 'question', 'waitOver'],
 }));
 
 const DISPATCH_ACTIONS = new Set(['session.create', 'session.send', 'session.fork']);

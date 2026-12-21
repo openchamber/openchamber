@@ -234,7 +234,7 @@ Writes are atomic: OpenChamber writes a temporary file and renames it, so a read
 - `title` replaces the panel name in the section header, up to 60 characters.
 - `height` is the starting height in pixels, from 24 to 480 (120 by default). Call [`host.setHeight()`](/sdk/host/) when your content changes size.
 
-Your page sees `ctx.surface` as `status`. OpenChamber loads it only while the Work Status panel is visible and your section is expanded, and unloads it when the user collapses the section, so keep nothing there you can't rebuild. A section-only extension can use capabilities, a service, an integration, files, and a page with its own `entry`, but not `page: true`, `attach`, `actions`, or `commands`. The section shows on web, desktop, and in the phone's Work status tab, where it needs no opt-in and gets the phone's width. The `git-graph-status` example is a complete section.
+Your page sees `ctx.surface` as `status`. OpenChamber loads it only while the Work Status panel is visible and your section is expanded, and unloads it when the user collapses the section, so keep nothing there you can't rebuild. To leave a short value visible in the collapsed section header, check `ctx.features?.statusSummary` and call [`host.setStatusSummary()`](/sdk/host/) while open; OpenChamber shows that last value when folded and clears it on session or project switches. A section-only extension can use capabilities, a service, an integration, files, and a page with its own `entry`, but not `page: true`, `attach`, `actions`, or `commands`. The section shows on web, desktop, and in the phone's Work status tab, where it needs no opt-in and gets the phone's width. The `git-graph-status` example is a complete section.
 
 ## An editor for your file type
 
@@ -351,7 +351,7 @@ When your OpenCode plugin or MCP server adds a tool, the chat shows its calls wi
 
 With OpenCode's Code Mode on, the agent calls tools from a short script instead of one by one. A script that makes a single call shows as that tool's row, and `output` is what the script returned. Write `match` with `_` where the script has a dot: `tools.github.list_issues` in a script is `github_list_issues`. A script that makes several calls keeps its own row.
 
-An extension that only styles tools needs no page at all: leave out `panel.entry` and it has no rail icon, just a card in Settings → Extensions. Without a page it may declare `tools` and `providerLogos` and nothing else. A Work Status section, a file editor or a full-screen page with its own `entry` is the other exception, see above.
+An extension that only styles tools needs no page at all: leave out `panel.entry` and it has no rail icon, just a card in Settings → Extensions. Without a page it may declare `tools`, `providerLogos` and `iconPacks` and nothing else. A Work Status section, a file editor or a full-screen page with its own `entry` is the other exception, see above. `iconPacks` adds symbols people can pick for their lead sessions, as PNG images listed in a JSON file. See [the format](https://github.com/openchamber/openchamber/blob/main/packages/sdk/API.md#lead-icon-packs).
 
 To show the `script` input as highlighted JavaScript, add `"inputCode": { "field": "script", "language": "javascript" }` to the tool rule. Use the exact name of a top-level input field. If the value is missing, blank, or is something other than text, the code block is skipped. Add `"hideInputPreview": true` to hide the default preview, even when there is no code to show. The tool and the model still receive the same data.
 

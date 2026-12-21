@@ -40,20 +40,6 @@ export const isWithinHunk = (fileDiff: FileDiffMetadata | undefined, lineNumber:
     : lineNumber >= hunk.deletionStart && lineNumber < hunk.deletionStart + hunk.deletionCount);
 };
 
-// external: https://github.com/pierrecomputer/pierre The renderability oracle uses additions line numbers; unchanged gaps have a constant old/new offset.
-export const deletionGapToAdditionLine = (hunks: FileDiffMetadata['hunks'], deletionLine: number): number | undefined => {
-  for (let index = 0; index <= hunks.length; index += 1) {
-    const next = hunks[index];
-    const prev = hunks[index - 1];
-    const gapStart = prev ? prev.deletionStart + prev.deletionCount : 1;
-    const gapEnd = next ? next.deletionStart : Number.POSITIVE_INFINITY;
-    if (deletionLine < gapStart || deletionLine >= gapEnd) continue;
-    const anchor = next ?? prev;
-    return anchor ? deletionLine + (anchor.additionStart - anchor.deletionStart) : undefined;
-  }
-  return undefined;
-};
-
 const rowTextNodes = (row: HTMLElement): Text[] => {
   const nodes: Text[] = [];
   const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);

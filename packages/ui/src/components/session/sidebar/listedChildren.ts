@@ -8,7 +8,7 @@ export const isListedChildSession = (session: Session, showSubagentSessions: boo
   && (showSubagentSessions || !isSubagentSession(session))
 );
 
-const shownAsChildRow = (child: SessionNode, showSubagentSessions: boolean): boolean => isListedChildSession(child.session, showSubagentSessions);
+const shownAsChildRow = (child: SessionNode, showSubagentSessions: boolean): boolean => !child.unlisted && isListedChildSession(child.session, showSubagentSessions);
 
 export const listedChildren = (node: SessionNode, showSubagentSessions = true): readonly SessionNode[] => (
   node.children.some((child) => !shownAsChildRow(child, showSubagentSessions))

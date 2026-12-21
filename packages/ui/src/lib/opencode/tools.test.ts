@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 
 import { askedQuestions } from "./questionInput"
+import { scriptCards } from "./script-cards"
 import {
   patchInputFiles,
   isQuestionTool,
@@ -31,7 +32,7 @@ import {
   toolDescription,
   toolFileDiffs,
   toolInputPath, isShownInPlace, proposedWorkflowRunId, generatedImagePaths } from "./tools"
-import type { Metadata, ToolInput, ToolState } from "./model"
+import type { Metadata, ToolInput, ToolPart, ToolState } from "./model"
 
 describe("tool identity", () => {
   test("recognizes the v2 names, not the v1 ones", () => {
@@ -329,7 +330,7 @@ describe("execute call details", () => {
 describe("renderedPage", () => {
   const accepted = { openchamber: { ok: true } }
   const completed = (input: ToolInput, metadata?: Metadata): ToolState => ({ status: "completed", input, output: "", metadata, time: { start: 1, end: 2 } })
-  const running = (input: ToolInput): ToolState => ({ status: "running", input, time: { start: 1 } })
+  const running = (input: ToolInput, metadata?: Metadata): ToolState => ({ status: "running", input, metadata, time: { start: 1 } })
 
   test("reads the page from parameters, or beside the action, once OpenChamber accepted it", () => {
     expect(renderedPage("openchamber_render", completed({ action: "render.page", parameters: { html: "<p>a</p>", title: "Chart" } }, accepted)))
@@ -369,6 +370,31 @@ describe("renderedPage", () => {
       .toEqual({ kind: "declined" })
     const stopped: ToolState = { status: "error", input, error: "aborted", time: { start: 1, end: 2 } }
     expect(renderedPage("openchamber_render", stopped)?.ask).toEqual({ kind: "unanswered" })
+  })
+
+  test("draws a running ui page that does not wait only once the server accepted its call", () => {
+    const input = { action: "render.page", parameters: { ui: "root = Stack([])", title: "Probe" } }
+    const progress = (extra: Metadata) => running(input, { openchamber_render: { schemaVersion: 1, action: "render.page", ...extra } })
+    expect(renderedPage("openchamber_render", running(input))).toBe(null)
+    expect(renderedPage("openchamber_render", progress({}))).toBe(null)
+    expect(renderedPage("openchamber_render", progress({ ok: false }))).toBe(null)
+    const drawing = { html: "", ui: "root = Stack([])", title: "Probe", ask: { kind: "drawing" as const } }
+    expect(renderedPage("openchamber_render", progress({ accepted: true }))).toEqual(drawing)
+    // The last progress before the result keeps the page in place.
+    expect(renderedPage("openchamber_render", progress({ ok: true, accepted: true }))).toEqual(drawing)
+  })
+
+  test("draws a script's page from its card once the server accepted it, and keeps the script's row before", () => {
+    const script = (extra: Metadata): ToolPart => ({
+      id: "part", sessionID: "ses", messageID: "msg", type: "tool", tool: "execute", callID: "call",
+      state: running({ code: "" }, { toolCalls: [{
+        tool: "openchamber_render", status: "running",
+        input: { action: "render.page", parameters: { ui: "root = Stack([])", title: "Probe" } },
+        metadata: { openchamberCallID: "call_card", openchamber_render: extra },
+      }] }),
+    })
+    expect(scriptCards(script({}))).toEqual([])
+    expect(scriptCards(script({ accepted: true })).map((card) => card.callID)).toEqual(["call_card"])
   })
 
   test("marks a page shown with answerLater once its call completed, whatever the call stored", () => {

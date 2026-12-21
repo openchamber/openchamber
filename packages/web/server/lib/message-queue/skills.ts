@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { asNonEmptyString, isRecord, isString } from '../shared/object-guards.js';
 import { createMessageId } from '../dispatch-results/runtime.js';
 import { LOCATION_PLUGINS_NOT_READY, waitForPluginList } from '../opencode/location-plugins.js';
+import type { ScheduledPromptMetadata } from './scheduled-provenance.js';
 
 interface FetchOptions {
   directory?: string | undefined;
@@ -30,6 +31,7 @@ interface PromptBody {
   files?: { uri: string; name?: string }[];
   agents?: { name: string }[];
   skills?: { id: string }[];
+  metadata?: ScheduledPromptMetadata;
 }
 
 export const catalogScope = (directory: string | undefined) => ({ directory, query: directory ? { 'location[directory]': directory } : {} });
@@ -134,8 +136,9 @@ export function createQueuedSkills<Result>({ openCodeFetch, persist, now }: {
       admitUnresolved: async () => {
         if (skills.unresolved.length > 0) await admitInstructions(skills.unresolved);
       },
-      sendPrompt: async (text: string, files: NonNullable<PromptBody['files']>, agentMention: string | undefined) => {
+      sendPrompt: async (text: string, files: NonNullable<PromptBody['files']>, agentMention: string | undefined, metadata?: ScheduledPromptMetadata) => {
         const body: PromptBody = { text };
+        if (metadata) body.metadata = metadata;
         if (files.length > 0) body.files = files;
         if (agentMention) body.agents = [{ name: agentMention }];
         if (skills.attached.length === 0) {

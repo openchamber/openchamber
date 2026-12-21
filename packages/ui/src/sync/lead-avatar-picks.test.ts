@@ -15,7 +15,7 @@ const drained = async () => {
   for (let tick = 0; tick < 10; tick++) await Promise.resolve();
 };
 
-const shown = (sessionId: string) => useLeadAvatarPicks.getState().shown.get(sessionId)?.avatar ?? null;
+const shown = (sessionId: string) => useLeadAvatarPicks.getState().shown.get(sessionId)?.pick.avatar ?? null;
 
 test('picks made while one is saving show the latest at once and send only the latest after it', async () => {
   const sent: LeadAvatarPick[] = [];
@@ -27,9 +27,9 @@ test('picks made while one is saving show the latest at once and send only the l
     return reply.promise;
   });
   const failed: string[] = [];
-  pick('ses_a', { at: 1, avatar: face('cat') }, () => failed.push('cat'));
-  pick('ses_a', { at: 1, avatar: face('bear') }, () => failed.push('bear'));
-  pick('ses_a', { at: 1, avatar: face('bunny', 'string') }, () => failed.push('bunny'));
+  pick('ses_a', { at: 1, avatar: face('cat'), directory: '/repo' }, () => failed.push('cat'));
+  pick('ses_a', { at: 1, avatar: face('bear'), directory: '/repo' }, () => failed.push('bear'));
+  pick('ses_a', { at: 1, avatar: face('bunny', 'string'), directory: '/repo' }, () => failed.push('bunny'));
   expect(shown('ses_a')).toEqual(face('bunny', 'string'));
   expect(sent.map(({ avatar }) => avatar.icon)).toEqual(['cat']);
 
@@ -48,8 +48,9 @@ test('a failed save drops the shown pick and reports once', async () => {
   const reply = deferred();
   const pick = createLeadAvatarPicks(() => reply.promise);
   const failed: string[] = [];
-  pick('ses_b', { at: 1, avatar: face('cat') }, () => failed.push('cat'));
-  expect(shown('ses_b')).toEqual(face('cat'));
+  const avatar = face('fixtures:pixel:cat', '#0e8294');
+  pick('ses_b', { at: 1, avatar, directory: '/nodes/123456789abc/repo' }, () => failed.push('cat'));
+  expect(shown('ses_b')).toEqual(avatar);
   reply.settle(false);
   await drained();
   expect(shown('ses_b')).toBeNull();

@@ -426,7 +426,7 @@ export const parseKeepEarlierReplies: SettingsParser<boolean> = (value, raw) => 
 };
 
 export const parseSttProvider = fromSchema(
-  trimmed.pipe(z.enum(['local', 'openai-compatible', 'server', 'browser', 'wasm'])).transform((provider): 'local' | 'openai-compatible' => {
+  trimmed.pipe(z.enum(['local', 'openai-compatible', 'opencode', 'server', 'browser', 'wasm'])).transform((provider): 'local' | 'openai-compatible' | 'opencode' => {
     if (provider === 'server') return 'openai-compatible';
     if (provider === 'browser' || provider === 'wasm') return 'local';
     return provider;

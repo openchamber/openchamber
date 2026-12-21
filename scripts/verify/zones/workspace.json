@@ -51,7 +51,7 @@
       "sources": ["packages/ui/src/components/layout/ContextPanel.tsx", "packages/ui/src/components/layout/ContextPanelRail.tsx", "packages/ui/src/components/ui/sortable-tabs-strip.tsx"],
       "what": "The rail opens and closes the right panel; files open in tabs, one tab per file; closing a tab shows the tab used before it, and closing the last file goes back to the tree; the tree and the editor hide and show; the panel can take the whole window.",
       "reach": "The icons on the right rail of a session, the panel's header buttons and its tabs.",
-      "proof": "The panel shows and hides with the rail button, the tab count and the shown file follow each close, the tree and the editor swap, Expand panel folds the sidebar away until Collapse.",
+      "proof": "The rail button toggles the panel. Closing a tab updates the count and the visible file. The tree and editor swap. Expanding the panel hides the sidebar until collapse or reload.",
       "scenarios": [
         {
           "id": "rail-toggle",
@@ -120,7 +120,7 @@
         {
           "id": "expand",
           "kind": "path",
-          "title": "Expand panel folds the sidebar away for the panel, a reload keeps it, and Cmd/Ctrl+Shift+F gives the room back",
+          "title": "Reload restores the sidebar and keeps the file open. Cmd/Ctrl+Shift+F toggles expansion.",
           "steps": [
             {"do": "session.create", "as": "s", "title": "Workspace expand"},
             {"do": "open", "session": "s"},
@@ -134,7 +134,12 @@
             {"do": "gone", "on": "sidebar.row", "session": "s"},
             {"do": "reload"},
             {"do": "see", "on": "files.line", "text": "export const markRead", "timeout": 30},
+            {"do": "see", "on": "files.action", "label": "Expand panel"},
+            {"do": "see", "on": "sidebar.row", "session": "s"},
+            {"do": "click", "on": "files.line", "text": "export const markRead"},
+            {"do": "press", "key": "f", "mods": ["mod", "shift"]},
             {"do": "see", "on": "files.action", "label": "Collapse panel"},
+            {"do": "gone", "on": "sidebar.row", "session": "s"},
             {"do": "steady", "on": "sidebar.row", "session": "s", "count": 0, "ms": 1000},
             {"do": "click", "on": "files.line", "text": "export const markRead"},
             {"do": "press", "key": "f", "mods": ["mod", "shift"]},

@@ -3,7 +3,6 @@ import type {
   GitBranch,
   GitContributorDestinationCandidates,
   GitNetworkOperation,
-  GitNetworkOperationPlan,
   GitNetworkOperationRequest,
   GitPushReviewIntent,
   GitStatus,
@@ -15,36 +14,11 @@ import { effectiveRepositoryBinding } from '@/lib/source-control/types';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { gitOperationRecoveryOwner, isCompleteSyncSuccess } from '@/lib/source-control/git-operation-recovery';
 import { notifyGitPush } from '@/lib/gitPushEvents';
+import { BoundGitNetworkOperationError, GitOperationResultError, executePlan, planOperation, type GitOperationRead } from './gitNetworkOperationDispatch';
+
+export { BoundGitNetworkOperationError, GitOperationResultError, isGitOperationUnresolved, refreshGitOperation, type GitOperationRead } from './gitNetworkOperationDispatch';
 
 type BoundGitNetworkAction = 'fetch' | 'pull' | 'sync';
-
-export class BoundGitNetworkOperationError extends Error {
-  readonly code:
-    | 'binding-required'
-    | 'anonymous-read-only'
-    | 'binding-needs-attention'
-    | 'branch-required'
-    | 'publish-target-required'
-    | 'publish-cancelled'
-    | 'publish-selection-stale'
-    | 'tracking-required'
-    | 'tracking-remote-mismatch'
-    | 'binding-remote-missing'
-    | 'stale-runtime'
-    | 'contributor-publish-cancelled'
-    | 'contributor-publish-cancelled-after-update'
-    | 'review-option-invalid'
-    | 'operation-unavailable'
-    | 'operation-result'
-    | 'operation-storage'
-    | 'invalid-terminal-state';
-
-  constructor(code: BoundGitNetworkOperationError['code']) {
-    super(code);
-    this.name = 'BoundGitNetworkOperationError';
-    this.code = code;
-  }
-}
 
 const fail = (code: BoundGitNetworkOperationError['code']): never => {
   throw new BoundGitNetworkOperationError(code);
@@ -65,118 +39,7 @@ const requireCurrentRuntime = (runtimeKey: () => string, capturedRuntime: string
   if (runtimeKey() !== capturedRuntime) fail('stale-runtime');
 };
 
-export type GitOperationRead = {
-  runtimeKey: string;
-  operation: GitNetworkOperation;
-  availability: 'available' | 'unavailable';
-};
-
-export class GitOperationResultError extends BoundGitNetworkOperationError {
-  constructor(readonly read: GitOperationRead, code: BoundGitNetworkOperationError['code'] = read.availability === 'unavailable' ? 'operation-unavailable' : 'operation-result') {
-    super(code);
-    this.name = 'GitOperationResultError';
-    if (read.availability === 'available' && 'error' in read.operation) this.message = read.operation.error.message;
-  }
-}
-
-export const isGitOperationUnresolved = (read: GitOperationRead): boolean => read.availability === 'unavailable'
-  || read.operation.state === 'planned' || read.operation.state === 'running' || read.operation.state === 'outcome-unknown';
-
-const acceptOperation = (read: GitOperationRead, operation: GitNetworkOperation, runtimeKey: () => string): GitOperationRead => {
-  if (runtimeKey() !== read.runtimeKey || operation.runtimeIdentity.id !== read.operation.runtimeIdentity.id
-    || operation.runtimeIdentity.platform !== read.operation.runtimeIdentity.platform) {
-    throw new GitOperationResultError({ ...read, availability: 'unavailable' }, 'stale-runtime');
-  }
-  if (operation.operationId !== read.operation.operationId || JSON.stringify(operation.target) !== JSON.stringify(read.operation.target)) {
-    throw new GitOperationResultError({ ...read, availability: 'unavailable' }, 'invalid-terminal-state');
-  }
-  if (read.operation.state !== 'planned' && read.operation.state !== 'running' && operation.state !== read.operation.state) {
-    throw new GitOperationResultError({ ...read, availability: 'unavailable' }, 'invalid-terminal-state');
-  }
-  if (read.operation.completedSteps.some((step) => !operation.completedSteps.includes(step))
-    || read.operation.stepResults?.some((step) => step.status === 'succeeded'
-      && !operation.stepResults?.some((next) => next.step === step.step && next.status === 'succeeded'))) {
-    throw new GitOperationResultError({ ...read, availability: 'unavailable' }, 'invalid-terminal-state');
-  }
-  if (operation.state === 'succeeded' && operation.target.operation === 'sync') {
-    if (!isCompleteSyncSuccess(operation.stepResults)) {
-      throw new GitOperationResultError({ ...read, availability: 'unavailable' }, 'invalid-terminal-state');
-    }
-  }
-  return { ...read, operation, availability: 'available' };
-};
-
-export const refreshGitOperation = async (
-  git: Pick<GitAPI, 'getNetworkOperation' | 'cancelNetworkOperation'>,
-  read: GitOperationRead,
-  action: 'refresh' | 'cancel' = 'refresh',
-  runtimeKey = getRuntimeKey,
-  isCurrent: () => boolean = () => true,
-): Promise<GitOperationRead> => {
-  if (runtimeKey() !== read.runtimeKey || !isCurrent()) return { ...read, availability: 'unavailable' };
-  if (action === 'cancel' && read.operation.state !== 'planned' && read.operation.state !== 'running') return read;
-  let latest = read;
-  try {
-    if (action === 'cancel') {
-      latest = acceptOperation(read, await git.getNetworkOperation(read.operation.operationId), runtimeKey);
-      if (!isCurrent()) return { ...latest, availability: 'unavailable' };
-      if (latest.operation.state !== 'planned' && latest.operation.state !== 'running') return latest;
-      return acceptOperation(latest, await git.cancelNetworkOperation(read.operation.operationId), runtimeKey);
-    }
-    const operation = await git.getNetworkOperation(read.operation.operationId);
-    if (!isCurrent()) return { ...read, availability: 'unavailable' };
-    return acceptOperation(read, operation, runtimeKey);
-  } catch {
-    return { ...latest, availability: 'unavailable' };
-  }
-};
-
-const executePlan = async (
-  git: Pick<GitAPI, 'executeNetworkOperation' | 'getNetworkOperation'>,
-  plan: GitNetworkOperationPlan,
-  runtimeKey: () => string,
-  capturedRuntime: string,
-  onOperation?: (read: GitOperationRead) => void,
-): Promise<Extract<GitNetworkOperation, { state: 'succeeded' }>> => {
-  let read: GitOperationRead = { runtimeKey: capturedRuntime, operation: plan, availability: 'available' };
-  onOperation?.(read);
-  try { await gitOperationRecoveryOwner.remember(capturedRuntime, plan); } catch {
-    throw new GitOperationResultError(read, 'operation-storage');
-  }
-  if (runtimeKey() !== capturedRuntime) throw new GitOperationResultError({ ...read, availability: 'unavailable' }, 'stale-runtime');
-  try {
-    read = acceptOperation(read, await git.executeNetworkOperation(plan.operationId), runtimeKey);
-  } catch (error) {
-    if (error instanceof GitOperationResultError) {
-      onOperation?.(error.read);
-      throw error;
-    }
-    read = { ...read, availability: 'unavailable' };
-    if (runtimeKey() === capturedRuntime) {
-      try { read = acceptOperation(read, await git.getNetworkOperation(plan.operationId), runtimeKey); } catch { /* Keep the operation reference as unavailable. */ }
-    }
-  }
-  onOperation?.(read);
-  try { await gitOperationRecoveryOwner.complete(read, () => runtimeKey() === capturedRuntime); } catch {
-    throw new GitOperationResultError(read, 'operation-storage');
-  }
-  if (read.availability === 'unavailable' || read.operation.state !== 'succeeded') throw new GitOperationResultError(read);
-  return read.operation;
-};
-
 const announcePush = (directory: string, capturedRuntime: string) => notifyGitPush(directory, capturedRuntime);
-
-const planOperation = async (
-  git: Pick<GitAPI, 'planNetworkOperation'>,
-  request: GitNetworkOperationRequest,
-  runtimeKey: () => string,
-  capturedRuntime: string,
-  onOperation?: (read: GitOperationRead) => void,
-): Promise<GitNetworkOperationPlan> => {
-  const plan = await gitOperationRecoveryOwner.plan(git, request, capturedRuntime, () => runtimeKey() === capturedRuntime);
-  onOperation?.({ runtimeKey: capturedRuntime, operation: plan, availability: 'available' });
-  return plan;
-};
 
 export const runBoundRemoteBranchDelete = async ({
   beforePlan,
@@ -615,13 +478,16 @@ export const validateGitPublishSelection = async ({
 };
 
 export const prepareGitPublish = async ({
-  choose, ...dependencies
+  choose, assertCurrent, ...dependencies
 }: Parameters<typeof readGitPublishContext>[0] & {
   choose: (context: GitPublishContext) => Promise<GitPublishTargets | null>;
+  assertCurrent?: () => void;
 }): Promise<GitPublishSelection> => {
   const context = await readGitPublishContext(dependencies);
+  assertCurrent?.();
   const targets = await choose(context);
   requireCurrentRuntime(dependencies.runtimeKey ?? getRuntimeKey, context.runtime);
+  assertCurrent?.();
   if (!targets) throw new BoundGitNetworkOperationError('publish-cancelled');
   const selection = { ...context, targets };
   await validateGitPublishSelection({ ...dependencies, selection });
@@ -636,13 +502,15 @@ export const prepareGitPublish = async ({
 };
 
 export const runPreparedGitPublish = async ({
-  selection, git, sourceControl, runtimeKey = getRuntimeKey, allowNewCommit = false, assertCurrent, onOperation,
+  selection, git, sourceControl, runtimeKey = getRuntimeKey, allowNewCommit = false, assertCurrent, onOperation, isCurrentVisit,
 }: BoundGitNetworkDependencies & {
   selection: GitPublishSelection;
   git: Pick<GitAPI, 'getGitStatus' | 'getGitBranches' | 'planNetworkOperation' | 'executeNetworkOperation' | 'getNetworkOperation'>;
   allowNewCommit?: boolean;
   assertCurrent?: () => void;
+  isCurrentVisit?: () => boolean;
 }): Promise<GitNetworkOperation> => {
+  assertCurrent?.();
   const current = await validateGitPublishSelection({ selection, git, sourceControl, runtimeKey, allowNewCommit });
   assertCurrent?.();
   const request = selection.action === 'sync'
@@ -651,13 +519,13 @@ export const runPreparedGitPublish = async ({
       ...current, branch: current.status.current, remoteName: selection.targets.push.remoteName,
       destinationRef: selection.targets.push.ref, configureUpstream: !current.status.tracking,
     });
-  const plan = await planOperation(git, request, runtimeKey, selection.runtime, onOperation);
+  const plan = await planOperation(git, request, runtimeKey, selection.runtime, onOperation, isCurrentVisit);
   requireCurrentRuntime(runtimeKey, selection.runtime);
   assertCurrent?.();
-  const completion = await executePlan(git, plan, runtimeKey, selection.runtime, onOperation);
+  const completion = await executePlan(git, plan, runtimeKey, selection.runtime, onOperation, isCurrentVisit);
   if (completion.target.operation !== selection.action) throw new BoundGitNetworkOperationError('invalid-terminal-state');
   if (selection.action === 'sync') interpretGitNetworkTerminalOperation(completion, 'sync');
-  announcePush(selection.directory, selection.runtime);
+  if (isCurrentVisit?.() !== false) announcePush(selection.directory, selection.runtime);
   return completion;
 };
 
@@ -700,6 +568,7 @@ export const runBoundGitNetworkOperation = async ({
   runtimeKey = getRuntimeKey,
   targets,
   onOperation,
+  isCurrentVisit,
 }: {
   action: BoundGitNetworkAction;
   directory: string;
@@ -707,16 +576,21 @@ export const runBoundGitNetworkOperation = async ({
   remoteName: string;
   status: GitStatus;
   targets?: GitPublishTargets;
+  isCurrentVisit?: () => boolean;
 } & BoundGitNetworkDependencies): Promise<GitNetworkOperation> => {
   const capturedRuntime = runtimeKey();
+  const assertCurrent = () => {
+    requireCurrentRuntime(runtimeKey, capturedRuntime);
+    if (isCurrentVisit?.() === false) fail('stale-runtime');
+  };
   const bindingRead = await sourceControl.repositoryBinding(directory);
-  requireCurrentRuntime(runtimeKey, capturedRuntime);
+  assertCurrent();
 
   const request = buildBoundGitNetworkOperationRequest({ action, bindingRead, directory, fetchTarget, remoteName, status, targets });
-  const plan = await planOperation(git, request, runtimeKey, capturedRuntime, onOperation);
-  requireCurrentRuntime(runtimeKey, capturedRuntime);
+  const plan = await planOperation(git, request, runtimeKey, capturedRuntime, onOperation, isCurrentVisit);
+  assertCurrent();
 
-  const completion = await executePlan(git, plan, runtimeKey, capturedRuntime, onOperation);
+  const completion = await executePlan(git, plan, runtimeKey, capturedRuntime, onOperation, isCurrentVisit);
   interpretGitNetworkTerminalOperation(completion, action);
   if (action === 'sync') announcePush(directory, capturedRuntime);
   return completion;
@@ -732,6 +606,7 @@ export const runContributorPush = async ({
   updatedBeforePublish = false,
   runtimeKey = getRuntimeKey,
   onOperation,
+  isCurrentVisit,
 }: {
   directory: string;
   status: GitStatus;
@@ -742,17 +617,23 @@ export const runContributorPush = async ({
   destinations?: ContributorDestinations;
   updatedBeforePublish?: boolean;
   runtimeKey?: () => string;
+  isCurrentVisit?: () => boolean;
 }): Promise<GitNetworkOperation> => {
   const capturedRuntime = runtimeKey();
+  const assertCurrent = () => {
+    requireCurrentRuntime(runtimeKey, capturedRuntime);
+    if (isCurrentVisit?.() === false) fail('stale-runtime');
+  };
+  assertCurrent();
   const branch = status.current.trim();
   if (!branch || branch === 'HEAD') fail('branch-required');
   const [bindingRead, listedDestinations] = await Promise.all([
     sourceControl.repositoryBinding(directory), initialDestinations ?? git.listContributorDestinations(directory),
   ]);
-  requireCurrentRuntime(runtimeKey, capturedRuntime);
+  assertCurrent();
   const destinations = requireContributorDestinations(listedDestinations, 'binding-required');
   const selectedName = await choose(destinations.candidates);
-  requireCurrentRuntime(runtimeKey, capturedRuntime);
+  assertCurrent();
   if (selectedName === null) {
     fail(updatedBeforePublish ? 'contributor-publish-cancelled-after-update' : 'contributor-publish-cancelled');
   }
@@ -772,8 +653,8 @@ export const runContributorPush = async ({
     destinationRef,
     transportMode: 'managed',
   });
-  requireCurrentRuntime(runtimeKey, capturedRuntime);
-  const plan = await gitOperationRecoveryOwner.plan(git, {
+  assertCurrent();
+  const plan = await planOperation(git, {
     operation: 'push', directory,
     repositoryId: destinations.repositoryId,
     bindingRevision: destinations.bindingRevision,
@@ -783,11 +664,10 @@ export const runContributorPush = async ({
     destinationRef,
     transportMode: 'managed',
     destinationSelectionId: selection.selectionId,
-  }, capturedRuntime, () => runtimeKey() === capturedRuntime);
-  onOperation?.({ runtimeKey: capturedRuntime, operation: plan, availability: 'available' });
-  requireCurrentRuntime(runtimeKey, capturedRuntime);
-  const completion = await executePlan(git, plan, runtimeKey, capturedRuntime, onOperation);
-  announcePush(directory, capturedRuntime);
+  }, runtimeKey, capturedRuntime, onOperation, isCurrentVisit);
+  assertCurrent();
+  const completion = await executePlan(git, plan, runtimeKey, capturedRuntime, onOperation, isCurrentVisit);
+  if (isCurrentVisit?.() !== false) announcePush(directory, capturedRuntime);
   return completion;
 };
 
@@ -857,6 +737,7 @@ export const runContributorAwarePush = async ({
   runtimeKey = getRuntimeKey,
   destinationRef,
   onOperation,
+  isCurrentVisit,
 }: {
   directory: string;
   branch: string;
@@ -867,19 +748,25 @@ export const runContributorAwarePush = async ({
   choose: (candidates: ContributorDestinations['candidates']) => string | null | Promise<string | null>;
   runtimeKey?: () => string;
   destinationRef?: string;
+  isCurrentVisit?: () => boolean;
 }): Promise<void> => {
   const capturedRuntime = runtimeKey();
+  const assertCurrent = () => {
+    requireCurrentRuntime(runtimeKey, capturedRuntime);
+    if (isCurrentVisit?.() === false) fail('stale-runtime');
+  };
+  assertCurrent();
   const destinations = await git.listContributorDestinations(directory);
-  requireCurrentRuntime(runtimeKey, capturedRuntime);
+  assertCurrent();
   if (destinations.kind === 'ordinary') {
     if (!destinationRef) throw new BoundGitNetworkOperationError('publish-target-required');
     const bindingRead = await sourceControl.repositoryBinding(directory);
-    requireCurrentRuntime(runtimeKey, capturedRuntime);
+    assertCurrent();
     const request = buildBoundBranchPushRequest({ bindingRead, branch, directory, remoteName, destinationRef, configureUpstream: true });
-    const plan = await planOperation(git, request, runtimeKey, capturedRuntime, onOperation);
-    requireCurrentRuntime(runtimeKey, capturedRuntime);
-    await executePlan(git, plan, runtimeKey, capturedRuntime, onOperation);
-    announcePush(directory, capturedRuntime);
+    const plan = await planOperation(git, request, runtimeKey, capturedRuntime, onOperation, isCurrentVisit);
+    assertCurrent();
+    await executePlan(git, plan, runtimeKey, capturedRuntime, onOperation, isCurrentVisit);
+    if (isCurrentVisit?.() !== false) announcePush(directory, capturedRuntime);
     return;
   }
   await runContributorPush({
@@ -891,6 +778,7 @@ export const runContributorAwarePush = async ({
     destinations,
     runtimeKey,
     onOperation,
+    isCurrentVisit,
   });
 };
 

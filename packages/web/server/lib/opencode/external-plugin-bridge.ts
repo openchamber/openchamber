@@ -1,4 +1,5 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type { OpenCodeClient } from '@opencode/client';
 import { z } from 'zod';
 import { createDynamicAgentToolPluginFragment } from '../agent-tool/external-plugin-fragment.js';
@@ -6,6 +7,7 @@ import { isLimitFailoverConfigured } from '../limit-failover/policy.js';
 import { LIMIT_FAILOVER_PLUGIN_HELPERS, createLimitFailoverSetupCode } from '../limit-failover/runtime.js';
 import { createPermissionHookPluginHelpers, createPermissionHookSetupCode } from '../permission-auto-accept/hook.js';
 import { AGENT_SHELL_PLUGIN_HELPERS, createAgentShellSetupCode } from '../environment/agent-shell.js';
+import { createShellDescriptionHookCode, SHELL_DESCRIPTION_PLUGIN_HELPERS } from './shell-description-plugin.js';
 import { isSharingAvailable } from '../share-pages/relay-client.js';
 import { readProcessInstance } from '../scheduled-tasks/process-instance.js';
 import { isRecord } from '../shared/guards.js';
@@ -15,6 +17,7 @@ import type { OpenCodePluginDelivery } from '../guests/opencode-plugin.js';
 import { waitForWorktreeRemoval } from '../git/service.js';
 import { waitForLocationPlugins } from './location-plugins.js';
 import { CONFIG_READ_ONLY } from './config-files.js';
+import { BRIDGE_CONNECTION_PLUGIN_HELPERS } from './external-plugin-connection.js';
 import { canonicalPluginPath } from './plugin-paths.js';
 import { addGlobalPluginEntry, readGlobalPluginEntries, removeGlobalPluginEntry } from './plugins.js';
 import { SESSION_TITLE_PLUGIN_HELPERS, createSessionTitleSetupCode } from './session-title-plugin.js';
@@ -222,26 +225,7 @@ const exemptCallbackFromProxy = (endpoint) => {
   }
 }
 
-const resolveConnection = () => {
-  // Managed OpenCode instances started by OpenChamber already receive dedicated
-  // managed plugins and OPENCHAMBER_AGENT_TOOL_URL; stay dormant there so both
-  // never register duplicate tools or hooks.
-  if (process.env.OPENCHAMBER_AGENT_TOOL_URL) return null
-  try {
-    const raw = fs.readFileSync(BRIDGE_FILE_PATH, "utf8")
-    const parsed = JSON.parse(raw)
-    if (!parsed || typeof parsed !== "object") return null
-    if (typeof parsed.url !== "string" || !URL.canParse(parsed.url)) return null
-    if (typeof parsed.token !== "string" || !parsed.token) return null
-    if (!isPidAlive(parsed.pid) || parsed.pid + ":" + parsed.instance === reusedOwner) return null
-    if (!parsed.tools || typeof parsed.tools !== "object") return null
-    exemptCallbackFromProxy(parsed.url)
-    return parsed
-  } catch {
-    return null
-  }
-}
-
+${BRIDGE_CONNECTION_PLUGIN_HELPERS}
 const failoverCallback = () => {
   const connection = resolveConnection()
   if (!connection || !connection.failoverEnabled) return null
@@ -279,12 +263,14 @@ ${agentTool.helpers}
 ${LIMIT_FAILOVER_PLUGIN_HELPERS}
 ${createPermissionHookPluginHelpers()}
 ${AGENT_SHELL_PLUGIN_HELPERS}
+${SHELL_DESCRIPTION_PLUGIN_HELPERS}
 ${SESSION_TITLE_PLUGIN_HELPERS}
 export default {
   id: ${JSON.stringify(EXTERNAL_PLUGIN_ID)},
   setup: async (ctx) => {
     await verifyOwner()
-    const initial = resolveConnection()
+    const { connection: initial, reason: dormantReason } = readBridge()
+    warnDormant("at setup", dormantReason)
     let lastActive = Boolean(initial)
     let lastTools = toolsFingerprint(initial)
     let lastSkills = skillsFingerprint(initial)
@@ -300,6 +286,7 @@ export default {
       toolRegistration = await ctx.tool.transform((tools) => {
         const connection = resolveConnection()
         if (!connection) return
+        askForShellDescription(tools)
         const enabled = connection.tools
 ${agentTool.transformBody}
       })
@@ -315,7 +302,7 @@ ${agentTool.transformBody}
         do {
           syncAgain = false
           await verifyOwner()
-          const current = resolveConnection()
+          const { connection: current, reason } = readBridge()
           const nextActive = Boolean(current)
           const nextTools = toolsFingerprint(current)
           const nextSkills = skillsFingerprint(current)
@@ -325,6 +312,7 @@ ${agentTool.transformBody}
           const commandsChanged = nextCommands !== lastCommands
           const activeChanged = nextActive !== lastActive
           lastActive = nextActive
+          if (activeChanged) warnDormant("after a live connection was lost", reason)
           lastTools = nextTools
           lastSkills = nextSkills
           lastCommands = nextCommands
@@ -394,6 +382,7 @@ ${createPermissionHookSetupCode({ callbackExpr: 'permissionCallback()', isActive
 ${createSessionTitleSetupCode({ isActiveExpr: 'Boolean(resolveConnection())' })}
 ${reviewSetup('resolveConnection()', 'Boolean(resolveConnection())')}
 ${createAgentShellSetupCode({ callbackExpr: 'agentShellCallback()' })}
+${createShellDescriptionHookCode()}
 
     let startupReorderTimer = null
     if (lastActive && toolRegistration && typeof toolRegistration.dispose === "function") {
@@ -523,6 +512,7 @@ export const createExternalPluginBridgeRuntime = ({
   let active = false;
   let activeToken: string | null = null;
   let stopped = false;
+  let advertised: Pick<ExternalBridgePayload, 'skills' | 'commands'> = { skills: [], commands: [] };
 
   const materializePlugin = async () => {
     await fsPromises.mkdir(pluginDirectory, { recursive: true });
@@ -590,13 +580,7 @@ export const createExternalPluginBridgeRuntime = ({
     if (stopped) {
       return { active: false };
     }
-    const extras = collectSkillsAndCommands
-      ? await collectSkillsAndCommands().catch(() => ({ skills: [], commands: [] }))
-      : { skills: [], commands: [] };
-    if (stopped) {
-      return { active: false };
-    }
-    const payload: ExternalBridgePayload = {
+    const connection = {
       version: 1,
       pid,
       instance: await readProcessInstance(pid).catch(() => null),
@@ -604,16 +588,26 @@ export const createExternalPluginBridgeRuntime = ({
       token: credentials.token,
       failoverEnabled: isLimitFailoverConfigured(settings),
       tools: resolveToolFlags(settings),
-      skills: extras.skills,
-      commands: extras.commands,
+    } as const;
+    const publish = async (extras: typeof advertised) => {
+      const payload: ExternalBridgePayload = { ...connection, ...extras };
+      await writeFileAtomic(fsPromises, bridgeFilePath, `${JSON.stringify(payload, null, 2)}\n`);
+      advertised = extras;
     };
     await fsPromises.mkdir(dataDir, { recursive: true });
     if (stopped) {
       return { active: false };
     }
-    await writeFileAtomic(fsPromises, bridgeFilePath, `${JSON.stringify(payload, null, 2)}\n`);
+    await publish(advertised);
     active = true;
     activeToken = credentials.token;
+    const extras = collectSkillsAndCommands
+      ? await collectSkillsAndCommands().catch(() => ({ skills: [], commands: [] }))
+      : { skills: [], commands: [] };
+    if (stopped) {
+      return { active: false };
+    }
+    if (!isDeepStrictEqual(extras, advertised)) await publish(extras);
     return { active: true };
   };
 

@@ -21,6 +21,7 @@ const inbox = z.object({
   }) }),
 });
 export interface TeamSources {
+  hasLeads?: (() => boolean) | undefined;
   executing?: ReturnType<typeof createPoolRuntime>['executing'] | undefined;
   pendingRequests: () => Readonly<Record<string, PendingRequests>>;
   indexed: (id: string) => IndexedSession | null;
@@ -28,7 +29,9 @@ export interface TeamSources {
   ready: () => Promise<boolean>;
 }
 interface Options extends TeamSources {
+  assignmentsChanged?: (owner: string, member: string) => void;
   changedOverview?: (owner: string) => void;
+  stepped?: (key: string) => void;
   probe?: SessionActivityProbe;
   roster?: ReturnType<typeof createRoster>;
   journal: LeadJournal;
@@ -38,33 +41,55 @@ interface Options extends TeamSources {
   leads: (signal: AbortSignal) => Promise<{ id: string }[]>;
 }
 
-export function createLeadTeam({ journal, strategy, overview, indexed, ready, isQuiet, live, leads, pendingRequests, roster, executing, probe, changedOverview }: Options) {
+export function createLeadTeam({ journal, strategy, overview, indexed, ready, isQuiet, live, leads, pendingRequests, roster, executing, probe, changedOverview, assignmentsChanged, stepped, hasLeads = () => true }: Options) {
   const participants = new Map<string, string>();
   const continuing = new Map<string, string>();
   const members = new Map<string, Set<string>>();
   const busy = new Map<string, { id: string; parent?: string | undefined }>();
   const held = new Map<string, Set<string>>();
   const internal = new Set<string>();
-  const poolMembers = new Map<string, Set<string>>();
-  const poolClocks = new Map<string, Set<string>>();
+  const poolMembers = new Map<string, Map<string, Set<string>>>();
+  const paths = new Map<string, Set<string>>();
+  const branches = new Map<string, Set<string>>();
+  const untrack = (key: string) => {
+    for (const id of paths.get(key) ?? []) {
+      const branch = branches.get(id);
+      branch?.delete(key);
+      if (!branch?.size) branches.delete(id);
+    }
+    paths.delete(key);
+  };
   let recovery: AbortController | undefined;
   const changed = new Set<string>();
-  const ownerOf = (id: string) => {
+  const ownerOf = (id: string, track?: string) => {
     const visited = new Set<string>();
+    if (track) {
+      untrack(track);
+      paths.set(track, visited);
+    }
+    const visit = (key: string) => {
+      visited.add(key);
+      if (!track) return;
+      const branch = branches.get(key) ?? new Set<string>();
+      branch.add(track);
+      branches.set(key, branch);
+    };
     while (id.includes(':')) {
       if (visited.has(id)) return null;
-      visited.add(id);
-      const parent = roster?.parent(id);
+      visit(id);
+      const parent = roster?.ancestor(id);
       if (!parent) return null;
       id = parent;
     }
-    let session = indexed(id);
-    if (session?.archived) return null;
-    while (session && !visited.has(session.id)) {
-      visited.add(session.id);
+    let first = true;
+    while (!visited.has(id)) {
+      visit(id);
+      const session = indexed(id);
+      if (!session || (first && session.archived)) return null;
+      first = false;
       if (session.leadDirectory !== null) return session.id;
       if (!session.parentID) break;
-      session = indexed(session.parentID);
+      id = session.parentID;
     }
     return null;
   };
@@ -90,39 +115,47 @@ export function createLeadTeam({ journal, strategy, overview, indexed, ready, is
     if (team.size === 1) strategy.start(owner);
     roster?.transition(owner, key, true);
   };
-  const background = probe && trackBackground({ probe, ownerOf, update, changedOverview });
+  const background = probe && trackBackground({ probe, ownerOf, update, changedOverview, untrack, hasLeads });
   const reconcile = (key: string) => {
     const session = busy.get(key);
-    const owner = session && !held.has(key) && !internal.has(key) && !isQuiet(key) ? ownerOf(session.parent ?? session.id) : null;
+    const owner = session && !held.has(key) && !internal.has(key) && !isQuiet(key) ? ownerOf(session.parent ?? session.id, key) : null;
     update(key, owner);
   };
-  const poolChanged = (parent: string) => {
+  const poolChanged = (parent: string, delta?: Parameters<typeof overview.syncPools>[1]) => {
     const owner = ownerOf(parent);
     if (!owner) return null;
-    const { pools, changed } = overview.syncPools(parent);
-    const running = new Set<string>();
-    const remote = new Set<string>();
+    const { pools, changed } = overview.syncPools(parent, delta);
+    const tracked = poolMembers.get(parent) ?? new Map<string, Set<string>>();
+    const release = (id: string, remote: Set<string>) => {
+      for (const key of tracked.get(id) ?? []) if (!remote.has(key)) {
+        forget(key);
+        roster?.finish(owner, key);
+      }
+      if (!remote.size) tracked.delete(id);
+    };
+    if (!delta) {
+      const ids = new Set(pools.map(pool => pool.poolId));
+      for (const id of tracked.keys()) if (!ids.has(id)) {
+        release(id, new Set());
+        update(`pool:${id}`, null);
+      }
+    }
     for (const pool of pools) {
-      if (!pool.running) continue;
-      const attempts = executing?.(pool.poolId);
-      if (!attempts || attempts.some(({ sessionId }) => !sessionId)) running.add(`pool:${pool.poolId}`);
+      const remote = new Set<string>();
+      const attempts = pool.running ? executing?.(pool.poolId) : [];
+      const clock = !attempts || attempts.some(({ sessionId }) => !sessionId);
       for (const { machine, sessionId } of attempts ?? []) {
         if (!sessionId || !machine) continue;
         const key = `${machine.nodeId}:${sessionId}`;
         remote.add(key);
         roster?.record(owner, { nodeId: machine.nodeId, name: machine.name, parentSessionId: parent, sessionId, pool: pool.poolId, settled: false });
       }
+      release(pool.poolId, remote);
+      if (remote.size || clock) tracked.set(pool.poolId, remote);
+      update(`pool:${pool.poolId}`, clock ? owner : null);
     }
-    for (const key of poolMembers.get(parent) ?? []) if (!remote.has(key)) {
-      forget(key);
-      roster?.finish(owner, key);
-    }
-    if (remote.size) poolMembers.set(parent, remote);
+    if (tracked.size) poolMembers.set(parent, tracked);
     else poolMembers.delete(parent);
-    for (const key of poolClocks.get(parent) ?? []) if (!running.has(key)) update(key, null);
-    if (running.size) poolClocks.set(parent, running);
-    else poolClocks.delete(parent);
-    for (const key of running) update(key, owner);
     return changed ? owner : null;
   };
   const pause = (id: string) => {
@@ -136,6 +169,7 @@ export function createLeadTeam({ journal, strategy, overview, indexed, ready, is
     members.delete(id);
   };
   const forget = (key: string) => {
+    untrack(key);
     busy.delete(key);
     held.delete(key);
     internal.delete(key);
@@ -146,7 +180,7 @@ export function createLeadTeam({ journal, strategy, overview, indexed, ready, is
     if (!('sessionID' in props) || !isString(props.sessionID)) return;
     const id = props.sessionID;
     const key = node ? `${node.id}:${id}` : id;
-    const parent = node?.parent ?? roster?.parent(key);
+    const parent = node ? node.parent ?? roster?.parent(key) : undefined;
     switch (event.type) {
       case 'session.created': {
         if (!node || !('info' in props)) return;
@@ -160,16 +194,19 @@ export function createLeadTeam({ journal, strategy, overview, indexed, ready, is
         if (!node || !parent || !('info' in props)) return;
         const usage = z.object({ tokens: sessionTokenCount, cost: z.number().nonnegative() }).safeParse(props.info).data;
         const owner = ownerOf(parent);
-        if (owner && usage) roster?.record(owner, { nodeId: node.id, sessionId: id, parentSessionId: parent, settled: false, ...usage });
+        if (!owner || !usage) return;
+        roster?.record(owner, { nodeId: node.id, sessionId: id, parentSessionId: parent, settled: false, ...usage });
+        stepped?.(key);
         return;
       }
       case 'session.status':
         if (recovery) changed.add(key);
         if (node && !parent) return;
-        roster?.observe(key);
         if (node && parent) {
           const owner = ownerOf(parent);
-          if (owner) roster?.record(owner, { nodeId: node.id, sessionId: id, parentSessionId: parent, settled: false });
+          if (!owner) return forget(key);
+          roster?.record(owner, { nodeId: node.id, sessionId: id, parentSessionId: parent, settled: false });
+          roster?.observe(key);
         }
         if (!('status' in props) || props.status?.type !== 'busy') return forget(key);
         busy.set(key, { id, parent });
@@ -178,6 +215,10 @@ export function createLeadTeam({ journal, strategy, overview, indexed, ready, is
       case 'session.archived':
         if (recovery) changed.add(key);
         forget(key);
+        if (node && parent) {
+          const owner = ownerOf(parent);
+          if (owner) roster?.finish(owner, key);
+        }
         if (!node) {
           pause(id);
           if (event.type === 'session.deleted') journal.remove(id);
@@ -222,7 +263,10 @@ export function createLeadTeam({ journal, strategy, overview, indexed, ready, is
         } else continuing.delete(key);
         db.run(`UPDATE lead_assignments SET superseded=?
           WHERE member=? AND superseded IS NULL AND id<>?`, [Date.now(), key, data.inboxID]);
-        if (!peer && (continued || db.get('SELECT changes() AS count')?.count)) changedOverview?.(owner);
+        if (peer || continued || db.get('SELECT changes() AS count')?.count) {
+          assignmentsChanged?.(owner, key);
+          if (!peer) changedOverview?.(owner);
+        }
       }
     }
     if (node) return;
@@ -236,9 +280,16 @@ export function createLeadTeam({ journal, strategy, overview, indexed, ready, is
     } else if (internal.delete(data.sessionID)) reconcile(data.sessionID);
   };
   const indexChanged = (id?: string) => {
-    background?.reconcile();
     if (id && !indexed(id)?.leadDirectory) pause(id);
-    for (const key of busy.keys()) reconcile(key);
+    if (id) {
+      for (const key of [...branches.get(id) ?? []]) {
+        if (key.startsWith('job:')) background?.reconcile(key.slice(4));
+        else reconcile(key);
+      }
+    } else {
+      background?.reconcile();
+      for (const key of busy.keys()) reconcile(key);
+    }
     if (id && indexed(id)?.leadDirectory) poolChanged(id);
   };
   const disconnect = () => {
@@ -253,7 +304,8 @@ export function createLeadTeam({ journal, strategy, overview, indexed, ready, is
     held.clear();
     internal.clear();
     poolMembers.clear();
-    poolClocks.clear();
+    paths.clear();
+    branches.clear();
     participants.clear();
     continuing.clear();
     members.clear();
@@ -265,6 +317,7 @@ export function createLeadTeam({ journal, strategy, overview, indexed, ready, is
     changed.clear();
     try {
       if (!await ready() || controller.signal.aborted) return;
+      if (!hasLeads()) return;
       roster?.restore();
       void background?.recover();
       const [ids, owners] = await Promise.all([live(), leads(controller.signal)]);
@@ -317,5 +370,5 @@ export function createLeadTeam({ journal, strategy, overview, indexed, ready, is
     waitingForHuman: [...held.keys()].filter((key) => ownerOf(key) === owner).length,
     executing: [...members.get(owner) ?? []].filter((key) => !key.startsWith('job:') && !key.startsWith('pool:')).length,
   });
-  return { observe, onInbox, poolChanged, indexChanged, disconnect, recover, dropNode, remotePending, page, ownerOf, forget, background, activity, continuing };
+  return { observe, onInbox, poolChanged, indexChanged, disconnect, recover, dropNode, remotePending, page, ownerOf, forget, background, activity, continuing, isBusy: (key: string) => busy.has(key), isHeld: (key: string) => held.has(key) };
 }

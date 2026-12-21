@@ -1,41 +1,21 @@
 import React from 'react';
 import { toast } from 'sonner';
-import { useShallow } from 'zustand/react/shallow';
 import { Icon } from '@/components/icon/Icon';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/lib/i18n';
-import { useDirectorySync, useSession } from '@/sync/sync-context';
-import { opencodeClient } from '@/lib/opencode/client';
-import type { Part } from '@/lib/opencode/model';
+import { useSession } from '@/sync/sync-context';
 import { readMessageFocusInFlight, requestMessageFocus, subscribeMessageFocusStatus } from '@/lib/router/messageFocus';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { getContextObligatoryMessages } from '@/lib/contextObligatoryMessages';
 import { setContextObligatoryMessage } from '@/sync/session-actions';
 import { WorkStatusRow, WorkStatusSection } from './WorkStatusPrimitives';
+import { usePinnedMessageLabels } from '@/hooks/usePinnedMessageLabels';
 import { useLeaveWorkStatus } from './leaveWorkStatus';
 import { useReportWorkStatusPresence } from './presenceContext';
-import type { State } from '@/sync/types';
 
 type Props = {
   sessionId: string | null;
   directory: string | null;
-};
-
-const firstText = (parts: readonly Part[] | undefined, sessionID?: string, messageID?: string): string | null => {
-  const text = (parts ?? []).find(
-    (part): part is Extract<Part, { type: 'text' }> => part.type === 'text'
-      && (!sessionID || part.sessionID === sessionID)
-      && (!messageID || part.messageID === messageID),
-  )?.text;
-  if (!text) return null;
-  const plain = text
-    .replace(/^\s*(`{3,}|~{3,})[^\n]*$/gm, '')
-    .replace(/^\s*(>\s*)+/gm, '')
-    .replace(/^\s*#{1,6}\s+/gm, '')
-    .replace(/(\*\*|__|`)/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return plain || null;
 };
 
 export const WorkStatusPinnedSection: React.FC<Props> = ({ sessionId, directory }) => {
@@ -47,42 +27,9 @@ export const WorkStatusPinnedSection: React.FC<Props> = ({ sessionId, directory 
   ));
   const session = directorySession ?? globalSession;
   const entries = React.useMemo(() => getContextObligatoryMessages(session), [session]);
-  const loadedTexts = useDirectorySync(useShallow((state: State) => entries.map((entry) => firstText(state.part[entry.id], sessionId ?? undefined, entry.id))), directory ?? undefined);
+  const ids = React.useMemo(() => entries.map((entry) => entry.id), [entries]);
+  const pinned = usePinnedMessageLabels(sessionId, directory, ids, 'all', 1);
   const [busyId, setBusyId] = React.useState<string | null>(null);
-
-  const [fetched, setFetched] = React.useState<{ key: string; texts: ReadonlyMap<string, string | null> }>(
-    () => ({ key: '', texts: new Map() }),
-  );
-  const fetchKey = `${sessionId ?? ''}\u0000${directory ?? ''}`;
-  const fetchedTexts = fetched.key === fetchKey ? fetched.texts : null;
-  const unresolvedIds = entries
-    .filter((entry, index) => loadedTexts[index] === null && !fetchedTexts?.has(entry.id))
-    .map((entry) => entry.id);
-  const unresolvedKey = unresolvedIds.join(' ');
-  React.useEffect(() => {
-    if (!sessionId || !unresolvedKey) return;
-    let cancelled = false;
-    const ids = unresolvedKey.split(' ');
-    void Promise.all(ids.map((id) => opencodeClient.getSessionMessage(sessionId, id, directory)
-      .then((message) => firstText(message.parts, sessionId, id))
-      .catch(() => null)))
-      .then((texts) => {
-        if (cancelled) return;
-        setFetched((current) => {
-          const next = new Map(current.key === fetchKey ? current.texts : []);
-          ids.forEach((id, index) => next.set(id, texts[index]));
-          return { key: fetchKey, texts: next };
-        });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [directory, fetchKey, sessionId, unresolvedKey]);
-
-  const pinned = React.useMemo(
-    () => entries.map((entry, index) => ({ id: entry.id, text: loadedTexts[index] ?? fetchedTexts?.get(entry.id) ?? null })),
-    [entries, fetchedTexts, loadedTexts],
-  );
 
   const handleUnpin = React.useCallback(async (messageId: string) => {
     if (!sessionId || busyId) return;

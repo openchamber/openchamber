@@ -1,17 +1,32 @@
 use crate::{read_notices, Notice};
 use std::collections::HashMap;
-use std::sync::mpsc;
+use std::io::Write;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc};
 use std::time::Duration;
-use zbus::blocking::{Connection, Proxy};
+use zbus::blocking::{connection::Builder, Connection, Proxy};
 use zbus::zvariant::Value;
 
 const IDLE_LIMIT: Duration = Duration::from_secs(60 * 60);
+const CALL_LIMIT: Duration = Duration::from_secs(10);
+const MAX_PENDING: usize = 16;
 
 enum Event {
     Notice(Notice),
     InputClosed,
     Invoked(u32),
     Closed(u32),
+}
+
+fn connect() -> Result<Connection, String> {
+    let (sender, result) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(Builder::session().and_then(|builder| builder.method_timeout(CALL_LIMIT).build()));
+    });
+    result
+        .recv_timeout(CALL_LIMIT)
+        .map_err(|_| "the session bus did not answer".to_string())?
+        .map_err(|error| error.to_string())
 }
 
 fn proxy(connection: &Connection) -> zbus::Result<Proxy<'static>> {
@@ -33,8 +48,16 @@ fn notify(proxy: &Proxy<'_>, app_name: &str, notice: &Notice, replaces: u32) -> 
     )
 }
 
-pub fn run(app_name: &str) -> Result<(), String> {
-    let connection = Connection::session().map_err(|error| error.to_string())?;
+fn open_url(url: String) {
+    std::thread::spawn(move || {
+        if let Ok(mut opener) = std::process::Command::new("xdg-open").arg(url).spawn() {
+            let _ = opener.wait();
+        }
+    });
+}
+
+pub fn run(app_name: &str, report_clicks: bool) -> Result<(), String> {
+    let connection = connect()?;
     let notifications = proxy(&connection).map_err(|error| error.to_string())?;
     let (sender, events) = mpsc::channel::<Event>();
 
@@ -58,9 +81,16 @@ pub fn run(app_name: &str) -> Result<(), String> {
         }
     });
 
+    let pending = Arc::new(AtomicUsize::new(0));
+    let queued = Arc::clone(&pending);
     let input_sender = sender;
     std::thread::spawn(move || {
         for notice in read_notices() {
+            if queued.load(Ordering::Relaxed) >= MAX_PENDING {
+                eprintln!("openchamber-notifier: dropped a notification: the notification daemon is not answering");
+                continue;
+            }
+            queued.fetch_add(1, Ordering::Relaxed);
             if input_sender.send(Event::Notice(notice)).is_err() {
                 return;
             }
@@ -72,8 +102,14 @@ pub fn run(app_name: &str) -> Result<(), String> {
     let mut by_tag: HashMap<String, u32> = HashMap::new();
     let mut input_open = true;
     loop {
-        match events.recv_timeout(IDLE_LIMIT) {
+        let event = if report_clicks {
+            events.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+        } else {
+            events.recv_timeout(IDLE_LIMIT)
+        };
+        match event {
             Ok(Event::Notice(notice)) => {
+                pending.fetch_sub(1, Ordering::Relaxed);
                 let replaces = notice.tag.as_ref().and_then(|tag| by_tag.get(tag).copied()).unwrap_or(0);
                 match notify(&notifications, app_name, &notice, replaces) {
                     Ok(id) => {
@@ -88,12 +124,11 @@ pub fn run(app_name: &str) -> Result<(), String> {
             Ok(Event::InputClosed) => input_open = false,
             Ok(Event::Invoked(id)) => {
                 if let Some(Some(url)) = open.get(&id) {
-                    let url = url.clone();
-                    std::thread::spawn(move || {
-                        if let Ok(mut opener) = std::process::Command::new("xdg-open").arg(url).spawn() {
-                            let _ = opener.wait();
-                        }
-                    });
+                    if report_clicks {
+                        let _ = writeln!(std::io::stdout(), "{url}");
+                    } else {
+                        open_url(url.clone());
+                    }
                 }
             }
             Ok(Event::Closed(id)) => {
@@ -102,7 +137,7 @@ pub fn run(app_name: &str) -> Result<(), String> {
             }
             Err(_) => return Ok(()),
         }
-        if !input_open && open.is_empty() {
+        if !input_open && (report_clicks || open.is_empty()) {
             return Ok(());
         }
     }

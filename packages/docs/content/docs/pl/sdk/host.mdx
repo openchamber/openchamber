@@ -31,7 +31,7 @@ To nie jest jednorazowy callback montowania. Zamontuj UI i zarejestruj subskrypc
 | `surface` | `panel` na pasku bocznym, `dialog` w oknie dołączania, `page` na pełnym ekranie, `status` w panelu Stan pracy, `file` jako edytor plików w Files, `block` w bloku UI na czacie |
 | `item` | to, dla czego otwarto tę powierzchnię, albo `null`: dołączony element, który użytkownik kliknął (te same pola, które przekazałeś do `attach`, łącznie z `data`), wiadomość (`kind: "message"`) albo sesja (`kind: "session"`) z jednej z zadeklarowanych przez Ciebie akcji. Link, który przejmujesz przez `contributes.links`, daje `kind: "link"`, a przycisk otwierania jednej z Twoich kart narzędzi daje `kind: "tool"`. Zobacz [Akcje](/pl/sdk/#akcje-polecenia-i-odznaka). |
 | `connection` | `{ connected, account }` dla Twojej integracji |
-| `settings` | wartości pól zadeklarowanych w `integration.settings` |
+| `settings` | Pola publiczne z `contributes.settings`, `integration.settings` |
 | `device` | `{ formFactor, pointer, insets, keyboard }`: `phone`, `tablet` lub `desktop`; `coarse` lub `fine`; marginesy bezpiecznego obszaru w px; px zasłonięte przez klawiaturę ekranową. Wysyłane ponownie, gdy coś się zmieni, na przykład przy obrocie lub klawiaturze. Starsze hosty go pomijają. Zobacz [Na telefonie](/pl/sdk/#na-telefonie). |
 
 Tokeny dostępu nigdy nie pojawiają się tutaj ani w wyniku `request`.
@@ -39,6 +39,8 @@ Tokeny dostępu nigdy nie pojawiają się tutaj ani w wyniku `request`.
 `ready.session` i `onSession` udostępniają też opcjonalne pola `context` i `tokens`. `context: { tokens, limit } | null` opisuje zajętość okna kontekstu po ostatnim kroku asystenta; `limit` ma wartość `null`, jeśli limit modelu jest nieznany. Po kompakcji `context` pozostaje `null` aż do następnego pomiaru. `tokens: { prompt, output, reasoning, cacheRead, cacheWrite, cacheHitPercent } | null` zawiera skumulowane zużycie tokenów sesji. `prompt` obejmuje wejście bez pamięci podręcznej oraz odczyty i zapisy z pamięci podręcznej. Bez tokenów promptu `cacheHitPercent` wynosi `null`. Przed pomiarem obie wartości są `null`; starsze hosty pomijają te pola. Zmiany trafiają przez `onSession`.
 
 `onDirectory`, `onSession`, `onSessionLifecycle`, `onConnection`, `onSettings` i `onItem` odtwarzają ostatnią wartość, gdy subskrybujesz późno, a potem odpalają się dalej przy każdej zmianie.
+
+Zadeklaruj `contributes.settings`, aby wyświetlić opcje w Ustawienia → Rozszerzenia bez integracji. Każda sekcja ma `title` i `fields`. Każde pole ma `id`, `label` i `type`: `text`, `boolean` lub `select` ze stałymi `options`. `onSettings` zwraca ciągi znaków. Tylko usługa odczyta tekst z `secret: true`.
 
 `theme.tokens` zawiera `primaryText`, `successText`, `warningText`, `errorText` i `infoText`. Te wymagane pola zawierają kolory tekstu obliczone przez hosta dla neutralnych teł i delikatnie zabarwionych kontrolek zestawu UI, nie dla pełnych kolorowych wypełnień. `applyHostReady` stosuje je przy każdym nowym stanie. Zmienne CSS opisuje [zestaw UI](/pl/sdk/ui/).
 
@@ -211,6 +213,20 @@ Migawka to `{ kind: "shells", scope, shells, ended }`, gdzie `scope` powtarza za
 
 OpenCode przechowuje wyjście zakończonego polecenia dla 25 ostatnio zakończonych poleceń w każdym katalogu. Zatrzymane polecenie od razu traci wyjście. Odczyt powłoki, której OpenChamber nigdy nie widział, albo wyjścia, którego OpenCode już nie ma, to `NOT_FOUND`. Tak samo zatrzymanie powłoki, która nie działa. Niezatwierdzone uprawnienie `shells` to `NOT_GRANTED`.
 
+## Wykonania przepływów pracy
+
+Zadeklaruj `workflows` w `contributes.capabilities` i uzyskaj zgodę użytkownika. Użyj ID znanej sesji na połączonym serwerze, na przykład `ready.session.id`. Rozszerzenia sparowanych komputerów otrzymują `UNSUPPORTED`.
+
+| Metoda | Wynik |
+| --- | --- |
+| `listWorkflowRuns(sessionId, options?)` | Odczytuje aktualną stronę wykonań z tej sesji, domyślnie 100 najnowszych. Przekaż `runsOffset: 100`, żeby odczytać następną stronę. Wykonania z sesji podrzędnych odczytuje się osobno. |
+| `onWorkflowRuns(sessionId, listener)` | Przekazuje pierwszą stronę i jej zmiany. Poczekaj na wywołanie, żeby dostać funkcję anulowania subskrypcji. |
+| `openWorkflowRun(sessionId, runId)` | Otwiera wykonanie z listy widocznego projektu bez zmiany czatu. Na telefonie otwiera kartę przepływów pracy. W Mini Chat w Electronie zwraca `UNSUPPORTED`. |
+
+`runsTotal` to liczba wykonań przed podziałem na strony. `complete` ma wartość `true` tylko wtedy, gdy migawka jest gotowa i zawiera wszystkie zachowane wykonania ze wszystkimi etapami i agentami, bez skróconych tytułów etapów. Każde wykonanie zawiera do 100 etapów i 100 agentów. Porównaj `agentsTotal` z `agents.length`, żeby sprawdzić, czy brakuje agentów. Nazwy, opisy i tytuły etapów tworzą agenci. Limity wynoszą odpowiednio 64, 500 i 120 znaków, także dla bieżącego etapu i etapu każdego agenta. Dane agenta zawierają `index` (od 0), `phase`, `state`, `sessionId`, `startedAt` i `endedAt`. Klucze i etykiety agentów, skrypty, polecenia, dzienniki, wyniki i odpowiedzi pozostają prywatne.
+
+Migawka może mieć stan `loading`, `ready`, `error` lub `unavailable`. Przy `error` zachowane są wcześniejsze wykonania. Migawka `unavailable` jest pusta. Gdy sesja znika, subskrypcja wysyła ostatnią migawkę `unavailable` i się kończy. Stany, pola i kody błędów opisuje [dokumentacja wykonań](https://github.com/openchamber/openchamber/blob/main/packages/sdk/WORKFLOW_RUNS.md).
+
 ## Wiedza projektu
 
 Zadeklaruj `knowledge` w `contributes.capabilities`. Okno zatwierdzania mówi: „Przeglądaj plany i zadania w wiedzy wszystkich dodanych przez siebie projektów, w tym plany osobiste, i otwieraj plany. Notatki i pamięć agentów pozostają prywatne. Nie można niczego zmienić.” Użyj `projectId` z `listProjects()`. Bezwzględne ścieżki plików i katalog główny wiedzy obszaru Czaty też pozostają prywatne.
@@ -368,7 +384,7 @@ Aby przenosić żądania agenta gdzie indziej, na przykład do komunikatora, dod
 
 `setInstructions` wymaga `contributes.instructions` i uzupełnia to, co czytają agenci, w jednym folderze albo, z `null`, wszędzie.
 
-`emit` dociera do Twoich otwartych ramek przez `host.onServiceEvent`, więc panel nie musi już odpytywać usługi. Nic nie jest wysyłane ponownie, dlatego ramka otwarta później najpierw odczytuje bieżący stan. `readSettings` daje usłudze ustawienia integracji razem z polami `secret`, a `needsConfiguration` pokazuje komunikat na karcie rozszerzenia.
+`emit` dociera do Twoich otwartych ramek przez `host.onServiceEvent`, więc panel nie musi już odpytywać usługi. Nic nie jest wysyłane ponownie, dlatego ramka otwarta później najpierw odczytuje bieżący stan. `readSettings` daje usłudze ustawienia rozszerzenia i integracji razem z polami `secret`, a `needsConfiguration` pokazuje komunikat na karcie rozszerzenia.
 
 ## Działanie bez niczyjej prośby
 

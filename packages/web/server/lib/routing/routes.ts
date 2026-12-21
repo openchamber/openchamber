@@ -89,6 +89,14 @@ export function registerRoutingRoutes(app: Application, runtime: RoutingRuntime,
     }
   });
 
+  app.put<JsonValue | undefined>(`${base}/classifier/gemini/model`, express.json({ limit: '4kb' }), async (req, res) => {
+    try {
+      res.json(view(await runtime.setGeminiModel(hasJsonFields(req.body) ? req.body.model : undefined)));
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
   app.delete(`${base}/classifier/gemini`, async (_req, res) => {
     try {
       res.json(view(await runtime.clearGeminiKey()));

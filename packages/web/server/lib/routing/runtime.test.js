@@ -44,6 +44,8 @@ const makeRuntime = ({
     writeCustomEndpoint: vi.fn(async () => undefined),
     clearCustomEndpoint: vi.fn(async () => undefined),
     readGeminiKey: vi.fn(async () => geminiKey),
+    readGeminiModel: vi.fn(async () => 'gemini-decision-1'),
+    writeGeminiModel: vi.fn(async () => undefined),
     writeGeminiKey: vi.fn(async () => undefined),
     clearGeminiKey: vi.fn(async () => undefined),
   };
@@ -345,6 +347,33 @@ describe('the agent a category set', () => {
     await route(made, 'hard');
     expect((await route(made, 'research')).agent).toBe('review');
     expect((await route(made, 'trivial')).agent).toBe('build');
+  });
+
+  it('keeps the agent to go back to when a scheduled send refuses the routed one', async () => {
+    const config = readyConfig();
+    config.categories = config.categories.map((c) => (c.id === 'research' ? { ...c, agent: 'review' } : c));
+    const answers = {};
+    const sessionAgents = { s1: 'build' };
+    const made = { ...makeRuntime({ config, answers, sessionAgents }), answers, sessionAgents };
+    await route(made, 'hard');
+    made.answers.category = { choice: 'research', confidence: 0.95 };
+    const refused = Object.assign(new Error("Agent 'review' is not available in this task's project"), { statusCode: 422 });
+    const checkAgent = async () => { throw refused; };
+    await expect(made.runtime.resolveAutoSelection({ sessionId: 's1', model: AUTO, agent: 'plan', requestText: 'go', checkAgent })).rejects.toBe(refused);
+    expect((await route(made, 'trivial', 'plan')).agent).toBe('build');
+  });
+
+  it('keeps the agent to go back to when a scheduled send without an agent is refused', async () => {
+    const made = setup();
+    await route(made, 'hard');
+    made.sessionAgents.s1 = 'review';
+    made.answers.category = { choice: 'trivial', confidence: 0.95 };
+    const refused = new Error('Scheduled task was cancelled');
+    const checkAgent = vi.fn(async () => { throw refused; });
+    await expect(made.runtime.resolveAutoSelection({ sessionId: 's1', model: AUTO, requestText: 'go', checkAgent })).rejects.toBe(refused);
+    expect(checkAgent).toHaveBeenCalledWith(null);
+    made.sessionAgents.s1 = 'plan';
+    expect((await route(made, 'trivial', 'plan')).agent).toBe('build');
   });
 
   it('retries the switch back when it did not take, and leaves the agent when it cannot read it', async () => {
@@ -927,6 +956,8 @@ describe('classifier pick', () => {
   it('refuses a Gemini key and the Gemini pick in enterprise mode, and keeps a saved one unused', async () => {
     const { runtime, store, jev } = makeRuntime({ enterprise: true, classifierSource: 'gemini', geminiKey: 'own-g', answers: {} });
     await expect(runtime.setGeminiKey('g-secret')).rejects.toMatchObject({ status: 403 });
+    await expect(runtime.setGeminiModel('gemini-decision-2')).rejects.toMatchObject({ status: 403 });
+    expect(store.writeGeminiModel).not.toHaveBeenCalled();
     await expect(runtime.setClassifierSource('gemini')).rejects.toMatchObject({ status: 403 });
     expect(store.writeGeminiKey).not.toHaveBeenCalled();
     expect(store.writeClassifierSource).not.toHaveBeenCalled();

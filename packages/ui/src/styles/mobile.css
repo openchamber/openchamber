@@ -187,7 +187,7 @@
 
   /* An expanded chat table reaches past the message text; the rule above
      would clip it back (see index.css). */
-  :root.mobile-pointer:not(.desktop-runtime) .message-content-text:has(.markdown-content [data-streamdown="table-wrapper"][data-table-expanded="true"]) {
+  :root.mobile-pointer:not(.desktop-runtime) .message-content-text[data-table-expanded="true"] {
     overflow-x: visible !important;
     overflow-y: clip !important;
   }
@@ -536,6 +536,36 @@
 .oc-side-safe-area {
   padding-left: var(--oc-safe-area-left, 0px);
   padding-right: var(--oc-safe-area-right, 0px);
+}
+
+/* iPadOS draws the window buttons of a windowed app over its top corner, inside
+   the safe area. The iOS shell publishes the room they take on each side
+   (--oc-window-controls-*, 0 in full screen and on iPhone), and the header row
+   that sits in that corner steps aside. Only such a row may: a surface that
+   reaches the top of the window is .oc-window-top, one column of several drops
+   the corner its neighbour holds, and a header further down
+   (.oc-below-window-top) keeps its plain padding. The buttons are on a
+   physical side, so the padding is too. */
+.oc-header-row {
+  padding-left: max(0.5rem, var(--oc-corner-left, 0px));
+  padding-right: max(0.5rem, var(--oc-corner-right, 0px));
+}
+
+.oc-window-top {
+  --oc-corner-left: var(--oc-window-controls-left, 0px);
+  --oc-corner-right: var(--oc-window-controls-right, 0px);
+}
+
+.oc-window-top-no-start:dir(ltr),
+.oc-window-top-no-end:dir(rtl),
+.oc-below-window-top {
+  --oc-corner-left: 0px;
+}
+
+.oc-window-top-no-start:dir(rtl),
+.oc-window-top-no-end:dir(ltr),
+.oc-below-window-top {
+  --oc-corner-right: 0px;
 }
 
 /* Phone toasts between their two side offsets. Sonner's narrow-screen CSS sizes

@@ -1,7 +1,8 @@
 import React from 'react';
 import { z } from 'zod';
+import { useI18n, type Locale } from '@/lib/i18n';
 import { runtimeFetch } from '@/lib/runtime-fetch';
-import { useLeadOverviewSync } from '@/hooks/useLeadOverview';
+import { useLeadOverviewSync, useSelectedDirection } from '@/hooks/useLeadOverview';
 import { retainSummary, summaryDeadline } from './leadPresentation';
 
 type Props = { sessionId: string; directory: string; digestAt?: number; sent: number; agents: boolean };
@@ -33,65 +34,93 @@ const records = z.object({
     supersedes: z.string().optional(), supersededBy: z.string().optional(),
   })),
 });
+const agentLink = z.object({ sessionId: z.string(), title: z.string().nullable(), machineId: z.string().nullish() });
 const directionSchema = records.extend({
   id: z.string(), title: z.string(), goal: z.string().nullable(), line: z.string(),
   state: z.enum(['active', 'closed']), closedAt: z.number().nullable(), updatedAt: z.number(),
   results: z.array(z.string()), stats: statsSchema,
-  sessions: z.array(z.object({
-    sessionId: z.string(), title: z.string().nullable(), machine: z.string().nullable(), machineId: z.string().nullish(),
+  sessions: z.array(agentLink.extend({
+    machine: z.string().nullable(),
     active: z.boolean().optional(),
     wait: z.object({ since: z.number(), children: z.array(z.string()) }).optional(),
     remoteWait: z.enum(['shell', 'image', 'subagent']).optional(),
   })),
 });
 export type LeadDirection = z.infer<typeof directionSchema>;
+const compactDirection = directionSchema.omit({ evidence: true, decisions: true, pools: true, sessions: true }).extend({
+  sessions: z.array(agentLink),
+});
+export type DirectionPreview = z.infer<typeof compactDirection>;
+const historySchema = records.pick({ decisions: true }).extend({ nextBefore: z.number().nullable() });
 const overviewSchema = records.extend({
   sessionId: z.string(), stale: z.boolean(), summary: z.string(), summaryAt: z.number().nullable(), summaryOutdated: z.boolean().optional(),
   refresh: z.object({ running: z.boolean(), needed: z.boolean(), nextAllowedAt: z.number().nullable(), error }),
   strategy: z.object({ enabled: z.boolean(), running: z.boolean(), error, lastReviewAt: z.number().nullable() }),
-  nextBefore: z.number().nullable(), stats: statsSchema.optional(), directions: z.array(directionSchema).optional(),
+  nextBefore: z.number().nullable(), stats: statsSchema.optional(), directions: z.array(compactDirection).optional(),
 });
 type Overview = z.infer<typeof overviewSchema>;
 
-async function readOverview(sessionId: string, action: 'lead.overview' | 'lead.refreshOverview' | 'lead.strategy', signal: AbortSignal, input?: { before: number } | { enabled: boolean }) {
+async function read<T>(schema: z.ZodType<T>, sessionId: string, directory: string, action: 'lead.overview' | 'lead.refreshOverview' | 'lead.strategy', signal: AbortSignal, input?: { before: number } | { directionId: string } | { locale: Locale; enabled?: boolean }) {
   const response = await runtimeFetch('/api/openchamber/control', {
-    method: 'POST', signal, headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ action, input: { sessionId, ...input } }),
+    method: 'POST', signal, directory, headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ action, input: { sessionId, compact: true, ...input } }),
   });
   if (!response.ok) throw new Error(`Overview: ${response.status}`);
-  const data = overviewSchema.parse(await response.json());
+  return schema.parse(await response.json());
+}
+
+async function readOverview(sessionId: string, directory: string, action: 'lead.overview' | 'lead.refreshOverview' | 'lead.strategy', signal: AbortSignal, locale: Locale, input?: { enabled: boolean }) {
+  const data = await read(overviewSchema, sessionId, directory, action, signal, { locale, ...input });
   if (data.sessionId !== sessionId) throw new Error('Unexpected lead');
   return data;
 }
 
+async function loadDirection(sessionId: string, directory: string, id: string, signal: AbortSignal) {
+  const { direction } = await read(z.object({ direction: directionSchema.nullable() }), sessionId, directory, 'lead.overview', signal, { directionId: id });
+  if (direction?.id !== id) throw new Error('Missing direction');
+  return direction;
+}
+
+export function useDirection(sessionId: string, directory: string, id: string | undefined, snapshot: Overview | undefined) {
+  const load = React.useCallback((leadId: string, directionId: string, signal: AbortSignal) =>
+    loadDirection(leadId, directory, directionId, signal), [directory]);
+  return useSelectedDirection(sessionId, id, snapshot?.directions, load);
+}
+
 export function useOverview({ sessionId, directory, digestAt, sent, agents }: Props) {
+  const { locale } = useI18n();
   const [settingsOpen, setSettingsOpen] = React.useState(false);
   const [data, setData] = React.useState<Overview>();
   const [busy, setBusy] = React.useState<'read' | 'refresh' | 'strategy' | 'older' | null>('read');
   const [failed, setFailed] = React.useState(false);
   const [deadline, setDeadline] = React.useState<number | null>(null);
   const request = React.useRef<AbortController | null>(null);
+  const explicit = React.useRef<Promise<void> | null>(null);
+  const generation = React.useRef(0);
   const refresh = React.useRef<{ controller: AbortController; result: Promise<Overview> } | null>(null);
   const stopRefresh = React.useCallback(() => {
     refresh.current?.controller.abort();
     refresh.current = null;
   }, []);
-  const run = React.useCallback(async (input?: { enabled: boolean } | { before: number }) => {
+  const execute = React.useCallback(async (input?: { enabled: boolean } | { before: number }) => {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
     const { signal } = controller;
     const older = input && 'before' in input;
     const strategy = input && 'enabled' in input;
+    let refreshing = false;
     setBusy(older ? 'older' : strategy ? 'strategy' : 'read');
     setFailed(false);
     try {
-      const page = await readOverview(sessionId, strategy ? 'lead.strategy' : 'lead.overview', signal, input);
-      if (signal.aborted) return;
       if (older) {
+        const page = await read(historySchema, sessionId, directory, 'lead.overview', signal, input);
+        if (signal.aborted) return;
         setData((previous) => previous && ({ ...previous, decisions: [...previous.decisions, ...page.decisions], nextBefore: page.nextBefore }));
         return;
       }
+      const page = await readOverview(sessionId, directory, strategy ? 'lead.strategy' : 'lead.overview', signal, locale, input);
+      if (signal.aborted) return;
       const publish = (response: Overview) => setData((previous) => {
         const next = retainSummary(previous, response);
         if (!previous || previous.sessionId !== next.sessionId || !next.nextBefore || previous.decisions.length <= next.decisions.length) return next;
@@ -110,15 +139,21 @@ export function useOverview({ sessionId, directory, digestAt, sent, agents }: Pr
       setBusy('refresh');
       if (!refresh.current) {
         const controller = new AbortController();
-        const result = readOverview(sessionId, 'lead.refreshOverview', controller.signal).finally(() => {
+        const result = readOverview(sessionId, directory, 'lead.refreshOverview', controller.signal, locale).finally(() => {
           if (refresh.current?.controller === controller) refresh.current = null;
         });
         refresh.current = { controller, result };
       }
-      const updated = await refresh.current.result;
-      if (signal.aborted) return;
-      publish(updated);
-      setDeadline(summaryDeadline(updated, Date.now()));
+      refreshing = true;
+      void refresh.current.result.then(updated => {
+        if (signal.aborted) return;
+        publish(updated);
+        setDeadline(summaryDeadline(updated, Date.now()));
+      }).catch(() => {
+        if (!signal.aborted) setFailed(true);
+      }).finally(() => {
+        if (!signal.aborted) setBusy(null);
+      });
     } catch {
       if (!signal.aborted) {
         setFailed(true);
@@ -126,10 +161,25 @@ export function useOverview({ sessionId, directory, digestAt, sent, agents }: Pr
         if (!older) setDeadline((previous) => previous && previous > now ? previous : null);
       }
     } finally {
-      if (!signal.aborted) setBusy(null);
+      if (!signal.aborted && !refreshing) setBusy(null);
     }
-  }, [sessionId, agents]);
-  const abort = React.useCallback(() => request.current?.abort(), []);
+  }, [sessionId, directory, agents, locale]);
+  const run = React.useCallback(async (input?: { enabled: boolean } | { before: number }) => {
+    if (input) {
+      const task = execute(input);
+      explicit.current = task;
+      try { await task; } finally { if (explicit.current === task) explicit.current = null; }
+    } else {
+      const epoch = generation.current;
+      while (explicit.current) await explicit.current;
+      if (!document.hidden && epoch === generation.current) await execute();
+    }
+  }, [execute]);
+  const abort = React.useCallback(() => {
+    generation.current++;
+    request.current?.abort();
+    request.current = null;
+  }, []);
   const reload = useLeadOverviewSync({ sessionId, directory, digestAt, sent, deadline: agents || busy ? null : deadline, active: !agents || settingsOpen }, run, abort, stopRefresh);
   return { data, busy, failed, reload, run, settingsOpen, setSettingsOpen };
 }

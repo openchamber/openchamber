@@ -9,6 +9,7 @@
 ### Invariants
 
 - The simulator build restores the original Podfile and reinstalls its pods in `finally` so device and TestFlight builds retain the barcode scanner, including after a build failure.
+- Android Canary syncs from the same verified web build as desktop Canary. Gradle and signing still run on the Android runner. Standalone mobile releases and iOS build their web assets locally.
 
 ### Why the simulator build omits the scanner and not the device build
 
@@ -25,6 +26,25 @@ The simulator build uses `cap copy ios` to update bundled web assets without reg
 ### Why the simulator loop adds the package bin directory to PATH
 
 `ios-sim-dev.mjs` resolves the package-local `serve-sim` executable even when invoked outside `bun run`, where the package bin directory is absent from PATH.
+
+## iPad window buttons
+
+### Ownership
+
+`BridgeViewController` (`AppDelegate.swift`) measures the buttons iPadOS draws over a windowed app and sets `--oc-window-controls-left/right` on the page's root. Which rows step aside is the web layer's (`packages/ui/src/apps/DOCUMENTATION.md`).
+
+### Invariants
+
+- Both values are 0 in full screen. On iPhone, and before iPadOS 26, they are never set and the page falls back to 0.
+- The web view fills its window. The status bar plugin lowers it after every resize by the status bar's height minus its own top inset, which in a window below the status bar left an empty strip over the page, so `viewDidLayoutSubviews` puts it back.
+
+### Why two corner-adapted regions and not the horizontal one alone
+
+The horizontal safe area also avoids rounded corners: 9 pt on both sides of an 11-inch iPad in full screen, where no buttons show. Only the buttons push the top of the vertical region down, so a lowered top says they are there and the horizontal region says how wide they are. `UIWindowScene.isFullScreen` answers only on Mac Catalyst.
+
+### Why a constrained probe view and not a layout callback
+
+In a window as large as the screen the buttons come and go without the web view changing size, so `viewDidLayoutSubviews` does not run. A hidden view pinned to the region lays out whenever the region changes.
 
 ## Android keyboard and window insets
 
@@ -138,7 +158,7 @@ It has the same protection as the v1 key next to it. On iOS the notification ser
 
 What the shells do with a push (sealed text, clearing handled notifications, see the server's `packages/web/server/lib/notifications/DOCUMENTATION.md`) can be checked locally, within limits:
 
-- **iOS Simulator.** `xcrun simctl push <udid> com.openchamber.app payload.json` delivers visible pushes, but it refuses a background push ("no user visible content") and does not run the notification service extension. Call the background handler through lldb instead: `[(id)[[UIApplication sharedApplication] delegate] application:... didReceiveRemoteNotification:@{...} fetchCompletionHandler:^(unsigned long r){}]`, and read `getDeliveredNotificationsWithCompletionHandler:` the same way. A simulator build has no `aps-environment`, so the push plugin's own calls fail; the notification permission prompt comes from `PushNotifications.requestPermissions()` evaluated in the WebView. The extension's path needs a device. What Notification Center holds can be read without lldb: the simulator keeps it in `data/Library/UserNotifications/<id>/DeliveredNotifications.plist` under the device folder (`plutil -p`). Attach lldb only while the app is in front: on a backgrounded app the attach hangs, and stopping that lldb kills the app.
+- **iOS Simulator.** `xcrun simctl push <udid> com.openchamber.app payload.json` delivers visible pushes, but it refuses a background push ("no user visible content") and does not run the notification service extension. Call the background handler through lldb instead: `[(id)[[UIApplication sharedApplication] delegate] application:... didReceiveRemoteNotification:@{...} fetchCompletionHandler:^(unsigned long r){}]`, and read `getDeliveredNotificationsWithCompletionHandler:` the same way. The notification permission prompt comes from `PushNotifications.requestPermissions()` evaluated in the WebView. The extension's path needs a device. What Notification Center holds can be read without lldb: the simulator keeps it in `data/Library/UserNotifications/<id>/DeliveredNotifications.plist` under the device folder (`plutil -p`). Attach lldb only while the app is in front: on a backgrounded app the attach hangs, and stopping that lldb kills the app.
 - **Android emulator.** `am startservice` cannot hand a message to the messaging service: Firebase takes messages from its own queue, which only Google Play services fills. A temporary `Instrumentation` class (declared in the manifest, run with `am instrument -w`) can build a `RemoteMessage` from a `Bundle` and call `onMessageReceived` on the service in the app's process. `notify` and `cancel` reach the system asynchronously, so wait before reading `getActiveNotifications()`. A debug build cannot replace an installed release build; use a separate AVD.
 
 # Android home-screen widgets
@@ -287,7 +307,10 @@ SpringBoard builds the menu before the app runs, so only iOS can translate the t
 
 ### Testing on the simulator
 
-The stock simulator build is unsigned, and the Keychain refuses it with -34018. Build it ad-hoc signed (`CODE_SIGN_IDENTITY=-`, `CODE_SIGNING_ALLOWED=YES`, no team) into its own `-derivedDataPath`: a shared DerivedData lets another worktree's build replace the app. Target the simulator by UDID, never `booted`, when more than one is running. The scanner is stripped from simulator builds; an add-device or join-account QR is "scanned" with `xcrun simctl openurl <udid> '<openchamber://… link>'`, which opens the app the way the system camera does.
+The Keychain refuses an unsigned app with -34018, so `scripts/ios-sim-build.mjs` signs the simulator build ad-hoc (`CODE_SIGN_IDENTITY=-`, `CODE_SIGNING_ALLOWED=YES`, `CODE_SIGN_STYLE=Manual`, no team). Unsigned, a pairing is redeemed on the server but never saved, and the app stays on the welcome screen. A build made outside the script needs the same settings, and its own `-derivedDataPath`: a shared DerivedData lets another worktree's build replace the app. Target the simulator by UDID, never `booted`, when more than one is running. The scanner is stripped from simulator builds, so a QR code's link goes in by hand, and the way depends on the link:
+
+- A server's add-device dialog gives a pairing link. Type its copyable `openchamber://connect?v=2&p=…` form into Connect by address → Server URL on the welcome screen (commands in the `serve-sim` skill, *Pairing and Notifications*). The app's deep links have no `connect` route, so `simctl openurl` pairs nothing.
+- Account storage has links of its own, `openchamber://join-account` and `openchamber://add-device`, which do have a route: `xcrun simctl openurl <udid> '<link>'` opens Settings → Account with the link, the way the system camera does.
 
 ### Why a Capacitor plugin is never the value a promise resolves to
 

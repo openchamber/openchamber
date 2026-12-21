@@ -1,5 +1,5 @@
 import { EventEmitter } from 'events';
-import { existsSync } from 'fs';
+import { existsSync, readFileSync } from 'fs';
 import { randomUUID } from 'crypto';
 import path from 'path';
 
@@ -17,7 +17,7 @@ interface OfflineStream {
 
 interface OfflineRecognizer {
   config?: { featConfig?: { sampleRate?: unknown } };
-  createStream(): OfflineStream;
+  createStream(hotwords?: string): OfflineStream;
   decode(stream: OfflineStream): void;
   getResult(stream: OfflineStream): { text?: unknown } | string | null | undefined;
   free?(): void;
@@ -28,11 +28,13 @@ interface RecognizerConfig {
   modelConfig: ReturnType<typeof buildModelSpecificConfig> & { numThreads: number; provider: string; debug: number };
   decodingMethod: string;
   maxActivePaths: number;
+  hotwordsScore?: number;
 }
 
 type OfflineRecognizerConstructor = new (config: RecognizerConfig) => OfflineRecognizer;
 
 export interface SherpaRecognizerConfig {
+  contextual?: boolean;
   modelId?: string;
   type: string;
   modelDir: string;
@@ -126,7 +128,26 @@ function buildModelSpecificConfig(type: string, file: (role: string) => string, 
   }
 }
 
+function encodeVocabulary(tokens: Set<string>, vocabulary: string) {
+  const phrases: string[] = [];
+  for (const word of vocabulary.split(' ').flatMap(term => [term, term.slice(0, 1).toUpperCase() + term.slice(1)])) {
+    if (!word) continue;
+    let rest = `▁${word}`;
+    const pieces: string[] = [];
+    while (rest && pieces.length < 6) {
+      let size = rest.length;
+      while (size && !tokens.has(rest.slice(0, size))) size--;
+      if (!size) break;
+      pieces.push(rest.slice(0, size));
+      rest = rest.slice(size);
+    }
+    if (!rest) phrases.push(pieces.join(' '));
+  }
+  return phrases.join('/') || undefined;
+}
+
 export class SherpaOfflineRecognizerEngine {
+  private readonly tokens?: Set<string>;
   language: string;
   type: string;
   recognizer: OfflineRecognizer;
@@ -151,6 +172,9 @@ export class SherpaOfflineRecognizerEngine {
       debug: 0,
     };
 
+    if (config.contextual && this.type === 'nemo_transducer') {
+      this.tokens = new Set(readFileSync(file('tokens'), 'utf8').split(/\r?\n/).map(line => line.split(' ')[0] ?? ''));
+    }
     const sherpa = loadSherpaOnnxNode();
 
     const recognizerConfig: RecognizerConfig = {
@@ -159,9 +183,10 @@ export class SherpaOfflineRecognizerEngine {
         featureDim: 80,
       },
       modelConfig,
-      decodingMethod: 'greedy_search',
+      decodingMethod: this.tokens ? 'modified_beam_search' : 'greedy_search',
       maxActivePaths: 4,
     };
+    if (this.tokens) recognizerConfig.hotwordsScore = 1.2;
 
     if (!hasOfflineRecognizer(sherpa)) {
       throw new TypeError('sherpa.OfflineRecognizer is not a constructor');
@@ -171,8 +196,8 @@ export class SherpaOfflineRecognizerEngine {
     this.sampleRate = isPositiveFiniteNumber(sr) ? sr : recognizerConfig.featConfig.sampleRate;
   }
 
-  createStream() {
-    return this.recognizer.createStream();
+  createStream(vocabulary?: string) {
+    return this.recognizer.createStream(this.tokens && vocabulary ? encodeVocabulary(this.tokens, vocabulary) : undefined);
   }
 
   acceptWaveform(stream: OfflineStream, sampleRate: number, samples: Float32Array) {
@@ -187,7 +212,7 @@ export class SherpaOfflineRecognizerEngine {
     }
   }
 
-  decodePcm16(pcm16: Buffer) {
+  decodePcm16(pcm16: Buffer, vocabulary?: string) {
     if (pcm16.length === 0) {
       return '';
     }
@@ -199,7 +224,7 @@ export class SherpaOfflineRecognizerEngine {
     const gain =
       peakFloat > 0 && peakFloat < targetPeak ? Math.min(maxGain, targetPeak / peakFloat) : 1;
 
-    const stream = this.createStream();
+    const stream = this.createStream(vocabulary);
     try {
       // external: https://github.com/k2-fsa/sherpa-onnx/blob/master/sherpa-onnx/csrc/offline-recognizer-qwen3-asr-impl.h Qwen3-ASR reads the language hint from each stream.
       if (this.type === 'qwen3_asr' && this.language) {
@@ -230,8 +255,11 @@ export class SherpaSegmentTranscriptionSession extends EventEmitter {
   previousSegmentId: string | null;
   pcm16: Buffer;
 
-  constructor({ engine }: { engine: Pick<SherpaOfflineRecognizerEngine, 'sampleRate' | 'decodePcm16'> }) {
+  private readonly vocabulary: string | undefined;
+
+  constructor({ engine, vocabulary }: { engine: Pick<SherpaOfflineRecognizerEngine, 'sampleRate' | 'decodePcm16'>; vocabulary?: string | undefined }) {
     super();
+    this.vocabulary = vocabulary;
     this.engine = engine;
     this.requiredSampleRate = engine.sampleRate;
     this.connected = false;
@@ -280,7 +308,7 @@ export class SherpaSegmentTranscriptionSession extends EventEmitter {
   decodeSegment(pending: Pick<PendingSegment, 'segmentId' | 'pcm16'>) {
     let transcript: string;
     try {
-      transcript = this.engine.decodePcm16(pending.pcm16);
+      transcript = this.engine.decodePcm16(pending.pcm16, this.vocabulary);
     } catch (err) {
       this.emit('error', err instanceof Error ? err : new Error(String(err)));
       return;

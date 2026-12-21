@@ -19,7 +19,7 @@ Object.assign(globalThis, {
   IS_REACT_ACT_ENVIRONMENT: true,
 });
 
-type SentAnswer = { sessionId: string; callId: string; notDrawn?: string[] };
+type SentAnswer = { sessionId: string; callId: string; notDrawn?: string[]; drawn?: boolean };
 const answers: SentAnswer[] = [];
 const revealed: (string | undefined)[] = [];
 mock.module('@/lib/i18n', () => ({ useI18n: () => ({ t: (key: string) => key }), isRightToLeft: () => false }));
@@ -45,7 +45,7 @@ const { useGuestsStore } = await import('@/lib/guests/store');
 // The block renderer as far as these tests need it: a program naming an
 // extension component parses only once the catalog is in, and it reports the
 // parser's errors from an effect, as UiBlock does.
-function FakeUiBlock({ source, onNotDrawn }: { source: string; onNotDrawn?: (errors: string[]) => void }) {
+function FakeUiBlock({ source, onNotDrawn, onDrawn }: { source: string; onNotDrawn?: (errors: string[]) => void; onDrawn?: () => void }) {
   const catalogReady = useGuestsStore((state) => state.status === 'ready');
   const errors = React.useMemo(() => {
     if (source.includes('Bogus')) return ['Bogus: Unknown component'];
@@ -54,6 +54,9 @@ function FakeUiBlock({ source, onNotDrawn }: { source: string; onNotDrawn?: (err
   React.useEffect(() => {
     if (errors) onNotDrawn?.(errors);
   }, [errors, onNotDrawn]);
+  React.useEffect(() => {
+    if (!errors && catalogReady) onDrawn?.();
+  }, [catalogReady, errors, onDrawn]);
   return <div>{source}</div>;
 }
 mock.module('../../uiBlocks/useUiBlockComponent', () => ({ useUiBlockComponent: () => FakeUiBlock }));
@@ -120,6 +123,45 @@ test('a later page that cannot be drawn reports it once the catalog is in', asyn
     await act(async () => setCatalog('ready'));
     expect(answers).toEqual([{ sessionId: 'ses-1', callId: 'call-1', notDrawn: ['Bogus: Unknown component'] }]);
   } finally {
+    await view.unmount();
+  }
+});
+
+const DRAWING: RenderedPageAsk = { kind: 'drawing' };
+
+test('a drawing page that parses acknowledges the draw', async () => {
+  setCatalog('ready');
+  const view = await mount();
+  try {
+    await view.render(<UiPageFrame part={part('call-draw')} source="root = Text()" ask={DRAWING} />);
+    expect(answers).toEqual([{ sessionId: 'ses-1', callId: 'call-draw', drawn: true }]);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('a drawing page that cannot be drawn reports the parser errors', async () => {
+  setCatalog('ready');
+  const view = await mount();
+  try {
+    await view.render(<UiPageFrame part={part('call-draw')} source="root = Bogus()" ask={DRAWING} />);
+    expect(answers).toEqual([{ sessionId: 'ses-1', callId: 'call-draw', notDrawn: ['Bogus: Unknown component'] }]);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('VS Code shows a drawing page without reporting the draw, since nothing there takes the report', async () => {
+  setCatalog('ready');
+  Object.assign(browser, { __VSCODE_CONFIG__: {} });
+  const view = await mount();
+  try {
+    await view.render(<UiPageFrame part={part('call-draw')} source="root = Text()" ask={DRAWING} />);
+    await view.render(<UiPageFrame key="invalid" part={part('call-invalid')} source="root = Bogus()" ask={DRAWING} />);
+    expect(view.container.textContent).toContain('root = Bogus()');
+    expect(answers).toEqual([]);
+  } finally {
+    Reflect.deleteProperty(browser, '__VSCODE_CONFIG__');
     await view.unmount();
   }
 });

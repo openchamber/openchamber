@@ -38,11 +38,15 @@ export function anchorAtEdge<S extends AnchorSlot>(slots: readonly S[], anchor: 
 
 export function nearestKeptAnchor<S extends AnchorSlot>(previous: readonly S[], kept: ReadonlySet<string>, anchor: RowAnchor<S>): RowAnchor<S> | null {
     const index = previous.indexOf(anchor.slot);
+    let below = anchor.offset;
     for (let next = index + 1; next < previous.length; next += 1) {
-        if (kept.has(previous[next].key)) return { slot: previous[next], offset: anchor.offset + anchor.slot.height };
+        below += Math.max(0, previous[next - 1].height);
+        if (kept.has(previous[next].key)) return { slot: previous[next], offset: below };
     }
+    let above = anchor.offset;
     for (let back = index - 1; back >= 0; back -= 1) {
-        if (kept.has(previous[back].key)) return { slot: previous[back], offset: anchor.offset - previous[back].height };
+        above -= Math.max(0, previous[back].height);
+        if (kept.has(previous[back].key)) return { slot: previous[back], offset: above };
     }
     return null;
 }

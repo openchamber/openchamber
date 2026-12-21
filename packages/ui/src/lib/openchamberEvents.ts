@@ -12,6 +12,7 @@ import { buildControlStreamQuery, controlStreamSilenceLimitMs } from './controlS
 import { canDriveBrowserPage } from './browser/hostCapability';
 import { parseBrowserControlEvent, type BrowserControlEvent } from './browser/controlEvents';
 import { messageQueueUpdatedEventSchema, type MessageQueueUpdatedEvent } from '@/stores/messageQueueStore';
+import { broadcastOwner } from '@/stores/messageQueueServer';
 import { autoReviewUpdatedEventSchema, type AutoReviewUpdatedEvent } from '@/stores/useAutoReviewStore';
 import { prWatchUpdatedEventSchema, type PrWatchUpdatedEvent } from '@/sync/pr-watch';
 import { extensionWaitsUpdatedEventSchema, type ExtensionWaitsUpdatedEvent } from '@/sync/extension-waits';
@@ -22,6 +23,7 @@ import { isJsonValue, type JsonValue } from '@openchamber/sdk';
 import { z } from 'zod';
 import { trackedItemRecordsSchema } from './trackedItems/model';
 import type { SyncEvent } from './opencode/events';
+import type { UpstreamKey } from './locations/location';
 import { classifyStreamPayload } from '@/sync/event-pipeline';
 import { dispatchAppearanceChangedEvent, type AppearanceChangedEvent } from './appearanceEvents';
 import { signalEventFor, type SignalEvent } from './openchamberSignalEvents';
@@ -178,15 +180,20 @@ type TrackedItemsChangedEvent = { type: 'tracked-items-changed'; records: z.infe
 const eventStreamReadySchema = z.object({ connectionId: z.string().min(1).optional() });
 const sessionChangedSchema = z.object({ sessionId: z.string().min(1) });
 const sourceControlActivitySchema = z.object({ directory: z.string().min(1) });
-const spaceStreamConnectedSchema = z.object({ spaceId: z.string().regex(/^[0-9a-f]{12}$/), status: z.literal('connected') });
-const nodeQueueStreamConnectedSchema = z.object({ nodeId: z.string().regex(/^[0-9a-f]{12}$/), status: z.literal('connected') });
+const upstreamIdSchema = z.string().regex(/^[0-9a-f]{12}$/);
+const spaceStreamConnectedSchema = z.object({ spaceId: upstreamIdSchema, status: z.literal('connected') });
+const nodeQueueStreamConnectedSchema = z.object({ nodeId: upstreamIdSchema, status: z.literal('connected') });
+const terminalSessionsChangedSchema = z.object({
+  spaceId: upstreamIdSchema.optional(),
+  nodeId: upstreamIdSchema.optional(),
+}).refine(({ spaceId, nodeId }) => spaceId === undefined || nodeId === undefined);
 
 type OpenChamberEvent =
   | AppearanceChangedEvent
-  | { type: 'terminal-sessions-changed' }
+  | { type: 'terminal-sessions-changed'; upstream: UpstreamKey }
   | { type: 'notification'; payload: z.infer<typeof notificationPropertiesSchema> }
   | { type: 'event-stream-ready'; connectionId: string | null }
-  | { type: 'watch-changed' | 'lead-overview-changed'; sessionId: string }
+  | { type: 'watch-changed' | 'lead-overview-changed' | 'lead-brief-changed'; sessionId: string }
   | TrackedItemsChangedEvent
   | { type: 'source-control-activity'; directory: string }
   | RoutingUpdatedEvent
@@ -368,7 +375,11 @@ export const dispatchToolViewEvent = (envelope: { type: string; properties: unkn
 
 const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) => {
   if (envelope.type === 'openchamber:terminal-sessions-changed') {
-    for (const listener of listeners) listener({ type: 'terminal-sessions-changed' });
+    const parsed = terminalSessionsChangedSchema.safeParse(envelope.properties ?? {});
+    if (!parsed.success) return;
+    const { spaceId, nodeId } = parsed.data;
+    const upstream = broadcastOwner(spaceId, nodeId);
+    for (const listener of listeners) listener({ type: 'terminal-sessions-changed', upstream });
     return;
   }
   if (envelope.type === 'openchamber:notification') {
@@ -572,9 +583,10 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
     return;
   }
 
-  if (envelope.type === 'openchamber:watch-changed' || envelope.type === 'openchamber:lead-overview-changed') {
+  if (envelope.type === 'openchamber:watch-changed' || envelope.type === 'openchamber:lead-overview-changed' || envelope.type === 'openchamber:lead-brief-changed') {
     const parsed = sessionChangedSchema.safeParse(envelope.properties);
-    const type = envelope.type === 'openchamber:watch-changed' ? 'watch-changed' : 'lead-overview-changed';
+    const type = envelope.type === 'openchamber:watch-changed' ? 'watch-changed'
+      : envelope.type === 'openchamber:lead-brief-changed' ? 'lead-brief-changed' : 'lead-overview-changed';
     if (parsed.success) for (const listener of listeners) listener({ type, ...parsed.data });
     return;
   }

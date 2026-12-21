@@ -41,46 +41,74 @@ export const syncSessionKnowledge = async (
   }
 };
 
+export type SessionKnowledgeNoteOrigin = { sessionId: string; messageId?: string };
+
 export interface SessionKnowledgeSummary {
-  notes: Array<{ id: string; body: string }>;
+  notes: Array<{ id: string; body: string; origin?: SessionKnowledgeNoteOrigin | null }>;
   plans: Array<{ id: string; title: string }>;
+  unreadablePlans?: string[];
   memory: { global: number; project: number };
 }
 
 const EMPTY_SUMMARY: SessionKnowledgeSummary = { notes: [], plans: [], memory: { global: 0, project: 0 } };
 
-const SUMMARY_FRESH_MS = 5_000;
-const summaryCache = new Map<string, { at: number; request: Promise<SessionKnowledgeSummary> }>();
+const noteOriginSchema = z.object({ sessionId: z.string().min(1), messageId: z.string().min(1).optional() })
+  .transform(({ sessionId, messageId }): SessionKnowledgeNoteOrigin => (messageId ? { sessionId, messageId } : { sessionId }));
+
+const summaryNoteSchema = z.object({
+  id: z.string(),
+  body: z.string(),
+  origin: noteOriginSchema.nullable().optional().catch(undefined),
+}).transform(({ id, body, origin }): SessionKnowledgeSummary['notes'][number] => (origin === undefined ? { id, body } : { id, body, origin }));
+
+const summarySchema = z.object({
+  notes: z.array(summaryNoteSchema),
+  plans: z.array(z.object({ id: z.string(), title: z.string() })),
+  unreadablePlans: z.array(z.string()).optional(),
+  memory: z.object({ global: z.number(), project: z.number() }),
+});
+
+const SUMMARY_FRESH_MS = 60_000;
+const summaryCache = new Map<string, { at: number; request: Promise<SessionKnowledgeSummary | null> }>();
 const summaryCacheKey = (directory: string, sessionId: string | null | undefined): string => (
-  `${directory}\u0000${sessionId ?? ''}`
+  `${getRuntimeKey()}\u0000${directory}\u0000${sessionId ?? ''}`
 );
 
 const invalidateSummary = (directory: string, sessionId: string | null | undefined): void => {
   summaryCache.delete(summaryCacheKey(directory, sessionId));
 };
 
+export const forgetSessionKnowledgeSummaries = (): void => {
+  summaryCache.clear();
+};
+
 export const fetchSessionKnowledgeSummary = (
   directory: string | null,
   sessionId?: string | null,
-): Promise<SessionKnowledgeSummary> => {
-  if (!directory) {
+  options: { force?: boolean } = {},
+): Promise<SessionKnowledgeSummary | null> => {
+  if (!directory || isVSCodeRuntime()) {
     return Promise.resolve(EMPTY_SUMMARY);
   }
   const key = summaryCacheKey(directory, sessionId);
   const cached = summaryCache.get(key);
   const now = Date.now();
-  if (cached && now - cached.at < SUMMARY_FRESH_MS) {
+  if (cached && !options.force && now - cached.at < SUMMARY_FRESH_MS) {
     return cached.request;
   }
   const request = requestSessionKnowledgeSummary(directory, sessionId);
-  summaryCache.set(key, { at: now, request });
+  const entry = { at: now, request };
+  summaryCache.set(key, entry);
+  void request.then((summary) => {
+    if ((summary === null || summary.unreadablePlans?.length) && summaryCache.get(key) === entry) summaryCache.delete(key);
+  });
   return request;
 };
 
 const requestSessionKnowledgeSummary = async (
   directory: string,
   sessionId?: string | null,
-): Promise<SessionKnowledgeSummary> => {
+): Promise<SessionKnowledgeSummary | null> => {
   try {
     const params = new URLSearchParams({ directory });
     if (sessionId) params.set('sessionId', sessionId);
@@ -88,20 +116,11 @@ const requestSessionKnowledgeSummary = async (
       `/api/session-knowledge/summary?${params.toString()}`,
       { cache: 'no-store' },
     );
-    if (!response.ok) {
-      return EMPTY_SUMMARY;
-    }
-    const payload = await response.json() as Partial<SessionKnowledgeSummary> | null;
-    return {
-      notes: Array.isArray(payload?.notes) ? payload.notes : [],
-      plans: Array.isArray(payload?.plans) ? payload.plans : [],
-      memory: {
-        global: typeof payload?.memory?.global === 'number' ? payload.memory.global : 0,
-        project: typeof payload?.memory?.project === 'number' ? payload.memory.project : 0,
-      },
-    };
+    if (!response.ok) return null;
+    const parsed = summarySchema.safeParse(await response.json());
+    return parsed.success ? parsed.data : null;
   } catch {
-    return EMPTY_SUMMARY;
+    return null;
   }
 };
 

@@ -7,11 +7,15 @@ import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 
 import {
+  buildSwitcherNode,
+  collectSwitcherChildren,
   findSwitcherItemAncestorIds,
   selectSwitcherParents,
   useSwitcherItems,
   type SwitcherItem,
 } from './useSwitcherItems';
+import { listedChildren } from '../listedChildren';
+import { selectBlockingBadgeSessionScopes } from '../sessions/sessionNodeItemUtils';
 
 const browser = new Window({ url: 'http://localhost' });
 const descriptors = new Map<string, PropertyDescriptor | undefined>();
@@ -108,5 +112,64 @@ describe('session switcher items', () => {
       useProjectsStore.setState(initialProjects, true);
       useGlobalSessionsStore.setState(initialSessions, true);
     }
+  });
+});
+
+describe('switcher trees', () => {
+  const byId = (a: Session, b: Session) => a.id.localeCompare(b.id);
+  // SAFETY: the fixture carries the fields the switcher tree reads: id, parent and the workflow-agent kind.
+  const workflowAgent = (id: string, parentID: string): Session => ({
+    ...session(id, { parentID }),
+    metadata: { openchamber: { kind: 'workflow-agent' } },
+  } as Session);
+
+  test('a run blocked by a workflow agent keeps the child for its badge, with no row, no chevron and no expansion of its own', () => {
+    const root = session('root');
+    const children = collectSwitcherChildren([root, workflowAgent('agent', 'root'), session('child', { parentID: 'root' })], byId);
+    const node = buildSwitcherNode(root, children, () => true);
+
+    // The node keeps both children, so the waiting request of an agent the
+    // switcher cannot open still counts for the row above it.
+    expect(node.children.map((child) => child.session.id)).toEqual(['agent', 'child']);
+    expect(listedChildren(node).map((child) => child.session.id)).toEqual(['child']);
+    expect(selectBlockingBadgeSessionScopes(node, false, '/project-a')).toEqual([
+      { directory: '/project-a', sessionIDs: ['root', 'agent', 'child'] },
+    ]);
+    const items: SwitcherItem[] = [{ node, projectId: null, groupDirectory: '/project-a', secondaryMeta: null }];
+    expect(findSwitcherItemAncestorIds(items, 'child')).toEqual(['root']);
+    expect(findSwitcherItemAncestorIds(items, 'agent')).toBeNull();
+  });
+
+  test('an agent-only run keeps no child row, so the row has no chevron', () => {
+    const root = session('root');
+    const node = buildSwitcherNode(root, collectSwitcherChildren([root, workflowAgent('agent', 'root')], byId), () => true);
+
+    expect(node.children.map((child) => child.session.id)).toEqual(['agent']);
+    expect(listedChildren(node)).toEqual([]);
+  });
+
+  test('leaves out archived children', () => {
+    const root = session('root');
+    const children = collectSwitcherChildren([root, session('archived', { parentID: 'root', archived: true })], byId);
+
+    expect(buildSwitcherNode(root, children, () => true).children).toEqual([]);
+  });
+
+  test('a descendant in a folder outside the projects counts for the row above it and gets no row', () => {
+    const root = session('root');
+    const children = collectSwitcherChildren([
+      root,
+      { ...workflowAgent('agent', 'root'), directory: '/elsewhere' },
+      { ...session('worker', { parentID: 'root' }), directory: '/elsewhere' },
+      session('nested', { parentID: 'worker' }),
+      session('child', { parentID: 'root' }),
+    ], byId);
+    const node = buildSwitcherNode(root, children, (item) => item.directory !== '/elsewhere');
+
+    expect(listedChildren(node).map((child) => child.session.id)).toEqual(['child']);
+    expect(selectBlockingBadgeSessionScopes(node, true, '/project-a')).toEqual([
+      { directory: '/project-a', sessionIDs: ['root', 'nested'] },
+      { directory: '/elsewhere', sessionIDs: ['agent', 'worker'] },
+    ]);
   });
 });

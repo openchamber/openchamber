@@ -78,6 +78,8 @@ mkdir -p ~/.config/openchamber/themes
 
 ### 圆角
 
+`"windowTint": "#18406080"` 为顶栏、侧边栏、图标栏和面板间隙叠加不透明度为 50% 的蓝色。省略此字段时，OpenChamber 会自动选择色调。
+
 `"corners": 0` 让所有角变成直角，`1` 保留 OpenChamber 自己的圆角，`2` 让圆角加倍。
 
 ### 部件
@@ -87,8 +89,7 @@ mkdir -p ~/.config/openchamber/themes
 | 部件 | 选项 |
 |---|---|
 | `header` | 聊天上方栏的 `background` |
-| `iconRail` | 窗口边缘面板图标的 `background` |
-| `sidebar` | `background`，以及朝向聊天一侧的 `edge` |
+| `sidebar` | `background` |
 | `chat` | 聊天列的 `background` |
 | `contextPanel` | 侧边或底部面板的 `background` |
 | `workStatus` | 聊天旁工作状态面板的 `background` |

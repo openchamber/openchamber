@@ -2,6 +2,7 @@ import React from 'react';
 import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
 import { suggestPlanTitleFromText } from '@/lib/messages/messageText';
+import { readableReplyText } from '@/components/chat/uiBlocks/replyBlocks';
 import { useProjectContextStore } from '@/stores/useProjectContextStore';
 
 type PlanProjectRef = Parameters<ReturnType<typeof useProjectContextStore.getState>['createPlan']>[0];
@@ -19,7 +20,7 @@ export const useAssistantPlanActions = ({
     const [isPlanDialogOpen, setIsPlanDialogOpen] = React.useState(false);
     const [isPlanDialogMounted, setIsPlanDialogMounted] = React.useState(false);
     const suggestedPlanTitle = React.useMemo(
-        () => (isPlanDialogMounted ? suggestPlanTitleFromText(assistantPlanText) : ''),
+        () => (isPlanDialogMounted ? suggestPlanTitleFromText(readableReplyText(assistantPlanText)) : ''),
         [assistantPlanText, isPlanDialogMounted],
     );
     const [isSavingPlan, setIsSavingPlan] = React.useState(false);

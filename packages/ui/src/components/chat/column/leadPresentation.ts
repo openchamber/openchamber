@@ -1,4 +1,4 @@
-import type { LeadDirection, OverviewState } from './useOverview';
+import type { DirectionPreview, OverviewState } from './useOverview';
 
 type Overview = NonNullable<OverviewState['data']>;
 
@@ -13,14 +13,14 @@ export function retainSummary(previous: Overview | undefined, next: Overview): O
   return { ...next, summary: previous.summary, summaryAt: previous.summaryAt };
 }
 
-export function outcome(item: LeadDirection) {
+export function outcome(item: DirectionPreview) {
   const results = item.results.map((text) => text.trim()).filter(Boolean);
   const line = item.line.trim();
   const phrases = item.state === 'closed' && results.length ? results : [line, ...results];
   return [...new Set(phrases.filter(Boolean))];
 }
 
-export function directionLabel(item: LeadDirection) {
+export function directionLabel(item: DirectionPreview) {
   const title = item.title.trim();
   if (title && !item.sessions.some((agent) => agent.title?.trim() === title)) return title;
   return item.goal?.trim() || outcome(item)[0] || title;
@@ -35,8 +35,11 @@ export function leadPresentation(data: OverviewState['data'], news: readonly { t
   const summary = data?.summary.trim() ?? '';
   const recent = [...news].reverse().filter(({ text }) => text.trim() && text.trim() !== summary);
   const updates = [...new Set(recent.map(({ text }) => text.trim()).filter((text) => !seen.has(text)))];
-  const latest = directions.filter((item) => item.line.trim() || item.results.length).sort((a, b) =>
-    Number(b.state === 'active') - Number(a.state === 'active') || b.updatedAt - a.updatedAt)[0];
+  let latest: DirectionPreview | undefined;
+  for (const item of directions) {
+    if (!item.line.trim() && !item.results.length) continue;
+    if (!latest || (item.state === latest.state ? item.updatedAt > latest.updatedAt : item.state === 'active')) latest = item;
+  }
   const hasCurrentLine = latest?.state === 'active' && latest.line.trim() !== '';
   const update = recent.find((item) => item.at >= (latest?.updatedAt ?? 0));
   const fallback = summary || hasCurrentLine ? '' : update?.text.trim() || (latest ? outcome(latest)[0] : '') || '';

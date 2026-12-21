@@ -4,23 +4,26 @@ import type { ControlInput } from '../openchamber-control/contracts.js';
 import type { DispatchResultMessage } from '../dispatch-results/message.js';
 import { controlErrorFields, OpenChamberControlError } from '../openchamber-control/error.js';
 import { configSchema, parseInput, selector, type Batch, type QuotaConfig, type WatchQuery, type WatchReports } from './contracts.js';
-import { openWatchStore, type Subscription } from './store.js';
+import { openWatchStore, OPENING_LIMIT, type Subscription } from './store.js';
+import { describeTeam, type ReadTeam } from '../dispatch-results/team-standing.js';
 import { quotaNews, readSample, type ProviderReading } from './quota.js';
 
 interface Options {
   onDeferred?: (owner: string) => void;
+  readTeam?: ReadTeam;
   dataDir: string;
   now?: () => number;
   archiveState: (owner: string) => Promise<'active' | 'archived' | 'unknown'>;
   send: (batch: Batch) => Promise<void>;
   readUsage: (providerId: string) => Promise<ProviderReading>;
+  lead: { known: (owner: string) => boolean; check: (owner: string) => Promise<boolean> };
   recordReport: (owner: string, id: string, message: DispatchResultMessage) => void | Promise<void>;
 }
 
 const RETRY = 30_000;
 const failure = (fields: ReturnType<typeof controlErrorFields>) => fields?._tag ?? fields?.status ?? fields?.statusCode;
 
-export const createWatchRuntime = ({ dataDir, now = Date.now, archiveState, send, readUsage, recordReport, onDeferred }: Options) => {
+export const createWatchRuntime = ({ dataDir, now = Date.now, archiveState, send, readUsage, recordReport, onDeferred, lead, readTeam = async () => null }: Options) => {
   let store: ReturnType<typeof openWatchStore> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
@@ -33,27 +36,32 @@ export const createWatchRuntime = ({ dataDir, now = Date.now, archiveState, send
   const existing = () => store ?? (hasOrchestrator(dataDir, 'watch') ? open() : undefined);
   const reports: WatchReports = {
     accept: async (owner, id, message, wake) => {
+      const isLead = await lead.check(owner);
       await recordReport(owner, id, message);
-      const admission = existing()?.accept(owner, id, message, wake);
-      if (admission === 'deferred') onDeferred?.(owner);
+      const admission = (isLead ? open() : existing())?.accept(owner, id, message, wake, isLead);
+      if (admission === 'deferred') {
+        onDeferred?.(owner);
+        void reconcile();
+      }
       return admission === 'deferred' || admission === 'replay';
     },
-    matches: (owner, child) => existing()?.matches(owner, child) ?? false,
+    matches: (owner, child) => lead.known(owner) || (existing()?.matches(owner, child) ?? false),
     pendingChildren: (owner) => existing()?.pendingChildren(owner) ?? [],
+    flush: (owner, { everyoneStopped }) => {
+      if (stopped || !lead.known(owner) || !reports.pendingChildren(owner).length) return;
+      open().flush(owner, everyoneStopped);
+      void reconcile();
+    },
   };
   const sample = async (config: QuotaConfig) => readSample(config, await readUsage(config.providerId));
   const processDue = async (sub: Subscription, reads: Map<string, Promise<ProviderReading>>) => {
     const { config, owner } = sub;
-    if (!('minutes' in config) || stopped) return;
+    if (config.mode === 'immediate' || stopped) return;
     const state = await archiveState(owner);
     if (state === 'unknown') throw new Error('Cannot read Watch owner');
     if (stopped) return;
     if (state === 'archived') return open().archive(owner);
-    const next = () => now() + config.minutes * 60_000;
-    if (config.mode !== 'quota') {
-      open().advance(sub, next(), config.mode === 'overview' ? 'Scheduled overview of new reports since the last check.' : undefined);
-      return;
-    }
+    if (config.mode === 'batch') return open().advance(sub, null);
     let reading = reads.get(config.providerId);
     if (!reading) {
       reading = readUsage(config.providerId);
@@ -64,16 +72,21 @@ export const createWatchRuntime = ({ dataDir, now = Date.now, archiveState, send
     const notice = !value
       ? sub.unavailable ? undefined : `Cannot check ${config.providerId} ${config.window}. Check usage access or stop this watch.`
       : sub.sample ? quotaNews(config, sub.sample, value) ?? undefined : undefined;
-    open().advance(sub, next(), notice, value);
+    open().advance(sub, now() + config.minutes * 60_000, notice, value);
+  };
+  const withOpening = async ({ early, ...batch }: Batch): Promise<Batch> => {
+    const team = early ? await readTeam(batch.sessionID).catch(() => null) : null;
+    return team ? { ...batch, text: `${describeTeam(team, now()).slice(0, OPENING_LIMIT - 1)}\n${batch.text}` } : batch;
   };
   const deliver = async (batch: Batch) => {
     const state = await archiveState(batch.sessionID);
     if (stopped) return;
     if (state === 'unknown') throw new Error('Cannot read Watch owner');
     if (state === 'archived') return open().archive(batch.sessionID);
-    if (!open().hasDelivery(batch.id)) return;
+    const message = await withOpening(batch);
+    if (stopped || !open().hasDelivery(batch.id)) return;
     try {
-      await send(batch);
+      await send(message);
     } catch (error) {
       if (stopped) return;
       const code = failure(controlErrorFields(error));

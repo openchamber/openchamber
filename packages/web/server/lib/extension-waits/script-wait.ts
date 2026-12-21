@@ -3,7 +3,9 @@ import { z } from 'zod';
 import { WAIT_SUMMARY_MAX } from '@openchamber/sdk';
 
 import { isOpenCodeOlderThan } from '../opencode/compatibility.js';
+import { scriptHistoryOf } from './script-history.js';
 import type { JsonValue } from '../shared/json-values.js';
+import type { ScriptHistory } from './script-history.js';
 
 export const SCRIPT_SOURCE = 'script';
 export const SCRIPT_CODE_MAX = 8_000;
@@ -24,8 +26,9 @@ export const SCRIPT = {
     'The script may call tools.<ns>.<tool>(...) and fetch, and reads `state`: what it returned as { state } last time, null at first.',
     'Return a non-empty string, or { wake: "..." }, to wake this session with that text; return nothing, or { state }, to keep waiting.',
     'A run that throws ends the wait with its error, so catch the errors you expect. Tools whose permission asks the user cannot run in a script.',
-    'Each run has 30 seconds and 32 KiB of output. Pool already reports questions and completion. Example for your own pool: wake when proof is done with work still queued. Replace POOL_ID and proof. Use only the requested condition, not an assumed stall threshold.',
-    `const r = JSON.parse(await tools.openchamber({action:"pool.status",parameters:{poolId:"POOL_ID"}}));
+    'Script waits cannot show chat cards. If openchamber_workflow is available, only workflow.status, workflow.result, workflow.list and workflow.check work here. For other workflow actions, render, secrets or image generation, return {wake: "reason"} and call the tool in chat.',
+    'Each run has 30 seconds and 32 KiB of output. A squad already reports questions and completion. Example for your own squad: wake when proof is done with work still queued. Replace SQUAD_ID and proof. Use only the requested condition, not an assumed stall threshold.',
+    `const r = JSON.parse(await tools.openchamber({action:"squad.status",parameters:{squadId:"SQUAD_ID"}}));
 if (!r.ok) throw Error(r.error.message);
 const {tasks,done} = r.data;
 if (tasks.some(t => t.key === "proof" && t.state === "done") && tasks.some(t => t.state === "queued"))
@@ -113,7 +116,7 @@ export const scriptsUnsupported = (version: string | null) => (version
   ? `Script waits need OpenCode ${SCRIPT_MINIMUM_OPENCODE} or newer; this one is ${version}`
   : 'Script waits need OpenCode, which could not be asked its version');
 
-export const createScriptAutomation = async (request: ScriptAutomationRequest, input: { sessionID: string; args: ScriptArgs; owner: string }) => {
+export const createScriptAutomation = async (request: ScriptAutomationRequest, input: { sessionID: string; args: ScriptArgs; owner: string; version: string }) => {
   const created = await request('/api/experimental/automation', {
     method: 'POST',
     body: {
@@ -121,6 +124,7 @@ export const createScriptAutomation = async (request: ScriptAutomationRequest, i
       name: scriptAutomationName(input.owner),
       trigger: { type: 'every', every: input.args.minutes === 1 ? '1 minute' : `${input.args.minutes} minutes` },
       action: { type: 'code', code: wrapScript(input.args.code) },
+      timeout: isOpenCodeOlderThan(input.version, '2.6.0') ? undefined : '30 seconds',
       expires: input.args.hours === 1 ? 'in 1 hour' : `in ${input.args.hours} hours`,
     },
   });
@@ -129,7 +133,9 @@ export const createScriptAutomation = async (request: ScriptAutomationRequest, i
   return parsed.data.id;
 };
 
-export type ScriptCheck = { kind: 'waiting' } | { kind: 'fired'; summary: string } | { kind: 'ended'; reason: string };
+export type ScriptCheck = ({ kind: 'waiting' } & ScriptHistory)
+  | { kind: 'fired'; summary: string }
+  | { kind: 'ended'; reason: string };
 
 const failedReason = (text: string | undefined) => clip(`the script failed: ${text?.trim() || 'it gave no error text'}`, REASON_MAX);
 
@@ -146,7 +152,7 @@ export const checkScriptAutomation = async (request: ScriptAutomationRequest, au
   const { status, lastOutcome, lastOutput, state } = automation.data;
   if (state?.error !== undefined) return { kind: 'ended', reason: failedReason(state.error) };
   if (lastOutcome === 'failed') return { kind: 'ended', reason: failedReason(lastOutput) };
-  if (status !== 'done') return { kind: 'waiting' };
+  if (status !== 'done') return { kind: 'waiting', ...scriptHistoryOf(answer) };
   const wake = state?.wake?.trim();
   return wake ? { kind: 'fired', summary: clip(wake, WAIT_SUMMARY_MAX) } : { kind: 'ended', reason: 'its time ran out without the script waking the session' };
 };

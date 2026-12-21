@@ -139,9 +139,9 @@ const createService = ({
   };
 };
 
-const createRuntime = async ({ dataDir, catalog = [guest()], service = createService(), openCode = createOpenCode(), timers, insideSpace, isSessionArchived = () => false, retryDelayMs = () => 5, routeWake, onComplete } = {}) => {
+const createRuntime = async ({ dataDir, catalog = [guest()], service = createService(), openCode = createOpenCode(), timers, insideSpace, readArchiveState, retryDelayMs = () => 5, routeWake, onComplete, now = 1_000_000 } = {}) => {
   let eventHandler = () => {};
-  const clock = { now: 1_000_000 };
+  const clock = { now };
   // `catalogError` set: the catalog read fails with it.
   const state = { catalog, catalogError: null };
   const updates = eventLog();
@@ -163,7 +163,7 @@ const createRuntime = async ({ dataDir, catalog = [guest()], service = createSer
     warn: () => {},
     timers,
     insideSpace,
-    isSessionArchived,
+    readArchiveState,
     routeWake,
     onComplete,
   });
@@ -343,6 +343,7 @@ return args.trigger`;
       openRuns: async () => 0,
       isEnabled: async () => true,
       events: {
+        stopRestored: async () => {},
         has: async (owner) => runtime.snapshot().waits.some((wait) => wait.sessionID === owner),
         start: (owner, input) => runtime.startWait({ sessionID: owner, ...input }),
         stop: (owner) => runtime.stopWaits(owner, undefined, { notify: false }),
@@ -646,11 +647,18 @@ return args.trigger`;
 
   it('ends a wait whose checks kept failing for six hours, and says so', async () => {
     const service = createService({ check: () => ({ ok: true }) });
-    const { runtime, openCode, advance, removed } = await createRuntime({ service });
+    const dataDir = await makeDataDir();
+    const first = await createRuntime({ service, dataDir });
+    const { runtime } = first;
     await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
 
+    await first.advance();
+    await first.advance(5 * 60 * 60_000);
+    runtime.stop();
+    await runtime.flush();
+    const { openCode, advance, removed } = await createRuntime({ service, dataDir, now: first.clock.now + 8 * 60 * 60_000 });
     await advance();
-    await advance(5 * 60 * 60_000);
+    expect(JSON.parse(await fs.readFile(path.join(dataDir, 'extension-waits.json'), 'utf8')).waits[0].wake).toBeNull();
     expect(openCode.state.admitted).toHaveLength(0);
     await advance(60 * 60_000);
     await openCode.admitted();
@@ -1169,6 +1177,7 @@ return args.trigger`;
 
     it('runs the script as an OpenCode automation and wakes the session with what it returned', async () => {
       const { runtime, openCode, advance, removed } = await createRuntime({ catalog: [] });
+      openCode.state.version = '2.6.0';
 
       const answer = await startScript(runtime, { code: CODE, minutes: 5 });
       expect(answer.waiting).toMatchObject({ source: 'script', extension: 'OpenChamber', title: 'Script', label: 'every 5 minutes', args: { code: CODE, minutes: 5, hours: 24 }, status: 'waiting' });
@@ -1176,6 +1185,7 @@ return args.trigger`;
         sessionID: SESSION,
         trigger: { type: 'every', every: '5 minutes' },
         action: { type: 'code', code: expect.stringContaining(CODE) },
+        timeout: '30 seconds',
         expires: 'in 24 hours',
       }]);
 
@@ -1235,6 +1245,37 @@ return args.trigger`;
       await removed();
     });
 
+    it('keeps the run history of the automation on the public row while it waits', async () => {
+      const { runtime, openCode, advance } = await createRuntime({ catalog: [] });
+      const answer = await startScript(runtime, { code: CODE, minutes: 1 });
+      expect(answer.waiting).not.toHaveProperty('runCount');
+      const checked = async (fields) => {
+        openCode.state.automations.set('aut_1', { id: 'aut_1', status: 'active', ...fields });
+        await advance(MINUTE);
+        const [row] = runtime.snapshot().waits;
+        expect((await runtime.listWaits(SESSION)).waiting).toEqual([row]);
+        return row;
+      };
+      expect(await checked({ runCount: 3, lastRunAt: 1_700_000_000_000 })).toMatchObject({ source: 'script', status: 'waiting', runCount: 3, lastRunAt: 1_700_000_000_000 });
+      // A field OpenCode leaves out or garbles keeps its last reading.
+      expect(await checked({ runCount: 4 })).toMatchObject({ runCount: 4, lastRunAt: 1_700_000_000_000 });
+      expect(await checked({ runCount: 'many', lastRunAt: 1_700_000_060_000 })).toMatchObject({ runCount: 4, lastRunAt: 1_700_000_060_000 });
+      expect(await checked({})).toMatchObject({ runCount: 4, lastRunAt: 1_700_000_060_000 });
+      await runtime.stopWaits(SESSION);
+      expect(await until(() => openCode.state.automations.size === 0)).toBe(true);
+    });
+
+    it('keeps an extension\'s own state private, even under the same field names', async () => {
+      const service = createService({ start: () => ({ ok: true, state: { runCount: 7, lastRunAt: 1_700_000_000_000 } }) });
+      const { runtime } = await createRuntime({ service });
+      await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+      for (const [row] of [runtime.snapshot().waits, (await runtime.listWaits(SESSION)).waiting]) {
+        expect(row).toMatchObject({ source: 'wait-kit/timer' });
+        expect(row).not.toHaveProperty('runCount');
+        expect(row).not.toHaveProperty('lastRunAt');
+      }
+    });
+
     it('keeps what the script returned, and escapes it inside the message', async () => {
       const { runtime, openCode, advance, removed } = await createRuntime({ catalog: [] });
       await startScript(runtime, { code: CODE, minutes: 1 });
@@ -1276,7 +1317,7 @@ return args.trigger`;
 
     it('stops checking and deletes the automation once the session is archived', async () => {
       const archived = new Set();
-      const { runtime, openCode, advance } = await createRuntime({ catalog: [], isSessionArchived: (sessionID) => archived.has(sessionID) });
+      const { runtime, openCode, advance } = await createRuntime({ catalog: [], readArchiveState: async (sessionID) => archived.has(sessionID) ? 'archived' : 'active' });
       await startScript(runtime, { code: CODE, minutes: 1 });
       archived.add(SESSION);
       await advance(MINUTE);
@@ -1363,6 +1404,76 @@ return args.trigger`;
   });
 
   describe('the built-in timer', () => {
+    it('retries an unknown archive state without waking an archived session', async () => {
+      const readArchiveState = vi.fn().mockResolvedValueOnce('unknown').mockResolvedValue('archived');
+      const { runtime, openCode, advance, removed } = await createRuntime({ readArchiveState });
+      await startTimer(runtime, { minutes: 1 });
+      await advance(60_000);
+      await removed();
+      expect(openCode.state.admitted).toEqual([]);
+      expect(readArchiveState).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps the delivery backoff when a timer fires during the check pass', async () => {
+      const delays = [];
+      const timers = {
+        setTimeout(callback, delay) {
+          delays.push(delay);
+          if (delay === 0) queueMicrotask(callback);
+          return {};
+        },
+        clearTimeout() {},
+      };
+      let release;
+      const blocked = new Promise((resolve) => { release = resolve; });
+      const routeWake = async () => { await blocked; throw new Error('offline'); };
+      const { runtime, advance } = await createRuntime({ timers, routeWake, retryDelayMs: () => 2000 });
+      await startTimer(runtime, { minutes: 1 });
+      await advance(60_000);
+      release();
+      await setImmediate();
+      expect(delays.filter((delay) => delay === 0)).toHaveLength(1);
+      expect(delays.at(-1)).toBe(2000);
+    });
+
+    it('keeps a failed wake on its own retry time when another timer comes due or the session goes idle', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const attempts = [];
+      let failFirst = true;
+      const routeWake = async (_sessionID, _wake, waitId) => {
+        attempts.push(waitId);
+        if (waitId === first.waiting.waitId && failFirst) throw new Error('offline');
+        return true;
+      };
+      const { runtime, advance, emit, removed } = await createRuntime({ catalog: [], timers: { setTimeout, clearTimeout }, routeWake, retryDelayMs: () => 90_000 });
+      const first = await startTimer(runtime, { minutes: 1 });
+      const second = await startTimer(runtime, { minutes: 2 });
+
+      await advance(MINUTE);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(attempts).toEqual([first.waiting.waitId]);
+
+      await vi.advanceTimersByTimeAsync(30_000);
+      emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(attempts).toEqual([first.waiting.waitId]);
+
+      await advance(MINUTE);
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.waitFor(() => expect(runtime.snapshot().waits).toHaveLength(1));
+      // The session stays busy delivering until the removal is on disk.
+      await runtime.flush();
+      await setImmediate();
+      expect(attempts).toEqual([first.waiting.waitId, second.waiting.waitId]);
+
+      failFirst = false;
+      await vi.advanceTimersByTimeAsync(50_000);
+      expect(attempts).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(11_000);
+      await removed();
+      expect(attempts).toEqual([first.waiting.waitId, second.waiting.waitId, first.waiting.waitId]);
+    });
+
     const MINUTE = 60_000;
     const startTimer = (runtime, args, sessionID = SESSION) => runtime.startWait({ sessionID, directory: DIRECTORY, source: 'timer', args });
 
@@ -1373,6 +1484,7 @@ return args.trigger`;
       expect(answer.waiting).toMatchObject({ source: 'timer', extension: 'OpenChamber', title: 'Timer', label: '5 min', args: { minutes: 5 }, status: 'waiting' });
       expect(answer.next).toContain('in 5 minutes');
       expect(answer.next).toContain('call wait.start again only for something still pending that will not wake you itself');
+      expect(answer.next).toContain(`This wait is active: if it only watches a subagent or ownWork session that reports back, stop it now with wait.stop and waitId "${answer.waiting.waitId}"`);
       expect(answer.next).not.toContain('call wait.start again to keep waiting');
 
       await advance(4 * MINUTE);

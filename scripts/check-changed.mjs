@@ -23,13 +23,14 @@
 // `--ratchet-only` skips workspace type-check, lint and dead code. Server
 // TypeScript lint and declaration pairs still fail outright in that mode.
 
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { constants, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { resolveBunExecutable } from './lib/bun-executable.mjs';
+import { gateCache, lintIncrementally } from './lib/fast-gate.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OXLINT_CONFIG = path.join(REPO_ROOT, 'oxlint.anti-slop.config.ts');
@@ -78,13 +79,37 @@ const listRenames = (base) => parseRenames(git(['diff', '--break-rewrites', '--f
 const listDeletedFiles = (base) => git(['diff', '--name-only', '--diff-filter=D', base])
   .split('\n').filter((file) => LINTABLE_FILE.test(file));
 
-const readAtBase = (base, file) => {
+function* baseSources(base, files) {
+  if (!files.length) return;
+  const specs = files.map((file) => `${base}:${file}`);
+  let data;
   try {
-    return git(['show', `${base}:${file}`]);
-  } catch {
-    return null;
+    data = execFileSync('git', ['cat-file', '--batch'], {
+      cwd: REPO_ROOT, input: `${specs.join('\n')}\n`, maxBuffer: 64 * 1024 * 1024,
+    });
+  } catch (error) {
+    if (error.code !== 'ENOBUFS' || files.length === 1) throw error;
+    const middle = Math.floor(files.length / 2);
+    yield* baseSources(base, files.slice(0, middle));
+    yield* baseSources(base, files.slice(middle));
+    return;
   }
-};
+  // Git reports byte lengths. Decode each blob separately so a multibyte
+  // character cannot shift the start of the next response.
+  let offset = 0;
+  for (const [index, file] of files.entries()) {
+    const newline = data.indexOf(10, offset);
+    const header = data.toString('utf8', offset, newline);
+    offset = newline + 1;
+    if (header === `${specs[index]} missing`) continue;
+    const match = /^[0-9a-f]+ blob (\d+)$/.exec(header);
+    if (!match || newline < 0) throw new Error(`Unexpected git cat-file response for ${file}: ${header}`);
+    const end = offset + Number(match[1]);
+    if (data[end] !== 10) throw new Error(`Incomplete git cat-file response for ${file}`);
+    yield [file, data.toString('utf8', offset, end)];
+    offset = end + 1;
+  }
+}
 
 const countLines = (content) => (content === '' ? 0 : content.replace(/\n$/, '').split('\n').length);
 
@@ -112,13 +137,12 @@ export const findOversizedGrowth = (sizes) => sizes.filter((size) => {
     && currentLines > SIZE_LIMIT && (baseLines === null || currentLines > baseLines);
 });
 
-const checkFileSizes = (base, files, renames) => findOversizedGrowth(files.map((file) => {
+const checkFileSizes = (baseSizes, files, renames) => findOversizedGrowth(files.map((file) => {
   const basePath = renames.get(file) ?? file;
-  const baseContent = readAtBase(base, basePath);
   return {
     file,
     basePath,
-    baseLines: baseContent === null ? null : countLines(baseContent),
+    baseLines: baseSizes.get(basePath) ?? null,
     currentLines: countLines(readFileSync(path.join(REPO_ROOT, file), 'utf8')),
   };
 }));
@@ -193,16 +217,17 @@ const checkRatchet = (bun, base, files, renames, deleted) => {
   const baseDir = mkdtempSync(path.join(tmpdir(), 'oc-check-changed-'));
   try {
     const baseFiles = [];
-    for (const file of new Set([...files.map((changed) => renames.get(changed) ?? changed), ...deleted])) {
-      const content = readAtBase(base, file);
-      if (content === null) continue; // Added since the base: every finding in it is new.
+    const baseSizes = new Map();
+    const paths = new Set([...files.map((changed) => renames.get(changed) ?? changed), ...deleted]);
+    for (const [file, content] of baseSources(base, [...paths])) {
+      baseSizes.set(file, countLines(content));
       const target = path.join(baseDir, file);
       mkdirSync(path.dirname(target), { recursive: true });
       writeFileSync(target, content);
       baseFiles.push(target);
     }
     const baseCounts = countFindings(runOxlint(bun, baseFiles, baseDir), (file) => path.relative(baseDir, path.resolve(baseDir, file)));
-    return findRatchetViolations(baseCounts, current);
+    return { violations: findRatchetViolations(baseCounts, current), baseSizes };
   } finally {
     rmSync(baseDir, { recursive: true, force: true });
   }
@@ -319,14 +344,50 @@ export const withKnipSnapshot = (root, analyze) => {
   }
 };
 
-const runStep = (label, command, args, cwd = REPO_ROOT) => {
+export function typeCheckEnvironment(fast, platform, env) {
+  if (!fast || platform !== 'darwin' || env.CI || env.GITHUB_ACTIONS) return env;
+  return { ...env, OPENCHAMBER_FAST_GATE: '1' };
+}
+
+const runStep = (label, command, args, cwd = REPO_ROOT, env = process.env) => {
   console.log(`\n▶ ${label}`);
-  const result = spawnSync(command, args, { cwd, stdio: 'inherit', windowsHide: true });
+  const result = spawnSync(command, args, { cwd, env, stdio: 'inherit', windowsHide: true });
   if (result.error) console.error(result.error.message);
   return result.status === 0;
 };
 
-const main = () => {
+function canSplitLint(ui) {
+  const manifest = (dir) => JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'));
+  // Only split the exact scripts we can reproduce. Bun still discovers all
+  // other workspaces, including ones added after this optimization.
+  try {
+    const scripts = manifest(REPO_ROOT).scripts;
+    const pkg = manifest(ui);
+    return scripts.lint === "bun run --filter '*' lint" && !scripts.prelint && !scripts.postlint
+      && pkg.name === '@openchamber/ui' && !pkg.scripts.prelint && !pkg.scripts.postlint
+      && pkg.scripts.lint === 'oxlint -c ../../oxlint.config.ts --report-unused-disable-directives src';
+  } catch {
+    return false;
+  }
+}
+
+async function lint(bun, env) {
+  const cache = env !== process.env && gateCache(REPO_ROOT);
+  const ui = path.join(REPO_ROOT, 'packages/ui');
+  if (!cache || !canSplitLint(ui)) return runStep('lint', bun, ['run', 'lint']);
+  console.log('\n▶ lint');
+  const rest = spawn(bun, ['run', '--filter', '*', '--filter', '!@openchamber/ui', 'lint'],
+    { cwd: REPO_ROOT, env, stdio: 'inherit' });
+  const finished = new Promise((resolve) => {
+    rest.once('error', (error) => { console.error(error.message); resolve(false); });
+    rest.once('exit', (code) => resolve(code === 0));
+  });
+  const status = lintIncrementally(cache, REPO_ROOT, ui, bun, path.join(REPO_ROOT, 'oxlint.config.ts'), ['src'], 'ui.json');
+  const passed = status === null ? runStep('UI lint', bun, ['run', '--cwd', ui, 'lint']) : status === 0;
+  return await finished && passed;
+}
+
+export const runChangedChecks = async ({ queued = false } = {}) => {
   const argv = process.argv.slice(2);
   const base = readBase(argv);
   const ratchetOnly = argv.includes('--ratchet-only');
@@ -339,8 +400,9 @@ const main = () => {
   const failed = [];
   if (!runStep('i18n key parity', bun, ['scripts/check-i18n-keys.mjs'])) failed.push('i18n key parity');
   if (!ratchetOnly) {
-    if (!runStep('type-check', bun, ['run', 'type-check'])) failed.push('type-check');
-    if (!runStep('lint', bun, ['run', 'lint'])) failed.push('lint');
+    const typeEnv = typeCheckEnvironment(fast, process.platform, process.env);
+    if (!runStep('type-check', bun, ['run', 'type-check'], REPO_ROOT, typeEnv)) failed.push('type-check');
+    if (!await lint(bun, typeEnv)) failed.push('lint');
     if (!fast && !withKnipSnapshot(REPO_ROOT, (cwd) => runStep('dead code', bun, ['run', 'dead-code'], cwd))) failed.push('dead code');
   }
   if (ratchetOnly && !runStep('server TypeScript lint and declaration pairs', bun, ['run', '--cwd', 'packages/web', 'lint:server'])) {
@@ -348,7 +410,7 @@ const main = () => {
   }
 
   console.log('\n▶ ratchet');
-  const violations = checkRatchet(bun, base, files, renames, listDeletedFiles(base));
+  const { violations, baseSizes } = checkRatchet(bun, base, files, renames, listDeletedFiles(base));
   for (const { rule, base: before, current, files: grown } of violations) {
     console.log(`  ${rule}: ${before} → ${current} (grew in ${grown.join(', ')})`);
   }
@@ -360,7 +422,7 @@ const main = () => {
   }
 
   console.log('\n▶ file size');
-  const oversized = checkFileSizes(base, files, renames);
+  const oversized = checkFileSizes(baseSizes, files, renames);
   for (const { file, baseLines, currentLines } of oversized) {
     console.log(`  ${file}: ${baseLines === null ? 'new file' : baseLines} → ${currentLines} lines (limit ${SIZE_LIMIT})`);
   }
@@ -373,9 +435,20 @@ const main = () => {
 
   if (failed.length > 0) {
     console.log(`\n✗ Failed: ${failed.join(', ')}`);
-    process.exit(1);
+    if (!queued) process.exit(1);
+    process.exitCode = 1;
+    return;
   }
   console.log('\n✓ All checks passed.');
 };
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) main();
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const args = process.argv.slice(2);
+  if (args.includes('--fast') && !args.includes('--ratchet-only') && process.platform === 'darwin'
+    && !process.env.CI && !process.env.GITHUB_ACTIONS) {
+    const { queueFastCheck } = await import('./lib/fast-queue.mjs');
+    process.exitCode = await queueFastCheck();
+  } else {
+    await runChangedChecks();
+  }
+}

@@ -2,6 +2,7 @@ import React from 'react';
 
 import { toast } from '@/components/ui';
 import type { ChangesPanelExtraRow } from '@/components/views/git/ChangesPanel';
+import { captureGitActionRuntime } from '@/components/views/git/gitActionRuntime';
 import { useRepositoryChangeGroups } from '@/components/views/git/useRepositoryChangeGroups';
 import type { WorkingChangesGroup } from '@/components/views/git/workingChangeGroups';
 import { pathsOf, withPaths, withoutPaths, type RepositoryPaths } from '@/components/views/git/workingEntry';
@@ -11,10 +12,10 @@ import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import type { GitStatus } from '@/lib/api/types';
 import { stageGitFile, stageGitFiles, unstageGitFile, unstageGitFiles } from '@/lib/gitApi';
 import { useI18n } from '@/lib/i18n';
+import { isAmbiguousTransportFailure } from '@/lib/relay/transport-error';
 import { awaitsAutoNestedRepo, repositoryLabel } from '@/lib/nestedRepositories';
 import { activatesRepository, type ProjectRepository, type RepositoryFileAction } from '@/lib/projectRepositories';
-import { captureRuntimeInstance } from '@/lib/runtime-switch';
-import { useGitStore, useStaleClearedSelections } from '@/stores/useGitStore';
+import { useAutoNestedRepoExclusions, useGitStore } from '@/stores/useGitStore';
 import { settleGitFileReverts } from './mobileChangesOperations';
 import { MobileRepositoryListEnd, MobileRepositoryRow } from './MobileRepositoryRows';
 
@@ -55,9 +56,9 @@ export function useMobileWorkingChanges(options: {
     () => (repository.repositories ?? NO_REPOSITORIES).filter((entry) => entry.read.kind !== 'not-repository'),
     [repository.repositories],
   );
-  const staleCleared = useStaleClearedSelections(rootDirectory || null);
+  const excluded = useAutoNestedRepoExclusions(rootDirectory || null);
   const picksByHand = listed.length > 0 && repository.rootIsGitRepo === false && !listed.some((entry) => entry.directory === activeDirectory)
-    && !awaitsAutoNestedRepo({ root: rootDirectory, rootIsGitRepo: repository.rootIsGitRepo, nestedRepos: repository.nestedRepos, nestedRepoSelection: repository.nestedRepoSelection, staleCleared });
+    && !awaitsAutoNestedRepo({ root: rootDirectory, rootIsGitRepo: repository.rootIsGitRepo, nestedRepos: repository.nestedRepos, nestedRepoSelection: repository.nestedRepoSelection, excluded });
   const lists = listed.length > 1 || picksByHand || (repository.discovery?.kind === 'failed' && listed.length > 0);
   const single = React.useMemo<ProjectRepository[]>(() => (activeDirectory && activeStatus ? [{
     directory: activeDirectory,
@@ -128,16 +129,25 @@ export function useMobileWorkingChanges(options: {
     const directory = activeDirectory;
     if (!directory || paths.length === 0 || revertingRef.current.has(directory)) return;
     const uniquePaths = Array.from(new Set(paths));
-    const isCurrentRuntime = captureRuntimeInstance();
+    const { isCurrentVisit, reconcileIfReturned } = captureGitActionRuntime(directory, git);
+    let reverted = false;
     setRevertingEverything((previous) => new Set([...previous, directory]));
     setRevertingPaths((previous) => withPaths(previous, directory, uniquePaths));
     try {
       const result = await settleGitFileReverts(uniquePaths, async (path) => {
-        if (isCurrentRuntime()) await git.revertGitFile(directory, path);
+        if (!isCurrentVisit()) return;
+        await git.revertGitFile(directory, path);
+        reverted = true;
       }, REVERT_PATHS_CONCURRENCY);
-      if (!isCurrentRuntime()) return;
+      if (!isCurrentVisit()) {
+        if (reverted || result.failures.some(({ error }) => isAmbiguousTransportFailure(error))) reconcileIfReturned();
+        return;
+      }
       await refresh(directory);
-      if (!isCurrentRuntime()) return;
+      if (!isCurrentVisit()) {
+        if (reverted) reconcileIfReturned();
+        return;
+      }
       const succeeded = uniquePaths.length - result.failures.length;
       if (result.failures.length === 0) {
         toast.success(describeResult(directory, succeeded === 1
@@ -151,7 +161,7 @@ export function useMobileWorkingChanges(options: {
           : t('gitView.toast.revertedSomePlural', { success: succeeded, failed: result.failures.length })));
       }
     } catch (error) {
-      toast.error(describeResult(directory, error instanceof Error ? error.message : t('gitView.toast.revertFailed')));
+      if (isCurrentVisit()) toast.error(describeResult(directory, error instanceof Error ? error.message : t('gitView.toast.revertFailed')));
     } finally {
       setRevertingPaths((previous) => withoutPaths(previous, directory, uniquePaths));
       setRevertingEverything((previous) => new Set([...previous].filter((entry) => entry !== directory)));

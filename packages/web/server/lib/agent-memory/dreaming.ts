@@ -316,7 +316,8 @@ export const createMemoryDreaming = (deps: DreamDependencies) => {
       for (const session of sessions) {
         if (!isRecord(session) || !isRecord(session.metadata) || !isRecord(session.metadata.openchamber)
           || session.metadata.openchamber.kind !== DREAM_SESSION_KIND || hiddenSessions.has(session.id)) continue;
-        hiddenSessions.add(session.id);
+      hiddenSessions.add(session.id);
+        await agentMemoryRuntime.endDreamPass(String(session.id));
         await request('DELETE', `/api/session/${encodeURIComponent(String(session.id))}`).catch(() => { complete = false; });
       }
       cursor = asNonEmptyString(isRecord(answer) && isRecord(answer.cursor) ? answer.cursor.next : undefined);
@@ -366,11 +367,13 @@ export const createMemoryDreaming = (deps: DreamDependencies) => {
     candidates.sort((left, right) => (left.state.lastRunAt ?? 0) - (right.state.lastRunAt ?? 0));
 
     const globalOverflows = measureIndex({ global, project: [] }).omitted > 0;
-    const globalDue = globalEntries !== null && scopeIsDue(globalState, global, globalOverflows);
+    const globalDue = globalEntries !== null && scopeIsDue(globalState, global, globalOverflows)
+      && Boolean(await agentMemoryRuntime.getDreamBinding({ scope: 'global' }));
     for (const candidate of candidates) {
       if (candidate.entries === null) continue;
       const overflows = measureIndex({ global, project: candidate.entries }).omitted > 0;
-      if (scopeIsDue(candidate.state, candidate.entries, overflows)) {
+      if (scopeIsDue(candidate.state, candidate.entries, overflows)
+        && await agentMemoryRuntime.getDreamBinding({ scope: 'project', projectId: candidate.projectId })) {
         return { ...candidate, entries: candidate.entries, includeProject: true, includeGlobal: globalDue, global };
       }
     }
@@ -403,10 +406,19 @@ export const createMemoryDreaming = (deps: DreamDependencies) => {
       ...(includeProject ? [{ key: 'project', target: { scope: 'project', projectId } }] satisfies DreamPassTarget[] : []),
       ...(includeGlobal ? [{ key: 'global', target: { scope: 'global' } }] satisfies DreamPassTarget[] : []),
     ];
-    const before: Partial<Record<MemoryScope, MemoryEntry[]>> = {};
-    for (const { key, target } of targets) before[key] = (await agentMemoryRuntime.read(target)).entries;
+    const snapshots = await Promise.all(targets.map(async (item) => {
+      const binding = await agentMemoryRuntime.getDreamBinding(item.target);
+      if (!binding) return null;
+      return { ...item, binding, entries: (await agentMemoryRuntime.read(item.target)).entries };
+    }));
+    const ready = snapshots.filter((item) => item !== null);
+    const unchanged = async () => (await Promise.all(ready.map(({ target, binding }) =>
+      agentMemoryRuntime.matchesDreamBinding(target, binding)))).every(Boolean);
+    if (ready.length !== targets.length || !await unchanged()) return;
+    const before = Object.fromEntries(ready.map(({ key, entries }) => [key, entries]));
 
     let sessionID: string | null = null;
+    let mutations: Awaited<ReturnType<AgentMemoryRuntime['endDreamPass']>> = null;
     const model = resolveModel(settings, pass.project);
     let error: string | null = null;
     let merged: z.infer<typeof mergedReportSchema> = { project: 0, global: 0, toDocs: [] };
@@ -424,6 +436,8 @@ export const createMemoryDreaming = (deps: DreamDependencies) => {
       if (!created.success) throw new Error('OpenCode did not say which session it created');
       sessionID = created.data;
       hiddenSessions.add(sessionID);
+      if (!await unchanged()) return;
+      agentMemoryRuntime.beginDreamPass(sessionID, ready);
       await request('POST', `/api/session/${sessionID}/prompt`, {
         directory,
         body: {
@@ -457,19 +471,30 @@ export const createMemoryDreaming = (deps: DreamDependencies) => {
     } finally {
       clearTimer(timeout);
       if (sessionID) {
+        mutations = await agentMemoryRuntime.endDreamPass(sessionID);
         await request('DELETE', `/api/session/${sessionID}`).catch(() => {
           leftoversRemoved = false;
         });
       }
     }
 
+    const outcomes = await Promise.all(ready.map(async (item) => ({
+      ...item, detached: !await agentMemoryRuntime.matchesDreamBinding(item.target, item.binding),
+    })));
+    if (mutations?.conflict || outcomes.some(({ detached }) => detached)) error = 'Memory target changed or is outside the dreaming pass';
     const finishedAt = now();
-    for (const { key, target } of targets) {
-      const after = (await agentMemoryRuntime.read(target)).entries;
-      const previous = before[key];
-      if (!previous) throw new Error('Missing memory snapshot');
+    for (const { key, target, binding, entries, detached } of outcomes) {
+      const changes = mutations?.stores.get(agentMemoryRuntime.resolveTarget(target).key)?.mutations;
+      if (detached && !changes?.size) continue;
+      const original = new Map(entries.map((entry) => [entry.id, entry]));
+      for (const [id, change] of changes ?? []) original.set(id, change.before);
+      const previous = [...original.values()];
+      const after = previous.flatMap((entry) => {
+        const change = changes?.get(entry.id);
+        return change ? change.after ?? [] : entry;
+      });
       const { deleted, rewritten } = diffDream(previous, after);
-      const mergedHere = Math.min(merged[key], deleted);
+      const mergedHere = error ? 0 : Math.min(merged[key], deleted);
       const changed = deleted + rewritten > 0;
       await agentMemoryRuntime.recordDream(target, {
         lastRunAt: finishedAt,
@@ -480,11 +505,11 @@ export const createMemoryDreaming = (deps: DreamDependencies) => {
           removed: deleted - mergedHere,
           rewritten,
           error,
-          toDocs: key === 'project' ? merged.toDocs.filter((id) => after.some((entry) => entry.id === id)) : [],
+          toDocs: !error && key === 'project' ? merged.toDocs.filter((id) => after.some((entry) => entry.id === id)) : [],
         },
         snapshot: changed ? previous : null,
         after: changed ? after.map((entry) => ({ id: entry.id, updatedAt: entry.updatedAt })) : null,
-      });
+      }, binding, detached);
       emitMemoryChanged(key === 'project' ? { scope: 'project', projectId } : { scope: 'global' });
     }
     log(error ? `pass in ${directory} failed: ${error}` : `pass in ${directory} done`);

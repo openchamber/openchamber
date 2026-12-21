@@ -1,16 +1,19 @@
 import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 
+import { cancelGuestPageLeave, clearGuestPageDirty, confirmGuestPageLeave, setGuestPageDirty, useGuestPageDirtyStore } from '@/lib/guests/page-dirty';
 import { adoptRelayTunnel, getActiveRelayTunnel } from '@/lib/relay/runtime-tunnel';
 import type { RelayTunnelClient } from '@/lib/relay/tunnel-client';
 import { getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { getRuntimeExtraHeadersSync } from '@/lib/runtime-auth';
 import { serveTestHttp } from '@/lib/test-http-server';
+import { useUIStore } from '@/stores/useUIStore';
 
 import { accountMachineCandidates } from './mobileAccountMachines';
 import { resumeAutoConnect } from './mobileAutoConnectGate';
-import { autoConnectLastInstance, createMobilePasswordOperationTracker, findSavedConnectionByInstanceId, isActiveRuntimeConnection, loadMobileConnectionHeaders, loadMobileConnections, migrateLegacyInlineTokenRecords, reprobeActiveConnection, resumeMobileConnection, suppressAutoConnectUntilManualConnect, switchToSavedInstance, upsertMobileConnection, validateMobileConnectionSession, type MobileRelayConfig } from './mobileConnections';
+import { autoConnectLastInstance, createMobilePasswordOperationTracker, findSavedConnectionByInstanceId, isActiveRuntimeConnection, loadMobileConnectionHeaders, loadMobileConnections, migrateLegacyInlineTokenRecords, readConnections, reprobeActiveConnection, resumeMobileConnection, secureTokenKeyOf, suppressAutoConnectUntilManualConnect, switchToSavedInstance, upsertMobileConnection, validateMobileConnectionSession, type MobileRelayConfig } from './mobileConnections';
 import { forgetPushTokenForConnection, nativePushHasTarget, syncPushTokenToSavedConnections } from './mobilePushTokens';
+import { activeServerIsNot, switchToNotifiedInstance } from './notificationInstanceSwitch';
 import { buildMobileHeaderValues } from './mobileRequestHeaders';
 
 const originalFetch = globalThis.fetch;
@@ -349,14 +352,21 @@ describe('direct address probing', () => {
       return new Promise(() => undefined);
     } });
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify([
-      { id: 'lan', label: 'LAN', lastUsedAt: 1, candidates: [{ kind: 'direct', url: 'http://10.0.0.1:1' }, { kind: 'direct', url: 'http://10.0.0.2:1' }, { kind: 'direct', url: 'http://10.0.0.3:1' }] },
+      { id: 'lan', label: 'LAN', lastUsedAt: 1, candidates: [
+        { kind: 'direct', url: 'http://10.0.0.1:1' }, { kind: 'direct', url: 'http://10.0.0.1:1/' },
+        { kind: 'direct', url: 'http://10.0.0.2:1' }, { kind: 'direct', url: 'http://10.0.0.3:1' },
+      ] },
     ]));
 
     const started = Date.now();
     expect(await autoConnectLastInstance({ fast: true })).toEqual({ status: 'unreachable', label: 'LAN' });
     // One fast window, not three in a row.
     expect(Date.now() - started).toBeLessThan(4_500);
-    expect(asked.filter((url) => url.endsWith('/health'))).toHaveLength(3);
+    // The repeated address is asked once, though a list without a relay keeps its stored copies.
+    expect(asked.filter((url) => url.endsWith('/health'))).toEqual([
+      'http://10.0.0.1:1/health', 'http://10.0.0.2:1/health', 'http://10.0.0.3:1/health',
+    ]);
+    expect((await loadMobileConnections())[0]?.candidates).toHaveLength(4);
 
     live = 'http://10.0.0.2:1';
     asked.length = 0;
@@ -1117,6 +1127,52 @@ describe('relay probe while the runtime is on the relay', () => {
     }
   });
 
+  test('refreshing the advertised addresses collapses saved copies of an HTTPS LAN address and then leaves the list alone', async () => {
+    const results: string[] = [];
+    const logSpy = spyOn(console, 'info').mockImplementation((_tag, step, detail) => {
+      if (step === 'candidates:refresh-result') results.push(String(detail));
+    });
+    try {
+      installRelayWindow();
+      // Run the delayed candidate refresh at once.
+      const timer = window.setTimeout;
+      Object.defineProperty(window, 'setTimeout', { value: (handler: () => void, delay?: number) => timer(handler, delay === 5_000 ? 0 : delay) });
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify([
+        {
+          id: 'relay-device', label: 'Relay', lastUsedAt: 1,
+          candidates: [
+            { kind: 'direct', url: 'https://lan.example' }, { kind: 'direct', url: 'https://lan.example/' },
+            { kind: 'direct', url: 'https://public.example' }, { kind: 'direct', url: 'https://lan.example' },
+            { kind: 'relay', relay: liveRelay },
+          ],
+        },
+      ]));
+      const asked: string[] = [];
+      Object.defineProperty(globalThis, 'fetch', { configurable: true, value: async (input: RequestInfo | URL) => {
+        asked.push(String(input));
+        throw new TypeError('Fixture offline');
+      } });
+      connectThroughRuntimeTunnel(async (path) => Response.json(path.endsWith('/connection/candidates')
+        ? { serverId: liveRelay.serverId, candidates: [{ type: 'lan', url: 'https://lan.example/' }] }
+        : { authenticated: true, scope: 'client' }), `relay:${liveRelay.serverId}@${liveRelay.relayUrl}`);
+
+      expect(await reprobeActiveConnection()).toBe('unchanged');
+      expect(asked).toEqual(['https://lan.example/health', 'https://public.example/health']);
+
+      // A refresh that changed the list probes again, which schedules the second refresh.
+      const deadline = Date.now() + 3_000;
+      while (!results.includes(JSON.stringify({ result: 'unchanged' })) && Date.now() < deadline) await sleep(10);
+      expect(results).toContain(JSON.stringify({ result: 'updated' }));
+      expect(results).toContain(JSON.stringify({ result: 'unchanged' }));
+      const saved = (await loadMobileConnections())[0]?.candidates;
+      expect(saved?.map((candidate) => candidate.kind === 'relay' ? candidate.relay.serverId : candidate.url))
+        .toEqual(['https://lan.example', 'https://public.example', liveRelay.serverId]);
+    } finally {
+      logSpy.mockRestore();
+      restoreRelayGlobals();
+    }
+  });
+
   test('a LAN proxy that returns HTTP 401 does not force login on a healthy warm relay', async () => {
     const proxy = await serveTestHttp((_request, response) => {
       response.writeHead(401);
@@ -1595,6 +1651,323 @@ describe('push notifications across saved instances', () => {
         expect(await switchToSavedInstance('missing')).toBe('unavailable');
       } finally {
         fetchSpy.mockRestore();
+        switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null, runtimeKey: '' });
+      }
+    } finally {
+      restoreGlobals();
+    }
+  });
+
+  test('a tap on the active server\'s own notification lets a running resume finish its server check', async () => {
+    try {
+      installTestWindow();
+      await upsertMobileConnection({
+        label: 'Server A', serverId: 'srv-a',
+        candidates: [{ kind: 'direct', url: 'https://a.example' }], clientToken: 'token-a',
+      });
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://a.example', runtimeKey: 'server:srv-a', clientToken: 'token-a' });
+      let healthAsked = () => {};
+      const asked = new Promise<void>((resolve) => { healthAsked = resolve; });
+      let answerHealth = () => {};
+      const answered = new Promise<void>((resolve) => { answerHealth = resolve; });
+      const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        if (new URL(String(input)).pathname !== '/health') return Response.json({ authenticated: true, scope: 'client' });
+        healthAsked();
+        await answered;
+        return Response.json({ status: 'ok', serverId: 'srv-other' });
+      });
+      try {
+        const resumed = resumeMobileConnection(true, () => true);
+        await asked;
+        expect(await switchToSavedInstance('srv-a')).toBe('active');
+        answerHealth();
+        expect(await resumed).toBe('identity-mismatch');
+      } finally {
+        fetchSpy.mockRestore();
+        switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null, runtimeKey: '' });
+      }
+    } finally {
+      restoreGlobals();
+    }
+  });
+
+  test('a tap on the active server\'s own notification does not end a resume whose server check failed', async () => {
+    try {
+      installTestWindow();
+      const timer = window.setTimeout;
+      Object.defineProperty(window, 'setTimeout', { value: (handler: () => void, delay?: number, ...args: unknown[]) => timer(handler, delay === 4000 || delay === 10000 ? 0 : delay, ...args) });
+      await upsertMobileConnection({
+        label: 'Server A', serverId: 'srv-a',
+        candidates: [{ kind: 'direct', url: 'https://a.example' }], clientToken: 'token-a',
+      });
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://a.example', runtimeKey: 'server:srv-a', clientToken: 'token-a' });
+      let healthChecks = 0;
+      let healthAsked = () => {};
+      const asked = new Promise<void>((resolve) => { healthAsked = resolve; });
+      let answerHealth = () => {};
+      const answered = new Promise<void>((resolve) => { answerHealth = resolve; });
+      const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        if (new URL(String(input)).pathname !== '/health') return Response.json({ authenticated: true, scope: 'client' });
+        healthChecks += 1;
+        if (healthChecks > 1) return Response.json({ status: 'ok', serverId: 'srv-other' });
+        healthAsked();
+        await answered;
+        return new Response(null, { status: 503 });
+      });
+      try {
+        const resumed = resumeMobileConnection(true, () => true);
+        await asked;
+        expect(await switchToSavedInstance('srv-a')).toBe('active');
+        answerHealth();
+        expect(await resumed).toBe('identity-mismatch');
+      } finally {
+        fetchSpy.mockRestore();
+        switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null, runtimeKey: '' });
+      }
+    } finally {
+      restoreGlobals();
+    }
+  });
+
+  test('a tap on the active server\'s own notification does not apply a late check of a route the app already left', async () => {
+    try {
+      installTestWindow();
+      await upsertMobileConnection({
+        label: 'Server A', serverId: 'srv-a',
+        candidates: [{ kind: 'direct', url: 'https://a.example' }, { kind: 'direct', url: 'https://a-fallback.example' }], clientToken: 'token-a',
+      });
+      const runtimeKey = secureTokenKeyOf(readConnections()[0]!);
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://a.example', runtimeKey, clientToken: 'token-a' });
+      let healthAsked = () => {};
+      const asked = new Promise<void>((resolve) => { healthAsked = resolve; });
+      let answerHealth = () => {};
+      const answered = new Promise<void>((resolve) => { answerHealth = resolve; });
+      const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        const url = new URL(String(input));
+        if (url.pathname !== '/health') return Response.json({ authenticated: true, scope: 'client' });
+        if (url.host !== 'a.example') return Response.json({ status: 'ok', serverId: 'srv-a' });
+        healthAsked();
+        await answered;
+        return Response.json({ status: 'ok', serverId: 'srv-other' });
+      });
+      try {
+        const reprobe = reprobeActiveConnection({ warm: true });
+        await asked;
+        switchRuntimeEndpoint({ apiBaseUrl: 'https://a-fallback.example', runtimeKey, clientToken: 'token-a' });
+        expect(await switchToSavedInstance('srv-a')).toBe('active');
+        answerHealth();
+        expect(await reprobe).toBe('unchanged');
+      } finally {
+        fetchSpy.mockRestore();
+        switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null, runtimeKey: '' });
+      }
+    } finally {
+      restoreGlobals();
+    }
+  });
+
+  test('a tap on the active server\'s own notification cancels a fallback but keeps the failed check of the address in use', async () => {
+    try {
+      installTestWindow();
+      await upsertMobileConnection({
+        label: 'Server A', serverId: 'srv-a',
+        candidates: [{ kind: 'direct', url: 'https://a.example' }, { kind: 'direct', url: 'https://a-fallback.example' }], clientToken: 'token-a',
+      });
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://a.example', runtimeKey: 'server:srv-a', clientToken: 'token-a' });
+      let fallbackAsked = () => {};
+      const asked = new Promise<void>((resolve) => { fallbackAsked = resolve; });
+      let answerFallback = () => {};
+      const answered = new Promise<void>((resolve) => { answerFallback = resolve; });
+      const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        const url = new URL(String(input));
+        if (url.pathname !== '/health') return Response.json({ authenticated: true, scope: 'client' });
+        if (url.host === 'a.example') return Response.json({ status: 'ok', serverId: 'srv-other' });
+        fallbackAsked();
+        await answered;
+        return Response.json({ status: 'ok', serverId: 'srv-a' });
+      });
+      try {
+        const resumed = resumeMobileConnection(true, () => true);
+        await asked;
+        expect(await switchToSavedInstance('srv-a')).toBe('active');
+        answerFallback();
+        expect(await resumed).toBe('identity-mismatch');
+        expect(getRuntimeApiBaseUrl()).toBe('https://a.example');
+      } finally {
+        fetchSpy.mockRestore();
+        switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null, runtimeKey: '' });
+      }
+    } finally {
+      restoreGlobals();
+    }
+  });
+
+  test('a tap on another server\'s notification cancels a running server check even when that switch fails first', async () => {
+    try {
+      installTestWindow();
+      await upsertMobileConnection({ label: 'Server A', serverId: 'srv-a', candidates: [{ kind: 'direct', url: 'https://a.example' }], clientToken: 'token-a' });
+      await upsertMobileConnection({ label: 'Server B', serverId: 'srv-b', candidates: [{ kind: 'direct', url: 'https://b.example' }], clientToken: 'token-b' });
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://a.example', runtimeKey: 'server:srv-a', clientToken: 'token-a' });
+      let healthAsked = () => {};
+      const asked = new Promise<void>((resolve) => { healthAsked = resolve; });
+      let answerHealth = () => {};
+      const answered = new Promise<void>((resolve) => { answerHealth = resolve; });
+      const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        const url = new URL(String(input));
+        if (url.host === 'b.example') return new Response(null, { status: 503 });
+        if (url.pathname !== '/health') return Response.json({ authenticated: true, scope: 'client' });
+        healthAsked();
+        await answered;
+        return Response.json({ status: 'ok', serverId: 'srv-other' });
+      });
+      try {
+        const resumed = resumeMobileConnection(true, () => true);
+        await asked;
+        expect(await switchToSavedInstance('srv-b')).toBe('unavailable');
+        answerHealth();
+        expect(await resumed).toBe('unchanged');
+      } finally {
+        fetchSpy.mockRestore();
+        switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null, runtimeKey: '' });
+      }
+    } finally {
+      restoreGlobals();
+    }
+  });
+
+  test('a held tap\'s server counts as left only when the active saved server is known to be another one', async () => {
+    try {
+      installTestWindow();
+      await upsertMobileConnection({ label: 'Server A', serverId: 'srv-a', candidates: [{ kind: 'direct', url: 'https://a.example' }], clientToken: 'token-a' });
+      await upsertMobileConnection({ label: 'Server A, second entry', pushServerId: 'srv-a', candidates: [{ kind: 'direct', url: 'https://a2.example' }], clientToken: 'token-a2' });
+      await upsertMobileConnection({ label: 'Server B', serverId: 'srv-b', candidates: [{ kind: 'direct', url: 'https://b.example' }], clientToken: 'token-b' });
+      await upsertMobileConnection({ label: 'Unverified', candidates: [{ kind: 'direct', url: 'https://unverified.example' }], clientToken: 'token-u' });
+      await upsertMobileConnection({ label: 'Account machine', serverId: 'srv-new', instanceId: 'machine-1', candidates: [{ kind: 'direct', url: 'https://machine.example' }], clientToken: 'token-m' });
+      const connectTo = (label: string) => {
+        const entry = readConnections().find((connection) => connection.label === label);
+        if (!entry || entry.candidates[0]?.kind !== 'direct') throw new Error(`no ${label}`);
+        switchRuntimeEndpoint({ apiBaseUrl: entry.candidates[0].url, runtimeKey: secureTokenKeyOf(entry) });
+      };
+      const tap = { serverId: 'srv-a' };
+
+      connectTo('Server A');
+      expect(activeServerIsNot(tap)).toBe(false);
+      connectTo('Server A, second entry');
+      expect(activeServerIsNot(tap)).toBe(false);
+      connectTo('Unverified');
+      expect(activeServerIsNot(tap)).toBe(false);
+      connectTo('Server B');
+      expect(activeServerIsNot(tap)).toBe(true);
+      connectTo('Account machine');
+      expect(activeServerIsNot({ serverId: 'srv-old', instanceId: 'machine-1' })).toBe(false);
+      expect(activeServerIsNot({ serverId: 'srv-old', instanceId: 'machine-2' })).toBe(true);
+      window.localStorage.setItem(STORAGE_KEY, '{');
+      expect(activeServerIsNot(tap)).toBe(false);
+    } finally {
+      switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null, runtimeKey: '' });
+      restoreGlobals();
+    }
+  });
+
+  test('a tap on the active server\'s own notification still stops an auto-connect to another server', async () => {
+    try {
+      installTestWindow();
+      await upsertMobileConnection({
+        label: 'Server B', serverId: 'srv-b',
+        candidates: [{ kind: 'direct', url: 'https://b.example' }], clientToken: 'token-b',
+      });
+      await upsertMobileConnection({
+        label: 'Server A', serverId: 'srv-a',
+        candidates: [{ kind: 'direct', url: 'https://a.example' }], clientToken: 'token-a',
+      });
+      let healthAsked = () => {};
+      const asked = new Promise<void>((resolve) => { healthAsked = resolve; });
+      let answerHealth = () => {};
+      const answered = new Promise<void>((resolve) => { answerHealth = resolve; });
+      const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        const url = new URL(String(input));
+        if (url.pathname !== '/health') return Response.json({ authenticated: true, scope: 'client' });
+        if (url.origin === 'https://a.example') {
+          healthAsked();
+          await answered;
+        }
+        return Response.json({ status: 'ok', serverId: url.origin === 'https://a.example' ? 'srv-a' : 'srv-b' });
+      });
+      try {
+        const connecting = autoConnectLastInstance();
+        await asked;
+        switchRuntimeEndpoint({ apiBaseUrl: 'https://b.example', runtimeKey: 'server:srv-b', clientToken: 'token-b' });
+        expect(await switchToSavedInstance('srv-b')).toBe('active');
+        answerHealth();
+        expect(await connecting).toEqual({ status: 'no-candidate' });
+        expect(getRuntimeKey()).toBe('server:srv-b');
+      } finally {
+        fetchSpy.mockRestore();
+        switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null, runtimeKey: '' });
+      }
+    } finally {
+      restoreGlobals();
+    }
+  });
+
+  test('a cross-server notification tap guards an active dirty fullscreen extension page before switching runtimes', async () => {
+    const token = Symbol('dirty-cross-server');
+    try {
+      installTestWindow();
+      await upsertMobileConnection({
+        label: 'Server A', serverId: 'srv-a',
+        candidates: [{ kind: 'direct', url: 'https://a.example' }], clientToken: 'token-a',
+      });
+      await upsertMobileConnection({
+        label: 'Server B', serverId: 'srv-b',
+        candidates: [{ kind: 'direct', url: 'https://b.example' }], clientToken: 'token-b',
+      });
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://a.example', runtimeKey: 'server:srv-a', clientToken: 'token-a' });
+      useUIStore.setState({ openGuestPageId: 'dirty-page' });
+      setGuestPageDirty(token, { guestId: 'dirty-page', runtimeKey: 'server:srv-a', dirty: true, reason: 'Unsaved draft' });
+
+      const fetched: string[] = [];
+      const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        const url = String(input);
+        fetched.push(url);
+        if (url.startsWith('https://b.example/health')) return Response.json({ status: 'ok', serverId: 'srv-b' });
+        if (url.startsWith('https://b.example/auth/session')) return Response.json({ authenticated: true, scope: 'client' });
+        return Response.json({ ok: true });
+      });
+      try {
+        // Same-server notification does not prompt or switch.
+        expect(await switchToNotifiedInstance({ serverId: 'srv-a' })).toBe('active');
+        expect(useGuestPageDirtyStore.getState().pendingLeave).toBeNull();
+
+        const waitForPendingLeave = () => new Promise<void>((resolve) => {
+          if (useGuestPageDirtyStore.getState().pendingLeave) { resolve(); return; }
+          const unsub = useGuestPageDirtyStore.subscribe((state) => {
+            if (state.pendingLeave) { unsub(); resolve(); }
+          });
+        });
+
+        // Cross-server notification asks first; Stay preserves current runtime, dirty page, and sends no switch request.
+        const stayed = switchToNotifiedInstance({ serverId: 'srv-b', instanceId: 'inst-b' });
+        await waitForPendingLeave();
+        expect(useGuestPageDirtyStore.getState().pendingLeave?.guestId).toBe('dirty-page');
+        cancelGuestPageLeave();
+        expect(await stayed).toBe('unavailable');
+        expect(getRuntimeKey()).toBe('server:srv-a');
+        expect(useUIStore.getState().openGuestPageId).toBe('dirty-page');
+        expect(fetched.filter((url) => url.startsWith('https://b.example'))).toEqual([]);
+
+        // Confirming Leave proceeds with switching to Server B.
+        const left = switchToNotifiedInstance({ serverId: 'srv-b' });
+        await waitForPendingLeave();
+        expect(useGuestPageDirtyStore.getState().pendingLeave?.guestId).toBe('dirty-page');
+        confirmGuestPageLeave();
+        expect(await left).toBe('switched');
+        expect(getRuntimeKey()).toBe('server:srv-b');
+      } finally {
+        fetchSpy.mockRestore();
+        clearGuestPageDirty(token);
+        cancelGuestPageLeave();
+        useUIStore.setState({ openGuestPageId: null });
         switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null, runtimeKey: '' });
       }
     } finally {

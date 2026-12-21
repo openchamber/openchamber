@@ -1,7 +1,7 @@
 
 import { compact, partIds, type FilePart, type FormRequest, type Message, type Metadata, type ModelSelection, type Part, type PermissionRequest, type Session, type SyntheticMessage, type TextPart, type UserMessage } from "@/lib/opencode/model"
 import { compactHistoryFile, historyFilesForDraft } from "@/lib/opencode/history-image"
-import { assertRevertRestoresSafe, clearDescendantReverts, descendantRevertCutoff, planDescendantReverts, revertTurns, stageRevertRemovingFolders, type DescendantRevert, type RevertTurn } from "./revert-stage"
+import { assertRevertRestoresSafe, clearWithoutFileRestore, clearDescendantReverts, descendantRevertCutoff, planRevertTree, readRevertMode, revertTurns, stageDescendantReverts, stageRevertRemovingFolders, type RevertTurn } from "./revert-stage"
 import { attachmentBasename, withMissingCitations } from "@/lib/attachmentIdentity"
 import { isAutoModel } from "@/lib/routing/autoModel"
 import { Binary } from "./binary"
@@ -26,10 +26,13 @@ import {
   useRecoverableQuestionsStore,
   type RecoveredQuestion,
 } from "./recoverable-questions"
-import { isSessionModelChosen, resolveCheckedSendSelection, resolveSendSelection } from "./session-selection"
+import { isSessionModelChosen, resolveCheckedSendSelection } from "./session-selection"
 import { useInputStore } from "./input-store"
 import type { ChildStoreManager } from "./child-store"
-import { computeSendDismissableSubtreeIds, computeSubtreeIds } from "./scoped-blocking-requests"
+import { blockingRequestKey, computeSendDismissableSubtreeIds, computeSubtreeIds, createRequestAncestry, isSendDismissableChild } from "./scoped-blocking-requests"
+import { findLiveSession as findLiveSessionInStates } from "./live-aggregate"
+import { isSessionAdmitted } from "./session-admission"
+import type { State } from "./types"
 import { withUserWorkTitle } from "@/lib/sessionWorkTitle"
 import { opencodeClient, type SyntheticContextInput } from "@/lib/opencode/client"
 import { findMessagePageItem } from "@/lib/opencode/messagePaging"
@@ -385,32 +388,7 @@ export async function waitForConnectionOrThrow(): Promise<void> {
 }
 
 
-type CompactSelection = {
-  providerID: string
-  modelID: string
-  variant?: string | null
-}
-
-export async function compactSession(
-  sessionId: string,
-  selection: CompactSelection | null,
-  directory?: string | null,
-): Promise<void> {
-  const isCurrentRuntime = captureRuntimeInstance()
-  const settleModelPick = selection && !isAutoModel(selection.providerID, selection.modelID)
-    ? useSelectionStore.getState().captureSessionModelPickSettlement(sessionId, selection.providerID, selection.modelID)
-    : undefined
-  if (selection && !isAutoModel(selection.providerID, selection.modelID)) {
-    const { model } = await resolveSendSelection(sessionId, directory ?? undefined, { ...selection, keepSessionModel: !isSessionModelChosen(sessionId, selection.providerID, selection.modelID) && !useSelectionStore.getState().getSessionAgentPick(sessionId) })
-    if (!isCurrentRuntime()) throw new Error("Compaction was cancelled because the runtime changed.")
-    if (model) {
-      await opencodeClient.switchSessionModel(sessionId, model, directory)
-    }
-  }
-  if (!isCurrentRuntime()) throw new Error("Compaction was cancelled because the runtime changed.")
-  await opencodeClient.compactSession(sessionId, directory)
-  settleModelPick?.()
-}
+export { compactSession } from "./compact-session"
 
 type SessionListSnapshot = {
   directory: string
@@ -472,28 +450,16 @@ async function findSessionMessageById(sessionId: string, messageId: string, dire
   return found?.info ?? null
 }
 
-async function stageAndReadRevert(sessionId: string, messageId: string, turns: RevertTurn[], directory: string | null | undefined, assertRuntime: () => void): Promise<{ session: Session; staged: NonNullable<Session["revert"]> }> {
+async function stageAndReadRevert(sessionId: string, messageId: string, turns: RevertTurn[], directory: string | null | undefined, assertRuntime: () => void, files?: boolean, expectedMessageID?: string): Promise<{ session: Session; staged: NonNullable<Session["revert"]> }> {
+  assertRuntime()
   const key = revertKey(sessionId)
   unreconciledReverts.add(key)
-  const staged = await stageRevertRemovingFolders(sessionId, messageId, turns, directory, assertRuntime)
+  const staged = await stageRevertRemovingFolders(sessionId, messageId, turns, directory, assertRuntime, files, expectedMessageID)
   assertRuntime()
   const session = await opencodeClient.getSession(sessionId, directory)
   assertRuntime()
   unreconciledReverts.delete(key)
   return { session, staged }
-}
-
-async function stageDescendantReverts(plans: DescendantRevert[], assertRuntime: () => void): Promise<void> {
-  for (const { sessionId, messageId, turns, directory } of plans) {
-    try {
-      assertRuntime()
-      const { session: reverted } = await stageAndReadRevert(sessionId, messageId, turns, directory, assertRuntime)
-      mirrorSessionIntoLiveStores(reverted, directory)
-    } catch (error) {
-      assertRuntime()
-      console.error(`[session-actions] Failed to cascade revert to descendant ${sessionId}:`, error)
-    }
-  }
 }
 
 export function clearStagedRevert(sessionId: string): Promise<void> {
@@ -506,6 +472,8 @@ async function clearStagedRevertNow(sessionId: string): Promise<void> {
     if (!isCurrentRuntime()) throw new Error("Runtime changed while restoring the revert.")
   }
   const { directory } = dirStoreForSession(sessionId)
+  const restoredWithoutFiles = await clearWithoutFileRestore(sessionId, directory, assertRuntime)
+  if (restoredWithoutFiles) return mirrorSessionIntoLiveStores(restoredWithoutFiles, directory)
   if (!(await loadSessionChildren([sessionId]))) throw new Error("Could not load the session's subsessions")
   assertRuntime()
   const descendants = getDescendantSessions(sessionId).filter(({ session }) => session.revert)
@@ -722,20 +690,9 @@ function resolveDirectoryForBlockingRequest(
   for (const [directory, store] of stores.children) {
     const state = store.getState()
     const requestMap = type === "permission" ? state.permission : state.form
-    for (const requests of Object.values(requestMap) as Array<Array<{ id: string; sessionID?: string }> | undefined>) {
-      const request = requests?.find((candidate) => candidate.id === requestId)
-      if (!request) continue
-
-      const requestSessionID = typeof request.sessionID === "string" && request.sessionID.length > 0
-        ? request.sessionID
-        : sessionId
-      const sessionRecord = requestSessionID
-        ? state.session.find((s) => s.id === requestSessionID)
-        : undefined
-      const ownedDirectory = sessionRecord ? resolveSessionOwnedDirectory(sessionRecord) : null
-      if (ownedDirectory) return ownedDirectory
-      return directory
-    }
+    if (!requestMap[sessionId]?.some((request) => request.id === requestId)) continue
+    const sessionRecord = state.session.find((session) => session.id === sessionId)
+    return (sessionRecord && resolveSessionOwnedDirectory(sessionRecord)) || directory
   }
 
   const sessionDirectory = useSessionUIStore.getState().getDirectoryForSession(sessionId)
@@ -856,33 +813,20 @@ function isPermissionRequestNotFoundError(error: unknown): boolean {
 
 function removePermissionRequestFromChildStores(sessionId: string, requestId: string): boolean {
   const stores = _childStores
-  if (!stores || !requestId) return false
+  if (!stores || !sessionId || !requestId) return false
 
   let removed = false
   for (const [, store] of stores.children) {
     const current = store.getState().permission ?? {}
-    let nextPermission: typeof current | null = null
-    const sessionIds = new Set([sessionId, ...Object.keys(current)].filter(Boolean))
-
-    for (const candidateSessionId of sessionIds) {
-      const requests = current[candidateSessionId]
-      if (!requests?.length) continue
-
-      const nextRequests = requests.filter((request) => request.id !== requestId)
-      if (nextRequests.length === requests.length) continue
-
-      nextPermission ??= { ...current }
-      if (nextRequests.length > 0) {
-        nextPermission[candidateSessionId] = nextRequests
-      } else {
-        delete nextPermission[candidateSessionId]
-      }
-      removed = true
-    }
-
-    if (nextPermission) {
-      store.setState({ permission: nextPermission })
-    }
+    const requests = current[sessionId]
+    if (!requests?.length) continue
+    const nextRequests = requests.filter((request) => request.id !== requestId)
+    if (nextRequests.length === requests.length) continue
+    const permission = { ...current }
+    if (nextRequests.length) permission[sessionId] = nextRequests
+    else delete permission[sessionId]
+    store.setState({ permission })
+    removed = true
   }
 
   return removed
@@ -1958,40 +1902,63 @@ export async function dismissPermission(sessionId: string, requestId: string): P
   }
 }
 
-export async function dismissOpenPermissionsForSession(sessionId: string): Promise<boolean> {
-  if (!sessionId) return false
-  const stores = _childStores
-  if (!stores) return false
+type OpenRequestCopy<T> = { store: DirectoryStoreApi; sessionId: string; request: T }
 
-  const toDismiss: Array<{ store: DirectoryStoreApi; sessionId: string; permission: PermissionRequest }> = []
-  for (const [, store] of stores.children) {
-    const state = store.getState()
-    const scopedIds = computeSendDismissableSubtreeIds(state.session, sessionId)
-    if (scopedIds.size === 0) continue
-    const permissionsBySession = state.permission ?? {}
-    for (const scopedId of scopedIds) {
-      const requests = permissionsBySession[scopedId]
-      if (!requests) continue
+function readSendDismissableRequests<T extends { id: string }>(
+  rootID: string,
+  select: (state: State) => Record<string, T[]>,
+): Map<string, OpenRequestCopy<T>[]> {
+  const copiesByRequest = new Map<string, OpenRequestCopy<T>[]>()
+  if (!rootID || !_childStores) return copiesByRequest
+  const entries = [..._childStores.children].map(([directory, store]) => ({ directory, store, state: store.getState() }))
+  const states = entries.map(({ state }) => state)
+  const globalSessions = useGlobalSessionsStore.getState().entityById
+  const findSession = (id: string) => globalSessions.get(id) ?? findLiveSessionInStates(states, id)
+  const ancestry = createRequestAncestry(rootID, findSession, isSendDismissableChild)
+  const rootSession = findSession(rootID)
+  const rootDirectory = sessionReadDirectory(rootID, (rootSession && resolveGlobalSessionDirectory(rootSession)) ?? getSessionReplyDirectory(rootID) ?? null)
+
+  for (const { directory, store, state } of entries) {
+    let heldSubtree: Set<string> | undefined
+    for (const [id, requests] of Object.entries(select(state) ?? {})) {
+      if (!requests?.length || id === LOCATION_SCOPED_FORM_SESSION_ID || !ancestry.contains(id)) continue
+      if (directory !== rootDirectory) {
+        heldSubtree ??= computeSendDismissableSubtreeIds(state.session, rootID)
+        if (!heldSubtree.has(id)) {
+          const session = findSession(id)
+          const ownDirectory = (session && resolveGlobalSessionDirectory(session)) ?? directory
+          if (!isSessionAdmitted(directory) || sessionReadDirectory(id, ownDirectory) !== directory) continue
+        }
+      }
       for (const request of requests) {
-        toDismiss.push({ store, sessionId: scopedId, permission: request })
+        const key = blockingRequestKey(id, request.id)
+        const copy = { store, sessionId: id, request }
+        const copies = copiesByRequest.get(key)
+        if (copies) copies.push(copy)
+        else copiesByRequest.set(key, [copy])
       }
     }
   }
+  return copiesByRequest
+}
 
+export async function dismissOpenPermissionsForSession(sessionId: string): Promise<boolean> {
+  const toDismiss = [...readSendDismissableRequests(sessionId, (state) => state.permission).values()]
   if (toDismiss.length === 0) return false
 
-  for (const { sessionId: scopedSessionId, permission } of toDismiss) {
+  for (const [{ sessionId: scopedSessionId, request: permission }] of toDismiss) {
     removePermissionRequestFromChildStores(scopedSessionId, permission.id)
   }
 
   await Promise.all(
-    toDismiss.map(async ({ store, sessionId: scopedSessionId, permission }) => {
+    toDismiss.map(async (copies) => {
+      const [{ sessionId: scopedSessionId, request: permission }] = copies
       try {
         await dismissPermission(scopedSessionId, permission.id)
       } catch (error) {
         if (isPermissionRequestNotFoundError(error)) return
         console.error("[session-actions] Failed to dismiss open permission on send:", error)
-        restorePermissionRequest(store, scopedSessionId, permission)
+        for (const copy of copies) restorePermissionRequest(copy.store, copy.sessionId, copy.request)
       }
     }),
   )
@@ -2246,11 +2213,11 @@ export function readUnloadedFormToolLinks(sessionId: string): void {
   }
 }
 
-type OpenFormCopy = { store: DirectoryStoreApi; sessionId: string; form: FormRequest }
+type OpenFormCopy = OpenRequestCopy<FormRequest>
 
 function formCopiesHold(copies: readonly OpenFormCopy[]): "holds" | "released" | "unknown" {
   const releasedForms = useRecoverableQuestionsStore.getState().releasedForms
-  const holds = copies.map(({ store, form }) => formTurnHold(form, store.getState().part, releasedForms))
+  const holds = copies.map(({ store, request }) => formTurnHold(request, store.getState().part, releasedForms))
   if (holds.includes("released")) return "released"
   return holds.includes("unknown") ? "unknown" : "holds"
 }
@@ -2260,34 +2227,14 @@ export async function dismissOpenFormsForSession(
   options?: { deferQuestions?: boolean },
 ): Promise<{ dismissed: boolean; deferred: readonly FormRequest[] }> {
   const nothing = { dismissed: false, deferred: [] }
-  if (!sessionId) return nothing
-  const stores = _childStores
-  if (!stores) return nothing
-
   const isCurrentRuntime = captureRuntimeInstance()
-  const copiesByForm = new Map<string, OpenFormCopy[]>()
-  for (const [, store] of stores.children) {
-    const state = store.getState()
-    const scopedIds = computeSendDismissableSubtreeIds(state.session, sessionId)
-    if (scopedIds.size === 0) continue
-    const formsBySession: Record<string, FormRequest[]> = state.form ?? {}
-    for (const scopedId of scopedIds) {
-      const requests = formsBySession[scopedId]
-      if (!requests) continue
-      for (const request of requests) {
-        const formKey = `${scopedId}\u0000${request.id}`
-        const copies = copiesByForm.get(formKey) ?? []
-        copies.push({ store, sessionId: scopedId, form: request })
-        copiesByForm.set(formKey, copies)
-      }
-    }
-  }
+  const copiesByForm = readSendDismissableRequests(sessionId, (state) => state.form)
 
   const unread = [...copiesByForm.values()].filter((copies) => formCopiesHold(copies) === "unknown")
   const readAsWaitingQuestion = new Set<readonly OpenFormCopy[]>()
   if (unread.length > 0) {
     await Promise.all(unread.map(async (copies) => {
-      if (await readFormToolLink(copies[0].form)) readAsWaitingQuestion.add(copies)
+      if (await readFormToolLink(copies[0].request)) readAsWaitingQuestion.add(copies)
     }))
     if (!isCurrentRuntime()) return nothing
   }
@@ -2296,25 +2243,25 @@ export async function dismissOpenFormsForSession(
   for (const copies of copiesByForm.values()) {
     if (formCopiesHold(copies) === "released") continue
     const deferrable = options?.deferQuestions && copies[0].sessionId === sessionId
-      && (readAsWaitingQuestion.has(copies) || copies.some(({ store, form }) => isWaitingQuestionCall(form, store.getState().part)))
-    if (deferrable) deferred.push(copies[0].form)
+      && (readAsWaitingQuestion.has(copies) || copies.some(({ store, request }) => isWaitingQuestionCall(request, store.getState().part)))
+    if (deferrable) deferred.push(copies[0].request)
     else toDismiss.push(copies)
   }
   if (toDismiss.length === 0) return { dismissed: false, deferred }
 
-  for (const [{ sessionId: scopedSessionId, form }] of toDismiss) {
+  for (const [{ sessionId: scopedSessionId, request: form }] of toDismiss) {
     removeFormRequestFromChildStores(scopedSessionId, form.id)
   }
 
   await Promise.all(
     toDismiss.map(async (copies) => {
-      const [{ sessionId: scopedSessionId, form }] = copies
+      const [{ sessionId: scopedSessionId, request: form }] = copies
       try {
         await cancelForm(scopedSessionId, form.id)
       } catch (error) {
         if (isFormRequestNotFoundError(error)) return
         console.error("[session-actions] Failed to cancel open form on send:", error)
-        for (const copy of copies) restoreFormRequest(copy.store, copy.sessionId, copy.form)
+        for (const copy of copies) restoreFormRequest(copy.store, copy.sessionId, copy.request)
       }
     }),
   )
@@ -2362,21 +2309,23 @@ export function runRevertOperation<T>(sessionId: string, action: () => Promise<T
   return tracked
 }
 
-export function revertToMessage(sessionId: string, messageId: string, options?: { refresh?: boolean }): Promise<NonNullable<Session["revert"]>> {
+export function revertToMessage(sessionId: string, messageId: string, options?: { refresh?: boolean; files?: boolean; redoFrom?: string }): Promise<NonNullable<Session["revert"]>> {
   return runRevertOperation(sessionId, async () => {
     const isCurrentRuntime = captureRuntimeInstance()
     if (options?.refresh) await refetchSessionMessages(sessionId)
     if (!isCurrentRuntime()) throw new Error("Runtime changed while waiting for the revert.")
-    return stageRevertToMessage(sessionId, messageId)
+    return stageRevertToMessage(sessionId, messageId, options?.files, options?.redoFrom)
   })
 }
 
-async function stageRevertToMessage(sessionId: string, messageId: string): Promise<NonNullable<Session["revert"]>> {
+async function stageRevertToMessage(sessionId: string, messageId: string, requestedFiles?: boolean, redoFrom?: string): Promise<NonNullable<Session["revert"]>> {
   const isCurrentRuntime = captureRuntimeInstance()
   const assertRuntime = () => {
     if (!isCurrentRuntime()) throw new Error("Runtime changed while staging the revert.")
   }
   const { store, directory } = dirStoreForSession(sessionId)
+  const files = redoFrom ? await readRevertMode(sessionId, directory, redoFrom) : requestedFiles
+  assertRuntime()
   const state = store.getState()
 
   const localTarget = state.message[sessionId]?.find((message) => message.id === messageId)
@@ -2386,7 +2335,7 @@ async function stageRevertToMessage(sessionId: string, messageId: string): Promi
   if (!targetMessage) throw new Error(`Cannot revert session: message ${messageId} was not found`)
 
   const status = state.session_status[sessionId]
-  if (status && status.type !== "idle") {
+  if (files !== false && status && status.type !== "idle") {
     try {
       await opencodeClient.abortSession(sessionId, directory)
     } catch {
@@ -2416,15 +2365,21 @@ async function stageRevertToMessage(sessionId: string, messageId: string): Promi
 
   if (!(await loadSessionChildren([sessionId]))) throw new Error("Could not load the session's subsessions")
   assertRuntime()
-  const descendants = await planDescendantReverts(getDescendantSessions(sessionId), descendantRevertCutoff(store.getState(), targetMessage), assertRuntime, isSessionBusyNow)
-  await assertRevertRestoresSafe([{ sessionId, messageId: revertMessageID, directory }, ...descendants], assertRuntime)
+  const descendants = await planRevertTree({ sessionId, messageId: revertMessageID, directory }, getDescendantSessions(sessionId),
+    descendantRevertCutoff(store.getState(), targetMessage), assertRuntime, isSessionBusyNow, files)
+  const stageDescendants = () => stageDescendantReverts(descendants, assertRuntime, async (plan) => (
+    await stageAndReadRevert(plan.sessionId, plan.messageId, plan.turns, plan.directory, assertRuntime)
+  ).session, mirrorSessionIntoLiveStores)
   assertRuntime()
+  const conversationResult = files === false
+    ? await stageAndReadRevert(sessionId, revertMessageID, [], directory, assertRuntime, files, redoFrom)
+    : undefined
 
   const latestState = store.getState()
   const prevRevert = latestState.session.find((candidate) => candidate.id === sessionId)?.revert
   const sessions = [...latestState.session]
   const sessionIdx = sessions.findIndex((s) => s.id === sessionId)
-  if (sessionIdx >= 0) {
+  if (!conversationResult && sessionIdx >= 0) {
     sessions[sessionIdx] = { ...sessions[sessionIdx], revert: { messageID: revertMessageID } }
     store.setState({ session: sessions, ...sessionMutationPatch(store.getState(), sessionId, false) })
   }
@@ -2450,16 +2405,17 @@ async function stageRevertToMessage(sessionId: string, messageId: string): Promi
   }
 
   try {
-    await stageDescendantReverts(descendants, assertRuntime)
+    if (!conversationResult) await stageDescendants()
     assertRuntime()
-    const { session: revertedSession, staged } = await stageAndReadRevert(sessionId, revertMessageID, revertTurns(messages, targetMessage.time.created), directory, assertRuntime)
+    const { session: revertedSession, staged } = conversationResult
+      ?? await stageAndReadRevert(sessionId, revertMessageID, revertTurns(messages, targetMessage.time.created), directory, assertRuntime)
     const updated = [...store.getState().session]
     const idx = updated.findIndex((s) => s.id === sessionId)
     if (idx >= 0) {
       updated[idx] = revertedSession
       store.setState({ session: updated, ...sessionMutationPatch(store.getState(), sessionId, false) })
     }
-    if (directory) {
+    if (files !== false && directory) {
       sessionEvents.requestGitRefresh({ directory })
       fileTreeChanges.unknownChange(directory)
     }

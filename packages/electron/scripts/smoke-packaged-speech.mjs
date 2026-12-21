@@ -37,7 +37,7 @@ const readWav = (wav) => {
   throw new Error('TTS WAV has no data chunk');
 };
 
-const transcribe = (client, pcm16) => new Promise((resolve, reject) => {
+const transcribe = (client, modelDir, pcm16) => new Promise((resolve, reject) => {
   const session = new EventEmitter();
   const timer = setTimeout(() => reject(new Error('No transcript within 120 s')), 120000);
   session.on('error', (error) => { clearTimeout(timer); reject(error); });
@@ -46,7 +46,7 @@ const transcribe = (client, pcm16) => new Promise((resolve, reject) => {
     clearTimeout(timer);
     resolve(transcript);
   });
-  client.createSession({ modelsDir, modelId: STT_MODEL, language: 'en' }, session).then(({ sessionId }) => {
+  client.createSession({ modelDir, modelId: STT_MODEL, language: 'en' }, session).then(({ sessionId }) => {
     client.appendSessionAudio(sessionId, pcm16);
     client.commitSession(sessionId);
   }, (error) => { clearTimeout(timer); reject(error); });
@@ -61,9 +61,10 @@ const main = async () => {
   const { DictationWorkerClient } = await load('local/worker-client.js');
   const { Pcm16MonoResampler, pcm16lePeakAbs } = await load('audio.js');
 
+  const modelDirs = {};
   for (const modelId of [TTS_MODEL, STT_MODEL]) {
     const started = Date.now();
-    await ensureLocalSttModel({ modelsDir, modelId });
+    modelDirs[modelId] = await ensureLocalSttModel({ modelsDir, modelId });
     console.log(`[speech-smoke] model ${modelId} ready in ${Date.now() - started} ms`);
   }
 
@@ -79,7 +80,7 @@ const main = async () => {
 
     const pcm16k = new Pcm16MonoResampler({ inputRate: sampleRate, outputRate: 16000 }).processChunk(pcm16);
     started = Date.now();
-    const transcript = await transcribe(client, pcm16k);
+    const transcript = await transcribe(client, modelDirs[STT_MODEL], pcm16k);
     console.log(`[speech-smoke] dictation: ${JSON.stringify(transcript)} in ${Date.now() - started} ms`);
     const heard = transcript.toLowerCase();
     const missing = EXPECTED_WORDS.filter((word) => !heard.includes(word));

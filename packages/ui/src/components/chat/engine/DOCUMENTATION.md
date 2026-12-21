@@ -85,6 +85,10 @@ Markdown, image export, follow stops, the scroll spy) keep working unchanged.
   missed the scrolls that followed; the reader's next gesture away from the
   end found it and moved the viewport back to it: a few pixels after a return,
   the whole way back to the old position after Scroll to bottom.
+- A removed anchor passes to the nearest kept row with every removed row
+  between them counted (`nearestKeptAnchor`). It counted only the anchor's own
+  height, so a turn's end that dropped a run of preview rows above the answer
+  left the anchor short by the rest of the run.
 - While the reader scrolls up, the anchor is the last row that starts inside
   the viewport (`anchorAtBottom`), and 150 ms after the last scroll event it
   steps back to the row at the top. Rows enter at the top on the way up, and a
@@ -130,9 +134,8 @@ Markdown, image export, follow stops, the scroll spy) keep working unchanged.
   scroll to the end in the frame the height changes, so a row growing in at
   the end lifts the transcript above it (see *Why the follow pins and the
   content moves* in `lib/scroll/DOCUMENTATION.md`). Rows that leave the tail
-  in the same change shrink out on that spring, so a group preview that takes
-  a new row at the bottom and drops an old one above it keeps the end where it
-  is. A fold
+  in the same change shrink out on that spring. A full group preview swaps
+  rows and parts at their natural height in one frame. A fold
   the reader toggles, and a fold that closes by itself, springs the height of
   the region below its header (0.20 s). Only the one box that moves gets a
   height: the row's carrier when one row moves, a `[data-row-motion]` wrapper
@@ -190,6 +193,17 @@ Markdown, image export, follow stops, the scroll spy) keep working unchanged.
    for their own message and part ids; then it commits the islands.
 6. A new `env` or context (settings, i18n, device change) reaches every built
    view through `setEnvironment`, again followed by one commit.
+7. A hidden list (`KeepAlive` mode `hidden`) disconnects, and a disconnected
+   list runs no layout effects, so a turn that settles meanwhile cannot reach
+   its rows. `useTranscriptList` calls `renderer.setSuspended(true)` on
+   disconnect: every built view renders again with a context whose
+   `toolRows.clockPaused` is true, and a running row releases its clock-driven
+   work (the shimmer slots, the reasoning dots, the tool duration tickers).
+   When the list is shown again React runs the hook's layout effects in
+   declaration order, so `setSuspended(false)` comes after the effects that
+   applied an `env`, rows or context changed while the list was hidden. It
+   runs before `connect()` and renders every built view again with the real
+   context.
 
 ## Islands
 
@@ -232,8 +246,10 @@ Three ways to put React into the transcript, chosen by what the piece is:
      `data-message-text-export-root`) that holds the start of the ordered
      range and owns the range (`answerRootOfSelection`), so a backward drag
      across two slices of one answer stays with that answer, and prompts and
-     page cards (their own quote roots) are not taken. Read aloud uses the
-     selected message. An open quote comment re-resolves its range from the
+     page cards (their own quote roots) are not taken. A selection that ends
+     past the answer body without taking text or media there, as a triple
+     click does, belongs to it too; its quote is cut back to the answer, before
+     the footer (`rangeWithinOwner`). Read aloud uses the selected message. An open quote comment re-resolves its range from the
      anchor when the answer body is drawn again (`useCommentAnchorRestore`).
      A turn whose rows hold a selection or an editor keeps them through the
      row build (`isTurnHeld` in `timeline/useSupersededTurns.ts`). No
@@ -443,7 +459,10 @@ A new row at the end of a turn takes the 8 px gap below the turn from the row
 above it (`gapBelow`), so its growth starts at that gap: started at 0, the
 transcript shrank by 8 px and grew back on every step, and the follow moved
 the chat down and up with it. The gap is read from the computed padding, which
-costs a style recalculation and no layout.
+costs a style recalculation and no layout. When the server confirms a comment
+in the same update, subtract that gap from the prompt's starting height too.
+Otherwise both rows hold it until the prompt shrinks, lifting the chat a
+second time before the first word arrives.
 
 A fold toggle and a fold that closes by itself tell the list before the rows
 change (`hooks/useFoldMotion.ts`, `RowsMotionIntent`); the list finds the rows
@@ -565,3 +584,21 @@ scrolling a long session (93 ms/s on an M5, 238 ms/s at 4x CPU throttle),
 and scrolling cost more CPU than the React list it replaced. Rows sit in
 normal flow, so the list finds the window edges by binary search over row
 positions, a few dozen geometry reads per frame however long the history is.
+
+### Why suspending the list renders every built row again
+
+On reveal React runs the hook's rows effect before the connect effect, so rows
+that changed while the list was hidden are rendered with the paused context and
+`setSuspended(false)` has to replace it. On hide, a running row can sit
+anywhere in the list: a shell or a background task stays `running` after the
+model has moved on. Re-rendering only the live tail and the live fold head left
+such a row on its 20 Hz clock while the list was hidden, and left it paused
+after the list was shown. The renderer cannot ask a view whether its output
+reads `clockPaused`: tool rows, the reasoning part, turn folds and notice
+disclosures all do.
+
+`setSuspended` therefore renders every built view on each change of the flag,
+the same pass `setEnvironment` makes for a new `env`. The cost is one `update`
+per built row, bounded by the build window. A predicate naming the views that
+read the flag would fail silently for the next one, and a pause store that the
+views subscribe to would change each of them.

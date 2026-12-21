@@ -101,7 +101,7 @@ afterEach(async () => {
 
 const textIn = (selector: string, index = 0): Text => {
   const node = scroller.querySelectorAll(selector)[index]?.firstChild;
-  if (!(node instanceof win.Text)) throw new Error(`No text in ${selector}`);
+  if (!(node instanceof Text)) throw new Error(`No text in ${selector}`);
   return node;
 };
 const select = (anchor: Text, anchorOffset: number, focus: Text, focusOffset: number) => act(async () => {
@@ -126,6 +126,26 @@ test('one menu takes a selection in any answer of the transcript', async () => {
   await select(textIn('[data-message-id="second"] p'), 4, textIn('[data-message-id="second"] p'), 10);
   await type('X');
   expect(editor()?.textContent).toBe('X');
+});
+
+test('a comment on a triple-clicked paragraph quotes the paragraph and keeps its place in the answer', async () => {
+  const body = scroller.querySelector('[data-message-id="first"] [data-chat-quote-root]');
+  const next = scroller.querySelector('[data-message-id="second"]');
+  if (!body || !next) throw new Error('fixture element missing');
+  body.insertAdjacentHTML('beforeend', '<div data-message-footer=""><span>Model name</span></div>');
+  await act(async () => {
+    document.getSelection()?.setBaseAndExtent(textIn('[data-message-id="first"] p'), 0, next, 0);
+    document.dispatchEvent(new window.Event('selectionchange'));
+  });
+  await type('W');
+  expect(editor()?.textContent).toBe('W');
+  await act(async () => {
+    editor()?.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  });
+  const drafts = Object.values(useInlineCommentDraftStore.getState().drafts).flat();
+  expect(drafts).toHaveLength(1);
+  expect(drafts[0]?.code).toBe('Checking the source before the answer');
+  expect(drafts[0]?.anchor?.text.trim()).toBe('Checking the source before the answer');
 });
 
 test('a backward drag across two slices of one answer belongs to that answer', async () => {

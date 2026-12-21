@@ -8,7 +8,7 @@ import type { RequestOriginChecker } from '../security/request-security.js';
 import type { createUiAuth } from '../ui-auth/ui-auth.js';
 
 import { DictationStreamManager } from './stream-manager.js';
-import { createDictationService } from './service.js';
+import { createDictationService, languageVoicesSchema } from './service.js';
 import { createTranscriptCorrector } from './transcript-correction.js';
 import { isOpaqueOriginRequest, isPasswordlessSocketOriginAllowed, needsSocketAuth } from '../security/request-security.js';
 import { trackRequestClientConnection } from '../client-auth/client-connections.js';
@@ -31,7 +31,7 @@ export interface DictationRuntimeDependencies {
   service?: ReturnType<typeof createDictationService>;
 }
 
-type DictationWireMessage = { type: 'ready' | 'pong' } | {
+type DictationWireMessage = { type: 'ready'; opencodeVoice: true } | { type: 'pong' } | {
   type: string;
   dictationId: string;
   text?: string;
@@ -64,8 +64,10 @@ function hasSpeechFields(value: unknown): value is {
   model?: unknown;
   speakerId?: unknown;
   speed?: unknown;
+  pitch?: unknown;
   language?: unknown;
   languageSample?: unknown;
+  languageVoices?: unknown;
 } {
   return value !== null && value !== undefined;
 }
@@ -131,8 +133,10 @@ export function createDictationRuntime({
         model: isString(body.model) ? body.model : undefined,
         speakerId: isInteger(body.speakerId) ? body.speakerId : undefined,
         speed: isNumber(body.speed) ? body.speed : undefined,
+        pitch: isNumber(body.pitch) ? body.pitch : undefined,
         language: body.language === 'auto' ? 'auto' : undefined,
         languageSample: isString(body.languageSample) ? body.languageSample.slice(0, 4000) : undefined,
+        languageVoices: body.languageVoices === undefined ? undefined : languageVoicesSchema.safeParse(body.languageVoices).data,
       });
       if (hasSpeechError(result)) {
         const failure: DictationReadinessError = {
@@ -163,9 +167,10 @@ export function createDictationRuntime({
     }
   });
 
-  app.post('/api/dictation/models/:modelId/download', async (req, res) => {
+  app.post('/api/dictation/models/:modelId/download', express.json({ limit: '1kb' }), async (req, res) => {
     try {
-      const result = await service.requestModelDownload(req.params.modelId);
+      const license = isMessageObject(req.body) && isString(req.body.acceptedLicense) ? req.body.acceptedLicense : undefined;
+      const result = await service.requestModelDownload(req.params.modelId, license);
       if (!result.ok) {
         res.status(400).json({ error: result.error });
         return;
@@ -300,7 +305,7 @@ export function createDictationRuntime({
   wsServer.on('connection', (socket) => {
     const send = (msg: DictationWireMessage) => sendToSocket(socket, msg);
 
-    send({ type: 'ready' });
+    send({ type: 'ready', opencodeVoice: true });
 
     const heartbeatInterval = setInterval(() => {
       if (socket.readyState !== 1) {

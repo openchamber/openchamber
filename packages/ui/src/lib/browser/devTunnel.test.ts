@@ -58,6 +58,8 @@ mock.module('@/lib/runtime-auth', () => ({
   buildRuntimeAuthHeaders: async (headers: Headers) => headers,
   getRuntimeBearerTokenSync: () => 'token',
   getRuntimeExtraHeadersSync: () => ({}),
+  isRuntimeRelayPending: () => false,
+  readInjectedRuntimeApiBaseUrl: () => '',
   refreshRuntimeUrlAuthToken: (baseUrl: string) => refreshUrlAuth(baseUrl),
 }));
 mock.module('@/lib/runtime-url', () => ({ getRuntimeUrlResolver: () => ({

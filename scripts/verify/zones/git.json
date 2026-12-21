@@ -31,6 +31,7 @@
             {"do": "click", "on": "git.action", "label": "Stage all changes in net/deep"},
             {"do": "see", "on": "git.action", "label": "Generate commit message", "disabled": false},
             {"do": "reload"},
+            {"do": "click", "on": "git.action", "label": "Expand panel"},
             {"do": "hover", "on": "git.treeRow", "text": "first.txt"},
             {"do": "see", "on": "git.action", "label": "Unstage net/deep/first.txt"},
             {"do": "hover", "on": "git.treeRow", "text": "second.txt"},
@@ -789,6 +790,12 @@
             {"do": "reload"},
             {"do": "see", "on": "git.repositoryAction", "path": "api", "label": "Stage src/index.ts"},
             {"do": "gone", "on": "git.repositoryAction", "path": "api", "label": "Unstage src/index.ts"},
+            {"do": "see", "on": "git.repositoryAction", "path": "web", "label": "Unstage src/index.ts"},
+            {"do": "click", "on": "git.repositoryAction", "path": "api", "label": "Stage src/index.ts"},
+            {"do": "see", "on": "git.repositoryAction", "path": "api", "label": "Unstage src/index.ts"},
+            {"do": "gone", "on": "git.listBusy"},
+            {"do": "reload"},
+            {"do": "see", "on": "git.repositoryAction", "path": "api", "label": "Unstage src/index.ts"},
             {"do": "see", "on": "git.repositoryAction", "path": "web", "label": "Unstage src/index.ts"}
           ]
         },

@@ -105,7 +105,7 @@ For any other technique, load `performance-engineering` and `scripts/perf/DOCUME
 ## Completion Criteria
 
 - Animations are limited to `transform` and `opacity`, or their cost was measured and accepted.
-- Nothing that can stay on screen for minutes runs an infinite CSS animation: steady states stand still, waits use `Spinner`, `useWaitingBlink` or `BusyDots`.
+- Nothing that can stay on screen for minutes runs an infinite CSS animation: steady states stand still, waits use `Spinner`, `useWaitingBlink` or `BusyDots`. The one exception is the activity glyphs behind the Animated running indicators setting, which is off by default and costs those who turn it on 3 to 6 points of CPU.
 - No hardcoded/palette colors were introduced.
 - Buttons use shared variants and sizes.
 - Menus and pickers satisfy the keyboard navigation contract without caller-specific key handling for standard shared components.

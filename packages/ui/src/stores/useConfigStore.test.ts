@@ -23,6 +23,8 @@ let getConfigCalls = 0;
 let configByDirectory = new Map<string, Config>();
 let listAgentsCalls = 0;
 let liveAgents: TestAgent[] = [];
+let agentBuiltInByName: Record<string, boolean> | null = null;
+let agentSourceDirectories: Array<string | null> = [];
 let listAgentsImpl: ((directory?: string | null) => Promise<TestAgent[]>) | null = null;
 let getProvidersForConfigImpl: ((directory?: string | null) => Promise<TestProviderResponse>) | null = null;
 let persistedOpenChamberSettings: DesktopSettings | null = {};
@@ -164,6 +166,13 @@ environment.respond(async (url, init) => {
       if (!read.remaining && providerReads.get(providerKey) === read) providerReads.delete(providerKey);
     }
   }
+  if (url.pathname.startsWith('/api/config/agents/')) {
+    agentSourceDirectories.push(url.searchParams.get('directory'));
+    const flags = agentBuiltInByName;
+    if (!flags) return new Response('', { status: 500 });
+    const name = decodeURIComponent(url.pathname.slice('/api/config/agents/'.length));
+    return Response.json(name in flags ? { isBuiltIn: flags[name] === true } : {});
+  }
   if (url.pathname === '/api/agent') {
     listAgentsCalls += 1;
     try {
@@ -215,7 +224,7 @@ environment.cleanup(subscribeOpenCodeTrust(() => {
   trustPrompts.push(prompt.directory);
   void settleOpenCodeTrust('skip');
 }));
-const { clearWorktreeBootstrapState, getWorktreeBootstrapState } = await import('@/lib/worktrees/worktreeBootstrap');
+const { clearWorktreeBootstrapState, getWorktreeBootstrapState, subscribeWorktreeBootstrapState } = await import('@/lib/worktrees/worktreeBootstrap');
 const { toast } = await import('@/components/ui');
 const { emitConfigChange } = await import('@/lib/configSync');
 const { invalidateSettingsCache, updateDesktopSettings } = await import('@/lib/persistence');
@@ -302,6 +311,8 @@ describe('useConfigStore provider persistence', () => {
     configByDirectory = new Map<string, Config>();
     listAgentsCalls = 0;
     liveAgents = [];
+    agentBuiltInByName = null;
+    agentSourceDirectories = [];
     listAgentsImpl = null;
     getProvidersForConfigImpl = null;
     trustPendingDirectories = new Set<string>();
@@ -373,6 +384,32 @@ describe('useConfigStore provider persistence', () => {
     expect(useConfigStore.getState().currentModelId).toBe('chosen-model');
     expect(useConfigStore.getState().currentVariant).toBe('high');
     expect(useConfigStore.getState().currentVariantSelection.override).toBe('high');
+  });
+
+  test('agent catalog marks user-configured built-in names as non-native', async () => {
+    liveAgents = [{ name: 'explore', mode: 'primary' }, { name: 'build', mode: 'primary' }];
+    agentBuiltInByName = { explore: false, build: true };
+    await useConfigStore.getState().loadAgents({ directory: DIRECTORY });
+    const agents = selectConfigAgentsForDirectory(useConfigStore.getState(), DIRECTORY);
+    expect(agents.find((agent) => agent.name === 'explore')?.native).toBe(false);
+    expect(agents.find((agent) => agent.name === 'build')?.native).toBe(true);
+  });
+
+  test('agent provenance is read for a Unicode folder and survives a failed source read', async () => {
+    const directory = '/workspace/проєкт';
+    const native = () => selectConfigAgentsForDirectory(useConfigStore.getState(), directory).map((agent) => agent.native);
+    liveAgents = [{ name: 'explore', mode: 'primary' }, { name: 'build', mode: 'primary' }];
+    await useConfigStore.getState().loadAgents({ directory });
+    expect(native()).toEqual([undefined, undefined]);
+
+    agentBuiltInByName = { explore: false, build: true };
+    await useConfigStore.getState().loadAgents({ directory, fresh: true });
+    expect(native()).toEqual([false, true]);
+    expect(new Set(agentSourceDirectories)).toEqual(new Set([directory]));
+
+    agentBuiltInByName = null;
+    await useConfigStore.getState().loadAgents({ directory, fresh: true });
+    expect(native()).toEqual([false, true]);
   });
 
   test('worktree catalog uses its own directory and retains its manual model across switches', async () => {
@@ -2257,6 +2294,29 @@ describe('useConfigStore provider persistence', () => {
     expect(listAgentsCalls).toBe(1);
     const shown = toast.getHistory().slice(toastsBefore);
     expect(shown.map((entry) => ('title' in entry ? entry.title : undefined))).toEqual(['Worktree setup failed']);
+  }, 10_000);
+
+  test('a catalog that loads after a repair clears the remembered setup failure', async () => {
+    const failed: GitWorktreeBootstrapStatus = { status: 'failed', phase: 'directory-created', error: 'Download failed', errorCode: 'TRANSPORT_FAILED', updatedAt: 1 };
+    listAgentsImpl = async () => {
+      throw Object.assign(new Error('Download failed'), { status: 503 });
+    };
+    worktreeBootstrapStatuses.set(DIRECTORY, failed);
+    await useConfigStore.getState().loadAgents({ directory: DIRECTORY });
+    expect(getWorktreeBootstrapState(DIRECTORY)?.status).toBe('failed');
+
+    worktreeBootstrapStatuses.set(DIRECTORY, { status: 'ready', phase: 'setup-ready', error: null, updatedAt: 2 });
+    listAgentsImpl = null;
+    liveAgents = [testAgent('build')];
+    const changed = new Promise<void>((resolve) => {
+      const unsubscribe = subscribeWorktreeBootstrapState(() => {
+        unsubscribe();
+        resolve();
+      });
+    });
+    expect(await useConfigStore.getState().loadAgents({ directory: DIRECTORY })).toBe(true);
+    await changed;
+    expect(getWorktreeBootstrapState(DIRECTORY)?.status).toBe('ready');
   }, 10_000);
 
   test('a 503 from a folder whose setup did not fail still fails startup', async () => {

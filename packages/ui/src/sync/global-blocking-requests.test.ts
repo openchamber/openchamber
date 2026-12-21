@@ -1,10 +1,12 @@
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, jest, test } from 'bun:test';
 import type { SyncEvent } from '@/lib/opencode/events';
 import {
   applyGlobalBlockingRequestEvents,
   applyWaitingPageEvent,
   resetGlobalBlockingRequests,
   readHostBlockingRequestsSnapshot,
+  readWaitingPages,
+  replaceWaitingPages,
   settledPageKeys,
   useGlobalBlockingRequestsStore,
   type BlockingFormRequest,
@@ -28,6 +30,9 @@ const formCreated = (request: BlockingFormRequest): SyncEvent => ({
   properties: { form: { ...request, fields: [{ key: 'answer', type: 'boolean' }] } },
 });
 const bySession = () => useGlobalBlockingRequestsStore.getState().bySession;
+const flushMicrotasks = async (): Promise<void> => {
+  for (let index = 0; index < 10; index += 1) await Promise.resolve();
+};
 
 beforeEach(() => resetGlobalBlockingRequests());
 
@@ -161,6 +166,120 @@ describe('global blocking requests index', () => {
 
     expect(bySession().get('m1')).toEqual({ directory: machine, permissions: [permission('p1', 'm1')], forms: [form('q1', 'm1')], pages: [] });
     expect(bySession().get('m2')?.pages.map((page) => page.id)).toEqual(['call_1']);
+  });
+
+  test('a machine session takes the pages its machine lists when the tool view connects, and a host read in flight keeps them', async () => {
+    const machine = '/nodes/a1b2c3d4e5f6/home/me/repo';
+    const waiting = (sessionID: string, id: string) => ({ type: 'openchamber.page-waiting' as const, properties: { sessionID, directory: machine, page: { id, title: 'Pick' } } });
+    applyGlobalBlockingRequestEvents(machine, [formCreated(form('q1', 'm'))]);
+    applyWaitingPageEvent(waiting('other', 'call_2'), () => machine);
+
+    await readHostBlockingRequestsSnapshot(async () => {
+      // Seen live before the stream dropped; the machine settled it in the gap.
+      applyWaitingPageEvent(waiting('m', 'call_gone'), () => machine);
+      replaceWaitingPages('m', machine, [{ id: 'call_1', title: 'API token' }], () => machine);
+      return { sessions: {}, pending: {}, complete: true, serverTime: 0 };
+    }, () => machine);
+
+    expect(bySession().get('m')).toEqual({ directory: machine, permissions: [], forms: [form('q1', 'm')], pages: [{ id: 'call_1', sessionID: 'm', title: 'API token' }] });
+    expect(bySession().get('other')?.pages.map((page) => page.id)).toEqual(['call_2']);
+
+    replaceWaitingPages('m', machine, [], () => machine);
+    expect(bySession().get('m')?.pages).toEqual([]);
+  });
+
+  test('a machine session moved to another folder on its machine still takes the machine\'s list', () => {
+    const before = '/nodes/a1b2c3d4e5f6/home/me/repo';
+    const after = '/nodes/a1b2c3d4e5f6/home/me/repo-worktree';
+    applyWaitingPageEvent({ type: 'openchamber.page-waiting', properties: { sessionID: 'm', directory: before, page: { id: 'call_1', title: 'Pick' } } }, () => before);
+
+    replaceWaitingPages('m', after, [{ id: 'call_2', title: 'API token' }], () => after);
+
+    expect(bySession().get('m')?.pages.map((page) => page.id)).toEqual(['call_2']);
+  });
+
+  test('a machine\'s page list writes nothing for a session id the hub itself holds', () => {
+    replaceWaitingPages('s', '/nodes/a1b2c3d4e5f6/home/me/repo', [{ id: 'call_machine', title: 'API token' }], () => '/home/me/repo');
+
+    expect(bySession().has('s')).toBe(false);
+  });
+
+  test('a machine\'s page list leaves alone a local session that has the same id', () => {
+    const local = '/home/me/repo';
+    const machine = '/nodes/a1b2c3d4e5f6/home/me/repo';
+    applyGlobalBlockingRequestEvents(local, [permissionAsked(permission('p1', 's'))]);
+    applyWaitingPageEvent({ type: 'openchamber.page-waiting', properties: { sessionID: 's', directory: local, page: { id: 'call_local', title: 'Pick' } } }, () => local);
+    const before = bySession().get('s');
+
+    replaceWaitingPages('s', machine, [], () => local);
+    replaceWaitingPages('s', machine, [{ id: 'call_machine', title: 'API token' }], () => local);
+
+    expect(bySession().get('s')).toEqual(before);
+  });
+
+  test('an older machine\'s page list read late never undoes a wait that started or settled during the read', async () => {
+    const machine = '/nodes/a1b2c3d4e5f6/home/me/repo';
+    const live = (event: Parameters<typeof applyWaitingPageEvent>[0]) => applyWaitingPageEvent(event, () => machine);
+    live({ type: 'openchamber.page-waiting', properties: { sessionID: 'm', directory: machine, page: { id: 'call_old', title: 'Old' } } });
+
+    await readWaitingPages('m', machine, async () => {
+      live({ type: 'openchamber.page-waiting', properties: { sessionID: 'm', directory: machine, page: { id: 'call_new', title: 'API token' } } });
+      live({ type: 'openchamber.page-settled', properties: { sessionID: 'm', pageID: 'call_old' } });
+      return [{ id: 'call_old', title: 'Old' }];
+    }, () => machine, new AbortController().signal);
+
+    expect(bySession().get('m')?.pages).toEqual([{ id: 'call_new', sessionID: 'm', title: 'API token' }]);
+  });
+
+  test('an older machine\'s page list that came back incomplete or failed is read again, a bounded number of times', async () => {
+    const machine = '/nodes/a1b2c3d4e5f6/home/me/repo';
+    jest.useFakeTimers();
+    try {
+      const answers: (readonly { id: string; title: string }[] | null)[] = [null, null, [{ id: 'call_1', title: 'API token' }]];
+      let reads = 0;
+      void readWaitingPages('m', machine, async () => {
+        reads += 1;
+        if (reads === 2) throw new Error('network');
+        return answers[reads - 1] ?? null;
+      }, () => machine, new AbortController().signal);
+      await flushMicrotasks();
+      expect(reads).toBe(1);
+      jest.advanceTimersByTime(1_000);
+      await flushMicrotasks();
+      jest.advanceTimersByTime(2_000);
+      await flushMicrotasks();
+      expect(reads).toBe(3);
+      expect(bySession().get('m')?.pages.map((page) => page.id)).toEqual(['call_1']);
+
+      let failures = 0;
+      void readWaitingPages('n', machine, async () => {
+        failures += 1;
+        return null;
+      }, () => machine, new AbortController().signal);
+      for (let second = 0; second < 300; second += 1) {
+        jest.advanceTimersByTime(1_000);
+        await flushMicrotasks();
+      }
+      expect(failures).toBe(7);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('a page list read that its stream dropped writes nothing and stops reading', async () => {
+    const machine = '/nodes/a1b2c3d4e5f6/home/me/repo';
+    applyWaitingPageEvent({ type: 'openchamber.page-waiting', properties: { sessionID: 'm', directory: machine, page: { id: 'call_1', title: 'API token' } } }, () => machine);
+    const stream = new AbortController();
+    let reads = 0;
+
+    await readWaitingPages('m', machine, async () => {
+      reads += 1;
+      stream.abort();
+      return [];
+    }, () => machine, stream.signal);
+
+    expect(reads).toBe(1);
+    expect(bySession().get('m')?.pages.map((page) => page.id)).toEqual(['call_1']);
   });
 
   test('a partial entry still takes the missing form and permission from the host, minus one settled during the read', async () => {

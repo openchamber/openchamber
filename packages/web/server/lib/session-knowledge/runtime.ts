@@ -1,6 +1,5 @@
 import type {
   Checkout,
-  GuidanceOptions,
   KnowledgeEntries,
   KnowledgeInput,
   KnowledgeNote,
@@ -17,7 +16,7 @@ import { hasMessage, isNonEmptyString, isOpenChamberMetadata, isSessionMetadata,
 import { z } from 'zod';
 import type { PinCopy } from './contracts.js';
 
-import { UI_BLOCKS_GUIDANCE } from './ui-blocks-guidance.js';
+import { UI_BLOCKS_ASKING_GUIDANCE, UI_BLOCKS_GUIDANCE } from './ui-blocks-guidance.js';
 import { LEAD_GUIDANCE, leadBriefEntry } from '../session-lead/guidance.js';
 import { readLead } from '../session-lead/metadata.js';
 import { createKeyedSerializer } from '../fs/text-write.js';
@@ -31,6 +30,14 @@ export const KNOWLEDGE_ENTRY_KEYS = {
   pinned: 'openchamber.pinned',
   memory: 'openchamber.memory',
   guidance: 'openchamber.guidance',
+  naming: 'openchamber.naming',
+  machines: 'openchamber.machines',
+  actions: 'openchamber.actions',
+  render: 'openchamber.render',
+  secrets: 'openchamber.secrets',
+  workflow: 'openchamber.workflow',
+  cards: 'openchamber.cards',
+  memoryRules: 'openchamber.memory-rules',
   responseStyle: 'openchamber.response-style',
   extensions: 'openchamber.extensions',
   lead: 'openchamber.lead',
@@ -40,6 +47,14 @@ export const KNOWLEDGE_ENTRY_KEYS = {
 const TOOL_ENTRY_KEYS = [
   KNOWLEDGE_ENTRY_KEYS.memory,
   KNOWLEDGE_ENTRY_KEYS.guidance,
+  KNOWLEDGE_ENTRY_KEYS.naming,
+  KNOWLEDGE_ENTRY_KEYS.machines,
+  KNOWLEDGE_ENTRY_KEYS.actions,
+  KNOWLEDGE_ENTRY_KEYS.render,
+  KNOWLEDGE_ENTRY_KEYS.secrets,
+  KNOWLEDGE_ENTRY_KEYS.workflow,
+  KNOWLEDGE_ENTRY_KEYS.cards,
+  KNOWLEDGE_ENTRY_KEYS.memoryRules,
   KNOWLEDGE_ENTRY_KEYS.checkout,
   KNOWLEDGE_ENTRY_KEYS.lead,
   KNOWLEDGE_ENTRY_KEYS.leadBrief,
@@ -78,88 +93,57 @@ const memoryTitleLines = (entries: MemoryTitle[]) => entries
   .sort((a, b) => (b.updatedAt ?? b.createdAt) - (a.updatedAt ?? a.createdAt))
   .map((entry) => `- ${entry.title}`);
 
-const MEMORY_SAVE_GUIDANCE = 'The openchamber_memory tool keeps memory across sessions. Save to it in the'
-  + ' moment, without asking, when the user corrects how you work or states a'
-  + ' preference, or confirms a non-obvious approach worked. Project knowledge (a'
-  + ' decision and its reason, a rule, a recipe, a gotcha that took real effort to find)'
-  + ' goes where the project keeps agent instructions, when it has such a place'
-  + ' (AGENTS.md, skills, module docs): add it to the matching file as part of your work'
-  + ' and say so, since every agent and teammate reads those and memory reaches only this'
-  + ' user. Memory takes project knowledge only when the project has no such place or it'
-  + ' must stay out of the repository: people, business, private setups. What the code,'
-  + ' docs, skills or the current commit already hold needs no entry, and unfinished'
-  + ' work goes to the project\'s todos and plans. A decision is saved once it is made,'
-  + ' never while it is still being discussed. Save before your final reply and'
-  + ' mention the save there briefly: the app shows only the text after a turn\'s last'
-  + ' tool call as the reply.';
+const MEMORY_SAVE_GUIDANCE = 'openchamber_memory persists across sessions. Save to it in the moment without asking: user corrections, preferences and confirmed non-obvious solutions.'
+  + ' Record project decisions with reasons, rules, recipes and hard-won findings in matching AGENTS.md, skills or module docs; use memory only if none exist or for private facts.'
+  + ' Skip duplicates of code, docs or commits, unresolved decisions and unfinished work (use todos/plans). Mention saves and doc updates after your last tool call in the final reply.';
 
-export const SESSION_LINK_GUIDANCE = "Link to this session with session.link (tools.openchamber inside a Code Mode execute script; if execute is unavailable, call openchamber directly),"
-  + " as soon as you know it, each issue or pull or merge request the user gives you to"
-  + " work on, fix, investigate or review, that you open for this work, or that the work"
-  + " resolves. One merely mentioned in passing stays unlinked. The reply need not say you linked it.";
+export const SESSION_LINK_GUIDANCE = 'For control actions use tools.openchamber inside execute; if execute is unavailable call openchamber directly.'
+  + ' Immediately session.link each issue, PR or MR assigned for work, investigation or review, opened or resolved here. Skip passing mentions.';
 
-export const WORK_NAME_GUIDANCE = "Name the task with work.name (tools.openchamber inside execute; if execute is unavailable, call openchamber directly) as soon as it is clear what"
-  + " the task is: at most 4 words naming the task itself, such as \"Login timeout fix\" or \"Sidebar task rows\","
-  + " never a step of it. Write it in the language of the user's latest message, even when you work in"
-  + " English: \"Таймаут входу\" for a user who writes Ukrainian. A branch name stays in English. Rename it only when the work"
-  + " becomes a different task; finishing a step, fixing something on the way or a follow-up within the"
-  + " same task is no reason. A name the user gave stays.";
+export const WORK_NAME_GUIDANCE = "Call work.name once the task is clear: up to 4 words naming the task, never a step, in the language of the user's latest message. A branch name stays in English. Rename only for a different task. Keep user names.";
 
-export const WAIT_GUIDANCE = 'To check a condition without a model and wake this session once, use tools.openchamber inside execute (if execute is unavailable, call openchamber directly): action "wait.start", parameters {source:"script",args:{code,minutes,hours}}. Check wait.list for script availability and a Pool example. In Code Mode JSON.parse the string from tools.openchamber and check ok before reading data.'
-  + ' End the turn after registration. The wait manages its own automation. Skip polling loops and recurring model calls. Use a separate OpenCode automation for this check only if explicitly requested.';
+export const WAIT_GUIDANCE = 'Code Mode: JSON.parse openchamber results, check ok before data. Use wait.start only for pending work that will not wake you itself.'
+  + ' A background subagent or an ownWork session that reports back wakes you itself, so end your turn at dispatch and wait for that report instead of arming a timer for it.'
+  + ' Check wait.list, register {source:"script",args:{code,minutes,hours}} for one model-free check and wake, then end turn. No polling or recurring model calls. A recurring check for a duty the user gave you: schedule.create with a check command, which wakes you only on a finding.';
 
-export const DISPATCH_GUIDANCE = "To hand work to another session, call tools.openchamber inside execute; if execute is unavailable, call openchamber directly:"
-  + " session.create starts a new session, session.send gives a task to an existing one (session.list finds it by title)."
-  + " A session the user wants for themselves, to follow and talk to, is theirs: create it without ownWork. A session you start"
-  + " to get part of the work done and collect its answer, also when the user told you to hand that work off, takes"
-  + " ownWork: true: it nests under you, the user does not talk to it, and its answer comes back to you."
-  + " Nesting and ownership come only from session.create with ownWork: true. To get back the answer to a turn you"
-  + " give through session.send or session.fork, pass returnResult: true with the prompt. Smaller pieces"
-  + " of your own task go to your subagent tool. A background subagent or an ownWork session that reports back wakes you with its result."
-  + " Use wait.start only for pending work that will not wake you itself."
-  + " Leave ordinary returns immediate. For noisy reports use watch.start with childIds and mode batch or overview plus minutes, then watch.read for detail. Only for an explicitly requested standing team, use pool.create with user-approved models and check pool.result evidence.";
+export const DISPATCH_GUIDANCE = 'Small tasks: subagent tool. New chat for user interaction: session.create without ownWork. Delegate for your own result (even if user requested): nested ownership only from session.create with ownWork: true.'
+  + ' Find existing sessions by title via session.list. For a result from session.send or session.fork, pass returnResult: true with the prompt.'
+  + ' Background subagents and ownWork results wake you. Keep immediate delivery unless noisy (watch.start childIds, minutes; watch.read for detail). Many similar tasks or a standing group sharing resources: weigh squad.create within the approved models, verify squad.result evidence.';
 
-export const WAKE_REPLY_GUIDANCE = "When a background result or another session wakes you, the chat folds your earlier replies to the same user message into one line each."
-  + " So the reply you end such a turn with repeats what still waits on the user: an unanswered question, a decision, a step only they can take.";
+export const WAKE_REPLY_GUIDANCE = 'After a background or session wake, say in your final reply what changed since your last one and repeat outstanding questions, decisions and user steps. Do not recap earlier findings.';
 
-export const directToolsGuidance = (names: string[]) => (names.length === 1
-  ? `${names[0]} is a direct tool call: never call it from inside a Code Mode execute script, where it does not exist.`
-  : `${names.join(', ')} are direct tool calls: never call them from inside a Code Mode execute script, where they do not exist.`);
+export const directToolsGuidance = (names: string[]) =>
+  `For ${names.join(', ')}, call directly when offered as a direct tool. Otherwise in execute use search({query: name, limit: 1}) with the exact tool name alone (no namespace or keywords), then await the call.`;
 
-export const RENDER_PAGE_GUIDANCE = "The openchamber_render tool draws an HTML page inline in the chat, above your reply."
-  + " Use it for what UI blocks cannot show: how something looks (a proposed interface change, before and after, layout options),"
-  + " or a custom drawing the block components do not cover. Never for data: charts, tables and comparisons are UI blocks, even when the user asks to see them."
-  + " At most one page per answer."
-  + " A mockup of the user's own project takes its look from that project's code (theme tokens, CSS variables, styles), not from OpenChamber's theme."
-  + " Draw a page that only shows right before your final reply, and keep the reply to what the page does not show."
-  + " A choice that sets the direction of the work goes through ui with awaitAnswer (see UI blocks);"
-  + " a choice between visual designs, through an html page with awaitAnswer."
-  + " When the rest of the task does not wait on the choice, send answerLater instead of awaitAnswer and keep working: the answer arrives later as a message.";
+const SHOW_PAGE_GUIDANCE = 'openchamber_render: one inline HTML page per answer for mockups (match project CSS/theme) or custom drawings. Always use reply blocks for data, charts and comparisons. Show display-only pages just before final reply; avoid repeating them.';
+
+export const RENDER_PAGE_GUIDANCE = SHOW_PAGE_GUIDANCE
+  + ' Visual design choices: html with awaitAnswer. For any nonblocking choice use answerLater instead and continue; answers arrive as messages.';
+
+export const LEAD_ASKING_GUIDANCE = 'Asking the user: a decision goes on a lead.digest question card, never in a block of your reply or the question tool.'
+  + ' When the answer needs what a card cannot hold, such as a visual comparison or typed fields, use openchamber_render with answerLater:'
+  + ' the call returns at once, so reports keep reaching you while the page is open.';
+
+const LEAD_UI_BLOCKS_GUIDANCE = UI_BLOCKS_GUIDANCE.replace(UI_BLOCKS_ASKING_GUIDANCE, () => LEAD_ASKING_GUIDANCE);
+
+const memoryRules = ({ global, project, enabled }: MemoryIndex) => [
+  enabled ? MEMORY_SAVE_GUIDANCE : '',
+  enabled || global.length || project.length
+    ? 'Memory titles only, newest first. Before acting read every relevant entry via openchamber_memory for conditions and reasons, once per conversation and again after summarization. Verify files, flags and commands.'
+    : '',
+].filter(Boolean).join('\n\n');
 
 const buildMemoryBlock = ({ global, project, enabled = false, complete = false }: MemoryIndex) => {
   if (global.length === 0 && project.length === 0) {
-    if (!enabled) return '';
-    return complete
-      ? `${MEMORY_SAVE_GUIDANCE}\n\nNothing is stored yet.`
-      : MEMORY_SAVE_GUIDANCE;
+    return enabled && complete ? 'Nothing is stored yet.' : '';
   }
-
-  const preamble = [
-    ...(enabled ? [MEMORY_SAVE_GUIDANCE] : []),
-    'Stored memory from earlier sessions, titles only, newest first. A title leaves out the'
-      + ' conditions and reasons that decide how a memory applies, a self-explanatory'
-      + ' one most of all: read each entry that bears on the task with openchamber_memory'
-      + ' before acting on it, once per conversation, again only after your context was'
-      + ' summarized. Memory was true when written; verify the files, flags and'
-      + ' commands it names.',
-  ].join('\n\n');
   const scopes = [
     { heading: '### About the user', lines: memoryTitleLines(global) },
     { heading: '### About this project', lines: memoryTitleLines(project) },
   ].filter((scope) => scope.lines.length > 0);
 
   const OMITTED_NOTE_RESERVE = 120;
-  let budget = KNOWLEDGE_MAX_LENGTH - preamble.length - OMITTED_NOTE_RESERVE
+  let budget = KNOWLEDGE_MAX_LENGTH - OMITTED_NOTE_RESERVE
     - scopes.reduce((sum, scope) => sum + scope.heading.length + 4, 0);
   let omitted = 0;
   const sections = scopes.map((scope) => {
@@ -177,7 +161,6 @@ const buildMemoryBlock = ({ global, project, enabled = false, complete = false }
   }).filter(Boolean);
 
   return [
-    preamble,
     ...sections,
     ...(omitted > 0 ? [`${omitted} older titles did not fit here; memory.list gives every title.`] : []),
   ].join('\n\n');
@@ -212,66 +195,44 @@ const buildPinnedBlock = ({ notes, plans }: { notes: KnowledgeNote[]; plans: Kno
   ].join('\n\n');
 };
 
-export const REPLY_COMMAND_GUIDANCE = "A command the user should run themselves, such as one that deletes or publishes something:"
-  + " put it in a ```bash block in your reply and end the turn. The block has a Run button; the command runs in this session's folder with no input,"
-  + " so nothing that prompts, and when it ends you get its output and continue on your own without a message from the user.";
+export const REPLY_COMMAND_GUIDANCE = 'Commands for the user to run: reply with a ```bash fence and end turn. Run uses the session folder without stdin; no prompts. Continue automatically on output.';
 
-export const WORKFLOW_GUIDANCE = 'The openchamber_workflow tool runs a script that fans a large task out to many agents in the background.'
-  + ' Start one when the user asks for a workflow.'
-  + ' When the task in front of you has many similar independent pieces (a review per file, an audit across many routes, a migration of many files)'
-  + ' or needs results cross-checked at that scale, say so and offer a workflow; never start one unasked.'
-  + ' A single feature, a few steps or a short loop over files never gets one.'
-  + ' Every agent runs on your own model unless the script names another, and dozens of agents on a top model cost many times what a cheap one does.'
-  + ' So when you propose a workflow, give each phase a model in the same message (look them up with models.list when you have the openchamber tool: tools.openchamber inside execute, or call openchamber directly if execute is unavailable):'
-  + ' a cheap one for reading and checking against a fixed list, a strong one where a phase weighs judgement or writes what lands.'
-  + ' Start the run once the user agrees to the models.'
-  + ' When the user lets runs start without approval in Settings, workflow.run starts the run at once instead of showing it for approval, so agree on the plan and the models in the chat first all the same.';
+export const WORKFLOW_GUIDANCE = 'When a task has many similar independent pieces (a review per file, an audit across modules, a migration of many files) or needs cross-checks at scale, explicitly offer a workflow (openchamber_workflow runs many background agents). Do this even when only planning. Skip single features and short loops.'
+  + ' Before proposing, look up models.list via tools.openchamber inside execute (await tools.openchamber({action:"models.list"})) or call openchamber directly if execute is unavailable. For each phase, propose a specific model from an available provider based on the capabilities needed and remaining quota when known. Unspecified agents inherit your model.'
+  + ' For planning only, give the workflow proposal in your reply without asking for approval yet. Run on request after chat approval of plan and models even with auto-approval; never start one unasked.';
 
-export const SECRET_REQUEST_GUIDANCE = "The openchamber_secret tool asks the user for a secret (API key, token, password) on a private card in the chat."
-  + " Whenever you need one, call it: never ask for a secret in the chat or tell the user to paste one there.";
+export const SECRET_REQUEST_GUIDANCE = 'Always request API keys, tokens, passwords and other secrets privately via openchamber_secret (action "secret.request" for a file, "secret.run" for a command). Never ask for them in chat text.';
 
-export const PROJECT_ACTIONS_GUIDANCE = "This project has actions, the commands the user saved to run it, such as its dev server."
-  + " When you need the app running, list them with actions.list and start one with actions.run (tools.openchamber_actions inside execute; if execute is unavailable, call openchamber_actions directly)"
-  + " instead of starting it yourself in a shell: the user sees your run in the actions menu and does not start a second copy.";
+export const PROJECT_ACTIONS_GUIDANCE = 'Start this app via saved actions.list then actions.run (tools.openchamber_actions in execute or direct if unavailable). Avoid duplicate shell runs.';
 
-export const MACHINES_GUIDANCE = 'Other machines can take work from you; machines.list names them, with their free slots and this project\'s folders there.'
-  + ' session.create, models.search and the actions that take target accept { kind: "node", node: "<id or name from machines.list>" };'
-  + ' session.create also takes { kind: "auto" }, the machine with the most free slots, this computer included, and answers with the machine and its workDirectory there.'
-  + ' Name files relative to the project in the prompt. A machine without the project gets it from the project menu → Use on a machine….';
+export const MACHINES_GUIDANCE = 'machines.list: free slots and project folders. Target remote work by {kind:"node",node:"id or name"} (session.create, models.search). session.create also takes {kind:"auto"} for most slots including local. Use project-relative prompts. Missing project: project menu → Use on a machine….';
 
-export const WORKFLOW_MACHINES_GUIDANCE = "In a workflow, agent() takes target: { kind: 'node', node: '<name from machines.list>' } or { kind: 'auto' }, which can also pick this computer."
-  + " An agent on another machine uses that machine's default model and needs the project there; use project-relative paths in its prompt and omit target with forkFrom.";
-
-const directToolNames = ({ rendering, secrets, workflows }: Pick<GuidanceOptions, 'rendering' | 'secrets' | 'workflows'>) => [
-  rendering ? RENDER_TOOL : '',
-  secrets ? SECRET_TOOL : '',
-  workflows ? WORKFLOW_TOOL : '',
-].filter(Boolean);
-
-const buildGuidance = ({ linking, naming, rendering, secrets, workflows, projectActions, machines = false, lead = false }: GuidanceOptions) => {
-  const directTools = directToolNames({ rendering, secrets, workflows });
-  return [
-    linking ? SESSION_LINK_GUIDANCE : '',
-    linking ? WAIT_GUIDANCE : '',
-    linking && naming ? WORK_NAME_GUIDANCE : '',
-    linking && !lead ? DISPATCH_GUIDANCE : '',
-    linking && !lead ? WAKE_REPLY_GUIDANCE : '',
-    rendering ? UI_BLOCKS_GUIDANCE : '',
-    rendering ? RENDER_PAGE_GUIDANCE : '',
-    rendering ? REPLY_COMMAND_GUIDANCE : '',
-    secrets ? SECRET_REQUEST_GUIDANCE : '',
-    workflows && !lead ? WORKFLOW_GUIDANCE : '',
-    machines && linking ? MACHINES_GUIDANCE : '',
-    machines && workflows ? WORKFLOW_MACHINES_GUIDANCE : '',
-    projectActions ? PROJECT_ACTIONS_GUIDANCE : '',
-    directTools.length > 0 ? directToolsGuidance(directTools) : '',
-  ].filter(Boolean).join('\n\n');
-};
+export const WORKFLOW_MACHINES_GUIDANCE = 'Workflow agent target: {kind:"node",node:"name"} or {kind:"auto"} (includes local); omit with forkFrom. Remote uses host default model, needs project there and relative paths.';
 
 export const buildKnowledgeEntries = ({ notes, plans, memory, linking = false, naming = false, rendering = false, secrets = false, workflows = false, projectActions = false, machines = false, checkout = null, responseStyleInstruction, extensions, lead }: KnowledgeInput) => {
+  const isLead = linking && Boolean(lead);
+  const directTools = [rendering ? RENDER_TOOL : '', secrets ? SECRET_TOOL : '', workflows ? WORKFLOW_TOOL : ''].filter(Boolean);
   const entries: KnowledgeEntries = {
+    [KNOWLEDGE_ENTRY_KEYS.memoryRules]: memoryRules(memory),
     [KNOWLEDGE_ENTRY_KEYS.memory]: truncate(buildMemoryBlock(memory)),
-    [KNOWLEDGE_ENTRY_KEYS.guidance]: buildGuidance({ linking, naming, rendering, secrets, workflows, projectActions, machines, lead: linking && Boolean(lead) }),
+    [KNOWLEDGE_ENTRY_KEYS.guidance]: linking ? [
+      SESSION_LINK_GUIDANCE, WAIT_GUIDANCE,
+      ...(isLead ? [] : [DISPATCH_GUIDANCE, WAKE_REPLY_GUIDANCE]),
+    ].join('\n\n') : '',
+    [KNOWLEDGE_ENTRY_KEYS.naming]: linking && naming ? WORK_NAME_GUIDANCE : '',
+    [KNOWLEDGE_ENTRY_KEYS.render]: rendering ? [
+      isLead ? LEAD_UI_BLOCKS_GUIDANCE : UI_BLOCKS_GUIDANCE,
+      isLead ? SHOW_PAGE_GUIDANCE : RENDER_PAGE_GUIDANCE,
+      REPLY_COMMAND_GUIDANCE,
+    ].join('\n\n') : '',
+    [KNOWLEDGE_ENTRY_KEYS.secrets]: secrets ? SECRET_REQUEST_GUIDANCE : '',
+    [KNOWLEDGE_ENTRY_KEYS.workflow]: workflows && !isLead ? WORKFLOW_GUIDANCE : '',
+    [KNOWLEDGE_ENTRY_KEYS.cards]: directTools.length ? directToolsGuidance(directTools) : '',
+    [KNOWLEDGE_ENTRY_KEYS.actions]: projectActions ? PROJECT_ACTIONS_GUIDANCE : '',
+    [KNOWLEDGE_ENTRY_KEYS.machines]: [
+      machines && linking ? MACHINES_GUIDANCE : '',
+      machines && workflows ? WORKFLOW_MACHINES_GUIDANCE : '',
+    ].filter(Boolean).join('\n\n'),
   };
   if (notes && plans) entries[KNOWLEDGE_ENTRY_KEYS.pinned] = truncate(buildPinnedBlock({ notes, plans }));
   if (responseStyleInstruction !== undefined) {
@@ -432,17 +393,19 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
 
     let notes: KnowledgeSummary['notes'] = [];
     let plans: KnowledgeSummary['plans'] = [];
-    try {
+    let unreadablePlans: string[] = [];
+    if (pins.notes.length > 0 || pins.plans.length > 0) {
       const context = await projectContextRuntime.readContext(projectId);
       const noteIds = new Set(pins.notes);
       const planIds = new Set(pins.plans);
       notes = (context.notes || []).filter((note) => noteIds.has(note.id))
-        .map((note) => ({ id: note.id, body: note.body }));
+        .map((note) => ({ id: note.id, body: note.body, origin: note.origin ?? null }));
       plans = (context.plans || []).filter((plan) => planIds.has(plan.id))
         .map((plan) => ({ id: plan.id, title: plan.title }));
-    } catch {
-      notes = [];
-      plans = [];
+      if (context.sharedPlansError) {
+        const readable = new Set(plans.map((plan) => plan.id));
+        unreadablePlans = pins.plans.filter((id) => !readable.has(id));
+      }
     }
 
     let memory = { global: 0, project: 0 };
@@ -461,12 +424,13 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
       }
     }
 
-    return { notes, plans, memory };
+    const summary: KnowledgeSummary = { notes, plans, memory };
+    if (unreadablePlans.length > 0) summary.unreadablePlans = unreadablePlans;
+    return summary;
   };
 
   const collectSummaryForSession = async (sessionId: string, directory: string) => {
-    const session = await readStoredSession(sessionId).catch(() => null);
-    const pins = readPins(session);
+    const pins = readPins(readSessionMetadata ? await readStoredSession(sessionId) : null);
     const summary = await collectSummary(directory, pins);
     for (const copy of pins.copies ?? []) {
       if (copy.kind === 'note') summary.notes.push({ id: copy.id, body: copy.body });
@@ -489,7 +453,11 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
       if (toolHost === null) {
         for (const key of TOOL_ENTRY_KEYS) delete entries[key];
       }
-      const writes = await Promise.allSettled(Object.entries(entries).map(([key, text]) => (text
+      const current = await instructionEntries.list?.(sessionId, directory).catch(() => undefined);
+      const held = current && new Map(current.map(({ key, value }) => [key, value]));
+      const changed = Object.entries(entries).filter(([key, text]) =>
+        !held || (text ? held.get(key) !== text : held.has(key)));
+      const writes = await Promise.allSettled(changed.map(([key, text]) => (text
         ? instructionEntries.put(sessionId, directory, key, text)
         : instructionEntries.remove(sessionId, directory, key))));
       const failed = writes.find((write) => write.status === 'rejected');

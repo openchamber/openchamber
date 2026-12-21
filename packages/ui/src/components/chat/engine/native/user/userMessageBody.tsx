@@ -11,6 +11,7 @@ import { MessageFilesDisplay } from '../../../FileAttachment';
 import { dispatchRowExpand } from '../../../lib/scroll/timelineScrollIntent';
 import { USER_BUBBLE_TEXT_LINK_CLASS } from '../../../message/body/userBubbleLinkStyle';
 import { contextPartClipsWhenCollapsed, contextPartsPastCollapse, extractTextContent, isEmptyTextPart } from '../../../message/partUtils';
+import { observeAttachmentTileVisibility } from '../../../message/parts/attachmentTileVisibility';
 import { referenceLinkChipsOf, type ReferenceLinkChips } from '../../../message/parts/referenceLinkChips';
 import { sessionMentionChipsOf } from '../../../message/parts/sessionMentionChips';
 import type { AgentMentionInfo, ToolPopupContent } from '../../../message/types';
@@ -74,6 +75,8 @@ export function createUserMessageBody(showPopup: (content: ToolPopupContent, tri
     let filesHost: HTMLElement | undefined;
     let filesIsland: IslandHandle | undefined;
     let filesScrollbar: IslandHandle | undefined;
+    let stopWatchingFiles: (() => void) | undefined;
+    let shownFiles: readonly FilePart[] = [];
     let origin: PromptOrigin | undefined;
     let stopTitle: (() => void) | undefined;
     let liveTitle: string | undefined;
@@ -184,6 +187,32 @@ export function createUserMessageBody(showPopup: (content: ToolPopupContent, tri
         filesIsland = undefined;
         filesScrollbar = undefined;
         filesHost = undefined;
+        shownFiles = [];
+    };
+    const syncFiles = (next: FilePart[]) => {
+        const changed = next.length !== shownFiles.length || next.some((part, index) => part !== shownFiles[index]);
+        if (changed && next.length) {
+            shownFiles = next;
+            const strip = <MessageFilesDisplay files={next} onShowPopup={showPopup} compact compactTilesOnly />;
+            if (filesIsland) filesIsland.update(strip);
+            else {
+                filesHost = el('div');
+                const target = el('div', 'overlay-scrollbar-target overlay-scrollbar-container flex-none w-full h-auto overflow-auto px-1 py-0.5');
+                const tiles = el('div', 'flex snap-x snap-mandatory gap-1.5');
+                const tilesHost = islandHost();
+                const scrollbarHost = islandHost();
+                tiles.append(tilesHost);
+                target.append(tiles);
+                filesHost.append(target, scrollbarHost);
+                element.prepend(filesHost);
+                filesIsland = context.islands.mount(tilesHost, strip);
+                filesScrollbar = context.islands.mount(scrollbarHost, <OverlayScrollbar containerRef={{ current: target }} />);
+            }
+        } else if (changed) {
+            removeFiles();
+        }
+        if (filesHost) syncClass(filesHost, `overlay-scrollbar-wrapper relative flex flex-col min-h-0 overflow-hidden overlay-scrollbar-wrapper--no-gutter -mx-1 w-auto ${parts.length ? 'mb-2' : 'mt-0'}`);
+        if (changed) context.islands.requestCommit?.();
     };
     const renderParts = (input: BodyInput) => {
         const measuredByText = new Map<string, TextPartMeasure>();
@@ -205,27 +234,7 @@ export function createUserMessageBody(showPopup: (content: ToolPopupContent, tri
             input.parts, user.urls, user.trackerUrls,
         ) : NO_REFERENCES;
         const inlineReferenceParts = new Set([...references.values()].map(({ part }) => part));
-        const fileStripParts = input.parts.filter((part) => part.type === 'file' && (part.mime || part.url) && !inlineReferenceParts.has(part));
-        if (fileStripParts.length) {
-            const strip = <MessageFilesDisplay files={fileStripParts} onShowPopup={showPopup} compact compactTilesOnly />;
-            if (filesIsland) filesIsland.update(strip);
-            else {
-                filesHost = el('div');
-                const target = el('div', 'overlay-scrollbar-target overlay-scrollbar-container flex-none w-full h-auto overflow-auto px-1 py-0.5');
-                const tiles = el('div', 'flex snap-x snap-mandatory gap-1.5');
-                const tilesHost = islandHost();
-                const scrollbarHost = islandHost();
-                tiles.append(tilesHost);
-                target.append(tiles);
-                filesHost.append(target, scrollbarHost);
-                element.prepend(filesHost);
-                filesIsland = context.islands.mount(tilesHost, strip);
-                filesScrollbar = context.islands.mount(scrollbarHost, <OverlayScrollbar containerRef={{ current: target }} />);
-            }
-            if (filesHost) syncClass(filesHost, `overlay-scrollbar-wrapper relative flex flex-col min-h-0 overflow-hidden overlay-scrollbar-wrapper--no-gutter -mx-1 w-auto ${parts.length ? 'mb-2' : 'mt-0'}`);
-        } else {
-            removeFiles();
-        }
+        const fileStripParts = input.parts.filter((part): part is FilePart => part.type === 'file' && Boolean(part.mime || part.url) && !inlineReferenceParts.has(part));
         const deps: TextPartDependencies = {
             filenames, files, isOpenable: (name) => isOpenableAttachmentName(openable, name),
             sessions, references, expand, onMeasure: syncCollapse, openAttachment,
@@ -239,6 +248,7 @@ export function createUserMessageBody(showPopup: (content: ToolPopupContent, tri
                 ? { part, createCard: () => buildUserContextPart(payload, filenames, context, expand) }
                 : { part, text: buildUserTextPart(part, mention, deps, context, measuredByText.get(part.text)) ?? undefined };
         });
+        return fileStripParts;
     };
 
     const drawOrigin = () => {
@@ -305,7 +315,8 @@ export function createUserMessageBody(showPopup: (content: ToolPopupContent, tri
                 || user?.theme !== oldUser?.theme || user?.guestLinks !== oldUser?.guestLinks
                 || user?.commentSource !== oldUser?.commentSource || user?.quoteHighlights !== oldUser?.quoteHighlights
                 || user?.openAttachment !== oldUser?.openAttachment;
-            if (contentChanged) renderParts(input);
+            if (contentChanged) stopWatchingFiles?.();
+            const fileStripParts = contentChanged ? renderParts(input) : undefined;
 
             let originChanged = false;
             if (origin?.sessionID !== input.origin?.sessionID || user?.watchOriginTitle !== oldUser?.watchOriginTitle) {
@@ -323,8 +334,17 @@ export function createUserMessageBody(showPopup: (content: ToolPopupContent, tri
             previousInput = input;
             previousContext = next;
             if (contentChanged || collapseChanged || originChanged || disclosureChanged) syncCollapse();
+            if (fileStripParts) {
+                stopWatchingFiles = fileStripParts.length
+                    ? observeAttachmentTileVisibility(texts, input.parts, next.settings?.userMessageRenderingMode === 'plain',
+                        (covered) => syncFiles(fileStripParts.filter((part) => !covered.has(part))))
+                    : undefined;
+                if (!fileStripParts.length) syncFiles([]);
+            }
         },
         dispose() {
+            stopWatchingFiles?.();
+            stopWatchingFiles = undefined;
             disposeParts();
             removeFiles();
             stopTitle?.();

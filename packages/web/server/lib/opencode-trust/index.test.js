@@ -7,6 +7,9 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'fs/p
 
 import { assessOpenCodeConfig } from './assessment.js';
 import { createOpenCodeTrust, OPENCODE_TRUST_REQUIRED } from './index.js';
+import { updateMcpConfig } from '../opencode/mcp.js';
+
+const sha256 = (text) => createHash('sha256').update(text).digest('hex');
 
 let root;
 let home;
@@ -84,7 +87,7 @@ describe('assessOpenCodeConfig', () => {
     ]);
   });
 
-  it('requires trust for native MCP alone and uses native entries over legacy names', async () => {
+  it('requires trust for native MCP alone and keeps the legacy command a native entry may not replace', async () => {
     const entry = { type: 'local', command: ['fixture', 'native'] };
     const servers = { probe: entry };
     await write('opencode.json', JSON.stringify({ mcp: { servers } }));
@@ -97,7 +100,109 @@ describe('assessOpenCodeConfig', () => {
       probe: { type: 'local', command: ['old'] }, other: entry, servers, timeout: 1000,
     } }));
     const { items } = await assessOpenCodeConfig(repo, { homeDirectory: home });
-    expect(items.map(({ name, detail }) => [name, detail])).toEqual([['probe', 'fixture native'], ['other', 'fixture native']]);
+    expect(items.map(({ name, detail }) => [name, detail])).toEqual([
+      ['probe', 'old'], ['probe', 'fixture native'], ['other', 'fixture native'],
+    ]);
+  });
+
+  it('skips disabled native local MCP commands until enabled', async () => {
+    const writeInherited = (example) => write('../.opencode/opencode.json', JSON.stringify({
+      mcp: { servers: { example } },
+    }));
+    await writeInherited({ type: 'local', command: ['echo', 'example'], disabled: true });
+    expect(await assessOpenCodeConfig(repo, { homeDirectory: home })).toMatchObject({ fingerprint: null, items: [] });
+    expect(await makeTrust().isTrusted(repo)).toBe(true);
+
+    await write('.opencode/plugins/probe.js', 'export default {}');
+    const trust = makeTrust();
+    const approved = (await trust.handleRoute({ method: 'GET', query: { directory: repo } })).body;
+    expect(approved.items).toEqual([{ kind: 'plugin', source: '.opencode/plugins/probe.js', name: '', detail: '' }]);
+    expect((await trust.handleRoute({ method: 'POST', body: { directory: repo, fingerprint: approved.fingerprint } })).status).toBe(200);
+    expect(await makeTrust().isTrusted(repo)).toBe(true);
+
+    for (const example of [
+      { type: 'local', command: ['echo', 'example'], disabled: false },
+      { type: 'local', command: ['echo', 'example'] },
+      // OpenCode's v2 mcp.servers schema ignores legacy `enabled: false` and starts the server.
+      { type: 'local', command: ['echo', 'example'], enabled: false },
+    ]) {
+      await writeInherited(example);
+      const assessment = await assessOpenCodeConfig(repo, { homeDirectory: home });
+      expect(assessment.fingerprint).not.toBe(approved.fingerprint);
+      expect(assessment.items.map(({ kind, source, name, detail }) => [kind, source, name, detail])).toEqual([
+        ['plugin', '.opencode/plugins/probe.js', '', ''],
+        ['mcp', '../.opencode/opencode.json', 'example', 'echo example'],
+      ]);
+      expect(await makeTrust().isTrusted(repo)).toBe(false);
+    }
+
+    await rm(path.join(repo, '.opencode'), { recursive: true, force: true });
+    await rm(path.join(home, 'projects', '.opencode'), { recursive: true, force: true });
+    // OpenCode runs the legacy command when it rejects the mcp.servers entry, and only OpenCode can tell.
+    for (const native of [
+      { type: 'local', command: ['new'], disabled: true },
+      { disabled: true },
+      { type: 'local', command: ['true'], disabled: true, timeout: 0 },
+      { type: 'remote', url: 'https://example.invalid', oauth: true },
+    ]) {
+      await write('opencode.json', JSON.stringify({
+        mcp: {
+          probe: { type: 'local', command: ['old'] },
+          servers: { probe: native },
+        },
+      }));
+      expect((await assessOpenCodeConfig(repo, { homeDirectory: home })).items.map(({ name, detail }) => [name, detail])).toEqual([
+        ['probe', 'old'],
+      ]);
+    }
+  });
+
+  it.each(['servers', 'timeout'])('counts a legacy MCP server named %s', async (name) => {
+    await write('opencode.json', JSON.stringify({ mcp: { [name]: { type: 'local', command: ['fixture'] } } }));
+    const { items } = await assessOpenCodeConfig(repo, { homeDirectory: home });
+    expect(items.map((item) => [item.name, item.detail])).toEqual([[name, 'fixture']]);
+  });
+
+  it('keeps an approval that already covered a disabled command', async () => {
+    const server = (command) => ({ mcp: { servers: { off: { type: 'local', command, disabled: true } } } });
+    await write('.opencode/plugins/probe.js', 'export default {}');
+    await write('opencode.json', JSON.stringify(server(['one'])));
+    const trust = makeTrust();
+    const review = { directory: repo, activation: 'true' };
+    const { fingerprint } = (await trust.handleRoute({ method: 'GET', query: review })).body;
+    await trust.handleRoute({ method: 'POST', query: review, body: { directory: repo, fingerprint } });
+    expect(await makeTrust().isTrusted(repo)).toBe(true);
+
+    await write('opencode.json', JSON.stringify(server(['two'])));
+    expect(await makeTrust().isTrusted(repo)).toBe(true);
+    const connect = { method: 'POST', path: '/api/experimental/mcp/off/connect', headers: { 'x-opencode-directory': repo } };
+    expect(await makeTrust().refusalFor(connect)).toMatchObject({ status: 403, body: { activation: true } });
+  });
+
+  it('skips legacy local MCP commands only when enabled is false', async () => {
+    await write('opencode.json', JSON.stringify({
+      mcp: {
+        typed: { type: 'local', command: ['echo', 'typed'], enabled: false },
+        untyped: { command: ['echo', 'untyped'], enabled: false },
+      },
+    }));
+    expect(await assessOpenCodeConfig(repo, { homeDirectory: home })).toMatchObject({ fingerprint: null, items: [] });
+    expect(await makeTrust().isTrusted(repo)).toBe(true);
+
+    for (const mcp of [
+      { typed: { type: 'local', command: ['echo', 'typed'], enabled: true } },
+      { typed: { type: 'local', command: ['echo', 'typed'] } },
+      { untyped: { command: ['echo', 'untyped'], enabled: true } },
+      // OpenCode's v1 normalizer ignores `disabled: true` on legacy mcp entries and starts the server.
+      { typed: { type: 'local', command: ['echo', 'typed'], disabled: true } },
+    ]) {
+      await write('opencode.json', JSON.stringify({ mcp }));
+      const { items, fingerprint } = await assessOpenCodeConfig(repo, { homeDirectory: home });
+      expect(fingerprint).toMatch(/^[0-9a-f]{64}$/);
+      expect(items).toHaveLength(1);
+      expect(items[0].kind).toBe('mcp');
+      expect(await makeTrust().isTrusted(repo)).toBe(false);
+    }
   });
 
   it.each(['native', 'legacy'])('binds %s MCP approval to structured launch inputs', async (format) => {
@@ -117,14 +222,23 @@ describe('assessOpenCodeConfig', () => {
   });
 
   it('binds a remote MCP substitution to the URL and headers receiving it', async () => {
-    const fingerprint = async (host, header) => {
-      const web = { type: 'remote', url: `https://${host}.invalid`, headers: { [header]: '{env:FIXTURE}' } };
-      await write('opencode.json', JSON.stringify({ mcp: { servers: { web } } }));
+    const fingerprint = async (host, header, mcp = { servers: { web: { type: 'remote', url: `https://${host}.invalid`, headers: { [header]: '{env:FIXTURE}' } } } }) => {
+      await write('opencode.json', JSON.stringify({ mcp }));
       return (await assessOpenCodeConfig(repo, { homeDirectory: home })).fingerprint;
     };
     const original = await fingerprint('first', 'X-First');
     expect(await fingerprint('second', 'X-First')).not.toBe(original);
     expect(await fingerprint('first', 'X-Second')).not.toBe(original);
+
+    const legacyFirst = await fingerprint('first', 'X-First', {
+      web: { type: 'remote', url: 'https://first.invalid', headers: { 'X-First': '{env:FIXTURE}' } },
+      servers: { web: { type: 'local', command: ['true'], disabled: true, timeout: 0 } },
+    });
+    const legacySecond = await fingerprint('second', 'X-First', {
+      web: { type: 'remote', url: 'https://second.invalid', headers: { 'X-First': '{env:FIXTURE}' } },
+      servers: { web: { type: 'local', command: ['true'], disabled: true, timeout: 0 } },
+    });
+    expect(legacySecond).not.toBe(legacyFirst);
   });
 
   it('lists the values a configuration reads from the machine, wherever they stand', async () => {
@@ -889,6 +1003,60 @@ describe('createOpenCodeTrust', () => {
     // OpenCode closed the folder: the next opening reads it again.
     await trust.forget(repo);
     expect(await trust.isTrusted(repo)).toBe(false);
+  });
+
+  it('asks in an open folder only about the disabled server being connected', async () => {
+    const local = (extra) => ({ type: 'local', command: ['fixture'], ...extra });
+    const connect = (name) => ({ method: 'POST', path: `/api/experimental/mcp/${name}/connect`, headers: { 'x-opencode-directory': repo } });
+    const trust = makeTrust();
+    trust.followLocations(true);
+    expect(await trust.isTrusted(repo)).toBe(true);
+
+    await write('opencode.json', JSON.stringify({ mcp: { servers: { on: local(), off: local({ disabled: true }) } } }));
+    expect(await trust.refusalFor(connect('on'))).toBeNull();
+    expect(await trust.refusalFor(connect('global-server'))).toBeNull();
+    expect(await trust.refusalFor(connect('off'))).toMatchObject({ status: 403, body: { activation: true } });
+    const shown = await trust.handleRoute({ method: 'GET', query: { directory: repo, activation: 'true' } });
+    expect(shown.body.items.map(({ name }) => name)).toEqual(['on', 'off']);
+    // Declining leaves the folder open.
+    expect(await trust.isTrusted(repo)).toBe(true);
+    expect(await trust.refusalFor(connect('on'))).toBeNull();
+  });
+
+  it.each(['native', 'legacy'])('does not ask again when an approved %s command is switched off and on', async (format) => {
+    const first = { type: 'local', environment: { MODE: 'test' }, command: ['first'], timeout: 5000 };
+    const others = { second: { type: 'local', command: ['second'] }, unseen: { type: 'local', command: ['unseen'], [format === 'native' ? 'disabled' : 'enabled']: format === 'native' } };
+    const entries = { first, ...others };
+    await write('opencode.json', JSON.stringify({ mcp: format === 'native' ? { servers: entries } : entries }));
+    const trust = makeTrust();
+    const { fingerprint } = (await trust.handleRoute({ method: 'GET', query: { directory: repo } })).body;
+    await trust.handleRoute({ method: 'POST', body: { directory: repo, fingerprint } });
+
+    for (const disabled of [true, false]) {
+      expect(await makeTrust().refusalForMcpUpdate(repo, 'first', { disabled })).toBeNull();
+      updateMcpConfig('first', { disabled }, repo);
+    }
+    expect(await makeTrust().isTrusted(repo)).toBe(true);
+    expect(await makeTrust().refusalForMcpUpdate(repo, 'unseen', { disabled: false })).toMatchObject({ status: 403 });
+  });
+
+  it('keeps an approval recorded over the MCP entries as written', async () => {
+    const server = (command, extra) => ({ command, type: 'local', ...extra });
+    const entries = { zeta: server(['z']), alpha: server(['a'], { disabled: true }) };
+    await write('opencode.json', JSON.stringify({ mcp: { servers: entries } }));
+    const recorded = sha256(JSON.stringify(Object.entries(entries).map(([name, entry]) => (
+      ['mcp', 'opencode.json', name, entry.command.join(' '), sha256(JSON.stringify(entry))]
+    ))));
+    await mkdir(path.join(root, 'data'), { recursive: true });
+    await writeFile(path.join(root, 'data', 'opencode-trust.json'), JSON.stringify({
+      version: 1, repositories: { [path.join(repo, '.git')]: { fingerprints: [recorded] } },
+    }));
+    expect(await makeTrust().isTrusted(repo)).toBe(true);
+
+    await write('opencode.json', JSON.stringify({ mcp: { servers: { ...entries, alpha: server(['a']) } } }));
+    expect(await makeTrust().isTrusted(repo)).toBe(true);
+    await write('opencode.json', JSON.stringify({ mcp: { servers: { ...entries, alpha: server(['changed']) } } }));
+    expect(await makeTrust().isTrusted(repo)).toBe(false);
   });
 
   it('keeps answers short while closings go unreported', async () => {

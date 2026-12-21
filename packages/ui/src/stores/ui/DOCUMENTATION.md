@@ -21,7 +21,8 @@ Neighbouring stores still own terminal state and the files view's open paths.
 - Turn-verdict notification preferences start off, and the template editor
   tolerates a local snapshot saved before those template keys existed.
 - Persistence keeps the `ui-store` key and migrates older snapshots. Version
-  34 carries a saved approval prompt into the new quick-reply list. A context
+  34 carries a saved approval prompt into the new quick-reply list, and
+  version 35 resets a stored Flat list in Changes view to Tree view once. A context
   panel window swaps only the storage
   (`contextWindowPersistOptions`): its zone layout and tabs go to its own
   record, and it writes back only the shared fields it changed.
@@ -53,3 +54,15 @@ dismissing a current one. Programmatic jumps (`openContextPanelTab`,
 (`openContextSurface`) and plain `closeContextZone` calls clear the stack; only
 the panel header close action passes `returnToPrevious: true`, so layout
 displacement and shortcuts always close the zone immediately.
+
+### Why Changes view keeps a marker beside the mode
+
+Flat list used to be the stored default while the wide Git panel always showed
+a tree, so a stored `flat` says nothing about what the user chose.
+`gitChangesViewModeExplicit` is absent in data from before the reset, `false`
+after it and `true` once the user picks a view. Its absence is what lets the
+reset run once and leave a later pick of Flat list alone. The phone's list has
+always followed the mode and was flat by default, so `phoneChangesViewMode`
+shows Tree view there only for an explicit pick, and Settings on the phone
+shows the same value. A separate setting per surface was rejected because one
+pick has always applied everywhere.

@@ -19,6 +19,7 @@ This module owns turn headers, activity-fold presentation and motion, prompt nav
 - Picking a prompt suppresses hover reopening until the pointer leaves the corner. Pointer departure leaves a keyboard-opened panel available until selection, Escape, or focus leaving the panel; focus moving between the search field and the list stays inside it.
 - The navigator overlay lets pointer events through outside its indicator and panel so unused navigation space cannot block the transcript.
 - The scroll pill shares the composer's input column and replaces the hidden status row away from the live edge. Its background-work action remains a sibling of the scroll button so the actions remain separate buttons, and both status presentations share the action label and shortcut.
+- The animated indicators setting controls the shimmer in the status row and the scroll pill. Both leave elapsed time to the sidebar so the activity label has room in narrow chats. The status row keeps its label still while a permission waits for an answer. `PauseClock` pauses the status row while the reader is scrolled away. Both presentations stop with the transcript when the chat leaves the screen.
 - The pill's desktop height includes its border and matches the 28 px status row. Minimum height permits the mobile 36 px touch-target floor to grow the pill, and the flexible arrow container keeps a bare widened button's icon centered. The status label keeps a 20 px line box because truncation at 16 px clips tall font descenders.
 
 ## Decisions
@@ -53,7 +54,7 @@ Hovering is a pointer gesture; stealing focus would interrupt wherever the user 
 
 ### Why mirror status text and not reuse status-row animation
 
-The scroll pill keeps a compact one-line status presentation because the status row's animation machinery does not fit its 28 px height.
+The scroll pill keeps a compact one-line status presentation because the status row's animation machinery does not fit its 28 px height. Its label takes the shimmer through the shared `ShimmerText` leaf and nothing else from the status row.
 
 ### Why delay the background-work tooltip and not show it immediately
 

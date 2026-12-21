@@ -83,7 +83,7 @@ async function createSurface(userAgent: string, platform?: string) {
 const IME_KEY = { key: 'Unidentified', code: '', keyCode: 229 };
 const GBOARD_DEL_KEY = { key: 'Backspace', code: '', keyCode: 8 };
 
-describe('soft keyboard Backspace on Android', () => {
+describe('soft keyboard input on Android', () => {
   test('keeps one space before the caret so the keyboard always has something to delete', async () => {
     const { field } = await createSurface(ANDROID_UA);
     expect(field.value).toBe(' ');
@@ -142,8 +142,48 @@ describe('soft keyboard Backspace on Android', () => {
     key('keyup', IME_KEY);
     key('keydown', { key: 'Enter', code: '', keyCode: 13 });
     edited(' \n', { inputType: 'insertLineBreak', data: null });
-    expect(sent).toEqual(['l', 's', 'ach ', '\n']);
+    expect(sent).toEqual(['l', 's', 'ach ', '\r']);
     expect(field.value).toBe(' ');
+  });
+
+  test('a program that asks for Kitty release events gets Enter press and release', async () => {
+    const { sent, field, key, edited, write } = await createSurface(ANDROID_UA);
+    write('\x1b[>11u');
+    key('keydown', IME_KEY);
+    key('keyup', IME_KEY);
+    key('keydown', { key: 'Enter', code: '', keyCode: 13 });
+    edited(' \n', { inputType: 'insertLineBreak', data: null });
+    expect(sent).toEqual(['\x1b[13u\x1b[13;1:3u']);
+    expect(field.value).toBe(' ');
+  });
+
+  test('text with newlines keeps its original bytes', async () => {
+    const { sent, edited } = await createSurface(ANDROID_UA);
+    edited(' echo hi\n', { inputType: 'insertText', data: 'echo hi\n' });
+    edited(' echo hi\n', { inputType: 'insertLineBreak', data: null });
+    edited(' first\nsecond\n', { inputType: 'insertFromPaste', data: 'first\nsecond\n' });
+    edited(' \n', { inputType: 'insertFromPaste', data: '\n' });
+    expect(sent).toEqual(['echo hi\n', 'echo hi\n', 'first\nsecond\n', '\n']);
+  });
+
+  test('lines a keyboard inserts at once arrive once', async () => {
+    const { sent, edited } = await createSurface(ANDROID_UA);
+    // Recorded in the Android app: the field holds everything at the first of four events.
+    edited(' echo one\necho two\n', { inputType: 'insertText', data: 'echo one' });
+    edited(' ', { inputType: 'insertText', data: null });
+    edited(' ', { inputType: 'insertText', data: 'echo two' });
+    edited(' ', { inputType: 'insertText', data: null });
+    expect(sent).toEqual(['echo one\necho two\n']);
+  });
+
+  test('a space typed over copied text reaches the shell', async () => {
+    const { sent, key, edited, terminal } = await createSurface(ANDROID_UA);
+    terminal['primeCopy']('selected text');
+    key('keydown', IME_KEY);
+    // The copied text sits selected in the field, so the space replaces it and leaves the resting value.
+    edited(' ', { inputType: 'insertText', data: ' ' });
+    edited(' ', { inputType: 'insertText', data: 'x' });
+    expect(sent).toEqual([' ']);
   });
 
   test('the next key puts the caret back after the space when a swipe moved it', async () => {
@@ -361,6 +401,29 @@ describe('viewport scroll chords', () => {
 });
 
 describe('shell shortcut boundaries', () => {
+  test('a captured app shortcut sends no press, repeat or release to a Kitty program', async () => {
+    const { field, sent, key, write } = await createSurface(MAC_UA, 'Linux x86_64');
+    const chord = { key: 'l', code: 'KeyL', keyCode: 76, ctrlKey: true };
+    write('\x1b[>11u');
+
+    const capture = (event: KeyboardEvent) => event.preventDefault();
+    field.parentElement!.addEventListener('keydown', capture, { capture: true, once: true });
+    key('keydown', chord);
+    key('keydown', { ...chord, repeat: true });
+    key('keyup', chord);
+    expect(sent).toEqual([]);
+
+    key('keydown', chord);
+    key('keyup', chord);
+    expect(sent).toEqual(['\x1b[108;5u', '\x1b[108;5:3u']);
+    sent.length = 0;
+
+    write('\x1b[<u');
+    key('keydown', chord);
+    key('keyup', chord);
+    expect(sent).toEqual(['\x0c']);
+  });
+
   for (const signal of ['compositionstart', 'keyCode']) {
     for (const platform of ['MacIntel', 'Linux x86_64']) {
       test(`${platform} leaves ${signal} composition keys alone`, async () => {

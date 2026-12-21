@@ -3,9 +3,10 @@ import test from 'node:test';
 
 import { createIdleUpdateQueue } from './idle-update.mjs';
 import { idleUpdateWindowHtml } from './idle-update-locales.mjs';
+import { createUnsavedPageGuard } from './unsaved-page-guard.mjs';
 import { LOCALES } from '../ui/src/lib/i18n/runtime.ts';
 
-const harness = ({ install, readIdle } = {}) => {
+const harness = ({ install, readIdle, confirmInstall = async () => true } = {}) => {
   const timers = new Map();
   const events = [];
   let status = { state: 'idle' };
@@ -18,6 +19,7 @@ const harness = ({ install, readIdle } = {}) => {
     openCountdown: () => events.push('open'),
     updateCountdown: (snapshot) => events.push(`update:${snapshot.remainingMs}`),
     closeCountdown: () => events.push('close'),
+    confirmInstall,
     install: install ?? (() => events.push('install')),
   });
 
@@ -188,6 +190,70 @@ test('concurrent explicit restarts use a single installer handoff', async () => 
   assert.equal(attempts, 1);
 });
 
+test('update now during the countdown drops the timer and installs once', async () => {
+  const { queue, events, timers } = harness();
+  await queue.queue({ version: '2.0.0', channel: 'stable' });
+  assert.ok([...timers.values()].includes(1_000));
+
+  await Promise.all([queue.installNow(), queue.installNow()]);
+  assert.equal(events.filter((event) => event === 'install').length, 1);
+  assert.ok(events.includes('close'));
+  assert.equal(timers.size, 0);
+  assert.equal(queue.snapshot().phase, 'idle');
+});
+
+const unsavedHarness = async () => {
+  const prompt = Promise.withResolvers();
+  const shown = Promise.withResolvers();
+  const contents = { on: () => {}, isDestroyed: () => false };
+  const guard = createUnsavedPageGuard({
+    getWindows: () => [{ webContents: contents, isDestroyed: () => false, isVisible: () => true }],
+    showMessageBox: () => { shown.resolve(); return prompt.promise; },
+  });
+  const state = { quitConfirmationPending: false, quitInProgress: false };
+  const run = harness({
+    readIdle: async () => ({ state: guard.hasAny() ? 'busy' : 'idle' }),
+    confirmInstall: (isCurrent) => guard.confirmUserExit({ state, shouldCheckRisk: false, isCurrent }),
+  });
+  await run.queue.queue({ version: '2.0.0', channel: 'stable' });
+  guard.set(contents, { dirty: true, title: 'Rules Editor' });
+  const click = run.queue.installNow();
+  await shown.promise;
+  await run.fire(5_000);
+  assert.equal(run.queue.snapshot().phase, 'waiting');
+  return { ...run, guard, answer: async (response) => { prompt.resolve({ response }); await click; } };
+};
+
+test('update now with unsaved edits installs once after the prompt is accepted', async () => {
+  const { queue, events, answer } = await unsavedHarness();
+  assert.equal(events.includes('install'), false);
+  await answer(0);
+  assert.equal(events.filter((event) => event === 'install').length, 1);
+  assert.equal(queue.snapshot().phase, 'idle');
+});
+
+test('declining the update now prompt installs nothing and keeps the edits guarded', async () => {
+  const { queue, events, guard, answer } = await unsavedHarness();
+  await answer(1);
+  assert.equal(events.includes('install'), false);
+  assert.equal(guard.hasAny(), true);
+  assert.equal(queue.snapshot().phase, 'waiting');
+});
+
+for (const [name, replace] of [
+  ['a cancel', (queue) => queue.cancel()],
+  ['a newer release', (queue) => queue.noteRelease({ version: '2.0.1', channel: 'stable' })],
+  ['a cancel and a new queue', async (queue) => { queue.cancel(); await queue.queue({ version: '2.0.0', channel: 'stable' }); }],
+]) {
+  test(`a late update now confirmation after ${name} installs nothing and keeps the edits guarded`, async () => {
+    const { queue, events, guard, answer } = await unsavedHarness();
+    await replace(queue);
+    await answer(0);
+    assert.equal(events.includes('install'), false);
+    assert.equal(guard.hasAny(), true);
+  });
+}
+
 test('a failed install is left unqueued', async () => {
   const { queue, events, fire } = harness({
     install: async () => {
@@ -209,6 +275,7 @@ test('countdown copy exists in every locale and the window escapes its text', ()
     assert.match(html, /<title>[^<]+<\/title>/);
     if (locale !== 'en') assert.doesNotMatch(html, /<title>Install update<\/title>/);
     assert.match(html, /<p id="countdown">[^<]*30[^<]*<\/p>/);
+    assert.match(html, /idle-update\.invalid\/now/);
   }
   const html = idleUpdateWindowHtml({ locale: 'en', seconds: 1 });
   assert.match(html, /Installing in 1 second/);

@@ -9,7 +9,7 @@ import { runSessionListNetworkTask } from "@/lib/background-network"
 import { isWindowedChildSession } from "@/lib/windowedChildSession"
 import { traitsOf } from "@/lib/locations/traits"
 import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointChanged } from "@/lib/runtime-switch"
-import { listGlobalSessionPages } from "@/stores/globalSessions"
+import { FULL_PAGE_SIZE, listChildPages, readChildTree, readFresh } from "./session-child-reads"
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
 import { areChildSessionsWindowed, isChildSessionsWindowDecided, subscribeChildSessionsWindowDecision } from "@/stores/childSessionsWindow"
 import { readGlobalSessionLineage } from "@/stores/sessionLineage"
@@ -23,14 +23,12 @@ import { setSessionLineageLoaders } from "./session-lineage-loader"
 import { ChildLinkMap } from "./session-child-links"
 import { readChildLinks } from "./session-child-index"
 import { createLoadRetry } from "./session-load-retry"
+import { acquireChildWindowHold, whileChildWindowHeld } from "./session-children-hold"
 import { collectDirectSubtree } from "./session-children-fallback"
 import { hasKnownCost } from "@/components/chat/work-status/subagentCost"
 
 const LINK_RETRY_MS = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000]
-const CHILD_PAGE_SIZE = 200
-const FULL_PAGE_SIZE = 500
 const MAX_DEPTH = 32
-const BY_ID_READ_LIMIT = 40
 const LINEAGE_ROUNDS = 8
 const GAP_RETRIES = 3
 
@@ -41,6 +39,7 @@ type WindowState = {
   retryAttempt: number
   cancelRetry: (() => void) | null
   loading: Map<string, Promise<boolean>>
+  openLoad?: { id: string; gap: number; promise: Promise<boolean> }
   recordsLoading: Map<string, Promise<Session | null>>
   probing: Set<string>
   probeRejected: Set<string>
@@ -181,6 +180,23 @@ function loadSessionChildLinks(): Promise<boolean> {
 
 export const getIndexedParentId = (sessionId: string): string | null => current().links.parentOf(sessionId)
 
+export const getIndexedChildDirectory = (sessionId: string): string | null => {
+  const link = current().links.get(sessionId)
+  return link && !link.archived ? link.directory ?? null : null
+}
+
+export const onceChildLinksLoad = (listener: () => void): (() => void) | null => {
+  if (!areChildSessionsWindowed()) return null
+  const target = current()
+  if (target.links.ready && !target.linksStale) return null
+  const stop = subscribeChildLinks(() => {
+    if (state === target && (!target.links.ready || target.linksStale)) return
+    stop()
+    if (state === target) listener()
+  })
+  return stop
+}
+
 export const isChildPlacementPending = (): boolean => !current().links.ready && state.retryAttempt <= LINK_RETRY_MS.length && (!isChildSessionsWindowDecided() || areChildSessionsWindowed())
 
 const getIndexedChildIds = (parentId: string): readonly string[] => current().links.childrenOf(parentId)
@@ -238,11 +254,6 @@ export function noteSessionChildEvent(event: SyncEvent): void {
   notifyChildLinksChanged()
 }
 
-const listChildPages = (options: { parentID?: string; pageSize: number }) => listGlobalSessionPages(
-  (page) => opencodeClient.listSessionsPage(page),
-  options,
-)
-
 const readWindowChildRecord = (target: WindowState, id: string, isCurrent: () => boolean): Promise<Session | null> => {
   const key = `${target.gap}:${id}`
   const pending = target.recordsLoading.get(key)
@@ -274,19 +285,6 @@ const readRecords = async (target: WindowState, ids: readonly string[], isCurren
     records.push(record)
   }
   return records
-}
-
-const readListedRecords = async (target: WindowState, ids: readonly string[], isCurrent: () => boolean, startedAt: number): Promise<Session[] | null> => {
-  const listed = await listChildPages({ pageSize: FULL_PAGE_SIZE }).catch(() => null)
-  if (!listed || !isCurrent()) return null
-  const wanted = new Set(ids)
-  const records = listed.filter((session) => wanted.has(session.id))
-  const found = new Set(records.map((session) => session.id))
-  const unresolved = ids.filter((id) => !found.has(id) && getIndexedParentId(id) !== null)
-  if (unresolved.length === 0) return records
-  if (unresolved.length > BY_ID_READ_LIMIT) return null
-  const checked = await readRecords(target, unresolved, isCurrent, startedAt)
-  return checked ? [...records, ...checked] : null
 }
 
 type Reader = { target: WindowState; isCurrent: () => boolean; startedAt: number; gap: number; keep: boolean; refresh?: boolean }
@@ -335,17 +333,6 @@ const publishOnce = (reader: Reader, records: readonly Session[]): string[] => {
   return stale
 }
 
-const readFresh = async (ids: readonly string[], isCurrent: () => boolean, gone: string[] = []): Promise<Session[] | null> => {
-  const records: Session[] = []
-  for (const id of ids) {
-    const record = await runSessionListNetworkTask(() => opencodeClient.getSessionUnscoped(id)).then((found) => found ?? null, (error) => (isOpencodeNotFound(error) ? "gone" as const : null))
-    if (!isCurrent() || record === null) return null
-    if (record === "gone") gone.push(id)
-    else records.push(record)
-  }
-  return records
-}
-
 const publish = async (reader: Reader, records: readonly Session[]): Promise<boolean> => {
   const stale = publishOnce(reader, records)
   if (stale.length === 0) return reader.isCurrent()
@@ -365,61 +352,50 @@ const publish = async (reader: Reader, records: readonly Session[]): Promise<boo
   return publishOnce(again, reread).length === 0 && again.isCurrent()
 }
 
-const loadChildrenOf = async (target: WindowState, parentId: string, keep: boolean): Promise<boolean> => {
-  const reader = startReading(target, keep)
-  const missing = getIndexedChildIds(parentId).filter((id) => !isLoaded(id))
-  if (missing.length === 0) return true
-  const listed = await listChildPages({ parentID: parentId, pageSize: CHILD_PAGE_SIZE }).catch(() => null)
-  if (!listed || !reader.isCurrent()) return false
-  const children = listed.filter((session) => session.parentID === parentId)
-  const found = new Set(children.map((session) => session.id))
-  const unlisted = missing.filter((id) => !found.has(id))
-  const linked = unlisted.length > BY_ID_READ_LIMIT
-    ? await readListedRecords(target, unlisted, reader.isCurrent, reader.startedAt)
-    : await readRecords(target, unlisted, reader.isCurrent, reader.startedAt)
-  if (!linked || !(await publish(reader, [...children, ...linked]))) return false
-  return getIndexedChildIds(parentId).every(isLoaded)
+const loadChildrenOf = async (reader: Reader, parents: string[]): Promise<boolean> => {
+  const { target, isCurrent, startedAt } = reader
+  const records = await readChildTree(parents, target.links, isLoaded, isCurrent, (ids) => readRecords(target, ids, isCurrent, startedAt))
+  if (!records || !(await publish(reader, records))) return false
+  return parents.every((id) => target.links.childrenOf(id).every(isLoaded))
 }
 
 const ensureParent = (target: WindowState, parentId: string, keep = false): Promise<boolean> => {
   const pending = target.loading.get(parentId)
   if (pending) return pending
-  const load = loadChildrenOf(target, parentId, keep).finally(() => { target.loading.delete(parentId) })
+  const load = loadChildrenOf(startReading(target, keep), [parentId]).finally(() => { target.loading.delete(parentId) })
   target.loading.set(parentId, load)
   return load
 }
 
-const loadSubtreesDirectly = async (target: WindowState, parentIds: Iterable<string>, keep: boolean): Promise<boolean> => {
-  const reader = { ...startReading(target, keep), refresh: true }
+const loadSubtreesDirectly = async (target: WindowState, parentIds: Iterable<string>): Promise<boolean> => {
+  const reader = { ...startReading(target, true), refresh: true }
   const listed = await listChildPages({ pageSize: FULL_PAGE_SIZE }).catch(() => null)
   if (!listed || !reader.isCurrent()) return false
   const collected = collectDirectSubtree(listed, parentIds, heldSession, MAX_DEPTH)
   if (!collected) return false
   if (collected.toPublish.length > 0 && !(await publish(reader, collected.toPublish))) return false
-  if (keep) for (const child of collected.descendants) target.windowLoaded.delete(child.id)
+  for (const child of collected.descendants) target.windowLoaded.delete(child.id)
   return reader.isCurrent()
 }
 
-const loadSubtrees = async (parentIds: Iterable<string>, keep: boolean): Promise<boolean> => {
+const ensureChildrenLoaded = async (parentIds: Iterable<string>): Promise<boolean> => {
   if (!areChildSessionsWindowed()) return true
   const target = current()
-  if ((!target.links.ready || (keep && target.linksStale)) && !(await loadSessionChildLinks())) {
-    return keep ? loadSubtreesDirectly(target, parentIds, keep) : false
+  if ((!target.links.ready || target.linksStale) && !(await loadSessionChildLinks())) {
+    return loadSubtreesDirectly(target, parentIds)
   }
   const gap = target.gap
   let level = [...new Set(parentIds)]
   for (let depth = 0; level.length > 0; depth += 1) {
     if (depth >= MAX_DEPTH) return false
     const parents = level.filter((id) => getIndexedChildIds(id).length > 0)
-    const results = await Promise.all(parents.map((id) => ensureParent(target, id, keep)))
+    const results = await Promise.all(parents.map((id) => ensureParent(target, id, true)))
     if (state !== target || results.includes(false)) return false
     level = parents.flatMap((id) => getIndexedChildIds(id))
-    if (keep) for (const id of level) target.windowLoaded.delete(id)
+    for (const id of level) target.windowLoaded.delete(id)
   }
-  return !keep || target.gap === gap
+  return target.gap === gap
 }
-
-const ensureChildrenLoaded = (parentIds: Iterable<string>): Promise<boolean> => loadSubtrees(parentIds, true)
 
 const reconcileHeldParents = async (target: WindowState): Promise<boolean> => {
   const mismatched: string[] = []
@@ -545,6 +521,27 @@ const subtreeOf = (rootId: string): Set<string> => {
   return ids
 }
 
+const loadOpenTree = async (target: WindowState, id: string): Promise<boolean> => {
+  if (!target.links.ready && !(await loadSessionChildLinks())) return false
+  const selected = () => state === target && useSessionUIStore.getState().currentSessionId === id
+  if (!selected()) return false
+  const pending = target.openLoad
+  if (pending?.id === id && pending.gap === target.gap) return pending.promise
+  const reader = startReading(target, false)
+  const currentRead = () => reader.isCurrent() && selected() && target.openLoad?.promise === promise
+  const promise: Promise<boolean> = Promise.resolve().then(async () => {
+    if (!currentRead()) return false
+    const parents = [id, ...subtreeOf(id)].filter((key) => target.links.childrenOf(key).length > 0)
+    if (!parents.length) return true
+    if (!(await loadChildrenOf({ ...reader, isCurrent: currentRead }, parents))) return false
+    return [...subtreeOf(id)].every(isLoaded)
+  }).finally(() => {
+    if (target.openLoad?.promise === promise) target.openLoad = undefined
+  })
+  target.openLoad = { id, gap: target.gap, promise }
+  return promise
+}
+
 const liveSessionIds = (): string[] => [
   ...useGlobalSessionStatusStore.getState().activeSessionIds,
   ...useGlobalBlockingRequestsStore.getState().bySession.keys(),
@@ -596,14 +593,8 @@ const loadHeldChildren = async (target: WindowState, accepts: (session: Session)
 const holdChildren = async (accepts: (session: Session) => boolean): Promise<(() => void) | null> => {
   if (!areChildSessionsWindowed()) return () => {}
   const target = current()
-  target.holds += 1
-  let released = false
-  const release = () => {
-    if (released) return
-    released = true
-    target.holds -= 1
-    releaseUnneededChildren(target)
-  }
+  const drop = acquireChildWindowHold(target)
+  const release = () => { if (drop()) releaseUnneededChildren(target) }
   for (let attempt = 0; attempt < GAP_RETRIES; attempt += 1) {
     const gap = target.gap
     if (await loadHeldChildren(target, accepts)) return release
@@ -707,7 +698,7 @@ async function readDirectoryWindowChildren(
   })
   const [activeReady] = await Promise.all([
     holdWithAncestors(openId ? [...activeChildren, openId] : activeChildren),
-    openId ? loadSubtrees([openId], false) : Promise.resolve(true),
+    openId ? loadOpenTree(target, openId) : Promise.resolve(true),
   ])
   if (!isCurrent() || state !== target || target.gap !== gap || !activeReady) {
     throw new Error("Session child records unavailable (503)")
@@ -743,7 +734,7 @@ const loadOpenSession = (sessionId: string | null) => {
   const target = current()
   void holdWithAncestors([sessionId])
   openSessionLoad.start(
-    () => loadSubtrees([sessionId], false),
+    () => loadOpenTree(target, sessionId),
     () => state === target && target.links.ready && useSessionUIStore.getState().currentSessionId === sessionId,
   )
 }
@@ -796,5 +787,5 @@ setSessionParentResolver((sessionId) => useGlobalSessionsStore.getState().entity
 setSessionLineageLoaders({
   children: ensureChildrenLoaded,
   lineage: ensureLineageLoaded,
-  directoryChildren: readDirectoryWindowChildren,
+  directoryChildren: (directory, activeIds) => whileChildWindowHeld(current(), () => readDirectoryWindowChildren(directory, activeIds)),
 })

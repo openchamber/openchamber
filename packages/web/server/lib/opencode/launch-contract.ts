@@ -29,6 +29,7 @@ export interface ManagedOpenCodeLaunch {
   args: string[];
   cwd: string;
   env: ProcessEnvironment;
+  wrapperType?: string | null;
 }
 
 export function describeOpenCodeLaunch(

@@ -209,7 +209,7 @@ jobs:
     # Match the production release workflow. windows-latest currently resolves
     # to a runner with Visual Studio 18, which this Electron/node-gyp stack does
     # not detect correctly.
-    runs-on: windows-2022
+    runs-on: windows-2025
     strategy:
       fail-fast: false
       matrix:
@@ -354,6 +354,46 @@ jobs:
           & $app.FullName packages/electron/scripts/smoke-packaged-speech.mjs (Join-Path $app.DirectoryName 'resources') "$env:RUNNER_TEMP\speech-models" '${{ matrix.arch }}' 2>&1 | Out-Host
           if ($LASTEXITCODE -ne 0) { throw "Speech smoke failed with exit code $LASTEXITCODE" }
 
+  smoke-windows-update-interruption:
+    needs: build-windows-electron
+    name: Interrupt a Windows update (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025
+          - arch: arm64
+            runner: windows-11-arm
+    steps:
+      - name: Checkout selected ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.repository || github.repository }}
+          ref: ${{ inputs.ref || github.ref }}
+          sparse-checkout: packages/electron/scripts
+
+      - name: Download the new installer
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: desktop-release-smoke-windows-${{ matrix.arch }}
+          path: new
+
+      - name: Update from the latest release, interrupted at many moments
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo openchamber/openchamber --pattern '*-win-${{ matrix.arch }}.exe' --dir old
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $old = (Get-ChildItem old -Filter '*.exe').FullName
+          $new = (Get-ChildItem new -Filter '*.exe').FullName
+          node packages/electron/scripts/windows-update-interruption.mjs --old $old --new $new --dir "$env:LOCALAPPDATA\Programs\@openchamberelectron" --report report.md
+          $code = $LASTEXITCODE
+          if (Test-Path report.md) { Get-Content report.md >> $env:GITHUB_STEP_SUMMARY }
+          exit $code
+
   check-windows-signing-source:
     if: ${{ inputs.build_windows && inputs.sign_windows }}
     name: Check what Windows signing builds
@@ -440,8 +480,10 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Install rpmbuild for the .rpm package
-        run: sudo apt-get update && sudo apt-get install -y rpm
+      - name: Install rpmbuild and Electron test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm xvfb xauth libgtk-3-0t64 libnss3 libasound2t64 libgbm1 libxss1
 
       - name: Get build versions
         id: versions

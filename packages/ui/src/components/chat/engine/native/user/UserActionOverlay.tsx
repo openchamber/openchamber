@@ -67,7 +67,7 @@ export function UserActionOverlay({ anchor, sheet, title, timestamp, actions, cl
             const focusInMenu = active === document.body || Boolean(menuId && document.getElementById(menuId)?.contains(active));
             close(details.reason !== 'focus-out' && (details.reason !== 'outside-press' || focusInMenu));
         }}>
-            <DropdownMenuContent anchor={anchor} align="end" aria-labelledby={anchor.id} finalFocus={false}
+            <DropdownMenuContent anchor={anchor} align="end" aria-labelledby={anchor.id || undefined} aria-label={anchor.id ? undefined : title} finalFocus={false}
                 ref={focusInitialItem}
                 id={menuId}
                 onKeyDownCapture={(event) => {

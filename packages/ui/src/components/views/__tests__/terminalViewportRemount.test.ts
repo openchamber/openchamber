@@ -37,7 +37,7 @@ const createSurface: TerminalSurfaceFactory = async () => {
         setFont: async () => { fontUpdates += 1; },
         setVisible: () => {}, fit: () => true, refresh: () => {}, focus: () => {},
         getSelection: () => '', pasteFromClipboard: async () => {}, getSelectionPosition: () => null,
-        scrollLines: () => {}, selectWordAt: () => false, extendSelectionTo: () => {},
+        scrollLines: () => {}, selectWordAt: () => false, extendSelectionTo: () => {}, linkAt: () => null,
         dispose: () => { disposals += 1; },
     };
 };

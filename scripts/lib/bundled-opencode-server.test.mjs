@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { devOpenCodeEnv, ensureBundledOpenCodeServer } from './bundled-opencode-server.mjs';
+import { bundledOpenCodeSourceFingerprint, devOpenCodeEnv, ensureBundledOpenCodeServer, isBundledOpenCodeServerCurrent } from './bundled-opencode-server.mjs';
 
 test('a CLI the caller names wins and nothing is prepared', () => {
   let prepared = 0;
@@ -29,6 +29,32 @@ test('a failed preparation stops at once and says what to run', () => {
       () => ensureBundledOpenCodeServer(root),
       /Could not prepare the bundled OpenCode server 2\.3\.0 \(.*ENOTFOUND registry\.npmjs\.org.*\).*prepare:opencode-server.*OPENCODE_BINARY/s,
     );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a same-version bundle is stale when its OpenChamber build recipe changed', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-bundle-revision-'));
+  try {
+    const electron = path.join(root, 'packages', 'electron');
+    const web = path.join(root, 'packages', 'web');
+    const artifact = path.join(electron, 'resources', 'opencode-server');
+    fs.mkdirSync(path.join(artifact, 'assets'), { recursive: true });
+    for (const dir of [electron, web]) {
+      fs.mkdirSync(path.join(dir, 'scripts'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'scripts', 'prepare-opencode-server.mjs'), '// original recipe');
+    }
+    fs.writeFileSync(path.join(electron, 'package.json'), JSON.stringify({ devDependencies: { '@opencode/server': '2.5.1' } }));
+    fs.writeFileSync(path.join(artifact, 'serve.mjs'), '');
+    const manifestPath = path.join(artifact, 'assets', 'manifest.json');
+    const manifest = { version: '2.5.1', platform: process.platform, arch: process.arch };
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+    assert.equal(isBundledOpenCodeServerCurrent(root), false);
+    fs.writeFileSync(manifestPath, JSON.stringify({ ...manifest, sourceFingerprint: bundledOpenCodeSourceFingerprint(root) }));
+    assert.equal(ensureBundledOpenCodeServer(root), artifact);
+    fs.writeFileSync(path.join(web, 'scripts', 'prepare-opencode-server.mjs'), '// patched recipe');
+    assert.equal(isBundledOpenCodeServerCurrent(root), false);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

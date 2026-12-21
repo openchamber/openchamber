@@ -2,7 +2,6 @@ export {
   actionsSchema,
   commandsSchema,
   guestLinksSchema,
-  guestProviderLogosSchema,
   openChamberManifestSchema,
   PACKAGE_VERSION_PATTERN,
   packageManifestSchema,
@@ -11,6 +10,9 @@ export {
   sourceControlServiceLoginSchema,
 } from './parse.ts';
 export type { ManifestDocument } from './parse.ts';
+export { guestSettingsSectionsSchema } from './settings-schemas.ts';
+export { guestProviderLogosSchema, guestIconPackSchema, guestIconPacksSchema, ICON_PNG_HEADER_BYTES, isIconPngHeader } from './icon-schemas.ts';
+export { guestBlockArgNamesSchema } from './block-contribution-schema.ts';
 export { guestToolCardSchema, guestToolInputCodeSchema, guestToolsSchema } from './tool-presentation-schemas.ts';
 export { guestStorageRequestSchema, guestStorageResultSchema, guestWorkspaceSnapshotSchema, guestProjectIconSchema } from './workspace-schemas.ts';
 export { guestStatusControlsSchema, guestStatusControlEventSchema } from './status-control-schemas.ts';

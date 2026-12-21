@@ -456,6 +456,61 @@ describe('useGitStore', () => {
     expect(useGitStore.getState().getDirectoryState('/repo')?.status?.current).toBe('feature');
   });
 
+  test('the newest visible status read ends the loading state when it settles, also when a silent read outdates its answer', async () => {
+    setDirectoryStatus(createStatus());
+    const requests: Deferred<GitStatus>[] = [];
+    const git = createGitApi(() => {
+      const request = createDeferred<GitStatus>();
+      requests.push(request);
+      return request.promise;
+    });
+    const directory = () => useGitStore.getState().getDirectoryState('/repo');
+
+    const older = useGitStore.getState().fetchStatus('/repo', git, { force: true });
+    const newer = useGitStore.getState().fetchStatus('/repo', git, { force: true });
+    const silent = useGitStore.getState().fetchStatus('/repo', git, { silent: true, throwOnError: true, force: true });
+    await Promise.resolve();
+    expect(requests).toHaveLength(3);
+    expect(directory()?.isLoadingStatus).toBe(true);
+
+    // An older visible read leaves the loading state of the newer one alone.
+    requests[0].resolve(createStatus());
+    await older;
+    expect(directory()?.isLoadingStatus).toBe(true);
+
+    // A silent read publishes its answer but never takes the loading state.
+    requests[2].resolve({ ...createStatus(), current: 'feature' });
+    await silent;
+    expect(directory()?.status?.current).toBe('feature');
+    expect(directory()?.isLoadingStatus).toBe(true);
+
+    requests[1].resolve(createStatus());
+    await newer;
+    expect(directory()?.status?.current).toBe('feature');
+    expect(directory()?.isLoadingStatus).toBe(false);
+  });
+
+  test('a silent read that finds no repository leaves the loading state to the visible read still out', async () => {
+    useGitStore.setState({ directories: new Map([['/repo', { ...createDirectoryState(createStatus()), isGitRepo: null }]]), activeDirectory: '/repo' });
+    const probes: Deferred<boolean>[] = [];
+    const git: GitAPI = { ...createGitApi(async () => createStatus()), checkIsGitRepository: () => {
+      const probe = createDeferred<boolean>();
+      probes.push(probe);
+      return probe.promise;
+    } };
+    const directory = () => useGitStore.getState().getDirectoryState('/repo');
+
+    const visible = useGitStore.getState().fetchStatus('/repo', git, { force: true });
+    const silent = useGitStore.getState().fetchStatus('/repo', git, { silent: true, force: true });
+    probes[1].resolve(false);
+    await silent;
+    expect(directory()).toMatchObject({ isGitRepo: false, isLoadingStatus: true });
+
+    probes[0].resolve(false);
+    await visible;
+    expect(directory()).toMatchObject({ isGitRepo: false, isLoadingStatus: false });
+  });
+
   test('fetchAll({ force: true }) forces a fresh status fetch past the in-flight dedup', async () => {
     setDirectoryStatus(createStatus());
     const requests: Deferred<GitStatus>[] = [];
@@ -532,6 +587,33 @@ describe('useGitStore', () => {
       expect(useGitStore.getState().getDirectoryState('/repo')?.status?.files).toEqual([]);
     } finally {
       console.error = originalConsoleError;
+    }
+  });
+
+  for (const starter of ['asked for errors', 'did not']) test(`a failed status read two callers share rejects only in the one that asked for errors, when the caller that started it ${starter}`, async () => {
+    setDirectoryStatus(createStatus());
+    const request = createDeferred<GitStatus>();
+    let statusCalls = 0;
+    const git = createGitApi(() => {
+      statusCalls += 1;
+      return request.promise;
+    });
+    const logged = spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const asks = {
+        strict: () => useGitStore.getState().fetchStatus('/repo', git, { silent: true, throwOnError: true }),
+        background: () => useGitStore.getState().ensureAll('/repo', git),
+      };
+      const order = starter === 'asked for errors' ? (['strict', 'background'] as const) : (['background', 'strict'] as const);
+      const settled = Promise.allSettled(order.map((name) => asks[name]()));
+      request.reject(new Error('offline'));
+      const results = new Map((await settled).map((result, index) => [order[index], result.status]));
+
+      expect(statusCalls).toBe(1);
+      expect(results.get('strict')).toBe('rejected');
+      expect(results.get('background')).toBe('fulfilled');
+    } finally {
+      logged.mockRestore();
     }
   });
 
@@ -757,19 +839,19 @@ describe('useGitStore', () => {
     expect(useGitStore.getState().isAskingRemotes('/repo')).toBe(false);
   });
 
-  test('optimistically stages modified files and preserves untouched file references', () => {
-    const target = { path: 'src/index.ts', index: ' ', working_dir: 'M' };
-    const untouched = { path: 'README.md', index: ' ', working_dir: 'M' };
+  test('optimistically stages the named file, not its twin without the trailing space, and preserves untouched file references', () => {
+    const target = { path: 'note ', index: ' ', working_dir: 'M' };
+    const untouched = { path: 'note', index: ' ', working_dir: 'M' };
     const initialStatus = createStatus(undefined, [target, untouched]);
     setDirectoryStatus(initialStatus);
 
-    const previousStatus = useGitStore.getState().moveStatusPathsOptimistically('/repo', ['src/index.ts'], 'stage');
+    const previousStatus = useGitStore.getState().moveStatusPathsOptimistically('/repo', ['note '], 'stage');
     const status = useGitStore.getState().getDirectoryState('/repo')?.status;
     const state = useGitStore.getState().getDirectoryState('/repo');
 
     expect(previousStatus).toBe(initialStatus);
     expect(status?.files).toEqual([
-      { path: 'src/index.ts', index: 'M', working_dir: ' ' },
+      { path: 'note ', index: 'M', working_dir: ' ' },
       untouched,
     ]);
     expect(status?.files[1]).toBe(untouched);

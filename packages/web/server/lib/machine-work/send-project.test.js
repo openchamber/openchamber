@@ -1,12 +1,13 @@
-import { execFileSync } from 'node:child_process';
+import childProcess, { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { prepareCheckout } from './intake.js';
-import { listCarryCandidates, originOf } from './send-project.js';
+import { listCarryCandidates, originOf, readCarriedFiles } from './send-project.js';
 import { routeCarriesSecrets } from '../nodes/route-privacy.js';
 
 const roots = [];
@@ -42,6 +43,56 @@ describe('sending a project that git cannot carry', () => {
     const folder = await tempDir();
     git(folder, ['init', '-q']);
     expect(await originOf(folder)).toBeNull();
+  });
+
+  it('carries an ignored file whose name, read as a pattern, matches a tracked one, and refuses the tracked one', async () => {
+    const folder = await tempDir();
+    git(folder, ['init', '-q']);
+    await fs.writeFile(path.join(folder, '.gitignore'), '*.env\n');
+    await fs.writeFile(path.join(folder, 'secrets1.env'), 'TOKEN=tracked\n');
+    await fs.writeFile(path.join(folder, 'secrets[1].env'), 'TOKEN=local\n');
+    git(folder, ['add', '-f', '.gitignore', 'secrets1.env']);
+    expect(await readCarriedFiles(folder, ['secrets[1].env'])).toMatchObject([{ path: 'secrets[1].env', content: Buffer.from('TOKEN=local\n').toString('base64') }]);
+    await expect(readCarriedFiles(folder, ['secrets1.env'])).rejects.toMatchObject({ code: 'file_not_ignored' });
+  });
+
+  it('gives up on a picked file whose index copy stalls within its time limit, and carries it on a retry once the copy can run', async () => {
+    const folder = await tempDir();
+    git(folder, ['init', '-q']);
+    await fs.mkdir(path.join(folder, 'out/hidden'), { recursive: true });
+    await fs.writeFile(path.join(folder, 'out/.gitignore'), 'hidden/\n');
+    await fs.writeFile(path.join(folder, 'out/hidden/file1.env'), 'TOKEN=tracked\n');
+    git(folder, ['add', '-f', 'out']);
+    git(folder, ['commit', '-qm', 'Init']);
+    git(folder, ['sparse-checkout', 'set', '--no-cone', '/*', '!/out/']);
+    await fs.mkdir(path.join(folder, 'out/hidden'), { recursive: true });
+    await fs.writeFile(path.join(folder, 'out/hidden/file[1].env'), 'TOKEN=local\n');
+    const realSpawn = childProcess.spawn;
+    const spawned = vi.spyOn(childProcess, 'spawn').mockImplementation((file, args, options) => realSpawn(file, args.map((arg) => (
+      arg.includes('copyFile(process.argv') ? arg.replace(/require\('fs'\)\.copyFile[\s\S]*$/, 'setInterval(() => {}, 1000);') : arg
+    )), options));
+    syncBuiltinESMExports();
+    try {
+      const started = Date.now();
+      await expect(readCarriedFiles(folder, ['out/hidden/file[1].env'])).rejects.toMatchObject({ code: 'file_not_ignored' });
+      expect(Date.now() - started).toBeLessThan(5_000);
+    } finally {
+      spawned.mockRestore();
+      syncBuiltinESMExports();
+    }
+    expect(await readCarriedFiles(folder, ['out/hidden/file[1].env'])).toMatchObject([{ path: 'out/hidden/file[1].env', content: Buffer.from('TOKEN=local\n').toString('base64') }]);
+  });
+
+  it.runIf(process.platform !== 'win32')('neither offers nor sends a name with a backslash for the folder file it reads like', async () => {
+    const folder = await tempDir();
+    git(folder, ['init', '-q']);
+    await fs.writeFile(path.join(folder, '.gitignore'), '*.env\n');
+    await fs.mkdir(path.join(folder, 'a'));
+    await fs.writeFile(path.join(folder, 'a\\b.env'), 'TOKEN=backslash\n');
+    await fs.writeFile(path.join(folder, 'a/b.env'), 'TOKEN=folder\n');
+    expect((await listCarryCandidates(folder)).files.map((file) => file.path)).toEqual(['a/b.env']);
+    await expect(readCarriedFiles(folder, ['a\\b.env'])).rejects.toMatchObject({ code: 'invalid_path' });
+    expect(await readCarriedFiles(folder, ['a/b.env'])).toMatchObject([{ path: 'a/b.env', content: Buffer.from('TOKEN=folder\n').toString('base64') }]);
   });
 });
 

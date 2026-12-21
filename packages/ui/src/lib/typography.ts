@@ -24,6 +24,20 @@ export function getTypographyVariable(key: SemanticTypographyKey): string {
   return `--text-${key.replace(/([A-Z])/g, '-$1').toLowerCase()}`;
 }
 
+export const DEFAULT_CHAT_LINE_HEIGHT = 100;
+export const MIN_CHAT_LINE_HEIGHT = 75;
+export const MAX_CHAT_LINE_HEIGHT = 150;
+
+export function clampChatLineHeight(percent: number): number {
+  return Math.max(MIN_CHAT_LINE_HEIGHT, Math.min(MAX_CHAT_LINE_HEIGHT, Math.round(percent)));
+}
+
+export function getChatLineHeightStyle(percent: number): Record<string, string> | undefined {
+  const clamped = clampChatLineHeight(percent);
+  if (clamped === DEFAULT_CHAT_LINE_HEIGHT) return undefined;
+  return { '--chat-line-height-scale': String(clamped / 100) };
+}
+
 export function getScaledTypographyStyle(
   percent: number,
   base: Record<SemanticTypographyKey, string> = SEMANTIC_TYPOGRAPHY,

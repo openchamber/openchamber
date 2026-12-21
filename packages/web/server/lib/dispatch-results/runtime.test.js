@@ -6,8 +6,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildDispatchResultMessage,
   createDispatchResultsRuntime,
-  readDispatchOutcome,
 } from './runtime.js';
+import { readDispatchOutcome } from './turns.js';
+import { createSessionReport } from '../openchamber-control/session-report.js';
+import { mergeMetadataPatch } from '../openchamber-sessions/session-metadata-store.js';
+import { createWatchRuntime } from '../watch/runtime.js';
 
 const temporaryDirectories = [];
 const runtimes = [];
@@ -77,7 +80,7 @@ const createOpenCode = () => {
     if (pathname === '/api/experimental/job') {
       return state.jobs === null ? json({ error: 'down' }, 503) : json({ data: state.jobs });
     }
-    if (pathname === '/api/session/active') return json({ data: state.active });
+    if (pathname === '/api/session/active') return state.activeFails ? json({ error: 'down' }, 503) : json({ data: state.active });
     const inbox = pathname.match(/^\/api\/session\/([^/]+)\/inbox$/);
     if (inbox) return json({ data: state.inbox[decodeURIComponent(inbox[1])] ?? [] });
     const shell = pathname.match(/^\/api\/shell\/([^/]+)$/);
@@ -259,6 +262,184 @@ describe('buildDispatchResultMessage', () => {
       .toContain('The session was stopped before it finished.\n\nIts last reply:\npartial');
     expect(buildDispatchResultMessage({ sessionId: 'ses_c', title: '', outcome: { state: 'completed', text: '', errorMessage: '' } }).text)
       .toContain('without a text reply');
+  });
+});
+
+describe('a lead whose reports are batched', () => {
+  const start = async (overrides = {}, watchOverrides = {}) => {
+    const dataDir = await makeDataDir();
+    const openCode = createOpenCode();
+    const sent = [];
+    let run;
+    const watch = createWatchRuntime({
+      now: () => 1_000, readTeam: (id) => run.runtime.readTeam(id),
+      dataDir, lead: { known: (id) => id === 'ses_parent', check: async (id) => id === 'ses_parent' },
+      send: async (batch) => { sent.push(batch); }, archiveState: async () => 'active', recordReport: () => {}, readUsage: async () => undefined, ...watchOverrides,
+    });
+    runtimes.push({ stop: watch.stop, flush: async () => {} });
+    run = await createRuntime({ dataDir, openCode, watchReports: watch.reports, now: () => 1_000, waitCheckMs: 10, waitGraceMs: 0, ...overrides });
+    const child = async (id, report) => {
+      openCode.state.sessions[id] = { id, metadata: { openchamber: { kind: 'operator-child', parentID: 'ses_parent', ...(report && { report: { ...report, at: 100, afterIdleId: '' } }) } } };
+      openCode.state.records[id] = [];
+      await run.runtime.register({ parentSessionId: 'ses_parent', sessionId: id, dispatchedAt: 10, afterIdleId: null });
+    };
+    const end = (id) => {
+      delete openCode.state.active[id];
+      openCode.state.records[id].push(assistant(`Answer of ${id}`, 20), idle('succeeded', 21));
+      run.emit({ type: 'session.status', properties: { sessionID: id, status: { type: 'idle' } } });
+    };
+    const reported = (count) => vi.waitFor(() => expect(watch.read('ses_parent', {}).events).toHaveLength(count));
+    return { ...run, openCode, sent, watch, child, end, reported };
+  };
+
+  it('gets the batch at once when the last session it runs stopped, and not while one still works', async () => {
+    const { openCode, sent, child, end, reported } = await start();
+    openCode.state.active.ses_two = { type: 'running' };
+    await child('ses_one');
+    await child('ses_two');
+    end('ses_one');
+    await reported(1);
+    await settle();
+    expect(sent).toEqual([]);
+    end('ses_two');
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].text).toMatch(/^Every agent this session runs has stopped\.\n/);
+    expect(sent[0].metadata.count).toBe(2);
+    expect(openCode.state.synthetic).toEqual([]);
+  });
+
+  it('gets the batch at once when the only session that has not stopped waits, and names who waits for what', async () => {
+    const { openCode, sent, child, end, reported } = await start();
+    openCode.state.jobs = [{ id: 'sh_build', kind: 'shell', sessionID: 'ses_two', status: 'running', command: 'make', time: { started: 1 } }];
+    await child('ses_one');
+    await child('ses_two', { state: 'waiting', summary: 'Building', waitingFor: 'make', minutes: 20 });
+    openCode.state.active.ses_two = { type: 'running' };
+    end('ses_one');
+    end('ses_two');
+    await reported(2);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].metadata.count).toBe(1);
+    expect(sent[0].text).not.toContain('has stopped');
+    expect(sent[0].text.split('\n')[0]).toBe('No agent this session runs is working. Stopped: ses_one. Waiting: ses_two for make (0 min so far, first estimate 20 min).');
+  });
+
+  it('counts a session as waiting from its report, while its turn is still open', async () => {
+    const { openCode, sent, emit, child, end, reported } = await start();
+    openCode.state.active.ses_two = { type: 'running' };
+    await child('ses_one');
+    await child('ses_two');
+    openCode.state.unreported.add('ses_two');
+    end('ses_one');
+    await reported(1);
+    await settle();
+    expect(sent).toEqual([]);
+    const { metadata } = openCode.state.sessions.ses_two;
+    metadata.openchamber.report = { state: 'waiting', summary: 'Polling', waitingFor: 'the queue', minutes: 5, at: 900, afterIdleId: '' };
+    emit({ type: 'session.metadata.updated', properties: { sessionID: 'ses_two', metadata } });
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].text).toContain('Waiting: ses_two for the queue');
+  });
+
+  it('does not count a waiting report made before the newest prompt to that session', async () => {
+    const { openCode, sent, runtime, child, end, reported } = await start();
+    openCode.state.active.ses_two = { type: 'running' };
+    await child('ses_one');
+    await child('ses_two', { state: 'waiting', summary: 'Polling', waitingFor: 'the queue', minutes: 5 });
+    await vi.waitFor(() => expect(runtime.pending().find((entry) => entry.sessionId === 'ses_two').episode).toBeDefined());
+    await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_two', dispatchedAt: 200 });
+    end('ses_one');
+    await reported(1);
+    await settle();
+    expect(sent).toEqual([]);
+  });
+
+  it('gets the answer to its own message at once, past the batch, while the child goes on waiting', async () => {
+    const { openCode, sent, runtime, child, end, reported } = await start();
+    openCode.state.jobs = [{ id: 'sh_build', kind: 'shell', sessionID: 'ses_two', status: 'running', command: 'make', time: { started: 1 } }];
+    openCode.state.active.ses_one = { type: 'running' };
+    await child('ses_one');
+    await child('ses_two', { state: 'waiting', summary: 'Building', waitingFor: 'make', minutes: 20 });
+    end('ses_two');
+    await reported(1);
+    expect(openCode.state.synthetic).toEqual([]);
+    await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_two', dispatchedAt: 200, prompt: { id: 'msg_question1' } });
+    openCode.state.records.ses_two.push({ ...user(22), id: 'msg_question1' }, assistant('It builds the menu too', 23), idle('succeeded', 24));
+    await reported(2);
+    await vi.waitFor(() => expect(openCode.state.synthetic).toHaveLength(1));
+    expect(openCode.state.synthetic[0]).toMatchObject({ sessionID: 'ses_parent', resume: true });
+    expect(openCode.state.synthetic[0].text).toContain('It builds the menu too');
+
+    // An answer that comes with done does not join the batch either.
+    openCode.state.sessions.ses_two.metadata.openchamber.report = { state: 'done', summary: 'Built', at: 900, afterIdleId: 'msg_i24' };
+    await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_two', dispatchedAt: 300, prompt: { id: 'msg_question2' } });
+    openCode.state.records.ses_two.push({ ...user(25), id: 'msg_question2' }, assistant('Fixed as you said', 26), idle('succeeded', 27));
+    await vi.waitFor(() => expect(openCode.state.synthetic).toHaveLength(2));
+    expect(openCode.state.synthetic[1].text).toContain('Fixed as you said');
+    expect(sent).toEqual([]);
+  });
+
+  it('keeps the batch while a prompt lies in the inbox of a session that looks stopped', async () => {
+    const { openCode, sent, runtime, child, end, reported } = await start();
+    openCode.state.inbox.ses_one = [{ id: 'msg_next', type: 'user', payload: { text: 'And now this' }, delivery: 'queue' }];
+    await child('ses_one');
+    end('ses_one');
+    await reported(1);
+    await settle();
+    expect(sent).toEqual([]);
+    openCode.state.inbox.ses_one = [];
+    await runtime.flushWhenNobodyWorks('ses_parent');
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+  });
+
+  it('says who works at the moment the batch is delivered, not when it was released', async () => {
+    const gate = Promise.withResolvers();
+    const { openCode, sent, child, end, reported } = await start({}, { archiveState: () => gate.promise });
+    await child('ses_one');
+    await child('ses_two');
+    end('ses_one');
+    end('ses_two');
+    await reported(2);
+    await settle();
+    openCode.state.active.ses_two = { type: 'running' };
+    gate.resolve('active');
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].text.split('\n')[0]).toBe('Still working: ses_two. Stopped: ses_one.');
+  });
+
+  it('keeps a watch the lead set itself until every session stopped', async () => {
+    const { sent, watch, child, end, reported } = await start();
+    await watch.execute('ses_parent', 'watch.start', { mode: 'batch', minutes: 60 });
+    await child('ses_one');
+    await child('ses_two', { state: 'waiting', summary: 'Building', waitingFor: 'make', minutes: 20 });
+    end('ses_two');
+    end('ses_one');
+    await reported(2);
+    await settle();
+    expect(sent).toEqual([]);
+  });
+
+  it.each([
+    ['OpenCode cannot say what runs', (openCode) => { openCode.state.activeFails = true; }, async () => []],
+    ['a session on another machine still works', () => {}, async () => [{ sessionId: 'ses_far', machine: 'Linux', state: 'working' }]],
+    ['the sessions on other machines cannot be read', () => {}, async () => null],
+  ])('keeps the batch when %s', async (_, arrange, readRemoteTeam) => {
+    const { openCode, sent, runtime, watch, child, end, reported } = await start({ readRemoteTeam: (id) => readRemoteTeam(id) });
+    const accept = watch.reports.accept;
+    watch.reports.accept = async (...args) => {
+      const result = await accept(...args);
+      arrange(openCode);
+      return result;
+    };
+    await child('ses_one');
+    end('ses_one');
+    await reported(1);
+    await settle();
+    await runtime.flushWhenNobodyWorks('ses_parent');
+    expect(sent).toEqual([]);
+    openCode.state.activeFails = false;
+    readRemoteTeam = async () => [];
+    await runtime.flushWhenNobodyWorks('ses_parent');
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
   });
 });
 
@@ -925,9 +1106,8 @@ describe('dispatch results runtime', () => {
   describe('a child that states its status', () => {
     const job = { id: 'sh_dev', kind: 'shell', sessionID: 'ses_child', status: 'running', command: 'bun run dev', time: { started: 1 } };
     const waitingOnVerify = { state: 'waiting', summary: 'Verify is running', waitingFor: 'bun run verify', minutes: 20 };
-    const start = async ({ jobs = [job], ...overrides } = {}) => {
+    const start = async ({ jobs = [job], openCode = createOpenCode(), ...overrides } = {}) => {
       let clock = 1_000;
-      const openCode = createOpenCode();
       const child = openCode.state.sessions.ses_child;
       child.metadata = { openchamber: { kind: 'operator-child', parentID: 'ses_parent' } };
       openCode.state.unreported.add('ses_child');
@@ -950,8 +1130,460 @@ describe('dispatch results runtime', () => {
       };
       const sentTo = (sessionID) => openCode.state.synthetic.filter((message) => message.sessionID === sessionID);
       const reaches = (sessionID, count) => vi.waitFor(() => expect(sentTo(sessionID)).toHaveLength(count));
-      return { ...run, openCode, end, reportNow, sentTo, reaches, pass: (ms) => { clock += ms; } };
+      // The report tool itself, called inside a turn, with the event OpenCode sends for the metadata it writes.
+      const tool = createSessionReport({
+        now: () => clock,
+        readSession: async () => child,
+        readLastIdleId: async () => openCode.state.records.ses_child.filter((record) => record.type === 'idle').at(-1)?.id ?? null,
+        updateSessionMetadata: async (_id, update) => {
+          child.metadata = mergeMetadataPatch(child.metadata, update(child.metadata));
+          return { changed: true };
+        },
+      });
+      const say = async (report) => {
+        await tool.report(report, 'ses_child');
+        run.emit({ type: 'session.metadata.updated', properties: { sessionID: 'ses_child', metadata: child.metadata } });
+      };
+      const open = () => {
+        openCode.state.active.ses_child = { type: 'running' };
+        run.emit({ type: 'session.status', properties: { sessionID: 'ses_child', status: { type: 'busy' } } });
+      };
+      const close = (text, outcome = 'succeeded') => {
+        delete openCode.state.active.ses_child;
+        clock += 1;
+        openCode.state.records.ses_child.push(assistant(text, clock), idle(outcome, clock));
+        run.emit({ type: 'session.status', properties: { sessionID: 'ses_child', status: { type: 'idle' } } });
+      };
+      return { ...run, openCode, end, reportNow, say, open, close, sentTo, reaches, pass: (ms) => { clock += ms; } };
     };
+
+    describe('a wait that goes on', () => {
+      const MINUTE = 60_000;
+      const stuck = (minutes) => ({ state: 'waiting', summary: 'The request is still out', waitingFor: 'the stuck request', minutes });
+      const asks = { state: 'needs-decision', summary: 'It does not answer', question: 'Keep waiting?' };
+
+      it('tells the parent and the child at twice the first estimate while the turn that reported it is still open', async () => {
+        const { open, say, close, pass, sentTo, reaches, emit, runtime } = await start();
+        open();
+        await say(stuck(3));
+        await settle();
+        pass(3 * MINUTE);
+        await say(stuck(5));
+        // Steps of the open turn do not put the check off.
+        for (let step = 0; step < 5; step += 1) emit({ type: 'session.status', properties: { sessionID: 'ses_child', status: { type: 'busy' } } });
+        pass(2 * MINUTE);
+        await settle();
+        expect(sentTo('ses_parent')).toEqual([]);
+        pass(MINUTE);
+        await reaches('ses_parent', 1);
+        await reaches('ses_child', 1);
+        expect(sentTo('ses_parent')[0]).toMatchObject({ resume: true, metadata: { status: 'waiting', wakesLead: true, wait: { first: 3, reports: 2, minutes: 5 } } });
+        expect(sentTo('ses_parent')[0].text).toContain('Waiting 6 min so far over 2 waiting reports; its first estimate was 3 min.');
+        expect(sentTo('ses_child')[0]).toMatchObject({ resume: true, delivery: 'steer', metadata: { source: 'openchamber-check-in', reason: 'overdue' } });
+        expect(sentTo('ses_child')[0].text).toContain('You first estimated 3 minutes for this wait (the stuck request); 6 minutes have passed over 2 waiting reports. Stop polling.');
+
+        // The turn itself still reaches the parent once it ends, as a quiet note, and nobody is told twice.
+        close('Still nothing');
+        await reaches('ses_parent', 2);
+        expect(sentTo('ses_parent')[1]).toMatchObject({ resume: false, metadata: { status: 'waiting' } });
+        await settle();
+        expect(sentTo('ses_child')).toHaveLength(1);
+        expect(sentTo('ses_parent')).toHaveLength(2);
+        expect(runtime.pending()).toHaveLength(1);
+      });
+
+      it('keeps its first report and first estimate across a question to the parent and the answer', async () => {
+        const { open, say, close, pass, sentTo, reaches } = await start();
+        open();
+        await say(stuck(3));
+        pass(5 * MINUTE);
+        await say(asks);
+        close('Asked');
+        await reaches('ses_parent', 1);
+        open();
+        pass(64 * MINUTE);
+        await settle();
+        expect(sentTo('ses_parent')).toHaveLength(1);
+        await say(stuck(12));
+        await reaches('ses_parent', 2);
+        expect(sentTo('ses_parent')[1]).toMatchObject({ resume: true, metadata: { wakesLead: true, wait: { first: 3 } } });
+        expect(sentTo('ses_parent')[1].text).toContain('Waiting 69 min so far over 2 waiting reports; its first estimate was 3 min.');
+        await reaches('ses_child', 1);
+
+        await say(asks);
+        close('Asked again');
+        await reaches('ses_parent', 3);
+        open();
+        await say(stuck(12));
+        close('Waiting again');
+        await reaches('ses_parent', 4);
+        expect(sentTo('ses_parent')[3].resume).toBe(false);
+        expect(sentTo('ses_parent')[3].text).toContain('over 3 waiting reports; its first estimate was 3 min.');
+        await settle();
+        expect(sentTo('ses_child')).toHaveLength(1);
+        expect(sentTo('ses_parent')).toHaveLength(4);
+      });
+
+      it('goes on after a turn that failed under it', async () => {
+        const { open, say, close, pass, sentTo, reaches } = await start();
+        open();
+        await say(stuck(3));
+        close('', 'failed');
+        await reaches('ses_parent', 1);
+        pass(10 * MINUTE);
+        open();
+        await say(stuck(3));
+        await reaches('ses_parent', 2);
+        expect(sentTo('ses_parent')[1].text).toContain('Waiting 10 min so far over 2 waiting reports; its first estimate was 3 min.');
+      });
+
+      it.each([
+        ['reports done', (say) => say({ state: 'done', summary: 'It answered' }), {}],
+        ['reports failed', (say) => say({ state: 'failed', summary: 'It refused' }), {}],
+        ['says with its next report that the wait is over', async () => {}, { waitOver: true }],
+      ])('ends once the child %s, and the next wait is measured on its own', async (_, finish, extra) => {
+        const { open, say, pass, sentTo, reaches } = await start();
+        open();
+        await say(stuck(3));
+        pass(5 * MINUTE);
+        await finish(say);
+        await say({ ...stuck(4), waitingFor: 'the build', ...extra });
+        pass(7 * MINUTE);
+        await settle();
+        expect(sentTo('ses_parent')).toEqual([]);
+        pass(MINUTE);
+        await reaches('ses_parent', 1);
+        expect(sentTo('ses_parent')[0].text).toContain('Waiting 8 min so far over 1 waiting report; its first estimate was 4 min.');
+      });
+
+      it('is told of in a later open turn only while what it waits on still runs', async () => {
+        const build = { kind: 'shell', id: 'sh_dev', label: 'bun run dev' };
+        const { openCode, end, open, pass, sentTo, reaches } = await start();
+        end({ ...waitingOnVerify, waitingOn: [build] }, 'Started it');
+        await reaches('ses_parent', 1);
+        open();
+        openCode.state.jobs = [];
+        pass(60 * MINUTE);
+        await settle();
+        expect(sentTo('ses_parent')).toHaveLength(1);
+        expect(sentTo('ses_child')).toEqual([]);
+        openCode.state.jobs = [job];
+        await reaches('ses_parent', 2);
+        await reaches('ses_child', 1);
+      });
+
+      it('is not told of in a later open turn when a wait bound to nothing has nothing left running', async () => {
+        const { openCode, end, open, pass, sentTo, reaches } = await start();
+        end(waitingOnVerify, 'Started it');
+        await reaches('ses_parent', 1);
+        open();
+        openCode.state.jobs = [];
+        pass(60 * MINUTE);
+        await settle();
+        expect(sentTo('ses_parent')).toHaveLength(1);
+        expect(sentTo('ses_child')).toEqual([]);
+        openCode.state.jobs = [job];
+        await reaches('ses_parent', 2);
+      });
+
+      it('is told of once across a restart and a refused delivery', async () => {
+        const { openCode, dataDir, runtime, open, say, pass, sentTo, reaches } = await start();
+        open();
+        await say(stuck(3));
+        await vi.waitFor(() => expect(runtime.pending()[0].episode).toBeDefined());
+        runtime.stop();
+        await runtime.flush();
+        pass(6 * MINUTE);
+        openCode.state.syntheticStatus = [500, undefined, 500];
+        const next = await createRuntime({ openCode, dataDir, now: () => 1_000 + 6 * MINUTE, waitCheckMs: 10, waitGraceMs: 0 });
+        next.runtime.start();
+        await reaches('ses_parent', 1);
+        await reaches('ses_child', 1);
+        await settle();
+        expect(sentTo('ses_parent')).toHaveLength(1);
+        expect(sentTo('ses_child')).toHaveLength(1);
+      });
+    });
+
+    describe('an answer to a message the parent sent', () => {
+      const MINUTE = 60_000;
+      const asksBack = { openchamber: { promptedBy: { sessionID: 'ses_parent', title: 'Lead' } } };
+      // session.send with returnResult: the prompt lands in the child, then the registration names it.
+      const ask = async ({ openCode, runtime }, id = 'msg_question1', { landed = true, metadata = asksBack, owner = {}, prompt = { id } } = {}) => {
+        if (landed) openCode.state.records.ses_child.push({ ...user(1), id, metadata });
+        await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 2_000, follow: true, prompt, ...owner });
+      };
+      const waitingChild = async (overrides) => {
+        const run = await start(overrides);
+        run.end(waitingOnVerify, 'Started verify');
+        await run.reaches('ses_parent', 1);
+        return run;
+      };
+      const times = (run, text) => run.sentTo('ses_parent').filter((message) => message.text.includes(text)).length;
+
+      it.each([
+        ['reports waiting again', { ...waitingOnVerify, minutes: 60 }],
+        ['ends the turn without a status', null],
+      ])('reaches the parent at once when the waiting child %s, and the wait goes on as it was', async (_, report) => {
+        const run = await waitingChild();
+        run.pass(15 * MINUTE);
+        await ask(run);
+        run.end(report, 'Yes, the menu test is in that run');
+        await run.reaches('ses_parent', 2);
+        const answer = run.sentTo('ses_parent')[1];
+        expect(answer).toMatchObject({ resume: true, metadata: { status: 'waiting', wakesLead: true, wait: { first: 20 } } });
+        expect(answer.text).toContain('Yes, the menu test is in that run');
+        expect(run.runtime.pending()[0].waiting).toMatchObject({ since: answer.metadata.wait.since, first: 20 });
+        await settle();
+        expect(run.sentTo('ses_child')).toEqual([]);
+        expect(run.sentTo('ses_parent')).toHaveLength(2);
+
+        // A turn nobody asked for is quiet again, and twice the first estimate still comes at its time.
+        run.end(report, 'A background note');
+        await settle();
+        expect(run.sentTo('ses_parent').filter((message) => message.resume)).toHaveLength(1);
+        run.pass(26 * MINUTE);
+        await vi.waitFor(() => expect(run.sentTo('ses_parent').filter((message) => message.resume)).toHaveLength(2));
+        expect(run.sentTo('ses_parent').at(-1).text).toContain('its first estimate was 20 min. It is being told to stop polling');
+
+        run.end({ state: 'done', summary: 'Verify is green' }, 'All green');
+        await vi.waitFor(() => expect(times(run, 'All green')).toBe(1));
+        expect(times(run, 'Yes, the menu test is in that run')).toBe(1);
+      });
+
+      it('reaches the parent when the message landed in a turn something else started', async () => {
+        const run = await waitingChild();
+        run.open();
+        run.openCode.state.records.ses_child.push({ type: 'synthetic', id: 'msg_wake', text: 'A subagent is done', time: { created: 1 } }, assistant('Looking', 1));
+        await ask(run);
+        run.close('Answered on the way');
+        await run.reaches('ses_parent', 2);
+        expect(run.sentTo('ses_parent')[1]).toMatchObject({ resume: true });
+        expect(run.sentTo('ses_parent')[1].text).toContain('Answered on the way');
+      });
+
+      it('waits for the turn that took the message in: the one before it stays quiet', async () => {
+        const run = await waitingChild();
+        run.openCode.state.inbox.ses_child = [{ id: 'msg_question1', type: 'user', payload: { text: 'go' }, delivery: 'steer' }];
+        await ask(run, 'msg_question1', { landed: false });
+        run.end(null, 'Background note');
+        await settle();
+        expect(run.sentTo('ses_parent')).toHaveLength(1);
+        run.openCode.state.inbox.ses_child = [];
+        run.openCode.state.records.ses_child.push({ ...user(1), id: 'msg_question1', metadata: asksBack });
+        run.end(null, 'The real answer');
+        await run.reaches('ses_parent', 2);
+        expect(run.sentTo('ses_parent')[1].text).toContain('The real answer');
+        expect(run.sentTo('ses_parent')[1].text).not.toContain('Background note');
+      });
+
+      it('sends only the turn that answers when quiet turns ended around it before the read', async () => {
+        const run = await waitingChild();
+        const { records } = run.openCode.state;
+        await ask(run, 'msg_question1', { landed: false });
+        records.ses_child.push(
+          assistant('Before', 5_000), idle('succeeded', 5_001),
+          { ...user(1), id: 'msg_question1', metadata: asksBack }, assistant('The answer', 5_002), idle('succeeded', 5_003),
+          assistant('After', 5_004), idle('succeeded', 5_005),
+        );
+        await run.reaches('ses_parent', 2);
+        await settle();
+        expect(run.sentTo('ses_parent')).toHaveLength(2);
+        expect(run.sentTo('ses_parent')[1].text).toContain('The answer');
+        expect(run.sentTo('ses_parent')[1].text).not.toMatch(/Before|After/);
+        run.end({ state: 'done', summary: 'Green' }, 'All green');
+        await run.reaches('ses_parent', 3);
+        expect(run.sentTo('ses_parent')[2].text).toMatch(/Before[\s\S]*After[\s\S]*All green/);
+        expect(times(run, 'The answer')).toBe(1);
+      });
+
+      it('finds a long turn whose first records left the newest page', async () => {
+        const run = await waitingChild();
+        await ask(run, 'msg_question1', { landed: false });
+        run.openCode.state.records.ses_child = [];
+        run.end(null, 'After sixty steps');
+        await run.reaches('ses_parent', 2);
+        expect(run.sentTo('ses_parent')[1].text).toContain('After sixty steps');
+        run.end(null, 'A background note');
+        await settle();
+        expect(run.sentTo('ses_parent')).toHaveLength(2);
+      });
+
+      it('is the answer to its own command and not to those a sibling sent just before', async () => {
+        const run = await waitingChild();
+        const { records } = run.openCode.state;
+        // One of the sibling's was already in the history when the position was read, the other still in the inbox.
+        records.ses_child.push({ ...user(1), id: 'msg_sibling1' });
+        await ask(run, '', { landed: false, prompt: { after: 'msg_sibling1', pending: ['msg_sibling2'] } });
+        run.end(waitingOnVerify, 'For the sibling');
+        await run.reaches('ses_parent', 2);
+        records.ses_child.push({ ...user(1), id: 'msg_sibling2' });
+        run.end(waitingOnVerify, 'For the sibling again');
+        await run.reaches('ses_parent', 3);
+        records.ses_child.push({ ...user(1), id: 'msg_own' });
+        run.end(waitingOnVerify, 'For the parent');
+        await vi.waitFor(() => expect(times(run, 'For the parent')).toBe(1));
+        await settle();
+        expect(times(run, 'For the parent')).toBe(1);
+        expect(times(run, 'For the sibling')).toBe(0);
+        expect(run.sentTo('ses_parent').filter((message) => message.resume)).toHaveLength(1);
+      });
+
+      it.each([
+        ['a waiting report', waitingOnVerify],
+        ['no status', null],
+      ])('ties each of two commands to its own turn when the first ended with %s before it was noted', async (_, report) => {
+        const run = await waitingChild();
+        const prompt = { after: run.openCode.state.records.ses_child.at(-1).id, pending: [] };
+        run.openCode.state.records.ses_child.push({ ...user(1), id: 'msg_command1' });
+        run.end(report, 'First reviewed');
+        await settle();
+        await ask(run, '', { landed: false, prompt });
+        await vi.waitFor(() => expect(times(run, 'First reviewed')).toBe(1));
+        await settle();
+        await ask(run, '', { landed: false, prompt });
+        run.openCode.state.records.ses_child.push({ ...user(1), id: 'msg_command2' });
+        run.end(waitingOnVerify, 'Second reviewed');
+        await vi.waitFor(() => expect(times(run, 'Second reviewed')).toBe(1));
+        run.openCode.state.records.ses_child.push({ ...user(1), id: 'msg_unrelated' });
+        run.end(waitingOnVerify, 'Something else');
+        await settle();
+        expect(times(run, 'Something else')).toBe(0);
+        expect(times(run, 'First reviewed')).toBe(1);
+      });
+
+      it.each([
+        ['a waiting report', waitingOnVerify, 2],
+        ['no status', null, 1],
+        ['done', { state: 'done', summary: 'Green' }, 2],
+      ])('reaches the parent once when the turn ended with %s before the message was noted', async (_, report, sentBefore) => {
+        const run = await waitingChild();
+        run.openCode.state.records.ses_child.push({ ...user(1), id: 'msg_question1', metadata: asksBack });
+        run.end(report, 'The quick answer');
+        await settle();
+        await run.reaches('ses_parent', sentBefore);
+        await ask(run, 'msg_question1', { landed: false });
+        await vi.waitFor(() => expect(times(run, 'The quick answer')).toBe(1));
+        await settle();
+        expect(run.sentTo('ses_parent').filter((message) => message.resume)).toHaveLength(1);
+        run.end({ state: 'done', summary: 'All done' }, 'All green');
+        await vi.waitFor(() => expect(times(run, 'All green')).toBe(1));
+        expect(times(run, 'The quick answer')).toBe(1);
+      });
+
+      it('is noted through a server that loaded before another one registered the child', async () => {
+        const dataDir = await makeDataDir();
+        const openCode = createOpenCode();
+        const early = await createRuntime({ dataDir, openCode, now: () => 1_500, waitCheckMs: 10, waitGraceMs: 0 });
+        await early.runtime.load();
+        const run = await waitingChild({ dataDir, openCode });
+        const note = (sessionId) => early.runtime.noteParentMessage({ parentSessionId: 'ses_parent', sessionId, dispatchedAt: 2_000, prompt: { id: 'msg_question1' } });
+        await note('ses_unknown');
+        expect(early.runtime.pending()).toEqual([]);
+        await note('ses_child');
+        openCode.state.records.ses_child.push({ ...user(1), id: 'msg_question1', metadata: asksBack });
+        run.end(waitingOnVerify, 'The answer');
+        await vi.waitFor(() => expect(times(run, 'The answer')).toBe(1));
+        await settle();
+        expect(times(run, 'The answer')).toBe(1);
+        expect(run.sentTo('ses_parent')).toHaveLength(2);
+      });
+
+      it('is kept when another server moved the entry on since this one read it', async () => {
+        const run = await waitingChild();
+        const other = await createRuntime({ openCode: run.openCode, dataDir: run.dataDir, now: () => 1_500, waitCheckMs: 10, waitGraceMs: 0 });
+        await other.runtime.load();
+        run.end(waitingOnVerify, 'Still running');
+        await run.reaches('ses_parent', 2);
+        await settle();
+        run.runtime.stop();
+        await run.runtime.flush();
+        await other.runtime.noteParentMessage({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 2_000, prompt: { id: 'msg_question1' } });
+        expect(other.runtime.pending()[0].asked).toEqual([{ id: 'msg_question1' }]);
+      });
+
+      it('reaches the parent once across a refused delivery and a restart', async () => {
+        const run = await waitingChild();
+        await ask(run);
+        run.openCode.state.syntheticStatus = [500];
+        run.end(null, 'The answer');
+        await vi.waitFor(() => expect(run.openCode.state.syntheticStatus).toEqual([]));
+        run.runtime.stop();
+        await run.runtime.flush();
+        const next = await createRuntime({ openCode: run.openCode, dataDir: run.dataDir, now: () => 5_000, waitCheckMs: 10, waitGraceMs: 0 });
+        next.runtime.start();
+        await run.reaches('ses_parent', 2);
+        await settle();
+        expect(times(run, 'The answer')).toBe(1);
+        expect(next.runtime.pending()[0].waiting).toBeDefined();
+      });
+
+      it('is not held for the work still running when the child gives no status after its reminder', async () => {
+        const run = await start();
+        run.end({ state: 'done', summary: 'Built' }, 'Built');
+        await run.reaches('ses_parent', 1);
+        await ask(run);
+        run.end(null, 'The answer');
+        await run.reaches('ses_child', 1);
+        run.end(null, 'Nothing to add');
+        await run.reaches('ses_parent', 2);
+        expect(run.sentTo('ses_parent')[1].text).toContain('The answer\n\nNothing to add');
+
+        // From here the child is known to give no status.
+        await ask(run, 'msg_question2');
+        run.end(null, 'The second answer');
+        await run.reaches('ses_parent', 3);
+        expect(run.sentTo('ses_parent')[2].text).toContain('The second answer');
+      });
+
+      it('is one turn per message, with no result asked for: the creating prompt and a later wake stay quiet', async () => {
+        const run = await start();
+        run.openCode.state.records.ses_child.push({ ...user(1), id: 'msg_create1', metadata: asksBack });
+        run.end(waitingOnVerify, 'Started verify');
+        await run.reaches('ses_parent', 1);
+        expect(run.sentTo('ses_parent')[0]).toMatchObject({ resume: false });
+
+        run.openCode.state.records.ses_child.push({ ...user(1), id: 'msg_question1', metadata: asksBack });
+        await run.runtime.noteParentMessage({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 2_000, prompt: { id: 'msg_question1' } });
+        run.end(waitingOnVerify, 'The answer');
+        await run.reaches('ses_parent', 2);
+        expect(run.sentTo('ses_parent')[1]).toMatchObject({ resume: true });
+        expect(times(run, 'The answer')).toBe(1);
+
+        run.end(waitingOnVerify, 'Woken by a timer');
+        await run.reaches('ses_parent', 3);
+        expect(run.sentTo('ses_parent')[2]).toMatchObject({ resume: false });
+        expect(times(run, 'Woken by a timer')).toBe(0);
+      });
+
+      it('stays quiet when a session that is not the parent wrote', async () => {
+        const run = await waitingChild();
+        run.openCode.state.records.ses_child.push({ ...user(1), id: 'msg_other1' });
+        await run.runtime.noteParentMessage({ parentSessionId: 'ses_other', sessionId: 'ses_child', dispatchedAt: 2_000, prompt: { id: 'msg_other1' } });
+        run.end(null, 'For someone else');
+        await settle();
+        expect(run.sentTo('ses_parent')).toHaveLength(1);
+      });
+
+      it('wakes a parent on another machine', async () => {
+        const written = [];
+        const hub = { hub: 'hub-server-id-0123456789', hubLabel: 'Laptop' };
+        const openCode = createOpenCode();
+        openCode.state.jobs = [job];
+        openCode.state.unreported.add('ses_child');
+        openCode.state.sessions.ses_child.metadata = { openchamber: { kind: 'operator-child', remoteOwner: { ...hub, sessionId: 'ses_parent' }, report: { ...waitingOnVerify, at: 100, afterIdleId: '' } } };
+        const run = await createRuntime({ openCode, now: () => 1_000, waitCheckMs: 10, outbox: () => ({ write: async (entry) => { written.push(entry); } }) });
+        openCode.state.records.ses_child.push(assistant('Started', 101), idle('succeeded', 102));
+        await run.runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 10, afterIdleId: null, follow: true, remoteOwner: hub });
+        await vi.waitFor(() => expect(written).toHaveLength(1));
+        expect(written[0].wake).toBe(false);
+        await ask(run, 'msg_question1', { landed: false, owner: { remoteOwner: hub } });
+        openCode.state.records.ses_child.push({ ...user(103), id: 'msg_question1' }, assistant('The answer', 104), idle('succeeded', 105));
+        await vi.waitFor(() => expect(written).toHaveLength(2));
+        expect(written[1]).toMatchObject({ wake: true, metadata: { wakesLead: true } });
+        expect(written[1].text).toContain('The answer');
+      });
+    });
 
     it('delivers done and a question at once and wakes the parent, whatever the child still runs', async () => {
       const { end, sentTo, reaches } = await start();
@@ -1014,6 +1646,68 @@ describe('dispatch results runtime', () => {
       await settle();
       expect(sentTo('ses_child')).toHaveLength(1);
       expect(sentTo('ses_parent')).toHaveLength(1);
+    });
+
+    it('wakes the parent once and tells the child to stop polling at twice its first estimate, however often it reported waiting again', async () => {
+      const { end, sentTo, reaches, pass } = await start();
+      end(waitingOnVerify, 'Started verify');
+      await reaches('ses_parent', 1);
+      pass(15 * 60_000);
+      end({ ...waitingOnVerify, minutes: 60 }, 'Still building');
+      await reaches('ses_parent', 2);
+      expect(sentTo('ses_parent')[1]).toMatchObject({ resume: false });
+      expect(sentTo('ses_parent')[1].text).toContain('Waiting 15 min so far over 2 waiting reports; its first estimate was 20 min.');
+      expect(sentTo('ses_parent')[1].metadata.wait).toMatchObject({ minutes: 60, first: 20, reports: 2, waitingFor: 'bun run verify' });
+      pass(26 * 60_000);
+      await reaches('ses_parent', 3);
+      await reaches('ses_child', 1);
+      expect(sentTo('ses_parent')[2]).toMatchObject({ resume: true, metadata: { status: 'waiting', wakesLead: true } });
+      expect(sentTo('ses_parent')[2].text).toContain('Waiting 41 min so far over 2 waiting reports; its first estimate was 20 min. It is being told to stop polling and report the cause.');
+      expect(sentTo('ses_child')[0]).toMatchObject({ resume: true, metadata: { source: 'openchamber-check-in' } });
+      expect(sentTo('ses_child')[0].text).toContain('You first estimated 20 minutes for this wait (bun run verify); 41 minutes have passed over 2 waiting reports. Stop polling.');
+
+      end({ ...waitingOnVerify, minutes: 60 }, 'Found the cause, it ends with the queue');
+      await reaches('ses_parent', 4);
+      expect(sentTo('ses_parent')[3]).toMatchObject({ resume: false });
+      await settle();
+      expect(sentTo('ses_child')).toHaveLength(1);
+      expect(sentTo('ses_parent')).toHaveLength(4);
+    });
+
+    it('lets a turn without a status pass in silence while the wait it reported still runs', async () => {
+      const { end, sentTo, reaches } = await start();
+      end(waitingOnVerify, 'Started verify');
+      await reaches('ses_parent', 1);
+      end(null, 'A subagent sent an interim note, nothing new');
+      await settle();
+      expect(sentTo('ses_child')).toEqual([]);
+      expect(sentTo('ses_parent')).toHaveLength(1);
+
+      end(waitingOnVerify, 'Still running');
+      await reaches('ses_parent', 2);
+      end({ state: 'done', summary: 'Verify is green' }, 'All green');
+      await reaches('ses_parent', 3);
+      // The silent turn's answer is kept: a child that finished there and forgot its status loses nothing.
+      expect(sentTo('ses_parent')[2].text).toContain('Status: done\nVerify is green\n\nA subagent sent an interim note, nothing new\n\nAll green');
+    });
+
+    it('records one quiet note when a waiting child ended a turn without a status and then reported waiting again', async () => {
+      const { openCode, end, reportNow, sentTo, reaches, emit, pass } = await start();
+      end(waitingOnVerify, 'Started verify');
+      await reaches('ses_parent', 1);
+      pass(1);
+      openCode.state.records.ses_child.push(assistant('Looked at the queue', 5_000), idle('succeeded', 5_001));
+      reportNow(waitingOnVerify);
+      openCode.state.records.ses_child.push(assistant('Still waiting', 6_000), idle('succeeded', 6_001));
+      emit({ type: 'session.status', properties: { sessionID: 'ses_child', status: { type: 'idle' } } });
+      await reaches('ses_parent', 2);
+      await settle();
+      expect(sentTo('ses_parent')).toHaveLength(2);
+      expect(sentTo('ses_parent')[1]).toMatchObject({ resume: false, metadata: { status: 'waiting' } });
+      // The answer of the turn without a status is kept for the report that ends the wait.
+      end({ state: 'done', summary: 'Verify is green' }, 'All green');
+      await reaches('ses_parent', 3);
+      expect(sentTo('ses_parent')[2].text).toContain('Looked at the queue');
     });
 
     it('checks in once nothing the child started is left to wake it, after a moment for a wake to start a turn', async () => {
@@ -1103,6 +1797,68 @@ describe('dispatch results runtime', () => {
         pass(30);
         await reaches('ses_child', 1);
         expect(sentTo('ses_child')[0].text).toContain('- subagent ses_sub (review) stopped without reporting: it is idle and nothing of it runs. Read its last reply with session.messages for ses_sub');
+      });
+
+      it('waits on for a subagent whose own work runs after its interim report, when OpenCode no longer lists the subagent itself', async () => {
+        const subagent = { kind: 'subagent', id: 'ses_sub', label: 'review' };
+        const { openCode, runtime, sentTo, reaches, pass } = await startBound(bound(subagent), {
+          jobs: [{ kind: 'subagent', id: 'ses_sub', sessionID: 'ses_child', status: 'running', title: 'review', time: { started: 1 }, childSessionID: 'ses_sub', agent: 'General', description: 'review' }],
+        });
+        openCode.state.sessions.ses_sub = { id: 'ses_sub', parentID: 'ses_child', title: 'review' };
+        openCode.state.sessions.ses_deep = { id: 'ses_deep', parentID: 'ses_sub', title: 'nested' };
+        openCode.state.sessions.ses_other = { id: 'ses_other', title: 'Unrelated' };
+        openCode.state.inbox.ses_child = [{ id: 'msg_interim', type: 'synthetic', payload: { text: 'Interim note', metadata: { source: 'subagent', childID: 'ses_sub', agent: 'General', state: 'completed' } } }];
+        const shellOf = (sessionID) => ({ kind: 'shell', id: 'sh_1', sessionID, status: 'running', title: 'sleep 90', time: { started: 2 }, shellID: 'sh_1', command: 'sleep 90' });
+        // Its command runs, then the command's end wakes it, then a subagent of its own does the same.
+        for (const [jobs, active] of [[[shellOf('ses_sub')], {}], [[], { ses_sub: { type: 'running' } }], [[shellOf('ses_deep')], {}]]) {
+          openCode.state.jobs = jobs;
+          openCode.state.active = { ...active, ses_other: { type: 'running' } };
+          await settle();
+          pass(60_000);
+          await settle();
+          expect(sentTo('ses_child')).toEqual([]);
+          expect(await runtime.readWork('ses_child', '/repo')).toEqual([expect.objectContaining(subagent)]);
+        }
+        openCode.state.jobs = [];
+        openCode.state.active = { ses_other: { type: 'running' } };
+        await settle();
+        pass(30);
+        await reaches('ses_child', 1);
+      });
+
+      it('wakes the child when an OpenCode restart lost the command its subagent waited on, though OpenCode still lists it running', async () => {
+        const subagent = { kind: 'subagent', id: 'ses_sub', label: 'review' };
+        const shell = { kind: 'shell', id: 'sh_1', sessionID: 'ses_sub', status: 'running', time: { started: 2 }, command: 'sleep 90' };
+        const { openCode, sentTo, reaches, pass } = await startBound(bound(subagent), { jobs: [shell] });
+        openCode.state.sessions.ses_sub = { id: 'ses_sub', parentID: 'ses_child', title: 'review', location: { directory: '/repo' } };
+        openCode.state.shells.sh_1 = { id: 'sh_1', status: 'running', file: '/data/shell/sh_1.out' };
+        pass(60_000);
+        await settle();
+        expect(sentTo('ses_child')).toEqual([]);
+        openCode.state.shells.sh_1 = 'gone';
+        pass(60_000);
+        await settle();
+        pass(30);
+        await reaches('ses_child', 1);
+        expect(sentTo('ses_child')[0].text).toContain('- subagent ses_sub (review) stopped: its background command sh_1 is gone, as after an OpenCode restart, and will not wake it.');
+      });
+
+      it('wakes the child when an OpenCode restart ended the subagent its own subagent waited on', async () => {
+        const subagent = { kind: 'subagent', id: 'ses_sub', label: 'review' };
+        const nested = { kind: 'subagent', id: 'ses_deep', sessionID: 'ses_sub', status: 'running', time: { started: 2 }, childSessionID: 'ses_deep', title: 'nested' };
+        const { openCode, sentTo, reaches, pass } = await startBound(bound(subagent), { jobs: [nested], active: { ses_deep: { type: 'running' } } });
+        openCode.state.sessions.ses_sub = { id: 'ses_sub', parentID: 'ses_child', title: 'review', location: { directory: '/repo' } };
+        openCode.state.sessions.ses_deep = { id: 'ses_deep', parentID: 'ses_sub', title: 'nested', location: { directory: '/repo' } };
+        openCode.state.active = { ses_deep: { type: 'running' } };
+        pass(60_000);
+        await settle();
+        expect(sentTo('ses_child')).toEqual([]);
+        openCode.state.active = {};
+        pass(60_000);
+        await settle();
+        pass(30);
+        await reaches('ses_child', 1);
+        expect(sentTo('ses_child')[0].text).toContain('- subagent ses_sub (review) stopped: its subagent ses_deep is gone, as after an OpenCode restart, and will not wake it.');
       });
     });
 

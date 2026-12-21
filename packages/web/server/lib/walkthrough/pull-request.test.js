@@ -41,6 +41,16 @@ describe('change request reads', () => {
     await expect(getPullRequestFileContents('/repo', 3, context, { path: 'a.ts' })).rejects.toMatchObject({ statusCode: 501 });
   });
 
+  it('names the Git blob of each side of a binary read, so a client can match it to its patch', async () => {
+    const readChangeRequestFile = async () => ({ original: '', modified: 'data:application/octet-stream;base64,aGVsbG8K' });
+    await expect(getPullRequestFileContents('/repo', 3, contextOf('github'), { path: 'a.png', status: 'A', binary: true, readChangeRequestFile }))
+      .resolves.toEqual({
+        original: '', modified: 'data:application/octet-stream;base64,aGVsbG8K',
+        // `echo hello | git hash-object --stdin`
+        originalBlob: null, modifiedBlob: 'ce013625030ba8dba906f756967f9e9ca394464a',
+      });
+  });
+
   it('offers walkthroughs for the providers whose descriptor serves change request patches only', () => {
     expect(supportsChangeRequestPatch('github')).toBe(true);
     expect(supportsChangeRequestPatch('gitlab')).toBe(true);

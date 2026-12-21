@@ -20,6 +20,27 @@ export function getComposerHeightLimit(options: ComposerHeightLimitOptions): num
     return limit;
 }
 
+export const CARET_HEIGHT_SCALE = 1.15;
+const CARET_REVEAL_MARGIN_PX = 5;
+
+export function getPinnedComposerHeightLimit(maxLinesHeight: number, available: number, lineHeight: number): number {
+    const caretRoom = Math.ceil(lineHeight * CARET_HEIGHT_SCALE) + CARET_REVEAL_MARGIN_PX;
+    return Math.min(maxLinesHeight, Math.max(available, caretRoom));
+}
+
+interface PinnedVisibleHeightOptions {
+    viewportTop: number;
+    viewportHeight: number;
+    layoutHeight: number;
+    boundTop?: number;
+}
+
+export function getPinnedComposerVisibleHeight({ viewportTop, viewportHeight, layoutHeight, boundTop }: PinnedVisibleHeightOptions): number {
+    const bottom = Math.min(viewportTop + viewportHeight, layoutHeight);
+    const top = Math.max(viewportTop, boundTop ?? 0);
+    return Math.max(0, bottom - top);
+}
+
 export function isComposerContentCapped(contentHeight: number, cap: number, lineHeight: number): boolean {
     return contentHeight - cap > lineHeight / 2;
 }

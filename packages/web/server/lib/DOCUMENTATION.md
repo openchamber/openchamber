@@ -180,9 +180,34 @@ The CLI and web route check those directories before their update can stop
 the server. Unresolved directories are left to npm; only an access denial
 triggers the permission guidance.
 
+### Why npm updates derive a custom prefix from the installed package path
+
+SSH installation places `@openchamber/web` under `~/.openchamber/npm-global`
+with `npm install -g --prefix`, while the host's default global npm prefix
+often remains `/usr/local`. Setting `npm_config_prefix` on the server process
+was rejected because child terminals and agent shells inherit the server
+environment; `nvm` refuses to load when `npm_config_prefix` is set, and user
+`npm -g` commands in terminals would target OpenChamber's private prefix.
+`npm-install-prefix.ts` derives the prefix directly from the running package's
+global `node_modules` layout, rejecting pnpm, Yarn, Bun, Volta and local
+project trees. Linux permission checks inspect that prefix's `bin` and
+`@openchamber` directories directly. The `bin-links` read, version verification
+and update commands pass `--prefix` unless `npm prefix -g` confirms the same
+folder. A failed `npm prefix -g` keeps the running package's prefix: falling
+back to npm's default could update and verify a second copy. `--prefix` is left
+out for a matching folder because it can switch npm to another global config
+when that config is what sets the prefix.
+
+Windows keeps the plain global install. Its probes and updates go through
+`cmd.exe`, which expands percent signs in a prefix even inside double quotes.
+
 ### Why a repeated package-manager detection runs no command
 
-The probes run with `spawnSync`, and the server answers no request while one runs. Every update check asks for the package manager: 3 s after each page load, then on a timer (hourly by default), and on each check the user starts. `detectPackageManager()` answers from the first detection, and only `detectPackageManagerDetails()` repeats the detection's global-root probes. With npm each repeat took 0.75 to 0.95 s, long enough for a delete made then to be lost when the page reloaded.
+The probes run with `spawnSync`, and the server answers no request while one runs. Every update check asks for the package manager: 3 s after each page load, then on a timer (hourly by default), and on each check the user starts. `detectPackageManager()` answers these checks from the first detection. With npm each repeat took 0.75 to 0.95 s, long enough for a delete made then to be lost when the page reloaded.
+
+`POST /api/openchamber/update-install` asks `detectPackageManagerDetails()`, which returns a copy of the same first detection. The global root and the resolved executable in it are a snapshot for the update log. `getUpdateCommand()` resolves the executable again and `getNpmUpdatePermissionError()` checks the directories again at install time, so the install takes only the package manager name from the first detection.
+
+The first detection after the server starts still runs its probes synchronously.
 
 ### Why DO_NOT_TRACK drops the install ID and keeps the update check
 

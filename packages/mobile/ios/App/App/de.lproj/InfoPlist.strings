@@ -2,3 +2,4 @@
 "SHORTCUT_NEW_SESSION_TITLE" = "Neue Sitzung";
 "SHORTCUT_WAITING_TITLE" = "Wartet auf mich";
 "SHORTCUT_DICTATE_TITLE" = "Spracheingabe";
+"NSMicrophoneUsageDescription" = "OpenChamber nutzt das Mikrofon für Diktate und Sprachgespräche. Gespräche laufen auch bei gesperrtem Bildschirm weiter.";

@@ -7,7 +7,10 @@ import type { SessionWorktreeAttachment } from '@/stores/types/sessionTypes';
 import { useSessionDirectory } from '@/sync/sync-context';
 import { getAllSyncSessionMap } from '@/sync/sync-refs';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { getChatsRoot } from '@/lib/chatDirectories';
+import { isSameUpstream, nodeIdOfLocation } from '@/lib/locations/location';
+import { normalizePath } from '@/lib/pathNormalization';
 import { useChatsRoot } from '@/hooks/useChatsRoot';
 import { useContextWindowStore } from '@/lib/contextWindow/store';
 
@@ -15,16 +18,22 @@ type EffectiveDirectoryInputs = {
     currentSessionId: string | null;
     newSessionDraft: NewSessionDraftState;
     currentSessionDirectory: string | undefined;
+    globalSessionDirectory: string | null;
     worktreeAttachment: SessionWorktreeAttachment | undefined;
     worktreePath: string | undefined;
     fallbackDirectory: string | null | undefined;
     chatsRoot: string | null;
 };
 
+const recordedDirectory = (recorded: string | undefined, selected: string | null | undefined): string | null => (
+    nodeIdOfLocation(selected) && !isSameUpstream(selected, recorded) ? null : normalizePath(recorded)
+);
+
 const pickEffectiveDirectory = ({
     currentSessionId,
     newSessionDraft,
     currentSessionDirectory,
+    globalSessionDirectory,
     worktreeAttachment,
     worktreePath,
     fallbackDirectory,
@@ -33,6 +42,9 @@ const pickEffectiveDirectory = ({
     if (currentSessionId) {
         if (currentSessionDirectory) {
             return currentSessionDirectory;
+        }
+        if (globalSessionDirectory) {
+            return globalSessionDirectory;
         }
         const attachmentDirectory = getAttachedSessionDirectory(worktreeAttachment);
         if (attachmentDirectory) {
@@ -62,6 +74,7 @@ const useDirectoryOfSelection = (
     const followedDirectory = useContextWindowStore((s) => (followWindow ? s.followedDirectory : null));
     const newSessionDraft = useSessionUIStore((s) => s.newSessionDraft);
     const currentSessionDirectory = useSessionDirectory(currentSessionId);
+    const globalSessionDirectory = useGlobalSessionsStore((s) => currentSessionId ? s.entityById.get(currentSessionId)?.directory : undefined);
     const worktreeAttachment = useSessionWorktreeStore((s) => currentSessionId ? s.getAttachment(currentSessionId) : undefined);
     const worktreePath = useSessionUIStore((s) => currentSessionId ? s.worktreeMetadata.get(currentSessionId)?.path : undefined);
     const fallbackDirectory = useDirectoryStore((s) => s.currentDirectory);
@@ -72,6 +85,7 @@ const useDirectoryOfSelection = (
         currentSessionId,
         newSessionDraft,
         currentSessionDirectory,
+        globalSessionDirectory: recordedDirectory(globalSessionDirectory, selectedDirectory),
         worktreeAttachment,
         worktreePath,
         fallbackDirectory: currentSessionId ? selectedDirectory ?? fallbackDirectory : fallbackDirectory,
@@ -114,6 +128,9 @@ export const resolveEffectiveDirectory = (): string | undefined => {
         currentSessionDirectory: currentSessionId
             ? getAllSyncSessionMap().get(currentSessionId)?.directory
             : undefined,
+        globalSessionDirectory: currentSessionId
+            ? recordedDirectory(useGlobalSessionsStore.getState().entityById.get(currentSessionId)?.directory, sessionUI.currentSessionDirectory)
+            : null,
         worktreeAttachment: currentSessionId
             ? useSessionWorktreeStore.getState().getAttachment(currentSessionId)
             : undefined,

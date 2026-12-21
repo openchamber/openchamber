@@ -1,10 +1,18 @@
 import type { ScheduledTask, ScheduledTaskInput, ScheduledTaskStatePatch, ScheduledTaskStatus, ScheduledTaskStore } from '../projects/contracts.js';
 import type { DueMs } from './folder-wait.js';
+import { isDeepStrictEqual } from 'node:util';
+import { sameSchedule } from './next-run.js';
 
 const MAX_ATTEMPTS = 10;
 const FIRST_RETRY_MS = 5_000;
 const MAX_RETRY_MS = 60_000;
 const ATTEMPT_LEASE_MS = 120_000;
+
+const MAX_CONSUME_READS = 5;
+
+class TaskChangedError extends Error {}
+
+const definitionOf = (task: ScheduledTask) => ({ ...task, state: undefined });
 
 const retryDelayMs = (attempts: number) => Math.min(FIRST_RETRY_MS * 2 ** Math.max(attempts - 1, 0), MAX_RETRY_MS);
 
@@ -51,12 +59,18 @@ export const createOnceDelivery = ({ store, dueMsOf, maxAttempts = MAX_ATTEMPTS,
       : { sendRetry: undefined };
   };
 
-  const consume = async (projectID: string, task: ScheduledTask) => {
+  const consume = async (projectID: string, task: ScheduledTask, reads = 1): Promise<ScheduledTask> => {
     try {
-      const consumed = await store.upsertScheduledTask(projectID, { ...task, enabled: false, state: { ...task.state, nextRunAt: undefined } });
+      const current = (await store.listScheduledTasks(projectID)).find((entry) => entry.id === task.id);
+      if (!current?.enabled || !sameSchedule(current, task)) return current ?? task;
+      const guard = (existing: ScheduledTask | null) => {
+        if (!existing || !isDeepStrictEqual(definitionOf(existing), definitionOf(current))) throw new TaskChangedError('The task changed while its run was being recorded');
+      };
+      const consumed = await store.upsertScheduledTask(projectID, { ...current, enabled: false, state: { ...current.state, nextRunAt: undefined } }, { consumedOnce: true, guard });
       remember(projectID, consumed.task);
       return consumed.task || task;
     } catch (consumeError) {
+      if (consumeError instanceof TaskChangedError && reads < MAX_CONSUME_READS) return consume(projectID, task, reads + 1);
       warn('[ScheduledTasks] failed to consume one-time task', {
         projectID,
         taskID: task.id,

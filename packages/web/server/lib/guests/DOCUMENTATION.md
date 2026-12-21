@@ -38,7 +38,7 @@ Host guests (`auth: 'host'`, `host.provider` naming a tracker; the SDK's `Integr
 - `POST /api/guests/updates/check` — `{ force?: boolean }` → `{ updates: Record<guestId, { version }> }` for every git install whose origin now carries a newer `package.json` `version`. The check reads the remote `package.json` through the SDK manifest parser without touching the installed clone (see *Why update checks fetch into a temporary repository and not the checkout*); the only signal is semver (`updates.ts` `compareSemver`, prerelease below release), no commit hashes. Results sit in a memory cache per store file and guest id for `UPDATE_CHECK_TTL_MS` (one hour) and count only for the installed version they were compared against; `force` asks the network again. That cache is separate from the catalog cache, so a store write does not drop it. One guest's failed fetch never hides another's update, and is not cached: the next check fetches again, and an answer already cached stays. Folder and zip installs are never checked.
 - `POST /api/guests/:id/update` — replace the installed git copy with a fresh clone of its stored origin. Answers `{ guest }` (the refreshed catalog row) or 400 `{ error }` with `not-git` (folder, zip, or no stored origin), `clone-failed`, `invalid-manifest` (also when the clone declares a different panel id), `missing-build`, `host-too-old` (body may include `required`), or `swap-failed`. Unknown id is 404. Grants, tokens, settings, and the paused flag are keyed by guest id and stay as they were; a version that asks for more capabilities shows up as needs-approval in the catalog and goes through the usual review dialog.
 - `DELETE /api/guests/:id` — drops the store row, any service grant, and socket overrides; stops a running service. Path-install does not delete the user's folder. Zip and git copies under `{openchamberDataDir}/extensions/` are deleted. Unknown id is 404.
-- `POST /api/guests/:id/frame-grant` (normal API auth) mints `{ grant, expiresAt }` for an installed extension with a page (`hasGuestFrame`), else 404. `frame-grants.ts` keeps grants in memory: 32 random URL-safe characters, one extension each, alive while the frame keeps loading files and gone after 12 idle hours or a server restart.
+- `POST /api/guests/:id/frame-grant` (normal API auth) mints `{ grant, expiresAt }` for an installed extension with a page (`hasGuestFrame`), else 404. `frame-grants.ts` keeps grants in memory: 32 random URL-safe characters, one extension each, alive while the frame keeps loading files and gone after 12 idle hours or a server restart. With `?inline=1` and `OPENCHAMBER_GUEST_FRAME_INLINE=1` on the server it answers `{ inline: true }` (see the decision below).
 - `GET /api/guest-files/:grant/{*filePath}` serves that extension's package files by the grant alone: `core-routes.ts` lets these GETs past API auth, an unknown or lapsed grant is 403, and the file rules are those of the route below. No query token is added to the HTML, because relative URLs already resolve under the grant, and `connect-src` is the grant's own path.
 - Role listeners: `registerGuestRoutes` takes `onGuestDeactivated({ guestId, guestName, removed? })`, called after a pause, a withdrawn approval and an uninstall (`removed: true`), and `onGuestActivated({ guestId })`, called after an approval with a non-empty grant, an enable, an install or replace (JSON or upload) and an update. Both run after the change is stored; a listener that fails is logged and never turns the change into an error answer. The runtime combines its deactivation listeners with `settleGuestDeactivationListeners`, so one that fails (the browser hand-back) never skips another (the Git host withdrawal, the session event subscription). Listeners read the catalog themselves, so an event carries only the id (`../source-control/extension-providers.ts` and `session-events.ts` use both; `../browser-control/provider.ts` the first). After either, and after a socket override, `onGuestsChanged()` runs; the runtime sends `openchamber:guests-changed` on the control stream, with nothing in it, and every client reads the catalog again.
 - A catalog row carries `sourceControl: { label, defaultInstances, custom }` (the SDK's `toPublicSourceControl`) at the top level when the package declares `contributes.sourceControl`, for the approval dialog. The guest record keeps the whole parsed contribution as `sourceControl`.
@@ -79,6 +79,10 @@ A missing folder is omitted from the list. Other guests stay. The renderer reads
 ### Why extension frames load by a grant in the path
 
 A sandboxed frame has an opaque origin, so its own requests (scripts, styles, `fetch`) are cross-site and carry no `SameSite=Lax` cookie. Behind a sign-in proxy (Authentik, oauth2-proxy) that made the proxy redirect every script to its login page; the CSP refused the redirect and the panel stayed empty (#5326). Two fixes were rejected. Adding the proxy's origin to `script-src` cannot work, since the redirect target is a login page and not a script, and it would let code from elsewhere into an approved extension. Telling operators to exempt `/api/guests/` from the proxy opens installs, tokens and file operations to anyone when OpenChamber has no password of its own. `/api/guest-files/<grant>/` holds nothing but one extension's package files and takes only its grant, so a proxy can skip exactly that prefix (`packages/docs/content/docs/reverse-proxy.mdx`). The grant sits in the path, as the HTML preview's does, so relative URLs keep it and nothing in the page's URL is a session credential. The query-token route stays for clients and servers that predate grants, and for relay frames, which read files with the runtime's own credential.
+
+### Why `OPENCHAMBER_GUEST_FRAME_INLINE` makes the frame a single document
+
+Some sign-in proxies protect the whole host and cannot skip `/api/guest-files/` (#8691). With `OPENCHAMBER_GUEST_FRAME_INLINE=1` the frame-grant route answers `{ inline: true }` and mints no grant when the request carries `?inline=1`, which a client sends when it can build the document. A request without it still gets `{ grant, expiresAt }`: clients that predate the flag reject any other 200 answer and would show the panel's error. The client then reads the page and its files from the app's own context, with the runtime's credential and the proxy cookie, and inlines them into one `srcDoc` document, the way relay frames do (`loadRelayGuestDocument`). The frame makes no requests, so the proxy has nothing to redirect. The cost is relay's: size caps, no files fetched at runtime, and `connect-src 'none'`, so an extension that `fetch`es its own data files does not work in this mode. Rejected: falling back to inlining when the first file fails, because the host cannot see a blocked subresource; and a setting in the UI, since the proxy is a deployment property. The flag is off by default, so existing installs keep the grant URL.
 
 ### Why optional OAuth fields are omitted by the encoder
 
@@ -127,6 +131,8 @@ The form encoder owns omission so every exchange and refresh caller follows the 
 - Host and guest speak `@openchamber/sdk`. Do not copy those types into `packages/ui`.
 - `contributes.actions`, `contributes.commands`, and `contributes.tools` are validated by the SDK parse at install (`invalid-actions` / `invalid-commands` / `invalid-tools` surface as `invalid-manifest`) and copied to the catalog row unchanged. Tool presentations are applied in the UI only (`packages/ui/src/lib/guests/tool-presentation.ts`); no server route reads them. The one thing the server adds is `toolLinkSettings` on the `GET /api/guests` row: the stored values of the `contributes.integration.settings` fields an `output: "card"` link names as `{settings.<id>}` (`toolLinkSettingsOf` in `oauth.ts`), only fields the package declares now without `secret`, only non-empty values, and no field when there are none. The catalog route reads `guest-auth.json` for this only when some installed extension's link names a setting; a store it cannot read costs those values, with a warning, and the catalog still answers. `PUT /api/guests/:id/settings` announces `openchamber:guests-changed` when such a value changed, so open chats draw the link from the new one. Single-row answers (install, update, approve) carry no `toolLinkSettings`: the chat draws from the catalog alone. No server route runs an action or a command: the message or session item is built in the UI from the same records Export as Markdown uses, and a slash command is answered by the guest frame over `postMessage`. The rail badge is UI memory only.
 - `contributes.providerLogos` files must exist, be non-empty and fit `GUEST_PROVIDER_LOGO_BYTES_MAX` at install, or the package fails as `invalid-manifest`: every provider list in the app reads them. They are served by `GET /api/guests/:id/{*filePath}`, where `theme=light|dark` sets an SVG's root CSS colour (`themedLogoSvg`) so `currentColor` reads on that background, because an `<img>` cannot colour it from outside. Any other value or file type is sent as shipped, and the response keeps the sandbox CSP. The grant path takes no `theme`: frames style their own files. That CSP stays behind once the UI copies the bytes, so `lib/runtimeObjectUrl.ts` draws an SVG from a `data:` URL: from a `blob:` URL, "Open image in new tab" would run the package's scripts on the app origin with the user's session.
+- `contributes.iconPacks` lists package-relative JSON manifests. Install and update reject unreadable or oversized manifests, duplicate pack IDs, and icons or details that cannot be served as package-local PNGs. Each image must have a PNG header, fit `GUEST_ICON_PACK_IMAGE_BYTES_MAX` and be at most `GUEST_ICON_PACK_IMAGE_SIDE_MAX` pixels per side, because a small file can decode to hundreds of megabytes. The SDK validates manifest shape and limits. Catalog rows carry the parsed `iconPacks` with image paths relative to the extension root. This lets a package keep its manifest, icons and details together while clients use the existing package asset route and revision. Pure asset extensions need no page or grant.
+- `hasAvailableGuestIcon` backs a Lead avatar write: the extension must be enabled and fully approved and its pack must list the icon. Catalog read errors propagate to the writer.
 - `contributes.attach` is copied as `"panel"` or `"dialog"`. The composer + menu and New Worktree read that field. Omitted guests stay off those menus. The object form's `entry` (dialog only) is checked at install like `panel.entry`: missing HTML is `invalid-manifest`, an unbuilt script it loads is `missing-build`; the catalog exposes it as `attachEntry` and the attach window loads that page instead of `panel.entry`. The optional attach `data` payload lives only in the UI's chip, queued context part, and session metadata snapshot; no server route parses it.
 - `request` never leaves the declared `apiOrigin`. A 401 refreshes once. If that fails, tokens for that guest are dropped. Host Linear does not drop Linear auth on a failed GraphQL query. A paused guest never proxies `request` or `serviceRequest`.
 - A service with `provides: ["browser"]` is also driven by the host (`../browser-control/provider.ts`), not only by a panel: `proxyGuestServiceRequest` takes `timeoutMs`, `responseMax`, `idleStopMs`, and `signal` for that. A service that never became ready is `SERVICE_FAILED` (nothing was sent); a request that was sent and got no usable answer is `REQUEST_FAILED` (the service may have acted on it), and callers word their errors accordingly. `idleStopMs` arms a per-guest timer re-armed at the end of every request; when it fires with no request in flight the process is discarded (not a Pause: no epoch bump) and the next request respawns it. A user-facing stop clears the timer. Panel requests pass none of these and keep the SDK limits. The guest routes call `onGuestDeactivated({ guestId, guestName })` after a pause, a removal, or a withdrawn approval so a host role the extension held is handed back and the user told.
@@ -143,6 +149,14 @@ The form encoder owns omission so every exchange and refresh caller follows the 
 - The callback listener (`host-callback.ts`) is how a host-spawned service calls OpenChamber back: a Node HTTP server on `127.0.0.1:0`, started on first use, unref'd, separate from the Express app, so the relay, tunnels, UI auth and a LAN bind never reach it. Routes are `POST` with a JSON body (at most about 6 MB) and `Authorization: Bearer <capability>`; a request with an `Origin` header (a browser) is refused. A route is `{ refusal, serve }`: `refusal(bearer)` runs before any body is read, so a bearer the route does not know is turned away without buffering anything, and a body past the cap stops being read at the cap; both answers cut the connection once sent. Its routes are `/source-control/outbound`, `/notifications/outbound` and `/tracker/outbound`, each served by its own `../source-control/outbound-handles.ts` instance, and `SERVICE_HOST_PATH`. Every service gets `OPENCHAMBER_HOST_CALLBACK_URL` (`startGuestService`); the address opens nothing, since each route asks for a bearer of its own.
 
 ## Decisions
+
+### Why extension fields use a separate patch
+
+`PATCH /api/guests/:id/settings` takes one `{ id, value, secret }` from an enabled, approved extension's Settings page. The existing integration `PUT` replaces its public fields as a group. Separate keys in the same locked guest auth entry keep either form from replacing the other's edits. A stored secret stays marked even if a package update reuses its id for a public field. The update must agree with the current field's secrecy too, so a stale password form cannot publish a credential. Only the service reads both kinds of value.
+
+### Package asset resolution
+
+Package inspection, folder watching and the file routes use `package-assets.ts` for package-confined reads. The watcher records the declared icon pack files even when an image is missing. Inspection checks that each image can be served inside the package before publishing the pack to the catalog.
 
 ### Why a separate mounted key on headless servers
 
@@ -365,32 +379,40 @@ The common graceful-shutdown runtime stops surface viewers before the services.
 
 A host that dies without a shutdown (SIGKILL, an OOM kill, power loss) leaves
 its services running with no parent. `service-registry.ts` covers that case.
-Every spawn writes `{openchamberDataDir}/guest-services/<pid>.json` (mode
-`0o600`) with the pid, the host's pid, the guest id, the host binary, the
-absolute entry script, and the SHA-256 of the service token; the token itself
-is never written. The record goes once the child exits, whatever ended it.
+Every spawn writes `{openchamberDataDir}/guest-services/<pid>-<launch UUID>.json` (mode
+`0o600`) with the pid, the host's pid, the guest id, the executable the service
+runs (`OpenChamber Extension.exe` beside the desktop app), the
+absolute entry script, the SHA-256 of the service token and the time it was
+written; the token itself is never written. The record goes once the child exits, whatever ended it.
 Shutdown awaits that removal for a child that exited; one that outlived SIGKILL
 keeps its record.
 
 `beginGuestServiceHost({ registryDir })` starts the reaper, and every start in
-that host lifecycle waits for it before spawning, so a leftover holding a
-socket or a lock is gone first. For each record the reaper decides:
+that host lifecycle waits for it before spawning, so a verified leftover
+holding a socket or a lock can be stopped first. Shutdown aborts outstanding
+checks and releases waiting requests. For each record the reaper decides:
 
-- Process gone, or the pid now runs something else: drop the record.
+- Process confirmed gone (including an exited Linux process awaiting reaping): drop the record.
 - Still ours and its host is alive: leave both.
-- Still ours and its host is gone: SIGTERM, SIGKILL after 5 s, drop the record.
-- Unreadable process: leave both for the next start.
+- Still ours and its host is gone: SIGTERM, then SIGKILL after 5 s only if the
+  PID is still ours. Remove the record only after confirming the service
+  exited, and leave a replacement record written during the check alone.
+- Legacy record, unreadable identity or identity mismatch: leave the live
+  process and its record alone.
 
 "Still ours" is the recorded token digest found in the process environment on
-Linux (`/proc/<pid>/environ`) and macOS (`ps -E`). Windows exposes no other
-process's environment, so there the CIM command line must contain the recorded
-entry script and the executable must be the recorded host binary. "Host gone"
-on Unix is a parent pid other than the recorded owner, since a parent pid
-changes only when the parent dies; Windows never reparents, so there the owner
-pid must be dead. Records that do not parse, including a non-positive pid that
+Linux (`/proc/<pid>/environ`) and macOS (`ps -E`), checked before each signal.
+Windows records the boot ID and kernel process sequence for both the service
+and its owner while the spawned child is live. Cleanup terminates and waits on
+the same handle it verified. It never chases a PID tree; unrecorded descendants
+are not attributed to the service. A legacy record
+without `startedAt` cannot authorize a stop. The registry shares the ten-second
+sweep budget with managed-process cleanup; expiry leaves unprocessed records
+and services whose exit could not be confirmed. "Host gone" on Unix is a parent
+PID other than the recorded owner. Records that do not parse, including a non-positive PID that
 would signal a process group, are dropped without signalling anything. A temp
 file a host left between writing a record and renaming it
-(`<pid>.json.tmp-<writer pid>-<hex>`) is removed once its writer pid is dead.
+(`<record>.json.tmp-<writer pid>-<hex>`) is removed once its writer pid is dead.
 Tests call `beginGuestServiceHost()` without a directory, which records nothing
 and reaps nothing.
 

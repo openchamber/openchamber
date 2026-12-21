@@ -1,8 +1,10 @@
 import { z } from "zod"
 
+import { nodeIdOfLocation, spaceIdOfLocation } from "@/lib/locations/location"
 import { opencodeClient } from "@/lib/opencode/client"
 import { ascendingId } from "@/lib/opencode/ids"
-import { getRuntimeKey } from "@/lib/runtime-switch"
+import { subscribeOpenchamberEvents } from "@/lib/openchamberEvents"
+import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointWillChange } from "@/lib/runtime-switch"
 import { runtimeFetch } from "@/lib/runtime-fetch"
 import type { Metadata, Session } from "@/lib/opencode/model"
 import { withSessionMetadata } from "@/lib/opencode/projection"
@@ -47,12 +49,14 @@ export function openOrToggleLeadDraft(options?: { directoryOverride?: string | n
 
 export async function sendLeadReply(sessionId: string, directory: string, reply: LeadReply): Promise<void> {
   const runtimeKey = getRuntimeKey()
+  const isCurrentVisit = captureRuntimeInstance()
   const answered = reply.answers.flatMap(({ id, at }) => (id && at !== undefined ? [answeredQuestionKey({ id, at })] : []))
   const messageId = ascendingId("msg")
-  await runLeadAction("lead.answer", { sessionId, messageId, add: answered, reply })
   try {
-    if (runtimeKey !== getRuntimeKey()) throw new Error("Runtime changed before sending the answer")
+    await postLeadAction("lead.answer", { sessionId, messageId, add: answered, reply }, directory, isCurrentVisit)
+    if (!isCurrentVisit()) throw new Error("Runtime changed before sending the answer")
     await commitStagedRevert(sessionId, directory)
+    if (!isCurrentVisit()) throw new Error("Runtime changed before sending the answer")
     await opencodeClient.resumeWithSyntheticInput({
       runtimeKey,
       id: messageId,
@@ -62,13 +66,54 @@ export async function sendLeadReply(sessionId: string, directory: string, reply:
       metadata: { [LEAD_ANSWER_METADATA_KEY]: reply },
     })
   } catch (error) {
-    if (runtimeKey === getRuntimeKey()) {
-      const rollback = await postLeadAction("lead.answer", { sessionId, messageId, remove: answered }).catch(() => null)
-      if (rollback && z.object({ confirmed: z.literal(true) }).safeParse(await rollback.json().catch(() => null)).success) return
+    if (isCurrentVisit()) {
+      const reconcile = async () => {
+        const response = await requestLeadAction("lead.answer", { sessionId, messageId, remove: answered }, directory, isCurrentVisit).catch(() => null)
+        if (!response || response.status >= 500) return null
+        if (!response.ok) return false
+        const result = answerReconciliationSchema.safeParse(await response.json().catch(() => null))
+        return result.success ? "confirmed" in result.data : null
+      }
+      const confirmed = await reconcile()
+      if (confirmed) return
+      const nodeId = nodeIdOfLocation(directory)
+      const spaceId = spaceIdOfLocation(directory)
+      if (confirmed === null && (nodeId || spaceId) && isCurrentVisit()) retryAnswerRollback(nodeId, spaceId, reconcile)
     }
     throw error
   }
-  if (runtimeKey === getRuntimeKey()) await runLeadAction("lead.answer", { sessionId, messageId, confirm: true }).catch(() => undefined)
+  if (isCurrentVisit()) await postLeadAction("lead.answer", { sessionId, messageId, confirm: true }, directory, isCurrentVisit).catch(() => undefined)
+}
+
+function retryAnswerRollback(nodeId: string | null, spaceId: string | null, reconcile: () => Promise<boolean | null>) {
+  let running = false
+  let pending = false
+  const stop = () => {
+    pending = false
+    unsubscribe()
+    unsubscribeRuntime()
+  }
+  const retry = () => {
+    if (running) {
+      pending = true
+      return
+    }
+    running = true
+    pending = false
+    void reconcile().then((settled) => {
+      running = false
+      if (settled !== null) stop()
+      else if (pending) retry()
+    })
+  }
+  const unsubscribe = subscribeOpenchamberEvents((event) => {
+    if (event.type === "event-stream-ready"
+      || (event.type === "node-queue-stream" && event.nodeId === nodeId)
+      || (event.type === "space-queue-stream" && event.spaceId === spaceId)) retry()
+  })
+  const unsubscribeRuntime = subscribeRuntimeEndpointWillChange(({ runtimeKey, previousRuntimeKey }) => {
+    if (runtimeKey !== previousRuntimeKey) stop()
+  })
 }
 
 const leadPatches = new Map<string, Promise<unknown>>()
@@ -91,20 +136,27 @@ export function dismissLeadSuggestions(sessionId: string, directory: string, ite
 }
 
 const controlErrorSchema = z.object({ error: z.string() })
+const answerReconciliationSchema = z.union([z.object({ confirmed: z.literal(true) }), z.object({ answered: z.array(z.string()) })])
 
 type LeadActionInput = Record<string, string | number | boolean | null | readonly string[] | LeadReply>
 
-async function runLeadAction(action: string, input: LeadActionInput): Promise<void> {
-  await postLeadAction(action, input)
+async function runLeadAction(action: string, input: LeadActionInput, directory?: string): Promise<void> {
+  await postLeadAction(action, input, directory)
 }
 
-async function postLeadAction(action: string, input: LeadActionInput): Promise<Response> {
-  const response = await runtimeFetch("/api/openchamber/control", {
+function requestLeadAction(action: string, input: LeadActionInput, directory?: string, isCurrentVisit?: () => boolean): Promise<Response> {
+  return runtimeFetch("/api/openchamber/control", {
     method: "POST",
+    directory,
+    isCurrentVisit,
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ action, input }),
   })
-  if (response.ok) return response
+}
+
+async function postLeadAction(action: string, input: LeadActionInput, directory?: string, isCurrentVisit?: () => boolean): Promise<void> {
+  const response = await requestLeadAction(action, input, directory, isCurrentVisit)
+  if (response.ok) return
   const body = controlErrorSchema.safeParse(await response.json().catch(() => null))
   throw new Error(body.data?.error ?? `${action} failed with ${response.status}`)
 }
@@ -113,10 +165,10 @@ export function handSessionToLead(sessionId: string, leadId: string): Promise<vo
   return runLeadAction("lead.handover", { sessionId, leadId })
 }
 
-async function sendLeadAvatar(sessionId: string, { at, avatar }: LeadAvatarPick, isCurrent: () => boolean): Promise<void> {
-  await runLeadAction("lead.avatar", { sessionId, at, icon: avatar.icon, color: avatar.color })
+async function sendLeadAvatar(sessionId: string, { at, avatar, directory }: LeadAvatarPick, isCurrent: () => boolean): Promise<void> {
+  await postLeadAction("lead.avatar", { sessionId, at, icon: avatar.icon, color: avatar.color }, directory, isCurrent)
   const held = useGlobalSessionsStore.getState().entityById.get(sessionId)
-  if (!held || !isCurrent()) return
+  if (!held || held.directory !== directory || !isCurrent()) return
   const updated = withSessionMetadata(held, withLeadAvatar(held.metadata ?? {}, at, avatar))
   useGlobalSessionsStore.getState().upsertSession(updated)
   mirrorSessionIntoLiveStores(updated, updated.directory)

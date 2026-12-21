@@ -17,6 +17,11 @@ This package owns the browser build, Vite plugins, development launchers and web
 - `build:server` emits JavaScript, declarations and inline-source maps into
   `build/{server,bin}`. The UI build owns `dist` and cannot erase server output.
   `build` and `prepack` run the server build; development and tests read sources.
+- The shared release artifact contains only `build/{server,bin}` and `dist`.
+  The producer uses the SDK built by `bun install` and skips the separate web
+  OpenCode bundle. Consumers keep their own installed dependencies and SDK.
+  Restoration checks the source commit, web version and archive checksum;
+  consumers that request the artifact fail if verification or extraction fails.
 - The server compiler program is checked before type-checking or deleting the
   previous build. Only implementation sources physically inside this package
   may participate; dependency declarations can remain external.
@@ -70,6 +75,15 @@ They stay in place and never overwrite inferred declarations in `build`.
 `preserveSymlinks` keeps inferred dependency names portable with Bun's isolated
 install layout. JavaScript checking stays disabled during the build-only step.
 
+### Why the server type check maps `chai` and does not follow symlinks
+
+Vitest builds `expect(...).not` from Chai's global types. With
+`preserveSymlinks`, TypeScript looks for them beside the `packages/web` link and
+misses the copy Bun installs next to Vitest, so `.not` disappears from the type.
+`tsconfig.server-check.json` points `chai` at Bun's unversioned link to
+`@types/chai`. Turning `preserveSymlinks` off there also restores `.not`, but it
+changes how other dependencies' types resolve and fails in the GitHub modules.
+
 ### Why patched server dependencies are bundled and not left to the installer
 
 bun applies `patchedDependencies` only to installs of this repository. A user's
@@ -99,6 +113,8 @@ The packaged entry waits for the local server's runtime configuration before its
 ### Why React transforms persist on disk and not only in Vite memory
 
 The React Compiler dominates cold development startup, and its output depends on source and compiler configuration. Repository-relative keys and a root placeholder let worktrees reuse that output across restarts without retaining another checkout's paths.
+
+The local verification stand can schedule a cache miss through the plugin's `api.transformMiss`. The original hook handles all other callers and bypasses. The cache still owns the key, lookup, serialization and write. The stand must preserve the plugin's emitted code, source map and diagnostics.
 
 ### Why shared pages use a separate bundle and not the app's chunks
 

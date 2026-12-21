@@ -53,6 +53,11 @@ export class RowView {
     private inner: HTMLDivElement | null = null;
     private wrapper: HTMLDivElement | null = null;
     private content: Content | null = null;
+    private lastLiveKey: string | null = null;
+    private lastLiveMessage: ChatMessageEntry | null = null;
+    private lastLiveParts: ChatMessageEntry['parts'] | null = null;
+    private lastLiveActiveId: string | null = null;
+    private lastLivePhase: TimelineRowContextValue['activeStreamingPhase'] = null;
 
     constructor(private readonly element: HTMLElement, private row: RenderRow, private env: TimelineRowContextValue, private context: NativeContext) {
         this.render(this.entry());
@@ -62,11 +67,36 @@ export class RowView {
         this.row = row;
         this.env = env;
         this.context = context;
+        this.lastLiveKey = null;
         this.render(this.entry());
     }
 
-    refreshLive(): void {
-        if (this.isLive()) this.render(this.entry());
+    refreshLive(): boolean {
+        if (!this.isLive()) return false;
+        const { row } = this;
+        if (row.kind === 'turn-head' || row.kind === 'turn-line' || row.kind === 'earlier-lines') return false;
+        const entry = this.entry();
+        if (row.kind === 'turn-message' && entry.kind === 'turn') {
+            const activeId = this.env.activeStreamingMessageId;
+            const phase = this.env.activeStreamingPhase;
+            const message = turnMessageState(entry.turn, activeId).assistantById.get(row.messageId) ?? null;
+            if (
+                this.lastLiveKey === row.key
+                && message === this.lastLiveMessage
+                && (message?.parts ?? null) === this.lastLiveParts
+                && activeId === this.lastLiveActiveId
+                && phase === this.lastLivePhase
+            ) {
+                return false;
+            }
+            this.lastLiveKey = row.key;
+            this.lastLiveMessage = message;
+            this.lastLiveParts = message?.parts ?? null;
+            this.lastLiveActiveId = activeId;
+            this.lastLivePhase = phase;
+        }
+        this.render(entry);
+        return true;
     }
 
     private isLive(): boolean {

@@ -11,7 +11,7 @@ import { registerHubExchangeRoute } from './hub-exchange-route.js';
 import { createClientPairingRuntime } from './pairing.js';
 import { createRemoteClientAuthRuntime } from './remote-clients.js';
 import { isDeviceClientKind, isMachineClientKind } from './client-policy.js';
-import { resolveClientCreation } from './hub-clients.js';
+import { hubStandingOf, resolveClientCreation } from './hub-clients.js';
 
 const HUB = 'hubServerIdAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 
@@ -62,6 +62,20 @@ describe('hub clients', () => {
     expect(await clients.hubsWithAgentsOff()).toEqual([]);
     expect(changes).toBe(2);
     unsubscribe();
+  });
+
+  it('reads a hub credential as revoked once it is revoked, also when its agents were turned off first', async () => {
+    const { clients, pairing } = await makeServer();
+    const link = await redeem(pairing, await pairing.createPairingSession({ allowedClientKinds: ['hub'] }), { clientKind: 'hub', hubServerId: HUB });
+    const phone = await clients.createClient({ label: 'Phone', clientKind: 'mobile' });
+    const standing = async (token) => hubStandingOf(await clients.authenticateBearerToken(token));
+
+    expect([await standing(link.token), await standing(phone.token)]).toEqual(['allowed', 'revoked']);
+    await clients.setAgentsOff(link.client.id, true);
+    expect(await standing(link.token)).toBe('agents_off');
+    await clients.revokeClient(link.client.id);
+    expect(await clients.hubsWithAgentsOff()).toEqual([]);
+    expect(await standing(link.token)).toBe('revoked');
   });
 
   it('keeps the same computer’s account access when its pairing link is revoked', async () => {

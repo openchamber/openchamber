@@ -2,3 +2,4 @@
 "SHORTCUT_NEW_SESSION_TITLE" = "הפעלה חדשה";
 "SHORTCUT_WAITING_TITLE" = "ממתין לי";
 "SHORTCUT_DICTATE_TITLE" = "הכתבה";
+"NSMicrophoneUsageDescription" = "OpenChamber משתמש במיקרופון להכתבה ולשיחות קוליות. השיחות נמשכות גם כשהמסך נעול.";

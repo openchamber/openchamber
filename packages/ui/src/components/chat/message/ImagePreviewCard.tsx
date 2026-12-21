@@ -52,24 +52,31 @@ import { ImageStage, percentLabel, viewTransform } from './imageViewerStage';
 import { exceedsPreviewLimits } from './imagePreviewSource';
 import type { ToolPopupContent } from './types';
 import type { ImagePreviewGallery } from './useImagePreviewGallery';
+import { ImageAnnotationCanvas } from './ImageAnnotationCanvas';
+import { AnnotationBar, AnnotationConfirmation, AnnotationTextField, AnnotationToggle } from './ImageAnnotationTools';
+import { bounds } from './imageAnnotation';
+import { canExportPicture } from './imageAnnotationExport';
+import type { Annotation } from './useImageAnnotation';
 import { ViewerImage } from './ViewerImage';
 
 type ImagePreviewProps = ToolPreviewLifecycle & {
     popup: ToolPopupContent;
-    onOpenChange: (open: boolean) => void;
     gallery: ImagePreviewGallery;
+    editor: Annotation;
+    onOpenChange: (open: boolean) => void;
 };
 
 const DEFAULT_HEADER_HEIGHT = 32;
 const CHECKER_SQUARE = 12;
 const STRIP_SPACE = stripHeight('card') + 16;
 const ARROW_REACH = 60;
+const ANNOTATION_BAR_SPACE = 44;
 const KEY_PAN_SHARE = 0.15;
 const PAN_KEYS = new Map<string, Point>([['ArrowLeft', { x: 1, y: 0 }], ['ArrowRight', { x: -1, y: 0 }], ['ArrowUp', { x: 0, y: 1 }], ['ArrowDown', { x: 0, y: -1 }]]);
 
-const chromeOf = (header: number) => ({ header, strip: 0, safeTop: 0, safeBottom: 0 });
-const CONTROL_SELECTOR = 'button, a, input, textarea, [data-image-strip]';
-const NOT_BACKDROP_SELECTOR = '[data-image-title-row], [data-image-frame], button, a, [data-image-strip]';
+const chromeOf = (header: number, strip: number) => ({ header, strip, safeTop: 0, safeBottom: 0 });
+const CONTROL_SELECTOR = 'button, a, input, textarea, [data-image-strip], [data-image-annotator-ui]';
+const NOT_BACKDROP_SELECTOR = '[data-image-title-row], [data-image-frame], button, a, [data-image-strip], [data-image-annotator-ui]';
 const ARROW_CLASS = 'absolute top-1/2 -translate-y-1/2 z-10 h-10 w-10 flex items-center justify-center rounded-full bg-surface-elevated/90 text-surface-elevated-foreground hover:bg-surface-elevated disabled:opacity-40 disabled:hover:bg-surface-elevated/90 focus:outline-none';
 
 type DragMode = { kind: 'pan'; base: ImageView } | { kind: 'page' } | { kind: 'idle' };
@@ -85,7 +92,7 @@ const sideInsets = (area: Size, frame: Size, arrows: boolean): Insets => {
     return { top: 0, right: reach, bottom: 0, left: reach };
 };
 
-export const ImagePreviewCard: React.FC<ImagePreviewProps> = ({ popup, onOpenChange, onOpenChangeComplete, returnFocus, gallery }) => {
+export const ImagePreviewCard: React.FC<ImagePreviewProps> = ({ popup, editor, onOpenChange, onOpenChangeComplete, returnFocus, gallery }) => {
     const { t, direction } = useI18n();
     const shortcutOverrides = useUIStore((state) => state.shortcutOverrides);
     const { items, index, current, select, view, setView, sizeOf, recordSize, bytesOf, bytesFailed, requestBytes, retryBytes, bytesTooLarge, download, share, shareSheetOpen } = gallery;
@@ -109,10 +116,11 @@ export const ImagePreviewCard: React.FC<ImagePreviewProps> = ({ popup, onOpenCha
     const loadKey = `${current.url}:${attempt}`;
     const [titleRowRef, titleRowSize] = useElementSize<HTMLDivElement>();
     const header = titleRowSize?.height ?? DEFAULT_HEADER_HEIGHT;
-    const chrome = chromeOf(header);
+    const chrome = chromeOf(header, editor.active ? ANNOTATION_BAR_SPACE : 0);
     const failed = failedKey === loadKey || bytesFailed(index);
     const [tooLargeKey, setTooLargeKey] = React.useState<string | null>(null);
     const tooLarge = tooLargeKey === loadKey || bytesTooLarge(index) || exceedsPreviewLimits(currentBytes);
+    const canAnnotate = natural !== null && !failed && !tooLarge && canExportPicture(current, currentBytes);
 
     const layoutFor = (area: Size, zoomed: boolean) => getCardLayout(natural, area, chrome, zoomed && natural !== null);
 
@@ -137,7 +145,7 @@ export const ImagePreviewCard: React.FC<ImagePreviewProps> = ({ popup, onOpenCha
     const range = zoomRange(fit);
     const insets = area && frame ? sideInsets(area, frame, hasMultipleImages) : { top: 0, right: 0, bottom: 0, left: 0 };
     const shown: ImageView = view ?? { scale: fit, x: 0, y: 0 };
-    const showsScaleControls = layout ? titleRowFitsScaleControls(layout.columnWidth, (download ? 1 : 0) + (share ? 1 : 0)) : true;
+    const showsScaleControls = layout ? titleRowFitsScaleControls(layout.columnWidth, (canAnnotate ? 1 : 0) + (download ? 1 : 0) + (share ? 1 : 0)) : true;
     const live = { natural, view, frame, fit, range, insets, area, layout, chrome, index, count: items.length, arrows: hasMultipleImages, growing };
     const liveRef = React.useRef(live);
     liveRef.current = live;
@@ -232,25 +240,28 @@ export const ImagePreviewCard: React.FC<ImagePreviewProps> = ({ popup, onOpenCha
     const stepTo = (delta: number) => {
         const state = liveRef.current;
         const next = stepIndex(state.index, delta, state.count);
-        if (next === null) return;
-        gestureRef.current = { active: false, pinch: null, drag: { kind: 'idle' } };
-        settleGenerationRef.current += 1;
-        settlingRef.current = null;
-        stage.show({ scale: state.fit, x: 0, y: 0 });
-        setGrowing(false);
-        select(next);
+        if (next === null || next === state.index) return;
+        editor.guard(() => {
+            gestureRef.current = { active: false, pinch: null, drag: { kind: 'idle' } };
+            settleGenerationRef.current += 1;
+            settlingRef.current = null;
+            stage.show({ scale: state.fit, x: 0, y: 0 });
+            setGrowing(false);
+            select(next);
+        });
     };
     const showPrevious = () => stepTo(-1);
     const showNext = () => stepTo(1);
 
-    const close = React.useCallback(() => onOpenChange(false), [onOpenChange]);
+    const close = editor.requestClose;
 
     const stepBack = (): boolean => {
+        if (editor.escape()) return true;
         if (liveRef.current.view === null && !gestureRef.current.active) return false;
         settleToFit(false);
         return true;
     };
-    usePreviewDismissLayer(popup.open, onOpenChange, stepBack);
+    usePreviewDismissLayer(popup.open, close, stepBack, onOpenChange);
 
     const runZoomCommand = (command: ZoomCommand) => {
         if (!liveRef.current.natural) return;
@@ -281,6 +292,7 @@ export const ImagePreviewCard: React.FC<ImagePreviewProps> = ({ popup, onOpenCha
             if (gestureRef.current.active) commit(stage.view);
         },
         pinchStart: (at) => {
+            editor.cancelStroke.current?.();
             if (!beginZoom()) return;
             gestureRef.current.pinch = { base: stage.view, focal: focalOf(at) };
         },
@@ -301,6 +313,7 @@ export const ImagePreviewCard: React.FC<ImagePreviewProps> = ({ popup, onOpenCha
             else commit(stage.view);
         },
         dragStart: (_from, pointer, afterPinch) => {
+            if (editor.active && !editor.space.current) return false;
             const state = liveRef.current;
             if (!state.natural || (afterPinch && settlingRef.current !== null)) return false;
             if (isZoomed()) {
@@ -308,7 +321,7 @@ export const ImagePreviewCard: React.FC<ImagePreviewProps> = ({ popup, onOpenCha
                 gestureRef.current.drag = { kind: 'pan', base: stage.view };
                 return true;
             }
-            if (pointer === 'touch' && state.count > 1 && !afterPinch) {
+            if (!editor.active && pointer === 'touch' && state.count > 1 && !afterPinch) {
                 gestureRef.current.drag = { kind: 'page' };
                 stage.sync({ scale: state.fit, x: 0, y: 0 });
                 return true;
@@ -342,6 +355,7 @@ export const ImagePreviewCard: React.FC<ImagePreviewProps> = ({ popup, onOpenCha
             const can = { previous: state.index > 0, next: state.index < state.count - 1 };
             const outcome = releaseDrag('page', delta, velocity, state.frame, rtl ? { previous: can.next, next: can.previous } : can);
             if (outcome === 'next' || outcome === 'previous') {
+                if (editor.dirty) stage.show({ scale: state.fit, x: 0, y: 0 });
                 stepTo((outcome === 'next') !== rtl ? 1 : -1);
                 return;
             }
@@ -351,6 +365,7 @@ export const ImagePreviewCard: React.FC<ImagePreviewProps> = ({ popup, onOpenCha
             if (isBackdrop(target)) close();
         },
         doubleTap: (at, target) => {
+            if (editor.active) return;
             if (!(target instanceof Element) || target.closest(CONTROL_SELECTOR)) return;
             const state = liveRef.current;
             if (!state.natural) return;
@@ -369,18 +384,18 @@ export const ImagePreviewCard: React.FC<ImagePreviewProps> = ({ popup, onOpenCha
     const rootRef = React.useCallback((node: HTMLDivElement | null) => {
         if (!node) return undefined;
         const detachInput = inputRef(node);
-        const unregister = registerCloseTabTarget(() => onOpenChange(false), { current: node }, 2);
+        const unregister = registerCloseTabTarget(close, { current: node }, 2);
         return () => {
             detachInput?.();
             unregister();
         };
-    }, [inputRef, onOpenChange]);
+    }, [inputRef, close]);
 
     const shortcut = (id: 'zoom_in' | 'zoom_out' | 'zoom_reset') => getEffectiveShortcutCombo(id, shortcutOverrides);
     const shortcutLabel = (id: 'zoom_in' | 'zoom_out' | 'zoom_reset') => formatShortcutForDisplay(shortcut(id), '');
 
     const handleKeyDown = (event: React.KeyboardEvent) => {
-        if (event.defaultPrevented || isEditableEventTarget(event.target)) return;
+        if (event.defaultPrevented || isEditableEventTarget(event.target) || editor.keyDown(event)) return;
         if (!isDesktopShell()) {
             const command: ZoomCommand | null = eventMatchesShortcut(event, shortcut('zoom_in')) ? 'zoom-in'
                 : eventMatchesShortcut(event, shortcut('zoom_out')) ? 'zoom-out'
@@ -422,6 +437,13 @@ export const ImagePreviewCard: React.FC<ImagePreviewProps> = ({ popup, onOpenCha
         if (current.protected) retryBytes(index);
     };
 
+    const textBox = editor.editing && bounds(editor.editing.points);
+    const textAnchor = textBox && area && natural && layout ? {
+        left: area.width / 2 + shown.x + (textBox.x - natural.width / 2) * shown.scale,
+        top: layout.top + header + layout.frame.height / 2 + shown.y + (textBox.y - natural.height / 2) * shown.scale,
+        width: textBox.width * shown.scale,
+        height: textBox.height * shown.scale,
+    } : null;
     const columnLeft = area && layout ? Math.round((area.width - layout.columnWidth) / 2) : 0;
 
     const announcement = failed ? t('common.image.loadFailed')
@@ -434,10 +456,11 @@ export const ImagePreviewCard: React.FC<ImagePreviewProps> = ({ popup, onOpenCha
             <DialogContent
                 aria-label={imageTitle}
                 showCloseButton={false}
+                onKeyUp={event => { if (event.key === ' ') editor.space.current = false; }}
                 fullWindow
                 layerClassName="items-start p-0 z-[70]"
                 backdropProps={{ className: 'z-[70]' }}
-                finalFocus={returnFocus ? { current: returnFocus } : undefined}
+                finalFocus={() => editor.finalFocus(returnFocus)}
                 onKeyDown={handleKeyDown}
                 className="h-full w-full max-h-none max-w-none gap-0 overflow-clip rounded-none bg-transparent p-0 shadow-none data-[starting-style]:scale-100 data-[ending-style]:scale-100"
             >
@@ -481,6 +504,8 @@ export const ImagePreviewCard: React.FC<ImagePreviewProps> = ({ popup, onOpenCha
                             </>
                         ) : null}
 
+                        {canAnnotate && editor.active ? <AnnotationBar editor={editor} fit={fit} /> : null}
+                        {area && textAnchor ? <AnnotationTextField editor={editor} anchor={textAnchor} area={area} /> : null}
                         {layout ? (
                             <div
                                 className="absolute flex flex-col"
@@ -507,6 +532,7 @@ export const ImagePreviewCard: React.FC<ImagePreviewProps> = ({ popup, onOpenCha
                                                 </Button>
                                             </ButtonTooltip>
                                         ) : null}
+                                        {canAnnotate ? <AnnotationToggle editor={editor} /> : null}
                                         {download ? (
                                             <ToolbarTooltipButton label={t('chat.image.download')} icon="download" onClick={download} />
                                         ) : null}
@@ -540,6 +566,7 @@ export const ImagePreviewCard: React.FC<ImagePreviewProps> = ({ popup, onOpenCha
                                                 onLoad={onLoad}
                                                 onError={() => setFailedKey(loadKey)}
                                             />
+                                            {natural && (editor.active || editor.dirty) && <ImageAnnotationCanvas editor={editor} size={natural} fit={fit} scale={shown.scale} />}
                                         </div>
                                     )}
                                     {!natural && !failed && !tooLarge ? (
@@ -590,6 +617,7 @@ export const ImagePreviewCard: React.FC<ImagePreviewProps> = ({ popup, onOpenCha
                     ) : null}
                     <div aria-live="polite" className="sr-only">{announcement}</div>
                 </div>
+                <AnnotationConfirmation editor={editor} />
             </DialogContent>
         </Dialog>
     );

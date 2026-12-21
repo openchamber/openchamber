@@ -1,12 +1,15 @@
 import { describe, expect, test } from 'bun:test';
 import { attentionFocusSection, EMPTY_SIDEBAR_SECTION_FILTER, type CustomSidebarSection, type SidebarWorkFacts } from '@/lib/sidebarSections';
-import type { SidebarWorkRef } from '../works/sidebarWorks';
+import { matchesProjectedSection } from '../list/sessionRowProjection';
+import { buildSidebarWorkIndex, orderSidebarWorks, type SidebarWorkRef } from '../works/sidebarWorks';
+import { buildSidebarWorkFacts, EMPTY_SIDEBAR_LIVE_FACTS } from './workFacts';
+import type { SessionNode } from '../types';
 import { isChatListedInPinSections, resolveSidebarSectionMembership, resolveVisibleSidebarSections, type VisibleSidebarSection } from './sectionMembership';
 
 const ref = (id: string, projectId = 'p1'): SidebarWorkRef => ({ kind: 'session', key: `session:${id}`, projectId, rootSessionId: id });
 
 const facts = (overrides: Partial<SidebarWorkFacts> = {}): SidebarWorkFacts => ({
-  kind: 'session', projectId: 'p1', folderId: null, pins: [], inWork: false, done: false, running: false, needsAnswer: false,
+  kind: 'session', inWorktree: false, projectId: 'p1', folderId: null, pins: [], inWork: false, done: false, running: false, needsAnswer: false,
   unread: false, failed: false, looksDone: false, hasPr: false, hasIssue: false, hasTrackerItem: false, hasPlan: false, planKnown: true, hasGoal: false, lastActivityAt: 0, texts: [], lead: false, scheduled: false, ...overrides,
 });
 
@@ -17,6 +20,74 @@ const section = (id: string, overrides: Partial<CustomSidebarSection> = {}): Cus
 const custom = (definition: CustomSidebarSection): VisibleSidebarSection => ({ kind: 'custom', section: definition, preview: false });
 
 describe('resolveSidebarSectionMembership', () => {
+  test('Sessions filters roots independently when sibling work is done, settled or snoozed', () => {
+    const node = (id: string, state: 'open' | 'done', parentID?: string): SessionNode => ({
+      session: {
+        id, parentID, title: id, projectID: 'p1', directory: '/wt', cost: 0,
+        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+        time: { created: 1, updated: 2 }, metadata: { openchamber: { work: { state } } },
+      },
+      worktree: null, children: [],
+    });
+    const worker = node('worker', 'done', 'working');
+    const working = { ...node('working', 'open'), children: [worker] };
+    // Both lifecycle actions store Done until the archive or wake runs.
+    const roots = [node('inbox', 'open'), working, node('done', 'done'), node('settled', 'done'), node('snoozed', 'done')];
+    const index = buildSidebarWorkIndex([{ project: { id: 'p1', normalizedPath: '/repo' }, groups: [{
+      id: 'wt', label: 'wt', branch: 'topic', description: null, isMain: false, directory: '/wt', sessions: roots,
+      worktree: { path: '/wt', projectDirectory: '/repo', branch: 'topic', label: 'topic' },
+    }] }], true);
+    const sessions = [...roots, worker].map((item) => item.session);
+    const result = resolveSidebarSectionMembership({
+      sections: [
+        custom(section('Inbox', { filter: { ...EMPTY_SIDEBAR_SECTION_FILTER, work: ['in-work'], states: ['needs-answer'] } })),
+        custom(section('Working', { filter: { ...EMPTY_SIDEBAR_SECTION_FILTER, work: ['in-work'], states: ['running'] } })),
+        custom(section('Done', { filter: { ...EMPTY_SIDEBAR_SECTION_FILTER, work: ['done'] } })),
+      ],
+      all: orderSidebarWorks(sessions, index, () => true), pinned: [], work: [], isPinned: () => false,
+      projectIds: new Set(['p1']), now: 1000,
+      factsOf: (entry) => buildSidebarWorkFacts(entry, {
+        sessionById: new Map(sessions.map((record) => [record.id, record])), childrenMap: new Map([['working', [worker.session]]]),
+        live: { ...EMPTY_SIDEBAR_LIVE_FACTS, activeIds: new Set(['worker']), blockingIds: new Set(['inbox']) },
+        runKeyBySessionId: new Map(), planSessionIds: new Set(), folderByMember: new Map(), doneHintEnabled: true,
+      }),
+    });
+    const keys = (name: string) => result.custom.get(name)?.map((entry) => entry.key);
+    expect(keys('Inbox')).toEqual(['session:inbox']);
+    expect(keys('Working')).toEqual(['session:working']);
+    expect(keys('Done')).toEqual(['session:done', 'session:settled', 'session:snoozed']);
+  });
+
+  test('a projected worktree fallback appears only in sections that select its pin list', () => {
+    const worktree: SidebarWorkRef = {
+      kind: 'group', key: 'p1:wt', projectId: 'p1',
+      group: {
+        id: 'wt', label: 'wt', branch: 'wt', description: null, isMain: false, directory: '/wt',
+        worktree: { path: '/wt', projectDirectory: '/repo', branch: 'wt', label: 'wt', pinnedAt: 1, pinList: 'waiting' },
+        sessions: [{
+          session: {
+            id: 'a', title: 'a', directory: '/wt', projectID: 'p1', cost: 0,
+            tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+            time: { created: 1, updated: 1 },
+          },
+          worktree: null,
+          children: [],
+        }],
+      },
+    };
+    const result = resolveSidebarSectionMembership({
+      sections: [
+        custom(section('waiting', { filter: { ...EMPTY_SIDEBAR_SECTION_FILTER, pins: ['waiting'] } })),
+        custom(section('project', { filter: { ...EMPTY_SIDEBAR_SECTION_FILTER, projectIds: ['p1'] } })),
+      ],
+      pinned: [], work: [], isPinned: () => true, all: [ref('a'), worktree], projectIds: new Set(['p1']),
+      factsOf: (entry) => facts({ pins: [entry.kind === 'group' ? 'waiting' : 'reviews'] }),
+      isEligible: (entry, pins) => matchesProjectedSection(true, entry, pins), now: 1_000,
+    });
+    expect(result.custom.get('waiting')).toEqual([worktree]);
+    expect(result.custom.get('project')).toEqual([ref('a')]);
+  });
+
   const running = new Set(['a', 'b']);
   const factsOf = (work: SidebarWorkRef): SidebarWorkFacts => facts({
     running: work.kind === 'session' && running.has(work.rootSessionId),

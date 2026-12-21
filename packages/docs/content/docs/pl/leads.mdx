@@ -5,7 +5,9 @@ description: Oddaj jednej sesji cały obszar pracy i pozwól jej prowadzić za C
 
 # Leady
 
-Zarządzaj kilkoma sesjami w jednej rozmowie. Powiedz leadowi, jaki ma być wynik i jak go sprawdzić. Lead rozdzieli pracę, sprawdzi dowody i zapyta Cię o decyzje, które należą do Ciebie.
+Powierz głównemu agentowi część projektu. Kieruje pozostałymi agentami, sprawdza ich pracę i decyduje, czym zająć się dalej.
+
+Jeśli test nie przejdzie, główny agent zleci poprawki. Zwróci się do Ciebie tylko wtedy, gdy bez Ciebie nie ruszy dalej, na przykład gdy potrzebuje zgody na zmianę publicznego API.
 
 ## Tworzenie leada
 
@@ -58,7 +60,7 @@ Generowanie zużywa tokeny i wymaga nowych informacji oraz kompletnych źródeł
 - **Bezpośrednie zlecenie**: „Napraw przekroczenie czasu logowania i pokaż test”. Sesja sama zgłasza wynik. Podczas testu lead może pracować dalej.
 - **Watch**: „Grupuj raporty co dziesięć minut, ale od razu zgłaszaj błędy i potrzebne decyzje”. Ostatni wynik też trafi do grupy. Jeśli prosisz tylko o interwencje, zwykłe zakończenia pozostają w aktywności bez budzenia leada. Ustal, kiedy ma je przejrzeć.
 - **Wait**: „Daj znać, gdy kompilacja będzie gotowa do testów”. Skrypt sprawdza warunek bez każdorazowego wywoływania modelu. Budzi leada raz, gdy warunek jest spełniony, wystąpi błąd lub upłynie termin.
-- **Pula zadań (Pool)**: Poproś wprost o stały zespół, na przykład trzech agentów, w tym jednego recenzenta. Ustal role i modele. Agenci podejmują zadania po spełnieniu zależności. Przegląd pokazuje zadania i przeszkody.
+- **Ekipa (Squad)**: Poproś wprost o stałą ekipę, na przykład trzech agentów, w tym jednego recenzenta. Ustal role i modele. Agenci podejmują zadania po spełnieniu zależności. Przegląd pokazuje zadania i przeszkody.
 - **[Workflowy](/pl/workflows/)**: „Sprawdź każdy pakiet osobno i porównaj wyniki”. Przy wielu podobnych zadaniach uzgodnij plan i modele dla każdego etapu. **Ustawienia → Ogólne → Narzędzia OpenChamber → Uruchamiaj bez mojego zatwierdzenia → Dla leadów** pomija tylko osobne kliknięcie potwierdzenia.
 
 ## Przegląd strategii

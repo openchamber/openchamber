@@ -1,4 +1,4 @@
-import { OpenCode } from '@opencode/client';
+import { releaseWorktreeLocations } from '../../web/server/lib/git/worktree-locations.js';
 import { z } from 'zod';
 import * as gitService from './gitService';
 import type { BridgeContext, BridgeResponse } from './bridge';
@@ -9,38 +9,13 @@ type BridgeMessageInput = {
   payload?: unknown;
 };
 
-const WORKTREE_INSTANCE_DISPOSE_TIMEOUT_MS = 5_000;
-
-const toLocationKey = (directory: string): string => directory.replace(/\\/g, '/').replace(/\/+$/, '');
-
 const createWorktreeInstanceDisposer = (ctx?: BridgeContext) => {
   return async (worktreeDirectory: string): Promise<void> => {
     const apiUrl = ctx?.manager?.getApiUrl();
     if (!apiUrl) {
       throw new Error('OpenCode API URL is not available');
     }
-    const client = OpenCode.make({
-      baseUrl: apiUrl.replace(/\/+$/, ''),
-      headers: ctx?.manager?.getOpenCodeAuthHeaders() || {},
-      fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(WORKTREE_INSTANCE_DISPOSE_TIMEOUT_MS) }),
-    });
-    const root = toLocationKey(worktreeDirectory);
-    const errors: unknown[] = [];
-    const inside = await client.debug.location.list().then(
-      (locations) => locations.map((location) => location.directory)
-        .filter((directory) => toLocationKey(directory).startsWith(`${root}/`)),
-      (error) => {
-        errors.push(error);
-        return [];
-      },
-    );
-    const evictions = await Promise.allSettled([worktreeDirectory, ...inside].map((directory) => (
-      client.debug.location.evict({ location: { directory } })
-    )));
-    for (const eviction of evictions) {
-      if (eviction.status === 'rejected') errors.push(eviction.reason);
-    }
-    if (errors.length > 0) throw errors[0];
+    await releaseWorktreeLocations(worktreeDirectory, apiUrl, ctx?.manager?.getOpenCodeAuthHeaders() || {});
   };
 };
 

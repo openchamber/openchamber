@@ -139,12 +139,12 @@ describe("directory recovery snapshots", () => {
       }
       expect(store.getState().permission[session.id]).toEqual([])
       response.resolve(Response.json({ data: [permission, other] }))
-      expect(await recovery).toBe(true)
+      expect((await recovery).succeeded).toBe(true)
       expect(store.getState().permission[session.id] ?? []).toEqual([])
       expect(store.getState().permission.second).toEqual([other])
 
       pendingPermissions = Promise.resolve(Response.json({ data: [permission, other] }))
-      expect(await resyncBlockingRequestsForDirectory("/repo", store)).toBe(true)
+      expect((await resyncBlockingRequestsForDirectory("/repo", store)).succeeded).toBe(true)
       expect(store.getState().permission[session.id]).toEqual([permission])
     } finally {
       response.resolve(Response.json({ data: [] }))

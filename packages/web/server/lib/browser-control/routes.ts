@@ -11,6 +11,7 @@ const activeBodySchema = z.object({
   connectionId: z.string().trim().min(1),
   previousConnectionId: z.string().trim().min(1).nullable().default(null),
 });
+const CAPTURE_RESULT_LIMIT = '48mb';
 
 interface ResultBody {
   sessionId?: unknown;
@@ -74,19 +75,22 @@ export function registerBrowserControlRoutes(app: Pick<BrowserControlApp, 'post'
       res.status(403).json({ error: 'This request does not belong to this browser session.' });
       return;
     }
-    if (isHubRequest(req) && body.action === 'browser.capture' && (req.url?.split('?')[0] !== '/api/browser-control/capture-result' || areRemoteMachineFilesBlocked())) {
+    const remoteCapture = isHubRequest(req) && body.action === 'browser.capture';
+    const captureBlocked = remoteCapture && areRemoteMachineFilesBlocked();
+    const errorOnly = body.ok === false && body.data === undefined;
+    if (remoteCapture && !errorOnly && (captureBlocked || req.url?.split('?')[0] !== '/api/browser-control/capture-result')) {
       res.status(403).json({ error: REMOTE_MACHINE_FILES_BLOCKED_ERROR });
       return;
     }
     const matched = broker.resolve(requestId, {
       ok: body.ok === true,
-      data: isHubRequest(req) && body.action === 'browser.capture' && isRecord(body.data)
+      data: remoteCapture && isRecord(body.data)
         ? { ...body.data, machineCapture: true } : body.data ?? null,
-      error: isString(body.error) ? body.error : '',
+      error: captureBlocked ? REMOTE_MACHINE_FILES_BLOCKED_ERROR : isString(body.error) ? body.error : '',
     });
 
     res.json({ matched });
   };
   app.post('/api/browser-control/result', express.json({ limit: '2mb' }), result);
-  app.post('/api/browser-control/capture-result', express.json({ limit: '2mb' }), result);
+  app.post('/api/browser-control/capture-result', express.json({ limit: CAPTURE_RESULT_LIMIT }), result);
 }

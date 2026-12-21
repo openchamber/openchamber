@@ -63,9 +63,13 @@ const timeoutOf = (step) => step.timeout ? step.timeout * 1000 : DEFAULT_TIMEOUT
 
 const projectPath = (ctx, file) => join(ctx.stand.project, file)
 
-const waitForReady = async (ctx) => {
-  const ready = await ctx.page.poll(ctx.page.phone ? PHONE_READY : READY, READY_TIMEOUT_MS)
-  if (!ready) fail("the app did not show its composer")
+const waitForReady = async (ctx, subsession = false) => {
+  const condition = subsession
+    ? [ "chat.parent", "chat.readOnlyBanner" ].map((on) =>
+      `!!document.querySelector(${JSON.stringify(resolveTarget({ on }, ctx).selector)})`).join(" && ")
+    : ctx.page.phone ? PHONE_READY : READY
+  const ready = await ctx.page.poll(condition, READY_TIMEOUT_MS)
+  if (!ready) fail(subsession ? "the app did not show the subagent's read-only chat" : "the app did not show its composer")
   await ctx.page.moveMouseAway()
 }
 
@@ -159,6 +163,19 @@ const ACTIONS = {
     if (!await ctx.page.selectVisibleTerminal(resolveTarget(step, ctx), timeoutOf(step))) fail("the terminal had no selectable grid")
   },
   async "session.create"(step, ctx) {
+    if (step.parent) {
+      const parentID = sessionId({ session: step.parent }, ctx)
+      const response = await fetch(`${ctx.stand.apiUrl}/api/session`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ parentID, title: step.title ?? `verify ${step.as}` }),
+        signal: AbortSignal.timeout(timeoutOf(step)),
+      })
+      if (!response.ok) fail(`creating the subagent session answered ${response.status}`)
+      const { data } = await response.json()
+      ctx.vars[step.as] = data.id
+      return
+    }
     const created = ctx.stand.cli(["create", "--title", step.title ?? `verify ${step.as}`])
     ctx.vars[step.as] = created.sessionId
   },
@@ -310,11 +327,12 @@ const ACTIONS = {
   },
   async open(step, ctx) {
     const query = step.session ? `?session=${encodeURIComponent(sessionId(step, ctx))}` : ""
-    if (step.phone) await ctx.page.usePhone()
+    if (step.phone) await ctx.page.usePhone(step.phone)
     await ctx.page.navigate(`${ctx.stand.uiUrl}/${ctx.page.phone ? "mobile.html" : ""}${query}`)
-    await waitForReady(ctx)
-    if (step.session && !ctx.page.phone) {
-      const shown = await ctx.page.poll(`!!document.querySelector('[data-session-row="${sessionId(step, ctx)}"][aria-current="page"]')`, READY_TIMEOUT_MS)
+    await waitForReady(ctx, step.subsession)
+    if (step.session && !ctx.page.phone && !step.subsession) {
+      const selector = `[data-session-row="${sessionId(step, ctx)}"][aria-current="page"]`
+      const shown = await ctx.page.poll(`!!document.querySelector(${JSON.stringify(selector)})`, READY_TIMEOUT_MS)
       if (!shown) fail(`session ${step.session} did not open`)
     }
   },
@@ -495,6 +513,41 @@ const ACTIONS = {
       await wait(150)
     } while (Date.now() < deadline)
     fail(problem)
+  },
+  async keyboard(step, ctx) {
+    if (!step.visible) fail("keyboard needs the visible height it leaves")
+    await ctx.page.evaluate(`(() => {
+      for (const [name, value] of Object.entries(${JSON.stringify({ height: step.visible, offsetTop: step.offsetTop ?? 0 })})) {
+        Object.defineProperty(visualViewport, name, { configurable: true, value })
+      }
+      visualViewport.dispatchEvent(new Event("resize"))
+    })()`)
+  },
+  async aboveKeyboard(step, ctx) {
+    const target = resolveTarget(step, ctx)
+    const deadline = Date.now() + timeoutOf(step)
+    let state = null
+    do {
+      state = await ctx.page.evaluate(`(() => {
+        const element = ${ctx.page.query({ ...target, all: true, inView: false })}[${target.index}]
+        if (!element) return null
+        const { top, bottom } = element.getBoundingClientRect()
+        const area = { top: visualViewport.offsetTop, bottom: visualViewport.offsetTop + visualViewport.height }
+        for (let node = element; node && getComputedStyle(node).position !== "fixed"; node = node.parentElement) {
+          const parent = node.parentElement
+          if (!parent || getComputedStyle(parent).overflowY === "visible") continue
+          const clip = parent.getBoundingClientRect()
+          area.top = Math.max(area.top, clip.top)
+          area.bottom = Math.min(area.bottom, clip.bottom)
+        }
+        return { top, bottom, area, fits: bottom > top && top >= area.top - 1 && bottom <= area.bottom + 1 }
+      })()`)
+      if (state?.fits) return
+      await wait(150)
+    } while (Date.now() < deadline)
+    fail(state
+      ? `${describe(step)} is at ${Math.round(state.top)}-${Math.round(state.bottom)} px, outside the visible ${Math.round(state.area.top)}-${Math.round(state.area.bottom)} px`
+      : `${describe(step)} is not in the page`)
   },
   async field(step, ctx) {
     const target = resolveTarget(step, ctx)

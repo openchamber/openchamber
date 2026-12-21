@@ -7,6 +7,7 @@ import {
     readFallbackModelPrefs,
     resolveDefaultAgentModelSelection,
     normalizeOptionalString,
+    parseModelString,
     resolveSelectionWithManualGuard,
     variantAfterResolve,
 } from './selectionResolution';
@@ -17,6 +18,7 @@ import {
     toConfigDirectoryKey,
 } from './directories';
 import { getProjectDefaultsForConfigDirectory, readScopeDefaults } from './projectDefaults';
+import { selectCatalogLoadedForDirectory } from './selectors';
 import { hasLiveCatalog, createEmptyDirectoryScopedConfig } from './directorySnapshots';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useSelectionStore } from '@/sync/selection-store';
@@ -25,11 +27,18 @@ import { captureConfigRuntimeContext, isConfigRuntimeContextCurrent } from './ru
 import { getSyncConfig } from '@/sync/sync-refs';
 import { opencodeClient } from '@/lib/opencode/client';
 import { configModelIdentifier } from '@/lib/opencode/projection';
+import { isAutoModel } from '@/lib/routing/autoModel';
 import { markStartupTrace } from '@/lib/startupTrace';
+
+const withoutAuto = (model: string | undefined): string | undefined => {
+    const parsed = model ? parseModelString(model) : null;
+    return parsed && isAutoModel(parsed.providerId, parsed.modelId) ? undefined : model;
+};
 
 export const createDefaultSelection: ConfigSlice<
     | 'dropStaleAutoSelection'
     | 'applyDefaultModelAgentSelection'
+    | 'restoreSelection'
     | 'resolveDirectoryDefaultSelection'
     | 'applyOpenCodeConfigDefaults'
 > = (set, get) => ({
@@ -164,7 +173,18 @@ export const createDefaultSelection: ConfigSlice<
         });
     },
 
-    resolveDirectoryDefaultSelection: async (directory) => {
+    restoreSelection: (selection) => set((state) => ({
+        ...selection,
+        directoryScoped: {
+            ...state.directoryScoped,
+            [state.activeDirectoryKey]: {
+                ...(state.directoryScoped[state.activeDirectoryKey] ?? createEmptyDirectoryScopedConfig(state.providers, state.agents)),
+                ...selection,
+            },
+        },
+    })),
+
+    resolveDirectoryDefaultSelection: async (directory, { toPin = false } = {}) => {
         const runtimeContext = captureConfigRuntimeContext();
         const configDirectory = resolveConfigDirectory(directory);
         if (!configDirectory) return null;
@@ -180,23 +200,30 @@ export const createDefaultSelection: ConfigSlice<
         const state = get();
         const snapshot = state.directoryScoped[directoryKey];
         const isActive = state.activeDirectoryKey === directoryKey;
+        const agents = isActive ? state.agents : (snapshot?.agents ?? []);
+        const usable = toPin ? withoutAuto : (model: string | undefined) => model;
+        const scopeDefaults = readScopeDefaults(configDirectory);
+        const fallbackPrefs = readFallbackModelPrefs(state.settingsDefaultsLoaded, configDirectory);
         const resolved = resolveDefaultAgentModelSelection({
             directory: configDirectory,
-            agents: isActive ? state.agents : (snapshot?.agents ?? []),
+            agents,
             providers: isActive ? state.providers : (snapshot?.providers ?? []),
             catalogLoaded: hasLiveCatalog(state, directoryKey),
-            ...readScopeDefaults(configDirectory),
+            ...scopeDefaults,
+            projectDefaultModel: usable(scopeDefaults.projectDefaultModel),
             settingsDefaultAgent: state.settingsDefaultAgent,
-            settingsDefaultModel: state.settingsDefaultModel,
+            settingsDefaultModel: usable(state.settingsDefaultModel),
             settingsDefaultVariant: state.settingsDefaultVariant,
             opencodeDefaultAgent: config ? normalizeOptionalString(config.default_agent) : snapshot?.opencodeDefaultAgent,
             opencodeDefaultModel: config ? configModelIdentifier(config.model) : snapshot?.opencodeDefaultModel,
             allowFallback: state.settingsDefaultsLoaded,
-            fallbackPrefs: readFallbackModelPrefs(get().settingsDefaultsLoaded, configDirectory),
+            fallbackPrefs: { ...fallbackPrefs, lastSelectedModel: usable(fallbackPrefs.lastSelectedModel) },
         });
         if (!resolved.providerId || !resolved.modelId) return null;
+        const agentConfirmed = selectCatalogLoadedForDirectory(state, 'agents', configDirectory)
+            && agents.some((agent) => agent.name === resolved.agentName);
         return {
-            agentName: resolved.agentName,
+            agentName: toPin && !agentConfirmed ? undefined : resolved.agentName,
             providerId: resolved.providerId,
             modelId: resolved.modelId,
             variant: resolved.variant,

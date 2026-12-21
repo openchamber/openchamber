@@ -1,9 +1,10 @@
 import express from 'express';
 import { z } from 'zod';
 
-import type { Application, NextFunction, Request, Response } from '../shared/http-contracts.js';
+import type { Application, ExpressFactory, NextFunction, Request, Response } from '../shared/http-contracts.js';
 import { buildDispatchResultMessage } from '../dispatch-results/message.js';
 import { AGENTS_OFF, NODE_AGENT_ROUTE } from '../nodes/agent-actions.js';
+import { OPENCHAMBER_USER_ACTIONS } from '../openchamber-control/actions.js';
 import { getBearerTokenFromRequest } from '../ui-auth/ui-auth.js';
 import { turnFieldsSchema } from '../workflows/machine-agents.js';
 import type { DispatchOutboxStore, OutboxEntry } from './outbox.js';
@@ -21,13 +22,28 @@ export interface HubCaller {
 const ackSchema = z.object({ ids: z.array(z.string().min(1).max(200)).max(1_000) });
 const slotsSchema = z.object({ total: z.number().int().min(1).max(64) });
 
-const HUB_AGENT_ROUTES = [NODE_AGENT_ROUTE, '/api/openchamber/control'];
+const CONTROL_ROUTE = '/api/openchamber/control';
+const HUB_AGENT_ROUTES = [NODE_AGENT_ROUTE, CONTROL_ROUTE];
+const userLeadAction = z.object({ action: z.string() });
 
 export type ReadAgentsOff = (req: Request) => Promise<boolean | undefined>;
 
-export function registerHubAgentGate(app: Application, agentsOff: ReadAgentsOff) {
+export function registerHubAgentGate(app: Application, agentsOff: ReadAgentsOff, parser: Pick<ExpressFactory, 'json'>) {
+  const parseControl = parser.json({ limit: '1mb' });
   app.use(HUB_AGENT_ROUTES, (req: Request, res: Response, next: NextFunction) => {
-    agentsOff(req).then((off) => (off ? res.status(403).json(AGENTS_OFF) : next()), next);
+    agentsOff(req).then((off) => {
+      if (!off) return next();
+      if (req.method !== 'POST' || req.baseUrl.toLowerCase() !== CONTROL_ROUTE || req.path !== '/') {
+        return res.status(403).json(AGENTS_OFF);
+      }
+      const afterParse: NextFunction = (error) => {
+        if (error) return next(error);
+        const action = userLeadAction.safeParse(req.body).data?.action;
+        if (action && action !== 'lead.handover' && OPENCHAMBER_USER_ACTIONS.includes(action)) return next();
+        return res.status(403).json(AGENTS_OFF);
+      };
+      return parseControl(req, res, afterParse);
+    }, next);
   });
 }
 

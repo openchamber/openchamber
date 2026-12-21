@@ -106,6 +106,7 @@ mock.module("@/lib/startupTrace", () => ({
 }))
 
 const { AgentUnavailableError, OpencodeApiError, createRuntimeOpencodeClient, isOpencodeNotFound, opencodeClient } = await import(`./client?client-test=${Date.now()}`)
+const { CONVERSATION_ONLY_REWIND_CAPABILITY, ServerCapabilities, serverCapabilities } = await import('./server-capabilities')
 const { readProjectConfigError } = await import("./configError")
 
 const sessionInfo = {
@@ -456,6 +457,34 @@ describe("error normalisation", () => {
 })
 
 describe("sendMessage", () => {
+  test("ending a conversation during selection leaves no instruction for the next prompt", async () => {
+    let ended = false
+    await expect(opencodeClient.sendMessage({
+      id: "ses_voice",
+      providerID: "opencode-go",
+      text: "hello",
+      context: [{ text: "Reply briefly to this spoken turn." }],
+      resolveSelection: async () => {
+        ended = true
+        return { agent: "build" }
+      },
+      assertPending: () => { if (ended) throw new Error("Conversation ended") },
+    })).rejects.toThrow("Conversation ended")
+    expect(requests).toHaveLength(0)
+  })
+
+  test("once spoken context is admitted its prompt follows even if capture ends", async () => {
+    responses.push(json({ id: "syn_voice" }), json({ id: "msg_voice" }))
+    await opencodeClient.sendMessage({
+      id: "ses_voice",
+      providerID: "opencode-go",
+      text: "hello",
+      context: [{ text: "Reply briefly to this spoken turn." }],
+      assertPending: () => { if (requests.length) throw new Error("Conversation ended") },
+    })
+    expect(requests.map(r => r.url.pathname)).toEqual(["/api/session/ses_voice/synthetic", "/api/session/ses_voice/prompt"])
+  })
+
   test("switches model and agent, admits context as synthetic messages, then prompts", async () => {
     responses.push(agentList("build", "plan"), noContent(), noContent(), json({ id: "syn_1" }), json({ id: "msg_1" }))
     const id = await opencodeClient.sendMessage({
@@ -1131,6 +1160,300 @@ describe("sendCommand", () => {
   })
 })
 
+describe("server capabilities", () => {
+  test("keeps capability authority per runtime and starts unknown after a reconnect", async () => {
+    const capabilities = new ServerCapabilities()
+    runtimeKey = "rewind-bundled"
+    expect(capabilities.has(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBeUndefined()
+    responses.push(json({ compatibility: { capabilities: [CONVERSATION_ONLY_REWIND_CAPABILITY] } }))
+    expect(await capabilities.supports(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBe(true)
+
+    runtimeKey = "rewind-stock"
+    expect(capabilities.has(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBeUndefined()
+    responses.push(json({ compatibility: { capabilities: [], pendingCapabilities: [] } }))
+    expect(await capabilities.supports(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBe(false)
+
+    runtimeKey = "rewind-bundled"
+    expect(capabilities.has(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBe(true)
+    capabilities.invalidate()
+    expect(capabilities.has(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBeUndefined()
+  })
+
+  test("leaves rewind to the route on a server that predates capability reporting, and nothing else", async () => {
+    const capabilities = new ServerCapabilities()
+    runtimeKey = "rewind-legacy"
+    expect(capabilities.read(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBeUndefined()
+    responses.push(json({ compatibility: { capabilities: [] } }))
+    expect(await capabilities.resolve(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBe(true)
+    expect(await capabilities.supports("api.message-part-shells.v1")).toBe(false)
+  })
+
+  test("same-runtime client reconnect invalidates and relearns the active capability", async () => {
+    runtimeKey = "rewind-client-reconnect"
+    responses.push(json({ compatibility: { capabilities: [CONVERSATION_ONLY_REWIND_CAPABILITY] } }))
+    serverCapabilities.learn()
+    await settle()
+    expect(serverCapabilities.read(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBe(true)
+    const before = serverCapabilities.revision()
+
+    opencodeClient.reconnectToRuntimeBaseUrl()
+    expect(serverCapabilities.read(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBeUndefined()
+    expect(serverCapabilities.revision() > before).toBe(true)
+    responses.push(json({ compatibility: { capabilities: [], pendingCapabilities: [] } }))
+    expect(await serverCapabilities.resolve(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBe(false)
+  })
+
+  test("reads the rewind capability from the machine that owns the session directory", async () => {
+    const capabilities = new ServerCapabilities()
+    runtimeKey = "rewind-machines"
+    responses.push(
+      json({ compatibility: { capabilities: [CONVERSATION_ONLY_REWIND_CAPABILITY] } }),
+      json({ compatibility: { capabilities: [], pendingCapabilities: [] } }),
+    )
+    expect(await capabilities.supports(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBe(true)
+    expect(await capabilities.supports(CONVERSATION_ONLY_REWIND_CAPABILITY, "/nodes/aaaaaaaaaaaa/repo")).toBe(false)
+    expect(requests.map((request) => request.url.pathname)).toEqual([
+      "/api/version", "/api/openchamber/node/version",
+    ])
+
+    capabilities.invalidateLocation("/nodes/aaaaaaaaaaaa")
+    expect(capabilities.read(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBe(true)
+    expect(capabilities.read(CONVERSATION_ONLY_REWIND_CAPABILITY, "/nodes/aaaaaaaaaaaa/repo")).toBeUndefined()
+
+    capabilities.invalidate()
+    expect(capabilities.read(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBeUndefined()
+    expect(capabilities.read(CONVERSATION_ONLY_REWIND_CAPABILITY, "/nodes/aaaaaaaaaaaa/repo")).toBeUndefined()
+  })
+
+  test("reads isolated-space rewind capability from the space rather than inheriting the host", async () => {
+    const capabilities = new ServerCapabilities()
+    runtimeKey = "rewind-space-isolation-a"
+    const spaceDir = "/spaces/a1b2c3d4e5f6/repo"
+    responses.push(
+      json({ compatibility: { capabilities: [CONVERSATION_ONLY_REWIND_CAPABILITY] } }),
+      json({ compatibility: { capabilities: [], pendingCapabilities: [] } }),
+    )
+    expect(await capabilities.resolve(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBe(true)
+    expect(await capabilities.resolve(CONVERSATION_ONLY_REWIND_CAPABILITY, spaceDir)).toBe(false)
+    expect(requests.map((request) => request.url.pathname)).toEqual([
+      "/api/version", "/api/spaces/a1b2c3d4e5f6/version",
+    ])
+
+    capabilities.invalidateLocation("/spaces/a1b2c3d4e5f6")
+    expect(capabilities.read(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBe(true)
+    expect(capabilities.read(CONVERSATION_ONLY_REWIND_CAPABILITY, spaceDir)).toBeUndefined()
+
+    requests.length = 0
+    runtimeKey = "rewind-space-isolation-b"
+    responses.push(
+      json({ compatibility: { capabilities: [], pendingCapabilities: [] } }),
+      json({ compatibility: { capabilities: [CONVERSATION_ONLY_REWIND_CAPABILITY] } }),
+    )
+    expect(await capabilities.resolve(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBe(false)
+    expect(await capabilities.resolve(CONVERSATION_ONLY_REWIND_CAPABILITY, spaceDir)).toBe(true)
+    expect(requests.map((request) => request.url.pathname)).toEqual([
+      "/api/version", "/api/spaces/a1b2c3d4e5f6/version",
+    ])
+  })
+
+  test("recovers from transient 503 and network errors without an SSE disconnect", async () => {
+    jest.useFakeTimers()
+    const capabilities = new ServerCapabilities()
+    let stop: () => void = () => undefined
+    try {
+      runtimeKey = "rewind-transient-503"
+      stop = capabilities.subscribe(() => undefined)
+      responses.push(
+        new Response("unavailable", { status: 503 }),
+        json({ compatibility: { capabilities: [CONVERSATION_ONLY_REWIND_CAPABILITY] } }),
+      )
+      capabilities.learn()
+      await settle()
+      expect(capabilities.read(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBeUndefined()
+
+      jest.advanceTimersByTime(1_000)
+      await settle()
+      expect(capabilities.read(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBe(true)
+      stop()
+
+      runtimeKey = "rewind-transient-network"
+      stop = capabilities.subscribe(() => undefined)
+      responses.push(
+        new Error("temporary network failure"),
+        json({ compatibility: { capabilities: [], pendingCapabilities: [] } }),
+      )
+      capabilities.learn()
+      await settle()
+      expect(capabilities.read(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBeUndefined()
+
+      jest.advanceTimersByTime(1_000)
+      await settle()
+      expect(capabilities.read(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBe(false)
+    } finally {
+      stop()
+      jest.useRealTimers()
+    }
+  })
+
+  test("keeps pending startup capabilities unknown until OpenCode is ready and then transitions cleanly", async () => {
+    jest.useFakeTimers()
+    const capabilities = new ServerCapabilities()
+    runtimeKey = "rewind-pending-startup"
+    const stop = capabilities.subscribe(() => undefined)
+    try {
+      responses.push(
+        json({
+          compatibility: {
+            capabilities: ["api.message-part-shells.v1"],
+            pendingCapabilities: [CONVERSATION_ONLY_REWIND_CAPABILITY],
+          },
+        }),
+        json({
+          compatibility: {
+            capabilities: ["api.message-part-shells.v1", CONVERSATION_ONLY_REWIND_CAPABILITY],
+          },
+        }),
+      )
+      capabilities.learn()
+      await settle()
+      expect(capabilities.read("api.message-part-shells.v1")).toBe(true)
+      expect(capabilities.read(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBeUndefined()
+
+      jest.advanceTimersByTime(1_000)
+      await settle()
+      expect(capabilities.read(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBe(true)
+    } finally {
+      stop()
+      jest.useRealTimers()
+    }
+  })
+
+  test("aborts a stalled capability request, clears in-flight state, and recovers on retry", async () => {
+    jest.useFakeTimers()
+    const capabilities = new ServerCapabilities()
+    runtimeKey = "rewind-stalled-fetch"
+    const stop = capabilities.subscribe(() => undefined)
+    try {
+      responses.push(
+        () => new Promise<Response>(() => undefined),
+        json({ compatibility: { capabilities: [CONVERSATION_ONLY_REWIND_CAPABILITY], pendingCapabilities: [] } }),
+      )
+      capabilities.learn()
+      await settle()
+      expect(capabilities.read(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBeUndefined()
+
+      // Past abort deadline + first backoff retry window, the stalled fetch must be aborted and retried.
+      jest.advanceTimersByTime(15_000)
+      await settle()
+      jest.advanceTimersByTime(1_000)
+      await settle()
+      expect(capabilities.read(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBe(true)
+    } finally {
+      stop()
+      jest.useRealTimers()
+    }
+  })
+
+  test("cancels a closed space's retry timer even while a host subscriber remains mounted", async () => {
+    jest.useFakeTimers()
+    const capabilities = new ServerCapabilities()
+    runtimeKey = "rewind-scoped-retry"
+    const spaceDir = "/spaces/b2c3d4e5f6a1/repo"
+    const stopHost = capabilities.subscribe(() => undefined)
+    const stopSpace = capabilities.subscribe(() => undefined, spaceDir)
+    try {
+      responses.push(
+        json({ compatibility: { capabilities: [CONVERSATION_ONLY_REWIND_CAPABILITY], pendingCapabilities: [] } }),
+        new Response("unavailable", { status: 503 }),
+        json({ compatibility: { capabilities: [CONVERSATION_ONLY_REWIND_CAPABILITY], pendingCapabilities: [] } }),
+      )
+      capabilities.learn()
+      capabilities.learn(spaceDir)
+      await settle()
+      expect(requests.map((r) => r.url.pathname)).toEqual(["/api/version", "/api/spaces/b2c3d4e5f6a1/version"])
+
+      // Close the space chat while the host chat remains subscribed.
+      stopSpace()
+      jest.advanceTimersByTime(15_000)
+      await settle()
+      expect(requests.filter((r) => r.url.pathname === "/api/spaces/b2c3d4e5f6a1/version")).toHaveLength(1)
+    } finally {
+      stopHost()
+      jest.useRealTimers()
+    }
+  })
+
+  test("marks a 404 version response as authoritatively unsupported and cancels non-2xx response bodies", async () => {
+    const capabilities = new ServerCapabilities()
+    const trackedBody = () => {
+      let cancelled = false
+      const body = new ReadableStream({
+        start(controller) { controller.enqueue(new TextEncoder().encode("error body")) },
+        cancel() { cancelled = true },
+      })
+      return { body, isCancelled: () => cancelled }
+    }
+
+    runtimeKey = "rewind-404-authoritative"
+    const body404 = trackedBody()
+    responses.push(new Response(body404.body, { status: 404 }))
+    expect(await capabilities.resolve(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBe(false)
+    expect(body404.isCancelled()).toBe(true)
+
+    runtimeKey = "rewind-503-cancel"
+    const body503 = trackedBody()
+    responses.push(new Response(body503.body, { status: 503 }))
+    expect(await capabilities.resolve(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBeUndefined()
+    expect(body503.isCancelled()).toBe(true)
+  })
+
+  test("keeps failed and malformed capability reads unknown", async () => {
+    const capabilities = new ServerCapabilities()
+    runtimeKey = "rewind-failed"
+    responses.push(new Error("offline"))
+    expect(await capabilities.supports(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBe(false)
+    expect(capabilities.has(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBeUndefined()
+
+    runtimeKey = "rewind-malformed"
+    responses.push(json({ compatibility: {} }))
+    expect(await capabilities.supports(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBe(false)
+    expect(capabilities.has(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBeUndefined()
+  })
+
+  test("a same-runtime invalidation retries an unknown read and publishes true-to-false transitions", async () => {
+    const capabilities = new ServerCapabilities()
+    runtimeKey = "rewind-same-runtime"
+    responses.push(new Error("offline"))
+    expect(await capabilities.resolve(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBeUndefined()
+    expect(capabilities.revision()).toBe(0)
+
+    capabilities.invalidate()
+    expect(capabilities.revision()).toBe(1)
+    responses.push(json({ compatibility: { capabilities: [CONVERSATION_ONLY_REWIND_CAPABILITY] } }))
+    expect(await capabilities.resolve(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBe(true)
+
+    capabilities.invalidate()
+    expect(capabilities.revision()).toBe(2)
+    responses.push(json({ compatibility: { capabilities: [], pendingCapabilities: [] } }))
+    expect(await capabilities.resolve(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBe(false)
+  })
+
+  test("drops a capability response from before a same-runtime reconnect", async () => {
+    const capabilities = new ServerCapabilities()
+    runtimeKey = "rewind-reconnect"
+    let answer!: (response: Response) => void
+    responses.push(() => new Promise<Response>((resolve) => { answer = resolve }))
+    capabilities.learn()
+    await settle()
+    capabilities.invalidate()
+    responses.push(json({ compatibility: { capabilities: [], pendingCapabilities: [] } }))
+    expect(await capabilities.supports(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBe(false)
+    answer(json({ compatibility: { capabilities: [CONVERSATION_ONLY_REWIND_CAPABILITY] } }))
+    await settle()
+    expect(capabilities.has(CONVERSATION_ONLY_REWIND_CAPABILITY)).toBe(false)
+  })
+})
+
 describe("messages and config", () => {
   test("getSessionMessages projects a page into domain messages and parts", async () => {
     responses.push(
@@ -1568,7 +1891,7 @@ describe("messages and config", () => {
 
   test("lists only image models from a pluginless backend", async () => {
     const location = { directory: "/repo/app" }
-    const model = { id: "openai/image", modelID: "image", providerID: "openai", name: "Image" }
+    const model = { id: "image", modelID: "image-real-name", providerID: "openai", name: "Image" }
     pluginList = () => json({ location, data: [] })
     responses.push((request: CapturedRequest) => request.url.pathname === "/api/debug/location" ? json([]) : json({}, 404))
     responses.push((request: CapturedRequest) => request.url.pathname === "/api/model" ? json({ location, data: [model] }) : json({}, 404))
@@ -2007,6 +2330,7 @@ describe("stopBackgroundShells", () => {
       "POST /api/experimental/job/sh_1/cancel",
       "DELETE /api/shell/sh_2",
     ])
+    expect(requests[2].url.searchParams.get("quiet")).toBe("true")
   })
 
   test("removes every command on an OpenCode without a job list", async () => {

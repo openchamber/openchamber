@@ -125,6 +125,9 @@ Five things are decided here, in order:
    on to another model then; one it does not list yet (a plugin model still
    loading) is kept. Like the settings override, it is a choice the
    user made on purpose, so it may leave the caller's provider.
+   While a session title model is picked in OpenChamber, that agent carries the
+   pick (*Session title model*), so this step reads the model from the user's
+   own config documents (`GET /api/config`) instead.
 4. The small model of the caller's provider (`preferredProviderID`: the
    session's, or the composer's for commit messages, PR descriptions, spoken
    summaries, the diff walkthrough and extensions) —
@@ -169,6 +172,40 @@ requests at OpenAI for 30 days, while the flash models are open models with
 larger allowances and no retention. A session on DeepSeek V4.1 Flash had its
 goal checks sent to GPT 6 Luna; it now stays on its own model, and a session
 on a large model gets the provider's flash before its luna.
+
+## Session title model
+
+`titleModelOverride` and `titleModelVariant` (Settings → Sessions, read by
+`title-model.ts`) name the model for session titles alone. It reaches the two
+places titles come from:
+
+- New sessions: `../opencode/managed-config-file.ts` writes it as
+  `agents.title.model` into the managed config, and OpenCode applies it without
+  a restart. A project's own `agents.title.model` still wins there.
+- Rename with AI: the UI sends `purpose: 'session-title'` to
+  `POST /api/small-model/generate`, and the route turns it into an explicit
+  request model, ahead of the Small Model override. `GET /api/small-model`
+  answers `titlesAvailable` for the rename control.
+
+Unset, neither place changes: no `agents` key in the managed config, and the
+rename follows *Model resolution*.
+
+### Why the pick goes into the managed config and not the user's config
+
+The user's `opencode.json` is shared with their own OpenCode CLI and TUI, and an
+OpenChamber setting must not change those. An OpenCode without the managed
+config (an external one, or one started with the user's own `OPENCODE_CONFIG`)
+keeps its own title model, and the Settings row says so. An agent transform in
+the title plugin would lose to a title model in the user's global config,
+because OpenCode applies config agents after plugins.
+
+### Why the default small model looks past the pick
+
+The default small model is whatever OpenCode's `title` agent carries. Without
+this rule, picking a title model would also move goal checks, recaps and commit
+messages onto it. Only config documents are read: a title model set in a
+`title.md` agent file is not seen while a title model is picked, and the
+resolution goes on to step 4.
 
 ### Why a model reference matches `id` before `modelID`
 

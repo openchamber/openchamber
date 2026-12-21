@@ -551,6 +551,123 @@ describe('scheduled-tasks runtime prompt dispatch', () => {
     expect(dispatch[1].body.agent).toBe('plan');
   });
 
+  it('fails a run whose agent its project lacks before creating a session, once a cold project has loaded', async () => {
+    const posts = [];
+    let pluginsActive = false;
+    vi.stubGlobal('fetch', vi.fn(async (input, init = {}) => {
+      const { pathname } = new URL(String(input));
+      if (init.method === 'POST') posts.push({ pathname, body: JSON.parse(init.body) });
+      const answer = (data) => Response.json({ location: { directory: '/repo' }, data });
+      if (pathname === '/api/plugin') {
+        const active = pluginsActive;
+        pluginsActive = true;
+        return answer(active ? [{ source: { type: 'builtin' }, features: {}, state: { status: 'active' } }] : []);
+      }
+      if (pathname === '/api/agent') {
+        return answer(pluginsActive ? [{ id: 'build', name: 'Build', mode: 'primary' }, { id: 'plugin-agent', name: 'Plugin', mode: 'primary' }] : []);
+      }
+      return answer(pathname === '/api/session' ? { id: 'ses_run' } : {});
+    }));
+    const tasks = ['plugin-agent', 'alpha-agent'].map((agent) => ({
+      id: agent,
+      name: 'Nightly',
+      enabled: true,
+      schedule: { kind: 'daily', times: ['03:00'], timezone: 'UTC' },
+      execution: { prompt: 'Review open issues', providerID: 'openai', modelID: 'gpt-5', agent },
+      state: { createdAt: 1, updatedAt: 1 },
+    }));
+    const patches = [];
+    const runtime = createScheduledTasksRuntime({
+      projectConfigRuntime: {
+        listScheduledTasks: async () => tasks,
+        reconcileLoopTasks: async () => tasks,
+        updateScheduledTaskState: async (_projectID, taskID, patch) => {
+          patches.push({ taskID, ...patch });
+          return { task: tasks.find((task) => task.id === taskID), updated: true };
+        },
+        updateScheduledTaskStateIf: async (_projectID, taskID) => ({ task: tasks.find((task) => task.id === taskID), updated: true }),
+      },
+      listProjects: async () => [{ id: 'proj', path: '/repo' }],
+      buildOpenCodeUrl: () => 'http://127.0.0.1:1/',
+      getOpenCodeAuthHeaders: () => ({}),
+      waitForOpenCodeReady: async () => {},
+      logger: { info: () => {}, warn: () => {}, error: () => {} },
+    });
+    await runtime.start();
+    try {
+      const coldRun = (taskID) => {
+        pluginsActive = false;
+        return runtime.runNow('proj', taskID);
+      };
+      expect(await coldRun('plugin-agent')).toMatchObject({ ok: true, status: 'sent' });
+      expect(await coldRun('alpha-agent')).toMatchObject({ ok: false, statusCode: 422, error: "Agent 'alpha-agent' is not available in this task's project" });
+    } finally {
+      runtime.stop();
+    }
+
+    expect(posts.filter((post) => post.pathname === '/api/session').map((post) => post.body.agent)).toEqual(['plugin-agent']);
+    expect(patches.filter((patch) => patch.taskID === 'alpha-agent').at(-1)).toMatchObject({ lastStatus: 'error', lastError: "Agent 'alpha-agent' is not available in this task's project" });
+  });
+
+  it.each([
+    { label: 'fails when it picks a missing agent', pinned: 'build', routed: 'plan', missing: 'plan' },
+    { label: 'keeps the failure when the completion write is retried', pinned: 'build', routed: 'plan', missing: 'plan', retryCompletionWrite: true },
+    { label: 'fails when it keeps a missing pinned agent', pinned: 'ghost', routed: 'ghost', missing: 'ghost' },
+    { label: 'fails when it names no agent and the pinned one is missing', pinned: 'ghost', routed: null, missing: 'ghost' },
+    { label: 'sends when it replaces a missing pinned agent', pinned: 'ghost', routed: 'build' },
+  ])('an Auto run $label', async ({ pinned, routed, missing, retryCompletionWrite = false }) => {
+    let failWrite = retryCompletionWrite;
+    const posts = [];
+    vi.stubGlobal('fetch', vi.fn(async (input, init = {}) => {
+      const { pathname } = new URL(String(input));
+      const answer = (data) => Response.json({ location: { directory: '/repo' }, data });
+      if (pathname === '/api/plugin') return answer([{ source: { type: 'builtin' }, features: {}, state: { status: 'active' } }]);
+      if (pathname === '/api/agent') return answer([{ id: 'build', name: 'Build', mode: 'primary' }]);
+      if (init.method === 'POST') posts.push(pathname);
+      if (/\/(model|agent)$/.test(pathname)) return new Response(null, { status: 204 });
+      return answer(pathname === '/api/session' ? { id: 'ses_auto' } : {});
+    }));
+    const task = {
+      id: 'task-1',
+      name: 'Nightly',
+      enabled: true,
+      schedule: { kind: 'daily', times: ['03:00'], timezone: 'UTC' },
+      execution: { prompt: 'Review open issues', useDefaults: true },
+      state: { createdAt: 1, updatedAt: 1 },
+    };
+    const runtime = createScheduledTasksRuntime({
+      projectConfigRuntime: {
+        listScheduledTasks: async () => [task],
+        reconcileLoopTasks: async () => [task],
+        updateScheduledTaskState: async (_project, _task, patch) => {
+          if (failWrite && patch.lastStatus === 'error') {
+            failWrite = false;
+            throw new Error('timeout acquiring project config lock');
+          }
+          return { task, updated: true };
+        },
+        updateScheduledTaskStateIf: async () => ({ task, updated: true }),
+      },
+      listProjects: async () => [{ id: 'proj', path: '/repo' }],
+      buildOpenCodeUrl: () => 'http://127.0.0.1:1/',
+      getOpenCodeAuthHeaders: () => ({}),
+      waitForOpenCodeReady: async () => {},
+      readSessionDefaults: async () => ({ providerID: 'openchamber', modelID: 'auto', variant: null, agent: pinned }),
+      resolveAutoSelection: async () => ({ model: { providerID: 'openai', id: 'gpt-5' }, agent: routed }),
+      logger: { info: () => {}, warn: () => {}, error: () => {} },
+    });
+    await runtime.start();
+    const result = await runtime.runNow('proj', 'task-1');
+    runtime.stop();
+
+    expect(result).toMatchObject(missing
+      ? { ok: false, statusCode: 422, error: `Agent '${missing}' is not available in this task's project` }
+      : { ok: true, status: 'sent' });
+    expect(result.reason).toBe(retryCompletionWrite ? 'completion-state-failed' : undefined);
+    const dispatched = posts.filter((pathname) => pathname.startsWith('/api/session/ses_auto/')).map((pathname) => pathname.split('/').at(-1));
+    expect(dispatched).toEqual(missing ? [] : ['model', 'agent', 'prompt']);
+  });
+
   it('points a run that fails after creating its session at that session', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input, init = {}) => {
       const { pathname } = new URL(String(input));
@@ -1661,6 +1778,75 @@ describe('scheduled-tasks runtime prompt dispatch', () => {
     expect(worktreeCreate).not.toHaveBeenCalled();
     expect(isoTasks[0]).toBe('/plain-folder');
     expect(patches.at(-1)).toMatchObject({ lastStatus: 'sent', lastRunIsolated: undefined, lastRunBranch: undefined });
+  });
+});
+
+describe('scheduled-tasks runtime loop runs', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ['runs a loop started by hand', false],
+    ['does not start a synced task that takes the loop\'s id while a manual run begins', true],
+  ])('%s', async (_case, importDuringStart) => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'oc-loop-run-'));
+    const repository = path.join(root, 'repo');
+    const loops = path.join(repository, '.agents', 'loops');
+    await mkdir(loops, { recursive: true });
+    await mkdir(path.join(repository, '.git'));
+    await writeFile(path.join(loops, 'report.md'), '---\nname: Report\nschedule: "0 9 * * *"\nmodel: provider/model\n---\nLoop prompt\n');
+    vi.spyOn(os, 'homedir').mockReturnValue(path.join(root, 'home'));
+    const prompts = [];
+    vi.stubGlobal('fetch', vi.fn(async (input, init) => {
+      const { pathname } = new URL(input instanceof Request ? input.url : input);
+      if (pathname.endsWith('/prompt')) prompts.push(String(init?.body));
+      return Response.json({ data: pathname === '/api/session' ? { id: 'ses_loop' } : { id: 'msg_accepted' } });
+    }));
+    const config = createProjectConfigRuntime({ fsPromises: await import('fs/promises'), path, projectsDirPath: path.join(root, 'projects') });
+    const id = 'loop:project:Report';
+    let importing = null;
+    let starting = false;
+    const runtime = createRuntime({
+      projectConfigRuntime: config,
+      listProjects: async () => [{ id: 'proj', path: repository }],
+      buildOpenCodeUrl: (pathname) => `http://localhost:1${pathname}`,
+      getOpenCodeAuthHeaders: () => ({}), waitForOpenCodeReady: async () => {}, readSessionMetadata: async () => ({}),
+      readProcessInstance: async () => {
+        if (starting && importDuringStart) {
+          importing ??= config.importScheduledTask('proj', id, {
+            input: { name: 'Synced', schedule: { kind: 'daily', times: ['23:00'], timezone: 'UTC' }, execution: { prompt: 'Synced prompt', providerID: 'provider', modelID: 'model' } },
+            runsOn: 'device_a', enabled: true,
+          }, (current) => current === null, () => true, () => true);
+        }
+        return 'test-process-instance';
+      },
+      logger: { info() {}, warn() {} },
+    });
+    try {
+      await runtime.start();
+      starting = true;
+      const result = await runtime.runNow('proj', id);
+      const stored = await config.listScheduledTasks('proj');
+      if (!importDuringStart) {
+        expect(result.ok).toBe(true);
+        expect(prompts).toEqual([expect.stringContaining('Loop prompt')]);
+        expect(stored).toMatchObject([{ id, state: { lastStatus: 'sent', lastSessionId: 'ses_loop' } }]);
+        return;
+      }
+      expect(await importing).toBe('applied');
+      expect(result).toEqual({ ok: false, skipped: true });
+      expect(prompts).toEqual([]);
+      expect(stored).toMatchObject([
+        { name: 'Report', loopFile: path.join(loops, 'report.md') },
+        { id, name: 'Synced', enabled: false, state: { lastStatus: 'idle' } },
+      ]);
+      expect(stored[1].state.lastRunAt).toBeUndefined();
+    } finally {
+      runtime.stop();
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });
 

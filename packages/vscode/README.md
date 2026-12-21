@@ -5,7 +5,9 @@
 [![Discord](https://img.shields.io/badge/Discord-join.png?style=flat&labelColor=100F0F&color=8B7EC8&logo=discord&logoColor=FFFCF0)](https://discord.gg/ZYRSdnwwKA)
 [![Support the project](https://img.shields.io/badge/Support-Project-black?style=flat&labelColor=100F0F&color=EC8B49&logo=patreon&logoColor=FFFCF0)](https://www.patreon.com/openchamber)
 
-[OpenCode](https://opencode.ai) AI coding agent, right inside your editor. No tab-switching, no context loss.
+Select code in VS Code and ask an agent to explain it or make a change. Review the diff in your editor. For a second opinion, send the same task to several models and compare their solutions side by side.
+
+The extension uses your installed [OpenCode CLI](https://opencode.ai).
 
 ![VS Code Extension](https://github.com/openchamber/openchamber/raw/HEAD/packages/vscode/extension.jpg)
 

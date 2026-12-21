@@ -9,6 +9,7 @@ import { prioritizeWindowsProcess } from "./windows-priority.mjs"
 const VIEWPORT = { width: 1440, height: 900, deviceScaleFactor: 1 }
 // A phone the size of an iPhone 15; the app serves its phone layout at /mobile.html.
 const PHONE_VIEWPORT = { width: 390, height: 844, deviceScaleFactor: 2 }
+const ANDROID_USER_AGENT = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36"
 const MODIFIERS = { alt: 1, ctrl: 2, meta: 4, shift: 8 }
 const KEYS = {
   Escape: { code: "Escape", keyCode: 27 },
@@ -160,9 +161,9 @@ export class Page {
     return `(${FIND_ELEMENTS})(${JSON.stringify(selector)}, ${JSON.stringify(text)}, ${exact}, ${all}, ${inView}, ${pathText})`
   }
 
-  async point(target, timeoutMs, onCovered) {
+  locatePoint(target) {
     const allowedCover = JSON.stringify(target.allowCover ?? null)
-    const locate = `(() => {
+    return `(() => {
       const element = ${this.query(target)}[${target.index ?? 0}]
       if (!element) return null
       if (!${Boolean(target.noScroll)}) element.scrollIntoView({ block: "nearest", inline: "nearest" })
@@ -175,6 +176,10 @@ export class Page {
       const cover = ${allowedCover}
       return { x, y, same, hits: Boolean(hit && (element === hit || element.contains(hit) || hit.contains(element) || (cover && hit.matches(cover)))) }
     })()`
+  }
+
+  async point(target, timeoutMs, onCovered) {
+    const locate = this.locatePoint(target)
     const deadline = Date.now() + timeoutMs
     let previous = null
     while (Date.now() < deadline) {
@@ -205,8 +210,10 @@ export class Page {
   }
 
   // Touch from here on, at a phone's size: clicks become taps.
-  async usePhone() {
+  // "android" also names an Android browser, which the app treats as its own case.
+  async usePhone(kind) {
     this.phone = true
+    if (kind === "android") await this.client.send("Emulation.setUserAgentOverride", { userAgent: ANDROID_USER_AGENT })
     await this.client.send("Emulation.setDeviceMetricsOverride", { ...PHONE_VIEWPORT, mobile: true })
     await this.client.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 })
   }
@@ -220,21 +227,37 @@ export class Page {
   // `count` 2 is a double-click: two press-release pairs, the second counted
   // as the second click, which is what fires dblclick.
   // `modifiers` (as on `press`) are held during the move and the click.
+  // A popup can re-place itself after the stability samples or under the
+  // hover (a filtered menu loses height and its top travels), which leaves the
+  // sampled point on the backdrop. So the target is read again right before
+  // the press, and one that moved or got covered is waited for anew (#8164).
   async click(target, timeoutMs, { button = "left", count = 1, modifiers = [], onCovered } = {}) {
-    if (this.phone || button === "long") {
-      const point = await this.point(target, timeoutMs, onCovered)
-      if (point?.hits) await this.touch(point, button === "long" ? 800 : 40)
-      return point
-    }
-    const point = await this.hover(target, timeoutMs, modifiers, onCovered)
-    if (!point?.hits) return point
+    const touch = this.phone || button === "long"
+    const deadline = Date.now() + timeoutMs
+    let point = null
+    do {
+      const remaining = Math.max(1, deadline - Date.now())
+      const settled = touch ? await this.point(target, remaining, onCovered) : await this.hover(target, remaining, modifiers, onCovered)
+      if (!settled?.hits) return settled
+      point = await this.poll(this.locatePoint(target), 0)
+      // A finger lands wherever the target is now; a mouse has to be there already.
+      const reached = touch || (point && Math.abs(point.x - settled.x) < 1 && Math.abs(point.y - settled.y) < 1)
+      if (point?.hits && reached) {
+        if (touch) await this.touch(point, button === "long" ? 800 : 40)
+        else await this.pressMouse(point, button, count, modifiers)
+        return point
+      }
+    } while (Date.now() < deadline)
+    return point && { ...point, hits: false }
+  }
+
+  async pressMouse(point, button, count, modifiers) {
     const buttons = button === "right" ? 2 : 1
     const mask = modifierMask(modifiers)
     for (let clickCount = 1; clickCount <= count; clickCount += 1) {
       await this.mouse("mousePressed", point, { button, buttons, clickCount, modifiers: mask })
       await this.mouse("mouseReleased", point, { button, buttons: 0, clickCount, modifiers: mask })
     }
-    return point
   }
 
   // A native HTML drag: Chrome hands the drag data to the client instead of

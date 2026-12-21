@@ -17,12 +17,28 @@ type TouchPinch = { distance: number; zoom: number };
 
 const touchDistance = (a: Touch, b: Touch): number => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
 
+const rememberedZoom = new Map<string, number>();
+const MAX_REMEMBERED_ZOOM_KEYS = 100;
+
+const recallZoom = (key: string | null): number => (key ? rememberedZoom.get(key) ?? 1 : 1);
+
+const rememberZoom = (key: string | null, zoom: number) => {
+  if (!key) return;
+  rememberedZoom.delete(key);
+  rememberedZoom.set(key, zoom);
+  if (rememberedZoom.size > MAX_REMEMBERED_ZOOM_KEYS) {
+    const oldest = rememberedZoom.keys().next().value;
+    if (oldest !== undefined) rememberedZoom.delete(oldest);
+  }
+};
+
 export const usePdfZoom = (
   scroller: HTMLElement | null,
   sizes: ReadonlyArray<PageSize> | null,
   fitWidth: number,
+  zoomKey: string | null = null,
 ) => {
-  const [zoom, setZoom] = useState(1);
+  const [zoom, setZoom] = useState(() => recallZoom(zoomKey));
   const anchorRef = useRef<ZoomAnchor | null>(null);
 
   const referenceWidth = pageCssWidth(sizes?.[0]?.width ?? 0);
@@ -51,6 +67,7 @@ export const usePdfZoom = (
       clientY,
       width: pageWidth,
     };
+    rememberZoom(zoomKey, clamped);
     flushSync(() => setZoom(clamped));
   };
 

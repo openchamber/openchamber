@@ -92,6 +92,11 @@ A config save announces several catalog kinds. `refreshStoresForCatalogKinds` un
 
 ### Why provider refreshes keep the composer's directory
 
+Providers with no project selected reads the global catalog (`null`).
+Keep it in the refresh while that page is open, including the delayed
+credential read. Account-only listeners omit the directory: they need the
+notification but do not own a model catalog.
+
 An untargeted Chat draft reads the Chats root while Settings can show a project. Refreshing only the active catalog left the mounted Settings list stale after a successful provider connection. Refreshes now include the event locations while retaining the composer's catalog owner; using the ambient project alone would leave the Chat draft stale. OpenCode announces a credential change without a location, so an open Providers page also registers its Settings directory with `subscribeCredentialChanges`, and that directory takes part in both credential reads. Deriving it from the stored Settings project was rejected: it would start that project's MCP servers while no page shows it. The delayed credential read also covers a catalog activated during the wait, once, because its first load can precede model discovery. Reading every known catalog was rejected because each OpenCode read starts that directory's MCP servers.
 
 A global config event also refreshes the provider catalog of the open
@@ -298,7 +303,9 @@ on, for instance, a fresh install on OpenCode's free tier, where chat works but
 a stateless generation has nothing to run on. Session renaming, the session goal
 and the walkthrough depend on it, so their entry points read the store through
 `hooks/useSmallModelAvailability` and show a disabled control with the reason
-instead of failing after the click. Cached per runtime + directory for a
+instead of failing after the click. Session renaming reads `titlesAvailable`
+(`useTitleModelAvailability`), because a title model picked in Settings can run
+while no small model exists. Cached per runtime + directory for a
 minute, refetched only while the control that asks is open; a config change
 (provider login, settings save) or a runtime switch drops every answer. A failed
 or malformed fetch keeps the previous answer: an unreachable server is not
@@ -503,7 +510,7 @@ set into the global scope. How the strip itself looks and behaves is in
 A cap that closes the leftmost pinned tab to make room for a new one closes,
 without a word, the long-running session the user keeps coming back to. It made
 sense while every opened session got a tab. With the preview tab only a send, a
-double-click, a drag or a new session pins one, so the set grows only as the
+double-click, a drag, the session menu's New tab or a new session pins one, so the set grows only as the
 user works. A set holds ids only, and the strip scrolls when its tabs overflow.
 Deletion cleanup (`sync/session-deletion-cleanup.ts`) drops a deleted
 session's id from the global set and from every set of the server it was
@@ -533,6 +540,7 @@ Examples:
 - `useGlobalSessionsStore.ts`
 - `useSessionFoldersStore.ts`
 - `useProjectContextStore.ts`
+- `useSessionKnowledgeStore.ts`
 - `messageQueueStore.ts`
 - `useRoutingStore.ts`
 - `useSessionWarmingStore.ts`
@@ -543,6 +551,27 @@ These stores coordinate persistent project/session metadata across multiple view
 `useProjectContextStore.ts` caches server-owned project notes, todos, and plan links, keyed by the path-derived project id. It replaced a pair of `window` CustomEvents that made every mounted notes panel re-read the whole project config. Writes are optimistic and roll back on failure; they are serialized per project, because the server's own store does a read-modify-write and two concurrent saves would otherwise race it. A load captures per-field mutation revisions and preserves fields changed by a newer write, even when that write finishes before the response arrives. A failed load sets `error` and preserves the cached snapshot. `loaded` also turns on after a note or todo write, which does not read plans; `plansLoaded` turns on only when the server returned the plan list complete (no `sharedPlansError`), so a reader that must know a project has no plan keys on it. Note and plan creation are deliberately not optimistic, since ids and timestamps are assigned by the server. Notes, todos, and plans are written through separate routes and tracked by separate in-flight flags, so a todo toggle cannot clobber a note edit in the same window. Pinned notes and plans are assembled into a synthetic context part by `lib/projectContextPinning.ts` at send time; that module tracks per-session what it already sent so an unchanged pinned set is not re-sent every turn.
 
 Ordinary loads still reuse a loaded entry. Visible-owner synchronization is owned by `lib/projectContextSync.ts`, as described in the panel's `DOCUMENTATION.md`. Forced loads wait for admitted local writes, so a notification sent before this client's save response cannot lose a peer change behind an in-flight flag. A write still pending when a forced read returns earns another read after it settles, including after rollback. Only a resolved write advances its field revision; a rejected attempt cannot hide authoritative peer data. Concurrent loads share one promise; refresh demand received during a read earns one trailing authoritative read. Runtime reset retires those promises and their generation, so an older success or failure cannot populate or alter a same-id entry on the new host.
+
+`useSessionKnowledgeStore.ts` holds what is pinned to a session: the server's
+summary (pinned notes with their origin, pinned plans, memory counts), keyed by
+host, directory and session, or by directory alone for a draft. Work status, the
+pin toggles in Project knowledge and the phone's pinned row all read it through
+`hooks/useSessionKnowledge.ts`, and every pin write goes through
+`writeSessionKnowledgePin`. Three copies used to hold this (Work status state, a
+private pins store, the API's cache), and an unpin in one left the others
+showing the pin. An entry is `loading`, `ready` or `failed`; a failed read keeps
+the last summary. A summary that names `unreadablePlans` (the shared plans folder
+could not be read) counts as failed too: its notes, readable plans and memory
+counts are taken, the named plans keep the titles last known, and the answer is
+not reused, so the next read asks again. Concurrent reads share one request, and a forced read during
+one earns one more after it. A pin write moves the key's revision, so a read
+that started before it is read again and cannot bring an unpinned entry back;
+an unpinned entry leaves at once and a newly pinned one earns a read for its
+text. The hook reads again when the pins on the session's record change (which
+bypasses the API's one-minute reuse of an answer, so a pin made by another
+client or an agent shows at once), when the owning project announces a change
+and after the event stream reconnects. A runtime reset drops every entry and
+retires the reads in flight.
 
 `useRoutingStore.ts` projects the server's Jev routing state (whether the Auto
 model may be offered, the config Settings → Routing edits, the last decision
@@ -589,6 +618,8 @@ store. VS Code keeps it empty: it has no OpenChamber
 server and no panel.
 
 `messageQueueStore.ts` has two owners, decided by `isServerOwnedMessageQueue()`.
+`messageQueueItem.ts` owns the queued item domain contract and converts server
+projections into UI items; the store owns persistence and mutations.
 The VS Code foreground delivery gate uses the session's own status from the
 queue directory's live status map, like a direct send: a parent idle while its
 background subagents or commands run gets the next queued message, as on the
@@ -599,6 +630,8 @@ Scheduled queue items also retain their `scheduledTask` provenance. An inherited
 scheduled item has no pinned send config; ordinary items keep their captured
 provider and model. Both appear in the same queue. Scheduled items allow reorder
 and removal, but not editing or manual send. Bulk take leaves them queued.
+Typed actions follow the same take rule, so manually sending ordinary rows
+cannot remove a compaction waiting behind or between them.
 `sync/message-queue-sync.ts` receives queue events through the shared control SSE
 stream at `/api/openchamber/events`, including while OpenCode uses SSE fallback.
 It adds no poller or per-session connection. Either stream reconnecting requests
@@ -649,6 +682,25 @@ the same preview from its local full item. Preview text is display-only;
 editing and delivery always use the original content and captured context.
 
 A queued message is captured whole, so whoever delivers it sends exactly what the composer would have: `text` (the content with its agent mention stripped and `@file` mentions already resolved into `attachments`), `agentMention`, `skills` (the `$name` skills in the text, which the delivery attaches to the prompt), and `context` — every chip the composer had attached (inline comments, terminal selections, browser annotations, PR comments/checks, quotes, linked issue/PR/tracker item references, pending synthetic parts). `QueuedContextPart` distinguishes attached items (restored to the chips when the message is edited) from derived instructions (re-derived on send, never restored) and from synthetic parts other surfaces handed the composer (restored as pending). Context is captured by `buildComposerContext` and delivered by `queuedContextToParts` (`components/chat/composer/submit/buildOutgoingMessage.ts`), the same functions the composer uses for its own send. An armed "run as goal" is captured as `goal` and consumed from `useSessionGoalArmStore` at queue time, so the goal starts with this message and not with whatever is sent next; a send of taken items passes their goal to `sendMessage` as `queuedGoal`, and a send of taken items alone passes `null` when they have none, so it never consumes the arm that belongs to the composer text. Editing the item arms the composer again. Nothing is re-resolved at delivery: the server has no agent list, no confirmed mentions, and no draft store. The one lookup is a skill name to its OpenCode id, which the delivery asks OpenCode for, so a skill renamed or removed while the item waits falls back to the instruction instead of failing the send. Messages a previous build left in this browser are uploaded once on the first hydration of a runtime and then dropped from persistence for that runtime (`partialize` skips server-owned runtime keys). VS Code has no server and keeps the local queue with the foreground auto-send hook (`useQueuedMessageAutoSend`, enabled only there). VS Code's editor panels share one webview origin and so one `message-queue-store` key, each writing it from its own memory; a save therefore takes what storage holds and, in each queue this panel changed since its last save, keeps this panel's changes together with the messages another panel queued there and the ones it removed (`mergeQueuesWithStored` with `mergeStoredQueue` from `messageQueuePanels.ts`, applied by the deferred storage at flush). So a save does not erase another panel's queued messages or bring back one another panel sent, unless two panels save at the same moment: the key has no lock. Panels do not follow each other's queues live, so a panel that opens while a message waits holds its own copy of it. Each delivery therefore claims the message in `messageQueuePanels.ts`, under a Web Lock and in its own storage key that queue saves never touch. Every row a panel holds is registered there as soon as the panel sees it. The first attempt records the route `resolveSlashRoute` gives the text (a command or skill with its registered name, or a plain prompt; the same lookup `routeMessage` does) and mints the prompt and context ids. Later attempts from any panel send under those ids, and a settled mark, read before any catalog lookup, makes the other panels drop their copy. A message claimed as a command stays one; a message claimed as a prompt or skill never becomes a command or loses its skill, and a prompt picks up a skill the catalog knows by then. The instruction for skills OpenCode does not know gets an id from its missing names, so a retry that misses another skill admits a second instruction for it and one that misses the same skills admits nothing new. Only an attempt that holds the claim marks its row as sending. A claim that cannot be read or saved starts no send and keeps the message queued. The attempt records `dispatched` right before its request leaves (`SendProgress.requestLeaving`, awaited by the client), and then `delivered`, back to `claimed` when the request never left or OpenCode refused it (a transport failure marked definite, or a 4xx other than 408 and 409), or `uncertain` otherwise: a lost or unreadable acknowledgement and a server error may follow an admitted message. A claim found `dispatched` with no attempt lock held, or held for over a minute, becomes uncertain. An uncertain row is skipped by every panel's auto-send and keeps its Send and Remove. Delivered, removed (Remove, or the session's deletion) and hand-sent rows are settled: their live claim goes and their id joins the 1000 most recent settled ones. An id pushed out of those raises a floor on queue time (the time in the `queued-<ms>-` id), and a row queued at or before the floor without a live claim counts as settled. Since every held row is registered live, the floor never covers a row still waiting, so a stale copy of a settled row is never sent again however many messages are settled after it, and storage stays bounded: live claims belong to rows some panel still holds. A manual send leaves out a settled row. Once OpenCode confirms a manual send as a prompt or command (`onSent`), `useComposerSubmission` settles the rows it included (`markQueuedSentByHand`), so another panel that holds one drops it. A take alone marks nothing: an edit, a rejected send, a shell run of the row's text (which leaves its attachments and context behind), or a send whose panel closes before OpenCode answers leaves the row live, because one panel must not make another drop a message that never went out. A mark that cannot be saved is only logged, and the send stands. A manual send merges its rows with the composer text into one new message, so it cannot reuse a claim's ids: one that lands while another panel's attempt is in flight puts the message in twice. An edited row goes out as composer text, so another panel's copy of the original stays live and is sent too. Telling a stale copy apart by its absence from the shared stored queue was rejected: that queue is written without a lock and loses rows when two panels save at once or one save fails over the storage quota, and the panel would then drop a message that was never sent. A save that finds no stored queue at all, which is what a failed save leaves, writes this panel's queues whole. VS Code runs a webview only in a secure context, so Web Locks are always there. Without them a claim fails closed: nothing is sent, the message stays queued and the hook tries again with its usual backoff, and the user can still send it from its row. While an auto-review runs, the server holds that session's queue itself (`packages/web/server/lib/auto-review/DOCUMENTATION.md`).
+
+`/compact` is stored as `action: "compact"`, outside the composer-send subset.
+It captures the main chat's concrete model and variant only when the user has
+an unsent model or agent pick. A displayed session model and Auto carry no
+selection, so another client may change the session while it waits. It cannot
+be edited, manually merged into a prompt, taken by Send, or added to input history.
+The server queue and VS Code foreground queue execute it only from an idle
+session. A failed enqueue restores the command; a later delivery failure keeps
+the action queued under the existing retry and removal rules. Both queues mint
+and persist one OpenCode inbox id before delivery, so retrying cannot admit the
+same compaction twice. In VS Code the attempt records `dispatched` after the
+model switch and right before the compact request, and an uncertain outcome
+holds the row like a message's. Each later pass looks a held compaction up by
+its inbox id (`lib/opencode/queued-compaction.ts`) and settles the row once
+OpenCode has it pending or recorded; it never posts again by itself. Delivery
+leaves the composer's model pick alone: queueing settled the pick it captured,
+and a pick made since belongs to the next send. VS Code checks the queued item's runtime again after its
+cross-panel claim; a switch leaves the action under its original runtime and
+starts no model switch or compaction on the new one.
 
 `useAutoReviewStore` projects the server's auto-review runs for the active runtime, nothing persisted: the server drives the loop and keeps each run, finished ones included, until the user dismisses it. Runs are keyed by owner and reviewed session, and a chat reads its run with `selectAutoReviewRun(sessionId, directory)` under the owner of its own directory: a space's snapshot reaches the browser unfiltered, and this keeps a space that names a host session off the host's chat. It follows the queue's ownership rules. The host's snapshot (`hydrate`) owns the host's runs and each space's snapshot (`refreshSpace`) owns that space's, revisions compare per owner, a broadcast (`openchamber:auto-review.updated`, through `sync/auto-review-sync.ts`) applies only to a session of the owner that sent it, and a snapshot never undoes a newer broadcast. `auto-review-sync.ts` re-reads on every control-stream reconnect, when a space first appears, and when the host announces `openchamber:space-queue-stream`, which is the same connection inside the space. Stop and dismiss are one `removeRun`: optimistic, and a refused request puts the run back and re-reads the owner. A runtime switch clears the projection; the previous server's runs keep going there. VS Code has no server, so `isAutoReviewAvailable()` is false and the review dialog offers no auto-review.
 
@@ -777,8 +829,12 @@ empty.
 
 A session started from outside the composer (the Plan/Todo send dialog, and a
 new worktree session it creates) starts on the defaults of the directory it
-runs in. `resolveDirectoryDefaultSelection(directory)` runs the same cascade on
-that directory's catalogs, project defaults and OpenCode config, fetching the
+runs in. A new scheduled task does too, with `toPin`: the answer then
+skips Auto and leaves out an agent the directory's loaded list does not have,
+because the task stores both by name. The editor's rules are in
+`components/session/DOCUMENTATION.md`.
+`resolveDirectoryDefaultSelection(directory)` runs the same cascade on that
+directory's catalogs, project defaults and OpenCode config, fetching the
 config when nothing has synced it yet, and writes nothing to the current
 selection. The dialog opens on its project's defaults; a new worktree session
 re-resolves what the user did not pick for its own folder after the worktree
@@ -938,6 +994,13 @@ a manual model that disagrees with the record keeps winning, as before. A
 saved Auto is never replaced: the router itself switches the session's model
 every turn, so those switches are only recorded as reconciled.
 
+A queued `/compact` switches the session to the model it captured, possibly
+after the user picked another one. The composer records that model when it
+queues the command (`markSessionModelQueued`, in memory like the pick), and the
+record reaching it counts as this composer's own switch: an unsent pick and its
+effort stay for the next send. With no unsent pick the composer follows the
+record as usual.
+
 Project-default editing is available in desktop web and Electron. Hosted mobile
 and Capacitor consume those defaults through the shared composer but have no
 project-default editor. VS Code retains its workspace-project behavior and does
@@ -1025,8 +1088,10 @@ Invariants to preserve when editing:
   slow machine must not hold up this computer's refresh. A sidebar subscriber reconciles the
   complete list, including omitted known action directories on this computer's server.
   Initial observation, control-stream connection, terminal lifecycle invalidation, runtime
-  switch, focus, visibility and online recovery request a coalesced refresh. Hidden/offline
-  clients pause, failed reads preserve state, and the last consumer unsubscribes.
+  switch, focus, visibility and online recovery request a coalesced refresh. An upstream's
+  terminal notice refreshes each watched directory on that upstream. A notice from this
+  computer still refreshes every observation, including machines whose relay streams are idle.
+  Hidden/offline clients pause, failed reads preserve state, and the last consumer unsubscribes.
   A failed invalidation remains pending and retries after 2 seconds, doubling up
   to 60 seconds while a visible online observer remains. Success resets the backoff;
   disposing the observation cancels it. There is no periodic listing timer. Replaced runtimes cannot publish old
@@ -1075,13 +1140,13 @@ Important properties:
 - `ensureStatus()` and `ensureAll()` are the preferred entry points for consumers
 - `fetchBranches()` reads local refs. `fetchBranches(directory, git, { remote: 'live' })` also asks every remote, which over SSH can make a hardware key ask for its PIN, so only a control the person clicks to ask for it passes that option (New worktree's "Fetch branches"). Opening a panel, a new chat, a picker or returning to the window never does. A later local refresh keeps the never-fetched branches that answer reported. Closing a PIN window refocuses the app, so the draft target's focus refresh skips a directory whose request still runs (`isAskingRemotes`); refreshes after a Git action do not wait for it
 - a non-repository answer is cached for the repository-check window; `recheckRepository()` is the one way past it, for a directory that just became a repository (Initialize Git in the shared not-a-repository state, `views/git/InitializeGitButton.tsx`). It invalidates adapter caches through `notifyGitStatusInvalidated` and forces a fresh probe and status
-- in-flight dedupe exists for status and `ensureAll()`; status dedupe is scoped to the per-directory status mutation revision, so a refresh requested after a mutation never joins a pre-mutation in-flight request
-- nested repository discovery (`nestedReposByRoot`, `nestedRepoSelection`, `ensureNestedRepos`) is per-root state for the repositories under a root — its submodules and nested checkouts — whether or not the root is itself a repository; a discovered list is stored as one entry with its completeness (`complete`, `incomplete`, or `unknown` for a server that does not say), discovery failure is a `null` marker (never a valid empty result), a runtime without the discovery route (VS Code) commits an `'unsupported'` marker, a forced refresh that fails keeps the previous entry, list and completeness alike, and an in-flight discovery whose runtime switched is discarded at commit time instead of repopulating the cleared map. The entry type and its pure selectors live in `stores/nestedRepoDiscovery.ts`: `selectNestedRepos` reads the list or marker (`useNestedRepos(root)` is its hook), `selectNestedReposCompleteness` the completeness. The request and the three completeness values come from `lib/gitDirectories.ts` (`listGitDirectories`, `GitDirectoriesUnsupportedError`). The list keeps the server's order: the repositories outside other repositories first, then the ones inside them. Selections are persisted per runtime + root, and `useEffectiveGitDirectory(root)` resolves the directory git surfaces operate on (the selected nested repository when there is one, `root` otherwise). Picking the root itself in the picker removes the selection instead of storing the root. A selection whose repository fails its probe is dropped and remembered session-only (`staleClearedSelections`) so auto-select does not re-pick it and loop walk+probe; manual picker picks bypass the memory. `hooks/useNestedGitDirectory.ts` owns the resolution flow (root probe, discovery, auto-select only for a root that is no repository, stale-selection recovery, the picker's `repositoryOptions`: the root first when it is a repository, then the discovered ones, then — once a repository is selected — that repository and the ones discovered under it, each listed once, so a selection adds the repositories deeper than the root's walk reaches and never loses the level above it) for every consuming surface (Git tab, diff view, pull-request view, walkthrough view, mobile changes, work-status project readout), and `git/NestedRepoResolutionStates.tsx` renders the shared pending/failed/unsupported/empty states. `hooks/useProjectRepositories.ts` builds on that flow for a surface that shows every repository under the root at once: it lists the repositories, reads each one's status through `fetchStatus`, and reports which have changes and which is active (`hooks/DOCUMENTATION.md`, *Every repository under a project root*). It adds no state to this store: the statuses stay in `directories`, the active repository stays `nestedRepoSelection`, and the one fact the store does not record, that a read ended without an answer, lives in the hook. A status read is merged into the stored one by `stores/gitStatusMerge.ts`: a light read brings no `diffStats` and no `upstreamComparison`, and for a branch without an upstream no count of commits ahead, so the stored `diffStats`, `upstreamComparison`, and, on the same branch without an upstream, `ahead` and `aheadBase` are kept. A detached HEAD keeps neither: it is called `HEAD` at every commit, so the name does not show that it moved. A light read that changes nothing else leaves the stored status object as it is. The context rail's Git badge counts the changed files of every listed repository together, with the same root the Git tab passes and the same list and rows (`useProjectRepositories` with `background`, `countChangedFiles`), so it agrees with what the Git tab lists whichever repository is active: a folder row that is a listed repository is not counted beside that repository's files. While the badge can show, the rail reads those statuses itself, since nothing else does until a git surface opens (agent-tool hints carry the session directory, which is the root). While the Work Status card hides the badge it reads only a remembered nested selection's status, once and again on each refresh hint for the root or that repository, because the card's readout of that repository has no other reader for a root hint
+- in-flight dedupe exists for status and `ensureAll()`; status dedupe is scoped to the per-directory status mutation revision, so a refresh requested after a mutation never joins a pre-mutation in-flight request. A shared status read never rejects: its failure is part of the answer, and `fetchStatus` throws it only in the callers that passed `throwOnError`, whichever of them started the read (`stores/gitStatusRead.ts`). Handing every caller the same rejecting promise made a background `ensureAll()` fail, unhandled, for another surface's read
+- nested repository discovery (`nestedReposByRoot`, `nestedRepoSelection`, `ensureNestedRepos`) is per-root state for the repositories under a root — its submodules and nested checkouts — whether or not the root is itself a repository; a discovered list is stored as one entry with its completeness (`complete`, `incomplete`, or `unknown` for a server that does not say), discovery failure is a `null` marker (never a valid empty result), a runtime without the discovery route (VS Code) commits an `'unsupported'` marker, a forced refresh that fails keeps the previous entry, list and completeness alike, and an in-flight discovery whose runtime switched is discarded at commit time instead of repopulating the cleared map. The entry type and its pure selectors live in `stores/nestedRepoDiscovery.ts`: `selectNestedRepos` reads the list or marker (`useNestedRepos(root)` is its hook), `selectNestedReposCompleteness` the completeness, and `selectAutoNestedRepoExclusions` the repositories auto-select skips under a root that is no repository and has no selection: those dropped as stale plus those whose last probe said no repository or unreadable (`useAutoNestedRepoExclusions(root)` is its hook; a repository not probed yet stays a candidate). The request and the three completeness values come from `lib/gitDirectories.ts` (`listGitDirectories`, `GitDirectoriesUnsupportedError`). The list keeps the server's order: the repositories outside other repositories first, then the ones inside them. Selections are persisted per runtime + root, and `useEffectiveGitDirectory(root)` resolves the directory git surfaces operate on (the selected nested repository when there is one, `root` otherwise). Picking the root itself in the picker removes the selection instead of storing the root. A selection whose repository fails its probe is dropped and remembered session-only (`staleClearedSelections`) so auto-select does not re-pick it and loop walk+probe; manual picker picks bypass the memory. `hooks/useNestedGitDirectory.ts` owns the resolution flow (root probe, discovery, auto-select only for a root that is no repository, stale-selection recovery, the picker's `repositoryOptions`: the root first when it is a repository, then the discovered ones, then — once a repository is selected — that repository and the ones discovered under it, each listed once, so a selection adds the repositories deeper than the root's walk reaches and never loses the level above it) for every consuming surface (Git tab, diff view, pull-request view, walkthrough view, mobile changes, work-status project readout), and `git/NestedRepoResolutionStates.tsx` renders the shared pending/failed/unsupported/empty states. `hooks/useProjectRepositories.ts` builds on that flow for a surface that shows every repository under the root at once: it lists the repositories, reads each one's status through `fetchStatus`, and reports which have changes and which is active (`hooks/DOCUMENTATION.md`, *Every repository under a project root*). It adds no state to this store: the statuses stay in `directories`, the active repository stays `nestedRepoSelection`, and the one fact the store does not record, that a read ended without an answer, lives in the hook. A status read is merged into the stored one by `stores/gitStatusMerge.ts`: a light read brings no `diffStats` and no `upstreamComparison`, and for a branch without an upstream no count of commits ahead, so the stored `diffStats`, `upstreamComparison`, and, on the same branch without an upstream, `ahead` and `aheadBase` are kept. A detached HEAD keeps neither: it is called `HEAD` at every commit, so the name does not show that it moved. A light read that changes nothing else leaves the stored status object as it is. The context rail's Git badge counts the changed files of every listed repository together, with the same root the Git tab passes and the same list and rows (`useProjectRepositories` with `background`, `countChangedFiles`), so it agrees with what the Git tab lists whichever repository is active: a folder row that is a listed repository is not counted beside that repository's files. While the badge can show, the rail reads those statuses itself, since nothing else does until a git surface opens (agent-tool hints carry the session directory, which is the root). While the Work Status card hides the badge it reads only a remembered nested selection's status, once and again on each refresh hint for the root or that repository, because the card's readout of that repository has no other reader for a root hint
 - worktree bootstrap polling and session/worktree machinery stay keyed on the project root even while a nested repository is selected; only git data and actions follow the selection
 - runtime reset replaces all live entries with that runtime's persisted branch seeds and invalidates old completions
 - status, branches, log, identity, repository probes, and prefetch diffs commit through runtime and per-channel generations
-- status mutations advance a revision so older refreshes cannot undo optimistic or confirmed index changes
-- a successful status-affecting git mutation also advances that revision: the HTTP adapter's cache invalidation notifies the store through `lib/gitStatusInvalidation.ts` (the VS Code bridge adapter has no client-side status cache, so it emits nothing today)
+- status mutations advance a revision so older refreshes cannot undo optimistic or confirmed index changes. The loading state is not tied to publishing a result: the newest visible status read owns it and clears it when it settles, a silent read never takes it, and an older visible read leaves a newer one's alone
+- a successful status-affecting git mutation also advances that revision: the HTTP adapter's cache invalidation notifies the store through `lib/gitStatusInvalidation.ts` (the VS Code bridge adapter has no client-side status cache and emits nothing, so the `lib/gitApi.ts` facade notifies for it, and only for it). A mutation's invalidation names the runtime that answered it (`runtimeKeyOfResponse`), so a reply that lands after a switch to another server leaves that server's status read of the same path current
 - `fetchStatus({ force: true })` and `fetchAll({ force: true })` cross both the store and runtime transport caches; a forced reconciliation must reach the active runtime rather than reuse an unexpired browser status snapshot
 - status requests do not start while a managed worktree bootstrap is pending, and a response admitted before bootstrap began is discarded if it completes after the directory enters `pending`; the `--no-checkout` population window is not user working-tree state
 - branch persistence is versioned, bounded (50 directories, 8 runtimes) and runtime-scoped: one storage key per runtime and directory plus an index, holding only local branches; earlier layouts are removed unread
@@ -1119,7 +1184,7 @@ Diff prefetch admits at most two outstanding transport requests per runtime and 
 
 ### Tracker stores
 
-`useTrackerAuthStore` holds each tracker's auth status, keyed by tracker id (Linear today); the trackers themselves come from `lib/trackers/registry.ts`. `refreshTrackers(apis.trackers)` reads the registry, then every served tracker's status, where source-control auth is refreshed (`App.tsx`, `MobileApp.tsx`); VS Code has no trackers. A failed status read keeps the last status with its error and leaves the tracker unchecked, so it is retried instead of reading as disconnected. Trackers are signed in on the instance, so `runtimeEndpointReset.ts` drops every status and the registry's list on a switch, and a generation guard keeps an answer for the previous instance out of the new one.
+`useTrackerAuthStore` holds each tracker's auth status, keyed by tracker id; the trackers themselves come from `lib/trackers/registry.ts`. `refreshTrackers(apis.trackers)` reads the registry, marks any previously tracked provider missing from an authoritative `ready` provider list as `{ connected: false }`, and then refreshes every served tracker's status on connect in `App.tsx`, `MobileApp.tsx` and `ElectronMiniChatApp.tsx`; VS Code has no trackers. `trackerAccountIdOn` resolves the usable account for a given site origin case-insensitively and falls back to the current account only on trackers whose accounts carry no site origin. `isTrackerInstanceConnected`, `isTrackerInstanceDisconnected`, `hasValidTrackerAccount`, and `lostSiteLessTrackerProviders` expose authoritative per-site and site-less disconnect checks once `hasChecked` is true. `watchTrackerDisconnects` covers reads in flight: a pasted link or a picked item whose account disconnects before the whole read settles is refused, even when another account is current by then. A failed status read keeps the last status with its error and leaves an unchecked tracker unchecked so transient errors never masquerade as disconnects. Trackers are signed in on the runtime instance, so `runtimeEndpointReset.ts` drops every status and the registry's list on a switch, and a generation guard keeps an answer for the previous instance out of the new one.
 
 `useSourceBoardStore` remembers, per runtime, the board's project, tab (`repository` or `tracker:<id>`) and each tracker's container (`trackerContainerByProvider`). Data stored before trackers had their own tabs (`tab: 'linear'`, `linearTeamId`) reads as `tracker:linear` and Linear's container.
 
@@ -1205,6 +1270,20 @@ the ones already known (`skillsPartialRead.ts`) and may still miss some.
 whether the last successful read was complete; a caller that acts on a skill
 being absent, such as case-insensitive slash lookup, checks it rather than the
 load result.
+`loadSkills(directory, { interactive: true })` is for a read someone is waiting
+on, the composer's `$` picker: it skips the background-network queue, where a
+read stands behind the git reads of every registered project. Every other
+caller stays queued, and a queued read that is admitted
+after an interactive one finds the list fresh and sends nothing.
+The picker's rows come from `selectSkillsForPicker` (`skillPickerRows.ts`). For
+a folder the server has not answered for yet, they are the user-level skills of
+the list that loaded last for any folder, without MCP skills, which belong to a
+folder: every new chat and worktree is a new folder, and its picker would
+otherwise open on a spinner. The folder's own list replaces them when it
+arrives, a failed read keeps them, and a server switch drops them. Nothing else reads them: a folder's
+skills stay unknown to settings, slash lookup and sending until its own list
+loads. The picker resets its highlighted row only when the listed names change,
+so a background refresh that lists the same skills leaves the selection alone.
 Two surfaces read them at once: the app (chat, autocompletes, pickers), which
 wants the active project, and Settings, whose own project selector may point
 somewhere else.
@@ -1255,6 +1334,20 @@ itself. A server no config file defines (one an integration adds) can only be
 disconnected, and switching on a server its config already enables is a
 reconnect. Settings keeps its separate connect and disconnect buttons, which
 are runtime-only.
+
+The MCP page's "Keep MCP switches in the chat temporary" checkbox
+(`mcpSwitchRuntimeOnly`, a profile preference, off by default) turns
+`setEnabled` into a plain connect or disconnect that never reads or writes a
+config file, the way OpenCode's own switch works. People who keep servers
+`disabled` in the config and turn one on for a single task want the file left
+alone; the cost they accept is the one above, so a switched-off server comes
+back when OpenCode starts the location again.
+
+The choice lives in `useMcpSwitchModeStore`, keyed by OpenChamber instance, and
+not in `useUIStore`: one remembered value would carry over to the next instance
+and change how its switches work. An instance that never saved it reads off.
+The map is persisted so that a click before the settings read, or after a failed
+one, still leaves the config files alone.
 
 #### Why saved MCP OAuth recovery checks live status first
 
@@ -1600,7 +1693,8 @@ After meaningful Git/PR store changes, verify manually:
 - Pin intent can precede creation of its tab and remains transient. Moving a tab or sending pins a preview. Multi-run members reuse their shared tab slot without changing its preview state. Apart from that slot, opening, pinning, dragging or moving a tab never closes another pinned tab.
 - Multi-run lanes receive standing project context like ordinary sends. A lane's goal starts before its prompt; goal failure leaves it unstarted, and prompt failure stops that goal because a goal without a turn never settles and blocks auto-fusion. A failed unpopulated checkout is removed with its branch.
 - A folded work has no selectable child rows, so range selection cannot include its hidden sessions. A selected session shown in another scope toggles the same session off.
-- Snippet registry authority expires with its directory's load cache because files can change outside this client. Only a complete fresh list can rule out expansion locally. Post-mutation reads bypass pre-mutation requests, and retired callers receive the replacement list. Rename and move update list and editor selection together.
+- The composer's snippets belong to the server that owns the open chat, the one Settings opens on. The composer reads the session's directory first. Highlighting, the `#` picker, sending and Quick Create use one directory per composer, so a `/btw` question or a pinned chat never borrows the main chat's list; a comment uses the directory of the composer that will send it. A runtime switch, or a chat on another machine, drops the list and retires the reads still running, so a server that does not answer shows no snippets instead of someone else's. Reconnecting to the same server keeps an open Quick Create draft.
+- Snippet registry authority expires with its directory's load cache because files can change outside this client. Only a complete fresh list can rule out expansion locally. Post-mutation reads bypass pre-mutation requests, and retired callers receive the replacement list. An expansion or preview overtaken by a write is asked again, so a replaced body is never sent. Rename and move update list and editor selection together.
 
 ### Git and linked-item caches
 
@@ -1624,7 +1718,7 @@ After meaningful Git/PR store changes, verify manually:
 - Terminals, pinned chats, tracker items and PR comparisons can target other directories without changing app navigation. Cross-project Changes and walkthrough targets persist as the panel's own directory because their requested PR selection is memory-only. The rail returns to the panel's project when opening those surfaces.
 - Agent browser tabs always allocate in the background, even when another tab has the same URL, preserving the user's panel visibility and selection. User-requested new tabs also preserve existing tabs; labels follow navigation. Tracker item tabs retain the branch tab beside them, including after the last item closes.
 - Context-panel persistence drops modes the runtime cannot render, including browser tabs in VS Code. A saved-plan tab requires its owner; an unowned legacy saved-plan descriptor cannot revive as an openable plan. Zone sizes migrate from the last-used directory, and preview-to-browser migration rebuilds mode-derived ids and resolves URL collisions.
-- Docked and expanded zone sizes are independent and shared across directories and surfaces. Persistence applies only a sanity bound; actual maximum size depends on available space and minimum chat width. Expanded-zone sidebar closure remains distinguishable from a manual toggle so collapse can restore it. A Work Status overlay closes when inline layout fits again to avoid duplicate content.
+- Docked and expanded zone sizes are independent and shared across directories and surfaces. `expandedContextZone` belongs to the live window. The legacy `expanded` fields in saved views have no effect. Visibility and tab selection stay per directory. Closing or switching away from a zone suspends expansion until that edge is visible again. Persistence applies only a sanity bound; actual maximum size depends on available space and minimum chat width. An automatic sidebar fold is undone on collapse or restart. A Work Status overlay closes when inline layout fits again to avoid duplicate content.
 - Layout eligibility and actual Work Status visibility are transient frame state. Server-owned availability flags are nonpersistent because another runtime may lack those services. Link-driven Settings requests are consumed once.
 - Hidden-section sets preserve visibility of newly introduced sections. The last visible mobile drawer tab cannot be removed because the drawer still needs content. Full-page surfaces remain mutually exclusive, and disabling a feature closes any corresponding open surface.
 - Archived buckets begin hidden until preferences hydrate so archived sessions cannot flash at startup. VS Code keeps its compact inline archive behavior while other runtimes use the Archive page. Shared sections and pin lists reset to built-ins on runtime changes; the boot-time ownership check waits for runtime selection so a restored host keeps its own saved sections.

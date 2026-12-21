@@ -142,6 +142,14 @@ export type GuestToolCard = {
   link?: { label: string; url: string }; open?: { label: string; item: string };
 };
 
+export type GuestSettingField = { id: string; label: string; description?: string } & (
+  | { type: 'text'; secret?: true; default?: string }
+  | { type: 'boolean'; default?: boolean }
+  | { type: 'select'; options: { value: string; label: string }[]; default?: string }
+);
+
+export type GuestSettingsSection = { title: string; fields: GuestSettingField[] };
+
 export type IntegrationSettingField = {
   id: string;
   label: string;
@@ -546,7 +554,7 @@ export const GUEST_BLOCK_ARGS_TEXT_MAX = 16_000;
 export const GUEST_BLOCK_HEIGHT_DEFAULT = 120;
 export const GUEST_BLOCK_RESERVED_NAMES: readonly string[] = [
   'Stack', 'Row', 'Card', 'Tabs', 'Tab', 'Text', 'Badge', 'Callout', 'KeyValue', 'Table', 'Steps', 'BarChart', 'LineChart',
-  'Series', 'Stat', 'Progress', 'Choice', 'Input', 'DateInput', 'Slider', 'Details', 'Button',
+  'Series', 'Heatmap', 'Waterfall', 'Gantt', 'Stat', 'Progress', 'Choice', 'Input', 'DateInput', 'Slider', 'Details', 'Button',
 ];
 
 export const GUEST_BLOCK_HEIGHT_MAX = 960;
@@ -555,6 +563,7 @@ export type GuestBlockContribution = {
   name: string;
   description: string;
   args: string[];
+  jsonArgs?: string[];
   entry: string;
   height?: number;
   answers?: boolean;
@@ -568,6 +577,7 @@ export type OpenChamberContributes = {
   statusSection?: StatusSectionContribution;
   capabilities?: DeclaredGuestCapability[];
   integration?: IntegrationContribution;
+  settings?: GuestSettingsSection[];
   service?: ServiceContribution;
   filesystem?: string[];
   origins?: string[];
@@ -576,6 +586,7 @@ export type OpenChamberContributes = {
   commands?: GuestCommandContribution[];
   tools?: GuestToolContribution[];
   providerLogos?: Record<string, string>;
+  iconPacks?: string[];
   fileEditors?: FileEditorContribution[];
   sourceControl?: SourceControlContribution;
   sessionEvents?: SessionEventsContribution;

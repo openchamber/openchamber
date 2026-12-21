@@ -1,5 +1,5 @@
 {
-  "extension.description": "AI coding assistant powered by OpenCode",
+  "extension.description": "Ask an agent to edit a selection or compare solutions from several models. Review changes in VS Code. Requires OpenCode.",
   "views.chat.name": "Chat",
   "command.openSidebar.title": "Open Sidebar",
   "command.focusChat.title": "Focus Chat",

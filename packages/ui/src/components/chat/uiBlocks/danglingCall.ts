@@ -1,6 +1,5 @@
-export const DANGLING_CALL_ERROR = 'A call is missing its closing parenthesis: while a ( stays open, the lines under it are read as more of its arguments, so add the matching ) where the call ends, as in root = Stack([note])';
-
 const COMPLETED = /[\]})"'\w$]/;
+const CLOSED_VALUE = /[\]})"']/;
 const STATEMENT_START = /^[ \t]*[A-Za-z_$][\w$]*[ \t]*=(?!=)/;
 
 type Frame = { kind: 'call' | 'group' | '[' | '{'; site?: number };
@@ -69,7 +68,7 @@ export function closeDanglingCalls(source: string): string | null {
   const inserts: number[] = [];
   for (const [position, frame] of frames.entries()) {
     if (frame.site !== undefined) inserts.push(frame.site);
-    else if (position === frames.length - 1 && COMPLETED.test(lastCode)) inserts.push(eofComment ?? source.length);
+    else if (position === frames.length - 1 && CLOSED_VALUE.test(lastCode)) inserts.push(eofComment ?? source.length);
     else return null;
   }
   if (inserts.some((site) => strandsContinuation(source, site))) return null;

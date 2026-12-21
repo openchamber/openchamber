@@ -17,6 +17,8 @@ import { ChildStoreManager } from '@/sync/child-store';
 import { SessionMessageLoader } from '@/sync/session-message-loader';
 import { SyncRuntimeContext, type SyncRuntime } from '@/sync/sync-runtime-context';
 import { setSyncRefs } from '@/sync/sync-refs';
+import { getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } from '@/lib/runtime-switch';
+import { useSelectionStore } from '@/sync/selection-store';
 
 let visibleAgents: Agent[] = [];
 const sendMessageCalls: unknown[][] = [];
@@ -61,10 +63,68 @@ import {
   getQueuedAutoSendRetryDelayMs,
   isQueuedAutoSendBackedOff,
   resolveQueuedSessionStatusType,
+  runQueuedAutoSendAction,
   sendQueuedAutoSendPayload,
   shouldDispatchQueuedAutoSend,
   useQueuedMessageAutoSend,
 } from './useQueuedMessageAutoSend';
+
+test('a VS Code queued compaction applies its captured model only when the foreground queue dispatches it', async () => {
+  const calls: unknown[][] = [];
+  const requestLeaving = async () => {};
+  const queued: QueuedMessage = {
+    id: 'queued-1', content: '/compact', text: '', createdAt: 1, action: 'compact',
+    actionId: 'msg_00000000compact',
+    actionSelection: 'captured',
+    sendConfig: { providerID: 'provider', modelID: 'model', variant: 'high' },
+  };
+  const payload = buildQueuedAutoSendPayload([queued]);
+  if (!payload) throw new Error('queued compaction payload missing');
+  await runQueuedAutoSendAction(
+    { runtimeKey: getRuntimeKey(), sessionId: 'session', directory: '/repo' },
+    payload,
+    requestLeaving,
+    async (...args) => { calls.push(args); },
+  );
+  expect(calls).toEqual([[
+    'session', { providerID: 'provider', modelID: 'model', variant: 'high' }, '/repo',
+    { id: 'msg_00000000compact', mode: 'queue', selection: 'captured', requestLeaving },
+  ]]);
+});
+
+test('a VS Code queued compaction refuses a stale runtime before switching a model or compacting', async () => {
+  const original = { apiBaseUrl: getRuntimeApiBaseUrl(), runtimeKey: getRuntimeKey() };
+  const calls: unknown[][] = [];
+  const payload = buildQueuedAutoSendPayload([{
+    id: 'queued-stale', content: '/compact', text: '', createdAt: 1, action: 'compact',
+    actionId: 'msg_00000000stale', actionSelection: 'captured',
+    sendConfig: { providerID: 'provider', modelID: 'model-b', variant: 'high' },
+  }]);
+  if (!payload) throw new Error('queued compaction payload missing');
+  const target = { runtimeKey: original.runtimeKey, sessionId: 'session', directory: '/repo' };
+  useMessageQueueStore.setState({
+    queuedMessages: { [getMessageQueueKey(target)]: [{
+      id: 'queued-stale', content: '/compact', text: '', createdAt: 1, action: 'compact',
+      actionId: 'msg_00000000stale', actionSelection: 'captured',
+      sendConfig: { providerID: 'provider', modelID: 'model-b', variant: 'high' },
+    }] },
+  });
+  try {
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://runtime-b.test', runtimeKey: 'runtime-b' });
+    expect(() => runQueuedAutoSendAction(
+      target,
+      payload,
+      async () => {},
+      async (...args) => { calls.push(args); },
+    )).toThrow('another runtime');
+    expect(calls).toEqual([]);
+    expect(useMessageQueueStore.getState().getQueueForTarget(target).map((item) => item.id)).toEqual(['queued-stale']);
+    expect(useMessageQueueStore.getState().getQueueForTarget({ ...target, runtimeKey: 'runtime-b' })).toEqual([]);
+  } finally {
+    useMessageQueueStore.setState({ queuedMessages: {} });
+    switchRuntimeEndpoint(original);
+  }
+});
 
 describe('queued auto-send retry scheduler', () => {
   test('wakes the queue when backoff expires', () => {
@@ -609,6 +669,192 @@ describe('auto-send in VS Code editor panels, which share one stored queue', () 
 
     expect(sent().map(({ text }) => text)).toEqual(['follow-up']);
     expect(readStoredQueue().state.queuedMessages[getMessageQueueKey(target)]).toBeUndefined();
+  });
+
+  test('waits for authoritative idle, then claims and delivers a captured queued compaction end to end', async () => {
+    const store = runtime.childStores.ensureChild(DIRECTORY, { bootstrap: false });
+    const session: Session = {
+      id: SESSION,
+      projectID: 'project',
+      directory: DIRECTORY,
+      title: 'Queued compaction fixture',
+      model: { providerID: 'provider', id: 'model-a', variant: 'low' },
+      cost: 0,
+      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      time: { created: 1, updated: 1 },
+    };
+    await act(async () => store.setState({
+      session: [session],
+      session_status: { [SESSION]: { type: 'busy' } },
+    }));
+    useSelectionStore.getState().pickSessionModel(SESSION, 'provider', 'model-c');
+    const target = createMessageQueueTarget(SESSION, DIRECTORY)!;
+    await useMessageQueueStore.getState().addToQueue(target, {
+      action: 'compact',
+      actionSelection: 'captured',
+      content: '/compact',
+      text: '',
+      sendConfig: { providerID: 'provider', modelID: 'model-b', variant: 'high' },
+    });
+    const [queued] = useMessageQueueStore.getState().getQueueForTarget(target);
+    if (!queued?.actionId) throw new Error('queued compaction action id missing');
+    const switched: unknown[][] = [];
+    const compacted: unknown[][] = [];
+    const getSession = spyOn(opencodeClient, 'getSession').mockResolvedValue(session);
+    const switchModel = spyOn(opencodeClient, 'switchSessionModel').mockImplementation(async (...args) => { switched.push(args); });
+    const compact = spyOn(opencodeClient, 'compactSession').mockImplementation(async (...args) => { compacted.push(args); });
+    try {
+      await mountAutoSend();
+      expect(switched).toEqual([]);
+      expect(compacted).toEqual([]);
+      expect(useMessageQueueStore.getState().getQueueForTarget(target).map(({ id }) => id)).toEqual([queued.id]);
+
+      await act(async () => store.setState({ session_status: { [SESSION]: { type: 'idle' } } }));
+      await settle();
+
+      expect(switched).toEqual([[SESSION, { providerID: 'provider', id: 'model-b', variant: 'high' }, DIRECTORY]]);
+      expect(compacted).toEqual([[SESSION, DIRECTORY, { id: queued.actionId, delivery: 'queue' }]]);
+      expect(useMessageQueueStore.getState().getQueueForTarget(target)).toEqual([]);
+      expect((await claimQueuedDelivery(queued.id, claimOptions)).kind).toBe('delivered');
+    } finally {
+      getSession.mockRestore();
+      switchModel.mockRestore();
+      compact.mockRestore();
+      useSelectionStore.getState().clearSessionSelections(SESSION);
+    }
+  });
+
+  const queuedSession: Session = {
+    id: SESSION, projectID: 'project', directory: DIRECTORY, title: 'Queued compaction fixture',
+    model: { providerID: 'provider', id: 'model-a', variant: 'low' }, cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }, time: { created: 1, updated: 1 },
+  };
+  const queueCompaction = async () => {
+    const target = createMessageQueueTarget(SESSION, DIRECTORY)!;
+    await useMessageQueueStore.getState().addToQueue(target, {
+      action: 'compact', actionSelection: 'captured', content: '/compact', text: '',
+      sendConfig: { providerID: 'provider', modelID: 'model-a', variant: 'high' },
+    });
+    return target;
+  };
+  // OpenCode as it treats a compaction id: pending repeats are answered, a repeat after it ran is refused with 409.
+  const fakeCompactions = () => {
+    const pending = new Set<string>();
+    const recorded = new Set<string>();
+    const switched: unknown[] = [];
+    const state = { posts: 0, runs: 0, switched, loseResponse: false, lookupFails: false, pending };
+    const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
+    const record = (id: string) => ({ id, sessionID: SESSION, type: 'compaction', time: { created: 1 } });
+    const sdk = OpenCode.make({
+      baseUrl: 'https://local.test',
+      fetch: async (input, init) => {
+        const request = new Request(input, init);
+        const { pathname } = new URL(request.url);
+        if (pathname.endsWith('/model')) {
+          state.switched.push(await request.json());
+          return new Response(null, { status: 204 });
+        }
+        if (pathname.endsWith('/compact')) {
+          const { id } = z.object({ id: z.string() }).parse(await request.json());
+          state.posts += 1;
+          if (recorded.has(id)) return json({ _tag: 'ConflictError', message: 'conflict', resource: id }, 409);
+          state.runs += 1;
+          recorded.add(id);
+          if (state.loseResponse) throw new TypeError('Failed to fetch');
+          return json({ data: { ...record(id), payload: {}, delivery: 'queue' } });
+        }
+        if (state.lookupFails) return json({ _tag: 'UnknownError', message: 'unavailable' }, 500);
+        if (pathname.endsWith('/inbox')) return json({ data: [...pending].map((id) => ({ ...record(id), payload: {}, delivery: 'queue' })) });
+        const id = pathname.split('/').at(-1) ?? '';
+        if (pathname.includes('/message/') && recorded.has(id)) return json({ data: { ...record(id), status: 'completed', reason: 'manual', summary: 'done', recent: '' } });
+        return json({ _tag: 'MessageNotFoundError', sessionID: SESSION, messageID: id, message: 'missing' }, 404);
+      },
+    });
+    const spies = [
+      spyOn(opencodeClient, 'getSession').mockResolvedValue(queuedSession),
+      spyOn(opencodeClient, 'getScopedSdkClient').mockReturnValue(sdk),
+    ];
+    return { state, restore: () => spies.forEach((spy) => spy.mockRestore()) };
+  };
+
+  test('a compaction that ran while its response was lost is not repeated, and the next message goes', async () => {
+    const { state, restore } = fakeCompactions();
+    jest.useFakeTimers();
+    try {
+      state.loseResponse = true;
+      state.lookupFails = true;
+      const target = await queueCompaction();
+      queue('next follow-up');
+
+      await mountAutoSend();
+      expect(sent()).toEqual([]);
+      await retryAfterBackoff();
+      // OpenCode cannot say what happened: nothing is posted again and the next message is not held.
+      expect(sent().map(({ text }) => text)).toEqual(['next follow-up']);
+      expect(useMessageQueueStore.getState().getQueueForTarget(target)).toHaveLength(1);
+
+      state.lookupFails = false;
+      await finishTurn();
+      expect(useMessageQueueStore.getState().getQueueForTarget(target)).toEqual([]);
+      expect(state).toMatchObject({ posts: 1, runs: 1, switched: [{ model: { id: 'model-a', variant: 'high' } }] });
+    } finally {
+      jest.useRealTimers();
+      restore();
+    }
+  });
+
+  for (const where of ['recorded', 'pending'] as const) {
+    test(`a panel that closed after its compaction left settles the ${where} compaction without posting or switching the model`, async () => {
+      const { state, restore } = fakeCompactions();
+      try {
+        const target = await queueCompaction();
+        queue('next follow-up');
+        const [row] = useMessageQueueStore.getState().getQueueForTarget(target);
+        if (!row?.actionId) throw new Error('queued compaction action id missing');
+        if (where === 'pending') state.pending.add(row.actionId);
+        else await opencodeClient.compactSession(SESSION, DIRECTORY, { id: row.actionId, delivery: 'queue' });
+        const posts = state.posts;
+        window.localStorage.setItem('openchamber.queuedDeliveries.v1', JSON.stringify({
+          floor: 0,
+          live: { [row.id]: { state: 'dispatched', since: Date.now(), at: Date.now(), key: 'closedpanelkey1', route: { kind: 'prompt' } } },
+          settled: [],
+        }));
+
+        await mountAutoSend();
+
+        expect(sent().map(({ text }) => text)).toEqual(['next follow-up']);
+        expect(useMessageQueueStore.getState().getQueueForTarget(target)).toEqual([]);
+        expect(state.posts).toBe(posts);
+        expect(state.switched).toEqual([]);
+      } finally {
+        restore();
+      }
+    });
+  }
+
+  test('a compaction queued at High runs at High and leaves a later unsent Low pick for the next send', async () => {
+    const { state, restore } = fakeCompactions();
+    const store = runtime.childStores.ensureChild(DIRECTORY, { bootstrap: false });
+    const selection = useSelectionStore.getState();
+    try {
+      await act(async () => store.setState({ session: [queuedSession], session_status: { [SESSION]: { type: 'busy' } } }));
+      await queueCompaction();
+      selection.pickSessionModel(SESSION, 'provider', 'model-a');
+      selection.saveAgentModelVariantForSession(SESSION, 'build', 'provider', 'model-a', 'low');
+      const pick = selection.getSessionModelPick(SESSION);
+      expect(pick).not.toBeNull();
+
+      await mountAutoSend();
+      await act(async () => store.setState({ session_status: { [SESSION]: { type: 'idle' } } }));
+      await settle();
+
+      expect(state).toMatchObject({ runs: 1, switched: [{ model: { providerID: 'provider', id: 'model-a', variant: 'high' } }] });
+      expect(selection.getSessionModelPick(SESSION)).toEqual(pick);
+      expect(selection.getAgentModelVariantForSession(SESSION, 'build', 'provider', 'model-a')).toBe('low');
+    } finally {
+      selection.clearSessionSelections(SESSION);
+      restore();
+    }
   });
 
   test('does not send a message another panel already delivered, and stops listing it', async () => {

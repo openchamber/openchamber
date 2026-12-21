@@ -19,7 +19,7 @@ export function renderFileContent({ artifacts, diagram, draft, fileAssets, fileC
   draft: Pick<ReturnType<typeof useFileDraft>, 'draftContent'>;
   fileAssets: Pick<ReturnType<typeof useFileAssets>, 'isPdfAssetAuthLoading'>;
   fileCanvas: Pick<ReturnType<typeof useFileCanvas>, 'canvasElement'>;
-  fileDocument: Pick<ReturnType<typeof useFileDocument>, 'editorDocumentPath' | 'fileContent' | 'fileError' | 'fileLoading'>;
+  fileDocument: Pick<ReturnType<typeof useFileDocument>, 'editorDocumentPath' | 'fileContent' | 'fileError' | 'fileLoading' | 'loadedFilePath' | 'pendingPathMoveRef'>;
   fileKinds: Pick<ReturnType<typeof useFileKinds>, 'canUseShikiFileView' | 'isDrawio' | 'isHtml' | 'isJson' | 'isMarkdown'>;
   filePreviewModes: Pick<ReturnType<typeof useFilePreviewModes>, 'diagramEditorXml' | 'getMdViewMode' | 'handleDiagramChange'>;
   filePreviewRendering: Pick<ReturnType<typeof useFilePreviewRendering>, 'renderShikiFileView' | 'showCanvas'>;
@@ -35,12 +35,14 @@ export function renderFileContent({ artifacts, diagram, draft, fileAssets, fileC
   const { draftContent } = draft;
   const { isPdfAssetAuthLoading } = fileAssets;
   const { canvasElement } = fileCanvas;
-  const { editorDocumentPath, fileContent, fileError, fileLoading } = fileDocument;
+  const { editorDocumentPath, fileContent, fileError, fileLoading, loadedFilePath, pendingPathMoveRef } = fileDocument;
   const { canUseShikiFileView, isDrawio, isHtml, isJson, isMarkdown } = fileKinds;
   const { diagramEditorXml, getMdViewMode, handleDiagramChange } = filePreviewModes;
   const { renderShikiFileView, showCanvas } = filePreviewRendering;
   const { selectedFile } = tabs;
   const { drawioViewMode, htmlViewMode, jsonViewMode, textViewMode } = viewModes;
+  const showsAnotherFile = Boolean(selectedFile) && loadedFilePath !== selectedFile?.path
+    && pendingPathMoveRef.current?.to !== selectedFile?.path;
   return (
 !selectedFile ? (
             <div className="p-3 typography-ui text-muted-foreground">{t('filesView.editor.pickFileFromTree')}</div>
@@ -48,6 +50,8 @@ export function renderFileContent({ artifacts, diagram, draft, fileAssets, fileC
             fileLoadingState
           ) : fileError ? (
             renderFileErrorState(selectedFile)
+          ) : showsAnotherFile ? (
+            fileLoadingState
           ) : showCanvas ? (
             canvasElement
           ) : artifactPreview ? (

@@ -50,6 +50,8 @@ const native = {
 
 mock.module('@capacitor/core', () => ({ registerPlugin: () => native }));
 mock.module('@/lib/runtime-auth', () => ({
+  isRuntimeRelayPending: () => false,
+  readInjectedRuntimeApiBaseUrl: () => '',
   refreshRuntimeUrlAuthToken: async () => {
     if (authFinished) await new Promise<void>((resolve) => { authFinished = resolve; });
     if (failAuth) throw new Error('authentication failed');

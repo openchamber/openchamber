@@ -37,6 +37,7 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
@@ -45,6 +46,7 @@ import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { openCodeVoiceI18n } from './opencode-voice.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
 import { accountPagesI18n } from './account-pages.i18n';
@@ -94,6 +96,7 @@ import { markdownOutlineI18n } from './markdown-outline.i18n';
 import { markdownGithubI18n } from './markdown-github.i18n';
 import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { chatExchangeI18n } from './chat-exchange.i18n';
+import { pinnedRowI18n } from './pinned-row.i18n';
 import { integrateConflictI18n } from './integrate-conflict.i18n';
 import { workflowsI18n } from './workflows.i18n';
 import { workflowsPanelI18n } from './workflows-panel.i18n';
@@ -276,6 +279,7 @@ export const dict: Record<I18nKey, string> = {
   ...sessionWarmingI18n.ko,
   ...sessionCostI18n.ko,
   ...connectionHeartbeatI18n.ko,
+  ...scheduledTaskProjectsI18n.ko,
   ...machineUsageI18n.ko,
   ...openCodeProxyI18n.ko,
   ...workStatusAccountsI18n.ko,
@@ -284,6 +288,7 @@ export const dict: Record<I18nKey, string> = {
   ...heapSnapshotI18n.ko,
   ...consoleBudgetsI18n.ko,
   ...imageToolI18n.ko,
+  ...openCodeVoiceI18n.ko,
   ...sharePagesI18n.ko,
   ...receivedPagesI18n.ko,
   ...accountPagesI18n.ko,
@@ -331,6 +336,7 @@ export const dict: Record<I18nKey, string> = {
   ...markdownGithubI18n['ko'],
   ...autocompleteScopeI18n['ko'],
   ...chatExchangeI18n['ko'],
+  ...pinnedRowI18n['ko'],
   ...integrateConflictI18n['ko'],
   ...workflowsI18n['ko'],
   ...workflowsPanelI18n['ko'],
@@ -362,6 +368,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.message.context.codeCommentFile': '{file}에 대한 댓글',
   'chat.message.context.chatQuote': '이전 메시지에서 인용',
   'chat.message.context.showQuoteSource': '원본 메시지에서 보기',
+  'chat.message.context.jumpToUserMessage': '사용자 메시지로 이동',
   'chat.message.context.fileQuote': '{file}에서 선택한 부분',
   'chat.chatInput.chatQuoteContextRemove': '채팅 인용 제거',
   'chat.chatInput.contextPreview.edit': '댓글 편집',
@@ -672,6 +679,8 @@ export const dict: Record<I18nKey, string> = {
   'sessions.scheduledTasks.editor.targetHint': '세션이 유휴 상태가 될 때까지 메시지 대기열에서 기다립니다. 기본값을 사용하면 대상 세션의 선택을 유지합니다.',
   'sessions.scheduledTasks.editor.targetLoadFailed': '이 프로젝트의 세션을 불러오지 못했습니다.',
   'sessions.scheduledTasks.editor.targetRetry': '다시 시도',
+  'sessions.scheduledTasks.editor.chatsCatalogFailed': '채팅의 모델과 에이전트를 불러오지 못했습니다.',
+  'sessions.scheduledTasks.editor.projectRemoved': '이 프로젝트가 제거되어 모델과 에이전트를 불러올 수 없습니다.',
   'sessions.scheduledTasks.editor.targetRequired': '대상 세션을 선택하세요.',
   'sessions.scheduledTasks.editor.target.search': '세션 검색',
   'sessions.scheduledTasks.editor.target.empty': '이 프로젝트에 세션이 없습니다.',
@@ -1015,19 +1024,19 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.group.pr.mergeable': '병합 가능',
   'sessions.sidebar.group.pr.mergeState': '병합 상태: {state}',
   'sessions.sidebar.group.pr.status.merged': '병합됨',
-  'sessions.sidebar.group.pr.status.readyToMerge': '병합 준비됨',
-  'sessions.sidebar.group.pr.status.open': 'PR 열림',
-  'sessions.sidebar.group.mr.status.open': 'MR 열림',
-  'sessions.sidebar.group.pr.status.mergeConflicts': '병합 충돌',
-  'sessions.sidebar.group.pr.status.mergeBlocked': '병합 차단됨',
-  'sessions.sidebar.group.pr.status.checksFailing': '검사 실패',
-  'sessions.sidebar.group.pr.status.checksRunning': '검사 실행 중',
-  'sessions.sidebar.group.issue.status.open': 'Issue 열림',
+  'sessions.sidebar.group.pr.status.readyToMerge': '병합 가능',
+  'sessions.sidebar.group.pr.status.open': '열림',
+  'sessions.sidebar.group.mr.status.open': '열림',
+  'sessions.sidebar.group.pr.status.mergeConflicts': '충돌',
+  'sessions.sidebar.group.pr.status.mergeBlocked': '차단됨',
+  'sessions.sidebar.group.pr.status.checksFailing': '실패',
+  'sessions.sidebar.group.pr.status.checksRunning': '실행 중',
+  'sessions.sidebar.group.issue.status.open': '열림',
   'sessions.sidebar.group.issue.status.completed': '완료됨',
-  'sessions.sidebar.group.issue.status.notPlanned': '계획 없음',
+  'sessions.sidebar.group.issue.status.notPlanned': '미계획',
   'sessions.sidebar.group.issue.status.duplicate': '중복',
-  'sessions.sidebar.group.pr.status.draft': '드래프트 PR',
-  'sessions.sidebar.group.mr.status.draft': '드래프트 MR',
+  'sessions.sidebar.group.pr.status.draft': '초안',
+  'sessions.sidebar.group.mr.status.draft': '초안',
   'sessions.sidebar.group.pr.status.closed': '닫힘',
   'sessions.sidebar.group.empty.noArchivedSessions': '보관된 세션이 없습니다',
   'sessions.sidebar.group.empty.noSessionsInWorkspace': '아직 이 워크스페이스에 세션 없음',
@@ -1090,6 +1099,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': '워크트리 경로를 사용할 수 없습니다.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': '커밋하지 않은 변경 사항은 버려집니다.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': '커밋되지 않은 변경 사항을 확인할 수 없습니다. 변경 사항이 손실됩니다.',
+  'sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning': '{paths}의 푸시되지 않은 커밋이 손실됩니다.',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': '리모트 브랜치 삭제',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': '리모트 브랜치 정보를 사용할 수 없음',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': '로컬 브랜치 삭제',
@@ -1283,6 +1293,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.history.renderDiffAnyway': '그래도 렌더링',
   'gitView.history.title': '히스토리',
   'gitView.history.refresh': '새로고침',
+  'gitView.list.title': '목록',
   'gitView.graph.title': '그래프',
   'gitView.integrate.checking': '확인 중…',
   'gitView.integrate.cherryPickAbortedToast': 'Cherry-pick이 중단되었습니다',
@@ -1677,6 +1688,8 @@ export const dict: Record<I18nKey, string> = {
   'walkthrough.export.menuAria': '워크스루 내보내기',
   'walkthrough.blocked.noModel.title': '사용할 수 있는 스몰 모델이 없습니다',
   'walkthrough.blocked.noModel.description': '리뷰를 생성하려면 모델 제공자에 로그인하세요.',
+  'walkthrough.blocked.trustRequired.title': '폴더 신뢰 필요',
+  'walkthrough.blocked.trustRequired.description': 'OpenChamber는 {directory} 의 구성을 신뢰할 때까지 모델을 읽을 수 없습니다. 폴더를 신뢰한 후 다시 확인하세요.',
   'walkthrough.blocked.emptyDiff.title': '리뷰할 내용이 없습니다',
   'walkthrough.blocked.emptyDiff.description': '이 범위에는 아직 변경 사항이 없습니다.',
   'walkthrough.blocked.contextTooSmall.title': '이 diff는 현재 모델에 너무 큽니다',
@@ -2629,12 +2642,10 @@ export const dict: Record<I18nKey, string> = {
   'chat.timeline.empty.session': '아직 이 세션에 메시지 없음',
   'chat.timeline.noTextContent': '[텍스트 내용 없음]',
   'chat.timeline.actions.title': '작업',
-  'chat.timeline.actions.revertFromHere': '여기부터 되돌리기',
   'chat.timeline.actions.forkFromHere': '여기서 분기 시작',
   'chat.timeline.actions.previousTurn': '이전 턴',
   'chat.timeline.actions.latest': '최신',
   'chat.timeline.help.clickMessage': '메시지를 클릭하면 대화의 해당 위치로 이동합니다',
-  'chat.timeline.help.undoToPoint': '이 지점으로 되돌립니다(메시지 텍스트가 입력창에 채워집니다)',
   'chat.timeline.help.createSessionFromHere': '여기서 새 세션 생성',
   'chat.statusRow.todo.status.inProgress': '진행 중',
   'chat.statusRow.todo.status.pending': '대기 중',
@@ -2660,6 +2671,11 @@ export const dict: Record<I18nKey, string> = {
   'chat.revert.toast.redo': '다시 실행',
   'chat.revert.toast.restored': '모든 메시지 복원됨',
   'chat.revert.toast.filesUnchanged': '채팅을 되돌렸습니다. 파일은 변경되지 않았습니다.',
+  "chat.revert.actions.conversationOnly": "대화만 되감기",
+  "chat.revert.actions.conversationAndFiles": "대화와 파일 되감기",
+  "chat.revert.toast.stagedFiles": "이 세션 또는 하위 에이전트에 진행 중인 파일 되감기가 있습니다. 대화만 되감기 전에 복원하거나 새 메시지를 보내세요.",
+  "chat.revert.toast.cascade": "이 되감기는 하위 에이전트에도 영향을 줍니다. OpenCode는 여러 대화를 한꺼번에 안전하게 되감을 수 없습니다.",
+  "chat.revert.toast.unsupported": "이 OpenCode 서버에서는 대화만 되감을 수 없습니다.",
   'chat.revert.toast.failed': '해당 메시지로 되돌리지 못했습니다',
   'chat.toast.opencodeRestartInterrupted.title': '채팅이 중단되었습니다',
   'chat.toast.opencodeRestartInterrupted.description': '응답이 진행 중인 동안 OpenCode가 다시 시작되었습니다. 계속하려면 메시지를 보내세요.',
@@ -2693,7 +2709,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.commandAutocomplete.command.scheduleTaskDescription': '안내형 대화를 통해 예약 작업을 정의합니다.',
   'chat.chatInput.toast.craftGoalFailed': 'Goal 만들기를 시작하지 못했습니다',
   'chat.chatInput.toast.scheduleTaskFailed': '예약 작업 설정을 시작하지 못했습니다',
-  'chat.commandAutocomplete.command.catchUpDescription': '맥락을 다시 파악합니다: 무엇을 하고 있었고 어디서 이어서 할지.',
+  'chat.commandAutocomplete.command.catchUpDescription': '새 채팅에서는 진행 중인 작업을 요약합니다. 기존 채팅에서는 에이전트가 변경 사항을 푸시하고 PR과 이슈를 닫고 채팅을 완료로 표시할 수 있습니다.',
   'chat.commandAutocomplete.command.debugDescription': '수정안을 제시하기 전에 버그의 근본 원인을 단계적으로 조사합니다.',
   'chat.commandAutocomplete.command.weighDescription': '결정하기 전에 2~3가지 접근 방식을 장단점과 함께 비교하고 추천을 제시합니다.',
   'chat.commandAutocomplete.command.btwDescription': '이 채팅을 방해하지 않고 임시 하위 세션에서 별도 질문하기',
@@ -2870,6 +2886,19 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.placeholder.chat': '계획하고, 만들고, 질문하세요. @ 멘션, $ 스킬, / 명령',
   'chat.chatInput.placeholder.chatCompact': '계획하고, 만들고, 질문하세요',
   'chat.chatInput.placeholder.selectSession': '채팅을 시작할 세션을 선택하거나 새로 만드세요',
+  'voice.chat.mode': '음성 대화',
+  'voice.chat.starting': '시작 중…',
+  'voice.chat.speaking': '말씀 중',
+  'voice.chat.reading': '에이전트가 말하는 중',
+  'voice.chat.working': '에이전트 작업 중',
+  'voice.chat.failed': '음성 오류입니다. 다시 시도하세요.',
+  'voice.chat.paused': '마이크 꺼짐',
+  'voice.chat.listening': '듣는 중 · 자동 전송',
+  'voice.chat.stop': '에이전트 중지',
+  'voice.chat.mute': '음소거',
+  'voice.chat.resume': '계속',
+  'voice.chat.end': '종료',
+  'voice.chat.switchHere': '여기서 대화',
   'chat.dictation.start': '받아쓰기 시작',
   'chat.dictation.overlayAria': '받아쓰기',
   'chat.dictation.downloadingModel': '음성 모델 다운로드 중...',
@@ -4176,6 +4205,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.scheduledTasks.editor.worktree.hint': '각 실행은 자체 워크트리와 브랜치를 만듭니다.',
   'sessions.scheduledTasks.editor.check.label': '실행 조건',
   'sessions.scheduledTasks.editor.check.hint': '실행할 때마다 먼저 프로젝트 폴더에서 이 명령을 실행합니다. 아무것도 출력하지 않거나 종료 코드 1로 끝나면 실행을 건너뜁니다. 그렇지 않으면 출력이 프롬프트에 추가됩니다.',
+  'sessions.scheduledTasks.editor.checkOnChange.label': '마지막으로 프롬프트를 보낸 뒤 출력이 바뀌지 않았으면 건너뛰기',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': '소스 브랜치',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': '실행 후 워크트리 정리',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': '실행이 끝나면 워크트리와 브랜치가 제거됩니다.',

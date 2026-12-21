@@ -11,7 +11,7 @@ process.env.XDG_CONFIG_HOME = path.join(root, 'xdg');
 delete process.env.OPENCODE_CONFIG;
 
 const { parseMdFile } = await import('./markdown-files.js');
-const { getAgentConfig, getAgentPermissions, updateAgent, createAgent, listDisabledAgents } = await import('./agents.js');
+const { getAgentConfig, getAgentPermissions, getAgentSources, updateAgent, createAgent, deleteAgent, listDisabledAgents } = await import('./agents.js');
 const { getCommandConfig, updateCommand } = await import('./commands.js');
 const { getMcpConfig, listMcpConfigs, updateMcpConfig } = await import('./mcp.js');
 const { getProviderSources, removeProviderConfig, upsertProviderConfig } = await import('./providers.js');
@@ -367,6 +367,143 @@ describe('entity modules speak OpenCode 2 shapes', () => {
       disabled: true,
       timeout: { catalog: 30000, execution: 30000 },
     });
+  });
+
+  const revert = (name, updates, overrideRevision) =>
+    updateAgent(name, updates, projectDir, { removeIfEmpty: true, overrideRevision });
+
+  it('removes a built-in agent override when its last field is cleared', () => {
+    const untouched = getAgentConfig('build', projectDir);
+    expect(untouched).toMatchObject({ source: 'none', builtInMode: 'primary' });
+
+    const written = updateAgent('build', { mode: 'subagent' }, projectDir, { overrideRevision: untouched.revision });
+    const overridePath = path.join(process.env.XDG_CONFIG_HOME, 'opencode', 'agents', 'build.md');
+    expect(written.path).toBe(overridePath);
+    expect(getAgentConfig('build', projectDir)).toMatchObject({
+      config: { mode: 'subagent' }, builtInMode: 'primary', revision: written.revision,
+    });
+
+    expect(revert('build', { mode: null }, written.revision)).toMatchObject({ source: 'none', revision: untouched.revision });
+    expect(fs.existsSync(overridePath)).toBe(false);
+  });
+
+  it('removes only the cleared JSON agent entry, whatever its neighbors changed to', () => {
+    const configPath = write('opencode.json', JSON.stringify({
+      agents: { plan: { description: 'Plan carefully' }, build: { mode: 'primary' } },
+    }, null, 2));
+    const { revision } = getAgentConfig('plan', projectDir);
+    write('opencode.json', JSON.stringify({
+      agents: { plan: { description: 'Plan carefully' }, build: { mode: 'all' }, reviewer: { mode: 'subagent' } },
+    }, null, 2));
+
+    revert('plan', { description: null }, revision);
+
+    expect(readJson(configPath).agents).toEqual({ build: { mode: 'all' }, reviewer: { mode: 'subagent' } });
+    expect(getAgentConfig('plan', projectDir).source).toBe('none');
+  });
+
+  it('keeps a Markdown or JSON override that was replaced after the form read it', () => {
+    const agentPath = write('.opencode/agents/explore.md', '---\nmode: all\n---\n');
+    const markdown = getAgentConfig('explore', projectDir).revision;
+    write('.opencode/agents/explore.md', '---\ndescription: Mine\n---\n');
+    expect(revert('explore', { mode: null, description: null }, markdown)).toMatchObject({ conflict: true });
+    expect(fs.readFileSync(agentPath, 'utf8')).toBe('---\ndescription: Mine\n---\n');
+
+    const configPath = write('opencode.json', JSON.stringify({ agents: { plan: { mode: 'all' } } }));
+    const json = getAgentConfig('plan', projectDir).revision;
+    write('opencode.json', JSON.stringify({ agents: { plan: { description: 'Mine' } } }));
+    expect(revert('plan', { mode: null, description: null }, json)).toMatchObject({ conflict: true });
+    expect(readJson(configPath).agents).toEqual({ plan: { description: 'Mine' } });
+  });
+
+  it('never removes a higher-priority override that appeared after the form read another one', () => {
+    write('opencode.json', JSON.stringify({ agents: { explore: { mode: 'all' } } }));
+    const read = getAgentConfig('explore', projectDir);
+    expect(read.builtInMode).toBe('subagent');
+    const agentPath = write('.opencode/agents/explore.md', '---\nmode: primary\n---\n');
+
+    expect(getAgentConfig('explore', projectDir).builtInMode).toBeUndefined();
+    expect(revert('explore', { mode: null }, read.revision)).toMatchObject({ conflict: true });
+    expect(fs.existsSync(agentPath)).toBe(true);
+
+    const written = updateAgent('explore', { mode: 'all' }, projectDir, { overrideRevision: read.revision });
+    expect(written.revision).toBeNull();
+  });
+
+  it('finds a Markdown agent by the name it declares, and keeps that name and the file', () => {
+    const aliasPath = write('.opencode/agents/search.md', '---\nname: explore\ndescription: My explorer\n---\n');
+    const otherPath = write('.opencode/agents/plan.md', '---\nname: my-plan\ndisabled: true\n---\n');
+    const otherContent = fs.readFileSync(otherPath, 'utf8');
+
+    expect(getAgentSources('explore', projectDir).md).toMatchObject({ exists: true, path: aliasPath, legacy: false });
+    expect(getAgentSources('search', projectDir).md.exists).toBe(false);
+    expect(getAgentSources('plan', projectDir).md.exists).toBe(false);
+    expect(listDisabledAgents(projectDir).map((agent) => agent.name)).toEqual(['my-plan']);
+
+    updateAgent('explore', { mode: 'all' }, projectDir);
+    expect(parseMdFile(aliasPath).frontmatter).toEqual({ name: 'explore', description: 'My explorer', mode: 'all' });
+    expect(() => deleteAgent('plan', projectDir)).toThrow();
+    expect(() => createAgent('plan', { mode: 'all' }, projectDir, 'project')).toThrow();
+    expect(fs.readFileSync(otherPath, 'utf8')).toBe(otherContent);
+  });
+
+  it.each([
+    ['indented', '---\n  name: my-plan\n  mode: primary\n---\n'],
+    ['flow-style', '---\n{ name: my-plan, mode: primary }\n---\n'],
+  ])('reads a declared name from %s frontmatter', (_style, content) => {
+    const filePath = write('.opencode/agents/plan.md', content);
+
+    expect(getAgentSources('plan', projectDir).md.exists).toBe(false);
+    updateAgent('plan', { mode: 'all' }, projectDir);
+    expect(() => deleteAgent('plan', projectDir, 'project')).toThrow();
+    expect(fs.readFileSync(filePath, 'utf8')).toBe(content);
+    deleteAgent('plan', projectDir, 'user');
+
+    updateAgent('my-plan', { mode: 'all' }, projectDir);
+    expect(parseMdFile(filePath).frontmatter).toEqual({ name: 'my-plan', mode: 'all' });
+    deleteAgent('my-plan', projectDir);
+    expect(fs.existsSync(filePath)).toBe(false);
+  });
+
+  it.each([
+    ['project', 'agent/explore.md', 'agents/custom.md'],
+    ['user', 'agent/explore.md', 'agents/custom.md'],
+    ['project', 'agents/explore.md', 'agents/search.md'],
+  ])('a %s file that outranks %s by its declared name (%s) refuses the stale removal', (scope, oldFile, newFile) => {
+    const base = scope === 'project' ? path.join(projectDir, '.opencode') : path.join(process.env.XDG_CONFIG_HOME, 'opencode');
+    const put = (file, content) => write(path.relative(projectDir, path.join(base, file)), content);
+    const oldPath = put(oldFile, '---\nmode: all\n---\n');
+    const read = getAgentConfig('explore', projectDir);
+    expect(read.path).toBe(oldPath);
+
+    const newPath = put(newFile, '---\nname: explore\nmode: primary\n---\n');
+    expect(getAgentConfig('explore', projectDir).path).toBe(newPath);
+    expect(revert('explore', { mode: null }, read.revision)).toMatchObject({ conflict: true });
+    expect([oldPath, newPath].map((file) => fs.existsSync(file))).toEqual([true, true]);
+
+    deleteAgent('explore', projectDir);
+    expect([oldPath, newPath].map((file) => fs.existsSync(file))).toEqual([true, false]);
+    deleteAgent('explore', projectDir);
+  });
+
+  it('finds an agent through a linked file and a linked folder', () => {
+    const shared = write('shared/reviewer.md', '---\nmode: all\n---\n');
+    const agents = path.dirname(write('.opencode/agents/other.md', '---\nmode: all\n---\n'));
+    fs.symlinkSync(shared, path.join(agents, 'linked.md'));
+    fs.symlinkSync(path.dirname(shared), path.join(agents, 'team'), 'junction');
+    fs.symlinkSync(agents, path.join(agents, 'loop'), 'junction');
+
+    expect(getAgentConfig('linked', projectDir).path).toBe(path.join(agents, 'linked.md'));
+    expect(getAgentConfig('team/reviewer', projectDir).path).toBe(path.join(agents, 'team', 'reviewer.md'));
+  });
+
+  it('keeps a custom agent definition when clearing its last field does not ask to remove the override', () => {
+    const agentPath = write('.opencode/agents/reviewer.md', '---\ndescription: Reviewer\n---\n');
+
+    updateAgent('reviewer', { description: null }, projectDir);
+
+    expect(fs.existsSync(agentPath)).toBe(true);
+    expect(getAgentConfig('reviewer', projectDir).source).toBe('md');
   });
 
   it('lists agents switched off in files and config sections, and forgets them once enabled', () => {

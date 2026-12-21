@@ -13,7 +13,7 @@ let lastStep = 0;
 const additionKey = ({ repositoryId, bindingRevision, configRevision }: RepositoryAuthority) =>
   JSON.stringify([repositoryId, bindingRevision, configRevision]);
 
-const authorityOf = (read: BindingRead): RepositoryAuthority => ({
+export const authorityOf = (read: BindingRead): RepositoryAuthority => ({
   repositoryId: read.repository.repositoryId,
   bindingRevision: read.revision,
   configRevision: read.repository.configRevision,

@@ -234,6 +234,8 @@ export const createSecretRequests = ({ isEnabled, files, onWaitChange, hasUnread
     return asked;
   };
 
+  const isWaiting = (input: Pick<SecretAnswerInput, 'sessionId' | 'callId'>) => waits.isWaiting(readText(input.sessionId), readText(input.callId));
+
   const forgetSaved = async (input: Pick<SecretAnswerInput, 'sessionId' | 'callId' | 'env'> = {}) => {
     const card = await runs.forgetSaved(readText(input.sessionId), readText(input.callId), readText(input.env));
     if (!card) throw new OpenChamberControlError(NOT_WAITING_MESSAGE, 404);
@@ -247,5 +249,5 @@ export const createSecretRequests = ({ isEnabled, files, onWaitChange, hasUnread
     throw new OpenChamberControlError(`Unsupported OpenChamber action: ${action}`, 400);
   };
 
-  return { execute, request, run, forget, answer, fields, forgetSaved, release: waits.release };
+  return { execute, request, run, forget, answer, fields, isWaiting, forgetSaved, release: waits.release };
 };

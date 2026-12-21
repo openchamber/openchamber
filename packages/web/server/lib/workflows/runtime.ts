@@ -5,11 +5,13 @@ import { createMessageId } from '../dispatch-results/runtime.js';
 import { parseNodeKey } from '../nodes/paths.js';
 import { WORKFLOW_ANSWER_TOOL } from '../openchamber-control/actions.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
+import { normalizeFolderPath } from '../openchamber-control/session-folders.js';
 import { hasErrorCode, hasErrorMessage, hasErrorStatus, isAnswerWrapper } from './contracts.js';
 import { agentDirectory, agentTurnRequestId } from './agent-call.js';
 import { createAgentRunner } from './engine/agent-runner.js';
 import { createExecutionEngine, fileCarried } from './engine/execution.js';
 import { createWorkflowQuestions } from './engine/questions.js';
+import { readRound, roundDescription } from './engine/round.js';
 import { reportText, summarizeRun, truncate } from './engine/report.js';
 import { WorkflowArgsError, applyWorkflowArgs } from './args.js';
 import type { WorkflowArgsSpec } from './args.js';
@@ -85,7 +87,7 @@ export const createWorkflowRuntime = ({
   const announce = (run: WorkflowRun, { immediate = false }: { immediate?: boolean } = {}) => {
     const send = () => {
       broadcastTimers.delete(run.id);
-      broadcast({ type: 'openchamber:workflow-run', properties: { run: summarizeRun(run) } });
+      broadcast({ type: 'openchamber:workflow-run', properties: { run: summarizeRun(run) } }, run);
     };
     if (immediate) {
       clearTimeout(broadcastTimers.get(run.id));
@@ -100,10 +102,20 @@ export const createWorkflowRuntime = ({
 
   const removedRuns = new Set<string>();
 
+  const announceRemoval = ({ id, parentSessionId }: Pick<WorkflowRun, 'id' | 'parentSessionId'>) => {
+    clearTimeout(broadcastTimers.get(id));
+    broadcastTimers.delete(id);
+    broadcast({ type: 'openchamber:workflow-run-removed', properties: { runId: id, parentSessionId } });
+  };
+
+  const saveRun = async (run: WorkflowRun) => {
+    for (const pruned of await store.save(run)) announceRemoval(pruned);
+  };
+
   const persist = async (run: WorkflowRun, options?: { immediate?: boolean }) => {
     if (removedRuns.has(run.id)) return;
     try {
-      await store.save(run);
+      await saveRun(run);
     } catch {
       throw new OpenChamberControlError('Could not save workflow run', 500);
     }
@@ -299,7 +311,7 @@ export const createWorkflowRuntime = ({
       const previous = record.delivered;
       record.delivered = { turn, outcome, usage };
       try {
-        await store.save(run);
+        await saveRun(run);
       } catch (error) {
         record.delivered = previous;
         throw error;
@@ -361,7 +373,7 @@ export const createWorkflowRuntime = ({
     settleRun,
     deliverReport,
     stopParked,
-    parseBody: (script) => parse(script).body,
+    parseBody: (script) => parseWorkflowScript(script, false),
     now,
     pid,
     readProcessStart,
@@ -377,6 +389,7 @@ export const createWorkflowRuntime = ({
       description: parsed.meta.description,
       phases: plannedPhases(parsed),
       limits: { concurrentAgents: maxConcurrentAgents, agentsPerRun: maxAgentsPerRun },
+      round: input.roundPlan === undefined ? undefined : roundDescription(readRound(input.roundPlan, maxAgentsPerRun)),
     };
   };
 
@@ -389,13 +402,18 @@ export const createWorkflowRuntime = ({
     }
     const script = await readScript(input, scriptDirectory);
     const parsed = parse(script);
+    const round = input.roundPlan === undefined ? undefined : readRound(input.roundPlan, maxAgentsPerRun);
+    if (round && (!sessionId || trigger || origin || !input.script || parseNodeKey(directory))) {
+      throw new OpenChamberControlError('A round requires an inline proposal from its owning session', 400);
+    }
     const run: WorkflowRun = {
       version: store.version,
       id: createRunId(),
       parentSessionId: sessionId ?? null,
       directory,
       name: parsed.meta.name,
-      description: parsed.meta.description,
+      description: round ? `${roundDescription(round)} ${parsed.meta.description}` : parsed.meta.description,
+      round,
       phases: plannedPhases(parsed),
       script,
       args: fitArgs(parsed.meta.args, readArgs(input.args, argsLimit), argsMode),
@@ -494,9 +512,7 @@ export const createWorkflowRuntime = ({
       if (report) run.report = report;
       throw error;
     }
-    clearTimeout(broadcastTimers.get(run.id));
-    broadcastTimers.delete(run.id);
-    broadcast({ type: 'openchamber:workflow-run-removed', properties: { runId: run.id, parentSessionId: run.parentSessionId } });
+    announceRemoval(run);
     return { runId: run.id, removed: true };
   };
 
@@ -520,7 +536,8 @@ export const createWorkflowRuntime = ({
       path: path.relative(directory, saved.pathOf(directory, source.name)),
       status: source.current === null ? 'missing' : source.current.trim() === run.script.trim() ? 'same' : 'changed',
     };
-    return { runId: run.id, logs: run.logs, script: run.script, args: run.args, result: run.result, saved: savedFile };
+    return { runId: run.id, logs: run.logs, script: run.script, args: run.args, result: run.result, saved: savedFile,
+      roundPlan: run.round?.plan };
   };
 
   const agentDetail = async ({ runId, key }: RunInput & { key: string }) => {
@@ -550,9 +567,9 @@ export const createWorkflowRuntime = ({
   };
 
   const listByDirectory = async ({ directories }: { directories: string[] }) => {
-    const wanted = new Set(directories);
+    const wanted = new Set(directories.map(normalizeFolderPath));
     const runs = await store.list();
-    return runs.filter((run) => wanted.has(run.directory)).map(summarizeRun);
+    return runs.filter((run) => wanted.has(normalizeFolderPath(run.directory))).map(summarizeRun);
   };
 
   const startSaved = async ({ directory, scriptDirectory, sessionId, name, args }: { directory: string; scriptDirectory?: string | undefined; sessionId?: string | null | undefined; name: string; args?: unknown }) => {
@@ -577,6 +594,7 @@ export const createWorkflowRuntime = ({
   const rerun = async ({ runId, scriptDirectory, args }: RunInput & { scriptDirectory?: string | undefined; args?: unknown }) => {
     await assertEnabled();
     const run = await requireRun(runId);
+    if (run.round) throw new OpenChamberControlError('Start a new round from the coordinator', 409);
     if (run.state === 'running' || run.state === 'waiting' || run.state === 'awaiting-approval') {
       throw new OpenChamberControlError('The run is still open; stop it before running it again', 409);
     }
@@ -731,6 +749,17 @@ export const createWorkflowRuntime = ({
     switch (action) {
       case 'workflow.check': return check(input, scope);
       case 'workflow.run': return propose(input, scope, { approved: await startsWithoutApproval(sessionId) });
+      case 'workflow.advance': {
+        await assertEnabled();
+        const run = await requireRun(input.runId, sessionId);
+        const execution = active.get(run.id);
+        if (!run.round || run.directory !== directory) throw new OpenChamberControlError('Expected a round in this directory', 403);
+        if (run.state !== 'running') return { state: run.state, agents: [] };
+        if (!execution?.round || execution.stopReason || execution.parkAs) {
+          throw new OpenChamberControlError('Round unavailable', 503);
+        }
+        return execution.round.advance(input.args, postSynthetic, now());
+      }
       case 'workflow.status': return status(input, scope);
       case 'workflow.result': return result(input, scope);
       case 'workflow.stop': return stop(input, scope);

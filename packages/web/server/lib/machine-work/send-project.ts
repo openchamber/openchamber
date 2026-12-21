@@ -4,6 +4,7 @@ import path from 'node:path';
 import { z } from 'zod';
 
 import { areRemoteMachineFilesBlocked, REMOTE_MACHINE_FILES_BLOCKED_ERROR } from '../enterprise-mode.js';
+import { isGitIgnored } from '../git/ignored-paths.js';
 import { getRemotes, runGitCommand } from '../git/service.js';
 import { machineFilesNeedUpdate, type PrepareMachineFileSeal } from '../nodes/file-sealing.js';
 import { nodeKeyOf } from '../nodes/paths.js';
@@ -42,7 +43,7 @@ const NOT_GIT = 'This project is not a git repository; a project needs a git rem
 export const listCarryCandidates = async (directory: string): Promise<{ files: CarryCandidate[]; truncated: boolean }> => {
   if (!await isWorkTree(directory)) return { files: [], truncated: false };
   const listed = (await gitText(directory, ['ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', '.', ':(exclude,glob)**/node_modules/**', ':(exclude,glob)**/.venv/**', ':(exclude,glob)**/target/**']))
-    .split('\0').filter(Boolean).map((relative) => {
+    .split('\0').filter((relative) => relativeProjectPath(relative) === relative).map((relative) => {
       const base = path.posix.basename(relative);
       return { relative, suggested: SUGGESTED.test(base) && !NOT_SUGGESTED.test(base) };
     })
@@ -66,8 +67,7 @@ export const readCarriedFiles = async (directory: string, picked: readonly strin
   for (const selection of picked) {
     const relative = relativeProjectPath(selection);
     if (!relative) throw new IntakeError('invalid_path', `${selection} is not a path inside the project`, 400);
-    const ignored = await runGitCommand(root, ['check-ignore', '-q', '--', relative]);
-    if (!ignored.success) throw new IntakeError('file_not_ignored', `${relative} is not ignored by git; send it with a commit instead`, 400);
+    if (!await isGitIgnored(runGitCommand, root, relative, 2_000)) throw new IntakeError('file_not_ignored', `${relative} is not ignored by git; send it with a commit instead`, 400);
     const file = await readIgnoredProjectFile(root, relative, runGitCommand).catch((error) => {
       if (error instanceof ProjectFilePathError || error instanceof Error && 'code' in error && error.code === 'ELOOP') {
         throw new IntakeError('invalid_path', `${relative} is not a regular file inside the project`, 400);

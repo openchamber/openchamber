@@ -12,6 +12,7 @@ import { injectPreviewBridge } from './preview-bridge.js';
 import { setPreviewHeaders, setRawFileHeaders } from './file-response-headers.js';
 import { registerRevealRoutes } from './reveal-routes.js';
 import { createWorkspaceFileNameIndex } from './workspace-file-names.js';
+import { parseFileNameQuery } from './relative-path-query.js';
 import { runCommandInDirectory, type CapturedCommandResult, type CommandOptions } from './exec-command.js';
 import { createFsSearchRuntime, createGitCheckIgnoreTimeoutMs, listGitIgnoredNames, listUntrackedFolders, readIgnoredFoldersWithin } from './search.js';
 import { createExecJobStore, type CommandResult } from './exec-jobs.js';
@@ -817,10 +818,9 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
 
   const workspaceFileNames = createWorkspaceFileNameIndex({ spawn: startGit, resolveGitBinary: resolveGitBinaryForSpawn });
   app.get('/api/fs/find-by-name', async (req, res) => {
-    const name = isStringInput(req.query.name) ? req.query.name.trim() : '';
-    if (!name || name.length > 255 || name === '.' || name === '..' || /[/\\*?[\]:]/.test(name)) {
-      return res.status(400).json({ error: 'A plain file name is required' });
-    }
+    const raw = isStringInput(req.query.name) ? req.query.name : '';
+    const name = parseFileNameQuery(raw);
+    if (!name) return res.status(400).json({ error: 'A plain file name or a relative path suffix is required' });
     const project = await resolveProjectDirectory(req);
     if (!project.directory) {
       return res.status(400).json({ error: project.error || 'Active workspace is required' });

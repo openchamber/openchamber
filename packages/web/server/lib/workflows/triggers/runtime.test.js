@@ -17,14 +17,14 @@ const enable = async (triggers, directory, name) => {
   return triggers.setEnabled({ directory, name, enabled: true, fingerprint: listed.fingerprint });
 };
 
-const setup = async ({ dataDir, project, openRuns = async () => 0, isEnabled = async () => true, openCodeReady } = {}) => {
+const setup = async ({ dataDir, project, waits = new Map(), openRuns = async () => 0, isEnabled = async () => true, openCodeReady } = {}) => {
   const counter = { open: null };
   const data = dataDir ?? await fs.mkdtemp(path.join(os.tmpdir(), 'wf-triggers-data-'));
   const directory = project ?? await fs.mkdtemp(path.join(os.tmpdir(), 'wf-triggers-project-'));
   folders.push(data, directory);
   const started = [];
-  const waits = new Map();
   const events = {
+    stopRestored: async (owners) => { for (const owner of owners) waits.delete(owner); },
     has: vi.fn(async (owner) => waits.has(owner)),
     start: vi.fn(async (owner, input) => { waits.set(owner, input); }),
     stop: async (owner) => { waits.delete(owner); },
@@ -61,6 +61,151 @@ afterEach(async () => {
 });
 
 describe('workflow triggers', () => {
+  it('removes waits for changed and deleted workflows on restart and keeps approved waits', async () => {
+    const { triggers, write, waits, dataDir, directory } = await setup();
+    for (const name of ['changed', 'deleted', 'valid']) {
+      await write(name, EVENT.replace('on-merge', name));
+      await enable(triggers, directory, name);
+    }
+    const valid = [...waits.keys()].at(-1);
+    triggers.stop();
+    await write('changed', `${EVENT.replace('on-merge', 'changed')}\n`);
+    await fs.unlink(path.join(directory, '.openchamber/workflows/deleted.js'));
+    const restarted = await setup({ dataDir, project: directory, waits });
+    expect([...waits.keys()]).toEqual([valid]);
+    expect(restarted.startWait).not.toHaveBeenCalled();
+    restarted.triggers.stop();
+  });
+
+  it('keeps a restored event wait through a temporary file read error', async () => {
+    const { triggers, write, waits, dataDir, directory } = await setup();
+    await write('on-merge', EVENT);
+    await enable(triggers, directory, 'on-merge');
+    const [owner] = waits.keys();
+    triggers.stop();
+    const file = path.join(directory, '.openchamber/workflows/on-merge.js');
+    await fs.unlink(file);
+    await fs.mkdir(file);
+    const restarted = await setup({ dataDir, project: directory, waits });
+    expect(waits.has(owner)).toBe(true);
+    await fs.rmdir(file);
+    await write('on-merge', EVENT);
+    await restarted.triggers.start();
+    expect(restarted.startWait).not.toHaveBeenCalled();
+    restarted.triggers.stop();
+  });
+
+  it.each([
+    ['delivers it once when the approved file is back', EVENT, 1],
+    ['discards it when the file changed', `${EVENT}\n`, 0],
+    ['discards it when the file is gone', null, 0],
+  ])('holds a ready wake through repeated file read errors and %s', async (_, recovered, runs) => {
+    const { triggers, write, waits, dataDir, directory } = await setup();
+    await write('on-merge', EVENT);
+    await enable(triggers, directory, 'on-merge');
+    const [owner] = waits.keys();
+    triggers.stop();
+    const file = path.join(directory, '.openchamber/workflows/on-merge.js');
+    await fs.unlink(file);
+    await fs.mkdir(file);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const restarted = await setup({ dataDir, project: directory, waits });
+    try {
+      const settled = vi.fn();
+      const wake = { description: 'PR merged: #4', metadata: { outcome: 'fired' } };
+      const delivery = restarted.triggers.receiveWake(owner, wake, 'wait_1');
+      void delivery.then(settled, settled);
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(2));
+      expect(settled).not.toHaveBeenCalled();
+
+      await fs.rmdir(file);
+      if (recovered !== null) await write('on-merge', recovered);
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      await expect(delivery).resolves.toBe(true);
+      await expect(restarted.triggers.receiveWake(owner, wake, 'wait_1')).resolves.toBe(true);
+      expect(restarted.started).toHaveLength(runs);
+    } finally {
+      restarted.triggers.stop();
+      warn.mockRestore();
+    }
+  });
+
+  it.each([
+    ['after a reconnect saw the read error', true, EVENT, 1],
+    ['when the delivery itself meets the read error', false, EVENT, 1],
+    ['and discards it when the file changed', false, `${EVENT}\n`, 0],
+  ])('holds a wake of a running trigger while its file cannot be read, %s', async (_, reconnect, recovered, runs) => {
+    const { triggers, started, write, waits, directory } = await setup();
+    await write('on-merge', EVENT);
+    await enable(triggers, directory, 'on-merge');
+    const [owner] = waits.keys();
+    const file = path.join(directory, '.openchamber/workflows/on-merge.js');
+    await fs.unlink(file);
+    await fs.mkdir(file);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      if (reconnect) await triggers.start();
+      const settled = vi.fn();
+      const wake = { description: 'PR merged: #4', metadata: { outcome: 'fired' } };
+      const delivery = triggers.receiveWake(owner, wake, 'wait_1');
+      void delivery.then(settled, settled);
+      await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(1));
+      await triggers.flush();
+      expect(settled).not.toHaveBeenCalled();
+      expect(waits.has(owner)).toBe(true);
+
+      await fs.rmdir(file);
+      await write('on-merge', recovered);
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      await expect(delivery).resolves.toBe(true);
+      await expect(triggers.receiveWake(owner, wake, 'wait_1')).resolves.toBe(true);
+      expect(started).toHaveLength(runs);
+    } finally {
+      triggers.stop();
+      warn.mockRestore();
+    }
+  });
+
+  it('keeps a queued event while the file cannot be read and starts it once it can', async () => {
+    const { triggers, started, write, waits, directory, counter } = await setup();
+    await write('on-merge', EVENT);
+    await enable(triggers, directory, 'on-merge');
+    counter.open = 1;
+    await triggers.receiveWake([...waits.keys()][0], { description: 'PR merged: #4', metadata: { outcome: 'fired' } }, 'wait_1');
+    counter.open = 0;
+    const file = path.join(directory, '.openchamber/workflows/on-merge.js');
+    await fs.unlink(file);
+    await fs.mkdir(file);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await triggers.drain(triggerKeyOf(directory, 'on-merge'));
+      expect(started).toEqual([]);
+      await fs.rmdir(file);
+      await write('on-merge', EVENT);
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      await vi.waitFor(() => expect(started).toHaveLength(1));
+    } finally {
+      triggers.stop();
+      warn.mockRestore();
+    }
+  });
+
+  it('leaves a held wake undelivered when the server stops', async () => {
+    const { triggers, write, waits, dataDir, directory } = await setup();
+    await write('on-merge', EVENT);
+    await enable(triggers, directory, 'on-merge');
+    const [owner] = waits.keys();
+    triggers.stop();
+    const file = path.join(directory, '.openchamber/workflows/on-merge.js');
+    await fs.unlink(file);
+    await fs.mkdir(file);
+    const restarted = await setup({ dataDir, project: directory, waits });
+    const delivery = restarted.triggers.receiveWake(owner, { description: 'PR merged: #4', metadata: {} }, 'wait_1');
+    restarted.triggers.stop();
+    await expect(delivery).rejects.toThrow('shutting down');
+  });
+
   it('rechecks readiness after looking up an event wait and resumes the same fingerprint once', async () => {
     let connected = true;
     const { triggers, waits, write, directory, hasWait, startWait } = await setup({ openCodeReady: () => connected });

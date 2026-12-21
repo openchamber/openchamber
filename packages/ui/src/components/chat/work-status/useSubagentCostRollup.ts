@@ -3,10 +3,11 @@ import type { Session } from '@/lib/opencode/model';
 import { useShallow } from 'zustand/react/shallow';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { getChildLinkVersion, getUnloadedChildIds, subscribeChildLinks } from '@/sync/session-children-window';
-import { withUnloadedChildren } from '@/sync/session-cost-tree';
-import { readSessionCostTree, useDeferredGlobalUpdates } from '@/sync/session-event-router';
+import { directoryCostMembership, withUnloadedChildren } from '@/sync/session-cost-tree';
+import { readSessionCostTree, readDeferredGlobalUpdates, subscribeDeferredGlobalUpdates } from '@/sync/session-event-router';
+import { getRuntimeKey } from '@/lib/runtime-switch';
 import { useAllLiveSessions, useSyncRuntime } from '@/sync/sync-context';
-import { computeSubtreeCost, isSubtreeCostKnown, type SessionTree } from './subagentCost';
+import type { SessionTree } from './subagentCost';
 
 export type SubagentCostRollup = {
   totalCost: number | null;
@@ -24,31 +25,38 @@ const EMPTY_ROLLUP: SubagentCostRollup = {
   perChildCost: new Map(),
 };
 
-function countDescendants(id: string, tree: SessionTree, visited: Set<string>): number {
-  if (visited.has(id)) return 0;
-  visited.add(id);
-  const kids = tree.childIdsOf(id) ?? [];
-  let count = kids.length;
-  for (const kid of kids) count += countDescendants(kid, tree, visited);
-  return count;
-}
-
 export function computeRollup(tree: SessionTree, sessionId: string | null): SubagentCostRollup {
-  if (!sessionId || !tree.readSession(sessionId)) return EMPTY_ROLLUP;
+  const root = sessionId && tree.readSession(sessionId);
+  if (!sessionId || !root) return EMPTY_ROLLUP;
 
+  const visited = new Set([sessionId]);
+  function sum(id: string): number | null {
+    if (visited.has(id)) return 0;
+    visited.add(id);
+    let value = tree.readSession(id)?.cost ?? null;
+    for (const child of tree.childIdsOf(id) ?? []) {
+      const cost = sum(child);
+      value = cost === null || value === null ? null : value + cost;
+    }
+    return value;
+  }
   const perChildCost = new Map<string, number>();
   let subagentCost = 0;
+  let totalCost: number | null = root.cost ?? null;
   for (const childId of tree.childIdsOf(sessionId) ?? []) {
-    if (!isSubtreeCostKnown(childId, tree)) continue;
-    const childSubtree = computeSubtreeCost(childId, tree);
+    if (visited.has(childId)) continue;
+    const childSubtree = sum(childId);
+    if (childSubtree === null) {
+      totalCost = null;
+      continue;
+    }
+    if (totalCost !== null) totalCost += childSubtree;
     perChildCost.set(childId, childSubtree);
     subagentCost += childSubtree;
   }
 
-  const subagentCount = countDescendants(sessionId, tree, new Set());
-  if (!isSubtreeCostKnown(sessionId, tree)) return { ...EMPTY_ROLLUP, subagentCount, perChildCost };
-
-  const totalCost = computeSubtreeCost(sessionId, tree);
+  const subagentCount = visited.size - 1;
+  if (totalCost === null) return { ...EMPTY_ROLLUP, subagentCount, perChildCost };
   return { totalCost, ownCost: totalCost - subagentCost, subagentCost, subagentCount, perChildCost };
 }
 
@@ -95,37 +103,97 @@ const sameSlices = (left: SessionSlices, right: SessionSlices): boolean => (
   && left.every(([directory, sessions], index) => right[index][0] === directory && right[index][1] === sessions)
 );
 
-function useDirectorySessionSlices(): SessionSlices {
-  const { childStores } = useSyncRuntime();
-  const cacheRef = React.useRef<SessionSlices | null>(null);
-  const getSnapshot = React.useCallback(() => {
-    const next = Array.from(childStores.children, ([directory, store]) => [directory, store.getState().session] as const);
-    const cached = cacheRef.current;
-    if (cached && sameSlices(cached, next)) return cached;
-    cacheRef.current = next;
-    return next;
-  }, [childStores]);
-  const subscribe = React.useCallback(
-    (notify: () => void) => childStores.subscribeAllSelected((state) => state.session, notify),
-    [childStores],
-  );
-  return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+type Source = Pick<ReturnType<typeof useGlobalSessionsStore.getState>, 'entityById' | 'structure' | 'archivedSessions'>;
+
+export function createCostSnapshot(sessionId: string | null, unloaded = getUnloadedChildIds) {
+  let previous: {
+    source: Source; slices: SessionSlices; runtime: string; links: number;
+    memberships: ReturnType<typeof directoryCostMembership>[];
+    deferred: ReturnType<typeof readDeferredGlobalUpdates>; result: SubagentCostRollup;
+  } | undefined;
+  const costs = new Map<string, Session['cost']>();
+  return (source: Source, slices: SessionSlices, deferred: ReturnType<typeof readDeferredGlobalUpdates>, runtime: string, links: number) => {
+    if (!sessionId) return EMPTY_ROLLUP;
+    const last = previous;
+    const stable = last && last.runtime === runtime && last.links === links
+      && last.source.structure === source.structure && last.source.archivedSessions === source.archivedSessions;
+    if (stable && last.deferred === deferred && last.source.entityById === source.entityById && sameSlices(last.slices, slices)) {
+      return last.result;
+    }
+    const memberships = slices.map(([dir, rows]) => directoryCostMembership(dir, rows));
+    const base = readSessionCostTree(source, deferred, slices);
+    if (stable && last.slices.length === slices.length && slices.every(([dir], i) =>
+      last.slices[i][0] === dir && memberships[i] === last.memberships[i])) {
+      let changed = false;
+      for (const [id, cost] of costs) {
+        if (base.readSession(id)?.cost !== cost) { changed = true; break; }
+      }
+      if (!changed) {
+        previous = { source, slices, memberships, deferred, runtime, links, result: last.result };
+        return last.result;
+      }
+    }
+    costs.clear();
+    const tree = withUnloadedChildren({
+      childIdsOf: base.childIdsOf,
+      readSession: (id) => {
+        const row = base.readSession(id);
+        if (row) costs.set(id, row.cost);
+        return row;
+      },
+    }, unloaded);
+    const calculate = () => computeRollup(tree, sessionId);
+    const result = calculate();
+    previous = { source, slices, memberships, deferred, runtime, links, result };
+    return result;
+  };
 }
 
-function useSessionCostTree(): SessionTree {
-  const entityById = useGlobalSessionsStore((state) => state.entityById);
-  const structure = useGlobalSessionsStore((state) => state.structure);
-  const deferred = useDeferredGlobalUpdates();
-  const slices = useDirectorySessionSlices();
-  const childLinkVersion = React.useSyncExternalStore(subscribeChildLinks, getChildLinkVersion, getChildLinkVersion);
-  return React.useMemo(
-    () => withUnloadedChildren(readSessionCostTree({ entityById, structure }, deferred, slices), getUnloadedChildIds),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- childLinkVersion invalidates the child index lookups
-    [childLinkVersion, deferred, entityById, slices, structure],
-  );
+type CostReader = ReturnType<typeof createCostSnapshot>;
+type MountedReader = { read: CostReader; subscribers: number };
+type CostScope = Pick<ReturnType<typeof useSyncRuntime>['childStores'], 'children'>;
+const mountedReaders = new WeakMap<CostScope, Map<string, MountedReader>>();
+
+export function createCostConsumer(scope: CostScope, sessionId: string | null, unloaded = getUnloadedChildIds) {
+  let local = createCostSnapshot(sessionId, unloaded);
+  return {
+    read: (...args: Parameters<CostReader>) => {
+      const shared = sessionId ? mountedReaders.get(scope)?.get(sessionId) : undefined;
+      return (shared?.read ?? local)(...args);
+    },
+    mount: () => {
+      if (!sessionId) return () => {};
+      const readers = mountedReaders.get(scope) ?? new Map<string, MountedReader>();
+      mountedReaders.set(scope, readers);
+      const entry = readers.get(sessionId) ?? { read: local, subscribers: 0 };
+      local = entry.read;
+      readers.set(sessionId, entry);
+      entry.subscribers++;
+      return () => {
+        if (--entry.subscribers === 0) readers.delete(sessionId);
+        if (!readers.size) mountedReaders.delete(scope);
+      };
+    },
+  };
 }
 
 export function useSubagentCostRollup(sessionId: string | null): SubagentCostRollup {
-  const tree = useSessionCostTree();
-  return React.useMemo(() => computeRollup(tree, sessionId), [tree, sessionId]);
+  const { childStores } = useSyncRuntime();
+  const consumer = React.useMemo(() => createCostConsumer(childStores, sessionId), [childStores, sessionId]);
+  const getSnapshot = React.useMemo(() => {
+    const { read } = consumer;
+    return () => {
+      const next = Array.from(childStores.children, ([directory, store]) => [directory, store.getState().session] as const);
+      return read(useGlobalSessionsStore.getState(), next, readDeferredGlobalUpdates(), getRuntimeKey(), getChildLinkVersion());
+    };
+  }, [childStores, consumer]);
+  const subscribe = React.useCallback((notify: () => void) => {
+    const stops = [
+      consumer.mount(),
+      useGlobalSessionsStore.subscribe(notify), subscribeDeferredGlobalUpdates(notify), subscribeChildLinks(notify),
+      childStores.subscribeAllSelected((state) => state.session, notify),
+    ];
+    return () => stops.forEach(stop => stop());
+  }, [childStores, consumer]);
+  return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }

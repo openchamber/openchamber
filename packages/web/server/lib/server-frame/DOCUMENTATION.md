@@ -10,6 +10,7 @@ This module owns the frame around the feature runtimes: CLI options and the dire
 
 - Private diagnostic exports check the socket peer and reject relayed requests because forwarding headers do not prove that the caller is on this machine. Pairing redemption rate limits also use the socket peer because that endpoint is unauthenticated and forwarding headers can change a bucket.
 - `/health` stays open so the CLI and paired clients can read liveness without a session. Only a direct loopback caller gets the full snapshot (binary paths, launch arguments, WSL paths, the managed-process record, raw errors). Any other caller, including one behind a reverse proxy on this machine (any forwarding header) or the private relay, gets a public answer built from an allowlist in `health-route.ts`: liveness, `serverId`, readiness, the OpenCode port, whether OpenCode is the shared service (the only `opencodeBinarySource` value it passes, which remote clients need to refuse Restart), a fixed summary of the startup error, the health failure class and time, and the restart time and busy-session count. A new snapshot field stays private until the allowlist names it.
+- The Docker health target is written once, after the HTTP listener binds. Its per-start ID is public on `/api/system/info` so the probe can verify ownership before login. A later listener cannot replace the target, and non-Docker starts omit the ID.
 - Learned server addresses carry the stable signing-key identity so clients can verify an address before sending it a bearer token. Reachable non-loopback browser origins supplement interface discovery because a reverse-proxy domain may be the only usable direct address.
 - UI sessions, tunnel sessions on the tunnel's scope and the desktop shell's local client can manage all devices; other client tokens are limited to their own record. On the tunnel's scope a request with none of these is answered as a locked tunnel. Push registrations are removed before revoked device rows, while their ownership can still be identified; cleanup failure preserves rows for retry. A revocation already persisted remains successful if its later push cleanup fails.
 - The repository credential helper authenticates with its own per-start secret and same-machine restriction. It cannot obtain a UI session, so the common session guard exempts its exact route and leaves authority checking to the helper route. Sandboxed preview and extension reads similarly rely on path grants, and OAuth callbacks rely on issued state.
@@ -19,6 +20,12 @@ This module owns the frame around the feature runtimes: CLI options and the dire
 - `feature-folder-watches.ts` owns the theme and settings watch lifetimes. Route registration replaces both watches; shutdown stops them. Settings reconciliation completes before notification, the announced changes are the ones reconciliation returns, and a replaced or stopped watch cannot announce its in-flight result.
 
 ## Decisions
+
+### Why the LAN warning follows the successful listen
+
+The startup pipeline uses the same resolved address that passed the server's
+LAN refusal. The listener logs the warning only once it is reachable, so
+direct callers see it and failed binds do not claim network exposure.
 
 ### Why static assets and service workers use different cache lifetimes
 
@@ -92,11 +99,22 @@ The repository credential helper is compared with `originalUrl` without its quer
 ## Public exports (core-routes.js)
 - `registerServerStatusRoutes(app, dependencies)`: registers status/system endpoints:
   - `GET /health`
+  - `GET /api/version`: returns the server compatibility contract. Its
+    capability list is read at request time. Conversation-only rewind
+    (`api.session-revert-conversation-only.v1`) is listed when the active
+    OpenCode has the route: the managed or adopted bundled server by its launch
+    record, any other upstream by `readConversationRewindSupport`. It is in
+    `pendingCapabilities` while OpenCode is not running or has not answered, so
+    clients keep rewind disabled. An empty `pendingCapabilities` without the
+    capability is confirmed lack of support; servers from before this contract
+    omit the field. Settings changes waiting for restart never alter the
+    answer. `GET /health` never asks the upstream, so it reports an upstream
+    other than the bundled process as pending.
   - `POST /api/system/shutdown`
   - `GET /api/system/info`: open before login, because the CLI matches `pid` against its pid file to recognise its own server. `port` and `tunnelUrl` are included only for a caller `isRequestAuthorized` accepts.
 - `isRequestAuthorized(req, res, { tunnelAuthController, uiAuthController })`: whether a request carries credentials `/api` would accept, without refusing it. Routes open before login use it to leave private details out.
  - `registerAuthAndAccessRoutes(app, dependencies)`: registers browser auth/session exchange and API access middleware, and returns `{ requireApiAuth }`, the gate it mounts on `/api`, so a route registered later can carry the same check instead of relying on mount order. The `/api` mount lets `POST /api/notifications/emit` and `GET /api/system/free-port` through to their routes, which carry this gate themselves, so the request's credentials are read once:
-   - `GET /auth/session`
+   - `GET /auth/session`: UI, tunnel and unknown-public scopes return current session status without cache validators (see `../ui-auth/DOCUMENTATION.md`, *Why the session status answer has no validator*).
    - `POST /auth/session`
    - `GET /auth/passkey/status`
    - `POST /auth/passkey/authenticate/options`
@@ -130,6 +148,7 @@ The repository credential helper is compared with `originalUrl` without its quer
 
 ## Public exports (cli-entry-runtime.js)
 - `runCliEntryIfMain(dependencies)`: detects direct CLI execution and runs server startup with parsed CLI options.
+  A configured `OPENCHAMBER_UI_PASSWORD_FILE` is passed as a path. The server reads and validates the credential before listening.
 
 ## Public exports (server-utils-runtime.js)
 - `createServerUtilsRuntime(dependencies)`: creates server utility runtime for OpenCode orchestration helpers.
@@ -151,7 +170,6 @@ The repository credential helper is compared with `originalUrl` without its quer
 ## Public exports (server-startup-runtime.js)
 - `createServerStartupRuntime(dependencies)`: creates runtime for server bind/startup tunnel and process handler wiring.
 - Returned API:
-  - `resolveBindHost(host)`
   - `startListeningAndMaybeTunnel(options)`
   - `attachProcessHandlers(options)`
 
@@ -174,3 +192,6 @@ The repository credential helper is compared with `originalUrl` without its quer
 The pipeline binds the OpenChamber listener and publishes its active port
 before starting managed OpenCode. The managed custom tool therefore receives
 an authoritative loopback callback URL even when OpenChamber binds port `0`.
+The external plugin's bridge is published as soon as the listener binds
+(`../opencode/DOCUMENTATION.md`, *Why the external plugin's bridge file is
+written before the skills are collected*).

@@ -1,6 +1,7 @@
 import { z } from 'zod';
+import { parseGuestIconRef } from '@openchamber/sdk';
 import { BRIEF_MAX_LENGTH, briefFill, briefForDisplay, changeStrands, holdsStrandsSection, readBriefDocument, writeBriefDocument } from './brief-document.js';
-import { answeredAfter, applyDigestChanges, DIGEST_SECTIONS, digestPatch, LEAD_BOT_KEYS, LEAD_COLOR_KEYS, LEAD_HEX_COLOR, LEAD_NO_COLOR, openDigest, parseDigestInput, readLead, sectionInputSchema } from './metadata.js';
+import { answeredAfter, applyDigestChanges, DIGEST_SECTIONS, digestForLead, digestPatch, LEAD_BOT_KEYS, LEAD_COLOR_KEYS, LEAD_HEX_COLOR, LEAD_NO_COLOR, openDigest, parseDigestInput, readLead, sectionInputSchema } from './metadata.js';
 import type { AppliedDigest, LeadDigest } from './metadata.js';
 import type { createDirections } from './directions.js';
 import { createOneAtATime } from './one-at-a-time.js';
@@ -9,13 +10,14 @@ import type { ControlInput } from '../openchamber-control/contracts.js';
 import type { LeadBriefStore } from './brief-store.js';
 import { decisionInput, pageInput, replySchema, type LeadJournal } from './journal.js';
 import { answeredKey } from './metadata.js';
-import type { createLeadOverview } from './overview.js';
+import type { createLeadOverview, OverviewLocale } from './overview.js';
 import type { createStrategy } from './strategy.js';
+import type { createTeamStatus } from './team-status.js';
 import type { createPoolStore } from '../pools/store.js';
 
 type Projection = ReturnType<ReturnType<typeof createLeadOverview>['overview']> & {
   strategy: ReturnType<ReturnType<typeof createStrategy>['state']>;
-};
+} | { direction: unknown };
 
 interface LeadSession {
   id: string;
@@ -25,22 +27,25 @@ interface LeadSession {
 
 export interface LeadActionDependencies {
   readPool: ReturnType<typeof createPoolStore>['details'];
+  readTeam: ReturnType<typeof createTeamStatus>;
   journal: LeadJournal;
   directions: ReturnType<typeof createDirections>;
   changedOverview: (owner: string) => void;
+  changedBrief: (owner: string) => void;
   answerAdmitted: (sessionId: string, directory: string, messageId: string) => Promise<boolean>;
-  overview: (sessionId: string, digest?: LeadDigest, before?: number) => Projection;
-  refreshOverview: (sessionId: string, directory: string, digest?: LeadDigest) => Promise<Projection>;
-  strategy: (sessionId: string, directory: string, enabled: boolean, digest?: LeadDigest) => Promise<Projection>;
+  overview: (sessionId: string, digest?: LeadDigest, before?: number, compact?: boolean, directionId?: string, locale?: OverviewLocale) => Projection | Promise<Projection>;
+  refreshOverview: (sessionId: string, directory: string, digest?: LeadDigest, compact?: boolean, locale?: OverviewLocale) => Promise<Projection>;
+  strategy: (sessionId: string, directory: string, enabled: boolean, digest?: LeadDigest, compact?: boolean, locale?: OverviewLocale) => Promise<Projection>;
   getSession: (sessionId: string) => Promise<LeadSession | null>;
   updateMetadata: (sessionId: string, decide: MetadataDecider, directory: string) => Promise<{ changed: boolean }>;
+  hasAvailableIcon: (extensionId: string, packId: string, iconId: string) => Promise<boolean>;
   briefs: Pick<LeadBriefStore, 'pathOf' | 'read' | 'write'>;
   handOver: (sessionId: string, leadId: string) => Promise<{ sessionId: string; leadId: string }>;
   createError: (message: string, status: number) => Error;
   now?: () => number;
 }
 
-type LeadActionInput = Pick<ControlInput, 'poolId' | 'key' | 'brief' | 'edits' | 'strands' | 'tracks' | 'questions' | 'news' | 'suggestions' | 'sessionId' | 'leadId' | 'add' | 'remove' | 'at' | 'icon' | 'color' | 'topic' | 'decision' | 'reason' | 'supersedes' | 'directionId' | 'before' | 'messageId' | 'reply' | 'confirm'>;
+type LeadActionInput = Pick<ControlInput, 'compact' | 'locale' | 'poolId' | 'key' | 'selectedKey' | 'brief' | 'edits' | 'strands' | 'tracks' | 'questions' | 'news' | 'suggestions' | 'sessionId' | 'leadId' | 'add' | 'remove' | 'at' | 'icon' | 'color' | 'topic' | 'decision' | 'reason' | 'supersedes' | 'directionId' | 'before' | 'messageId' | 'reply' | 'confirm'>;
 
 type DigestWriteOutcome = { applied: AppliedDigest | { error: string } | null };
 type AnswerWriteOutcome = { answered: string[] | null };
@@ -78,10 +83,11 @@ const answerInputSchema = z.object({
 const avatarInputSchema = z.object({
   sessionId: z.string().min(1),
   at: z.number().finite(),
-  icon: z.enum(LEAD_BOT_KEYS),
+  icon: z.string(),
   color: z.union([z.enum(LEAD_COLOR_KEYS), z.string().regex(LEAD_HEX_COLOR).transform((hex) => hex.toLowerCase())]).nullable(),
 });
 const digestInputSchema = z.object({ questions: sectionInputSchema, tracks: sectionInputSchema, news: sectionInputSchema, suggestions: sectionInputSchema });
+const overviewLocaleSchema = z.string().max(64).optional();
 
 const BRIEF_FIELDS = briefInputSchema.keyof().options;
 const DIGEST_FIELD_HINTS = new Map(Object.entries({
@@ -121,7 +127,7 @@ const applyEdits = (body: string, edits: readonly z.infer<typeof editSchema>[]):
   return { body: result };
 };
 
-export const createLeadActions = ({ getSession, updateMetadata, briefs, handOver, createError, journal, answerAdmitted, overview, readPool, refreshOverview, strategy, directions, changedOverview, now = Date.now }: LeadActionDependencies) => {
+export const createLeadActions = ({ getSession, updateMetadata, hasAvailableIcon, briefs, handOver, createError, journal, answerAdmitted, overview, readPool, readTeam, refreshOverview, strategy, directions, changedOverview, changedBrief, now = Date.now }: LeadActionDependencies) => {
   const oneBriefWriteAtATime = createOneAtATime();
   const requireLead = async (sessionId: string | null) => {
     if (!sessionId) throw createError('Call this from the lead session itself', 400);
@@ -166,7 +172,7 @@ export const createLeadActions = ({ getSession, updateMetadata, briefs, handOver
         throw createError(`The brief would be ${body.length} characters; the limit is ${BRIEF_MAX_LENGTH}. Close finished strands and condense the rest: rules and outcomes, not history. Nothing was saved.`, 400);
       }
       await briefs.write(session.id, `${body}\n`);
-      changedOverview?.(session.id);
+      changedBrief?.(session.id);
       if (existing === null && document.free.trim()) journal?.rememberObjective(session.id, document.free);
       const saved = { sessionId: session.id, saved: true, ...briefFill(document), file: briefs.pathOf(session.id) };
       return strands === undefined ? saved : { ...saved, strands: changed };
@@ -184,7 +190,7 @@ export const createLeadActions = ({ getSession, updateMetadata, briefs, handOver
         json_extract(body,'$.machineId') AS machineId,json_extract(body,'$.assignment.id') AS assignmentId,
         json_extract(body,'$.at') AS at FROM lead_facts WHERE owner=? AND json_extract(body,'$.source')='session'
         ORDER BY sequence DESC LIMIT 40`, [session.id]);
-      const result = { sessionId: session.id, empty: !open, digest: open ?? null };
+      const result = { sessionId: session.id, empty: !open, digest: open ? digestForLead(open) : null };
       return reports?.length ? { ...result, reports } : result;
     }
     if (await briefs.read(session.id) === null) {
@@ -248,8 +254,12 @@ export const createLeadActions = ({ getSession, updateMetadata, briefs, handOver
       const stored = readLead(current);
       if (!stored) return null;
       if (messageId && remove && journal.confirmed(session.id, messageId)) return null;
+      const pending = messageId && remove ? journal.pendingDecisions(session.id, messageId) : null;
+      const removing = messageId && remove
+        ? remove.filter((key) => pending?.some((decision) => decision.questionRevision === key))
+        : remove ?? [];
       if (messageId && reply) journal.stage(session.id, stored, messageId, reply, now());
-      const answered = answeredAfter(stored, reply?.answers.map(answeredKey) ?? parsed.data.add ?? [], remove ?? []);
+      const answered = answeredAfter(stored, reply?.answers.map(answeredKey) ?? parsed.data.add ?? [], removing);
       outcome.answered = answered;
       const unchanged = answered.length === (stored.answered ?? []).length && answered.every((key, index) => stored.answered?.[index] === key);
       return unchanged ? null : { openchamber: { lead: { answered } } };
@@ -271,9 +281,19 @@ export const createLeadActions = ({ getSession, updateMetadata, briefs, handOver
   const avatar = async (input: LeadActionInput, contextSessionId: string | null) => {
     if (contextSessionId) throw createError("Only the user picks a lead's face", 403);
     const parsed = avatarInputSchema.safeParse(input);
-    if (!parsed.success) throw createError(`sessionId, at, icon (one of ${LEAD_BOT_KEYS.join(', ')}) and color (one of ${LEAD_COLOR_KEYS.join(', ')}, a #rrggbb color or null) are required`, 400);
+    if (!parsed.success) throw createError(`sessionId, at, icon and color (one of ${LEAD_COLOR_KEYS.join(', ')}, a #rrggbb color or null) are required`, 400);
     const { sessionId: id, at, icon, color } = parsed.data;
+    const reference = parseGuestIconRef(icon);
+    if (!reference && !LEAD_BOT_KEYS.some((key) => key === icon)) {
+      throw createError('Choose a built-in icon or an icon from an extension pack.', 400);
+    }
     const session = await requireLead(id);
+    if (reference) {
+      const available = await hasAvailableIcon(reference.extensionId, reference.packId, reference.iconId).catch(() => {
+        throw createError('The extension icon catalog is unavailable. Nothing was saved.', 503);
+      });
+      if (!available) throw createError('This extension icon is unavailable for leads. Nothing was saved.', 400);
+    }
     const outcome = { written: false };
     await updateMetadata(session.id, (current) => {
       if (readLead(current)?.at !== at) return null;
@@ -293,12 +313,16 @@ export const createLeadActions = ({ getSession, updateMetadata, briefs, handOver
       journal.stagePublication(session.id, anchor, lead.at);
       return { pending: true, instruction: 'Write the final answer now, without further tools.' };
     }
+    if (action === 'lead.team') {
+      const session = await requireLead(contextSessionId);
+      return readTeam(session.id, readLead(session.metadata)?.digest);
+    }
     if (action === 'lead.poolDetails') {
-      if (contextSessionId) throw createError('Only the user reads pool details by session', 403);
-      const request = z.object({ sessionId: z.string().min(1), poolId: z.string().min(1), key: z.string().min(1).optional() }).safeParse(input);
-      if (!request.success) throw createError('Expected a lead and a pool', 400);
+      if (contextSessionId) throw createError('Only the user reads squad details by session', 403);
+      const request = z.object({ sessionId: z.string().min(1), poolId: z.string().min(1), key: z.string().min(1).optional(), selectedKey: z.string().min(1).optional() }).safeParse(input);
+      if (!request.success) throw createError('Expected a lead and a squad', 400);
       const session = await requireLead(request.data.sessionId);
-      return readPool(session.id, request.data.poolId, request.data.key);
+      return readPool(session.id, request.data.poolId, request.data.key, request.data.selectedKey);
     }
     if (action === 'lead.readBrief') {
       if (contextSessionId) throw createError('Only the user reads a brief by session', 403);
@@ -308,15 +332,17 @@ export const createLeadActions = ({ getSession, updateMetadata, briefs, handOver
     }
     if (action === 'lead.strategy') {
       if (contextSessionId) throw createError('Only the user controls strategic review', 403);
-      const setting = z.object({ sessionId: z.string(), enabled: z.boolean() }).safeParse(input);
-      if (!setting.success) throw createError('A sessionId and enabled boolean are required', 400);
+      const setting = z.object({ sessionId: z.string(), enabled: z.boolean(), locale: overviewLocaleSchema }).safeParse(input);
+      if (!setting.success) throw createError('A sessionId and enabled boolean are required; locale must be a string', 400);
       const session = await requireLead(setting.data.sessionId);
-      return strategy(session.id, session.directory, setting.data.enabled, readLead(session.metadata)?.digest);
+      return strategy(session.id, session.directory, setting.data.enabled, readLead(session.metadata)?.digest, input.compact === true, setting.data.locale);
     }
     if (action === 'lead.refreshOverview') {
       if (contextSessionId) throw createError('Only the user refreshes the overview', 403);
-      const session = await requireLead(z.string().safeParse(input.sessionId).data ?? null);
-      return refreshOverview(session.id, session.directory, readLead(session.metadata)?.digest);
+      const request = z.object({ sessionId: z.string(), locale: overviewLocaleSchema }).safeParse(input);
+      if (!request.success) throw createError('sessionId is required and locale must be a string', 400);
+      const session = await requireLead(request.data.sessionId);
+      return refreshOverview(session.id, session.directory, readLead(session.metadata)?.digest, input.compact === true, request.data.locale);
     }
     if (action === 'lead.overview' || action === 'lead.decisions') {
       if (action === 'lead.overview' && contextSessionId) throw createError('Only the user reads the overview', 403);
@@ -324,7 +350,12 @@ export const createLeadActions = ({ getSession, updateMetadata, briefs, handOver
       const session = await requireLead(id);
       const page = pageInput.safeParse(input);
       if (!page.success) throw createError('before must be a positive sequence number', 400);
-      if (action === 'lead.overview') return overview(session.id, readLead(session.metadata)?.digest, page.data.before);
+      if (action === 'lead.overview') {
+        const mode = z.object({ compact: z.boolean().optional(), directionId: z.string().min(1).optional(), locale: overviewLocaleSchema }).safeParse(input);
+        if (!mode.success) throw createError('Invalid Overview selection', 400);
+        if (mode.data.compact && page.data.before) return journal.page(session.id, page.data.before);
+        return overview(session.id, readLead(session.metadata)?.digest, page.data.before, mode.data.compact, mode.data.directionId, mode.data.locale);
+      }
       const error = leadFieldError(action, input);
       if (error) throw createError(error, 400);
       if (decisionInput.keyof().options.every((key) => input[key] === undefined)) return journal.page(session.id, page.data.before);
@@ -357,6 +388,7 @@ export const createLeadActions = ({ getSession, updateMetadata, briefs, handOver
   const assign = (owner: string, id: string, member: string, direction: string | null, sent: number) => {
     journal.database().run('INSERT OR IGNORE INTO lead_assignments(owner,id,member,direction,sent) VALUES(?,?,?,?,?)',
       [owner, id, member, direction, sent]);
+    directions?.assigned(owner, member, id);
     changedOverview(owner);
   };
   return { execute, checkDirection, assign };

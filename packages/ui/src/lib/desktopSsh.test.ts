@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 
-import { isDesktopSshRuntimeActive, openDesktopProjectInAppOverSsh } from './desktopSsh';
+import { desktopSshConnect, isDesktopSshRuntimeActive, openDesktopProjectInAppOverSsh, SSH_CONNECT_CANCELLED_ERROR } from './desktopSsh';
 import { openAndRememberApp } from './openInApps';
 
 type OpenArgs = { projectPath?: string; appId?: string; runtimeKey?: string };
@@ -109,5 +109,37 @@ describe('opening a project in an editor over SSH', () => {
     expect(await openDesktopProjectInAppOverSsh('/srv/app', 'vscode')).toEqual({ opened: false, reason: 'unresolved', settings: [] });
     desktopWindow({ sshForwardApiUrl: SSH_A, reply: async () => null });
     expect(await openDesktopProjectInAppOverSsh('/srv/app', 'vscode')).toEqual({ opened: false, reason: 'unresolved', settings: [] });
+  });
+});
+
+describe('connecting an SSH instance', () => {
+  const originalWindow = globalThis.window;
+  afterEach(() => {
+    globalThis.window = originalWindow;
+  });
+
+  const shellFailingWith = (message: string) => {
+    globalThis.window = Object.assign(Object.create(null), {
+      __OPENCHAMBER_DESKTOP__: { invoke: async () => { throw new Error(message); } },
+    });
+  };
+
+  const rejection = (work: Promise<void>) => work.then(() => null, (error: Error) => error);
+
+  test('reports a connect the shell cancelled as the cancellation error', async () => {
+    shellFailingWith("Error invoking remote method 'openchamber:invoke': SshConnectCancelled: SSH connection cancelled");
+    expect((await rejection(desktopSshConnect('ssh-1')))?.message).toBe(SSH_CONNECT_CANCELLED_ERROR);
+  });
+
+  test('passes on any other connect failure as the shell reported it', async () => {
+    const timedOut = "Error invoking remote method 'openchamber:invoke': Error: SSH ControlMaster connection timed out";
+    shellFailingWith(timedOut);
+    expect((await rejection(desktopSshConnect('ssh-1')))?.message).toBe(timedOut);
+  });
+
+  test('keeps a failure that only quotes the cancellation text as a failure', async () => {
+    const quoted = "Error invoking remote method 'openchamber:invoke': Error: SSH ControlMaster failed: SshConnectCancelled: SSH connection cancelled";
+    shellFailingWith(quoted);
+    expect((await rejection(desktopSshConnect('ssh-1')))?.message).toBe(quoted);
   });
 });

@@ -8,6 +8,8 @@ describe('launch settings an instance keeps across restart and update', () => {
       OPENCHAMBER_NODE_BINARY: '/opt/node22/bin/node',
       OPENCODE_BINARY: '/usr/local/bin/opencode',
       OPENCHAMBER_DATA_DIR: '/srv/openchamber',
+      OPENCHAMBER_UI_PASSWORD_FILE: '/run/secrets/ui_password',
+      OPENCHAMBER_UI_PASSWORD: 'example-password',
       OPENCODE_CONFIG_CONTENT: '{"provider":{"openai":{"options":{"apiKey":"sk-secret"}}}}',
       NODE_OPTIONS: '--import ./preload.mjs',
       OPENCHAMBER_ENTERPRISE_MODE: '1',
@@ -17,6 +19,7 @@ describe('launch settings an instance keeps across restart and update', () => {
       OPENCHAMBER_NODE_BINARY: '/opt/node22/bin/node',
       OPENCODE_BINARY: '/usr/local/bin/opencode',
       OPENCHAMBER_DATA_DIR: '/srv/openchamber',
+      OPENCHAMBER_UI_PASSWORD_FILE: '/run/secrets/ui_password',
     });
   });
 

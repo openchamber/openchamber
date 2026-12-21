@@ -121,7 +121,7 @@ Watched upstream issues, checked on every new tag (status with
 ## Patches over OpenCode's bugs
 
 The bundled server carries patches in `packages/web/scripts/prepare-opencode-server.mjs` and `packages/web/opencode-server/` (reasons in `packages/web/opencode-server/DOCUMENTATION.md`). On every new tag, read
-`git diff vPINNED..vNEWEST -- packages/core/src/filesystem/watcher.ts packages/core/src/filesystem/location-watcher.ts packages/core/src/vcs.ts packages/core/src/mcp/stdio.ts packages/core/src/mcp/pool.ts packages/cli/script/build.ts`
+`git diff vPINNED..vNEWEST -- packages/core/src/filesystem/watcher.ts packages/core/src/filesystem/location-watcher.ts packages/core/src/vcs.ts packages/core/src/mcp/stdio.ts packages/core/src/mcp/pool.ts packages/core/src/session/execution/subagent-report.ts packages/cli/script/build.ts`
 and say for each patch whether it stays:
 
 - **Deleted folder** (`fs.watch` wrapper in `windows-folder-watch.mjs`): goes when `watcher.ts` itself closes
@@ -161,6 +161,16 @@ and say for each patch whether it stays:
   Walkthrough and Small Model calls. Bundling fails if `GenerateHandler`'s
   `services` line or handler return statement changes: port the rewrite, or drop
   it when upstream OpenCode honors the request directory itself.
+- **Declared interim subagent notes** (`quietSubagentReportPlugin` in
+  `packages/web/scripts/prepare-opencode-server.mjs`, `packages/web/opencode-server/quiet-subagent-report.mjs`
+  and the `openchamber_interim` tool in `packages/web/server/lib/agent-tool/interim-note.ts`):
+  OpenCode wakes a parent each time its subagent goes idle, also when the
+  subagent only waits for its own background command. Under a parent another
+  agent runs (`operator-child`), a report the subagent declared interim stays
+  unread until something else wakes the parent, for 10 minutes at most.
+  Bundling fails when `deliverReport` changes: port the rewrite. Drop all three
+  once OpenCode stops waking a parent for such a note, or `subagent_join`
+  becomes the default.
 
 A patch is removed or ported only after its Windows scenario ran on the new
 tag's staged server: delete an open worktree and see idle CPU fall back to
@@ -256,7 +266,8 @@ gap.
   registry, `automation.list` in Code Mode) and session tools sit under
   `opencode.session` (`opencode_session_rename`, `opencode.session.rename`).
   `opencodeNamespaceTool` reads every form; plugin IDs did not change.
-- **MCP skills** (2.4.2, flag `mcp_skills`, off in releases): `skill.list`
+- **MCP skills** (always on since 2.6.0, `experimental.mcp_skills` on
+  2.4.2 through 2.5.x): `skill.list`
   returns a server's skill as `<server>:<skill>` with path
   `skill://<id>/SKILL.md` and an empty `content`; the body comes from
   `experimental.skill.file`, and a prompt that attaches one can fail with
@@ -366,12 +377,13 @@ and one real turn through the staged server
 (`packages/web/opencode-server/DOCUMENTATION.md`). A bump also runs the check in
 *Patches over OpenCode's bugs*.
 
-Two pieces of the staged server keep outbound requests on HTTP/1.1 and move
-with `@opencode/core`:
+Two pieces of the staged server keep outbound requests on HTTP/1.1 and need
+a check when `@opencode/core` moves:
 
-- `packages/web/package.json` pins `undici` exactly to the version
-  `@opencode/core` pins (8.12.3 for 2.5.1). Set it to the new core's pin, so
-  `bun.lock` keeps a single `undici` 8 copy. `opencode-server/http1-fetch.mjs`
+- `packages/web/package.json` pins the one `undici` the bundle carries, for
+  OpenCode's imports too (`undiciPlugin`). It may be newer than the version
+  `@opencode/core` pins and never older; bundling fails when it is. Keep the
+  newer of the two. `opencode-server/http1-fetch.mjs`
   branches on the runtime's undici major (`process.versions.undici`), so a new
   major needs those branches checked too.
 - `scripts/prepare-opencode-server.mjs` (`clientTlsHttp1Plugin`) patches
@@ -379,6 +391,11 @@ with `@opencode/core`:
   `allowH2: false` after `new Agent({ connect: {`. When upstream changes that
   text the build fails on purpose; find the `Agent` construction again and
   update the patch, or drop it when upstream already forces HTTP/1.1.
+
+A native wrapper package can be newer than `@opencode/core` names when the root
+`overrides` holds the same version as `packages/web/package.json`
+(`@parcel/watcher` today). Once the new core names that version or a later one,
+remove the override and pin the core's version.
 
 Set `opencode.url` in `flake.nix` to the same `vX.Y.Z` tag and run
 `nix flake update opencode` from the OpenChamber root. Include `flake.nix` and

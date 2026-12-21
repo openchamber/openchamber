@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import { RUNTIME_CONFIG_SCRIPT, RUNTIME_CONFIG_SCRIPT_PATHNAME, createRuntimeConfigGate, injectRuntimeConfig, isRuntimeConfigFrame, windowCredentials } from './packaged-runtime-config.mjs';
+import { RUNTIME_CONFIG_SCRIPT, RUNTIME_CONFIG_SCRIPT_PATHNAME, createRuntimeConfigGate, injectRuntimeConfig, isRuntimeConfigFrame, readPackagedWindowRuntimeConfig, windowCredentials } from './packaged-runtime-config.mjs';
 
 const HTML = '<html><head><script type="module" src="/assets/main.js"></script></head><body><div id="initial-loading"></div><script>late()</script></body></html>';
 
@@ -110,6 +110,97 @@ describe('runtime config frame check', () => {
   it('refuses a frame that is already gone', () => {
     const gone = { get parent() { throw new Error('Render frame was disposed'); } };
     assert.equal(isRuntimeConfigFrame(gone), false);
+  });
+
+  it('allows a trusted server-served top frame to read the updated Local snapshot while refusing third-party origins', () => {
+    const state = {
+      localUiUrl: 'http://127.0.0.1:3000/index.html',
+      localOrigin: 'http://127.0.0.1:3000',
+      sidecarUrl: 'http://127.0.0.1:3000',
+      apiBaseUrl: 'http://127.0.0.1:3000',
+      startupResolved: true,
+    };
+    const localSwitched = {
+      apiBaseUrl: 'http://127.0.0.1:3000',
+      clientToken: 'local-token',
+      requestHeaders: {},
+      relayHostId: '',
+      runtimeKey: 'local',
+      explicitRuntime: true,
+    };
+    const serverServed = readPackagedWindowRuntimeConfig(
+      { parent: null, origin: 'http://127.0.0.1:3000' },
+      null,
+      state,
+      () => false,
+      localSwitched,
+    );
+    assert.equal(serverServed?.apiBaseUrl, 'http://127.0.0.1:3000');
+    assert.equal(serverServed?.relayHostId, '');
+    assert.equal(serverServed?.explicitRuntime, true);
+    assert.equal(serverServed?.runtimeKey, 'local');
+
+    assert.equal(
+      readPackagedWindowRuntimeConfig({ parent: null, origin: 'https://evil.example' }, null, state, () => false, localSwitched),
+      null,
+    );
+    assert.equal(
+      readPackagedWindowRuntimeConfig({ parent: {}, origin: 'http://127.0.0.1:3000' }, null, state, () => false, localSwitched),
+      null,
+    );
+  });
+});
+
+describe('runtime config of a dev window behind the Vite proxy', () => {
+  const state = {
+    localUiUrl: 'http://127.0.0.1:5173', localOrigin: 'http://127.0.0.1:3901', sidecarUrl: 'http://127.0.0.1:3901',
+    apiBaseUrl: 'https://default.example', clientToken: 'default-token', startupResolved: true,
+  };
+  const read = (origin, windowConfig) => {
+    const { apiBaseUrl, clientToken } = readPackagedWindowRuntimeConfig({ parent: null, origin }, null, state, () => false, windowConfig);
+    return { apiBaseUrl, clientToken };
+  };
+  const local = { apiBaseUrl: 'http://127.0.0.1:3901/', clientToken: 'local-token' };
+  const remote = { apiBaseUrl: 'https://remote.example', clientToken: 'remote-token' };
+
+  it('leaves Local without an address and keeps a remote endpoint', () => {
+    assert.deepEqual(read(state.localUiUrl, { apiBaseUrl: '', clientToken: '' }), { apiBaseUrl: '', clientToken: '' });
+    assert.deepEqual(read(state.localUiUrl, local), { apiBaseUrl: '', clientToken: '' });
+    assert.deepEqual(read(state.localUiUrl, remote), remote);
+  });
+
+  it('keeps every endpoint of packaged and server-served windows', () => {
+    for (const origin of ['openchamber-ui://app', state.localOrigin]) {
+      assert.deepEqual(read(origin, local), local);
+      assert.deepEqual(read(origin, remote), remote);
+    }
+  });
+});
+
+describe('runtime config of a paired host', () => {
+  it('never pairs its credentials with the local sidecar or startup server before relay restore', () => {
+    const frame = { parent: null, origin: 'openchamber-ui://app' };
+    const paired = {
+      apiBaseUrl: '',
+      clientToken: 'paired-token',
+      requestHeaders: { 'X-Paired': 'paired-secret' },
+      relayHostId: 'paired',
+      runtimeKey: 'host:paired',
+      explicitRuntime: true,
+    };
+    const read = (sidecarUrl) => readPackagedWindowRuntimeConfig(
+      frame, null, { apiBaseUrl: 'https://remote.example', sidecarUrl, startupResolved: true }, () => false, paired,
+    );
+    const withSidecar = read('http://127.0.0.1:3000');
+    assert.equal(withSidecar.apiBaseUrl, '');
+    assert.equal(withSidecar.clientToken, '');
+    assert.deepEqual(withSidecar.requestHeaders, {});
+    assert.equal(withSidecar.relayHostId, 'paired');
+    const withoutSidecar = read('');
+    assert.equal(withoutSidecar.apiBaseUrl, '');
+    assert.equal(withoutSidecar.clientToken, '');
+    assert.deepEqual(withoutSidecar.requestHeaders, {});
+    assert.equal(withoutSidecar.relayHostId, 'paired');
   });
 });
 

@@ -17,7 +17,7 @@ export const sanitizeDictationSettings = (candidate: SettingsDocument, result: S
   if (dictationAutoSend.success) result.dictationAutoSend = dictationAutoSend.data;
   if (isString(candidate.sttProvider)) {
     const provider = candidate.sttProvider.trim();
-    if (provider === 'local' || provider === 'openai-compatible') {
+    if (provider === 'local' || provider === 'openai-compatible' || provider === 'opencode') {
       result.sttProvider = provider;
     } else if (provider === 'server') {
       result.sttProvider = 'openai-compatible';
@@ -37,6 +37,8 @@ export const sanitizeDictationSettings = (candidate: SettingsDocument, result: S
       result.sttModel = trimmed;
     }
   }
+  const sttOpencodeModel = z.string().trim().max(STT_MODEL_MAX_LENGTH).safeParse(candidate.sttOpencodeModel);
+  if (sttOpencodeModel.success) result.sttOpencodeModel = sttOpencodeModel.data;
   const sttEndpointPath = z.string().trim().safeParse(candidate.sttEndpointPath);
   if (sttEndpointPath.success && sttEndpointPath.data.length <= STT_ENDPOINT_PATH_MAX_LENGTH) {
     result.sttEndpointPath = sttEndpointPath.data;

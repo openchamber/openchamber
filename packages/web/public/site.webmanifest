@@ -1,7 +1,7 @@
 {
   "name": "OpenChamber",
   "short_name": "OpenChamber",
-  "description": "OpenChamber desktop companion for the OpenCode AI coding agent",
+  "description": "Work with one coding agent or coordinate dozens. Continue the same session from your browser or phone.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#151313",

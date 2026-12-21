@@ -31,7 +31,8 @@ Auto. There is no env gate — the feature shipped dark behind
   `classification.json` (the classification provider pick) and
   `classifier-endpoint.json` (the custom endpoint — URL, model, optional key and
   optional `format: 'decisions'`, mode 0600) and
-  `classifier-gemini-key.json` (the Gemini key saved for Jev, mode 0600) in the
+  `classifier-gemini-key.json` (the Gemini key saved for Jev, mode 0600), and
+  `classifier-gemini-model.json` (the optional model override) in the
   OpenChamber data dir. An unreadable pick file reads as no pick, an
   unreadable endpoint file as no endpoint. `resolveEffectiveConfig` merges built-ins with stored overrides;
   `toStoredConfig` is its inverse. A missing file is the defaults, a malformed
@@ -82,6 +83,7 @@ Auto. There is no env gate — the feature shipped dark behind
 - `routes.ts` — `/api/routing` (GET, PUT), `/api/routing/token` (PUT, DELETE),
   `/api/routing/classifier` (PUT), `/api/routing/classifier/custom` (PUT,
   DELETE), `/api/routing/classifier/gemini` (PUT, DELETE: the Gemini key),
+  `/api/routing/classifier/gemini/model` (PUT: the model only),
   `/api/routing/classifier/test` (POST) and
   `registerRoutingPromptRewrite`.
 
@@ -100,7 +102,11 @@ Auto. There is no env gate — the feature shipped dark behind
   failure answers with an error and leaves the form pending. Both sit ahead of
   the generic proxy, which replays a parsed body.
   The message queue calls `resolveAutoSelection` itself and applies the answer
-  with the model/agent switches it already makes. Without a fallback model the
+  with the model/agent switches it already makes. For a scheduled item it
+  passes `checkAgent`, which routing calls with the agent it is about to send,
+  or `null` when it names none, on every branch and before it changes its record
+  of the agent to go back to, so a refused or cancelled send leaves that record
+  as it was. Without a fallback model the
   runtime throws 400 rather than forwarding. The OpenChamber session service
   (`openchamber-sessions/routes.js`) talks to OpenCode through the SDK and can
   pick Auto up from Session Defaults, so it calls `resolveAutoSelection` itself
@@ -461,8 +467,11 @@ Classification providers:
   `jev.js` is the same for every source. Both answer 401 without a key
   (checked 2026-09-27); a paid call is not verified live yet.
 - `gemini`: Google's Decisions API,
-  `generativelanguage.googleapis.com/v1beta/decisions` as `gemini-decision-1`,
-  billed to the Google account behind the key. On Google's free tier Google may
+  `generativelanguage.googleapis.com/v1beta/decisions` as `gemini-decision-1` by
+  default, or `gemini-decision-2` when selected. The model is saved independently
+  of the key and never changes the selected provider. Enterprise mode refuses
+  changing the model, just as it refuses adding a Gemini key.
+  Usage is billed to the Google account behind the key. On Google's free tier Google may
   use what it receives to improve its products (Gemini API terms, "Unpaid
   Services", checked 2026-11-14), which the option and the docs page say. It is
   Google's model, not Jev. The key is, in this order: the

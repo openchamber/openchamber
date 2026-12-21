@@ -100,6 +100,7 @@ const mountLinkTab = async (src = url) => {
     closeDevTools: () => {},
     isDevToolsOpened: () => false,
     executeJavaScript: async () => undefined,
+    capturePage: async () => ({ toDataURL: () => '' }),
   });
   webview.addEventListener('did-fail-load', () => events.push('navigation sees the failure'));
   const onFirstPage = () => { events.push('dev-server wait rearmed'); };

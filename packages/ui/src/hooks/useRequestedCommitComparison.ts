@@ -9,10 +9,11 @@ interface RequestedCommitComparisonOptions {
     enabled: boolean;
     requestedHash?: string | null;
     commitLimit?: number;
+    allRefs?: boolean;
 }
 
 export function useRequestedCommitComparison({
-    directory, branch, enabled, requestedHash: openingHash = null, commitLimit,
+    directory, branch, enabled, requestedHash: openingHash = null, commitLimit, allRefs,
 }: RequestedCommitComparisonOptions) {
     const selectionKey = JSON.stringify([directory, branch]);
     const [requested, setRequested] = React.useState<{ selectionKey: string; hash: string } | null>(null);
@@ -20,7 +21,7 @@ export function useRequestedCommitComparison({
         if (openingHash) setRequested({ selectionKey, hash: openingHash });
     }, [openingHash, selectionKey]);
     const requestedHash = requested?.selectionKey === selectionKey ? requested.hash : null;
-    const commitComparison = useCommitComparison(directory, branch, enabled, requestedHash ?? undefined, commitLimit);
+    const commitComparison = useCommitComparison(directory, branch, enabled, requestedHash ?? undefined, commitLimit, allRefs);
     const selectedCommitHash = requestedHash ?? commitComparison.selectedCommit?.hash ?? null;
     const select = commitComparison.select;
     React.useEffect(() => {

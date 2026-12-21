@@ -47,8 +47,11 @@ if (clientToken && isLocalPage) {
   contextBridge.exposeInMainWorld('__OPENCHAMBER_CLIENT_TOKEN__', clientToken);
 }
 
-if (currentOrigin === 'openchamber-ui://app') {
+if (isLocalPage) {
   contextBridge.exposeInMainWorld('__OPENCHAMBER_READ_RUNTIME_CONFIG__', () => ipcRenderer.sendSync('openchamber:read-runtime-config'));
+}
+
+if (currentOrigin === 'openchamber-ui://app') {
   contextBridge.exposeInMainWorld('__OPENCHAMBER_TAKE_BOOT_SESSION_STATUS__', () => ipcRenderer.sendSync('openchamber:take-boot-session-status'));
   contextBridge.exposeInMainWorld('__OPENCHAMBER_STARTUP_CONTENT_READY__', () => ipcRenderer.send('openchamber:startup-content-ready'));
 }
@@ -82,15 +85,105 @@ if (Number.isFinite(macosMajor) && macosMajor > 0) {
   contextBridge.exposeInMainWorld('__OPENCHAMBER_MACOS_MAJOR__', macosMajor);
 }
 
+const acrylicWorkspace = process.platform === 'win32' && readArgValue('--openchamber-acrylic') === '1';
+const initialTransparency = readArgValue('--openchamber-window-transparency');
+const transparencyChannel = 'openchamber:window-transparency';
+let transparentWorkspace = initialTransparency !== '0';
+const hasBackdrop = process.isMainFrame && !!initialTransparency && location.protocol !== 'data:' && location.pathname !== '/__splash';
+if (hasBackdrop) {
+  const apply = (enabled) => {
+    if (typeof enabled !== 'boolean' || transparentWorkspace === enabled) return;
+    transparentWorkspace = enabled;
+    window.dispatchEvent(new Event(transparencyChannel));
+  };
+  ipcRenderer.on(transparencyChannel, (_, enabled) => apply(enabled));
+  // Launch arguments survive reloads, including changes made in another window.
+  ipcRenderer.invoke(transparencyChannel).then(apply).catch(() => {});
+}
 contextBridge.exposeInMainWorld('__OPENCHAMBER_ELECTRON__', {
   runtime: 'electron',
   arch: process.arch,
   trayEnabled,
   nativeFrame,
   transparentWindow,
+  acrylic: acrylicWorkspace,
+  ...(hasBackdrop && { windowTransparency: () => transparentWorkspace }),
+  ...(hasBackdrop && isLocalPage && { setWindowTransparency: enabled => ipcRenderer.invoke(transparencyChannel, enabled) }),
 });
 
 contextBridge.exposeInMainWorld('__OPENCHAMBER_PLATFORM__', process.platform);
+
+if (process.platform === 'darwin' && process.isMainFrame && isLocalPage) {
+  window.addEventListener('DOMContentLoaded', () => {
+    const root = document.documentElement;
+    const reduced = matchMedia('(prefers-reduced-transparency: reduce)');
+    const selector = '.oc-chat-frame, [data-context-zone] > [data-zone-card]';
+    let active = false;
+    let timer;
+    let cards = [];
+    const send = layout => ipcRenderer.send('openchamber:backdrop-layout', layout);
+    const measure = () => {
+      if (reduced.matches || !root.classList.contains('oc-glass-workspace')) return;
+      const layout = [innerWidth, innerHeight];
+      for (const card of cards) {
+        if (!card.isConnected || card.parentElement.dataset.contextPanelOpen === 'false') continue;
+        const style = getComputedStyle(card);
+        if (style.opacity !== '1' || style.visibility !== 'visible' ||
+            !/^rgb\([^)]+\)$/.test(style.backgroundColor)) continue;
+        const rect = card.getBoundingClientRect();
+        if (!rect.width || !rect.height) continue;
+        const radius = Math.max(...[style.borderTopLeftRadius, style.borderTopRightRadius,
+          style.borderBottomLeftRadius, style.borderBottomRightRadius].map(value => parseFloat(value)));
+        layout.push(rect.left, rect.top, rect.right, rect.bottom, radius);
+      }
+      if (layout.length > 2) {
+        active = true;
+        send(layout);
+      }
+    };
+    const changed = () => {
+      if (active) send(null);
+      active = false;
+      clearTimeout(timer);
+      timer = setTimeout(measure, 100);
+    };
+    const sizes = new ResizeObserver(changed);
+    const slots = new MutationObserver(changed);
+    const bind = () => {
+      sizes.disconnect();
+      slots.disconnect();
+      structure.disconnect();
+      cards = [];
+      if (root.classList.contains('oc-glass-workspace') && !reduced.matches) {
+        const workspace = document.querySelector('.oc-workspace');
+        if (workspace) {
+          cards = [...workspace.querySelectorAll(selector)];
+          for (const card of cards) {
+            sizes.observe(card);
+            sizes.observe(card.parentElement);
+            slots.observe(card.parentElement, { attributes: true, attributeFilter: ['data-context-panel-open'] });
+            for (let node = card.parentElement; node && node !== workspace; node = node.parentElement) {
+              structure.observe(node, { childList: true });
+            }
+          }
+          structure.observe(workspace, { childList: true });
+        }
+      }
+      changed();
+    };
+    const structure = new MutationObserver(bind);
+    new MutationObserver(bind).observe(root, { attributes: true, attributeFilter: ['class', 'dir', 'data-theme'] });
+    const cardFade = event => {
+      if (event.propertyName === 'opacity' && cards.includes(event.target)) changed();
+    };
+    for (const event of ['transitionrun', 'transitionend', 'transitioncancel']) {
+      document.addEventListener(event, cardFade, true);
+    }
+    reduced.addEventListener('change', bind);
+    window.addEventListener('resize', changed);
+    bind();
+  }, { once: true });
+}
 
 const isStartupSplash = (() => {
   try {

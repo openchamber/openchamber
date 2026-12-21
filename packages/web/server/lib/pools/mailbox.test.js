@@ -8,6 +8,7 @@ import { createPoolServer } from './server.js';
 import { createPoolStore } from './store.js';
 import { claim, create } from './queue.js';
 import { receivePoolKnowledge } from './mailbox.js';
+import { shownId } from './names.js';
 
 it('routes a worker control call to its hub and refuses the same worker after its claim ends', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pool-mail-'));
@@ -21,7 +22,7 @@ it('routes a worker control call to its hub and refuses the same worker after it
   const node = { id: 'aaaabbbbcccc', agents: true };
   const session = 'ses_worker';
   const pool = create('owner', dir, { goal: 'Find an answer', approvedModels: ['provider/approved'] });
-  const task = claim(pool, new Set());
+  const task = claim(pool, new Map());
   task.attempt.sessionId = session;
   task.attempt.placed = { nodeId: node.id, name: 'machine', directory: `/nodes/${node.id}/repo` };
   store.transaction(save => save(pool));
@@ -39,13 +40,13 @@ it('routes a worker control call to its hub and refuses the same worker after it
     },
   });
   const unbind = worker.mailbox.bind(session, route, () => outbox);
-  const publish = () => control.execute('pool.knowledge', { poolId: pool.poolId, pool: { knowledge: ['observed'] } }, '/repo', { contextSessionId: session });
+  const publish = () => control.execute('squad.knowledge', { squadId: shownId(pool.poolId), squad: { knowledge: ['observed'] } }, '/repo', { contextSessionId: session });
   try {
     expect((await publish()).facts[0]).toMatchObject({ text: 'observed', source: task.key, sessionId: session });
     expect(store.latest(pool.poolId).newest).toBe(1);
     task.attempt.delivered = { turn: `${session}:`, outcome: { state: 'completed', text: '', errorMessage: '' } };
     store.transaction(save => save(pool));
-    await expect(publish()).rejects.toThrow(/current pool answer/);
+    await expect(publish()).rejects.toThrow(/current squad answer/);
     unbind();
     await expect(publish()).rejects.toThrow(/owner or a current claim/);
   } finally {

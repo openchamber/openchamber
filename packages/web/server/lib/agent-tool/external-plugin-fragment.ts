@@ -1,8 +1,11 @@
+import { POOL_CALL_NAMES_HOOK } from './pool-call-names.js';
 import { LEAD_COMPACTION_HOOK } from '../session-lead/agent-tool-plugin.js';
 import { REPORT_TOOL, WORKFLOW_ANSWER_TOOL } from '../openchamber-control/actions.js';
+import { toolNamespaces } from './card-tools.js';
+import { INTERIM_NOTE_HOOK } from './interim-note.js';
+import { MODEL_REQUEST_HOOKS } from '../opencode/model-request-hooks.js';
 import {
   AGENT_TOOL_DYNAMIC_HELPERS,
-  CODE_MODE_CATALOG_LINES,
   OPENCODE_TOOLS_REPLACED_BY_CONTROL,
   buildAgentToolEntries,
 } from './runtime.js';
@@ -24,10 +27,7 @@ const OPENCODE_TOOLS_REPLACED_BY_SCHEDULE = [
 const OPENCODE_TOOLS_REPLACED_BY_IMAGE = ['experimental_image_generate', 'generate_image'];
 
 export const createDynamicAgentToolPluginFragment = () => {
-  const namespaceLines = Object.entries(CODE_MODE_CATALOG_LINES).map(([name, description]) => {
-    const flag = name === 'openchamber' ? 'control' : name.replace('openchamber_', '');
-    return `      if (enabled.${flag}) tools.namespace(${JSON.stringify({ name, description })})`;
-  });
+  const namespaceLines = toolNamespaces();
 
   const allEntries = buildAgentToolEntries({
     includeControl: true,
@@ -92,10 +92,7 @@ ${allEntries.image}      }`,
     `      if (enabled.workflow) {\n${allEntries.workflow}      }`,
   ];
 
-  const hooksSetup = `    for (const name of ["context", "compaction", "generate"]) await ctx.session.hook(name, (draft) => {
-      if (resolveConnection()?.tools.knowledge) notePlanSaves(draft)
-    })
-    await ctx.session.hook("context", async (draft) => {
+  const hooksSetup = `    const gateControlTools = async (draft) => {
       const gated = ${JSON.stringify([WORKFLOW_ANSWER_TOOL, REPORT_TOOL])}.filter((name) => draft.tools && Object.hasOwn(draft.tools, name))
       if (gated.length === 0) return
       const session = await ctx.session.get({ sessionID: draft.sessionID }).catch(() => null)
@@ -105,7 +102,13 @@ ${allEntries.image}      }`,
         const allowed = Array.isArray(permissions) && permissions.some((rule) => rule?.action === name && rule?.effect === "allow")
         if (!allowed || (subagent && name === ${JSON.stringify(REPORT_TOOL)})) delete draft.tools[name]
       }
-    })
+    }
+    for (const name of ${JSON.stringify(MODEL_REQUEST_HOOKS)}) {
+      await ctx.session.hook(name, (draft) => {
+        if (resolveConnection()?.tools.knowledge) notePlanSaves(draft)
+      })
+      await ctx.session.hook(name, gateControlTools)
+    }${INTERIM_NOTE_HOOK}
     await ctx.session.hook("prompt", (event) => {
       if (!resolveConnection()) return
       if (isAgentPrompt(event.metadata)) return
@@ -115,7 +118,7 @@ ${allEntries.image}      }`,
     if (ctx.event?.subscribe) {
       followUserPrompts(ctx.event.subscribe({ types: ["session.inbox.delivery.changed", "session.inbox.delivered", "session.inbox.cancelled", "session.deleted"] }))
         .catch((error) => console.warn("[openchamber] stopped following the user's prompts:", error?.message ?? error))
-    }${LEAD_COMPACTION_HOOK}`;
+    }${POOL_CALL_NAMES_HOOK}${LEAD_COMPACTION_HOOK}`;
 
   return {
     helpers: AGENT_TOOL_DYNAMIC_HELPERS,

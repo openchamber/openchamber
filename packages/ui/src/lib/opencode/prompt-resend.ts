@@ -18,11 +18,18 @@ const assertSendRuntime = (runtimeKey: string | undefined, isCurrent: () => bool
   }
 }
 
-export const captureSendRuntime = (runtimeKey: string | undefined) => {
+export const captureSendRuntime = (runtimeKey: string | undefined, pending?: () => void) => {
   const isCurrent = captureRuntimeInstance()
-  const assertCanSend = () => assertSendRuntime(runtimeKey, isCurrent)
+  const assertCanSend = () => {
+    assertSendRuntime(runtimeKey, isCurrent)
+    pending?.()
+  }
+  const admit = () => {
+    assertCanSend()
+    pending = undefined
+  }
   assertCanSend()
-  return { assertCanSend, isCurrent }
+  return { assertCanSend, isCurrent, admit }
 }
 
 export async function inSessionSendOrder<T>(sessionId: string, isCurrent: () => boolean, run: () => Promise<T>): Promise<T> {

@@ -14,6 +14,7 @@ import { useUIStore } from '@/stores/useUIStore';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { isOperatorChildSession } from '@/lib/sessionOperatorChild';
 import { EMPTY_STATIC_ENTRY_MESSAGES, EMPTY_UNGROUPED_MESSAGE_IDS } from './emptyCollections';
+import { useSentQuoteMarks } from './useSentQuoteMarks';
 import type { RenderEntry, RenderRow } from './types';
 
 export const useTimelineRows = (
@@ -107,6 +108,7 @@ export const useTimelineRows = (
     const waitingEntries = React.useMemo(() => waitingTurns.map((turn): RenderEntry => (
         { kind: 'turn', key: `turn:${turn.turnId}`, turn, isLastTurn: false }
     )), [waitingTurns]);
+    useSentQuoteMarks(sessionKey, historyEntries, waitingEntries, trailingStreamingEntry);
 
     const displayMessagesRef = React.useRef(displayMessages);
     displayMessagesRef.current = displayMessages;

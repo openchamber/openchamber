@@ -1,19 +1,15 @@
 import { fetchWithOutboundProxy } from '../../outbound-proxy.js';
 import { readOpenCodeCredentials } from '../../opencode/auth.js';
 import type { LegacyAuthFile } from '../../opencode/auth.js';
-import type { UsageWindow } from '../utils/contracts.js';
 import {
   normalizeAuthEntry,
   buildResult,
   toUsageWindow,
-  toNumber,
-  toTimestamp,
-  durationToLabel,
-  durationToSeconds,
   asNonEmptyString,
   formatMoney,
   asObject
 } from '../utils/index.js';
+import { asKimiPayload, kimiUsageWindows } from './kimi-windows.js';
 
 const MOONSHOT_BALANCE_URL = 'https://api.moonshot.ai/v1/users/me/balance';
 
@@ -22,36 +18,9 @@ export interface KimiDependencies {
   fetchImpl?: typeof fetch;
 }
 
-interface KimiUsageFields {
-  used_ratio?: unknown;
-  reset_time?: unknown;
-  limit?: unknown;
-  used?: unknown;
-  remaining?: unknown;
-  resetTime?: unknown;
-}
-
-interface KimiWindowFields {
-  window?: unknown;
-  detail?: unknown;
-}
-
-interface KimiRatioFields {
-  limit_5h?: unknown;
-  limit_7d?: unknown;
-  limit_month_total?: unknown;
-}
-
-const hasPayloadFields = (value: unknown): value is { usages?: unknown; usage?: unknown; limits?: unknown } => value != null;
 const hasBalanceData = (value: unknown): value is { data?: unknown } => asObject(value) !== null;
 const hasBalance = (value: unknown): value is { available_balance?: unknown } => asObject(value) !== null;
 const isFiniteNumber = (value: unknown): value is number => Number.isFinite(value);
-const hasUsageFields = (value: unknown): value is KimiUsageFields => asObject(value) !== null;
-const hasRatioFields = (value: unknown): value is KimiRatioFields => asObject(value) !== null;
-const hasLegacyWindowFields = (value: unknown): value is KimiWindowFields => value != null;
-const hasDetailFields = (value: unknown): value is KimiUsageFields => value != null;
-const hasDurationFields = (value: unknown): value is { duration?: unknown; timeUnit?: unknown } => value != null;
-const isLimitArray = (value: unknown): value is unknown[] => Array.isArray(value);
 const hasAuthFields = (value: unknown): value is { key?: unknown; token?: unknown } => value != null;
 
 const fetchMoonshotBalanceWindows = async (apiKey: string, fetchImpl: typeof fetch, refreshSignal: AbortSignal) => {
@@ -82,73 +51,6 @@ const fetchMoonshotBalanceWindows = async (apiKey: string, fetchImpl: typeof fet
 export const providerId = 'kimi-for-coding';
 export const providerName = 'Kimi for Coding';
 const aliases = ['kimi-code-plan-cn', 'kimi-for-coding', 'kimi', 'kimi-code-plan-global'];
-
-const RATIO_WINDOWS = [
-  { key: 'limit_5h', label: '5h', windowSeconds: 5 * 60 * 60 },
-  { key: 'limit_7d', label: 'weekly', windowSeconds: 7 * 24 * 60 * 60 },
-  { key: 'limit_month_total', label: 'monthly', windowSeconds: null }
-] as const;
-
-const toRatioPercent = (entry: KimiUsageFields) => {
-  const ratio = toNumber(entry?.used_ratio);
-  return ratio === null ? null : Math.max(0, Math.min(100, ratio * 100));
-};
-
-const ratioWindows = (usages: KimiRatioFields) => {
-  const windows: Record<string, UsageWindow> = {};
-  for (const { key, label, windowSeconds } of RATIO_WINDOWS) {
-    const entry = usages[key];
-    if (!hasUsageFields(entry)) continue;
-    const usedPercent = toRatioPercent(entry);
-    if (usedPercent === null) continue;
-    windows[label] = toUsageWindow({
-      usedPercent,
-      windowSeconds,
-      resetAt: toTimestamp(entry.reset_time)
-    });
-  }
-  return windows;
-};
-
-const computeUsedPercent = (total: number | null, used: number | null, remaining: number | null) => {
-  if (!total) return null;
-  if (used !== null) {
-    return Math.max(0, Math.min(100, (used / total) * 100));
-  }
-  if (remaining !== null) {
-    return Math.max(0, Math.min(100, 100 - (remaining / total) * 100));
-  }
-  return null;
-};
-
-const legacyWindows = (payload: { usage?: unknown; limits?: unknown } | null) => {
-  const windows: Record<string, UsageWindow> = {};
-  const usage = payload?.usage;
-  if (hasUsageFields(usage)) {
-    windows.weekly = toUsageWindow({
-      usedPercent: computeUsedPercent(toNumber(usage.limit), toNumber(usage.used), toNumber(usage.remaining)),
-      windowSeconds: null,
-      resetAt: toTimestamp(usage.resetTime)
-    });
-  }
-
-  const limits = isLimitArray(payload?.limits) ? payload.limits : [];
-  for (const limit of limits) {
-    const window = hasLegacyWindowFields(limit) ? limit.window : undefined;
-    const rawDetail = hasLegacyWindowFields(limit) ? limit.detail : undefined;
-    const detail = hasDetailFields(rawDetail) ? rawDetail : undefined;
-    const { duration, timeUnit } = hasDurationFields(window) ? window : {};
-    const rawLabel = durationToLabel(duration, timeUnit);
-    const windowSeconds = durationToSeconds(duration, timeUnit);
-    const label = windowSeconds === 5 * 60 * 60 ? `Rate Limit (${rawLabel})` : rawLabel;
-    windows[label] = toUsageWindow({
-      usedPercent: computeUsedPercent(toNumber(detail?.limit), toNumber(detail?.used), toNumber(detail?.remaining)),
-      windowSeconds,
-      resetAt: toTimestamp(detail?.resetTime)
-    });
-  }
-  return windows;
-};
 
 const collectApiKeys = (auth: LegacyAuthFile) => {
   const keys = [];
@@ -199,10 +101,7 @@ export const fetchQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl
       });
 
       if (response.ok) {
-        const rawPayload: unknown = await response.json();
-        const payload = hasPayloadFields(rawPayload) ? rawPayload : null;
-        const usages = asObject(rawPayload) ? payload?.usages : undefined;
-        const windows = hasRatioFields(usages) ? ratioWindows(usages) : legacyWindows(payload);
+        const windows = kimiUsageWindows(asKimiPayload(await response.json()));
 
         return buildResult({
           providerId,

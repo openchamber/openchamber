@@ -42,6 +42,8 @@ describe('routingStateSchema', () => {
     expect(state.classifier?.sources.map((source) => source.id)).toContain('gemini');
     expect(state.geminiKeyPresent).toBe(true);
     expect(routingStateSchema.parse(base).geminiKeyPresent).toBe(false);
+    expect(routingStateSchema.parse(base).geminiModel).toBeNull();
+    expect(routingStateSchema.parse({ ...base, geminiModel: 'gemini-decision-2' }).geminiModel).toBe('gemini-decision-2');
     expect(parseClassifierTestResult({ ok: true, source: 'gemini', model: 'gemini-decision-1', ms: 160 })).toMatchObject({ source: 'gemini' });
   });
 

@@ -1,14 +1,23 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import { createInterface } from 'node:readline';
+import { z } from 'zod';
+import { GUEST_EXTENSION_ID } from '../notification-host-routing.mjs';
+
+const guestExtensionIdSchema = z.string().trim().regex(GUEST_EXTENSION_ID);
 
 const notificationLink = (payload) => {
   if (payload.sessionId) {
-    const message = typeof payload.messageId === 'string' && payload.messageId ? `?message=${encodeURIComponent(payload.messageId)}` : '';
-    return `openchamber://session/${encodeURIComponent(payload.sessionId)}${message}`;
+    const message = typeof payload.messageId === 'string' && payload.messageId ? `&message=${encodeURIComponent(payload.messageId)}` : '';
+    return `openchamber://session/${encodeURIComponent(payload.sessionId)}?host=local${message}`;
   }
   if (payload.clickId) return `openchamber://notification/${encodeURIComponent(payload.clickId)}`;
-  return payload.workflowRunId && payload.directory
-    ? `openchamber://workflow-run/${encodeURIComponent(payload.workflowRunId)}?dir=${encodeURIComponent(payload.directory)}&host=local`
+  if (payload.workflowRunId && payload.directory) {
+    return `openchamber://workflow-run/${encodeURIComponent(payload.workflowRunId)}?dir=${encodeURIComponent(payload.directory)}&host=local`;
+  }
+  const guestId = guestExtensionIdSchema.safeParse(payload.guestId);
+  return guestId.success
+    ? `openchamber://extension/${encodeURIComponent(guestId.data)}?host=local`
     : null;
 };
 
@@ -23,9 +32,12 @@ export const notifierLine = (payload) => `${JSON.stringify({
 })}\n`;
 
 const HELPER_TURN_LIMIT_MS = 10_000;
+const MAX_UNREAD_BYTES = 256 * 1024;
 
-export const createNativeNotifier = ({ binary, appId, platform = process.platform, log, spawnProcess = spawn, exists = fs.existsSync }) => {
+export const createNativeNotifier = ({ binary, appId, platform = process.platform, log, spawnProcess = spawn, exists = fs.existsSync, onClick = null }) => {
   const available = Boolean(binary) && exists(binary);
+  const reportsClicks = platform === 'linux' && onClick !== null;
+  let warnedMissing = false;
   let kept = null;
   let turns = Promise.resolve();
   const runInTurn = (args, input) => {
@@ -43,8 +55,9 @@ export const createNativeNotifier = ({ binary, appId, platform = process.platfor
     }));
   };
 
-  const start = (args = platform === 'darwin' ? ['--post'] : [appId]) => {
-    const child = spawnProcess(binary, args, { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
+  const start = (args = platform === 'darwin' ? ['--post'] : [appId, ...(reportsClicks ? ['--report-clicks'] : [])]) => {
+    const child = spawnProcess(binary, args, { stdio: ['pipe', reportsClicks ? 'pipe' : 'ignore', 'pipe'], windowsHide: true });
+    if (reportsClicks && child.stdout) createInterface({ input: child.stdout }).on('line', onClick);
     const forget = () => {
       if (kept === child) kept = null;
     };
@@ -61,8 +74,15 @@ export const createNativeNotifier = ({ binary, appId, platform = process.platfor
   return {
     available,
     show: (payload) => {
-      if (!available || payload.toastOnly) return false;
-      const line = notifierLine(payload);
+      if (payload.toastOnly) return false;
+      if (!available) {
+        if (platform === 'linux' && !warnedMissing) {
+          warnedMissing = true;
+          log.warn('[notifier] system notifications are off: the notification helper is missing. In a development checkout build it with `bun run --cwd packages/electron build:notifier`');
+        }
+        return false;
+      }
+      const line = notifierLine(reportsClicks ? { ...payload, tag: payload.id } : payload);
       if (platform === 'darwin') {
         runInTurn(['--post'], line);
         return true;
@@ -72,6 +92,10 @@ export const createNativeNotifier = ({ binary, appId, platform = process.platfor
         return true;
       }
       kept ??= start();
+      if (kept.stdin.writableLength > MAX_UNREAD_BYTES) {
+        log.warn('[notifier] dropped a notification: the helper is not reading');
+        return false;
+      }
       return kept.stdin.write(line);
     },
     removeSessions: (sessionIds) => {

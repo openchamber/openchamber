@@ -2,6 +2,10 @@ import { mayBeReloading } from '../openchamber-sessions/catalog-reload.js';
 import type { ModelInfo, OpenCodeClient } from '@opencode/client';
 import { isAutoModel } from '../routing/defaults.js';
 import { readChatsDefaults } from './chats-scope.js';
+import { OpenChamberControlError, controlErrorFields } from '../openchamber-control/error.js';
+import type { ScheduledTask } from '../projects/contracts.js';
+import { isRecord } from '../shared/object-guards.js';
+import { waitForLocationPlugins } from '../opencode/location-plugins.js';
 
 export interface SessionDefaultSettings {
   defaultModel?: unknown;
@@ -32,6 +36,53 @@ export const readModelCatalog = (client: Pick<OpenCodeClient, 'model'>) => clien
   .list(undefined, { signal: AbortSignal.timeout(10_000) })
   .then((response) => (Array.isArray(response?.data) ? response.data : null))
   .catch(() => null);
+
+const readAgentList = (client: Pick<OpenCodeClient, 'agent'>) => client.agent
+  .list(undefined, { signal: AbortSignal.timeout(10_000) })
+  .then((response): Array<{ id: string }> | null => {
+    const agents: unknown = response?.data;
+    return Array.isArray(agents) && agents.every((entry) => isRecord(entry) && isString(entry.id)) ? agents : null;
+  })
+  .catch(() => null);
+
+export const assertAgentAvailable = async (client: Pick<OpenCodeClient, 'agent' | 'plugin'>, agent: string | null | undefined) => {
+  if (!agent) return;
+  const listed = (agents: Awaited<ReturnType<typeof readAgentList>>) => !!agents?.some((entry) => entry.id === agent);
+  const first = await readAgentList(client);
+  if (!first || listed(first)) return;
+  if (!(await waitForLocationPlugins(client))) return;
+  const agents = await readAgentList(client);
+  if (!agents?.length || listed(agents)) return;
+  throw new OpenChamberControlError(`Agent '${agent}' is not available in this task's project`, 422);
+};
+
+export const resolveRunSelection = async (
+  execution: ScheduledTask['execution'],
+  client: Pick<OpenCodeClient, 'model'>,
+  readDefaults: ((catalog: Awaited<ReturnType<typeof readModelCatalog>>) => Promise<ReturnType<typeof resolveSessionDefaults> | null>) | null,
+  logger: Pick<Console, 'warn'>,
+) => {
+  if (!execution.useDefaults) {
+    return {
+      providerID: execution.providerID ?? null,
+      modelID: execution.modelID ?? null,
+      variant: execution.variant ?? null,
+      agent: execution.agent ?? null,
+    };
+  }
+  try {
+    const defaults = readDefaults ? await readDefaults(await readModelCatalog(client)) : null;
+    return {
+      providerID: defaults?.providerID ?? null,
+      modelID: defaults?.modelID ?? null,
+      variant: defaults?.variant ?? null,
+      agent: defaults?.agent ?? null,
+    };
+  } catch (error) {
+    logger.warn?.('[scheduled-tasks] session defaults unavailable, using OpenCode defaults:', controlErrorFields(error)?.message ?? error);
+    return { providerID: null, modelID: null, variant: null, agent: null };
+  }
+};
 
 export const resolveSessionDefaults = ({ settings, project, catalog = null }: {
   settings?: SessionDefaultSettings | null;

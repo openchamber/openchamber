@@ -5,7 +5,9 @@ description: Confiez tout un pan du travail à une session et laissez-la diriger
 
 # Leads
 
-Pilotez plusieurs sessions depuis une seule conversation. Indiquez au lead le résultat attendu et comment le vérifier. Il répartit le travail, vérifie les preuves et vous soumet les décisions qui vous reviennent.
+Confiez une partie du projet à un agent principal. Il dirige les autres agents, vérifie leur travail et décide de la suite.
+
+Si un test échoue, le responsable demande à l’agent de revoir sa correction. Il ne vous sollicite que si votre intervention est indispensable, par exemple pour autoriser une modification de l’API publique.
 
 ## Créer un lead
 
@@ -58,7 +60,7 @@ La génération consomme des tokens et nécessite des nouveautés et des sources
 - **Mission directe**: « Corrige le délai d’attente à la connexion et montre-moi le test. » La session rend compte automatiquement. Le lead peut avancer pendant le test.
 - **Watch**: « Regroupe les rapports toutes les dix minutes, mais signale immédiatement les échecs et les décisions à prendre. » Le dernier résultat est inclus. Si seules les interventions comptent, les tâches terminées restent dans Activité sans réveiller le lead. Précisez quand les examiner.
 - **Wait**: « Préviens-moi dès que la version est prête à tester. » Un script vérifie la condition sans appeler le modèle à chaque fois. Il réveille le lead une seule fois, en cas de succès, d’erreur ou d’expiration du délai.
-- **Groupe de tâches (Pool)**: Demandez explicitement une équipe permanente, par exemple trois agents dont un chargé de la vérification. Convenez des rôles et des modèles. Les agents prennent les tâches disponibles dès que les prérequis sont remplis. La vue d’ensemble indique les tâches et les blocages.
+- **Escouade (Squad)**: Demandez explicitement un groupe permanent, par exemple trois agents dont un chargé de la vérification. Convenez des rôles et des modèles. Les agents prennent les tâches disponibles dès que les prérequis sont remplis. La vue d’ensemble indique les tâches et les blocages.
 - **[Workflows](/fr/workflows/)**: « Examine chaque paquet séparément, puis compare les résultats. » Pour de nombreuses tâches similaires, convenez du plan et des modèles par phase. **Paramètres → Général → Outils OpenChamber → Lancer les exécutions sans mon accord → Pour les leads** supprime uniquement le clic de confirmation.
 
 ## Demander une revue stratégique

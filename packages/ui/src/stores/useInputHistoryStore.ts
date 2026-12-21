@@ -522,7 +522,8 @@ export const useInputHistoryStore = create<InputHistoryStoreState>((set) => ({
       return { ...state, ...nextSnapshot };
     });
   },
-  appendSubmissions: (identity, submissions) => {
+  appendSubmissions: (identity, candidates) => {
+    const submissions = candidates.filter((item) => item.restorableAttachments.length > 0 || item.text.trim().length > 0);
     if (submissions.length === 0) return;
     set((state) => {
       const latest = readSnapshot();

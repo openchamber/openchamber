@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { inspectLocalImage } from '../markdown-image-grants/inspect-image.js';
-import { isString } from '../shared/guards.js';
+import { asNonEmptyString, isString } from '../shared/guards.js';
 import { isOperatorChildSession } from '../session-lineage.js';
 import { OpenChamberControlError, controlErrorFields } from './error.js';
 import type { LocalImageInspection } from '../markdown-image-grants/inspect-image.js';
@@ -15,6 +15,7 @@ export interface PageAnswerInput {
   sessionId?: unknown;
   callId?: unknown;
   notDrawn?: unknown;
+  drawn?: unknown;
   declined?: unknown;
   summary?: unknown;
   data?: unknown;
@@ -45,6 +46,7 @@ export interface PageAnswersOptions {
 export interface RenderPageContext extends ActionContext {
   sessionId?: string | null;
   callId?: string | null;
+  onAccepted?: (() => void) | undefined;
 }
 export interface RenderPageDependencies {
   isEnabled: () => Promise<boolean>;
@@ -60,6 +62,8 @@ export const RENDER_PAGE_MAX_HTML_LENGTH = 200_000;
 export const RENDER_PAGE_MAX_TITLE_LENGTH = 120;
 const RENDER_PAGE_MAX_SUMMARY_LENGTH = 500;
 const RENDER_PAGE_MAX_ANSWER_DATA_LENGTH = 16_000;
+const RENDER_PAGE_DRAW_ACK_TIMEOUT_MS = 3_000;
+type DrawAck = { result: 'drawn' } | { result: 'not-drawn'; errors: string[] } | { result: 'unconfirmed' };
 
 const LOCAL_IMAGE_RE = /(["'`])((?:file:\/\/|\/(?!\/)|[A-Za-z]:[\\/])(?:(?!\1)[^<>\n])*?\.(?:png|jpe?g|gif|webp))\1|url\(\s*((?:file:\/\/|\/(?!\/)|[A-Za-z]:[\\/])[^"'`<>()\s]*?\.(?:png|jpe?g|gif|webp))\s*\)/gi;
 export const RENDER_PAGE_IMAGE_BUDGET_BYTES = 25 * 1024 * 1024;
@@ -159,6 +163,8 @@ export const RENDER_PAGE_CONNECTION_LOST_NOTE = "The connection to OpenChamber w
 
 const UI_NOT_DRAWN_NOTE = "The chat could not draw this ui, so the user saw its source instead of fields. Fix the program from the errors below and call again.";
 
+const DRAW_UNCONFIRMED_NOTE = "Accepted, and the page stays in the chat, but no open chat confirmed that it could draw it: the user may not have this session open right now. Don't send the page again just for this, and don't assume the user has seen it.";
+
 const PAGE_SCRIPT_FAILED_NOTE = "The page's script threw before the page showed anything to answer with, so the user saw an empty page. Fix the script from the errors below and call again.";
 
 const DECLINED_NOTE = "The user declined to answer on the page. Don't choose for them and don't ask the same question again. Stop here: say in one short line that you left it, and wait for their next message.";
@@ -208,6 +214,7 @@ export const readPageAnswer = (input: PageAnswerInput = {}): ReadPageAnswerResul
 
 export const createPageAnswers = ({ onWaitChange = () => {} }: PageAnswersOptions = {}) => {
   const waiting = new Map<string, (answer: PageAnswer) => void>();
+  const ackWaiting = new Map<string, (ack: DrawAck) => void>();
 
   const announce = (change: PageWaitChange) => {
     try {
@@ -241,10 +248,41 @@ export const createPageAnswers = ({ onWaitChange = () => {} }: PageAnswersOption
     announce({ type: 'waiting', sessionId, callId, title, directory: directory || null });
   });
 
+  const waitForDrawAck = ({ sessionId, callId, signal, onAccepted }: { sessionId: string; callId: string; signal?: AbortSignal | undefined; onAccepted?: (() => void) | undefined }) => new Promise<DrawAck>((resolve) => {
+    const key = pageKey(sessionId, callId);
+    if (signal?.aborted || ackWaiting.has(key)) {
+      resolve({ result: 'unconfirmed' });
+      return;
+    }
+    const giveUp = () => settle({ result: 'unconfirmed' });
+    const timer = setTimeout(giveUp, RENDER_PAGE_DRAW_ACK_TIMEOUT_MS);
+    timer.unref();
+    const settle = (ack: DrawAck) => {
+      ackWaiting.delete(key);
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', giveUp);
+      resolve(ack);
+    };
+    ackWaiting.set(key, settle);
+    signal?.addEventListener('abort', giveUp, { once: true });
+    onAccepted?.();
+  });
+
   const answer = (input: PageAnswerInput = {}) => {
+    if (input.drawn === true) {
+      const settleAck = ackWaiting.get(pageKey(asNonEmptyString(input.sessionId) ?? '', asNonEmptyString(input.callId) ?? ''));
+      settleAck?.({ result: 'drawn' });
+      return { drawn: settleAck !== undefined };
+    }
     const { sessionId, callId, answer: given } = readPageAnswer(input);
-    const resolve = waiting.get(pageKey(sessionId, callId));
+    const key = pageKey(sessionId, callId);
+    const resolve = waiting.get(key);
     if (!resolve) {
+      const resolveAck = ackWaiting.get(key);
+      if (resolveAck && given.reason === 'ui-not-drawn') {
+        resolveAck({ result: 'not-drawn', errors: given.errors });
+        return { answered: false };
+      }
       throw new OpenChamberControlError('This page is no longer waiting for an answer', 404);
     }
     resolve(given);
@@ -257,9 +295,15 @@ export const createPageAnswers = ({ onWaitChange = () => {} }: PageAnswersOption
       waiting.delete(key);
       announce({ type: 'settled', sessionId, callId: key.slice(pageKey(sessionId, '').length) });
     }
+    for (const key of ackWaiting.keys()) {
+      if (!key.startsWith(pageKey(sessionId, ''))) continue;
+      ackWaiting.get(key)?.({ result: 'unconfirmed' });
+    }
   };
 
-  return { wait, answer, release };
+  const isWaiting = (sessionId: string, callId: string) => waiting.has(pageKey(sessionId, callId));
+
+  return { wait, answer, release, waitForDrawAck, isWaiting };
 };
 
 const OPERATOR_CHILD_REFUSAL = 'The user does not interact with this session. Show the page without awaitAnswer or answerLater. Ask your parent agent in plain text in a needs-decision report and end your turn. With result delivery active, the report can wake the parent so it can reply with a follow-up message.';
@@ -272,7 +316,7 @@ const isOperatorChild = async (readSession: NonNullable<RenderPageDependencies['
   }
 };
 
-export const createRenderPageAction = ({ isEnabled, pageAnswers, hasUnreadChat, readSession = async () => null, laterPages = null, sharePages = null }: RenderPageDependencies) => async (input: ControlInput, { sessionId, callId, directory, signal }: RenderPageContext = {}) => {
+export const createRenderPageAction = ({ isEnabled, pageAnswers, hasUnreadChat, readSession = async () => null, laterPages = null, sharePages = null }: RenderPageDependencies) => async (input: ControlInput, { sessionId, callId, directory, signal, onAccepted }: RenderPageContext = {}) => {
   if (!await isEnabled()) {
     throw new OpenChamberControlError('The render tool is turned off in OpenChamber settings', 403);
   }
@@ -344,6 +388,13 @@ export const createRenderPageAction = ({ isEnabled, pageAnswers, hasUnreadChat, 
     return withHidden({ shown: true, title, answerLater: true }, LATER_NOTE);
   }
   if (input.awaitAnswer !== true) {
+    if (field === 'ui') {
+      const ack = sessionId && callId ? await pageAnswers.waitForDrawAck({ sessionId, callId, signal, onAccepted }) : { result: 'unconfirmed' as const };
+      if (ack.result === 'not-drawn') {
+        return { title, answer: { answered: false, reason: 'ui-not-drawn' }, note: [UI_NOT_DRAWN_NOTE, ...ack.errors].join('\n') };
+      }
+      if (ack.result === 'unconfirmed') return { drawn: 'unconfirmed', title, note: DRAW_UNCONFIRMED_NOTE };
+    }
     return withHidden({ shown: true, title }, SHOWN_NOTE);
   }
   if (!sessionId || !callId) {

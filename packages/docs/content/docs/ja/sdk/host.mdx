@@ -31,7 +31,7 @@ const host = connectHost();
 | `surface` | レールは `panel`、添付ウィンドウは `dialog`、全画面は `page`、Work Status パネルは `status`、Files のファイルエディターは `file`、チャットの UI ブロック内は `block` |
 | `item` | この画面が何のために開かれたか、または `null`。ユーザーがクリックした添付済みの項目(`attach` に渡したのと同じフィールド、`data` を含む)、または宣言したアクションから来たメッセージ(`kind: "message"`)かセッション(`kind: "session"`)。`contributes.links` で受け持つリンクからは `kind: "link"`、あなたのツールカードの開くボタンからは `kind: "tool"` になります。[アクション](/ja/sdk/#アクションコマンドバッジ) を参照。 |
 | `connection` | あなたの連携の `{ connected, account }` |
-| `settings` | `integration.settings` で宣言した入力欄の値 |
+| `settings` | 公開フィールド： `contributes.settings`, `integration.settings` |
 | `device` | `{ formFactor, pointer, insets, keyboard }`: `phone`、`tablet`、`desktop`、`coarse` か `fine`、px 単位の安全領域、画面キーボードが覆う px。回転やキーボードなどで変わると再送されます。古いホストでは含まれません。[スマートフォンでは](/ja/sdk/#スマートフォンでは)を参照してください。 |
 
 アクセストークンはここにも `request` の結果にも決して現れません。
@@ -39,6 +39,8 @@ const host = connectHost();
 `ready.session` と `onSession` には、オプションの `context` と `tokens` も含まれます。`context: { tokens, limit } | null` は直近のアシスタントのステップ後のコンテキスト使用量で、モデルの上限が不明な場合は `limit` が `null` です。圧縮後は次の計測まで `context` が `null` になります。`tokens: { prompt, output, reasoning, cacheRead, cacheWrite, cacheHitPercent } | null` はセッション全体の累積トークン数です。`prompt` にはキャッシュされていない入力に加え、キャッシュの読み書きが含まれます。プロンプトトークンがない場合、`cacheHitPercent` は `null` です。未計測時はどちらも `null` で、古いホストではフィールドが省略されます。変更は `onSession` で通知されます。
 
 `onDirectory`、`onSession`、`onSessionLifecycle`、`onConnection`、`onSettings`、`onItem` は、遅れて購読しても最新の値を再送し、その後は変化のたびに発火し続けます。
+
+`contributes.settings` を宣言すると、連携なしで「設定 → 拡張機能」にオプションを表示できます。各セクションに `title` と `fields`、各フィールドに `id`、`label`、`type` を指定します。型は `text`、`boolean`、固定の `options` を持つ `select` です。`onSettings` は文字列を返します。`secret: true` のテキストを読めるのはサービスだけです。
 
 `theme.tokens` には `primaryText`、`successText`、`warningText`、`errorText`、`infoText` が含まれます。これらは必須フィールドで、ホストが計算した文字色を持ちます。ニュートラルな背景や UI キットの淡い色付きコントロール用で、濃い単色の塗りつぶし用ではありません。`applyHostReady` はスナップショットごとにこれらを適用します。CSS 変数については [UI キット](/ja/sdk/ui/)を参照してください。
 
@@ -211,6 +213,20 @@ if (projectId) {
 
 OpenCode は、ディレクトリごとに直近 25 件の終了したコマンドの出力を保持します。停止したコマンドの出力はすぐに失われます。OpenChamber が一度も見ていないシェルや、OpenCode がもう持っていない出力を読むと `NOT_FOUND` です。実行中でないシェルを停止しようとした場合も同じです。`shells` 権限が承認されていなければ `NOT_GRANTED` です。
 
+## ワークフローの実行
+
+`contributes.capabilities` に `workflows` を宣言し、ユーザーの承認を得ます。接続先のサーバーが認識しているセッションの ID を使います。例は `ready.session.id` です。ペアリング先のマシンの拡張機能には `UNSUPPORTED` が返ります。
+
+| メソッド | 結果 |
+| --- | --- |
+| `listWorkflowRuns(sessionId, options?)` | そのセッションの実行を最新の状態で 1 ページ分読み取ります。既定では新しいものから 100 件です。次のページを読むには `runsOffset: 100` を渡します。子セッションの実行は別に取得します。 |
+| `onWorkflowRuns(sessionId, listener)` | 最初のページとその変更を通知します。購読解除用の関数を受け取るには await します。 |
+| `openWorkflowRun(sessionId, runId)` | 表示中のプロジェクトの一覧にある実行を、チャットを切り替えずに開きます。スマートフォンではワークフロータブを開きます。Electron の Mini Chat では `UNSUPPORTED` を返します。 |
+
+`runsTotal` はページ分割前の実行の総数です。`complete` が `true` になるのは、スナップショットの準備が完了し、保持されているすべての実行とそのフェーズ、エージェントが含まれ、短縮されたフェーズのタイトルがない場合だけです。実行ごとに最大 100 フェーズと 100 エージェントが含まれます。省かれたエージェントがあるかどうかは、`agentsTotal` と `agents.length` を比べて確認します。名前、説明、フェーズのタイトルはエージェントが記述し、上限はそれぞれ 64、500、120 文字です。現在のフェーズと各エージェントのフェーズにも同じ上限が適用されます。各エージェントには `index`（0 始まり）、`phase`、`state`、`sessionId`、`startedAt`、`endedAt` が含まれます。エージェントのキーやラベル、スクリプト、プロンプト、ログ、結果、回答は公開されません。
+
+スナップショットの状態は `loading`、`ready`、`error`、`unavailable` のいずれかです。`error` では以前の実行が残ります。`unavailable` のスナップショットは空です。セッションがなくなると、最後に `unavailable` のスナップショットを通知して購読が終了します。状態、フィールド、エラーコードは[ワークフローの実行のリファレンス](https://github.com/openchamber/openchamber/blob/main/packages/sdk/WORKFLOW_RUNS.md)を参照してください。
+
 ## プロジェクトナレッジ
 
 `contributes.capabilities` に `knowledge` を宣言します。承認ダイアログには「追加したすべてのプロジェクトのプロジェクトナレッジで、個人用の計画を含む計画や ToDo を確認し、計画を開けます。メモとエージェントのメモリは非公開のままです。内容は変更できません。」と表示されます。`listProjects()` から取得した `projectId` を使ってください。絶対ファイルパスと Chats のナレッジのルートも非公開のままです。
@@ -368,7 +384,7 @@ await host.emit('deploy-finished', { id: 42 });
 
 `setInstructions` には `contributes.instructions` が必要で、エージェントが読む内容に、1 つのフォルダー単位で、または `null` を渡してすべての場所に追加します。
 
-`emit` は `host.onServiceEvent` を通じて開いているフレームに届くので、パネルはポーリングをやめられます。再送はないため、あとから開いたフレームは最初に現在の状態を読み取ります。`readSettings` はインテグレーションの設定を `secret` フィールドも含めてサービスに渡し、`needsConfiguration` は拡張機能のカードにメッセージを表示します。
+`emit` は `host.onServiceEvent` を通じて開いているフレームに届くので、パネルはポーリングをやめられます。再送はないため、あとから開いたフレームは最初に現在の状態を読み取ります。`readSettings` は拡張機能とインテグレーションの設定を `secret` フィールドも含めてサービスに渡し、`needsConfiguration` は拡張機能のカードにメッセージを表示します。
 
 ## 誰からも呼ばれなくても動かす
 

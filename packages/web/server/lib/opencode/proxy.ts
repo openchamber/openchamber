@@ -348,7 +348,7 @@ export const sanitizeSessionListItem = <Session>(session: Session) => {
   return sanitized;
 };
 
-const sanitizeSessionListPayload = <Payload>(payload: Payload) => {
+export const sanitizeSessionListPayload = <Payload>(payload: Payload) => {
   if (Array.isArray(payload)) {
     return payload.map((session) => sanitizeSessionListItem(session));
   }

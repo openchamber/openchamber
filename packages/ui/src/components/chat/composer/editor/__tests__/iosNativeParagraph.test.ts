@@ -129,24 +129,22 @@ describe('iOS keyboard native paragraphs (#5746)', () => {
         expect(view.state.doc.toString()).toBe(EXPECTED);
     });
 
-    test('keeps a pending paragraph when the editor is focused before the frame', () => {
-        const second = nativeParagraph(view.contentDOM);
-        nativeText(second, 'second');
-        view.focus();
+    test('keeps a pending paragraph and later dictation when the editor is focused before the frame', async () => {
+        await writeParagraphs(() => view.focus());
         runFrame();
         deliverMutations();
 
-        expect(view.state.doc.toString()).toBe('cleaned first\nsecond');
+        expect(view.state.doc.toString()).toBe(EXPECTED);
     });
 
-    test('keeps a pending paragraph when the layout is read before the frame', () => {
-        const second = nativeParagraph(view.contentDOM);
-        nativeText(second, 'second');
-        view.requestMeasure();
-        view.coordsAtPos(0);
+    test('keeps a pending paragraph and later dictation when the layout is read before the frame', async () => {
+        await writeParagraphs(() => {
+            view.requestMeasure();
+            view.coordsAtPos(0);
+        });
         runFrame();
         deliverMutations();
 
-        expect(view.state.doc.toString()).toBe('cleaned first\nsecond');
+        expect(view.state.doc.toString()).toBe(EXPECTED);
     });
 });

@@ -62,6 +62,9 @@ height estimates.
   live parts, the error and the footer belong to it. A notice or report row
   after the last group does not end it (`liveSegmentOf`): the group keeps its
   live rows until the next group or the answer replaces them.
+- A preview step carries its group key so the engine can match outgoing
+  steps to a group that still shows a preview. Once calls overflow, the
+  incoming steps and their parts replace the outgoing calls in one frame.
 - The running group has three views (`groupView`): the preview of its latest 7
   rows (the default, header open), every row, and closed. When the preview
   leaves rows out, a muted control at the end of the group's header line
@@ -120,6 +123,8 @@ height estimates.
   wake rows.
 - A line is unread when its answer finished after `readVisitBaseline`, the view
   watermark from before this visit; the visit's own views do not move it.
+  A tool step's completion time never counts as an answer, even when a new
+  prompt starts another turn while the agent is still working.
   The watermark outlives a remount of the list: leaving ends the visit a task
   later (`endSessionVisitSoon`), and a list that mounts again for the same
   session before that keeps it (`beginSessionVisit`). Ended at once, a session
@@ -133,7 +138,8 @@ height estimates.
   A session result or workflow report the agent picks up while it works is a
   row inside that turn's work (`../attachSyntheticContext.ts`), so the turn
   folds once, at its answer, with the report rows among the folded items. A
-  subagent run report stays with its call.
+  subagent report stays with its launch until the first explicit follow-up.
+  Later reports follow the session result rule.
 - Text is drawn only in the row of the message that wrote it, text holding a
   UI block included, so a message's quote roots are that message's own rows.
   A quote root's stream leaves out the quote roots nested in it
@@ -165,6 +171,13 @@ height estimates.
   supply sticky headers; notice-opened turns have no prompt to pin.
 
 ## Decisions
+
+### Why reasoning starts at the first visible character
+
+A provider can open and close a reasoning part without sending any text.
+The message bodies, row estimates and group preview all skip invisible
+reasoning before splitting a message into rows. Otherwise an empty trace
+briefly lifts the transcript and pushes a real call out of a full preview.
 
 ### Why turn details are lazy and not eager
 
@@ -335,14 +348,15 @@ how many steps it took, so a line is never empty.
 A live group or turn line changes with every call ("Ran 1 command" to "Ran 2
 commands · Explored codebase", "Working…" to "Worked · …"), and swapping the
 text made the line flicker and the control after it jump. The maintainer's
-decision is that the label moves the way a counter does. The views describe
+decision is that clauses come and go smoothly but a number changes at once:
+the digits used to roll in masked wheels with a gliding width, written about
+44 frames a second for a value that changes once per call, and the maintainer
+never asked for counters to move. The views describe
 the label as clauses built from the summary's tokens (`ActivityPhrase`: its
 i18n key and count), not from the English text, and `diffFoldLabel`
 (`engine/native/rows/foldLabel.ts`) compares two updates: a count whose
-template keeps its text before the number rolls the digits that changed, each
-in its own masked wheel, and dissolves only the changed end of a plural (the
-whole word in scripts whose letters join, where a split would break the
-shaping); a translation that moves the number (`Виконано 1 команду` to
+template keeps its text before the number is the same clause and is swapped
+in place with no motion; a translation that moves the number (`Виконано 1 команду` to
 `Виконано команд: 2`) is a change of words. A new clause is revealed toward the
 line's end behind a 16 px feather with its separator, a clause that leaves
 fades and closes, and new words at the head of the label cross-fade the whole

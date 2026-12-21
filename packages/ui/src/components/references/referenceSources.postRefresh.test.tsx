@@ -163,3 +163,45 @@ describe('a tracker comment and the detail read it starts', () => {
         expect(shownComments()).toContain('Fixed in the next build');
     });
 });
+
+test('a disconnect during a refresh retires both the shown detail and the refresh', async () => {
+    const [{ readTrackerItemDetail, useTrackerItemDetail }, { useTrackerAuthStore }, { RuntimeAPIContext }, { createWebAPIs }] = await Promise.all([
+        import('./referenceSources'),
+        import('@/stores/useTrackerAuthStore'),
+        import('@/contexts/runtimeAPIContext'),
+        import('../../../../web/src/api'),
+    ]);
+    const account = { id: 'ws-1', name: 'Acme', current: true };
+    const connect = () => useTrackerAuthStore.getState().setStatus('linear', { connected: true, account, accounts: [account] });
+    const answers: Array<(title: string) => void> = [];
+    const trackers: TrackerAPI = {
+        ...createWebAPIs().trackers!,
+        get: (_provider, itemId) => new Promise((resolve) => {
+            answers.push((title) => resolve({ connected: true, item: { ...item([], itemId), title } }));
+        }),
+    };
+    const apis = { ...createWebAPIs(), trackers };
+    let refresh: () => Promise<void> = async () => undefined;
+    function Probe() {
+        refresh = useTrackerItemDetail({ provider: 'linear', id: 'retired', identifier: 'ENG-12' }, true).refresh;
+        return null;
+    }
+
+    connect();
+    await act(async () => root.render(<RuntimeAPIContext.Provider value={apis}><Probe /></RuntimeAPIContext.Provider>));
+    await act(async () => answers[0]('warm'));
+    let refreshing: Promise<void> = Promise.resolve();
+    await act(async () => { refreshing = refresh(); });
+    expect(answers).toHaveLength(2);
+    await act(async () => root.render(null));
+
+    useTrackerAuthStore.getState().setStatus('linear', { connected: false });
+    connect();
+    const again = readTrackerItemDetail(trackers, 'linear', 'retired');
+    expect(answers).toHaveLength(3);
+    answers[2]('after reconnect');
+    expect((await again).title).toBe('after reconnect');
+    answers[1]('refresh from before');
+    await refreshing;
+    expect((await readTrackerItemDetail(trackers, 'linear', 'retired')).title).toBe('after reconnect');
+});

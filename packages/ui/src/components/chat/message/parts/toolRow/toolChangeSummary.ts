@@ -1,6 +1,17 @@
 import type { Metadata } from '@/lib/opencode/model';
+import { readDiffLines } from '../diffLines';
 import { getPatchText } from '../toolDiffUtils';
 import { toolFileDiffs } from '@/lib/opencode/tools';
+
+const countVisibleChanges = (diffText: string) => {
+    let added = 0;
+    let removed = 0;
+    for (const { kind } of readDiffLines(diffText)) {
+        if (kind === 'added') added++;
+        if (kind === 'removed') removed++;
+    }
+    return { added, removed };
+};
 
 export const parseDiffStats = (metadata?: Metadata): { added: number; removed: number } | null => {
     const files = toolFileDiffs(metadata);
@@ -19,21 +30,7 @@ export const parseDiffStats = (metadata?: Metadata): { added: number; removed: n
         ?? getPatchText(metadata?.diff);
     if (!diffText) return null;
 
-    let added = 0;
-    let removed = 0;
-    let lineStart = 0;
-
-    for (let index = 0; index <= diffText.length; index += 1) {
-        if (index < diffText.length && diffText.charCodeAt(index) !== 10) {
-            continue;
-        }
-
-        const line = diffText.slice(lineStart, index);
-        if (line.startsWith('+') && !line.startsWith('+++')) added++;
-        if (line.startsWith('-') && !line.startsWith('---')) removed++;
-        lineStart = index + 1;
-    }
-
+    const { added, removed } = countVisibleChanges(diffText);
     if (added === 0 && removed === 0) return null;
     return { added, removed };
 };

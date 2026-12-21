@@ -1,11 +1,14 @@
 import React, { useRef, useCallback } from "react"
 import type { StoreApi } from "zustand"
 import type { Message, Part } from "@/lib/opencode/model"
+import { isSubagentTool, subagentSessionId } from "@/lib/opencode/tools"
+import { subagentFollowUpID } from "@/lib/opencode/subagent-run"
 import { isVSCodeRuntime } from "@/lib/desktop"
 import { isMobileSurfaceRuntime } from "@/lib/runtimeSurface"
 import { subscribeDirectorySessionMessages, type DirectoryStore } from "./child-store"
 import { countSyncPerformance } from "./performance-diagnostics"
 import { Binary } from "./binary"
+import { isPartAppend } from "./part-appends"
 import { messagesBefore } from "./message-ordering"
 import type { State } from "./types"
 import { EMPTY_PARTS, EMPTY_MESSAGES } from "./sync-empty-values"
@@ -125,25 +128,23 @@ export function dropCachedSessionMessageRecordsSnapshots(
 type TaskToolPart = Extract<Part, { type: "tool" }>
 
 const isTaskToolPart = (part: Part | undefined): part is TaskToolPart => (
-  part?.type === "tool" && part.tool?.trim().toLowerCase() === "task"
+  part?.type === "tool" && (isSubagentTool(part.tool) || part.tool?.trim().toLowerCase() === "task")
 )
 
-const readTaskSessionId = (part: Part | undefined): string | undefined => {
-  if (!isTaskToolPart(part)) return undefined
-  const metadata = (part.state as { metadata?: unknown } | undefined)?.metadata
-  if (!metadata || typeof metadata !== "object") return undefined
-  const record = metadata as { sessionId?: unknown; sessionID?: unknown }
-  const value = typeof record.sessionId === "string" ? record.sessionId : record.sessionID
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined
-}
+const readTaskSessionId = (part: TaskToolPart) => part.state.status === "pending" ? undefined : subagentSessionId(part.state.metadata)
+
+const followUpTarget = (part: TaskToolPart) => part.state.status === "pending" || part.state.status === "error" ? undefined : subagentFollowUpID(part)
 
 const hasTaskSessionIdentityChange = (previous: Part[], current: Part[] | undefined): boolean => {
+  if (previous === current || (current && isPartAppend(previous, current))) return false
   let previousTaskCount = 0
   for (const part of previous) {
     if (!isTaskToolPart(part)) continue
     previousTaskCount += 1
-    const currentPart = current?.find((candidate) => candidate.id === part.id && isTaskToolPart(candidate))
-    if (!currentPart || readTaskSessionId(part) !== readTaskSessionId(currentPart)) return true
+    const currentPart = current?.find((candidate) => candidate.id === part.id)
+    if (currentPart === part) continue
+    if (!isTaskToolPart(currentPart) || readTaskSessionId(part) !== readTaskSessionId(currentPart)
+      || followUpTarget(part) !== followUpTarget(currentPart)) return true
   }
 
   let currentTaskCount = 0

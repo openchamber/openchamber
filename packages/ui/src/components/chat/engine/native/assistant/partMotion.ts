@@ -2,88 +2,137 @@ import { GROW_DURATION_S, HeightMotion, prefersReducedMotion } from '../../heigh
 
 type View = { node: ChildNode; dispose(): void };
 
-type Moving<V> = { motion: HeightMotion | null; view: V | null; key: string | null };
+type Region = {
+    readonly nodes: HTMLElement[];
+    readonly element: HTMLElement;
+    motion: HeightMotion | null;
+};
 
 const movable = (node: ChildNode): node is HTMLElement => node instanceof HTMLElement && !node.hasAttribute('data-oc-island');
+
+const adjacentRuns = (nodes: readonly HTMLElement[]): HTMLElement[][] => {
+    const runs: HTMLElement[][] = [];
+    let current: HTMLElement[] = [];
+    for (const node of nodes) {
+        if (!node.isConnected) continue;
+        const previous = current[current.length - 1];
+        if (previous && previous.parentNode === node.parentNode && previous.nextSibling === node) {
+            current.push(node);
+        } else {
+            if (current.length > 0) runs.push(current);
+            current = [node];
+        }
+    }
+    if (current.length > 0) runs.push(current);
+    return runs;
+};
 
 export const createPartMotions = <V extends View>() => {
     let shown = false;
     let arrived: HTMLElement[] = [];
-    const moving = new Map<HTMLElement, Moving<V>>();
-    const leaving = new Map<string, HTMLElement>();
+    const regionOf = new Map<HTMLElement, Region>();
+    const regionByBox = new Map<HTMLElement, Region>();
     const allowed = (node: ChildNode): node is HTMLElement => shown && movable(node) && !prefersReducedMotion();
 
-    const track = (element: HTMLElement, open: boolean): Moving<V> => {
-        const record: Moving<V> = { motion: null, view: null, key: null };
-        record.motion = new HeightMotion({
-            element,
-            from: open ? 0 : null,
-            open,
+    const unwrap = (region: Region): void => {
+        for (const node of region.nodes) regionOf.delete(node);
+        regionByBox.delete(region.element);
+        const parent = region.element.parentNode;
+        if (parent) {
+            const kept = region.nodes.filter((node) => node.parentNode === region.element);
+            if (kept.length > 0) region.element.replaceWith(...kept);
+            else region.element.remove();
+        }
+    };
+
+    const finishRegion = (region: Region): void => {
+        if (region.motion) region.motion.finish();
+        else unwrap(region);
+    };
+
+    const grow = (run: readonly HTMLElement[]): void => {
+        const first = run[0];
+        if (first.parentElement?.closest('[data-height-motion]')) return;
+        const previous = first.previousSibling;
+        const existing = previous instanceof HTMLElement ? regionByBox.get(previous) : undefined;
+        if (existing?.motion?.open) {
+            existing.element.append(...run);
+            existing.nodes.push(...run);
+            for (const node of run) regionOf.set(node, existing);
+            return;
+        }
+        const box = first.ownerDocument.createElement('div');
+        box.className = 'flow-root';
+        box.setAttribute('data-part-motion', '');
+        first.before(box);
+        box.append(...run);
+        const region: Region = { nodes: [...run], element: box, motion: null };
+        for (const node of run) regionOf.set(node, region);
+        regionByBox.set(box, region);
+        region.motion = new HeightMotion({
+            element: box,
+            from: 0,
+            open: true,
             durationS: GROW_DURATION_S,
             fold: false,
-            natural: () => element.scrollHeight,
-            viewport: () => element.closest('[data-transcript]')?.getBoundingClientRect() ?? null,
-            onRest: (opened) => {
-                moving.delete(element);
-                if (opened) return;
-                if (record.key !== null && leaving.get(record.key) === element) leaving.delete(record.key);
-                record.view?.dispose();
-                element.remove();
+            natural: () => box.scrollHeight,
+            viewport: () => box.closest('[data-transcript]')?.getBoundingClientRect() ?? null,
+            onRest: () => {
+                region.motion = null;
+                unwrap(region);
             },
         });
-        moving.set(element, record);
-        return record;
     };
 
     return {
         enter(node: ChildNode): void {
             if (allowed(node)) arrived.push(node);
         },
-        revive(key: string): V | undefined {
-            const element = leaving.get(key);
-            const record = element ? moving.get(element) : undefined;
-            if (!record?.view) return undefined;
-            leaving.delete(key);
-            const { view } = record;
-            record.view = null;
-            record.key = null;
-            record.motion?.show();
-            return view;
+        arrange(nodes: readonly ChildNode[]): readonly ChildNode[] {
+            if (regionByBox.size === 0) return nodes;
+            const arranged: ChildNode[] = [];
+            let index = 0;
+            while (index < nodes.length) {
+                const node = nodes[index];
+                const region = node instanceof HTMLElement ? regionOf.get(node) : undefined;
+                if (!region) {
+                    arranged.push(node);
+                    index += 1;
+                    continue;
+                }
+                const intact = region.nodes.every((member, offset) => nodes[index + offset] === member);
+                if (intact) {
+                    arranged.push(region.element);
+                    index += region.nodes.length;
+                } else {
+                    finishRegion(region);
+                    arranged.push(node);
+                    index += 1;
+                }
+            }
+            return arranged;
         },
-        leave(key: string, view: V): void {
+        leave(view: V): void {
             const node = view.node;
-            if (!allowed(node)) {
-                if (node instanceof HTMLElement) moving.get(node)?.motion?.finish();
-                view.dispose();
-                node.remove();
-                return;
+            if (node instanceof HTMLElement) {
+                const region = regionOf.get(node);
+                if (region) finishRegion(region);
             }
-            const record = moving.get(node) ?? track(node, false);
-            record.view = view;
-            record.key = key;
-            leaving.set(key, node);
-            record.motion?.hide();
+            view.dispose();
+            node.remove();
         },
-        keepPlace(parent: Node, wanted: readonly ChildNode[]): ChildNode[] {
-            const placed = [...wanted];
-            if (leaving.size === 0) return placed;
-            const kept = new Set<ChildNode>(wanted);
-            const left = new Set<ChildNode>(leaving.values());
-            for (const node of [...parent.childNodes].filter((child) => left.has(child))) {
-                let next = node.nextSibling;
-                while (next && !kept.has(next)) next = next.nextSibling;
-                placed.splice(next ? placed.indexOf(next) : placed.length, 0, node);
-                kept.add(node);
+        settle(rollingPreview = false): void {
+            if (rollingPreview) {
+                for (const region of new Set(regionOf.values())) finishRegion(region);
+            } else {
+                const fresh = arrived.filter((node) => !regionOf.has(node));
+                for (const run of adjacentRuns(fresh)) grow(run);
             }
-            return placed;
-        },
-        settle(): void {
-            for (const node of arrived) track(node, true);
             arrived = [];
             shown = true;
         },
         dispose(): void {
-            for (const record of [...moving.values()]) record.motion?.finish();
+            for (const region of new Set(regionOf.values())) finishRegion(region);
         },
     };
 };

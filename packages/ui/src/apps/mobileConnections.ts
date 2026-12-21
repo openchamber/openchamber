@@ -6,8 +6,6 @@ import { z } from 'zod';
 import type { AccountMachine, MachineConnectOutcome, MachineGrant } from '@/lib/account/machines';
 import { accountRelayWake, type RelayWake } from '@/lib/account/relayWake';
 import { useI18n } from '@/lib/i18n';
-import { delay } from '@/lib/timing/delay';
-import { withDeadline } from '@/lib/timing/withDeadline';
 import type { PairingConnectionPayload, PairingEndpointCandidate } from '@/lib/connectionPayload';
 import { isCapacitorApp } from '@/lib/platform';
 import { adoptRelayTunnel, getActiveRelayDescriptor, getActiveRelayTunnel, isRelayModeActive } from '@/lib/relay/runtime-tunnel';
@@ -22,6 +20,7 @@ import { accountMachineCandidates } from './mobileAccountMachines';
 import { readLastTransports, writeLastTransport } from './mobileLastTransport';
 import { redeemClientToken, type ClientTokenRedeemBody } from './mobileClientTokenRedeem';
 import { KEYCHAIN_ACCESS_WHEN_UNLOCKED, MOBILE_SECURE_STORAGE_PREFIX, deleteSecureHeaders, deleteSecureToken, logStorage, nativeSecure, readSecureToken, withTimeout, writeSecureToken } from './mobileSecureStorage';
+import { readSessionStatus, untilAccessReady } from './mobileSessionAnswer';
 import { fetchThroughRelayOnce, fetchThroughRelayWithRetry } from './mobileRelayFetch';
 import { mobileHeadersForUrl, mobileRequestHeadersSchema, type MobileRequestHeaders } from './mobileRequestHeaders';
 import { isAutoConnectSuppressed, resumeAutoConnect, suppressAutoConnect } from './mobileAutoConnectGate';
@@ -127,12 +126,6 @@ type MobileConnectInput = {
   relay?: MobileRelayConfig;
   relayGrant?: string;
   requestHeaders?: Record<string, string>;
-};
-
-type MobileSessionStatus = {
-  authenticated?: boolean;
-  disabled?: boolean;
-  scope?: string;
 };
 
 const accountGrantFailureOutcome = (httpStatus: number | null): MachineConnectOutcome =>
@@ -251,19 +244,6 @@ const parseRelayConfig = (value: unknown): MobileRelayConfig | null => {
 };
 
 
-const readSessionStatus = async (response: { json: () => Promise<unknown> } | null): Promise<MobileSessionStatus | null> => {
-  if (!response) return null;
-  const payload = await response.json().catch(() => null);
-  if (!payload || typeof payload !== 'object') return null;
-  const record = payload as Record<string, unknown>;
-  return {
-    authenticated: typeof record.authenticated === 'boolean' ? record.authenticated : undefined,
-    disabled: typeof record.disabled === 'boolean' ? record.disabled : undefined,
-    scope: typeof record.scope === 'string' ? record.scope : undefined,
-  };
-};
-
-
 type RelayProbeOutcome = 'ok' | 'needs-login' | 'auth-failed' | 'unreachable' | 'relay-limit';
 
 type HeldRelayTunnel = { client: ReturnType<typeof createRelayTunnelClient>; owned: boolean };
@@ -275,28 +255,6 @@ const releaseHeldRelayTunnel = (tunnel: HeldRelayTunnel | undefined): void => {
 type RelayProbeResult = {
   outcome: RelayProbeOutcome;
   tunnel?: HeldRelayTunnel;
-};
-
-const ACCESS_READY_BUDGET_MS = 40_000;
-const ACCESS_READY_FAST_BUDGET_MS = 6_000;
-const ACCESS_READY_RETRY_MS = 2_000;
-const ACCESS_READY_BODY_MS = 2_000;
-
-type SessionAnswer = Pick<Response, 'status' | 'json'>;
-
-const accessStillLoading = async (response: SessionAnswer | null): Promise<boolean> => {
-  if (response?.status !== 503) return false;
-  const body = await withDeadline(ACCESS_READY_BODY_MS, response.json(), 'session answer').catch(() => null);
-  return z.object({ code: z.literal('account_access_loading') }).safeParse(body).success;
-};
-
-const untilAccessReady = async <T extends { response: SessionAnswer | null }>(fast: boolean | undefined, attempt: () => Promise<T>): Promise<T> => {
-  const deadline = Date.now() + (fast ? ACCESS_READY_FAST_BUDGET_MS : ACCESS_READY_BUDGET_MS);
-  for (;;) {
-    const result = await attempt();
-    if (Date.now() + ACCESS_READY_RETRY_MS > deadline || !await accessStillLoading(result.response)) return result;
-    await delay(ACCESS_READY_RETRY_MS);
-  }
 };
 
 const relaySessionOutcome = async (session: Response, token: string | undefined): Promise<RelayProbeOutcome> => {
@@ -675,8 +633,8 @@ const probeConnectionCandidates = async (
   const directList = candidates.filter((c): c is Extract<MobileTransportCandidate, { kind: 'direct' }> => c.kind === 'direct');
 
   const probeDirectChain = async (): Promise<ProbeResult> => {
-    const directProbes = directList.map((candidate) => {
-      const url = normalizeConnectionUrl(candidate.url) || candidate.url;
+    const urls = new Set(directList.map(({ url }) => normalizeConnectionUrl(url) || url));
+    const directProbes = Array.from(urls, (url) => {
       const headers = mobileHeadersForUrl(url, options.requestHeaders);
       const redirect: RequestRedirect | undefined = expectedServerId || token || Object.keys(headers).length ? 'error' : undefined;
       const health = directHealth(url, headers, redirect, requestOptions);
@@ -811,6 +769,7 @@ export type AutoConnectOutcome =
   | { status: 'needs-login'; label: string };
 
 let connectionSelectionGeneration = 0;
+let instanceChangeGeneration = 0;
 
 const selectionSuperseded = (generation: number | undefined, allowDuringNotificationSwitch = false): boolean =>
   (generation !== undefined && generation !== connectionSelectionGeneration) || (!allowDuringNotificationSwitch && notificationSwitchCount > 0);
@@ -818,6 +777,7 @@ const selectionSuperseded = (generation: number | undefined, allowDuringNotifica
 export const suppressAutoConnectUntilManualConnect = (): void => {
   suppressAutoConnect();
   connectionSelectionGeneration += 1;
+  instanceChangeGeneration += 1;
 };
 let notificationSwitchCount = 0;
 
@@ -965,6 +925,7 @@ export const switchToSavedAccountInstance = async (instanceId: string): Promise<
 const switchToConnections = async (connections: MobileSavedConnection[], serverId?: string): Promise<SavedInstanceSwitchOutcome> => {
   connectionSelectionGeneration += 1;
   if (connections.some((connection) => secureTokenKeyOf(connection) === getRuntimeKey())) return 'active';
+  instanceChangeGeneration += 1;
   const selectionGeneration = connectionSelectionGeneration;
   notificationSwitchCount += 1;
   try {
@@ -1116,7 +1077,7 @@ const transportMatchesCurrentRuntime = (transport: ChosenTransport): boolean =>
     ? isRelayModeActive()
     : !isRelayModeActive() && isSameConnectionUrl(transport.url, getRuntimeApiBaseUrl());
 
-const findActiveConnection = (requireStorage = false): MobileSavedConnection | null => {
+export const findActiveConnection = (requireStorage = false): MobileSavedConnection | null => {
   const runtimeKey = getRuntimeKey();
   if (!runtimeKey) return null;
   return readConnections(requireStorage).find((connection) => secureTokenKeyOf(connection) === runtimeKey) ?? null;
@@ -1141,22 +1102,23 @@ export const reprobeActiveConnection = async (options?: { fast?: boolean; warm?:
   }
   const selectionGeneration = connectionSelectionGeneration;
   const isCurrentRuntime = captureRuntimeInstance();
-  const superseded = () => !isCurrentRuntime() || selectionGeneration !== connectionSelectionGeneration || notificationSwitchCount > 0;
+  const changeGeneration = instanceChangeGeneration;
+  const instanceChanged = () => !isCurrentRuntime() || changeGeneration !== instanceChangeGeneration;
+  const superseded = () => instanceChanged() || selectionGeneration !== connectionSelectionGeneration;
   const runtimeKey = secureTokenKeyOf(active);
   const token = isCapacitorApp() && active.hasToken ? await readSecureToken(runtimeKey) : active.clientToken;
   if (!token && active.hasToken) {
     logConnect('reprobe:no-token', { hasToken: true });
     return 'unreachable';
   }
-  if (superseded()) return 'unchanged';
+  if (warm ? instanceChanged() : superseded()) return 'unchanged';
   logConnect('reprobe:start', { candidates: active.candidates.map((c) => c.kind), fast, hasToken: Boolean(token) });
-  const currentIndex = active.candidates.findIndex(
-    (candidate) => transportMatchesCurrentRuntime(candidate.kind === 'relay' ? { kind: 'relay', relay: candidate.relay } : { kind: 'direct', url: candidate.url }),
-  );
+  const inUse = (candidate: MobileTransportCandidate | undefined) => candidate !== undefined && transportMatchesCurrentRuntime(candidate.kind === 'relay' ? { kind: 'relay', relay: candidate.relay } : { kind: 'direct', url: candidate.url });
+  const currentIndex = active.candidates.findIndex(inUse);
 
   let requestHeaders: MobileRequestHeaders | undefined;
   try { requestHeaders = await readConnectionHeaders(active); } catch { return 'unreachable'; }
-  if (superseded()) return 'unchanged';
+  if (warm ? instanceChanged() : superseded()) return 'unchanged';
   const beforeRelay = accountRelayWake(active.instanceId);
   const expectedServerId = pushServerIdOf(active);
   const probeCurrent = async () => {
@@ -1164,15 +1126,17 @@ export const reprobeActiveConnection = async (options?: { fast?: boolean; warm?:
     return validateActiveRuntimeSession({ url: getRuntimeApiBaseUrl(), clientToken: token, requestHeaders, expectedServerId }, { fast, warm });
   };
   const currentBeforeRouteChange = warm && currentIndex >= 0 ? await probeCurrent() : null;
-  if (superseded()) return 'unchanged';
+  const routeInUseOutcome = (): ReprobeOutcome =>
+    instanceChanged() || !currentBeforeRouteChange || currentBeforeRouteChange === 'valid' || !inUse(active.candidates[currentIndex]) ? 'unchanged' : currentBeforeRouteChange;
+  if (superseded()) return routeInUseOutcome();
   if (currentBeforeRouteChange === 'needs-login') return currentBeforeRouteChange;
   const probe = (candidates: MobileTransportCandidate[]) => probeConnectionCandidates(candidates, token, { fast, requestHeaders, beforeRelay, expectedServerId });
   const adopt = async (transport: ChosenTransport): Promise<ReprobeOutcome> => {
     let adopted = false;
     try {
-      if (superseded()) return 'unchanged';
+      if (superseded()) return routeInUseOutcome();
       await upsertMobileConnection({ id: active.id, label: active.label, candidates: active.candidates, pushServerId: directServerIdOf(transport) });
-      if (superseded()) return 'unchanged';
+      if (superseded()) return routeInUseOutcome();
       switchToTransport(transport, token ?? null, { runtimeKey, requestHeaders });
       adopted = true;
       return 'switched';
@@ -1245,31 +1209,31 @@ const refreshActiveConnectionCandidates = async (): Promise<CandidateRefreshResu
       return 'skipped';
     }
     const reported = Array.isArray(payload.candidates) ? payload.candidates : [];
-    const lanUrls: string[] = [];
+    const directUrls = new Set<string>();
     for (const entry of reported) {
       if (!entry || typeof entry !== 'object') continue;
       const record = entry as Record<string, unknown>;
       if (record.type !== 'lan' || typeof record.url !== 'string') continue;
       try {
         const url = normalizeConnectionUrl(record.url);
-        if (url && !lanUrls.includes(url)) lanUrls.push(url);
+        if (url) directUrls.add(url);
       } catch {
         // invalid URL → drop
       }
     }
-    if (lanUrls.length === 0) {
+    const lanCount = directUrls.size;
+    if (lanCount === 0) {
       logConnect('candidates:refresh-skip', { reason: 'no-lan-reported' });
       return 'skipped';
     }
-    const preservedHttps = directCandidates(active).filter((candidate) => candidate.url.startsWith('https://'));
-    const next: MobileTransportCandidate[] = [
-      ...lanUrls.map((url): MobileTransportCandidate => ({ kind: 'direct', url })),
-      ...preservedHttps,
-      { kind: 'relay', relay },
-    ];
+    for (const { url } of directCandidates(active)) {
+      if (url.startsWith('https://')) directUrls.add(getConnectionStorageKey(url));
+    }
+    const next = Array.from(directUrls, (url): MobileTransportCandidate => ({ kind: 'direct', url }));
+    next.push({ kind: 'relay', relay });
     const unchanged = JSON.stringify(active.candidates.map(serializeCandidate)) === JSON.stringify(next.map(serializeCandidate));
     if (unchanged) return 'unchanged';
-    logConnect('candidates:refreshed', { lanCount: lanUrls.length });
+    logConnect('candidates:refreshed', { lanCount });
     await upsertMobileConnection({ id: active.id, label: active.label, candidates: next });
     return 'updated';
   } finally {

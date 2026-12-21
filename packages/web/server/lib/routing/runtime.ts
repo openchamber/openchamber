@@ -1,7 +1,7 @@
 import { OpenCode } from '@opencode/client';
 import { z } from 'zod';
 import { AUTO_MODEL_REF, BUILTIN_CATEGORIES, ZEN_JEV_PROMOTION_ACTIVE, isAutoModel } from './defaults.js';
-import { createRoutingStore, parseEffectiveConfig } from './store.js';
+import { createRoutingStore, geminiModelSchema, parseEffectiveConfig } from './store.js';
 import { buildPermissionRequest, buildProbeRequest, buildRoutingRequest, createJevClient, decidePermission, decideRouting, isProbeAnswer } from './jev.js';
 import { jsonObjectSchema, safetyActionFor } from './safety-action.js';
 import type { SafetyAction, ToolCallInput } from './safety-action.js';
@@ -173,16 +173,17 @@ export function createRoutingRuntime({
   const enabledCategories = (config: RoutingConfig) => config.categories.filter((category) => category.enabled);
 
   const resolveAccess = async () => {
-    const [typesafeKey, stored, savedEndpoint, ownGeminiKey] = await Promise.all([
+    const [typesafeKey, stored, savedEndpoint, ownGeminiKey, geminiModel] = await Promise.all([
       store.readToken(),
       store.readClassifierSource(),
       store.readCustomEndpoint(),
       store.readGeminiKey().then(usableGeminiKey),
+      store.readGeminiModel(),
     ]);
     const pinned = readPinnedEndpoint();
     const customEndpoint = pinned ?? savedEndpoint;
     const providerKeys = await readProviderKeys();
-    const keys = { typesafeKey, customEndpoint, ...providerKeys, geminiKey: ownGeminiKey ?? providerKeys.geminiKey ?? null };
+    const keys = { typesafeKey, customEndpoint, ...providerKeys, geminiKey: ownGeminiKey ?? providerKeys.geminiKey ?? null, geminiModel };
     const selected = !enterpriseMode() ? stored : pinned && stored !== 'off' ? 'custom' : 'off';
     const classifier = resolveClassifier({ selected, ...keys, zenPromotionActive });
     const source = classifier.effective;
@@ -192,7 +193,7 @@ export function createRoutingRuntime({
         ? keys.geminiKey ? classifierEndpoint(source, { ...keys, geminiKey: keys.geminiKey }) : null
         : source ? classifierEndpoint(source, keys) : null;
     return {
-      classifier, endpoint, tokenPresent: Boolean(typesafeKey), geminiKeyPresent: Boolean(ownGeminiKey), customEndpoint, pinned: pinned !== null,
+      classifier, endpoint, tokenPresent: Boolean(typesafeKey), geminiKeyPresent: Boolean(ownGeminiKey), geminiModel, customEndpoint, pinned: pinned !== null,
     };
   };
 
@@ -223,6 +224,7 @@ export function createRoutingRuntime({
       jevAvailable,
       tokenPresent: access.tokenPresent,
       geminiKeyPresent: access.geminiKeyPresent,
+      geminiModel: access.geminiModel,
       customEndpoint: describeCustomEndpoint(access.customEndpoint, access.pinned),
       enterpriseMode: enterpriseMode(),
       jevSource: access.classifier.effective === 'typesafe' ? 'typesafe' : 'zen-free',
@@ -297,18 +299,20 @@ export function createRoutingRuntime({
     agentBodySchema.safeParse(await openCodeClient(directory).session.get({ sessionID: sessionId })).data?.agent ?? null
   ));
 
-  const agentForSend = async ({ sessionId, directory, categoryAgent, composerAgent }: SessionScope & { categoryAgent: string | null; composerAgent: string | null }) => {
+  const agentForSend = async ({ sessionId, directory, categoryAgent, composerAgent, checkAgent }: SessionScope & { categoryAgent: string | null; composerAgent: string | null; checkAgent: AutoSelectionInput['checkAgent'] }) => {
+    const sending = async (agent: string | null) => { await checkAgent?.(agent); return agent; };
     const routed = routedAgents.get(sessionId);
-    if (!sessionId || (!categoryAgent && !routed)) return categoryAgent || composerAgent;
+    if (!sessionId || (!categoryAgent && !routed)) return sending(categoryAgent || composerAgent);
     let current;
     try {
       current = await readAgent({ sessionId, directory });
     } catch (error) {
       console.warn('[routing] session agent unavailable, leaving it as it is:', errorMessage(error));
-      return categoryAgent || composerAgent;
+      return sending(categoryAgent || composerAgent);
     }
     const stillRouted = routed && routed.agent === current;
     if (categoryAgent) {
+      await sending(categoryAgent);
       const previous = stillRouted ? routed.previous : current;
       routedAgents.delete(sessionId);
       if (previous && previous !== categoryAgent) {
@@ -321,10 +325,11 @@ export function createRoutingRuntime({
       return categoryAgent;
     }
     if (!stillRouted || (composerAgent && composerAgent !== routed.agent)) {
+      await sending(composerAgent);
       routedAgents.delete(sessionId);
       return composerAgent;
     }
-    return routed.previous;
+    return sending(routed.previous);
   };
 
   const readCatalog = listCatalogModels
@@ -355,7 +360,7 @@ export function createRoutingRuntime({
     };
   };
 
-  const resolveAutoSelection = async ({ sessionId, directory, model, agent, requestText }: AutoSelectionInput) => {
+  const resolveAutoSelection = async ({ sessionId, directory, model, agent, requestText, checkAgent }: AutoSelectionInput) => {
     if (!isAutoModel(model)) return null;
     const state = await describe();
     const config = state.config;
@@ -400,7 +405,7 @@ export function createRoutingRuntime({
     }
     selection = await withKnownVariant(selection, directory);
     const sendAgent = await agentForSend({
-      sessionId, directory, categoryAgent: selection.decision.agent, composerAgent: agent ?? null,
+      sessionId, directory, categoryAgent: selection.decision.agent, composerAgent: agent ?? null, checkAgent,
     });
     const completeDecision = Object.assign(decision, selection.decision);
     broadcast('openchamber:routing.decision', completeDecision);
@@ -530,6 +535,14 @@ export function createRoutingRuntime({
     return publishUpdated();
   };
 
+  const setGeminiModel = async (model: JsonValue | undefined) => {
+    if (enterpriseMode()) throw Object.assign(new Error(ENTERPRISE_MODE_ERROR), { status: 403 });
+    const parsed = geminiModelSchema.safeParse(model);
+    if (!parsed.success) throw Object.assign(new Error('Choose Gemini Decision 1 or Gemini Decision 2'), { status: 400 });
+    await store.writeGeminiModel(parsed.data);
+    return publishUpdated();
+  };
+
   const setGeminiKey = async (key: JsonValue | undefined) => {
     const parsed = geminiKeySchema.safeParse(key);
     if (!parsed.success) throw Object.assign(new Error('A Gemini API key is required, without spaces or control characters'), { status: 400 });
@@ -645,6 +658,7 @@ export function createRoutingRuntime({
     setToken,
     clearToken,
     setGeminiKey,
+    setGeminiModel,
     clearGeminiKey,
     setClassifierSource,
     setCustomEndpoint,

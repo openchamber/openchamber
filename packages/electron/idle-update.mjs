@@ -4,6 +4,7 @@ export const createIdleUpdateQueue = ({
   openCountdown,
   updateCountdown,
   closeCountdown,
+  confirmInstall,
   install,
   countdownMs = 30_000,
   pollMs = 2_000,
@@ -100,6 +101,12 @@ export const createIdleUpdateQueue = ({
     return installPromise;
   };
 
+  const installNow = async () => {
+    const request = queued;
+    const isCurrent = () => request !== null && queued === request;
+    if (isCurrent() && await confirmInstall(isCurrent) && isCurrent()) await beginInstall();
+  };
+
   const cancel = () => {
     if (phase !== 'installing') transition('idle');
     return snapshot();
@@ -131,6 +138,7 @@ export const createIdleUpdateQueue = ({
     noteResume: () => resetCountdown(false),
     noteRelease: (release) => queued && !matchesRelease(release) ? cancel() : snapshot(),
     beginInstall,
+    installNow,
     stop: () => { stopped = true; return cancel(); },
     snapshot,
     settled: () => chain,

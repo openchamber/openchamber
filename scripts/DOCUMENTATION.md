@@ -10,8 +10,27 @@
 - Knip's gitignore rules must not match ancestors outside the checkout.
 - The analysis snapshot retains root and workspace dependencies through links. Cleanup removes only the snapshot, including after a failed check.
 - Locale key parity checks the complete runtime dictionaries, including settings and feature spreads, in every gate mode. Type-checking verifies that call sites use keys from the English dictionary.
+- Local macOS `--fast` runs keep one successful server compiler state and one clean-file list per UI or server lint batch in a private temporary directory keyed by the checkout's real path. Removing the directory gives a cold run. CI, other platforms, `--ratchet-only` and the full gate use the ordinary commands.
+- The server boundary, declaration pairs, workspace project references, Electron syntax, changed-file ratchet and size checks run every time. Only the server `tsc` invocation reads build info. It always reloads the project and decides which consumers need checking. Bun checks the complete workspace graph because its `check` command does not write reusable build info.
+- Only file-local oxlint rules may use clean-file lists. Before adding a rule that reads other sources or external configuration, include those inputs in the key or disable reuse for that config. Oxlint selects files every time, including after ignore changes. A warning keeps the file in the next lint run.
 
 ## Decisions
+
+### Local macOS scheduling
+
+`bun run check:changed -- --fast` enters a per-user queue across checkouts. The queue uses Darwin's user temporary directory even when a stand overrides `TMPDIR`. It serializes checks because the next checkout's peak memory use is unknown. It checks memory pressure and competing processes before launch, reports the blocker and retries automatically. It neither samples CPU or swap nor interrupts a running check for resource use.
+
+`lib/fast-queue.mjs` admits matching requests from the same checkout, command, Node runtime and environment until it closes the socket and starts a fresh worker. The worker reads the current base, working files, configuration and dependencies once admission closes. Callers receive its output and exit status. A later request runs again, even if Git reports no changes. There is no saved check result. Cancelling one caller leaves the check running for the others. The worker inherits the lock so a coordinator crash cannot admit a second check while that worker runs.
+
+`lib/mac-check-coordination.mjs` uses `lockf` on open descriptors. `acquireMacHeavyJob(kind, log, { signal })` registers `verify`, `react-lab` or `profile` before heavy work. Call the returned release function after cleanup in `finally`. These registrations are compatible with each other; the stand slot limit still applies. A waiting fast check releases the gate between attempts so nested stand commands can register. Process inspection also detects recognized builds, captures and older stands already running. Commands without registration can still start after inspection, so arrange a quiet window for sensitive measurements.
+
+### Why each compiler run has its own build info
+
+Concurrent gates can start from the same successful result. Each uses a private copy, with the same relative paths, then atomically publishes a checksummed record on success. A failed compiler leaves the previous record intact. An unreadable record causes a cold check, and a failed incremental invocation falls back to the ordinary command for diagnostics. The gate never writes to build output directories.
+
+### Why the UI lint script runs separately
+
+Bun's workspace filter runs every other package's lint script. The gate can pass just the changed files and previous warnings to the UI linter when its package script matches the supported command. Server lint uses the same mechanism after its own file discovery and batching. The key includes tool and plugin identities, the config, manifests and lockfile. Local file identities include the path, device, inode, byte length and nanosecond change time, so restoring a file's modification time cannot hide an edit.
 
 ### Why lint scripts resolve Bun before spawning it
 
@@ -30,6 +49,22 @@ Runtime sockets and other special filesystem entries are skipped because Knip an
 Knip loads workspace package manifests while loading config files such as `packages/web/vite.config.ts`. That config-load resolution follows `main`/`exports` to the published entry (for example `@openchamber/account-core` → `dist/index.js`) rather than the `paths` map in `knip.json`, which only rewrites project analysis. A gitignored `dist`/`build` entry is absent from the Git-staged snapshot, so on Windows the junctioned `node_modules` link resolves the relative workspace package into the snapshot copy and Knip fails while loading the config.
 
 When a declared root entry is missing from the staged snapshot but exists in the checkout, the gate copies that entry's output directory into the snapshot (for `dist/index.js`, the whole `dist` tree). Tracked source entries such as `packages/ui`'s `src/main.tsx` are already staged and are not re-copied; wildcard subpath exports and entries escaping the package directory are excluded. The copied root `.gitignore` and `knip.json` `ignore` still mark these build trees as ignored, so they satisfy module resolution without entering Knip's analysis or changing its findings.
+
+# Container healthcheck
+
+`docker-entrypoint.sh` clears the previous health target and passes its path
+to the server, including when a command override runs it in the foreground.
+After binding, the server records its actual address, port and per-start ID.
+`docker-healthcheck.sh` reads the target and matches that ID against
+`/api/system/info`, which works before UI login. Wildcard binds use the
+matching loopback address. Another server can reuse both the port and the PID
+in a separate namespace, so neither identifies the launch. The check does not
+run CLI discovery, write instance state, or check OpenCode readiness.
+
+The CLI log follower can keep the container running after the server exits.
+Compose inherits the image's healthcheck and reports `unhealthy` once the
+probe fails enough times. `restart: unless-stopped` acts on container exits.
+Compose does not restart a running container solely because it is unhealthy.
 
 # Remote web deployment
 
@@ -51,3 +86,11 @@ Without a service, the existing launcher must restart the app.
 same service. It leaves application data and OpenCode configuration in place.
 If a source deploy fails on any host, use its printed `--ref` and `--archive`
 arguments to retry that host without rebuilding.
+
+# Docker startup
+
+The entrypoint maps the legacy `UI_PASSWORD` environment variable to
+`OPENCHAMBER_UI_PASSWORD` when the canonical variable is unset or empty. It
+passes no password argument. For `OPENCHAMBER_UI_PASSWORD_FILE`, only the
+server opens the mounted file, so its contents never become an environment
+variable.

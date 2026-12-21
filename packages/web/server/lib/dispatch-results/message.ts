@@ -1,5 +1,5 @@
 import { outcomeBody } from './result-text.js';
-import type { SessionReport } from './report.js';
+import type { SessionReport, WaitNote } from './report.js';
 import type { measureAssignment } from './assignment.js';
 
 export const DISPATCH_RESULT_SOURCE = 'openchamber-session';
@@ -31,6 +31,7 @@ export interface DispatchResultMessage {
     origin?: ResultOrigin | undefined;
     chosenByAuto?: true | undefined;
     wakesLead?: true | undefined;
+    wait?: WaitNote | undefined;
   };
 }
 

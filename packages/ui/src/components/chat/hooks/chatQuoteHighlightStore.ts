@@ -6,10 +6,13 @@ import type { ChatQuoteAnchor } from '@/lib/chatQuoteAnchor';
 export type ChatQuoteMark = {
     id: string;
     messageId: string;
+    ownerMessageId?: string;
     anchor: ChatQuoteAnchor;
     comment: string;
-    updateComment: (text: string) => boolean;
-    remove: () => void;
+    number?: number;
+    readOnly: boolean;
+    updateComment?: (text: string) => boolean;
+    remove?: () => void;
 };
 
 export interface ChatQuoteHighlightApi {
@@ -27,6 +30,26 @@ export interface ChatQuoteHighlightStore extends ChatQuoteHighlightApi {
     setRevealHandler: (handler: ChatQuoteHighlightApi['reveal'] | null) => void;
 }
 
+const sameAnchor = (left: ChatQuoteAnchor, right: ChatQuoteAnchor): boolean => {
+    if (left.text !== right.text || left.prefix !== right.prefix || left.suffix !== right.suffix || left.start !== right.start) {
+        return false;
+    }
+    if (left.page === undefined || right.page === undefined) return left.page === right.page;
+    return left.page.partId === right.page.partId && left.page.kind === right.page.kind;
+};
+
+const sameMark = (left: ChatQuoteMark, right: ChatQuoteMark): boolean => (
+    left.id === right.id
+    && left.messageId === right.messageId
+    && left.ownerMessageId === right.ownerMessageId
+    && left.comment === right.comment
+    && left.number === right.number
+    && left.readOnly === right.readOnly
+    && left.updateComment === right.updateComment
+    && left.remove === right.remove
+    && sameAnchor(left.anchor, right.anchor)
+);
+
 function createChatQuoteHighlightStore(): ChatQuoteHighlightStore {
     const marksByPublisher = new Map<string, ChatQuoteMark[]>();
     let marks: ChatQuoteMark[] = [];
@@ -42,6 +65,14 @@ function createChatQuoteHighlightStore(): ChatQuoteHighlightStore {
             if (next.length === 0) {
                 if (!marksByPublisher.delete(publisher)) return;
             } else {
+                const previous = marksByPublisher.get(publisher);
+                if (previous && previous.length === next.length
+                    && previous.every((mark, index) => {
+                        const candidate = next[index];
+                        return candidate !== undefined && sameMark(mark, candidate);
+                    })) {
+                    return;
+                }
                 marksByPublisher.set(publisher, next);
             }
             marks = [...marksByPublisher.values()].flat();

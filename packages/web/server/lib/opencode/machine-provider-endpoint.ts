@@ -44,7 +44,7 @@ export async function changeMachineProviderEndpoint(body: z.infer<typeof endpoin
       if (body.copyID && readSectionEntry(layer.config, 'providers', body.copyID).key) return 'changed';
       if (file === view.path) continue;
       const entry = toProviderEntity(readSectionEntry(layer.config, 'providers', body.providerID).value);
-      if (entry.settings?.baseURL || entry.headers || entry.env || entry.body ||
+      if (entry.settings?.baseURL || entry.discovery || entry.headers || entry.env || entry.body ||
           entry.canonical || entry.settings && Object.keys(entry.settings).some((key) => key !== 'baseURL') ||
           Object.values(entry.models ?? {}).some((model) => model.settings || model.headers || model.body || model.variants)) conflict = true;
     }
@@ -59,7 +59,7 @@ export async function changeMachineProviderEndpoint(body: z.infer<typeof endpoin
       return [model.id, { ...details.models?.[model.id], name: model.name }];
     }));
     const config = machineConnectionConfig.parse({ name: view.name, package: original.package ?? 'aisdk:@ai-sdk/openai-compatible',
-      settings: { baseURL: body.baseURL }, models });
+      settings: { baseURL: body.baseURL }, models, discovery: original.discovery });
     if (conflict && !body.copyID) return 'conflict';
     const activeLayers = await client.config.get();
     const hasOtherDefinition = (id: string) => activeLayers.some((document) => document.type === 'document'

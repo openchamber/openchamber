@@ -10,13 +10,26 @@ turn projection and scroll-follow policy.
 
 ## Invariants
 
+- A sent non-image attachment keeps its tile unless the same file has a
+  visible prose chip that opens it. Both bodies check the rendered chip
+  against the text clamp and the sticky header's scroll cutoff. If a focused
+  tile is replaced, its chip takes focus. Later files with the same name keep
+  their tiles because the chip opens the first matching file.
 - A dispatched session's transcript row shows the status its child reported, which describes where the work stands; if the child made no report, the row shows how the turn ended.
 - Quote highlights use the CSS Custom Highlight API without modifying rendered
   Markdown. Each column publishes and removes only its own marks; named browser
   highlights merge all owners because several columns can share a document.
 - The highlight layer owns hover, popover and scroll-follow state so highlight
-  activity does not re-render the chat column. Streaming mutation observation
-  covers marked messages and row mounting, avoiding unrelated live text.
+  activity does not re-render the chat column.
+- A draft quote's number stands in an overlay inside the chat scroller, in
+  content coordinates, so it scrolls with the text and needs no scroll work.
+  `quoteCapsulePlacer.ts` picks a place free of text near the quote's first
+  line and stays inside the quoted message's height and column.
+- A change in the transcript costs what it can affect. A change in a marked
+  message re-resolves its quotes. Any other change reads one line box per
+  number, and the numbers are placed again only when one of those lines moved.
+  Placing measures text only near the quotes (`REACH`), never the whole
+  transcript.
 - Revealing a quote uses the timeline controller to release live follow and
   mount virtualized rows. Page frames and lazy Markdown can appear later, so
   resolution waits for them. Long answers advance through their mounted slices
@@ -32,6 +45,12 @@ turn projection and scroll-follow policy.
 - Only one page selection is active. Dropping the tracked selection clears its
   frame highlight without echoing another selection report. A column removing
   its marks leaves every other column's marks intact.
+- A note saved from a selection ("Add to notes") records the session and the
+  message the selection is in, so the note can lead back to that message. A
+  selection in an assistant page records the message that drew the page. A
+  selection in the `/btw` panel records the session alone: that panel shows
+  another session's messages inside the column, and its message would not
+  belong to the session the note names (`noteOrigin` in `selectionOwner.ts`).
 - A selection spanning long-answer rows belongs to the row where it starts.
   Quote anchors count the entire message text across slices. Page anchors count
   the page's own text and retain the source message and render-part identity.
@@ -106,6 +125,35 @@ turn projection and scroll-follow policy.
   clock skew cannot skip or restart the grace period.
   Delivery clears both in the same render. An ordinary Send keeps its usual
   bubble however long the inbox holds it: `pending` alone never changes it.
+- Rewind presentation follows the active server capability. While capability
+  discovery is unknown, rewind controls are disabled. A server without
+  conversation-only rewind gets one direct standard rewind; a capable server
+  gets the 2-mode menu. The prompt row, subagent notice row and Timeline dialog
+  use the same rule. Rewind capability never gates the separate More actions
+  keyboard trigger; Arrow Up and Arrow Down open that menu in every capability
+  state, and disabled Revert controls stay out of focus order.
+- Annotations belong to one occurrence in the open gallery. A layout change
+  keeps the marks, their undo history and any unfinished text. Closing or changing pictures with
+  marks requires a choice, even when the tools are collapsed. Failed exports
+  keep the marks and the pending action. The original file stays untouched.
+  Only leaving for another screen (a mobile deep link, `onNavigateAway` in
+  `usePreviewDismissLayer`) closes a marked picture without asking: the viewer
+  and its question would cover the screen the user asked for.
+- An export belongs to one opening of the gallery. A swap between the desktop
+  and phone layouts leaves it running; closing the gallery or changing the
+  picture aborts it before the file and its citation land.
+- Annotate shows only for a picture whose pixels can be read back
+  (`canExportPicture`). A picture from another site stays viewable.
+- A typed label is drawn on the picture while the user types, wrapped at the
+  picture's edge and shrunk when it is taller than the picture, because ink past
+  the edge is cut off in the export.
+- Capture the writable composer address before encoding. A later selection
+  change must never send the attachment or its inline citation to another
+  draft. Reserve bracketed names in the draft as well as existing attachments
+  because a matching link label would keep a deleted image chip in the send.
+  A pinned /btw draft owns the file while its parent column reads the citation.
+  Queue a switched-away main composer's citation by draft identity. Only the ink group
+  goes into the export. Selection handles and editor controls stay outside it.
 - Image preview measurements belong to their URL. An effect-based reset can
   race the load event of a cached image and leave the viewer incorrectly sized.
 - The picture viewer has two faces over one gallery session.
@@ -196,6 +244,45 @@ turn projection and scroll-follow policy.
 
 ## Decisions
 
+### Why the annotation layer shares the picture transform
+
+The stage updates zoom and pan directly on the picture between React renders.
+Drawing in natural image coordinates inside that element keeps marks aligned
+through a pinch and lets export use the same geometry at full resolution.
+
+### Why labels are typed in the comment pill and not on the picture
+
+A field inside the picture shrinks and grows with its zoom, and on a phone the
+keyboard covers it. The pill is the one comments use
+(`components/comments/FloatingCommentPill.tsx`), sits beside the label at the
+screen's own size and shows the result on the picture as it is typed. Its glass
+is nearly opaque here: a light screenshot in a dark theme would show through and
+leave pale text on grey.
+
+### Why the tools sit in a bar under the picture and not beside the marks
+
+A control that follows the last mark covers the picture and moves after every
+stroke. The bar keeps its place, and the picture makes room for it.
+
+### Why presses in the editor leave focus where it was
+
+Space pans when the picture holds focus and presses a button when a button
+does. A pressed tool, and the question about unsaved marks when it closes, hand
+focus to the picture; Base UI alone would move it to the viewer's first button.
+After a tap the browser also sends a mouse press, which would blur the label
+field the tap just opened and close it, so the canvas holds that press back.
+
+### Why the ink colours are fixed and not theme tokens
+
+They are part of the exported picture, which must look the same for whoever
+opens it in another theme.
+
+### Why the SVG overlay uses a data URL for export
+
+The VS Code webview allows data images and blocks blob images. Serializing
+the rendered ink group also preserves text escaping and avoids a second
+implementation of the drawing tools.
+
 ### Why a steer's wait shows after a grace period and on the bubble
 
 Most steers reach the agent at its next step, within a second, so marking every
@@ -247,6 +334,14 @@ The card wasted most of a phone screen and its round arrows covered the picture'
 
 On a phone people save and share a picture with a long press. The viewer leaves `-webkit-touch-callout` alone on the picture and keeps the global touch rules off it; a long press that the system turns into its menu cancels the pan or swipe in progress, through the `touchcancel` it sends. This is safe only because protected pictures are shown from loaded bytes. Android's WebView shows no such menu, so in the Android app Download and Share are the way.
 
+### Why quote numbers stand in an overlay and look for a free place
+
+A number inside the Markdown would split its text nodes and change selection,
+copy and the offsets quotes are found by. At a fixed offset above the quote it
+covered the line above, which then could not be selected or clicked. A block
+with no free place at all gets the place that covers the least text, so a
+number is never dropped.
+
 ### Why selection overlays use text rectangles and not whole Range boxes
 
 Comment focus removes the native selection, so the captured quote uses overlay
@@ -266,6 +361,15 @@ coordinates keep text sharp on non-retina screens.
 The editor mounts and focuses inside the tap's synchronous call stack because
 iOS raises the soft keyboard only during that gesture. The visible composer's
 scope is captured at the same time so later target changes cannot retarget it.
+
+### Why rendered diff quotes use the selection's text
+
+A browser can expose a collapsed document range for text selected inside the
+diff's shadow root. The actual shadow range identifies the diff, and the
+browser's selected text supplies its line breaks and indentation. WebKit and
+Firefox have no `ShadowRoot.getSelection()`, so the shadow range comes from the
+document selection's composed range there. When neither exposes it, the collapsed range
+still points at the diff and the selected text is quoted as is.
 
 ### Why quote capture waits for commenting and not every selection change
 

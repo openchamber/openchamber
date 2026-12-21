@@ -65,6 +65,8 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(
     const { t } = useI18n()
     const [draft, setDraft] = React.useState(() => (value == null ? '' : String(value)))
     const { isMobile } = useDeviceInfo()
+    const id = React.useId()
+    const label = props['aria-label']
     const isFocusedRef = React.useRef(false)
     const ignoreNextClickRef = React.useRef(false)
     const swallowNextClickCleanupRef = React.useRef<(() => void) | null>(null)
@@ -247,6 +249,9 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(
     if (isMobile) {
       return (
         <div
+          id={id}
+          role={label ? 'group' : undefined}
+          aria-label={label}
           className={cn(
             "oc-surface-elevated flex h-8 shrink-0 items-stretch overflow-x-hidden overflow-y-hidden rounded-lg border border-border bg-surface-elevated select-none overscroll-contain",
             "[-webkit-user-select:none] [-webkit-touch-callout:none]",
@@ -256,7 +261,9 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(
         >
           <button
             type="button"
+            id={`${id}-decrease`}
             aria-label={t('numberInput.actions.decreaseAria')}
+            aria-labelledby={label ? `${id}-decrease ${id}` : undefined}
             disabled={decrementDisabled}
             onTouchStart={handleMobileTouchActivate(handleMobileDecrement)}
             onClick={handleMobileClickActivate(handleMobileDecrement)}
@@ -283,7 +290,9 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(
 
           <button
             type="button"
+            id={`${id}-increase`}
             aria-label={t('numberInput.actions.increaseAria')}
+            aria-labelledby={label ? `${id}-increase ${id}` : undefined}
             disabled={incrementDisabled}
             onTouchStart={handleMobileTouchActivate(handleMobileIncrement)}
             onClick={handleMobileClickActivate(handleMobileIncrement)}

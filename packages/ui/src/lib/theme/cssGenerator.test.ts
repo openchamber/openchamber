@@ -98,9 +98,11 @@ test('the sidebar composites against the transparent window, with the canvas pai
   const host = document.createElement('div');
   host.id = 'root';
   const row = document.createElement('div');
+  row.className = 'oc-workspace';
   const sidebar = document.createElement('div');
   sidebar.setAttribute('data-left-sidebar', '');
   const content = document.createElement('div');
+  content.setAttribute('data-page-scroll-lock', 'true');
   row.append(sidebar, content);
   host.append(row);
   document.body.append(host);

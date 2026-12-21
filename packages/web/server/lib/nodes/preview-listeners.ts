@@ -1,13 +1,12 @@
 import type { IncomingHttpHeaders } from 'node:http';
-import net from 'node:net';
 
 import { listenTunnel } from '../dev-tunnel/client.js';
 import type { DevTunnelLogger, TunnelDial, TunnelListener } from '../dev-tunnel/contracts.js';
 import { hasRelayProvenance } from '../relay/provenance.js';
+import { isLoopbackHostHeader } from '../security/client-address.js';
 import { DEV_TUNNEL_PATH } from '../upstreams/sockets.js';
 import type { SocketTarget, UpstreamSocket } from './upstream-socket.js';
 
-export const PREVIEW_HOSTNAME = 'openchamber-preview.localhost';
 export const PREVIEW_IDLE_MS = 60_000;
 
 const FORWARDING_HEADERS = new Set(['forwarded', 'x-real-ip', 'cf-connecting-ip', 'true-client-ip']);
@@ -25,20 +24,6 @@ const isLoopbackAddress = (value: string | null | undefined) => {
   return unmapped === '::1' || unmapped.startsWith('127.');
 };
 
-const hostnameOf = (value: string) => {
-  try {
-    return new URL(`http://${value}`).hostname;
-  } catch {
-    return null;
-  }
-};
-
-const isLoopbackHostHeader = (value: string | undefined) => {
-  const hostname = value ? hostnameOf(value) : null;
-  if (hostname === null) return false;
-  if (hostname === 'localhost' || hostname === '[::1]') return true;
-  return net.isIPv4(hostname) && hostname.startsWith('127.');
-};
 
 const isForwarded = (headers: IncomingHttpHeaders) => Object.keys(headers).some((name) => {
   const header = name.toLowerCase();

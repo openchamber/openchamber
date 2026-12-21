@@ -1,16 +1,18 @@
 ---
 title: Leads
-description: Give one session a goal, follow the work in Overview and answer questions as the lead runs other sessions for you.
+description: Put a lead in charge of part of your project and follow its progress in Overview.
 ---
 
 # Leads
 
-Use a lead to manage several sessions through one conversation. Tell it what you want done and how to check the result. The lead hands out the work, checks the evidence and brings decisions back to you.
+Put a lead agent in charge of part of your project. It directs the other agents, checks their work and decides what to tackle next.
+
+If a test fails, the lead sends the fix back to the agent for another pass. It only asks you when it needs your input, like permission to change a public API.
 
 ## Start a lead
 
 1. Open the project's menu in the sidebar and pick **New lead**. You can also right-click the **+** next to the project or long-press it on the phone.
-2. Look for **What will this lead take on?** and describe the goal. For example, "Move the server to TypeScript. Done means every file under `server/` is TypeScript and the tests pass. Ask before changing any public API."
+2. Look for **What will this lead take on?** and describe what the lead should handle. For example, "Move the server to TypeScript. Done means every file under `server/` is TypeScript and the tests pass. Ask before changing any public API."
 3. Send the message and agree on which models the lead can use for each kind of work. You can include that in your first message.
 
 The lead names the session after the work unless you've named it yourself. Its sessions appear under it in the sidebar. Pick **Appearance** in the lead's menu to choose a bot and a color.
@@ -52,7 +54,7 @@ Describe what you need in Chat. For most jobs, giving the lead the outcome is en
 - **Direct assignment**: "Fix the login timeout and show me the test that proves it." The session reports back automatically. If it's waiting for a check to finish, the lead can carry on with other work.
 - **Watch**: "Group routine reports every ten minutes, but bring up failures and decisions right away." A batch includes the last result. If you ask for interventions only, ordinary completions stay in Activity without waking the lead. Say when it should review them.
 - **Wait**: "Let me know once the build is ready for testing." For a condition it can check with a script, OpenChamber checks without calling a model each time. It wakes the lead once when the condition holds, the check fails or the wait expires.
-- **Pool**: "Keep a team of three working through this queue, with one reviewer." Ask explicitly for a standing team and agree on models and roles. Agents take available tasks as dependencies clear. Open the Pool in Overview to see tasks and what's holding them up.
+- **Squad**: "Keep a squad of three working through this queue, with one reviewer." Ask explicitly for a squad, a standing group of agents, and agree on models and roles. Agents take available tasks as dependencies clear. Open the Squad in Overview to see tasks and what's holding them up.
 - **[Workflow](/workflows/)**: "Review each package independently, then compare the findings." Use a workflow for a large batch of similar jobs. Agree on the plan and models for each phase. **For leads** under **Start runs without my approval** skips the separate confirmation click.
 
 ## Hand a session to a lead

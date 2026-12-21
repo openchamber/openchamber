@@ -1,11 +1,12 @@
 import { OpenCode } from '@opencode/client';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { WorkflowAgentStopped, createWorkflowAgentSessions } from './agent-session.js';
+import { POOL_REPORT, createFakeOpenCode } from './agent-session.test-support.js';
 import { createSessionDirectoryCanonicalizer } from '../opencode/directory-canonicalization.js';
 
 /** Creates an agent's session and stops before its prompt, to read the request. */
-const createSessionRequest = async ({ parent, allowTools, model, getSessionDirectoryCanonicalizer, runId }) => {
+const createSessionRequest = async ({ parent, allowTools, model, getSessionDirectoryCanonicalizer, runId, approvedRound }) => {
   const created = [];
   const sessions = createWorkflowAgentSessions({
     getSessionDirectoryCanonicalizer,
@@ -27,6 +28,7 @@ const createSessionRequest = async ({ parent, allowTools, model, getSessionDirec
     directory: '/repo',
     parentSessionId: 'ses_parent',
     runId,
+    approvedRound,
     title: 'agent',
     model,
     allowTools,
@@ -38,6 +40,12 @@ const createSessionRequest = async ({ parent, allowTools, model, getSessionDirec
 };
 
 describe('workflow agent sessions', () => {
+  it('pins the approved round to its original directory and disables model failover', async () => {
+    const request = await createSessionRequest({ parent: { id: 'ses_parent', location: { directory: '/moved' } },
+      approvedRound: true, runId: 'wf_round', model: 'fixture/reviewer' });
+    expect(request.location.directory).toBe('/repo');
+    expect(request.metadata.openchamber.roundId).toBe('wf_round');
+  });
   it.each([false, true])('awaits the child-id checkpoint before prompting, rejection=%s', async (rejectCheckpoint) => {
     let release;
     let seen;
@@ -536,5 +544,217 @@ describe('workflow agent sessions', () => {
       ['switchModel', 'ses_branch', { providerID: 'anthropic', id: 'claude-sonnet-5', variant: 'low' }],
     ]);
     sessions.stop();
+  });
+});
+
+describe('a pool worker turn that ends while its background command runs', () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] }); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  const follow = (opencode, runId = 'pool_1') => {
+    const sessions = createWorkflowAgentSessions(opencode.options);
+    const controller = new AbortController();
+    const seen = { outcome: null, error: null };
+    void sessions.attach({ directory: '/repo', sessionId: 'ses_worker', runId, afterIdleId: null, signal: controller.signal })
+      .then((outcome) => { seen.outcome = outcome; }, (error) => { seen.error = error; });
+    return { sessions, controller, seen };
+  };
+  const minutes = (count) => vi.advanceTimersByTimeAsync(count * 60_000);
+  const poll = () => vi.advanceTimersByTimeAsync(5_000);
+
+  it('waits for the turn its command wakes, across the gap before that turn starts', async () => {
+    const opencode = createFakeOpenCode();
+    opencode.state.jobs = [opencode.job()];
+    opencode.endTurn('Waiting for the tests');
+    const { seen } = follow(opencode);
+    await minutes(10);
+    expect(seen.outcome).toBeNull();
+    opencode.state.jobs = [];
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(seen.outcome).toBeNull();
+    opencode.state.active = true;
+    await minutes(2);
+    expect(seen.outcome).toBeNull();
+    opencode.endTurn(POOL_REPORT);
+    await poll();
+    expect(seen.outcome).toMatchObject({ state: 'completed', text: POOL_REPORT });
+  });
+
+  it('gives the turn back when no wake follows the end of the command', async () => {
+    const opencode = createFakeOpenCode();
+    opencode.state.jobs = [opencode.job()];
+    opencode.endTurn('Waiting for the tests');
+    const { seen } = follow(opencode);
+    await minutes(1);
+    opencode.state.jobs = [];
+    await minutes(1);
+    expect(seen.outcome).toMatchObject({ state: 'completed', text: 'Waiting for the tests' });
+  });
+
+  it('gives a second wake turn its own grace period', async () => {
+    const opencode = createFakeOpenCode();
+    opencode.endTurn('Waiting');
+    const { seen } = follow(opencode);
+    await vi.advanceTimersByTimeAsync(25_000);
+    opencode.endTurn('Still waiting for the second command');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(seen.outcome).toBeNull();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(seen.outcome.text).toBe('Still waiting for the second command');
+  });
+
+  it.each([
+    ['a valid report, though a dev server still runs', POOL_REPORT, 'succeeded', true],
+    ['a failed turn with nothing running', '', 'failed', false],
+    ['a turn stopped in its chat with nothing running', '', 'interrupted', false],
+  ])('ends at once on %s', async (_when, text, outcome, running) => {
+    const opencode = createFakeOpenCode();
+    if (running) opencode.state.jobs = [opencode.job()];
+    opencode.endTurn(text, outcome);
+    const { seen } = follow(opencode);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seen.outcome).not.toBeNull();
+    expect(opencode.state.cancelled).toEqual([]);
+  });
+
+  it.each([['failed', 'error'], ['interrupted', 'cancelled']])('cancels the running command of a turn that ended as %s, and holds until it is gone', async (ending, state) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const opencode = createFakeOpenCode();
+    Object.assign(opencode.state, { jobs: [opencode.job()], cancelFails: true, removeFails: true });
+    opencode.endTurn('', ending);
+    const { seen } = follow(opencode);
+    await minutes(2);
+    expect(seen.outcome).toBeNull();
+    expect(opencode.state.cancelled.length).toBeGreaterThan(1);
+    opencode.state.cancelFails = false;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(seen.outcome).toMatchObject({ state });
+    expect(opencode.state.jobs).toEqual([]);
+    warn.mockRestore();
+  });
+
+  it.each(['failed', 'interrupted'])('leaves the jobs of a workflow agent alone when its turn ended as %s', async (ending) => {
+    const opencode = createFakeOpenCode();
+    opencode.state.jobs = [opencode.job()];
+    opencode.endTurn('', ending);
+    const { seen } = follow(opencode, 'wf_1');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seen.outcome).not.toBeNull();
+    expect(opencode.state.cancelled).toEqual([]);
+  });
+
+  it('keeps waiting while the jobs cannot be read', async () => {
+    const opencode = createFakeOpenCode();
+    opencode.state.jobs = null;
+    opencode.endTurn('Waiting');
+    const { seen, controller } = follow(opencode);
+    await minutes(5);
+    expect(seen.outcome).toBeNull();
+    controller.abort();
+    await poll();
+    expect(seen.error).toBeInstanceOf(WorkflowAgentStopped);
+  });
+
+  it.each([
+    ['an OpenCode without the job list', 'pool_1', undefined],
+    ['a workflow agent, whose text is its answer', 'wf_1', [{}]],
+  ])('does not hold %s', async (_when, runId, jobs) => {
+    const opencode = createFakeOpenCode();
+    opencode.state.jobs = jobs && [opencode.job()];
+    opencode.endTurn('Done');
+    const { seen } = follow(opencode, runId);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seen.outcome).toMatchObject({ text: 'Done' });
+  });
+
+  it.each([
+    ['held', false, (opencode) => opencode.endTurn('Waiting')],
+    ['interrupted mid-turn', false, (opencode) => opencode.endTurn('', 'interrupted')],
+    ['held, on an OpenCode that can only remove the shell', true, (opencode) => opencode.endTurn('Waiting')],
+  ])('cancels the running command of a stopped worker before letting go: %s', async (_when, cancelFails, end) => {
+    const opencode = createFakeOpenCode();
+    Object.assign(opencode.state, { jobs: [opencode.job()], cancelFails, active: true });
+    const { sessions, seen } = follow(opencode);
+    await sessions.interrupt('/repo', 'ses_worker');
+    await poll();
+    expect(opencode.state.cancelled).toEqual([]);
+    end(opencode);
+    await poll();
+    expect(opencode.state.cancelled).toEqual(['job_1']);
+    expect(opencode.state.removed).toEqual(cancelFails ? ['job_1'] : []);
+    expect(opencode.state.notes).toMatchObject([{ resume: false, text: expect.stringContaining('bun test') }]);
+    await poll();
+    expect(seen.outcome).not.toBeNull();
+  });
+
+  it('keeps a stopped worker held while its command cannot be stopped or its jobs cannot be read, then lets go', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const opencode = createFakeOpenCode();
+    Object.assign(opencode.state, { jobs: [opencode.job()], cancelFails: true, removeFails: true });
+    opencode.endTurn('Waiting');
+    const { sessions, seen } = follow(opencode);
+    await poll();
+    await sessions.interrupt('/repo', 'ses_worker');
+    await minutes(2);
+    expect(seen.outcome).toBeNull();
+    expect(opencode.state.cancelled.length).toBeGreaterThan(1);
+    expect(opencode.state.notes).toHaveLength(1);
+    expect(warn).toHaveBeenCalled();
+    const jobs = opencode.state.jobs;
+    opencode.state.jobs = null;
+    await minutes(2);
+    expect(seen.outcome).toBeNull();
+    Object.assign(opencode.state, { jobs, cancelFails: false });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(seen.outcome).toMatchObject({ text: 'Waiting' });
+    warn.mockRestore();
+  });
+
+  it.each([['pool_1', true], ['wf_1', false]])('stops the working subagents of an interrupted %s agent: %s', async (runId, stops) => {
+    const opencode = createFakeOpenCode();
+    Object.assign(opencode.state, {
+      children: { ses_child: 'ses_worker', ses_grandchild: 'ses_child', ses_stranger: 'ses_other' },
+      jobs: [{ ...opencode.job(), id: 'job_sub', kind: 'subagent', command: undefined, childSessionID: 'ses_child' }, opencode.job()],
+    });
+    opencode.endTurn('Waiting for the subagent');
+    const { sessions, seen } = follow(opencode, runId);
+    await minutes(1);
+    expect(seen.outcome).toBeNull();
+    expect(opencode.state.interrupted).toEqual([]);
+    await sessions.interrupt('/repo', 'ses_worker');
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(opencode.state.interrupted).not.toContain('ses_stranger');
+    if (stops) {
+      expect(opencode.state.interrupted).toEqual(expect.arrayContaining(['ses_child', 'ses_grandchild']));
+      expect([...opencode.state.cancelled].sort()).toEqual(['job_1', 'job_sub']);
+      expect(seen.outcome).toMatchObject({ text: 'Waiting for the subagent' });
+    } else {
+      expect(opencode.state.interrupted).toEqual(['ses_worker']);
+      expect(opencode.state.cancelled).toEqual([]);
+      expect(seen.outcome).toBeNull();
+    }
+  });
+
+  it('honours an interrupt that arrives before the wait starts', async () => {
+    const opencode = createFakeOpenCode();
+    opencode.state.jobs = [opencode.job()];
+    opencode.endTurn('Waiting');
+    const sessions = createWorkflowAgentSessions(opencode.options);
+    await sessions.interrupt('/repo', 'ses_worker');
+    const waiting = sessions.attach({ directory: '/repo', sessionId: 'ses_worker', runId: 'pool_1', afterIdleId: null, signal: new AbortController().signal });
+    await poll();
+    expect(await waiting).toMatchObject({ text: 'Waiting' });
+    expect(opencode.state.cancelled).toEqual(['job_1']);
+  });
+
+  it('fails when the held session is deleted', async () => {
+    const opencode = createFakeOpenCode();
+    opencode.state.jobs = [opencode.job()];
+    opencode.endTurn('Waiting');
+    const { seen } = follow(opencode);
+    await minutes(1);
+    opencode.state.deleted = true;
+    await poll();
+    expect(seen.error).toMatchObject({ _tag: 'SessionNotFoundError' });
   });
 });

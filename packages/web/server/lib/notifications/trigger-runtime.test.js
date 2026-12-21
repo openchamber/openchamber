@@ -16,6 +16,7 @@ import { sealPushContent } from './push-seal.js';
 const makeRuntime = ({ metadata = {}, settings = {}, isInAutoReview, isAnyUiVisible, isAnyInteractiveClientVisible = () => true } = {}) => {
   const emitDesktopNotification = vi.fn(() => true);
   const broadcastUiNotification = vi.fn();
+  const sendPushToAllUiSessions = vi.fn(async () => undefined);
   const sendApnsToAllUiSessions = vi.fn(async () => undefined);
   const runtime = createNotificationTriggerRuntime({
     readSettingsFromDisk: async () => ({ nativeNotificationsEnabled: true, notificationMode: 'always', notifyOnCompletion: true, ...settings }),
@@ -27,7 +28,7 @@ const makeRuntime = ({ metadata = {}, settings = {}, isInAutoReview, isAnyUiVisi
     shouldApplyResolvedTemplateMessage: () => false,
     emitDesktopNotification,
     broadcastUiNotification,
-    sendPushToAllUiSessions: vi.fn(async () => undefined),
+    sendPushToAllUiSessions,
     sendApnsToAllUiSessions,
     isAnyInteractiveClientVisible,
     isAnyUiVisible,
@@ -36,7 +37,7 @@ const makeRuntime = ({ metadata = {}, settings = {}, isInAutoReview, isAnyUiVisi
     readSessionMetadata: async () => metadata,
     isInAutoReview,
   });
-  return { runtime, emitDesktopNotification, broadcastUiNotification, sendApnsToAllUiSessions };
+  return { runtime, emitDesktopNotification, broadcastUiNotification, sendPushToAllUiSessions, sendApnsToAllUiSessions };
 };
 
 const stepStarted = (sessionID, id) => ({
@@ -186,19 +187,28 @@ describe('error notification on v2 step failures', () => {
     data: { sessionID, assistantMessageID: id, error },
   })[0];
 
-  it('announces a failed turn, but not one the user interrupted', async () => {
+  const wire = (type, sessionID, data = {}) => translateWireEvent({ type, id: `evt_${type}_${sessionID}`, created: 4, data: { sessionID, ...data } });
+  const dropped = { type: 'provider.transport', message: 'Timed out waiting for response data' };
+
+  it('announces only the end of a turn whose failed steps OpenCode retried', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { runtime, emitDesktopNotification } = makeRuntime();
+    const events = [
+      stepFailed('ses_4', 'msg_4', { type: 'aborted', message: 'Step interrupted' }),
+      stepFailed('ses_5', 'msg_5a', dropped),
+      ...wire('session.retry.scheduled', 'ses_5', { attempt: 1, at: 5, error: dropped }),
+      ...wire('session.step.started', 'ses_5', { assistantMessageID: 'msg_5b' }),
+      ...wire('session.step.ended', 'ses_5', { assistantMessageID: 'msg_5b', finish: 'stop' }),
+      ...wire('session.execution.succeeded', 'ses_5'),
+      stepFailed('ses_6', 'msg_6', dropped),
+      ...wire('session.execution.failed', 'ses_6', { error: dropped }),
+    ];
+    for (const event of events) await runtime.maybeSendPushForTrigger(event);
 
-    await runtime.maybeSendPushForTrigger(stepFailed('ses_4', 'msg_4', { type: 'aborted', message: 'Step interrupted' }));
-    expect(emitDesktopNotification).not.toHaveBeenCalled();
-
-    await runtime.maybeSendPushForTrigger(stepFailed('ses_5', 'msg_5', {
-      type: 'provider.transport',
-      message: 'Timed out waiting for response data',
-    }));
-    expect(emitDesktopNotification).toHaveBeenCalledTimes(1);
-    expect(emitDesktopNotification.mock.calls[0][0]).toMatchObject({ kind: 'error' });
+    expect(emitDesktopNotification.mock.calls.map(([payload]) => [payload.kind, payload.sessionId])).toEqual([
+      ['ready', 'ses_5'],
+      ['error', 'ses_6'],
+    ]);
   });
 
   it('announces exhausted auto-resume attempts and provider execution failures', async () => {
@@ -225,6 +235,117 @@ describe('error notification on v2 step failures', () => {
     }
     expect(emitDesktopNotification).toHaveBeenCalledTimes(2);
     expect(emitDesktopNotification.mock.calls[1][0]).toMatchObject({ kind: 'error', sessionId: 'ses_7' });
+  });
+});
+
+describe('subagent error notifications', () => {
+  const sessionError = (sessionID) => ({ type: 'session.error', properties: { sessionID, error: { message: 'boom' } } });
+  const stubSessionRecord = (record) => {
+    const fetchMock = vi.fn(async () => (record ? Response.json({ data: record }) : new Response('down', { status: 503 })));
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  };
+
+  it('announces child errors when on without looking up the parent, even with subagent completions off', async () => {
+    const fetchMock = stubSessionRecord({ id: 'ses_child', parentID: 'ses_parent' });
+    try {
+      const { runtime, emitDesktopNotification } = makeRuntime({ settings: { notifyOnSubtasks: false, notifyOnSubagentErrors: true } });
+      await runtime.maybeSendPushForTrigger(sessionError('ses_child'));
+      expect(emitDesktopNotification).toHaveBeenCalledTimes(1);
+      expect(emitDesktopNotification.mock.calls[0][0]).toMatchObject({ kind: 'error', sessionId: 'ses_child' });
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('suppresses a confirmed child error by default, before cooldown or dispatch', async () => {
+    stubSessionRecord({ id: 'ses_child', parentID: 'ses_parent' });
+    const settings = {};
+    try {
+      const { runtime, emitDesktopNotification, sendPushToAllUiSessions, sendApnsToAllUiSessions } = makeRuntime({
+        settings,
+        isAnyInteractiveClientVisible: () => false,
+      });
+      await runtime.maybeSendPushForTrigger(sessionError('ses_child'));
+      expect(emitDesktopNotification).not.toHaveBeenCalled();
+      expect(sendPushToAllUiSessions).not.toHaveBeenCalled();
+      expect(sendApnsToAllUiSessions).not.toHaveBeenCalled();
+
+      settings.notifyOnSubagentErrors = true;
+      await runtime.maybeSendPushForTrigger(sessionError('ses_child'));
+      expect(emitDesktopNotification).toHaveBeenCalledTimes(1);
+      expect(sendPushToAllUiSessions).toHaveBeenCalledTimes(1);
+      expect(sendApnsToAllUiSessions).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('filters pushes the same way with pop-ups off, and root errors still reach the phone and browser', async () => {
+    const settings = { nativeNotificationsEnabled: false };
+    try {
+      const { runtime, emitDesktopNotification, sendPushToAllUiSessions, sendApnsToAllUiSessions } = makeRuntime({
+        settings,
+        isAnyInteractiveClientVisible: () => false,
+      });
+      stubSessionRecord({ id: 'ses_child', parentID: 'ses_parent' });
+      await runtime.maybeSendPushForTrigger(sessionError('ses_child'));
+      expect(sendPushToAllUiSessions).not.toHaveBeenCalled();
+      expect(sendApnsToAllUiSessions).not.toHaveBeenCalled();
+
+      stubSessionRecord({ id: 'ses_root' });
+      await runtime.maybeSendPushForTrigger(sessionError('ses_root'));
+      expect(sendPushToAllUiSessions).toHaveBeenCalledTimes(1);
+      expect(sendApnsToAllUiSessions).toHaveBeenCalledTimes(1);
+
+      settings.notifyOnSubagentErrors = true;
+      await runtime.maybeSendPushForTrigger(sessionError('ses_child'));
+      expect(sendPushToAllUiSessions).toHaveBeenCalledTimes(2);
+      expect(sendApnsToAllUiSessions).toHaveBeenCalledTimes(2);
+      expect(emitDesktopNotification).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps a cached child parent from session events without a session lookup', async () => {
+    const fetchMock = stubSessionRecord(null);
+    try {
+      const { runtime, emitDesktopNotification } = makeRuntime({ settings: { notifyOnSubagentErrors: false } });
+      await runtime.maybeSendPushForTrigger({ type: 'session.created', properties: { sessionID: 'ses_child', info: { id: 'ses_child', parentID: 'ses_parent' } } });
+      await runtime.maybeSendPushForTrigger(sessionError('ses_child'));
+      expect(emitDesktopNotification).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('announces root errors and errors whose parent cannot be confirmed when off', async () => {
+    for (const sessionID of ['ses_root', 'ses_unknown']) {
+      stubSessionRecord(sessionID === 'ses_root' ? { id: sessionID } : null);
+      try {
+        const { runtime, emitDesktopNotification } = makeRuntime({ settings: { notifyOnSubagentErrors: false } });
+        await runtime.maybeSendPushForTrigger(sessionError(sessionID));
+        expect(emitDesktopNotification).toHaveBeenCalledTimes(1);
+        expect(emitDesktopNotification.mock.calls[0][0]).toMatchObject({ kind: 'error' });
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }
+  });
+
+  it('respects the global error toggle for child errors', async () => {
+    const fetchMock = stubSessionRecord({ id: 'ses_child', parentID: 'ses_parent' });
+    try {
+      const { runtime, emitDesktopNotification } = makeRuntime({ settings: { notifyOnError: false, notifyOnSubagentErrors: true } });
+      await runtime.maybeSendPushForTrigger(sessionError('ses_child'));
+      expect(emitDesktopNotification).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
@@ -897,7 +1018,7 @@ describe('notification project through the trigger runtime', () => {
     vi.unstubAllGlobals();
   });
 
-  it('names the project of the session record, not the active project', async () => {
+  it('names the project of the session, on this server or on a machine, not the active project', async () => {
     const settings = {
       nativeNotificationsEnabled: true,
       notificationMode: 'always',
@@ -930,6 +1051,7 @@ describe('notification project through the trigger runtime', () => {
       resolveGitBinaryForSpawn: () => 'git',
     });
     const emitDesktopNotification = vi.fn(() => true);
+    const machineFetch = async () => Response.json({ data: { id: 'ses_remote', title: 'Remote work', parentID: null, location: { directory: '/home/me/notes' } } });
     const runtime = createNotificationTriggerRuntime({
       readSettingsFromDisk,
       readSessionMetadata: async () => ({}),
@@ -946,16 +1068,71 @@ describe('notification project through the trigger runtime', () => {
       isAnyInteractiveClientVisible: () => true,
       buildOpenCodeUrl: (fetchPath) => `http://opencode.test${fetchPath}`,
       getOpenCodeAuthHeaders: () => ({}),
+      openRemoteFetch: (remoteKey) => (remoteKey === 'node:0123456789ab' ? machineFetch : null),
+      nameRemoteProject: async (remoteKey, directory) => (remoteKey === 'node:0123456789ab' && directory === '/home/me/notes' ? 'Notes' : 'unexpected'),
     });
 
     await runtime.maybeSendPushForTrigger(stepStarted('ses_b', 'msg_b'));
     await runtime.maybeSendPushForTrigger(turnEnded('ses_b'));
+    await runtime.maybeSendPushForTrigger(turnEnded('ses_remote'), { spaceId: 'node:0123456789ab' });
 
-    expect(emitDesktopNotification).toHaveBeenCalledTimes(1);
+    expect(emitDesktopNotification).toHaveBeenCalledTimes(2);
     expect(emitDesktopNotification.mock.calls[0][0]).toMatchObject({
       kind: 'ready',
       title: 'Project B · Session B',
     });
+    expect(emitDesktopNotification.mock.calls[1][0].title).toBe('Notes · Remote work');
+  });
+
+  it('names the machine a session runs on, and none for a session on this computer', async () => {
+    const emitDesktopNotification = vi.fn(() => true);
+    const settings = {
+      nativeNotificationsEnabled: true,
+      notificationMode: 'always',
+      notifyOnCompletion: true,
+      locale: 'en',
+      notificationTemplates: { completion: { title: '{session_name} [{machine_name}]', message: '{last_message}' } },
+    };
+    const readSettingsFromDisk = async () => settings;
+    const answers = (sessionId, title) => vi.fn(async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === `/api/session/${sessionId}`) return Response.json({ data: { id: sessionId, title, parentID: null } });
+      if (url.pathname === '/api/session/active') return Response.json({ data: {} });
+      if (url.pathname === '/api/session') return Response.json({ data: [], cursor: {} });
+      return new Response(null, { status: 404 });
+    });
+    vi.stubGlobal('fetch', answers('ses_local', 'Local work'));
+
+    const templates = createNotificationTemplateRuntime({
+      readSettingsFromDisk,
+      buildOpenCodeUrl: (fetchPath) => `http://opencode.test${fetchPath}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      resolveGitBinaryForSpawn: () => 'git',
+    });
+    const runtime = createNotificationTriggerRuntime({
+      readSettingsFromDisk,
+      readSessionMetadata: async () => ({}),
+      prepareNotificationLastMessage: async ({ message }) => message,
+      buildTemplateVariables: templates.buildTemplateVariables,
+      extractLastMessageText: () => 'done',
+      fetchLastAssistantMessageText: async () => 'done',
+      resolveNotificationTemplate: templates.resolveNotificationTemplate,
+      shouldApplyResolvedTemplateMessage: templates.shouldApplyResolvedTemplateMessage,
+      emitDesktopNotification,
+      broadcastUiNotification: vi.fn(),
+      sendPushToAllUiSessions: vi.fn(async () => undefined),
+      sendApnsToAllUiSessions: vi.fn(async () => undefined),
+      isAnyInteractiveClientVisible: () => true,
+      buildOpenCodeUrl: (fetchPath) => `http://opencode.test${fetchPath}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      openRemoteFetch: (remoteKey) => (remoteKey === 'node:0123456789ab' ? answers('ses_remote', 'Remote work') : null),
+      nameRemoteMachine: async (remoteKey) => (remoteKey === 'node:0123456789ab' ? 'Studio' : 'unexpected'),
+    });
+
+    await runtime.maybeSendPushForTrigger(turnEnded('ses_remote'), { spaceId: 'node:0123456789ab' });
+    await runtime.maybeSendPushForTrigger(turnEnded('ses_local'));
+
+    expect(emitDesktopNotification.mock.calls.map(([notice]) => notice.title)).toEqual(['Remote work [Studio]', 'Local work []']);
   });
 });
 

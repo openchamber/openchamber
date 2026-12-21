@@ -3,6 +3,7 @@ import type { Application, Request } from '../shared/http-contracts.js';
 import type { createBindingService } from '../source-control/binding-service.js';
 import type { createNetworkOperations } from './network-operations.js';
 import type { RemoteBranchFetcher } from './refresh-remote-ref.js';
+import { createSubmoduleWorkReader } from './worktree-submodule-work.js';
 
 type GitLibraries = typeof import('./index.js');
 
@@ -163,6 +164,19 @@ export function registerGitRangeRoutes(
     } catch (error) {
       console.error('Failed to get git range files:', error);
       res.status(500).json({ error: formatErrorMessage('Failed to get git range files', error instanceof Error ? error : null) });
+    }
+  });
+
+  app.get('/api/git/worktrees/submodule-work', async (req, res) => {
+    const directory = resolveQueryString(req.query.directory);
+    if (!directory) return res.status(400).json({ error: 'directory parameter is required' });
+    try {
+      const { runGitCommand } = await getGitLibraries();
+      const { uncommitted, unpushed } = await createSubmoduleWorkReader(runGitCommand)(directory);
+      res.json({ uncommitted, unpushed });
+    } catch (error) {
+      console.error('Failed to read the work in the worktree submodules:', error);
+      res.status(500).json({ error: formatErrorMessage('Failed to read the work in the worktree submodules', error instanceof Error ? error : null) });
     }
   });
 

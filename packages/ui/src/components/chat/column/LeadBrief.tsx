@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { SimpleMarkdownRenderer } from '@/components/chat/MarkdownRenderer';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
-import { useLeadOverviewSync } from '@/hooks/useLeadOverview';
+import { useLeadReads, useLeadVisible } from '@/hooks/useLeadOverview';
 import { useI18n } from '@/lib/i18n';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 
@@ -21,7 +21,7 @@ export function LeadBrief({ sessionId, directory }: { sessionId: string; directo
     const { signal } = controller;
     try {
       const response = await runtimeFetch('/api/openchamber/control', {
-        method: 'POST', signal, headers: { 'content-type': 'application/json' },
+        method: 'POST', signal, directory, headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ action: 'lead.readBrief', input: { sessionId } }),
       });
       if (!response.ok) throw new Error(`Brief: ${response.status}`);
@@ -33,8 +33,8 @@ export function LeadBrief({ sessionId, directory }: { sessionId: string; directo
     } catch {
       if (!signal.aborted) setFailed(true);
     }
-  }, [sessionId]);
-  const reload = useLeadOverviewSync({ sessionId, directory, sent: 0, active: true, deadline: null }, read, abort);
+  }, [sessionId, directory]);
+  const reload = useLeadReads(sessionId, directory, useLeadVisible(), read, abort, 'lead-brief-changed');
   return (
     <article data-lead-document="" aria-label={t('lead.brief')} className="typography-ui">
       {failed ? <div role="status" className="flex items-center gap-2 text-muted-foreground">

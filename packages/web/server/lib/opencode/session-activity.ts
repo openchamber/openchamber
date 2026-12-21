@@ -36,7 +36,14 @@ export interface SessionJob extends RunningSessionJob {
   title?: string | undefined;
 }
 
+export interface SubagentLink {
+  parentID: string | null;
+  title: string;
+  directory?: string | undefined;
+}
+
 export type SessionActivityProbe = ReturnType<typeof createSessionActivityProbe>;
+export type ActiveSessionStatuses = NonNullable<Awaited<ReturnType<SessionActivityProbe['fetchActiveSessionStatuses']>>>;
 
 const hasTag = (value: unknown): value is { _tag?: unknown } => value != null;
 const isSubagentJob = (job: RunningSessionJob): job is RunningSessionJob & { childSessionID: string } => job.kind === 'subagent' && Boolean(job.childSessionID);
@@ -48,6 +55,7 @@ const sessionLineageSchema = z.object({
   parentID: z.string().min(1).nullish(),
   metadata: z.unknown().optional(),
 });
+const subagentLinkSchema = z.object({ parentID: z.string().min(1).nullish(), title: z.string().nullish(), location: z.object({ directory: z.string() }).nullish() });
 const runningShellsSchema = z.array(z.object({
   status: z.string(),
   command: z.string(),
@@ -185,6 +193,18 @@ export const createSessionActivityProbe = ({ buildOpenCodeUrl, getOpenCodeAuthHe
   const fetchBackgroundJobs = (sessionId: string): Promise<SessionJob[] | null | undefined> =>
     fetchBackgroundJobsByQuery(new URLSearchParams({ sessionID: sessionId, descendants: 'true' }));
 
+  const fetchSubagentLink = async (sessionId: string): Promise<SubagentLink | null | undefined> => {
+    const response = await fetchImpl(buildOpenCodeUrl(`/api/session/${encodeURIComponent(sessionId)}`, ''), {
+      method: 'GET',
+      headers: { Accept: 'application/json', ...getOpenCodeAuthHeaders() },
+      signal: requestSignal(),
+    }).catch(() => null);
+    if (response?.status === 404) return undefined;
+    if (!response?.ok) return null;
+    const parsed = subagentLinkSchema.safeParse(unwrapOpenCodeResponse(await response.json().catch(() => null)));
+    return parsed.success ? { parentID: parsed.data.parentID ?? null, title: parsed.data.title ?? '', directory: parsed.data.location?.directory } : null;
+  };
+
   const fetchAllRunningBackgroundJobs = async ({ includeSubagents = true } = {}): Promise<RunningSessionJob[] | null | undefined> => {
     const jobs = await fetchBackgroundJobsByQuery(new URLSearchParams({ status: 'running' }));
     return runningOnly(includeSubagents ? jobs : jobs?.filter(({ kind }) => kind !== 'subagent') ?? jobs);
@@ -197,6 +217,7 @@ export const createSessionActivityProbe = ({ buildOpenCodeUrl, getOpenCodeAuthHe
     fetchRunningShells,
     fetchRunningBackgroundJobs,
     fetchBackgroundJobs,
+    fetchSubagentLink,
     fetchAllRunningBackgroundJobs,
   };
 };

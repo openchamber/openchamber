@@ -24,7 +24,9 @@ import { trackerPresentation } from '@/lib/trackers/presentation';
 import { useTrackerDescriptors } from '@/lib/trackers/registry';
 import { getPrStatusLabel } from '@/components/session/sidebar/prStatusLabel';
 import { getIssueStateLook, getTrackerItemStateLook } from '@/components/session/sidebar/sessions/sessionPrSummaries';
-import { fetchSessionKnowledgeSummary, setSessionProjectContextPin, type SessionKnowledgeSummary } from '@/lib/sessionKnowledgeApi';
+import type { SessionKnowledgeSummary } from '@/lib/sessionKnowledgeApi';
+import { useSessionKnowledge } from '@/hooks/useSessionKnowledge';
+import { loadSessionKnowledge, writeSessionKnowledgePin } from '@/stores/useSessionKnowledgeStore';
 import * as sessionActions from '@/sync/session-actions';
 import { useProjectContextStore } from '@/stores/useProjectContextStore';
 import { useAgentMemoryStore } from '@/stores/useAgentMemoryStore';
@@ -48,8 +50,11 @@ import { observeProjectContext } from '@/lib/projectContextSync';
 import { runBackgroundNetworkTask } from '@/lib/background-network';
 import { useUIStore } from '@/stores/useUIStore';
 import { useMobileAppActions } from '@/apps/mobileAppContext';
+import { useSessionImages } from '@/hooks/useSessionImages';
+import { WorkStatusImages } from './WorkStatusImages';
 
 const EMPTY_PLANS: ProjectPlanLink[] = [];
+const NO_KNOWLEDGE: SessionKnowledgeSummary = { notes: [], plans: [], memory: { global: 0, project: 0 } };
 
 const selectSessionLoadedSkills = (messages: Message[], state: State): LoadedSkill[] => selectLoadedSkills(messages, state.part);
 
@@ -75,6 +80,7 @@ const useSessionLinkedPlans = (sessionId: string | null, projectRef: ProjectRef 
 type Props = {
   sessionId: string | null;
   directory: string | null;
+  visible?: boolean;
 };
 
 const LinkedReference: React.FC<{ reference: string; status?: string | null; url: string; directory: string | null }> = ({ reference, status, url, directory }) => {
@@ -82,7 +88,7 @@ const LinkedReference: React.FC<{ reference: string; status?: string | null; url
   return <>{[reference, repository, status].filter(Boolean).join(' · ')}</>;
 };
 
-export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory }) => {
+export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory, visible = true }) => {
   const { t } = useI18n();
 
   const session = useSession(sessionId ?? '', directory ?? undefined);
@@ -105,14 +111,10 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
     if (directory) void loadSkills(directory);
   }, [directory, isConnected, loadSkills]);
 
-  const [knowledge, setKnowledge] = React.useState<SessionKnowledgeSummary>(
-    { notes: [], plans: [], memory: { global: 0, project: 0 } },
-  );
-
   const contextEntries = useProjectContextStore((state) => state.entries);
   const loadProjectContext = useProjectContextStore((state) => state.load);
-  const memoryProject = useAgentMemoryStore((state) => state.project);
-  const memoryGlobal = useAgentMemoryStore((state) => state.global);
+  const memoryRevision = useAgentMemoryStore((state) => state.storedRevision);
+  const readMemoryRevisionRef = React.useRef(memoryRevision);
 
   const draftProject = React.useMemo(() => {
     if (!isDraft) return null;
@@ -135,14 +137,13 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
     void loadProjectContext({ id: draftProject.id, path: draftProject.path });
   }, [draftProject, isDraft, loadProjectContext]);
 
-  const openchamberMetadataKey = JSON.stringify(session?.metadata?.openchamber ?? null);
+  const projectRef = useProjectContextOwner(directory);
+  const knowledge = useSessionKnowledge(directory, sessionId, { project: sessionId ? projectRef : null }).entry?.summary ?? NO_KNOWLEDGE;
   React.useEffect(() => {
-    let cancelled = false;
-    void fetchSessionKnowledgeSummary(directory, sessionId).then((summary) => {
-      if (!cancelled) setKnowledge(summary);
-    });
-    return () => { cancelled = true; };
-  }, [directory, sessionId, openchamberMetadataKey, contextEntries, memoryProject, memoryGlobal]);
+    const memoryChanged = readMemoryRevisionRef.current !== memoryRevision;
+    readMemoryRevisionRef.current = memoryRevision;
+    void loadSessionKnowledge(directory, sessionId, { force: memoryChanged });
+  }, [directory, sessionId, memoryRevision]);
 
   const visibleKnowledge = React.useMemo<SessionKnowledgeSummary>(() => {
     if (!isDraft) return knowledge;
@@ -160,9 +161,7 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
       return;
     }
     if (!directory || !sessionId) return;
-    void setSessionProjectContextPin(directory, sessionId, 'note', noteId, false).then((pins) => {
-      if (pins) setKnowledge((current) => ({ ...current, notes: current.notes.filter((note) => note.id !== noteId) }));
-    });
+    void writeSessionKnowledgePin(directory, sessionId, 'note', noteId, false);
   }, [directory, isDraft, sessionId, setDraftProjectContextPin]);
   const unpinPlan = React.useCallback((planId: string) => {
     if (isDraft) {
@@ -170,9 +169,7 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
       return;
     }
     if (!directory || !sessionId) return;
-    void setSessionProjectContextPin(directory, sessionId, 'plan', planId, false).then((pins) => {
-      if (pins) setKnowledge((current) => ({ ...current, plans: current.plans.filter((plan) => plan.id !== planId) }));
-    });
+    void writeSessionKnowledgePin(directory, sessionId, 'plan', planId, false);
   }, [directory, isDraft, sessionId, setDraftProjectContextPin]);
 
   const unlinkLinkedThread = React.useCallback((issue: LinkedIssue) => {
@@ -182,7 +179,6 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
     });
   }, [directory, sessionId, t]);
 
-  const projectRef = useProjectContextOwner(directory);
   const linkedPlans = useSessionLinkedPlans(sessionId, projectRef);
   const linkedPlanIds = React.useMemo(() => new Set(linkedPlans.map((plan) => plan.id)), [linkedPlans]);
   const pinnedPlanIds = React.useMemo(() => new Set(visibleKnowledge.plans.map((plan) => plan.id)), [visibleKnowledge.plans]);
@@ -300,12 +296,13 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
     [mcpStatus],
   );
 
-  useReportWorkStatusPresence(
-    'context-sources',
-    linked.length > 0 || linkedPlans.length > 0 || loadedSkills.length > 0 || skills.length > 0 || mcpCount > 0 || pinnedCount > 0 || memoryCount > 0,
-  );
+  const hasSources = linked.length > 0 || linkedPlans.length > 0 || loadedSkills.length > 0 || skills.length > 0 || mcpCount > 0 || pinnedCount > 0 || memoryCount > 0;
+  const contextOpen = useUIStore((state) => state.workStatusExpandedSections['context-sources'] === true);
+  const gallery = useSessionImages(sessionId, directory, visible && (contextOpen || !hasSources), contextOpen, session?.revert?.messageID);
+  const present = hasSources || gallery.count > 0;
+  useReportWorkStatusPresence('context-sources', present);
 
-  if (linked.length === 0 && linkedPlans.length === 0 && loadedSkills.length === 0 && skills.length === 0 && mcpCount === 0 && pinnedCount === 0 && memoryCount === 0) {
+  if (!present) {
     return null;
   }
 
@@ -423,6 +420,9 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
       icon="stack"
       summary={summaryParts.join(' · ')}
     >
+      {visible && sessionId && directory && gallery.count > 0 ? (
+        <WorkStatusImages key={gallery.owner} sessionId={sessionId} directory={directory} gallery={gallery} />
+      ) : null}
       {linkedPlans.map((plan) => (
         <WorkStatusRow
           key={`plan:${plan.id}`}

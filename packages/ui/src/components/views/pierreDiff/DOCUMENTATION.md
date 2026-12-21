@@ -45,7 +45,9 @@ comment anchoring, live in [the views documentation](../DOCUMENTATION.md).
   before offset writes to avoid repeated layout, and positions stay inside the
   code column because its clipping can hide the controls.
 - Find navigation aligns the active mark when available so a wide row does not
-  scroll its match sideways under the line numbers. Virtual scrolling refreshes
+  scroll its match sideways under the line numbers. Pierre checks and reveals
+  collapsed full-file context using the target's own side and line number.
+  Partial patches can only align rows from their hunks. Virtual scrolling refreshes
   its clamping geometry after expansion; `scrollToLine` returns false until a
   rendered row can be aligned, so callers retry on a later frame.
 

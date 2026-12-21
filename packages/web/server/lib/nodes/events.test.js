@@ -168,6 +168,42 @@ describe('createNodeEventSources', () => {
     expect(seeded.seen.map(({ requests }) => Object.keys(requests))).toEqual([['current']]);
   });
 
+  it.each([
+    { name: 'event', path: NODE_EVENT_PATH, greeting: 'server.connected' },
+    { name: 'control', path: NODE_CONTROL_PATH, greeting: 'openchamber:event-stream-ready' },
+  ])('backs off up to a minute while the $name stream breaks after its greeting, then starts over once it is healthy', async ({ name, path, greeting }) => {
+    vi.useFakeTimers();
+    const { host, events, streams } = start();
+    const request = host.request;
+    let opened = 0;
+    host.request = async (nodeId, options) => {
+      if (options.path === path) opened += 1;
+      return request(nodeId, options);
+    };
+    const breakStream = (...types) => {
+      for (const type of types) send(streams[name], { type });
+      streams[name].end('data: {"type":"cut"');
+    };
+    const expectReconnectAfter = async (delay) => {
+      const before = opened;
+      await vi.advanceTimersByTimeAsync(delay - 1);
+      expect(opened).toBe(before);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(opened).toBe(before + 1);
+    };
+
+    await events.follow();
+    await vi.advanceTimersByTimeAsync(0);
+    for (const delay of [1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000]) {
+      breakStream(greeting);
+      await expectReconnectAfter(delay);
+    }
+    breakStream(greeting, 'fixture.healthy');
+    await expectReconnectAfter(1_000);
+    breakStream(greeting);
+    await expectReconnectAfter(2_000);
+  });
+
   it('passes the accepted control events with keyed directories and takes the machine\'s status', async () => {
     const { events, streams, ui, statuses, control } = start();
     await events.follow();
@@ -176,6 +212,11 @@ describe('createNodeEventSources', () => {
     send(streams.control, { type: 'openchamber:message-queue.updated', properties: { revision: 3, session: { sessionId: 'ses_1', directory: '/home/me/repo', items: [], sendingId: null } } });
     const queue = await ui.next((event) => event.type === 'openchamber:message-queue.updated');
     expect(queue.properties).toEqual({ revision: 3, nodeId: NODE, session: { sessionId: 'ses_1', directory: KEY, items: [], sendingId: null } });
+    send(streams.control, { type: 'openchamber:terminal-sessions-changed', properties: { nodeId: '0f0f0f0f0f0f', spaceId: 'f0f00f5875a1' } });
+    await vi.waitFor(() => expect(ui.seen.filter((event) => event.type === 'openchamber:terminal-sessions-changed')).toEqual([
+      { type: 'openchamber:terminal-sessions-changed', properties: { nodeId: NODE } },
+      { type: 'openchamber:terminal-sessions-changed', properties: { nodeId: NODE } },
+    ]), { timeout: 3_000 });
     send(streams.control, { type: 'openchamber:node.status', properties: { v: 1, slots: { total: 1, busy: 0, free: 1 } } });
     await vi.waitFor(() => expect(statuses).toHaveLength(1));
     expect(ui.seen.some((event) => event.type === 'openchamber:node-status')).toBe(false);
@@ -248,6 +289,31 @@ describe('createNodeEventSources', () => {
     send(streams.control, turnEnd('ses_machine'));
     const taken = await turnEnds.next(() => true);
     expect(taken).toEqual({ nodeId: NODE, sessionId: 'ses_machine', messageId: 'msg_1', turnId: 'turn_1', kind: 'error', hub: 'hub-server-id', replyId: 'msg_reply', announcedAt: 1_000 });
+  });
+
+  it.each(['overview', 'brief'])('relays a %s notice only for the claimed owner after a partial list and reconnect', async (view) => {
+    const { events, streams, ui, sessions, injected } = start();
+    await events.follow();
+    await ui.next((event) => event.type === 'openchamber:node-queue-stream');
+    sessions.index.observeHostRecords([{ id: 'ses_hub' }]);
+    sessions.index.acceptList(`node:${NODE}`, [{ id: 'ses_lead', location: { directory: '/home/me/repo' } }], { complete: true });
+    const other = '111111111111';
+    sessions.index.acceptList(`node:${other}`, [{ id: 'ses_other', location: { directory: '/home/other/repo' } }], { complete: true });
+    sessions.index.acceptList(`node:${NODE}`, [{ id: 'ses_newer', location: { directory: '/home/me/repo' } }], { complete: false });
+    const firstControl = streams.control;
+    firstControl.end();
+    await vi.waitFor(() => {
+      expect(streams.control).not.toBe(firstControl);
+      expect(ui.seen.filter((event) => event.type === 'openchamber:node-queue-stream')).toHaveLength(2);
+    }, { timeout: 2500 });
+    const type = `openchamber:lead-${view}-changed`;
+    const notice = (sessionId) => ({ type, properties: { sessionId, nodeId: other, brief: 'private' } });
+    for (const id of ['ses_hub', 'ses_other', 'ses_unknown', '', 42, 'ses_lead']) send(streams.control, notice(id));
+    send(streams.control, { type: 'openchamber:project-context-changed', properties: { projectId: 'sentinel' } });
+    await ui.next((event) => event.properties.projectId === 'sentinel');
+    expect(ui.seen.filter((event) => event.type.startsWith('openchamber:lead-'))).toEqual([{ type, properties: { sessionId: 'ses_lead' } }]);
+    expect(injected.seen.some((event) => event.payload.type === type)).toBe(false);
+    expect(sessions.index.claimedBy('ses_unknown')).toBeNull();
   });
 
   it('opens no streams for a relay-only machine nobody wants', async () => {

@@ -91,22 +91,50 @@ export const withLeadTab = (tabs: readonly MobileWorkspaceTab[]): MobileWorkspac
 };
 
 export type MobileWorkspaceRequest =
-  | { tab: Exclude<MobileWorkspaceTab, 'changes'> }
+  | { tab: Exclude<MobileWorkspaceTab, 'changes'>; closeSurface?: boolean }
   | { tab: 'changes'; commit?: { directory: string } };
 
-type MobileWorkspaceOpener = (request: MobileWorkspaceRequest) => void;
+type MobileWorkspaceOpener = (request: MobileWorkspaceRequest, revalidate?: () => Promise<void>) => void | Promise<boolean>;
 
 let workspaceOpener: MobileWorkspaceOpener | null = null;
+const openerListeners = new Set<() => void>();
+
+export const isMobileWorkspaceOpenerReady = (): boolean => workspaceOpener !== null;
+
+export const subscribeMobileWorkspaceOpener = (listener: () => void): (() => void) => {
+  openerListeners.add(listener);
+  return () => {
+    openerListeners.delete(listener);
+  };
+};
 
 export const connectMobileWorkspaceOpener = (opener: MobileWorkspaceOpener): (() => void) => {
   workspaceOpener = opener;
+  for (const listener of [...openerListeners]) listener();
   return () => {
     if (workspaceOpener === opener) workspaceOpener = null;
   };
 };
 
+export type MobileUncover = (target: 'page' | 'workspace') => void;
+
+let uncoverMobile: MobileUncover | null = null;
+
+export const connectMobileUncover = (uncover: MobileUncover): (() => void) => {
+  uncoverMobile = uncover;
+  return () => {
+    if (uncoverMobile === uncover) uncoverMobile = null;
+  };
+};
+
+export const uncoverMobileTarget: MobileUncover = (target) => uncoverMobile?.(target);
+
 export const openMobileWorkspace = (request: MobileWorkspaceRequest): boolean => {
   if (!workspaceOpener) return false;
-  workspaceOpener(request);
+  void workspaceOpener(request);
   return true;
 };
+
+export const openMobileWorkspaceAfterLeave = (request: MobileWorkspaceRequest, revalidate?: () => Promise<void>): Promise<boolean> | null => (
+  workspaceOpener ? workspaceOpener(request, revalidate) ?? Promise.resolve(true) : null
+);

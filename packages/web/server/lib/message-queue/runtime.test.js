@@ -3,6 +3,8 @@ import os from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMessageQueueRuntime, parseQueuedItemInput } from './runtime.js';
+import { createRoutingRuntime } from '../routing/runtime.js';
+import { createRoutingStore, resolveEffectiveConfig } from '../routing/store.js';
 
 const SESSION = 'ses_queue_test_1';
 const DIRECTORY = '/repo';
@@ -55,6 +57,13 @@ const createOpenCode = () => {
     commandsAfterActivation: null,
     // Sees each POST body before the fake answers, so a test can stage the next failure.
     onPost: null,
+    // Compactions by inbox id. As OpenCode, a repeated id is refused once the compaction left the inbox.
+    pendingCompactions: new Set(),
+    recordedCompactions: new Set(),
+    compactions: 0,
+    // Runs the next compaction and drops its response.
+    loseCompactResponse: false,
+    failCompactLookup: false,
   };
   // v2 wraps `/api/*` payloads in `{ location, data }`; a message page is
   // `{ data, cursor }` and lists newest first.
@@ -86,6 +95,23 @@ const createOpenCode = () => {
       state.sent.push({ path: pathname });
       state.revert = null;
       return new Response(null, { status: 204 });
+    }
+    if (pathname.endsWith('/inbox')) {
+      if (state.failCompactLookup) return new Response('boom', { status: 500 });
+      return Response.json({ data: [...state.pendingCompactions].map((id) => ({ id, type: 'compaction' })) });
+    }
+    if (pathname.includes('/message/')) {
+      const id = pathname.split('/').at(-1);
+      return state.recordedCompactions.has(id) ? Response.json({ data: { id, type: 'compaction' } }) : Response.json({ _tag: 'MessageNotFoundError' }, { status: 404 });
+    }
+    if (method === 'POST' && pathname.endsWith('/compact')) {
+      const body = JSON.parse(init.body);
+      state.sent.push({ path: pathname, body });
+      if (state.recordedCompactions.has(body.id)) return Response.json({ _tag: 'ConflictError', resource: body.id }, { status: 409 });
+      state.compactions += 1;
+      state.recordedCompactions.add(body.id);
+      if (state.loseCompactResponse) throw new TypeError('fetch failed');
+      return Response.json({ data: { id: body.id, type: 'compaction' } });
     }
     if (pathname.endsWith('/message')) return Response.json({ data: state.tail, cursor: {} });
     if (pathname === '/api/command') return wrapped(state.commands);
@@ -211,7 +237,9 @@ describe('scheduled task items', () => {
     await vi.waitFor(() => {
       expect(openCode.state.switched).toEqual([]);
       expect(openCode.state.sent).toHaveLength(1);
-      expect(openCode.state.sent[0].body).toEqual({ text: 'follow up' });
+      expect(openCode.state.sent[0].body).toEqual({
+        text: 'follow up', metadata: { source: 'openchamber-schedule', schedule: { id: 'task-1' } },
+      });
       expect(runtime.sessionSnapshot(SESSION).items).toEqual([]);
       expect(results).toEqual([{ task: { projectId: 'project-1', taskId: 'task-1' }, status: 'sent' }]);
     });
@@ -281,7 +309,166 @@ describe('scheduled task items', () => {
     }
   });
 
-  it.each([404, 409])('drops a target refusal %s without holding ordinary items behind it', async (statusCode) => {
+  const routeTo = (category) => async ({ checkAgent }) => {
+    await checkAgent?.(category ?? 'build');
+    return { model: { providerID: 'openai', id: 'gpt-6-astra' }, agent: category ?? 'build', decision: { agent: category } };
+  };
+  const routeToPlan = routeTo('plan');
+  const AUTO = { providerID: 'openchamber', modelID: 'auto', agent: 'build' };
+
+  it('drops a scheduled Auto item whose routed agent is refused before switching the session to it', async () => {
+    const results = [];
+    const checked = [];
+    const { runtime, openCode } = createRuntime({
+      resolveAutoSelection: routeToPlan,
+      beforeScheduledTaskSend: async (_session, _directory, queued) => {
+        checked.push(queued.sendConfig.agent);
+        if (queued.sendConfig.agent === 'plan') throw Object.assign(new Error("Agent 'plan' is not available in this task's project"), { statusCode: 422 });
+      },
+      onScheduledTaskResult: (_task, status) => results.push(status),
+    });
+    await runtime.enqueue(SESSION, DIRECTORY, scheduled('project-1', { sendConfig: AUTO }));
+    await vi.waitFor(() => expect(results).toEqual(['failed']));
+    expect(checked).toEqual([undefined, 'plan']);
+    expect(openCode.state.switched).toEqual([]);
+    expect(sendPosts(openCode)).toEqual([]);
+    runtime.stop();
+    await runtime.flush();
+  });
+
+  it.each([
+    ['sends on the routed agent when the pinned one is gone', 'plan', [undefined, 'plan'], 'sent'],
+    ['refuses the pinned agent Auto keeps when the project lacks it', null, [undefined, 'build'], 'failed'],
+  ])('a scheduled Auto item %s', async (_label, category, expected, status) => {
+    const results = [];
+    const checked = [];
+    const { runtime, openCode } = createRuntime({
+      resolveAutoSelection: routeTo(category),
+      beforeScheduledTaskSend: async (_session, _directory, queued) => {
+        checked.push(queued.sendConfig.agent);
+        if (queued.sendConfig.agent === 'build') throw Object.assign(new Error("Agent 'build' is not available in this task's project"), { statusCode: 422 });
+      },
+      onScheduledTaskResult: (_task, result) => results.push(result),
+    });
+    await runtime.enqueue(SESSION, DIRECTORY, scheduled('project-1', { sendConfig: AUTO }));
+    await vi.waitFor(() => expect(results).toEqual([status]));
+    expect(checked).toEqual(expected);
+    expect(sendPosts(openCode)).toHaveLength(status === 'sent' ? 1 : 0);
+    runtime.stop();
+    await runtime.flush();
+  });
+
+  const createRouter = (openCode, choices) => {
+    const config = resolveEffectiveConfig(null);
+    config.enabled = true;
+    config.fallback = { model: { providerID: 'anthropic', modelID: 'claude-sonnet-5' } };
+    config.categories = config.categories.map((c) => (c.id === 'hard' ? { ...c, model: { providerID: 'openai', modelID: 'gpt-6-astra' }, agent: 'plan' } : c));
+    const store = { ...createRoutingStore({ dataDir: '/unused' }), readConfig: async () => config, readToken: async () => 'key' };
+    return createRoutingRuntime({
+      dataDir: '/unused', buildOpenCodeUrl: () => 'http://opencode.test/', getOpenCodeAuthHeaders: () => ({}), broadcastGlobalUiEvent: () => undefined, store,
+      jev: { ask: async () => {
+        const choice = await choices.shift();
+        if (!choice) throw new Error('Jev down');
+        return { answers: { category: { choice, confidence: 0.95 } }, ms: 1 };
+      } },
+      readProviderKeys: () => ({ zenKey: null, openrouterKey: null, vercelKey: null, geminiKey: null }),
+      enterpriseMode: () => false, readPinnedEndpoint: () => null, listCatalogModels: async () => [], readConfigEntries: async () => [],
+      readSessionHistory: async () => ({ history: [], lastAnswer: null }),
+      readSessionAgent: async () => agentSwitches(openCode).at(-1) ?? 'build',
+    });
+  };
+  const agentSwitches = (openCode) => openCode.state.switched.filter((entry) => entry.path.endsWith('/agent')).map((entry) => entry.body.agent);
+
+  it.each([
+    ['no category names an agent', 'trivial'],
+    ['the classifier fails', null],
+  ])('goes back to the agent from before Auto after refusing a scheduled pin when %s', async (_label, scheduledChoice) => {
+    const results = [];
+    const openCode = createOpenCode();
+    const router = createRouter(openCode, ['hard', scheduledChoice, 'trivial']);
+    const { runtime } = createRuntime({
+      openCode,
+      resolveAutoSelection: router.resolveAutoSelection,
+      beforeScheduledTaskSend: async (_session, _directory, queued) => {
+        if (queued.sendConfig.agent === 'ghost') throw Object.assign(new Error("Agent 'ghost' is not available in this task's project"), { statusCode: 422 });
+      },
+      onScheduledTaskResult: (_task, status) => results.push(status),
+    });
+    await runtime.enqueue(SESSION, DIRECTORY, item({ sendConfig: AUTO }));
+    await vi.waitFor(() => expect(sendPosts(openCode)).toHaveLength(1));
+    await runtime.enqueue(SESSION, DIRECTORY, scheduled('project-1', { sendConfig: { ...AUTO, agent: 'ghost' } }));
+    await vi.waitFor(() => expect(results).toEqual(['failed']));
+    await runtime.enqueue(SESSION, DIRECTORY, item({ sendConfig: { ...AUTO, agent: 'plan' } }));
+    await vi.waitFor(() => expect(sendPosts(openCode)).toHaveLength(2));
+    expect(agentSwitches(openCode)).toEqual(['plan', 'build']);
+    runtime.stop();
+    await runtime.flush();
+  });
+
+  it.each([
+    ['pins an agent', { agent: 'build' }],
+    ['names no agent', { agent: undefined }],
+  ])('cancels a scheduled Auto item that %s when its task is paused and resumed during classification', async (_label, selection) => {
+    const results = [];
+    const openCode = createOpenCode();
+    let classify;
+    const choices = ['hard', new Promise((resolve) => { classify = resolve; }), 'trivial', 'trivial'];
+    const { runtime } = createRuntime({
+      openCode,
+      resolveAutoSelection: createRouter(openCode, choices).resolveAutoSelection,
+      beforeScheduledTaskSend: async () => undefined,
+      onScheduledTaskResult: (_task, status, cause) => results.push([status, cause]),
+    });
+    await runtime.enqueue(SESSION, DIRECTORY, item({ sendConfig: AUTO }));
+    await vi.waitFor(() => expect(sendPosts(openCode)).toHaveLength(1));
+    await runtime.enqueue(SESSION, DIRECTORY, scheduled('project-1', { sendConfig: { ...AUTO, ...selection } }));
+    await vi.waitFor(() => expect(choices).toHaveLength(2));
+    await runtime.cancelScheduledTask('project-1', 'task-1');
+    classify('trivial');
+    await vi.waitFor(() => expect(results).toEqual([['failed', 'Scheduled task was cancelled']]));
+    expect(sendPosts(openCode)).toHaveLength(1);
+    expect(agentSwitches(openCode)).toEqual(['plan']);
+    await runtime.enqueue(SESSION, DIRECTORY, item({ sendConfig: { ...AUTO, agent: 'plan' } }));
+    await vi.waitFor(() => expect(sendPosts(openCode)).toHaveLength(2));
+    expect(agentSwitches(openCode)).toEqual(['plan', 'build']);
+    await runtime.enqueue(SESSION, DIRECTORY, scheduled('project-1', { sendConfig: AUTO }));
+    await vi.waitFor(() => expect(results.at(-1)).toEqual(['sent', undefined]));
+    runtime.stop();
+    await runtime.flush();
+  });
+
+  it.each([
+    ['after the agent switch', null],
+    ['while a switch fails in a way that would be retried', /\/agent$/],
+  ])('sends nothing for a scheduled item cancelled %s', async (_label, failNext) => {
+    const results = [];
+    const { runtime, openCode } = createRuntime({
+      resolveAutoSelection: routeToPlan,
+      onScheduledTaskResult: (_task, status) => results.push(status),
+      retryDelayMs: () => 0,
+    });
+    openCode.state.failNext = failNext;
+    openCode.state.onPost = (pathname) => { if (pathname.endsWith('/agent')) void runtime.cancelScheduledTask('project-1', 'task-1'); };
+    await runtime.enqueue(SESSION, DIRECTORY, scheduled('project-1', { sendConfig: AUTO }));
+    await vi.waitFor(() => expect(results).toEqual(['failed']));
+    expect(runtime.sessionSnapshot(SESSION).items).toEqual([]);
+    expect(sendPosts(openCode)).toEqual([]);
+    runtime.stop();
+    await runtime.flush();
+  });
+
+  it('sends a chat item on the agent Auto routed it to without the scheduled check', async () => {
+    const beforeScheduledTaskSend = vi.fn();
+    const { runtime, openCode } = createRuntime({ resolveAutoSelection: routeToPlan, beforeScheduledTaskSend });
+    await runtime.enqueue(SESSION, DIRECTORY, item({ sendConfig: AUTO }));
+    await vi.waitFor(() => expect(sendPosts(openCode)).toHaveLength(1));
+    expect(beforeScheduledTaskSend).not.toHaveBeenCalled();
+    expect(openCode.state.switched.filter((entry) => entry.path.endsWith('/agent')).map((entry) => entry.body.agent)).toEqual(['plan']);
+    runtime.stop();
+    await runtime.flush();
+  });
+
+  it.each([404, 409, 422])('drops a target refusal %s without holding ordinary items behind it', async (statusCode) => {
     const results = [];
     const { runtime, openCode } = createRuntime({
       beforeScheduledTaskSend: async () => { throw Object.assign(new Error('Scheduled target is unavailable'), { statusCode }); },
@@ -452,6 +639,134 @@ describe('scheduled task items', () => {
 });
 
 describe('queued model', () => {
+  it('keeps a queued compaction off the active turn and applies its captured model at the idle boundary', async () => {
+    const { runtime, openCode, emit } = createRuntime();
+    runtime.start();
+    openCode.state.active = { [SESSION]: { type: 'running' } };
+    await runtime.enqueue(SESSION, DIRECTORY, item({
+      action: 'compact', content: '/compact', text: '',
+      actionSelection: 'captured',
+      sendConfig: { providerID: 'openai', modelID: 'gpt-picked', variant: 'high' },
+    }));
+    await settle();
+    expect(openCode.state.switched).toEqual([]);
+    expect(openCode.state.sent).toEqual([]);
+
+    openCode.state.active = {};
+    emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
+    await vi.waitFor(() => expect(runtime.sessionSnapshot(SESSION).items).toEqual([]));
+    expect(openCode.state.switched).toEqual([{
+      path: `/api/session/${SESSION}/model`,
+      body: { model: { providerID: 'openai', id: 'gpt-picked', variant: 'high' } },
+    }]);
+    expect(openCode.state.sent).toEqual([{
+      path: `/api/session/${SESSION}/compact`, body: { id: expect.stringMatching(/^msg_/), delivery: 'queue' },
+    }]);
+  });
+
+  it('keeps the session model another client selected while a displayed-only compact waits', async () => {
+    const { runtime, openCode, emit } = createRuntime();
+    runtime.start();
+    openCode.state.active = { [SESSION]: { type: 'running' } };
+    await runtime.enqueue(SESSION, DIRECTORY, item({
+      action: 'compact', content: '/compact', text: '', sendConfig: undefined,
+    }));
+    // Another client changes the session from A to B while this action waits.
+    openCode.state.active = {};
+    emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
+    await vi.waitFor(() => expect(runtime.sessionSnapshot(SESSION).items).toEqual([]));
+
+    expect(openCode.state.switched).toEqual([]);
+    expect(openCode.state.sent).toEqual([{
+      path: `/api/session/${SESSION}/compact`,
+      body: { id: expect.stringMatching(/^msg_/), delivery: 'queue' },
+    }]);
+  });
+
+  it('restores a queued compaction after restart and retries with the same persisted action id', async () => {
+    const dataDir = makeDataDir();
+    const first = createRuntime({ dataDir });
+    first.openCode.state.active = { [SESSION]: { type: 'running' } };
+    await first.runtime.enqueue(SESSION, DIRECTORY, item({ action: 'compact', content: '/compact', text: '', sendConfig: undefined }));
+    await first.runtime.flush();
+    first.runtime.stop();
+
+    const compactBodies = [];
+    const second = createRuntime({ dataDir, retryDelayMs: () => 60_000 });
+    second.openCode.state.onPost = (pathname, body) => {
+      if (pathname.endsWith('/compact')) compactBodies.push(body);
+    };
+    second.openCode.state.failNext = /\/compact$/;
+    second.runtime.start();
+    second.connect();
+    await vi.waitFor(() => expect(compactBodies).toHaveLength(1));
+    expect(second.runtime.sessionSnapshot(SESSION).items).toHaveLength(1);
+    expect(second.openCode.state.sent).toEqual([]);
+
+    second.connect();
+    await vi.waitFor(() => expect(compactBodies).toHaveLength(2));
+    await vi.waitFor(() => expect(second.runtime.sessionSnapshot(SESSION).items).toEqual([]));
+    expect(compactBodies[0].id).toMatch(/^msg_/);
+    expect(compactBodies[1]).toEqual(compactBodies[0]);
+    expect(second.openCode.state.sent).toEqual([{ path: `/api/session/${SESSION}/compact`, body: { id: expect.stringMatching(/^msg_/), delivery: 'queue' } }]);
+    expect(second.openCode.state.sent.every((entry) => !entry.path.endsWith('/prompt') && !entry.path.endsWith('/command'))).toBe(true);
+    second.runtime.stop();
+  });
+
+  const capturedCompact = () => item({
+    action: 'compact', actionSelection: 'captured', content: '/compact', text: '',
+    sendConfig: { providerID: 'openai', modelID: 'gpt-picked', variant: 'high' },
+  });
+
+  it('settles a compaction that ran while its response was lost, then sends the next message', async () => {
+    const { runtime, openCode } = createRuntime({ retryDelayMs: () => 5 });
+    runtime.start();
+    openCode.state.loseCompactResponse = true;
+    await runtime.enqueue(SESSION, DIRECTORY, capturedCompact());
+    await runtime.enqueue(SESSION, DIRECTORY, item());
+
+    await vi.waitFor(() => expect(runtime.sessionSnapshot(SESSION).items).toEqual([]));
+    expect(openCode.state.compactions).toBe(1);
+    expect(openCode.state.sent.map(({ path: sentPath }) => sentPath.split('/').at(-1))).toEqual(['compact', 'prompt']);
+    expect(openCode.state.switched.filter(({ body }) => body.model?.id === 'gpt-picked')).toHaveLength(1);
+    runtime.stop();
+  });
+
+  it.each(['recordedCompactions', 'pendingCompactions'])('settles a compaction admitted before a server restart (%s)', async (where) => {
+    const first = createRuntime({ retryDelayMs: () => 60_000 });
+    first.runtime.start();
+    first.openCode.state.loseCompactResponse = true;
+    await first.runtime.enqueue(SESSION, DIRECTORY, capturedCompact());
+    await first.runtime.enqueue(SESSION, DIRECTORY, item());
+    await vi.waitFor(() => expect(first.openCode.state.compactions).toBe(1));
+    first.runtime.stop();
+    await first.runtime.flush();
+
+    const second = createRuntime({ dataDir: first.dataDir });
+    second.openCode.state[where] = new Set([first.openCode.state.sent[0].body.id]);
+    second.runtime.start();
+    second.connect();
+    await vi.waitFor(() => expect(second.openCode.state.sent.map(({ path: sentPath }) => sentPath.split('/').at(-1))).toEqual(['prompt']));
+    await vi.waitFor(() => expect(second.runtime.sessionSnapshot(SESSION).items).toEqual([]));
+    expect(second.openCode.state.compactions).toBe(0);
+    expect(second.openCode.state.switched.some(({ body }) => body.model?.id === 'gpt-picked')).toBe(false);
+    second.runtime.stop();
+  });
+
+  it('never repeats a compaction it cannot look up, and stops holding later messages', async () => {
+    const { runtime, openCode } = createRuntime({ retryDelayMs: () => 5, scheduledMaxAttempts: 3 });
+    runtime.start();
+    openCode.state.loseCompactResponse = true;
+    openCode.state.failCompactLookup = true;
+    await runtime.enqueue(SESSION, DIRECTORY, capturedCompact());
+    await runtime.enqueue(SESSION, DIRECTORY, item());
+
+    await vi.waitFor(() => expect(runtime.sessionSnapshot(SESSION).items).toEqual([]));
+    expect(openCode.state.sent.map(({ path: sentPath }) => sentPath.split('/').at(-1))).toEqual(['compact', 'prompt']);
+    expect(openCode.state.switched.filter(({ body }) => body.model?.id === 'gpt-picked')).toHaveLength(1);
+    runtime.stop();
+  });
+
   it('[issue-7456] a model and agent the composer only showed leave the session on its own', async () => {
     const { runtime, openCode, emit, replayAfterSend } = createRuntime();
     runtime.start();
@@ -955,8 +1270,10 @@ describe('message queue runtime', () => {
   it('moves an unreadable queue file aside instead of treating it as empty', async () => {
     const dataDir = makeDataDir();
     fs.writeFileSync(path.join(dataDir, 'message-queue.json'), '{ not json');
+    const before = Date.now();
     const { runtime } = createRuntime({ dataDir });
     await runtime.load();
+    expect(runtime.snapshot().revision).toBeGreaterThanOrEqual(before);
     expect(runtime.snapshot().sessions).toEqual([]);
     expect(fs.readdirSync(dataDir).some((name) => name.startsWith('message-queue.json.corrupt-'))).toBe(true);
   });

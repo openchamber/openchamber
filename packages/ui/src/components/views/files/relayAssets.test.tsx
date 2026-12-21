@@ -49,7 +49,7 @@ test('over the relay, Files media and prepared chat images are read through the 
   let latest: ReturnType<typeof useRawAssetUrl> | undefined;
   const reportError = () => undefined;
   const Probe = () => {
-    latest = useRawAssetUrl({ path: '/repo/book.pdf', runtime: 'relay', directory: '/repo', revision: '0', outsideWorkspace: false }, reportError, 'read failed');
+    latest = useRawAssetUrl({ path: '/repo/book.pdf', runtime: 'relay', directory: '/repo', revision: '0', outsideWorkspace: false }, reportError);
     return null;
   };
   const root = createRoot(document.createElement('div'));

@@ -523,6 +523,54 @@ for (const answer of ['remap', 'none'] as const) {
   });
 }
 
+test('a repository link keeps its read context when pasting it again fails', async () => {
+  const previousRegistry = useSourceControlProviderRegistry.getState();
+  const { identities } = useSourceControlAuthStore.getState();
+  const instance = 'https://forge.example.test';
+  const descriptor = acmeDescriptor({ id: 'ext-portal', extension: { guestId: 'portal', name: 'Portal', version: '1.0.0' } });
+  const provider = descriptor.id;
+  const url = `${instance}/acme/app/issues/7`;
+  readContext = { ...context, provider, instance };
+  useSourceControlProviderRegistry.setState({ ordered: [descriptor], byId: new Map([[provider, descriptor]]), status: 'ready', holdsList: true });
+  useSourceControlAuthStore.setState({ identities: [{ provider, instance }] });
+  try {
+    await withComposer(async (container) => {
+      await act(async () => useConfigStore.setState({ currentProviderId: 'provider', currentModelId: 'model', isConnected: true, hasEverConnected: true }));
+      readIssue = async () => ({ ...issue, provider, instance, url, title: 'Context 7', project: { ...issue.project, provider, instance, url: `${instance}/acme/app` } });
+      const attempts: string[] = [];
+      useSessionUIStore.setState({ sendMessage: async (_text, _provider, _model, _agent, _files, _mention, parts) => {
+        attempts.push((parts ?? []).map((part) => part.text).join('\n'));
+      } });
+      const content = container.querySelector<HTMLElement>('.cm-content');
+      const view = content ? EditorView.findFromDOM(content) : null;
+      const form = container.querySelector('form');
+      if (!view || !content || !form) throw new Error('Missing composer');
+      const paste = () => act(async () => {
+        const clipboardData = new DataTransfer();
+        clipboardData.setData('text/plain', url);
+        content.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+        if (!view.state.doc.toString().includes(url)) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: url }, userEvent: 'input.paste' });
+      });
+      await paste();
+      await act(async () => {
+        const end = view.state.doc.length;
+        view.dispatch({ changes: { from: end, insert: ' ' }, selection: { anchor: end + 1 }, userEvent: 'input.type' });
+      });
+      let failedReads = 0;
+      readIssue = async () => { failedReads += 1; throw new Error('offline'); };
+      await paste();
+      expect(failedReads).toBeGreaterThan(0);
+      await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+      expect(attempts).toHaveLength(1);
+      expect(attempts[0]).toContain('Context 7');
+    });
+  } finally {
+    readContext = context;
+    useSourceControlProviderRegistry.setState(previousRegistry);
+    useSourceControlAuthStore.setState({ identities });
+  }
+});
+
 test('a pinned scoped handoff lands in the pinned composer, not the main composer on the same session', async () => {
   await withComposer(async (container) => {
     const reference = {

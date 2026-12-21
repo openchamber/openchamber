@@ -27,7 +27,7 @@ const staleOf = (root: string, directories: readonly string[], hint: { directory
     return stale;
   }
   for (const path of paths) {
-    const file = toAbsoluteFilePath(hinted, path);
+    const file = toAbsoluteFilePath(hinted, path, { preserveWhitespace: true });
     const repository = findFileRepository(file, directories);
     if (!repository || file.length <= repository.length) continue;
     const inRepository = stale.paths.get(repository) ?? new Set<string>();

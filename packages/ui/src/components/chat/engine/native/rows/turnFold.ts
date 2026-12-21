@@ -1,4 +1,5 @@
 import { shallow } from 'zustand/shallow';
+import { createShimmerSlot } from '@/components/ui/shimmer';
 import { isSessionNoticePart } from '@/lib/opencode/session-notices';
 import { isActivityDescribed, activityDescription } from '../../../components/activityDescription';
 import type { TurnRecord } from '../../../lib/turns/types';
@@ -9,7 +10,7 @@ import { FoldLineView } from './foldLine';
 import type { FoldClauseDom, FoldLabelDom } from './foldLabelMotion';
 import { activityLabel, textClause } from './lines';
 
-const titleClause = (id: string, text: string): FoldClauseDom => {
+const titleClause = (id: string, text: string): FoldClauseDom & { readonly body: HTMLElement } => {
     const label = el('span', 'shrink-0 text-[var(--tools-title)]');
     label.textContent = text;
     return { clause: { id, lead: '', text, frame: '', counts: [] }, lead: null, body: label, counts: [] };
@@ -31,6 +32,8 @@ export class TurnFoldView {
     private input: TurnFoldInput;
     private context: NativeContext;
     private label: readonly unknown[] = [];
+    private liveHead: HTMLElement | undefined;
+    private readonly shimmer = createShimmerSlot();
 
     constructor(input: TurnFoldInput, context: NativeContext) {
         this.input = input;
@@ -64,9 +67,11 @@ export class TurnFoldView {
         this.label = signature;
         if (!described) {
             this.line.showLabel(single(titleClause('thinking', i18n.t('chat.reasoningTrace.thinking'))), animate);
+            this.liveHead = undefined;
             return;
         }
         const head = settled ? titleClause('worked', `${i18n.t('chat.exchange.worked')} ·`) : titleClause('working', i18n.t('chat.liveActivity.working'));
+        this.liveHead = settled ? undefined : head.body;
         const activity = settled ? activityLabel(description, this.context) : { nodes: [], clauses: [] };
         const nodes: Node[] = [head.body, ...activity.nodes];
         const clauses: FoldClauseDom[] = [head, ...activity.clauses];
@@ -85,9 +90,11 @@ export class TurnFoldView {
         syncAttribute(this.element, 'data-live-turn-activity', turn.turnId);
         this.line.sync({ icon: 'stack', failed: false, open: expanded });
         this.syncLabel(turn, shownPageIdsOf(turn), !live);
+        this.shimmer(this.context.toolRows?.clockPaused ? undefined : this.liveHead);
     }
 
     dispose(): void {
+        this.shimmer(undefined);
         this.line.dispose();
     }
 }

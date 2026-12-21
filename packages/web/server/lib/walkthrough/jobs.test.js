@@ -550,6 +550,47 @@ describe('schema refusal memory', () => {
     expect(readiness.availableChars).toBeLessThan(readiness.requiredChars);
   });
 
+  it('reports a folder trust refusal as trust-required instead of no-model', async () => {
+    const refusal = Object.assign(
+      new Error('OpenCode is paused for /repo/nested. Open the folder in OpenChamber and trust its configuration before trying again.'),
+      { statusCode: 403, code: 'opencode_trust_required', directory: '/repo/nested' },
+    );
+    describeSmallModel.mockRejectedValueOnce(refusal);
+
+    const { readiness } = await getWalkthrough({ directory: '/repo', source: SOURCE });
+
+    expect(readiness).toMatchObject({ ready: false, reason: 'trust-required', directory: '/repo/nested' });
+  });
+
+  it('keeps other model resolution failures as no-model', async () => {
+    describeSmallModel.mockRejectedValueOnce(new Error('catalog unavailable'));
+
+    const { readiness } = await getWalkthrough({ directory: '/repo', source: SOURCE });
+
+    expect(readiness).toMatchObject({ ready: false, reason: 'no-model' });
+    expect(readiness.directory).toBeUndefined();
+  });
+
+  it('falls back to the requested directory for a cause-wrapped trust refusal without one', async () => {
+    const refusal = Object.assign(new Error('paused'), { statusCode: 403, code: 'opencode_trust_required' });
+    describeSmallModel.mockRejectedValueOnce(new Error('model catalog failed', { cause: refusal }));
+
+    const { readiness } = await getWalkthrough({ directory: '/repo', source: SOURCE });
+
+    expect(readiness).toMatchObject({ ready: false, reason: 'trust-required', directory: '/repo' });
+  });
+
+  it.each([
+    ['model resolution', describeSmallModel],
+    ['the model call', generateSmallModelText],
+  ])('refuses generation with the folder when %s meets a trust refusal', async (_stage, refusing) => {
+    const refusal = Object.assign(new Error('paused'), { statusCode: 403, code: 'opencode_trust_required', directory: '/repo/nested' });
+    refusing.mockRejectedValueOnce(refusal);
+
+    await expect(generateWalkthrough({ directory: '/repo', source: SOURCE, force: true }))
+      .rejects.toMatchObject({ statusCode: 403, code: 'trust-required', directory: '/repo/nested' });
+  });
+
   it.each([
     ['a rate limit', { reason: 'rate_limit', status: 429 }, [true]],
     ['a rejected login', { reason: 'authentication', status: 401 }, [true]],

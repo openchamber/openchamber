@@ -4,6 +4,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { dictationClient, type DictationClient, type DictationStartOptions } from '@/lib/dictation/dictation-client';
 import { DictationStreamSender } from '@/lib/dictation/dictation-stream-sender';
 import { useDictationAudioSource, type DictationLevelListener } from '@/lib/dictation/use-dictation-audio-source';
+import { getClientPlatform } from '@/lib/platform';
+import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
+import { holdScreenWakeLock } from '@/lib/screenWakeLock';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { readTranscriptionPrompt } from '@/stores/useTranscriptionPromptStore';
 
@@ -16,6 +19,7 @@ export interface UseDictationOptions {
 }
 
 export interface UseDictationResult {
+    takeRecording?: (reuse: boolean) => { chunks: readonly string[]; stream?: MediaStream };
     status: DictationStatus;
     isRecording: boolean;
     isProcessing: boolean;
@@ -25,7 +29,7 @@ export interface UseDictationResult {
     error: string | null;
     errorReason: string | null;
     startDictation: () => Promise<void>;
-    confirmDictation: () => Promise<string | null>;
+    confirmDictation: (onAccepted?: () => void) => Promise<string | null>;
     cancelDictation: () => Promise<void>;
     retryFailedDictation: () => Promise<string | null>;
     acceptPartialTranscript: () => string | null;
@@ -41,6 +45,13 @@ export const getDictationStartOptions = (): DictationStartOptions => {
     const state = useConfigStore.getState();
     const language = state.sttLanguage?.trim();
     const correct = state.sttCorrectTranscript ? { correct: true } : {};
+    const prompt = readTranscriptionPrompt().trim();
+    if (state.sttProvider === 'opencode') {
+        const options: DictationStartOptions = { provider: 'opencode', opencode: { model: state.sttOpencodeModel }, ...correct };
+        if (language) options.language = language;
+        if (prompt) options.opencode = { model: state.sttOpencodeModel, prompt };
+        return options;
+    }
     if (state.sttProvider === 'openai-compatible') {
         const openaiCompatible: NonNullable<DictationStartOptions['openaiCompatible']> = {
             baseUrl: state.sttServerUrl,
@@ -48,7 +59,6 @@ export const getDictationStartOptions = (): DictationStartOptions => {
             endpointPath: state.sttEndpointPath || undefined,
             keyProvider: state.sttKeyProvider,
         };
-        const prompt = readTranscriptionPrompt().trim();
         if (prompt) openaiCompatible.prompt = prompt;
         return {
             provider: 'openai-compatible',
@@ -78,6 +88,12 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
     useEffect(() => {
         statusRef.current = status;
     }, [status]);
+
+    const recording = status === 'recording';
+    useEffect(() => {
+        if (!recording || getClientPlatform() !== 'web' || !isMobileSurfaceRuntime()) return;
+        return holdScreenWakeLock();
+    }, [recording]);
 
     const latestPartialRef = useRef('');
     const durationIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -199,7 +215,15 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
             }
         },
         onError: (err) => {
-            onErrorRef.current?.(err);
+            const capturing = durationIntervalRef.current !== null;
+            if (!capturing) {
+                onErrorRef.current?.(err);
+                return;
+            }
+            statusRef.current = 'failed';
+            stopDurationTracking();
+            void audioStopRef.current().catch(() => undefined);
+            handleFailure(err);
         },
     });
     const audioStopRef = useRef<() => Promise<void>>(async () => undefined);
@@ -304,7 +328,7 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
         }
     }, [audio, clearError, clearStreamingState, stopDurationTracking]);
 
-    const confirmDictation = useCallback(async (): Promise<string | null> => {
+    const confirmDictation = useCallback(async (onAccepted?: () => void): Promise<string | null> => {
         const gate = actionGateRef.current;
         if (gate.confirming) {
             return null;
@@ -318,6 +342,7 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
         stopDurationTracking();
 
         try {
+            onAccepted?.();
             await audio.stop();
             setStatus('uploading');
             statusRef.current = 'uploading';
@@ -415,6 +440,13 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
     }, [stopDurationTracking]);
 
     return {
+        takeRecording: reuse => {
+            const stream = reuse ? audio.detachStream() : undefined;
+            void audio.stop().catch(() => {});
+            const chunks = senderRef.current?.recordedSegments() ?? [];
+            void cancelDictation();
+            return { chunks, stream };
+        },
         status,
         isRecording: status === 'recording',
         isProcessing: status === 'uploading',

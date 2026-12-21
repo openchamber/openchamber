@@ -42,10 +42,11 @@ export function useComposerSendActions({
     const { handleQueueMessage } = queueActions;
     const { composerRef } = editorState;
     const { composerText, setMessage, currentChatDraftIdentityRef } = draftText;
-    const localCommand = useComposerTextValue(composerText, (text) => Boolean(
-        planLocalSlashCommand(text, inputMode, inlineContext.hasDrafts, Boolean(currentSessionId))
-        || routeGuestSlashCommand(text, inputMode, language.guestCommands),
-    ));
+    const localCommandPlan = useComposerTextValue(composerText, (text): 'compact' | 'local' | 'none' => {
+        const command = planLocalSlashCommand(text, inputMode, inlineContext.hasDrafts, Boolean(currentSessionId));
+        if (command?.command.name === 'compact') return 'compact';
+        return command || routeGuestSlashCommand(text, inputMode, language.guestCommands) ? 'local' : 'none';
+    });
 
     const handlePrimaryAction = React.useCallback(() => {
         if (isChatActionUnavailable() || isMobileCommentOpen()) return;
@@ -80,6 +81,8 @@ export function useComposerSendActions({
     }, [submitPresetPrompt]);
 
     return {
-        submitPresetPrompt, handlePrimaryAction, handlePresetChipSubmit, localCommand,
+        submitPresetPrompt, handlePrimaryAction, handlePresetChipSubmit,
+        localCommand: localCommandPlan !== 'none',
+        queueableLocalCommand: localCommandPlan === 'compact',
     };
 }

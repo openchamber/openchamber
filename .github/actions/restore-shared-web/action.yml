@@ -1,0 +1,31 @@
+name: Restore shared web assets
+description: Restore portable build outputs for this commit and app version
+inputs:
+  artifact_id:
+    description: Immutable artifact ID supplied by the producer job.
+    required: true
+  web_digest:
+    description: SHA-256 of web.tar supplied by the producer job.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Validate producer outputs
+      shell: bash
+      env:
+        ARTIFACT_ID: ${{ inputs.artifact_id }}
+        WEB_DIGEST: ${{ inputs.web_digest }}
+      run: |
+        [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$WEB_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      with:
+        artifact-ids: ${{ inputs.artifact_id }}
+        merge-multiple: true
+        path: ${{ runner.temp }}/shared-web
+
+    - name: Verify and extract portable outputs
+      shell: bash
+      env:
+        WEB_DIGEST: ${{ inputs.web_digest }}
+      run: bash "$GITHUB_ACTION_PATH/restore.sh" "$RUNNER_TEMP/shared-web" "$WEB_DIGEST"

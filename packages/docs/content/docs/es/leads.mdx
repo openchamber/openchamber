@@ -5,7 +5,9 @@ description: Encarga a una sesión toda un área de trabajo y deja que dirija po
 
 # Leads
 
-Coordina varias sesiones en una sola conversación. Dile al lead qué quieres conseguir y cómo comprobarlo. El lead reparte el trabajo, revisa las pruebas y te consulta las decisiones que te corresponden.
+Pon a un agente líder al frente de un área del proyecto. Dirige a los demás agentes, revisa su trabajo y decide qué hacer después.
+
+Si falla una prueba, el líder pide al agente que corrija el problema. Solo te consulta si no puede avanzar sin ti, por ejemplo, cuando necesita tu permiso para cambiar una API pública.
 
 ## Crear un lead
 
@@ -58,7 +60,7 @@ Generarlo consume tokens y requiere novedades y fuentes completas. Pasan al meno
 - **Encargo directo**: «Corrige el tiempo de espera del inicio de sesión y enséñame la prueba». La sesión informa por su cuenta. El lead sigue trabajando mientras espera la comprobación.
 - **Watch**: «Agrupa los informes cada diez minutos y avisa enseguida de fallos y decisiones». Se incluye el último resultado. Si solo quieres intervenciones, los cierres normales quedan en Actividad sin despertar al lead. Indica cuándo revisarlos.
 - **Wait**: «Avísame cuando la compilación esté lista para probar». Un script comprueba la condición sin llamar al modelo cada vez. Despierta al lead una sola vez al cumplirse, si falla o si vence el plazo.
-- **Grupo de tareas (Pool)**: Pide expresamente un equipo estable, por ejemplo tres agentes, uno de ellos revisor. Acuerda funciones y modelos. Los agentes toman tareas al completarse las dependencias. La vista general muestra la cola y los bloqueos.
+- **Cuadrilla (Squad)**: Pide expresamente un grupo estable, por ejemplo tres agentes, uno de ellos revisor. Acuerda funciones y modelos. Los agentes toman tareas al completarse las dependencias. La vista general muestra la cola y los bloqueos.
 - **[Workflows](/es/workflows/)**: «Revisa cada paquete por separado y compara los resultados». Para muchas tareas similares, acuerda el plan y los modelos de cada fase. **Configuración → General → Herramientas de OpenChamber → Iniciar ejecuciones sin mi aprobación → Para leads** solo evita el clic de confirmación.
 
 ## Revisar la estrategia

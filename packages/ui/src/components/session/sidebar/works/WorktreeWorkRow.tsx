@@ -26,6 +26,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { LeadAvatarIcon } from '@/components/session/LeadAvatarIcon';
 import { LeadAppearanceMenuItem } from '../sessions/HandToLeadMenu';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+import { DeferredTooltip } from '@/components/ui/row-tooltip';
 import { FileTreeChevron } from '@/components/views/files/FileTreeRowParts';
 import { handleSessionRenameKeyDown } from '@/components/session/sessionRenameKeyboard';
 import { useOpenTrackerItem } from '@/components/sourceBoard/openTrackerItem';
@@ -357,6 +358,7 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
       {canPin ? (
         <PinToMenu
           slots={Slots}
+          unpinLabel={t('sessions.sidebar.work.menu.unpin')}
           current={work.pinList}
           onPin={(list) => { void work.setPin(true, list); }}
           onUnpin={() => { void work.setPin(false); }}
@@ -590,64 +592,53 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
         )}>
           <TooltipProvider delayDuration={400}>
             {workAction ? (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    className={cn(actionButtonClass, inWork && 'text-status-success hover:text-status-success')}
-                    aria-label={inWork ? t('sessions.sidebar.session.work.markDone') : t('sessions.sidebar.session.work.track')}
-                    disabled={Boolean(work.unavailable) || finishing || worktreeRemoving}
-                    onPointerDown={(event) => event.stopPropagation()}
-                    onClick={toggleWork}
-                    onKeyDown={(event) => event.stopPropagation()}
-                  >
-                    <Icon name={inWork ? 'check' : 'eye'} className={inWork ? (alwaysShowActions ? 'h-4 w-4' : 'h-3 w-3') : actionIconClass} />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="top" sideOffset={6}>
-                  {inWork ? t('sessions.sidebar.session.work.markDone') : t('sessions.sidebar.session.work.track')}
-                </TooltipContent>
-              </Tooltip>
+              <DeferredTooltip label={inWork ? t('sessions.sidebar.session.work.markDone') : t('sessions.sidebar.session.work.track')}>
+                <button
+                  type="button"
+                  className={cn(actionButtonClass, inWork && 'text-status-success hover:text-status-success')}
+                  aria-label={inWork ? t('sessions.sidebar.session.work.markDone') : t('sessions.sidebar.session.work.track')}
+                  disabled={Boolean(work.unavailable) || finishing || worktreeRemoving}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={toggleWork}
+                  onKeyDown={(event) => event.stopPropagation()}
+                >
+                  <Icon name={inWork ? 'check' : 'eye'} className={inWork ? (alwaysShowActions ? 'h-4 w-4' : 'h-3 w-3') : actionIconClass} />
+                </button>
+              </DeferredTooltip>
             ) : null}
             {shiftArchive ? (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    className={actionButtonClass}
-                    aria-label={t('sessions.sidebar.work.menu.archive')}
-                    disabled={Boolean(work.unavailable) || finishing}
-                    onPointerDown={(event) => event.stopPropagation()}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      void finish(true);
-                    }}
-                    onKeyDown={(event) => event.stopPropagation()}
-                  >
-                    <Icon name="archive" className={alwaysShowActions ? 'h-4 w-4' : 'h-3 w-3'} />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="top" sideOffset={6}>{t('sessions.sidebar.work.menu.archive')}</TooltipContent>
-              </Tooltip>
+              <DeferredTooltip label={t('sessions.sidebar.work.menu.archive')}>
+                <button
+                  type="button"
+                  className={actionButtonClass}
+                  aria-label={t('sessions.sidebar.work.menu.archive')}
+                  disabled={Boolean(work.unavailable) || finishing}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    void finish(true);
+                  }}
+                  onKeyDown={(event) => event.stopPropagation()}
+                >
+                  <Icon name="archive" className={alwaysShowActions ? 'h-4 w-4' : 'h-3 w-3'} />
+                </button>
+              </DeferredTooltip>
             ) : canNewChat ? (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    className={actionButtonClass}
-                    aria-label={t('sessions.sidebar.group.actions.newDraftInGroupAria', { label })}
-                    onPointerDown={(event) => event.stopPropagation()}
-                    onClick={newChat}
-                    onKeyDown={(event) => event.stopPropagation()}
-                  >
-                    <Icon name="add" className={alwaysShowActions ? 'h-4 w-4' : 'h-3 w-3'} />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="top" sideOffset={6}>{t('sessions.sidebar.project.actions.newDraftSession')}</TooltipContent>
-              </Tooltip>
+              <DeferredTooltip label={t('sessions.sidebar.project.actions.newDraftSession')}>
+                <button
+                  type="button"
+                  className={actionButtonClass}
+                  aria-label={t('sessions.sidebar.group.actions.newDraftInGroupAria', { label })}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={newChat}
+                  onKeyDown={(event) => event.stopPropagation()}
+                >
+                  <Icon name="add" className={alwaysShowActions ? 'h-4 w-4' : 'h-3 w-3'} />
+                </button>
+              </DeferredTooltip>
             ) : null}
             {(
-              <DropdownMenu>
+              <DropdownMenu deferred>
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"

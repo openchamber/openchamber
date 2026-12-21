@@ -54,17 +54,34 @@ export const useComposerPresentation = ({
         const slot = composerSlotNode;
         const column = slot?.parentElement;
         if (!floatingComposer || !slot || !column || !globalThis.ResizeObserver) return;
-        const update = () => {
-            const height = Math.round(slot.getBoundingClientRect().height);
+        let cachedHeight: number | null = null;
+        let cachedPersistentHeight = 0;
+        const measurePersistentHeight = () => {
+            const node = slot.querySelector<HTMLElement>('[data-composer-persistent-rows]');
+            return node ? Math.round(node.getBoundingClientRect().height) : 0;
+        };
+        const applyHeight = (height: number, persistentHeight: number) => {
+            cachedHeight = height;
+            cachedPersistentHeight = persistentHeight;
             const transient = slot.style.height !== '' || slot.querySelector('[data-composer-transient]') !== null;
-            const { tailInset, grown } = recordComposerSlotHeight(column, height, !transient);
+            const { tailInset, grown } = recordComposerSlotHeight(column, height, !transient, persistentHeight);
             publishComposerInsets(column, { inset: height, tailInset: workingTailInset(column, tailInset, height, workingRef.current) });
             column.toggleAttribute('data-composer-grown', grown);
         };
-        publishSlotRef.current = update;
-        const observer = new ResizeObserver(update);
+        const measureAndApply = () => {
+            applyHeight(Math.round(slot.getBoundingClientRect().height), measurePersistentHeight());
+        };
+        publishSlotRef.current = () => {
+            if (cachedHeight !== null) applyHeight(cachedHeight, cachedPersistentHeight);
+            else measureAndApply();
+        };
+        const observer = new ResizeObserver((entries) => {
+            const entry = entries[entries.length - 1];
+            const boxHeight = entry?.borderBoxSize?.[0]?.blockSize;
+            applyHeight(Math.round(boxHeight !== undefined ? boxHeight : slot.getBoundingClientRect().height), measurePersistentHeight());
+        });
         observer.observe(slot);
-        update();
+        measureAndApply();
         return () => {
             publishSlotRef.current = null;
             observer.disconnect();
@@ -93,7 +110,7 @@ export const useComposerPresentation = ({
 
     React.useLayoutEffect(() => {
         const composerSlot = composerSlotRef.current;
-        if (!composerSlot) return;
+        if (!composerSlot || (!draftLayoutVisible && !previousDraftLayoutVisibleRef.current)) return;
 
         const composerEditor = composerSlot.querySelector('[data-testid="chat-input"]');
         const currentRect = composerEditor?.getBoundingClientRect() ?? composerSlot.getBoundingClientRect();

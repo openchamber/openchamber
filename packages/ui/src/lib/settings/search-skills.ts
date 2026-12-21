@@ -3,6 +3,7 @@ import type { SettingsSearchItem } from './search';
 export const SKILLS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
   {
     id: 'skills.mcp',
+    isAvailable: (ctx) => ctx.mcpSkillsFlagSupported === true,
     page: 'skills.installed',
     titleKey: 'settings.skills.sidebar.mcpSkills',
     descriptionKey: 'settings.skills.sidebar.mcpSkillsInfo',

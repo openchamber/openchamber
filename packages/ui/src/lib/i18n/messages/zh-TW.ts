@@ -37,6 +37,7 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
@@ -45,6 +46,7 @@ import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { openCodeVoiceI18n } from './opencode-voice.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
 import { accountPagesI18n } from './account-pages.i18n';
@@ -94,6 +96,7 @@ import { markdownOutlineI18n } from './markdown-outline.i18n';
 import { markdownGithubI18n } from './markdown-github.i18n';
 import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { chatExchangeI18n } from './chat-exchange.i18n';
+import { pinnedRowI18n } from './pinned-row.i18n';
 import { integrateConflictI18n } from './integrate-conflict.i18n';
 import { workflowsI18n } from './workflows.i18n';
 import { workflowsPanelI18n } from './workflows-panel.i18n';
@@ -276,6 +279,7 @@ export const dict: Record<I18nKey, string> = {
   ...sessionWarmingI18n['zh-TW'],
   ...sessionCostI18n['zh-TW'],
   ...connectionHeartbeatI18n['zh-TW'],
+  ...scheduledTaskProjectsI18n['zh-TW'],
   ...machineUsageI18n['zh-TW'],
   ...openCodeProxyI18n['zh-TW'],
   ...workStatusAccountsI18n['zh-TW'],
@@ -284,6 +288,7 @@ export const dict: Record<I18nKey, string> = {
   ...heapSnapshotI18n['zh-TW'],
   ...consoleBudgetsI18n['zh-TW'],
   ...imageToolI18n['zh-TW'],
+  ...openCodeVoiceI18n['zh-TW'],
   ...sharePagesI18n['zh-TW'],
   ...receivedPagesI18n['zh-TW'],
   ...accountPagesI18n['zh-TW'],
@@ -331,6 +336,7 @@ export const dict: Record<I18nKey, string> = {
   ...markdownGithubI18n['zh-TW'],
   ...autocompleteScopeI18n['zh-TW'],
   ...chatExchangeI18n['zh-TW'],
+  ...pinnedRowI18n['zh-TW'],
   ...integrateConflictI18n['zh-TW'],
   ...workflowsI18n['zh-TW'],
   ...workflowsPanelI18n['zh-TW'],
@@ -362,6 +368,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.message.context.codeCommentFile': '對 {file} 的評論',
   'chat.message.context.chatQuote': '引用自先前的訊息',
   'chat.message.context.showQuoteSource': '在原始訊息中顯示',
+  'chat.message.context.jumpToUserMessage': '跳到使用者訊息',
   'chat.message.context.fileQuote': '來自 {file} 的選取內容',
   'chat.chatInput.chatQuoteContextRemove': '移除聊天引用',
   'chat.chatInput.contextPreview.edit': '編輯留言',
@@ -697,6 +704,8 @@ export const dict: Record<I18nKey, string> = {
   'sessions.scheduledTasks.editor.targetHint': '在訊息佇列中等待會話閒置。使用預設值會保留目標會話的選擇。',
   'sessions.scheduledTasks.editor.targetLoadFailed': '無法載入此專案的會話。',
   'sessions.scheduledTasks.editor.targetRetry': '重試',
+  'sessions.scheduledTasks.editor.chatsCatalogFailed': '無法載入聊天的模型與 Agent。',
+  'sessions.scheduledTasks.editor.projectRemoved': '此專案已移除，無法載入其模型與 Agent。',
   'sessions.scheduledTasks.editor.targetRequired': '請選擇目標會話。',
   'sessions.scheduledTasks.editor.target.search': '搜尋會話',
   'sessions.scheduledTasks.editor.target.empty': '此專案沒有會話。',
@@ -1036,18 +1045,18 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.group.pr.mergeState': '合併狀態：{state}',
   'sessions.sidebar.group.pr.status.merged': '已合併',
   'sessions.sidebar.group.pr.status.readyToMerge': '可合併',
-  'sessions.sidebar.group.pr.status.open': 'PR 已開啟',
-  'sessions.sidebar.group.mr.status.open': 'MR 已開啟',
-  'sessions.sidebar.group.pr.status.mergeConflicts': '存在合併衝突',
-  'sessions.sidebar.group.pr.status.mergeBlocked': '合併被阻止',
-  'sessions.sidebar.group.pr.status.checksFailing': '檢查未通過',
-  'sessions.sidebar.group.pr.status.checksRunning': '檢查進行中',
-  'sessions.sidebar.group.issue.status.open': 'Issue 已開啟',
+  'sessions.sidebar.group.pr.status.open': '開啟',
+  'sessions.sidebar.group.mr.status.open': '開啟',
+  'sessions.sidebar.group.pr.status.mergeConflicts': '衝突',
+  'sessions.sidebar.group.pr.status.mergeBlocked': '已阻止',
+  'sessions.sidebar.group.pr.status.checksFailing': '失敗',
+  'sessions.sidebar.group.pr.status.checksRunning': '進行中',
+  'sessions.sidebar.group.issue.status.open': '開啟',
   'sessions.sidebar.group.issue.status.completed': '已完成',
-  'sessions.sidebar.group.issue.status.notPlanned': '不計畫處理',
+  'sessions.sidebar.group.issue.status.notPlanned': '未計畫',
   'sessions.sidebar.group.issue.status.duplicate': '重複',
-  'sessions.sidebar.group.pr.status.draft': '草稿 PR',
-  'sessions.sidebar.group.mr.status.draft': '草稿 MR',
+  'sessions.sidebar.group.pr.status.draft': '草稿',
+  'sessions.sidebar.group.mr.status.draft': '草稿',
   'sessions.sidebar.group.pr.status.closed': '已關閉',
   'sessions.sidebar.group.empty.noArchivedSessions': '暫無已封存會話。',
   'sessions.sidebar.group.empty.noSessionsInWorkspace': '該工作區暫無會話。',
@@ -1110,6 +1119,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': 'worktree 路徑無法使用。',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': '未提交的變更將被捨棄。',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': '無法檢查未提交的變更。這些變更將會遺失。',
+  'sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning': '{paths} 中未推送的提交將會遺失。',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': '刪除遠端分支',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': '遠端分支資訊無法使用',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': '刪除本地分支',
@@ -1302,6 +1312,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.history.renderDiffAnyway': '仍然渲染',
   'gitView.history.title': '歷史紀錄',
   'gitView.history.refresh': '重新整理',
+  'gitView.list.title': '清單',
   'gitView.graph.title': '圖譜',
   'gitView.integrate.checking': '檢查中…',
   'gitView.integrate.cherryPickAbortedToast': '已中止 cherry-pick',
@@ -1696,6 +1707,8 @@ export const dict: Record<I18nKey, string> = {
   'walkthrough.export.menuAria': '匯出導讀',
   'walkthrough.blocked.noModel.title': '沒有可用的小模型',
   'walkthrough.blocked.noModel.description': '請先登入模型供應商再產生審閱。',
+  'walkthrough.blocked.trustRequired.title': '需要信任資料夾',
+  'walkthrough.blocked.trustRequired.description': '在您信任其設定之前，OpenChamber 無法讀取 {directory} 中的模型。請信任該資料夾，然後重新檢查。',
   'walkthrough.blocked.emptyDiff.title': '沒有可審閱的內容',
   'walkthrough.blocked.emptyDiff.description': '此範圍目前沒有變更。',
   'walkthrough.blocked.contextTooSmall.title': '目前模型無法容納這份差異',
@@ -2606,12 +2619,10 @@ export const dict: Record<I18nKey, string> = {
   'chat.timeline.empty.session': '目前會話還沒有訊息',
   'chat.timeline.noTextContent': '[無文字內容]',
   'chat.timeline.actions.title': '操作',
-  'chat.timeline.actions.revertFromHere': '從此處還原',
   'chat.timeline.actions.forkFromHere': '從此處分支',
   'chat.timeline.actions.previousTurn': '上一輪',
   'chat.timeline.actions.latest': '最新',
   'chat.timeline.help.clickMessage': '點擊訊息可捲動到會話中的對應位置',
-  'chat.timeline.help.undoToPoint': '收回到該點（訊息文字會填入輸入框）',
   'chat.timeline.help.createSessionFromHere': '從此處開始建立新會話',
   'chat.statusRow.todo.status.inProgress': '進行中',
   'chat.statusRow.todo.status.pending': '待處理',
@@ -2637,6 +2648,11 @@ export const dict: Record<I18nKey, string> = {
   'chat.revert.toast.redo': '已重做',
   'chat.revert.toast.restored': '已恢復全部訊息',
   'chat.revert.toast.filesUnchanged': '已收回對話。檔案未變更。',
+  "chat.revert.actions.conversationOnly": "僅回溯對話",
+  "chat.revert.actions.conversationAndFiles": "回溯對話和檔案",
+  "chat.revert.toast.stagedFiles": "此工作階段或子代理程式已有待處理的檔案回溯。請先還原檔案或傳送新訊息，再僅回溯對話。",
+  "chat.revert.toast.cascade": "此次回溯會影響子代理程式。OpenCode 無法安全地同時回溯多個對話。",
+  "chat.revert.toast.unsupported": "此 OpenCode 伺服器不支援僅回溯對話。",
   'chat.revert.toast.failed': '無法還原至該訊息',
   'chat.toast.opencodeRestartInterrupted.title': '聊天已中斷',
   'chat.toast.opencodeRestartInterrupted.description': 'OpenCode 在回覆仍在產生時重新啟動。傳送訊息以繼續。',
@@ -2670,7 +2686,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.commandAutocomplete.command.scheduleTaskDescription': '透過引導式對話定義排程任務。',
   'chat.chatInput.toast.craftGoalFailed': '無法開始建立 Goal',
   'chat.chatInput.toast.scheduleTaskFailed': '無法開始設定排程任務',
-  'chat.commandAutocomplete.command.catchUpDescription': '重新進入上下文：你之前在做什麼、從哪裡繼續。',
+  'chat.commandAutocomplete.command.catchUpDescription': '在新對話中查看進行中的工作。在既有對話中，代理可推送變更、關閉 PR 和議題，並將對話標為已完成。',
   'chat.commandAutocomplete.command.debugDescription': '在提出修復方案前，引導式地排查 bug 的根本原因。',
   'chat.commandAutocomplete.command.weighDescription': '在動手前，權衡 2-3 種方案的利弊並給出推薦。',
   'chat.commandAutocomplete.command.btwDescription': '在臨時子工作階段中提問，不打斷目前對話',
@@ -2847,6 +2863,19 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.placeholder.chat': '規劃、建構或提問。@ 提及，$ 技能，/ 命令',
   'chat.chatInput.placeholder.chatCompact': '規劃、建構或提問',
   'chat.chatInput.placeholder.selectSession': '選擇或建立會話以開始聊天',
+  'voice.chat.mode': '語音對話',
+  'voice.chat.starting': '正在啟動…',
+  'voice.chat.speaking': '你正在說話',
+  'voice.chat.reading': '代理正在說話',
+  'voice.chat.working': '代理正在工作',
+  'voice.chat.failed': '音訊錯誤，請重試。',
+  'voice.chat.paused': '麥克風已關閉',
+  'voice.chat.listening': '正在聆聽 · 自動傳送',
+  'voice.chat.stop': '停止代理',
+  'voice.chat.mute': '靜音',
+  'voice.chat.resume': '繼續',
+  'voice.chat.end': '結束',
+  'voice.chat.switchHere': '在這裡交談',
   'chat.dictation.start': '開始語音輸入',
   'chat.dictation.overlayAria': '語音輸入',
   'chat.dictation.downloadingModel': '正在下載語音模型...',
@@ -4176,6 +4205,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.scheduledTasks.editor.worktree.hint': '每次執行都會建立自己的 worktree 與分支。',
   'sessions.scheduledTasks.editor.check.label': '僅在以下條件下執行',
   'sessions.scheduledTasks.editor.check.hint': '每次執行前先在專案資料夾中執行此命令。如果它沒有任何輸出或以結束代碼 1 結束，就略過本次執行；否則會將其輸出附加到提示詞中。',
+  'sessions.scheduledTasks.editor.checkOnChange.label': '如果輸出與上次傳送提示詞時相同，就略過',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': '來源分支',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': '執行結束後清理 worktree',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': '執行結束後會移除 worktree 及其分支。',

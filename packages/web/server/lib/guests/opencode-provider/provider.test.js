@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import http from 'node:http';
 import { once } from 'node:events';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { gzipSync } from 'node:zlib';
 
 import { OpenCode } from '@opencode/client';
@@ -24,7 +25,7 @@ const listen = async (handler) => {
   return `http://127.0.0.1:${server.address().port}`;
 };
 
-const fixture = async (handler) => {
+const fixture = async (handler, beforeLookup = async () => {}) => {
   const requests = [];
   const source = await listen(async (req, res) => {
     let text = '';
@@ -37,7 +38,10 @@ const fixture = async (handler) => {
   let selected = source;
   let guest = { service: { provides: ['opencode'] }, capabilityGrants: ['service', 'opencode'] };
   const provider = createGuestOpenCodeProvider({
-    currentGuest: async () => guest,
+    currentGuest: async (guestId) => {
+      await beforeLookup(guestId);
+      return guest;
+    },
     buildOpenCodeUrl: (path) => `${selected}${path}`,
     getOpenCodeAuthHeaders: () => ({ Authorization: 'Basic host-secret' }),
   });
@@ -49,6 +53,52 @@ const fixture = async (handler) => {
     select: (value) => { selected = value; },
     withdraw: () => { guest = { ...guest, capabilityGrants: ['service'] }; },
   };
+};
+
+/** Resolves on the headers with the body unread, so delivery stays pending on the provider's side. */
+const openUnread = (f, path, headers = f.headers) => new Promise((resolve, reject) => {
+  http.get(`${f.baseUrl}${path}`, { headers, agent: false }, resolve).once('error', reject);
+});
+
+const fullBody = Buffer.alloc(GUEST_REQUEST_RESPONSE_MAX, 0x61);
+
+/**
+ * The system's socket buffers can take a whole unread answer, which ends its delivery. Holding the
+ * access check before a chunk keeps the read open instead, whatever the size of those buffers.
+ */
+const pausableFixture = async (handler) => {
+  const paused = new Map();
+  const pause = (guestId) => paused.set(guestId, { waiting: Promise.withResolvers(), resumed: Promise.withResolvers() });
+  const resume = (guestId) => {
+    paused.get(guestId).resumed.resolve();
+    paused.delete(guestId);
+  };
+  const f = await fixture((req, res) => handler(req, res, pause), async (guestId) => {
+    await nextTurn();
+    paused.get(guestId)?.waiting.resolve();
+    await paused.get(guestId)?.resumed.promise;
+  });
+  const openPaused = async (guestId) => {
+    await f.provider.environmentFor({ guestId, token: guestId });
+    const response = await openUnread(f, '/api/session/ses_full/message', { Authorization: `Bearer ${guestId}` });
+    pause(guestId);
+    return { response, resume: () => resume(guestId) };
+  };
+  const waitsInCheck = async (guestId) => {
+    while (!paused.has(guestId)) await nextTurn();
+    await paused.get(guestId).waiting.promise;
+  };
+  return { ...f, openPaused, resume, waitsInCheck };
+};
+
+const drain = async (response) => {
+  let bytes = 0;
+  try {
+    for await (const chunk of response) bytes += chunk.length;
+    return { bytes, complete: response.complete };
+  } catch {
+    return { bytes, complete: false };
+  }
 };
 
 describe('host-selected OpenCode provider', () => {
@@ -257,9 +307,320 @@ describe('host-selected OpenCode provider', () => {
     expect((await fetch(`${f.baseUrl}/api/session/ses_moved`, { headers: f.headers })).status).toBe(502);
   });
 
-  test('an oversized streamed body terminates instead of becoming a truncated successful payload', async () => {
-    const f = await fixture((_req, res) => res.end(Buffer.alloc(GUEST_REQUEST_RESPONSE_MAX + 1)));
-    const response = await fetch(`${f.baseUrl}/api/session`, { headers: f.headers });
+  test('an oversized streamed event body terminates instead of becoming a truncated successful payload', async () => {
+    const f = await fixture((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end(Buffer.alloc(GUEST_REQUEST_RESPONSE_MAX + 1));
+    });
+    const response = await fetch(`${f.baseUrl}/api/event`, { headers: f.headers });
+    expect(response.status).toBe(200);
     await expect(response.arrayBuffer()).rejects.toThrow();
+  });
+
+  test('a session list within the response limit keeps its body and headers as OpenCode sent them', async () => {
+    const raw = '{ "data": [{"id":"ses_1","permissions":[{"action":"edit"}],"future":1,"revert":{"messageID":"msg_1","snapshot":"snap_1","files":[{"file":"a.ts","patch":"+ok"}]}}] }';
+    const atLimit = raw + ' '.repeat(GUEST_REQUEST_RESPONSE_MAX - raw.length);
+    const f = await fixture((req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json', etag: '"raw-etag"' });
+      res.end(req.url === '/api/session?limit=500' ? atLimit : raw);
+    });
+    for (const [path, expected] of [['/api/session', raw], ['/api/session?limit=500', atLimit]]) {
+      const response = await fetch(`${f.baseUrl}${path}`, { headers: f.headers });
+      expect(response.status).toBe(200);
+      expect(response.headers.get('etag')).toBe('"raw-etag"');
+      expect(await response.text() === expected, path).toBe(true);
+    }
+  });
+
+  test('sanitizes large /api/session pages whose raw upstream payload exceeds the response limit', async () => {
+    const heavyPatch = '+line\n'.repeat(1_500_000);
+    const sessions = Array.from({ length: 500 }, (_, index) => {
+      const item = {
+        id: `ses_${String(index).padStart(4, '0')}`,
+        projectID: 'proj_1',
+        title: `Session ${index}`,
+        location: { directory: '/tmp/project' },
+        time: { created: 1700000000000 + index, updated: 1700000001000 + index },
+        permissions: [{ action: 'edit', resource: '*', effect: 'allow' }],
+        metadata: {
+          custom: true,
+          openchamber: { knowledge_context_delivered: 'mg:retired', work: { state: 'done' } },
+        },
+      };
+      if (index === 250) {
+        item.revert = {
+          messageID: 'msg_001',
+          partID: 'prt_001',
+          snapshot: 'snap_heavy',
+          files: [{ file: 'package-lock.json', patch: heavyPatch, additions: 1_500_000, deletions: 0, status: 'modified' }],
+        };
+      }
+      return item;
+    });
+    const rawPayload = JSON.stringify({ data: sessions, next: 'cursor_2' });
+    expect(Buffer.byteLength(rawPayload)).toBeGreaterThan(GUEST_REQUEST_RESPONSE_MAX);
+
+    const f = await fixture((req, res) => {
+      if (req.url === '/api/session/ses_0250') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ data: sessions[250] }));
+        return;
+      }
+      if (req.url === '/api/session?bare=1') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify([sessions[250]]));
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json', etag: '"raw-etag"' });
+      res.end(rawPayload);
+    });
+
+    const page = await fetch(`${f.baseUrl}/api/session?limit=500`, { headers: f.headers });
+    expect(page.status).toBe(200);
+    expect(page.headers.get('etag')).toBeNull();
+    const body = await page.json();
+    expect(body.next).toBe('cursor_2');
+    expect(body.data).toHaveLength(500);
+    expect(body.data[250]).toEqual({
+      id: 'ses_0250',
+      projectID: 'proj_1',
+      title: 'Session 250',
+      location: { directory: '/tmp/project' },
+      time: { created: 1700000000250, updated: 1700000001250 },
+      metadata: { custom: true, openchamber: { work: { state: 'done' } } },
+      revert: { messageID: 'msg_001', partID: 'prt_001' },
+    });
+
+    const bare = await fetch(`${f.baseUrl}/api/session?bare=1`, { headers: f.headers });
+    expect(bare.status).toBe(200);
+    expect(await bare.json()).toEqual([body.data[250]]);
+
+    const single = await fetch(`${f.baseUrl}/api/session/ses_0250`, { headers: f.headers });
+    expect(single.status).toBe(502);
+    expect((await single.json()).error.code).toBe('RESPONSE_TOO_LARGE');
+  });
+
+  test('keeps full revert and permission fields on single-session reads', async () => {
+    const fullSession = {
+      id: 'ses_detail',
+      title: 'Detailed',
+      permissions: [{ action: 'bash', resource: 'git *', effect: 'allow' }],
+      revert: {
+        messageID: 'msg_1',
+        snapshot: 'snap_1',
+        files: [{ file: 'a.ts', patch: '+ok\n', additions: 1, deletions: 0, status: 'modified' }],
+      },
+    };
+    const f = await fixture((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ data: fullSession }));
+    });
+    const response = await fetch(`${f.baseUrl}/api/session/ses_detail`, { headers: f.headers });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ data: fullSession });
+  });
+
+  test('answers 502 RESPONSE_TOO_LARGE cleanly for oversized finite responses', async () => {
+    const f = await fixture((req, res) => {
+      if (req.url === '/api/session/ses_big/message?declared=1') {
+        res.writeHead(200, { 'content-type': 'application/json', 'content-length': String(GUEST_REQUEST_RESPONSE_MAX + 1) });
+        res.flushHeaders();
+        return;
+      }
+      if (req.url === '/api/session/ses_big/message?chunked=1') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        const chunk = Buffer.alloc(1_000_000, 0x61);
+        for (let i = 0; i < 9; i += 1) res.write(chunk);
+        res.end();
+        return;
+      }
+      if (req.url === '/api/session?huge-sanitized=1') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ data: [{ id: 'ses_1', title: 't'.repeat(GUEST_REQUEST_RESPONSE_MAX + 100) }] }));
+        return;
+      }
+      if (req.url === '/api/session?huge-raw-declared=1') {
+        res.writeHead(200, { 'content-type': 'application/json', 'content-length': String(GUEST_REQUEST_RESPONSE_MAX * 8 + 1) });
+        res.flushHeaders();
+        return;
+      }
+      if (req.url === '/api/session?malformed-large=1') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(Buffer.alloc(GUEST_REQUEST_RESPONSE_MAX + 1, 0x7b));
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{not-json');
+    });
+
+    for (const path of [
+      '/api/session/ses_big/message?declared=1',
+      '/api/session/ses_big/message?chunked=1',
+      '/api/session?huge-sanitized=1',
+      '/api/session?huge-raw-declared=1',
+      '/api/session?malformed-large=1',
+    ]) {
+      const response = await fetch(`${f.baseUrl}${path}`, { headers: f.headers });
+      expect(response.status, path).toBe(502);
+      expect((await response.json()).error.code, path).toBe('RESPONSE_TOO_LARGE');
+    }
+
+    const smallMalformed = await fetch(`${f.baseUrl}/api/session?malformed-small=1`, { headers: f.headers });
+    expect(smallMalformed.status).toBe(200);
+    expect(await smallMalformed.text()).toBe('{not-json');
+  });
+
+  test('revocation, approval withdrawal and OpenCode switch mid-read refuse buffered responses without leaking bytes', async () => {
+    let releaseSecondChunk;
+    let firstChunkSent;
+    const resetGates = () => {
+      const sent = new Promise((resolve) => { firstChunkSent = resolve; });
+      const gate = new Promise((resolve) => { releaseSecondChunk = resolve; });
+      return { sent, gate };
+    };
+    let gates = resetGates();
+    const f = await fixture(async (_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.write('{"data":[{"id":"ses_secret"');
+      firstChunkSent();
+      await gates.gate;
+      if (!res.destroyed) res.end('}]}');
+    });
+
+    // Approval withdrawal mid-read
+    const withdrawnReq = fetch(`${f.baseUrl}/api/session`, { headers: f.headers });
+    await gates.sent;
+    f.withdraw();
+    releaseSecondChunk();
+    const withdrawnRes = await withdrawnReq;
+    expect(withdrawnRes.status).toBe(403);
+    const withdrawnText = await withdrawnRes.text();
+    expect(withdrawnText).not.toContain('ses_secret');
+    expect(JSON.parse(withdrawnText).error.code).toBe('NOT_GRANTED');
+
+    // OpenCode switch mid-read
+    const switched = await fixture(async (_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.write('{"data":[{"id":"ses_old_host"');
+      firstChunkSent();
+      await gates.gate;
+      if (!res.destroyed) res.end('}]}');
+    });
+    gates = resetGates();
+    const switchReq = fetch(`${switched.baseUrl}/api/session`, { headers: switched.headers });
+    await gates.sent;
+    switched.select(await listen((_req, res) => res.end('{"data":[]}')));
+    releaseSecondChunk();
+    const switchRes = await switchReq;
+    expect(switchRes.status).toBe(502);
+    expect(await switchRes.text()).not.toContain('ses_old_host');
+
+    // Explicit lease revocation mid-read
+    const revoked = await fixture(async (_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.write('{"data":[{"id":"ses_revoked"');
+      firstChunkSent();
+      await gates.gate;
+      if (!res.destroyed) res.end('}]}');
+    });
+    gates = resetGates();
+    const revokeReq = fetch(`${revoked.baseUrl}/api/session`, { headers: revoked.headers });
+    await gates.sent;
+    revoked.provider.revokeGuest('reader');
+    releaseSecondChunk();
+    const revokeRes = await revokeReq;
+    expect(revokeRes.status).toBe(403);
+    expect(await revokeRes.text()).not.toContain('ses_revoked');
+  });
+
+  test('losing access or the selected OpenCode cuts off a buffered answer the service has not read yet', async () => {
+    const body = Buffer.alloc(GUEST_REQUEST_RESPONSE_MAX, 0x61);
+    const other = await listen((_req, res) => res.end('{}'));
+    for (const [name, change] of [
+      ['withdrawal', (f) => f.withdraw()],
+      ['switch', (f) => f.select(other)],
+      ['revocation', (f) => f.provider.revokeGuest('reader')],
+    ]) {
+      const f = await fixture((_req, res) => res.writeHead(200, { 'content-type': 'application/json' }).end(body));
+      const response = await openUnread(f, '/api/session/ses_big/message');
+      expect(response.statusCode, name).toBe(200);
+      change(f);
+      const received = await drain(response);
+      expect(received.complete, name).toBe(false);
+      expect(received.bytes, name).toBeLessThan(body.length);
+    }
+  });
+
+  test('refuses finite reads over the shared buffer allowance and gives the room back', async () => {
+    const f = await pausableFixture((req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      if (req.url === '/api/session/active') return res.end('{"data":{}}');
+      if (req.url === '/api/session/ses_big') return res.end(Buffer.alloc(GUEST_REQUEST_RESPONSE_MAX + 1));
+      if (req.url === '/api/session/ses_cut') return res.write(fullBody.subarray(1), () => res.socket.destroy());
+      res.end(fullBody);
+    });
+    const fill = async () => {
+      const open = [];
+      for (let index = 0; index < 16; index += 1) open.push(await f.openPaused(`reader-${index}`));
+      expect(open.map(({ response }) => response.statusCode)).toEqual(Array(16).fill(200));
+      const refused = await fetch(`${f.baseUrl}/api/session/active`, { headers: f.headers });
+      expect(refused.status).toBe(503);
+      expect((await refused.json()).error.code).toBe('TOO_MANY_READS');
+      return open;
+    };
+    const cancel = ({ response, resume }) => {
+      response.destroy();
+      resume();
+    };
+
+    // Failed reads hold nothing afterwards, or the first fill would not fit.
+    for (const path of ['/api/session/ses_big', '/api/session/ses_cut']) {
+      expect((await fetch(`${f.baseUrl}${path}`, { headers: f.headers })).status).toBe(502);
+    }
+    const [cancelled, ...rest] = await fill();
+    cancel(cancelled);
+    for (const { response, resume } of rest) {
+      resume();
+      expect(await drain(response)).toEqual({ bytes: fullBody.length, complete: true });
+    }
+    expect((await fetch(`${f.baseUrl}/api/session/active`, { headers: f.headers })).status).toBe(200);
+
+    for (const read of await fill()) cancel(read);
+  });
+
+  test('keeps the share of a revoked read while its access check still holds the buffer', async () => {
+    const f = await pausableFixture((req, res, pause) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      if (req.url !== '/api/session/ses_held') return res.end(fullBody);
+      pause('revoked');
+      res.write('a');
+    });
+    for (let index = 0; index < 15; index += 1) await f.openPaused(`reader-${index}`);
+    const fullRead = async () => {
+      const response = await fetch(`${f.baseUrl}/api/session/ses_full`, { headers: f.headers });
+      await response.arrayBuffer();
+      return response.status;
+    };
+
+    await f.provider.environmentFor({ guestId: 'revoked', token: 'revoked' });
+    const revoked = fetch(`${f.baseUrl}/api/session/ses_held`, { headers: { Authorization: 'Bearer revoked' } });
+    await f.waitsInCheck('revoked');
+    f.provider.revokeGuest('revoked');
+    expect((await revoked).status).toBe(403);
+    expect(await fullRead()).toBe(503);
+
+    f.resume('revoked');
+    while (await fullRead() !== 200) await nextTurn();
+  });
+
+  test('answers 502 when upstream disconnects mid-body instead of returning truncated JSON', async () => {
+    const f = await fixture((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json', 'content-length': '10000' });
+      res.write('{"data":[{"id":"ses_partial"');
+      res.socket.destroy();
+    });
+    const response = await fetch(`${f.baseUrl}/api/session`, { headers: f.headers });
+    expect(response.status).toBe(502);
+    expect((await response.json()).error.code).toBe('OPENCODE_UNAVAILABLE');
   });
 });

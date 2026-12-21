@@ -36,6 +36,7 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
@@ -44,6 +45,7 @@ import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { openCodeVoiceI18n } from './opencode-voice.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
 import { accountPagesI18n } from './account-pages.i18n';
@@ -93,6 +95,7 @@ import { markdownOutlineI18n } from './markdown-outline.i18n';
 import { markdownGithubI18n } from './markdown-github.i18n';
 import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { chatExchangeI18n } from './chat-exchange.i18n';
+import { pinnedRowI18n } from './pinned-row.i18n';
 import { integrateConflictI18n } from './integrate-conflict.i18n';
 import { workflowsI18n } from './workflows.i18n';
 import { workflowsPanelI18n } from './workflows-panel.i18n';
@@ -214,6 +217,7 @@ export const dict = {
   ...sessionWarmingI18n.tr,
   ...sessionCostI18n.tr,
   ...connectionHeartbeatI18n.tr,
+  ...scheduledTaskProjectsI18n.tr,
   ...machineUsageI18n.tr,
   ...openCodeProxyI18n.tr,
   ...workStatusAccountsI18n.tr,
@@ -222,6 +226,7 @@ export const dict = {
   ...heapSnapshotI18n.tr,
   ...consoleBudgetsI18n.tr,
   ...imageToolI18n.tr,
+  ...openCodeVoiceI18n.tr,
   ...sharePagesI18n.tr,
   ...receivedPagesI18n.tr,
   ...accountPagesI18n.tr,
@@ -269,6 +274,7 @@ export const dict = {
   ...markdownGithubI18n['tr'],
   ...autocompleteScopeI18n['tr'],
   ...chatExchangeI18n['tr'],
+  ...pinnedRowI18n['tr'],
   ...integrateConflictI18n['tr'],
   ...workflowsI18n['tr'],
   ...workflowsPanelI18n['tr'],
@@ -595,6 +601,8 @@ export const dict = {
   'sessions.scheduledTasks.editor.targetHint': 'Oturum boşta olana kadar ileti kuyruğunda bekler. Varsayılanlar hedef oturumun seçimini korur.',
   'sessions.scheduledTasks.editor.targetLoadFailed': 'Bu projenin oturumları yüklenemedi.',
   'sessions.scheduledTasks.editor.targetRetry': 'Tekrar dene',
+  'sessions.scheduledTasks.editor.chatsCatalogFailed': "Sohbetler için modeller ve agent'lar yüklenemedi.",
+  'sessions.scheduledTasks.editor.projectRemoved': "Bu proje kaldırıldığı için modelleri ve agent'ları yüklenemiyor.",
   'sessions.scheduledTasks.editor.targetRequired': 'Bir hedef oturum seçin.',
   'sessions.scheduledTasks.editor.target.search': 'Oturum ara',
   'sessions.scheduledTasks.editor.target.empty': 'Bu projede oturum yok.',
@@ -928,19 +936,19 @@ export const dict = {
   'sessions.sidebar.group.pr.mergeable': 'Merge edilebilir',
   'sessions.sidebar.group.pr.mergeState': 'Merge durumu: {state}',
   'sessions.sidebar.group.pr.status.merged': 'Merge edildi',
-  'sessions.sidebar.group.pr.status.readyToMerge': 'Merge edilmeye hazır',
-  'sessions.sidebar.group.pr.status.open': 'PR açık',
-  'sessions.sidebar.group.mr.status.open': 'MR açık',
-  'sessions.sidebar.group.pr.status.mergeConflicts': 'Merge çakışmaları',
-  'sessions.sidebar.group.pr.status.mergeBlocked': 'Merge engellendi',
-  'sessions.sidebar.group.pr.status.checksFailing': 'Check\'ler başarısız',
-  'sessions.sidebar.group.pr.status.checksRunning': 'Check\'ler çalışıyor',
-  'sessions.sidebar.group.issue.status.open': 'Issue açık',
+  'sessions.sidebar.group.pr.status.readyToMerge': 'Hazır',
+  'sessions.sidebar.group.pr.status.open': 'Açık',
+  'sessions.sidebar.group.mr.status.open': 'Açık',
+  'sessions.sidebar.group.pr.status.mergeConflicts': 'Çakışma',
+  'sessions.sidebar.group.pr.status.mergeBlocked': 'Engellendi',
+  'sessions.sidebar.group.pr.status.checksFailing': 'Başarısız',
+  'sessions.sidebar.group.pr.status.checksRunning': 'Çalışıyor',
+  'sessions.sidebar.group.issue.status.open': 'Açık',
   'sessions.sidebar.group.issue.status.completed': 'Tamamlandı',
   'sessions.sidebar.group.issue.status.notPlanned': 'Planlanmadı',
   'sessions.sidebar.group.issue.status.duplicate': 'Yinelenen',
-  'sessions.sidebar.group.pr.status.draft': 'Taslak PR',
-  'sessions.sidebar.group.mr.status.draft': 'Taslak MR',
+  'sessions.sidebar.group.pr.status.draft': 'Taslak',
+  'sessions.sidebar.group.mr.status.draft': 'Taslak',
   'sessions.sidebar.group.pr.status.closed': 'Kapalı',
   'sessions.sidebar.group.empty.noArchivedSessions': 'Henüz arşivlenmiş session yok.',
   'sessions.sidebar.group.empty.noSessionsInWorkspace': 'Bu çalışma alanında henüz session yok.',
@@ -1003,6 +1011,7 @@ export const dict = {
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': 'Worktree yolu kullanılamıyor.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': 'Commit edilmemiş değişiklikler atılacak.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': 'Commit edilmemiş değişiklikler kontrol edilemedi. Bunlar kaybolacak.',
+  'sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning': "{paths} içindeki push edilmemiş commit'ler kaybolacak.",
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': 'Uzak branch\'i sil',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': 'Uzak branch bilgisi kullanılamıyor',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': 'Yerel branch\'i sil',
@@ -1187,6 +1196,7 @@ export const dict = {
   'gitView.history.renderDiffAnyway': 'Yine de render et',
   'gitView.history.title': 'Geçmiş',
   'gitView.history.refresh': 'Yenile',
+  'gitView.list.title': 'Liste',
   'gitView.graph.title': 'Graf',
   'gitView.integrate.checking': 'Kontrol ediliyor…',
   'gitView.integrate.cherryPickAbortedToast': 'Cherry-pick iptal edildi',
@@ -1550,6 +1560,8 @@ export const dict = {
   'walkthrough.export.menuAria': 'İnceleme turunu dışa aktar',
   'walkthrough.blocked.noModel.title': 'Kullanılabilir küçük model yok',
   'walkthrough.blocked.noModel.description': 'Bir inceleme oluşturmak için bir model provider\'ına giriş yap.',
+  'walkthrough.blocked.trustRequired.title': 'Klasör güveni gerekli',
+  'walkthrough.blocked.trustRequired.description': 'OpenChamber, {directory} yapılandırmasına güvenene kadar modelleri okuyamaz. Klasöre güvenin ve tekrar kontrol edin.',
   'walkthrough.blocked.emptyDiff.title': 'İncelenecek bir şey yok',
   'walkthrough.blocked.emptyDiff.description': 'Bu kapsamda henüz değişiklik yok.',
   'walkthrough.blocked.contextTooSmall.title': 'Bu diff, geçerli model için çok büyük',
@@ -2486,12 +2498,10 @@ export const dict = {
   'chat.timeline.empty.session': 'Bu session\'da henüz mesaj yok',
   'chat.timeline.noTextContent': '[Metin içeriği yok]',
   'chat.timeline.actions.title': 'Eylemler',
-  'chat.timeline.actions.revertFromHere': 'Buradan geri al',
   'chat.timeline.actions.forkFromHere': 'Buradan fork\'la',
   'chat.timeline.actions.previousTurn': 'Önceki tur',
   'chat.timeline.actions.latest': 'En son',
   'chat.timeline.help.clickMessage': 'Konuşmada o mesaja gitmek için bir mesaja tıkla',
-  'chat.timeline.help.undoToPoint': 'Bu noktaya geri al (mesaj metni girişe gelir)',
   'chat.timeline.help.createSessionFromHere': 'Buradan başlayan yeni bir session oluştur',
   'chat.statusRow.todo.status.inProgress': 'Devam ediyor',
   'chat.statusRow.todo.status.pending': 'Beklemede',
@@ -2517,6 +2527,11 @@ export const dict = {
   'chat.revert.toast.redo': 'Yinelendi',
   'chat.revert.toast.restored': 'Tüm mesajlar geri yüklendi',
   'chat.revert.toast.filesUnchanged': 'Sohbet geri alındı. Dosyalar değiştirilmedi.',
+  "chat.revert.actions.conversationOnly": "Yalnızca konuşmayı geri al",
+  "chat.revert.actions.conversationAndFiles": "Konuşmayı ve dosyaları geri al",
+  "chat.revert.toast.stagedFiles": "Bu oturumda veya bir alt ajanda bekleyen bir dosya geri alma işlemi var. Yalnızca konuşmayı geri almadan önce bu işlemi geri yükleyin veya yeni bir mesaj gönderin.",
+  "chat.revert.toast.cascade": "Bu işlem alt ajanları da etkiler. OpenCode birden çok konuşmayı güvenli biçimde aynı anda geri alamaz.",
+  "chat.revert.toast.unsupported": "Bu OpenCode sunucusunda yalnızca konuşmayı geri almak mümkün değil.",
   'chat.revert.toast.failed': 'Bu mesaja geri alınamadı',
   'chat.toast.opencodeRestartInterrupted.title': 'Sohbet kesildi',
   'chat.toast.opencodeRestartInterrupted.description': 'Yanıt hâlâ çalışırken OpenCode yeniden başlatıldı. Devam etmek için bir mesaj gönder.',
@@ -2550,7 +2565,7 @@ export const dict = {
   'chat.commandAutocomplete.command.scheduleTaskDescription': 'Rehberli bir diyalog aracılığıyla zamanlanmış görev tanımlar.',
   'chat.chatInput.toast.craftGoalFailed': 'Hedef oluşturma başlatılamadı',
   'chat.chatInput.toast.scheduleTaskFailed': 'Zamanlanmış görev kurulumu başlatılamadı',
-  'chat.commandAutocomplete.command.catchUpDescription': 'Bağlamı yeniden kurar: ne yaptığını ve nereden devam edeceğini gösterir.',
+  'chat.commandAutocomplete.command.catchUpDescription': 'Yeni sohbette devam eden işleri özetler. Mevcut sohbette ajan değişiklikleri gönderebilir, PR ve sorunları kapatabilir ve sohbeti tamamlandı olarak işaretleyebilir.',
   'chat.commandAutocomplete.command.debugDescription': 'Düzeltme önermeden önce hatanın kök nedenini rehberli şekilde araştırır.',
   'chat.commandAutocomplete.command.weighDescription': 'Commit etmeden önce 2-3 yaklaşımı ödünleşimleriyle değerlendirir ve bir öneri sunar.',
   'chat.commandAutocomplete.command.exploreDescription': 'Bu kod tabanında yön bulmanı sağlar: mimarinin ve ana bölümlerin üst düzey bir turu.',
@@ -2700,6 +2715,19 @@ export const dict = {
   'chat.chatInput.placeholder.chat': 'Planla, oluştur veya sor. Bahsetmek için @, skill\'ler için $, komutlar için /',
   'chat.chatInput.placeholder.chatCompact': 'Planla, oluştur veya sor',
   'chat.chatInput.placeholder.selectSession': 'Sohbete başlamak için bir session seç veya oluştur',
+  'voice.chat.mode': 'Sohbet',
+  'voice.chat.starting': 'Başlatılıyor…',
+  'voice.chat.speaking': 'Konuşuyorsun',
+  'voice.chat.reading': 'Ajan konuşuyor',
+  'voice.chat.working': 'Ajan çalışıyor',
+  'voice.chat.failed': 'Ses hatası. Tekrar dene.',
+  'voice.chat.paused': 'Mikrofon kapalı',
+  'voice.chat.listening': 'Dinliyor · Otomatik gönder',
+  'voice.chat.stop': 'Ajanı durdur',
+  'voice.chat.mute': 'Sessize al',
+  'voice.chat.resume': 'Sürdür',
+  'voice.chat.end': 'Bitir',
+  'voice.chat.switchHere': 'Burada konuş',
   'chat.dictation.start': 'Dikteyi başlat',
   'chat.dictation.overlayAria': 'Dikte',
   'chat.dictation.downloadingModel': 'Konuşma modeli indiriliyor...',
@@ -3791,6 +3819,7 @@ export const dict = {
   'chat.message.context.codeCommentFile': '{file} hakkında yorum',
   'chat.message.context.chatQuote': 'Önceki bir mesajdan alıntı',
   'chat.message.context.showQuoteSource': 'Orijinal mesajda göster',
+  'chat.message.context.jumpToUserMessage': 'Kullanıcı mesajına git',
   'chat.message.context.fileQuote': '{file} dosyasından seçim',
   'chat.chatInput.chatQuoteContextRemove': 'Sohbet alıntılarını kaldır',
   'chat.chatInput.contextPreview.edit': 'Yorumu düzenle',
@@ -4174,6 +4203,7 @@ export const dict = {
   'sessions.scheduledTasks.editor.worktree.hint': 'Her çalıştırma kendi worktree\'sini ve dalını alır.',
   'sessions.scheduledTasks.editor.check.label': 'Yalnızca şu koşulda çalıştır',
   'sessions.scheduledTasks.editor.check.hint': 'Her çalıştırmadan önce bu komutu proje klasöründe çalıştırır. Hiçbir şey yazdırmazsa veya 1 koduyla çıkarsa çalıştırma atlanır. Aksi halde çıktısı prompt\'a eklenir.',
+  'sessions.scheduledTasks.editor.checkOnChange.label': 'Çıktı, gönderilen son prompt\'tan bu yana değişmediyse atla',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': 'Kaynak dal',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': 'Koşudan sonra worktree\'yi temizle',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': 'Worktree ve dalı, koşu bitince silinir.',

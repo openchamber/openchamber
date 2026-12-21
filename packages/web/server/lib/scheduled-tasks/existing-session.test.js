@@ -70,7 +70,7 @@ describe('existing session scheduling', () => {
     const result = await runtime.run('project-1', { ...task, execution: { ...task.execution, providerID: 'old', modelID: 'old', agent: 'old' } }, 'manual');
     expect(result).toMatchObject({ ok: true, sessionID: 'ses_target', directory: '/repo' });
     expect(messageQueueRuntime.enqueue).toHaveBeenCalledWith('ses_target', '/repo', {
-      content: 'Follow up', text: 'Follow up', sendConfig: {}, scheduledTask: { projectId: 'project-1', taskId: 'task-1' },
+      content: 'Follow up', text: 'Scheduled task "Repeat":\n\nFollow up', sendConfig: {}, scheduledTask: { projectId: 'project-1', taskId: 'task-1', taskName: 'Repeat' },
     });
     expect(stored().state).toMatchObject({ lastStatus: 'queued', lastSessionId: 'ses_target' });
     await runtime.result({ projectId: 'project-1', taskId: 'task-1' }, 'sent');
@@ -94,11 +94,82 @@ describe('existing session scheduling', () => {
 
     expect(await runtime.run('project-1', withCheck('found'), 'manual')).toMatchObject({ ok: true });
     expect(messageQueueRuntime.enqueue).toHaveBeenLastCalledWith('ses_target', '/repo', expect.objectContaining({
-      content: 'Follow up', text: 'Follow up\n\nOutput of this task\'s check command:\n\n```\nPR #12 is red\n```',
+      content: 'Follow up', text: 'Scheduled task "Repeat":\n\nFollow up\n\nOutput of this task\'s check command:\n\n```\nPR #12 is red\n```',
     }));
 
     await runtime.run('project-1', { ...task, execution: { ...task.execution, prompt: '/review', check: 'found' } }, 'manual');
     expect(messageQueueRuntime.enqueue).toHaveBeenLastCalledWith('ses_target', '/repo', expect.objectContaining({ text: '/review' }));
+  });
+
+  const ACTIVE_PLUGINS = [{ source: { type: 'builtin' }, features: {}, state: { status: 'active' } }];
+  const withAgents = (listAgents, plugins = ACTIVE_PLUGINS) => ({
+    createClient: () => ({
+      session: { get: async ({ sessionID }) => ({ id: sessionID, location: { directory: '/repo' } }) },
+      agent: { list: () => listAgents() },
+      plugin: { list: async () => ({ data: plugins }) },
+    }),
+  });
+  const sendWith = (runtime, agent) => runtime.beforeSend('ses_target', '/repo', { scheduledTask: { projectId: 'project-1', taskId: 'task-1' }, sendConfig: { agent } });
+
+  it('admits a pinned agent without waiting on the agent list, then refuses it at send once the project lacks it', async () => {
+    let agents = [{ id: 'alpha-agent' }, { id: 'build' }];
+    let listAgents = () => new Promise(() => undefined);
+    const { runtime, messageQueueRuntime } = setup(withAgents(() => listAgents()));
+
+    expect(await runtime.run('project-1', { ...task, execution: { prompt: 'Follow up', providerID: 'openai', modelID: 'gpt-5', agent: 'alpha-agent' } }, 'manual')).toMatchObject({ ok: true });
+    expect(messageQueueRuntime.enqueue).toHaveBeenCalledOnce();
+
+    listAgents = async () => ({ data: agents });
+    await expect(sendWith(runtime, 'alpha-agent')).resolves.toBeUndefined();
+    agents = [{ id: 'build' }];
+    await expect(sendWith(runtime, 'alpha-agent')).rejects.toMatchObject({ statusCode: 422, message: "Agent 'alpha-agent' is not available in this task's project" });
+    await expect(sendWith(runtime, 'build')).resolves.toBeUndefined();
+  });
+
+  it('lets a pinned agent through at send while the target session\'s project has not finished loading', async () => {
+    vi.useFakeTimers();
+    const { runtime } = setup(withAgents(async () => ({ data: [] }), []));
+    const send = sendWith(runtime, 'alpha-agent');
+    await vi.advanceTimersByTimeAsync(10_000);
+    await expect(send).resolves.toBeUndefined();
+  });
+
+  it.each([[[null]], [[{}]]])('lets a pinned agent through at send when the agent list %j cannot be read', async (data) => {
+    const { runtime } = setup(withAgents(async () => ({ data })));
+    await expect(sendWith(runtime, 'alpha-agent')).resolves.toBeUndefined();
+  });
+
+  it('lets a pinned agent through at send when the plugin list cannot be read', async () => {
+    const { runtime } = setup(withAgents(async () => ({ data: [{ id: 'build' }] }), null));
+    await expect(sendWith(runtime, 'alpha-agent')).resolves.toBeUndefined();
+  });
+
+  it('checks the target\'s trust before the agent, so a revoked folder stays a retryable 403', async () => {
+    const { runtime } = setup({ ...withAgents(async () => ({ data: [{ id: 'build' }] })), isTrustedDirectory: async () => false });
+    await expect(sendWith(runtime, 'alpha-agent')).rejects.toMatchObject({ statusCode: 403 });
+  });
+
+  it.each(['build', 'alpha-agent'])('refuses %s with 403 when the target loses its trust while the agent is looked up', async (agent) => {
+    let answer;
+    let trusted = true;
+    const listed = new Promise((resolve) => { answer = resolve; });
+    const listAgents = vi.fn(() => listed);
+    const { runtime } = setup({ ...withAgents(listAgents), isTrustedDirectory: async () => trusted });
+    const send = sendWith(runtime, agent);
+    await vi.waitFor(() => expect(listAgents).toHaveBeenCalled());
+    trusted = false;
+    answer({ data: [{ id: 'build' }] });
+    await expect(send).rejects.toMatchObject({ statusCode: 403 });
+  });
+
+  it('refuses a manual prompt retargeted while its agent was being looked up', async () => {
+    let answer;
+    const { runtime, projectConfigRuntime } = setup(withAgents(() => new Promise((resolve) => { answer = resolve; })));
+    const send = sendWith(runtime, 'build');
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    await projectConfigRuntime.upsertScheduledTask('project-1', { targetSessionId: 'ses_other' });
+    answer({ data: [{ id: 'build' }] });
+    await expect(send).rejects.toMatchObject({ statusCode: 409, message: 'Scheduled task target changed or was removed' });
   });
 
   it('refuses the check of a loop task this machine has not approved before running it', async () => {
@@ -277,7 +348,7 @@ describe('existing session scheduling', () => {
     await scheduler.syncProject('project-1');
     await scheduler.runNow('project-1', task.id);
     const item = messageQueueRuntime.enqueue.mock.calls[0][2];
-    expect(item.scheduledTask).toEqual({ projectId: 'project-1', taskId: 'task-1' });
+    expect(item.scheduledTask).toEqual({ projectId: 'project-1', taskId: 'task-1', taskName: 'Repeat' });
     await scheduler.beforeScheduledTaskSend('ses_target', '/repo', item);
     expect(setSessionAutoAccept).not.toHaveBeenCalled();
     expect(persistSessionGoal).not.toHaveBeenCalled();

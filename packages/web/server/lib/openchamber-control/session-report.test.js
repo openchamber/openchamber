@@ -6,13 +6,13 @@ import { createSessionReport } from './session-report.js';
 
 const CHILD = { openchamber: { kind: 'operator-child', parentID: 'ses_lead' } };
 
-const setup = (metadata = CHILD, { parentID, lastIdleId = 'msg_idle', readWork } = {}) => {
+const setup = (metadata = CHILD, { parentID, lastIdleId = 'msg_idle', readWork, now = () => 1_000 } = {}) => {
   const session = { id: 'ses_child', location: { directory: '/repo' }, metadata };
   if (parentID) session.parentID = parentID;
   const sessions = { ses_child: session };
   const writes = [];
   const { report } = createSessionReport({
-    now: () => 1_000,
+    now,
     readWork,
     readSession: async (sessionId) => sessions[sessionId],
     readLastIdleId: async () => {
@@ -51,11 +51,34 @@ describe('openchamber_report', () => {
   it('keeps only the fields of the state reported, so a later status carries nothing of an earlier one', async () => {
     const { report, sessions } = setup();
     await report({ state: 'waiting', summary: 'Verify is running', waitingFor: 'bun run verify', minutes: '20' }, 'ses_child');
-    expect(sessions.ses_child.metadata.openchamber.report).toEqual({ state: 'waiting', summary: 'Verify is running', waitingFor: 'bun run verify', minutes: 20, at: 1_000, afterIdleId: 'msg_idle' });
+    expect(sessions.ses_child.metadata.openchamber.report).toEqual({ state: 'waiting', summary: 'Verify is running', waitingFor: 'bun run verify', minutes: 20, at: 1_000, afterIdleId: 'msg_idle', episode: { since: 1_000, first: 20, reports: 1 } });
     await report({ state: 'needs-decision', summary: 'Two ways to fix it', question: 'Keep the old shortcut?', waitingFor: 'nothing', minutes: 5 }, 'ses_child');
-    expect(sessions.ses_child.metadata.openchamber.report).toEqual({ state: 'needs-decision', summary: 'Two ways to fix it', question: 'Keep the old shortcut?', at: 1_000, afterIdleId: 'msg_idle' });
+    expect(sessions.ses_child.metadata.openchamber.report).toEqual({ state: 'needs-decision', summary: 'Two ways to fix it', question: 'Keep the old shortcut?', at: 1_000, afterIdleId: 'msg_idle', episode: { since: 1_000, first: 20, reports: 1 } });
     await report({ state: 'failed', summary: 'No access to the registry', question: '', waitingFor: null }, 'ses_child');
     expect(sessions.ses_child.metadata.openchamber.report).toEqual({ state: 'failed', summary: 'No access to the registry', at: 1_000, afterIdleId: 'msg_idle' });
+  });
+
+  it('carries when the wait began and its first estimate until done, failed or waitOver', async () => {
+    let clock = 0;
+    const { report, sessions } = setup(CHILD, { now: () => clock });
+    const wait = (at, minutes, extra) => { clock = at; return report({ state: 'waiting', summary: 'Out', waitingFor: 'the request', minutes, ...extra }, 'ses_child'); };
+    const episode = () => sessions.ses_child.metadata.openchamber.report.episode;
+    const decision = (extra) => report({ state: 'needs-decision', summary: 'Stuck', question: 'Wait?', ...extra }, 'ses_child');
+    await wait(10, 3);
+    await decision();
+    await wait(20, 12);
+    expect(episode()).toEqual({ since: 10, first: 3, reports: 2 });
+    await wait(30, 7, { waitOver: 'true' });
+    expect(episode()).toEqual({ since: 30, first: 7, reports: 1 });
+    await decision({ waitOver: true });
+    expect(episode()).toBeUndefined();
+    await wait(40, 5);
+    await report({ state: 'done', summary: 'Done' }, 'ses_child');
+    expect(episode()).toBeUndefined();
+    // A wait an older server recorded keeps the clock the follower holds for it.
+    sessions.ses_child.metadata = { openchamber: { ...CHILD.openchamber, report: { state: 'waiting', summary: 'Out', waitingFor: 'x', minutes: 3, at: 5 } } };
+    await wait(50, 9);
+    expect(episode()).toBeUndefined();
   });
 
   it('accepts long text fields intact without enforcing an arbitrary character cap', async () => {

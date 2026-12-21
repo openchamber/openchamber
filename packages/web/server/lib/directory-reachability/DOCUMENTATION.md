@@ -9,7 +9,7 @@ answers `available`, `missing` or `unreachable` without that wait, for every
 server feature that touches a project's disk. What a feature does with the
 answer belongs to the feature.
 
-- `index.ts` holds the answers, `probe-process.ts` the helper process.
+- `index.ts` holds the answers, `probe-process.ts` the helper process. Its `startFilesProcess` also starts the index copy of `../git/ignored-paths.ts`: the same executable and environment, and a program that kills itself when its stdin pipe from the parent closes, which happens when the parent is killed outright too, so a helper blocked on a stalled file call does not outlive the server. A program that runs its file calls asynchronously keeps seeing that pipe while a call blocks. A probe helper whose spawn failed (EMFILE) has no pipes and counts as a helper that cannot run.
 - `gate.ts` refuses requests that name an unreachable folder with 503 and
   `DIRECTORY_UNREACHABLE`, for the routes that touch the project's disk.
 - `while-reachable.ts` ends a task whose folder stops answering, for requests

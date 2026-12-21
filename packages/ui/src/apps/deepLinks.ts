@@ -2,6 +2,7 @@
 import { parseAccountLink, type AccountLink } from '@openchamber/account-core';
 
 import { isLinkIdentifier } from '@/lib/router/messageFocus';
+import { isGuestExtensionId } from '@/lib/guests/extension-id';
 
 const DEEP_LINK_SCHEME = 'openchamber';
 
@@ -12,6 +13,7 @@ export type DeepLinkIntent =
   | { type: 'session'; sessionId: string; directory?: string; messageId?: string; serverId?: string; instanceId?: string; workflowRunId?: string }
   | { type: 'tracker-item'; url: string; directory?: string; serverId?: string; instanceId?: string }
   | { type: 'workflow-run'; runId: string; directory: string; serverId?: string; instanceId?: string }
+  | { type: 'extension'; guestId: string; serverId?: string; instanceId?: string }
   | { type: 'new-session'; directory?: string; projectId?: string; agent?: string; model?: string }
   | { type: 'sessions'; filter?: SessionsFilter }
   | { type: 'status' }
@@ -81,6 +83,11 @@ export function parseDeepLink(raw: string | null | undefined): DeepLinkIntent | 
       const runId = rest[0]?.trim() ?? '';
       const directory = query.get('dir')?.trim() ?? '';
       return runId && directory ? { type: 'workflow-run', runId, directory } : null;
+    }
+
+    case 'extension': {
+      const guestId = rest[0]?.trim() ?? query.get('id')?.trim() ?? '';
+      return isGuestExtensionId(guestId) ? { type: 'extension', guestId } : null;
     }
 
     case 'tracker-item': {

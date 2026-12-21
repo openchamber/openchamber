@@ -39,13 +39,14 @@ export const resolveSidebarComputer = (machine: MachineSidebar, options: {
   )),
 });
 
-export const resolveComputersMembership = ({ sections, computers, projectIds, candidates, isPinned, computerOf, factsOf, now }: {
+export const resolveComputersMembership = ({ sections, computers, projectIds, candidates, isPinned, isEligible, computerOf, factsOf, now }: {
   sections: readonly VisibleSidebarSection[];
   computers: readonly SidebarComputer[];
   projectIds: ReadonlySet<string>;
   candidates: Record<'pinned' | 'work' | 'all', readonly SidebarWorkRef[]>;
   isPinned: (ref: SidebarWorkRef) => boolean;
   computerOf: (ref: SidebarWorkRef) => string | null;
+  isEligible?: (ref: SidebarWorkRef, pins: readonly string[]) => boolean;
   factsOf: (ref: SidebarWorkRef) => SidebarWorkFacts;
   now: number;
 }): SidebarSectionMembership => {
@@ -54,6 +55,7 @@ export const resolveComputersMembership = ({ sections, computers, projectIds, ca
     pinned: candidates.pinned.filter(isOwn),
     work: candidates.work.filter(isOwn),
     all: candidates.all.filter(isOwn),
+    isEligible,
     isPinned,
     projectIds: ids,
     factsOf,

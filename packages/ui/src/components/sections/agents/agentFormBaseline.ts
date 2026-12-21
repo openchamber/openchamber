@@ -14,14 +14,14 @@ export interface FormState {
   color: string;
 }
 
-type FormFields = Omit<FormState, 'draftName' | 'draftScope'>;
+export type AgentFormFields = Omit<FormState, 'draftName' | 'draftScope'>;
 
 export interface Baseline {
   form: FormState;
   entity: AgentEntity;
 }
 
-export const sameFields = (a: FormFields, b: FormFields): boolean =>
+export const sameFields = (a: AgentFormFields, b: AgentFormFields): boolean =>
   a.description === b.description &&
   a.mode === b.mode &&
   a.model === b.model &&

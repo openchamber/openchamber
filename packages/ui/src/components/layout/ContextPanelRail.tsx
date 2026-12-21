@@ -47,6 +47,8 @@ const restrictToHorizontalRail: Modifier = ({ transform, draggingNodeRect, conta
   }
   return { ...transform, x, y: 0 };
 };
+const VERTICAL_RAIL_MODIFIERS: Modifier[] = [restrictToVerticalRail];
+const HORIZONTAL_RAIL_MODIFIERS: Modifier[] = [restrictToHorizontalRail];
 import type { IconName } from '@/components/icon/icons';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -93,6 +95,7 @@ import { useContextPanelDetach } from './useContextPanelDetach';
 import { isContextWindow } from '@/lib/contextWindow/role';
 import { returnPanelToOwner } from '@/lib/contextWindow/panel';
 import { ContextRailTooltipDetails } from './ContextRailUsage';
+import { preloadContextSurface } from './contextSurfaceLoaders';
 import { ZoneMoveMenuItems } from './ZoneMoveMenuItems';
 import { startZoneDragGesture, type ZoneDragGesture } from './zoneDrag';
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '@/components/ui/context-menu';
@@ -100,7 +103,7 @@ import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
 import { useSubagentsSurfaceShown } from '@/components/chat/subagents/panel';
 import { useLeadView } from '@/hooks/useLeadView';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { useSessionSelector } from '@/sync/live-session-hooks';
+import { useLeadSessionSelector } from '@/sync/live-session-hooks';
 import { getLeadDigest } from '@/lib/sessionLead';
 import { useWorkflowsSurfaceShown } from '@/lib/workflows/panel';
 
@@ -109,6 +112,7 @@ const RAIL_SCROLL_FADE_PX = 24;
 const RAIL_DRAG_OUT_PX = 16;
 const RAIL_NUMBER_HOLD_DELAY_MS = 500;
 const EMPTY_TABS: never[] = [];
+const countLeadQuestions = (session: Parameters<typeof getLeadDigest>[0]) => getLeadDigest(session)?.questions.length ?? 0;
 
 type RailItemProps = {
   surface: ContextSurfaceDescriptor;
@@ -166,6 +170,7 @@ const ContextPanelRailItem = React.memo<RailItemProps>(({
             type="button"
             {...attributes}
             {...listeners}
+            onPointerEnter={() => preloadContextSurface(surface.mode)}
             onClick={() => onSelect(surface)}
             aria-label={badgeAriaLabel ?? label}
             aria-pressed={isActive}
@@ -353,7 +358,7 @@ export const ContextPanelRail: React.FC = () => {
   const subagentsShown = useSubagentsSurfaceShown();
   const currentId = useSessionUIStore((state) => state.currentSessionId);
   const { key: lead } = useLeadView(currentId, effectiveDirectory || undefined);
-  const waiting = useSessionSelector(currentId, effectiveDirectory || undefined, (session) => getLeadDigest(session)?.questions.length ?? 0);
+  const waiting = useLeadSessionSelector(currentId, effectiveDirectory || undefined, countLeadQuestions);
   const shownModes = React.useMemo(
     () => shownContextModes(panelState, contextSurfaceZones),
     [contextSurfaceZones, panelState],
@@ -498,11 +503,10 @@ export const ContextPanelRail: React.FC = () => {
     <nav
       ref={railRef}
       aria-label={t('contextRail.aria.rail')}
-      data-theme-part="icon-rail"
       data-rail-dock={horizontal ? 'bottom' : 'right'}
       className={cn(
         'flex flex-shrink-0 items-center gap-2',
-        horizontal ? 'h-11 w-full flex-row pe-2' : 'h-full w-11 flex-col pb-2',
+        horizontal ? 'h-11 w-full flex-row pe-2' : 'h-full w-10 flex-col pe-1 pb-2',
       )}
     >
       <div className={cn('relative flex flex-1', horizontal ? 'h-full min-w-0 flex-row' : 'min-h-0 w-full flex-col')}>
@@ -517,7 +521,7 @@ export const ContextPanelRail: React.FC = () => {
             : 'min-h-0 w-full flex-col overflow-y-auto overflow-x-hidden pt-2',
         )}
       >
-      <DndContext sensors={sensors} collisionDetection={collisionDetection} modifiers={[horizontal ? restrictToHorizontalRail : restrictToVerticalRail]} onDragStart={handleDragStart} onDragCancel={handleDragCancel} onDragEnd={handleDragEnd}>
+      <DndContext sensors={sensors} collisionDetection={collisionDetection} modifiers={horizontal ? HORIZONTAL_RAIL_MODIFIERS : VERTICAL_RAIL_MODIFIERS} onDragStart={handleDragStart} onDragCancel={handleDragCancel} onDragEnd={handleDragEnd}>
         {groups.map((group, groupIndex) => (
           <React.Fragment key={contextSurfaceGroup(group[0])}>
           {groupIndex > 0 ? <div aria-hidden="true" className={cn('shrink-0', horizontal ? 'w-1.5' : 'h-1.5')} /> : null}

@@ -5,6 +5,25 @@ DevTools Protocol plumbing. Read this before measuring OpenChamber performance
 or extending these scripts. The methodology rules they enforce come from
 `.agents/skills/performance-engineering/SKILL.md`.
 
+On macOS, launch automated Chrome through `launchChrome` or use
+`chromeAutomationArgs` for the manual recorder. A temporary `HOME` still lets
+Chrome ask macOS to store a key. Keep `--use-mock-keychain` and
+`--password-store=basic` on isolated automation profiles only. Never point
+`--profile-dir` at a personal profile or save real credentials in a run.
+
+On a local Mac outside CI, captures wait for a running `check:changed --fast`
+before preparing the workload. Fast checks wait through capture and cleanup.
+This includes the whole `profile:compare` run and its nested commands. Stop
+`profile:serve` when finished: it holds the same protection while serving.
+Help, comparison dry runs, iOS target listing and offline analysis can proceed.
+Arrange a quiet window separately for other competing work.
+
+On that Mac, `profile:serve` and `profile:compare` launch each owned server,
+fixture and comparison command under a detached monitor. It takes its own
+lock before starting the child. If the owner dies, the IPC channel closes
+and the monitor stops its process group and identified descendants before
+releasing the lock. An existing fixture reused by port stays with its owner.
+
 ## Commands
 
 | Command | Answers |
@@ -15,6 +34,7 @@ or extending these scripts. The methodology rules they enforce come from
 | `bun run profile:animation` | What a CSS animation costs, isolated from the app. |
 | `bun run profile:switch` | How long switching sessions from the sidebar takes, cold and warm. |
 | `bun run profile:startup` | How long a packaged Desktop build (from process spawn), or the web app with `--url` (from navigation start), takes to mount and become usable. |
+| `bun run profile:nsh` | Compare the same local NSH history with a quiet feed, reconstructed live traffic and synthetic concurrency. See [the isolated desktop replay](nsh/README.md). |
 | `bun run profile:browser` | A manually driven capture, for interactions that cannot be scripted. |
 | `bun run profile:heap` | How much JS heap and DOM the page keeps after hovering and opening N sessions. |
 | `bun run profile:composer` | What each new composer line costs in style recalculation. |
@@ -117,10 +137,9 @@ maintainer's own app and dev shell, on the same machine.
   run 4 to 6 times per variant, because scroll bugs are often intermittent.
   The in-app browser panel cannot wheel-scroll the inner chat scroller, and
   an occluded preview tab runs one frame per 500 ms, so its measurements lie.
-- **One heavy job at a time.** A UI type-check, a build, a dev stack and a
-  headless Chrome each take gigabytes; several at once have frozen the machine.
-  Run at most one type-check or build per round (parallel agents run only
-  single-file tests), and one live probe per round, at the end.
+- **Keep measurements quiet.** Run the round's builds and checks serially,
+  then one live probe at the end. Coordinate with other sessions before a
+  sensitive measurement so even small tests stay out of the sample.
 - **Stop exactly what you started.** Record each PID at launch and stop that
   process tree; a pattern kill (`pkill -f vite`, `pkill -f "cli.js serve"`)
   also hits the maintainer's dev shell, which runs the same scripts. Before a
@@ -177,8 +196,8 @@ session can flip between runs; render-probe counts are the stable proof.
 
 ## Scrolling A Long Transcript
 
-No command scripts a scroll yet; a hand-driven probe over CDP has to know
-what follows.
+`profile:nsh` scripts continuous gestures over a warm transcript. For a
+hand-driven probe over CDP, or to measure fully loaded history:
 
 - **Scroll with `Input.synthesizeScrollGesture`, not `mouseWheel` events.**
   Each `Input.dispatchMouseEvent` wheel is a gesture of its own, so every
@@ -647,10 +666,151 @@ the same frames (`busy-dots-timer`) measured no cheaper; at one or two changes
 a second a timer drops below the animation's floor (`blink-timer`,
 `caret-timer` in the table above).
 
+A shimmering label (`components/ui/shimmer.ts`) clips a gradient to its text and
+moves it with a `background-position-x` write on every 50 ms tick of the shared
+clock, so each tick recalculates style and draws one frame. The table pools two
+runs of four interleaved passes each, 8 s at two elements, headed under Xvfb, every
+pass in a different variant order, and gives the median over the eight passes with
+the range. It lists the renderer and GPU processes, because the `all` column
+ranged from 0.4 to 5.5 on the two variants that animate nothing. Absolute
+percentages depend on the state of the machine: an earlier run on the same machine
+read 0.56% renderer for the 4 Hz label and 2.12% for the 20 Hz one, where these
+runs read 2.25% and 8.3%. Compare variants inside one run:
+
+| Variant | Frames/sec | Style recalcs/sec | Renderer CPU % | GPU process CPU % |
+|---|---|---|---|---|
+| `none` (still page) | 0.1 | 0 | 0.12 (0-0.48) | 0.12 (0-0.25) |
+| `shimmer-static` (a clipped label, no writes) | 0.1 | 0 | 0.06 (0-0.25) | 0.12 (0-0.25) |
+| `shimmer-timer` (4 Hz, the old 250 ms beat) | 4.1 | 4 | 2.25 (1.75-3.37) | 1.19 (0.87-1.37) |
+| `shimmer-timer-20` (20 Hz, the shipped rate) | 20.1 | 20.4 | 8.3 (7.24-9.61) | 4.93 (4.24-5.25) |
+| `shimmer-timer-30` | 30.5 | 31.1 | 11.3 (8.24-12.3) | 6.18 (4.37-6.72) |
+| `shimmer-raf` (`requestAnimationFrame`) | 60.1 | 62.2 | 17.84 (12.62-18.74) | 7.8 (5.37-8.12) |
+| `shimmer-css` (keyframes on `background-position`) | 60.1 | 62.2 | 17.85 (16.37-20.08) | 7.93 (7.25-8) |
+| `spinner-timer` (a stepped spinner, 4 Hz) | 4.1 | 4 | 1.69 (1.5-2.5) | 1.12 (1-1.25) |
+| `spinner-timer-10` (a rotating spinner at 10 Hz) | 10 | 10 | 3.8 (3.12-4.99) | 2.5 (2.25-2.62) |
+| `spinner-shimmer-timer-20` (a 10 Hz spinner and the label together) | 20.1 | 20.4 | 9.74 (8.74-11.24) | 5.24 (4.87-5.49) |
+
+Cost rises with the frames drawn a second, though less than in proportion. A 20 Hz
+label costs 8.3 points of renderer CPU and 4.9 of GPU process CPU against 2.25 and
+1.2 at 4 Hz, about 3.7 times the renderer cost, and shrinks the step from 15 px to
+3 px on a 75 px label. A rotating spinner at 10 Hz costs about 2 points more renderer CPU than
+the 4 Hz spinner, 3.8 against 1.7, outside the spread of the passes. Beside a 20 Hz
+label it adds about 1.4 points, 9.74 against 8.3, with the ranges overlapping,
+because both change in the same frames. A keyframe animation of the same property
+draws as many frames as a `requestAnimationFrame` loop and costs the same, about
+twice the renderer cost of the 20 Hz timer. Painted text costs nothing while it
+stands still: a clipped label with no writes measures 0.06% renderer against 0.12%
+for a still page, both inside the noise. Software GL does the raster in the
+renderer, so the GPU column is CPU time in the GPU process and says nothing about
+GPU load. When the machine's Chromium flags file forces Wayland, start the run
+with `env -u WAYLAND_DISPLAY XDG_CONFIG_HOME=<an empty directory>` so the window
+opens on the Xvfb display.
+
+One run on a machine with an RTX 4060 Ti, headed on a Wayland desktop with GPU
+compositing and GPU rasterization enabled and sampled with `nvidia-smi` and
+`/proc`, measured the shipped rates on a real GPU. The 20 Hz label with the busy
+mark of that time, a rotating spinner at 10 Hz, added about 9 points of one core
+across the renderer, GPU and main processes. The progress glyph that replaced the
+spinner was not run there. A 60 fps control animation on an idle page cost 14 to 15
+points.
+Whole-GPU load and power read the same with the label and mark on and off, 39% and
+37.8 W against 39% and 37.9 W. The window was on a workspace that no monitor was
+showing, so the compositor's share is unmeasured and the equal GPU readings do not
+show what the shimmer costs on screen. A frame check in the page read 60 fps at
+both ends of the run, which shows the page's frame loop ran. Per-process shader
+load from `nvidia-smi pmon` read 3% on and 0% off. It swung between processes from
+one second to the next while the GPU process CPU held steady, so it ranks nothing.
+
+The progress glyph on session rows (`components/ui/progress-glyph.tsx`) lights
+one more of eight dots every 100 ms. Each step writes one attribute, the `d` of
+a single path, and an SVG attribute write invalidates layout where a rotating
+spinner's `transform` does not. It was measured against the spinner it
+replaced, on a bare page and on a document of 5000 static rows (`--filler
+5000`): eight launches of two variants each, in alternating order, 8 s at two
+elements, headed under Xvfb. Each cell is the median over its four launches
+with the range:
+
+| Variant | Static rows | Frames/sec | Layouts/sec | Main busy % | Renderer CPU % | GPU process CPU % |
+|---|---|---|---|---|---|---|
+| `spinner-timer-10` (a rotating spinner) | 0 | 10.1 | 0 | 0.57 (0.54-0.62) | 1.93 (1.74-2.12) | 1.25 (1.12-1.37) |
+| `glyph-timer-10` (the progress glyph) | 0 | 10.1 | 10.1 | 0.71 (0.47-0.86) | 1.94 (1.25-2.86) | 1.37 (0.87-1.75) |
+| `spinner-timer-10` | 5000 | 10.1 | 0 | 0.67 (0.45-0.67) | 2.12 (1.25-2.37) | 1.38 (0.87-1.62) |
+| `glyph-timer-10` | 5000 | 10.1 | 10.2 | 0.72 (0.64-0.86) | 2.00 (1.62-2.37) | 1.19 (1-1.37) |
+
+Within a launch the glyph read a median 0.12 renderer points below the spinner,
+from 0.49 below to 0.99 above over the eight launches, and 0.12 main-thread busy
+points above it. At this rate the two cost the same within what the method
+resolves, and the glyph's cost does not grow with the document: 1.94 renderer
+points on a bare page against 2.00 on 5000 rows, 0.71 main-thread busy points
+against 0.72, and 0.68 ms of style recalculation a second against 0.66, with the
+layouts holding at 10 a second.
+
+Beside the 20 Hz label the glyph adds cost. Eight launches of the pair on a
+bare page, `shimmer-timer-20` against `glyph-shimmer-timer-20`, read a median
+1.55 more renderer points (3.69 against 5.62), 0.54 more main-thread busy points
+and 0.44 more GPU process points with the glyph, positive in every launch. The
+pooled table above has a rotating spinner adding about 1.4 renderer points in
+the same position. The label alone read 3.69 here against 8.3 there, so quote
+only a difference inside one run.
+
+A first run of four passes over all the variants on a bare page read 2.37 for the
+glyph against 1.62 for the spinner, the ranges overlapping (1.5-3.62 and
+1.37-2.25). In that run, toggling the opacity of eight dots, writing only the
+dots that changed, instead of rewriting one path read the same, 2.44 renderer
+points and 10 layouts a second. The variant was dropped, and the glyph keeps
+two nodes and static markup.
+
+A variant's position in a launch can move its reading. In the glyph runs the
+third variant measured read 1 to 5 renderer points high whichever variant it
+was. A control of four `none` runs on 5000 rows read 0.12, 0, 2.37 and 0.12
+renderer percent in order, and 0, 0.01, 0.36 and 0.01 main-thread busy percent,
+with nothing animating. The cause is not established, so the table above reads
+only the first two positions of launches of two variants and alternates their
+order.
+
+Not measured: Windows, macOS, a phone, VS Code, the compositor's share on
+screen, and React's per-tick cost, because the fixture is plain JavaScript.
+
 VS Code uses `steps(30)` over 1.5 seconds specifically to reduce CPU usage.
 Local repeated 32-element runs showed median main-thread busy 0.04% smooth vs
 0.02% stepped, but these tiny values are environment-sensitive and the
 documented contract is transform-only zero recalc/layout.
+
+`--headless-gpu` runs headless with the GPU on, so no window shows and the GPU
+process draws through Metal on a Mac; the run prints the GPU status first. It
+leaves out WindowServer, which composites only a window on screen. A headed run
+cannot be hidden on macOS: a window placed off screen is moved back onto it.
+
+The activity marks were measured this way on an Apple M5 at 60 Hz, two elements
+each, three launches of 8 to 10 s with the order reversed in the middle one.
+Each cell is renderer plus GPU process CPU, the range over the launches:
+
+| Variant | Frames/sec | Renderer + GPU CPU % |
+|---|---|---|
+| `none` | 0 | 0.2-0.3 |
+| `pulse-timer-1` (a transform written once a second) | 1 | 0.5-1.3 |
+| `pulse-timer-2` | 2 | 1.4-1.5 |
+| `pulse-timer-4` | 4 | 1.9-2.1 |
+| `pulse-timer-10` | 10 | 3.4-4.2 |
+| `pulse-css` (keyframes on `transform`, smooth) | 60 | 2.9-5.1 |
+| `run-svg-css` (the same on a part of an SVG, as the glyphs draw it) | 60 | 4.3-6.0 |
+| `run-svg-opacity-css` (keyframes on a part's `opacity`) | 60 | 4.2-5.6 |
+| an animated PNG mask per glyph, 20 fps (since replaced by `run-svg-css`) | 18-19 | 3.6-6.6 |
+| `sweep-apng` (the label's animated PNG mask) | 18 | 4.8-6.7 |
+| `shimmer-timer-20` (a `background-position` write at 20 Hz) | 20 | 6.8-8.6 |
+| `sweep-layer-timer-10` (window and text moved by transforms) | 10 | 3.9-4.8 |
+| `sweep-layer-css` (the same with keyframes) | 60 | 11-13 |
+| `sweep-hard-css` (that sweep without the soft mask) | 60 | 4.7-6.1 |
+| `sweep-stack-css` (three hard windows for soft edges) | 60 | 5.0-5.9 |
+| `sweep-clip-css` (a pseudo-element copy under a moving `clip-path`) | 60 | 7.4-10.9 |
+
+Continuous motion costs 3 to 7 points whatever draws it, and a smooth composited
+keyframe animation costs no more than an animated image at a third of its frame
+rate. Parts of an SVG animate on the compositor too: neither `run-svg` variant
+recalculates style. Ten glyphs on one page cost about one more point than one,
+because composited animations share their frames. Only fewer changes a second approach a still page. The soft-edged window
+of `sweep-layer-css` costs the GPU process 9 to 11 points at 60 fps, so a moving
+mask is the one technique here that grows with the frame rate faster than the rest.
 
 Add a variant to `animation-fixture.html` to measure a property or technique
 that is not listed.
@@ -933,6 +1093,17 @@ OPENCHAMBER_TEST_CHROME=/path/to/chrome node --test scripts/perf/chat-quote-popo
 
 It skips without Chrome and fails on an explicit invalid Chrome path, the same as the JSON tree test.
 
+## Chat line height regression
+
+`chat-line-height.browser.test.mjs` reads computed line heights from the UI stylesheet, the generated theme variables and the setting's own style helper in an isolated Vite fixture. At 100% and after Reset a plain prompt keeps 24 px and Markdown keeps 23 px, at 130% prompts and replies grow, and a Markdown preview outside the chat column never changes. It repeats the 130% check with the `@supports` rules removed, which is what an engine without CSS `round()` applies. It stays on loopback and stops what it started.
+
+```bash
+node --test scripts/perf/chat-line-height.browser.test.mjs
+OPENCHAMBER_TEST_CHROME=/path/to/chrome node --test scripts/perf/chat-line-height.browser.test.mjs
+```
+
+It skips without Chrome and fails on an explicit invalid Chrome path.
+
 ## Chat image preview regression
 
 `chat-image-preview.browser.test.mjs` renders the real `ToolOutputDialog` with the UI stylesheet in an isolated Vite fixture. At 1407×900 it opens a 64×64 image and an 88×24 badge, and checks that each keeps its natural size under a title row as wide as the card, that the row's six controls (zoom out, the percent, zoom in, Fit, download, close) stay inside it, that clicking the picture keeps the viewer open, that a completed click beside it dismisses it, and that a 2000×1000 image still fits the window. When `OPENCHAMBER_TEST_SCREENSHOT_DIR` is set, it also writes the 64×64 and badge screenshots there. Like the tests around it, it stays on loopback and stops what it started.
@@ -965,6 +1136,17 @@ The app draws in the system font, so the fixture pins `--font-sans` to fonts `pd
 node --test scripts/perf/session-goal-row.browser.test.mjs
 OPENCHAMBER_TEST_CHROME=/path/to/chrome node --test scripts/perf/session-goal-row.browser.test.mjs
 ```
+
+## Background commands strip regression
+
+`background-shells-strip.browser.test.mjs` renders the real `BackgroundShellsStrip` above a stand-in composer with the UI stylesheet in an isolated Vite fixture; only the shell output read is stubbed. It opens an output longer than its viewport and checks that it starts at the newest line, follows appended lines, keeps its place after a wheel scroll up and follows again from the end. At 900×420 and 390×520 (with the phone stylesheet) it opens five rows with 60-line commands and checks that the composer stays on screen and that every row and Stop can be scrolled to and hit. It also checks that a command without room beside its description leaves the row whole, and that the open row shows the description without covering the command. It stays on loopback and stops what it started.
+
+```bash
+node --test scripts/perf/background-shells-strip.browser.test.mjs
+OPENCHAMBER_TEST_CHROME=/path/to/chrome node --test scripts/perf/background-shells-strip.browser.test.mjs
+```
+
+It skips without Chrome and fails on an explicit invalid Chrome path.
 
 ## Rendered page layout regression
 
@@ -1067,8 +1249,8 @@ Three phases run in order, each with `--warmup` unrecorded-in-statistics pairs
 button (`data-sidebar-toggle`) and the rail button of `--surface` (default
 `file`; `data-context-surface` carries the registry id), so the UI language
 does not matter. The sidebar is `[data-left-sidebar]`. The right side is the
-slot `[data-right-slot]`, which holds the context panel and the work-status
-card: it can be as wide as the card while the panel is closed, so the panel's
+slot `[data-right-slot]`, which holds the context panel. A closed slot still
+has the outer gutter's width (the Work status width on older builds), so the panel's
 open state is read from `data-context-panel-open`, never from the width.
 Builds older than these hooks are found by icon and class, and the panel is
 open when wider than 1 px, so a baseline from before them still measures. The

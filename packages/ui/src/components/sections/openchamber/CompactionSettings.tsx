@@ -6,22 +6,21 @@ import {
   SETTINGS_SELECT_ROW_TRIGGER_CLASS,
 } from '@/components/sections/shared/SettingsSection';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { getCurrentIntlLocale, useI18n } from '@/lib/i18n';
+import { useI18n } from '@/lib/i18n';
 import { formatCompactNumber } from '@/lib/numberFormat';
 import { opencodeClient } from '@/lib/opencode/client';
 import { fetchOpenCodeCompatibility } from '@/lib/opencode/compatibility';
 import type { Config } from '@/lib/opencode/model';
 import { reportSettingsSaveState } from '@/lib/persistence';
 import { runtimeFetch } from '@/lib/runtime-fetch';
+import { CompactionThresholdField } from './CompactionThresholdField';
+import { useOfferedValues } from './useOfferedValues';
 
 const OPENCODE_DEFAULT_KEEP_TOKENS = 15_000;
-const BUFFER_PERCENT_STEPS = [5, 10, 20, 25, 30, 40, 50];
 const KEEP_STEPS = [5_000, 10_000, 30_000, 50_000, 100_000];
 const DEFAULT_OPTION = 'default';
 
-type CompactionBuffer = string | number;
-
-type CompactionValues = { auto: boolean; buffer: CompactionBuffer | null; keepTokens: number | null; background: boolean };
+type CompactionValues = { auto: boolean; buffer: string | number | null; keepTokens: number | null; background: boolean };
 
 // OpenCode 2.3.1 moved background compaction from an experimental flag, off by default, to compaction.background, on by default.
 const readsLegacyBackgroundFlag = (version: string | null | undefined): boolean => {
@@ -51,7 +50,7 @@ const TokenCountSelect: React.FC<{
   onChange: (next: number | null) => void;
 }> = ({ value, steps, defaultLabel, ariaLabel, disabled, onChange }) => {
   const { t } = useI18n();
-  const options = value === null || steps.includes(value) ? steps : [...steps, value].sort((a, b) => a - b);
+  const options = useOfferedValues(steps, value).sort((a, b) => a - b);
   const label = (count: number) => t('settings.openchamber.defaults.compaction.tokens', { count: formatCompactNumber(count) });
   return (
     <Select
@@ -69,44 +68,6 @@ const TokenCountSelect: React.FC<{
         <SelectItem value={DEFAULT_OPTION}>{defaultLabel}</SelectItem>
         {options.map((count) => (
           <SelectItem key={count} value={String(count)}>{label(count)}</SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  );
-};
-
-const BufferSelect: React.FC<{
-  value: CompactionBuffer | null;
-  disabled: boolean;
-  onChange: (next: CompactionBuffer | null) => void;
-}> = ({ value, disabled, onChange }) => {
-  const { t } = useI18n();
-  const steps: CompactionBuffer[] = BUFFER_PERCENT_STEPS.map((percent) => `${percent}%`);
-  const options = value === null || steps.includes(value) ? steps : [...steps, value];
-  const percentFormat = new Intl.NumberFormat(getCurrentIntlLocale(), { style: 'percent', maximumFractionDigits: 1 });
-  const label = (option: CompactionBuffer) => {
-    const key = String(option);
-    return key.endsWith('%')
-      ? percentFormat.format(Number.parseFloat(key) / 100)
-      : t('settings.openchamber.defaults.compaction.tokens', { count: formatCompactNumber(Number(key)) });
-  };
-  const defaultLabel = t('settings.openchamber.defaults.compaction.bufferDefault');
-  return (
-    <Select
-      value={value === null ? DEFAULT_OPTION : String(value)}
-      onValueChange={(next) => {
-        const picked = next === DEFAULT_OPTION ? null : next.endsWith('%') ? next : Number(next);
-        if (picked !== value) onChange(picked);
-      }}
-      disabled={disabled}
-    >
-      <SelectTrigger className={SETTINGS_SELECT_ROW_TRIGGER_CLASS} aria-label={t('settings.openchamber.defaults.compaction.buffer')}>
-        <SelectValue>{value === null ? defaultLabel : label(value)}</SelectValue>
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem value={DEFAULT_OPTION}>{defaultLabel}</SelectItem>
-        {options.map((option) => (
-          <SelectItem key={option} value={String(option)}>{label(option)}</SelectItem>
         ))}
       </SelectContent>
     </Select>
@@ -195,17 +156,11 @@ export const CompactionSettings: React.FC = () => {
         info={t('settings.openchamber.defaults.compaction.autoInfo')}
       />
       <div className="space-y-1 ps-6">
-        <SettingsFieldRow
-          settingsItem="sessions.compaction-buffer"
-          label={t('settings.openchamber.defaults.compaction.buffer')}
-          info={t('settings.openchamber.defaults.compaction.bufferInfo')}
-        >
-          <BufferSelect
-            value={values?.buffer ?? null}
-            disabled={loading || autoOff}
-            onChange={(buffer) => void save('buffer', buffer)}
-          />
-        </SettingsFieldRow>
+        <CompactionThresholdField
+          buffer={values?.buffer ?? null}
+          disabled={loading || autoOff}
+          onChange={(buffer) => void save('buffer', buffer)}
+        />
         <SettingsCheckboxRow
           settingsItem="sessions.background-compaction"
           checked={values?.background ?? true}

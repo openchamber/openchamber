@@ -11,6 +11,7 @@ import type { LaneStatus } from '@/lib/multirun/laneStatus';
 import { getSessionGoal, type SessionGoalStatus } from '@/lib/sessionGoalMetadata';
 import { sessionGoalMarkLabelKey, sessionGoalStatusColor } from '@/lib/sessionGoalPresentation';
 import { SessionActivityIndicator } from '@/components/session/SessionActivityIndicator';
+import { readableReplyText } from '@/components/chat/uiBlocks/replyBlocks';
 import { LaneStatusIcon } from './LaneStatusIcon';
 import { DiffCount } from '@/components/ui/diff-count';
 
@@ -100,6 +101,7 @@ export function RunLaneCard({
   const excluded = fuseSource !== null && !fuseSource.checked;
   const goal = getSessionGoal(session);
   const replyText = reply?.state === 'ready' ? reply.text : '';
+  const replyPreview = React.useMemo(() => readableReplyText(replyText) || replyText, [replyText]);
 
   let body: React.ReactNode;
   if (status === 'permission') body = <span className="text-foreground">{t('multirun.overview.card.body.permission')}</span>;
@@ -113,7 +115,7 @@ export function RunLaneCard({
   else if (reply.state === 'error') body = <span className="text-muted-foreground">{t('multirun.overview.card.replyUnavailable')}</span>;
   else if (!replyText) {
     body = <span className="text-muted-foreground">{status === 'stopped' ? t('multirun.overview.card.body.stopped') : t('multirun.overview.card.noReply')}</span>;
-  } else body = replyText;
+  } else body = replyPreview;
 
   let changes: React.ReactNode = null;
   if (diff?.state === 'ready') {

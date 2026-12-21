@@ -45,6 +45,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, readdirSync
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import process from "node:process"
+import { acquireMacHeavyJob } from "./lib/mac-check-coordination.mjs"
 
 import { CdpClient, createPageTarget, launchChrome, reservePort, resolveChrome, wait } from "./perf/cdp.mjs"
 import { round } from "./perf/metrics.mjs"
@@ -887,6 +888,8 @@ const mainWeb = async (options) => {
 
 const main = async () => {
   const options = parseArgs(process.argv.slice(2))
+  if (!options.url && options.screen && !options.windowAt) throw new Error("--screen needs --window-at so the sampler knows where the window is")
+  process.once("exit", await acquireMacHeavyJob("profile"))
   if (options.url) return mainWeb(options)
   const builds = [resolveBuild(options.app ?? defaultApp(), options.compare ? "A" : "")]
   if (options.compare) builds.push(resolveBuild(options.compare, "B"))
@@ -895,7 +898,6 @@ const main = async () => {
   const outputDir = resolve(options.output ?? join(repoRoot, "artifacts", `startup-${new Date().toISOString().replace(/[:.]/g, "-")}`))
   mkdirSync(outputDir, { recursive: true })
   mkdirSync(layout.config, { recursive: true })
-  if (options.screen && !options.windowAt) throw new Error("--screen needs --window-at so the sampler knows where the window is")
 
   const cdpPort = await reservePort()
   const opencodePort = options.opencode === "warm" ? await reservePort() : null

@@ -19,6 +19,7 @@ beforeEach(() => {
   rowWidth = 1600;
   useUIStore.setState({
     contextPanelByDirectory: {},
+    expandedContextZone: null,
     contextSurfaceZones: {},
     isSidebarOpen: true,
     sidebarFoldedForExpandedZone: false,
@@ -58,13 +59,40 @@ describe('watchZoneFit with an expanded zone', () => {
     expect(sidebar()).toEqual({ open: true, foldedForExpanded: false });
   });
 
-  test('after a restart the saved fold still comes back on collapse', () => {
+  test('a directory without a panel keeps the chat alone without cancelling window expansion', () => {
+    store().openContextSurface('/other', 'browser');
+    store().openContextSurface('/closed', 'terminal');
+    store().closeContextZone('/closed', 'right');
+    const folded = { current: null };
+    const visit = (directoryKey: string) => {
+      stops.pop()?.();
+      stops.push(watchZoneFit({ directoryKey, folded, readRowWidth: () => rowWidth }));
+    };
+    visit(directory);
+    toggleExpanded();
+    const panels = store().contextPanelByDirectory;
+    visit('/fresh');
+    expect(sidebar().open).toBe(true);
+    expect(store().contextPanelByDirectory['/fresh']).toBeUndefined();
+    visit('/closed');
+    expect(store().contextPanelByDirectory['/closed'].isOpen).toBe(false);
+    expect(sidebar().open).toBe(true);
+    visit('/other');
+    expect(sidebar().open).toBe(false);
+    expect(store().contextPanelByDirectory['/other'].tabs[0].mode).toBe('browser');
+    store().toggleContextPanelExpanded('/other');
+    visit(directory);
+    expect(sidebar().open).toBe(true);
+    expect(store().expandedContextZone).toBeNull();
+    expect(store().contextPanelByDirectory).toBe(panels);
+  });
+
+  test('remounting the watcher keeps the fold until collapse', () => {
     watch();
     toggleExpanded();
     for (const stop of stops) stop();
     stops = [];
 
-    // A new window: nothing in memory, the zone still expanded.
     watch();
     expect(sidebar()).toEqual({ open: false, foldedForExpanded: true });
     toggleExpanded();

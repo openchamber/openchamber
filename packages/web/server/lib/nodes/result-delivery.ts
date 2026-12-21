@@ -8,8 +8,9 @@ const DELIVERY_TIMEOUT_MS = 15_000;
 
 export type WorkflowAgentResults = (entry: OutboxEntry, node: NodeRecord) => Promise<Delivery>;
 
-export function createResultDelivery({ buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived, watchReports, workflowAgents = () => null, fetchImpl = fetch, logger = console }: {
+export function createResultDelivery({ buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived, watchReports, onSessionReport = () => undefined, workflowAgents = () => null, fetchImpl = fetch, logger = console }: {
   watchReports?: WatchReports | undefined;
+  onSessionReport?: ((parentSessionId: string) => void) | undefined;
   buildOpenCodeUrl: (route: string, query: string) => string | URL;
   getOpenCodeAuthHeaders: () => Record<string, string>;
   isSessionArchived: (sessionId: string) => boolean | Promise<boolean>;
@@ -32,7 +33,10 @@ export function createResultDelivery({ buildOpenCodeUrl, getOpenCodeAuthHeaders,
       wakesLead: entry.metadata.wakesLead,
     });
     if (entry.metadata.assignment) message.metadata.assignment = entry.metadata.assignment;
-    if (await watchReports?.accept(parentId, entry.id, message, entry.wake)) return 'delivered';
+    if (entry.metadata.wait) message.metadata.wait = entry.metadata.wait;
+    const deferred = await watchReports?.accept(parentId, entry.id, message, entry.wake);
+    onSessionReport(parentId);
+    if (deferred) return 'delivered';
     const archived = await Promise.resolve(isSessionArchived(parentId)).catch(() => false);
     const response = await fetchImpl(String(buildOpenCodeUrl(`/api/session/${encodeURIComponent(parentId)}/synthetic`, '')), {
       method: 'POST',

@@ -249,7 +249,7 @@ describe('generation lifecycle', () => {
       expect(request.method).toBe('POST');
       const body = await request.json();
       expect(body).toMatchObject({
-        directory: '/project', preferredProviderID: 'provider', preferredModelID: 'model', restrictToPreferredProvider: true,
+        directory: '/project', preferredProviderID: 'provider', preferredModelID: 'model', restrictToPreferredProvider: true, purpose: 'session-title',
       });
       const { prompt } = z.object({ prompt: z.string() }).parse(body);
       expect(prompt.startsWith('**Current title:** Original\n\n---\n\n**User**')).toBe(true);

@@ -1,4 +1,5 @@
 import React from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { Icon } from '@/components/icon/Icon';
 import { useI18n } from '@/lib/i18n';
 import { useUIStore } from '@/stores/useUIStore';
@@ -11,7 +12,7 @@ import { WorkStatusCollapsibleSection } from './WorkStatusPrimitives';
 import { SubagentStatusRow } from './SubagentStatusRow';
 import { useReportWorkStatusPresence } from './presenceContext';
 import { useOpenChildSession } from './useOpenChildSession';
-import { useSubagentRows } from './useSubagentRows';
+import { useSubagentRows, type SubagentRow } from './useSubagentRows';
 
 type Props = {
   sessionId: string | null;
@@ -19,6 +20,29 @@ type Props = {
 };
 
 const SECTION_ID = 'subagents';
+const VIRTUALIZE_THRESHOLD = 20;
+const ESTIMATED_ROW_HEIGHT = 44;
+const ESTIMATED_TOUCH_ROW_HEIGHT = 64;
+
+const WorkStatusSubagentItem: React.FC<{
+  row: SubagentRow;
+  directory: string | null;
+  openChildSession: (sessionId: string, label: string, childDirectory: string | undefined) => void;
+}> = React.memo(({ row, directory, openChildSession }) => {
+  const { t } = useI18n();
+  const label = row.child.title?.trim() || t('chat.workStatus.subagent.untitled');
+  const handleClick = React.useCallback(() => {
+    openChildSession(row.child.id, label, row.child.directory);
+  }, [label, openChildSession, row.child.directory, row.child.id]);
+  return (
+    <SubagentStatusRow
+      row={row}
+      directory={directory}
+      onClick={directory ? handleClick : undefined}
+      ariaLabel={t('chat.workStatus.action.openSubagent', { name: label })}
+    />
+  );
+});
 
 export const WorkStatusSubagentsSection: React.FC<Props> = ({ sessionId, directory }) => {
   const { t } = useI18n();
@@ -26,6 +50,7 @@ export const WorkStatusSubagentsSection: React.FC<Props> = ({ sessionId, directo
   const setSectionExpanded = useUIStore((state) => state.setWorkStatusSectionExpanded);
   const isMobile = useUIStore((state) => state.isMobile);
   const panelAvailable = !isMobile && !isVSCodeRuntime();
+  const [scrollElement, setScrollElement] = React.useState<HTMLElement | null>(null);
 
   const hadChildren = React.useRef(rows.length > 0);
   React.useEffect(() => {
@@ -37,6 +62,16 @@ export const WorkStatusSubagentsSection: React.FC<Props> = ({ sessionId, directo
   const openChildSession = useOpenChildSession(directory);
 
   useReportWorkStatusPresence('subagents', rows.length > 0);
+
+  const virtualize = rows.length > VIRTUALIZE_THRESHOLD;
+  const virtualizer = useVirtualizer({
+    count: virtualize ? rows.length : 0,
+    getScrollElement: () => scrollElement,
+    estimateSize: () => (isMobile ? ESTIMATED_TOUCH_ROW_HEIGHT : ESTIMATED_ROW_HEIGHT),
+    overscan: 4,
+    enabled: virtualize && scrollElement !== null,
+    initialRect: { width: 300, height: 336 },
+  });
 
   if (rows.length === 0) return null;
 
@@ -68,19 +103,40 @@ export const WorkStatusSubagentsSection: React.FC<Props> = ({ sessionId, directo
         </Tooltip>
       ) : undefined}
     >
-      <ScrollableOverlay outerClassName="max-h-[21rem]" disableHorizontal>
-        {rows.map((row) => {
-          const label = row.child.title?.trim() || t('chat.workStatus.subagent.untitled');
-          return (
-            <SubagentStatusRow
-              key={row.child.id}
-              row={row}
-              directory={directory}
-              onClick={directory ? () => openChildSession(row.child.id, label, row.child.directory) : undefined}
-              ariaLabel={t('chat.workStatus.action.openSubagent', { name: label })}
-            />
-          );
-        })}
+      <ScrollableOverlay
+        ref={setScrollElement}
+        outerClassName="max-h-[21rem]"
+        className={virtualize ? '[overflow-anchor:none]' : undefined}
+        disableHorizontal
+      >
+        {virtualize ? (
+          <div style={{ height: virtualizer.getTotalSize(), position: 'relative', width: '100%' }}>
+            {virtualizer.getVirtualItems().map((item) => {
+              const row = rows[item.index];
+              if (!row) return null;
+              return (
+                <div
+                  key={row.child.id}
+                  data-index={item.index}
+                  ref={isMobile ? virtualizer.measureElement : undefined}
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    width: '100%',
+                    transform: `translateY(${item.start}px)`,
+                  }}
+                >
+                  <WorkStatusSubagentItem row={row} directory={directory} openChildSession={openChildSession} />
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          rows.map((row) => (
+            <WorkStatusSubagentItem key={row.child.id} row={row} directory={directory} openChildSession={openChildSession} />
+          ))
+        )}
       </ScrollableOverlay>
     </WorkStatusCollapsibleSection>
   );

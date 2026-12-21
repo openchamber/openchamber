@@ -5,7 +5,9 @@ description: Affida a una sessione un intero ambito di lavoro e lascia che gesti
 
 # Lead
 
-Gestisci più sessioni in una sola conversazione. Indica al lead il risultato che vuoi e come verificarlo. Il lead distribuisce il lavoro, controlla le prove e ti sottopone le decisioni che spettano a te.
+Affida una parte del progetto a un agente coordinatore. Guida gli altri agenti, verifica il loro lavoro e decide come procedere.
+
+Se un test fallisce, il coordinatore chiede all’agente di rivedere la correzione. Ti consulta solo quando non può proseguire senza di te, per esempio se serve il tuo permesso per modificare un’API pubblica.
 
 ## Avviare un lead
 
@@ -58,7 +60,7 @@ La generazione consuma token e richiede novità e fonti complete. Tra i tentativ
 - **Incarico diretto**: «Correggi il timeout di accesso e mostrami il test». La sessione invia il resoconto automaticamente. Il lead può proseguire mentre aspetta il test.
 - **Watch**: «Raggruppa i resoconti ogni dieci minuti, ma segnala subito errori e decisioni». Il gruppo include l’ultimo risultato. Se vuoi solo gli interventi necessari, le conclusioni ordinarie restano in Attività senza svegliare il lead. Indica quando rivederle.
 - **Wait**: «Avvisami quando la build è pronta per i test». Uno script verifica la condizione senza chiamare il modello ogni volta. Sveglia il lead una sola volta, al verificarsi della condizione, in caso di errore o alla scadenza.
-- **Gruppo di attività (Pool)**: Chiedi esplicitamente un gruppo stabile, per esempio tre agenti di cui uno per la revisione. Concorda ruoli e modelli. Gli agenti prendono le attività man mano che si risolvono le dipendenze. La panoramica mostra attività e impedimenti.
+- **Squadra (Squad)**: Chiedi esplicitamente un gruppo stabile, per esempio tre agenti di cui uno per la revisione. Concorda ruoli e modelli. Gli agenti prendono le attività man mano che si risolvono le dipendenze. La panoramica mostra attività e impedimenti.
 - **[Workflow](/it/workflows/)**: «Esamina ogni pacchetto separatamente, poi confronta i risultati». Per molte attività simili concorda il piano e i modelli per fase. **Impostazioni → Generali → Strumenti di OpenChamber → Avvia le esecuzioni senza la mia approvazione → Per i lead** evita solo il clic di conferma.
 
 ## Richiedere una revisione strategica

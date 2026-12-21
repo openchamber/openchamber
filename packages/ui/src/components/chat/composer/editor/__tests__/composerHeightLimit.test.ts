@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { getComposerHeightLimit, getComposerHostHeightLimit, isComposerContentCapped } from '../heightLimit';
+import { getComposerHeightLimit, getComposerHostHeightLimit, getPinnedComposerHeightLimit, getPinnedComposerVisibleHeight, isComposerContentCapped } from '../heightLimit';
 
 describe('getComposerHeightLimit', () => {
     test('keeps short composer content below both limits', () => {
@@ -88,6 +88,47 @@ describe('getComposerHeightLimit', () => {
 
     test('falls back to the line cap when no screen bound is available', () => {
         expect(getComposerHeightLimit({ maxLinesHeight: 180 })).toBe(180);
+    });
+});
+
+describe('getPinnedComposerHeightLimit', () => {
+    test('keeps room for the whole caret and its reveal margin when the rows around the editor take all the room', () => {
+        expect(getPinnedComposerHeightLimit(360, 200, 24)).toBe(200);
+        expect(getPinnedComposerHeightLimit(360, 11, 24)).toBe(33);
+        expect(getPinnedComposerHeightLimit(360, -45, 24)).toBe(33);
+        expect(getPinnedComposerHeightLimit(360, 500, 24)).toBe(360);
+    });
+});
+
+describe('getPinnedComposerVisibleHeight', () => {
+    test('uses the visual viewport when the keyboard shrinks only it', () => {
+        expect(getPinnedComposerVisibleHeight({
+            viewportTop: 0, viewportHeight: 355, layoutHeight: 844, boundTop: 0,
+        })).toBe(355);
+    });
+
+    test('starts at the bound top when the column begins below the viewport top', () => {
+        expect(getPinnedComposerVisibleHeight({
+            viewportTop: 40, viewportHeight: 700, layoutHeight: 844, boundTop: 120,
+        })).toBe(620);
+    });
+
+    test('compares a panned viewport with the bound in layout coordinates', () => {
+        expect(getPinnedComposerVisibleHeight({
+            viewportTop: 489, viewportHeight: 355, layoutHeight: 844, boundTop: 56,
+        })).toBe(355);
+        expect(getPinnedComposerVisibleHeight({
+            viewportTop: 40, viewportHeight: 355, layoutHeight: 844, boundTop: 56,
+        })).toBe(339);
+    });
+
+    test('never exceeds the layout height and never goes negative', () => {
+        expect(getPinnedComposerVisibleHeight({
+            viewportTop: 0, viewportHeight: 1200, layoutHeight: 844,
+        })).toBe(844);
+        expect(getPinnedComposerVisibleHeight({
+            viewportTop: 700, viewportHeight: 100, layoutHeight: 844, boundTop: 900,
+        })).toBe(0);
     });
 });
 

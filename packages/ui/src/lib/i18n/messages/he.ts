@@ -36,6 +36,7 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
@@ -44,6 +45,7 @@ import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { openCodeVoiceI18n } from './opencode-voice.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
 import { accountPagesI18n } from './account-pages.i18n';
@@ -93,6 +95,7 @@ import { markdownOutlineI18n } from './markdown-outline.i18n';
 import { markdownGithubI18n } from './markdown-github.i18n';
 import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { chatExchangeI18n } from './chat-exchange.i18n';
+import { pinnedRowI18n } from './pinned-row.i18n';
 import { integrateConflictI18n } from './integrate-conflict.i18n';
 import { workflowsI18n } from './workflows.i18n';
 import { workflowsPanelI18n } from './workflows-panel.i18n';
@@ -248,6 +251,7 @@ export const dict = {
   'chat.message.context.codeCommentFile': 'הערה על {file}',
   'chat.message.context.chatQuote': 'ציטוט מהודעה קודמת',
   'chat.message.context.showQuoteSource': 'הצג בהודעה המקורית',
+  'chat.message.context.jumpToUserMessage': 'מעבר להודעת המשתמש',
   'chat.message.context.fileQuote': 'בחירה מתוך {file}',
   'chat.chatInput.chatQuoteContextRemove': 'הסר ציטוטים מהצ\'אט',
   'chat.chatInput.contextPreview.edit': 'ערוך הערה',
@@ -556,6 +560,8 @@ export const dict = {
   'sessions.scheduledTasks.editor.targetHint': 'ממתינה בתור ההודעות עד שההפעלה פנויה. האפשרות „השתמש בברירות מחדל” שומרת את הבחירות של הפעלת היעד.',
   'sessions.scheduledTasks.editor.targetLoadFailed': 'לא ניתן לטעון את ההפעלות של הפרויקט הזה.',
   'sessions.scheduledTasks.editor.targetRetry': 'נסה שוב',
+  'sessions.scheduledTasks.editor.chatsCatalogFailed': "לא ניתן לטעון את המודלים והסוכנים של צ'אטים.",
+  'sessions.scheduledTasks.editor.projectRemoved': 'הפרויקט הזה הוסר, ולכן לא ניתן לטעון את המודלים והסוכנים שלו.',
   'sessions.scheduledTasks.editor.targetRequired': 'יש לבחור הפעלת יעד.',
   'sessions.scheduledTasks.editor.target.search': 'חיפוש הפעלות',
   'sessions.scheduledTasks.editor.target.empty': 'אין הפעלות בפרויקט הזה.',
@@ -899,19 +905,19 @@ export const dict = {
   'sessions.sidebar.group.pr.mergeable': 'ניתן למיזוג',
   'sessions.sidebar.group.pr.mergeState': 'מצב מיזוג: {state}',
   'sessions.sidebar.group.pr.status.merged': 'מוזג',
-  'sessions.sidebar.group.pr.status.readyToMerge': 'מוכן למיזוג',
-  'sessions.sidebar.group.pr.status.open': 'PR פתוח',
-  'sessions.sidebar.group.mr.status.open': 'MR פתוח',
-  'sessions.sidebar.group.pr.status.mergeConflicts': 'התנגשויות מיזוג',
-  'sessions.sidebar.group.pr.status.mergeBlocked': 'המיזוג חסום',
-  'sessions.sidebar.group.pr.status.checksFailing': 'בדיקות נכשלות',
-  'sessions.sidebar.group.pr.status.checksRunning': 'בדיקות רצות',
-  'sessions.sidebar.group.issue.status.open': 'Issue פתוח',
+  'sessions.sidebar.group.pr.status.readyToMerge': 'מוכן',
+  'sessions.sidebar.group.pr.status.open': 'פתוח',
+  'sessions.sidebar.group.mr.status.open': 'פתוח',
+  'sessions.sidebar.group.pr.status.mergeConflicts': 'התנגשות',
+  'sessions.sidebar.group.pr.status.mergeBlocked': 'חסום',
+  'sessions.sidebar.group.pr.status.checksFailing': 'נכשל',
+  'sessions.sidebar.group.pr.status.checksRunning': 'פועל',
+  'sessions.sidebar.group.issue.status.open': 'פתוח',
   'sessions.sidebar.group.issue.status.completed': 'הושלם',
   'sessions.sidebar.group.issue.status.notPlanned': 'לא מתוכנן',
   'sessions.sidebar.group.issue.status.duplicate': 'כפול',
-  'sessions.sidebar.group.pr.status.draft': 'טיוטת PR',
-  'sessions.sidebar.group.mr.status.draft': 'טיוטת MR',
+  'sessions.sidebar.group.pr.status.draft': 'טיוטה',
+  'sessions.sidebar.group.mr.status.draft': 'טיוטה',
   'sessions.sidebar.group.pr.status.closed': 'סגור',
   'sessions.sidebar.group.empty.noArchivedSessions': 'אין עדיין הפעלות בארכיון.',
   'sessions.sidebar.group.empty.noSessionsInWorkspace': 'אין עדיין הפעלות בסביבת העבודה הזו.',
@@ -974,6 +980,7 @@ export const dict = {
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': 'נתיב עץ העבודה לא זמין.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': 'שינויים שלא בוצע להם קומיט יימחקו.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': 'לא ניתן לבדוק אם יש שינויים שלא בוצע להם commit. הם יאבדו.',
+  'sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning': 'קומיטים שלא נדחפו ב-{paths} יאבדו.',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': 'מחק ענף מרוחק',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': 'המידע על הענף המרוחק לא זמין',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': 'מחק ענף מקומי',
@@ -1166,6 +1173,7 @@ export const dict = {
   'gitView.history.renderDiffAnyway': 'הצג בכל זאת',
   'gitView.history.title': 'היסטוריה',
   'gitView.history.refresh': 'רענן',
+  'gitView.list.title': 'רשימה',
   'gitView.graph.title': 'גרף',
   'gitView.integrate.checking': 'בודק…',
   'gitView.integrate.cherryPickAbortedToast': 'הבחירה הנקודתית בוטלה',
@@ -1560,6 +1568,8 @@ export const dict = {
   'walkthrough.export.menuAria': 'ייצוא הסיור המודרך',
   'walkthrough.blocked.noModel.title': 'אין מודל קטן זמין',
   'walkthrough.blocked.noModel.description': 'יש להתחבר לספק מודלים כדי ליצור סקירה.',
+  'walkthrough.blocked.trustRequired.title': 'נדרש אמון בתיקייה',
+  'walkthrough.blocked.trustRequired.description': 'OpenChamber אינו יכול לקרוא מודלים ב-{directory} עד שתיתן אמון בתצורתו. יש לתת אמון בתיקייה ולבדוק שוב.',
   'walkthrough.blocked.emptyDiff.title': 'אין מה לסקור',
   'walkthrough.blocked.emptyDiff.description': 'עדיין אין שינויים בטווח הזה.',
   'walkthrough.blocked.contextTooSmall.title': 'ההבדלים גדולים מדי עבור המודל הנוכחי',
@@ -2491,12 +2501,10 @@ export const dict = {
   'chat.timeline.empty.session': 'אין עדיין הודעות בהפעלה זו',
   'chat.timeline.noTextContent': '[אין תוכן טקסט]',
   'chat.timeline.actions.title': 'פעולות',
-  'chat.timeline.actions.revertFromHere': 'חזור לנקודה זו',
   'chat.timeline.actions.forkFromHere': 'פצל מכאן',
   'chat.timeline.actions.previousTurn': 'התור הקודם',
   'chat.timeline.actions.latest': 'האחרון',
   'chat.timeline.help.clickMessage': 'לחיצה על הודעה גוללת אליה בשיחה',
-  'chat.timeline.help.undoToPoint': 'ביטול עד לנקודה זו (טקסט ההודעה יועבר לשדה הקלט)',
   'chat.timeline.help.createSessionFromHere': 'יצירת הפעלה חדשה שמתחילה מכאן',
   'chat.statusRow.todo.status.inProgress': 'בתהליך',
   'chat.statusRow.todo.status.pending': 'ממתינה',
@@ -2522,6 +2530,11 @@ export const dict = {
   'chat.revert.toast.redo': 'בוצע שוב',
   'chat.revert.toast.restored': 'כל ההודעות שוחזרו',
   'chat.revert.toast.filesUnchanged': 'השיחה הוחזרה. הקבצים לא שונו.',
+  "chat.revert.actions.conversationOnly": "החזרת השיחה בלבד",
+  "chat.revert.actions.conversationAndFiles": "החזרת השיחה והקבצים",
+  "chat.revert.toast.stagedFiles": "כבר יש החזרת קבצים בהמתנה בשיחה הזו או אצל סוכן משנה. בטלו אותה או שלחו הודעה חדשה לפני החזרת השיחה בלבד.",
+  "chat.revert.toast.cascade": "הפעולה משפיעה על סוכני משנה. OpenCode לא יכול להחזיר כמה שיחות יחד באופן בטוח.",
+  "chat.revert.toast.unsupported": "החזרת השיחה בלבד אינה זמינה בשרת OpenCode הזה.",
   'chat.revert.toast.failed': 'לא ניתן לחזור להודעה הזו',
   'chat.toast.opencodeRestartInterrupted.title': 'הצ\'אט נקטע',
   'chat.toast.opencodeRestartInterrupted.description': 'OpenCode הופעל מחדש בזמן שתגובה עדיין רצה. אפשר לשלוח הודעה כדי להמשיך.',
@@ -2555,7 +2568,7 @@ export const dict = {
   'chat.commandAutocomplete.command.scheduleTaskDescription': 'הגדרת משימה מתוזמנת בשיחה מודרכת.',
   'chat.chatInput.toast.craftGoalFailed': 'לא ניתן היה להתחיל בניסוח היעד',
   'chat.chatInput.toast.scheduleTaskFailed': 'לא ניתן היה להתחיל בהגדרת המשימה המתוזמנת',
-  'chat.commandAutocomplete.command.catchUpDescription': 'שחזור ההקשר: מה עשית ומאיפה להמשיך.',
+  'chat.commandAutocomplete.command.catchUpDescription': 'בשיחה חדשה מוצגת העבודה שמתבצעת. בשיחה קיימת הסוכן יכול לדחוף שינויים, לסגור בקשות משיכה ומשימות ולסמן את השיחה כהושלמה.',
   'chat.commandAutocomplete.command.debugDescription': 'חקירה מודרכת של שורש הבאג לפני הצעת תיקון.',
   'chat.commandAutocomplete.command.weighDescription': 'השוואה בין 2-3 גישות, עם יתרונות, חסרונות והמלצה, לפני שמחליטים.',
   'chat.commandAutocomplete.command.exploreDescription': 'היכרות עם בסיס הקוד: סיור כללי בארכיטקטורה ובחלקים העיקריים.',
@@ -2732,6 +2745,19 @@ export const dict = {
   'chat.chatInput.placeholder.chat': 'לתכנן, לבנות או לשאול. @ לאזכור, $ למיומנויות, / לפקודות',
   'chat.chatInput.placeholder.chatCompact': 'לתכנן, לבנות או לשאול',
   'chat.chatInput.placeholder.selectSession': 'יש לבחור או ליצור הפעלה כדי להתחיל בצ\'אט',
+  'voice.chat.mode': 'שיחה',
+  'voice.chat.starting': 'מתחיל…',
+  'voice.chat.speaking': 'הדיבור שלך',
+  'voice.chat.reading': 'הסוכן מדבר',
+  'voice.chat.working': 'הסוכן עובד',
+  'voice.chat.failed': 'שגיאת שמע. נסו שוב.',
+  'voice.chat.paused': 'מיקרופון כבוי',
+  'voice.chat.listening': 'בהאזנה · שליחה אוטומטית',
+  'voice.chat.stop': 'עצירת הסוכן',
+  'voice.chat.mute': 'השתקה',
+  'voice.chat.resume': 'המשך',
+  'voice.chat.end': 'סיום',
+  'voice.chat.switchHere': 'לדבר כאן',
   'chat.dictation.start': 'התחל הכתבה',
   'chat.dictation.overlayAria': 'הכתבה',
   'chat.dictation.downloadingModel': 'מוריד מודל דיבור…',
@@ -4036,6 +4062,7 @@ export const dict = {
   'sessions.scheduledTasks.editor.worktree.hint': 'כל הרצה מקבלת worktree וענף משלה.',
   'sessions.scheduledTasks.editor.check.label': 'להריץ רק אם',
   'sessions.scheduledTasks.editor.check.hint': 'מריץ את הפקודה הזו בתיקיית הפרויקט לפני כל הרצה. אם היא לא מדפיסה דבר או מסתיימת עם קוד יציאה 1, ההרצה מדולגת. אחרת הפלט שלה מתווסף להנחיה.',
+  'sessions.scheduledTasks.editor.checkOnChange.label': 'לדלג אם הפלט לא השתנה מאז ההנחיה האחרונה שנשלחה',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': 'ענף מקור',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': 'ניקוי ה-worktree לאחר ההרצה',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': 'ה-worktree והענף שלו מוסרים עם סיום ההרצה.',
@@ -4106,6 +4133,7 @@ export const dict = {
   ...sessionWarmingI18n.he,
   ...sessionCostI18n.he,
   ...connectionHeartbeatI18n.he,
+  ...scheduledTaskProjectsI18n.he,
   ...machineUsageI18n.he,
   ...openCodeProxyI18n.he,
   ...workStatusAccountsI18n.he,
@@ -4114,6 +4142,7 @@ export const dict = {
   ...heapSnapshotI18n.he,
   ...consoleBudgetsI18n.he,
   ...imageToolI18n.he,
+  ...openCodeVoiceI18n.he,
   ...sharePagesI18n.he,
   ...receivedPagesI18n.he,
   ...accountPagesI18n.he,
@@ -4161,6 +4190,7 @@ export const dict = {
   ...markdownGithubI18n['he'],
   ...autocompleteScopeI18n['he'],
   ...chatExchangeI18n['he'],
+  ...pinnedRowI18n['he'],
   ...integrateConflictI18n['he'],
   ...workflowsI18n['he'],
   ...workflowsPanelI18n['he'],

@@ -21,6 +21,12 @@ afterEach(() => {
   for (const server of servers.splice(0)) server.close();
 });
 
+const listen = async (app) => {
+  const server = await new Promise((resolve) => { const started = app.listen(0, '127.0.0.1', () => resolve(started)); });
+  servers.push(server);
+  return `http://127.0.0.1:${server.address().port}`;
+};
+
 const startHub = async (answer, { isHubCaller = false, machinesAllowed = true, respond = () => answer } = {}) => {
   const sent = [];
   const wanted = [];
@@ -47,9 +53,8 @@ const startHub = async (answer, { isHubCaller = false, machinesAllowed = true, r
       },
     } : null,
   });
-  const server = await new Promise((resolve) => { const started = app.listen(0, '127.0.0.1', () => resolve(started)); });
-  servers.push(server);
-  const ask = (path, body, method = 'POST') => fetch(`http://127.0.0.1:${server.address().port}${path}`, body && {
+  const origin = await listen(app);
+  const ask = (path, body, method = 'POST') => fetch(`${origin}${path}`, body && {
     method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
   });
   return { ask, sent, wanted };
@@ -206,6 +211,33 @@ describe('a machine\'s extensions on the hub', () => {
     expect((await heavy.ask(`${ROUTE}/print-queue/file`, { path: 'logos/a.png', logo: 'dark' })).status).toBe(502);
   });
 
+  it('keeps valid icon packs and serves their PNG through the file proxy', async () => {
+    const path = 'pack/drawings/cat.png';
+    const pack = { id: 'painted', name: 'Painted', icons: { cat: path } };
+    const guests = [{ ...ROW, iconPacks: [pack] }, { ...ROW, id: 'bad-packs', iconPacks: [pack, pack] }];
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=', 'base64');
+    const hub = await startHub(null, {
+      respond: (request) => request.path === '/api/guests'
+        ? { body: { guests } }
+        : { headers: { 'content-type': 'image/png' }, body: { raw: png } },
+    });
+
+    expect(await (await hub.ask(ROUTE)).json()).toEqual({ guests: [guests[0], { ...ROW, id: 'bad-packs' }] });
+    const image = await hub.ask(`${ROUTE}/print-queue/file`, { path });
+    expect(image.status).toBe(200);
+    expect(Buffer.from(await image.arrayBuffer())).toEqual(png);
+    expect(image.headers.get('x-openchamber-file-type')).toBe('image/png');
+    expect(image.headers.get('content-disposition')).toBe('attachment');
+    expect((await hub.ask(`${ROUTE}/print-queue/file`, { path: 'pack/../cat.png' })).status).toBe(400);
+    expect((await hub.ask(`${ROUTE}/print-queue/file`, { path: 'pack/.drawings/cat.png' })).status).toBe(400);
+    expect((await hub.ask(`${ROUTE}/print-queue/file`, { path: 'dir/'.repeat(17) + 'cat.png' })).status).toBe(400);
+    expect((await hub.ask(`${ROUTE}/print-queue/file`, { path: 'x'.repeat(497) + '.png' })).status).toBe(400);
+    expect(hub.sent).toEqual([
+      { id: NODE, method: 'GET', path: '/api/guests' },
+      { id: NODE, method: 'GET', path: `/api/guests/print-queue/${path}` },
+    ]);
+  });
+
   it('lists the blocks an extension adds to chats, and one it cannot read costs only the blocks', async () => {
     const block = { name: 'JobCard', description: 'A job', args: ['id'], entry: 'blocks/job.html', height: 80, answers: true };
     const wrong = [
@@ -216,6 +248,18 @@ describe('a machine\'s extensions on the hub', () => {
     expect(await (await hub.ask(ROUTE)).json()).toEqual({
       guests: [{ ...ROW, entry: undefined, blocks: [block] }, ...wrong.map((_, index) => ({ ...ROW, id: `bad-${index}` }))].map((row) => JSON.parse(JSON.stringify(row))),
     });
+  });
+
+  it('forwards only valid JSON argument declarations in the machine catalog', async () => {
+    const block = { name: 'DeskDiagram', description: 'A diagram', args: ['spec', 'title'], entry: 'diagram.html' };
+    const declarations = [['spec'], ['missing'], ['spec', 'spec'], 'spec'];
+    const guests = declarations.map((jsonArgs, index) => ({ ...ROW, id: `desk-${index}`, blocks: [{ ...block, jsonArgs }] }));
+    const hub = await startHub({ body: { guests } });
+    const answer = await hub.ask(ROUTE);
+    expect(answer.status).toBe(200);
+    expect((await answer.json()).guests).toEqual(guests.map((guest, index) => ({
+      ...guest, blocks: [index === 0 ? { ...block, jsonArgs: ['spec'] } : block],
+    })));
   });
 
   it('lists commands and actions independently of an invalid background entry', async () => {

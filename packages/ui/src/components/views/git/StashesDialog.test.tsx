@@ -1,5 +1,5 @@
 import React, { act } from 'react';
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
 const installDom = () => {
@@ -24,6 +24,25 @@ const installDom = () => {
     }
     await dom.happyDOM.close();
   };
+};
+
+// The dialog under the app's runtime APIs, with the Git calls the test gave the Git facade.
+const renderDialog = async (props: { hasUncommittedChanges?: boolean; onChanged?: () => void } = {}) => {
+  const { createRoot } = await import('react-dom/client');
+  const { I18nProvider } = await import('@/lib/i18n');
+  const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
+  const { createWebAPIs } = await import('../../../../../web/src/api/index');
+  const { StashesDialog } = await import('./StashesDialog');
+  const apis = createWebAPIs();
+  const { getRegisteredRuntimeAPIs } = await import('@/contexts/runtimeAPIRegistry');
+  const git = getRegisteredRuntimeAPIs()?.git;
+  const root = createRoot(document.body.appendChild(document.createElement('div')));
+  await act(async () => root.render(
+    <I18nProvider><RuntimeAPIContext.Provider value={{ ...apis, git: { ...apis.git, ...git } }}>
+      <StashesDialog open onOpenChange={() => {}} directory="/repo" hasUncommittedChanges={false} uncommittedFileCount={0} {...props} />
+    </RuntimeAPIContext.Provider></I18nProvider>
+  ));
+  return () => act(async () => root.unmount());
 };
 
 // A position such as stash@{0} moves when another worktree stashes while the
@@ -52,19 +71,9 @@ test('apply, pop and drop name the listed stash by its commit hash', async () =>
   });
   const confirmations: string[] = [];
   Object.defineProperty(window, 'confirm', { configurable: true, value: (text: string) => { confirmations.push(text); return true; } });
-  const { createRoot } = await import('react-dom/client');
-  const { I18nProvider } = await import('@/lib/i18n');
-  const { StashesDialog } = await import('./StashesDialog');
-  const container = document.createElement('div');
-  document.body.append(container);
-  const root = createRoot(container);
+  const unmount = await renderDialog();
 
   try {
-    await act(async () => root.render(
-      <I18nProvider>
-        <StashesDialog open onOpenChange={() => {}} directory="/repo" hasUncommittedChanges={false} uncommittedFileCount={0} />
-      </I18nProvider>
-    ));
     for (const label of ['Apply', 'Pop', 'Drop']) {
       const [listed, broken] = document.querySelectorAll<HTMLButtonElement>(`button[aria-label="${label}"]`);
       if (!listed || !broken) throw new Error(`Missing ${label} buttons`);
@@ -75,7 +84,7 @@ test('apply, pop and drop name the listed stash by its commit hash', async () =>
     expect(calls).toEqual([`apply:${hash}`, `pop:${hash}`, `drop:${hash}`]);
     expect(confirmations).toEqual(['Drop On main: My stash?']);
   } finally {
-    await act(async () => root.unmount());
+    await unmount();
     await restoreDom();
   }
 });
@@ -123,19 +132,9 @@ for (const scenario of [
     });
     const confirmations: string[] = [];
     Object.defineProperty(window, 'confirm', { configurable: true, value: (text: string) => { confirmations.push(text); return true; } });
-    const { createRoot } = await import('react-dom/client');
-    const { I18nProvider } = await import('@/lib/i18n');
-    const { StashesDialog } = await import('./StashesDialog');
-    const container = document.createElement('div');
-    document.body.append(container);
-    const root = createRoot(container);
+    const unmount = await renderDialog();
 
     try {
-      await act(async () => root.render(
-        <I18nProvider>
-          <StashesDialog open onOpenChange={() => {}} directory="/repo" hasUncommittedChanges={false} uncommittedFileCount={0} />
-        </I18nProvider>
-      ));
       const note = document.querySelector('[role="note"]');
       expect(note?.textContent).toBe(scenario.note);
       const applyButtons = document.querySelectorAll<HTMLButtonElement>('button[aria-label="Apply"]');
@@ -155,8 +154,49 @@ for (const scenario of [
       expect(calls).toEqual(scenario.stashes.map((stash) => `apply:${stash.hash}`));
       expect(confirmations).toEqual([]);
     } finally {
-      await act(async () => root.unmount());
+      await unmount();
       await restoreDom();
     }
   });
 }
+
+// A stash action belongs to the server visit it starts in: an action, or the
+// reload after it, that answers after a switch to another server shows
+// nothing there and reloads nothing.
+for (const action of ['apply', 'create']) for (const late of [action, 'reload']) test(`stash ${action}: ${late === 'reload' ? 'the reload after it' : 'the action itself'} answered after a switch to another server shows nothing and reloads nothing`, async () => {
+  const restoreDom = installDom();
+  const { switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+  const { toast } = await import('@/components/ui');
+  const stashes = [{ ref: 'stash@{0}', hash: 'a'.repeat(40), message: 'On main: My stash', relativeTime: 'now' }];
+  let answer: () => void = () => {};
+  const answered = new Promise<void>((resolve) => { answer = resolve; });
+  let lists = 0;
+  Object.defineProperty(window, '__OPENCHAMBER_RUNTIME_APIS__', { value: { git: {
+    listGitStashes: async () => {
+      lists += 1;
+      if (late === 'reload' && lists === 2) return answered.then(() => Promise.reject(new Error('Failed to list stashes')));
+      return { stashes };
+    },
+    countGitStashFiles: async () => ({ counts: {} }),
+    applyGitStash: async (_directory: string, { ref }: { ref: string }) => (late === 'apply' ? answered : Promise.resolve()).then(() => ({ success: true, ref })),
+    stashGitChanges: async () => (late === 'create' ? answered : Promise.resolve()).then(() => ({ success: true, created: true, message: '', output: '' })),
+  } } });
+  let refreshes = 0;
+  const unmount = await renderDialog({ hasUncommittedChanges: true, onChanged: () => { refreshes += 1; } });
+  const shown = [spyOn(toast, 'success').mockImplementation(() => 'toast'), spyOn(toast, 'error').mockImplementation(() => 'toast')];
+  try {
+    const button = action === 'apply' ? document.querySelector<HTMLButtonElement>('button[aria-label="Apply"]')
+      : [...document.querySelectorAll('button')].find((entry) => entry.textContent?.trim() === 'Stash 0 files');
+    await act(async () => { button?.click(); });
+    expect(lists).toBe(late === 'reload' ? 2 : 1);
+    const before = shown.map((spy) => spy.mock.calls.length);
+    await act(async () => { switchRuntimeEndpoint({ apiBaseUrl: 'http://other-server.test', runtimeKey: 'server:stashes', clientToken: null }); });
+    await act(async () => { answer(); });
+    expect({ lists, refreshes, toasts: shown.flatMap((spy, index) => spy.mock.calls.slice(before[index])) }).toEqual({ lists: late === 'reload' ? 2 : 1, refreshes: 0, toasts: [] });
+  } finally {
+    shown.forEach((spy) => spy.mockRestore());
+    await act(async () => { switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null }); });
+    await unmount();
+    await restoreDom();
+  }
+});

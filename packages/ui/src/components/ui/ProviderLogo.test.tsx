@@ -1,9 +1,10 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { setImmediate } from 'node:timers';
 import { pathToFileURL } from 'node:url';
 import React, { act } from 'react';
 import { plugin } from 'bun';
-import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, jest, setSystemTime, spyOn, test } from 'bun:test';
 import type { Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import type { ThemeContextValue } from '@/contexts/theme-system-context';
@@ -28,7 +29,7 @@ const browser = new Window({ url: 'http://localhost/' });
 const globals = {
   window: browser, document: browser.document, navigator: browser.navigator,
   Node: browser.Node, Element: browser.Element, HTMLElement: browser.HTMLElement,
-  SVGElement: browser.SVGElement, Event: browser.Event,
+  SVGElement: browser.SVGElement, Event: browser.Event, DOMParser: browser.DOMParser,
   IS_REACT_ACT_ENVIRONMENT: true,
 };
 const previousGlobals = Object.keys(globals).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
@@ -45,15 +46,22 @@ const { preloadProviderLogos } = await import('@/hooks/useProviderLogo');
 const { ProviderLogo } = await import('./ProviderLogo');
 
 const originalFetch = globalThis.fetch;
+const settle = () => act(async () => { await new Promise<void>((resolve) => setImmediate(resolve)); });
+const remoteImage = () => new Response('remote mark', { headers: { 'content-type': 'image/png' } });
+const REMOTE_SRC = `data:image/png;base64,${btoa('remote mark')}`;
 const requests: string[] = [];
 let answer: () => Response | Promise<Response> = () => new Response(new Blob(['png']), { status: 200, headers: { 'Content-Type': 'image/png' } });
+let remoteAnswer = remoteImage;
+let restoreDecode: () => void;
 beforeEach(() => {
+  const decode = spyOn(browser.HTMLImageElement.prototype, 'decode').mockResolvedValue(undefined);
+  restoreDecode = () => decode.mockRestore();
   // SAFETY: the logo loader only calls fetch(input, init) and reads the Response; `preconnect` is never used.
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     // Path and query only: another test file in the same run may leave a runtime base URL configured.
     const url = new URL(String(input instanceof Request ? input.url : input), 'http://localhost');
     requests.push(`${url.pathname}${url.search}`);
-    return answer();
+    return url.hostname === 'models.dev' ? remoteAnswer() : answer();
   }) as typeof fetch;
 });
 
@@ -86,12 +94,16 @@ const render = async (element: React.ReactElement) => {
     root?.render(<ThemeSystemContext.Provider value={themeContext}>{element}</ThemeSystemContext.Provider>);
   });
   // Let the fetch and blob settle.
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  await settle();
   return container;
 };
 
 afterEach(async () => {
+  jest.useRealTimers();
+  setSystemTime();
   await act(async () => { root?.unmount(); });
+  restoreDecode();
+  remoteAnswer = remoteImage;
   container?.remove();
   root = undefined;
   globalThis.fetch = originalFetch;
@@ -186,7 +198,6 @@ describe('ProviderLogo precedence', () => {
 });
 
 describe('ProviderLogo with an extension\'s logo', () => {
-  const MODELS_DEV_ACME = 'https://models.dev/logos/acme.svg';
   const installLogos = (providerLogos: Record<string, string>, overrides: Partial<InstalledGuest> = {}) => {
     useGuestsStore.setState({ guests: [{
       id: 'logos', name: 'Logos', icon: 'window', capabilities: { requested: [], granted: [] }, source: 'path', version: String(version), providerLogos, ...overrides,
@@ -314,19 +325,19 @@ describe('ProviderLogo with an extension\'s logo', () => {
   });
 
   test('a paused extension draws nothing', async () => {
-    installLogos({ acme: 'acme.png' }, { enabled: false });
-    const view = await render(<ProviderLogo providerId="acme" />);
+    installLogos({ 'paused-brand': 'acme.png' }, { enabled: false });
+    const view = await render(<ProviderLogo providerId="paused-brand" />);
 
-    expect(view.querySelector('img')?.getAttribute('src')).toBe(MODELS_DEV_ACME);
-    expect(requests).toEqual([]);
+    expect(view.querySelector('img')?.getAttribute('src')).toBe(REMOTE_SRC);
+    expect(requests).toEqual(['/logos/paused-brand.svg']);
   });
 
   test('neither does one still waiting for approval', async () => {
-    installLogos({ acme: 'acme.png' }, { capabilities: { requested: ['prompt'], granted: [] } });
-    const view = await render(<ProviderLogo providerId="acme" />);
+    installLogos({ 'pending-brand': 'acme.png' }, { capabilities: { requested: ['prompt'], granted: [] } });
+    const view = await render(<ProviderLogo providerId="pending-brand" />);
 
-    expect(view.querySelector('img')?.getAttribute('src')).toBe(MODELS_DEV_ACME);
-    expect(requests).toEqual([]);
+    expect(view.querySelector('img')?.getAttribute('src')).toBe(REMOTE_SRC);
+    expect(requests).toEqual(['/logos/pending-brand.svg']);
   });
 
   test('an upload outranks it, and it is not even fetched', async () => {
@@ -353,7 +364,7 @@ describe('ProviderLogo with an extension\'s logo', () => {
 
     await act(async () => { installLogos({ acme: 'acme.png' }, { enabled: false }); });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-    expect(view.querySelector('img')?.getAttribute('src')).toBe(MODELS_DEV_ACME);
+    expect(view.querySelector('img')?.getAttribute('src')).toBe(REMOTE_SRC);
   });
 
   test('ignoreCustomIcon still shows it: it is the provider\'s own logo', async () => {
@@ -369,15 +380,13 @@ describe('ProviderLogo with an extension\'s logo', () => {
     installLogos({ acme: 'acme.png' });
     const view = await render(<ProviderLogo providerId="acme" />);
 
-    expect(view.querySelector('img')?.getAttribute('src')).toBe(MODELS_DEV_ACME);
+    expect(view.querySelector('img')?.getAttribute('src')).toBe(REMOTE_SRC);
   });
 
   test('an upload and an extension logo that both fail to draw settle on models.dev', async () => {
     installLogos({ acme: 'acme.svg' });
     useUIStore.setState({ customProviderLogos: { acme: { mime: 'image/svg+xml', updatedAt: version } } });
     const view = await render(<ProviderLogo providerId="acme" />);
-    const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-
     const upload = view.querySelector('img');
     await act(async () => { upload?.dispatchEvent(new Event('error')); });
     await settle();
@@ -387,7 +396,7 @@ describe('ProviderLogo with an extension\'s logo', () => {
 
     await act(async () => { fromExtension?.dispatchEvent(new Event('error')); });
     await settle();
-    expect(view.querySelector('img')?.getAttribute('src')).toBe(MODELS_DEV_ACME);
+    expect(view.querySelector('img')?.getAttribute('src')).toBe(REMOTE_SRC);
   });
 
   test('a logo it replaces is not preloaded, bundled or from models.dev', () => {
@@ -403,4 +412,66 @@ describe('ProviderLogo with an extension\'s logo', () => {
     expect(preloaded).toHaveLength(1);
     expect(preloaded[0]).toContain('provider-logos/anthropic.svg');
   });
+});
+
+test('a bundled logo load does not fetch the models.dev copy', async () => {
+  const view = await render(<ProviderLogo providerId="anthropic" ignoreCustomIcon />);
+  expect(view.querySelector('img')?.getAttribute('src')).toContain('provider-logos/anthropic.svg');
+  expect(requests).toEqual([]);
+});
+
+test('two rows share the cold retries and both recover without a remount', async () => {
+  remoteAnswer = () => new Response(null, { status: 503 });
+  jest.useFakeTimers();
+  const view = await render(<>
+    <ProviderLogo providerId="z-ai" fallback={<span data-fallback="" />} />
+    <ProviderLogo providerId="zai" tint fallback={<span data-fallback="" />} />
+  </>);
+  const expectFallback = () => {
+    expect(view.querySelectorAll('[data-fallback]')).toHaveLength(2);
+    expect(view.querySelector('img, [role="img"]')).toBeNull();
+  };
+  const advance = async (ms: number) => {
+    jest.advanceTimersByTime(ms);
+    await settle();
+  };
+  expectFallback();
+  await advance(1_500);
+  expectFallback();
+  await advance(5_000);
+  expectFallback();
+  expect(requests).toEqual(Array(3).fill('/logos/zai.svg'));
+
+  remoteAnswer = remoteImage;
+  await advance(30_000);
+  expect(requests).toEqual(Array(4).fill('/logos/zai.svg'));
+  expect(view.querySelector('[data-fallback]')).toBeNull();
+  expect(view.querySelector('img')?.getAttribute('src')).toBe(REMOTE_SRC);
+  expect(view.querySelector('[role="img"]')?.getAttribute('style')).toContain(REMOTE_SRC);
+});
+
+test('two warm rows keep painting the last decoded image through invalid SVG and an outage', async () => {
+  const logo = <ProviderLogo providerId="warm-brand" />;
+  const view = await render(<div>{logo}</div>);
+  expect(view.querySelector('img')?.getAttribute('src')).toBe(REMOTE_SRC);
+  expect(requests).toEqual(['/logos/warm-brand.svg']);
+
+  jest.useFakeTimers();
+  setSystemTime(Date.now() + 5 * 60_000);
+  remoteAnswer = () => new Response('<not-svg/>', { headers: { 'content-type': 'image/svg+xml' } });
+  await act(async () => {
+    root?.render(<ThemeSystemContext.Provider value={themeContext}>
+      <div>{logo}<ProviderLogo providerId="warm-brand" /></div>
+    </ThemeSystemContext.Provider>);
+  });
+  await settle();
+  const displayedSources = () => Array.from(view.querySelectorAll('img'), (image) => image.getAttribute('src'));
+  expect(displayedSources()).toEqual([REMOTE_SRC, REMOTE_SRC]);
+  expect(requests).toHaveLength(2);
+
+  remoteAnswer = () => new Response(null, { status: 503 });
+  jest.advanceTimersByTime(1_500);
+  await settle();
+  expect(requests).toHaveLength(3);
+  expect(displayedSources()).toEqual([REMOTE_SRC, REMOTE_SRC]);
 });

@@ -93,6 +93,44 @@ own their contracts in `project-context/DOCUMENTATION.md` and
   Only the newest request for the scope on screen can replace the list or finish
   its spinner. Task actions retain the scope of the displayed list, and an editor
   retains the task owner captured when it opened. A scope reorder changes neither.
+  A new task's editor keeps the scope selected when it opened, even when another
+  window removes that project and the list moves to another scope: the editor says
+  the project was removed and holds Save, also for a task on the session defaults,
+  so a draft never saves under a project the user did not pick. Its Project field
+  stays while any other scope is left, even a lone Chats, so the draft can move.
+- The editor lists and checks models and agents against the directory the task
+  runs in (`useScheduledTaskCatalog`): the project root or the Chats root for a
+  new session, the target session's own directory for an existing one, which is
+  where the server checks the model. Until that directory is known the editor
+  shows no pickers and borrows nothing from the root.
+- When that directory changes, what the previous one's defaults filled in is
+  replaced. A value the user picked, or a saved one, stays unless the new
+  directory's loaded catalog does not offer it. A catalog that failed to load
+  rules nothing out, cached lists included: the choice stays, Save is released,
+  and the check runs when that catalog loads (`awaitsCatalog`). A task that has not moved is never checked, so opening it
+  keeps a saved agent its project no longer lists.
+- The editor fills in only what it may pin (`resolveDirectoryDefaultSelection`
+  with `toPin`): a named model, because the save endpoint refuses Auto, and an
+  agent the directory's loaded list has. An agent it cannot confirm stays unset.
+  Each choice in the draft is `default` (filled in), `picked`, or `carried`:
+  picked in another directory and not yet checked against this one. Save waits
+  for the first check of a carried choice.
+- The editor's pickers say Unavailable only after the last failure
+  (`useCatalogLoadFailure`). The state stays in the editor and reaches the
+  pickers as `loadFailed`; other users of the same pickers never show it.
+- The Scheduled tasks page lists the projects that have tasks first, each with its
+  number of tasks, paused ones included, and keeps the sidebar's order inside both
+  groups. The numbers come from one request when the page opens, and every task
+  list the page reads or writes replaces its project's number. While they are
+  unavailable the list stays in one group without numbers, so a failed read never
+  says a project has no tasks. The selected project is kept in view by
+  `useRevealInScroller`: `scrollIntoView` also shifted the clipped page sideways in
+  a narrow window.
+- That page swaps its project column for the phone's sheet picker when the page
+  itself is narrower than 42rem, the width the Archive page uses too. A container
+  query decides, so opening the sidebar changes both in the same frame; a measured
+  width would paint the old layout first. The column stays mounted while hidden
+  and keeps its search.
 - Moving a task writes its destination copy before deleting its source. A failed
   source deletion leaves 2 copies and reports them, preserving at least 1 task.
   After a mutation, refresh targets the scope currently on screen.
@@ -124,8 +162,22 @@ own their contracts in `project-context/DOCUMENTATION.md` and
   drop seconds after an hour to fit row metadata and localize complete unit text.
 - AI rename checks eligibility only while its controls are open and requires the
   small model; unavailable configuration disables it with an explanation.
+- The Lead appearance picker offers a pack selector only when an extension pack
+  is available. Choosing a pack only changes which symbols are listed. The
+  face changes on a symbol, a color or Shuffle, so looking through packs never
+  loses the saved pick.
+- A pack without `tint` shows its images in their own colors and hides the
+  color controls. Picking and shuffling there keep the saved color.
+- The color controls are also hidden while the saved icon is unavailable,
+  because a save always writes the icon and the color together.
 
 ## Decisions
+
+### Why a lead image leaves an empty slot while it loads
+
+Drawing the built-in bot until the catalog and the image arrive would show
+another face for a moment on every start. The bot appears only once the icon
+is known to be missing or its image failed.
 
 ### Why the branch picker explicitly focuses its input
 
@@ -168,3 +220,9 @@ cmdk renders every row it navigates and a project can hold thousands of sessions
 Pins ordered by creation can fill every switcher slot and hide recent conversations.
 Opening shows the cached recency list and refreshes authoritative records; Mini Chat
 reads only the newest page because it keeps no complete session list.
+
+### Why waiting marks are bare glyphs from one component
+
+`SessionPendingMarks` draws what waits on the user: a permission shield, a question mark, or both, in that order. Both are bare marks at the row-mark size, so a question reads as the peer of the permission it ranks below, as `SessionActivityIndicator` is the same kind of mark; both take the warning colour, as the permission card does. Each mark's label is its native title. Sidebar rows keep their clickable badges (`PendingRequestBadges` with `onOpen`), which colour each glyph the same way.
+
+A switcher row counts the waiting requests of its own session and of every descendant without a row of its own: `collectSwitcherChildren` keeps every child in the node, workflow agents included, and `listedChildren` decides which of them get rows. Workflow agents never get one, and neither does a child whose folder is outside the registered projects and worktrees (`unlisted`), though its requests still count; subagents keep theirs whatever the sidebar's subagent setting says, as the switcher listed them before. A folded switcher row and the phone's recent list (parents only) stand for their whole subtree the way a collapsed sidebar row does, and a waiting request replaces the running mark, as on the sidebar and mobile rows.

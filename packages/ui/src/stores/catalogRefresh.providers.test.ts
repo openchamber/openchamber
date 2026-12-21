@@ -51,6 +51,7 @@ environment.respond(async (url, init) => {
 });
 
 const { opencodeClient } = await import('@/lib/opencode/client');
+const { serverCapabilities } = await import('@/lib/opencode/server-capabilities');
 const { getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
 const { useProjectsStore } = await import('./useProjectsStore');
 const { selectProvidersForDirectory, useConfigStore } = await import('./useConfigStore');
@@ -151,16 +152,20 @@ describe('provider catalog refresh directories', () => {
     const root = createRoot(host);
     const runtime = getRuntimeKey();
     const Reader = () => { useProviderIntegrations(SETTINGS, runtime); return null; };
+    const invalidate = spyOn(serverCapabilities, 'invalidate');
     try {
       await act(async () => {
         root.render(React.createElement(I18nProvider, null, React.createElement(Reader)));
         await environment.settle();
       });
       reads.length = 0;
+      const beforeOtherRuntimeGap = invalidate.mock.calls.length;
       await act(async () => { notifyStreamGap('another-runtime'); await environment.settle(); });
       expect(reads.filter(read => read.path === '/api/integration')).toHaveLength(0);
+      expect(invalidate.mock.calls).toHaveLength(beforeOtherRuntimeGap);
       await act(async () => { notifyStreamGap(runtime); await environment.settle(); });
       expect(reads.filter(read => read.path === '/api/integration')).toHaveLength(1);
+      expect(invalidate.mock.calls.at(-1)).toEqual([]);
       switchRuntimeEndpoint({ runtimeKey: 'gap-runtime-b', apiBaseUrl: 'https://gap-runtime-b.test' });
       reads.length = 0;
       await act(async () => { notifyStreamGap(runtime); await environment.settle(); });
@@ -172,6 +177,7 @@ describe('provider catalog refresh directories', () => {
       await environment.settle();
       expect(reads.filter(read => read.path === '/api/integration')).toHaveLength(0);
     } finally {
+      invalidate.mockRestore();
       await act(async () => root.unmount());
       host.remove();
       switchRuntimeEndpoint(originalRuntime);
@@ -222,6 +228,7 @@ describe('provider catalog refresh directories', () => {
     const root = createRoot(host);
     const runtime = getRuntimeKey();
     const Reader = () => { useProviderIntegrations(SETTINGS, runtime); return null; };
+    const invalidate = spyOn(serverCapabilities, 'invalidate');
     const restart = async (runtimeKey: string) => {
       reads.length = 0;
       await act(async () => {
@@ -236,13 +243,17 @@ describe('provider catalog refresh directories', () => {
         await environment.settle();
       });
       expect(await restart(runtime)).toBe(1);
+      expect(invalidate.mock.calls.at(-1)).toEqual([]);
+      const beforeOtherRuntimeRestart = invalidate.mock.calls.length;
       expect(await restart('another-runtime')).toBe(0);
+      expect(invalidate.mock.calls).toHaveLength(beforeOtherRuntimeRestart);
       switchRuntimeEndpoint({ runtimeKey: 'restart-runtime-b', apiBaseUrl: 'https://restart-runtime-b.test' });
       expect(await restart(runtime)).toBe(0);
       switchRuntimeEndpoint(originalRuntime);
       await act(async () => root.unmount());
       expect(await restart(runtime)).toBe(0);
     } finally {
+      invalidate.mockRestore();
       await act(async () => root.unmount());
       host.remove();
       switchRuntimeEndpoint(originalRuntime);
@@ -261,6 +272,18 @@ describe('provider catalog refresh directories', () => {
     expect(useConfigStore.getState().currentModelId).toBe('chat-provider/model');
     expect(selectProvidersForDirectory(useConfigStore.getState(), UNRELATED)).toBe(unrelated);
     expect(providerReads().sort()).toEqual([CHATS, SETTINGS]);
+  });
+
+  test('Settings without a project follows model discovery while the composer owns a Chats directory', async () => {
+    const close = subscribeCredentialChanges(() => {}, null);
+    try {
+      catalogs.set('', ['gateway']);
+      await refreshStoresForCatalogKind('model', [CHATS]);
+      expect(selectProvidersForDirectory(useConfigStore.getState(), null).map(provider => provider.id)).toEqual(['gateway']);
+      expect(providerReads().sort()).toEqual(['', CHATS]);
+    } finally {
+      close();
+    }
   });
 
   test('a config, provider and model burst reads each affected provider catalog once', async () => {

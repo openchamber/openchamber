@@ -1,4 +1,4 @@
-import { afterAll, expect, mock, test } from 'bun:test';
+import { afterAll, expect, jest, mock, test } from 'bun:test';
 import React, { act } from 'react';
 import { Window } from 'happy-dom';
 
@@ -18,13 +18,17 @@ mock.module('@/stores/useUIStore', () => ({
 mock.module('@/stores/useConfigStore', () => ({
   useConfigStore: <T,>(select: (state: { isConnected: boolean }) => T) => select({ isConnected: true }),
 }));
-mock.module('@/components/ui', () => ({ toast: { success() {}, error() {} } }));
+mock.module('@/components/ui', () => ({ toast: { success() {}, error(_title: string, options?: { description?: string }) { failures.push(options?.description); } } }));
 
+const failures: (string | undefined)[] = [];
+type ConnectOutcome = 'connected' | 'disconnected-after' | Error;
+let connectOutcome: ConnectOutcome = 'connected';
 const ids = ['error', 'idle', 'ready', 'degraded', 'master_connecting'];
 const connected: string[] = [];
 const switches: Parameters<typeof import('@/lib/runtime-switch').switchRuntimeEndpoint>[0][] = [];
 const opened: { url: string; clientToken: string | null }[] = [];
 const saved: { hosts: { id: string; url: string; clientToken?: string }[]; defaultHostId: string | null }[] = [];
+let probeStatus = 'ok';
 let failHostRead = false;
 let releaseConnect: (() => void) | null = null;
 let holdConnect = false;
@@ -47,7 +51,7 @@ mock.module('@/lib/desktopHosts', () => ({
   },
   desktopHostsSet: async (config: (typeof saved)[number]) => { saved.push(config); },
   desktopLocalClientTokenGet: async () => '',
-  desktopHostProbe: async () => ({ status: 'ok', latencyMs: 1 }),
+  desktopHostProbe: async () => ({ status: probeStatus, latencyMs: 1 }),
   desktopOpenNewWindowAtUrl: async (url: string, options: { clientToken: string | null }) => {
     opened.push({ url, clientToken: options.clientToken });
     if (holdOpen) await new Promise<void>((resolve) => { releaseOpen = resolve; });
@@ -57,10 +61,11 @@ const ssh = await import('@/lib/desktopSsh');
 mock.module('@/lib/desktopSsh', () => ({
   ...ssh,
   desktopSshInstancesGet: async () => ({ instances: ids.map((id) => ({ id })) }),
-  desktopSshStatus: async () => ids.map((id) => ({ id, phase: connected.includes(id) ? 'ready' : id, startedByUs: false, retryAttempt: 0, requiresUserAction: false, updatedAtMs: 0 })),
+  desktopSshStatus: async () => ids.map((id) => ({ id, phase: connected.includes(id) ? 'ready' : connectOutcome === 'disconnected-after' ? 'idle' : id, startedByUs: false, retryAttempt: 0, requiresUserAction: false, updatedAtMs: 0 })),
   desktopSshConnect: async (id: string) => {
     if (holdConnect) await new Promise<void>((resolve) => { releaseConnect = resolve; });
-    connected.push(id);
+    if (connectOutcome instanceof Error) throw connectOutcome;
+    if (connectOutcome === 'connected') connected.push(id);
   },
 }));
 mock.module('@/lib/desktopRelayRestore', () => ({ scheduleDesktopHostCandidateRefresh: () => undefined }));
@@ -156,5 +161,74 @@ test('opening an idle SSH instance in a new window waits for the tunnel, opens o
     releaseOpen = null;
     await act(async () => root.unmount());
     container.remove();
+  }
+});
+
+const outcomes: { when: string; outcome: ConnectOutcome; reported: string[] }[] = [
+  { when: 'is cancelled from another surface', outcome: new Error(ssh.SSH_CONNECT_CANCELLED_ERROR), reported: [] },
+  { when: 'succeeds and another surface disconnects at once', outcome: 'disconnected-after', reported: [] },
+  { when: 'fails', outcome: new Error('Host key verification failed'), reported: ['Host key verification failed'] },
+];
+for (const { when, outcome, reported } of outcomes) {
+  for (const action of ['Switch to', 'Open in new window']) {
+    test(`"${action}" keeps the current host when the SSH connect ${when}`, async () => {
+      const container = document.createElement('div');
+      document.body.append(container);
+      const root = createRoot(container);
+      failures.length = 0;
+      const before = { switches: switches.length, opened: opened.length };
+      try {
+        await act(async () => { root.render(<I18nProvider><DesktopHostSwitcherDialog open embedded onOpenChange={() => undefined} /></I18nProvider>); });
+        const row = [...container.querySelectorAll('span')].find((element) => element.textContent === 'SSH degraded')?.closest('.group');
+        const button = () => row?.querySelector<HTMLButtonElement>(`button[aria-label^="${action}"]`);
+        connectOutcome = outcome;
+        await act(async () => { button()!.click(); });
+
+        expect(failures).toEqual(reported);
+        expect({ switches: switches.length, opened: opened.length }).toEqual(before);
+        expect(button()?.disabled).toBe(false);
+      } finally {
+        connectOutcome = 'connected';
+        await act(async () => root.unmount());
+        container.remove();
+      }
+    });
+  }
+}
+
+test('a cancelled SSH connect closes the switch dialog its Retry came from, and a failed one keeps it', async () => {
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const retry = () => [...document.body.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Retry');
+  const before = switches.length;
+  jest.useFakeTimers();
+  try {
+    probeStatus = 'unreachable';
+    await act(async () => { root.render(<I18nProvider><DesktopHostSwitcherDialog open embedded onOpenChange={() => undefined} /></I18nProvider>); });
+    const row = [...container.querySelectorAll('span')].find((element) => element.textContent === 'SSH master_connecting')?.closest('.group');
+    await act(async () => { row!.querySelector<HTMLButtonElement>('button[aria-label^="Switch to"]')!.click(); });
+    expect(retry()).toBeDefined();
+    // The tunnel drops, and once the switcher's poll sees it Retry connects again.
+    connected.splice(connected.indexOf('master_connecting'), 1);
+    await act(async () => { jest.advanceTimersByTime(1_500); });
+    expect(row!.textContent).toContain('Connecting SSH');
+    failures.length = 0;
+    for (const { outcome, open } of [
+      { outcome: new Error('Host key verification failed'), open: true },
+      { outcome: new Error(ssh.SSH_CONNECT_CANCELLED_ERROR), open: false },
+    ]) {
+      connectOutcome = outcome;
+      await act(async () => { retry()!.click(); });
+      expect(Boolean(retry())).toBe(open);
+    }
+    expect(failures).toEqual(['Host key verification failed']);
+    expect(switches).toHaveLength(before);
+  } finally {
+    probeStatus = 'ok';
+    connectOutcome = 'connected';
+    await act(async () => root.unmount());
+    container.remove();
+    jest.useRealTimers();
   }
 });

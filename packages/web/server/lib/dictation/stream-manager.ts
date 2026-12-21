@@ -1,4 +1,6 @@
 
+import { z } from 'zod';
+
 import {
   Pcm16MonoResampler,
   parsePcmRateFromFormat,
@@ -13,12 +15,15 @@ export interface DictationStartOptions {
   provider?: unknown;
   language?: unknown;
   localModel?: unknown;
+  localVocabulary?: unknown;
   openaiCompatible?: unknown;
+  opencode?: unknown;
   correct?: unknown;
 }
 
 export interface StreamingTranscriptionSession {
   requiredSampleRate: number;
+  startupTimeoutMs?: number;
   appendPcm16: (audio: Buffer) => void;
   commit: () => void;
   clear: () => void;
@@ -103,8 +108,8 @@ const DEFAULT_IDLE_RELEASE_MS = 5 * 60 * 1000;
 const STREAM_RELEASED = 'stream_released';
 const DEFAULT_SEGMENT_MIN_SECONDS = 15;
 const DEFAULT_SEGMENT_MAX_SECONDS = 25;
-const OPENAI_SEGMENT_MIN_SECONDS = 60;
-const OPENAI_SEGMENT_MAX_SECONDS = 120;
+const REMOTE_SEGMENT_MIN_SECONDS = 60;
+const REMOTE_SEGMENT_MAX_SECONDS = 120;
 const FINAL_TIMEOUT_MAX_MS = 5 * 60 * 1000;
 const FINAL_TIMEOUT_PER_PENDING_SEGMENT_MS = 15 * 1000;
 const FINAL_TIMEOUT_PER_PENDING_AUDIO_SECOND_MS = 1500;
@@ -116,6 +121,10 @@ const NOISE_FLOOR_WINDOW_CHUNKS = 10;
 const QUIET_ABOVE_FLOOR_RATIO = 3;
 const QUIET_BELOW_SPEECH_RATIO = 6;
 const QUIET_RMS_MIN = 200;
+const sessionErrorDetailsSchema = z.object({
+  retryable: z.boolean().optional(),
+  reasonCode: z.string().optional(),
+});
 
 const secondsToPcm16Bytes = (seconds: number, sampleRate: number) =>
   seconds > 0 ? Math.max(1, Math.round(seconds * sampleRate * 2)) : 0;
@@ -296,9 +305,9 @@ export class DictationStreamManager {
     if (stt === undefined) {
       throw new TypeError("Cannot read properties of undefined (reading 'on')");
     }
-    const openaiCompatible = startOptions.provider === 'openai-compatible';
-    const segmentMinSeconds = this.segmentMinSeconds ?? (openaiCompatible ? OPENAI_SEGMENT_MIN_SECONDS : DEFAULT_SEGMENT_MIN_SECONDS);
-    const segmentMaxSeconds = this.segmentMaxSeconds ?? (openaiCompatible ? OPENAI_SEGMENT_MAX_SECONDS : DEFAULT_SEGMENT_MAX_SECONDS);
+    const remote = startOptions.provider === 'openai-compatible' || startOptions.provider === 'opencode';
+    const segmentMinSeconds = this.segmentMinSeconds ?? (remote ? REMOTE_SEGMENT_MIN_SECONDS : DEFAULT_SEGMENT_MIN_SECONDS);
+    const segmentMaxSeconds = this.segmentMaxSeconds ?? (remote ? REMOTE_SEGMENT_MAX_SECONDS : DEFAULT_SEGMENT_MAX_SECONDS);
 
     stt.on('committed', ({ segmentId }) => {
       const state = this.streams.get(dictationId);
@@ -344,7 +353,13 @@ export class DictationStreamManager {
         return;
       }
       const message = (hasMessage(err) && err.message) || String(err);
-      this.failAndCleanupStream(dictationId, message, true);
+      const details = sessionErrorDetailsSchema.safeParse(err);
+      this.failAndCleanupStream(
+        dictationId,
+        message,
+        details.success ? details.data.retryable ?? true : true,
+        details.success ? details.data.reasonCode : undefined,
+      );
     });
 
     this.streams.set(dictationId, {
@@ -512,8 +527,8 @@ export class DictationStreamManager {
     });
   }
 
-  failAndCleanupStream(dictationId: string, error: DictationSessionResult['error'], retryable: boolean) {
-    this.failStream(dictationId, error, retryable);
+  failAndCleanupStream(dictationId: string, error: DictationSessionResult['error'], retryable: boolean, reasonCode?: string) {
+    this.failStream(dictationId, error, retryable, reasonCode);
     this.cleanupStream(dictationId);
   }
 
@@ -573,7 +588,7 @@ export class DictationStreamManager {
 
     const transcriptionMs = Math.max(
       this.finalTimeoutMs,
-      Math.min(FINAL_TIMEOUT_MAX_MS, this.finalTimeoutMs + extraMs),
+      Math.min(FINAL_TIMEOUT_MAX_MS, this.finalTimeoutMs + (state.stt.startupTimeoutMs ?? 0) + extraMs),
     );
     return transcriptionMs + (state.correction ? CORRECTION_TIMEOUT_MS : 0);
   }

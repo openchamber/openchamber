@@ -73,7 +73,11 @@ deadline is a timer either way, because it can be cleared when the read settles.
 
 ### Why a remounted block reuses its parsed tree
 
-Streamdown parsed and transformed every block again whenever the block rendered, and the transcript remounts a row each time it scrolls back into view. Our patch (`bun-patches/streamdown@2.7.1.patch`, `ocParsed` in the block renderer) keeps the tree `runSync` returns per processor and source text, at most 400 blocks or 200,000 tree nodes per processor, oldest first out. A block over 32,000 characters or 50,000 nodes is parsed every time and never admitted, so one long file preview cannot flush the chat's entries, and the budget counts nodes because math expands a few characters into many. Streamdown already shares one processor between renderers whose plugins have the same names and serializable options, so the same source through the same processor gives the same tree; the plugins here read nothing but the source and their options. The tree is never handed out for mutation: when a block asks for URL transforms or element filtering, which rewrite the tree in place, it is parsed afresh. React elements are still built per render, because the components object is new per renderer. Scrolling back and forth through a long chat, parsing fell from 1.1 to 1.9 ms/s to under 0.1. Carry the patch over when bumping streamdown.
+Streamdown parsed and transformed every block again whenever the block rendered, and the transcript remounts a row each time it scrolls back into view. Our patch (`bun-patches/streamdown@2.8.3.patch`, `ocParsed` in the block renderer) keeps the tree `runSync` returns per processor and source text, at most 400 blocks or 200,000 tree nodes per processor, oldest first out. A block over 32,000 characters or 50,000 nodes is parsed every time and never admitted, so one long file preview cannot flush the chat's entries, and the budget counts nodes because math expands a few characters into many. Streamdown already shares one processor between renderers whose plugins are the same functions with the same options, so the same source through the same processor gives the same tree; the plugins here read nothing but the source and their options. The tree is never handed out for mutation: when a block asks for URL transforms or element filtering, which rewrite the tree in place, it is parsed afresh. React elements are still built per render, because the components object is new per renderer. Scrolling back and forth through a long chat, parsing fell from 1.1 to 1.9 ms/s to under 0.1. Carry the patch over when bumping streamdown.
+
+### Why our own `pre` and not Streamdown's
+
+Streamdown's default `pre` puts a `div` around every code block, and the native transcript builds the block without one. `MarkdownPre` returns the block itself, so both renderers keep the same tree, and sets `data-block`, which Streamdown uses to tell a fence from inline code.
 
 ### Why renderer identity stays fixed for a mount
 
@@ -156,9 +160,9 @@ The shared renderer classifies and confirms local references before opening them
 
 ## Decisions
 
-### Why the phone checks inline code on tap and not ahead of time
+### Why the phone checks inline code and file links on tap and not ahead of time
 
-The phone makes no file requests before the user acts, so path-looking inline code cannot show that it is a file. A tap asks once and either opens the file or shows a toast. The answer skips the stat cache: a cached miss would keep saying "not found" after the file appears, and the cache records a failed request as a miss.
+The phone makes no file requests before the user acts, so path-looking inline code cannot show that it is a file, and a link's short path (`scripts/intro.md` for `docs/scripts/intro.md`) is not resolved yet. A tap asks once and either opens the file or shows a toast. The answer skips the stat cache: a cached miss would keep saying "not found" after the file appears, and the cache records a failed request as a miss.
 
 ### Why explicit href input and not decoding every reference
 

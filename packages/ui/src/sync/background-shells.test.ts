@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import type { RunningShell, ShellEnd } from '@/lib/opencode/background-shell';
 import type { SyncEvent } from '@/lib/opencode/events';
+import type { ToolPart } from '@/lib/opencode/model';
 import {
   ENDED_SHELLS_MAX,
+  adoptBackgroundShellTitlesFromParts,
   applyBackgroundShellEvents,
   backgroundShellRevision,
   directoriesWithRunningShells,
@@ -38,7 +40,26 @@ const settledInBackground = (shellID: string): SyncEvent => ({
     transition: { kind: 'success', output: '', metadata: { status: 'running', shellID }, executed: true, end: 2000 },
   },
 });
+const calledShell = (sessionID: string, callID: string, command: string, description?: string): SyncEvent => ({
+  type: 'message.tool.transition',
+  properties: {
+    sessionID,
+    messageID: 'msg_1',
+    partID: callID,
+    transition: { kind: 'called', input: description ? { command, description } : { command }, executed: true, start: 1000 },
+  },
+});
+const shellPart = (sessionID: string, callID: string, input: Record<string, string>): ToolPart => ({
+  id: callID,
+  sessionID,
+  messageID: 'msg_1',
+  type: 'tool',
+  callID,
+  tool: 'shell',
+  state: { status: 'completed', input, output: '', metadata: {}, time: { start: 1000, end: 2000 } },
+});
 const isBackground = (shellID: string) => useBackgroundShellsStore.getState().byId.get(shellID)?.background;
+const titleOf = (shellID: string) => useBackgroundShellsStore.getState().byId.get(shellID)?.title;
 
 const ids = () => [...useBackgroundShellsStore.getState().byId.keys()].sort();
 const sessions = () => [...useBackgroundShellsStore.getState().sessionIds].sort();
@@ -101,6 +122,72 @@ describe('background shell index', () => {
     applyBackgroundShellEvents('/private/tmp/repo', [started(shell('sh_exited'))]);
     await refreshBackgroundShells('/tmp/repo', async () => ({ directory: '/private/tmp/repo', shells: [] }));
     expect(ids()).toEqual([]);
+  });
+});
+
+describe('command titles', () => {
+  test('a shell takes the short description of the call that started it, whichever arrives first', () => {
+    applyBackgroundShellEvents('/repo', [
+      calledShell('ses_1', 'call_1', 'run sh_late', 'Late title'),
+      started({ ...shell('sh_late'), callID: 'call_1' }),
+    ]);
+    expect(titleOf('sh_late')).toBe('Late title');
+
+    applyBackgroundShellEvents('/repo', [started({ ...shell('sh_early'), callID: 'call_2' })]);
+    expect(titleOf('sh_early')).toBeUndefined();
+    applyBackgroundShellEvents('/repo', [calledShell('ses_1', 'call_2', 'run sh_early', 'Early title')]);
+    expect(titleOf('sh_early')).toBe('Early title');
+  });
+
+  test('a part snapshot also supplies the title, keyed to the owning session', () => {
+    applyBackgroundShellEvents('/repo', [
+      started({ ...shell('sh_child', 'ses_child'), callID: 'call_child' }),
+      started({ ...shell('sh_root'), callID: 'call_root' }),
+    ]);
+    applyBackgroundShellEvents('/repo', [{
+      type: 'message.part.updated',
+      properties: {
+        sessionID: 'ses_child',
+        part: shellPart('ses_child', 'call_child', { command: 'run sh_child', description: 'Child title' }),
+      },
+    }]);
+    expect(titleOf('sh_child')).toBe('Child title');
+    expect(titleOf('sh_root')).toBeUndefined();
+  });
+
+  test('a list read keeps a learned title and a transcript supplies one for an older shell', () => {
+    applyBackgroundShellEvents('/repo', [started({ ...shell('sh_1'), callID: 'call_1' })]);
+    applyBackgroundShellEvents('/repo', [calledShell('ses_1', 'call_1', 'run sh_1', 'Known title')]);
+    replaceDirectoryShells('/repo', [{ ...shell('sh_1'), callID: 'call_1' }], backgroundShellRevision());
+    expect(titleOf('sh_1')).toBe('Known title');
+
+    const part: ToolPart = shellPart('ses_1', 'call_2', { command: 'run sh_2', description: 'Loaded title' });
+    adoptBackgroundShellTitlesFromParts([[part]]);
+    replaceDirectoryShells('/repo', [{ ...shell('sh_1'), callID: 'call_1' }, { ...shell('sh_2'), callID: 'call_2' }], backgroundShellRevision());
+    expect(titleOf('sh_2')).toBe('Loaded title');
+
+    applyBackgroundShellEvents('/repo', [started({ ...shell('sh_3'), callID: 'call_3' })]);
+    expect(titleOf('sh_3')).toBeUndefined();
+    adoptBackgroundShellTitlesFromParts([[shellPart('ses_1', 'call_3', { command: 'run sh_3', description: 'Hydrated title' })]]);
+    expect(titleOf('sh_3')).toBe('Hydrated title');
+  });
+
+  test('a title learned while a list read is in flight does not keep an ended shell alive', () => {
+    applyBackgroundShellEvents('/repo', [started({ ...shell('sh_1'), callID: 'call_1' })]);
+    const since = backgroundShellRevision();
+    applyBackgroundShellEvents('/repo', [calledShell('ses_1', 'call_1', 'run sh_1', 'Learned title')]);
+    replaceDirectoryShells('/repo', [], since);
+    expect(ids()).toEqual([]);
+    expect(sessions()).toEqual([]);
+    expect(useBackgroundShellsStore.getState().ended.get('sh_1')?.status).toBe('unknown');
+  });
+
+  test('a title learned while a list read is in flight survives the list answer', () => {
+    applyBackgroundShellEvents('/repo', [started({ ...shell('sh_1'), callID: 'call_1' })]);
+    const since = backgroundShellRevision();
+    applyBackgroundShellEvents('/repo', [calledShell('ses_1', 'call_1', 'run sh_1', 'Fresh title')]);
+    replaceDirectoryShells('/repo', [{ ...shell('sh_1'), callID: 'call_1' }], since);
+    expect(titleOf('sh_1')).toBe('Fresh title');
   });
 });
 

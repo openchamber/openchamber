@@ -1,6 +1,10 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import childProcess from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { syncBuiltinESMExports } from 'node:module';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createDirectoryReachability } from './index.js';
+import { startProbeProcess } from './probe-process.js';
 
 const failure = (code) => Object.assign(new Error(code), { code });
 const disposers = [];
@@ -117,6 +121,24 @@ describe('directory reachability', () => {
     const dead = ['/nas/a', '/nas/b', '/nas/c'].map(reachability.check);
     expect(await reachability.check('/home/project')).toBe('available');
     expect(await Promise.all(dead)).toEqual(['unreachable', 'unreachable', 'unreachable']);
+  });
+
+  it('takes a helper process that started without pipes as one that cannot run', async () => {
+    const spawned = vi.spyOn(childProcess, 'spawn').mockImplementation(() => {
+      const child = Object.assign(new EventEmitter(), { stdin: null, stdout: null, stderr: null, unref() {}, kill: () => false });
+      process.nextTick(() => child.emit('error', Object.assign(new Error('spawn EMFILE'), { code: 'EMFILE' })));
+      return child;
+    });
+    syncBuiltinESMExports();
+    try {
+      const exits = [];
+      const probe = startProbeProcess((failed) => exits.push(failed));
+      expect(await probe.touch(import.meta.dirname)).toBe(undefined);
+      expect(exits).toEqual([true]);
+    } finally {
+      spawned.mockRestore();
+      syncBuiltinESMExports();
+    }
   });
 
   it('reads a real folder through the real helper process', async () => {

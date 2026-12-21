@@ -18,6 +18,7 @@ export type NativeContext = {
     readonly device: DeviceInfo;
     readonly directory: string | undefined;
     readonly sessionId: string;
+    readonly conversationOnlyRewind?: boolean;
     readonly settings?: {
         readonly showToolFileIcons?: boolean;
         readonly showReasoningTraces?: boolean;
@@ -40,6 +41,7 @@ export type NativeContext = {
         readonly themeVariant: 'light' | 'dark';
         readonly resolvePresentation: (name: string) => GuestToolRule | null;
         readonly clockPaused?: boolean;
+        readonly callsAwaitingPermission?: ReadonlySet<string>;
     };
 };
 

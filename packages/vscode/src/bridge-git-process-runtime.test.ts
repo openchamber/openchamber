@@ -44,7 +44,8 @@ const holdingCommand = (marker: string) => `
 test('a Git process terminated by a signal is never reported as successful', { skip: process.platform === 'win32' }, async () => {
   const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-vscode-git-'));
   try {
-    const result = await execGit(['-c', 'alias.oc-interrupt=!kill -TERM "$PPID"', 'oc-interrupt'], cwd);
+    const result = await execGit(['-c', 'alias.oc-interrupt=!kill -TERM "$PPID"', 'oc-interrupt'], cwd, { local: true });
+    assert.equal(result.stderr, 'Git terminated by SIGTERM');
     assert.notEqual(result.exitCode, 0);
   } finally {
     await fs.rm(cwd, { recursive: true, force: true });
@@ -53,10 +54,17 @@ test('a Git process terminated by a signal is never reported as successful', { s
 
 // Twelve processes, a 1.5 s deadline and a tree kill each take about 4.5 s on Windows, too close to
 // Bun's 5 s default under a parallel run.
-test('repeated read deadlines terminate the processes, not just the waiters', { timeout: 30_000 }, async () => {
+test('repeated read deadlines and a cancel terminate the processes, not just the waiters', { timeout: 30_000 }, async () => {
   const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-vscode-deadlines-'));
   const marker = path.join(cwd, 'pids');
   try {
+    const cancel = new AbortController();
+    const cancelled = execGit(['-e', holdingCommand(marker)], cwd, { binary: process.execPath, signal: cancel.signal, timeoutMs: 5000 });
+    const [held] = await waitForPids(marker, 1);
+    cancel.abort();
+    assert.ok((await cancelled).stderr.includes('cancelled'));
+    assert.equal(alive(held), false);
+    await fs.rm(marker);
     const requests = Array.from({ length: 12 }, () => execGit(['-e', holdingCommand(marker)], cwd, {
       binary: process.execPath, timeoutMs: 1500,
     }));
@@ -69,6 +77,38 @@ test('repeated read deadlines terminate the processes, not just the waiters', { 
     for (const pid of await readPids(marker)) if (alive(pid)) process.kill(pid, 'SIGKILL');
     await removeWhenReleased(cwd);
   }
+});
+
+test('a read deadline counts the SSH agent lookup and starts no Git after it', { skip: process.platform === 'win32' }, async () => {
+  const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-vscode-slow-setup-'));
+  const marker = path.join(cwd, 'pids');
+  const saved = { PATH: process.env.PATH, HOME: process.env.HOME, SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK };
+  try {
+    await fs.mkdir(path.join(cwd, 'bin'));
+    await fs.writeFile(path.join(cwd, 'bin/gpgconf'), '#!/bin/sh\nsleep 0.8\n', { mode: 0o755 });
+    Object.assign(process.env, { PATH: `${path.join(cwd, 'bin')}:${process.env.PATH}`, HOME: cwd });
+    delete process.env.SSH_AUTH_SOCK;
+    const late = await execGit(['-e', holdingCommand(marker)], cwd, { binary: process.execPath, timeoutMs: 100 });
+    assert.ok(late.exitCode !== 0 && late.stderr.includes('timed out'));
+    assert.deepEqual(await readPids(marker), []);
+    const started = Date.now();
+    const waiting = `require('node:fs').appendFileSync(${JSON.stringify(marker)}, process.pid + '\\n'); setInterval(() => {}, 1000);`;
+    const inTime = await execGit(['-e', waiting], cwd, { binary: process.execPath, timeoutMs: 1500 });
+    assert.ok(inTime.exitCode !== 0 && inTime.stderr.includes('timed out'));
+    assert.equal((await readPids(marker)).length, 1);
+    assert.ok(Date.now() - started < 2000, 'the child gets only the time the lookup left');
+  } finally {
+    for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    for (const pid of await readPids(marker)) if (alive(pid)) process.kill(pid, 'SIGKILL');
+    await removeWhenReleased(cwd);
+  }
+});
+
+test('decodes a character whose bytes arrive in two reads', async () => {
+  const result = await execGit(['-e', 'process.stdout.write(Buffer.from([0xc3])); setTimeout(() => process.stdout.write(Buffer.from([0xa9])), 100);'], os.tmpdir(), {
+    binary: process.execPath, timeoutMs: 3000,
+  });
+  assert.equal(result.stdout, 'é');
 });
 
 test('drains verbose stderr and sends EOF to non-interactive command stdin', async () => {

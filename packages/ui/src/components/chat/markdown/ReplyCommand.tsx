@@ -5,12 +5,10 @@ import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { HoverTooltip } from '@/components/ui/row-tooltip';
 import { useI18n } from '@/lib/i18n';
-import { toast } from '@/components/ui';
+import { useRunInTerminal } from '@/hooks/useRunInTerminal';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
-import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { useUIStore } from '@/stores/useUIStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { getRuntimeKey } from '@/lib/runtime-switch';
 import { openMobileWorkspace } from '@/lib/mobileWorkspaceTabs';
 import type { ReplyCommandRun } from '@/lib/opencode/reply-command';
 import { cn } from '@/lib/utils';
@@ -18,15 +16,24 @@ import { useRunningShell } from '@/sync/background-shells';
 import { renderTerminalOutput } from '../message/parts/toolOutput';
 import { keepTail, useShellOutput } from '../message/parts/useShellOutput';
 import { useChatSurfaceMode } from '../useChatSurfaceMode';
-import { replyCommandShell, ReplyTerminalUnsupportedError, startReplyTerminal } from './replyTerminal';
+import { replyCommandShell } from './replyTerminal';
 import { useReplyCommand, type ReplyCommand } from './useReplyCommand';
 
 function ReplyCommandButton({ command }: { command: ReplyCommand }) {
   const { t } = useI18n();
   const { running, starting, start, stop } = command;
+  const markCodeBlock = React.useCallback((node: HTMLButtonElement | null) => {
+    const block = node?.closest('[data-streamdown="code-block"]');
+    if (!block) return undefined;
+    block.setAttribute('data-has-command-run', '');
+    return () => {
+      block.removeAttribute('data-has-command-run');
+    };
+  }, []);
   return (
     <HoverTooltip label={t(running ? 'markdownRenderer.code.actions.stopTitle' : 'markdownRenderer.code.actions.runTitle')}>
       <Button
+        ref={markCodeBlock}
         variant="ghost"
         size="xs"
         data-export-ignore
@@ -43,49 +50,17 @@ function ReplyCommandButton({ command }: { command: ReplyCommand }) {
 
 function ReplyTerminalButton({ directory, language, source }: { directory: string; language: string; source: string }) {
   const { t } = useI18n();
-  const { terminal, runtime } = useRuntimeAPIs();
-  const { currentTheme } = useThemeSystem();
+  const { runtime } = useRuntimeAPIs();
+  const { run, starting } = useRunInTerminal();
   const surface = useChatSurfaceMode();
-  const [starting, setStarting] = React.useState(false);
-  const pending = React.useRef(false);
   const available = !runtime.isVSCode && surface !== 'mini-chat';
 
   const start = async () => {
-    if (pending.current || !available || !directory.trim() || !source.trim()) return;
-    pending.current = true;
-    setStarting(true);
-    const runtimeKey = getRuntimeKey();
-    const isCurrent = () => runtimeKey === getRuntimeKey();
-    const settings = useUIStore.getState();
+    if (!available || !directory.trim() || !source.trim()) return;
     const conversation = useSessionUIStore.getState().currentSessionId;
-    try {
-      const tabId = await startReplyTerminal({
-        terminal,
-        directory,
-        command: source,
-        shell: replyCommandShell(language, settings.terminalShell),
-        loginShells: settings.terminalLoginShells,
-        createOptions: {
-          cols: 80,
-          rows: 24,
-          themeMode: currentTheme.metadata.variant === 'light' ? 'light' : 'dark',
-          terminalBackground: currentTheme.colors.surface.background,
-          terminalForeground: currentTheme.colors.syntax.base.foreground,
-        },
-        isCurrent,
-      });
-      if (tabId && useSessionUIStore.getState().currentSessionId === conversation && !openMobileWorkspace({ tab: 'terminal' })) {
-        useUIStore.getState().openContextPanelTab(directory, { mode: 'terminal' });
-      }
-    } catch (error) {
-      if (isCurrent()) {
-        toast.error(t('terminalView.error.startSessionFailed'), {
-          description: error instanceof Error && !(error instanceof ReplyTerminalUnsupportedError) ? error.message : undefined,
-        });
-      }
-    } finally {
-      pending.current = false;
-      setStarting(false);
+    const tabId = await run({ directory, command: source, shell: replyCommandShell(language, useUIStore.getState().terminalShell) });
+    if (tabId && useSessionUIStore.getState().currentSessionId === conversation && !openMobileWorkspace({ tab: 'terminal' })) {
+      useUIStore.getState().openContextPanelTab(directory, { mode: 'terminal' });
     }
   };
 

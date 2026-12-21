@@ -1,8 +1,7 @@
 import { desktopHostsGet, type DesktopHost } from '@/lib/desktopHosts';
-import { desktopSshConnect, desktopSshStatus, type DesktopSshInstanceStatus } from '@/lib/desktopSsh';
+import { desktopSshConnect, desktopSshStatus, SSH_CONNECT_CANCELLED_ERROR, type DesktopSshInstanceStatus } from '@/lib/desktopSsh';
 
 export const SSH_CONNECT_TIMEOUT_MS = 90_000;
-export const SSH_CONNECT_CANCELLED_ERROR = 'SSH connection cancelled';
 
 const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
@@ -27,6 +26,9 @@ export const waitForSshReady = async (
       }
       if (status.phase === 'error') {
         throw new Error(status.detail || 'SSH connection failed');
+      }
+      if (status.phase === 'idle') {
+        throw new Error(SSH_CONNECT_CANCELLED_ERROR);
       }
     }
     await sleep(700);

@@ -1,15 +1,22 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import { createNativeNotifier, createPermissionRequest, notifierLine, requestPermissionWhilePresent } from './notifier.mjs';
 
 test('a notification for a session opens that session when clicked', () => {
   const line = notifierLine({ title: ' Agent finished ', body: 'Release notes are ready', sessionId: 'ses_a/b' });
   assert.ok(line.endsWith('\n'));
-  assert.deepEqual(JSON.parse(line), { title: 'Agent finished', body: 'Release notes are ready', url: 'openchamber://session/ses_a%2Fb', tag: 'ses_a/b', id: null, thread: 'ses_a/b', sound: null });
+  assert.deepEqual(JSON.parse(line), { title: 'Agent finished', body: 'Release notes are ready', url: 'openchamber://session/ses_a%2Fb?host=local', tag: 'ses_a/b', id: null, thread: 'ses_a/b', sound: null });
 });
 
 test('a question of a run without a session opens that run in its folder when clicked', () => {
   assert.equal(JSON.parse(notifierLine({ title: 'Input needed', workflowRunId: 'wf_1', directory: '/work/app' })).url, 'openchamber://workflow-run/wf_1?dir=%2Fwork%2Fapp&host=local');
+});
+
+test('an extension notification opens that extension on the local host and rejects invalid ids', () => {
+  assert.equal(JSON.parse(notifierLine({ title: 'Codex Forecast: Reset soon', guestId: 'codex-forecast' })).url, 'openchamber://extension/codex-forecast?host=local');
+  assert.equal(JSON.parse(notifierLine({ title: 'Invalid', guestId: 'NotKebab' })).url, null);
 });
 
 test('a notification without a session or title still has a title and opens nothing', () => {
@@ -74,7 +81,7 @@ test('a pull request notification shown without the app links by an id the serve
 });
 
 test('a reply notification shown without the app opens its session at that message', () => {
-  assert.equal(JSON.parse(notifierLine({ title: 'Reply', sessionId: 'ses_1', messageId: 'msg 9' })).url, 'openchamber://session/ses_1?message=msg%209');
+  assert.equal(JSON.parse(notifierLine({ title: 'Reply', sessionId: 'ses_1', messageId: 'msg 9' })).url, 'openchamber://session/ses_1?host=local&message=msg%209');
 });
 
 test('asking for notification permission reports what macOS answered, and an unreadable answer as unknown', { skip: process.platform === 'win32' }, async (t) => {
@@ -129,4 +136,55 @@ test('permission is asked for a window already focused when main loads, on focus
   assert.equal(asked, 4);
   requestPermissionWhilePresent({ app, focusedWindow: () => null, request: () => { asked += 1; } });
   assert.equal(asked, 4);
+});
+
+const linuxHelper = ({ onClick = null, unread = 0, exists = true } = {}) => {
+  const warnings = [];
+  const starts = [];
+  const spawnProcess = (_binary, args) => {
+    const child = Object.assign(new EventEmitter(), { args, lines: [], stdout: new PassThrough(), stderr: new PassThrough() });
+    child.stdin = Object.assign(new EventEmitter(), { writableLength: unread, write: (line) => { child.lines.push(JSON.parse(line)); return true; } });
+    starts.push(child);
+    return child;
+  };
+  const notifier = createNativeNotifier({ binary: '/helper', appId: 'OpenChamber', platform: 'linux', log: { warn: (line) => warnings.push(line) }, exists: () => exists, spawnProcess, onClick });
+  return { notifier, starts, warnings };
+};
+
+test('a click on a Linux notification of the running app comes back to that app, whole links only', async () => {
+  const clicked = [];
+  const { notifier, starts } = linuxHelper({ onClick: (url) => clicked.push(url) });
+  notifier.show({ title: 'Done', id: 'n-1', url: 'openchamber://notification/n-1?session=ses_1' });
+  assert.deepEqual(starts[0].args, ['OpenChamber', '--report-clicks']);
+  starts[0].stdout.write('openchamber://notification/n-1?ses');
+  starts[0].stdout.end('sion=ses_1\nopenchamber://workflow-run/wf_1?dir=%2Fwork\n');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(clicked, ['openchamber://notification/n-1?session=ses_1', 'openchamber://workflow-run/wf_1?dir=%2Fwork']);
+});
+
+test('two Linux alerts with one tag stay separate in the running app and replace each other without it', () => {
+  const tags = (onClick) => {
+    const { notifier, starts } = linuxHelper({ onClick });
+    for (const id of ['n-1', 'n-2']) notifier.show({ title: 'Done', sessionId: 'ses_1', tag: 'ready-ses_1', id });
+    assert.equal(starts.length, 1);
+    return starts[0].lines.map((line) => line.tag);
+  };
+  assert.deepEqual(tags(() => {}), ['n-1', 'n-2']);
+  assert.deepEqual(tags(null), ['ready-ses_1', 'ready-ses_1']);
+});
+
+test('a missing Linux helper shows nothing and says once how to build it', () => {
+  const { notifier, starts, warnings } = linuxHelper({ exists: false });
+  assert.equal(notifier.show({ title: 'One' }), false);
+  assert.equal(notifier.show({ title: 'Two' }), false);
+  assert.equal(starts.length, 0);
+  assert.equal(warnings.length, 1);
+  assert.ok(warnings[0].includes('build:notifier'));
+});
+
+test('a Linux helper that stopped reading gets no further notifications', () => {
+  const { notifier, starts, warnings } = linuxHelper({ unread: 300 * 1024 });
+  assert.equal(notifier.show({ title: 'One' }), false);
+  assert.deepEqual(starts[0].lines, []);
+  assert.equal(warnings.length, 1);
 });

@@ -10,12 +10,15 @@ import { fileURLToPath } from 'node:url';
  * `BusyDots` or `useWaitingBlink`, all on one shared clock. The infinite CSS
  * animations left are bounded by the user: the short `animate-spin` of a button
  * or a quick load, the diff's expand spinner, the model name that scrolls while
- * hovered. A new one fails here until it is replaced or listed with a reason.
+ * hovered. The activity glyphs run only for users who turn on Animated running
+ * indicators, which is off by default (`components/ui/progress-glyph.tsx`).
+ * A new one fails here until it is replaced or listed with a reason.
  */
 const ALLOWED = [
   { file: 'index.css', declaration: 'animation: webkit-spin 1s linear infinite !important;' },
   { file: 'index.css', declaration: 'animation: oc-trailing-expand-spin 0.8s linear infinite;' },
   { file: 'index.css', declaration: 'animation: marquee-scroll 5s linear infinite alternate;' },
+  { file: 'index.css', declaration: 'animation-iteration-count: infinite;' },
   { file: 'components/views/pierreDiff/css.ts', declaration: 'animation: oc-expand-spin 0.8s linear infinite;' },
 ];
 

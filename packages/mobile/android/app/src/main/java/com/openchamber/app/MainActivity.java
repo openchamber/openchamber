@@ -71,6 +71,8 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(AccountKeyPlugin.class);
         registerPlugin(PushBannersPlugin.class);
         registerPlugin(ReadingAudioFocusPlugin.class);
+        registerPlugin(VoiceConversationPlugin.class);
+        registerPlugin(DictationHoldPlugin.class);
         registerPlugin(WindowLayoutPlugin.class);
         registerPlugin(RuntimeWebSocketPlugin.class);
         registerPlugin(WidgetBridgePlugin.class);

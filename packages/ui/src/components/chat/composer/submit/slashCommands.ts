@@ -1,6 +1,7 @@
 
 import type { I18nKey } from '@/lib/i18n';
 import type { MagicPromptId } from '@/lib/magicPrompts';
+import { catchUpVariables } from './catchUp';
 
 type CommandRequirement = 'session' | 'session-or-draft';
 
@@ -10,7 +11,7 @@ export interface MagicPromptCommand {
     instructionsPrompt: MagicPromptId;
     errorToastKey: I18nKey;
     requires: CommandRequirement;
-    buildVariables?: (argument: string) => {
+    buildVariables?: (argument: string, sessionId?: string | null) => {
         visible?: Record<string, string>;
         instructions?: Record<string, string>;
     };
@@ -74,6 +75,7 @@ export const MAGIC_PROMPT_COMMANDS: readonly MagicPromptCommand[] = [
         instructionsPrompt: 'session.catchup.instructions',
         errorToastKey: 'chat.chatInput.toast.catchUpFailed',
         requires: 'session-or-draft',
+        buildVariables: catchUpVariables,
     },
     {
         name: 'debug',
@@ -181,8 +183,9 @@ export function canRunCommand(
 export function buildCommandVariables(
     command: MagicPromptCommand,
     argument: string,
+    sessionId?: string | null,
 ) {
-    const built = command.buildVariables?.(argument) ?? {};
+    const built = command.buildVariables?.(argument, sessionId) ?? {};
     return {
         visible: built.visible ?? {},
         instructions: built.instructions ?? {},

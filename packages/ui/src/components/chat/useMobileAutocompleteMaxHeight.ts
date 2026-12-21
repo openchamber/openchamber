@@ -1,9 +1,14 @@
 import React from 'react';
 
-const leadDigestBottom = (el: HTMLElement, mainTop: number): number | undefined => {
-    const digest = el.closest('[data-composer-bound]')?.querySelector<HTMLElement>('[data-lead-digest]');
-    const rect = digest?.getBoundingClientRect();
-    return rect && rect.height > 0 && rect.bottom >= mainTop ? rect.bottom : undefined;
+const STRIPS_ABOVE_TRANSCRIPT = '[data-lead-digest], [data-pinned-row]';
+
+const lowestStripBottom = (el: HTMLElement, mainTop: number): number | undefined => {
+    let lowest: number | undefined;
+    for (const strip of el.closest('[data-composer-bound]')?.querySelectorAll<HTMLElement>(STRIPS_ABOVE_TRANSCRIPT) ?? []) {
+        const rect = strip.getBoundingClientRect();
+        if (rect.height > 0 && rect.bottom >= mainTop && (lowest === undefined || rect.bottom > lowest)) lowest = rect.bottom;
+    }
+    return lowest;
 };
 
 export const useMobileAutocompleteMaxHeight = (
@@ -32,8 +37,8 @@ export const useMobileAutocompleteMaxHeight = (
             if (!main) return;
             const visualTop = window.visualViewport?.offsetTop ?? 0;
             const mainTop = main.getBoundingClientRect().top;
-            const digestBottom = isBtw ? leadDigestBottom(el, mainTop) : undefined;
-            const boundaryTop = Math.max(mainTop, visualTop, digestBottom ?? mainTop);
+            const stripBottom = isBtw ? lowestStripBottom(el, mainTop) : undefined;
+            const boundaryTop = Math.max(mainTop, visualTop, stripBottom ?? mainTop);
             const rect = el.getBoundingClientRect();
             const panelRoot = isBtw ? el.closest('[data-floating-panel-root]') : null;
             let measuredBottom = rect.bottom;

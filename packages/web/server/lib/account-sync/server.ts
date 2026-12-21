@@ -98,6 +98,18 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
     }
   };
 
+  const devicesFile = path.join(options.dataDir, 'account-sync', 'devices.json');
+  const rememberDevice = async (deviceId: string) => {
+    let known: string[] = [];
+    try {
+      known = z.array(z.string()).parse(JSON.parse(await fs.readFile(devicesFile, 'utf8')));
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) logger.warn(`[account-sync] devices.json is not readable, earlier device ids are unknown: ${error instanceof Error ? error.message : error}`);
+    }
+    if (!known.includes(deviceId)) await writeFileDurable(devicesFile, JSON.stringify([...known, deviceId]));
+    return known;
+  };
+
   type Running = { accountId: string | null; incarnation: string; keys: KeyAccess; transport: SyncTransport; stop: () => void; requestPull: (namespace?: string) => void };
   let running: Running | null = null;
   let startingAccount: string | null = null;
@@ -111,11 +123,12 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
     running?.stop();
     running = null;
     const stopped = engine;
+    const released = adapters;
     engine = null;
     scheduler = null;
     stopping = stopping.then(() => stopped?.drain()).catch((error) => {
       logger.warn(`[account-sync] the last round did not finish cleanly: ${error instanceof Error ? error.message : error}`);
-    });
+    }).then(() => { for (const adapter of released) adapter.release?.(); });
     return stopping;
   };
 
@@ -136,10 +149,12 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
     await retireOldState(keys);
     const extras = await testAdapters(options.env ?? process.env);
     if (startRevision !== revision) return;
+    const previousDeviceIds = await rememberDevice(keys.deviceId);
+    if (startRevision !== revision) return;
     const stagingKey = new Uint8Array(hkdfSync('sha256', keys.initialKey(),
       `${keys.keyspace}\0${keys.incarnation}\0${keys.deviceId}`, 'openchamber-account-v1 config staging', 32));
     adapters = [...options.adapters({
-      deviceId: keys.deviceId, keyspace: keys.keyspace, incarnation: keys.incarnation, stagingKey,
+      deviceId: keys.deviceId, previousDeviceIds, keyspace: keys.keyspace, incarnation: keys.incarnation, stagingKey,
       canUseSecrets: () => {
         const policy = options.readPolicy();
         return policy.accountSync && policy.accountSyncSecrets && kindEnabled('secrets');
@@ -214,7 +229,7 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
         if (running?.accountId === accountId || startingAccount === accountId) void stopEngine();
         return;
       }
-      if (running?.accountId === accountId && running.incarnation === keys.incarnation) return;
+      if (running?.accountId === accountId && running.incarnation === keys.incarnation && running.keys.deviceId === keys.deviceId) return;
       const transport = createHttpSyncTransport({ baseUrl: credential.apiUrl, token: async () => credential.token, fetchImpl: fetchWithOutboundProxy });
       void startEngine(keys, transport, null, accountId)
         .catch((error) => logger.warn(`[account-sync] not started: ${error instanceof Error ? error.message : error}`));
