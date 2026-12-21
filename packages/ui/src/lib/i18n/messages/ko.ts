@@ -2865,6 +2865,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.messageBody.tts.stopSpeaking': '읽기 중지',
   'chat.messageBody.tts.readAloud': '소리 내어 읽기',
   'chat.messageBody.tts.readAloudWithProvider': '소리 내어 읽기({provider} 음성)',
+  'chat.messageBody.tts.nothingToRead': '소리 내어 읽을 내용이 없습니다. 코드 블록과 링크는 건너뜁니다.',
   'planView.tts.readAloud': '계획 소리 내어 읽기',
   'planView.tts.stopSpeaking': '읽기 중지',
   'filesView.tts.readAloud': '파일 소리 내어 읽기',

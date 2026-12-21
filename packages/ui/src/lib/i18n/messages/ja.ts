@@ -2861,6 +2861,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.messageBody.tts.stopSpeaking': '読み上げを停止',
   'chat.messageBody.tts.readAloud': '読み上げ',
   'chat.messageBody.tts.readAloudWithProvider': '読み上げ（{provider}音声）',
+  'chat.messageBody.tts.nothingToRead': '読み上げる内容がありません。コードブロックとリンクは読み上げません。',
   'planView.tts.readAloud': '計画を読み上げ',
   'planView.tts.stopSpeaking': '読み上げを停止',
   'filesView.tts.readAloud': 'ファイルを読み上げ',

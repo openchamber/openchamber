@@ -2575,6 +2575,7 @@ export const dict = {
   'chat.messageBody.tts.stopSpeaking': 'Sprache stoppen',
   'chat.messageBody.tts.readAloud': 'Vorlesen',
   'chat.messageBody.tts.readAloudWithProvider': 'Vorlesen ({provider} Stimme)',
+  'chat.messageBody.tts.nothingToRead': 'Nichts zum Vorlesen. Codeblöcke und Links werden übersprungen.',
   'planView.tts.readAloud': 'Plan vorlesen',
   'planView.tts.stopSpeaking': 'Sprache stoppen',
   'filesView.tts.readAloud': 'Datei vorlesen',

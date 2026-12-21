@@ -2831,6 +2831,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.messageBody.tts.stopSpeaking': '停止朗读',
   'chat.messageBody.tts.readAloud': '朗读',
   'chat.messageBody.tts.readAloudWithProvider': '朗读（{provider} 语音）',
+  'chat.messageBody.tts.nothingToRead': '没有可朗读的内容。代码块和链接会被跳过。',
   'planView.tts.readAloud': '朗读计划',
   'planView.tts.stopSpeaking': '停止朗读',
   'filesView.tts.readAloud': '朗读文件',

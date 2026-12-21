@@ -2721,6 +2721,7 @@ export const dict = {
   'chat.messageBody.tts.stopSpeaking': 'הפסק הקראה',
   'chat.messageBody.tts.readAloud': 'הקרא בקול',
   'chat.messageBody.tts.readAloudWithProvider': 'הקרא בקול (קול של {provider})',
+  'chat.messageBody.tts.nothingToRead': 'אין מה להקריא. בלוקי קוד וקישורים לא מוקראים.',
   'planView.tts.readAloud': 'הקרא את התוכנית בקול',
   'planView.tts.stopSpeaking': 'הפסק הקראה',
   'filesView.tts.readAloud': 'הקרא את הקובץ בקול',

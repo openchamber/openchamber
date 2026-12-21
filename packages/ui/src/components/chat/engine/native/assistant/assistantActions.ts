@@ -159,7 +159,7 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
         else {
             const text = flattenAssistantTextParts(input.parts);
             if (!text.trim()) return;
-            void env.playTTS(messageId, text, undefined, (token) => { readingToken = token; });
+            void env.playTTS(messageId, text, { fromUserGesture: true }, (token) => { readingToken = token; });
         }
     }
 
