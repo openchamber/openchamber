@@ -134,7 +134,7 @@ describe('nativeLocalLinuxRuntime', () => {
   test('parses explicit Android storage permission navigation states', () => {
     expect(parsePhoneStorageRequest({ status: 'settings_opened' })?.status).toBe('settings_opened');
     expect(parsePhoneStorageRequest({ status: 'scoped_storage_limited' })?.status).toBe('scoped_storage_limited');
-    expect(parsePhoneStorageRequest({ status: 'granted' })).toBeNull();
+    expect(parsePhoneStorageRequest({ status: 'granted' })?.status).toBe('granted');
   });
 
   test('parses a completed Node, Bun and OpenChamber provisioning result', () => {
