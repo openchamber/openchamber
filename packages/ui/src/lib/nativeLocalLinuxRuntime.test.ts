@@ -6,6 +6,7 @@ import {
   parseRootfsInstallResult,
   parseChrootVerifyResult,
   parseRuntimeProvisionResult,
+  parseLocalLinuxRuntimeProgress,
   parsePhoneStorageAccess,
   parsePhoneStorageRequest,
   parseLocalServerStartResult,
@@ -13,6 +14,43 @@ import {
 } from './nativeLocalLinuxRuntime';
 
 describe('nativeLocalLinuxRuntime', () => {
+
+  test('parses download progress with byte counters and transfer speed', () => {
+    expect(parseLocalLinuxRuntimeProgress({
+      phase: 'download_node',
+      artifact: 'Node.js 26.15.1',
+      downloadedBytes: 12_582_912,
+      totalBytes: 100_663_296,
+      bytesPerSecond: 1_048_576,
+    })).toEqual({
+      phase: 'download_node',
+      artifact: 'Node.js 26.15.1',
+      downloadedBytes: 12_582_912,
+      totalBytes: 100_663_296,
+      bytesPerSecond: 1_048_576,
+    });
+  });
+
+  test('accepts indeterminate install stages without inventing a percentage', () => {
+    expect(parseLocalLinuxRuntimeProgress({
+      phase: 'npm_install',
+      artifact: '',
+      downloadedBytes: 0,
+      totalBytes: -1,
+      bytesPerSecond: 0,
+    })?.totalBytes).toBe(-1);
+  });
+
+  test('rejects malformed native progress events', () => {
+    expect(parseLocalLinuxRuntimeProgress({
+      phase: 'download_node',
+      downloadedBytes: 'half',
+      totalBytes: 100,
+      bytesPerSecond: 0,
+    })).toBeNull();
+  });
+
+
   test('parses non-invasive Root availability without implying authorization', () => {
     expect(parseRootInspection({ suAvailable: true, status: 'not_requested' })).toEqual({
       suAvailable: true,

@@ -475,6 +475,7 @@ export const dict: Record<I18nKey, string> = {
   'mobile.connect.localRuntime.progress.downloadingBun': '正在下载 Bun 1.4.5',
   'mobile.connect.localRuntime.progress.preparingPackages': '正在准备 Ubuntu 软件包',
   'mobile.connect.localRuntime.progress.aptUpdating': '正在刷新 Ubuntu 软件源索引',
+  'mobile.connect.localRuntime.progress.aptDownloading': '正在下载 Ubuntu 系统软件包',
   'mobile.connect.localRuntime.progress.aptInstalling': '正在安装 Ubuntu 系统软件包',
   'mobile.connect.localRuntime.progress.aptPackage': '正在配置 {package} · {percent}%',
   'mobile.connect.localRuntime.progress.extractingNode': '正在解压 Node.js',

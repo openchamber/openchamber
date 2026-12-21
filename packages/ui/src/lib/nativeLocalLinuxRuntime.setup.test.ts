@@ -196,6 +196,28 @@ describe('prepareAndStartLocalUbuntuServer', () => {
     expect(calls).toEqual(['inspectServer', 'beginSetup', 'inspectRoot', 'requestRoot', 'inspectStorage', 'requestStorage', 'stopSetup']);
   });
 
+
+  test('includes the Ubuntu rootfs download error in the diagnostic bundle', async () => {
+    const { deps, calls } = createDependencies();
+    deps.installRootfs = async () => ({
+      ...readyInstall,
+      status: 'download_failed' as const,
+      error: 'HTTP 503: service unavailable',
+    });
+    deps.exportDiagnostics = async ({ component, status, output }) => {
+      calls.push(`exportDiagnostics:${component}:${status}:${output}`);
+      return {
+        location: 'app-private/runtime-diagnostics/ubuntu-download.zip',
+        error: null,
+      };
+    };
+
+    const result = await prepareAndStartLocalUbuntuServer(deps);
+    expect(result.status).toBe('failed');
+    expect(result.error).toBe('ubuntu_rootfs:download_failed; logs: app-private/runtime-diagnostics/ubuntu-download.zip');
+    expect(calls).toContain('exportDiagnostics:ubuntu_rootfs:download_failed:HTTP 503: service unavailable');
+  });
+
   test('stops before provisioning when the Chroot storage mount check fails', async () => {
     const { calls, deps } = createDependencies();
     deps.verifyChroot = async () => {
