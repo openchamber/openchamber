@@ -86,4 +86,29 @@ public class UbuntuRuntimeProvisionerTest {
             "/cache/node.tar.xz", "/cache/bun.zip", 0, 0, Arrays.asList(1015, 1028), Arrays.asList("1.1.1.1")
         );
     }
+
+    @Test
+    public void setsUbuntuGuestPathBeforeRunningAptAndNodeVerification() {
+        String script = UbuntuRuntimeProvisioner.buildProvisionScript(
+            "/data/adb/ksu/bin/busybox",
+            "/data/user/0/com.openchamber.app/files/local-linux/rootfs",
+            "/data/user/0/com.openchamber.app/files/openchamber-workspace",
+            "/storage/emulated/0",
+            "/data/user/0/com.openchamber.app/cache/node.tar.xz",
+            "/data/user/0/com.openchamber.app/cache/bun.zip",
+            10234,
+            10234,
+            Arrays.asList(1015, 1028),
+            Arrays.asList("192.0.2.53")
+        );
+        String guestPath = "export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+        int aptPosition = script.indexOf("apt-get update");
+        int setupPathPosition = script.indexOf(guestPath);
+        int verifyPathPosition = script.lastIndexOf(guestPath);
+        int nodeVerifyPosition = script.indexOf("resolvePackageBundledOpenCodeServerDir");
+
+        assertTrue(setupPathPosition >= 0 && setupPathPosition < aptPosition);
+        assertTrue(verifyPathPosition > aptPosition && verifyPathPosition < nodeVerifyPosition);
+    }
+
 }
