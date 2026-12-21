@@ -6,17 +6,9 @@ import android.os.StatFs;
 
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.Locale;
 
-import okhttp3.OkHttpClient;
-import okhttp3.Request;
-import okhttp3.Response;
-import okhttp3.ResponseBody;
 
 /** Downloads and installs the pinned Ubuntu Base ARM64 rootfs for the Root Chroot backend. */
 final class UbuntuRootfsInstaller {
@@ -29,7 +21,7 @@ final class UbuntuRootfsInstaller {
     static final String READY_MARKER = ".openchamber-rootfs-ready";
     static final long MAX_ARCHIVE_BYTES = 64L * 1024L * 1024L;
     static final long MINIMUM_FREE_BYTES = 256L * 1024L * 1024L;
-    private static final long INSTALL_TIMEOUT_MS = 5L * 60L * 1000L;
+    private static final long INSTALL_TIMEOUT_MS = 15L * 60L * 1000L;
 
     enum Status {
         READY,
@@ -50,17 +42,27 @@ final class UbuntuRootfsInstaller {
         final Status status;
         final String rootfsPath;
         final long downloadedBytes;
+        final String error;
 
         Result(Status status, String rootfsPath, long downloadedBytes) {
+            this(status, rootfsPath, downloadedBytes, null);
+        }
+
+        Result(Status status, String rootfsPath, long downloadedBytes, String error) {
             this.status = status;
             this.rootfsPath = rootfsPath;
             this.downloadedBytes = downloadedBytes;
+            this.error = error;
         }
     }
 
     private UbuntuRootfsInstaller() {}
 
     static Result install(Context context, String busyboxPath) {
+        return install(context, busyboxPath, null);
+    }
+
+    static Result install(Context context, String busyboxPath, RuntimeProgressListener progress) {
         if (!supportsArm64()) return new Result(Status.UNSUPPORTED_ABI, null, 0L);
         String suPath = RootRuntimeProbe.findSuExecutable();
         if (suPath == null) return new Result(Status.SU_UNAVAILABLE, null, 0L);
@@ -82,42 +84,58 @@ final class UbuntuRootfsInstaller {
             return new Result(Status.INSUFFICIENT_STORAGE, null, 0L);
         }
 
-        File partial = new File(context.getCacheDir(), ARCHIVE_NAME + ".part");
         File archive = new File(context.getCacheDir(), ARCHIVE_NAME);
+        File partial = new File(context.getCacheDir(), ARCHIVE_NAME + ".part");
         long downloadedBytes = 0L;
         try {
-            DownloadResult download = download(archive, partial);
-            if (!download.success) return new Result(Status.DOWNLOAD_FAILED, null, download.bytes);
-            downloadedBytes = download.bytes;
-            if (!SHA256.equals(sha256(archive))) {
-                archive.delete();
-                return new Result(Status.CHECKSUM_FAILED, null, downloadedBytes);
+            RuntimeArtifactDownloader.Result download = RuntimeArtifactDownloader.download(
+                ARCHIVE_URL, SHA256, archive, MAX_ARCHIVE_BYTES,
+                "download_ubuntu", "Ubuntu 24.04.5", progress
+            );
+            downloadedBytes = download.downloadedBytes;
+            if (!download.success) {
+                Status failureStatus = download.checksumFailure ? Status.CHECKSUM_FAILED : Status.DOWNLOAD_FAILED;
+                return new Result(failureStatus, null, downloadedBytes, download.error);
             }
 
+            reportProgress(progress, "extracting_ubuntu", "Ubuntu 24.04.5", archive.length(), archive.length(), 0L);
             CommandResult command = runAsRoot(
                 suPath,
                 buildInstallScript(busyboxPath, archive.getAbsolutePath(), rootfs.getAbsolutePath()),
                 INSTALL_TIMEOUT_MS
             );
             if (command.timedOut) {
-                return new Result(Status.TIMEOUT, null, downloadedBytes);
+                return new Result(Status.TIMEOUT, null, downloadedBytes, "Ubuntu rootfs extraction timed out");
             }
             if (command.exitCode == 77) {
-                return new Result(Status.ROOT_DENIED, null, downloadedBytes);
+                return new Result(Status.ROOT_DENIED, null, downloadedBytes, "Root permission was denied");
             }
             if (command.exitCode == 78) {
-                return new Result(Status.BUSYBOX_MISSING, null, downloadedBytes);
+                return new Result(Status.BUSYBOX_MISSING, null, downloadedBytes, "Verified BusyBox executable is unavailable");
             }
             if (command.exitCode != 0 || !isReady(rootfs)) {
-                return new Result(Status.INSTALL_FAILED, null, downloadedBytes);
+                return new Result(Status.INSTALL_FAILED, null, downloadedBytes,
+                    "Ubuntu rootfs extraction failed (exit " + command.exitCode + ")");
             }
-            return new Result(Status.READY, rootfs.getAbsolutePath(), downloadedBytes);
-        } catch (IOException | NoSuchAlgorithmException | RuntimeException error) {
-            return new Result(Status.DOWNLOAD_FAILED, null, downloadedBytes);
-        } finally {
             partial.delete();
             archive.delete();
+            reportProgress(progress, "ubuntu_ready", "Ubuntu 24.04.5", 1L, 1L, 0L);
+            return new Result(Status.READY, rootfs.getAbsolutePath(), downloadedBytes);
+        } catch (IOException | RuntimeException error) {
+            return new Result(Status.DOWNLOAD_FAILED, null, downloadedBytes,
+                error.getClass().getSimpleName() + ": " + error.getMessage());
         }
+    }
+
+    private static void reportProgress(
+        RuntimeProgressListener progress,
+        String phase,
+        String artifact,
+        long downloadedBytes,
+        long totalBytes,
+        long bytesPerSecond
+    ) {
+        if (progress != null) progress.onProgress(phase, artifact, downloadedBytes, totalBytes, bytesPerSecond);
     }
 
     static File rootfsDirectory(Context context) {
@@ -201,68 +219,6 @@ final class UbuntuRootfsInstaller {
         return bb + " unshare -m --propagation private " + bb + " ash -c " + shellQuote(inner);
     }
 
-    private static DownloadResult download(File archive, File partial) throws IOException {
-        partial.delete();
-        OkHttpClient client = new OkHttpClient.Builder()
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(90, java.util.concurrent.TimeUnit.SECONDS)
-            .callTimeout(5, java.util.concurrent.TimeUnit.MINUTES)
-            .build();
-        Request request = new Request.Builder()
-            .url(ARCHIVE_URL)
-            .header("User-Agent", "OpenChamber-Android/LocalLinuxRuntime")
-            .build();
-        try (Response response = client.newCall(request).execute()) {
-            if (!response.isSuccessful()) return new DownloadResult(false, 0L);
-            ResponseBody body = response.body();
-            if (body == null) return new DownloadResult(false, 0L);
-            long declaredLength = body.contentLength();
-            if (declaredLength > MAX_ARCHIVE_BYTES) return new DownloadResult(false, 0L);
-
-            long total = 0L;
-            byte[] buffer = new byte[64 * 1024];
-            try (InputStream input = body.byteStream(); FileOutputStream output = new FileOutputStream(partial)) {
-                int count;
-                while ((count = input.read(buffer)) >= 0) {
-                    if (count == 0) continue;
-                    total += count;
-                    if (total > MAX_ARCHIVE_BYTES) {
-                        output.close();
-                        partial.delete();
-                        return new DownloadResult(false, total);
-                    }
-                    output.write(buffer, 0, count);
-                }
-                output.getFD().sync();
-            }
-            if (declaredLength >= 0 && total != declaredLength) {
-                partial.delete();
-                return new DownloadResult(false, total);
-            }
-            if (archive.exists() && !archive.delete()) return new DownloadResult(false, total);
-            if (!partial.renameTo(archive)) return new DownloadResult(false, total);
-            return new DownloadResult(true, total);
-        }
-    }
-
-    private static String sha256(File file) throws IOException, NoSuchAlgorithmException {
-        MessageDigest digest = MessageDigest.getInstance("SHA-256");
-        byte[] buffer = new byte[64 * 1024];
-        try (InputStream input = new FileInputStream(file)) {
-            int count;
-            while ((count = input.read(buffer)) >= 0) {
-                if (count > 0) digest.update(buffer, 0, count);
-            }
-        }
-        StringBuilder hex = new StringBuilder(64);
-        for (byte value : digest.digest()) {
-            hex.append(String.format(Locale.ROOT, "%02x", value & 0xff));
-        }
-        return hex.toString();
-    }
-
     private static CommandResult runAsRoot(String suPath, String command, long timeoutMs) {
         Process process = null;
         Thread reader = null;
@@ -337,12 +293,6 @@ final class UbuntuRootfsInstaller {
 
     private static String shellQuote(String value) {
         return "'" + value.replace("'", "'\\''") + "'";
-    }
-
-    private static final class DownloadResult {
-        final boolean success;
-        final long bytes;
-        DownloadResult(boolean success, long bytes) { this.success = success; this.bytes = bytes; }
     }
 
     private static final class CommandResult {
