@@ -67,7 +67,7 @@ const ShellElapsed: React.FC<{ startedAt: number }> = ({ startedAt }) => {
   );
 };
 
-const STOP_BUTTON_CLASS = 'shrink-0 text-status-error/80 hover:bg-transparent hover:text-status-error';
+const STOP_BUTTON_CLASS = 'typography-meta shrink-0 text-status-error/80 hover:bg-transparent hover:text-status-error';
 
 const useStopShells = (rootSessionId: string, rootDirectory: string | undefined) => {
   const { t } = useI18n();
@@ -138,7 +138,7 @@ const ShellRow: React.FC<{
               aria-expanded={expanded}
               aria-controls={expanded ? outputId : undefined}
               className={cn(
-                'min-w-0 flex-1 shrink justify-start gap-2 px-0 font-normal normal-case text-muted-foreground hover:!bg-transparent hover:text-foreground has-[>svg]:px-0',
+                'typography-meta min-w-0 flex-1 shrink justify-start gap-2 px-0 font-normal normal-case text-muted-foreground hover:!bg-transparent hover:text-foreground has-[>svg]:px-0',
                 wrapsTitle && 'h-auto min-h-8 whitespace-normal',
               )}
             >
@@ -148,7 +148,7 @@ const ShellRow: React.FC<{
                   title={title}
                   command={shell.command}
                   open={expanded}
-                  className="flex-1 typography-ui-label"
+                  className="flex-1 typography-meta"
                   titleClassName="text-foreground"
                   commandClassName="font-mono typography-code text-muted-foreground"
                 />
@@ -225,7 +225,7 @@ const ImageRow: React.FC<{ job: RunningImageJob; fromSubagent: boolean }> = ({ j
   return (
     <div className="flex oc-composer-row items-center gap-2 ps-3 pe-3">
       <Icon name="image" className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="shrink-0 typography-ui-label text-foreground">{t('chat.backgroundImages.generating')}</span>
+      <span className="shrink-0 typography-meta text-foreground">{t('chat.backgroundImages.generating')}</span>
       <Tooltip delayDuration={COMMAND_TOOLTIP_DELAY_MS}>
         <TooltipTrigger asChild>
           <span className="min-w-0 flex-1 truncate font-mono typography-code text-muted-foreground">
@@ -309,7 +309,7 @@ export const BackgroundShellsStrip: React.FC<BackgroundShellsStripProps> = React
               onMouseDown={(event) => event.preventDefault()}
               aria-expanded={expanded}
               aria-controls={expanded ? listId : undefined}
-              className="min-w-0 flex-1 shrink justify-start gap-2 px-0 text-sm font-normal normal-case text-muted-foreground hover:!bg-transparent hover:text-foreground has-[>svg]:px-0"
+              className="min-w-0 flex-1 shrink justify-start gap-2 px-0 typography-meta font-normal normal-case text-muted-foreground hover:!bg-transparent hover:text-foreground has-[>svg]:px-0"
             >
               <Icon name={shells.length === 0 ? 'image' : 'terminal-box'} className="size-3.5 shrink-0" aria-hidden="true" />
               <span className="min-w-0 flex-1 truncate text-start">

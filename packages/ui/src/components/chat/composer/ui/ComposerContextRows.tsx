@@ -237,7 +237,7 @@ const DraftRow: React.FC<{
         const hasComment = view.comment.trim().length > 0;
         return (
             <div
-                className="group/row flex h-7 min-w-0 cursor-pointer items-center gap-2 rounded-lg px-1.5 text-sm hover:bg-interactive-hover pointer-coarse:h-9"
+                className="group/row flex h-7 min-w-0 cursor-pointer items-center gap-2 rounded-lg px-1.5 typography-meta hover:bg-interactive-hover pointer-coarse:h-9"
                 role="button"
                 tabIndex={0}
                 aria-expanded={false}
@@ -351,7 +351,7 @@ const DraftRow: React.FC<{
                     className={cn(
                         'mx-1.5 mt-1 max-h-60 overflow-y-auto whitespace-pre-wrap break-words text-muted-foreground',
                         QUOTE_BAR_CLASS,
-                        view.mono ? 'font-mono text-xs leading-5' : 'text-sm',
+                        view.mono ? 'font-mono text-xs leading-5' : 'typography-meta',
                         onRevealQuote && 'cursor-pointer hover:text-foreground',
                     )}
                     onPointerDown={keepEditorFocus}
@@ -402,11 +402,11 @@ const DraftRow: React.FC<{
                         imagePaste={imagePaste}
                         placeholder={t('chat.textSelection.comment.placeholder')}
                         aria-label={view.title}
-                        className="text-sm leading-5 text-foreground"
+                        className="typography-meta leading-5 text-foreground"
                     />
                 </div>
             ) : view.comment.trim() ? (
-                <div dir="auto" className="mx-1.5 mt-1.5 whitespace-pre-wrap break-words text-sm text-foreground">
+                <div dir="auto" className="mx-1.5 mt-1.5 whitespace-pre-wrap break-words typography-meta text-foreground">
                     {withAttachmentChips(view.comment, attachmentFilenames, `row-${draft.id}`)}
                 </div>
             ) : null}

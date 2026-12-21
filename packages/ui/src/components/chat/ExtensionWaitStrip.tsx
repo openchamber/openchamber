@@ -11,7 +11,7 @@ import { timerMinutesLeft, waitOrigin, waitSubject } from './waitPresentation';
 
 const NO_WAITS: readonly ExtensionWait[] = [];
 
-const STOP_BUTTON_CLASS = 'shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground';
+const STOP_BUTTON_CLASS = 'typography-meta shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground';
 
 const isRunningTimer = (wait: ExtensionWait | undefined) => wait?.source === 'timer' && wait.status === 'waiting';
 
@@ -20,7 +20,7 @@ const WaitText = ({ wait, now, more = 0 }: { wait: ExtensionWait; now: number; m
   const origin = waitOrigin(wait);
   const minutesLeft = wait.status === 'waiting' ? timerMinutesLeft(wait, now) : undefined;
   return (
-    <span className="min-w-0 flex-1 truncate text-start text-sm text-foreground" title={[waitSubject(wait, t), origin].filter(Boolean).join(' · ')}>
+    <span className="min-w-0 flex-1 truncate text-start typography-meta text-foreground" title={[waitSubject(wait, t), origin].filter(Boolean).join(' · ')}>
       {t('chat.extensionWait.title', { title: waitSubject(wait, t) })}
       {origin ? <span className="text-muted-foreground"> · {origin}</span> : null}
       {minutesLeft !== undefined ? <span className="text-muted-foreground"> · {t('chat.waits.remaining', { minutes: minutesLeft })}</span> : null}
@@ -104,7 +104,7 @@ export const ExtensionWaitStrip = memo(({ sessionId }: { sessionId: string | nul
             onMouseDown={(event) => event.preventDefault()}
             aria-expanded={expanded}
             aria-controls={expanded ? listId : undefined}
-            className="min-w-0 flex-1 shrink justify-start gap-2 px-0 font-normal normal-case text-muted-foreground hover:!bg-transparent hover:text-foreground has-[>svg]:px-0"
+            className="typography-meta min-w-0 flex-1 shrink justify-start gap-2 px-0 font-normal normal-case text-muted-foreground hover:!bg-transparent hover:text-foreground has-[>svg]:px-0"
           >
             <Icon name="timer" className="size-3.5 shrink-0" aria-hidden="true" />
             <WaitText wait={shown} now={now} more={others.length} />
