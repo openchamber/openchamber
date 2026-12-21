@@ -18,4 +18,10 @@ public class LocalServerLifecyclePolicyTest {
         assertTrue(LocalServerLifecyclePolicy.shouldStartServer("preparing"));
         assertTrue(LocalServerLifecyclePolicy.shouldStartServer("starting"));
     }
+
+    @Test
+    public void refusesToLaunchWhenStopWasRequestedBeforeProcessCreation() {
+        assertFalse(LocalServerLifecyclePolicy.shouldLaunchProcess(true));
+        assertTrue(LocalServerLifecyclePolicy.shouldLaunchProcess(false));
+    }
 }
