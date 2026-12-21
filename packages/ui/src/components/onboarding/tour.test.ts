@@ -1,5 +1,14 @@
 import { expect, test } from 'bun:test';
-import { canReplayTour, tourSteps } from './tour';
+import { canReplayTour, tourSteps, visibleTourStep } from './tour';
+
+test('the model step opens in one frame from either direction once its catalog settles', () => {
+  for (const from of ['welcome', 'leads', 'devices'] as const) {
+    const selection = { from, target: 'models' } as const;
+    expect(visibleTourStep(selection, true)).toBe(from);
+    expect(visibleTourStep(selection, false)).toBe('models');
+  }
+  expect(visibleTourStep({ from: 'leads', target: 'pages' }, true)).toBe('pages');
+});
 
 test('About offers replay only in the main window with a known policy', () => {
   const main = { known: true, native: false, hostedMobile: false, vscode: false, detached: false };

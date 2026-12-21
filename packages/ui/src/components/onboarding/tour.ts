@@ -13,6 +13,10 @@ export function canReplayTour(context: {
 
 export type TourStep = 'welcome' | 'models' | 'leads' | 'pages' | 'devices' | 'project';
 
+export function visibleTourStep(selection: { from: TourStep; target: TourStep }, catalogPending: boolean) {
+  return catalogPending && selection.target === 'models' ? selection.from : selection.target;
+}
+
 export function tourSteps(enterprise: boolean, phone: boolean, machines: boolean): TourStep[] {
   const steps: TourStep[] = ['welcome'];
   if (!enterprise) steps.push('models');

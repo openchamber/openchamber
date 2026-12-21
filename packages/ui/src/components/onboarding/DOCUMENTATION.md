@@ -20,8 +20,10 @@ the restart call.
   This flag never skips the host chooser, recovery or project trust prompts.
 - The tour uses the same language save path as Appearance. Provider setup opens
   Settings and closing it returns to the same step. The project action opens the
-  existing directory dialog. Only the first illustration comes from the site;
-  the examples use local UI text and icons, with no live external accounts.
+  existing directory dialog. The examples are local WebP captures of the site
+  demos. The navigation, Pages tabs and Machines overlay follow the UI locale.
+  The public tour reads the integration catalog on the welcome screen so the
+  Claude Agent instructions appear with the rest of the model screen.
 - Enterprise mode removes provider setup and the integrations catalog. Pairing
   and remote computers have independent permissions, including outside enterprise
   mode. Each controls both its copy and its illustration.

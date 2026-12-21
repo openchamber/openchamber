@@ -1,17 +1,20 @@
 .tour {
   container-type: inline-size;
-  background-image: radial-gradient(ellipse at center, var(--surface-elevated), transparent 75%);
+  background-image: radial-gradient(ellipse at 74% 47%, var(--surface-elevated), transparent 68%);
 }
 .tour-body {
   display: grid;
   position: relative;
-  grid-template-columns: 42fr 52fr;
-  gap: 6%;
+  grid-template-columns: 39fr 57fr;
+  gap: 4%;
   align-items: safe center;
-  padding: 1.5rem 6%;
+  padding: 1.5rem 0;
+  padding-inline-start: 5.5%;
+  overflow-x: clip;
 }
 .tour-copy { z-index: 1; min-width: 0; font-size: 1rem; line-height: 1.55; overflow-wrap: anywhere; }
 .tour .tour-title { font-size: clamp(1.75rem, 4.4cqw, 2.75rem); line-height: 1.07; letter-spacing: -.035em; text-wrap: balance; }
+.tour-body:has(.tour-art) .tour-title { font-size: clamp(1.9rem, 5.35cqw, 3.25rem); }
 .tour-art {
   position: absolute;
   inset: 0;
@@ -23,32 +26,52 @@
 }
 .dark .tour-art { background-image: url('./chamber-light.webp'); mix-blend-mode: screen; }
 .tour-art:dir(rtl) { transform: scaleX(-1); }
+.tour-preview { grid-template-columns: minmax(0, 1fr); }
+.tour-shot, .tour-phone {
+  display: block;
+  width: 100%;
+  border-radius: .8rem;
+  box-shadow: 0 0 0 1px var(--border), 0 12px 34px rgb(0 0 0 / 24%);
+}
+.tour-models { width: min(78%, 385px); aspect-ratio: 608 / 546; }
+.tour-leads { width: 100%; aspect-ratio: 1596 / 892; }
+.tour-project { width: 96%; aspect-ratio: 1292 / 756; justify-self: end; border-start-end-radius: 0; border-end-end-radius: 0; }
+.tour-pages { width: 91%; }
 .tour-devices {
+  container-type: inline-size;
   display: grid;
-  width: min(100%, 396px);
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto 1fr auto;
-  align-items: center;
-  justify-items: center;
+  width: min(86%, 388px);
+  place-items: center;
 }
-.tour-phone {
-  grid-area: 1 / 1 / 4;
-  display: grid;
-  grid-template-rows: subgrid;
-  align-self: stretch;
-  width: min(100%, 206px);
-  min-height: 390px;
-  border: 4px solid var(--border);
-  border-radius: 1.9rem;
-  overflow-wrap: anywhere;
-}
-.tour-machines { grid-area: 2 / 1; width: min(100%, 285px); }
+.tour-phone, .tour-machines { grid-area: 1 / 1; }
+.tour-phone { width: 52.08%; border-radius: 8cqw; }
+.tour-machines { width: 80%; border-radius: 4cqw; padding: 4cqw 4cqw 2cqw; font-size: 4.2cqw; }
+.tour-machines strong { margin-bottom: 2cqw; }
+.tour-machine { display: flex; gap: 1.7cqw; align-items: center; min-height: 11cqw; font-size: 4cqw; font-weight: 500; }
+.tour-machine svg { width: 5cqw; height: 5cqw; }
+.tour-machine bdi { white-space: nowrap; }
+.tour-machine span { width: 1.8cqw; height: 1.8cqw; }
+.tour-machine small { font-weight: 400; font-size: 3.45cqw; }
 .tour-devices[data-paired=true] .tour-phone { justify-self: end; }
-.tour-devices[data-paired=true] .tour-machines { z-index: 1; justify-self: start; }
+.tour-devices[data-paired=true] .tour-machines { z-index: 1; width: 74%; justify-self: start; align-self: end; margin-bottom: 12.6%; }
+@media (prefers-reduced-motion: no-preference) {
+  .tour-body {
+    transition: opacity var(--oc-motion-popup-duration) var(--oc-motion-popup-easing),
+      transform var(--oc-motion-popup-duration) var(--oc-motion-popup-easing);
+    @starting-style { opacity: 0; transform: translateY(6px); }
+  }
+  .tour-progress span {
+    transition: width var(--oc-motion-layout-duration) var(--oc-motion-layout-easing),
+      background-color var(--oc-motion-popup-duration) ease-out;
+  }
+}
 @container (max-width: 690px) {
-  .tour-body { grid-template-columns: 1fr; gap: 1.5rem; align-content: safe center; }
+  .tour-body { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; padding-inline: 6%; align-content: safe center; }
+  .tour-project, .tour-pages { width: 100%; border-radius: .8rem; }
+  .tour-models { width: min(100%, 290px); }
   .tour-art { grid-row: 1; position: relative; height: 160px; background-position: center; background-size: cover; mask-image: linear-gradient(transparent, black 15%, black 80%, transparent); }
-  .tour-devices { max-width: 320px; }
+  .tour-devices { width: min(100%, 325px); }
 }
 @container (max-width: 435px) {
   .tour > .grid { grid-template-columns: auto 1fr; }
