@@ -38,6 +38,14 @@ public class AndroidAppIdentityTest {
     }
 
     @Test
+    public void excludesTheRootGroupFromSupplementaryGroups() {
+        assertEquals(
+            Arrays.asList(1015, 1028),
+            AndroidAppIdentity.parseSupplementaryGroups("Groups:\t0 1015 1028\n")
+        );
+    }
+
+    @Test
     public void handlesAnAppWithNoSupplementaryGroups() {
         assertEquals(
             Collections.emptyList(),
@@ -49,7 +57,7 @@ public class AndroidAppIdentityTest {
     public void ignoresDuplicateGroupsAndKeepsOnlyValidNumericIds() {
         assertEquals(
             Arrays.asList(1015, 1028),
-            AndroidAppIdentity.parseSupplementaryGroups("Groups:\t1015 1015 1028 -1 invalid 999999999999\n")
+            AndroidAppIdentity.parseSupplementaryGroups("Groups:\t0 1015 1015 1028 -1 invalid 999999999999\n")
         );
     }
 
