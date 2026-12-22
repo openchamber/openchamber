@@ -13,7 +13,7 @@ import {
 } from './settings-files.js';
 
 const MANAGED_PLUGIN_SETTING = /^agent[A-Z]\w*ToolEnabled$/;
-const MANAGED_PLUGIN_SETTINGS_KEYS = new Set(['fallbackModel', 'accountSwitchProviders', 'titleModelOverride', 'titleModelVariant']);
+const MANAGED_PLUGIN_SETTINGS_KEYS = new Set(['fallbackModel', 'accountSwitchProviders', 'titleModelOverride', 'titleModelVariant', 'locale']);
 
 export interface SettingsChangeHandlers {
   onManagedPluginSettingsChanged?: (settings: SettingsDocument) => void;

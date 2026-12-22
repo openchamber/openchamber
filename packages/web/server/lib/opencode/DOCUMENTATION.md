@@ -1976,9 +1976,14 @@ own lifecycle and does not call the web server's service replacement code.
 
 OpenCode's shell tool has no field for what a command does, so this always-on
 plugin adds an optional `description` to its input and asks the model for it in
-the user's language. The text travels in the saved tool call; the UI shows it on
-shell rows and in the background commands strip.
+the configured UI language (falling back to the user's message language when
+`locale` is absent or unrecognized). The text travels in the saved tool call;
+the UI shows it on shell rows and in the background commands strip.
 
+- For recognized non-English UI locales, the instruction names the target
+  language directly and supplies a matching example for that locale instead of
+  an English one, because a soft hint to match the user's message gets
+  overridden when the model reasons in English.
 - The plugin extends the tool's own Effect schema through `mapFields`, reusing
   the optional string of `workdir`: a plugin folder has no dependencies to build
   a schema with. `execute` stays untouched, because OpenCode replaces the tool's

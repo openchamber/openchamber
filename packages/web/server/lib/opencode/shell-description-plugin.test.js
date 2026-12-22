@@ -6,6 +6,7 @@ import { Schema } from 'effect';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { materializeShellDescriptionPlugin } from './shell-description-plugin.js';
+import { __testing as walkthroughLanguages } from '../walkthrough/languages.js';
 
 const temporaryDirectories = [];
 
@@ -25,11 +26,11 @@ const shellTool = () => ({
   execute: () => {},
 });
 
-const loadPlugin = async () => {
+const loadPlugin = async (options = {}) => {
   const instanceDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-shell-description-'));
   temporaryDirectories.push(instanceDir);
-  const directory = await materializeShellDescriptionPlugin({ fsPromises: fs, path, instanceDir });
-  const { default: plugin } = await import(pathToFileURL(path.join(directory, 'index.js')).href);
+  const directory = await materializeShellDescriptionPlugin({ fsPromises: fs, path, instanceDir, ...options });
+  const { default: plugin } = await import(`${pathToFileURL(path.join(directory, 'index.js')).href}?t=${Math.random()}`);
   const transforms = [];
   const hooks = new Map();
   await plugin.setup({
@@ -76,6 +77,42 @@ describe('shell description plugin', () => {
     expect(await request('other-free', 'other')).toEqual(extended);
     const foreign = { properties: { description: { type: 'string', description: 'Native field' } } };
     expect(await request('big-pickle', 'opencode', structuredClone(foreign))).toEqual(foreign);
+  });
+
+  it('names the configured UI language directly with a matching example and still strips it for free Zen turns', async () => {
+    const zh = await loadPlugin({ locale: 'zh-CN' });
+    const zhTool = shellTool();
+    const original = Schema.toJsonSchemaDocument(zhTool.input).schema;
+    zh.transform(zhTool);
+    const zhExtended = Schema.toJsonSchemaDocument(zhTool.input).schema;
+    const zhDescription = zhExtended.properties.description.description;
+    expect(zhDescription).toContain('MUST be written in Simplified Chinese');
+    expect(zhDescription).toContain('Example: "运行 web 包的测试".');
+    expect(zhDescription).not.toContain('Run the web package tests');
+
+    const input = structuredClone(zhExtended);
+    await zh.context({ model: { providerID: 'opencode', id: 'big-pickle' }, tools: { shell: { input } } });
+    expect(input).toEqual(original);
+
+    for (const [locale, name] of Object.entries(walkthroughLanguages.LANGUAGE_NAMES)) {
+      if (locale === 'en') continue;
+      const loaded = await loadPlugin({ locale });
+      const tool = shellTool();
+      loaded.transform(tool);
+      const description = Schema.toJsonSchemaDocument(tool.input).schema.properties.description.description;
+      expect(description).toContain(`MUST be written in ${name}`);
+      expect(description).not.toContain('Run the web package tests');
+    }
+
+    const en = await loadPlugin({ locale: 'en' });
+    const enTool = shellTool();
+    en.transform(enTool);
+    expect(Schema.toJsonSchemaDocument(enTool.input).schema.properties.description.description).toContain('Write it in English.');
+
+    const unknown = await loadPlugin({ locale: 'xx' });
+    const unknownTool = shellTool();
+    unknown.transform(unknownTool);
+    expect(Schema.toJsonSchemaDocument(unknownTool.input).schema.properties.description.description).toContain('language the user writes in');
   });
 
   it('offers the model one more optional field and leaves the others as they were', async () => {

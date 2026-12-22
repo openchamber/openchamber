@@ -22,6 +22,7 @@ import type { createAgentToolRuntime } from '../agent-tool/runtime.js';
 import type { LimitFailoverConfigurationInput } from '../limit-failover/policy.js';
 
 export interface ManagedConfigSettings extends LimitFailoverConfigurationInput, TitleModelSettings {
+  locale?: unknown;
   agentControlToolEnabled?: unknown;
   agentScheduleToolEnabled?: unknown;
   agentWebToolEnabled?: unknown;
@@ -175,7 +176,12 @@ export const createManagedConfigRuntime = ({
     directories.push(await materializePermissionHookPlugin({ fsPromises, path, instanceDir: targetDir, limitFiles: permissionLimitFiles }));
     directories.push(await materializeSessionTitlePlugin({ fsPromises, path, instanceDir: targetDir }));
     directories.push(await materializeAgentShellPlugin({ fsPromises, path, instanceDir: targetDir }));
-    directories.push(await materializeShellDescriptionPlugin({ fsPromises, path, instanceDir: targetDir }));
+    directories.push(await materializeShellDescriptionPlugin({
+      fsPromises,
+      path,
+      instanceDir: targetDir,
+      locale: isString(settings?.locale) ? settings.locale : undefined,
+    }));
     const disabled = [
       ...DISABLED_BUILTIN_PLUGINS,
       ...(includeImage ? [BUILTIN_IMAGE_PLUGIN] : []),
