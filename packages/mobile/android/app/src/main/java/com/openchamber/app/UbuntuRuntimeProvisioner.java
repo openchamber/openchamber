@@ -729,11 +729,15 @@ final class UbuntuRuntimeProvisioner {
         }
     }
 
-    private static boolean waitForExit(Process process, long timeoutMs) throws InterruptedException {
+    private static boolean waitForExit(Process process, long timeoutMs) {
         long deadline = System.nanoTime() + timeoutMs * 1_000_000L;
-        while (System.nanoTime() < deadline) {
-            if (!isRunning(process)) return true;
-            Thread.sleep(25L);
+        while (isRunning(process) && System.nanoTime() < deadline) {
+            try {
+                Thread.sleep(25L);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
         }
         return !isRunning(process);
     }
