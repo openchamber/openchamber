@@ -525,6 +525,7 @@ readiness answer; the payload carries `{ version, pid, urls, paths }` and no
 
 `opencodeCliSettings.ts` owns the extension host's CLI setting and policy
 lookup for both private and shared launches.
+Policy and configured CLI paths expand `~`, `~/` and `~\` on the extension host before the directory check. A missing policy target stops discovery even when another CLI is on `PATH`.
 `sharedOpenCodeService.ts` uses OpenCode's registration path and authentication.
 It checks the registered URL is loopback before making any request with the
 service password, and checks the responding PID matches the registration.

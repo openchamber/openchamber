@@ -1,4 +1,4 @@
-import { canUseElectronDesktopIPC, invokeDesktop } from '@/lib/desktop';
+import { canUseElectronDesktopIPC, invokeDesktop, isVSCodeRuntime } from '@/lib/desktop';
 import { getRuntimeUrlResolver } from '@/lib/runtime-url';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { getRuntimeKey } from '@/lib/runtime-switch';
@@ -215,7 +215,7 @@ const formatOpenCodeLoad = (load: OpenCodeLoad | null): string => {
 };
 
 const formatEnvironment = (health: DiagnosticHealthSample | null, openCodeVersion: string | undefined): string[] => [
-  `OpenChamber: ${appVersion()} (${canUseElectronDesktopIPC() ? 'desktop' : 'web'})`,
+  `OpenChamber: ${appVersion()} (${isVSCodeRuntime() ? 'VS Code' : canUseElectronDesktopIPC() ? 'desktop' : 'web'})`,
   `Platform: ${navigator.userAgent}`,
   `OpenCode: ${openCodeVersion ?? 'unknown'}${health ? `, binary source=${health.binarySource}, wrapper=${health.wrapper}` : ''}`,
   `Last OpenCode start error: ${health ? health.lastError ?? 'none' : 'unknown'}`,
@@ -230,7 +230,8 @@ const formatLog = (at: number, health: DiagnosticHealthSample | null, openCodeVe
 
 const runtimeChanged = () => `OpenChamber diagnostic timeline\nGenerated: ${new Date().toISOString()}\n${formatEnvironment(null, undefined).slice(0, 2).join('\n')}\n\nSources:\n- Export interrupted: the active runtime changed while it was collected; export again\n\nEvents (0):\n`;
 
-const buildRemoteDiagnosticLog = async (): Promise<string> => {
+const buildProbeOnlyDiagnosticLog = async (): Promise<string> => {
+  const vscode = isVSCodeRuntime();
   const scope = getRuntimeKey();
   const events: DiagnosticEvent[] = [];
   const [health, probes] = await Promise.all([
@@ -238,7 +239,10 @@ const buildRemoteDiagnosticLog = async (): Promise<string> => {
     probeOpenCode(),
   ]);
   if (getRuntimeKey() !== scope) return runtimeChanged();
-  const coverage = [
+  const coverage = vscode ? [
+    'Active runtime: VS Code extension host; only its connection status and the OpenCode API probes were read',
+    'VS Code output and local logs: not read',
+  ] : [
     'Active runtime: remote; only its health and the OpenCode API probes were read',
     'Local log files, server journal and SSH manager: skipped on a remote runtime',
     'UI/renderer buffer, turn errors and rejected sends: skipped on a remote runtime',
@@ -246,12 +250,12 @@ const buildRemoteDiagnosticLog = async (): Promise<string> => {
     'OpenCode log files and output: not read; the startup screen shows the last start error in full',
   ];
   const at = Date.now();
-  return formatLog(at, health, probes.find((probe) => probe.version)?.version, 'not read on a remote runtime', coverage,
+  return formatLog(at, health, probes.find((probe) => probe.version)?.version, vscode ? 'unavailable in VS Code' : 'not read on a remote runtime', coverage,
     mergeDiagnosticEvents(events, probes.map((probe) => probe.event)));
 };
 
 export async function buildDiagnosticLog(): Promise<string> {
-  if (!isLocalDiagnosticRuntime()) return buildRemoteDiagnosticLog();
+  if (!isLocalDiagnosticRuntime()) return buildProbeOnlyDiagnosticLog();
   const scope = getRuntimeKey();
   recordDiagnosticEvent({ at: Date.now(), source: 'ui', action: 'diagnostic export requested' });
   const [health, probes, load] = await Promise.all([sampleServerHealth(), probeOpenCode(), readOpenCodeLoad()]);
