@@ -41,6 +41,7 @@ final class RootCommandProcessGroup {
             "BOOT_ID=\"$(\"$BB\" cat /proc/sys/kernel/random/boot_id)\"",
             "[ -n \"$START_TICKS\" ] && [ -n \"$BOOT_ID\" ]",
             "printf '%s %s %s\\n' \"$$\" \"$START_TICKS\" \"$BOOT_ID\" > \"$PID_FILE\"",
+            "\"$BB\" chmod 0644 \"$PID_FILE\"",
             "exec " + command
         );
         return busybox + " setsid " + busybox + " ash -c "

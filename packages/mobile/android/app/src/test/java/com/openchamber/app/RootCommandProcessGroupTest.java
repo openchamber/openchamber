@@ -37,6 +37,8 @@ public class RootCommandProcessGroupTest {
         String escapedPrintf = "printf '%s %s %s\\n'".replace("'", "'\\''");
         assertTrue(command.contains(escapedPrintf));
         assertTrue(command.indexOf(escapedPrintf) < command.indexOf("exec /data/adb"));
+        assertTrue(command.contains("chmod 0644"));
+        assertTrue(command.indexOf("chmod 0644") < command.indexOf("exec /data/adb"));
     }
 
     @Test

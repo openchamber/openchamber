@@ -89,7 +89,7 @@ final class LocalServerProcessGroupCommandBuilder {
             "  \"$BB\" sleep 1",
             "  kill -KILL -- -\"$PGID\" 2>/dev/null || true",
             "fi",
-            "if kill -0 -- -\"$PGID\" 2>/dev/null; then exit 1; fi",
+            "if kill -0 -- -\"$PGID\" 2>/dev/null; then exit 1; fi"
         );
         script = script.replace("BUSYBOX_PLACEHOLDER", busybox).replace("PGID_PLACEHOLDER", processGroup);
         return busybox + " ash -c " + LinuxChrootCommandBuilder.shellQuote(script);
