@@ -16,6 +16,32 @@ Wähle die App, die zu deiner Arbeitsweise passt:
 
 Lade die neueste Version von der [Download-Seite](https://openchamber.dev/download/) oder von [GitHub Releases](https://github.com/openchamber/openchamber/releases/latest) herunter und öffne sie. Für Linux gibt es `.deb`, `.rpm` und AppImage.
 
+Installiere unter Debian das `.deb`-Paket und unter Fedora das `.rpm`-Paket. Beide funktionieren ohne FUSE.
+
+Wenn das AppImage `error loading libfuse.so.2` meldet oder FUSE fehlt, kannst du das AppImage ohne FUSE entpacken. Lege es in einen neuen Ordner in deinem Home-Verzeichnis, etwa `~/Apps/OpenChamber`. Führe dort diese Befehle aus und ersetze `OpenChamber.AppImage` durch den Namen deiner Datei:
+
+```bash
+chmod +x "./OpenChamber.AppImage"
+"./OpenChamber.AppImage" --appimage-extract
+"./squashfs-root/AppRun"
+```
+
+Behalte den gesamten Ordner `squashfs-root`. Starte OpenChamber jedes Mal über die darin enthaltene Datei `AppRun`. Du musst das AppImage nur einmal pro Version entpacken.
+
+Die entpackte App legt keinen Menüeintrag an. Speichere dafür den folgenden Inhalt als `openchamber.desktop` in `~/.local/share/applications/` (oder in `$XDG_DATA_HOME/applications/`, falls du die Variable gesetzt hast). Lege das Verzeichnis bei Bedarf an. Ersetze `/home/you/Apps/OpenChamber` durch den vollständigen Pfad zu deinem Ordner. Entferne andere Menüeinträge, die noch die AppImage-Datei starten.
+
+```ini
+[Desktop Entry]
+Type=Application
+Name=OpenChamber
+Exec="/home/you/Apps/OpenChamber/squashfs-root/AppRun"
+Icon=/home/you/Apps/OpenChamber/squashfs-root/usr/share/icons/hicolor/512x512/apps/openchamber.png
+StartupWMClass=openchamber
+Terminal=false
+```
+
+Aus einem entpackten Ordner sind keine Updates in der App möglich. Wähle zum Aktualisieren **Beenden und Server stoppen**, falls der Menüpunkt verfügbar ist. Beende andernfalls OpenChamber. Entpacke das neue AppImage in einen neuen Ordner und öffne dessen `AppRun`. Wenn du einen Menüeintrag angelegt hast, passe `Exec` und `Icon` an den neuen Ordner an. Wenn du zu `.deb` oder `.rpm` wechselst, entferne den selbst angelegten Menüeintrag, damit der Eintrag des Pakets angezeigt wird.
+
 Unter macOS kannst du es mit Homebrew installieren, unter Windows mit winget:
 
 ```bash
@@ -29,14 +55,14 @@ Die Desktop-App bringt eine eigene Kopie von [OpenCode](https://opencode.ai) mit
 
 ### Nach dem Beenden
 
-Unter macOS, Windows und in den Linux-Builds `.deb` und `.rpm` läuft der Server als eigener Prozess. Wenn du die App beendest, arbeitet er weiter: Agenten, Zeitpläne, Terminals und Fernzugriff laufen weiter, und die App öffnet sich beim nächsten Mal sofort.
+Unter macOS, Windows und in den Linux-Builds `.deb` und `.rpm` läuft der Server als eigener Prozess. Das gilt auch, wenn du `AppRun` aus einem entpackten Ordner startest. Wenn du die App beendest, arbeitet der Server weiter: Agenten, Zeitpläne, Terminals und Fernzugriff laufen weiter, und die App öffnet sich beim nächsten Mal sofort.
 
 - Damit der Server jedes Mal mit der App stoppt, schalte **Einstellungen → Allgemein → Nach dem Beenden weiterarbeiten** aus. Daneben findest du **Server neu starten**.
 - Um ihn einmalig zu stoppen, wähle **Beenden und Server stoppen** im App-Menü oder im Tray-Menü.
 - Ist zusätzlich **OpenChamber beim Einloggen starten** an, startet beim Anmelden nur der Server, ohne Fenster und ohne Tray-Symbol. macOS zeigt ihn in den Systemeinstellungen bei den Anmeldeobjekten als Hintergrundobjekt.
 - In der Aktivitätsanzeige oder im Task-Manager erscheint er als **OpenChamber Server**, neben **OpenCode** und **OpenChamber Git**.
 
-Das AppImage stoppt den Server, wenn die App beendet wird. Ein Administrator kann den Hintergrundserver für alle abschalten, siehe [Sicherheit](/de/security/#den-desktop-server-nicht-im-hintergrund-laufen-lassen).
+Wenn du die `.AppImage`-Datei direkt startest, stoppt der Server beim Beenden. Ein Administrator kann den Hintergrundserver für alle abschalten, siehe [Sicherheit](/de/security/#den-desktop-server-nicht-im-hintergrund-laufen-lassen).
 
 ## Web + PWA
 

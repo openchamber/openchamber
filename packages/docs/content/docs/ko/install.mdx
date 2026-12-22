@@ -16,6 +16,32 @@ description: 데스크톱, 웹, VS Code 또는 휴대폰에 OpenChamber를 설�
 
 [다운로드 페이지](https://openchamber.dev/download/)나 [GitHub Releases](https://github.com/openchamber/openchamber/releases/latest)에서 최신 버전을 받아 여세요. Linux용은 `.deb`, `.rpm`, AppImage로 제공됩니다.
 
+Debian에서는 `.deb` 패키지를, Fedora에서는 `.rpm` 패키지를 설치하세요. 두 패키지 모두 FUSE 없이 실행됩니다.
+
+AppImage에서 `error loading libfuse.so.2` 오류가 나거나 FUSE를 사용할 수 없어도 AppImage의 압축을 풀 수 있습니다. 홈 디렉터리에 `~/Apps/OpenChamber` 같은 새 폴더를 만들고 AppImage 파일을 넣으세요. 그 폴더에서 아래 명령을 실행하세요. `OpenChamber.AppImage`는 실제 파일 이름으로 바꾸세요.
+
+```bash
+chmod +x "./OpenChamber.AppImage"
+"./OpenChamber.AppImage" --appimage-extract
+"./squashfs-root/AppRun"
+```
+
+`squashfs-root` 폴더 전체를 보관하세요. OpenChamber를 열 때마다 폴더 안의 `AppRun`을 실행하세요. 압축은 버전마다 한 번만 풀면 됩니다.
+
+압축을 푼 앱은 메뉴 항목을 추가하지 않습니다. 메뉴에 추가하려면 다음 내용을 `~/.local/share/applications/` 폴더의 `openchamber.desktop` 파일로 저장하세요. `XDG_DATA_HOME`을 설정했다면 `$XDG_DATA_HOME/applications/`에 저장하세요. 폴더가 없으면 새로 만드세요. `/home/you/Apps/OpenChamber`는 사용 중인 폴더의 전체 경로로 바꾸세요. AppImage 파일을 직접 실행하는 다른 메뉴 항목이 남아 있다면 삭제하세요.
+
+```ini
+[Desktop Entry]
+Type=Application
+Name=OpenChamber
+Exec="/home/you/Apps/OpenChamber/squashfs-root/AppRun"
+Icon=/home/you/Apps/OpenChamber/squashfs-root/usr/share/icons/hicolor/512x512/apps/openchamber.png
+StartupWMClass=openchamber
+Terminal=false
+```
+
+압축을 푼 폴더에서 실행하면 앱 내 업데이트를 사용할 수 없습니다. 업데이트하기 전에 **종료하고 서버 중지**를 선택하세요. 이 옵션이 없으면 OpenChamber를 종료하세요. 새 AppImage의 압축을 새 폴더에 풀고 그 안의 `AppRun`을 실행하세요. 메뉴 항목을 만들었다면 `Exec`와 `Icon`이 모두 새 폴더를 가리키도록 수정하세요. `.deb`나 `.rpm`으로 바꾸는 경우 직접 만든 메뉴 항목을 삭제하면 패키지의 메뉴 항목이 표시됩니다.
+
 macOS에서는 Homebrew로, Windows에서는 winget으로도 설치할 수 있습니다.
 
 ```bash
@@ -29,14 +55,14 @@ winget install OpenChamber.OpenChamber
 
 ### 종료한 뒤
 
-macOS, Windows, Linux의 `.deb`·`.rpm` 빌드에서는 서버가 별도 프로세스로 실행됩니다. 앱을 종료해도 서버는 계속 작동하므로 에이전트, 예약 작업, 터미널, 원격 액세스가 이어지고 다음에 앱을 열면 바로 열립니다.
+macOS, Windows, Linux의 `.deb`·`.rpm` 빌드에서는 서버가 별도 프로세스로 실행됩니다. 압축을 푼 폴더에서 `AppRun`을 실행해도 마찬가지입니다. 앱을 종료해도 서버는 계속 작동하므로 에이전트, 예약 작업, 터미널, 원격 액세스가 이어지고 다음에 앱을 열면 바로 열립니다.
 
 - 앱을 종료할 때마다 서버도 멈추게 하려면 **설정 → 일반 → 종료 후에도 계속 작동**을 끄세요. 바로 옆에 **서버 다시 시작**이 있습니다.
 - 이번 한 번만 멈추려면 앱 메뉴나 트레이 메뉴에서 **종료하고 서버 중지**를 선택하세요.
 - **로그인 시 OpenChamber 시작**도 켜져 있으면 로그인할 때 창이나 트레이 아이콘 없이 서버만 시작됩니다. macOS는 시스템 설정의 로그인 항목에 백그라운드 항목으로 표시합니다.
 - 활성 상태 보기나 작업 관리자에는 **OpenChamber Server**로 표시되며, **OpenCode**와 **OpenChamber Git**이 함께 보입니다.
 
-AppImage는 앱을 종료하면 서버도 멈춥니다. 관리자는 모든 사용자의 백그라운드 서버를 끌 수 있습니다. [보안](/ko/security/#데스크톱-서버가-백그라운드에서-실행되지-않게-하기)을 참고하세요.
+`.AppImage` 파일을 직접 실행하면 앱을 종료할 때 서버도 멈춥니다. 관리자는 모든 사용자의 백그라운드 서버를 끌 수 있습니다. [보안](/ko/security/#데스크톱-서버가-백그라운드에서-실행되지-않게-하기)을 참고하세요.
 
 ## 웹 + PWA
 

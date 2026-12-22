@@ -16,6 +16,32 @@ Wybierz aplikację, która pasuje do twojego sposobu pracy:
 
 Pobierz najnowszą wersję ze [strony pobierania](https://openchamber.dev/download/) lub z [GitHub Releases](https://github.com/openchamber/openchamber/releases/latest) i otwórz ją. Dla Linuksa są pakiety `.deb`, `.rpm` i AppImage.
 
+W Debianie zainstaluj pakiet `.deb`. W Fedorze zainstaluj pakiet `.rpm`. Oba działają bez FUSE.
+
+Jeśli AppImage zgłasza błąd `error loading libfuse.so.2` lub FUSE jest niedostępny, możesz rozpakować AppImage bez FUSE. Umieść plik w nowym folderze w katalogu domowym, na przykład `~/Apps/OpenChamber`. W tym folderze uruchom poniższe polecenia, zastępując `OpenChamber.AppImage` nazwą swojego pliku:
+
+```bash
+chmod +x "./OpenChamber.AppImage"
+"./OpenChamber.AppImage" --appimage-extract
+"./squashfs-root/AppRun"
+```
+
+Zachowaj cały folder `squashfs-root`. Za każdym razem, gdy chcesz otworzyć OpenChamber, uruchom plik `AppRun` z tego folderu. Każdą wersję wystarczy rozpakować raz.
+
+Rozpakowana aplikacja nie dodaje pozycji do menu. Aby ją dodać, zapisz poniższą zawartość jako `openchamber.desktop` w `~/.local/share/applications/` (lub `$XDG_DATA_HOME/applications/`, jeśli ustawiono tę zmienną). Utwórz katalog, jeśli go nie ma. Zastąp `/home/you/Apps/OpenChamber` pełną ścieżką do swojego folderu. Usuń inne pozycje w menu, które nadal uruchamiają plik AppImage.
+
+```ini
+[Desktop Entry]
+Type=Application
+Name=OpenChamber
+Exec="/home/you/Apps/OpenChamber/squashfs-root/AppRun"
+Icon=/home/you/Apps/OpenChamber/squashfs-root/usr/share/icons/hicolor/512x512/apps/openchamber.png
+StartupWMClass=openchamber
+Terminal=false
+```
+
+W rozpakowanej aplikacji nie można instalować aktualizacji. Aby zaktualizować aplikację, wybierz **Zakończ i zatrzymaj serwer**, jeśli ta opcja jest dostępna. W przeciwnym razie zakończ działanie OpenChamber. Rozpakuj nowy plik AppImage w nowym folderze i uruchom z niego `AppRun`. Jeśli masz pozycję w menu, zmień `Exec` i `Icon`, aby wskazywały nowy folder. Jeśli przechodzisz na `.deb` lub `.rpm`, usuń własną pozycję z menu, aby pojawiła się pozycja z pakietu.
+
 Na macOS możesz zainstalować aplikację przez Homebrew, a na Windowsie przez winget:
 
 ```bash
@@ -29,14 +55,14 @@ Aplikacja na komputer ma własną kopię [OpenCode](https://opencode.ai) (agenta
 
 ### Po zamknięciu
 
-Na macOS, Windows i w linuksowych wersjach `.deb` i `.rpm` serwer działa jako osobny proces. Gdy zamkniesz aplikację, pracuje dalej: agenci, harmonogramy, terminale i dostęp zdalny działają, a aplikacja następnym razem otwiera się od razu.
+Na macOS, Windows i w linuksowych wersjach `.deb` i `.rpm` serwer działa jako osobny proces. Tak samo działa po uruchomieniu `AppRun` z rozpakowanego folderu. Gdy zamkniesz aplikację, serwer pracuje dalej: agenci, harmonogramy, terminale i dostęp zdalny działają, a aplikacja następnym razem otwiera się od razu.
 
 - Aby serwer zatrzymywał się razem z aplikacją, wyłącz **Ustawienia → Ogólne → Pracuj dalej po zamknięciu**. Obok jest **Uruchom ponownie serwer**.
 - Aby zatrzymać go jednorazowo, wybierz **Zakończ i zatrzymaj serwer** w menu aplikacji lub w menu zasobnika.
 - Jeśli włączone jest też **Uruchamiaj OpenChamber przy logowaniu**, przy logowaniu startuje tylko serwer, bez okna i bez ikony w zasobniku. macOS pokazuje go jako element w tle w rzeczach otwieranych przy logowaniu w Ustawieniach systemowych.
 - W Monitorze aktywności lub Menedżerze zadań widać go jako **OpenChamber Server**, obok **OpenCode** i **OpenChamber Git**.
 
-AppImage zatrzymuje serwer przy zamknięciu aplikacji. Administrator może wyłączyć serwer w tle dla wszystkich, zobacz [Bezpieczeństwo](/pl/security/#wyłączenie-działania-serwera-desktopowego-w-tle).
+Po bezpośrednim uruchomieniu pliku `.AppImage` serwer zatrzymuje się przy zamknięciu aplikacji. Administrator może wyłączyć serwer w tle dla wszystkich, zobacz [Bezpieczeństwo](/pl/security/#wyłączenie-działania-serwera-desktopowego-w-tle).
 
 ## Przeglądarka + PWA
 

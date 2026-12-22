@@ -16,6 +16,32 @@ Pick the app that fits how you work:
 
 Download the latest build from the [download page](https://openchamber.dev/download/) or [GitHub Releases](https://github.com/openchamber/openchamber/releases/latest), then open it. Linux builds come as `.deb`, `.rpm`, and AppImage.
 
+On Debian, install the `.deb` package. On Fedora, install the `.rpm` package. Both work without FUSE.
+
+If the AppImage reports `error loading libfuse.so.2` or FUSE is unavailable, you can extract the AppImage without FUSE. Put it in a new folder under your home directory, such as `~/Apps/OpenChamber`. Run these commands in that folder, replacing `OpenChamber.AppImage` with your file name:
+
+```bash
+chmod +x "./OpenChamber.AppImage"
+"./OpenChamber.AppImage" --appimage-extract
+"./squashfs-root/AppRun"
+```
+
+Keep the whole `squashfs-root` folder. Run its `AppRun` each time you open OpenChamber. You only need to extract it once per version.
+
+The extracted app does not add a menu entry. To add one, save this as `openchamber.desktop` in `~/.local/share/applications/`. If `XDG_DATA_HOME` is set, use `$XDG_DATA_HOME/applications/`. Create the directory if needed. Replace `/home/you/Apps/OpenChamber` with the full path to your folder. Remove any other menu entry that still launches the AppImage file.
+
+```ini
+[Desktop Entry]
+Type=Application
+Name=OpenChamber
+Exec="/home/you/Apps/OpenChamber/squashfs-root/AppRun"
+Icon=/home/you/Apps/OpenChamber/squashfs-root/usr/share/icons/hicolor/512x512/apps/openchamber.png
+StartupWMClass=openchamber
+Terminal=false
+```
+
+In-app updates are not available from an extracted folder. To update, choose **Quit and Stop Server** if it appears. Otherwise, quit OpenChamber. Extract the new AppImage in a new folder and open its `AppRun`. If you made a menu entry, update both `Exec` and `Icon` to point to the new folder. If you switch to a `.deb` or `.rpm`, remove the custom menu entry so the package's entry can appear.
+
 On macOS you can install it with Homebrew, and on Windows with winget:
 
 ```bash
@@ -29,14 +55,14 @@ The desktop app brings its own copy of [OpenCode](https://opencode.ai) (the AI c
 
 ### When you quit
 
-On macOS, Windows and the `.deb` and `.rpm` Linux builds, the server runs as its own process. When you quit the app, it keeps working: agents, schedules, terminals and remote access go on, and the app opens at once next time.
+On macOS, Windows and the `.deb` and `.rpm` Linux builds, the server runs as its own process. The same applies when you run `AppRun` from an extracted folder. When you quit the app, the server keeps working: agents, schedules, terminals and remote access go on, and the app opens at once next time.
 
 - To stop the server whenever the app quits, turn off **Settings → General → Keep working after you quit**. **Restart server** sits next to it.
 - To stop it once, choose **Quit and Stop Server** in the app menu or the tray menu.
 - With **Start OpenChamber when you log in** on as well, only the server starts at login, without a window or tray icon. macOS lists it as a background item under Login Items in System Settings.
 - In Activity Monitor or Task Manager it shows as **OpenChamber Server**, next to **OpenCode** and **OpenChamber Git**.
 
-The AppImage stops the server when the app quits. An administrator can turn the background server off for everyone, see [Security](/security/#keep-the-desktop-server-from-running-in-the-background).
+If you run the `.AppImage` file directly, the server stops when you quit. An administrator can turn the background server off for everyone, see [Security](/security/#keep-the-desktop-server-from-running-in-the-background).
 
 ## Web + PWA
 

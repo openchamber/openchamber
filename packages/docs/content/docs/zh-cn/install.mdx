@@ -16,6 +16,32 @@ description: 在桌面、Web、VS Code 或手机上安装 OpenChamber。
 
 从[下载页面](https://openchamber.dev/download/)或 [GitHub Releases](https://github.com/openchamber/openchamber/releases/latest) 下载最新版本并打开。Linux 版本提供 `.deb`、`.rpm` 和 AppImage。
 
+在 Debian 上安装 `.deb` 包，在 Fedora 上安装 `.rpm` 包。这两种包都不需要 FUSE。
+
+如果 AppImage 报错 `error loading libfuse.so.2`，或 FUSE 不可用，可以在不使用 FUSE 的情况下解包 AppImage。将文件放到主目录下的新文件夹，例如 `~/Apps/OpenChamber`。在该文件夹中运行以下命令，并将 `OpenChamber.AppImage` 替换为实际文件名：
+
+```bash
+chmod +x "./OpenChamber.AppImage"
+"./OpenChamber.AppImage" --appimage-extract
+"./squashfs-root/AppRun"
+```
+
+保留整个 `squashfs-root` 文件夹。每次打开 OpenChamber 时都运行其中的 `AppRun`。每个版本只需解包一次。
+
+解包后的应用不会自动添加菜单项。要添加菜单项，请将以下内容另存为 `~/.local/share/applications/` 中的 `openchamber.desktop`。如果设置了 `XDG_DATA_HOME`，请保存到 `$XDG_DATA_HOME/applications/`。目录不存在时先创建它。将 `/home/you/Apps/OpenChamber` 替换为文件夹的完整路径。如果还有直接运行 AppImage 文件的其他菜单项，请将其删除。
+
+```ini
+[Desktop Entry]
+Type=Application
+Name=OpenChamber
+Exec="/home/you/Apps/OpenChamber/squashfs-root/AppRun"
+Icon=/home/you/Apps/OpenChamber/squashfs-root/usr/share/icons/hicolor/512x512/apps/openchamber.png
+StartupWMClass=openchamber
+Terminal=false
+```
+
+从解包文件夹运行时，不能在应用内更新。更新前，如果有 **退出并停止服务器** 选项，请用它退出。否则，请直接退出 OpenChamber。将新版 AppImage 解包到新文件夹，再运行其中的 `AppRun`。如果创建了菜单项，请将 `Exec` 和 `Icon` 都改为指向新文件夹。如果改用 `.deb` 或 `.rpm`，请删除自己创建的菜单项，让安装包的菜单项显示出来。
+
 在 macOS 上可以用 Homebrew 安装，在 Windows 上可以用 winget 安装：
 
 ```bash
@@ -29,14 +55,14 @@ winget install OpenChamber.OpenChamber
 
 ### 退出之后
 
-在 macOS、Windows 以及 Linux 的 `.deb` 和 `.rpm` 版本上，服务器作为独立进程运行。退出应用后它会继续工作：智能体、计划任务、终端和远程访问不会中断，下次打开应用也会立即可用。
+在 macOS、Windows 以及 Linux 的 `.deb` 和 `.rpm` 版本上，服务器作为独立进程运行。从解包文件夹运行 `AppRun` 时也是如此。退出应用后服务器会继续工作：智能体、计划任务、终端和远程访问不会中断，下次打开应用也会立即可用。
 
 - 如果希望服务器随应用一起停止，请关闭 **设置 → 通用 → 退出后继续工作**。旁边还有 **重启服务器**。
 - 如果只想停止这一次，请在应用菜单或托盘菜单中选择 **退出并停止服务器**。
 - 如果同时开启了 **登录时启动 OpenChamber**，登录时只启动服务器，不打开窗口，也没有托盘图标。macOS 会在系统设置的“登录项”中将其列为后台项目。
 - 在活动监视器或任务管理器中，它显示为 **OpenChamber Server**，旁边是 **OpenCode** 和 **OpenChamber Git**。
 
-AppImage 版本会在应用退出时停止服务器。管理员可以为所有人关闭后台服务器，参见[安全](/zh-cn/security/#禁止桌面服务器在后台运行)。
+直接运行 `.AppImage` 文件时，服务器会在应用退出时停止。管理员可以为所有人关闭后台服务器，参见[安全](/zh-cn/security/#禁止桌面服务器在后台运行)。
 
 ## Web + PWA
 
