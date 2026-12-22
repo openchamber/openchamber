@@ -35,6 +35,11 @@ public class UbuntuRuntimeProvisionerTest {
         );
 
         assertTrue(script.contains("unshare -m --propagation private"));
+        assertTrue(RootCommandProcessGroup.wrapCommand(
+            "/data/adb/ksu/bin/busybox",
+            "/data/user/0/com.openchamber.app/no_backup/local-linux/ubuntu-runtime-provision.pgid",
+            script
+        ).contains("setsid"));
         assertTrue(script.contains("openchamber-bootstrap.sources"));
         assertTrue(script.contains("Acquire::Languages=none"));
         assertTrue(script.contains("Components: main"));

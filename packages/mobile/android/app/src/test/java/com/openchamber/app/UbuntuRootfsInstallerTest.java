@@ -25,6 +25,11 @@ public class UbuntuRootfsInstallerTest {
         );
 
         assertTrue(script.contains("unshare -m --propagation private"));
+        assertTrue(RootCommandProcessGroup.wrapCommand(
+            "/data/adb/ksu/bin/busybox",
+            "/data/user/0/com.openchamber.app/no_backup/local-linux/ubuntu-rootfs-install.pgid",
+            script
+        ).contains("setsid"));
         assertTrue(script.contains("tar -xzpf"));
         assertTrue(script.contains("rootfs.installing"));
         assertTrue(script.contains("if [ ! -e \"$ROOTFS\" ] && [ -e \"$BACKUP_ROOTFS\" ]"));

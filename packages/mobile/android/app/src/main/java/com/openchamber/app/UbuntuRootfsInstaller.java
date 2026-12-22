@@ -106,11 +106,18 @@ final class UbuntuRootfsInstaller {
             }
 
             reportProgress(progress, "extracting_ubuntu", "Ubuntu 24.04.5", 0L, -1L, 0L);
+            File processGroupFile = RootCommandProcessGroup.markerFile(context, "ubuntu-rootfs-install.pgid");
             CommandResult command = runAsRoot(
                 suPath,
+                busyboxPath,
+                processGroupFile,
                 buildInstallScript(busyboxPath, archive.getAbsolutePath(), rootfs.getAbsolutePath()),
                 INSTALL_TIMEOUT_MS
             );
+            if (!command.cleanupVerified) {
+                return new Result(Status.INSTALL_FAILED, null, downloadedBytes,
+                    "Ubuntu rootfs process-group cleanup could not be verified; retained " + processGroupFile.getName());
+            }
             if (command.timedOut) {
                 return new Result(Status.TIMEOUT, null, downloadedBytes, "Ubuntu rootfs extraction timed out");
             }
@@ -226,11 +233,29 @@ final class UbuntuRootfsInstaller {
         return bb + " unshare -m --propagation private " + bb + " ash -c " + shellQuote(inner);
     }
 
-    private static CommandResult runAsRoot(String suPath, String command, long timeoutMs) {
+    private static CommandResult runAsRoot(
+        String suPath,
+        String busyboxPath,
+        File processGroupFile,
+        String command,
+        long timeoutMs
+    ) {
+        if (!RootCommandProcessGroup.prepareMarker(suPath, busyboxPath, processGroupFile)) {
+            return new CommandResult(-1, false, false);
+        }
+
         Process process = null;
         Thread reader = null;
+        int exitCode = -1;
+        boolean timedOut = false;
+        boolean interrupted = false;
         try {
-            process = new ProcessBuilder(suPath, "-c", command).redirectErrorStream(true).start();
+            String groupedCommand = RootCommandProcessGroup.wrapCommand(
+                busyboxPath,
+                processGroupFile.getAbsolutePath(),
+                command
+            );
+            process = new ProcessBuilder(suPath, "-c", groupedCommand).redirectErrorStream(true).start();
             Process running = process;
             reader = new Thread(() -> drainOutput(running.getInputStream()), "openchamber-rootfs-install-output");
             reader.setDaemon(true);
@@ -239,27 +264,48 @@ final class UbuntuRootfsInstaller {
             long deadline = System.nanoTime() + timeoutMs * 1_000_000L;
             while (true) {
                 try {
-                    int exitCode = process.exitValue();
+                    exitCode = process.exitValue();
                     reader.join(1_000L);
-                    return new CommandResult(exitCode, false);
+                    break;
                 } catch (IllegalThreadStateException stillRunning) {
                     if (System.nanoTime() >= deadline) {
-                        process.destroy();
-                        return new CommandResult(-1, true);
+                        timedOut = true;
+                        break;
                     }
                     Thread.sleep(100L);
                 }
             }
         } catch (IOException error) {
-            return new CommandResult(-1, false);
-        } catch (InterruptedException interrupted) {
-            if (process != null) process.destroy();
-            Thread.currentThread().interrupt();
-            return new CommandResult(-1, true);
+            exitCode = -1;
+        } catch (InterruptedException interruption) {
+            interrupted = true;
+            timedOut = true;
+            exitCode = -1;
         } finally {
-            if (process != null && isRunning(process)) process.destroy();
+            boolean cleanupVerified = RootCommandProcessGroup.cleanup(
+                suPath, busyboxPath, processGroupFile, process
+            );
+            if (process != null && isRunning(process)) {
+                process.destroy();
+                cleanupVerified = waitForExit(process, 1_500L) && cleanupVerified;
+            }
             if (reader != null && reader.isAlive()) reader.interrupt();
+            if (interrupted) Thread.currentThread().interrupt();
+            return new CommandResult(exitCode, timedOut, cleanupVerified);
         }
+    }
+
+    private static boolean waitForExit(Process process, long timeoutMs) {
+        long deadline = System.nanoTime() + timeoutMs * 1_000_000L;
+        while (isRunning(process) && System.nanoTime() < deadline) {
+            try {
+                Thread.sleep(25L);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return !isRunning(process);
     }
 
     private static void drainOutput(InputStream input) {
@@ -305,9 +351,11 @@ final class UbuntuRootfsInstaller {
     private static final class CommandResult {
         final int exitCode;
         final boolean timedOut;
-        CommandResult(int exitCode, boolean timedOut) {
+        final boolean cleanupVerified;
+        CommandResult(int exitCode, boolean timedOut, boolean cleanupVerified) {
             this.exitCode = exitCode;
             this.timedOut = timedOut;
+            this.cleanupVerified = cleanupVerified;
         }
     }
 }

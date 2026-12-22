@@ -207,7 +207,21 @@ final class UbuntuRuntimeProvisioner {
                 dnsServers
             );
             reportProgress(progress, "starting_provision", "Preparing Ubuntu packages", 0L, -1L, 0L);
-            CommandResult command = runAsRoot(suPath, script, INSTALL_TIMEOUT_MS, progress);
+            File processGroupFile = RootCommandProcessGroup.markerFile(context, "ubuntu-runtime-provision.pgid");
+            CommandResult command = runAsRoot(
+                suPath, busyboxPath, processGroupFile, script, INSTALL_TIMEOUT_MS, progress
+            );
+            if (!command.cleanupVerified) {
+                return new Result(
+                    Status.INSTALL_FAILED,
+                    null,
+                    downloadedBytes,
+                    command.exitCode,
+                    command.timedOut,
+                    command.output + "\nOPENCHAMBER_PROCESS_GROUP_CLEANUP_FAILED: retained "
+                        + processGroupFile.getName()
+                );
+            }
             if (command.timedOut) return new Result(Status.TIMEOUT, null, downloadedBytes, command.exitCode, true, command.output);
             if (command.exitCode == 77) return new Result(Status.ROOT_DENIED, null, downloadedBytes, command.exitCode, false, command.output);
             if (command.exitCode == 78) return new Result(Status.BUSYBOX_MISSING, null, downloadedBytes, command.exitCode, false, command.output);
@@ -617,15 +631,29 @@ final class UbuntuRuntimeProvisioner {
 
     private static CommandResult runAsRoot(
         String suPath,
+        String busyboxPath,
+        File processGroupFile,
         String command,
         long timeoutMs,
         RuntimeProgressListener progress
     ) {
+        if (!RootCommandProcessGroup.prepareMarker(suPath, busyboxPath, processGroupFile)) {
+            return new CommandResult(-1, false, false, "OPENCHAMBER_PROCESS_GROUP_MARKER_UNAVAILABLE");
+        }
+
         Process process = null;
         BoundedOutput output = new BoundedOutput();
         Thread reader = null;
+        int exitCode = -1;
+        boolean timedOut = false;
+        boolean interrupted = false;
         try {
-            process = new ProcessBuilder(suPath, "-c", command).redirectErrorStream(true).start();
+            String groupedCommand = RootCommandProcessGroup.wrapCommand(
+                busyboxPath,
+                processGroupFile.getAbsolutePath(),
+                command
+            );
+            process = new ProcessBuilder(suPath, "-c", groupedCommand).redirectErrorStream(true).start();
             Process running = process;
             reader = new Thread(() -> output.read(running.getInputStream(), progress), "openchamber-runtime-provision-output");
             reader.setDaemon(true);
@@ -633,27 +661,38 @@ final class UbuntuRuntimeProvisioner {
             long deadline = System.nanoTime() + timeoutMs * 1_000_000L;
             while (true) {
                 try {
-                    int exitCode = process.exitValue();
+                    exitCode = process.exitValue();
                     reader.join(2_000L);
-                    return new CommandResult(exitCode, false, output.text());
+                    break;
                 } catch (IllegalThreadStateException stillRunning) {
                     if (System.nanoTime() >= deadline) {
-                        process.destroy();
-                        waitForExit(process, 2_000L);
-                        return new CommandResult(-1, true, output.text());
+                        timedOut = true;
+                        break;
                     }
                     Thread.sleep(100L);
                 }
             }
         } catch (IOException error) {
-            return new CommandResult(-1, false, output.text());
-        } catch (InterruptedException interrupted) {
-            if (process != null) process.destroy();
-            Thread.currentThread().interrupt();
-            return new CommandResult(-1, true, output.text());
+            exitCode = -1;
+        } catch (InterruptedException interruption) {
+            interrupted = true;
+            timedOut = true;
+            exitCode = -1;
         } finally {
-            if (process != null && isRunning(process)) process.destroy();
+            boolean cleanupVerified = RootCommandProcessGroup.cleanup(
+                suPath, busyboxPath, processGroupFile, process
+            );
+            if (process != null && isRunning(process)) {
+                process.destroy();
+                cleanupVerified = waitForExit(process, 1_500L) && cleanupVerified;
+            }
             if (reader != null && reader.isAlive()) reader.interrupt();
+            if (interrupted) Thread.currentThread().interrupt();
+            String outputText = output.text();
+            if (!cleanupVerified) {
+                outputText += "\nOPENCHAMBER_PROCESS_GROUP_CLEANUP_FAILED";
+            }
+            return new CommandResult(exitCode, timedOut, cleanupVerified, outputText);
         }
     }
 
@@ -728,10 +767,12 @@ final class UbuntuRuntimeProvisioner {
     private static final class CommandResult {
         final int exitCode;
         final boolean timedOut;
+        final boolean cleanupVerified;
         final String output;
-        CommandResult(int exitCode, boolean timedOut, String output) {
+        CommandResult(int exitCode, boolean timedOut, boolean cleanupVerified, String output) {
             this.exitCode = exitCode;
             this.timedOut = timedOut;
+            this.cleanupVerified = cleanupVerified;
             this.output = output;
         }
     }
