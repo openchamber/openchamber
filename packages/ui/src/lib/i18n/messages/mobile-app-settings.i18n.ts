@@ -2,18 +2,21 @@
 /** English fallback for local runtime onboarding; locale-specific entries override these values below. */
 const localRuntimeFallback = {
   'mobile.connect.localRuntime.title': 'Run on this phone',
-  'mobile.connect.localRuntime.description': 'Requires Root and permission to access phone storage. First use installs Ubuntu and the local server.',
+  'mobile.connect.localRuntime.description': "Requires Root and storage access. The complete Ubuntu, Node.js, Bun and OpenChamber runtime is included in this APK.",
   'mobile.connect.localRuntime.stage.checkingRoot': 'Checking Root and mount capabilities…',
   'mobile.connect.localRuntime.stage.checkingStorage': 'Checking phone storage access…',
   'mobile.connect.localRuntime.stage.requestingStorage': 'Opening phone storage permission settings…',
-  'mobile.connect.localRuntime.stage.installingUbuntu': 'Installing Ubuntu 24.04…',
+  'mobile.connect.localRuntime.stage.installingUbuntu': "Copying and extracting the bundled Ubuntu runtime",
   'mobile.connect.localRuntime.stage.verifyingChroot': 'Verifying Chroot and phone storage mounts…',
-  'mobile.connect.localRuntime.stage.installingRuntime': 'Installing Node.js, Bun and OpenChamber…',
+  'mobile.connect.localRuntime.stage.installingRuntime': "Verifying bundled Node.js, Bun and OpenChamber runtime",
   'mobile.connect.localRuntime.stage.startingServer': 'Starting the local server…',
-  'mobile.connect.localRuntime.starting': 'Starting local server…',
+  'mobile.connect.localRuntime.starting': "Preparing the embedded offline Linux runtime…",
   'mobile.connect.localRuntime.failed': 'Local server could not start: {reason}',
   'mobile.connect.localRuntime.permissionRequired': 'Allow OpenChamber to access phone storage in Android Settings, then tap again.',
   'mobile.connect.localRuntime.android10Unsupported': 'Android 10 (API 29) is not supported for the local Ubuntu runtime. Use Android 11 or later.',
+  'mobile.connect.localRuntime.runtimeIncomplete': "The embedded Linux runtime is incomplete or incompatible with this app version. Reinstall the app.",
+  'mobile.connect.localRuntime.bundleInvalid': "The embedded offline Linux runtime failed its integrity check. Reinstall the app.",
+  'mobile.connect.localRuntime.bundleMissing': "This APK is missing the offline Linux runtime asset. Install a complete offline-runtime build.",
 } as const;
 
 export const mobileAppSettingsI18n = {

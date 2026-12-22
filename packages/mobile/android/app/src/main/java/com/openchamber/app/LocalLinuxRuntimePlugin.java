@@ -253,7 +253,7 @@ public class LocalLinuxRuntimePlugin extends Plugin {
 
 
 
-    /** Installs pinned Linux runtimes and the published OpenChamber server as the App UID. */
+    /** Verifies the preinstalled offline Linux runtime; never provisions packages on the phone. */
     @PluginMethod
     public void provisionUbuntuRuntime(PluginCall call) {
         Context appContext = applicationContextOrNull();
@@ -326,6 +326,7 @@ public class LocalLinuxRuntimePlugin extends Plugin {
             case CHECKSUM_FAILED: return "checksum_failed";
             case APT_FAILED: return "apt_failed";
             case NPM_FAILED: return "npm_failed";
+            case OFFLINE_BUNDLE_REQUIRED: return "offline_bundle_required";
             case TIMEOUT: return "timeout";
             default: return "install_failed";
         }
@@ -334,7 +335,7 @@ public class LocalLinuxRuntimePlugin extends Plugin {
 
     /** Starts the loopback-only Ubuntu server and returns its one-time UI login secret. */
 
-    /** Starts the foreground keep-alive before long first-use downloads and installs begin. */
+    /** Starts the foreground keep-alive while the embedded runtime is copied and extracted. */
     @PluginMethod
     public void beginLocalSetup(PluginCall call) {
         Context appContext = applicationContextOrNull();
@@ -595,6 +596,8 @@ public class LocalLinuxRuntimePlugin extends Plugin {
             case BUSYBOX_MISSING: return "busybox_missing";
             case DOWNLOAD_FAILED: return "download_failed";
             case CHECKSUM_FAILED: return "checksum_failed";
+            case BUNDLED_ASSET_MISSING: return "bundled_asset_missing";
+            case BUNDLED_ASSET_INVALID: return "bundled_asset_invalid";
             case TIMEOUT: return "timeout";
             default: return "install_failed";
         }

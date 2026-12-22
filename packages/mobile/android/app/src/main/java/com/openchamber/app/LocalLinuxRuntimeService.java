@@ -181,6 +181,7 @@ public final class LocalLinuxRuntimeService extends Service {
                 fail("app_identity_unavailable");
                 return;
             }
+            java.util.List<String> dnsServers = UbuntuRuntimeProvisioner.getDnsServers(app);
             healthChallenge = createHealthChallenge();
             String command = LocalServerCommandBuilder.build(
                 busyboxPath,
@@ -192,7 +193,8 @@ public final class LocalLinuxRuntimeService extends Service {
                 AndroidAppIdentity.gid(),
                 supplementaryGroups,
                 PORT,
-                healthChallenge
+                healthChallenge,
+                dnsServers
             );
             java.io.File processGroupFile = LocalServerCredentialStore.processGroupFile(app);
             java.lang.Process process;

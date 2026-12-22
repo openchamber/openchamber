@@ -1,6 +1,6 @@
 # Android local Linux runtime
 
-Status: implementation in progress. The Android APK still uses its existing remote-server connection flow until the native runtime manager, rootfs installer, and server launcher are integrated.
+Status: implementation in progress. The offline distribution path is being added to the Android Root Chroot runtime; it is not considered complete until the APK asset, emulator asset-integrity test, and a real rooted-device offline launch all pass.
 
 ## Target architecture
 
@@ -55,7 +55,9 @@ Chroot supplies a Linux userland; it is not a security sandbox. It does not by i
 - Mounts are session-scoped in a private mount namespace and are released when the owning process tree exits.
 - Shared phone storage and `/workspace` are separate mounts. The workspace must not be used as a substitute for the whole phone storage.
 - Rootfs archives must be version-pinned, SHA-256 verified, path/link validated during extraction, and installed atomically from a temporary directory.
-- The APK should contain the small bootstrap/runtime manager, not the full Ubuntu rootfs. Rootfs installation happens into app-managed storage with visible progress and free-space checks.
+- The Android APK must embed the complete pinned ARM64 runtime image: Ubuntu RootFS, Node, Bun, the published OpenChamber server, OpenCode bundle, native production dependencies, and readiness markers. The image is generated in CI on a native ARM64 runner, carried as a short-lived build artifact, and inserted into the APK assets; it is not committed to Git.
+- First-use installation copies the embedded archive from `AssetManager`, validates the APK-shipped manifest, archive size, and SHA-256, then extracts atomically into app-managed storage. It must not fall back to an on-device network download, `apt`, or `npm` install. Missing or corrupt embedded assets are explicit installation errors.
+- Active Android DNS servers are written into the Chroot resolver file when the local server starts; build-runner DNS settings must never be baked into the APK image.
 - The host workspace is created by the Android app at `filesDir/openchamber-workspace` before Root is invoked, so it remains app-owned and writable by the app. The Chroot sees it at `/workspace`; it must not be created as a root-owned child of the rootfs directory.
 
 ## Current implementation slices
@@ -75,13 +77,12 @@ The second slice adds an Android Root capability probe:
 - Result states distinguish missing `su`, Root denial, timeout, missing/incomplete BusyBox, unavailable mount namespaces, and bind-mount failure.
 - A Capacitor plugin exposes these operations to the UI, with TypeScript schema validation at the boundary.
 
-The third slice adds the pinned Ubuntu Base installer:
-- Downloads the official ARM64 archive over HTTPS to a temporary cache file and enforces a 64 MiB cap.
-- Verifies the pinned SHA-256 before invoking Root; an unverified archive is never extracted.
-- Uses BusyBox `unshare -m --propagation private` and `tar -xzpf` to extract into `rootfs.installing`.
-- Checks that `/bin/sh` exists, prepares mountpoints for `/proc`, `/dev`, `/sys`, `/storage/emulated/0`, `/sdcard`, and `/workspace`, then writes the readiness marker.
-- Swaps the new rootfs into place only after extraction/validation; an existing rootfs is restored if the rename fails.
-- Returns distinct ABI, free-space, download, checksum, Root, BusyBox, timeout, and extraction states.
+The third slice is being converted from on-device bootstrap downloads to a complete prebuilt offline image:
+- A native `ubuntu-24.04-arm` CI job downloads and verifies the pinned Ubuntu Base, Node and Bun inputs, installs the pinned production server package and its dependencies inside the ARM64 guest, and runs module-resolution plus native PTY smoke checks.
+- The job writes both rootfs and runtime readiness markers, then produces a gzip archive plus a manifest containing the pinned versions, archive size, expanded size, and SHA-256.
+- The Android job downloads that short-lived CI artifact and packages it under `app/src/main/assets/offline-runtime`; no runtime image or generated binary is committed to Git.
+- The phone copies the APK asset into private cache, validates it against the APK-shipped manifest, and uses BusyBox `unshare -m --propagation private` and `tar -xzpf` to extract into `rootfs.installing`.
+- The installer keeps the existing atomic rootfs swap and explicit free-space/error states. A missing or invalid embedded bundle fails visibly instead of silently downloading Ubuntu.
 
 
 The fourth slice adds an initial Chroot smoke check:
@@ -90,24 +91,23 @@ The fourth slice adds an initial Chroot smoke check:
 - It returns bounded output and distinct mount/Root/RootFS failure states instead of treating a successful `su` invocation as proof that Linux is usable.
 
 
-The fifth slice adds runtime provisioning inside that Ubuntu RootFS:
-- Pins Node `26.15.1` ARM64 and Bun `1.4.5` ARM64, verifies both SHA-256 hashes before extraction, and checks the resulting executable versions.
-- Installs the published `@openchamber/web@2.11.0` package (the package already contains the built web server, OpenCode server bundle and CLI) instead of building the full monorepo on the phone.
-- Installs the required Ubuntu system toolchain and native runtime libraries through apt, using DNS servers from Android's active `LinkProperties` rather than hard-coded public DNS.
-- Runs npm installation and package lifecycle scripts through `setpriv --reuid <Android-app-uid> --regid <Android-app-gid> --groups <Android-app-supplementary-groups> --no-new-privs`. The supplementary groups are read from `/proc/self/status` in the Android app process, validated as non-root numeric IDs, and passed explicitly. This preserves only the storage/access groups already assigned to the app; the Agent is not given Android Root. Root is used for namespace/mount and OS-package setup, not for npm's third-party install scripts.
-- Verifies the installed server entry, CLI and bundled OpenCode server, then loads `node-pty`, allocates a real 80×24 PTY and runs a short shell command before writing `/opt/openchamber/.openchamber-runtime-ready`. The readiness marker includes `runtime_revision=2` so environments installed before PTY verification are re-provisioned.
-- Requires 1.5 GiB free storage and the actual Android shared-storage permission. The server and Agent still have not been started by this slice.
+The fifth slice moves runtime provisioning to the ARM64 CI image:
+- CI installs pinned Node `26.15.1`, Bun `1.4.5`, the published `@openchamber/web@2.11.0` server package, and the required Ubuntu system/native dependencies before producing the APK asset.
+- Build-time validation resolves the published server and OpenCode engine entry points and executes a real `node-pty` shell smoke test. Build-only compiler and Python packages are removed before archiving.
+- The complete RootFS carries both readiness markers with `offline_bundle=1` and `runtime_revision=3`. The phone verifies those markers and does not execute apt, npm, or runtime artifact downloads.
+- Server startup adds the current Android app UID/GID to the guest passwd/group databases when needed, grants the app-owned OpenChamber home directory write access, and writes DNS servers from Android's active `LinkProperties` into the guest resolver file. Runner DNS settings are not embedded in the image.
 
-The sixth slice connects the local runtime to the mobile app:
+The sixth slice connects the offline runtime to the mobile app:
 - `LocalServerCredentialStore` creates a random local UI password in app-private no-backup storage. The password is not embedded in the `su` command line.
+- First-use setup follows Root probe → shared-storage permission → copy and verify the APK-embedded runtime asset → atomic RootFS extraction → Chroot mount smoke test → offline runtime marker verification → local server start. A complete runtime skips Node/Bun/OpenChamber provisioning entirely.
+- The APK-embedded archive and manifest are generated by a native ARM64 CI job, transferred as a short-lived workflow artifact, and added under `app/src/main/assets/offline-runtime`. The binary image is not committed to Git.
+- A missing or corrupt embedded asset returns an explicit error. There is no silent fallback to downloading Ubuntu, Node, Bun, apt packages, or npm dependencies.
 - `LocalServerCommandBuilder` mounts phone storage and `/workspace` in a private mount namespace, enters Ubuntu, then drops the server to the Android app UID/GID and its exact supplementary groups using `setpriv --no-new-privs`. It starts the Chroot tree in a dedicated BusyBox `setsid` process group so the server and Agent descendants can be stopped together.
 - The generated `mobile-server.mjs` calls the same `startWebUiServer` entry used by the desktop service, binds only to `127.0.0.1:43821`, and supplies the random UI password. The normal mobile `/auth/session` flow then signs in and stores the issued client token.
-- `LocalLinuxRuntimeService` owns the process from an Android `specialUse` foreground service, checks `GET /health`, tracks start/running/failure states, exposes a notification Stop action after the server is running, and terminates the dedicated Chroot process group on stop/service destruction. The launcher is started with BusyBox `setsid`, writes its PGID to app-private no-backup storage, and shutdown sends TERM followed by KILL from a background thread; the Android main thread does not wait for process cleanup.
-- `prepareAndStartLocalUbuntuServer()` coordinates Root probe → storage permission → Ubuntu install → Chroot mount smoke test → Node/Bun/OpenChamber provisioning → local server start. It first starts the same `specialUse` foreground service in a setup/keep-alive mode, so long downloads and apt/npm work have a visible ongoing notification; on success the service transitions into the local server process, and on a paused/failed setup the foreground service is stopped. The first-run connection screen exposes the action and shows the current setup stage. If Android Settings is opened for all-files access, the user grants it and taps the action again to resume.
+- `LocalLinuxRuntimeService` owns the process from an Android `specialUse` foreground service, checks `GET /health`, tracks start/running/failure states, exposes a notification Stop action after the server is running, and terminates the dedicated Chroot process group on stop/service destruction.
 - The app does not offer PRoot fallback yet. On devices without Root, this local backend path reports Root unavailable; the existing remote-server connection option remains available.
 
-Focused Java and Bun tests cover command construction, Root/BusyBox probe and installer result classification, supplementary-group handling, provisioning script contracts, local server command construction, setup-stage ordering, and TypeScript result parsing. These tests have been authored but **have not been executed** in a local Android/Gradle environment. No Android APK build, emulator run, or Root-device run has been completed. The native PTY dependency is now smoke-tested during provisioning, but the full OpenCode Agent tool loop (a real model request that invokes a shell/file tool and returns its result) has not yet been demonstrated on an Android device. Android `specialUse` foreground-service eligibility and the `MANAGE_EXTERNAL_STORAGE` Play policy also require release-channel review.
-
+The offline asset manifest, archive-copy checksum validation, UID/home preparation, active-DNS resolver writer, and APK-asset instrumentation test have been added to the branch. They are **not yet verified by a successful CI run or a rooted physical-device offline launch**. The emulator instrumentation test checks that the actual APK includes the full archive and that its SHA-256/size match the manifest; it does not prove Root Chroot works on a phone. Android `specialUse` foreground-service eligibility and the `MANAGE_EXTERNAL_STORAGE` Play policy still require release-channel review.
 ## Reference and licensing
 
 Eta is a useful architectural reference for its Root/PRoot capability split, private mount namespace, chroot userland, storage/workspace mounts, and native PTY design: https://github.com/Mangi-11/Eta

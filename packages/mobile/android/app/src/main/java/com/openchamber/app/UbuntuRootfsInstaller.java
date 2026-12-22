@@ -5,13 +5,18 @@ import android.os.Build;
 import android.os.StatFs;
 
 import java.io.File;
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Properties;
 
 
-/** Downloads and installs the pinned Ubuntu Base ARM64 rootfs for the Root Chroot backend. */
+/** Installs the APK-embedded pinned Ubuntu ARM64 rootfs for the Root Chroot backend. */
 final class UbuntuRootfsInstaller {
     static final String VERSION = "24.04.5";
     static final String ABI = "arm64-v8a";
@@ -20,7 +25,11 @@ final class UbuntuRootfsInstaller {
         "https://cdimages.ubuntu.com/ubuntu-base/releases/24.04/release/" + ARCHIVE_NAME;
     static final String SHA256 = "a91d5a93010193712d346d761372b7c9db6dfcf093893161c64ca107f05914f2";
     static final String READY_MARKER = ".openchamber-rootfs-ready";
-    static final long MAX_ARCHIVE_BYTES = 64L * 1024L * 1024L;
+    static final String BUNDLED_ARCHIVE_ASSET = "offline-runtime/openchamber-ubuntu-24.04.5-arm64.tar.gz";
+    static final String BUNDLED_MANIFEST_ASSET = "offline-runtime/runtime-manifest.properties";
+    static final String BUNDLED_ARCHIVE_NAME = "openchamber-ubuntu-24.04.5-arm64.tar.gz";
+    static final int OFFLINE_RUNTIME_REVISION = 3;
+    static final long MAX_ARCHIVE_BYTES = 1_500L * 1024L * 1024L;
     static final long MINIMUM_FREE_BYTES = 256L * 1024L * 1024L;
     private static final long INSTALL_TIMEOUT_MS = 15L * 60L * 1000L;
 
@@ -35,6 +44,8 @@ final class UbuntuRootfsInstaller {
         BUSYBOX_MISSING,
         DOWNLOAD_FAILED,
         CHECKSUM_FAILED,
+        BUNDLED_ASSET_MISSING,
+        BUNDLED_ASSET_INVALID,
         TIMEOUT,
         INSTALL_FAILED
     }
@@ -75,36 +86,70 @@ final class UbuntuRootfsInstaller {
         File rootfs = rootfsDirectory(context);
         if (isReady(rootfs)) return new Result(Status.ALREADY_READY, rootfs.getAbsolutePath(), 0L);
 
+        Properties manifest = new Properties();
+        try (InputStream input = context.getAssets().open(BUNDLED_MANIFEST_ASSET)) {
+            manifest.load(input);
+        } catch (IOException missingBundle) {
+            return new Result(Status.BUNDLED_ASSET_MISSING, null, 0L,
+                "The APK does not contain the offline Ubuntu runtime manifest");
+        }
+        if (!isCompatibleBundleManifest(manifest)) {
+            return new Result(Status.BUNDLED_ASSET_INVALID, null, 0L,
+                "The bundled runtime manifest is invalid or incompatible");
+        }
+
+        long archiveSize = Long.parseLong(manifest.getProperty("archive_size_bytes"));
+        long expandedSize = Long.parseLong(manifest.getProperty("expanded_size_bytes"));
+        long requiredBytes;
+        try {
+            requiredBytes = Math.addExact(Math.addExact(archiveSize, expandedSize), MINIMUM_FREE_BYTES);
+        } catch (ArithmeticException overflow) {
+            return new Result(Status.BUNDLED_ASSET_INVALID, null, 0L,
+                "The bundled runtime size exceeds supported limits");
+        }
         long availableBytes;
         try {
             availableBytes = new StatFs(context.getFilesDir().getAbsolutePath()).getAvailableBytes();
         } catch (RuntimeException error) {
             return new Result(Status.INSUFFICIENT_STORAGE, null, 0L);
         }
-        if (availableBytes < MINIMUM_FREE_BYTES) {
-            return new Result(Status.INSUFFICIENT_STORAGE, null, 0L);
+        if (archiveSize <= 0L || archiveSize > MAX_ARCHIVE_BYTES || expandedSize <= 0L
+            || availableBytes < requiredBytes) {
+            return new Result(Status.INSUFFICIENT_STORAGE, null, 0L,
+                "The device does not have enough free storage for the bundled runtime");
         }
 
         File artifactDirectory;
         try {
             artifactDirectory = RuntimeArtifactDownloader.cacheDirectory(context);
         } catch (IOException error) {
-            return new Result(Status.DOWNLOAD_FAILED, null, 0L, error.getMessage());
+            return new Result(Status.INSTALL_FAILED, null, 0L, error.getMessage());
         }
-        File archive = new File(artifactDirectory, ARCHIVE_NAME);
-        File partial = new File(artifactDirectory, ARCHIVE_NAME + ".part");
+        File archive = new File(artifactDirectory, BUNDLED_ARCHIVE_NAME);
+        long copiedBytes;
+        try (InputStream bundledArchive = context.getAssets().open(BUNDLED_ARCHIVE_ASSET)) {
+            reportProgress(progress, "copying_bundled_runtime", "Offline Ubuntu runtime", 0L, archiveSize, 0L);
+            copiedBytes = copyBundledArchive(
+                bundledArchive,
+                archive,
+                manifest.getProperty("archive_sha256"),
+                MAX_ARCHIVE_BYTES
+            );
+            if (copiedBytes != archiveSize) {
+                archive.delete();
+                return new Result(Status.BUNDLED_ASSET_INVALID, null, 0L,
+                    "The bundled runtime archive size does not match its manifest");
+            }
+            reportProgress(progress, "copying_bundled_runtime", "Offline Ubuntu runtime",
+                copiedBytes, archiveSize, 0L);
+        } catch (IOException invalidBundle) {
+            archive.delete();
+            return new Result(Status.BUNDLED_ASSET_INVALID, null, 0L,
+                "Could not verify the bundled runtime archive: " + invalidBundle.getMessage());
+        }
+
         long downloadedBytes = 0L;
         try {
-            RuntimeArtifactDownloader.Result download = RuntimeArtifactDownloader.download(
-                ARCHIVE_URL, SHA256, archive, MAX_ARCHIVE_BYTES,
-                "download_ubuntu", "Ubuntu 24.04.5", progress
-            );
-            downloadedBytes = download.downloadedBytes;
-            if (!download.success) {
-                Status failureStatus = download.checksumFailure ? Status.CHECKSUM_FAILED : Status.DOWNLOAD_FAILED;
-                return new Result(failureStatus, null, downloadedBytes, download.error);
-            }
-
             reportProgress(progress, "extracting_ubuntu", "Ubuntu 24.04.5", 0L, -1L, 0L);
             File processGroupFile = RootCommandProcessGroup.markerFile(context, "ubuntu-rootfs-install.pgid");
             CommandResult command = runAsRoot(
@@ -132,12 +177,11 @@ final class UbuntuRootfsInstaller {
                 return new Result(Status.INSTALL_FAILED, null, downloadedBytes,
                     "Ubuntu rootfs extraction failed (exit " + command.exitCode + ")");
             }
-            partial.delete();
             archive.delete();
             reportProgress(progress, "ubuntu_ready", "Ubuntu 24.04.5", 1L, 1L, 0L);
             return new Result(Status.READY, rootfs.getAbsolutePath(), downloadedBytes);
-        } catch (IOException | NoSuchAlgorithmException | RuntimeException error) {
-            return new Result(Status.DOWNLOAD_FAILED, null, downloadedBytes,
+        } catch (RuntimeException error) {
+            return new Result(Status.INSTALL_FAILED, null, downloadedBytes,
                 error.getClass().getSimpleName() + ": " + error.getMessage());
         }
     }
@@ -179,10 +223,108 @@ final class UbuntuRootfsInstaller {
             int count = input.read(bytes);
             if (count <= 0) return false;
             String value = new String(bytes, 0, count, java.nio.charset.StandardCharsets.UTF_8);
-            return value.contains("version=" + VERSION) && value.contains("sha256=" + SHA256);
+            return value.contains("version=" + VERSION)
+                && value.contains("sha256=" + SHA256)
+                && value.contains("offline_bundle=1");
         } catch (IOException error) {
             return false;
         }
+    }
+
+    static boolean isCompatibleBundleManifest(Properties manifest) {
+        if (manifest == null) return false;
+        return "1".equals(manifest.getProperty("schema_version"))
+            && VERSION.equals(manifest.getProperty("ubuntu_version"))
+            && "26.15.1".equals(manifest.getProperty("node_version"))
+            && "1.4.5".equals(manifest.getProperty("bun_version"))
+            && "2.11.0".equals(manifest.getProperty("openchamber_version"))
+            && String.valueOf(OFFLINE_RUNTIME_REVISION).equals(manifest.getProperty("runtime_revision"))
+            && isSha256(manifest.getProperty("archive_sha256"))
+            && isPositiveLong(manifest.getProperty("archive_size_bytes"))
+            && isPositiveLong(manifest.getProperty("expanded_size_bytes"));
+    }
+
+    static long copyBundledArchive(
+        InputStream input,
+        File archive,
+        String expectedSha256,
+        long maximumBytes
+    ) throws IOException {
+        if (input == null || archive == null || !isSha256(expectedSha256) || maximumBytes <= 0L) {
+            throw new IOException("Invalid bundled runtime archive parameters");
+        }
+        File parent = archive.getParentFile();
+        if (parent == null || (!parent.isDirectory() && !parent.mkdirs())) {
+            throw new IOException("Could not create the runtime cache directory");
+        }
+        File partial = new File(parent, archive.getName() + ".part");
+        MessageDigest digest;
+        try {
+            digest = MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException unavailable) {
+            throw new IOException("SHA-256 is unavailable", unavailable);
+        }
+
+        long total = 0L;
+        byte[] buffer = new byte[64 * 1024];
+        try (InputStream source = new BufferedInputStream(input);
+             FileOutputStream file = new FileOutputStream(partial);
+             BufferedOutputStream output = new BufferedOutputStream(file)) {
+            int read;
+            while ((read = source.read(buffer)) != -1) {
+                if (read == 0) continue;
+                total += read;
+                if (total > maximumBytes) throw new IOException("Bundled runtime archive exceeds the size limit");
+                digest.update(buffer, 0, read);
+                output.write(buffer, 0, read);
+            }
+            output.flush();
+            file.getFD().sync();
+        } catch (IOException failure) {
+            partial.delete();
+            throw failure;
+        }
+
+        if (!expectedSha256.equals(toHex(digest.digest()))) {
+            partial.delete();
+            throw new IOException("Bundled runtime SHA-256 mismatch");
+        }
+        if (archive.exists() && !archive.delete()) {
+            partial.delete();
+            throw new IOException("Could not replace the cached runtime archive");
+        }
+        if (!partial.renameTo(archive)) {
+            partial.delete();
+            throw new IOException("Could not atomically publish the cached runtime archive");
+        }
+        return total;
+    }
+
+    static String sha256Hex(byte[] bytes) {
+        try {
+            return toHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (NoSuchAlgorithmException unavailable) {
+            throw new IllegalStateException("SHA-256 is unavailable", unavailable);
+        }
+    }
+
+    private static boolean isSha256(String value) {
+        return value != null && value.matches("[0-9a-f]{64}");
+    }
+
+    private static boolean isPositiveLong(String value) {
+        if (value == null || value.isEmpty()) return false;
+        try {
+            return Long.parseLong(value) > 0L;
+        } catch (NumberFormatException invalid) {
+            return false;
+        }
+    }
+
+    private static String toHex(byte[] bytes) {
+        StringBuilder value = new StringBuilder(bytes.length * 2);
+        for (byte item : bytes) value.append(String.format(java.util.Locale.ROOT, "%02x", item & 0xff));
+        return value.toString();
     }
 
     static String buildInstallScript(String busyboxPath, String archivePath, String rootfsPath) {
@@ -220,7 +362,7 @@ final class UbuntuRootfsInstaller {
             "[ -x \"$TEMP_ROOTFS/bin/sh\" ] || { echo OPENCHAMBER_ROOTFS_INVALID >&2; exit 81; }",
             "\"$BB\" mkdir -p \"$TEMP_ROOTFS/proc\" \"$TEMP_ROOTFS/dev\" \"$TEMP_ROOTFS/sys\" \"$TEMP_ROOTFS/workspace\" \"$TEMP_ROOTFS/storage/emulated/0\" \"$TEMP_ROOTFS/sdcard\" \"$TEMP_ROOTFS/tmp\"",
             "\"$BB\" chmod 1777 \"$TEMP_ROOTFS/tmp\"",
-            "printf '%s\\n' 'version=" + VERSION + "' 'distribution=ubuntu' 'sha256=" + SHA256 + "' > \"$TEMP_ROOTFS/" + READY_MARKER + "\"",
+            "printf '%s\\n' 'version=" + VERSION + "' 'distribution=ubuntu' 'sha256=" + SHA256 + "' 'offline_bundle=1' > \"$TEMP_ROOTFS/" + READY_MARKER + "\"",
             "\"$BB\" chmod 0644 \"$TEMP_ROOTFS/" + READY_MARKER + "\"",
             "if [ -e \"$ROOTFS\" ]; then \"$BB\" mv \"$ROOTFS\" \"$BACKUP_ROOTFS\"; fi",
             "if \"$BB\" mv \"$TEMP_ROOTFS\" \"$ROOTFS\"; then",

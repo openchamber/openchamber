@@ -23,7 +23,42 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  build-offline-runtime:
+    name: Build offline Ubuntu ARM64 runtime
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Validate offline runtime build script
+        run: bash -n packages/mobile/scripts/build-offline-rootfs.sh
+
+      - name: Build complete Ubuntu + Node + Bun + OpenChamber image
+        run: sudo bash packages/mobile/scripts/build-offline-rootfs.sh
+
+      - name: Verify generated offline runtime manifest
+        run: |
+          test -s packages/mobile/android/app/src/main/assets/offline-runtime/openchamber-ubuntu-24.04.5-arm64.tar.gz
+          test -s packages/mobile/android/app/src/main/assets/offline-runtime/runtime-manifest.properties
+          grep -Fx 'runtime_revision=3' packages/mobile/android/app/src/main/assets/offline-runtime/runtime-manifest.properties
+          grep -Fx 'ubuntu_version=24.04.5' packages/mobile/android/app/src/main/assets/offline-runtime/runtime-manifest.properties
+          grep -Fx 'node_version=26.15.1' packages/mobile/android/app/src/main/assets/offline-runtime/runtime-manifest.properties
+          grep -Fx 'bun_version=1.4.5' packages/mobile/android/app/src/main/assets/offline-runtime/runtime-manifest.properties
+          grep -Fx 'openchamber_version=2.11.0' packages/mobile/android/app/src/main/assets/offline-runtime/runtime-manifest.properties
+          archive_sha256="$(sed -n 's/^archive_sha256=//p' packages/mobile/android/app/src/main/assets/offline-runtime/runtime-manifest.properties)"
+          printf '%s  %s\n' "$archive_sha256" packages/mobile/android/app/src/main/assets/offline-runtime/openchamber-ubuntu-24.04.5-arm64.tar.gz | sha256sum --check
+
+      - name: Upload APK-embedded offline runtime
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: openchamber-offline-runtime-assets
+          path: packages/mobile/android/app/src/main/assets/offline-runtime/*
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
   android-debug:
+    needs: build-offline-runtime
     name: Android debug APK
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -65,6 +100,12 @@ jobs:
       - name: Sync Capacitor Android project
         run: bun run mobile:sync
 
+      - name: Download prebuilt offline runtime assets
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: openchamber-offline-runtime-assets
+          path: packages/mobile/android/app/src/main/assets/offline-runtime
+
       - name: Run Android local runtime unit tests
         run: bun run --cwd packages/mobile android:test:unit
 
@@ -87,7 +128,7 @@ jobs:
           disable-linux-hw-accel: true
           emulator-boot-timeout: 600
           disable-animations: true
-          script: ./packages/mobile/android/gradlew -p packages/mobile/android connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.openchamber.app.NetworkSecurityConfigTest,com.openchamber.app.RuntimeBackupRulesTest
+          script: ./packages/mobile/android/gradlew -p packages/mobile/android connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.openchamber.app.NetworkSecurityConfigTest,com.openchamber.app.RuntimeBackupRulesTest,com.openchamber.app.OfflineRuntimeAssetTest
 
       - name: Upload Android debug APK
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

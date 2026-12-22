@@ -39,6 +39,26 @@ final class LocalServerCommandBuilder {
         int port,
         String healthChallenge
     ) {
+        return build(
+            busyboxPath, rootfsPath, workspacePath, passwordFilePath, processGroupFilePath,
+            appUid, appGid, supplementaryGroups, port, healthChallenge,
+            java.util.Collections.emptyList()
+        );
+    }
+
+    static String build(
+        String busyboxPath,
+        String rootfsPath,
+        String workspacePath,
+        String passwordFilePath,
+        String processGroupFilePath,
+        int appUid,
+        int appGid,
+        java.util.List<Integer> supplementaryGroups,
+        int port,
+        String healthChallenge,
+        java.util.List<String> dnsServers
+    ) {
         requirePath("busyboxPath", busyboxPath);
         requirePath("rootfsPath", rootfsPath);
         requirePath("workspacePath", workspacePath);
@@ -60,6 +80,7 @@ final class LocalServerCommandBuilder {
         String passwordFile = LinuxChrootCommandBuilder.shellQuote(passwordFilePath);
         String processGroupFile = LinuxChrootCommandBuilder.shellQuote(processGroupFilePath);
         String groupArguments = AndroidAppIdentity.setprivGroupArguments(supplementaryGroups);
+        String dnsContent = LinuxChrootCommandBuilder.shellQuote(resolverFileContent(dnsServers));
 
         String inner = ShellStrings.joinLines(
             "set -eu",
@@ -72,11 +93,19 @@ final class LocalServerCommandBuilder {
             "APP_GID=" + appGid,
             "PORT=" + port,
             "HEALTH_CHALLENGE=" + healthChallenge,
+            "DNS_CONTENT=" + dnsContent,
 
             "[ \"$(id -u)\" = 0 ] || { echo OPENCHAMBER_ROOT_REQUIRED >&2; exit 77; }",
             "[ -x \"$BB\" ] || { echo OPENCHAMBER_BUSYBOX_MISSING >&2; exit 78; }",
             "echo OPENCHAMBER_SERVER_STAGE:check_runtime_marker >&2",
             "[ -f \"$ROOTFS/opt/openchamber/" + UbuntuRuntimeProvisioner.READY_MARKER + "\" ] || { echo OPENCHAMBER_RUNTIME_NOT_READY >&2; exit 79; }",
+            "[ -f \"$ROOTFS/etc/passwd\" ] || { echo OPENCHAMBER_PASSWD_MISSING >&2; exit 89; }",
+            "[ -f \"$ROOTFS/etc/group\" ] || { echo OPENCHAMBER_GROUP_MISSING >&2; exit 89; }",
+            "if /system/bin/grep -q '^openchamber:' \"$ROOTFS/etc/passwd\"; then /system/bin/sed -i \"s/^openchamber:[^:]*:[0-9]*:[0-9]*:/openchamber:x:$APP_UID:$APP_GID:/\" \"$ROOTFS/etc/passwd\"; else echo \"openchamber:x:$APP_UID:$APP_GID:OpenChamber:/home/openchamber:/bin/bash\" >> \"$ROOTFS/etc/passwd\"; fi",
+            "if /system/bin/grep -q '^openchamber:' \"$ROOTFS/etc/group\"; then /system/bin/sed -i \"s/^openchamber:[^:]*:[0-9]*:/openchamber:x:$APP_GID:/\" \"$ROOTFS/etc/group\"; else echo \"openchamber:x:$APP_GID:\" >> \"$ROOTFS/etc/group\"; fi",
+            "\"$BB\" mkdir -p \"$ROOTFS/home/openchamber/.openchamber\"",
+            "\"$BB\" chmod 0777 \"$ROOTFS/home/openchamber\" \"$ROOTFS/home/openchamber/.openchamber\"",
+            "if [ -n \"$DNS_CONTENT\" ]; then \"$BB\" rm -f \"$ROOTFS/etc/resolv.conf\"; printf \"%s\" \"$DNS_CONTENT\" > \"$ROOTFS/etc/resolv.conf\"; fi",
             "[ -f \"$PASSWORD_FILE\" ] || { echo OPENCHAMBER_PASSWORD_FILE_MISSING >&2; exit 80; }",
             "[ -d \"$ANDROID_STORAGE\" ] || { echo OPENCHAMBER_SHARED_STORAGE_UNAVAILABLE >&2; exit 81; }",
             "[ -d \"$WORKSPACE\" ] || { echo OPENCHAMBER_WORKSPACE_UNAVAILABLE >&2; exit 82; }",
@@ -128,6 +157,15 @@ final class LocalServerCommandBuilder {
             "process.once('SIGINT', () => { void stop(); });",
             "console.log('OPENCHAMBER_LOCAL_SERVER_READY');"
         );
+    }
+
+    static String resolverFileContent(java.util.List<String> dnsServers) {
+        if (!UbuntuRuntimeProvisioner.hasValidDnsServers(dnsServers)) return "";
+        StringBuilder content = new StringBuilder();
+        for (String server : dnsServers) {
+            content.append("nameserver ").append(server).append("\n");
+        }
+        return content.toString();
     }
 
     private static void requirePath(String name, String path) {

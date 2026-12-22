@@ -24,8 +24,8 @@ import java.util.concurrent.Executors;
 
 
 /**
- * Installs Node, Bun and the published OpenChamber server inside the installed Ubuntu userland.
- * Package lifecycle scripts run as the Android application UID, never as Android Root.
+ * Verifies the Node, Bun and OpenChamber runtime preinstalled in the APK-embedded Ubuntu image.
+ * Production first-use setup never runs apt, npm, or network artifact downloads on the phone.
  */
 final class UbuntuRuntimeProvisioner {
     static final String NODE_VERSION = "26.15.1";
@@ -74,7 +74,8 @@ final class UbuntuRuntimeProvisioner {
         APT_FAILED,
         NPM_FAILED,
         TIMEOUT,
-        INSTALL_FAILED
+        INSTALL_FAILED,
+        OFFLINE_BUNDLE_REQUIRED
     }
 
     static final class Result {
@@ -138,6 +139,13 @@ final class UbuntuRuntimeProvisioner {
         }
         if (isReady(rootfs)) {
             return new Result(Status.ALREADY_READY, "/opt/openchamber", 0L);
+        }
+        boolean allowOnlineBootstrap = context.getSharedPreferences(
+            "openchamber_local_linux_runtime", Context.MODE_PRIVATE
+        ).getBoolean("allow_online_runtime_bootstrap", false);
+        if (!allowOnlineBootstrap) {
+            return new Result(Status.OFFLINE_BUNDLE_REQUIRED, null, 0L,
+                "This installation requires the complete runtime bundled in the APK");
         }
         if (!hasPhoneStorageAccess(context)) {
             return new Result(Status.SHARED_STORAGE_PERMISSION_REQUIRED, null, 0L);
@@ -407,7 +415,8 @@ final class UbuntuRuntimeProvisioner {
             return value.contains("node=" + NODE_VERSION)
                 && value.contains("bun=" + BUN_VERSION)
                 && value.contains("openchamber=" + OPENCHAMBER_VERSION)
-                && value.contains("runtime_revision=2");
+                && value.contains("runtime_revision=3")
+                && value.contains("offline_bundle=1");
         } catch (IOException error) {
             return false;
         }

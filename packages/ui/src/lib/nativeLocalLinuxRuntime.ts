@@ -41,6 +41,8 @@ const ROOTFS_INSTALL_STATUSES = [
   'busybox_missing',
   'download_failed',
   'checksum_failed',
+  'bundled_asset_missing',
+  'bundled_asset_invalid',
   'timeout',
   'install_failed',
 ] as const;
@@ -121,6 +123,7 @@ const RUNTIME_PROVISION_STATUSES = [
   'checksum_failed',
   'apt_failed',
   'npm_failed',
+  'offline_bundle_required',
   'timeout',
   'install_failed',
 ] as const;
@@ -218,7 +221,7 @@ const pluginAvailable = (): boolean => (
 /** True only when the native Android runtime plugin is registered in this app. */
 export const isLocalLinuxRuntimeAvailable = (): boolean => pluginAvailable();
 
-/** Subscribes to native progress events emitted while rootfs/runtime downloads and installs run. */
+/** Subscribes to native progress events emitted while the bundled offline runtime is validated and extracted. */
 export const listenForLocalLinuxRuntimeProgress = async (
   listener: (progress: LocalLinuxRuntimeProgress) => void,
 ): Promise<LocalLinuxRuntimeProgressSubscription | null> => {
@@ -330,7 +333,7 @@ export const requestLocalLinuxRootCapabilities = async (): Promise<RootProbeResu
 };
 
 /**
- * Downloads and installs the pinned Ubuntu 24.04 ARM64 rootfs. Call only after the user
+ * Installs the APK-embedded Ubuntu 24.04 ARM64 rootfs without network access. Call only after the user
  * explicitly requested Root and the capability probe returned a usable BusyBox.
  */
 export const installLocalUbuntuRootfs = async (): Promise<RootfsInstallResult> => {
@@ -363,7 +366,7 @@ export const verifyLocalUbuntuRootfs = async (): Promise<ChrootVerifyResult> => 
   }
 };
 
-/** Installs Node, Bun and the published OpenChamber server inside Ubuntu after RootFS setup. */
+/** Verifies the Node, Bun and OpenChamber server runtime preinstalled in the APK-embedded RootFS. */
 export const exportLocalLinuxRuntimeDiagnostics = async (
   request: LocalLinuxRuntimeDiagnosticRequest,
 ): Promise<{ location: string | null; error: string | null }> => {
@@ -389,7 +392,7 @@ export const exportLocalLinuxRuntimeDiagnostics = async (
   }
 };
 
-/** Installs Node, Bun and the published OpenChamber server inside Ubuntu after RootFS setup. */
+/** Verifies the Node, Bun and OpenChamber runtime preinstalled in the bundled Ubuntu image. */
 export const provisionLocalUbuntuRuntime = async (): Promise<RuntimeProvisionResult> => {
   const fallback: RuntimeProvisionResult = {
     status: 'install_failed',
@@ -472,7 +475,7 @@ export const stopLocalUbuntuServer = async (): Promise<boolean> => {
   }
 };
 
-/** Starts the foreground service before first-use downloads and installs begin. */
+/** Starts the foreground service while the embedded runtime is copied and extracted. */
 export const beginLocalUbuntuSetup = async (): Promise<boolean> => {
   if (!pluginAvailable()) return false;
   try {

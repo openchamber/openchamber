@@ -26,6 +26,9 @@ public class LocalServerCommandBuilderTest {
         assertTrue(command.contains("chroot \"$ROOTFS\""));
         assertTrue(command.contains("APP_UID=10234"));
         assertTrue(command.contains("APP_GID=10234"));
+        assertTrue(command.contains("/system/bin/grep -q '^openchamber:'"));
+        assertTrue(command.contains("ROOTFS/home/openchamber/.openchamber"));
+        assertTrue(command.contains("chmod 0777"));
         assertTrue(command.contains("setpriv --reuid \"$APP_UID\" --regid \"$APP_GID\" --groups 1015,1028 --no-new-privs"));
         assertTrue(command.contains("OPENCHAMBER_HOST=127.0.0.1"));
         assertTrue(command.contains("OPENCHAMBER_OPENCODE_CWD=/workspace"));
@@ -90,6 +93,26 @@ public class LocalServerCommandBuilderTest {
             BUSYBOX, ROOTFS, WORKSPACE, PASSWORD_FILE, PROCESS_GROUP_FILE,
             APP_UID, APP_GID, Arrays.asList(1015, 1028), 22
         );
+    }
+
+    @Test
+    public void writesOnlyValidatedActiveAndroidDnsServersToTheChrootResolver() {
+        assertTrue(LocalServerCommandBuilder.resolverFileContent(
+            Arrays.asList("192.0.2.53", "2001:db8::53")
+        ).equals("nameserver 192.0.2.53\nnameserver 2001:db8::53\n"));
+        assertTrue(LocalServerCommandBuilder.resolverFileContent(
+            Arrays.asList("invalid-address")
+        ).isEmpty());
+        assertTrue(LocalServerCommandBuilder.resolverFileContent(null).isEmpty());
+
+        String command = LocalServerCommandBuilder.build(
+            BUSYBOX, ROOTFS, WORKSPACE, PASSWORD_FILE, PROCESS_GROUP_FILE,
+            APP_UID, APP_GID, Arrays.asList(1015, 1028), LocalServerCommandBuilder.PORT,
+            "0".repeat(64), Arrays.asList("192.0.2.53")
+        );
+        assertTrue(command.contains("DNS_CONTENT="));
+        assertTrue(command.contains("/etc/resolv.conf"));
+        assertTrue(command.contains("nameserver 192.0.2.53"));
     }
 
     @Test

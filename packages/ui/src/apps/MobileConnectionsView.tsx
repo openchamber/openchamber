@@ -243,11 +243,18 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
       localServerProgressSubscriptionRef.current = subscription;
       const result = await prepareAndStartLocalUbuntuServer({}, setLocalServerStage);
       if (result.status !== 'running' || !result.url || !result.password) {
+        const runtimeError = result.error || '';
         const reason = result.status === 'phone_storage_permission_required'
-          ? result.error === 'android_10_unsupported'
+          ? runtimeError === 'android_10_unsupported'
             ? t('mobile.connect.localRuntime.android10Unsupported')
             : t('mobile.connect.localRuntime.permissionRequired')
-          : result.error || result.status;
+          : runtimeError.includes('bundled_asset_missing')
+            ? t('mobile.connect.localRuntime.bundleMissing')
+            : runtimeError.includes('bundled_asset_invalid')
+              ? t('mobile.connect.localRuntime.bundleInvalid')
+              : runtimeError.includes('offline_bundle_required')
+                ? t('mobile.connect.localRuntime.runtimeIncomplete')
+                : runtimeError || result.status;
         setError(t('mobile.connect.localRuntime.failed', { reason }));
         return;
       }
