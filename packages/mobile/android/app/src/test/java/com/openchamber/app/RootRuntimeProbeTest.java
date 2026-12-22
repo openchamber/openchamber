@@ -101,7 +101,9 @@ public class RootRuntimeProbeTest {
         String script = RootRuntimeProbe.probeScript();
 
         assertTrue(script.contains("for required in unshare setsid mount umount chroot"));
+        assertTrue(script.contains("for applet in $applets; do"));
         assertTrue(script.contains("if [ -z \"$missing\" ]; then"));
+        assertTrue(script.contains("mount_test="));
         assertTrue(script.contains("if [ \"$score\" -gt \"$best_score\" ]; then"));
         assertTrue(script.contains("score=3"));
         assertTrue(script.indexOf("done") < script.indexOf("printf '__OC_BUSYBOX_PATH__=%s"));
