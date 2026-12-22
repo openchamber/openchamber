@@ -1,6 +1,8 @@
 # NSH edits
 
-Work and prove changes only in the Mac client's loop, including TypeScript, Rust and engine patches. Use a landing copy below. Leave `~/projects/openchamber`, `main`, `bohdan/dev` and the stale prototype `~/projects/openchamber-nsh` untouched. Its `packages/nsh` is not the port. Add no dependencies. Keep `~/.ssh` and every machine's `cleanup-20261218` archives untouched. Publish only through the queue to `port/nsh` when authorized. Ask Bohdan before any external issue, PR or message.
+`~/projects/openchamber-nsh` is the lead's current Mac checkout of `port/nsh` for reading instructions and source. Keep it read-only. Each agent edits a separate landing copy on the Mac and uses the loop below for builds and tests on the build server, including TypeScript, Rust and engine patches.
+
+Leave `~/projects/openchamber`, `main` and `bohdan/dev` untouched. Add no dependencies. Keep `~/.ssh` and every machine's `cleanup-20261218` archives untouched. Publish only through the queue to `port/nsh` when authorized. Ask Bohdan before any external issue, PR or message.
 
 ## Make one landing copy per task
 
