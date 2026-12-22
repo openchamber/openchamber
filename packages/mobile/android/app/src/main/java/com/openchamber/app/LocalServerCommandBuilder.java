@@ -20,6 +20,25 @@ final class LocalServerCommandBuilder {
         java.util.List<Integer> supplementaryGroups,
         int port
     ) {
+        return build(
+            busyboxPath, rootfsPath, workspacePath, passwordFilePath, processGroupFilePath,
+            appUid, appGid, supplementaryGroups, port,
+            "0000000000000000000000000000000000000000000000000000000000000000"
+        );
+    }
+
+    static String build(
+        String busyboxPath,
+        String rootfsPath,
+        String workspacePath,
+        String passwordFilePath,
+        String processGroupFilePath,
+        int appUid,
+        int appGid,
+        java.util.List<Integer> supplementaryGroups,
+        int port,
+        String healthChallenge
+    ) {
         requirePath("busyboxPath", busyboxPath);
         requirePath("rootfsPath", rootfsPath);
         requirePath("workspacePath", workspacePath);
@@ -30,6 +49,9 @@ final class LocalServerCommandBuilder {
         }
         if (port < 1024 || port > 65_535 || port == 2049 || port == 4045 || port == 5060 || port == 5061 || port == 6000) {
             throw new IllegalArgumentException("The local server port is not allowed");
+        }
+        if (healthChallenge == null || !healthChallenge.matches("[0-9a-f]{64}")) {
+            throw new IllegalArgumentException("healthChallenge must be a 256-bit lowercase hex token");
         }
 
         String busybox = LinuxChrootCommandBuilder.shellQuote(busyboxPath);
@@ -49,6 +71,7 @@ final class LocalServerCommandBuilder {
             "APP_UID=" + appUid,
             "APP_GID=" + appGid,
             "PORT=" + port,
+            "HEALTH_CHALLENGE=" + healthChallenge,
 
             "[ \"$(id -u)\" = 0 ] || { echo OPENCHAMBER_ROOT_REQUIRED >&2; exit 77; }",
             "[ -x \"$BB\" ] || { echo OPENCHAMBER_BUSYBOX_MISSING >&2; exit 78; }",
@@ -69,7 +92,7 @@ final class LocalServerCommandBuilder {
             "\"$BB\" mount -o bind \"$ANDROID_STORAGE\" \"$ROOTFS/sdcard\" || { echo OPENCHAMBER_MOUNT_SDCARD_FAILED >&2; exit 87; }",
             "\"$BB\" mount -o bind \"$WORKSPACE\" \"$ROOTFS/workspace\" || { echo OPENCHAMBER_MOUNT_WORKSPACE_FAILED >&2; exit 88; }",
             "echo OPENCHAMBER_SERVER_STAGE:launch_chroot >&2",
-            "exec \"$BB\" chroot \"$ROOTFS\" /usr/bin/setpriv --reuid \"$APP_UID\" --regid \"$APP_GID\" " + groupArguments + " --no-new-privs /usr/bin/env -i HOME=/home/openchamber USER=openchamber LOGNAME=openchamber SHELL=/bin/bash TERM=xterm-256color LANG=C.UTF-8 LC_ALL=C.UTF-8 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin OPENCHAMBER_HOST=127.0.0.1 OPENCHAMBER_RELAY_HOST=off OPENCHAMBER_OPENCODE_CWD=/workspace OPENCHAMBER_PORT=\"$PORT\" OPENCHAMBER_UI_PASSWORD=\"$PASSWORD\" OPENCHAMBER_DATA_DIR=/home/openchamber/.openchamber /opt/node/bin/node /opt/openchamber/mobile-server.mjs"
+            "exec \"$BB\" chroot \"$ROOTFS\" /usr/bin/setpriv --reuid \"$APP_UID\" --regid \"$APP_GID\" " + groupArguments + " --no-new-privs /usr/bin/env -i HOME=/home/openchamber USER=openchamber LOGNAME=openchamber SHELL=/bin/bash TERM=xterm-256color LANG=C.UTF-8 LC_ALL=C.UTF-8 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin OPENCHAMBER_HOST=127.0.0.1 OPENCHAMBER_RELAY_HOST=off OPENCHAMBER_OPENCODE_CWD=/workspace OPENCHAMBER_PORT=\"$PORT\" OPENCHAMBER_UI_PASSWORD=\"$PASSWORD\" OPENCHAMBER_HEALTH_CHALLENGE=\"$HEALTH_CHALLENGE\" OPENCHAMBER_DATA_DIR=/home/openchamber/.openchamber /opt/node/bin/node /opt/openchamber/mobile-server.mjs"
         );
         String serverCommand = busybox + " unshare -m --propagation private "
             + busybox + " ash -c " + LinuxChrootCommandBuilder.shellQuote(inner);

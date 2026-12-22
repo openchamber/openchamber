@@ -93,6 +93,25 @@ describe('health route', () => {
     expect(response.body.opencodeBinarySource).toBe('shared-service');
   });
 
+  it('returns the per-launch challenge only to loopback callers', async () => {
+    const previous = process.env.OPENCHAMBER_HEALTH_CHALLENGE;
+    process.env.OPENCHAMBER_HEALTH_CHALLENGE = 'a'.repeat(64);
+    try {
+      const localApp = express();
+      registerHealthRoute({ ...dependencies(), app: localApp });
+      const local = await request(localApp).get('/health').expect(200);
+      expect(local.body.openchamberRuntimeChallenge).toBe('a'.repeat(64));
+
+      const remoteApp = express();
+      registerHealthRoute({ ...dependencies({ isLocalPeer: () => false }), app: remoteApp });
+      const remote = await request(remoteApp).get('/health').expect(200);
+      expect(remote.body.openchamberRuntimeChallenge).toBeUndefined();
+    } finally {
+      if (previous === undefined) delete process.env.OPENCHAMBER_HEALTH_CHALLENGE;
+      else process.env.OPENCHAMBER_HEALTH_CHALLENGE = previous;
+    }
+  });
+
   it('answers a local caller with every snapshot field', async () => {
     const app = express();
     registerHealthRoute({ ...dependencies(), app });

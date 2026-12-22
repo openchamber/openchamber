@@ -14,10 +14,14 @@ import android.os.IBinder;
 
 import androidx.core.app.NotificationCompat;
 
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.security.SecureRandom;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Owns the foreground lifetime of the local OpenChamber server process. */
@@ -35,6 +39,8 @@ public final class LocalLinuxRuntimeService extends Service {
     private static final long STARTUP_TIMEOUT_MS = 60_000L;
 
     private static volatile java.lang.Process activeProcess;
+    private static volatile String activeHealthChallenge;
+    private static final SecureRandom HEALTH_RANDOM = new SecureRandom();
     private static final AtomicBoolean STARTING = new AtomicBoolean(false);
     private static final Object PROCESS_START_LOCK = new Object();
     private static final AtomicBoolean GROUP_CLEANUP_SCHEDULED = new AtomicBoolean(false);
@@ -44,6 +50,7 @@ public final class LocalLinuxRuntimeService extends Service {
     private volatile RuntimeProcessOutput processErrorOutput;
     private volatile Thread launcherThread;
     private volatile boolean stopping;
+    private volatile int latestStartId;
 
     @Override
     public void onCreate() {
@@ -53,9 +60,12 @@ public final class LocalLinuxRuntimeService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        synchronized (PROCESS_START_LOCK) {
+            latestStartId = startId;
+        }
         String action = intent == null ? ACTION_START : intent.getAction();
         if (ACTION_STOP.equals(action)) {
-            stopServer();
+            stopServer(startId);
             return START_NOT_STICKY;
         }
 
@@ -76,6 +86,11 @@ public final class LocalLinuxRuntimeService extends Service {
         }
         // SharedPreferences survives process death, but the static Process handle does not.
         // Never treat a persisted "running" value as proof that the server still exists.
+        if (trackedProcessAlive) {
+            if (!"starting".equals(currentState)) setState(this, "starting", null);
+            updateNotification("Starting the local OpenChamber server…", true);
+            return START_NOT_STICKY;
+        }
         if ("running".equals(currentState)) setState(this, "stopped", null);
 
         startInForeground("Starting the local OpenChamber server…", false);
@@ -84,7 +99,7 @@ public final class LocalLinuxRuntimeService extends Service {
         }
         stopping = false;
         setState(this, "starting", null);
-        Thread launcher = new Thread(this::launchAndMonitor, "openchamber-local-server");
+        Thread launcher = new Thread(() -> launchAndMonitor(startId), "openchamber-local-server");
         launcher.setDaemon(true);
         launcherThread = launcher;
         launcher.start();
@@ -104,8 +119,9 @@ public final class LocalLinuxRuntimeService extends Service {
         }
     }
 
-    private void launchAndMonitor() {
+    private void launchAndMonitor(int startId) {
         boolean serverProcessStarted = false;
+        String healthChallenge = null;
         try {
             Context app = getApplicationContext();
             SharedPreferences preferences = app.getSharedPreferences(
@@ -154,6 +170,7 @@ public final class LocalLinuxRuntimeService extends Service {
                 fail("app_identity_unavailable");
                 return;
             }
+            healthChallenge = createHealthChallenge();
             String command = LocalServerCommandBuilder.build(
                 busyboxPath,
                 rootfsPath,
@@ -163,7 +180,8 @@ public final class LocalLinuxRuntimeService extends Service {
                 AndroidAppIdentity.uid(),
                 AndroidAppIdentity.gid(),
                 supplementaryGroups,
-                PORT
+                PORT,
+                healthChallenge
             );
             java.io.File processGroupFile = LocalServerCredentialStore.processGroupFile(app);
             java.lang.Process process;
@@ -197,6 +215,7 @@ public final class LocalLinuxRuntimeService extends Service {
                         return;
                     }
                 }
+                activeHealthChallenge = healthChallenge;
                 process = new ProcessBuilder(suPath, "-c", command)
                     .start();
                 activeProcess = process;
@@ -255,20 +274,23 @@ public final class LocalLinuxRuntimeService extends Service {
             if (!stopping) fail("server_runtime_failed");
         } finally {
             if (serverProcessStarted) {
-                scheduleServerProcessGroupTermination();
+                scheduleServerProcessGroupTermination(startId);
+            } else if (healthChallenge != null && healthChallenge.equals(activeHealthChallenge)) {
+                activeHealthChallenge = null;
             }
             launcherThread = null;
             STARTING.set(false);
             // A started process is stopped only by the cleanup worker after its PGID exits.
-            // Early setup failures have no process group and can release the service here.
+            // Early setup failures can stop only the request that launched this worker.
             if (!serverProcessStarted && (stopping || !"running".equals(readState(this)))) {
-                stopForeground(true);
-                stopSelf();
+                if (stopSelf(startId)) stopForeground(true);
             }
         }
     }
 
     static boolean isHealthReady() {
+        String expectedChallenge = activeHealthChallenge;
+        if (expectedChallenge == null) return false;
         HttpURLConnection connection = null;
         try {
             connection = (HttpURLConnection) new URL("http://127.0.0.1:" + PORT + "/health").openConnection();
@@ -278,11 +300,20 @@ public final class LocalLinuxRuntimeService extends Service {
             connection.setUseCaches(false);
             int status = connection.getResponseCode();
             if (status < 200 || status >= 300) return false;
-            try (InputStream input = connection.getInputStream()) {
+            try (InputStream input = connection.getInputStream();
+                 ByteArrayOutputStream body = new ByteArrayOutputStream()) {
                 byte[] bytes = new byte[512];
-                while (input.read(bytes) >= 0) { /* drain bounded health response */ }
+                int count;
+                while ((count = input.read(bytes)) >= 0) {
+                    if (count == 0) continue;
+                    if (body.size() + count > 8 * 1024) return false;
+                    body.write(bytes, 0, count);
+                }
+                JSONObject response = new JSONObject(
+                    new String(body.toByteArray(), java.nio.charset.StandardCharsets.UTF_8)
+                );
+                return expectedChallenge.equals(response.optString("openchamberRuntimeChallenge", ""));
             }
-            return true;
         } catch (Exception ignored) {
             return false;
         } finally {
@@ -290,12 +321,20 @@ public final class LocalLinuxRuntimeService extends Service {
         }
     }
 
-    private void stopServer() {
+    private static String createHealthChallenge() {
+        byte[] value = new byte[32];
+        HEALTH_RANDOM.nextBytes(value);
+        StringBuilder hex = new StringBuilder(value.length * 2);
+        for (byte item : value) hex.append(String.format(java.util.Locale.ROOT, "%02x", item & 0xff));
+        return hex.toString();
+    }
+
+    private void stopServer(int startId) {
         synchronized (PROCESS_START_LOCK) {
             stopping = true;
         }
         setState(this, "stopping", null);
-        scheduleServerProcessGroupTermination();
+        scheduleServerProcessGroupTermination(startId);
         Thread launcher = launcherThread;
         if (launcher != null && launcher != Thread.currentThread()) {
             launcher.interrupt();
@@ -307,11 +346,12 @@ public final class LocalLinuxRuntimeService extends Service {
      * Captures the Chroot session leader before the launcher unwinds, then terminates its
      * entire process group on a background thread so the Android main thread never waits.
      */
-    private void scheduleServerProcessGroupTermination() {
+    private void scheduleServerProcessGroupTermination(int cleanupStartId) {
         if (!GROUP_CLEANUP_SCHEDULED.compareAndSet(false, true)) return;
         Context app = getApplicationContext();
         java.io.File groupFile = LocalServerCredentialStore.processGroupFile(app);
         final java.lang.Process process = activeProcess;
+        final String cleanupHealthChallenge = activeHealthChallenge;
         Thread cleanup = new Thread(() -> {
             RootCommandProcessGroup.Marker processGroup = RootCommandProcessGroup.readMarker(groupFile);
             String legacyProcessGroup = processGroup == null ? readLegacyProcessGroup(groupFile) : null;
@@ -348,24 +388,31 @@ public final class LocalLinuxRuntimeService extends Service {
             } finally {
                 if (activeProcess == process) activeProcess = null;
                 String currentState = readState(app);
-                if (cleanupVerified) {
-                    if ("stopping".equals(currentState)) {
-                        setState(app, LocalServerLifecyclePolicy.cleanupResultState(true), null);
-                    }
-                    stopForeground(true);
-                    stopSelf();
-                } else {
-                    setState(
-                        app,
-                        LocalServerLifecyclePolicy.cleanupResultState(false),
-                        "process_group_cleanup_failed"
-                    );
-                    updateNotification("Local runtime cleanup failed. Tap Stop to retry.", true);
-                }
-                GROUP_CLEANUP_SCHEDULED.set(false);
+                boolean stopThisService = false;
                 synchronized (PROCESS_START_LOCK) {
+                    if (cleanupVerified) {
+                        if (cleanupHealthChallenge != null
+                            && cleanupHealthChallenge.equals(activeHealthChallenge)) {
+                            activeHealthChallenge = null;
+                        }
+                        if (latestStartId <= cleanupStartId) {
+                            if ("stopping".equals(currentState)) {
+                                setState(app, LocalServerLifecyclePolicy.cleanupResultState(true), null);
+                            }
+                            stopThisService = stopSelf(cleanupStartId);
+                        }
+                    } else {
+                        setState(
+                            app,
+                            LocalServerLifecyclePolicy.cleanupResultState(false),
+                            "process_group_cleanup_failed"
+                        );
+                        updateNotification("Local runtime cleanup failed. Tap Stop to retry.", true);
+                    }
+                    GROUP_CLEANUP_SCHEDULED.set(false);
                     PROCESS_START_LOCK.notifyAll();
                 }
+                if (stopThisService) stopForeground(true);
             }
         }, "openchamber-server-process-cleanup");
         cleanup.setDaemon(true);
@@ -571,11 +618,25 @@ public final class LocalLinuxRuntimeService extends Service {
     }
 
     static void requestStart(Context context) {
+        synchronized (PROCESS_START_LOCK) {
+            java.lang.Process tracked = activeProcess;
+            boolean trackedAlive = tracked != null && isRunning(tracked);
+            String state = readState(context);
+            if (!LocalServerLifecyclePolicy.isServerProcessActive(state, trackedAlive)) {
+                if ("running".equals(state)) setState(context, "stopped", null);
+                setState(context, "starting", null);
+            }
+        }
         Intent intent = new Intent(context, LocalLinuxRuntimeService.class).setAction(ACTION_START);
-        if (Build.VERSION.SDK_INT >= 26) {
-            context.startForegroundService(intent);
-        } else {
-            context.startService(intent);
+        try {
+            if (Build.VERSION.SDK_INT >= 26) {
+                context.startForegroundService(intent);
+            } else {
+                context.startService(intent);
+            }
+        } catch (RuntimeException failure) {
+            setState(context, "failed", "service_start_failed");
+            throw failure;
         }
     }
 
@@ -591,7 +652,7 @@ public final class LocalLinuxRuntimeService extends Service {
             wasStopping = stopping;
             stopping = true;
         }
-        scheduleServerProcessGroupTermination();
+        scheduleServerProcessGroupTermination(latestStartId);
         activeProcess = null;
         Thread launcher = launcherThread;
         if (launcher != null && launcher != Thread.currentThread()) launcher.interrupt();

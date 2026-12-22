@@ -29,6 +29,8 @@ public class LocalServerCommandBuilderTest {
         assertTrue(command.contains("setpriv --reuid \"$APP_UID\" --regid \"$APP_GID\" --groups 1015,1028 --no-new-privs"));
         assertTrue(command.contains("OPENCHAMBER_HOST=127.0.0.1"));
         assertTrue(command.contains("OPENCHAMBER_OPENCODE_CWD=/workspace"));
+        assertTrue(command.contains("OPENCHAMBER_HEALTH_CHALLENGE=\"$HEALTH_CHALLENGE\""));
+        assertTrue(command.contains("HEALTH_CHALLENGE=0000000000000000000000000000000000000000000000000000000000000000"));
         assertTrue(command.contains("OPENCHAMBER_DATA_DIR=/home/openchamber/.openchamber"));
         assertTrue(command.contains("OPENCHAMBER_RELAY_HOST=off"));
         assertTrue(command.contains("PORT=43821"));
