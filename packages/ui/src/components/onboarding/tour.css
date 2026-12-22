@@ -31,12 +31,12 @@
   display: block;
   width: 100%;
   border-radius: .8rem;
-  box-shadow: 0 0 0 1px var(--border), 0 12px 34px rgb(0 0 0 / 24%);
+  box-shadow: 0 0 0 1px var(--border), var(--oc-elevation-raised-shadow);
 }
 .tour-models { width: min(78%, 385px); aspect-ratio: 608 / 546; }
-.tour-leads { width: 100%; aspect-ratio: 1596 / 892; }
-.tour-project { width: 96%; aspect-ratio: 1292 / 756; justify-self: end; border-start-end-radius: 0; border-end-end-radius: 0; }
-.tour-pages { width: 91%; }
+.tour-leads { aspect-ratio: 1; max-width: 430px; }
+.tour-project { aspect-ratio: 770 / 558; }
+.tour-leads, .tour-project, .tour-pages { width: 91%; }
 .tour-devices {
   container-type: inline-size;
   display: grid;
@@ -56,10 +56,15 @@
 .tour-devices[data-paired=true] .tour-phone { justify-self: end; }
 .tour-devices[data-paired=true] .tour-machines { z-index: 1; width: 74%; justify-self: start; align-self: end; margin-bottom: 12.6%; }
 @media (prefers-reduced-motion: no-preference) {
-  .tour-body {
+  .tour-body[data-entering=true]:not(:has(.tour-art)),
+  .tour-body[data-entering=true]:has(.tour-art) > .tour-copy {
     transition: opacity var(--oc-motion-popup-duration) var(--oc-motion-popup-easing),
       transform var(--oc-motion-popup-duration) var(--oc-motion-popup-easing);
     @starting-style { opacity: 0; transform: translateY(6px); }
+  }
+  .tour-body[data-entering=true] > .tour-art {
+    transition: opacity var(--oc-motion-popup-duration) var(--oc-motion-popup-easing);
+    @starting-style { opacity: 0; }
   }
   .tour-progress span {
     transition: width var(--oc-motion-layout-duration) var(--oc-motion-layout-easing),
@@ -67,8 +72,9 @@
   }
 }
 @container (max-width: 690px) {
+  .tour-body:has(.tour-leads) { padding-block: 1rem; }
   .tour-body { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; padding-inline: 6%; align-content: safe center; }
-  .tour-project, .tour-pages { width: 100%; border-radius: .8rem; }
+  .tour-leads, .tour-project, .tour-pages { width: 100%; }
   .tour-models { width: min(100%, 290px); }
   .tour-art { grid-row: 1; position: relative; height: 160px; background-position: center; background-size: cover; mask-image: linear-gradient(transparent, black 15%, black 80%, transparent); }
   .tour-devices { width: min(100%, 325px); }

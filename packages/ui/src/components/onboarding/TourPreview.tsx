@@ -1,10 +1,11 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
+import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { useI18n } from '@/lib/i18n';
 import type { TourStep } from './tour';
 
-const images = {
+const darkImages = {
   models: new URL('./tour-model.webp', import.meta.url).href,
   leads: new URL('./tour-lead.webp', import.meta.url).href,
   catalog: new URL('./tour-catalog.webp', import.meta.url).href,
@@ -13,6 +14,22 @@ const images = {
   phone: new URL('./tour-phone.webp', import.meta.url).href,
   project: new URL('./tour-new.webp', import.meta.url).href,
 };
+
+const lightImages: typeof darkImages = {
+  models: new URL('./tour-model-light.webp', import.meta.url).href,
+  leads: new URL('./tour-lead-light.webp', import.meta.url).href,
+  catalog: new URL('./tour-catalog-light.webp', import.meta.url).href,
+  github: new URL('./tour-board-light.webp', import.meta.url).href,
+  linear: new URL('./tour-linear-light.webp', import.meta.url).href,
+  phone: new URL('./tour-phone-light.webp', import.meta.url).href,
+  project: new URL('./tour-new-light.webp', import.meta.url).href,
+};
+
+function TourImage({ name, ...props }: { name: keyof typeof darkImages; className: string; width?: number; height?: number }) {
+  const { currentTheme } = useThemeSystem();
+  const images = currentTheme.metadata.variant === 'light' ? lightImages : darkImages;
+  return <img {...props} src={images[name]} alt="" />;
+}
 
 function PagesPreview() {
   const { t } = useI18n();
@@ -26,7 +43,7 @@ function PagesPreview() {
         </Button>
       ))}
     </div>
-    <img className="tour-shot" width="1108" height="676" src={images[page]} alt="" />
+    <TourImage className="tour-shot" width={1108} height={676} name={page} />
   </div>;
 }
 
@@ -38,7 +55,7 @@ function DevicePreview({ phone, machines }: { phone: boolean; machines: boolean 
     ['Windows PC', t('tour.available', { count: 2 })],
   ];
   return <div className="tour-devices" data-paired={phone && machines} aria-hidden>
-    {phone && <img className="tour-phone" width="500" height="1008" src={images.phone} alt="" />}
+    {phone && <TourImage className="tour-phone" width={500} height={1008} name="phone" />}
     {machines && <div className="tour-machines oc-surface-floating oc-glass-floating">
       <strong className="block font-semibold">{t('settings.machines.title')}</strong>
       {rows.map(([name, status]) => <div key={name} className="tour-machine">
@@ -51,10 +68,9 @@ function DevicePreview({ phone, machines }: { phone: boolean; machines: boolean 
   </div>;
 }
 
-export function TourPreview({ step, phone, machines }: { step: TourStep; phone: boolean; machines: boolean }) {
-  if (step === 'welcome') return <div aria-hidden className="tour-art" />;
+export function TourPreview({ step, phone, machines }: { step: Exclude<TourStep, 'welcome'>; phone: boolean; machines: boolean }) {
   return <div className="tour-preview grid min-w-0 place-items-center">
     {step === 'pages' ? <PagesPreview /> : step === 'devices' ? <DevicePreview phone={phone} machines={machines} />
-      : <img className={`tour-shot tour-${step}`} src={images[step]} alt="" />}
+      : <TourImage className={`tour-shot tour-${step}`} name={step} />}
   </div>;
 }

@@ -3,8 +3,10 @@ import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { useOnDemandValue } from '@/hooks/useOnDemandComponent';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import type { saveAppearanceLocale } from '@/lib/settings/appearanceLocale';
+import { withDeadline } from '@/lib/timing/withDeadline';
 import { tourSteps, visibleTourStep, type TourStep } from './tour';
 import { TourPreview } from './TourPreview';
 import './tour.css';
@@ -71,8 +73,19 @@ export type TourDialogProps = {
   models: ModelOptions | null;
 };
 
+async function prepareWelcomeArt() {
+  const image = new Image();
+  image.src = document.documentElement.classList.contains('dark')
+    ? new URL('./chamber-light.webp', import.meta.url).href
+    : new URL('./chamber-dawn.webp', import.meta.url).href;
+  await withDeadline(1000, image.decode(), 'Tour artwork');
+  return image;
+}
+
 export function TourDialog({ hidden, onClose, onLocale, onProject, models, machines, phone }: TourDialogProps) {
   const { t, direction } = useI18n();
+  const [artFailed, setArtFailed] = React.useState(false);
+  const art = useOnDemandValue(!hidden && !artFailed, prepareWelcomeArt, () => setArtFailed(true));
   const steps = tourSteps(models === null, phone, machines);
   const [selection, select] = React.useState<{ from: TourStep; target: TourStep }>({ from: 'welcome', target: 'welcome' });
   const visible = visibleTourStep(selection, models !== null && models.claude === undefined);
@@ -86,9 +99,9 @@ export function TourDialog({ hidden, onClose, onLocale, onProject, models, machi
     onClose();
     onProject();
   };
-  if (hidden) return null;
+  if (hidden || (!art && !artFailed)) return null;
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+    <Dialog open disablePointerDismissal onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent ref={popup} initialFocus={popup} showCloseButton={false} className="tour h-[min(600px,88dvh)] max-[722px]:h-[min(780px,94dvh)] max-w-[960px] gap-0 overflow-hidden p-0"
         onKeyDown={(event) => {
           if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
@@ -105,7 +118,7 @@ export function TourDialog({ hidden, onClose, onLocale, onProject, models, machi
         <div className="flex justify-end px-4 pt-3">
           <Button variant="ghost" size="sm" onClick={onClose}>{t('tour.skip')}</Button>
         </div>
-        <div key={step} className="tour-body min-h-0 flex-1 overflow-y-auto">
+        <div key={step} data-entering={selection.from !== step} className="tour-body min-h-0 flex-1 overflow-y-auto">
           <div className="tour-copy flex flex-col items-start gap-4 text-muted-foreground">
             <DialogTitle className="tour-title text-foreground" aria-live="polite">{t(titles[step])}</DialogTitle>
             {step === 'welcome' && <><Paragraph>{t('tour.welcome')}</Paragraph><LanguagePicker onLocale={onLocale} /></>}
@@ -121,7 +134,9 @@ export function TourDialog({ hidden, onClose, onLocale, onProject, models, machi
             </>}
             {step === 'project' && <Paragraph>{t('tour.folder')}</Paragraph>}
           </div>
-          <TourPreview step={step} phone={phone} machines={machines} />
+          {step === 'welcome'
+            ? art && <div aria-hidden className="tour-art" />
+            : <TourPreview step={step} phone={phone} machines={machines} />}
         </div>
         <div className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 p-4">
           <div>{index > 0 && <Button variant="outline" size="icon" aria-label={t('onboarding.common.actions.back')} aria-busy={waiting} onClick={() => setSelected(steps[index - 1])}>
