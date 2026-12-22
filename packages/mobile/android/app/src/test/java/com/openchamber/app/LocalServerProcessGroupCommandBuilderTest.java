@@ -63,7 +63,7 @@ public class LocalServerProcessGroupCommandBuilderTest {
     @Test(expected = IllegalArgumentException.class)
     public void legacyCleanupRejectsControlCharactersInBusyboxPath() {
         LocalServerProcessGroupCommandBuilder.buildLegacyVerifiedTerminationCommand(
-            "/data/adb/ksu/bin/busybox\\ninvalid",
+            "/data/adb/ksu/bin/busybox\ninvalid",
             "123"
         );
     }
