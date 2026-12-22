@@ -39,6 +39,8 @@ public class UbuntuRuntimeProvisionerTest {
         assertTrue(script.contains("Acquire::Languages=none"));
         assertTrue(script.contains("Components: main"));
         assertTrue(script.contains("Architectures: arm64"));
+        assertTrue(script.contains("Suites: noble-security"));
+        assertTrue(script.contains("OPENCHAMBER_SOURCES\\necho OPENCHAMBER_STAGE:apt_update"));
         assertTrue(script.contains("Dir::Etc::sourceparts=-"));
         assertTrue(script.contains("apt-get clean"));
         assertTrue(script.contains("git"));
