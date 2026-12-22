@@ -26,7 +26,7 @@ The worker tracks Rust, engine patch and opencode-kit inputs. A change triggers 
 
 ## Affected tests and baselines
 
-After publication the worker refreshes the loop kit and writes the target commit to `desired` under `~/oc-workers/nsh-loop`. A seal prepares dependencies, generated files, native builds, React and seeded sessions. The previous `tips/current` stays usable until the replacement is ready. A newer target can supersede an unfinished seal. The installed kit can therefore be newer than the runner in a mounted checkout.
+During publication, before swapping the static site, the worker refreshes the loop kit and writes the target commit to `desired` under `~/oc-workers/nsh-loop`. A seal prepares dependencies, generated files, native builds, React and seeded sessions. The previous `tips/current` stays usable until the replacement is ready. A newer target can supersede an unfinished seal. The installed kit can therefore be newer than the runner in a mounted checkout.
 
 Publishing a seal queues `tips/SHA/record.json` with the previous sealed SHA. Recording runs in a clean overlay under `record.lock`, independently of interactive commands. The worker invokes `python3 -B tools/nsh-lab/loop/tests/run.py --record SHA --changes PATH` from the checkout root. `NSH_TEST_TIP` identifies the previous seal. `NSH_TEST_CHANGES` names a JSON array of changed repository paths including deletions. For an interactive run the base is the copy's sealed tip and the paths describe the author's edits.
 
@@ -38,7 +38,7 @@ Publishing a seal queues `tips/SHA/record.json` with the previous sealed SHA. Re
 
 On BB, use `~/oc-workers/nsh-loop` and full commit IDs for `SHA`.
 
-1. Compare `desired` with `tips/current`. If they differ, inspect `seal.log` for the target or a newer replacement. A successful push alone does not mean the seal is ready.
+1. Compare the contents of `desired` and `tips/current` (both regular files) with `git rev-parse origin/port/nsh` in a fresh Mac landing copy. If they differ, inspect `seal.log` for the target or a newer replacement. A successful push alone does not mean the seal is ready.
 2. Check `test-results/SHA.json.gz`. If absent, inspect pending `tips/*/record.json` in `queued` order. Only the oldest job can start, so a later seal can reuse its results. Check its `previous`, `attempts` and `retry` fields and `record-SHA.log`. The printed report directory holds `results.partial.jsonl` during a run.
 3. Check free space and the sweep below. Scheduling pauses below 46 GiB free. The sweep retries failed jobs with increasing delays up to one hour. Keep pending jobs and their bases intact. Completion means the official compressed report exists for the intended SHA. Private test reports cannot substitute for it.
 

@@ -21,6 +21,7 @@ Start with [START.md](START.md) for the edit and landing workflow. On the Mac,
 | Question | Where to look |
 | --- | --- |
 | Why did affected tests run everything or select no files? | [Selection and publication](DOCUMENTATION.md#affected-tests-and-baselines), [runner setup](loop/tests/README.md#worker-setup) |
+| Which failures have a measured React difference? | [Build the visual backlog and separate missing measurements](loop/tests/README.md#backlogs) |
 | Why is a new base or its baseline missing? | [Seal and record diagnostics](DOCUMENTATION.md#trace-a-missing-baseline) |
 | Why did submission stop or replay a scenario? | [Landing checks](DOCUMENTATION.md#landing-and-paired-evidence) |
 | Is cleanup running on BB? | [Disk sweep](DOCUMENTATION.md#disk-and-idle-cleanup) |

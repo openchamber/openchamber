@@ -18,7 +18,7 @@ if (canPrompt(options)) {
 ## Non-Interactive Fallback
 
 ```js
-if (!resolvedValue) {
+if (resolvedValue == null) {
   if (canPrompt(options)) {
     // prompt path
   } else {
@@ -32,8 +32,13 @@ if (!resolvedValue) {
 ```js
 const spin = createSpinner(options);
 spin?.start('Running operation...');
-// ...work...
-spin?.stop('Done');
+try {
+  await runOperation();
+  spin?.stop('Done');
+} catch (error) {
+  spin?.stop('Failed');
+  throw error;
+}
 ```
 
 ## JSON vs Human Output
@@ -41,6 +46,11 @@ spin?.stop('Done');
 ```js
 if (options.json) {
   printJson({ ok: true, data });
+  return;
+}
+
+if (options.quiet) {
+  printQuietResult(data);
   return;
 }
 

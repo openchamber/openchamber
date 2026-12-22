@@ -5,11 +5,11 @@ Run `~/.openchamber-nsh/loop` in a [landing copy](../START.md). It sends the cha
 | Command | What it answers | Measured |
 |---|---|---|
 | `loop show` | your edits are on a page of your own, with a made-up project and chats behind it | 8 s; the first time 19 s |
-| `loop bundle` | update the page files without starting a server | 30 simultaneous string edits: 2.4 s median on BB |
+| `loop bundle` | update the page files without starting a server | 30 simultaneous string edits: 1.90 s median on BB at `28a0b2fa1` |
 | `loop test FILE...` | these test files pass | 5 s for logic, 38 s for a file that opens the whole chat |
 | `loop types` | the app type-checks | 3 s |
 | `loop pair SCENARIO` | React and NSH do the same, and move the same | 16 s for a look, 60 s for six recorded movements |
-| `loop view` | opens your pages on this Mac until Ctrl+C | |
+| `loop view` | forwards the worker ports until Ctrl+C; open the printed local URLs yourself after `show` | |
 | `loop sh 'COMMAND'` | anything else in your checkout on the worker | |
 | `loop inspect 'COMMAND'` | run in the current worker checkout without syncing, even when its base has moved | |
 | `loop saved` | list worker folders preserved during updates | |
@@ -45,7 +45,7 @@ export const scenarios = [{ name: "rename", run: async (side, { note, shot, moti
 
 Each side has a real local server and Git project under `state.project`. Use `node:fs` in the scenario for file assertions. `state.server` is the direct server port, `state[kind]` goes through the fault proxy. `setup({ net, state, sessions })` runs before navigation. `await net.unanswered()` keeps the successful idle record but withholds the assistant messages from the last turn. `net.clear()` makes the reply available on the next read. `net.cut()` closes the streams and returns `{ count }`; pass seconds to hold the connection offline. See [recovery.mjs](scenarios/recovery.mjs).
 
-`pair` stops its server when finished. It records the compared tree on this Mac. `land submit` requires that exact tree and an explanation for any difference. Make a fresh comparison after `update`.
+`pair` stops its server when finished. The [receipt](../DOCUMENTATION.md#landing-and-paired-evidence) points to a temporary Mac directory containing the scenario and its sibling `.mjs` files. Replay needs that directory. A new pair on the same tree replaces the receipt, even clearing it on an incomplete run. Preserve evidence needed for handoff separately. Make a fresh comparison after `update`.
 
 ## Motion and hover
 
@@ -68,16 +68,16 @@ Here React opens the row smoothly and NSH jumps. Another area: `motion(label, ac
 
 ## How it works
 
-`worker.py seal COMMIT` prepares the branch tip once: installed, generated, compiled, with React built from the same commit and the chats seeded. Every landing starts it by itself after the preview is out, and a newer landing replaces a seal that still runs; its log is `nsh-loop/seal.log`. Until it ends, `loop` works on the tip before. That is safe: your files are compared with that tip and sent whole, so your page always shows exactly your copy.
+The [seal and baseline](../DOCUMENTATION.md#affected-tests-and-baselines) advance separately. While a seal runs, `tip` and React still refer to the previous seal. After it changes, an existing worker folder can block synchronization until `loop update`. Local edits may already have moved to the new Git tip when the worker asks you to retry after sealing.
 
 The [runner](tests/README.md) restores the versioned React layouts. Each seal queues a clean overlay to publish `test-results/COMMIT.json.gz` in the background. Records run in order so the next one can reuse results from the previous tip. Until publication, name individual files to avoid a full run. The worker keeps pending tips and retries failed records during a sweep, with increasing delays up to one hour. Check `record-COMMIT.log` on BB if a record keeps failing. Later records wait for a complete baseline. Interactive work continues.
 
-Your place is an overlay over the sealed tip, at the one path Cargo remembers. It starts in a second and holds only what differs. It closes itself after two idle hours; the next command opens it again. Pages, server and commands all run under the memory limit that builds share.
+Your place is an overlay over the sealed tip, at the one path Cargo remembers. It holds only what differs. Idle cleanup stops processes; the next command reuses the files. Pages, server and commands all run under the memory limit that builds share.
 
 `live_bundle` bundles TypeScript into the sealed package. `show` and `bundle` can reuse compiled slots for simple string properties. `pair` always runs the ordinary compiler on those edits. On BB `python3 -B kit/load.py 30` under `nsh-loop` measures from a simultaneous send to verified distinct text in each published bundle. It includes clients and workers in one memory slice and excludes browser startup and Mac network time.
 
 ## What it cannot show
 
-- A new kind of asset or a change of the packager (`scripts/web-package.mjs`): the page keeps the sealed package around your bundle. `land/build SRC --reason packaging --out DIR package` makes the real one.
+- A new kind of asset or a change of the packager (`scripts/web-package.mjs`): the page keeps the sealed package around your bundle. Flag the missing coverage to the lead.
 - macOS windows, the phone apps and the desktop shell.
 - Real models: the server answers from a script.

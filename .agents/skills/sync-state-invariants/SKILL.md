@@ -7,13 +7,9 @@ description: Use when changing session synchronization, bootstrap or reconnect s
 
 ## Required Context
 
-Read `packages/ui/src/sync/DOCUMENTATION.md` and the nearest owning module documentation before editing. Context gathering is complete when every changed state has an identified owner, authority, scope, and lifecycle.
-
-Before editing behavior a user can reach, write the surface list (`ui-api-decoupling`, *Name The Surfaces Before Editing*). State that reconciles differently per runtime is a parity decision, not an implementation detail.
+`packages/ui/src/sync/DOCUMENTATION.md` describes ownership and lifetimes. For reconciliation that differs across runtimes see [Name The Surfaces Before Editing](../ui-api-decoupling/SKILL.md#name-the-surfaces-before-editing).
 
 ## Sources Of Truth
-
-Classify every input before deriving state:
 
 | Input | Valid use |
 |---|---|
@@ -30,7 +26,7 @@ Represent mutually exclusive lifecycle states with discriminated unions or equal
 
 Any authoritative loader whose result can replace, delete, or clear state must distinguish failure from successful empty data.
 
-Use an existing pattern:
+Two existing patterns keep failure distinct:
 
 - Throw when an outer logical block can catch and preserve prior state.
 - Return `T | null` when follow-up work must continue and `null` exclusively means fetch failure.
@@ -61,13 +57,13 @@ Inferring destructive cleanup from disappearance between snapshots requires an e
 - Return no change for semantically identical events.
 - Reject stale async/event completions using generation or authoritative timestamps.
 
-For streaming-frequency work, also load `performance-engineering`.
+For streaming-frequency work see `performance-engineering`.
 
 ## Polling And Bootstrap
 
 - Preserve rich fields when lightweight polling omits them.
 - Use cheap change detection before heavy per-directory fetches.
-- Refresh only directories already running: the selected one and those an event names, minus those this app never opened in the current runtime (`lib/directoryRequests.ts`). Every OpenCode read of a directory starts it with its MCP servers (`opencode-v2`), so a refresh over every store is a fan-out.
+- Refresh only directories already running: the selected one and those an event names, minus those this app never opened in the current runtime (`lib/directoryRequests.ts`). Each location-scoped OpenCode read starts it with its MCP servers (`opencode-v2`), so a refresh over every store is a fan-out.
 - Treat startup 502/503 as transient with bounded retry/recovery.
 - A retry loop requires a real failure signal; swallowed errors disable retries.
 - Preserve previous authoritative state during transient bootstrap/reconnect failures.
@@ -111,15 +107,8 @@ workspace.
 
 - Define what protects an entry from eviction, and prove that protection is in
   place before eviction can observe the entry, not one commit later.
-- Treat capacity as a soft target. Overflowing briefly is always cheaper than
-  evict/recreate cycles; bound the cache with idle-time eviction instead.
-- Never run an eviction scan on the acquisition path. Coalesce it into one
-  deferred pass so a render mounting many entries scans once, not once per
-  entry.
-- Keep explicit lifecycle edges, such as the last consumer releasing an entry,
-  synchronous. Deferring those changes an observable contract.
-- Raising a limit is a workaround, not a fix. It relocates the cliff and hides
-  the loop from everyone whose workload is smaller than the new number.
+- In caches that protect entries after render, coalesce capacity scans into a deferred pass. Allow temporary overflow until idle eviction can distinguish unused entries from mounting ones. Raising the limit merely shifts the point where the loop begins.
+- Keep observable release events synchronous so the last consumer can rely on cleanup.
 
 ## Persisted Snapshot Ordering
 
@@ -133,17 +122,10 @@ When state exists in memory and one or more persistent stores, define an explici
 
 ## Verification
 
-Cover every applicable lifecycle branch, not only static state. Verification is complete when failure cannot masquerade as empty success, stale or partial data cannot cause destructive replacement, and each transition remains with its owner:
+Choose transitions that can violate the changed invariant. Check them through the owning state and its consumers.
 
-- fresh bootstrap and successful empty result;
-- fetch failure preserving prior state;
-- reconnect/retry and stale completion;
-- repeated/no-op/out-of-order events;
-- optimistic success, reconciliation, and rollback;
-- create, stream, abort, permission, archive/delete, and revisit when session behavior changes;
-- partial multi-directory/project failure;
-- runtime or worktree switch with dynamic directory resolution.
-- snapshot-difference cleanup establishing its first authoritative baseline without deletion, then cleaning a later authoritative disappearance exactly once;
-- identity-preserving moves/category changes and runtime/scope changes resetting cleanup baselines;
-- create, update, move, archive, and delete mutations surviving responses started before those mutations;
-- missing versus empty persistence, malformed payloads, out-of-order writes, hydration races, and lifecycle durability behavior.
+- For replacement, compare a fresh bootstrap, successful empty data and failure with prior data. A failed directory keeps its data while independent complete directories advance.
+- For cleanup, establish the first baseline without deletion. Remove a later disappearance once. Check moves, category changes and resets across owners.
+- For races, deliver repeated or stale events and finish loads after create, update, move, archive or delete. Check that newer mutations survive reconnect and hydration.
+- For optimistic actions, check both reconciliation and rollback. Follow affected session transitions through creation, streaming, abort, permission, archive, deletion or revisit as relevant.
+- For ownership changes, switch runtime or worktree and check directory resolution. For persistence distinguish missing, empty and malformed data and check write ordering and durability across lifecycle changes.

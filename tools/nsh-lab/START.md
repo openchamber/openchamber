@@ -1,6 +1,6 @@
 # NSH edits
 
-Use the Mac client for every change, including TypeScript, Rust and engine patches. Keep this checkout and `~/projects/openchamber` untouched. The worker already has the dependencies, native cache, React and disposable projects.
+Work and prove changes only in the Mac client's loop, including TypeScript, Rust and engine patches. Use a landing copy below. Leave `~/projects/openchamber`, `main`, `bohdan/dev` and the stale prototype `~/projects/openchamber-nsh` untouched. Its `packages/nsh` is not the port. Add no dependencies. Keep `~/.ssh` and every machine's `cleanup-20261218` archives untouched. Publish only through the queue to `port/nsh` when authorized. Ask Bohdan before any external issue, PR or message.
 
 ## Make one landing copy per task
 
@@ -28,16 +28,16 @@ Repeat the pair and run `~/.openchamber-nsh/loop types`. Check each result. `pai
 
 Pick the closest scenario in `tools/nsh-lab/loop/scenarios`. If none fits, [write a scenario](loop/README.md#scenarios) that records the behavior you changed with `note`. Use `motion` for anything that moves or responds to hover. Add `--sides react,nsh,tip` to see the unedited tip. A `DIFF` needs investigation. An incomplete comparison gives no proof. Check the pictures and the values, including cases where both apps did the wrong thing.
 
-For Rust, engine patches, fault injection, real disposable files, two fixed versions or finding the first broken commit, see the [loop commands](loop/README.md). Keep all work in the loop. Report a missing capability to its owner. A private build requires a stated reason: `packaging`, `macos-windows`, `phone-apps` or `desktop-shell`.
+For Rust, engine patches, fault injection, disposable files, two fixed versions or finding the first broken commit, see the [loop commands](loop/README.md). Report a missing capability to the lead. No private full builds.
 
 ## Land a finished change
 
-Only when asked, after review and a completed React and NSH pair on the final files:
+For lab edits [refresh the inventory](DOCUMENTATION.md#update-the-inventory) before the final pair. Check wording in context; follow root `AGENTS.md` for review of nontrivial code. Even a docs-only submission requires a completed React and NSH pair on the final tree. For instructions alone, use the `recall` example above as a smoke test. Look for `Pair recorded for` and keep the scenario and its pictures available until the queue finishes.
 
 ```sh
 ~/.openchamber-nsh/land/land submit -m "fix(nsh): describe the visible change"
 ```
 
-The queue checks, builds, opens the app in Chrome and pushes to `port/nsh`. A failed check leaves your edits in place. After any edit, repeat the affected checks and the pair. Use `--accept-diff "reason"` only for a verified, expected difference. A closed queue means keep the copy and send the owner its name and evidence.
+The queue runs the shared checks, builds, opens the app in Chrome and pushes. A failed check leaves your edits in place. After any edit, repeat the affected checks and the pair. Use `--accept-diff "reason"` only for a verified, expected difference. A closed queue means keep the copy and send the owner its name and evidence.
 
 When you no longer need the current worker folder, `~/.openchamber-nsh/loop close` deletes it, including any worker-only files. Local edits, pins, pictures and archived folders survive. Use `~/.openchamber-nsh/loop update --archive` before closing to save the current folder too. Drop a clean copy with `~/.openchamber-nsh/land/land drop my-topic` from outside it after landing.

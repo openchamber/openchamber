@@ -4,11 +4,17 @@ From a landing copy, run `loop test` for affected tests, `loop test tests/ui/but
 
 The printed `Report:` directory on BB contains `results.json.gz` with dependencies, timings and logs for failed tests. During an incomplete run, `results.partial.jsonl` contains one line per completed file. These live outside the overlay in `nsh-loop/test-reports/COPY/RUN/`, so a tip change or `loop close` leaves them intact.
 
-React captures are versioned in `packages/nsh/tools/test-layouts/react.jsonl.xz`. The runner restores them on first use. For a fresh checkout outside the loop, run `python3 packages/nsh/tools/test-layouts/unpack.py` before invoking NSH. The archive contains one measured React layout per line, including light and dark samples. An existing capture with different data causes a conflict; resolve it before recording a baseline.
+React captures are versioned in `packages/nsh/tools/test-layouts/react.jsonl.xz`. The runner unpacks them on first use, when the archive digest changes or a `.layout.json` path changes. It restores missing files and refuses to overwrite conflicting data. An old copy can still hold stale layouts. Preserve any local work, retry in a fresh landing copy and investigate conflicting captures before recording a baseline.
 
 Compare reference boxes with `expectReactBox` from `tests/helpers/react-box.ts`. Chromium's `getBoundingClientRect()` returns fractional CSS pixels. NSH's layout engine rounds the absolute top and bottom before subtracting, so a height difference strictly below 1 px is within rounding error. A difference of 1 px fails. Missing geometry, widths, positions and colors retain their exact checks. `expectReferenceBoxes` compares effective opacity at the native float32 precision.
 
+## Backlogs
+
 Run `python3 -B tools/nsh-lab/loop/tests/visual_backlog.py REPORT.json.gz BACKLOG.json` on the saved report, preferably the complete sealed report. `differences` lists failing properties by area, component, state ID and theme with the test that produced them. `null` is a measured empty fill. `missingMeasurements` lists queries that supplied no value, including missing boxes with zero reference height. `unresolved` keeps visual assertions without enough information to identify a state, property or theme. The index covers failures reached by the tests: an earlier assertion can stop a test before it visits later states.
+
+Count failing cases from the report's `results` by file and test name. One case can produce several property rows and occur in multiple lists. Check both incomplete lists before assigning visual work. Inspect remaining failures with their logs: a missing fixture or provider can look like broken app behavior. The seal publishes the report only; separate behavior classifications and area lists are snapshots. Recheck each assignment against the current seal.
+
+## Execution
 
 Each test file has its own native test host, bytecode and source maps. NSH's test protocol requests a bundle for the test and for the apps it opens. For the shared harness we generate a smaller registry from its imports and the unit's `registration.md`. Tests using several fixtures may need an entry in `PAGES` in `engine.py`. The original harness supplies the wrapper. The host is the native test executable prepared at seal or by `NSH_TEST_NATIVE=1`. File timeout, startup and bundle errors are failures even if the file already reported some passing cases.
 

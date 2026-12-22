@@ -1,12 +1,10 @@
 # Counting MCP starts per directory on a cold launch
 
-Answers "which directories does a launch start, and which request started
-each". Done when every started directory is matched to the request and call
-stack that started it.
+To explain unexpected cold starts, match each affected directory to the request and caller that started it.
 
 1. **Fake MCP.** A Python stdio server that appends
    `start <name> pid=<pid> cwd=<cwd>` to a log, then answers `initialize`,
-   `tools/list`, `prompts/list` and `resources/list`. Declare it three times in
+   `tools/list`, `prompts/list` and `resources/list`. For a multi-server example declare it three times in
    a scratch `XDG_CONFIG_HOME/opencode/opencode.json`:
    `{"mcp":{"servers":{"alpha":{"type":"local","command":["python3","<script>","alpha"]}}}}`.
 2. **Workspace.** Several scratch git projects plus worktrees, listed in a
@@ -23,7 +21,7 @@ stack that started it.
    `bun --preload <fetch-log.mjs> server/index.js --port <api>` and
    `bun x vite --port <ui>`. `BUN_OPTIONS` breaks `bun run dev`, so the
    preload only works this way. The preload wraps `globalThis.fetch` and logs
-   each server-to-OpenCode `/api/*` call with its `x-opencode-directory` and
+   each server-to-OpenCode `/api/*` route without query strings or credentials with its `x-opencode-directory` and
    stack.
 4. **Browser with a request log.** Headless Chrome through
    `scripts/perf/cdp.mjs`; `Page.addScriptToEvaluateOnNewDocument` wraps
