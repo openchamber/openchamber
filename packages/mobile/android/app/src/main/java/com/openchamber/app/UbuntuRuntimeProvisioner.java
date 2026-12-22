@@ -728,9 +728,62 @@ final class UbuntuRuntimeProvisioner {
         }
     }
 
-    private static final class BoundedOutput {
+    /**
+     * Bounded process log that preserves the beginning and end of output.
+     * Keeping only the first bytes hid the final package/error lines on long APT runs.
+     */
+    static final class BoundedLogBuffer {
         private static final int MAX_BYTES = 24 * 1024;
-        private final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        private static final int HEAD_BYTES = 8 * 1024;
+        private static final int TAIL_BYTES = MAX_BYTES - HEAD_BYTES;
+        private static final String TRUNCATION_MARKER =
+            "\\n[... middle output truncated; showing first 8 KiB and last 16 KiB ...]\\n";
+
+        private final ByteArrayOutputStream head = new ByteArrayOutputStream(HEAD_BYTES);
+        private final byte[] tail = new byte[TAIL_BYTES];
+        private int tailWriteIndex;
+        private int tailSize;
+        private long totalBytesWritten;
+
+        synchronized void append(byte[] value, int offset, int length) {
+            if (value == null || offset < 0 || length < 0 || offset + length > value.length) {
+                throw new IndexOutOfBoundsException("Invalid process log byte range");
+            }
+            int remaining = length;
+            int cursor = offset;
+            int headRemaining = HEAD_BYTES - head.size();
+            if (headRemaining > 0) {
+                int headCount = Math.min(headRemaining, remaining);
+                head.write(value, cursor, headCount);
+                cursor += headCount;
+                remaining -= headCount;
+            }
+            for (int index = 0; index < remaining; index++) {
+                tail[tailWriteIndex] = value[cursor + index];
+                tailWriteIndex = (tailWriteIndex + 1) % TAIL_BYTES;
+                if (tailSize < TAIL_BYTES) tailSize++;
+            }
+            totalBytesWritten += length;
+        }
+
+        synchronized String text() {
+            ByteArrayOutputStream output = new ByteArrayOutputStream(MAX_BYTES + TRUNCATION_MARKER.length());
+            byte[] first = head.toByteArray();
+            output.write(first, 0, first.length);
+            if (totalBytesWritten > MAX_BYTES) {
+                byte[] marker = TRUNCATION_MARKER.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                output.write(marker, 0, marker.length);
+            }
+            int tailStart = tailSize == TAIL_BYTES ? tailWriteIndex : 0;
+            for (int index = 0; index < tailSize; index++) {
+                output.write(tail[(tailStart + index) % TAIL_BYTES]);
+            }
+            return new String(output.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+        }
+    }
+
+    private static final class BoundedOutput {
+        private final BoundedLogBuffer buffer = new BoundedLogBuffer();
 
         void read(InputStream input, RuntimeProgressListener progress) {
             byte[] chunk = new byte[1024];
@@ -739,10 +792,7 @@ final class UbuntuRuntimeProvisioner {
                 int count;
                 while ((count = stream.read(chunk)) >= 0) {
                     if (count == 0) continue;
-                    synchronized (buffer) {
-                        int remaining = MAX_BYTES - buffer.size();
-                        if (remaining > 0) buffer.write(chunk, 0, Math.min(remaining, count));
-                    }
+                    buffer.append(chunk, 0, count);
                     for (int index = 0; index < count; index++) {
                         char character = (char) (chunk[index] & 0xff);
                         if (character == '\n') {
@@ -792,9 +842,7 @@ final class UbuntuRuntimeProvisioner {
         }
 
         String text() {
-            synchronized (buffer) {
-                return new String(buffer.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
-            }
+            return buffer.text();
         }
     }
 }
