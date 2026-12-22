@@ -25,7 +25,7 @@ class VerifyOfflineApkTests(unittest.TestCase):
     def test_accepts_matching_stored_runtime_asset(self):
         with tempfile.TemporaryDirectory() as directory:
             apk = Path(directory) / "valid.apk"
-            payload = b"\\x1f\\x8b" + b"runtime-data" * 32
+            payload = b"\x1f\x8b" + b"runtime-data" * 32
             self.create_apk(apk, payload)
             result = verify_apk(apk)
             self.assertEqual(len(payload), result["archive_size_bytes"])
@@ -34,14 +34,14 @@ class VerifyOfflineApkTests(unittest.TestCase):
     def test_rejects_runtime_asset_with_wrong_checksum(self):
         with tempfile.TemporaryDirectory() as directory:
             apk = Path(directory) / "wrong-hash.apk"
-            self.create_apk(apk, b"\\x1f\\x8b" + b"payload", sha256="0" * 64)
+            self.create_apk(apk, b"\x1f\x8b" + b"payload", sha256="0" * 64)
             with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
                 verify_apk(apk)
 
     def test_rejects_compressed_asset(self):
         with tempfile.TemporaryDirectory() as directory:
             apk = Path(directory) / "compressed.apk"
-            payload = b"\\x1f\\x8b" + b"payload" * 8
+            payload = b"\x1f\x8b" + b"payload" * 8
             digest = hashlib.sha256(payload).hexdigest()
             properties = dict(EXPECTED)
             properties.update({

@@ -71,7 +71,7 @@ def verify_apk(apk_path: Path) -> dict[str, int | str]:
         total_size = 0
         with apk.open(archive_info) as archive:
             magic = archive.read(2)
-            if magic != b"\\x1f\\x8b":
+            if magic != b"\x1f\x8b":
                 raise ValueError("Embedded runtime archive is not a gzip stream")
             digest.update(magic)
             total_size += len(magic)
