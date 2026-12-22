@@ -30,6 +30,9 @@ public class RootCommandProcessGroupTest {
             write(marker, "43821\n");
             assertEquals("43821", RootCommandProcessGroup.readProcessGroup(marker));
 
+            write(marker, "43821");
+            assertEquals(null, RootCommandProcessGroup.readProcessGroup(marker));
+
             write(marker, "0\n");
             assertEquals(null, RootCommandProcessGroup.readProcessGroup(marker));
 

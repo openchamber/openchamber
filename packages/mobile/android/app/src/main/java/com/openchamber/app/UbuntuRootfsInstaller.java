@@ -115,7 +115,8 @@ final class UbuntuRootfsInstaller {
                 INSTALL_TIMEOUT_MS
             );
             if (!command.cleanupVerified) {
-                return new Result(Status.INSTALL_FAILED, null, downloadedBytes,
+                Status status = command.timedOut ? Status.TIMEOUT : Status.INSTALL_FAILED;
+                return new Result(status, null, downloadedBytes,
                     "Ubuntu rootfs process-group cleanup could not be verified; retained " + processGroupFile.getName());
             }
             if (command.timedOut) {
@@ -249,6 +250,7 @@ final class UbuntuRootfsInstaller {
         int exitCode = -1;
         boolean timedOut = false;
         boolean interrupted = false;
+        boolean cleanupVerified = false;
         try {
             String groupedCommand = RootCommandProcessGroup.wrapCommand(
                 busyboxPath,
@@ -282,7 +284,7 @@ final class UbuntuRootfsInstaller {
             timedOut = true;
             exitCode = -1;
         } finally {
-            boolean cleanupVerified = RootCommandProcessGroup.cleanup(
+            cleanupVerified = RootCommandProcessGroup.cleanup(
                 suPath, busyboxPath, processGroupFile, process
             );
             if (process != null && isRunning(process)) {
@@ -291,8 +293,8 @@ final class UbuntuRootfsInstaller {
             }
             if (reader != null && reader.isAlive()) reader.interrupt();
             if (interrupted) Thread.currentThread().interrupt();
-            return new CommandResult(exitCode, timedOut, cleanupVerified);
         }
+        return new CommandResult(exitCode, timedOut, cleanupVerified);
     }
 
     private static boolean waitForExit(Process process, long timeoutMs) {

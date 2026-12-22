@@ -212,8 +212,9 @@ final class UbuntuRuntimeProvisioner {
                 suPath, busyboxPath, processGroupFile, script, INSTALL_TIMEOUT_MS, progress
             );
             if (!command.cleanupVerified) {
+                Status cleanupStatus = command.timedOut ? Status.TIMEOUT : Status.INSTALL_FAILED;
                 return new Result(
-                    Status.INSTALL_FAILED,
+                    cleanupStatus,
                     null,
                     downloadedBytes,
                     command.exitCode,
@@ -647,6 +648,7 @@ final class UbuntuRuntimeProvisioner {
         int exitCode = -1;
         boolean timedOut = false;
         boolean interrupted = false;
+        boolean cleanupVerified = false;
         try {
             String groupedCommand = RootCommandProcessGroup.wrapCommand(
                 busyboxPath,
@@ -679,7 +681,7 @@ final class UbuntuRuntimeProvisioner {
             timedOut = true;
             exitCode = -1;
         } finally {
-            boolean cleanupVerified = RootCommandProcessGroup.cleanup(
+            cleanupVerified = RootCommandProcessGroup.cleanup(
                 suPath, busyboxPath, processGroupFile, process
             );
             if (process != null && isRunning(process)) {
@@ -688,12 +690,12 @@ final class UbuntuRuntimeProvisioner {
             }
             if (reader != null && reader.isAlive()) reader.interrupt();
             if (interrupted) Thread.currentThread().interrupt();
-            String outputText = output.text();
-            if (!cleanupVerified) {
-                outputText += "\nOPENCHAMBER_PROCESS_GROUP_CLEANUP_FAILED";
-            }
-            return new CommandResult(exitCode, timedOut, cleanupVerified, outputText);
         }
+        String outputText = output.text();
+        if (!cleanupVerified) {
+            outputText += "\nOPENCHAMBER_PROCESS_GROUP_CLEANUP_FAILED";
+        }
+        return new CommandResult(exitCode, timedOut, cleanupVerified, outputText);
     }
 
     private static boolean supportsArm64() {

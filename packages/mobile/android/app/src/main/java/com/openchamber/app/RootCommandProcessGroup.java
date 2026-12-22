@@ -105,6 +105,8 @@ final class RootCommandProcessGroup {
         try (BufferedReader reader = new BufferedReader(new FileReader(markerFile))) {
             String value = reader.readLine();
             if (value == null || !value.matches("[1-9][0-9]{0,8}")) return null;
+            // Do not accept a partially written PID prefix while the launcher is publishing it.
+            if (markerFile.length() != value.length() + 1L) return null;
             if (reader.readLine() != null) return null;
             return value;
         } catch (IOException unavailable) {
