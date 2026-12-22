@@ -42,6 +42,7 @@ public class UbuntuRuntimeProvisionerTest {
         assertTrue(script.contains("Suites: noble-security"));
         assertTrue(script.contains("OPENCHAMBER_SOURCES\\necho OPENCHAMBER_STAGE:apt_update"));
         assertTrue(script.contains("Dir::Etc::sourceparts=-"));
+        assertTrue(script.contains("APT::Get::List-Cleanup=1"));
         assertTrue(script.contains("apt-get clean"));
         assertTrue(script.contains("git"));
         assertTrue(script.contains("openssh-client"));
