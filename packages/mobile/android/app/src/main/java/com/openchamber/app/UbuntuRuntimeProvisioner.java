@@ -230,7 +230,7 @@ final class UbuntuRuntimeProvisioner {
             Throwable cause = failure.getCause() == null ? failure : failure.getCause();
             return new Result(Status.DOWNLOAD_FAILED, null, downloadedBytes, -1, false,
                 "Runtime artifact download failed: " + cause.getClass().getSimpleName() + ": " + cause.getMessage());
-        } catch (IOException | NoSuchAlgorithmException | RuntimeException error) {
+        } catch (RuntimeException error) {
             return new Result(Status.DOWNLOAD_FAILED, null, downloadedBytes, -1, false,
                 error.getClass().getSimpleName() + ": " + error.getMessage());
         }
