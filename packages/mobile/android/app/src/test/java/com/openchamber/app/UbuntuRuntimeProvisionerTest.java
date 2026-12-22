@@ -52,6 +52,8 @@ public class UbuntuRuntimeProvisionerTest {
         assertTrue(script.contains("OPENCHAMBER_BUN_BINARY_MISSING"));
         assertTrue(script.contains("setpriv --reuid 10234 --regid 10234 --groups 1015,1028 --no-new-privs"));
         assertTrue(script.contains("npm install --omit=dev"));
+        assertTrue(script.contains("--prefer-offline"));
+        assertFalse(script.contains("/opt/openchamber/node_modules /opt/openchamber/package-lock.json"));
         assertTrue(script.contains("opencode-server/assets/manifest.json"));
         assertTrue(script.contains("resolvePackageBundledOpenCodeServerDir"));
         assertTrue(script.contains("canRunBundledOpenCodeServer"));
