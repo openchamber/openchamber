@@ -97,6 +97,13 @@ public class RootRuntimeProbeTest {
     }
 
     @Test
+    public void forciblyEscalatesWhenAProbeProcessDoesNotExitAfterDestroy() throws Exception {
+        Process process = new ProcessBuilder("sh", "-c", "exec sleep 30").start();
+        RootRuntimeProbe.destroyProbeProcess(process);
+        assertFalse(RootRuntimeProbe.isRunning(process));
+    }
+
+    @Test
     public void probesLaterBusyBoxCandidatesInsteadOfStoppingAtTheFirstAppletList() {
         String script = RootRuntimeProbe.probeScript();
 

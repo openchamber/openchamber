@@ -101,11 +101,11 @@ final class RootRuntimeProbe {
                     break;
                 } catch (IllegalThreadStateException runningProcess) {
                     if (System.nanoTime() >= deadline) {
-                        process.destroy();
+                        destroyProbeProcess(process);
                         try {
                             waitForExit(process, 1_000L);
                         } catch (InterruptedException interrupted) {
-                            process.destroy();
+                            destroyProbeProcess(process);
                             Thread.currentThread().interrupt();
                         }
                         joinReader(reader, 500L);
@@ -117,17 +117,17 @@ final class RootRuntimeProbe {
             joinReader(reader, 1_000L);
             return parse(true, false, exitCode, output.text());
         } catch (IOException error) {
-            if (process != null) process.destroy();
+            if (process != null) destroyProbeProcess(process);
             return parse(true, false, -1, "");
         } catch (InterruptedException interrupted) {
-            if (process != null) process.destroy();
+            if (process != null) destroyProbeProcess(process);
             Thread.currentThread().interrupt();
             return parse(true, true, -1, output.text());
         } catch (RuntimeException failure) {
-            if (process != null) process.destroy();
+            if (process != null) destroyProbeProcess(process);
             return parse(true, false, -1, output.text());
         } finally {
-            if (process != null && isRunning(process)) process.destroy();
+            if (process != null && isRunning(process)) destroyProbeProcess(process);
             if (reader != null && reader.isAlive()) reader.interrupt();
         }
     }
@@ -297,6 +297,46 @@ final class RootRuntimeProbe {
 
     private static Set<String> emptySet() { return Collections.emptySet(); }
     private static List<String> emptyList() { return Collections.emptyList(); }
+
+    /**
+     * Stop the root probe promptly. destroyForcibly is accessed reflectively because it was
+     * added after the app's minimum Android API; older releases retain the graceful fallback.
+     */
+    static void destroyProbeProcess(Process process) {
+        if (process == null || !isRunning(process)) return;
+        boolean interrupted = Thread.interrupted();
+        try {
+            process.destroy();
+            long softDeadline = System.nanoTime() + 300_000_000L;
+            while (isRunning(process) && System.nanoTime() < softDeadline) {
+                try {
+                    Thread.sleep(25L);
+                } catch (InterruptedException interruption) {
+                    interrupted = true;
+                    break;
+                }
+            }
+            if (isRunning(process)) {
+                try {
+                    java.lang.reflect.Method destroyForcibly = Process.class.getMethod("destroyForcibly");
+                    destroyForcibly.invoke(process);
+                } catch (ReflectiveOperationException | RuntimeException unavailable) {
+                    // API 24–25 do not expose destroyForcibly; keep the graceful destroy fallback.
+                }
+            }
+            long forceDeadline = System.nanoTime() + 1_000_000_000L;
+            while (isRunning(process) && System.nanoTime() < forceDeadline) {
+                try {
+                    Thread.sleep(25L);
+                } catch (InterruptedException interruption) {
+                    interrupted = true;
+                    break;
+                }
+            }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
+        }
+    }
 
     private static boolean waitForExit(Process process, long timeoutMs) throws InterruptedException {
         long deadline = System.nanoTime() + timeoutMs * 1_000_000L;
