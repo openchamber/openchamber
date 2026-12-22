@@ -19,6 +19,8 @@ extensions.
     origin, so fetch and WebSocket calls to plain-http LAN servers (`http://192.168.x.x`) are
     blocked as mixed content even with cleartext allowed in the manifest. LAN transport is a core
     feature; iOS (`capacitor://`) has no such issue, and relay and tunnel traffic is TLS anyway.
+    Android `network_security_config.xml` permits cleartext because framework XML cannot express
+    private IPv4 CIDR ranges; restricting it to loopback breaks direct HTTP home/work LAN servers.
     The setting does not cover images, audio or video: the WebView still blocks those from an
     `http:` server, so chat images and Files previews read their bytes through `runtimeFetch`
     there (`runtimeAssetsNeedFetch` in `packages/ui/src/lib/runtime-asset.ts`).

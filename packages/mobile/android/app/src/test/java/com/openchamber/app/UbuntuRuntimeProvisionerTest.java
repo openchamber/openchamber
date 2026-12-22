@@ -54,8 +54,14 @@ public class UbuntuRuntimeProvisionerTest {
         assertFalse(script.contains("build-essential"));
         assertFalse(script.contains("python3"));
         assertFalse(script.contains("ripgrep"));
-        assertTrue(script.contains("tar -xJf"));
-        assertTrue(script.contains("unzip -oq"));
+        assertTrue(script.contains(": > \"$ROOTFS/tmp/node.tar.xz\""));
+        assertTrue(script.contains(": > \"$ROOTFS/tmp/bun.zip\""));
+        assertTrue(script.contains("mount -o bind \"$NODE_ARCHIVE\" \"$ROOTFS/tmp/node.tar.xz\""));
+        assertTrue(script.contains("mount -o bind \"$BUN_ARCHIVE\" \"$ROOTFS/tmp/bun.zip\""));
+        assertTrue(script.contains("tar -xJf /tmp/node.tar.xz"));
+        assertTrue(script.contains("unzip -oq /tmp/bun.zip"));
+        assertFalse(script.contains("$ROOTFS/tmp/'/data/"));
+        assertFalse(script.contains("/tmp/'/data/"));
         assertTrue(script.contains("bun-linux-aarch64/bun"));
         assertTrue(script.contains("OPENCHAMBER_BUN_BINARY_MISSING"));
         assertTrue(script.contains("setpriv --reuid 10234 --regid 10234 --groups 1015,1028 --no-new-privs"));

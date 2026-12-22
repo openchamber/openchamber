@@ -47,6 +47,8 @@ final class UbuntuRuntimeProvisioner {
     private static final long INSTALL_TIMEOUT_MS = 20L * 60L * 1000L;
     private static final String NODE_ARCHIVE = "node-v" + NODE_VERSION + "-linux-arm64.tar.xz";
     private static final String BUN_ARCHIVE = "bun-linux-aarch64.zip";
+    private static final String NODE_GUEST_ARCHIVE = "node.tar.xz";
+    private static final String BUN_GUEST_ARCHIVE = "bun.zip";
     private static final String GUEST_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
     private static final String ROOT_GUEST_ENV =
         "/usr/bin/env -i HOME=/root USER=root LOGNAME=root SHELL=/bin/sh TERM=dumb "
@@ -485,14 +487,14 @@ final class UbuntuRuntimeProvisioner {
             "echo OPENCHAMBER_STAGE:extract_node",
             "rm -rf /opt/node /opt/node-v" + NODE_VERSION + "-linux-arm64 /opt/bun",
             "mkdir -p /opt /usr/local/bin /opt/openchamber /home/openchamber /home/openchamber/.npm-cache /home/openchamber/.openchamber",
-            "tar -xJf /tmp/" + NODE_ARCHIVE + " -C /opt || { echo OPENCHAMBER_NODE_EXTRACT_FAILED >&2; exit 92; }",
+            "tar -xJf /tmp/" + NODE_GUEST_ARCHIVE + " -C /opt || { echo OPENCHAMBER_NODE_EXTRACT_FAILED >&2; exit 92; }",
             "mv /opt/node-v" + NODE_VERSION + "-linux-arm64 /opt/node",
             "ln -sf /opt/node/bin/node /usr/local/bin/node",
             "ln -sf /opt/node/bin/npm /usr/local/bin/npm",
             "ln -sf /opt/node/bin/npx /usr/local/bin/npx",
             "echo OPENCHAMBER_STAGE:extract_bun",
             "rm -rf /opt/bun-unpack /opt/bun && mkdir -p /opt/bun-unpack /opt/bun",
-            "unzip -oq /tmp/" + BUN_ARCHIVE + " -d /opt/bun-unpack || { echo OPENCHAMBER_BUN_EXTRACT_FAILED >&2; exit 93; }",
+            "unzip -oq /tmp/" + BUN_GUEST_ARCHIVE + " -d /opt/bun-unpack || { echo OPENCHAMBER_BUN_EXTRACT_FAILED >&2; exit 93; }",
             "if [ -f /opt/bun-unpack/bun ]; then mv /opt/bun-unpack/bun /opt/bun/bun; elif [ -f /opt/bun-unpack/bun-linux-aarch64/bun ]; then mv /opt/bun-unpack/bun-linux-aarch64/bun /opt/bun/bun; else echo OPENCHAMBER_BUN_BINARY_MISSING >&2; exit 93; fi",
             "rm -rf /opt/bun-unpack",
             "chmod 0755 /opt/bun/bun",
@@ -563,23 +565,23 @@ final class UbuntuRuntimeProvisioner {
             "[ -d \"$WORKSPACE\" ] || { echo OPENCHAMBER_WORKSPACE_UNAVAILABLE >&2; exit 81; }",
             "[ -f \"$NODE_ARCHIVE\" ] && [ -f \"$BUN_ARCHIVE\" ] || { echo OPENCHAMBER_RUNTIME_ARCHIVE_MISSING >&2; exit 82; }",
             "\"$BB\" mkdir -p \"$ROOTFS/proc\" \"$ROOTFS/dev\" \"$ROOTFS/sys\" \"$ROOTFS/tmp\" \"$ROOTFS/storage/emulated/0\" \"$ROOTFS/sdcard\" \"$ROOTFS/workspace\"",
-            ": > \"$ROOTFS/tmp/" + NODE_ARCHIVE + "\"",
-            ": > \"$ROOTFS/tmp/" + BUN_ARCHIVE + "\"",
+            ": > \"$ROOTFS/tmp/" + NODE_GUEST_ARCHIVE + "\"",
+            ": > \"$ROOTFS/tmp/" + BUN_GUEST_ARCHIVE + "\"",
             "\"$BB\" mount -t proc proc \"$ROOTFS/proc\" || { echo OPENCHAMBER_MOUNT_PROC_FAILED >&2; exit 83; }",
             "\"$BB\" mount -o rbind /dev \"$ROOTFS/dev\" || { echo OPENCHAMBER_MOUNT_DEV_FAILED >&2; exit 84; }",
             "\"$BB\" mount -o rbind /sys \"$ROOTFS/sys\" 2>/dev/null || true",
             "\"$BB\" mount -o bind \"$ANDROID_STORAGE\" \"$ROOTFS/storage/emulated/0\" || { echo OPENCHAMBER_MOUNT_STORAGE_FAILED >&2; exit 85; }",
             "\"$BB\" mount -o bind \"$ANDROID_STORAGE\" \"$ROOTFS/sdcard\" || { echo OPENCHAMBER_MOUNT_SDCARD_FAILED >&2; exit 86; }",
             "\"$BB\" mount -o bind \"$WORKSPACE\" \"$ROOTFS/workspace\" || { echo OPENCHAMBER_MOUNT_WORKSPACE_FAILED >&2; exit 87; }",
-            "\"$BB\" mount -o bind \"$NODE_ARCHIVE\" \"$ROOTFS/tmp/" + NODE_ARCHIVE + "\" || { echo OPENCHAMBER_NODE_ARCHIVE_MOUNT_FAILED >&2; exit 88; }",
-            "\"$BB\" mount -o bind \"$BUN_ARCHIVE\" \"$ROOTFS/tmp/" + BUN_ARCHIVE + "\" || { echo OPENCHAMBER_BUN_ARCHIVE_MOUNT_FAILED >&2; exit 89; }",
+            "\"$BB\" mount -o bind \"$NODE_ARCHIVE\" \"$ROOTFS/tmp/" + NODE_GUEST_ARCHIVE + "\" || { echo OPENCHAMBER_NODE_ARCHIVE_MOUNT_FAILED >&2; exit 88; }",
+            "\"$BB\" mount -o bind \"$BUN_ARCHIVE\" \"$ROOTFS/tmp/" + BUN_GUEST_ARCHIVE + "\" || { echo OPENCHAMBER_BUN_ARCHIVE_MOUNT_FAILED >&2; exit 89; }",
             "\"$BB\" rm -f \"$ROOTFS/etc/resolv.conf\"",
             "printf '%s' " + shellQuote(resolv.toString()) + " > \"$ROOTFS/etc/resolv.conf\"",
             "\"$BB\" chroot \"$ROOTFS\" " + ROOT_GUEST_ENV + " /bin/sh -c " + shellQuote(guestSetup),
             "\"$BB\" chroot \"$ROOTFS\" " + ROOT_GUEST_ENV + " /bin/sh -c " + shellQuote(guestNpm) + " || { echo OPENCHAMBER_NPM_INSTALL_FAILED >&2; exit 94; }",
             "\"$BB\" chroot \"$ROOTFS\" " + ROOT_GUEST_ENV + " /bin/sh -c " + shellQuote(guestVerify),
-            "\"$BB\" umount \"$ROOTFS/tmp/" + NODE_ARCHIVE + "\" 2>/dev/null || true",
-            "\"$BB\" umount \"$ROOTFS/tmp/" + BUN_ARCHIVE + "\" 2>/dev/null || true"
+            "\"$BB\" umount \"$ROOTFS/tmp/" + NODE_GUEST_ARCHIVE + "\" 2>/dev/null || true",
+            "\"$BB\" umount \"$ROOTFS/tmp/" + BUN_GUEST_ARCHIVE + "\" 2>/dev/null || true"
         );
 
         return bb + " unshare -m --propagation private " + bb + " ash -c " + shellQuote(inner);
