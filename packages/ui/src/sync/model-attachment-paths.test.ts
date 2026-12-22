@@ -6,7 +6,7 @@ import { useUIStore } from "@/stores/useUIStore"
 import type { AttachedFile } from "@/stores/types/sessionTypes"
 import { serverAttachmentSchema, toAttachedFile, withOriginalAttachment } from "@/stores/messageQueueAttachments"
 import { attachmentWireName } from "@/lib/attachmentIdentity"
-import { AttachmentPathSaveError, attachedFilesForModel, filesForModel } from "./model-attachment-paths"
+import { AttachmentPathSaveError, attachedFilesForModel, directAttachmentInputs, filesForModel, MAX_DIRECT_VIDEO_BYTES } from "./model-attachment-paths"
 
 const current = () => true
 
@@ -15,7 +15,7 @@ afterEach(() => {
   while (restores.length > 0) restores.pop()?.()
 })
 
-const model = { providerID: "provider", modelID: "selected" }
+const model = { providerID: "google", modelID: "selected" }
 const withInputs = (input?: string[]) => {
   const original = useConfigStore.getState().getModelMetadata
   restores.push(() => useConfigStore.setState({ getModelMetadata: original }))
@@ -41,6 +41,60 @@ const pdf = { type: "file" as const, mime: "application/pdf", url: `data:applica
 const text = { type: "file" as const, mime: "text/plain", url: `data:text/plain;base64,${btoa("notes")}`, filename: "notes.txt" }
 
 describe("attachments sent to a model without their input type", () => {
+  for (const [providerID, api, override, direct] of [
+    ["google", "google", undefined, true],
+    ["google-vertex", "google-vertex", "google-vertex/interactions", true],
+    ["opencode", "opencode", "google", true],
+    ["opencode-go", "opencode", "google/interactions", true],
+    ["github-copilot", "github-copilot", undefined, false],
+    ["openrouter", "openrouter", undefined, false],
+    ["google-vertex", "google-vertex", "google-vertex/chat", false],
+  ] as const) {
+    test(`${providerID} Gemini via ${override ?? api} respects the video protocol and 20 MiB cap`, async () => {
+      const previous = useConfigStore.getState().providers
+      restores.push(() => useConfigStore.setState({ providers: previous }))
+      const modelID = "gemini"
+      const selection = { providerID, modelID }
+      useConfigStore.setState({ providers: [{
+        id: providerID, activation: "enabled", name: providerID, package: `@opencode/ai/providers/${api}`,
+        models: [{
+          id: modelID, modelID, providerID, name: "Gemini", enabled: true, status: "active",
+          package: override && `@opencode/ai/providers/${override}`,
+          capabilities: { tools: true, input: ["text", "video"], output: ["text"] },
+          time: { released: 0 }, limit: { context: 1000, output: 100 }, cost: [], variants: [],
+        }],
+      }] })
+      const metadata = useConfigStore.getState().getModelMetadata(providerID, modelID)
+      expect(directAttachmentInputs(metadata).includes("video")).toBe(direct)
+      const file = { ...text, filename: "clip.mp4", url: "file:///repo/clip.mp4", size: MAX_DIRECT_VIDEO_BYTES }
+      const sent = await filesForModel(selection, [file], "/repo", current)
+      expect(sent).toHaveLength(direct ? 2 : 1)
+      if (direct) expect(sent[0]).toBe(file)
+      expect(noteText(sent[sent.length - 1].url)).toContain(`${MAX_DIRECT_VIDEO_BYTES} bytes`)
+      const large = await filesForModel(selection, [{ ...file, size: MAX_DIRECT_VIDEO_BYTES + 1 }], "/repo", current)
+      expect(large).toHaveLength(1)
+      expect(noteText(large[0].url)).toContain("cannot read")
+    })
+  }
+
+  test("unknown capabilities or disk size prevent direct video, but an inline part carries its own byte count", async () => {
+    const write = mockWrite()
+    const clip = { ...text, filename: "clip.mp4", mime: "video/mp4", url: `data:video/mp4;base64,${btoa("clip")}` }
+    withInputs()
+    const fallback = await filesForModel(model, [clip], "/repo", current)
+    expect(fallback).toHaveLength(1)
+    expect(noteText(fallback[0].url)).toContain("4 bytes")
+    withInputs(["video"])
+    const disk = { ...clip, url: "file:///repo/clip.mp4" }
+    const unknown = await filesForModel(model, [disk], "/repo", current)
+    expect(unknown).toHaveLength(1)
+    expect(noteText(unknown[0].url)).not.toContain("0 bytes")
+    const direct = await filesForModel(model, [clip], "/repo", current)
+    expect(direct[0]).toBe(clip)
+    expect(direct).toHaveLength(2)
+    expect(write).toHaveBeenCalledTimes(2)
+  })
+
   test("a browser PDF is written to OpenCode and linked for a text-only model", async () => {
     withInputs(["text"])
     const write = mockWrite()
@@ -321,6 +375,7 @@ describe("attachments sent to a model without their input type", () => {
     expect(sent).toHaveLength(1)
     expect(sent[0].mime).toBe("text/plain")
     expect(noteText(sent[0].url)).toContain("/tmp/opencode/openchamber/test/clip.mp4")
+    expect(noteText(sent[0].url)).toContain("4 bytes")
     expect(noteText(sent[0].url)).not.toContain("The same file is attached")
   })
 

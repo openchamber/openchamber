@@ -307,7 +307,7 @@ test('a desktop-dropped WAV or MP4 keeps its bytes, so a model that lists the ty
   const { useConfigStore } = await import('@/stores/useConfigStore');
   const { opencodeClient } = await import('@/lib/opencode/client');
   const { attachedFilesForModel } = await import('./model-attachment-paths');
-  const model = { providerID: 'provider', modelID: 'selected' };
+  const model = { providerID: 'google', modelID: 'selected' };
   const originalMetadata = useConfigStore.getState().getModelMetadata;
   const write = spyOn(opencodeClient, 'writeOpenCodeTempFiles').mockImplementation(async (_directory, files) => (
     files.map(({ filename }) => ({ filename, path: `/tmp/opencode/openchamber/test/${filename}` }))

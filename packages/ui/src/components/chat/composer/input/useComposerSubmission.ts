@@ -80,6 +80,7 @@ import { recordLinkedReferences } from './recordLinkedReferences';
 import { handleComposerSendFailure } from './handleComposerSendFailure';
 import { createComposerSubmitErrorMessage } from './createComposerSubmitErrorMessage';
 import { saveAttachmentsHeldForSend } from './saveAttachmentsHeldForSend';
+import { directAttachmentInputs } from '@/sync/model-attachment-paths';
 import { appendWithLineBreaks } from '../../composer/text';
 
 type Dependencies = {
@@ -219,7 +220,7 @@ export function useComposerSubmission({
             const sessionDirectory = isBtwActive ? btwDirectory ?? currentSessionDirectoryForSync : messageQueueTarget?.directory ?? currentSessionDirectoryForSync;
             const fileDirectory = (newSessionDraftOpen ? draftDirectory : sessionDirectory) ?? currentDirectory;
             const model = isBtwActive && shownModel ? useConfigStore.getState().getModelMetadata(shownModel.providerId, shownModel.modelId) : selection.currentModelMetadata;
-            const held = await saveAttachmentsHeldForSend(chatDraftIdentity, fileDirectory ?? undefined, sent, t, model?.modalities?.input);
+            const held = await saveAttachmentsHeldForSend(chatDraftIdentity, fileDirectory ?? undefined, sent, t, directAttachmentInputs(model));
             if (held === 'stopped') return;
             if (held === 'saved') return submitComposerRef.current(resumed, endPreparation);
         }

@@ -5,16 +5,20 @@ import type { AttachedFile } from "@/stores/types/sessionTypes"
 import type { SyntheticContextPart } from "./synthetic-context-part"
 import { isSameComposerAddress, type ComposerAddress } from "./composer-address"
 import {
+  attachmentByteSize,
   fileReferenceNoteText,
   getAttachmentInputModality,
   HeicConversionError,
   isDocumentAttachmentFilename,
+  MAX_DIRECT_VIDEO_BYTES,
   PATH_NOTE_MEDIA_TYPE,
   prepareAttachmentFile,
   prepareAttachmentFiles,
   savedFileNoteText,
+  VIDEO_EXTENSION,
   withRestoredPathNoteMarker,
 } from "./attachment-files"
+import { probeVideoMetadata, type VideoMetadata } from "@/lib/video/metadata"
 import { getChatDraftIdentityKey, subscribeChatDraftDeletion, type ChatDraftIdentity } from "@/lib/chatDraftPersistence"
 import { isElectronShell, pathForDroppedFile } from "@/lib/desktop"
 import { discardWindowAttachmentDraft, readWindowAttachmentDraft, saveWindowAttachmentDrafts, type WindowAttachmentEdit } from "./windowAttachmentDrafts"
@@ -75,7 +79,10 @@ const toFileUrl = (filepath: string): string => {
 const getVSCodeSelectionKey = (path: string, filename: string): string => `${path}\u0000${filename}`
 
 export const vscodeFileAttachment = (id: string, path: string, filename: string, size: number): AttachedFile => {
-  const note = size > MAX_INLINE_ATTACHMENT_BYTES ? fileReferenceNoteText(path, formatFileSize(size)) : null
+  const video = VIDEO_EXTENSION.test(filename)
+  const note = size > (video ? MAX_DIRECT_VIDEO_BYTES : MAX_INLINE_ATTACHMENT_BYTES)
+    ? fileReferenceNoteText(path, formatFileSize(size), video ? { sizeBytes: size } : undefined)
+    : null
   return {
     id,
     file: new File(note ? [note] : [], filename, { type: "text/plain" }),
@@ -156,8 +163,8 @@ const prepareBinaryAttachment = async (file: File, inline = true): Promise<Attac
   }
 }
 
-const prepareFileReference = async (file: File, path: string): Promise<AttachedFile> => {
-  const note = new File([fileReferenceNoteText(path, formatFileSize(file.size))], file.name, { type: "text/plain" })
+const prepareFileReference = async (file: File, path: string, video?: VideoMetadata): Promise<AttachedFile> => {
+  const note = new File([fileReferenceNoteText(path, formatFileSize(file.size), video)], file.name, { type: "text/plain" })
   return {
     id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
     file: note,
@@ -171,9 +178,9 @@ const prepareFileReference = async (file: File, path: string): Promise<AttachedF
   }
 }
 
-const prepareSavedCopyNote = async (attached: AttachedFile, path: string): Promise<AttachedFile> => {
+const prepareSavedCopyNote = async (attached: AttachedFile, path: string, video?: VideoMetadata): Promise<AttachedFile> => {
   const note = new File(
-    [savedFileNoteText(attached.filename, path, "The same file is attached to this message.")],
+    [savedFileNoteText(attached.filename, path, "The same file is attached to this message.", video)],
     attached.filename,
     { type: "text/plain" },
   )
@@ -183,7 +190,7 @@ const prepareSavedCopyNote = async (attached: AttachedFile, path: string): Promi
     dataUrl: await readFileAsDataUrl(note, PATH_NOTE_MEDIA_TYPE),
     mimeType: "text/plain",
     filename: attached.filename,
-    size: note.size,
+    size: video?.sizeBytes ?? note.size,
     source: "local",
     agentPath: path,
     serverPath: path,
@@ -211,20 +218,24 @@ const saveHeldFiles = async (
     signal?.throwIfAborted()
     onProgress?.(file, 0)
     try {
+      const modality = getAttachmentInputModality(file.mimeType)
+      const metadata = modality === "video" ? probeVideoMetadata(file.file) : undefined
       const [result] = await opencodeClient.writeOpenCodeTempFiles(directory, [
         { filename: file.filename, bytes: file.file },
       ], { isCurrentRuntime, signal, onProgress: (loaded) => onProgress?.(file, loaded) })
       if (!result || "error" in result) throw result?.error
       const { path } = result
-      const modality = getAttachmentInputModality(file.mimeType)
-      const sendMedia = file.size <= MAX_INLINE_ATTACHMENT_BYTES && (modality === "video" || modality === "audio") && mediaInputs?.includes(modality)
+      const video = await metadata
+      signal?.throwIfAborted()
+      const limit = modality === "video" ? MAX_DIRECT_VIDEO_BYTES : MAX_INLINE_ATTACHMENT_BYTES
+      const sendMedia = file.size <= limit && (modality === "video" || modality === "audio") && mediaInputs?.includes(modality)
       if (file.saveCopyOnSend || sendMedia) {
         const { saveOnSend: _reference, saveCopyOnSend: _copy, ...sent } = file
         if (!sent.dataUrl) sent.dataUrl = await readFileAsDataUrl(file.file, file.mimeType)
-        replacements.set(file.id, [sent, await prepareSavedCopyNote(file, path)])
+        replacements.set(file.id, [sent, await prepareSavedCopyNote(file, path, video)])
       } else {
         replacements.set(file.id, [{
-          ...await prepareFileReference(file.file, path),
+          ...await prepareFileReference(file.file, path, video),
           id: file.id,
           filename: file.filename,
           ...(file.dataUrl && { original: { mimeType: file.mimeType, dataUrl: file.dataUrl, saveOnSend: true } }),
@@ -242,22 +253,6 @@ const saveHeldFiles = async (
     get().setAttachedFiles(files.flatMap((file) => replacements.get(file.id) ?? [file]), target ?? undefined)
   }
   return failed
-}
-
-const getDataUrlByteSize = (url: string): number => {
-  if (!url.startsWith("data:")) return 0
-  const commaIndex = url.indexOf(",")
-  if (commaIndex < 0) return 0
-  const metadata = url.slice(0, commaIndex).toLowerCase()
-  const payload = url.slice(commaIndex + 1)
-  if (!metadata.endsWith(";base64")) return 0
-  let padding = 0
-  if (payload.endsWith("==")) {
-    padding = 2
-  } else if (payload.endsWith("=")) {
-    padding = 1
-  }
-  return Math.max(0, Math.floor((payload.length * 3) / 4) - padding)
 }
 
 const isSameVSCodeActiveEditorFile = (a: VSCodeActiveEditorFile | null, b: VSCodeActiveEditorFile | null): boolean => {
@@ -566,13 +561,14 @@ export const useInputStore = create<InputState>()((set, get) => ({
     const redacted = INTAKE_REDACTED_FILENAME.test(file.name)
     const referencePath = redacted ? null : pathForDroppedFile(file)
     const media = /^(audio|video)\//i.test(file.type)
+    const video = getAttachmentInputModality(file.type) === "video"
     const land = (files: AttachedFile[]): boolean => {
       set((state) => appendAttachedFiles(state, files, target))
       onAttached?.(files)
       return true
     }
     const attachReference = async (path: string): Promise<boolean> => {
-      const reference = await prepareFileReference(file, path)
+      const reference = await prepareFileReference(file, path, video ? await probeVideoMetadata(file) : undefined)
       return isStale() ? false : land([reference])
     }
     const assertUploadSize = (source: File) => {
@@ -590,7 +586,7 @@ export const useInputStore = create<InputState>()((set, get) => ({
 
     if (!redacted && options?.saveOnSend === "reference") return holdUntilSend()
 
-    if (file.size > MAX_INLINE_ATTACHMENT_BYTES) {
+    if (file.size > (video && !redacted ? MAX_DIRECT_VIDEO_BYTES : MAX_INLINE_ATTACHMENT_BYTES)) {
       if (referencePath) return attachReference(referencePath)
       if (!redacted) return holdUntilSend()
       assertUploadSize(file)
@@ -739,7 +735,7 @@ export function restoredAttachedFile({ url, mimeType, filename, draftAttachmentI
     mimeType,
     filename: basename,
     agentPath: basename !== filename ? filename : undefined,
-    size: getDataUrlByteSize(url),
+    size: attachmentByteSize(url) ?? 0,
     source: "local",
     serverPath: url,
     draftAttachmentId,

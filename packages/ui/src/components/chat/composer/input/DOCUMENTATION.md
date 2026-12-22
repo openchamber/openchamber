@@ -107,6 +107,10 @@ preferences are inputs to these owners.
   a saved draft selects all of its text, so replacing the selection wiped the
   draft and left its files attached but uncited. Typing and text pastes still
   replace a selection, including a large paste kept as a file.
+- The video warning uses the same model package, input list and 20 MiB
+  limit as Send. A change of model, capabilities or clip size rechecks the
+  attachment. Send and Queue filter the selected model's inputs before a
+  held video can be encoded. A side question uses its own model.
 - Text and attached comments determine which files leave with a send, with
   annotation screenshots included. Deleting a citation omits its file while
   undo can bring it back; names survive reload as unavailable chips.

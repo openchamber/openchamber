@@ -5,6 +5,7 @@ import { isAutoModel } from '@/lib/routing/autoModel';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useInputStore } from '@/sync/input-store';
 import { saveAttachmentsHeldForSend } from '../input/saveAttachmentsHeldForSend';
+import { directAttachmentInputs } from '@/sync/model-attachment-paths';
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { attachmentWireName, attachmentsCitedIn } from '@/lib/attachmentIdentity';
 import { useMultiRunStore } from '@/stores/useMultiRunStore';
@@ -214,7 +215,7 @@ export function useParallelComposer(input: {
     const isLaunchRuntime = captureRuntimeInstance();
     const { getModelMetadata } = useConfigStore.getState();
     const inputs = variants.flatMap(({ models }) => models.flatMap(({ providerID, modelID }) =>
-      getModelMetadata(providerID, modelID)?.modalities?.input ?? []));
+      directAttachmentInputs(getModelMetadata(providerID, modelID))));
     const held = await saveAttachmentsHeldForSend(null, projectPath, cited, t, inputs);
     if (held === 'stopped' || !isLaunchRuntime() || useInputStore.getState().attachmentDraftKey !== draftKey) {
       setIsLaunching(false);
@@ -240,7 +241,7 @@ export function useParallelComposer(input: {
       isolateRuns: current.isolate && !spaceDirectory,
       worktreeBaseBranch: current.isolate && !spaceDirectory ? current.baseBranch || undefined : undefined,
       files: attachments.length > 0
-        ? attachments.map((file) => ({ mime: file.mimeType, filename: attachmentWireName(file), url: file.dataUrl }))
+        ? attachments.map((file) => ({ mime: file.mimeType, filename: attachmentWireName(file), url: file.dataUrl, size: file.size }))
         : undefined,
       setupCommands: current.isolate && !spaceDirectory ? current.setupCommands?.filter((command) => command.trim()) : undefined,
       autoFusion: current.fuse

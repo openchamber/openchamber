@@ -1,3 +1,5 @@
+import { formatVideoMetadata, type VideoMetadata } from "@/lib/video/metadata"
+
 type OpenCodeAttachmentMimeType =
   | "image/png"
   | "image/jpeg"
@@ -9,20 +11,52 @@ type OpenCodeAttachmentMimeType =
 export type AttachmentInputModality = "text" | "image" | "pdf" | "audio" | "video"
 
 export const PATH_NOTE_MEDIA_TYPE = "text/plain;x-openchamber=path-note"
+export const MAX_DIRECT_VIDEO_BYTES = 20 * 1024 * 1024
+export const VIDEO_EXTENSION = /\.(avi|m4v|mkv|mov|mp4|mpeg|mpg|webm)$/i
 
 export const isPathNoteDataUrl = (url: string): boolean => url.startsWith(`data:${PATH_NOTE_MEDIA_TYPE};`)
 
 const REFERENCE_NOTE_OPENING = "File on disk: "
+const REFERENCE_DETAIL = ". Its content is not in this message. Read what you need from it with your tools."
 const SAVED_NOTE_OPENING = "File saved on disk: "
 const PLAIN_TEXT_BASE64 = "data:text/plain;base64,"
 
-export const fileReferenceNoteText = (path: string, size: string): string => (
-  `${REFERENCE_NOTE_OPENING}${path} (${size}). Its content is not in this message. Read what you need from it with your tools.\n`
+export const fileReferenceNoteText = (path: string, size: string, video?: VideoMetadata): string => (
+  `${REFERENCE_NOTE_OPENING}${path} (${video ? formatVideoMetadata(video) : size})${REFERENCE_DETAIL}\n`
 )
 
-export const savedFileNoteText = (filename: string, path: string, detail: string): string => {
+export const savedFileNoteText = (filename: string, path: string, detail: string, video?: VideoMetadata): string => {
   const target = path.replace(/\\/g, "/")
-  return `${SAVED_NOTE_OPENING}[${filename}](${/[\s()]/.test(target) ? `<${target}>` : target})\n${detail}\n`
+  const metadata = video ? ` (${formatVideoMetadata(video)})` : ""
+  return `${SAVED_NOTE_OPENING}[${filename}](${/[\s()]/.test(target) ? `<${target}>` : target})${metadata}\n${detail}\n`
+}
+
+export const pathNoteText = (url: string): string | undefined => {
+  if (url.length > 64 * 1024 || !isPathNoteDataUrl(withRestoredPathNoteMarker(url))) return
+  try {
+    return new TextDecoder().decode(Uint8Array.from(atob(url.slice(url.indexOf(",") + 1)), (char) => char.charCodeAt(0)))
+  } catch {
+    return
+  }
+}
+
+export const pathNoteByteSize = (note: string): number | undefined => {
+  const line = note.split("\n", 1)[0]
+  const label = line.endsWith(REFERENCE_DETAIL) ? line.slice(0, -REFERENCE_DETAIL.length) : line
+  const bytes = /(?:\(|; )(\d{1,16}) bytes\)$/.exec(label)?.[1]
+  return bytes && Number.isSafeInteger(Number(bytes)) ? Number(bytes) : undefined
+}
+
+export const attachmentByteSize = (url: string): number | undefined => {
+  if (!url.startsWith("data:")) return
+  if (isPathNoteDataUrl(withRestoredPathNoteMarker(url))) {
+    const note = pathNoteText(url)
+    return note ? pathNoteByteSize(note) : undefined
+  }
+  const comma = url.indexOf(",")
+  if (comma < 0 || !url.slice(0, comma).toLowerCase().endsWith(";base64")) return
+  const padding = url.endsWith("==") ? 2 : url.endsWith("=") ? 1 : 0
+  return Math.max(0, Math.floor((url.length - comma - 1) * 3 / 4) - padding)
 }
 
 const SAVED_COPY_ID_SUFFIX = "-saved-copy"
@@ -64,15 +98,18 @@ export const getAttachmentInputModality = (mimeType: string): AttachmentInputMod
   return undefined
 }
 
-export const getUnsupportedAttachmentInputs = <T extends { mimeType: string }>(
+export const getUnsupportedAttachmentInputs = <T extends { mimeType: string; filename?: string; vscodeSource?: string; dataUrl?: string }>(
   attachments: T[],
   supportedInputModalities: string[],
+  acceptsVideo?: (attachment: T) => boolean,
 ): Array<{ attachment: T; modality: AttachmentInputModality }> => {
   const supportedModalities = new Set(supportedInputModalities.map((modality) => modality.toLowerCase()))
   const unsupportedInputs: Array<{ attachment: T; modality: AttachmentInputModality }> = []
   for (const attachment of attachments) {
-    const modality = getAttachmentInputModality(attachment.mimeType)
-    if (modality && !supportedModalities.has(modality)) {
+    const diskReference = attachment.vscodeSource === "file" || isPathNoteDataUrl(attachment.dataUrl ?? "")
+    const modality = diskReference && VIDEO_EXTENSION.test(attachment.filename ?? "")
+      ? "video" : getAttachmentInputModality(attachment.mimeType)
+    if (modality && (!supportedModalities.has(modality) || (modality === "video" && acceptsVideo && !acceptsVideo(attachment)))) {
       unsupportedInputs.push({ attachment, modality })
     }
   }

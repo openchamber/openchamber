@@ -237,7 +237,7 @@ function Probe({
             },
         },
         selection: {
-            effectiveBtwSelection: { model: uploadTarget === 'btw' ? { providerId: 'prov', modelId: 'viewer' } : null, agent: undefined, variant: undefined },
+            effectiveBtwSelection: { model: uploadTarget === 'btw' ? { providerId: 'google', modelId: 'viewer' } : null, agent: undefined, variant: undefined },
             currentProviderId: 'prov',
             currentModelId: 'mod',
             currentModelMetadata: undefined,
@@ -529,7 +529,7 @@ describe('useComposerSubmission overlapping send (#8939)', () => {
                 renderProbe({ text: 'Watch [clip.mp4]', sessionPhase: 'idle', uploadTarget });
                 if (uploadTarget === 'parallel') {
                     act(() => parallelComposer.enter());
-                    act(() => parallelComposer.addModel({ providerID: 'prov', modelID: 'viewer' }));
+                    act(() => parallelComposer.addModel({ providerID: 'google', modelID: 'viewer' }));
                 }
                 await act(async () => { await submission.handleSubmit(); });
                 expect(save).toHaveBeenCalledTimes(1);
