@@ -1,0 +1,38 @@
+package com.openchamber.app;
+
+import static org.junit.Assert.assertTrue;
+
+import org.junit.Test;
+
+public class LocalServerProcessGroupCommandBuilderTest {
+    @Test
+    public void sendsTermThenKillAndVerifiesTheEntireProcessGroupIsGone() {
+        String command = LocalServerProcessGroupCommandBuilder.buildTerminationCommand(
+            "/data/adb/ksu/bin/busybox",
+            "43821"
+        );
+
+        int term = command.indexOf("kill -TERM");
+        int grace = command.indexOf("sleep 1");
+        int kill = command.indexOf("kill -KILL");
+        int verify = command.indexOf("kill -0");
+        assertTrue(term >= 0);
+        assertTrue(grace > term);
+        assertTrue(kill > grace);
+        assertTrue(verify > kill);
+        assertTrue(command.contains("PGID=43821"));
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void rejectsShellContentInTheProcessGroupMarker() {
+        LocalServerProcessGroupCommandBuilder.buildTerminationCommand(
+            "/data/adb/ksu/bin/busybox",
+            "123; rm -rf /"
+        );
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void rejectsRelativeBusyboxPaths() {
+        LocalServerProcessGroupCommandBuilder.buildTerminationCommand("busybox", "123");
+    }
+}

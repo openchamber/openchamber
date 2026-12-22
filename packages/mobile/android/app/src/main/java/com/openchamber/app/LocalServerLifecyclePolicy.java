@@ -27,4 +27,12 @@ final class LocalServerLifecyclePolicy {
     static boolean shouldWaitForProcessCleanup(boolean cleanupScheduled, boolean stopping) {
         return cleanupScheduled && !stopping;
     }
+
+    static boolean shouldDeleteProcessGroupMarker(boolean cleanupVerified) {
+        return cleanupVerified;
+    }
+
+    static String cleanupResultState(boolean cleanupVerified) {
+        return cleanupVerified ? "stopped" : "failed";
+    }
 }

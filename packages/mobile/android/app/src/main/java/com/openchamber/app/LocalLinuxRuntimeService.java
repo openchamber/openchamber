@@ -54,7 +54,6 @@ public final class LocalLinuxRuntimeService extends Service {
         String action = intent == null ? ACTION_START : intent.getAction();
         if (ACTION_STOP.equals(action)) {
             stopServer();
-            stopSelf(startId);
             return START_NOT_STICKY;
         }
 
@@ -173,11 +172,21 @@ public final class LocalLinuxRuntimeService extends Service {
                     PROCESS_START_LOCK.wait(50L);
                 }
                 if (!LocalServerLifecyclePolicy.shouldLaunchProcess(stopping)) return;
-                // A marker left by a previously killed app process must never be treated as
-                // ownership of a newly reused PID/process-group ID.
-                if (processGroupFile.exists() && !processGroupFile.delete()) {
-                    fail("process_group_marker_unavailable");
-                    return;
+                // Never discard a process-group marker until Root confirms the old group is gone.
+                if (processGroupFile.exists()) {
+                    String previousGroup = readProcessGroup(processGroupFile);
+                    if (previousGroup == null) {
+                        fail("process_group_marker_invalid");
+                        return;
+                    }
+                    if (!terminateServerProcessGroup(previousGroup)) {
+                        fail("previous_process_group_cleanup_failed");
+                        return;
+                    }
+                    if (!processGroupFile.delete()) {
+                        fail("process_group_marker_unavailable");
+                        return;
+                    }
                 }
                 process = new ProcessBuilder(suPath, "-c", command)
                     .redirectErrorStream(true)
@@ -215,9 +224,7 @@ public final class LocalLinuxRuntimeService extends Service {
             }
             int exitCode = exitCodeOrRunning(process);
             activeProcess = null;
-            if (stopping) {
-                setState(this, "stopped", null);
-            } else {
+            if (!stopping) {
                 fail("server_process_exited_" + exitCode);
             }
         } catch (InterruptedException interrupted) {
@@ -228,11 +235,14 @@ public final class LocalLinuxRuntimeService extends Service {
         } catch (RuntimeException failure) {
             if (!stopping) fail("server_runtime_failed");
         } finally {
-            if (serverProcessStarted) scheduleServerProcessGroupTermination();
-            if (stopping && !"failed".equals(readState(this))) setState(this, "stopped", null);
+            if (serverProcessStarted) {
+                scheduleServerProcessGroupTermination();
+            }
             launcherThread = null;
             STARTING.set(false);
-            if (stopping || !"running".equals(readState(this))) {
+            // A started process is stopped only by the cleanup worker after its PGID exits.
+            // Early setup failures have no process group and can release the service here.
+            if (!serverProcessStarted && (stopping || !"running".equals(readState(this)))) {
                 stopForeground(true);
                 stopSelf();
             }
@@ -264,20 +274,14 @@ public final class LocalLinuxRuntimeService extends Service {
     private void stopServer() {
         synchronized (PROCESS_START_LOCK) {
             stopping = true;
-            if (activeProcess == null
-                && !LocalServerLifecyclePolicy.shouldPreserveProcessGroupMarker(readState(this))) {
-                // The start path clears stale markers before launch. Preserve a marker from a
-                // previously running server even if its Java Process handle has already exited.
-                LocalServerCredentialStore.processGroupFile(getApplicationContext()).delete();
-            }
         }
+        setState(this, "stopping", null);
         scheduleServerProcessGroupTermination();
         Thread launcher = launcherThread;
         if (launcher != null && launcher != Thread.currentThread()) {
             launcher.interrupt();
         }
-        setState(this, "stopped", null);
-        stopForeground(true);
+        // Keep the foreground service alive until the complete Chroot process group exits.
     }
 
     /**
@@ -305,12 +309,35 @@ public final class LocalLinuxRuntimeService extends Service {
                 }
                 processGroup = readProcessGroup(groupFile);
             }
+
+            boolean cleanupVerified = processGroup != null
+                ? terminateServerProcessGroup(processGroup)
+                : process == null || !isRunning(process);
             try {
-                if (processGroup != null) terminateServerProcessGroup(processGroup);
+                if (process != null && isRunning(process)) {
+                    process.destroy();
+                    cleanupVerified = waitForProcessExit(process, 1_500L) && cleanupVerified;
+                }
+                if (cleanupVerified && groupFile.exists() && !groupFile.delete()) {
+                    cleanupVerified = false;
+                }
             } finally {
-                if (process != null && isRunning(process)) process.destroy();
                 if (activeProcess == process) activeProcess = null;
-                groupFile.delete();
+                String currentState = readState(app);
+                if (cleanupVerified) {
+                    if ("stopping".equals(currentState)) {
+                        setState(app, LocalServerLifecyclePolicy.cleanupResultState(true), null);
+                    }
+                    stopForeground(true);
+                    stopSelf();
+                } else {
+                    setState(
+                        app,
+                        LocalServerLifecyclePolicy.cleanupResultState(false),
+                        "process_group_cleanup_failed"
+                    );
+                    updateNotification("Local runtime cleanup failed. Tap Stop to retry.", true);
+                }
                 GROUP_CLEANUP_SCHEDULED.set(false);
                 synchronized (PROCESS_START_LOCK) {
                     PROCESS_START_LOCK.notifyAll();
@@ -330,31 +357,25 @@ public final class LocalLinuxRuntimeService extends Service {
         }
     }
 
-    private void terminateServerProcessGroup(String processGroup) {
+    private boolean terminateServerProcessGroup(String processGroup) {
         Context app = getApplicationContext();
         android.content.SharedPreferences preferences = app.getSharedPreferences(
             "openchamber_local_linux_runtime", Context.MODE_PRIVATE
         );
         String busybox = preferences.getString("verified_busybox_path", null);
         String su = RootRuntimeProbe.findSuExecutable();
-        if (busybox == null || busybox.isEmpty() || su == null) return;
+        if (busybox == null || busybox.isEmpty() || su == null) return false;
 
-        String bb = LinuxChrootCommandBuilder.shellQuote(busybox);
-        String cleanup = "kill -TERM -- -" + processGroup + " 2>/dev/null || true; "
-            + bb + " sleep 1; "
-            + "kill -KILL -- -" + processGroup + " 2>/dev/null || true; "
-            + bb + " rm -f " + LinuxChrootCommandBuilder.shellQuote(
-                LocalServerCredentialStore.processGroupFile(app).getAbsolutePath()
-            );
         java.lang.Process killer = null;
         try {
-            String command = bb + " ash -c " + LinuxChrootCommandBuilder.shellQuote(cleanup);
+            String command = LocalServerProcessGroupCommandBuilder.buildTerminationCommand(
+                busybox, processGroup
+            );
             killer = new ProcessBuilder(su, "-c", command).redirectErrorStream(true).start();
-            long deadline = System.nanoTime() + 3_000_000_000L;
+            long deadline = System.nanoTime() + 4_000_000_000L;
             while (System.nanoTime() < deadline) {
                 try {
-                    killer.exitValue();
-                    return;
+                    return killer.exitValue() == 0;
                 } catch (IllegalThreadStateException stillRunning) {
                     Thread.sleep(25L);
                 }
@@ -368,6 +389,20 @@ public final class LocalLinuxRuntimeService extends Service {
         } catch (RuntimeException failure) {
             if (killer != null && isRunning(killer)) killer.destroy();
         }
+        return false;
+    }
+
+    private static boolean waitForProcessExit(java.lang.Process process, long timeoutMs) {
+        long deadline = System.nanoTime() + timeoutMs * 1_000_000L;
+        while (isRunning(process) && System.nanoTime() < deadline) {
+            try {
+                Thread.sleep(25L);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return !isRunning(process);
     }
 
     private void fail(String errorCode) {
@@ -494,19 +529,15 @@ public final class LocalLinuxRuntimeService extends Service {
         synchronized (PROCESS_START_LOCK) {
             wasStopping = stopping;
             stopping = true;
-            if (activeProcess == null
-                && !LocalServerLifecyclePolicy.shouldPreserveProcessGroupMarker(readState(this))) {
-                LocalServerCredentialStore.processGroupFile(getApplicationContext()).delete();
-            }
         }
         scheduleServerProcessGroupTermination();
         activeProcess = null;
         Thread launcher = launcherThread;
         if (launcher != null && launcher != Thread.currentThread()) launcher.interrupt();
-        // launchAndMonitor releases STARTING in its finally block after it has observed shutdown.
+        // Keep the PGID marker until the background cleanup worker verifies the entire group is gone.
         String state = readState(this);
         if (wasStopping || "preparing".equals(state) || "stopped".equals(state)) {
-            setState(this, "stopped", null);
+            setState(this, "stopping", null);
         } else if (!"failed".equals(state)) {
             setState(this, "failed", "service_destroyed_unexpectedly");
         }

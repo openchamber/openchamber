@@ -1,5 +1,6 @@
 package com.openchamber.app;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -51,5 +52,17 @@ public class LocalServerLifecyclePolicyTest {
     public void refusesToLaunchWhenStopWasRequestedBeforeProcessCreation() {
         assertFalse(LocalServerLifecyclePolicy.shouldLaunchProcess(true));
         assertTrue(LocalServerLifecyclePolicy.shouldLaunchProcess(false));
+    }
+
+    @Test
+    public void onlyAllowsProcessGroupMarkerDeletionAfterVerifiedTermination() {
+        assertTrue(LocalServerLifecyclePolicy.shouldDeleteProcessGroupMarker(true));
+        assertFalse(LocalServerLifecyclePolicy.shouldDeleteProcessGroupMarker(false));
+    }
+
+    @Test
+    public void reportsStoppedOnlyAfterVerifiedProcessGroupTermination() {
+        assertEquals("stopped", LocalServerLifecyclePolicy.cleanupResultState(true));
+        assertEquals("failed", LocalServerLifecyclePolicy.cleanupResultState(false));
     }
 }

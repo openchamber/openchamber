@@ -53,7 +53,7 @@ const rootfsInstallResultSchema = z.object({
   error: z.string().nullable().optional(),
 });
 
-const LOCAL_SERVER_STATES = ['preparing', 'starting', 'running', 'stopped', 'failed'] as const;
+const LOCAL_SERVER_STATES = ['preparing', 'starting', 'running', 'stopping', 'stopped', 'failed'] as const;
 
 const runtimeProgressSchema = z.object({
   phase: z.string().min(1),
