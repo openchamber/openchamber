@@ -13,6 +13,7 @@ const localRuntimeFallback = {
   'mobile.connect.localRuntime.starting': 'Starting local server…',
   'mobile.connect.localRuntime.failed': 'Local server could not start: {reason}',
   'mobile.connect.localRuntime.permissionRequired': 'Allow OpenChamber to access phone storage in Android Settings, then tap again.',
+  'mobile.connect.localRuntime.android10Unsupported': 'Android 10 (API 29) is not supported for the local Ubuntu runtime. Use Android 11 or later.',
 } as const;
 
 export const mobileAppSettingsI18n = {

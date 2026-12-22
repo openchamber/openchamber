@@ -244,7 +244,9 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
       const result = await prepareAndStartLocalUbuntuServer({}, setLocalServerStage);
       if (result.status !== 'running' || !result.url || !result.password) {
         const reason = result.status === 'phone_storage_permission_required'
-          ? t('mobile.connect.localRuntime.permissionRequired')
+          ? result.error === 'android_10_unsupported'
+            ? t('mobile.connect.localRuntime.android10Unsupported')
+            : t('mobile.connect.localRuntime.permissionRequired')
           : result.error || result.status;
         setError(t('mobile.connect.localRuntime.failed', { reason }));
         return;

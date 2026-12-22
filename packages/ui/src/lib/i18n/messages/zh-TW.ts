@@ -4271,6 +4271,7 @@ export const dict: Record<I18nKey, string> = {
   'mobile.connect.localRuntime.description': "Requires Root and storage access. The first setup downloads Ubuntu, Node.js, Bun and OpenChamber.",
   'mobile.connect.localRuntime.starting': "Preparing local Linux runtime...",
   'mobile.connect.localRuntime.permissionRequired': "Grant storage access in Android Settings, then try again.",
+  'mobile.connect.localRuntime.android10Unsupported': "本機 Ubuntu 執行環境不支援 Android 10（API 29）；需要 Android 11 或更新版本。",
   'mobile.connect.localRuntime.failed': "Local service failed to start: {reason}",
   'mobile.connect.localRuntime.stage.checkingRoot': "Checking Root access",
   'mobile.connect.localRuntime.stage.checkingStorage': "Checking phone storage access",

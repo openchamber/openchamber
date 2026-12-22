@@ -460,6 +460,7 @@ export const dict: Record<I18nKey, string> = {
   'mobile.connect.localRuntime.description': '需要 Root 权限和手机存储访问权限。首次初始化会下载 Ubuntu、Node.js、Bun 和 OpenChamber。',
   'mobile.connect.localRuntime.starting': '正在准备本地 Linux 运行环境...',
   'mobile.connect.localRuntime.permissionRequired': '请在 Android 设置中授予存储访问权限，然后重试。',
+  'mobile.connect.localRuntime.android10Unsupported': '本地 Ubuntu 运行环境不支持 Android 10（API 29）；需要 Android 11 或更高版本。',
   'mobile.connect.localRuntime.failed': '本地服务启动失败：{reason}',
   'mobile.connect.localRuntime.stage.checkingRoot': '正在检查 Root 权限',
   'mobile.connect.localRuntime.stage.checkingStorage': '正在检查手机存储访问权限',

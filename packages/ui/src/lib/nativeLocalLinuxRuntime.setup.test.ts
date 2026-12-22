@@ -192,7 +192,7 @@ describe('prepareAndStartLocalUbuntuServer', () => {
 
     const result = await prepareAndStartLocalUbuntuServer(deps);
     expect(result.status).toBe('phone_storage_permission_required');
-    expect(result.error).toBe('Android 10 (API 29) is not supported for the local Ubuntu runtime; Android 11 or later is required.');
+    expect(result.error).toBe('android_10_unsupported');
     expect(calls).toEqual(['inspectServer', 'beginSetup', 'inspectRoot', 'requestRoot', 'inspectStorage', 'requestStorage', 'stopSetup']);
   });
 
