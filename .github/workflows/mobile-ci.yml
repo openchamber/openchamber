@@ -112,6 +112,12 @@ jobs:
       - name: Build Android debug APK
         run: bun run --cwd packages/mobile android:build:debug:prepared
 
+      - name: Verify full APK-embedded offline runtime archive
+        run: python3 packages/mobile/scripts/verify-offline-apk.py packages/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Test APK runtime verification script
+        run: python3 -m unittest discover -s packages/mobile/scripts -p 'test_verify_offline_apk.py'
+
       - name: Compile Android instrumentation tests
         run: ./packages/mobile/android/gradlew -p packages/mobile/android assembleDebugAndroidTest
 
@@ -130,7 +136,17 @@ jobs:
           disable-animations: true
           script: ./packages/mobile/android/gradlew -p packages/mobile/android connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.openchamber.app.NetworkSecurityConfigTest,com.openchamber.app.RuntimeBackupRulesTest,com.openchamber.app.OfflineRuntimeAssetTest
 
+      - name: Upload Android instrumentation test report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: openchamber-android-instrumentation-report
+          path: packages/mobile/android/app/build/reports/androidTests/connected/debug/
+          if-no-files-found: warn
+          retention-days: 3
+
       - name: Upload Android debug APK
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: openchamber-android-debug-apk
