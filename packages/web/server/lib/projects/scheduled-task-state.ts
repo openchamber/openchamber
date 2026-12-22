@@ -78,7 +78,8 @@ export const normalizeState = (value: ScheduledTaskInput['state'], fallback: Sch
 };
 
 export const keepServerOwnedState = (state: ScheduledTaskState, stored: ScheduledTaskState | undefined) => {
-  if (stored && (stored.lastStatus === 'running' || state.lastStatus === 'running')) {
+  if (stored && (stored.lastStatus === 'running' || state.lastStatus === 'running'
+    || (stored.sendRetry && stored.lastScheduledFor === stored.sendRetry.due))) {
     return { ...stored, updatedAt: state.updatedAt };
   }
   return { ...state, waitingForFolder: stored?.waitingForFolder, sendRetry: stored?.sendRetry, lastCheckDigest: stored?.lastCheckDigest, runningOwner: undefined };

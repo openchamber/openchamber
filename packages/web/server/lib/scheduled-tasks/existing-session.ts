@@ -11,7 +11,7 @@ import type { createMessageQueueRuntime } from '../message-queue/runtime.js';
 import type { createChatsScope } from './chats-scope.js';
 import type { resolvePrimaryWorktreeRoot } from '../git/service.js';
 import type { createOpenCodeLifecycleRuntime } from '../opencode/lifecycle.js';
-import { retryNote } from './once-delivery.js';
+import { retryNote, type AdmissionClaim } from './once-delivery.js';
 import { checkDigestOf, forgetCheckDigest, isCommandPrompt, runTaskCheck, skipUnchanged, withCheckContext, type RunCheckCommand } from './run-check.js';
 import { assertAgentAvailable } from './session-defaults.js';
 import type { MayStart } from './start-guard.js';
@@ -149,7 +149,7 @@ export const createExistingSessionTasks = ({ projectConfigRuntime, messageQueueR
     return result.task;
   };
 
-  const run = async (projectId: string, task: ScheduledTask, reason: 'manual' | 'scheduled', scheduledFor?: number, claimed: ScheduledTaskStatePatch = {}, mayStart?: MayStart) => {
+  const run = async (projectId: string, task: ScheduledTask, reason: 'manual' | 'scheduled', scheduledFor?: number, claimed: AdmissionClaim = {}, mayStart?: MayStart) => {
     const triggeredAt = Date.now();
     const key = `${projectId}:${task.id}`;
     if (admissions.has(key)) {
@@ -173,10 +173,20 @@ export const createExistingSessionTasks = ({ projectConfigRuntime, messageQueueR
     let admitted = false;
     try {
       if (scheduled) {
-        const claim = await projectConfigRuntime.updateScheduledTaskStateIf(projectId, task.id,
-          (candidate) => canAdmit(candidate) && (task.schedule.kind !== 'once' || sameSchedule(candidate, task)) && (!isFiniteNumber(candidate.state?.lastScheduledFor) || Math.abs(candidate.state.lastScheduledFor - (scheduledFor === undefined ? Number.NaN : scheduledFor)) > 5_000),
+        const canClaim = (candidate: ScheduledTask) => {
+          if (!canAdmit(candidate) || !sameSchedule(candidate, task)) return false;
+          const { lastScheduledFor, sendRetry } = candidate.state;
+          if (isFiniteNumber(lastScheduledFor) && (!isFiniteNumber(scheduledFor) || Math.abs(lastScheduledFor - scheduledFor) <= 5_000)) return false;
+          if (!claimed.sendRetry) return true;
+          // A failed peer releases lastScheduledFor before its next retry. A
+          // late timer may only take the next attempt in the stored sequence.
+          const attempts = sendRetry?.due === claimed.sendRetry.due ? sendRetry.attempts : 0;
+          return claimed.sendRetry.attempts === attempts + 1;
+        };
+        const claim = await projectConfigRuntime.updateScheduledTaskStateIf(projectId, task.id, canClaim,
           { lastScheduledFor: scheduledFor, waitingForFolder: undefined, nextRunAt: undefined, ...claimed });
-        if (!claim.updated) return { ok: false, skipped: true };
+        if (!claim.updated) return { ok: false, skipped: true, task: claim.task };
+        if (claim.task) task = claim.task;
       }
       if (waitForOpenCodeReady) {
         await waitForOpenCodeReady(10_000, 250);
@@ -219,8 +229,20 @@ export const createExistingSessionTasks = ({ projectConfigRuntime, messageQueueR
         lastRunAt: triggeredAt, lastStatus: 'queued', lastError: undefined, sendRetry: undefined, lastCheckDigest,
         lastSessionId: task.targetSessionId, updatedAt: Date.now(),
       };
-      if (claimed.sendRetry) admittedState.nextRunAt = undefined;
-      const result = await projectConfigRuntime.updateScheduledTaskStateIf(projectId, task.id, canAdmit, admittedState);
+      if (claimed.sendRetry) {
+        admittedState.lastScheduledFor = scheduledFor;
+        admittedState.nextRunAt = undefined;
+      }
+      const result = await projectConfigRuntime.updateScheduledTaskStateIf(projectId, task.id, canAdmit, admittedState, {
+        resolvePatch: (stored) => {
+          if (sameSchedule(stored, task)) return admittedState;
+          const outcome = { ...admittedState };
+          delete outcome.lastScheduledFor;
+          delete outcome.nextRunAt;
+          delete outcome.sendRetry;
+          return outcome;
+        },
+      });
       if (!result.updated || admission.cancelled) {
         await messageQueueRuntime.cancelScheduledTask(projectId, task.id);
         return { ok: false, skipped: true };

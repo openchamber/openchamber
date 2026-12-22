@@ -1542,6 +1542,46 @@ describe('project-config loop reconciliation', () => {
     }
   });
 
+  it('keeps the active delivery across a stale save and clears its deadline on consumption', async () => {
+    const { runtime, cleanup } = await createRuntime();
+    try {
+      const { task } = await runtime.upsertScheduledTask('project-owner', {
+        name: 'Once', enabled: true, targetSessionId: 'ses_target',
+        schedule: { kind: 'once', date: '2026-01-01', time: '15:00', timezone: 'UTC' },
+        execution: { prompt: 'Run', useDefaults: true },
+      });
+      const due = Date.UTC(2026, 0, 1, 15);
+      const admission = { lastScheduledFor: due, nextRunAt: due + 120_000, sendRetry: { due, attempts: 1 } };
+      await runtime.updateScheduledTaskState('project-owner', task.id, admission);
+      const edited = await runtime.upsertScheduledTask('project-owner', { ...task, name: 'Edited' });
+      expect(edited.task.state).toMatchObject(admission);
+      const consumed = await runtime.upsertScheduledTask('project-owner', { ...edited.task, enabled: false }, { consumedOnce: true });
+      expect(consumed.task.state.nextRunAt).toBeUndefined();
+      expect(consumed.task.state.sendRetry).toBeUndefined();
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('does not export an enabled task without a device when recovery consumes it before sync starts', async () => {
+    const { runtime, cleanup } = await createRuntime();
+    try {
+      const { task } = await runtime.upsertScheduledTask('project-owner', {
+        name: 'Once', enabled: true,
+        schedule: { kind: 'once', date: '2026-01-01', time: '15:00', timezone: 'UTC' },
+        execution: { prompt: 'Run', useDefaults: true },
+      });
+      await runtime.updateScheduledTaskStateIf('project-owner', task.id, () => true,
+        { lastStatus: 'error' }, { consumeOnce: () => true });
+      const [stored] = await runtime.listScheduledTasks('project-owner');
+      expect(stored.enabled).toBe(false);
+      expect(stored.syncEnabled).toBeUndefined();
+      expect(stored.runsOn).toBeUndefined();
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('consumes a claimed once task in the conditional state write and keeps its edited definition and sync intent', async () => {
     const { runtime, cleanup } = await createRuntime();
     runtime.configureTaskSyncDevice('device_a');

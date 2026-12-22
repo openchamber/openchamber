@@ -384,6 +384,10 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
       });
       await options?.guard?.(existingTask ?? null);
       normalizedTask.state = keepServerOwnedState(normalizedTask.state, existingTask?.state);
+      if (options?.consumedOnce) {
+        delete normalizedTask.state.sendRetry;
+        delete normalizedTask.state.nextRunAt;
+      }
       taskSync.assignOwnership(normalizedTask, existingTask, options);
 
       const nextTasks = current.scheduledTasks.slice();
@@ -459,8 +463,9 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
         };
       }
 
-      const consumedOnce = currentTask.enabled && currentTask.schedule.kind === 'once' && options?.consumeOnce(currentTask) === true;
-      const patchObject = hasStateFields(statePatch) ? statePatch : {};
+      const consumedOnce = currentTask.enabled && currentTask.schedule.kind === 'once' && options?.consumeOnce?.(currentTask) === true;
+      const resolved = options?.resolvePatch?.(currentTask) ?? statePatch;
+      const patchObject = hasStateFields(resolved) ? resolved : {};
       const state = { ...currentTask.state, ...patchObject, updatedAt: Date.now() };
       if (consumedOnce) state.nextRunAt = undefined;
       const nextTask: ScheduledTask = {
@@ -488,8 +493,8 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
     });
   };
 
-  const updateScheduledTaskState: ScheduledTaskConfig['updateScheduledTaskState'] = (projectID, taskID, patch) =>
-    updateScheduledTaskStateIf(projectID, taskID, () => true, patch);
+  const updateScheduledTaskState: ScheduledTaskConfig['updateScheduledTaskState'] = (projectID, taskID, patch, resolvePatch) =>
+    updateScheduledTaskStateIf(projectID, taskID, () => true, patch, resolvePatch ? { resolvePatch } : undefined);
 
   const reconcileLoopTasks = async (projectID: string, loops: DiscoveredLoop[]) => {
     return withProjectWriteLock(projectID, async () => {
