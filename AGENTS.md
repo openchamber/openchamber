@@ -1,115 +1,52 @@
-# OpenChamber Agent Guide
+# OpenChamber agent guide
 
-## Purpose
-
-OpenChamber provides shared web, desktop, VS Code, hosted-mobile, and native-mobile UI surfaces for OpenCode.
-
-This file contains only always-on repository rules and routing. Detailed workflows belong to project skills and module documentation.
-
-## Instruction Order
-
-These steps are mandatory. Before editing, you **MUST**:
-
-1. Follow this root guide.
-2. Load every project skill whose `description` matches the change, and every
-   reference those skills require. Any source change starts with
-   `openchamber-change-discipline`.
-3. Read the nearest `DOCUMENTATION.md` (under `packages/**`) for each module you
-   change, and the package `README.md` for package-level work.
-4. Follow local code and test precedent.
-
-If these sources materially conflict, stop and resolve the conflict instead of silently choosing one.
-Do not start editing before every matching skill and required reference is read.
+Use `communication-style` for human-facing text. Use the reader's preferred language, defaulting to the language of the request. Write repository instructions, code, comments and docs in English. Localized strings use their target language.
 
 ## Working a Change
 
-Every fix and feature goes through these steps, in order. What counts as proof, and where to run each kind of change, is in `openchamber-change-discipline` (*Proof*, *Where to run it*).
+`openchamber-change-discipline` covers proof and isolation. Skill descriptions in `.agents/skills/*/SKILL.md` point to guidance for specific changes. The nearest `DOCUMENTATION.md` under `packages/` and package `README.md` explain contracts the code leaves implicit. Match advice to the runtime, branch and operation.
 
-1. **Reproduce.** Make the failure happen the way a user hits it, in the runtime that runs the code; for a feature, see what that runtime does today where the feature goes. Unreproduced goes to the report with what you tried before any fix.
-2. **Fix the cause.** The smallest change that removes it. A correctness problem you trip over is fixed in the same change when the fix is small, wherever it sits; one that would visibly grow the change or needs a maintainer decision goes to the report or its own pull request.
-3. **Prove it.** Run the same reproduction and watch it pass. A case you noticed and did not run is unfinished work, never a line in the report. The reply says the proof in a clause, as `communication-style` (*Replies in a session*) describes.
-4. **Second look.** The `review-changes` agent on the diff (`.opencode/agent/review-changes.md`), or a reviewer on another model where your tool has no such agent; one-line and text-only edits go without. Answer findings per `openchamber-change-discipline` (*Answering Review Findings*).
-5. **Hand off.** The working tree for the person you work with, or a pull request (*Pull Request Handoff*).
+For wording alone, inspect the text in context before and after, including placeholders and escaping. A string used as a key, path or protocol value affects behavior even if it looks like a label.
 
-## Runtime Boundaries
+Check the affected runtime. A shared component can work in the browser while its desktop bridge fails. For a refactor, an existing test covering the full contract suffices on the edited code. Compare both versions for gaps in coverage or when the task calls for a direct comparison. Reuse matching evidence. If reproduction fails, use available evidence to isolate the cause, try a fix and check it against the reported symptoms.
 
-- `packages/ui`: shared React UI, state, sync, and runtime contracts.
-- `packages/web`: web surfaces, OpenChamber server, managed/external OpenCode lifecycle, and CLI.
-- `packages/electron`: native desktop shell and privileged Electron boundary.
-- `packages/vscode`: extension host, webview, and runtime bridge.
-- `packages/mobile`: Capacitor iOS/Android shell; bundles the mobile web surface and connects to an existing OpenChamber server.
-- `packages/docs`: product documentation; not a Bun workspace.
-- `packages/sdk`: guest contract for third-party panels. Manifest parse, iframe envelope, `connectHost`. Host and guest import from here; do not copy these types into `packages/ui`.
-- `packages/extensions`: app-owned SDK extensions and their build registry, not a Bun workspace. See its `DOCUMENTATION.md` for trust, packaging, and migration rules.
+Fix the cause with the smallest sufficient change. Fix small correctness problems you encounter along the way. Report larger incidental problems or address them in a separate authorized PR.
 
-Shared UI data access and OpenCode calls: `ui-api-decoupling`.
+Run concrete cases that could still break the fix. Say what remains unverified and why.
 
-Shared contracts must define intentional behavior for every applicable runtime: web, desktop, VS Code, hosted mobile, and Capacitor mobile.
-
-## Always-On Constraints
-
-- Do not add dependencies unless explicitly requested.
-- Never add or log secrets, bearer tokens, pairing credentials, or sensitive user data.
-- Launch Google Chrome for automation with `--disable-features=MacAppCodeSignClone` (`scripts/perf/cdp.mjs` does). Without it each launch on macOS copies the 1.4 GB app into `$TMPDIR`, and a killed browser leaves the copy.
-- Preserve unrelated worktree changes.
-- Several agent sessions often work in the same checkout at once. Never `git stash` to compare against a clean tree or to test something: a stash takes every session's uncommitted work, and a session writing to a stashed file meanwhile makes the pop fail. Compare in a detached worktree instead (`git worktree add --detach /tmp/<name> HEAD`, then `bun install --frozen-lockfile` in it, a few seconds from Bun's cache). Do not symlink this checkout's `node_modules` into it: the workspace links inside (`packages/*/node_modules/@openchamber/*`) resolve back to this checkout, so tests there quietly mix both trees' code, and the source resolver refuses the foreign files.
-- `changelog/` is read-only, and a fix, feature, or merged PR lands without a changelog line. Release notes are written only when the maintainer asks to update the changelog, through the `update-changelog` skill.
-- Enforce security and correctness in core/runtime logic, not only UI visibility or prompts.
+Local work and commits need no second agent. Before publishing nontrivial code, the coordinator or solo author arranges one independent `review-changes` review of the finished diff to catch missed callers and edge cases. Count a qualifying review already done.
 
 ## Correctness Invariants
 
-- Prefer authoritative state over heuristics.
-- Derive live activity from live channels, not persisted history.
-- Scope temporary fallbacks narrowly and clear them when authoritative state arrives.
-- Never let fetch failure masquerade as authoritative empty success.
-- Make partial results, rollback, cleanup, and stale-data behavior explicit.
-- One failed entity must not erase or block unrelated complete entities.
+- Enforce security and correctness in the runtime even when the UI hides an action or a prompt forbids it. Never add or log secrets, bearer tokens, pairing credentials or sensitive user data.
+- Shared contracts need explicit behavior across applicable runtimes: web, desktop, VS Code, hosted mobile and Capacitor. Use `ui-api-decoupling` for shared UI data access and OpenCode calls.
+- Host and guest import panel contracts from `packages/sdk`. Keep copies out of `packages/ui`. For built-in extensions see `packages/extensions/DOCUMENTATION.md` for trust, packaging and migration.
+- Use authoritative state. Persisted history can show a session running long after it stopped, so only live channels establish current activity. For session reconciliation follow `sync-state-invariants`.
+- Scope every temporary fallback narrowly and clear it when authoritative state arrives.
+- Distinguish fetch failure from empty success. Preserve independent results when one entity fails. Define partial results, rollback, cleanup and stale data handling.
 
-## Communication
+## Shared checkout
 
-Answer in the language you were addressed in; code, comments, and docs stay in English.
-
-Load the `communication-style` skill once, at the start of the session, before your first reply. It stays in context for the rest of the session: every reply, in any language, and every text people read follows it. Later turns use it as loaded; they do not load it again.
-
-## Project Skills
-
-Project skills live in `.agents/skills/*/SKILL.md`, and each skill's `description`
-says when it applies. If your tool does not list skill descriptions, read them in
-those files before you start. Pure code-reading or explanation needs no
-implementation skills unless a specialized subsystem has to be interpreted.
+- Prefer existing dependencies. `update-changelog` covers requested release notes. Routine changes ship without a changelog entry.
+- Commit finished, proven changes locally on a development branch as needed. Include only your own edits. Publishing, merging, changing `main` and releasing need an explicit request.
+- Preserve concurrent edits and staging. Never `git stash` in a shared checkout. It takes other sessions' edits and concurrent writes can break restoration. For isolation run `git worktree add --detach /tmp/<name> HEAD`, then `bun install --frozen-lockfile` there. Symlinking `node_modules` mixes both trees through workspace links and can fail source resolution.
+- Automate Chrome on macOS with `--disable-features=MacAppCodeSignClone` to avoid leaving large app copies in `$TMPDIR` after forced stops.
 
 ## Validation
 
-- Use `package.json` scripts as the command source of truth. Which checks a change needs is in `openchamber-change-discipline`.
-- The default pre-commit gate for source changes is `bun run check:changed`. An explicit local check policy for the current branch and operation takes precedence over default commands in this guide, skills and module docs. It leaves the proof requirements intact. Fix the new findings; the pre-existing backlog stays out of scope unless the task is that cleanup. Never silence a rule, weaken severity, or launder types to make a check pass.
-- A correction becomes a check. When the maintainer or a reviewer corrects how code is written, the fix includes a lint rule (`tools/oxlint/openchamber`) that catches the same thing next time, with the reason in the rule's message; when the correction is about what the code does, the check is a test of that behavior (`openchamber-change-discipline`, *Test Design*), never a test that reads source as text. A line in a skill is for what no check can decide.
+Use `package.json` scripts and `openchamber-change-discipline` to select checks. `bun run check:changed` is the default code quality check. Local branch and operation guidance determines its scope. Fix new findings without suppressing rules, lowering severity or disguising types.
+
+For recurring code patterns a linter can detect, put the rule in `tools/oxlint/openchamber` with the reason in the diagnostic. For a behavior correction, test the behavior directly. Matching source text can pass while the feature is broken.
 
 ## Pull Request Handoff
 
-Before creating or updating a pull request, read `CONTRIBUTING.md` (*Pull Requests*) and fill `.github/PULL_REQUEST_TEMPLATE.md` with evidence for the final HEAD.
+`.agents/skills/triage-issues/references/product-stances.md` holds reusable maintainer decisions.
 
-A **product decision** belongs to the maintainer and is settled before the code,
-never inside the diff. A product decision is anything where two reasonable people
-could disagree about whether it should exist or how it should behave: a new
-button, panel, setting or command; a changed default; a shortcut or gesture that
-now does something else; different wording, ordering or grouping in the UI;
-anything that turns existing behavior on or off for everyone. Removing or
-bypassing behavior the code marks as deliberate is one too, and there the first
-question is whether it is a defect at all. A crash, wrong data, wrong text or
-terminology, behavior that contradicts what it plainly claims, or a performance
-fix that keeps behavior identical is a bug, not a product decision.
+The maintainer decides whether a feature exists and how it behaves. A maintainer request or recorded decision settles the behavior it specifies, including a deliberate change to existing behavior. Build and compare isolated local prototypes while choices are open. Resolve choices about defaults, shortcuts, gestures, controls, commands, wording, ordering or grouping before adopting them in the product. This includes turning behavior on or off for everyone. If a bug report appears to describe an intentional safeguard, check its purpose and resolve any open choice before removing it from the product.
 
-Where that decision is settled depends on who is working:
+Fix crashes, wrong data, incorrect text or terminology and behavior that contradicts what the app promises. For example, a button that does nothing when clicked needs a fix. Giving the same button a second action on long press needs a decision. Performance fixes that preserve behavior need no product decision.
 
-- **Working with the maintainer or a team member** (anyone with repository
-  access): raise the product question in the session and get an answer there.
-  The decision already happened off GitHub; no discussion thread and no link is
-  expected on the pull request.
-- **Working as an outside contributor**: the surest way is a feature request first, built once the maintainer marks it `accepted`, as `CONTRIBUTING.md` (*Before you start*) describes; the pull request links it with `Fixes #N` or `Part of #N`. A pull request without one stays open and the maintainer decides the feature in review, so its description names the product decision it carries.
+- With the maintainer or anyone with repository access, settle open product questions in the session. No GitHub discussion or link is required.
+- Outside contributors should preferably wait for an `accepted` feature request and link it with `Fixes #N` or `Part of #N`. Without one, name the product decision in the PR. It stays open for the maintainer to decide in review.
 
-Decisions already made are in `.agents/skills/triage-issues/references/product-stances.md`;
-read it before proposing or building a feature, and add a line when the maintainer
-decides something that will come up again.
-
-When the call is unclear, ask before building. Deciding it silently is the one
-thing that is always wrong.
+Before creating or updating a PR, read *Pull Requests* in `CONTRIBUTING.md`. Fill `.github/PULL_REQUEST_TEMPLATE.md` with evidence for the final HEAD.

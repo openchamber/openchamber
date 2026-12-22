@@ -33,7 +33,7 @@ The source is the checkout itself; `changelog/unreleased.md` lists fixes not yet
 ## Workflow
 
 1. **Read the issue** from `.oc-context/issue.md` and skim the linked items.
-2. **Duplicate check first.** Read the candidates in `linked/`, then search `issues.tsv` for other issues describing the same failure (key error strings, the area's words). An item found only in `issues.tsv` you judge by its title and body excerpt. A duplicate is closed, not investigated: the comment names the original and what, if anything, this report adds, and the trailer sets `"duplicate": true`. Stop there.
+2. **Duplicate check.** Search `linked/` and `issues.tsv` by error and area. The trailer's `"duplicate": true` closes the issue. Use it only when the available evidence confirms the same failure. Name the original and any new evidence. Investigate uncertain matches normally.
 3. **Already fixed check.** If the described behavior matches a fix already merged (search `changelog/unreleased.md` and `commits.txt`), say so with the commit hash, ask the reporter to retry on the next release or current main, and finish with the comment and trailer.
 4. **Classify and label.** Labels are a filter for the maintainer, not a record of your reading. Pick only names that exist in `labels.tsv`:
    - one of `bug` / `enhancement` / `documentation` / `question`;
@@ -43,7 +43,7 @@ The source is the checkout itself; `changelog/unreleased.md` lists fixes not yet
    - never a `priority:*` label (maintainer-only).
 5. **For bugs: trace the cause in the code.** Read the likely modules and follow the path from the reported symptom to the code that produces it. You cannot run anything, so the evidence is the code path itself, with `file:line` references.
    - **Cause found:** add `root-cause:found`. This asserts a concrete code-level mechanism, not that it is certainly what hit the reporter; `confirmed:reporter` is added later by a human. If your mechanism is plausible but unconfirmed for the reporter's symptom, say so plainly.
-   - **Not traced:** add `needs-info`, and ask **only** the questions your reading could not answer from the code: never questions you already answered yourself, and never generic environment checklists.
+   - **Not traced:** describe the gap. Use `needs-info` for missing facts the reporter can supply and ask for those facts.
 6. **For feature requests: separate the need from the requested solution.** A request often names a solution ("custom proxy headers everywhere") when what the maintainer has to decide on is the situation behind it: what the person is doing, what breaks for them today, how often. The maintainer builds for that situation, which may need less than what was asked for, or something else; and a need that only one unusual setup has is declined with more confidence once it is visible.
    - **Name the need** in the reporter's own terms, and the solution they asked for, separately. When the request states only a solution, or the situation is too vague to say who hits it and when, the need is *not stated*.
    - **Check what already exists.** Search the code, settings, and `packages/docs` for something that covers the need, and for an earlier request or a declined one (`issues.tsv`, `linked/`). Point to it with a `file:line` or the setting's name.

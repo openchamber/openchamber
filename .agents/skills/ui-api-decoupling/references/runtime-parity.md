@@ -9,7 +9,7 @@
 5. Keep Electron shared through the web runtime unless behavior is inherently native.
 6. Register APIs through app entrypoints and consume via `RuntimeAPIProvider` hooks.
 
-React components use `useRuntimeAPIs()` or `useRuntimeAPI()`. Non-React modules use `getRegisteredRuntimeAPIs()` only when hooks are impossible. Do not introduce direct reads of `window.__OPENCHAMBER_RUNTIME_APIS__` in feature code.
+React components use `useRuntimeAPIs()` or `useRuntimeAPI()`. Outside React, `getRegisteredRuntimeAPIs()` resolves the registered adapter. Direct window reads couple features to a particular host.
 
 ## VS Code Route Decisions
 
@@ -31,7 +31,3 @@ Electron normally reuses the web runtime/server implementation. Keep privileged 
 - Client tokens, home paths, filesystem/shell access, and privileged IPC remain local-page gated.
 - Do not trust arbitrary loopback, `file://`, or `about:blank` origins as packaged UI.
 - Remote pages and preview iframes must not gain local host privileges.
-
-## Shared Contract Rule
-
-For every shared capability, decide web, Electron, VS Code, hosted-mobile, and Capacitor behavior explicitly. A stable unsupported response is acceptable; accidental fallthrough is not.

@@ -1,44 +1,13 @@
-# Settings Search
+# Settings search
 
-Settings search uses an explicit registry; it does not scrape JSX.
+Rendering a field doesn't make it searchable. Search reads an explicit registry in `packages/ui/src/lib/settings/search.ts`. Cover every non-navigational page's stable controls, headings and static create/connect actions.
 
-## Required Integration
+Index a permanent action such as adding a provider. Skip individual providers and other dynamic entities that vary by installation. Fixed app lists can generate entries, as shortcuts do via `shortcutSearchItemId`.
 
-- Add/update items in `packages/ui/src/lib/settings/search.ts`.
-- Add a matching `data-settings-item="..."` anchor to the rendered setting — shared primitives take it via their `settingsItem` prop.
-- Use localized labels/descriptions from every `packages/ui/src/lib/i18n/messages/*.settings.ts` dictionary.
-- For a new top-level page, add metadata in `packages/ui/src/lib/settings/metadata.ts` and searchable content unless the page is purely navigational; also extend `pageOrder`/nav icon in `SettingsView.tsx` and `MOBILE_SETTINGS_PAGES` in `MobileApp.tsx` when the page applies to mobile.
-- When a control moves between pages (e.g. into General), update the registry item's `page` — item `id`s stay stable even if they carry the old page prefix.
+- Name new IDs by page and target, e.g. `appearance.language`. When moving a control, change `page` and keep the ID even with an old prefix. Existing links and tab mappings use that ID to find the control.
+- Prefer the visible label for `titleKey`. Add `descriptionKey` only for useful context and keywords for synonyms and acronyms. Check keys in every `messages/*.settings.ts` locale.
+- Match every ID to `settingsItem` or `data-settings-item` on the smallest stable existing container that owns the target. Keep highlight styling subtle and token-based in `packages/ui/src/index.css`.
+- Match `isAvailable` to rendering across platforms including phones. Keep page guards in `metadata.ts`, item guards in `search.ts`. Desktop shell alone cannot establish local desktop privileges.
+- Index targets hidden behind entity selection only if choosing the result prepares that state first. On split pages use `prepareSettingsSearchTarget` to open the draft or editor before highlighting. Check tab mappings on tabbed pages.
 
-## Registry Rules
-
-- Index stable controls, section headers, and static create/connect actions.
-- Use IDs matching page and target, such as `appearance.language`.
-- Prefer the visible label key as `titleKey`.
-- Add `descriptionKey` only when it improves context.
-- Add useful synonyms/acronyms as keywords.
-- Do not generate items for dynamic entities such as individual agents, providers, projects, skills, hosts, or sessions.
-- Generated items are fine for a fixed list the app defines: every in-app shortcut on the Shortcuts page comes from the shortcut schema (`shortcutSearchItemId`), so a new customizable action is searchable by its own label with no registry edit.
-
-## Conditional Targets
-
-- Do not index a target hidden behind selected-entity state unless search selection prepares that state first.
-- Keep item `isAvailable` identical to actual render visibility.
-- Put page-level availability in `metadata.ts` and item-specific guards in `search.ts`.
-- Distinguish desktop shell from local desktop origin when the feature requires local privileges.
-- For split pages, index predictable static surfaces and update `prepareSettingsSearchTarget` when a result must open a draft/editor before highlighting.
-
-## Highlight Anchor
-
-- Put `data-settings-item` on the smallest stable container that visually owns the setting.
-- Do not add layout-only wrappers solely for search.
-- Keep highlight styling token-based and subtle; it lives under `[data-settings-search-highlight="true"]` in `packages/ui/src/index.css`.
-
-## Audit
-
-- Every registry ID has a matching anchor.
-- Every title/description key exists in every Settings locale.
-- Every non-navigational page has appropriate coverage.
-- Search visibility matches platform/runtime/mobile rendering.
-- Conditional state is prepared before highlight.
-- Empty-query Settings navigation remains unchanged.
+Verify that selecting each changed result highlights the visible target and an empty query preserves ordinary navigation.

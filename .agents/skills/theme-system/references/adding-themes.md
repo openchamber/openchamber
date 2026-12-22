@@ -1,61 +1,22 @@
-# Adding Themes
+# Adding themes
 
-## Custom Themes (User)
+User JSON in `~/.config/openchamber/themes/` loads without a rebuild. Follow `docs/CUSTOM_THEMES.md`. The format and consumer contract lives in `packages/ui/src/lib/theme/DOCUMENTATION.md`.
 
-User themes are JSON files in `~/.config/openchamber/themes/`, loaded without a rebuild; the format is in `docs/CUSTOM_THEMES.md`.
+Keep themes values-only so a renderer without CSS can use them. Exclude selectors, CSS and markup references. If existing values can't express a look, add a part option to the schema in `definition.ts` and draw it in `themeLook.ts`.
 
-A theme is values only: colors, `corners`, `background`, `parts`, `states` and `fontFiles`. Never add CSS, selectors or anything that names the markup to the format; it has to survive a renderer without CSS. A look themes cannot reach yet becomes a new part option, added in one change to `definition.ts` (schema), `themeLook.ts` (how the app draws it), `docs/CUSTOM_THEMES.md`, the `/new-theme` skill (`packages/web/server/lib/appearance/authoring/theme-skill.txt`) and the Themes page in `packages/docs`, in every locale.
+In the same change, document the option in `docs/CUSTOM_THEMES.md`, the `/new-theme` instructions in `packages/web/server/lib/appearance/authoring/theme-skill.txt` and every locale of the Themes page in `packages/docs`.
 
-## Built-in Themes (Development)
+## Built-ins
 
-### 1. Create JSON Files
+Add `<id>-light.json` and `<id>-dark.json` beside `packages/ui/src/lib/theme/themes/flexoki-dark.json`. Store authored colours and exceptions. Register both via `presets.ts` and `requireTheme`. Keep syntax inheritance in `syntax.ts`. Check the consuming build for new imports because missing files can escape type checks.
 
-Add to `packages/ui/src/lib/theme/themes/`:
-- `<id>-light.json`
-- `<id>-dark.json`
+- `node scripts/convert-vscode-theme.cjs <vscode-theme.json>` converts and registers VS Code or Zed input through the Settings importer.
+- `node scripts/harmonize-theme.mjs <theme.json> [--write]` aligns accent chroma and lightness in OKLCH.
 
-Use existing themes (e.g., `flexoki-dark.json`) as reference for the full structure.
+## Palette checks
 
-Read `packages/ui/src/lib/theme/DOCUMENTATION.md` before changing the format or
-its consumers. JSON stores authored colors and exceptions; `requireTheme`
-resolves the complete runtime palette. Keep syntax inheritance in `syntax.ts`.
+Keep success green, info blue, error red and warning amber in both variants. Adjust shade within the family so a theme switch preserves the meaning of each signal.
 
-### 2. Register in presets.ts
+Built-ins target body contrast about 15.4:1 in dark themes and 13:1 in light themes. Aim for about 6:1 for secondary text. Adjust OKLab lightness alone to preserve hue. Omit `markdown.bold` so bold uses body colour. Catppuccin keeps its official palette.
 
-```typescript
-import { requireTheme } from '../definition';
-import mytheme_light_Raw from './mytheme-light.json';
-import mytheme_dark_Raw from './mytheme-dark.json';
-
-export const presetThemes: Theme[] = [
-  // ... existing themes
-  mytheme_light_Raw,
-  mytheme_dark_Raw,
-].map(requireTheme);
-```
-
-### 3. Validate
-
-Run `bun run build`; the JSON is imported at build time.
-
-### Judging a palette
-
-- Status colours keep their everyday meaning in light and dark variants: success green, info blue, error red, warning amber. Tune the shade to its background, not the hue family.
-- Contrast numbers only point at candidates; the verdict comes from the real UI: body text, bold chat text and borders on the canvas, the sidebar and elevated surfaces. Built-ins share one target: body text about 15.4:1 in dark and 13:1 in light, secondary text about 6:1, reached by moving OKLab lightness only so hue holds. Bold uses the body color, so leave `markdown.bold` out. Catppuccin stays on its official palette.
-
-## Authoring Tools
-
-Both do the mechanical work of steps 1–2 and are run by hand:
-
-- `node scripts/convert-vscode-theme.cjs <vscode-theme.json>` converts a VS Code
-  theme with the same importer as Settings and registers its compact definition
-  in `presets.ts`. It also accepts Zed input, normalized through that importer.
-- `node scripts/harmonize-theme.mjs <theme.json> [--write]` aligns accent roles
-  to one chroma/lightness target in OKLCH so borrowed colors read as one family.
-
-## Key Files
-
-- Theme types: `packages/ui/src/types/theme.ts`
-- Presets: `packages/ui/src/lib/theme/themes/presets.ts`
-- Example: `packages/ui/src/lib/theme/themes/flexoki-dark.json`
-- Custom themes doc: `docs/CUSTOM_THEMES.md`
+Judge body text, bold chat text and borders on the actual canvas, sidebar and elevated surfaces. Ratios only flag candidates.
