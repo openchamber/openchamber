@@ -195,7 +195,7 @@ public class UbuntuRuntimeProvisionerTest {
             Arrays.asList("192.0.2.53")
         );
         String guestPath = "export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
-        int aptPosition = script.indexOf("openchamber-bootstrap.sources");
+        int aptPosition = script.indexOf("apt-get -o Dir::Etc::sourcelist=/tmp/openchamber-bootstrap.sources");
         int setupPathPosition = script.indexOf(guestPath);
         int verifyPathPosition = script.lastIndexOf(guestPath);
         int nodeVerifyPosition = script.indexOf("resolvePackageBundledOpenCodeServerDir");
@@ -228,6 +228,26 @@ public class UbuntuRuntimeProvisionerTest {
         assertTrue(script.contains("setpriv --reuid 10234 --regid 10234"));
         assertTrue(script.contains("USER=openchamber LOGNAME=openchamber"));
         assertTrue(script.contains("TMPDIR=/tmp TMP=/tmp TEMP=/tmp"));
+    }
+
+    @Test
+    public void keepsTheBeginningAndEndOfLongProcessOutputForDiagnostics() {
+        UbuntuRuntimeProvisioner.BoundedLogBuffer buffer =
+            new UbuntuRuntimeProvisioner.BoundedLogBuffer();
+        byte[] start = "OPENCHAMBER_STAGE:apt_install\\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] middle = new byte[40 * 1024];
+        java.util.Arrays.fill(middle, (byte) 'x');
+        byte[] end = "OPENCHAMBER_APT_EXIT_CODE=124\\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+
+        buffer.append(start, 0, start.length);
+        buffer.append(middle, 0, middle.length);
+        buffer.append(end, 0, end.length);
+
+        String output = buffer.text();
+        assertTrue(output.startsWith("OPENCHAMBER_STAGE:apt_install"));
+        assertTrue(output.contains("middle output truncated"));
+        assertTrue(output.endsWith("OPENCHAMBER_APT_EXIT_CODE=124\\n"));
+        assertTrue(output.length() < 25 * 1024);
     }
 
     private static int countOccurrences(String value, String needle) {
