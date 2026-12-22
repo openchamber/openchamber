@@ -245,7 +245,10 @@ answer an active teammate directly but cannot wake another idle worker,
 create tasks or delegate a question to a role. A sender cannot wake
 itself, and repeating a message to the same address in one attempt returns
 its first receipt. `squad.messages` pages through the history; Overview
-reads the same public fields on demand.
+reads the same public fields on demand. Public messages are append-only.
+The queue includes their count from the same revision of the schedule so a
+delivery or task update can leave an open message list alone. Older schedules
+omit the count and clients refresh on every queue revision.
 
 Each attempt starts at the knowledge cursor in its prompt. New publications
 trigger a batched notice after two seconds, skipping the worker's own facts.

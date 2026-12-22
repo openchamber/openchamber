@@ -32,7 +32,11 @@ export function useLeadPages<T>(root: T, overviewTitle: string) {
   React.useLayoutEffect(() => {
     const node = scroll.current;
     const content = node?.firstElementChild;
-    if (!node || !content || !current.top) return;
+    if (!node || !content) return;
+    if (!current.top) {
+      node.scrollTop = 0;
+      return;
+    }
     const stop = () => {
       observer.disconnect();
       node.removeEventListener('wheel', stop);

@@ -138,11 +138,13 @@ it('plans phase reservations and delivers messages and new facts', () => {
   expect(store.plans()[0]).toMatchObject({ ready: true, delivery: true, workers: [{ resources: ['cpu'] }] });
   expect(store.details('owner', pool.poolId).tasks[0].intervals).toMatchObject([{ phase: 'compile', sessionId: 'worker' }]);
   const messages = owner => store.details(owner, pool.poolId, undefined, undefined, undefined, true);
+  expect(store.details('owner', pool.poolId).messageCount).toBe(sent.length);
   expect(messages('owner')).toEqual({ sessionId: 'owner', poolId: pool.poolId, revision: pool.revision, messages: sent });
   expect(() => messages('other')).toThrow(/not found/);
   for (const message of pool.messages) message.pending = [];
   remember(pool, ['New fact', 'New fact']);
   store.transaction(save => save(pool));
+  expect(store.details('owner', pool.poolId).messageCount).toBe(sent.length);
   expect(store.get(pool.poolId).knowledgeNewest).toBe(1);
   expect(store.plans()[0].delivery).toBe(true);
   item.attempt.knowledgeAfter = 1;

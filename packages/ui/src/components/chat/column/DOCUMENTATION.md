@@ -1,12 +1,20 @@
 # Chat column
 
 The strip and panel share the digest by metadata identity and the reply history
-by immutable message array. Only confirmed tail inserts and changes to unrelated
+by immutable message array. A usage update can replace all metadata. Reuse the
+previous digest only when the visible cards still match: answers and dismissals
+can change them without changing the digest timestamp.
+Only confirmed tail inserts and changes to unrelated
 roles carry that history forward. A replacement, prepend or rewind rebuilds it.
 Overview combines live signals in one read window. Brief listens to its own write
 event and reconnect. Compact directions keep navigation labels and machine IDs;
 only the selected direction loads its full records. Squad refresh includes the
-selected task, while opening a task alone uses the single-key read.
+selected task, while opening a task alone uses the single-key read. Pages in
+one squad share the mounted queue. Each visit still has its own scroll offset
+and disclosures. A background read leaves the rows in place: an in-flow
+spinner above an existing list moves the whole viewport on every revision.
+Team messages are append-only. A matching queue message count lets the open
+list reuse its messages while still taking updated titles from the queue.
 
 In direction details, `useAgentWaits` supplies the sidebar's activity indicator
 and priority resolver. Filter the live sources by the assignment window and

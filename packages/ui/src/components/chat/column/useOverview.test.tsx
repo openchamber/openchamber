@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { z } from 'zod';
 import { I18nContext, type I18nContextValue } from '@/lib/i18n/react-context';
 import { LOCALES, type Locale } from '@/lib/i18n/runtime';
+import { dispatchToolViewEvent } from '@/lib/openchamberEvents';
 import { ChildStoreManager } from '@/sync/child-store';
 import { SessionMessageLoader } from '@/sync/session-message-loader';
 import { SyncRuntimeContext, type SyncRuntime } from '@/sync/sync-runtime-context';
@@ -73,7 +74,7 @@ beforeEach(() => {
   };
   globals = new Map();
   for (const [name, value] of Object.entries({
-    window: dom, document: dom.document, navigator: dom.navigator, fetch: fetchStub, IS_REACT_ACT_ENVIRONMENT: true,
+    window: dom, document: dom.document, navigator: dom.navigator, CustomEvent: dom.CustomEvent, fetch: fetchStub, IS_REACT_ACT_ENVIRONMENT: true,
   })) {
     globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
@@ -110,6 +111,30 @@ afterEach(async () => {
 test('preserves permanent closure separately from a completed queue', async () => {
   await render('en');
   expect(state?.data?.pools[0]).toMatchObject({ state: 'done', closedAt: 123456 });
+});
+
+test('only the visible lead reads a burst of changes and catches up once after restoring the window', async () => {
+  const changed = (sessionId: string) => dispatchToolViewEvent({ type: 'openchamber:lead-overview-changed', properties: { sessionId } });
+  const show = (detail: boolean) => act(async () => {
+    window.dispatchEvent(new CustomEvent('openchamber:window-visibility', { detail }));
+  });
+  await render('en');
+  requests = [];
+  changed('another');
+  await settle();
+  expect(requests).toHaveLength(0);
+  for (let index = 0; index < 20; index++) changed(SESSION);
+  await settle();
+  expect(requests.map(request => request.action)).toEqual(['lead.overview', 'lead.refreshOverview']);
+  requests = [];
+  changed(SESSION);
+  await show(false);
+  changed(SESSION);
+  await settle();
+  expect(requests).toHaveLength(0);
+  await show(true);
+  await settle();
+  expect(requests.map(request => request.action)).toEqual(['lead.overview', 'lead.refreshOverview']);
 });
 
 test('useOverview sends the active locale on reads, refreshes and strategy updates and re-reads after a locale change', async () => {

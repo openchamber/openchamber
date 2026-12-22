@@ -89,7 +89,7 @@ const scheduleJoin = `LEFT JOIN pool_schedule s ON s.id=p.id AND s.revision=json
   AND json_extract(s.plan,'$.version')=${scheduleVersion}`;
 function indexPool(db: SqliteConnection, pool: Pool) {
   db.run('INSERT OR REPLACE INTO pool_schedule(id,revision,plan,queue) VALUES(?,?,?,?)',
-    [pool.poolId, pool.revision, JSON.stringify({ version: scheduleVersion, ...planFor(pool) }), JSON.stringify(queueFor(pool))]);
+    [pool.poolId, pool.revision, JSON.stringify({ version: scheduleVersion, messageCount: pool.messages.length, ...planFor(pool) }), JSON.stringify(queueFor(pool))]);
 }
 
 function publicReport({ state, summary, evidence, outcome, findings, artifacts, waitingFor, waitingOn, minutes, waitOver }: Report) {
@@ -142,7 +142,8 @@ export function createPoolStore(dataDir: string) {
       return { sessionId, poolId, revision: z.number().parse(result.revision), messages: entries.map(publicMessage) };
     }
     if (key && artifactId) return readArtifact(open(), sessionId, poolId, key, artifactId);
-    const read = () => open().get(`SELECT s.revision, CASE WHEN ? IS NULL THEN s.queue END AS queue,
+    const read = () => open().get(`SELECT s.revision, json_extract(s.plan,'$.messageCount') AS messageCount,
+      CASE WHEN ? IS NULL THEN s.queue END AS queue,
       CASE WHEN ? IS NOT NULL THEN (SELECT json_extract(p.body,'$.tasks['||j.key||']')
         FROM json_each(s.queue) j WHERE json_extract(j.value,'$.key')=? LIMIT 1) END AS task
       FROM pools p ${scheduleJoin}
@@ -157,7 +158,8 @@ export function createPoolStore(dataDir: string) {
     const revision = z.number().parse(found.revision);
     const task = isString(found.task) ? itemSchema.parse(JSON.parse(found.task)) : undefined;
     const details = task && { sessionId, poolId, revision, ...taskDetails(task) };
-    if (!key) return { sessionId, poolId, revision, tasks: queueSchema.parse(JSON.parse(z.string().parse(found.queue))), details };
+    if (!key) return { sessionId, poolId, revision, messageCount: z.number().int().nonnegative().optional().parse(found.messageCount ?? undefined),
+      tasks: queueSchema.parse(JSON.parse(z.string().parse(found.queue))), details };
     if (!details) throw new OpenChamberControlError('Squad task not found', 404);
     return details;
   }
