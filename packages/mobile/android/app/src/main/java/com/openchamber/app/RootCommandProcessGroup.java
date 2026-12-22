@@ -56,10 +56,9 @@ final class RootCommandProcessGroup {
         File parent = markerFile.getParentFile();
         if (parent == null || (!parent.isDirectory() && !parent.mkdirs())) return false;
 
-        if (markerFile.exists()) {
-            if (markerFile.length() != 0) return false;
-            if (!markerFile.delete()) return false;
-        }
+        // Any marker left by a previous attempt is retained for diagnosis. Even an
+        // empty marker may represent a process interrupted before publishing its PGID.
+        if (markerFile.exists()) return false;
 
         try {
             return markerFile.createNewFile();

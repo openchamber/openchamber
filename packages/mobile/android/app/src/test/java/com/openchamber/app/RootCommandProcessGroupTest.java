@@ -10,6 +10,19 @@ import org.junit.Test;
 
 public class RootCommandProcessGroupTest {
     @Test
+    public void neverOverwritesAProcessGroupMarkerFromAnEarlierAttempt() throws Exception {
+        File marker = File.createTempFile("openchamber-pgid", ".tmp");
+        try {
+            write(marker, "43821 1234 7c3c7f2a-1111-2222-3333-444455556666\n");
+            assertFalse(RootCommandProcessGroup.prepareMarker("/system/bin/su", "/bin/busybox", marker));
+            assertEquals("43821 1234 7c3c7f2a-1111-2222-3333-444455556666",
+                readFirstLine(marker));
+        } finally {
+            marker.delete();
+        }
+    }
+
+    @Test
     public void wrapsCommandsInASetsidGroupAndWritesProcessIdentityBeforeExecution() {
         String command = RootCommandProcessGroup.wrapCommand(
             "/data/adb/ksu/bin/busybox",
@@ -69,6 +82,12 @@ public class RootCommandProcessGroupTest {
             throw new AssertionError("Expected empty command to be rejected");
         } catch (IllegalArgumentException expected) {
             assertFalse(expected.getMessage().isEmpty());
+        }
+    }
+
+    private static String readFirstLine(File file) throws Exception {
+        try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.FileReader(file))) {
+            return reader.readLine();
         }
     }
 
