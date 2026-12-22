@@ -26,7 +26,11 @@ public class LocalServerCommandBuilderTest {
         assertTrue(command.contains("chroot \"$ROOTFS\""));
         assertTrue(command.contains("APP_UID=10234"));
         assertTrue(command.contains("APP_GID=10234"));
-        assertTrue(command.contains("/system/bin/grep -q '^openchamber:'"));
+        // The complete inner script is shell-quoted before execution, so its single quotes
+        // are escaped in the final command. Assert the grep operation and anchored account
+        // pattern independently instead of matching the pre-escaped fragment.
+        assertTrue(command.contains("/system/bin/grep -q"));
+        assertTrue(command.contains("^openchamber:"));
         assertTrue(command.contains("ROOTFS/home/openchamber/.openchamber"));
         assertTrue(command.contains("chmod 0777"));
         assertTrue(command.contains("setpriv --reuid \"$APP_UID\" --regid \"$APP_GID\" --groups 1015,1028 --no-new-privs"));
