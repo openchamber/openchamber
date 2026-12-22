@@ -32,6 +32,7 @@ export interface ComposerLanguageContext {
     fileIconVariant?: 'light' | 'dark';
     sessionLinkChips?: ReadonlyMap<string, { label: string; title: string; iconHref: string }>;
     sessionLinkOrigins?: readonly string[];
+    sharedPageLinks?: readonly string[];
     referenceLinkChips?: ReadonlyMap<string, { label: string; title: string; iconHref: string; openUrl?: string }>;
 }
 

@@ -140,6 +140,22 @@ describe('items as links in the composer text', () => {
         expect(referenceTextLink({ ...page, link: undefined })).toBe('https://relay.dev/p/abc');
     });
 
+    test('typing against an Ask agent chip keeps the page and the entire question', () => {
+        const opened = { ...page, link: undefined, receivedId: `rp_${'a'.repeat(32)}`, opened: true, title: 'Notes', contextText: 'Page body' };
+        const question = 'поможи відповісти коректно';
+        const text = referenceTextLink(opened) + question;
+        const pages = markSharedPages(referencesLinkedIn(text, [opened]));
+        const context = buildComposerContext({ inlineComments: [], synthetic: [], references: pages.map(toContextReference) });
+        const sent = withSharedPageMarkers(text, pages);
+        const marker = sent.match(/^\[Page [0-9a-f]{8}\]/)?.[0];
+        expect(sent).toBe(`${marker}${question}`);
+        expect(context.map((part) => part.text)).toEqual([`${marker}\nPage body`]);
+        expect(withSharedPageTitles(text, pages)).toBe(`Notes${question}`);
+        expect(withMissingReferenceLinks(text, pages)).toBe(text);
+        expect(referencesLinkedIn(question, pages)).toEqual([]);
+        expect(referencesLinkedIn(`${issue.url}8`, [issue])).toEqual([]);
+    });
+
     test('the collapsed draft shows page titles in place of local links and keeps unrelated URLs', () => {
         const restored = { ...page, link: undefined, receivedId: 'rp_1', title: 'Orchard notes' };
         expect(withSharedPageTitles(`See https://relay.dev/p/rp_1, ${page.link} and ${issue.url}.`, [restored, page, issue]))

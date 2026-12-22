@@ -2198,7 +2198,9 @@ its submodules' links already read through it.
   switch). Picking an item again with its link already there writes nothing.
   A click on the chip opens the item in the Tracker; an extension's item goes
   back to its extension. A shared page opens its preview when ready and
-  shows its PIN or current status at the chip otherwise.
+  shows its PIN or current status at the chip otherwise. An attached page's
+  exact link sets the chip boundary in the editor, preview, queue and send.
+  A question typed against the chip belongs to the prompt even without a space.
 - The sent message draws the same chips where the links stand
   (`message/parts/referenceLinkChips.tsx`, from the message's context parts;
   in Markdown mode through `MarkdownLink`, by the link's `href`). A link names
