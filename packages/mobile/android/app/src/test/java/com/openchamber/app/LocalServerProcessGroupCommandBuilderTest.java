@@ -73,9 +73,9 @@ public class LocalServerProcessGroupCommandBuilderTest {
         };
 
         for (String command : commands) {
-            assertTrue(command.contains("kill -0 -\\\"$PGID\\\""));
-            assertTrue(command.contains("kill -TERM -\\\"$PGID\\\""));
-            assertTrue(command.contains("kill -KILL -\\\"$PGID\\\""));
+            assertTrue(command.contains("kill -0 -\"$PGID\""));
+            assertTrue(command.contains("kill -TERM -\"$PGID\""));
+            assertTrue(command.contains("kill -KILL -\"$PGID\""));
             assertFalse(command.contains("kill -0 --"));
             assertFalse(command.contains("kill -TERM --"));
             assertFalse(command.contains("kill -KILL --"));
