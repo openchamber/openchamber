@@ -2921,7 +2921,7 @@ export const settingsDict = {
   'settings.openchamber.visual.section.followUpBehavior': 'Comportement des messages de suivi',
   'settings.openchamber.visual.section.followUpBehaviorAria': 'Comportement des messages de suivi',
   'settings.openchamber.visual.field.followUpBehaviorAria': 'Comportement des messages de suivi : {option}',
-  'settings.openchamber.visual.field.followUpBehaviorDescription': 'Choisissez ce qui se passe lorsque vous appuyez sur Entrée pour un message de suivi pendant que l’agent répond encore.',
+  'settings.openchamber.visual.field.followUpBehaviorDescription': 'Choisissez ce qui se passe lorsque vous envoyez un message de suivi pendant que l\'agent répond encore. Utilisez le raccourci d\'envoi alternatif pour faire l\'inverse le temps d\'un message.',
   'settings.openchamber.visual.option.followUpBehavior.steer.label': 'Guider',
   'settings.openchamber.visual.option.followUpBehavior.queue.label': 'Mettre en file d’attente',
   'settings.sourceControl.instance.othersTitle': 'Autres instances',

@@ -2899,7 +2899,7 @@ export const settingsDict = {
   'settings.openchamber.visual.section.followUpBehavior': 'התנהגות הודעות המשך',
   'settings.openchamber.visual.section.followUpBehaviorAria': 'התנהגות הודעות המשך',
   'settings.openchamber.visual.field.followUpBehaviorAria': 'התנהגות הודעות המשך: {option}',
-  'settings.openchamber.visual.field.followUpBehaviorDescription': 'בחירה מה קורה כשלוחצים Enter על הודעת המשך בזמן שהסוכן עדיין מגיב.',
+  'settings.openchamber.visual.field.followUpBehaviorDescription': 'בחירה מה קורה כששולחים הודעת המשך בזמן שהסוכן עדיין מגיב. השתמשו בקיצור השליחה החלופי כדי לבצע את הפעולה ההפוכה עבור הודעה אחת.',
   'settings.openchamber.visual.option.followUpBehavior.steer.label': 'הכוונה',
   'settings.openchamber.visual.option.followUpBehavior.queue.label': 'תור המתנה',
   'settings.sourceControl.instance.othersTitle': 'מופעים אחרים',

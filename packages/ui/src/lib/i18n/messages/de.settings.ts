@@ -2820,7 +2820,7 @@ export const settingsDict = {
   'settings.openchamber.visual.section.followUpBehavior': 'Follow-up-Verhalten',
   'settings.openchamber.visual.section.followUpBehaviorAria': 'Follow-up-Verhalten',
   'settings.openchamber.visual.field.followUpBehaviorAria': 'Follow-up-Verhalten: {option}',
-  'settings.openchamber.visual.field.followUpBehaviorDescription': 'Wählen Sie aus, was passiert, wenn Sie Enter auf einer Follow-up-Nachricht drücken, während der Agent noch antwortet.',
+  'settings.openchamber.visual.field.followUpBehaviorDescription': 'Wählen Sie aus, was passiert, wenn Sie eine Follow-up-Nachricht senden, während der Agent noch antwortet. Nutzen Sie das alternative Tastenkürzel zum Senden, um für eine Nachricht das Gegenteil zu tun.',
   'settings.openchamber.visual.option.followUpBehavior.steer.label': 'Steuerung',
   'settings.openchamber.visual.option.followUpBehavior.queue.label': 'Warteschlange',
   'settings.openchamber.visual.field.inputHistoryScope': 'Bereich des Eingabeverlaufs',

@@ -2814,7 +2814,7 @@ export const settingsDict = {
   'settings.openchamber.visual.section.followUpBehavior': "Comportamento di follow-up",
   'settings.openchamber.visual.section.followUpBehaviorAria': "Comportamento di follow-up",
   'settings.openchamber.visual.field.followUpBehaviorAria': "Comportamento di follow-up: {option}",
-  'settings.openchamber.visual.field.followUpBehaviorDescription': "Scegli cosa succede quando premi Invio su un messaggio di follow-up mentre l'agente sta ancora rispondendo.",
+  'settings.openchamber.visual.field.followUpBehaviorDescription': "Scegli cosa succede quando invii un messaggio mentre l'agente sta ancora rispondendo. Usa la scorciatoia alternativa per fare il contrario per un solo messaggio.",
   'settings.openchamber.visual.option.followUpBehavior.steer.label': "Guida",
   'settings.openchamber.visual.option.followUpBehavior.queue.label': "Coda",
   'settings.openchamber.visual.field.inputHistoryScope': "Ambito della cronologia di input",

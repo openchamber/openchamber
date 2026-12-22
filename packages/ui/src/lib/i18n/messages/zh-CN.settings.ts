@@ -2924,7 +2924,7 @@ export const settingsDict = {
   'settings.openchamber.visual.section.followUpBehavior': '追问处理行为',
   'settings.openchamber.visual.section.followUpBehaviorAria': '追问处理行为',
   'settings.openchamber.visual.field.followUpBehaviorAria': '追问处理行为：{option}',
-  'settings.openchamber.visual.field.followUpBehaviorDescription': '选择当智能体正在响应时按下回车发送追问的处理方式。',
+  'settings.openchamber.visual.field.followUpBehaviorDescription': '选择当智能体正在响应时发送追问的处理方式。使用备用发送快捷键可为单条消息执行相反操作。',
   'settings.openchamber.visual.option.followUpBehavior.steer.label': '实时引导 (Steer)',
   'settings.openchamber.visual.option.followUpBehavior.queue.label': '排队入列 (Queue)',
   'settings.sourceControl.instance.othersTitle': '其他实例',

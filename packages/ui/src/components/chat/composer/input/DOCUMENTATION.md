@@ -172,6 +172,9 @@ preferences are inputs to these owners.
 - A queued goal travels with its captured message. A queued-only send leaves
   the normal composer's armed goal and remembered effort unchanged. When it
   fails, the restored message arms its own goal, as Edit does.
+- Steering a draft leaves queued messages and their attachments for later.
+  Send on a queued row still takes that row, and submitting an empty composer
+  still sends the queue.
 - A question that still holds a turn requires inbox delivery because waiting
   for idle would deadlock the queued reply. Deferral follows successful message
   admission, while shell and local action commands cannot defer that question.

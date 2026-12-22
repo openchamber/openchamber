@@ -484,13 +484,13 @@ glyph in the muted text. Which glyph it shows:
   whole length of a run pulled the eye; the bare Stop shown beside
   Send (below) takes the same red square;
 - a turn running, input with content: the action takes the same path as
-  plain Enter under the follow-up setting: with Queue it shows the same
+  the primary send shortcut under the follow-up setting: with Queue it shows the same
   clock (`time`) as the queue row, queues the message and is
   labelled "Queue message", with Steer it steers into the running turn.
   Steer, shell input, BTW, a waiting page and local or extension commands keep
   the send arrow because the action does not queue there.
-  Ctrl/Cmd+Enter sends now instead of the setting's choice, as it does for
-  Enter;
+  The alternate shortcut uses the opposite behavior for one draft:
+  Ctrl/Cmd+Enter when Enter sends, Ctrl/Cmd+Shift+Enter when Enter inserts a newline;
 - a confirmed outage: the action is disabled. Send keeps the arrow and is
   labelled "Reconnect to send", and Stop is labelled "Reconnect to stop". The
   clock is not shown, because nothing can queue while the server is
@@ -3024,12 +3024,12 @@ and its search entry are hidden on mobile without changing the desktop preferenc
 
 The mobile "Return key sends" setting relabels the keycap with
 `enterkeyhint="send"` and makes it submit. In both Return modes a deferred Enter
-restores the real Shift only while a hardware keyboard is attached
+restores Shift when Ctrl or Cmd is held or a hardware keyboard is attached
 (`shouldPreserveDeferredEnterShift`): iOS autocapitalization reports a phantom
 Shift at sentence starts, so a soft-keyboard Send always submits and a soft
 Return never continues a list, while a hardware Shift+Enter still inserts a
 newline or continues the list. Alt/Option+Enter inserts a newline, and
-Ctrl/Cmd+Enter is unchanged.
+Ctrl/Cmd+Enter follows the send shortcut rules above.
 
 Comment fields use `components/comments/useCommentEnterSubmit.ts` for the same
 policy. Enter attaches on desktop; on mobile it follows "Return key sends".

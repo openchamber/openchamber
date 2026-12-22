@@ -2777,7 +2777,7 @@ export const settingsDict = {
   'settings.openchamber.visual.section.followUpBehavior': 'Takip mesajı davranışı',
   'settings.openchamber.visual.section.followUpBehaviorAria': 'Takip mesajı davranışı',
   'settings.openchamber.visual.field.followUpBehaviorAria': 'Takip mesajı davranışı: {option}',
-  'settings.openchamber.visual.field.followUpBehaviorDescription': 'Agent hâlâ yanıt verirken bir takip mesajında Enter\'a bastığınızda ne olacağını seçin.',
+  'settings.openchamber.visual.field.followUpBehaviorDescription': 'Agent hâlâ yanıt verirken bir takip mesajı gönderdiğinizde ne olacağını seçin. Tek bir mesaj için tersini yapmak üzere alternatif gönderme kısayolunu kullanın.',
   'settings.openchamber.visual.option.followUpBehavior.steer.label': 'Yönlendir',
   'settings.openchamber.visual.option.followUpBehavior.queue.label': 'Kuyruğa al',
   'settings.openchamber.appLinks.title': 'Güvenilen uygulama linkleri',
