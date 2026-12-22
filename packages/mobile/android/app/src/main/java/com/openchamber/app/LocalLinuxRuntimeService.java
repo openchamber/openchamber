@@ -14,11 +14,7 @@ import android.os.IBinder;
 
 import androidx.core.app.NotificationCompat;
 
-import org.json.JSONObject;
-
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.SecureRandom;
@@ -300,20 +296,9 @@ public final class LocalLinuxRuntimeService extends Service {
             connection.setUseCaches(false);
             int status = connection.getResponseCode();
             if (status < 200 || status >= 300) return false;
-            try (InputStream input = connection.getInputStream();
-                 ByteArrayOutputStream body = new ByteArrayOutputStream()) {
-                byte[] bytes = new byte[512];
-                int count;
-                while ((count = input.read(bytes)) >= 0) {
-                    if (count == 0) continue;
-                    if (body.size() + count > 8 * 1024) return false;
-                    body.write(bytes, 0, count);
-                }
-                JSONObject response = new JSONObject(
-                    new String(body.toByteArray(), java.nio.charset.StandardCharsets.UTF_8)
-                );
-                return expectedChallenge.equals(response.optString("openchamberRuntimeChallenge", ""));
-            }
+            return expectedChallenge.equals(
+                connection.getHeaderField("X-OpenChamber-Runtime-Challenge")
+            );
         } catch (Exception ignored) {
             return false;
         } finally {

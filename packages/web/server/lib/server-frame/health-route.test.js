@@ -100,12 +100,12 @@ describe('health route', () => {
       const localApp = express();
       registerHealthRoute({ ...dependencies(), app: localApp });
       const local = await request(localApp).get('/health').expect(200);
-      expect(local.body.openchamberRuntimeChallenge).toBe('a'.repeat(64));
+      expect(local.headers['x-openchamber-runtime-challenge']).toBe('a'.repeat(64));
 
       const remoteApp = express();
       registerHealthRoute({ ...dependencies({ isLocalPeer: () => false }), app: remoteApp });
       const remote = await request(remoteApp).get('/health').expect(200);
-      expect(remote.body.openchamberRuntimeChallenge).toBeUndefined();
+      expect(remote.headers['x-openchamber-runtime-challenge']).toBeUndefined();
     } finally {
       if (previous === undefined) delete process.env.OPENCHAMBER_HEALTH_CHALLENGE;
       else process.env.OPENCHAMBER_HEALTH_CHALLENGE = previous;

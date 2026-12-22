@@ -97,6 +97,17 @@ public class RootRuntimeProbeTest {
     }
 
     @Test
+    public void probesLaterBusyBoxCandidatesInsteadOfStoppingAtTheFirstAppletList() {
+        String script = RootRuntimeProbe.probeScript();
+
+        assertTrue(script.contains("for required in unshare setsid mount umount chroot"));
+        assertTrue(script.contains("if [ -z \"$missing\" ]; then"));
+        assertTrue(script.contains("if [ \"$score\" -gt \"$best_score\" ]; then"));
+        assertTrue(script.contains("score=3"));
+        assertTrue(script.indexOf("done") < script.indexOf("printf '__OC_BUSYBOX_PATH__=%s"));
+    }
+
+    @Test
     public void distinguishesMissingSuAndTimedOutAuthorization() {
         RootRuntimeProbe.Result missingSu = RootRuntimeProbe.parse(
             false, false, -1, ""

@@ -77,11 +77,10 @@ export const registerHealthRoute = ({ app, getHealthSnapshot, resolveServerId, o
     const snapshot = getHealthSnapshot();
     if (isLocalPeer(req)) {
       const runtimeChallenge = process.env.OPENCHAMBER_HEALTH_CHALLENGE;
-      return res.json({
-        ...liveness,
-        ...snapshot,
-        ...(runtimeChallenge ? { openchamberRuntimeChallenge: runtimeChallenge } : {}),
-      });
+      if (runtimeChallenge) {
+        res.setHeader('X-OpenChamber-Runtime-Challenge', runtimeChallenge);
+      }
+      return res.json({ ...liveness, ...snapshot });
     }
     return res.json({ ...liveness, ...publicHealthSchema.parse(snapshot) });
   });
