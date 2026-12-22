@@ -48,11 +48,16 @@ final class RootCommandProcessGroup {
     }
 
     /**
-     * Creates a marker before launch. A non-empty marker from an earlier app process is
-     * deliberately not signalled or overwritten: its PID may have been recycled.
+     * Creates a marker before launch. Any marker left by an earlier attempt is deliberately
+     * not signalled or overwritten: its PID may have been recycled or the attempt interrupted.
      */
     static boolean prepareMarker(String suPath, String busyboxPath, File markerFile) {
-        if (suPath == null || suPath.isEmpty() || markerFile == null) return false;
+        if (suPath == null || suPath.isEmpty() || busyboxPath == null || busyboxPath.isEmpty()
+            || !new File(busyboxPath).isAbsolute()
+            || busyboxPath.indexOf('\0') >= 0
+            || busyboxPath.indexOf('\n') >= 0
+            || busyboxPath.indexOf('\r') >= 0
+            || markerFile == null) return false;
         File parent = markerFile.getParentFile();
         if (parent == null || (!parent.isDirectory() && !parent.mkdirs())) return false;
 
