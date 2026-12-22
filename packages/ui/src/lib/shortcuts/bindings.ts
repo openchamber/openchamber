@@ -293,7 +293,7 @@ export function resolveShortcutEventKey(
   event: Pick<KeyboardEvent, 'key' | 'code' | 'altKey'>,
 ): string {
   const raw = event.key;
-  if (event.altKey) return keyFromEventCode(event.code) ?? raw;
+  if (event.altKey || raw === 'Unidentified') return keyFromEventCode(event.code) ?? raw;
   if (raw.length === 1 && raw.charCodeAt(0) > 127) return keyFromEventCode(event.code) ?? raw;
   return raw;
 }
