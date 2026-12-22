@@ -94,6 +94,9 @@ public class LocalServerCommandBuilderTest {
         assertTrue(LocalServerCommandBuilder.serverEntryScript().contains("delete process.env.OPENCHAMBER_UI_PASSWORD"));
         assertTrue(LocalServerCommandBuilder.serverEntryScript().contains("startWebUiServer"));
         assertTrue(LocalServerCommandBuilder.serverEntryScript().contains("handle.stop({ exitProcess: false })"));
+        assertTrue(LocalServerCommandBuilder.serverEntryScript().contains("OPENCHAMBER_SERVER_STAGE:node_entry"));
+        assertTrue(LocalServerCommandBuilder.serverEntryScript().contains("OPENCHAMBER_SERVER_STAGE:module_loaded"));
+        assertTrue(LocalServerCommandBuilder.serverEntryScript().contains("OPENCHAMBER_SERVER_STAGE:server_started"));
         assertFalse(LocalServerCommandBuilder.serverEntryScript().contains("0.0.0.0"));
     }
 }

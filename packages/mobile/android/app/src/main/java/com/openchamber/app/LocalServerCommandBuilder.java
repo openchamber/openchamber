@@ -52,6 +52,7 @@ final class LocalServerCommandBuilder {
 
             "[ \"$(id -u)\" = 0 ] || { echo OPENCHAMBER_ROOT_REQUIRED >&2; exit 77; }",
             "[ -x \"$BB\" ] || { echo OPENCHAMBER_BUSYBOX_MISSING >&2; exit 78; }",
+            "echo OPENCHAMBER_SERVER_STAGE:check_runtime_marker >&2",
             "[ -f \"$ROOTFS/opt/openchamber/" + UbuntuRuntimeProvisioner.READY_MARKER + "\" ] || { echo OPENCHAMBER_RUNTIME_NOT_READY >&2; exit 79; }",
             "[ -f \"$PASSWORD_FILE\" ] || { echo OPENCHAMBER_PASSWORD_FILE_MISSING >&2; exit 80; }",
             "[ -d \"$ANDROID_STORAGE\" ] || { echo OPENCHAMBER_SHARED_STORAGE_UNAVAILABLE >&2; exit 81; }",
@@ -67,6 +68,7 @@ final class LocalServerCommandBuilder {
             "\"$BB\" mount -o bind \"$ANDROID_STORAGE\" \"$ROOTFS/storage/emulated/0\" || { echo OPENCHAMBER_MOUNT_STORAGE_FAILED >&2; exit 86; }",
             "\"$BB\" mount -o bind \"$ANDROID_STORAGE\" \"$ROOTFS/sdcard\" || { echo OPENCHAMBER_MOUNT_SDCARD_FAILED >&2; exit 87; }",
             "\"$BB\" mount -o bind \"$WORKSPACE\" \"$ROOTFS/workspace\" || { echo OPENCHAMBER_MOUNT_WORKSPACE_FAILED >&2; exit 88; }",
+            "echo OPENCHAMBER_SERVER_STAGE:launch_chroot >&2",
             "exec \"$BB\" chroot \"$ROOTFS\" /usr/bin/setpriv --reuid \"$APP_UID\" --regid \"$APP_GID\" " + groupArguments + " --no-new-privs /usr/bin/env -i HOME=/home/openchamber USER=openchamber LOGNAME=openchamber SHELL=/bin/bash TERM=xterm-256color LANG=C.UTF-8 LC_ALL=C.UTF-8 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin OPENCHAMBER_HOST=127.0.0.1 OPENCHAMBER_RELAY_HOST=off OPENCHAMBER_OPENCODE_CWD=/workspace OPENCHAMBER_PORT=\"$PORT\" OPENCHAMBER_UI_PASSWORD=\"$PASSWORD\" OPENCHAMBER_DATA_DIR=/home/openchamber/.openchamber /opt/node/bin/node /opt/openchamber/mobile-server.mjs"
         );
         String launcher = ShellStrings.joinLines(
@@ -83,6 +85,7 @@ final class LocalServerCommandBuilder {
 
     static String serverEntryScript() {
         return ShellStrings.joinLines(
+            "console.error('OPENCHAMBER_SERVER_STAGE:node_entry');",
             "const port = Number(process.env.OPENCHAMBER_PORT || '" + PORT + "');",
             "const password = process.env.OPENCHAMBER_UI_PASSWORD;",
             "delete process.env.OPENCHAMBER_UI_PASSWORD;",
@@ -90,6 +93,7 @@ final class LocalServerCommandBuilder {
             "if (!password) throw new Error('Missing local UI password');",
             "process.chdir('/workspace');",
             "const { startWebUiServer } = await import('@openchamber/web/server/index.js');",
+            "console.error('OPENCHAMBER_SERVER_STAGE:module_loaded');",
             "const handle = await startWebUiServer({",
             "  port,",
             "  host: '127.0.0.1',",
@@ -97,6 +101,7 @@ final class LocalServerCommandBuilder {
             "  attachSignals: false,",
             "  exitOnShutdown: false,",
             "});",
+            "console.error('OPENCHAMBER_SERVER_STAGE:server_started');",
             "let stopping = false;",
             "const stop = async () => {",
             "  if (stopping) return;",

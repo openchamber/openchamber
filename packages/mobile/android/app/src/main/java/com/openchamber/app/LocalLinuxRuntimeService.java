@@ -39,7 +39,9 @@ public final class LocalLinuxRuntimeService extends Service {
     private static final Object PROCESS_START_LOCK = new Object();
     private static final AtomicBoolean GROUP_CLEANUP_SCHEDULED = new AtomicBoolean(false);
 
-    private Thread processOutputReader;
+    private volatile Thread processOutputReader;
+    private volatile Thread processStdoutReader;
+    private volatile RuntimeProcessOutput processErrorOutput;
     private volatile Thread launcherThread;
     private volatile boolean stopping;
 
@@ -189,17 +191,24 @@ public final class LocalLinuxRuntimeService extends Service {
                     }
                 }
                 process = new ProcessBuilder(suPath, "-c", command)
-                    .redirectErrorStream(true)
                     .start();
                 activeProcess = process;
             }
             serverProcessStarted = true;
+            RuntimeProcessOutput errorOutput = new RuntimeProcessOutput();
+            processErrorOutput = errorOutput;
             processOutputReader = new Thread(
-                () -> drainOutput(process.getInputStream()),
-                "openchamber-local-server-output"
+                () -> errorOutput.read(process.getErrorStream()),
+                "openchamber-local-server-stderr"
             );
             processOutputReader.setDaemon(true);
             processOutputReader.start();
+            processStdoutReader = new Thread(
+                () -> drainOutput(process.getInputStream()),
+                "openchamber-local-server-stdout"
+            );
+            processStdoutReader.setDaemon(true);
+            processStdoutReader.start();
 
             long deadline = System.currentTimeMillis() + STARTUP_TIMEOUT_MS;
             boolean ready = false;
@@ -415,8 +424,9 @@ public final class LocalLinuxRuntimeService extends Service {
     }
 
     private void fail(String errorCode, int exitCode) {
+        String processOutput = readProcessErrorOutput();
         RuntimeDiagnostics.ExportResult diagnostics = RuntimeDiagnostics.exportFailure(
-            this, "local_server", errorCode, exitCode, false, ""
+            this, "local_server", errorCode, exitCode, false, processOutput
         );
         String reportedError = diagnostics == null || diagnostics.location == null
             ? errorCode + " (diagnostic export failed)"
@@ -464,14 +474,27 @@ public final class LocalLinuxRuntimeService extends Service {
         if (manager != null) manager.createNotificationChannel(channel);
     }
 
+    private String readProcessErrorOutput() {
+        Thread reader = processOutputReader;
+        if (reader != null && reader != Thread.currentThread()) {
+            try {
+                reader.join(750L);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        RuntimeProcessOutput output = processErrorOutput;
+        return output == null ? "" : output.text();
+    }
+
     private static void drainOutput(InputStream input) {
         byte[] buffer = new byte[1024];
         try (InputStream stream = input) {
             while (stream.read(buffer) >= 0) {
-                // Do not log server output: it may contain paths, commands, prompts or credentials.
+                // stdout is drained separately; only stderr is retained in diagnostics.
             }
         } catch (IOException ignored) {
-            // Process termination closes the stream.
+            // Process termination closes stdout.
         }
     }
 
