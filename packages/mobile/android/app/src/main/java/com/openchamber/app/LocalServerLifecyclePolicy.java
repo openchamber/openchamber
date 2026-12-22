@@ -33,6 +33,15 @@ final class LocalServerLifecyclePolicy {
         return cleanupScheduled && !stopping;
     }
 
+    static boolean shouldRestartAfterCleanup(
+        boolean cleanupVerified,
+        int latestStartId,
+        int cleanupStartId,
+        String currentState
+    ) {
+        return cleanupVerified && latestStartId > cleanupStartId && "starting".equals(currentState);
+    }
+
     static boolean shouldDeleteProcessGroupMarker(boolean cleanupVerified) {
         return cleanupVerified;
     }

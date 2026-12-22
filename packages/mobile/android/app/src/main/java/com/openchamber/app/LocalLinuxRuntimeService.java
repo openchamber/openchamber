@@ -15,6 +15,7 @@ import android.os.IBinder;
 import androidx.core.app.NotificationCompat;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.SecureRandom;
@@ -70,6 +71,15 @@ public final class LocalLinuxRuntimeService extends Service {
                 startInForeground("Preparing Ubuntu and OpenChamber…", false);
                 setState(this, "preparing", null);
             }
+            return START_NOT_STICKY;
+        }
+
+        // A start received while an older process group is being terminated is queued
+        // by the cleanup worker. Do not mistake the old, still-alive Process handle for
+        // a server that can satisfy this new start request.
+        if (GROUP_CLEANUP_SCHEDULED.get()) {
+            setState(this, "starting", null);
+            updateNotification("Restarting the local OpenChamber server…", true);
             return START_NOT_STICKY;
         }
 
@@ -280,11 +290,14 @@ public final class LocalLinuxRuntimeService extends Service {
                 activeHealthChallenge = null;
             }
             launcherThread = null;
-            STARTING.set(false);
+            synchronized (PROCESS_START_LOCK) {
+                STARTING.set(false);
+                PROCESS_START_LOCK.notifyAll();
+            }
             // A started process is stopped only by the cleanup worker after its PGID exits.
             // Early setup failures can stop only the request that launched this worker.
             if (!serverProcessStarted && (stopping || !"running".equals(readState(this)))) {
-                if (stopSelf(startId)) stopForeground(true);
+                if (stopSelfResult(startId)) stopForeground(true);
             }
         }
     }
@@ -377,6 +390,7 @@ public final class LocalLinuxRuntimeService extends Service {
                 }
             } finally {
                 boolean stopThisService = false;
+                boolean restartAfterCleanup = false;
                 synchronized (PROCESS_START_LOCK) {
                     if (activeProcess == process) activeProcess = null;
                     String currentState = readState(app);
@@ -385,13 +399,19 @@ public final class LocalLinuxRuntimeService extends Service {
                             && cleanupHealthChallenge.equals(activeHealthChallenge)) {
                             activeHealthChallenge = null;
                         }
-                        if (latestStartId <= cleanupStartId) {
+                        restartAfterCleanup = LocalServerLifecyclePolicy.shouldRestartAfterCleanup(
+                            true, latestStartId, cleanupStartId, currentState
+                        );
+                        if (!restartAfterCleanup) {
                             if ("stopping".equals(currentState)) {
                                 setState(app, LocalServerLifecyclePolicy.cleanupResultState(true), null);
                             }
-                            stopThisService = stopSelf(cleanupStartId);
+                            // Stop against the newest delivered start ID, not the ID of the
+                            // worker that happened to perform cleanup. A newer START is handled
+                            // separately above and is relaunched after cleanup.
+                            stopThisService = stopSelfResult(latestStartId);
                         }
-                    } else if (latestStartId <= cleanupStartId && !"starting".equals(currentState)) {
+                    } else {
                         setState(
                             app,
                             LocalServerLifecyclePolicy.cleanupResultState(false),
@@ -401,6 +421,29 @@ public final class LocalLinuxRuntimeService extends Service {
                     }
                     GROUP_CLEANUP_SCHEDULED.set(false);
                     PROCESS_START_LOCK.notifyAll();
+                }
+                if (restartAfterCleanup) {
+                    // launchAndMonitor's finally block clears STARTING after scheduling this
+                    // worker. Wait for that transition so the queued start cannot be dropped.
+                    synchronized (PROCESS_START_LOCK) {
+                        while (STARTING.get()) {
+                            try {
+                                PROCESS_START_LOCK.wait(50L);
+                            } catch (InterruptedException interrupted) {
+                                Thread.currentThread().interrupt();
+                                setState(app, "failed", "service_restart_interrupted");
+                                restartAfterCleanup = false;
+                                break;
+                            }
+                        }
+                    }
+                    if (restartAfterCleanup) {
+                        try {
+                            requestStart(app);
+                        } catch (RuntimeException failure) {
+                            setState(app, "failed", "service_restart_after_cleanup_failed");
+                        }
+                    }
                 }
                 if (stopThisService) stopForeground(true);
             }

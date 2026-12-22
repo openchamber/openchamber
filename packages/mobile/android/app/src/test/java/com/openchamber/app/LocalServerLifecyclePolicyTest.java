@@ -69,6 +69,15 @@ public class LocalServerLifecyclePolicyTest {
     }
 
     @Test
+    public void restartsOnlyWhenANewerStartWasQueuedDuringVerifiedCleanup() {
+        assertTrue(LocalServerLifecyclePolicy.shouldRestartAfterCleanup(true, 12, 11, "starting"));
+        assertFalse(LocalServerLifecyclePolicy.shouldRestartAfterCleanup(false, 12, 11, "starting"));
+        assertFalse(LocalServerLifecyclePolicy.shouldRestartAfterCleanup(true, 11, 11, "starting"));
+        assertFalse(LocalServerLifecyclePolicy.shouldRestartAfterCleanup(true, 12, 11, "stopping"));
+        assertFalse(LocalServerLifecyclePolicy.shouldRestartAfterCleanup(true, 12, 11, "running"));
+    }
+
+    @Test
     public void reportsStoppedOnlyAfterVerifiedProcessGroupTermination() {
         assertEquals("stopped", LocalServerLifecyclePolicy.cleanupResultState(true));
         assertEquals("failed", LocalServerLifecyclePolicy.cleanupResultState(false));
