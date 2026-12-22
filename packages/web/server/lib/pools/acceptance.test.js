@@ -106,6 +106,20 @@ it('continues an unnamed worker after a question and only accepts interim fields
   expect(await act('status', id)).toMatchObject({ state: 'done', accepted: 1 });
 }));
 
+it('keeps a pending help request across restart and accepts a result the owner already has', () => exercise(async ({ start, next, done, act, restart, turns }) => {
+  const id = await start([{ key: 'inspect', brief: 'Check the release' }]);
+  const first = await next('inspect');
+  await done(first, { state: 'needs-decision', summary: 'Missing test log', help: { task: 'Verify installation', reason: 'Need another machine' } });
+  restart();
+  await expect(act('answer', id, { key: 'inspect', answer: 'OK' })).rejects.toThrow(/attempt/);
+  await act('answer', id, { key: 'inspect', attempt: 1, decision: 'approve', reason: 'Verified on the other machine. Installation passed.' });
+  const resumed = await next('inspect', 1);
+  expect(resumed.text).toContain('Installation passed.');
+  expect(resumed.sessionId).toBe(first.sessionId);
+  await done(resumed);
+  expect(turns).toHaveLength(2);
+}));
+
 it('reopens only on new work and closes permanently without duplicate completion', () => exercise(async ({ start, next, done, act, notices, restart, store }) => {
   const id = await start([{ key: 'first', brief: 'Remember' }]);
   await done(await next('first'), { ...pass, knowledge: ['A durable fact'] });
@@ -159,6 +173,17 @@ it('prevents a standby reply from delegating work or overlapping its unnamed aut
   const retry = await next('a', 1);
   expect(retry.sessionId).toBe(first.sessionId);
   await done(retry);
+  await act('message', id, { to: { task: 'a' }, text: 'Clarify the correction' });
+  await vi.waitFor(() => expect(turns).toHaveLength(5));
+  const clarification = turns[4];
+  await done(clarification, { state: 'needs-decision', summary: 'Missing log', help: { task: 'Read log', reason: 'Need independent confirmation' } });
+  await act('answer', id, { key: clarification.agentKey, attempt: 1, decision: 'approve', reason: 'Check the correction',
+    helper: { key: 'log', brief: 'Check the installation log' } });
+  await done(await next('log'), { ...pass, summary: 'Log verified' });
+  const continued = await next(clarification.agentKey, 1);
+  expect(continued.readOnly).toBe(true);
+  expect(continued.text).toContain('Log verified');
+  await done(continued);
   await done(await next('other'));
 }));
 

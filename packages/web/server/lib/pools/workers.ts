@@ -56,7 +56,7 @@ export function closeAttempt(pool: Pool, item: Item, result?: Report, failure?: 
     attempt: item.attempts, worker, sessionId, machine: placed?.name, machineId: placed?.nodeId,
     model: profile.model, startedAt: attempt.claimedAt, finishedAt: item.finishedAt, spent,
     reason: failure?.slice(0, 8000) || item.reason || item.answer, phase: item.phases?.[item.phaseIndex ?? 0]?.name,
-    report: result, updates: attempt.updates, outcome: item.outcome,
+    report: result, updates: attempt.updates, outcome: item.outcome, requestedHelp: attempt.requestedHelp,
   });
   delete item.attempt;
 }

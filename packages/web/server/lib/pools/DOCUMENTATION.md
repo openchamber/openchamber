@@ -204,6 +204,30 @@ Adding a new key reopens the squad with its knowledge and retires pending
 completion notices. `squad.close` permanently ends scheduling and clears
 worker bindings while keeping results readable.
 
+### Why a request for help ends the turn
+
+`openchamber_report` with `state:"needs-decision"`, `summary` and
+`help:{task,reason}` asks the owner for another worker. The request cannot
+include tasks or target a role. The server saves the question in the existing
+report format and marks the attempt and its history entry with `requestedHelp`.
+At idle the worker releases its slot and resources before the owner wakes.
+Holding the claim while waiting would strand the helper in a one-slot squad.
+
+`node.squad.v1` also covers machines whose strict report schema predates
+`help`. When that field is absent, send `question:"[squad-help] <task>"`
+with the justification in `summary` and the same `needs-decision` state.
+The hub converts this reserved prefix to `help` and validates the same
+constraints before saving the report. Ordinary questions use no prefix.
+
+Only the owner can use `squad.answer` with `{key,attempt,decision,reason}`.
+`decline` and `approve` without a helper resume the worker with the reason.
+On approval the owner can include `helper:{key,brief,role?,resources?,acceptance?}`.
+The decision, fresh task and `result` dependency commit together. The usual
+role, model and resource checks apply. The requester gets the helper's
+evidence even for a negative finding. A technical failure wakes the owner.
+A repeated or late decision cannot add work after that attempt's question
+closes. Ordinary questions keep `{key,answer}`.
+
 ### Why facts have their own table
 
 The queue snapshot only stages new facts. Saving it also commits them to

@@ -36,7 +36,7 @@ function workers() {
   return { local, prompts, sessions, notes: owner.state.notes };
 }
 
-async function runSquad(tasks, scenario) {
+async function runSquad(tasks, scenario, limit = 2) {
   const dataDir = mkdtempSync(join(tmpdir(), 'squad-flow-'));
   const { local, prompts, notes, sessions } = workers();
   const owner = 'ses_owner';
@@ -50,7 +50,7 @@ async function runSquad(tasks, scenario) {
   const tick = () => vi.advanceTimersByTimeAsync(5000);
   try {
     const { squadId } = await runtime.executeAction('squad.create', { squad: {
-      goal: 'Prepare release', approvedModels: ['fixture/approved'], tasks,
+      goal: 'Prepare release', approvedModels: ['fixture/approved'], tasks, limit,
     } }, owner);
     const act = async (action, squad, worker) => {
       const tool = action === 'report.send' ? 'openchamber_report' : 'openchamber';
@@ -77,6 +77,65 @@ async function runSquad(tasks, scenario) {
     rmSync(dataDir, { recursive: true, force: true });
   }
 }
+
+it('lets only the owner assign help and resumes with evidence or a refusal on one shared slot', () => runSquad([
+  { key: 'build', brief: 'Build package', resources: ['checkout'] },
+], async ({ prompts, notes, tick, act, report, idle }) => {
+  const [worker] = prompts;
+  const help = { task: 'Check the package exports', reason: 'An independent audit can catch a missing entry' };
+  const request = { state: 'needs-decision', summary: 'Package ready', help };
+  const helper = { key: 'audit', brief: help.task, role: 'verify', resources: ['checkout'] };
+  const approve = { key: 'build', attempt: 1, decision: 'approve', reason: 'The release depends on these exports', helper };
+  for (const extra of [{ help: { ...help, reason: ' ' } }, { help: { reason: 'Review' } },
+    { target: 'verify' }, { tasks: [helper] }, { state: 'done' }]) {
+    await expect(act('report.send', { ...request, ...extra }, worker)).rejects.toThrow();
+  }
+  await expect(act('squad.enqueue', { tasks: [helper] }, worker)).rejects.toThrow(/worker/i);
+  await act('report.send', request, worker);
+  await expect(act('report.send', request, worker)).rejects.toThrow(/active worker/);
+  await tick();
+  expect(notes).toHaveLength(0);
+  await idle(worker);
+  expect(notes).toMatchObject([{ resume: true, text: expect.stringContaining(help.task) }]);
+  expect(notes[0].text).toContain(help.reason);
+  expect(notes[0].text).toContain('attempt:1');
+  expect(await act('squad.status')).toMatchObject({ free: 1, total: 1, blocked: 1 });
+  await expect(act('squad.answer', approve, worker)).rejects.toThrow(/worker/i);
+  await expect(act('squad.answer', { key: 'build', answer: 'Yes' })).rejects.toThrow(/attempt/);
+  await expect(act('squad.answer', { ...approve, helper: { ...helper, role: 'unknown' } })).rejects.toThrow(/role/);
+  await expect(act('squad.answer', { ...approve, helper: { ...helper, model: 'other/model' } })).rejects.toThrow();
+  await expect(act('squad.answer', { ...approve, decision: 'decline' })).rejects.toThrow();
+  await expect(act('squad.answer', { ...approve, reason: ' ' })).rejects.toThrow();
+  expect(await act('squad.status')).toMatchObject({ total: 1, blocked: 1 });
+  await act('squad.answer', approve);
+  await expect(act('squad.answer', approve)).rejects.toThrow(/pending/);
+  await tick();
+  const audit = prompts[1];
+  expect(audit.id).not.toBe(worker.id);
+  expect(audit.text).toContain(help.task);
+  expect(prompts).toHaveLength(2);
+  await report(audit, 'Missing CLI export', { outcome: 'fail' });
+  await idle(audit);
+  const resumed = prompts[2];
+  expect(resumed.id).toBe(worker.id);
+  expect(resumed.text).toContain(approve.reason);
+  expect(resumed.text).toContain('Missing CLI export');
+  await expect(act('report.send', request, worker)).rejects.toThrow(/claim/);
+  await act('report.send', { ...request, help: { task: 'Repeat audit', reason: 'CLI restored' } }, resumed);
+  await idle(resumed);
+  await expect(act('squad.answer', { ...approve, helper: { ...helper, key: 'late' } })).rejects.toThrow(/attempt/);
+  const decline = { key: 'build', attempt: 2, decision: 'decline', reason: 'Use the existing CLI check' };
+  await act('squad.answer', decline);
+  await tick();
+  const last = prompts[3];
+  expect(last.id).toBe(worker.id);
+  expect(last.text).toContain(`Help declined: ${decline.reason}`);
+  expect(last.text).not.toContain(approve.reason);
+  await report(last, 'CLI check passed');
+  await idle(last);
+  expect(await act('squad.status')).toMatchObject({ state: 'done', total: 2, done: 2 });
+  expect(prompts).toHaveLength(4);
+}, 1));
 
 it('keeps rejected work out of integration until a fresh check and owner acceptance, preserving the original proof', () => runSquad([
   { key: 'build', worker: 'author', brief: 'Build package', requireAcceptance: true },

@@ -20,13 +20,14 @@ function evidenceFor(item: Item, attempt?: number) {
 }
 
 export function taskInputs(pool: Pool, item: Item) {
-  const keys = item.replyTo ? [item.replyTo] : dependenciesFor(pool, item);
+  const keys = dependenciesFor(pool, item);
+  if (item.replyTo) keys.unshift(item.replyTo);
   const results = [];
   let remaining = 32000 - JSON.stringify(keys).length - readMore.length - 100;
   let truncated = false;
   for (const task of pool.tasks) {
     if (!keys.includes(task.key)) continue;
-    const entry = evidenceFor(task, item.replyAttempt);
+    const entry = evidenceFor(task, task.key === item.replyTo ? item.replyAttempt : undefined);
     const size = JSON.stringify(entry).length + 1;
     if (size > remaining) {
       truncated = true;

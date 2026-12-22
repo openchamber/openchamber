@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAgentToolRuntime, managedPermissionRules } from './runtime.js';
 import { createOpenChamberControlService } from '../openchamber-control/service.js';
 import { createPoolServer } from '../pools/server.js';
+import { report as strictV1Report } from '../pools/contracts.js';
 import { isActionDenied } from '../opencode/permission-rules.js';
 import { createWorkflowAgentSessions } from '../workflows/agent-session.js';
 import { createFakeOpenCode } from '../workflows/agent-session.test-support.js';
@@ -671,6 +672,8 @@ describe('managed agent tool runtime', () => {
       };
       const worker = await schema('ses_worker');
       expect(worker.state.enum).toContain('progress');
+      expect(worker.help.required).toEqual(['task', 'reason']);
+      expect(await schema('ses_child')).not.toHaveProperty('help');
       expect(worker.tasks.items.properties.followUp.properties.findingId.type).toBe('string');
       expect(worker.artifacts.items.properties.kind.enum).toContain('screenshot');
       expect((await schema('ses_child')).state.enum).toEqual(['done', 'waiting', 'needs-decision', 'failed']);
@@ -682,7 +685,11 @@ describe('managed agent tool runtime', () => {
 
   it.each([false, true])('delivers squad reports once and reuses the worker across tasks, remote=%s', async (remote) => {
     const opencode = createFakeOpenCode();
-    const local = createWorkflowAgentSessions({ ...opencode.options, pollMs: 5 });
+    const prompts = [];
+    const local = createWorkflowAgentSessions({ ...opencode.options, pollMs: 5, fetchImpl(url, init) {
+      if (new URL(String(url)).pathname.endsWith('/prompt')) prompts.push(JSON.parse(init.body).text);
+      return opencode.options.fetchImpl(url, init);
+    } });
     const session = { get: async ({ sessionID }) => ({
       id: sessionID, location: { directory: '/repo' }, metadata: sessionID === 'ses_worker' ? opencode.state.metadata : {},
       permissions: sessionID === 'ses_worker' ? opencode.state.permissions : [],
@@ -730,7 +737,7 @@ describe('managed agent tool runtime', () => {
       const call = async (action, parameters) => JSON.parse((await tools.openchamber.execute({ action, parameters }, {
         id: action, messageID: 'msg_worker', sessionID: 'ses_worker', progress: async () => {},
       })).content);
-      for (const action of ['session.create', 'session.send', 'session.fork', 'lead.team', 'squad.create']) {
+      for (const action of ['session.create', 'session.send', 'session.fork', 'lead.team', 'squad.create', 'squad.enqueue', 'squad.answer']) {
         expect((await call(action, {})).error.message).toContain('Squad worker');
       }
       expect(await call('squad.status', { squadId })).toMatchObject({ ok: true });
@@ -792,6 +799,41 @@ describe('managed agent tool runtime', () => {
         { key: 'one', state: 'done', summary: 'Passed', evidence: ['12 tests'] },
         { key: 'two', state: 'blocked', question: 'Which branch?' },
       ]));
+      await hub.executeAction('squad.answer', { squadId, squad: { key: 'two', answer: 'Main' } }, 'ses_owner');
+      await vi.waitFor(() => expect(opencode.state.prompts).toBe(3));
+      const help = { task: 'Inspect main', reason: 'Need a second opinion' };
+      for (let i = 0; i < 2; i++) {
+        expect(await send('d', { state: 'needs-decision', summary: 'Found a conflict', help })).toMatchObject({ ok: true });
+      }
+      opencode.reportTurn('Need help', 'needs-decision');
+      await vi.waitFor(async () => expect((await result()).questions).toEqual([
+        { key: 'two', question: expect.stringContaining(help.reason) },
+      ]));
+      if (remote) {
+        const answer = (attempt, reason) => hub.executeAction('squad.answer', { squadId,
+          squad: { key: 'two', attempt, decision: 'decline', reason } }, 'ses_owner');
+        await answer(2, 'Use the existing review');
+        await vi.waitFor(() => expect(prompts).toHaveLength(4));
+        expect(prompts[3]).toContain('Use the existing review');
+        const old = { state: 'needs-decision', summary: 'The review lacks a Windows log' };
+        expect(strictV1Report.safeParse({ ...old, help }).success).toBe(false);
+        const legacy = strictV1Report.parse({ ...old, question: '[squad-help] Check Windows' });
+        for (const extra of [{ question: '[squad-help] ' }, { target: 'verify' }, { tasks: done.tasks }]) {
+          expect(await send('invalid-help', strictV1Report.parse({ ...legacy, ...extra }))).toMatchObject({ ok: false });
+        }
+        expect(await send('legacy', legacy)).toMatchObject({ ok: true });
+        opencode.reportTurn('Check Windows', 'needs-decision');
+        await vi.waitFor(async () => expect((await result()).questions).toEqual([
+          { key: 'two', question: `Help requested for attempt 3: Check Windows\nWhy: ${old.summary}` },
+        ]));
+        expect(prompts[3]).toContain('[squad-help]');
+        await answer(3, 'Read the attached log');
+        await vi.waitFor(() => expect(prompts).toHaveLength(5));
+        expect(prompts[4]).toContain('Help declined: Read the attached log');
+        expect(await send('finish', strictV1Report.parse({ state: 'done', summary: 'Checked', evidence: ['Log'] }))).toMatchObject({ ok: true });
+        opencode.reportTurn();
+        await vi.waitFor(async () => expect((await result()).state).toBe('done'));
+      }
     } finally {
       vi.unstubAllEnvs();
       listener.close();
