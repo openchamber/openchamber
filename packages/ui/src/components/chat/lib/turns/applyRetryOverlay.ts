@@ -1,4 +1,4 @@
-import type { Message } from '@/lib/opencode/model';
+import type { AssistantMessage, Message, StructuredError } from '@/lib/opencode/model';
 
 import type { RetryOverlay } from '../../timeline/types';
 import type { ChatMessageEntry } from './types';
@@ -60,7 +60,7 @@ export const applyRetryOverlay = (
     }
 
     const { message, confirmedAt, fallbackTimestamp } = notice;
-    const retryError = { name: 'SessionRetry', message, data: { message } };
+    const retryError: StructuredError = { type: 'SessionRetry', message };
     const next = messages.slice();
     if (existing) {
         next[targetAssistantIndex] = {
@@ -71,15 +71,19 @@ export const applyRetryOverlay = (
     }
 
     const eventTime = confirmedAt ?? fallbackTimestamp ?? 0;
+    const syntheticInfo = {
+        id: `synthetic_retry_notice_${sessionId}`,
+        sessionID: sessionId,
+        role: 'assistant',
+        time: { created: eventTime, completed: eventTime },
+        agent: '',
+        providerID: '',
+        modelID: '',
+        finish: 'stop',
+        error: retryError,
+    } satisfies AssistantMessage;
     const synthetic: ChatMessageEntry = {
-        info: {
-            id: `synthetic_retry_notice_${sessionId}`,
-            sessionID: sessionId,
-            role: 'assistant',
-            time: { created: eventTime, completed: eventTime },
-            finish: 'stop',
-            error: retryError,
-        } as unknown as Message,
+        info: syntheticInfo,
         parts: [],
     };
 
