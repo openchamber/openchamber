@@ -461,7 +461,7 @@ final class UbuntuRuntimeProvisioner {
             "Components: main",
             "Architectures: arm64",
             "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg",
-            "OPENCHAMBER_SOURCES"
+            "OPENCHAMBER_SOURCES",
             "echo OPENCHAMBER_STAGE:apt_update",
             "if apt-get -o Dir::Etc::sourcelist=/tmp/openchamber-bootstrap.sources -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 -o Acquire::Languages=none -o Acquire::Retries=2 -o APT::Status-Fd=1 update; then :; else APT_EXIT_CODE=$?; rm -f /tmp/openchamber-bootstrap.sources; echo OPENCHAMBER_APT_UPDATE_FAILED >&2; echo OPENCHAMBER_APT_EXIT_CODE=$APT_EXIT_CODE >&2; exit 91; fi",
             "echo OPENCHAMBER_STAGE:apt_install",
