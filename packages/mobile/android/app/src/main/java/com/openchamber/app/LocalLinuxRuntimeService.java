@@ -213,7 +213,10 @@ public final class LocalLinuxRuntimeService extends Service {
             if (!ready) {
                 if (!stopping && isRunning(process)) process.destroy();
                 int exitCode = exitCodeOrRunning(process);
-                if (!stopping) fail(exitCode == Integer.MIN_VALUE ? "server_start_timeout" : "server_process_exited_" + exitCode);
+                if (!stopping) fail(
+                    exitCode == Integer.MIN_VALUE ? "server_start_timeout" : "server_process_exited_" + exitCode,
+                    exitCode
+                );
                 return;
             }
 
@@ -225,7 +228,7 @@ public final class LocalLinuxRuntimeService extends Service {
             int exitCode = exitCodeOrRunning(process);
             activeProcess = null;
             if (!stopping) {
-                fail("server_process_exited_" + exitCode);
+                fail("server_process_exited_" + exitCode, exitCode);
             }
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
@@ -408,8 +411,12 @@ public final class LocalLinuxRuntimeService extends Service {
     }
 
     private void fail(String errorCode) {
+        fail(errorCode, Integer.MIN_VALUE);
+    }
+
+    private void fail(String errorCode, int exitCode) {
         RuntimeDiagnostics.ExportResult diagnostics = RuntimeDiagnostics.exportFailure(
-            this, "local_server", errorCode, Integer.MIN_VALUE, false, ""
+            this, "local_server", errorCode, exitCode, false, ""
         );
         String reportedError = diagnostics == null || diagnostics.location == null
             ? errorCode + " (diagnostic export failed)"

@@ -45,6 +45,21 @@ public class LocalServerCommandBuilderTest {
     }
 
     @Test
+    public void checksRuntimeReadyMarkerInsideInstalledOpenChamberDirectory() {
+        String command = LocalServerCommandBuilder.build(
+            BUSYBOX, ROOTFS, WORKSPACE, PASSWORD_FILE, PROCESS_GROUP_FILE,
+            APP_UID, APP_GID, Arrays.asList(1015, 1028), LocalServerCommandBuilder.PORT
+        );
+
+        String installedMarker = "[ -f \"$ROOTFS/opt/openchamber/"
+            + UbuntuRuntimeProvisioner.READY_MARKER + "\" ]";
+        String incorrectRootMarker = "[ -f \"$ROOTFS/"
+            + UbuntuRuntimeProvisioner.READY_MARKER + "\" ]";
+        assertTrue(command.contains(installedMarker));
+        assertFalse(command.contains(incorrectRootMarker));
+    }
+
+    @Test
     public void keepsPasswordContentsOutOfTheRootCommandLine() {
         String command = LocalServerCommandBuilder.build(
             BUSYBOX, ROOTFS, WORKSPACE, PASSWORD_FILE, PROCESS_GROUP_FILE,
