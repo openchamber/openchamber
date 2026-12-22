@@ -10,13 +10,30 @@ import org.junit.Test;
 
 public class RootCommandProcessGroupTest {
     @Test
-    public void neverOverwritesAProcessGroupMarkerFromAnEarlierAttempt() throws Exception {
+    public void replacesAStaleMarkerOnlyAfterCleanupHasRemovedIt() throws Exception {
         File marker = File.createTempFile("openchamber-pgid", ".tmp");
         try {
             write(marker, "43821 1234 7c3c7f2a-1111-2222-3333-444455556666\n");
-            assertFalse(RootCommandProcessGroup.prepareMarker("/system/bin/su", "/bin/busybox", marker));
-            assertEquals("43821 1234 7c3c7f2a-1111-2222-3333-444455556666",
-                readFirstLine(marker));
+            assertTrue(RootCommandProcessGroup.prepareMarker(
+                "/system/bin/su", "/bin/busybox", marker,
+                (su, busybox, file, launcher) -> file.delete()
+            ));
+            assertEquals(0L, marker.length());
+        } finally {
+            marker.delete();
+        }
+    }
+
+    @Test
+    public void retainsAnUnrecognizedNonEmptyMarkerWhenCleanupCannotVerifyIt() throws Exception {
+        File marker = File.createTempFile("openchamber-pgid", ".tmp");
+        try {
+            write(marker, "not-a-valid-process-identity\n");
+            assertFalse(RootCommandProcessGroup.prepareMarker(
+                "/system/bin/su", "/bin/busybox", marker,
+                (su, busybox, file, launcher) -> false
+            ));
+            assertEquals("not-a-valid-process-identity", readFirstLine(marker));
         } finally {
             marker.delete();
         }

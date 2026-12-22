@@ -11,6 +11,7 @@ import java.io.IOException;
 final class RootCommandProcessGroup {
     private static final long MARKER_START_TIMEOUT_MS = 2_000L;
     private static final long TERMINATION_TIMEOUT_MS = 5_000L;
+    private static final Object MARKER_LOCK = new Object();
 
     private RootCommandProcessGroup() {}
 
@@ -48,28 +49,44 @@ final class RootCommandProcessGroup {
             + LinuxChrootCommandBuilder.shellQuote(launcher);
     }
 
+    interface MarkerCleanup {
+        boolean cleanup(String suPath, String busyboxPath, File markerFile, Process launcherProcess);
+    }
+
     /**
-     * Creates a marker before launch. Any marker left by an earlier attempt is deliberately
-     * not signalled or overwritten: its PID may have been recycled or the attempt interrupted.
+     * Recover a stale marker only after the old group is proven gone. Malformed non-empty
+     * markers remain in place and block launch rather than risking a signal to a reused PID.
      */
     static boolean prepareMarker(String suPath, String busyboxPath, File markerFile) {
+        return prepareMarker(suPath, busyboxPath, markerFile, RootCommandProcessGroup::cleanup);
+    }
+
+    static boolean prepareMarker(
+        String suPath,
+        String busyboxPath,
+        File markerFile,
+        MarkerCleanup cleanup
+    ) {
         if (suPath == null || suPath.isEmpty() || busyboxPath == null || busyboxPath.isEmpty()
             || !new File(busyboxPath).isAbsolute()
             || busyboxPath.indexOf('\0') >= 0
             || busyboxPath.indexOf('\n') >= 0
             || busyboxPath.indexOf('\r') >= 0
-            || markerFile == null) return false;
+            || markerFile == null || cleanup == null) return false;
         File parent = markerFile.getParentFile();
         if (parent == null || (!parent.isDirectory() && !parent.mkdirs())) return false;
 
-        // Any marker left by a previous attempt is retained for diagnosis. Even an
-        // empty marker may represent a process interrupted before publishing its PGID.
-        if (markerFile.exists()) return false;
-
-        try {
-            return markerFile.createNewFile();
-        } catch (IOException failure) {
-            return false;
+        synchronized (MARKER_LOCK) {
+            if (markerFile.exists()) {
+                if (!cleanup.cleanup(suPath, busyboxPath, markerFile, null) || markerFile.exists()) {
+                    return false;
+                }
+            }
+            try {
+                return markerFile.createNewFile();
+            } catch (IOException failure) {
+                return false;
+            }
         }
     }
 

@@ -36,6 +36,22 @@ public class LocalServerProcessGroupCommandBuilderTest {
     }
 
     @Test
+    public void fallsBackToSessionMembershipWhenTheGroupLeaderHasExited() {
+        String command = LocalServerProcessGroupCommandBuilder.buildVerifiedTerminationCommand(
+            "/data/adb/ksu/bin/busybox",
+            "43821",
+            "123456",
+            "7c3c7f2a-1111-2222-3333-444455556666"
+        );
+
+        assertTrue(command.contains("EXPECTED_BOOT_ID"));
+        assertTrue(command.contains("for STAT_FILE in /proc/[0-9]*/stat"));
+        assertTrue(command.contains("[ \"$3\" = \"$PGID\" ] && [ \"$4\" = \"$PGID\" ]"));
+        assertTrue(command.contains("[ \"${20}\" = \"$EXPECTED_START_TICKS\" ]"));
+        assertTrue(command.indexOf("GROUP_MEMBER_FOUND") < command.indexOf("kill -TERM"));
+    }
+
+    @Test
     public void sendsTermThenKillAndVerifiesTheEntireProcessGroupIsGone() {
         String command = LocalServerProcessGroupCommandBuilder.buildTerminationCommand(
             "/data/adb/ksu/bin/busybox",
