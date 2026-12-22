@@ -5,7 +5,7 @@ import { formatChangeRequestLabel } from '@/lib/source-control/providers/termino
 import type { SourceControlDescriptorOf } from '@/lib/source-control/providers/registry';
 import { repositoryIssueLinkMime, trackerItemLinkMime } from '@/lib/messages/attachmentPreview';
 import { attachmentBasename } from '@/lib/attachmentIdentity';
-import { attachmentByteSize, isPathNoteDataUrl, pathNoteByteSize, pathNoteText, savedFileNoteName, withRestoredPathNoteMarker } from '@/sync/attachment-files';
+import { attachmentByteSize, fileUrlPath, isPathNoteDataUrl, pathNoteByteSize, pathNoteText, savedFileNoteName, savedFileNotePath, withRestoredPathNoteMarker } from '@/sync/attachment-files';
 
 const LEGACY_ISSUE_PROVIDER = 'github';
 
@@ -51,7 +51,8 @@ const savedCopyNotes = (parts: Part[]) => {
         if (!text || savedFileNoteName(text) !== name) continue;
         hidden.add(note);
         const size = pathNoteByteSize(text);
-        if (size !== undefined) sizes.set(name, size);
+        const path = savedFileNotePath(text);
+        if (size !== undefined && path) sizes.set(path, size);
     }
     return { hidden, sizes };
 };
@@ -138,7 +139,7 @@ export const normalizeUserDisplayParts = (parts: Part[], descriptorOf: SourceCon
             if (part.type === 'text') return linkAttachmentPart(part, descriptorOf) ?? part;
             if (part.type !== 'file') return part;
             const size = part.url.startsWith('file:') && part.filename
-                ? sizes.get(attachmentBasename(part.filename))
+                ? sizes.get(fileUrlPath(part.url) ?? '')
                 : part.mime?.startsWith('video/') || isNote(part) ? attachmentByteSize(part.url) : undefined;
             return size === undefined ? part : { ...part, size };
         });

@@ -13,6 +13,17 @@ export type AttachmentInputModality = "text" | "image" | "pdf" | "audio" | "vide
 export const PATH_NOTE_MEDIA_TYPE = "text/plain;x-openchamber=path-note"
 export const MAX_DIRECT_VIDEO_BYTES = 20 * 1024 * 1024
 export const VIDEO_EXTENSION = /\.(avi|m4v|mkv|mov|mp4|mpeg|mpg|webm)$/i
+export const SAVED_COPY_DETAIL = "The same file is attached to this message."
+
+export const fileUrlPath = (url: string): string | null => {
+  if (!url.startsWith("file:")) return null
+  try {
+    const path = decodeURIComponent(new URL(url).pathname)
+    return /^\/[A-Za-z]:\//.test(path) ? path.slice(1) : path
+  } catch {
+    return null
+  }
+}
 
 export const isPathNoteDataUrl = (url: string): boolean => url.startsWith(`data:${PATH_NOTE_MEDIA_TYPE};`)
 
@@ -63,16 +74,34 @@ const SAVED_COPY_ID_SUFFIX = "-saved-copy"
 
 export const savedCopyNoteId = (attachmentId: string): string => `${attachmentId}${SAVED_COPY_ID_SUFFIX}`
 
-export const countShownAttachments = (files: ReadonlyArray<{ id: string }>): number => {
+export const shownAttachments = <T extends { id: string; filename?: string; dataUrl?: string; mimeType?: string }>(files: readonly T[]): T[] => {
   const ids = new Set(files.map((file) => file.id))
-  return files.filter((file) => !(file.id.endsWith(SAVED_COPY_ID_SUFFIX) && ids.has(file.id.slice(0, -SAVED_COPY_ID_SUFFIX.length)))).length
+  return files.filter((file, index) => {
+    if (file.id.endsWith(SAVED_COPY_ID_SUFFIX) && ids.has(file.id.slice(0, -SAVED_COPY_ID_SUFFIX.length))) return false
+    const previous = files[index - 1]
+    if (!previous?.mimeType?.startsWith("video/") || !file.dataUrl || !isPathNoteDataUrl(file.dataUrl)) return true
+    const text = pathNoteText(file.dataUrl)
+    return !text?.endsWith(`\n${SAVED_COPY_DETAIL}\n`) || savedFileNoteName(text) !== previous.filename
+  })
 }
+
+export const countShownAttachments = (files: ReadonlyArray<{ id: string }>): number => shownAttachments(files).length
 
 export const savedFileNoteName = (text: string): string | null => {
   const opening = `${SAVED_NOTE_OPENING}[`
   if (!text.startsWith(opening)) return null
   const end = text.indexOf("](", opening.length)
   return end === -1 ? null : text.slice(opening.length, end)
+}
+
+export const savedFileNotePath = (text: string): string | undefined => {
+  const name = savedFileNoteName(text)
+  if (!name) return
+  const opening = `${SAVED_NOTE_OPENING}[${name}](`
+  const link = text.split("\n", 1)[0].slice(opening.length)
+  const target = link.replace(/ \([^()]*\)$/, "")
+  if (!target.endsWith(")")) return
+  return target.startsWith("<") && target.endsWith(">)") ? target.slice(1, -2) : target.slice(0, -1)
 }
 
 export const withRestoredPathNoteMarker = (url: string): string => {
@@ -106,7 +135,7 @@ export const getUnsupportedAttachmentInputs = <T extends { mimeType: string; fil
   const supportedModalities = new Set(supportedInputModalities.map((modality) => modality.toLowerCase()))
   const unsupportedInputs: Array<{ attachment: T; modality: AttachmentInputModality }> = []
   for (const attachment of attachments) {
-    const diskReference = attachment.vscodeSource === "file" || isPathNoteDataUrl(attachment.dataUrl ?? "")
+    const diskReference = attachment.vscodeSource === "file" || attachment.dataUrl?.startsWith("file:") || isPathNoteDataUrl(attachment.dataUrl ?? "")
     const modality = diskReference && VIDEO_EXTENSION.test(attachment.filename ?? "")
       ? "video" : getAttachmentInputModality(attachment.mimeType)
     if (modality && (!supportedModalities.has(modality) || (modality === "video" && acceptsVideo && !acceptsVideo(attachment)))) {
@@ -167,7 +196,7 @@ export const isReadOnSendMentionFilename = (name: string): boolean => {
 
 const declaredMimeOf = (file: File): string => file.type.split(";", 1)[0]?.trim().toLowerCase() ?? ""
 
-const inspectTextContent = async (file: File): Promise<"text/plain" | undefined> => {
+export const inspectTextContent = async (file: File): Promise<"text/plain" | undefined> => {
   const bytes = new Uint8Array(await file.slice(0, ATTACHMENT_SAMPLE_BYTES).arrayBuffer())
   if (bytes.some((byte) => byte === 0)) return
   const controlBytes = bytes.filter((byte) => byte < 9 || (byte > 13 && byte < 32)).length

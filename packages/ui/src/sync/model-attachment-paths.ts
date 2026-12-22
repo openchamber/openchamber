@@ -7,8 +7,8 @@ import type { AttachedFile } from "@/stores/types/sessionTypes"
 import { useConfigStore } from "@/stores/useConfigStore"
 import { useUIStore } from "@/stores/useUIStore"
 import {
-  attachmentByteSize, getAttachmentInputModality, isPathNoteDataUrl, MAX_DIRECT_VIDEO_BYTES,
-  pathNoteText, PATH_NOTE_MEDIA_TYPE, savedCopyNoteId, savedFileNoteName, savedFileNoteText,
+  attachmentByteSize, fileUrlPath, getAttachmentInputModality, isPathNoteDataUrl, MAX_DIRECT_VIDEO_BYTES,
+  pathNoteText, PATH_NOTE_MEDIA_TYPE, SAVED_COPY_DETAIL, savedCopyNoteId, savedFileNoteName, savedFileNotePath, savedFileNoteText,
   VIDEO_EXTENSION, type AttachmentInputModality,
 } from "./attachment-files"
 
@@ -124,18 +124,7 @@ const decodeDataUrl = (url: string): Uint8Array<ArrayBuffer> | null => {
   }
 }
 
-const fileUrlPath = (url: string): string | null => {
-  if (!url.startsWith("file:")) return null
-  try {
-    const path = decodeURIComponent(new URL(url).pathname)
-    return /^\/[A-Za-z]:\//.test(path) ? path.slice(1) : path
-  } catch {
-    return null
-  }
-}
-
 const UNREADABLE_DETAIL = "The model cannot read this attachment directly. Open the file with your tools if you need it."
-const SAVED_COPY_DETAIL = "The same file is attached to this message."
 
 const noteDataUrl = (text: string): string => (
   `data:${PATH_NOTE_MEDIA_TYPE};base64,${btoa(Array.from(new TextEncoder().encode(text), (byte) => String.fromCharCode(byte)).join(""))}`
@@ -174,20 +163,33 @@ const partsForModel = async <T extends FilePart>(
   const model = useConfigStore.getState().getModelMetadata(selection.providerID, selection.modelID)
   const input = model?.modalities?.input
   const supported = input ? new Set(input.map((modality) => modality.toLowerCase())) : null
-  const noted = new Set(files.filter((file) => isPathNoteDataUrl(file.url)).map((file) => attachmentBasename(file.filename)))
+  const noted = new Set<string>()
+  const notedPaths = new Set<string>()
+  for (const file of files) {
+    if (!isPathNoteDataUrl(file.url)) continue
+    noted.add(attachmentBasename(file.filename))
+    const text = pathNoteText(file.url)
+    const path = text && savedFileNotePath(text)
+    if (path) notedPaths.add(path)
+  }
   const reused = new Map<number, T>()
   const deliveries = files.map((file, index) => {
     const delivery = deliveryOf(file, model, supported, saveAllAttachmentsAsFiles)
     const copy = files[index + 1]
-    if (delivery === "path" && copy && isPathNoteDataUrl(copy.url) && /^(audio|video)\//i.test(file.mime)) {
+    if (delivery === "path" && copy && isPathNoteDataUrl(copy.url) && ["audio", "video"].includes(inputModality(file) ?? "")) {
       const text = pathNoteText(copy.url)
       const suffix = `\n${SAVED_COPY_DETAIL}\n`
-      if (text?.endsWith(suffix) && savedFileNoteName(text) === attachmentBasename(file.filename)) {
+      const diskPath = fileUrlPath(file.url)
+      if (text?.endsWith(suffix) && savedFileNoteName(text) === attachmentBasename(file.filename)
+        && (!diskPath || savedFileNotePath(text) === diskPath)) {
         reused.set(index, { ...copy, url: noteDataUrl(`${text.slice(0, -suffix.length)}\n${UNREADABLE_DETAIL}\n`) })
         return "file"
       }
     }
-    return delivery === "file-and-path" && noted.has(attachmentBasename(file.filename)) ? "file" : delivery
+    if (delivery !== "file-and-path") return delivery
+    const path = fileUrlPath(file.url)
+    const hasCopy = path ? notedPaths.has(path) : noted.has(attachmentBasename(file.filename))
+    return hasCopy ? "file" : delivery
   })
   const paths = await Promise.all(files.map((file, index) => (
     deliveries[index] === "file" ? Promise.resolve(undefined) : savedPath(file, directory, isCurrentRuntime)

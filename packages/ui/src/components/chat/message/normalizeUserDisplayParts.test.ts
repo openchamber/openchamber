@@ -37,6 +37,17 @@ describe('normalizeUserDisplayParts', () => {
     expect(normalizeUserDisplayParts([disk, path], generic)).toEqual([{ ...disk, size: 35_119_281 }]);
   });
 
+  test('disk videos with the same filename get their own byte counts', () => {
+    const disk = { id: 'a', sessionID: 's', messageID: 'm', type: 'file' as const, filename: 'clip.mp4', mime: 'text/plain', url: 'file:///a/clip.mp4' };
+    const other = { ...disk, id: 'b', url: 'file:///b/clip.mp4' };
+    const note = (id: string, sizeBytes: number) => ({
+      ...disk, id: `${id}-copy`, url: `data:text/plain;base64,${btoa(savedFileNoteText(disk.filename, `/${id}/clip.mp4`, 'Saved.', { sizeBytes }))}`,
+    });
+    expect(normalizeUserDisplayParts([disk, other, note('b', 200000), note('a', 100000)], generic)).toEqual([
+      { ...disk, size: 100000 }, { ...other, size: 200000 },
+    ]);
+  });
+
   test('labels a change-request chip by the provider the lookup holds', () => {
     const gitlab = gitlabLikeDescriptor();
     const parts = [contextPart({ kind: 'change-request', provider: gitlab.id, number: 12, title: 'Fix login', url: 'https://gitlab.com/g/r/-/merge_requests/12' })];

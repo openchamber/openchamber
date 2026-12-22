@@ -7,6 +7,7 @@ import { I18nProvider, useI18n } from '@/lib/i18n';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { useInlineCommentDraftStore } from '@/stores/useInlineCommentDraftStore';
 import { getDeferredSafeStorage } from '@/stores/utils/safeStorage';
+import { PATH_NOTE_MEDIA_TYPE, SAVED_COPY_DETAIL, savedCopyNoteId, savedFileNoteText } from '@/sync/attachment-files';
 import { useDraftAttachedFiles, useInputStore } from '@/sync/input-store';
 import { MAX_DIRECT_VIDEO_BYTES } from '@/sync/model-attachment-paths';
 import { useSessionUIStore } from '@/sync/session-ui-store';
@@ -213,4 +214,36 @@ test('BTW checks attachment changes and Undo against the model selected for the 
     act(() => composerText.set(clip));
     expect(warnings.length).toBe(2);
     expect(warnings[1]).toContain('question');
+});
+
+test('a side question uses its own provider when both models list video', () => {
+    show(a, 'github-copilot', b, { btwModel: 'video' });
+    attach();
+    expect(warnings).toEqual([]);
+    show(a, 'video', b, { btwModel: 'openrouter' });
+    expect(warnings.length).toBe(1);
+    expect(warnings[0]).toContain('openrouter');
+});
+
+test('a clip restored with its saved copy after a failed send appears once in the warning', () => {
+    show(a, 'video');
+    attach();
+    const [file] = useInputStore.getState().attachedFiles;
+    const note = { ...file, id: savedCopyNoteId(file.id), mimeType: 'text/plain', dataUrl: `data:${PATH_NOTE_MEDIA_TYPE};base64,eA==` };
+    act(() => useInputStore.setState({ attachedFiles: [file, note] }));
+    show(a, 'notes');
+    expect(warnings.length).toBe(1);
+    expect(warnings[0].match(/clip\.mp4/g)).toHaveLength(1);
+});
+
+test('Edit and Fork restore independent IDs for the clip and its saved copy but warn once', () => {
+    show(a, 'video');
+    attach();
+    const note = savedFileNoteText('clip.mp4', '/tmp/clip.mp4', SAVED_COPY_DETAIL, { sizeBytes: 1 });
+    act(() => useInputStore.getState().addRestoredAttachment({
+        filename: 'clip.mp4', mimeType: 'text/plain', url: `data:text/plain;base64,${btoa(note)}`,
+    }));
+    show(a, 'notes');
+    expect(warnings.length).toBe(1);
+    expect(warnings[0].match(/clip\.mp4/g)).toHaveLength(1);
 });

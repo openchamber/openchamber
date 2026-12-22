@@ -6,7 +6,7 @@ import type { useComposerInlineContext } from './useComposerInlineContext';
 import type { useI18n } from '@/lib/i18n';
 import React from 'react';
 import { getChatDraftIdentityKey } from '@/lib/chatDraftPersistence';
-import { getUnsupportedAttachmentInputs, type AttachmentInputModality } from '@/sync/attachment-files';
+import { getUnsupportedAttachmentInputs, shownAttachments, type AttachmentInputModality } from '@/sync/attachment-files';
 import { canDeliverVideoDirectly, isDirectVideoModel } from '@/sync/model-attachment-paths';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { toast } from '@/components/ui';
@@ -38,7 +38,8 @@ export function useComposerAttachmentCompatibility({
     useComposerTextEffect(draftText.composerText, (text) => {
         if (!selectionMatches) return;
         const checked = checkedDrafts.current;
-        const files = attachedFiles.length ? attachmentsToSend(text) : [];
+        const cited = attachedFiles.length ? attachmentsToSend(text) : [];
+        const files = cited.length > 1 ? shownAttachments(cited) : cited;
         if (!files.length) {
             checked.delete(draftKey);
             return;

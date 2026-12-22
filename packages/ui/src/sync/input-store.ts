@@ -9,11 +9,13 @@ import {
   fileReferenceNoteText,
   getAttachmentInputModality,
   HeicConversionError,
+  inspectTextContent,
   isDocumentAttachmentFilename,
   MAX_DIRECT_VIDEO_BYTES,
   PATH_NOTE_MEDIA_TYPE,
   prepareAttachmentFile,
   prepareAttachmentFiles,
+  SAVED_COPY_DETAIL,
   savedFileNoteText,
   VIDEO_EXTENSION,
   withRestoredPathNoteMarker,
@@ -180,7 +182,7 @@ const prepareFileReference = async (file: File, path: string, video?: VideoMetad
 
 const prepareSavedCopyNote = async (attached: AttachedFile, path: string, video?: VideoMetadata): Promise<AttachedFile> => {
   const note = new File(
-    [savedFileNoteText(attached.filename, path, "The same file is attached to this message.", video)],
+    [savedFileNoteText(attached.filename, path, SAVED_COPY_DETAIL, video)],
     attached.filename,
     { type: "text/plain" },
   )
@@ -364,7 +366,7 @@ export type InputState = {
   addRestoredAttachment: (file: RestoredAttachment, target?: ChatDraftIdentity | null) => void
 }
 
-type RestoredAttachment = { url: string; mimeType: string; filename: string; draftAttachmentId?: string }
+type RestoredAttachment = { url: string; mimeType: string; filename: string; size?: number; draftAttachmentId?: string }
 
 export const useInputStore = create<InputState>()((set, get) => ({
   pendingComposerRestore: null,
@@ -561,7 +563,10 @@ export const useInputStore = create<InputState>()((set, get) => ({
     const redacted = INTAKE_REDACTED_FILENAME.test(file.name)
     const referencePath = redacted ? null : pathForDroppedFile(file)
     const media = /^(audio|video)\//i.test(file.type)
-    const video = getAttachmentInputModality(file.type) === "video"
+    const declaredVideo = getAttachmentInputModality(file.type) === "video"
+    const largeText = declaredVideo && !redacted && file.size > MAX_INLINE_ATTACHMENT_BYTES
+      && (referencePath || file.size <= MAX_SAVED_ATTACHMENT_BYTES) && await inspectTextContent(file)
+    const video = declaredVideo && !largeText
     const land = (files: AttachedFile[]): boolean => {
       set((state) => appendAttachedFiles(state, files, target))
       onAttached?.(files)
@@ -584,6 +589,7 @@ export const useInputStore = create<InputState>()((set, get) => ({
       return isStale() ? false : land([{ ...held, saveOnSend: true }])
     }
 
+    if (largeText && (!referencePath || options?.saveOnSend === "reference")) return holdUntilSend(new File([file], file.name, { type: largeText }))
     if (!redacted && options?.saveOnSend === "reference") return holdUntilSend()
 
     if (file.size > (video && !redacted ? MAX_DIRECT_VIDEO_BYTES : MAX_INLINE_ATTACHMENT_BYTES)) {
@@ -726,7 +732,7 @@ export const useInputStore = create<InputState>()((set, get) => ({
   },
 }))
 
-export function restoredAttachedFile({ url, mimeType, filename, draftAttachmentId }: RestoredAttachment): AttachedFile {
+export function restoredAttachedFile({ url, mimeType, filename, size, draftAttachmentId }: RestoredAttachment): AttachedFile {
   const basename = attachmentBasename(filename)
   return {
     id: `restored-${Date.now()}-${Math.random().toString(36).slice(2)}`,
@@ -735,7 +741,7 @@ export function restoredAttachedFile({ url, mimeType, filename, draftAttachmentI
     mimeType,
     filename: basename,
     agentPath: basename !== filename ? filename : undefined,
-    size: attachmentByteSize(url) ?? 0,
+    size: attachmentByteSize(url) ?? size ?? 0,
     source: "local",
     serverPath: url,
     draftAttachmentId,

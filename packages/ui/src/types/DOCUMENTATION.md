@@ -25,6 +25,8 @@ serve arrives as an extension id. Permission types are owned by
 
 - A group is one prompt variant. Its `files` belong to that variant only (for
   example resolved @mentions); the top-level `files` go with every variant.
+- Both file lists carry `size` in bytes when known. Each model needs the
+  count to decide whether it can receive a `file://` video directly.
 - A group's `tokenBudget` applies to each lane separately.
 - `name` seeds the group slug, worktree and branch names. `title` is the human
   title in the sidebar and overview and defaults to `name`.

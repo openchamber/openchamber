@@ -20,7 +20,7 @@ const withInputs = (input?: string[]) => {
   const original = useConfigStore.getState().getModelMetadata
   restores.push(() => useConfigStore.setState({ getModelMetadata: original }))
   useConfigStore.setState({
-    getModelMetadata: () => ({ id: model.modelID, providerId: model.providerID, modalities: input ? { input } : undefined }),
+    getModelMetadata: (providerId) => ({ id: model.modelID, providerId, modalities: input ? { input } : undefined }),
   })
 }
 const mockWrite = (pathFor: (filename: string, index: number) => string = (filename) => `/tmp/opencode/openchamber/test/${filename}`) => {
@@ -361,6 +361,28 @@ describe("attachments sent to a model without their input type", () => {
     const again = await filesForModel(model, first, "/repo", current)
     expect(again).toEqual(first)
     expect(write).toHaveBeenCalledTimes(1)
+  })
+
+  test("switching providers after editing a queued disk video leaves one accurate path note", async () => {
+    withInputs(["text", "video"])
+    const disk = { ...text, filename: "clip.mp4", url: "file:///repo/clip.mp4", size: 200_000 }
+    const queued = await filesForModel(model, [disk], "/repo", current)
+    expect(queued).toHaveLength(2)
+    const resent = await filesForModel({ ...model, providerID: "openrouter" }, queued, "/repo", current)
+    expect(resent).toHaveLength(1)
+    expect(noteText(resent[0].url)).toContain("cannot read")
+    expect(noteText(resent[0].url)).toContain("200000 bytes")
+  })
+
+  test("a queued disk copy does not replace a second clip with the same name", async () => {
+    withInputs(["text", "video"])
+    const disk = { ...text, filename: "clip.mp4", url: "file:///repo/a%20(1)/clip.mp4", size: 200_000 }
+    const queued = await filesForModel(model, [disk], "/repo", current)
+    const other = { ...disk, url: "file:///repo/b/clip.mp4", size: 100_000 }
+    const sent = await filesForModel(model, [...queued, other], "/repo", current)
+    expect(sent).toHaveLength(4)
+    expect(noteText(sent[1].url)).toContain("200000 bytes")
+    expect(noteText(sent[3].url)).toContain("100000 bytes")
   })
 
   test("a parallel text model reuses the copy sent alongside a video to a capable model", async () => {

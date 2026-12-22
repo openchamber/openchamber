@@ -110,7 +110,8 @@ preferences are inputs to these owners.
 - The video warning uses the same model package, input list and 20 MiB
   limit as Send. A change of model, capabilities or clip size rechecks the
   attachment. Send and Queue filter the selected model's inputs before a
-  held video can be encoded. A side question uses its own model.
+  held video can be encoded. A side question uses its own model for both
+  the warning and the send.
 - Text and attached comments determine which files leave with a send, with
   annotation screenshots included. Deleting a citation omits its file while
   undo can bring it back; names survive reload as unavailable chips.

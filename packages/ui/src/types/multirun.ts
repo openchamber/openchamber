@@ -9,6 +9,7 @@ export interface MultiRunFileAttachment {
   mime: string;
   filename: string;
   url: string;
+  size?: number;
 }
 
 export interface MultiRunGroup {

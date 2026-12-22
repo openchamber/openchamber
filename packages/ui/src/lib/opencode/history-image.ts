@@ -1,4 +1,6 @@
 import type { FilePart, Part } from "./model"
+import { attachmentBasename } from "@/lib/attachmentIdentity"
+import { fileUrlPath, pathNoteByteSize, pathNoteText, SAVED_COPY_DETAIL, savedFileNoteText, VIDEO_EXTENSION } from "@/sync/attachment-files"
 
 export const RASTER_IMAGE = /^image\/(?:png|jpe?g|gif|webp|avif|bmp|heic|heif|x-icon|vnd\.microsoft\.icon)$/i
 const BASE64_CHUNK = 64 * 1024
@@ -55,10 +57,29 @@ export function readHistoryImage(blob: Blob): Promise<string> {
   })
 }
 
+function diskVideoSize(file: FilePart, copy?: FilePart): number | undefined {
+  if (!copy || !file.filename || !VIDEO_EXTENSION.test(file.filename)) return
+  const path = fileUrlPath(file.url)
+  if (!path) return
+  const note = pathNoteText(copy.url)
+  if (!note) return
+  const sizeBytes = pathNoteByteSize(note)
+  if (sizeBytes && note === savedFileNoteText(attachmentBasename(file.filename), path, SAVED_COPY_DETAIL, { sizeBytes })) return sizeBytes
+}
+
 export async function historyFilesForDraft(parts: readonly FilePart[]) {
-  return Promise.all(parts.filter((part) => part.url).map(async (part) => ({
+  const files = []
+  for (let index = 0; index < parts.length; index++) {
+    const part = parts[index]
+    if (!part.url) continue
+    const size = diskVideoSize(part, parts[index + 1])
+    if (size !== undefined) index++
+    files.push({ part, size })
+  }
+  return Promise.all(files.map(async ({ part, size }) => ({
     url: part.inlineImage ? await readHistoryImage(part.inlineImage) : part.url,
     mimeType: part.mime,
     filename: part.filename ?? "attachment",
+    ...(size !== undefined && { size }),
   })))
 }

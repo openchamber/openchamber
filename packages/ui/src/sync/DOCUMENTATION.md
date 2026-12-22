@@ -374,6 +374,10 @@ The attachment retains its original type while composing, so the composer previe
 
 ### Why direct video needs the API package and byte count
 
+Browsers can label TypeScript files as `video/mp2t`. Intake checks for text before applying the larger video limit. Text above 10 MiB stays on disk or waits for Send.
+
+Edit and Fork can restore a clip and its saved copy with independent IDs. The composer recognizes an adjacent copy by its note and filename so the warning lists the clip once. Disk clips with the same filename use their full paths to match saved sizes.
+
 OpenCode accepts video through `generate-content` and `interactions`. Copilot and OpenRouter can list video for Gemini while using another protocol. The live model package overrides its provider package, including on Zen and Go. Without package information the fallback is limited to Google, Vertex, Zen and Go. The model must list video and the clip must fit OpenCode's 20 MiB limit. Audio keeps its own modality check.
 
 Send and Queue filter the inputs before encoding held media. Parallel runs prepare the bytes once if any target can use them. Final conversion checks each target and keeps the saved path and metadata when dropping a direct part. The note names the exact byte count because OpenCode strips URL parameters and a rounded display size cannot reconstruct it for Edit, Fork or a sent tile. Older notes without that count have unknown size.
