@@ -1,14 +1,8 @@
 package com.openchamber.app;
 
-import android.Manifest;
-import android.content.ContentResolver;
-import android.content.ContentValues;
 import android.content.Context;
 import android.content.pm.PackageInfo;
-import android.net.Uri;
 import android.os.Build;
-import android.os.Environment;
-import android.provider.MediaStore;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -50,16 +44,6 @@ final class RuntimeDiagnostics {
             this.exported = exported;
             this.privateArchive = privateArchive;
             this.exportError = exportError;
-        }
-    }
-
-    private static final class DownloadsResult {
-        final boolean exported;
-        final String error;
-
-        DownloadsResult(boolean exported, String error) {
-            this.exported = exported;
-            this.error = error;
         }
     }
 
@@ -121,16 +105,11 @@ final class RuntimeDiagnostics {
                 }
                 archiveComplete = true;
 
-                DownloadsResult downloads = copyToDownloads(app, archive, fileName);
+                // Failure diagnostics are kept app-private by default. Writing to the public
+                // Downloads collection is a user-visible export and must follow an explicit save/share action.
                 String privateLocation = "app-private/runtime-diagnostics/" + fileName;
-                String location = downloads.exported
-                    ? "Download/OpenChamber/" + fileName
-                    : privateLocation;
-                String error = downloads.error;
-                if (historyError != null) {
-                    error = appendError(error, "history: " + historyError);
-                }
-                return new ExportResult(fileName, location, downloads.exported, archive, error);
+                String error = historyError == null ? null : "history: " + historyError;
+                return new ExportResult(fileName, privateLocation, false, archive, error);
             } catch (Exception failure) {
                 String reason = describeFailure(failure);
                 File usableArchive = archiveComplete && archive != null && archive.isFile() && archive.length() > 0
@@ -216,82 +195,6 @@ final class RuntimeDiagnostics {
             + "manufacturer=" + sanitizeText(Build.MANUFACTURER) + "\n"
             + "model=" + sanitizeText(Build.MODEL) + "\n"
             + "abis=" + abiList + "\n";
-    }
-
-    private static DownloadsResult copyToDownloads(Context context, File archive, String fileName) {
-        String mediaStoreError = null;
-        if (Build.VERSION.SDK_INT >= 29) {
-            try {
-                copyViaMediaStore(context, archive, fileName);
-                return new DownloadsResult(true, null);
-            } catch (Exception failure) {
-                mediaStoreError = "MediaStore: " + describeFailure(failure);
-            }
-        }
-
-        try {
-            copyDirectlyToDownloads(context, archive, fileName);
-            return new DownloadsResult(true, mediaStoreError);
-        } catch (Exception failure) {
-            return new DownloadsResult(
-                false,
-                appendError(mediaStoreError, "Downloads filesystem: " + describeFailure(failure))
-            );
-        }
-    }
-
-    private static void copyViaMediaStore(Context context, File archive, String fileName) throws IOException {
-        ContentResolver resolver = context.getContentResolver();
-        ContentValues values = new ContentValues();
-        values.put(MediaStore.MediaColumns.DISPLAY_NAME, fileName);
-        values.put(MediaStore.MediaColumns.MIME_TYPE, "application/zip");
-        values.put(MediaStore.MediaColumns.RELATIVE_PATH,
-            Environment.DIRECTORY_DOWNLOADS + "/OpenChamber");
-        values.put(MediaStore.MediaColumns.IS_PENDING, 1);
-
-        Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
-        if (uri == null) throw new IOException("Downloads provider returned no URI");
-
-        boolean complete = false;
-        try {
-            try (InputStream input = new BufferedInputStream(new FileInputStream(archive));
-                 OutputStream output = resolver.openOutputStream(uri, "w")) {
-                if (output == null) throw new IOException("Downloads provider returned no output stream");
-                copy(input, output);
-                output.flush();
-            }
-            ContentValues published = new ContentValues();
-            published.put(MediaStore.MediaColumns.IS_PENDING, 0);
-            int updated = resolver.update(uri, published, null, null);
-            if (updated <= 0) throw new IOException("Downloads provider could not publish the archive");
-            complete = true;
-        } finally {
-            if (!complete) resolver.delete(uri, null, null);
-        }
-    }
-
-    private static void copyDirectlyToDownloads(Context context, File archive, String fileName) throws IOException {
-        if (Build.VERSION.SDK_INT >= 30) {
-            if (!Environment.isExternalStorageManager()) {
-                throw new IOException("All files access permission is not currently granted");
-            }
-        } else if (context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-            != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            throw new IOException("WRITE_EXTERNAL_STORAGE permission is not granted");
-        }
-
-        File downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
-        File outputDirectory = new File(downloads, "OpenChamber");
-        if (!outputDirectory.isDirectory() && !outputDirectory.mkdirs() && !outputDirectory.isDirectory()) {
-            throw new IOException("Cannot create Downloads/OpenChamber directory");
-        }
-
-        File destination = new File(outputDirectory, fileName);
-        try (InputStream input = new BufferedInputStream(new FileInputStream(archive));
-             OutputStream output = new BufferedOutputStream(new FileOutputStream(destination))) {
-            copy(input, output);
-            output.flush();
-        }
     }
 
     private static void copy(InputStream input, OutputStream output) throws IOException {

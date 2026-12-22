@@ -1,6 +1,7 @@
 package com.openchamber.app;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
@@ -33,6 +34,9 @@ public class RuntimeDiagnosticsInstrumentedTest {
         assertNotNull("A diagnostic export result must always be returned", result);
         assertNotNull("The private archive must exist even if Downloads is unavailable", result.privateArchive);
         assertTrue("The private diagnostic archive must be a regular file", result.privateArchive.isFile());
+        assertFalse("Failure reporting must not silently publish to public Downloads", result.exported);
+        assertTrue("Failure reporting should identify its private location",
+            result.location != null && result.location.startsWith("app-private/runtime-diagnostics/"));
 
         File expectedDirectory = new File(context.getFilesDir(), "runtime-diagnostics");
         assertEquals(expectedDirectory.getCanonicalPath(),
