@@ -3,7 +3,7 @@ import scene from './squads';
 export default {
   ...scene, theme: 'light', viewport: [525, 720],
   steps: [
-    { text: 'Completed directions' }, { text: 'Shown: 40' },
+    { text: 'Completed tasks' }, { text: 'Shown: 40' },
     { click: '[data-lead-completed]' }, { click: '[data-lead-section="sources"] h3 button' },
     { click: '[data-lead-disclosure="source:0"] button' },
     { click: '[data-lead-pool]:first-of-type' }, { text: 'Overview' }, { click: '[data-squad-back]' },
