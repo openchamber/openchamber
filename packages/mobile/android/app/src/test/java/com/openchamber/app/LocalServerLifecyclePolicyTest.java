@@ -42,6 +42,14 @@ public class LocalServerLifecyclePolicyTest {
     }
 
     @Test
+    public void reportsUnhealthyWithoutChangingThePersistedRunningState() {
+        assertEquals("unhealthy", LocalServerLifecyclePolicy.statusForHealthCheck("running", false));
+        assertEquals("running", LocalServerLifecyclePolicy.statusForHealthCheck("running", true));
+        assertEquals("starting", LocalServerLifecyclePolicy.statusForHealthCheck("starting", false));
+        assertEquals("stopped", LocalServerLifecyclePolicy.statusForHealthCheck("stopped", false));
+    }
+
+    @Test
     public void preservesProcessGroupMarkerWhenPersistedStateSaysServerWasRunning() {
         assertTrue(LocalServerLifecyclePolicy.shouldPreserveProcessGroupMarker("running"));
         assertFalse(LocalServerLifecyclePolicy.shouldPreserveProcessGroupMarker("starting"));

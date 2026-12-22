@@ -154,6 +154,12 @@ describe('nativeLocalLinuxRuntime', () => {
       url: 'http://127.0.0.1:43821',
       port: 43821,
     })?.error).toBe('server_start_timeout');
+    expect(parseLocalServerStatus({
+      status: 'unhealthy',
+      error: null,
+      url: 'http://127.0.0.1:43821',
+      port: 43821,
+    })?.status).toBe('unhealthy');
   });
 
   test('distinguishes all-files access from a mounted storage path', () => {

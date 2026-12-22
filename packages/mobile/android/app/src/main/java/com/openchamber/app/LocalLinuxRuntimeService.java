@@ -83,8 +83,13 @@ public final class LocalLinuxRuntimeService extends Service {
         // SharedPreferences survives process death, but the static Process handle does not.
         // Never treat a persisted "running" value as proof that the server still exists.
         if (trackedProcessAlive) {
-            if (!"starting".equals(currentState)) setState(this, "starting", null);
-            updateNotification("Starting the local OpenChamber server…", true);
+            if (isHealthReady()) {
+                setState(this, "running", null);
+                updateNotification("OpenChamber local server is running on this device", true);
+            } else {
+                if (!"starting".equals(currentState)) setState(this, "starting", null);
+                updateNotification("Starting the local OpenChamber server…", true);
+            }
             return START_NOT_STICKY;
         }
         if ("running".equals(currentState)) setState(this, "stopped", null);

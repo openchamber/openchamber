@@ -453,7 +453,10 @@ public class LocalLinuxRuntimePlugin extends Plugin {
             return;
         }
         WORKER.execute(() -> {
-            String state = LocalLinuxRuntimeService.readState(appContext);
+            String persistedState = LocalLinuxRuntimeService.readState(appContext);
+            String state = LocalServerLifecyclePolicy.statusForHealthCheck(
+                persistedState, LocalLinuxRuntimeService.isHealthReady()
+            );
             JSObject result = new JSObject();
             result.put("status", state);
             result.put("error", LocalLinuxRuntimeService.readError(appContext));

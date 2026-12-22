@@ -24,6 +24,11 @@ final class LocalServerLifecyclePolicy {
         return "running".equals(currentState) && healthReady;
     }
 
+    /** A one-shot health miss changes the reported status, not persisted process state. */
+    static String statusForHealthCheck(String currentState, boolean healthReady) {
+        return "running".equals(currentState) && !healthReady ? "unhealthy" : currentState;
+    }
+
     static boolean shouldWaitForProcessCleanup(boolean cleanupScheduled, boolean stopping) {
         return cleanupScheduled && !stopping;
     }
