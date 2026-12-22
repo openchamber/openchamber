@@ -76,10 +76,16 @@ jobs:
 
       - name: Run Android instrumentation tests
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        env:
+          # GitHub-hosted Linux runners do not expose KVM; newer emulator builds
+          # require explicit opt-in before using software CPU emulation.
+          ANDROID_I_WANT_MY_TCG: 'yes'
         with:
           api-level: 35
           arch: x86_64
           profile: pixel_2
+          disable-linux-hw-accel: true
+          emulator-boot-timeout: 600
           disable-animations: true
           script: ./packages/mobile/android/gradlew -p packages/mobile/android connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.openchamber.app.NetworkSecurityConfigTest,com.openchamber.app.RuntimeBackupRulesTest
 
