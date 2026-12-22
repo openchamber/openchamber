@@ -234,10 +234,10 @@ public class UbuntuRuntimeProvisionerTest {
     public void keepsTheBeginningAndEndOfLongProcessOutputForDiagnostics() {
         UbuntuRuntimeProvisioner.BoundedLogBuffer buffer =
             new UbuntuRuntimeProvisioner.BoundedLogBuffer();
-        byte[] start = "OPENCHAMBER_STAGE:apt_install\\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] start = "OPENCHAMBER_STAGE:apt_install\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
         byte[] middle = new byte[40 * 1024];
         java.util.Arrays.fill(middle, (byte) 'x');
-        byte[] end = "OPENCHAMBER_APT_EXIT_CODE=124\\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] end = "OPENCHAMBER_APT_EXIT_CODE=124\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
 
         buffer.append(start, 0, start.length);
         buffer.append(middle, 0, middle.length);
@@ -246,7 +246,7 @@ public class UbuntuRuntimeProvisionerTest {
         String output = buffer.text();
         assertTrue(output.startsWith("OPENCHAMBER_STAGE:apt_install"));
         assertTrue(output.contains("middle output truncated"));
-        assertTrue(output.endsWith("OPENCHAMBER_APT_EXIT_CODE=124\\n"));
+        assertTrue(output.endsWith("OPENCHAMBER_APT_EXIT_CODE=124\n"));
         assertTrue(output.length() < 25 * 1024);
     }
 
