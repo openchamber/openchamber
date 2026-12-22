@@ -4,11 +4,14 @@ import { expect, vi } from 'vitest';
 export const createFakeOpenCode = ({ sessionId = 'ses_worker', metadata } = {}) => {
   const state = { active: false, records: [], jobs: [], jobReads: 0, deleted: false, usageFails: false, cancelFails: false, removeFails: false, interrupts: 0, prompts: 0, cancelled: [], removed: [], notes: [], children: {}, interrupted: [] };
   const usage = { cost: 0.5, tokens: { input: 10, output: 5, reasoning: 1, cache: { read: 100, write: 4 } } };
+  state.metadata = metadata;
   let idles = 0;
   const gone = () => Response.json({ _tag: 'SessionNotFoundError', sessionID: sessionId, message: 'Session not found' }, { status: 404 });
   const fetchImpl = async (url, init = {}) => {
     const { pathname } = new URL(String(url));
     const method = init.method ?? 'GET';
+    if (pathname === '/api/plugin') return Response.json({ data: [{ id: 'openchamber' }] });
+    if (pathname === '/api/agent') return Response.json({ data: [{ id: 'build', permissions: [{ action: '*', resource: '*', effect: 'allow' }] }] });
     if (pathname === '/api/session/active') return Response.json({
       data: Object.fromEntries([...(state.active ? [sessionId] : []), ...Object.keys(state.children)].map((id) => [id, { type: 'running' }])),
     });
@@ -37,12 +40,23 @@ export const createFakeOpenCode = ({ sessionId = 'ses_worker', metadata } = {}) 
       return Response.json({ data: {} });
     }
     if (pathname.endsWith('/prompt')) { state.prompts += 1; return Response.json({ data: {} }); }
-    if (pathname === '/api/session' && method === 'POST') return Response.json({ data: { id: sessionId } });
+    if (pathname === '/api/session' && method === 'POST') {
+      const input = JSON.parse(init.body);
+      state.metadata = input.metadata;
+      state.permissions = input.permissions;
+      return Response.json({ data: { id: sessionId } });
+    }
     if (/^\/api\/session\/[^/]+$/.test(pathname)) {
       const id = pathname.split('/').at(-1);
       if (id === sessionId && state.deleted) return gone();
       if (id === sessionId && state.usageFails) return new Response('{}', { status: 500 });
-      return Response.json({ data: state.children[id] ? { id, parentID: state.children[id] } : { id, metadata, ...usage } });
+      if (method === 'PATCH') {
+        const patch = JSON.parse(init.body);
+        if (patch.metadata) state.metadata = patch.metadata;
+        if (patch.permissions) state.permissions = patch.permissions;
+        return new Response(null, { status: 204 });
+      }
+      return Response.json({ data: state.children[id] ? { id, parentID: state.children[id] } : { id, metadata: state.metadata, permissions: state.permissions, ...usage } });
     }
     return Response.json({ data: {} });
   };
@@ -61,6 +75,13 @@ export const createFakeOpenCode = ({ sessionId = 'ses_worker', metadata } = {}) 
         { id: `idle_${++idles}`, type: 'idle', outcome, time: { created } },
         { id: `msg_${idles}`, type: 'assistant', content: [{ type: 'text', text }], time: { created } },
       );
+    },
+    reportTurn(text = 'Tests passed.', status = 'done') {
+      this.endTurn(text);
+      state.records[1].content.push({
+        type: 'tool', name: 'openchamber_report',
+        state: { status: 'completed', input: { parameters: { state: status } }, metadata: { openchamber: { ok: true } } },
+      });
     },
     async turnHeld() {
       state.jobReads = 0;

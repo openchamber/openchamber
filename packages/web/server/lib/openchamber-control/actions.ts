@@ -293,7 +293,7 @@ export const OPENCHAMBER_REPORT_ACTIONS = Object.freeze(
   OPENCHAMBER_REPORT_ACTION_DEFINITIONS.map(({ action }) => action),
 );
 
-const ACTIONS_BY_TOOL: Readonly<Record<string, readonly string[]>> = Object.freeze({
+export const ACTIONS_BY_TOOL: Readonly<Record<string, readonly string[]>> = Object.freeze({
   openchamber: OPENCHAMBER_AGENT_TOOL_ACTIONS,
   openchamber_schedule: OPENCHAMBER_SCHEDULE_ACTIONS,
   openchamber_web: OPENCHAMBER_WEB_ACTIONS,

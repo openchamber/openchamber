@@ -246,6 +246,16 @@ the user can want independently:
   callback takes the session OpenCode reported, never a payload field, so one
   session cannot report for another. Its description and inputs live in
   `gated-tools.ts`, next to the workflow answer tool's and the deny rules.
+  For a Squad worker, both plugin variants replace the model request's
+  report schema with `workerReport` from `../pools/contracts.ts`. The registered
+  tool accepts `progress` so OpenCode can validate a worker call before
+  execution. The ordinary operator sees its original four states. The plugin
+  captures the session's `poolFence` before the first HTTP attempt and sends
+  it outside model input on reports and Squad calls. Retries keep that fence,
+  the message id and the tool call id, even when the session takes new work.
+  OpenCode uses the `edit` permission for `opencode_worktree_remove`. Squad
+  workers still edit source, so the request hook hides that tool and the
+  execution hook removes its required directory if a call reaches it.
 
 Both default to on, are toggled in Settings → General → OpenChamber Tools, and take
 effect in the running OpenCode within a couple of seconds: OpenChamber rewrites

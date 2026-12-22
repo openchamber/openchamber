@@ -266,7 +266,10 @@ const runLocalPool = async (check) => {
   try {
     const { squadId } = await runtime.executeAction('squad.create', { squad: { ...goal, tasks: [{ key: 'a', brief: 'Test', resources: ['checkout'] }] } }, 'ses_owner');
     await vi.waitFor(() => expect(opencode.state.prompts).toBe(1));
-    await check({ opencode, open: (owner) => runtime.openStatuses(owner), act: (action) => runtime.executeAction(action, { squadId }, 'ses_owner') });
+    const send = (squad, poolReportId) => runtime.executeAction('report.send', {
+      squadId, poolFence: opencode.state.metadata.openchamber.poolFence, poolReportId, squad,
+    }, 'ses_worker');
+    await check({ opencode, send, open: (owner) => runtime.openStatuses(owner), act: (action) => runtime.executeAction(action, { squadId }, 'ses_owner') });
   } finally {
     runtime.shutdown();
     local.stop();
@@ -275,9 +278,13 @@ const runLocalPool = async (check) => {
 };
 
 it.each([[false, { tokens: 120, cost: 0.5, missing: false }], [true, { tokens: 0, cost: 0, missing: true }]])(
-  'settles a local worker with its spend, usage read failed=%s', (usageFails, spent) => runLocalPool(async ({ opencode, act }) => {
+  'settles a local worker with its spend, usage read failed=%s', (usageFails, spent) => runLocalPool(async ({ opencode, act, send }) => {
     opencode.state.usageFails = usageFails;
-    opencode.endTurn(POOL_REPORT);
+    const report = { state: 'done', ...JSON.parse(POOL_REPORT) };
+    await send(report, 'call_1');
+    await send(report, 'call_1');
+    expect(await act('squad.status')).toMatchObject({ running: 1, done: 0 });
+    opencode.reportTurn();
     await vi.waitFor(async () => expect((await act('squad.status')).tasks[0]).toMatchObject({ state: 'done', spent }));
   }));
 

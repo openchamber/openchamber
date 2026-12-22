@@ -4,16 +4,20 @@ import { z } from 'zod';
 import { readDispatchOutcome } from '../dispatch-results/turns.js';
 import type { DispatchOutcome, DispatchResultsOptions } from '../dispatch-results/runtime.js';
 import { createMessageId } from '../dispatch-results/message.js';
-import { WORKFLOW_ANSWER_TOOL } from '../openchamber-control/actions.js';
+import { REPORT_TOOL, WORKFLOW_ANSWER_TOOL } from '../openchamber-control/actions.js';
 import { OPERATOR_CHILD_NOTE_SOURCE, remoteChildPlaceNote } from '../openchamber-sessions/create-session.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { isSessionNotFound } from '../openchamber-sessions/session-metadata-store.js';
+import type { createSessionMetadataStore, MetadataDecider } from '../openchamber-sessions/session-metadata-store.js';
 import { canonicalizeWith } from '../opencode/directory-canonicalization.js';
 import type { SessionDirectoryCanonicalizer } from '../opencode/directory-canonicalization.js';
 import { actionMatches } from '../opencode/permission-rules.js';
+import { LOCATION_PLUGINS_NOT_READY, waitForLocationPlugins } from '../opencode/location-plugins.js';
+import { workerPermissions, workerTools } from '../pools/worker-policy.js';
 import { readReport } from '../pools/contracts.js';
 import { createSessionActivityProbe } from '../opencode/session-activity.js';
 import type { ActiveSessionStatuses, RunningSessionJob, SessionActivityOptions } from '../opencode/session-activity.js';
+import { isRecord } from '../shared/guards.js';
 import { sessionWalkParentId } from '../session-lineage.js';
 import { hasErrorMessage } from './contracts.js';
 import type { PromptAdmission, SyntheticMessage, WorkflowRuntimeOptions } from './contracts.js';
@@ -23,6 +27,26 @@ const POLL_MS = 5_000;
 const RECORD_PAGE_LIMIT = 50;
 const REPORT_GRACE_MS = 30_000;
 const MAX_LINEAGE_DEPTH = 8;
+
+function reportedThisTurn(records: unknown[]) {
+  let inTurn = false;
+  for (const record of records) {
+    if (!isRecord(record)) continue;
+    if (record.type === 'idle') {
+      if (inTurn) break;
+      inTurn = true;
+    }
+    if (!inTurn || record.type !== 'assistant' || !Array.isArray(record.content)) continue;
+    for (const part of record.content) {
+      if (!isRecord(part) || part.type !== 'tool' || part.name !== REPORT_TOOL || !isRecord(part.state)) continue;
+      const { status, metadata, input } = part.state;
+      if (status !== 'completed' || !isRecord(metadata) || !isRecord(metadata.openchamber) || metadata.openchamber.ok !== true || !isRecord(input)) continue;
+      const state = isRecord(input.parameters) ? input.parameters.state : input.state;
+      if (state !== 'progress' && state !== 'waiting') return true;
+    }
+  }
+  return false;
+}
 
 const statusEventSchema = z.object({
   type: z.literal('session.status'),
@@ -58,6 +82,7 @@ export interface WorkflowAgentSessionOptions {
   fetchImpl?: typeof fetch;
   pollMs?: number;
   getSessionDirectoryCanonicalizer?: SessionDirectoryCanonicalizer | null;
+  updateSessionMetadata?: ReturnType<typeof createSessionMetadataStore>['updateSessionMetadata'];
 }
 
 type AgentSessions = WorkflowRuntimeOptions['agentSessions'];
@@ -153,6 +178,7 @@ export const createWorkflowAgentSessions = ({
   fetchImpl = fetch,
   pollMs = POLL_MS,
   getSessionDirectoryCanonicalizer = null,
+  updateSessionMetadata,
 }: WorkflowAgentSessionOptions) => {
   const waiters = new Map<string, Set<() => void>>();
   const released = new Set<string>();
@@ -231,6 +257,20 @@ export const createWorkflowAgentSessions = ({
     return newestIdleId(records);
   };
 
+  const hasPrompt = async (directory: string, sessionID: string, messageId: string, afterIdleId: string | null, signal: AbortSignal) => {
+    const client = await getClient(directory);
+    let cursor: string | undefined;
+    do {
+      const page = await client.message.list({ sessionID, limit: RECORD_PAGE_LIMIT, ...(cursor ? { cursor } : { order: 'desc' }) }, { signal });
+      for (const record of page.data) {
+        if (record.id === messageId && record.type === 'user') return true;
+        if (record.id === afterIdleId) return false;
+      }
+      cursor = page.cursor?.next ?? undefined;
+    } while (cursor);
+    return false;
+  };
+
   const isPoolRun = async (client: WorkflowSessionClient, sessionId: string, runId: string | undefined) => {
     if (runId) return runId.startsWith('pool_');
     try {
@@ -293,9 +333,8 @@ export const createWorkflowAgentSessions = ({
         await Promise.all((jobs ?? []).map((job) => cancelJob(client, job, noted)));
         await interruptDescendants(client, sessionId, statuses);
       },
-      holds: async ({ state, text }: DispatchOutcome, idleId: string | null) => {
+      holds: async ({ state, text }: DispatchOutcome, idleId: string | null, records: unknown[]) => {
         const stopping = released.has(sessionId) || state !== 'completed';
-        if (!stopping && readReport(text).success) return false;
         pool ??= await isPoolRun(client, sessionId, runId);
         if (pool === false) return false;
         const jobs = pool ? await activityProbe.fetchRunningBackgroundJobs(sessionId) : null;
@@ -305,7 +344,7 @@ export const createWorkflowAgentSessions = ({
           if (stopping) await Promise.all((jobs ?? []).map((job) => cancelJob(client, job, noted)));
           return true;
         }
-        if (stopping) return false;
+        if (stopping || reportedThisTurn(records) || readReport(text).success) return false;
         if (quiet?.idleId !== idleId) quiet = { idleId, since: Date.now() };
         return Date.now() - quiet.since < REPORT_GRACE_MS;
       },
@@ -327,8 +366,9 @@ export const createWorkflowAgentSessions = ({
           });
           const outcome = records ? readDispatchOutcome(records, 0, afterIdleId) : null;
           if (records && outcome) {
-            held = await hold.holds(outcome, newestIdleId(records));
-            if (!held) return outcome;
+            const idleId = newestIdleId(records);
+            held = await hold.holds(outcome, idleId, records);
+            if (!held) return idleId && runId?.startsWith('pool_') ? { ...outcome, idleId } : outcome;
           }
         } else {
           hold.reset();
@@ -374,6 +414,7 @@ export const createWorkflowAgentSessions = ({
   };
 
   const keepAgentReadLimits = async (client: Awaited<ReturnType<typeof getClient>>, sessionId: string, agentId: string | null | undefined, allowTools: string[]) => {
+    if (!await waitForLocationPlugins(client)) throw new Error(LOCATION_PLUGINS_NOT_READY);
     const [selected] = agentId
       ? [agentPermissionsSchema.parse((await client.agent.get({ agentID: agentId })).data)]
       : agentListSchema.parse((await client.agent.list()).data);
@@ -382,8 +423,13 @@ export const createWorkflowAgentSessions = ({
     await client.session.update({ sessionID: sessionId, permissions: readOnlyAgentRules(permissions, allowTools) });
   };
 
-  const start: AgentSessions['start'] = async ({ directory, parentSessionId, runId = '', approvedRound, remoteOwner, defaults, forkFromSessionId, createId, existingForkId, title, agent, model, allowTools = [], readOnly = false, text, signal, onSession, onPrompt, admission }) => {
+  const start: AgentSessions['start'] = async ({ directory, parentSessionId, runId = '', requestId, approvedRound, remoteOwner, defaults, forkFromSessionId, createId, existingForkId, title, agent, model, allowTools = [], readOnly = false, text, signal, onSession, onPrompt, admission }) => {
     const client = await getClient(directory);
+    const poolFence = runId.startsWith('pool_') ? requestId : undefined;
+    if (runId.startsWith('pool_')) {
+      if (forkFromSessionId) throw new OpenChamberControlError('Squad workers need a dedicated session', 400);
+      allowTools = readOnly ? workerTools : [];
+    }
     let modelRef = model ? parseModelRef(model) : null;
     if (model && !modelRef) throw new OpenChamberControlError(`model must be provider/model or provider/model#variant, got ${model}`, 400, { code: 'invalid_workflow_model' });
     if (forkFromSessionId) {
@@ -415,6 +461,8 @@ export const createWorkflowAgentSessions = ({
     }
     if (!parentSessionId) {
       const request = await plainSessionRequest({ createId, title, runId, remoteOwner, directory, agent, modelRef, defaults, allowTools, readOnly, canonical: (path) => canonicalizeWith(getSessionDirectoryCanonicalizer?.(), path) });
+      if (poolFence) request.metadata = { openchamber: { ...runAgentMetadata(runId, remoteOwner).openchamber, poolFence } };
+      if (!readOnly && runId.startsWith('pool_')) request.permissions = workerPermissions([]);
       const created = sessionSchema.parse(await client.session.create(request));
       await onSession(created.id);
       if (remoteOwner) await tellRemotePlace(created.id, created.location?.directory || request.location?.directory || directory, remoteOwner.hubLabel);
@@ -429,7 +477,7 @@ export const createWorkflowAgentSessions = ({
       metadata: approvedRound
         ? { openchamber: { ...workflowAgentMetadata(parentSessionId).openchamber, roundId: runId } }
         : runId.startsWith('pool_')
-        ? { openchamber: { ...workflowAgentMetadata(parentSessionId).openchamber, poolId: runId } }
+        ? { openchamber: { ...workflowAgentMetadata(parentSessionId).openchamber, poolId: runId, ...(poolFence && { poolFence }) } }
         : workflowAgentMetadata(parentSessionId),
       location: {
         directory: await canonicalizeWith(getSessionDirectoryCanonicalizer?.(), approvedRound || runId.startsWith('pool_') ? directory : parent.location?.directory || directory),
@@ -441,7 +489,8 @@ export const createWorkflowAgentSessions = ({
       ...(parent.permissions ?? []),
       ...allowTools.map((tool): PermissionRule => ({ action: tool, resource: '*', effect: 'allow' })),
     ];
-    if (permissions.length > 0) request.permissions = permissions;
+    if (!readOnly && runId.startsWith('pool_')) request.permissions = workerPermissions(permissions);
+    else if (permissions.length > 0) request.permissions = permissions;
     const created = sessionSchema.parse(await client.session.create(request));
     await onSession(created.id);
     if (readOnly) await keepAgentReadLimits(client, created.id, created.agent, allowTools);
@@ -456,8 +505,26 @@ export const createWorkflowAgentSessions = ({
     return sessionSchema.parse(await client.session.create({ title, location })).id;
   };
 
-  const followUp: AgentSessions['followUp'] = async ({ runId, directory, sessionId, text, signal, onPrompt, admission }) => {
+  const followUp: AgentSessions['followUp'] = async ({ runId, requestId, directory, sessionId, text, signal, onPrompt, admission }) => {
     const client = await getClient(directory);
+    if (runId?.startsWith('pool_') && requestId) {
+      const claim: MetadataDecider = (metadata) => {
+        const link = metadata?.openchamber;
+        if (!isRecord(link) || link.kind !== 'workflow-agent' || link.poolId !== runId) {
+          throw new OpenChamberControlError('The worker no longer belongs to this squad', 409, { code: 'workflow_session_gone' });
+        }
+        return link.poolFence === requestId ? null : { openchamber: { poolFence: requestId } };
+      };
+      const { metadata, parentID, permissions = [] } = await client.session.get({ sessionID: sessionId });
+      const link = metadata?.openchamber;
+      const changed = claim(parentID ? undefined : metadata);
+      const rules = workerPermissions(permissions);
+      if (rules !== permissions) await client.session.update({ sessionID: sessionId, permissions: rules });
+      if (changed && isRecord(link)) {
+        if (updateSessionMetadata) await updateSessionMetadata(sessionId, claim, { directory });
+        else await client.session.update({ sessionID: sessionId, metadata: { ...metadata, openchamber: { ...link, poolFence: requestId } } });
+      }
+    }
     return prompt(client, sessionId, text, signal, onPrompt, admission, runId);
   };
 
@@ -498,5 +565,5 @@ export const createWorkflowAgentSessions = ({
     }
   };
 
-  return { start, createSession, followUp, attach, interrupt, readUsage, sessionGone, postSynthetic, stop: unsubscribe };
+  return { start, createSession, followUp, attach, interrupt, readUsage, sessionGone, hasPrompt, postSynthetic, stop: unsubscribe };
 };

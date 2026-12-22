@@ -1,4 +1,7 @@
+import { z } from 'zod';
 import { REPORT_TOOL, WORKFLOW_ANSWER_TOOL } from '../openchamber-control/actions.js';
+import { workerReport } from '../pools/contracts.js';
+import { workerActions, workerGuidance } from '../pools/worker-policy.js';
 import { MODEL_REQUEST_HOOKS } from '../opencode/model-request-hooks.js';
 import { INTERIM_NOTE_ENTRY, INTERIM_NOTE_HOOK } from './interim-note.js';
 import {
@@ -15,7 +18,7 @@ export const WORKFLOW_ANSWER_PARAMETER_PROPERTIES = {
 export const WORKFLOW_ANSWER_TOOL_DESCRIPTION = 'Hand over your answer when your prompt asks for one matching a JSON Schema. It is checked on the spot: a mismatch says what to fix, so call again until it is accepted, then end your turn.';
 
 export const REPORT_PARAMETER_PROPERTIES = {
-  state: { type: 'string', enum: [...REPORT_STATES], description: 'done: the work is finished. waiting: something you started will wake this session. needs-decision: you cannot go on without an answer. failed: something stopped you' },
+  state: { type: 'string', enum: [...REPORT_STATES, 'progress'], description: 'done: the work is finished. waiting: something you started will wake this session. needs-decision: you cannot go on without an answer. failed: something stopped you' },
   summary: { type: 'string', description: 'For the agent that runs this session: brief and to the point, the result or where things stand, in plain words' },
   waitingFor: { type: 'string', description: 'waiting: short phrase for what will wake this session, such as the background command or subagent you started' },
   waitingOn: { type: 'array', items: { type: 'string' }, description: 'waiting: the ids of what will wake this session: a background shell (sh_…), a subagent or session (ses_…), a wait or a workflow run. Left out, the wait is bound to everything this session runs now. You are woken when one of them ends or is gone' },
@@ -25,6 +28,49 @@ export const REPORT_PARAMETER_PROPERTIES = {
 };
 
 export const REPORT_TOOL_DESCRIPTION = 'Report where this session stands as the last call of every turn. The owner may defer routine results. Decisions and failures go through immediately. A mismatch says what to fix, so call again until accepted, then end your turn.';
+
+const { $schema: _dialect, ...squadParameters } = z.toJSONSchema(workerReport, { io: 'input' });
+const workerControl = {
+  type: 'object',
+  properties: {
+    action: { type: 'string', enum: workerActions },
+    parameters: {
+      type: 'object', required: ['squadId'],
+      properties: {
+        squadId: { type: 'string' },
+        squad: { type: 'object', description: 'squad.status gives a short overview. squad.result returns all results or accepts {key?,attempt?,after?,limit?}. For squad.message use {to:{task:"pin"},text} even for a finished unnamed worker, or {to:{tasks:["pin","pill"]},text}. Read squad.messages with {after?,limit?}. Use squad.knowledge with {knowledge?,query?,after?,limit?}.' },
+      },
+    },
+  },
+  required: ['action', 'parameters'],
+};
+
+export const SQUAD_REPORT_HOOK = `
+      const report = draft.tools.openchamber_report
+      const link = (session?.data ?? session)?.metadata?.openchamber
+      if (link?.kind === "workflow-agent" && link.poolId && link.poolFence) {
+        delete draft.tools.opencode_worktree_remove
+        const control = draft.tools.openchamber
+        if (control) draft.tools.openchamber = { ...control, description: ${JSON.stringify(workerGuidance)}, input: ${JSON.stringify(workerControl)} }
+        if (!report) return
+        draft.tools.openchamber_report = {
+          ...report,
+          description: "Include state and summary. For progress or waiting add only evidence; waiting also accepts minutes (estimated duration, 1–1440). Send knowledge and tasks in the final report. Ask the owner with needs-decision and question. Use done for completed research, including findings and outcome fail for a negative verdict. Use failed without outcome for a technical failure. After a final report, answer in plain language.",
+          input: { type: "object", properties: { parameters: ${JSON.stringify(squadParameters)} }, required: ["parameters"] },
+        }
+      } else if (report?.input?.properties?.parameters) {
+        const { input } = report
+        const { parameters } = input.properties
+        const state = { ...parameters.properties.state, enum: ${JSON.stringify(REPORT_STATES)} }
+        const ordinary = { ...parameters, properties: { ...parameters.properties, state } }
+        draft.tools.openchamber_report = { ...report, input: { ...input, properties: { ...input.properties, parameters: ordinary } } }
+      }`;
+
+export const SQUAD_CLAIM = `
+          const session = args.action === "report.send" || args.action?.startsWith?.("squad.")
+            ? await ctx.session?.get?.({ sessionID: context.sessionID }) : null
+          const link = (session?.data ?? session)?.metadata?.openchamber
+          const poolFence = link?.kind === "workflow-agent" ? link.poolFence : undefined`;
 
 export const FETCH_WHEN_SERVER_ANSWERS = `const fetchWhenServerAnswers = async (endpoint, init) => {
   for (let attempt = 1; ; attempt += 1) {
@@ -43,7 +89,7 @@ export const REPORT_SUBAGENT_HOOK = `
     const removeReportFromSubagents = async (draft) => {
       if (!draft.tools || !Object.hasOwn(draft.tools, ${JSON.stringify(REPORT_TOOL)})) return
       const session = await ctx.session.get({ sessionID: draft.sessionID }).catch(() => null)
-      if (session?.parentID ?? session?.data?.parentID) delete draft.tools[${JSON.stringify(REPORT_TOOL)}]
+      if (session?.parentID ?? session?.data?.parentID) delete draft.tools[${JSON.stringify(REPORT_TOOL)}]${SQUAD_REPORT_HOOK}
     }
     for (const name of ${JSON.stringify(MODEL_REQUEST_HOOKS)}) await ctx.session.hook(name, removeReportFromSubagents)${INTERIM_NOTE_HOOK}`;
 

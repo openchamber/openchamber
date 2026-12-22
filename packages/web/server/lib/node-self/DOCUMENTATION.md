@@ -1,9 +1,18 @@
 # What a server answers about itself to a hub
 
-While following an admitted squad turn, the machine also carries manual
-knowledge requests in the hub's outbox. `workflow-agent.pool-reply` on the
-existing agent route answers a pending request from that hub only. Turning
-agents off suppresses both directions. See `../pools/DOCUMENTATION.md`.
+While following an admitted squad turn, the machine carries squad requests
+and reports in the hub's outbox. `workflow-agent.pool-reply` answers a pending
+request from that hub only. `workflow-agent.pool-notice` delivers to a bound
+worker on the same attempt. Turning agents off suppresses both directions.
+The outbox rejects entries that exceed one page before writing. It drops
+artifact contents on acknowledgement and withholds them from reads when the
+administrator blocks file sharing. See `../pools/DOCUMENTATION.md`.
+
+`node.squad.v1` advertises support for worker reports and permission
+restrictions. It also names the envelope around Squad starts and follow-ups.
+An older server rejects this action if the machine changes version between
+the status read and admission. Existing turns still attach by their saved
+request ID, and ordinary workflow requests keep their original format.
 
 ## Ownership
 
@@ -28,6 +37,10 @@ It also owns this server's side of delegation: the agent slots a hub reserves (`
   pre-prompt idle cursor, and whether OpenCode admitted the prompt. A
   schema answer is written there before the callback accepts it; following
   the turn after a restart reads that answer from the same receipt.
+  Squad workers bind their mailbox before the prompt. A new assignment in the
+  same session reserves a slot again. After the turn enters the durable outbox,
+  the receipt records delivery so a delayed attach or cancellation cannot
+  take over a later assignment in that session.
 - `workflow-agent.cancel-admission` aborts that request's admission if it
   is still running and interrupts the session its receipt names. It is a
   single best-effort call from a hub whose run stopped; nothing is kept for

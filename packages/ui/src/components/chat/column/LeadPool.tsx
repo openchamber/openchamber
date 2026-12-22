@@ -1,23 +1,29 @@
 import React from 'react';
-import type { z } from 'zod';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
+import { messagesSchema, queueSchema, taskSchema, usePoolDetails, type PoolRequest, type SquadRow } from '@/hooks/usePoolDetails';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
-import type { LeadDirection } from './useOverview';
-import { queueSchema, taskSchema, usePoolDetails } from '@/hooks/usePoolDetails';
+import { directionLabel } from './leadPresentation';
+import { SquadChart } from './SquadChart';
+import { SquadTask } from './SquadTask';
+import { squadOutcome, squadTaskTitle, squadTitle, storedPoolId, type Squad } from './squadLabels';
+import type { DirectionPreview } from './useOverview';
+import { useLeadDate } from './useLeadDate';
+import { LeadDisclosure } from './LeadSection';
+import { LeadPageValues } from '@/hooks/useLeadPages';
 
-type Task = z.infer<typeof queueSchema>['tasks'][number];
+type View = 'tasks' | 'graph' | 'time' | 'messages';
+type Entry = { poolId: string; view: View; key?: string };
+export type SquadPage = { squads: true; entry?: Entry; poolIds?: string[] };
 type Props = {
-  sessionId: string;
-  directory: string;
-  pool: LeadDirection['pools'][number];
-  status: (state: string) => string;
+  pools: Squad[]; subset?: Squad[]; directions: DirectionPreview[]; page?: SquadPage; navigate: (page: SquadPage, from?: string) => void;
+  sessionId: string; directory: string; status: (state: string) => string;
   open: (sessionId: string, messageId?: string, machineId?: string) => void;
 };
 const groups = ['running', 'blocked', 'queued', 'done', 'cancelled'] as const;
-const pageSize = 10;
+const row = 'block min-h-11 w-full rounded-lg px-2 py-2 text-start hover:bg-interactive-hover focus-visible:bg-interactive-hover';
 
 function ReadState({ failed, reload, loading }: { failed: boolean; reload: () => void; loading: boolean }) {
   const { t } = useI18n();
@@ -28,101 +34,175 @@ function ReadState({ failed, reload, loading }: { failed: boolean; reload: () =>
   return loading ? <Spinner className="my-2 size-4" /> : null;
 }
 
-function TaskDetails({ request, directory, task }: { request: z.infer<typeof queueSchema>; directory: string; task: Task }) {
+function Summary({ pool, props, full = false }: { pool: Squad; props: Props; full?: boolean }) {
+  const { t } = useI18n();
+  const date = useLeadDate();
+  const title = squadTitle(pool, props.pools, t);
+  const directions = props.directions.filter(item => item.poolIds?.includes(pool.poolId)).map(directionLabel);
+  const outcome = squadOutcome(pool.outcome, t);
+  const state = pool.state !== 'done' && (!pool.running || pool.state !== 'running') ? props.status(pool.state) : '';
+  return <>
+    {directions.length ? <span className="block truncate typography-micro text-muted-foreground"><bdi>{directions.join(' · ')}</bdi></span> : null}
+    <span className="flex items-center gap-2">
+      <bdi className={cn('oc-ui-start-align min-w-0 flex-1 font-medium', full ? 'typography-ui-label' : 'line-clamp-2')}>{title}</bdi>
+      {!full ? <Icon name="arrow-right-s" className="size-4 shrink-0 text-muted-foreground" /> : null}
+    </span>
+    {pool.summary && pool.summary !== title ? <span dir="auto" className={cn('oc-ui-start-align', full ? 'block' : 'line-clamp-2')}>{pool.summary}</span> : null}
+    <span className="mt-1 flex flex-wrap items-center gap-x-2 typography-micro tabular-nums text-muted-foreground">
+      {outcome && !(pool.outcome === 'blocked' && pool.blocked) ? <span className={cn(pool.outcome === 'fail' && 'text-status-error',
+        pool.outcome === 'pass' && 'text-status-success', pool.outcome === 'partial' && 'text-foreground')}>{outcome}</span> : null}
+      {pool.closedAt !== undefined ? <span>{t('references.picker.state.closed')}{full ? ` · ${date(pool.closedAt)}` : null}</span>
+        : state ? <span>{state}</span> : null}
+      <span>{t('lead.squad.progress', { done: pool.done, total: pool.total })}</span>
+      {pool.running ? <span className="text-status-info">{t('chat.leadDigest.summary.working', { count: pool.running })}</span> : null}
+      {pool.blocked ? <span className="text-status-warning">{t('chat.goal.status.blocked')} {pool.blocked}</span> : null}
+    </span>
+    {full && pool.goal !== title ? <LeadDisclosure id="goal" title={t('lead.squad.goal')}>
+      <p dir="auto" className="oc-ui-start-align whitespace-pre-wrap">{pool.goal}</p>
+    </LeadDisclosure> : null}
+  </>;
+}
+
+function Messages({ request, directory, tasks }: { request: PoolRequest; directory: string; tasks: SquadRow[] }) {
+  const { t } = useI18n();
+  const date = useLeadDate();
+  const { data, failed, reload } = usePoolDetails(request, directory, messagesSchema);
+  const names = new Map(tasks.map(task => [task.key, squadTaskTitle(task, tasks, t)]));
+  return <>
+    <ReadState failed={failed} reload={reload} loading={!data || data.revision < request.revision} />
+    {data?.messages.length === 0 && !failed ? <p className="text-muted-foreground">{t('lead.squad.noMessages')}</p> : null}
+    {data?.messages.map(message => {
+      const to = message.to.task ?? message.to.agent ?? message.to.role ?? message.to.group;
+      const targets = to ? [to] : message.to.tasks?.length ? message.to.tasks : message.recipients;
+      return <article key={message.id} className="space-y-1">
+        <header className="flex flex-wrap items-center gap-1.5 typography-micro text-muted-foreground">
+          <bdi>{names.get(message.from) ?? message.from}</bdi><Icon name="arrow-right" className="size-3.5" />
+          <bdi>{targets.map(key => names.get(key) ?? key).join(', ')}</bdi><time className="ms-auto">{date(message.at)}</time>
+        </header>
+        <p dir="auto" className="oc-ui-start-align whitespace-pre-wrap">{message.text}</p>
+      </article>;
+    })}
+  </>;
+}
+
+type QueueData = ReturnType<typeof queueSchema.parse>;
+type Select = (key: string, poolId?: string) => void;
+function Detail({ request, props, task, select }: { request: QueueData; props: Props; task: SquadRow; select: Select }) {
   const { t } = useI18n();
   const detail = request.details;
   const supplied = detail?.key === task.key && detail.poolId === request.poolId && detail.sessionId === request.sessionId
     && detail.revision === request.revision ? detail : undefined;
-  const { data, failed, reload } = usePoolDetails(request, directory, taskSchema, task.key, undefined, supplied);
-  return <div className="space-y-2 px-2 pb-2.5 whitespace-pre-wrap">
+  const { data, failed, reload } = usePoolDetails(request, props.directory, taskSchema, task.key, undefined, supplied);
+  return <>
+    <header className="space-y-1">
+      <h3 dir="auto" className="oc-ui-start-align typography-ui-label font-medium">{squadTaskTitle(task, request.tasks, t)}</h3>
+      <div className="flex flex-wrap gap-x-2 typography-micro text-muted-foreground">
+        <span>{props.status(task.state)}</span>
+        {task.outcome && task.outcome !== task.state ? <span className={cn('text-foreground',
+          task.outcome === 'fail' && 'text-status-error', task.outcome === 'pass' && 'text-status-success')}>{squadOutcome(task.outcome, t)}</span> : null}
+        {task.accepted ? <span>{t('lead.squad.accepted')}</span> : null}
+        {task.escalated ? <span className="text-status-warning">{t('chat.leadDigest.track.needsLead')}</span> : null}
+      </div>
+    </header>
     <ReadState failed={failed} reload={reload} loading={!data || data.revision < request.revision} />
-    {data && data.revision >= request.revision ? <>
-      <p dir="auto" className="oc-ui-start-align">{data.brief}</p>
-      {data.acceptance ? <p dir="auto" className="oc-ui-start-align text-muted-foreground">{data.acceptance}</p> : null}
-      {data.dependsOn.length ? <p><span className="text-muted-foreground">{t('lead.poolDependencies')} · </span><bdi>{data.dependsOn.join(', ')}</bdi></p> : null}
-      {data.resources.length ? <p><span className="text-muted-foreground">{t('lead.poolResources')} · </span><bdi>{data.resources.join(', ')}</bdi></p> : null}
-      {data.question ? <p dir="auto" className="oc-ui-start-align">{data.question}</p> : null}
-      {data.answer ? <p dir="auto" className="oc-ui-start-align">{data.answer}</p> : null}
-      {data.summary ? <div><h5 className="text-muted-foreground">{t('workflows.panel.view.result')}</h5><p dir="auto" className="oc-ui-start-align">{data.summary}</p></div> : null}
-      {data.evidence?.length ? <div>
-        <h5 className="text-muted-foreground">{t('lead.evidence')}</h5>
-        <ul className="list-disc space-y-1 ps-4">{data.evidence.map((entry, index) => <li key={index}><bdi>{entry}</bdi></li>)}</ul>
-      </div> : null}
-    </> : null}
-  </div>;
+    {data && data.revision >= request.revision ? <SquadTask task={task} details={data} tasks={request.tasks} pools={props.pools}
+      directory={props.directory} open={props.open} select={select} /> : null}
+  </>;
 }
 
-function Queue({ sessionId, directory, pool, status, open }: Props) {
+function Tasks({ tasks, status, select }: { tasks: SquadRow[]; status: Props['status']; select: Select }) {
   const { t } = useI18n();
-  const [selected, select] = React.useState<string>();
-  const [limits, setLimits] = React.useState<Partial<Record<Task['state'], number>>>({});
-  const { data, failed, reload } = usePoolDetails({ sessionId, poolId: pool.poolId, revision: pool.revision }, directory, queueSchema, undefined, selected);
-  return <div className="space-y-3 px-2 pb-2">
+  const values = React.useContext(LeadPageValues);
+  const [limits, setLimits] = React.useState(() => new Map(groups.map(state => [state, values?.get(state) ?? 20])));
+  const names = new Map(tasks.map(task => [task.key, squadTaskTitle(task, tasks, t)]));
+  if (!tasks.length) return <p className="text-muted-foreground">{t('lead.squad.noTasks')}</p>;
+  return groups.map(state => {
+    const group = tasks.filter(task => task.state === state);
+    const limit = limits.get(state) ?? 20;
+    if (!group.length) return null;
+    return <section key={state}>
+      <h4 className="flex items-center gap-1.5 px-2 pb-1 typography-micro text-muted-foreground">
+        <span className={cn('size-1.5 rounded-full bg-muted-foreground', state === 'running' && 'bg-status-info', state === 'blocked' && 'bg-status-warning')} />
+        {status(state)} · {group.length}
+      </h4>
+      {group.slice(0, limit).map(task => {
+        const note = task.question || task.summary || task.reason;
+        const waiting = task.waiting.map(key => names.get(key)).filter(Boolean);
+        const outcome = squadOutcome(task.outcome, t);
+        return <button type="button" key={task.key} className={row} data-pool-task={task.key} onClick={() => select(task.key)}>
+          <span className="flex items-center gap-1.5">
+            <bdi className="oc-ui-start-align min-w-0 flex-1 font-medium">{names.get(task.key)}</bdi>
+            {task.escalated ? <span className="max-w-[45%] typography-micro text-status-warning">{t('chat.leadDigest.track.needsLead')}</span>
+              : task.reworks && task.state !== 'done' ? <span className="typography-micro text-muted-foreground">{t('lead.squad.returned')}</span> : null}
+            <Icon name="arrow-right-s" className="size-3.5 shrink-0 text-muted-foreground" />
+          </span>
+          <span className="line-clamp-2 text-muted-foreground">
+            {outcome && task.outcome !== state ? <span className={cn(task.outcome === 'fail' && 'text-status-error',
+              task.outcome === 'pass' && 'text-status-success')}>{outcome}{note ? ' · ' : ''}</span> : null}
+            {note ? <bdi>{note}</bdi> : null}
+          </span>
+          {waiting.length ? <span className="line-clamp-2 text-muted-foreground">{t('lead.poolWaiting')} · <bdi>{waiting.join(', ')}</bdi></span> : null}
+        </button>;
+      })}
+      {group.length > limit ? <Button variant="ghost" size="sm" onClick={() => {
+        values?.set(state, limit + 20);
+        setLimits(new Map(limits).set(state, limit + 20));
+      }}>
+        {t('inlineComment.actions.showMore')}
+      </Button> : null}
+    </section>;
+  });
+}
+
+function Queue({ props, pool, entry }: { props: Props; pool: Squad; entry: Entry }) {
+  const { t } = useI18n();
+  const { sessionId, directory } = props;
+  const { data, failed, reload } = usePoolDetails({ sessionId, poolId: pool.poolId, revision: pool.revision }, directory, queueSchema, undefined, entry.key);
+  const selected = entry.key && data?.tasks.find(task => task.key === entry.key);
+  const push = (next: Entry) => props.navigate({ squads: true, entry: next },
+    selected && data ? squadTaskTitle(selected, data.tasks, t)
+      : entry.view === 'tasks' ? squadTitle(pool, props.pools, t) : t(`lead.squad.${entry.view}`));
+  const select = (key: string, id = pool.poolId) => push({ poolId: storedPoolId(id), key, view: 'tasks' });
+  return <>
     <ReadState failed={failed} reload={reload} loading={!data || data.revision < pool.revision} />
-    {data ? groups.map(state => {
-      const tasks = data.tasks.filter(task => task.state === state);
-      if (!tasks.length) return null;
-      const limit = limits[state] ?? pageSize;
-      return <section key={state}>
-        <h4 className="flex items-center gap-1.5 px-2 pb-1 typography-micro text-muted-foreground">
-          <span className={cn('size-1.5 rounded-full bg-muted-foreground', state === 'running' && 'bg-status-info',
-            state === 'blocked' && 'bg-status-warning', state === 'done' && 'bg-status-success')} />
-          {status(state)} · {tasks.length}
-        </h4>
-        {tasks.slice(0, limit).map(task => {
-          const expanded = selected === task.key;
-          const worker = task.sessionId;
-          return <div key={task.key} className={cn('rounded-md', expanded && 'oc-tile-inset')}>
-            <button type="button" aria-expanded={expanded} data-pool-task={task.key}
-              className="block min-h-11 w-full rounded-md px-2 py-1.5 text-start hover:bg-interactive-hover/50"
-              onClick={() => select(expanded ? undefined : task.key)}>
-              <span className="flex items-center gap-2">
-                <bdi className="min-w-0 flex-1 font-medium">{task.key}</bdi>
-                <Icon name={expanded ? 'arrow-down-s' : 'arrow-right-s'} className="size-3.5 shrink-0 text-muted-foreground" />
-              </span>
-              {!expanded ? <span dir="auto" className="oc-ui-start-align line-clamp-2">{task.brief}</span> : null}
-              <span className="block typography-micro text-muted-foreground"><bdi>{task.role}</bdi>
-                {task.model ? <> · <bdi>{task.model}</bdi></> : null}
-                {task.machine ? <> · <bdi>{task.machine}</bdi></> : null}
-              </span>
-              {!expanded && task.question ? <span dir="auto" className="oc-ui-start-align line-clamp-2 text-muted-foreground">{task.question}</span> : null}
-              {!expanded && task.waiting.length ? <span className="block text-muted-foreground">{t('lead.poolWaiting')} · <bdi>{task.waiting.join(', ')}</bdi></span> : null}
-            </button>
-            {expanded ? <>
-              <TaskDetails request={data} directory={directory} task={task} />
-              {worker ? <div className="px-2 pb-2">
-                <Button size="sm" variant="outline" onClick={() => open(worker, undefined, task.machineId)}>
-                  <Icon name="ai-agent" className="size-3.5" />{t('subagents.panel.openSession')}
-                </Button>
-              </div> : null}
-            </> : null}
-          </div>;
-        })}
-        {tasks.length > limit ? <Button size="sm" variant="ghost" onClick={() => setLimits(previous => ({ ...previous, [state]: limit + pageSize }))}>
-          {t('inlineComment.actions.showMore')} · {tasks.length - limit}
-        </Button> : null}
-      </section>;
-    }) : null}
-  </div>;
+    {entry.key ? selected && data ? <Detail key={selected.key} props={props} task={selected} request={data} select={select} />
+      : data ? <ReadState failed reload={reload} loading={false} /> : null
+      : entry.view === 'tasks' ? <>
+        <section className="px-2"><Summary pool={pool} props={props} full /></section>
+        <div className="flex flex-wrap gap-1">
+          {(['graph', 'time', 'messages'] as const).map(view => <Button key={view} variant="ghost" size="sm" data-squad-view={view}
+            className="pointer-coarse:min-h-9" onClick={() => push({ poolId: pool.poolId, view })}>{t(`lead.squad.${view}`)}</Button>)}
+        </div>
+        {data ? <Tasks tasks={data.tasks} status={props.status} select={select} /> : null}
+      </> : data ? <>
+        <h3 className="typography-ui-label font-medium">{t(`lead.squad.${entry.view}`)}</h3>
+        {entry.view === 'messages' ? <Messages request={data} directory={directory} tasks={data.tasks} />
+          : <SquadChart tasks={data.tasks} view={entry.view} select={select} />}
+      </> : null}
+  </>;
 }
 
 export function LeadPool(props: Props) {
   const { t } = useI18n();
-  const [expanded, setExpanded] = React.useState(false);
-  const { pool, status } = props;
-  return <section className="oc-tile rounded-[0.65rem]" data-lead-pool={pool.poolId}>
-    <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
-      className="oc-tile-hover block w-full space-y-1.5 rounded-[0.65rem] px-4 py-3 text-start">
-      <span className="flex items-center gap-2 typography-micro text-muted-foreground">
-        {t('lead.pool')} · {status(pool.state)}
-        <Icon name={expanded ? 'arrow-down-s' : 'arrow-right-s'} className="ms-auto size-4 shrink-0" />
-      </span>
-      <span dir="auto" className={cn('oc-ui-start-align font-medium', expanded ? 'block' : 'line-clamp-2')}>{pool.goal}</span>
-      <span role="progressbar" aria-label={pool.goal} aria-valuemax={pool.total || 1} aria-valuenow={pool.done} className="oc-tile-inset block h-1 overflow-hidden rounded-full">
-        <span className="block h-full rounded-full bg-status-success" style={{ width: `${100 * pool.done / (pool.total || 1)}%` }} />
-      </span>
-      <span className="block text-muted-foreground tabular-nums">{t('subagents.panel.summary', { done: pool.done, total: pool.total })} · {t('chat.leadDigest.summary.working', { count: pool.running })} · {t('chat.goal.status.blocked')} {pool.blocked}</span>
-    </button>
-    {expanded ? <Queue {...props} /> : null}
+  const { page, navigate, subset } = props;
+  const entry = page?.entry;
+  if (entry) {
+    const pool = props.pools.find(item => item.poolId === entry.poolId);
+    return pool ? <Queue props={props} pool={pool} entry={entry} /> : <p>{t('lead.poolUnavailable')}</p>;
+  }
+  const pools = subset ?? (page?.poolIds ? props.pools.filter(pool => page.poolIds?.includes(pool.poolId)) : props.pools);
+  const priority = (pool: Squad) => pool.running || pool.blocked ? 0 : pool.state === 'running' ? 1 : 2;
+  const ordered = [...pools].sort((a, b) => priority(a) - priority(b));
+  return <section className="space-y-1">
+    <div className="flex items-center gap-2 px-2">
+      <h3 className="text-muted-foreground">{t('lead.squad.title')} · {pools.length}</h3>
+      {!page ? <Button className="ms-auto pointer-coarse:min-h-9" variant="ghost" size="sm" data-lead-all-squads="" onClick={() => navigate({ squads: true, poolIds: subset?.map(pool => pool.poolId) })}>
+        {t('lead.squad.more')}<Icon name="arrow-right-s" className="size-3.5" />
+      </Button> : null}
+    </div>
+    {(page ? ordered : ordered.slice(0, 2)).map(pool => <button type="button" key={pool.poolId} data-lead-pool={pool.poolId}
+      onClick={() => navigate({ squads: true, entry: { poolId: pool.poolId, view: 'tasks' } }, page ? t('lead.squad.title') : undefined)} className={row}>
+      <Summary pool={pool} props={props} />
+    </button>)}
   </section>;
 }

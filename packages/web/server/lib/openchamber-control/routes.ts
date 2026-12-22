@@ -4,6 +4,7 @@ import { OPENCHAMBER_PROJECT_ACTIONS_ACTIONS, OPENCHAMBER_TERMINAL_ACTIONS } fro
 import { asControlError } from './error.js';
 import { NODE_AGENT_ROUTE, TARGETED_AGENT_ACTIONS, HOLDER_AGENT_ACTIONS, SCHEDULER_ACTIONS } from '../nodes/agent-actions.js';
 import { parseWorkTarget } from '../nodes/delegation.js';
+import { squadArtifactRefusal } from '../nodes/policy.js';
 import { areRemoteMachinesBlocked, REMOTE_MACHINES_BLOCKED_ERROR } from '../enterprise-mode.js';
 import { isUnderNodesRoot, isSpaceKey } from '../nodes/paths.js';
 import { asNonEmptyString } from '../shared/guards.js';
@@ -56,6 +57,8 @@ export const registerOpenChamberControlRoutes = (app: Application, { controlServ
         ? requestInput
         : {};
       const hubCaller = await hubCallerOf(req);
+      const blocked = hubCaller && squadArtifactRefusal(action, input);
+      if (blocked) return res.status(blocked.status).json({ code: blocked.code, error: blocked.message });
       if (!hubCaller && SCHEDULER_ACTIONS.has(action) && parseWorkTarget(input.target)?.kind === 'node') {
         return res.status(403).json({ error: 'Only the agent scheduler tool can schedule on another machine.' });
       }

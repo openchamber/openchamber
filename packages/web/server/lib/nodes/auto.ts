@@ -37,7 +37,9 @@ export const refusesAgentsOf = (status: NodeLiveStatus | null, hub: string | nul
 
 const hasModel = (models: readonly string[] | null | undefined, model: string | null) => model === null || models == null || models.includes(model);
 
-export async function autoCandidates(sources: AutoSources, { identity, model, localName, caller }: { identity: string | null; model: string | null; localName: string; caller: 'agent' | 'person' }) {
+export async function autoCandidates(sources: AutoSources, { identity, model, localName, caller, requiredCapability }: {
+  identity: string | null; model: string | null; localName: string; caller: 'agent' | 'person'; requiredCapability?: string | undefined;
+}) {
   const now = sources.now ?? Date.now;
   const hub = await sources.agentsOf?.();
   const candidates: AutoCandidate[] = [];
@@ -51,10 +53,11 @@ export async function autoCandidates(sources: AutoSources, { identity, model, lo
     if (!online && (live.reach === 'refused' || live.reach === 'needs_update' || !node.routes.some((route) => route.kind === 'relay'))) {
       return { name: node.name, reason: 'not reachable now' };
     }
-    const fresh = live.projects && live.status && live.checkedAt !== null && now() - live.checkedAt < AUTO_STATUS_MAX_AGE_MS ? live.status : null;
+    const fresh = !requiredCapability && live.projects && live.status && live.checkedAt !== null && now() - live.checkedAt < AUTO_STATUS_MAX_AGE_MS ? live.status : null;
     const status = fresh ?? await sources.askStatus(node.id, AUTO_STATUS_ASK_MS).catch(() => null);
     if (!status) return { name: node.name, reason: `did not answer within ${AUTO_STATUS_ASK_MS / 1000} seconds` };
     if (refusesAgentsOf(status, hub)) return { name: node.name, reason: 'its owner turned off agents from this computer' };
+    if (requiredCapability && !status.capabilities.includes(requiredCapability)) return { name: node.name, reason: 'update OpenChamber on this machine to run Squad tasks' };
     const current = sources.liveOf(node.id);
     if (current.reach !== 'online' || current.route === null) return { name: node.name, reason: 'not reachable now' };
     const folders = (current.projects ?? []).filter((project) => project.identity === identity);

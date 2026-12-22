@@ -72,6 +72,7 @@ import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
 import { overviewI18n } from './overview.i18n';
@@ -253,6 +254,7 @@ export const dict = {
   ...worktreeArchiveI18n.tr,
   ...operatorChildrenI18n.tr,
   ...leadI18n.tr,
+  ...squadI18n.tr,
   ...syncedItemsI18n.tr,
   ...omniSearchI18n.tr,
   ...overviewI18n.tr,

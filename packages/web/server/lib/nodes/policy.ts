@@ -1,4 +1,7 @@
 import { areRemoteMachineFilesBlocked, REMOTE_MACHINE_FILES_BLOCKED_ERROR, ENTERPRISE_MODE_ERROR, isEnterpriseMode, isProviderConnectRequest, routeSegments } from '../enterprise-mode.js';
+import { isRecord } from '../shared/object-guards.js';
+import type { JsonValue } from '../event-stream/contracts.js';
+import type { ControlInput } from '../openchamber-control/contracts.js';
 import { isProviderLogoWrite, matchesProviderAction } from '../appearance/provider-logo-id.js';
 import { NODE_AGENT_ROUTE } from './agent-actions.js';
 
@@ -124,6 +127,11 @@ export function machineReadPath(method: string, pathname: string) {
   const source = /^\/api\/provider\/([^/]+)\/source$/i.exec(canonical);
   if (source?.[1]) return `/api/provider/${encodeURIComponent(source[1])}/source/machine`;
   return pathname;
+}
+
+export function squadArtifactRefusal(action: JsonValue | undefined, input: JsonValue | ControlInput | undefined): NodeRouteRefusal | null {
+  if (action !== 'lead.poolDetails' || !isRecord(input) || !('artifactId' in input) || !areRemoteMachineFilesBlocked()) return null;
+  return { status: 403, code: 'enterprise_mode', message: 'The administrator turned off sharing squad attachments between machines.' };
 }
 
 export const classifyNodeRoute = (method: string, pathname: string): NodeRouteRefusal | null => {

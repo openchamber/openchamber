@@ -319,10 +319,15 @@ export const createLeadActions = ({ getSession, updateMetadata, hasAvailableIcon
     }
     if (action === 'lead.poolDetails') {
       if (contextSessionId) throw createError('Only the user reads squad details by session', 403);
-      const request = z.object({ sessionId: z.string().min(1), poolId: z.string().min(1), key: z.string().min(1).optional(), selectedKey: z.string().min(1).optional() }).safeParse(input);
+      const request = z.object({
+        sessionId: z.string().min(1), poolId: z.string().min(1), key: z.string().min(1).optional(),
+        selectedKey: z.string().min(1).optional(), artifactId: z.uuid().optional(), messages: z.boolean().optional(),
+      }).refine(({ key, selectedKey, artifactId, messages }) =>
+        (!artifactId || (key && !selectedKey)) && (!messages || (!key && !selectedKey))).safeParse(input);
       if (!request.success) throw createError('Expected a lead and a squad', 400);
       const session = await requireLead(request.data.sessionId);
-      return readPool(session.id, request.data.poolId, request.data.key, request.data.selectedKey);
+      const { poolId, key, selectedKey, artifactId, messages } = request.data;
+      return readPool(session.id, poolId, key, selectedKey, artifactId, messages);
     }
     if (action === 'lead.readBrief') {
       if (contextSessionId) throw createError('Only the user reads a brief by session', 403);

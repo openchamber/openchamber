@@ -305,6 +305,25 @@ describe('policy', () => {
   });
   const directory = `directory=${encodeURIComponent(key('/a'))}`;
 
+  it('checks file policy before asking another machine for a squad attachment', async () => {
+    const open = artifactId => send(`/api/openchamber/control?${directory}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'lead.poolDetails', input: { sessionId: 'lead', poolId: 'pool_1', key: 'build', artifactId } }),
+    });
+    const id = '33e28702-9fb6-4786-b195-e8de67d8b489';
+    vi.stubEnv('OPENCHAMBER_ENTERPRISE_MODE', '1');
+    vi.stubEnv('OPENCHAMBER_ALLOW_REMOTE_MACHINES', '1');
+    try {
+      expect((await open(id)).status).toBe(403);
+      expect(machine.seen).toHaveLength(0);
+      expect((await open()).status).toBe(200);
+      vi.stubEnv('OPENCHAMBER_ALLOW_REMOTE_MACHINE_FILES', '1');
+      expect((await open(id)).status).toBe(200);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('opens exactly the machine\'s update check and update start, without usage reporting', async () => {
     const check = await send(`/api/openchamber/node/update-check?appType=web&reportUsage=true&installId=abc&${directory}`);
     expect(check.status).toBe(200);

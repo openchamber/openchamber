@@ -414,6 +414,14 @@ constructor retains its existing `Object.assign` behavior.
 - `squad.*` uses the calling tool session only. The squad runtime resolves its
   directory from OpenCode and checks ownership before reading or mutating a
   squad. See `../pools/DOCUMENTATION.md` for the durable execution contract.
+- A worker's `report.send` must match the calling session's workflow link
+  and current fence. Control takes the squad id from that link and passes the
+  message and call ids as one retry key. The queue checks the active claim
+  again when writing. Ordinary `report.send` stays with `session-report.ts`.
+- Before routing a tool call to another machine or starting an assignment,
+  check the calling session. Squad workers have five Squad actions and the
+  report tool. Their other work tools follow session permissions. Project
+  actions run outside control and use the same check before dispatch.
 
 - A directory whose OpenCode configuration runs untrusted code requires the
   user's approval in the app before the control service opens it. Agent-selected

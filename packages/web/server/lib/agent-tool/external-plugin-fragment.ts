@@ -3,6 +3,7 @@ import { LEAD_COMPACTION_HOOK } from '../session-lead/agent-tool-plugin.js';
 import { REPORT_TOOL, WORKFLOW_ANSWER_TOOL } from '../openchamber-control/actions.js';
 import { toolNamespaces } from './card-tools.js';
 import { INTERIM_NOTE_HOOK } from './interim-note.js';
+import { SQUAD_REPORT_HOOK } from './gated-tools.js';
 import { MODEL_REQUEST_HOOKS } from '../opencode/model-request-hooks.js';
 import {
   AGENT_TOOL_DYNAMIC_HELPERS,
@@ -101,7 +102,7 @@ ${allEntries.image}      }`,
       for (const name of gated) {
         const allowed = Array.isArray(permissions) && permissions.some((rule) => rule?.action === name && rule?.effect === "allow")
         if (!allowed || (subagent && name === ${JSON.stringify(REPORT_TOOL)})) delete draft.tools[name]
-      }
+      }${SQUAD_REPORT_HOOK}
     }
     for (const name of ${JSON.stringify(MODEL_REQUEST_HOOKS)}) {
       await ctx.session.hook(name, (draft) => {

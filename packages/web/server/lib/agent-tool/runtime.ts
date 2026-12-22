@@ -12,7 +12,6 @@ import {
   OPENCHAMBER_NOTIFY_ACTION_DEFINITIONS,
   OPENCHAMBER_RENDER_ACTION_DEFINITIONS,
   OPENCHAMBER_SECRET_ACTION_DEFINITIONS,
-  OPENCHAMBER_SECRET_ACTIONS,
   OPENCHAMBER_SCHEDULE_ACTION_DEFINITIONS,
   OPENCHAMBER_USAGE_ACTION_DEFINITIONS,
   OPENCHAMBER_TERMINAL_ACTION_DEFINITIONS,
@@ -29,7 +28,8 @@ import {
 } from '../openchamber-control/actions.js';
 import { WORKFLOW_PARAMETER_PROPERTIES } from './workflow-guide.js';
 import { toolNamespaces, cardTool } from './card-tools.js';
-import { FETCH_WHEN_SERVER_ANSWERS, INTERIM_NOTE_ENTRY, MODEL_REQUEST_HOOKS, REPORT_PARAMETER_PROPERTIES, REPORT_SUBAGENT_HOOK, REPORT_TOOL_DESCRIPTION, WORKFLOW_ANSWER_PARAMETER_PROPERTIES, WORKFLOW_ANSWER_TOOL_DESCRIPTION } from './gated-tools.js';
+import { FETCH_WHEN_SERVER_ANSWERS, INTERIM_NOTE_ENTRY, MODEL_REQUEST_HOOKS, SQUAD_CLAIM, REPORT_PARAMETER_PROPERTIES, REPORT_SUBAGENT_HOOK, REPORT_TOOL_DESCRIPTION, WORKFLOW_ANSWER_PARAMETER_PROPERTIES, WORKFLOW_ANSWER_TOOL_DESCRIPTION } from './gated-tools.js';
+import { workerReport } from '../pools/contracts.js';
 import { SCHEDULE_ONLY_PARAMETER_NAMES, SCHEDULE_PARAMETER_NAMES, SCHEDULE_PARAMETER_OVERRIDES, SCHEDULE_FIELD_PROPERTIES } from './schedule-parameters.js';
 import {
   isAgentPrompt,
@@ -66,7 +66,8 @@ import { KNOWLEDGE_TOOL_DESCRIPTION, PLAN_SAVE_NOTE_HELPER } from './knowledge-g
 import { controlErrorFields } from '../openchamber-control/error.js';
 import type { ControlInput } from '../openchamber-control/contracts.js';
 import type { ControlOptions, createOpenChamberControlService } from '../openchamber-control/service.js';
-import { callContext } from './call-context.js';
+import { callContext, type AgentToolPayload } from './call-context.js';
+export type { AgentToolPayload } from './call-context.js';
 import type { Application, ExpressFactory, Request } from '../shared/http-contracts.js';
 
 interface ActionDefinition {
@@ -83,16 +84,6 @@ export interface AgentToolInput extends ControlInput {
   scope?: unknown;
   memoryId?: unknown;
   type?: unknown;
-}
-
-export interface AgentToolPayload {
-  input?: AgentToolInput | null;
-  tool?: unknown;
-  contextDirectory?: unknown;
-  sessionID?: unknown;
-  contextSessionId?: unknown;
-  callID?: unknown;
-  messageID?: unknown;
 }
 
 export interface PluginOptions {
@@ -121,6 +112,7 @@ export interface AgentToolDependencies {
   getActivePort: () => number | null;
   getActiveHost?: () => string | null | undefined;
   executeAction?: ReturnType<typeof createOpenChamberControlService>['execute'];
+  assertWorkerAction?: ReturnType<typeof createOpenChamberControlService>['assertWorkerAction'];
   resolveSessionDirectory?: ReturnType<typeof createOpenChamberControlService>['resolveSessionDirectory'];
   releaseAnswerWaits?: ReturnType<typeof createOpenChamberControlService>['releaseAnswerWaits'];
   keepAliveMs?: number;
@@ -488,6 +480,7 @@ const SECRET_RUN_PERMISSION = String.raw`        if (args.action === "secret.run
 
 const createToolEntry = ({ name, description, definitions, parameters, codeMode, answers = null, secretRun = false, shareFields = null }: ToolEntryOptions) => {
   const card = cardTool(name, codeMode);
+  const carriesClaim = name === REPORT_TOOL || name === 'openchamber';
   const normalizeBooleans = booleanNormalizationBlock(parameters);
   const reviveDependsOn = dependsOnRevivalBlock(parameters);
   const [definition] = definitions;
@@ -556,7 +549,7 @@ ${name === 'openchamber' ? refusalThrownInScript : ''}        const failure = (p
           return failure({ schemaVersion: ${TOOL_SCHEMA_VERSION}, ok: false, action: args.action, error: { message: "OpenChamber managed tool connection is unavailable" } })
         }
 ${secretRun ? SECRET_RUN_PERMISSION : ''}${answers ? answerWaitSetup(answers.waitsWhen) : ''}
-        try {
+        try {${carriesClaim ? SQUAD_CLAIM : ''}
           const response = await ${name === REPORT_TOOL ? 'fetchWhenServerAnswers' : 'fetch'}(endpoint, {
             method: "POST",
             headers: {
@@ -567,7 +560,7 @@ ${secretRun ? SECRET_RUN_PERMISSION : ''}${answers ? answerWaitSetup(answers.wai
             // session id goes over instead and OpenChamber resolves the
             // directory on its own side. The signal fires when the session is
             // aborted, so the OpenChamber side stops the action too.
-            body: JSON.stringify({ input: args, sessionID: context.sessionID, messageID: context.messageID, callID: context.id, tool: ${JSON.stringify(name)} }),
+            body: JSON.stringify({ input: args, sessionID: context.sessionID, messageID: context.messageID, callID: context.id, ${carriesClaim ? 'poolFence, ' : ''}tool: ${JSON.stringify(name)} }),
             signal: ${answers ? 'waitSignal' : 'context.signal'},${answers ? ANSWER_FETCH_TIMEOUT : ''}
           })${name === 'openchamber_render' ? REPORT_RENDER_ACCEPTED : ''}
           const content = (await response.text()).trim()
@@ -816,7 +809,9 @@ export const createAgentToolRuntime = (dependencies: AgentToolDependencies) => {
       return createResult({ ok: false, action, error: { message: `Unsupported OpenChamber action: ${action}`, kind: 'usage' } });
     }
     const input = { ...given, action };
-    const allowed = action === 'wait.start' && asNonEmptyString(input.source) === 'pr' ? [...names, 'url'] : names;
+    const poolFence = (action === 'report.send' && tool === REPORT_TOOL) || action.startsWith('squad.') ? asNonEmptyString(payload.poolFence) : null;
+    const allowed = poolFence && action === 'report.send' ? workerReport.keyof().options
+      : action === 'wait.start' && asNonEmptyString(input.source) === 'pr' ? [...names, 'url'] : names;
     const usageError = agentOnlyUsageError(action, input)
       ?? leadFieldError(action, input)
       ?? unknownParameterError(input, allowed, NESTED_PARAMETER_SCHEMAS, action, { isRecord, isString }, SHARED_PARAMETER_NAMES.get(tool ?? ''))
@@ -836,12 +831,12 @@ export const createAgentToolRuntime = (dependencies: AgentToolDependencies) => {
         .catch(() => undefined);
     }
     try {
-      const ownedAction = action === 'lead.publish' || action.startsWith('watch.') || action.startsWith('squad.') || OPENCHAMBER_SECRET_ACTIONS.includes(action) || OPENCHAMBER_PROJECT_ACTIONS_ACTIONS.includes(action) || action === 'report.send';
-      const contextSessionId = sessionBound || ownedAction || action.startsWith('memory.') ? sessionID : asNonEmptyString(payload.contextSessionId) ?? sessionID;
-      const actionOptions = callContext(action, payload, contextSessionId, options);
+      const actionOptions = callContext(action, payload, sessionID, options);
+      if (poolFence) actionOptions.contextPoolFence = poolFence;
       if (OPENCHAMBER_PROJECT_ACTIONS_ACTIONS.includes(action) && !projectActions) throw new Error('Project actions are not available on this server');
+      if (OPENCHAMBER_PROJECT_ACTIONS_ACTIONS.includes(action)) await dependencies.assertWorkerAction?.(action, actionOptions);
       const data = projectActions && OPENCHAMBER_PROJECT_ACTIONS_ACTIONS.includes(action)
-        ? await projectActions.execute(action, input, { directory: contextDirectory ?? null, sessionId: contextSessionId ?? null, signal: options.signal })
+        ? await projectActions.execute(action, input, { directory: contextDirectory ?? null, sessionId: sessionID, signal: options.signal })
         : await executeAction(action, input, contextDirectory, actionOptions);
       return createResult({ ok: true, action, data });
     } catch (error) {

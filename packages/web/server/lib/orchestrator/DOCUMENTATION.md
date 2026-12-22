@@ -32,3 +32,10 @@ Version 8 splits each owner snapshot into one `lead_pool_rows` record per
 squad, preserving newest-first fallback order. The squad body stays canonical.
 `pool_schedule` is a revision-matched projection, never an independent
 source of claims. Both migrations and regular writes commit atomically.
+
+Version 9 adds `pool_artifacts` without rewriting squads. A report and its
+attachments commit in the same transaction. Deleting a squad also deletes its
+attachments, including on connections with SQLite foreign keys disabled.
+An owner deletion can precede the last worker report. The same transaction
+removes the bytes and records the affected squad IDs in
+`pool_artifact_revocations` so late reports cannot recreate the files.

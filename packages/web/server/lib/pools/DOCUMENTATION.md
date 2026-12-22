@@ -21,11 +21,15 @@ Machine admission, permissions and placement use the workflow agent router.
 Only the server claims work. An attempt owns all its reservations until its
 turn ends. A lost connection never authorizes a second writer.
 
-`squad.knowledge` accepts the owner or a session with a running claim. Workers
-can read and publish during their turn without waking anyone. A local worker
-must match a local session. A remote call must match the assigned machine,
-session, task and claim fence. Once a result has arrived that claim is closed.
-Only the owner can read a finished squad. The hub owns all stored facts.
+`squad.status`, `squad.result`, `squad.messages`, `squad.message` and
+`squad.knowledge` accept the owner or a worker on this squad. A local worker
+must match the session and attempt. A remote call also matches the assigned
+machine and task. Only knowledge calls from older single-use sessions can
+omit the plugin's fence. The worker loses access on its final report or
+turn result. Only the owner can read a finished squad or change settings.
+Workers can inspect every task's brief, criteria, summaries and evidence
+without reading session transcripts. External resource blockers hide the
+other squad's identity from workers.
 
 The user-only `lead.poolDetails` action verifies the lead and reads one squad
 by owner and ID. The queue response omits prompts, fences and knowledge.
@@ -47,8 +51,8 @@ read builds the projection.
 
 A claim outlives the worker's turn while its own background command runs. A
 completed turn without a valid report settles only once the session has had no
-running job for 30 seconds, counted again for each turn. A valid report settles
-at once, whatever still runs, unless the squad is stopping. A failed job read
+running job for 30 seconds, counted again for each turn. A final report skips
+the grace period once the worker is idle and its jobs have ended. A failed job read
 keeps the claim. An OpenCode without the job list (before 2.2.6)
 settles on the first turn, since its jobs can be neither seen nor stopped.
 
@@ -69,7 +73,8 @@ its goal.
 
 Times and spend are optional in the stored body, so older squads still load.
 `queuedAt` is the latest queueing, `startedAt` the first claim. Spend adds up
-over attempts, because every retry is a new session. A usage read that failed
+over attempts. A reused session contributes the difference from the previous
+idle reading. If either reading is missing, a delta is unknown. A failed read
 sets `missing`, so the sum reads as a lower bound, and never delays settlement
 past 15 seconds. Live spend comes from the local session index; a worker on
 another machine shows `missing` until its turn arrives. What `status.ts`
@@ -97,9 +102,13 @@ as `squad_<uuid>`, and either form is accepted. So data written before the
 rename needs no migration, and an earlier version can still read what this one
 writes. `squad-names.test.js` runs a store written before the rename.
 
-A worker placed on a machine that still runs an earlier version cannot use
-`squad.knowledge`: that machine's tool knows neither the action nor the shown
-id. Its turn and final report, with the facts in it, work as before.
+New remote Squad turns require `node.squad.v1` for fenced reports, worker
+permissions and read-only replies. Auto skips older machines. A named
+machine must be updated before the task can start there. The hub checks
+again on retries and follow-ups and sends a versioned admission request,
+so a downgrade after selection cannot start a less restricted worker.
+Attaching to a previously admitted turn uses its original protocol. Only
+attempts predating `reportRequired` may finish with a text report.
 
 ### Why old calls are renamed twice
 
@@ -122,6 +131,24 @@ between the end of a command and the turn it wakes. They also delay the question
 to the owner when a worker simply answers in plain text: the job list does not
 say when a job ended, so the two cases look the same.
 
+### Why silence only alerts the owner
+
+Each claim has one deadline. After 15 minutes without observed activity, the
+owner gets a notice naming the worker, machine and reserved resources. A wait
+extends the deadline to twice its first estimate, or one hour without an
+estimate. A progress or final report ends that wait. The owner can investigate
+without interrupting a long command or freeing a resource on a disconnected
+machine. A technical failure blocks even an independent task and asks the
+owner for a decision. A completed negative audit is a result.
+
+Local and remote tool, output and usage events move only the matching
+machine and session's activity time in memory. Repeated busy status and
+other tasks do not. No model call or new status request checks a deadline.
+The runtime saves observed progress on shutdown. The silence marker and
+outbox note commit together under the attempt fence, so recovery retries
+the same message ID. New progress allows a later alert and cancels stale
+delivery. A crash can lose events since the last durable progress record.
+
 ### Why a transaction per transition
 
 One SQLite writer claims the task and its named resources across squads.
@@ -131,12 +158,51 @@ The scheduler wakes on changes, reconnect and failed delivery, with no idle
 scan. A squad holds at most 200 tasks and 8 concurrent workers. A completed
 squad stays available for owner reads and is outside the active scheduling set.
 
+### Why a named worker has a binding inside the squad
+
+Matching a reusable name reserves the worker for one claim, including the
+gap before admission. A binding records session, placement, model, target,
+last idle boundary and cumulative usage. A changed model or target needs a
+new session. Unnamed phases continue within a task. A fresh attempt starts
+without earlier context, and every verification round starts fresh.
+
+Task resources apply in every phase. Phase resources apply only while that
+phase owns the claim. The scheduler orders eligible claims across its squads
+by queue time, rechecks each under the writer lock and reserves the full
+set together. A `ready` report requeues the next phase only at idle. A
+measurement retry reenters the same phase at the back of the queue.
+
 ### Why workers return a report
 
-The final JSON travels over the same durable machine channel as a local turn.
-Discovery, evidence, facts and the completion that releases dependents commit
-together. A role question becomes a dependency; only questions for the owner
-and the final result enter the owner's inbox.
+The report tool stages updates and a final report against the current claim
+fence. Repeating the same call ID returns its receipt. Each attempt accepts up
+to 256 KiB of interim report JSON. A larger update rolls back with its attachments
+and leaves the final report available. On completion the attempt history owns
+its updates, each with its own evidence. Plain JSON can finish
+only attempts admitted before the report tool existed. At idle the server
+commits discovery, evidence, facts and the completion that releases dependents
+together. A role question becomes a dependency.
+
+`done` says the work completed. Findings alone do not change the verdict.
+Technical failures block the task without a verdict. A `result` dependency
+can consume a negative audit, `pass` requires a positive verdict, and
+`accepted` (the default) accepts passing work automatically. Explicit
+checks and owner approval still gate integration under all three conditions.
+Only `verifies` requests an independent check in new squads. Older squads
+keep their special handling of the `verify` role.
+`verifies` adds a gate to work depending on either the author or its verifier.
+A failure sends the findings to the author and queues a fresh check within
+`maxRework` (default 2). Partial results and exhausted retries stay unaccepted.
+`requireAcceptance` also requires a recorded owner decision. Each attempt
+keeps its own report and evidence, so a follow-up links to a specific finding
+even after a later correction. Only the owner can link across its squads.
+
+At the correction limit `squad.resolve` names the escalated attempt so a
+replayed decision cannot grant another retry. Cancellation skips its blocked
+dependents and preserves independent work. Completion releases the scheduler.
+Adding a new key reopens the squad with its knowledge and retires pending
+completion notices. `squad.close` permanently ends scheduling and clears
+worker bindings while keeping results readable.
 
 ### Why facts have their own table
 
@@ -148,10 +214,73 @@ entries within its prompt budget. The archive stays searchable by source or
 text. `after` is the last returned id for that query, including when the
 response budget ends the page before the requested limit.
 
+### Why results have their own pages
+
+`squad.status` lists all tasks with short previews, costs and blockers.
+`squad.result` keeps the task array for older callers. It returns all keys
+and complete records in queue order up to the page budget. `after` counts
+tasks without a `key` and attempts with a `key`. A page always includes at
+least one remaining record. Continue while `hasMore`, keeping the same key.
+`{key,attempt}` reads a specific saved attempt even after a correction.
+
+Dependency prompts include every input key. The server fits complete
+records or marked previews into the prompt before encoding the JSON.
+Completion notices reserve space for the key list first and count omitted
+summaries. Both tell the reader how to fetch the complete reports.
+
+### Why messages are separate from facts
+
+A message has recipients. A fact is for everyone. `squad.message` resolves a
+task, named worker, role, shared resource or `related` group at send time.
+`to:{tasks:["pin","pill"]}` selects specific parallel tasks without
+requiring a shared resource or dependency. Unknown keys reject the send.
+Related tasks share a dependency edge or an exclusive resource. The message
+and its pending deliveries commit together. Active recipients get a steer
+with a repeatable ID. A queued recipient gets the message in its prompt.
+An idle worker gets a separate read-only task through the scheduler. The
+reply references the original task and attempt, its report and relevant
+agreements. Forking an author's session would include other work and could
+copy permissions. The reply never replaces the author's binding. It can
+answer an active teammate directly but cannot wake another idle worker,
+create tasks or delegate a question to a role. A sender cannot wake
+itself, and repeating a message to the same address in one attempt returns
+its first receipt. `squad.messages` pages through the history; Overview
+reads the same public fields on demand.
+
+Each attempt starts at the knowledge cursor in its prompt. New publications
+trigger a batched notice after two seconds, skipping the worker's own facts.
+The cursor advances after delivery. These notices never resume an idle
+session. The next assignment includes recent facts and a cursor for more.
+
 ### Why remote requests use the machine outbox
 
 Only the hub has a route to the machine. The machine binds a mailbox while
 it follows an admitted squad turn. Requests travel through the authenticated
 outbox and replies use the existing workflow agent endpoint. A reply must
-come from the bound hub. A timeout is a failed read; retrying a publication
-is safe because duplicate text keeps its original id and provenance.
+come from the bound hub. Large results travel in ordered chunks to fit the
+agent route. A timeout is a failed read; retrying a publication is safe
+because duplicate text keeps its original id and provenance. Reports and
+messages stay in the outbox until the hub acknowledges them. A remote
+notice must match the current mailbox on the receiving machine as well.
+
+### Why a worker stages an attachment on its own machine
+
+A worker can give `report.send` inline text or a flat name in the OS temp
+directory with the prefix from its claim. A fresh prefix per claim prevents
+a reused session from publishing an earlier file by accident. The worker
+removes its staging files after acceptance. The server checks a single
+regular file by its opened descriptor, rejecting links and special files.
+Only the worker machine reads it. The hub validates the captured bytes and
+generates the attachment ID. It never opens a path supplied by a machine.
+
+Each report allows 8 attachments, 4 MiB each and 5 MiB together before
+base64 encoding. The whole outbox record still has to fit its page. Each
+squad can keep 128 MiB until its removal or the owner's deletion. Exceeding
+the quota rejects the report so the worker can retry with less evidence.
+Only metadata goes into queue history. `lead.poolDetails` reads one file
+for the verified lead, squad, task and attachment ID, including a previous
+attempt still present in history. Only raster screenshots get image types.
+Test and measurement data are plain text. Other files are downloads.
+Both machines check `remoteMachineFiles` on remote submission and again
+on each cross-machine read, including files saved before a policy change.
+The user can still open the queue and task details without fetching bytes.

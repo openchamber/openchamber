@@ -18,8 +18,6 @@ import { createTerminalReadAction } from './terminal-read.js';
 import { dispatchWait, type WaitActionRequest } from './waits.js';
 import { createModelSearch, modelPreferences } from './model-search.js';
 import { createRemoteChildren, NOT_REMOTE, type MachineWork, type RemoteCreateOptions } from './remote-children.js';
-import type { HubCaller } from '../node-self/routes.js';
-import type { HubStanding } from '../client-auth/hub-clients.js';
 import { HOLDER_AGENT_ACTIONS, TARGETED_AGENT_ACTIONS } from '../nodes/agent-actions.js';
 import { createAgentToolGate } from './agent-tool-gate.js';
 import { createWaitingOn } from './waiting-on.js';
@@ -37,7 +35,8 @@ import type { SessionInfo, PermissionReplyInput, SessionFormCancelInput, FormInf
 import type { ControlClient } from './opencode-client.js';
 import type { FormValues } from './form-answer.js';
 import type { PageAnswerInput } from './render-page.js';
-import type { ControlInput, PendingRequests, PublicSessionStatus, SessionActionResult, SessionMessagesResult, SessionStatusResult, StoredSessionMetadata } from './contracts.js';
+import type { ControlInput, ControlOptions, PendingRequests, PublicSessionStatus, SessionActionResult, SessionMessagesResult, SessionStatusResult, StoredSessionMetadata } from './contracts.js';
+export type { ControlOptions } from './contracts.js';
 import type { ControlErrorFields } from './error.js';
 import type { ReportPatch } from './session-report.js';
 import type { createOpenChamberSessionService } from '../openchamber-sessions/routes.js';
@@ -58,7 +57,7 @@ import type { ListedSessionRecord } from './listed-session.js';
 import type { BrowserControlParameters } from '../browser-control/broker.js';
 import type { createAgentMemoryActions } from '../agent-memory/actions.js';
 import type { createWorkflowRuntime } from '../workflows/runtime.js';
-import type { createPoolRuntime } from '../pools/runtime.js';
+import { createWorkerGate, type SquadControl } from './squad-worker.js';
 import type { SessionFoldersStore } from '../session-folders/store.js';
 import { createSessionFolderActions, type SessionFolderActionsDependencies } from './session-folders.js';
 import { buildScheduledTask, patchScheduledTask, type ControlTask } from './schedule-input.js';
@@ -79,17 +78,6 @@ interface ControlSettings {
   agentScheduleToolEnabled?: unknown;
   agentControlToolEnabled?: unknown;
   agentTerminalToolEnabled?: unknown;
-}
-
-export interface ControlOptions {
-  signal?: AbortSignal | undefined;
-  contextSessionId?: string;
-  contextCallId?: string;
-  contextMessageId?: string;
-  startedByExtension?: string;
-  secretRunAuthorized?: boolean; onAccepted?: () => void;
-  hubCaller?: HubCaller;
-  hubStanding?: () => Promise<HubStanding>;
 }
 
 export interface ControlDependencies {
@@ -128,7 +116,7 @@ export interface ControlDependencies {
   extensionWaits?: WaitActionRequest['extensionWaits'] | null;
   laterPages?: ReturnType<typeof createLaterPages> | null;
   workflowRuntime?: Pick<ReturnType<typeof createWorkflowRuntime>, 'executeAction'> | null;
-  poolRuntime?: Pick<ReturnType<typeof createPoolRuntime>, 'executeAction'>;
+  poolRuntime?: SquadControl;
   leadActions?: AssignmentActions | null;
   sharePages?: Parameters<typeof createRenderPageAction>[0]['sharePages'];
   archiveStore?: { entry: (sessionID: string) => Promise<number | null | undefined> } | null;
@@ -904,10 +892,13 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     now,
   });
 
-  const execute = async (action: string, input: ControlInput = {}, contextDirectory?: ControlInput['directory'], options: ControlOptions = {}) =>
-    withAssignment(action, input, options, leadActions, now, async () => machineWork && !options.hubCaller
+  const worker = createWorkerGate(poolRuntime);
+  const execute = async (action: string, input: ControlInput = {}, contextDirectory?: ControlInput['directory'], options: ControlOptions = {}) => {
+    await worker.assertAllowed(action, options);
+    return withAssignment(action, input, options, leadActions, now, async () => machineWork && !options.hubCaller
       ? machineWork.route(action, input, contextDirectory, options, (next = input, chosenByAuto) => executeHere(action, next, contextDirectory, options, chosenByAuto))
       : executeHere(action, input, contextDirectory, options));
+  };
 
   const agentTools = createAgentToolGate(dependencies);
   const executeHere = async (action: string, input: ControlInput, contextDirectory: ControlInput['directory'], options: ControlOptions, chosenByAuto?: true) => {
@@ -949,9 +940,10 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
         }
         return result.body;
       }
+      if (action === 'report.send' && options.contextPoolFence) return await worker.report(input, options);
       if (action.startsWith('squad.')) {
         if (!poolRuntime) throw new OpenChamberControlError('Squads are unavailable on this server', 503);
-        return poolRuntime.executeAction(action, input, asNonEmptyString(options.contextSessionId));
+        return poolRuntime.executeAction(action, { ...input, poolFence: options.contextPoolFence }, asNonEmptyString(options.contextSessionId));
       }
       if (action.startsWith('workflow.')) {
         if (!workflowRuntime) throw new OpenChamberControlError('Workflows are not available on this server', 503);
@@ -1185,6 +1177,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
   };
   return {
     execute,
+    assertWorkerAction: worker.assertAllowed,
     resolveSessionDirectory,
     answerPage,
     answerSecret: secretRequests.answer,

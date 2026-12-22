@@ -45,7 +45,11 @@ entries (`../session-knowledge/`), the control service routes the actions
 
 - `lead.poolDetails` is a user read, never an agent action. Validate the
   lead before reading its squad. The overview carries only squad summaries
-  and revisions. See `../pools/DOCUMENTATION.md` for the two detail levels.
+  and revisions. Each summary keeps the outcome separate from the completion
+  count and carries follow-up references so a task can link to another squad
+  without opening every queue. Request messages separately with `messages: true`. Request
+  one attachment with both `key` and `artifactId`. Deleting the owner removes
+  the stored bytes. See `../pools/DOCUMENTATION.md` for the detail levels.
 
 - `journal.ts` owns the `lead_` tables in `<dataDir>/openchamber.sqlite`.
   `../orchestrator/` handles schema changes and imports the previous journal.
@@ -157,7 +161,7 @@ would require a journal migration and is outside this fix.
 
 `lead.overview` without selectors keeps the full response. `compact: true`
 on Overview, refresh or strategy returns direction previews (including results,
-stats and machine-qualified session labels). `directionId` reads one complete
+stats, linked pool IDs and machine-qualified session labels). `directionId` reads one complete
 direction or null. With `compact: true`, `before` returns just the decision
 page. A successful brief write emits `openchamber:lead-brief-changed` for that
 session independently of statistics.

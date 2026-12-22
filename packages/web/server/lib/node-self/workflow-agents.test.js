@@ -2,16 +2,19 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ClientError } from '@opencode/client';
+import { isActionDenied } from '../opencode/permission-rules.js';
+import { createOpenChamberControlService } from '../openchamber-control/service.js';
 import express from 'express';
 import request from 'supertest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createWorkflowAgentSessions } from '../workflows/agent-session.js';
-import { POOL_REPORT, createFakeOpenCode } from '../workflows/agent-session.test-support.js';
+import { createFakeOpenCode } from '../workflows/agent-session.test-support.js';
 import { createWorkflowAgentRouter, MACHINE_AGENT_PATH, machineAgentRequestSchema } from '../workflows/machine-agents.js';
 import { createWorkflowRuntime } from '../workflows/runtime.js';
 import { createWorkflowRunStore } from '../workflows/store.js';
 import { createDispatchOutboxStore } from './outbox.js';
+import { createPoolMailbox } from '../pools/mailbox.js';
 import { createSlotReservations } from './slots.js';
 import { createNodeWorkflowAgents, registerNodeWorkflowAgents, turnEntryId } from './workflow-agents.js';
 
@@ -82,6 +85,104 @@ const setup = async ({ dataDir, reserveSlot, schemaEnabled = async () => true, r
 const startRequest = machineAgentRequestSchema.parse({ action: 'workflow-agent.start', input: { runId: 'wf_run0000000001', agentKey: 'key1', requestId: 'request1', directory: '/home/u/project', title: 'Check', text: 'go', schema: { type: 'object' }, requireSlot: true } });
 
 describe('workflow agents run for a hub', () => {
+  it.each([false, true])('keeps a standby reply read-only with Squad tools, remote=%s', async remote => {
+    const opencode = createFakeOpenCode();
+    let pluginReads = 0;
+    const realSessions = createWorkflowAgentSessions({ ...opencode.options, pollMs: 5, fetchImpl: async (url, init) => {
+      const { pathname } = new URL(url);
+      if (pathname === '/api/plugin' && ++pluginReads === 1) return Response.json({ data: [] });
+      if (pathname === '/api/agent' && pluginReads < 2) return Response.json({ data: [] });
+      return opencode.options.fetchImpl(url, init);
+    } });
+    const { agents, wrote } = await setup({ realSessions });
+    const input = { ...startRequest.input, schema: undefined, runId: 'pool_1', readOnly: true, allowTools: ['edit', 'shell'] };
+    try {
+      const running = remote ? agents.execute({ action: 'workflow-agent.start', input }, HUB)
+        : realSessions.start({ ...input, parentSessionId: 'ses_owner', signal: new AbortController().signal, onSession() {} });
+      await vi.waitFor(() => expect(opencode.state.prompts).toBe(1));
+      opencode.reportTurn();
+      await running;
+      if (remote) await wrote.promise;
+      for (const action of ['edit', 'write', 'patch', 'shell', 'execute', 'subagent', 'question', 'openchamber_actions', 'openchamber_workflow']) {
+        expect(isActionDenied(opencode.state.permissions, action), action).toBe(true);
+      }
+      for (const action of ['read', 'grep', 'glob', 'openchamber', 'openchamber_report']) {
+        expect(isActionDenied(opencode.state.permissions, action), action).toBe(false);
+      }
+      const control = createOpenChamberControlService({ poolRuntime: { readCaller: async () => opencode.state } });
+      for (const action of ['actions.run', 'browser.capture', 'knowledge.save', 'session.create', 'workflow.run']) {
+        await expect(control.assertWorkerAction(action, { contextSessionId: 'ses_worker' })).rejects.toMatchObject({ statusCode: 403 });
+      }
+    } finally {
+      agents.close();
+      realSessions.stop();
+    }
+  });
+
+  it.each([false, true])('restores reporting only for the legacy squad worker, remote=%s', async remote => {
+    const opencode = createFakeOpenCode({ metadata: { openchamber: { kind: 'workflow-agent', poolId: 'pool_1' } } });
+    const deny = { action: '*', resource: '*', effect: 'deny' };
+    opencode.state.permissions = [deny];
+    opencode.endTurn('{"summary":"Legacy report"}');
+    const realSessions = createWorkflowAgentSessions({ ...opencode.options, pollMs: 5 });
+    const { agents, wrote } = await setup({ realSessions });
+    const input = { ...startRequest.input, schema: undefined, runId: 'pool_1', sessionId: 'ses_worker' };
+    try {
+      await expect(realSessions.followUp({ ...input, runId: 'pool_other', signal: new AbortController().signal })).rejects.toThrow('no longer belongs');
+      expect(opencode.state.permissions).toEqual([deny]);
+      const running = remote ? agents.execute({ action: 'workflow-agent.follow-up', input }, HUB)
+        : realSessions.followUp({ ...input, signal: new AbortController().signal });
+      await vi.waitFor(() => expect(opencode.state.prompts).toBe(1));
+      opencode.reportTurn();
+      await running;
+      if (remote) await wrote.promise;
+      expect(opencode.state.metadata.openchamber.poolFence).toBe(input.requestId);
+      expect(opencode.state.permissions[0]).toEqual(deny);
+      expect(isActionDenied(opencode.state.permissions, 'openchamber_report')).toBe(false);
+      expect(isActionDenied(opencode.state.permissions, 'subagent')).toBe(true);
+      expect(isActionDenied(opencode.state.permissions, 'edit')).toBe(true);
+    } finally {
+      agents.close();
+      realSessions.stop();
+    }
+  });
+
+  it.each([false, true])('rechecks capacity only for a missing prompt after losing the reply, accepted=%s', async accepted => {
+    const opencode = createFakeOpenCode();
+    const reservations = createSlotReservations();
+    let free = 1;
+    let calls = 0;
+    const realSessions = createWorkflowAgentSessions({ ...opencode.options, pollMs: 5, fetchImpl: async (url, init) => {
+      if (String(url).endsWith('/prompt')) {
+        calls++;
+        if (accepted || calls > 1) opencode.state.records.unshift({ id: JSON.parse(init.body).id, type: 'user' });
+        if (calls === 1) throw new Error('Lost reply');
+      }
+      return opencode.options.fetchImpl(url, init);
+    } });
+    const request = { ...startRequest, input: { ...startRequest.input, runId: 'pool_1', schema: undefined } };
+    const { agents, wrote } = await setup({ realSessions, reserveSlot: () => reservations.reserve(async () => ({ total: 1, free })) });
+    try {
+      await expect(agents.execute(request, HUB)).rejects.toThrow();
+      expect(reservations.outstanding(new Set())).toBe(0);
+      free = 0;
+      if (!accepted) {
+        await expect(agents.execute(request, HUB)).rejects.toMatchObject({ code: 'no_free_slot' });
+        expect(calls).toBe(1);
+        free = 1;
+      }
+      await agents.execute(request, HUB);
+      expect(calls).toBe(accepted ? 1 : 2);
+      expect(reservations.outstanding(new Set())).toBe(accepted ? 0 : 1);
+      opencode.reportTurn();
+      await wrote.promise;
+      expect(reservations.outstanding(new Set())).toBe(0);
+    } finally {
+      agents.close();
+      realSessions.stop();
+    }
+  });
+
   it('does not start another watcher when a session check finishes after node shutdown', async () => {
     const { agents, options, calls, written } = await setup();
     const probing = deferred();
@@ -172,8 +273,31 @@ describe('workflow agents run for a hub', () => {
     const reservations = createSlotReservations();
     const { agents, calls } = await setup({ reserveSlot: () => reservations.reserve(async () => ({ total: 1, free: 0 })) });
     await expect(agents.execute(startRequest, HUB)).rejects.toMatchObject({ code: 'no_free_slot', statusCode: 409 });
+    await expect(agents.execute({ action: 'workflow-agent.follow-up', input: {
+      ...startRequest.input, requestId: 'new', runId: 'pool_a', sessionId: 'ses_1',
+    } }, HUB)).rejects.toMatchObject({ code: 'no_free_slot', statusCode: 409 });
     expect(calls).toEqual([]);
     agents.close();
+  });
+
+  it('admits versioned read-only Squad work with a bound report channel and rejects a wrapped workflow', async () => {
+    const { options, calls, turnEnds, wrote } = await setup();
+    const app = express();
+    const poolMailbox = createPoolMailbox(async () => {}, async () => true);
+    const agents = registerNodeWorkflowAgents(app, { ...options, poolMailbox, hubOf: async () => HUB, agentsOff: async () => false });
+    const send = input => request(app).post(MACHINE_AGENT_PATH).send({ action: 'node.squad.v1', input });
+    try {
+      await send(startRequest).expect(400);
+      expect(calls).toHaveLength(0);
+      const input = { ...startRequest.input, runId: 'pool_example', schema: undefined, readOnly: true };
+      const response = await send({ action: 'workflow-agent.start', input }).expect(200);
+      expect(poolMailbox.active(response.body.sessionId)).toBe(true);
+      expect(calls[0][1]).toMatchObject({ runId: 'pool_example', readOnly: true });
+      turnEnds.resolve({ state: 'completed', text: '', errorMessage: '' });
+      await wrote.promise;
+    } finally {
+      agents.close();
+    }
   });
 
   it.each(['/nodes/a1b2c3d4e5f6/repo', '/spaces/isolated/repo'])('refuses a directory key in the HTTP body: %s', async (directory) => {
@@ -248,7 +372,8 @@ describe('workflow agents run for a hub', () => {
     expect(receipt).toEqual({ sessionId: [...sessions][0], afterIdleId: null });
     expect(sessions.size).toBe(1);
     expect(prompts.size).toBe(1);
-    expect(attemptedPromptIds.every((id) => typeof id === 'string' && id === attemptedPromptIds[0])).toBe(true);
+    expect(attemptedPromptIds[0]).toEqual(expect.any(String));
+    expect(new Set(attemptedPromptIds).size).toBe(1);
     restarted.agents.close();
     realSessions.stop();
   });
@@ -365,9 +490,16 @@ describe('workflow agents run for a hub', () => {
     await restarted.agents.execute({ action: 'workflow-agent.attach', input: { ...start.input, ...receipt } }, HUB);
     await opencode.turnHeld();
     expect(restarted.written).toEqual([]);
-    opencode.endTurn(POOL_REPORT);
+    opencode.state.jobs = [];
+    opencode.reportTurn();
     await restarted.wrote.promise;
-    expect(restarted.written).toMatchObject([{ text: POOL_REPORT, metadata: { state: 'completed', outcome: { usage: { usage: { cost: 0.5 } } } } }]);
+    expect(restarted.written).toMatchObject([{ text: 'Tests passed.', metadata: { state: 'completed', outcome: { idleId: 'idle_2', usage: { usage: { cost: 0.5 } } } } }]);
+    await vi.waitFor(async () => expect(await restarted.agents.execute({
+      action: 'workflow-agent.attach', input: { ...start.input, ...receipt },
+    }, HUB)).toEqual({ armed: false }));
+    await restarted.agents.execute({ action: 'workflow-agent.cancel-admission', input: start.input }, HUB);
+    expect(opencode.state.interrupts).toBe(0);
+    expect(restarted.written).toHaveLength(1);
     restarted.agents.close();
     realSessions.stop();
   });

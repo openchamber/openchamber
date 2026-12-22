@@ -114,6 +114,18 @@ const pinnedStore = () => createMetadataStub({
   ses_a: { openchamber: { project_context_pins: PINS } },
 });
 
+test('a Squad worker gets review ownership and no ordinary delegation or user prompts', async () => {
+  const instructionEntries = createEntriesStub();
+  const runtime = createRuntime({
+    ...createMetadataStub({ ses_worker: { openchamber: { kind: 'workflow-agent', poolId: 'pool_a' } } }),
+    instructionEntries, isSessionLinkingAvailable: () => true, isWorkflowAvailable: () => true, isPageRenderingAvailable: () => true,
+  });
+  await runtime.sync('ses_worker', DIRECTORY);
+  const text = [...instructionEntries.held.values()].join('\n');
+  expect(text).toContain('The owner arranges');
+  expect(text).not.toMatch(/session\.create|squad\.create|openchamber_workflow|openchamber_render/);
+});
+
 test('a machine session includes the selected hub copies on send and drops them on unpin', async () => {
   const instructionEntries = createEntriesStub();
   const runtime = createRuntime({ ...createMetadataStub(), instructionEntries });

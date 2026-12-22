@@ -2,6 +2,7 @@ import type { Item, Pool, Spent } from './contracts.js';
 import { blockers, heldResources, projection, type Held } from './queue.js';
 import { shown } from './names.js';
 import type { PoolPlan } from './store.js';
+import { delta } from './workers.js';
 
 export interface LiveUsage { tokens?: number | undefined; cost?: number | undefined; updatedAt?: number | undefined }
 export type UsageOf = (sessionId: string, nodeId: string | null) => LiveUsage | null;
@@ -11,20 +12,28 @@ const NOTHING: Spent = { tokens: 0, cost: 0, missing: false };
 function spending(task: Item, live: LiveUsage | null): Spent {
   const past = task.spent ?? { ...NOTHING, missing: Boolean(task.sessionId) };
   if (!task.attempt?.sessionId) return past;
-  return {
-    tokens: past.tokens + (live?.tokens ?? 0), cost: past.cost + (live?.cost ?? 0),
-    missing: past.missing || live?.tokens === undefined || live.cost === undefined,
-  };
+  const current = delta(task.attempt, live);
+  return { tokens: past.tokens + current.tokens, cost: past.cost + current.cost, missing: past.missing || current.missing };
 }
 
 function taskStatus(pool: Pool, item: Item, held: Held, usageOf: UsageOf, now: number) {
-  const { attempt, machine, ...task } = item;
+  const { attempt, machine } = item;
   const live = attempt?.sessionId ? usageOf(attempt.sessionId, attempt.placed?.nodeId ?? null) : null;
   const progress = Math.max(attempt?.progressAt ?? 0, live?.updatedAt ?? 0);
+  const update = attempt?.updates?.at(-1);
   return {
-    ...task, spent: spending(item, live),
-    sessionId: attempt ? attempt.sessionId : task.sessionId,
-    model: attempt?.profile.model ?? task.model,
+    key: item.key, title: item.title, role: item.role, state: item.state, attempts: item.attempts, accepted: item.accepted,
+    outcome: item.outcome, phaseIndex: item.phaseIndex, reworks: item.reworks, verifies: item.verifies,
+    escalated: item.escalated, requireAcceptance: item.requireAcceptance, replyTo: item.replyTo, replyAttempt: item.replyAttempt,
+    queuedAt: item.queuedAt, startedAt: item.startedAt, finishedAt: item.finishedAt,
+    dependsOn: item.dependsOn, resources: item.resources, dependencyConditions: item.dependencyConditions,
+    brief: item.brief.slice(0, 240), summary: item.summary?.slice(0, 240), acceptance: item.acceptance?.slice(0, 240),
+    question: item.question?.slice(0, 240),
+    truncated: [item.brief, item.summary, item.acceptance, item.question, update?.summary].some(s => s && s.length > 240) || undefined,
+    spent: spending(item, live), worker: attempt?.worker ?? item.history?.at(-1)?.worker ?? item.worker,
+    progress: update && { state: update.state, summary: update.summary.slice(0, 240) },
+    sessionId: attempt ? attempt.sessionId : item.sessionId,
+    model: attempt?.profile.model ?? item.model,
     machine: attempt ? attempt.placed?.name : machine?.name,
     claimedAt: attempt?.claimedAt,
     progressAt: progress || undefined,

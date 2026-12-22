@@ -25,7 +25,7 @@ export interface AgentPlacement {
   directory: string;
 }
 
-export type WorkflowTurnOutcome = DispatchOutcome & { answer?: { value: unknown } | undefined };
+export type WorkflowTurnOutcome = DispatchOutcome & { answer?: { value: unknown } | undefined; idleId?: string | undefined };
 
 export interface TurnUsage {
   model: string | null;

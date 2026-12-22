@@ -21,6 +21,7 @@ import { leadBriefEntry, leadGuidance } from '../session-lead/guidance.js';
 import { readLead } from '../session-lead/metadata.js';
 import { createKeyedSerializer } from '../fs/text-write.js';
 import { isActionDenied } from '../opencode/permission-rules.js';
+import { workerGuidance, workerLink } from '../pools/worker-policy.js';
 
 const pinCopies = z.array(z.object({ kind: z.enum(['note', 'plan']), id: z.string(), body: z.string(), title: z.string() }));
 const PINS_METADATA_KEY = 'project_context_pins';
@@ -451,7 +452,13 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
         extensions: await readExtensionInstructions(directory).catch(() => null) ?? undefined,
         lead: await readLeadContext(sessionId, session),
       });
-      if (toolHost === null) {
+      if (workerLink(session?.metadata)) {
+        for (const key of TOOL_ENTRY_KEYS) {
+          if (key !== KNOWLEDGE_ENTRY_KEYS.checkout && key !== KNOWLEDGE_ENTRY_KEYS.memory &&
+              key !== KNOWLEDGE_ENTRY_KEYS.memoryRules && key !== KNOWLEDGE_ENTRY_KEYS.actions) entries[key] = '';
+        }
+        entries[KNOWLEDGE_ENTRY_KEYS.guidance] = workerGuidance;
+      } else if (toolHost === null) {
         for (const key of TOOL_ENTRY_KEYS) delete entries[key];
       }
       const current = await instructionEntries.list?.(sessionId, directory).catch(() => undefined);

@@ -192,6 +192,19 @@ Squad uses the same agent sessions and machine admission protocol. Its
 Local squad workers inherit permissions from the owner but keep the squad's
 original checkout if the owner moves. Both local and machine workers carry
 `metadata.openchamber.poolId` so model failover respects the approved model.
+An assigned worker has a session allow rule for `openchamber_report` and a
+`poolFence` equal to its current request id. Reuse changes the fence before
+prompting and follows the new turn from the previous idle cursor. A completed
+turn carries its own `idleId` through the machine outbox so the hub can save
+the next cursor. An accepted final tool record only shortens the wait for a
+wake. The queue owns the durable report and commits its effects at idle.
+
+Squad workers use direct tools. Denying `execute` closes its separate API and
+agent calls. OpenCode applies its direct tool policy, so ordinary workers keep
+their permitted code, web, skill and MCP tools. A standby reply runs in a new
+read-only session with read, grep, glob, Squad actions and reporting. Reuse
+repairs older workers' permissions before a prompt. Only the owner arranges
+independent review when required by the repository.
 
 `agent(prompt, { target })` takes the target the agent tool's `session.create`
 takes, parsed by the same `parseWorkTarget` (`../nodes/delegation.ts`):
@@ -721,9 +734,9 @@ delivery-id header of a `generic` sender.
   with the pruned run's parent session so its live list updates.
 - An agent waits for its session's idle event and falls back to a poll when an
   event is missed, such as across a reconnect of the event hub. An unknown
-  status is never taken as the turn being over. A squad worker's turn without a
-  report also waits for its running background jobs (`../pools/DOCUMENTATION.md`).
-  A wait without a run id, such as a machine's attach, reads `poolId` from the
+  status is never taken as the turn being over. Every squad worker waits for
+  running background jobs (`../pools/DOCUMENTATION.md`), even after reporting.
+  A wait without a run id reads `poolId` from the
   session's metadata.
 - An agent whose parent session cannot be read does not start, so it never runs
   on permission rules looser than the parent's. Its allow rules are appended

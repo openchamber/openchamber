@@ -1,8 +1,14 @@
 # Machines (hub side)
 
-Squad knowledge requests in the workflow agent outbox are handled before
-turn completion. The hub checks the machine and active claim before serving
-facts. `workflow-agent.pool-reply` requires agent access like a new prompt.
+Squad requests in the workflow agent outbox are handled before turn
+completion. The hub checks the machine and active claim before serving
+them. `workflow-agent.pool-reply` and `workflow-agent.pool-notice` require
+agent access like a new prompt.
+
+Squad selection reads the current status before assigning work. A machine
+without `node.squad.v1` cannot count as a busy candidate: waiting for a
+slot there would never help. Saved placements and repeat prompts can
+outlive a version change, so admission checks the capability again.
 
 ## Ownership
 

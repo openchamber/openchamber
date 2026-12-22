@@ -1,6 +1,8 @@
 import { z } from 'zod';
 
 import type { OutboxEntry } from '../node-self/outbox.js';
+import { NODE_SQUAD_CAPABILITY } from '../node-self/status.js';
+import { failureCode } from './errors.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import type { AgentPlacement, DeliveredTurn } from '../workflows/contracts.js';
 import { MACHINE_AGENT_PATH, turnFieldsSchema } from '../workflows/machine-agents.js';
@@ -13,7 +15,7 @@ import type { NodeRecord } from './registry.js';
 import type { WorkflowAgentResults } from './result-delivery.js';
 
 const CALL_TIMEOUT_MS = 120_000;
-const NEW_WORK_ACTIONS: ReadonlySet<string> = new Set(['workflow-agent.start', 'workflow-agent.follow-up', 'workflow-agent.pool-reply']);
+const NEW_WORK_ACTIONS: ReadonlySet<string> = new Set(['workflow-agent.start', 'workflow-agent.follow-up', 'workflow-agent.pool-reply', 'workflow-agent.pool-notice']);
 
 let port: MachineAgentPort | null = null;
 
@@ -24,9 +26,10 @@ const deliveredTurnOf = (entry: OutboxEntry, nodeId: string): DeliveredTurn | nu
   if (entry.recipient.kind !== 'workflow-agent') return null;
   const fields = turnFieldsSchema.safeParse(entry.metadata.outcome);
   if (!fields.success) return null;
-  const { turn, requestId, errorMessage, answer, usage } = fields.data;
+  const { turn, requestId, idleId, errorMessage, answer, usage } = fields.data;
   const outcome: DeliveredTurn['outcome'] = { state: entry.metadata.state, text: entry.text, errorMessage };
   if (answer) outcome.answer = answer;
+  if (idleId) outcome.idleId = idleId;
   return { nodeId, requestId, runId: entry.recipient.runId, agentKey: entry.recipient.agentKey, turn, outcome, usage };
 };
 
@@ -79,22 +82,44 @@ export function createMachineAgentPort({ host, delegation, autoSources, localNam
     throw new OpenChamberControlError(`${node.name} does not have this project`, 400);
   };
 
+  const updateRequired = (node: NodeRecord) => new OpenChamberControlError(
+    `Update OpenChamber on ${node.name} before retrying this Squad task. This machine needs support for worker reports and permissions.`,
+    409, { code: 'squad_update_required' });
+  const requireSquad = async (node: NodeRecord) => {
+    const status = await autoSources.askStatus(node.id, 5000).catch(() => null);
+    if (!status) throw new OpenChamberControlError(`Could not check Squad support on ${node.name}. Reconnect the machine and retry.`, 503, { code: 'squad_status_unavailable' });
+    if (!status.capabilities.includes(NODE_SQUAD_CAPABILITY)) throw updateRequired(node);
+  };
+
   return {
-    candidates: async ({ target, directory, model }) => {
+    candidates: async ({ target, directory, model, squad }) => {
       if (host.isBlocked()) throw new OpenChamberControlError('The administrator turned off other machines', 403, { code: 'enterprise_mode' });
       if (target.kind === 'local') return [null];
-      if (target.kind === 'node') return [await placementOn(await delegation.resolveNodeForAgents(target.node), await identityOf(directory))];
+      if (target.kind === 'node') {
+        const node = await delegation.resolveNodeForAgents(target.node);
+        if (squad) await requireSquad(node);
+        return [await placementOn(node, await identityOf(directory))];
+      }
       const identity = await delegation.callerIdentity(directory).catch(() => null);
       const sources: AutoSources = { ...autoSources, nodes: host.known, liveOf: host.liveOf };
-      const query = { identity, model, localName: localName(), caller: 'agent' } as const;
+      const query = { identity, model, localName: localName(), caller: 'agent', requiredCapability: squad ? NODE_SQUAD_CAPABILITY : undefined } as const;
       const { candidates, passed } = await autoCandidates(sources, query);
       if (candidates.length === 0 && (await autoCandidates(withFreeSlots(sources), query)).candidates.length > 0) return [];
       if (candidates.length === 0) throw new OpenChamberControlError(`No machine can take this agent now. ${passedOverText(passed) || 'No machine is registered and this computer is left out of auto machine selection'}`, 503, { code: 'no_machine_free' });
       return Promise.all(candidates.map((candidate) => (candidate.kind === 'local' ? null : placementOn(candidate.node, identity ?? ''))));
     },
     call: async (nodeId, request) => {
-      if (NEW_WORK_ACTIONS.has(request.action)) await delegation.resolveNodeForAgents(nodeId);
-      return z.json().parse(await delegation.callJson(nodeId, { method: 'POST', path: MACHINE_AGENT_PATH, body: request, timeoutMs: CALL_TIMEOUT_MS }));
+      const node = NEW_WORK_ACTIONS.has(request.action) ? await delegation.resolveNodeForAgents(nodeId) : null;
+      const squad = node && (request.action === 'workflow-agent.start' || request.action === 'workflow-agent.follow-up')
+        && request.input.runId.startsWith('pool_');
+      if (squad) await requireSquad(node);
+      const body = squad ? { action: NODE_SQUAD_CAPABILITY, input: request } : request;
+      try {
+        return z.json().parse(await delegation.callJson(nodeId, { method: 'POST', path: MACHINE_AGENT_PATH, body, timeoutMs: CALL_TIMEOUT_MS }));
+      } catch (error) {
+        if (squad && failureCode(error) === 'invalid_request') throw updateRequired(node);
+        throw error;
+      }
     },
     drain,
   };

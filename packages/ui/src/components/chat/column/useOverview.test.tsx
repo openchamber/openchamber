@@ -65,7 +65,8 @@ beforeEach(() => {
     requests.push(controlRequestSchema.parse(JSON.parse(z.string().parse(init?.body))));
     return Response.json({
       sessionId: SESSION, stale: false, summary: '', summaryAt: null,
-      pools: [], evidence: [], decisions: [], nextBefore: null,
+      pools: [{ poolId: 'pool', revision: 2, goal: 'Release', state: 'done', total: 1, done: 1, running: 0, blocked: 0, closedAt: 123456 }],
+      evidence: [], decisions: [], nextBefore: null,
       refresh: { running: false, needed: true, nextAllowedAt: null, error: null },
       strategy: { enabled: false, running: false, error: null, lastReviewAt: null },
     });
@@ -104,6 +105,11 @@ afterEach(async () => {
     else Reflect.deleteProperty(globalThis, name);
   }
   jest.useRealTimers();
+});
+
+test('preserves permanent closure separately from a completed queue', async () => {
+  await render('en');
+  expect(state?.data?.pools[0]).toMatchObject({ state: 'done', closedAt: 123456 });
 });
 
 test('useOverview sends the active locale on reads, refreshes and strategy updates and re-reads after a locale change', async () => {

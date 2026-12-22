@@ -5,6 +5,8 @@ import { writePrivateFileAtomic } from '../opencode/atomic-write.js';
 import { z } from 'zod';
 import { assignmentSchema } from '../dispatch-results/assignment.js';
 import { waitNoteSchema } from '../dispatch-results/report.js';
+import { areRemoteMachineFilesBlocked } from '../enterprise-mode.js';
+import { isRecord } from '../shared/object-guards.js';
 
 const OUTBOX_FILE_NAME = 'dispatch-outbox.json';
 export const DISPATCH_OUTBOX_HINT = 'openchamber:dispatch.outbox';
@@ -105,21 +107,36 @@ export function createDispatchOutboxStore({ dataDir, onWrite = () => undefined, 
     return false;
   });
 
+  function stripCapture(entry: OutboxEntry) {
+    const outcome = entry.metadata.outcome;
+    if (!isRecord(outcome) || outcome.kind !== 'pool-request' || !('captured' in outcome)) return;
+    delete outcome.captured;
+    if (isRecord(outcome.input)) outcome.input.artifacts = null;
+  }
+
   return {
     write: (entry) => oneAtATime(async () => {
       const entries = await read();
       if (entries.some((existing) => existing.id === entry.id)) return;
-      await save(pruned([...entries, outboxEntrySchema.parse(entry)]));
+      const parsed = outboxEntrySchema.parse(entry);
+      if (Buffer.byteLength(JSON.stringify(parsed)) + 1 > PAGE_MAX_BYTES) throw new Error('This report is too large for the machine outbox. Send less evidence per report.');
+      await save(pruned([...entries, parsed]));
       onWrite(entry.hub);
     }),
-    list: (hub) => oneAtATime(async () => (await read()).filter((entry) => entry.hub === hub && !entry.acked)),
+    list: (hub) => oneAtATime(async () => {
+      const entries = (await read()).filter((entry) => entry.hub === hub && !entry.acked);
+      if (areRemoteMachineFilesBlocked()) entries.forEach(stripCapture);
+      return entries;
+    }),
     page: (hub, after) => oneAtATime(async () => {
       const stored = await read();
       const start = after === null ? 0 : stored.findIndex((entry) => entry.hub === hub && entry.id === after) + 1;
       const entries: OutboxEntry[] = [];
+      const strip = areRemoteMachineFilesBlocked();
       let bytes = 0;
       for (const entry of stored.slice(start)) {
         if (entry.hub !== hub || entry.acked) continue;
+        if (strip) stripCapture(entry);
         const size = Buffer.byteLength(JSON.stringify(entry)) + 1;
         if (entries.length >= PAGE_MAX_ENTRIES || bytes + size > PAGE_MAX_BYTES) return { entries, next: entries.at(-1)?.id ?? null };
         entries.push(entry);
@@ -134,6 +151,7 @@ export function createDispatchOutboxStore({ dataDir, onWrite = () => undefined, 
       const next = entries.map((entry) => {
         if (entry.hub !== hub || entry.acked || !wanted.has(entry.id)) return entry;
         acknowledged += 1;
+        stripCapture(entry);
         return { ...entry, acked: true, ackedAt: new Date(now()).toISOString() };
       });
       if (acknowledged > 0) await save(pruned(next));

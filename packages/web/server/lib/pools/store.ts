@@ -1,8 +1,10 @@
 import { hasOrchestrator, openOrchestrator } from '../orchestrator/database.js';
 import { z } from 'zod';
 import type { SqliteConnection } from '../message-search/sqlite.js';
-import { itemSchema, poolSchema, poolState, type Pool } from './contracts.js';
-import { eligibleTasks, projection } from './queue.js';
+import { intervalSchema, itemSchema, outcome, poolMessages, poolSchema, poolState, type Item, type Pool, type Report } from './contracts.js';
+import { dependenciesFor, dependencyMet, eligibleTasks, projection, resourcesFor } from './queue.js';
+import { hasMessages, publicMessage } from './messaging.js';
+import { readArtifact, saveArtifacts } from './artifacts.js';
 import { latest, page, publish } from './knowledge.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { isString } from '../shared/guards.js';
@@ -10,11 +12,18 @@ import { isString } from '../shared/guards.js';
 const row = z.object({ body: z.string() });
 const summary = z.object({
   poolId: z.string(), goal: z.string(), state: poolState, revision: z.number(),
+  closedAt: z.number().optional(),
+  title: z.string().optional(), summary: z.string().optional(), outcome: outcome.optional(), accepted: z.number().optional(),
+  followUps: z.array(itemSchema.pick({ key: true, title: true, followUp: true }).required({ followUp: true })).optional(),
   total: z.number(), done: z.number(), running: z.number(), blocked: z.number(),
   questions: z.array(z.object({ key: z.string(), question: z.string() })),
 });
 function decode(body: string) {
-  return poolSchema.parse(JSON.parse(body));
+  const pool = poolSchema.parse(JSON.parse(body));
+  if (!pool.explicitVerification) {
+    for (const task of pool.tasks) if (task.role === 'verify') task.legacyVerify = true;
+  }
+  return pool;
 }
 
 const planSchema = z.object({
@@ -27,32 +36,79 @@ const planSchema = z.object({
 export type PoolPlan = z.infer<typeof planSchema> & { id: string };
 function planFor(pool: Pool) {
   return {
-    pid: pool.pid, stopping: pool.state === 'stopping', delivery: pool.outbox.length > 0,
+    pid: pool.pid, stopping: pool.state === 'stopping', delivery: pool.outbox.length > 0 || hasMessages(pool),
     ready: !eligibleTasks(pool, new Map()).next().done,
-    workers: pool.tasks.flatMap(({ key, attempt, resources }) => attempt ? [{
-      key, fence: attempt.fence, admitted: attempt.admitted, sessionId: attempt.sessionId, machine: attempt.placed, resources,
+    workers: pool.tasks.flatMap(item => item.attempt ? [{
+      key: item.key, fence: item.attempt.fence, admitted: item.attempt.admitted, sessionId: item.attempt.sessionId,
+      machine: item.attempt.placed, resources: resourcesFor(item),
     }] : []),
   };
 }
-function queueFor({ tasks }: Pool) {
-  const completed = new Set(tasks.filter(task => task.state === 'done').map(task => task.key));
-  return tasks.map(task => {
-    const { attempt, key, state, role, brief, question } = task;
+function taskFields(task: Item) {
+  const { title, accepted, dependsOn, verifies, followUp, spent, attempt, history, reworks, reason } = task;
+  const intervals = history?.map(entry => intervalSchema.parse(entry)) ?? [];
+  if (attempt) {
+    intervals.push({
+      attempt: task.attempts, startedAt: attempt.claimedAt, worker: attempt.worker, model: attempt.profile.model,
+      phase: task.phases?.[task.phaseIndex ?? 0]?.name, sessionId: attempt.sessionId,
+      machine: attempt.placed?.name, machineId: attempt.placed?.nodeId,
+    });
+  }
+  const report = attempt ? attempt.report : task;
+  const worker = attempt ? attempt.worker : history?.at(-1)?.worker ?? task.worker;
+  return { title, accepted, dependsOn, verifies, followUp, spent, worker, reworks, reason,
+    dependencyConditions: task.dependencyConditions, escalated: task.escalated,
+    outcome: report?.outcome, summary: report?.summary, intervals: intervals.length ? intervals : undefined };
+}
+function queueFor(pool: Pool) {
+  return pool.tasks.map(task => {
+    const { attempt, key, state, role, brief, question, startedAt, finishedAt, attempts } = task;
     const machine = attempt ? attempt.placed : task.machine;
-    const worker = attempt ? attempt.sessionId : task.machine === undefined ? undefined : task.sessionId;
-    return { key, state, role, brief: brief.slice(0, 240), question: question?.slice(0, 240),
-      waiting: state === 'queued' ? task.dependsOn.filter(id => !completed.has(id)).slice(0, 3) : [],
+    const sessionId = attempt ? attempt.sessionId : task.machine === undefined ? undefined : task.sessionId;
+    const fields = taskFields(task);
+    const dependencies = dependenciesFor(pool, task);
+    return { ...fields, key, state, role, startedAt, finishedAt, attempts, dependencies,
+      brief: brief.slice(0, 240), question: question?.slice(0, 240), summary: fields.summary?.slice(0, 240),
+      waiting: state === 'queued' ? dependencies.filter(id => !dependencyMet(pool, task, id)).slice(0, 3) : [],
       model: attempt ? attempt.profile.model : task.model,
-      sessionId: worker, machine: machine?.name, machineId: machine?.nodeId };
+      sessionId, machine: machine?.name, machineId: machine?.nodeId };
   });
 }
-const queueSchema = z.array(itemSchema.pick({ key: true, state: true, role: true, sessionId: true, model: true }).extend({
+const queueSchema = z.array(itemSchema.pick({
+  key: true, state: true, role: true, sessionId: true, model: true, title: true, worker: true, outcome: true,
+  accepted: true, dependsOn: true, verifies: true, followUp: true, spent: true,
+  dependencyConditions: true, escalated: true,
+  reworks: true, reason: true, startedAt: true, finishedAt: true, attempts: true,
+}).extend({
+  dependencies: z.array(z.string()), intervals: z.array(intervalSchema).optional(), summary: z.string().optional(),
   brief: z.string(), question: z.string().optional(), waiting: z.array(z.string()),
   machine: z.string().optional(), machineId: z.string().optional(),
 }));
+const scheduleVersion = 4;
+const scheduleJoin = `LEFT JOIN pool_schedule s ON s.id=p.id AND s.revision=json_extract(p.summary,'$.revision')
+  AND json_extract(s.plan,'$.version')=${scheduleVersion}`;
 function indexPool(db: SqliteConnection, pool: Pool) {
   db.run('INSERT OR REPLACE INTO pool_schedule(id,revision,plan,queue) VALUES(?,?,?,?)',
-    [pool.poolId, pool.revision, JSON.stringify(planFor(pool)), JSON.stringify(queueFor(pool))]);
+    [pool.poolId, pool.revision, JSON.stringify({ version: scheduleVersion, ...planFor(pool) }), JSON.stringify(queueFor(pool))]);
+}
+
+function publicReport({ state, summary, evidence, outcome, findings, artifacts, waitingFor, waitingOn, minutes, waitOver }: Report) {
+  return { state, summary, evidence, outcome, findings, artifacts, waitingFor, waitingOn, minutes, waitOver };
+}
+
+function taskDetails(task: Item) {
+  const report = task.attempt ? task.attempt.report : task;
+  return {
+    ...taskFields(task),
+    key: task.key, brief: task.brief, acceptance: task.acceptance, resources: task.resources, phases: task.phases,
+    question: task.question, answer: task.answer, decisions: task.decisions,
+    evidence: report?.evidence, findings: report?.findings, artifacts: report?.artifacts,
+    updates: task.attempt?.updates?.map(publicReport),
+    history: task.history?.map(entry => ({
+      ...intervalSchema.parse(entry), updates: entry.updates?.map(publicReport),
+      report: entry.report && publicReport(entry.report),
+    })),
+  };
 }
 
 export function createPoolStore(dataDir: string) {
@@ -68,8 +124,7 @@ export function createPoolStore(dataDir: string) {
   };
   function plans(poolId?: string) {
     if (!exists()) return [];
-    const sql = `SELECT p.id,s.plan FROM pools p LEFT JOIN pool_schedule s ON s.id=p.id
-      AND s.revision=json_extract(p.summary,'$.revision') WHERE `;
+    const sql = `SELECT p.id,s.plan FROM pools p ${scheduleJoin} WHERE `;
     const rows = poolId ? open().all(sql + 'p.id=?', [poolId]) : open().all(sql + 'p.active=1 ORDER BY p.rowid');
     return rows.flatMap(({ id, plan }) => {
       const key = z.string().parse(id);
@@ -78,11 +133,19 @@ export function createPoolStore(dataDir: string) {
       return pool ? [{ id: key, ...planFor(pool) }] : [];
     });
   }
-  function details(sessionId: string, poolId: string, key?: string, selectedKey?: string) {
+  function details(sessionId: string, poolId: string, key?: string, selectedKey?: string, artifactId?: string, messages?: boolean) {
+    if (messages) {
+      const result = open().get(`SELECT json_extract(body,'$.revision') AS revision, json_extract(body,'$.messages') AS messages
+        FROM pools WHERE owner=? AND id=?`, [sessionId, poolId]);
+      if (!result) throw new OpenChamberControlError('Squad not found for this lead', 404);
+      const entries = poolMessages.parse(JSON.parse(z.string().parse(result.messages ?? '[]')));
+      return { sessionId, poolId, revision: z.number().parse(result.revision), messages: entries.map(publicMessage) };
+    }
+    if (key && artifactId) return readArtifact(open(), sessionId, poolId, key, artifactId);
     const read = () => open().get(`SELECT s.revision, CASE WHEN ? IS NULL THEN s.queue END AS queue,
       CASE WHEN ? IS NOT NULL THEN (SELECT json_extract(p.body,'$.tasks['||j.key||']')
         FROM json_each(s.queue) j WHERE json_extract(j.value,'$.key')=? LIMIT 1) END AS task
-      FROM pools p LEFT JOIN pool_schedule s ON s.id=p.id AND s.revision=json_extract(p.summary,'$.revision')
+      FROM pools p ${scheduleJoin}
       WHERE p.owner=? AND p.id=?`, [key ?? null, key ?? selectedKey ?? null, key ?? selectedKey ?? null, sessionId, poolId]);
     let found = read();
     if (found?.revision === null) found = open().transaction(() => {
@@ -93,11 +156,7 @@ export function createPoolStore(dataDir: string) {
     if (!found) throw new OpenChamberControlError('Squad not found for this lead', 404);
     const revision = z.number().parse(found.revision);
     const task = isString(found.task) ? itemSchema.parse(JSON.parse(found.task)) : undefined;
-    const details = task && {
-      sessionId, poolId, revision, key: task.key, brief: task.brief, acceptance: task.acceptance,
-      dependsOn: task.dependsOn, resources: task.resources, question: task.question, answer: task.answer,
-      summary: task.attempt ? undefined : task.summary, evidence: task.attempt ? undefined : task.evidence,
-    };
+    const details = task && { sessionId, poolId, revision, ...taskDetails(task) };
     if (!key) return { sessionId, poolId, revision, tasks: queueSchema.parse(JSON.parse(z.string().parse(found.queue))), details };
     if (!details) throw new OpenChamberControlError('Squad task not found', 404);
     return details;
@@ -108,6 +167,7 @@ export function createPoolStore(dataDir: string) {
       pool.revision++;
       if (pool.knowledge.length) {
         publish(db, pool.poolId, pool.knowledge);
+        pool.knowledgeNewest = latest(db, pool.poolId).newest;
         pool.knowledge = [];
       }
       const validated = poolSchema.parse(pool);
@@ -119,6 +179,8 @@ export function createPoolStore(dataDir: string) {
     }));
   }
   return { active, owned, get, transaction, details, plans,
+    saveArtifacts: (poolId: string, key: string, inputs: Parameters<typeof saveArtifacts>[3], captured: Parameters<typeof saveArtifacts>[4]) =>
+      saveArtifacts(open(), poolId, key, inputs, captured),
     latest: (id: string) => latest(open(), id),
     page: (id: string, input: Parameters<typeof page>[2]) => page(open(), id, input),
     exists, close() { connection?.close(); connection = undefined; } };

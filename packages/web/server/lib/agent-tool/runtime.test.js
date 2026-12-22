@@ -10,6 +10,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createAgentToolRuntime, managedPermissionRules } from './runtime.js';
 import { createOpenChamberControlService } from '../openchamber-control/service.js';
+import { createPoolServer } from '../pools/server.js';
+import { isActionDenied } from '../opencode/permission-rules.js';
+import { createWorkflowAgentSessions } from '../workflows/agent-session.js';
+import { createFakeOpenCode } from '../workflows/agent-session.test-support.js';
+import { attachMachineAgentPort } from '../nodes/workflow-agents.js';
+import { createNodeWorkflowAgents } from '../node-self/workflow-agents.js';
+import { createDispatchOutboxStore } from '../node-self/outbox.js';
+import { machineAgentRequestSchema } from '../workflows/machine-agents.js';
 import { createProjectContextRuntime } from '../project-context/runtime.js';
 import { createProjectIdFromPath } from '../projects/project-id.js';
 import { AGENT_TOOL_ACTION_TITLES, OPENCHAMBER_AGENT_TOOL_ACTION_DEFINITIONS, OPENCHAMBER_CONTROL_ACTION_DEFINITIONS } from '../openchamber-control/actions.js';
@@ -624,7 +632,7 @@ describe('managed agent tool runtime', () => {
     expect(report.options).toEqual({ codemode: false });
     const parameters = report.input.properties.parameters.properties;
     expect(Object.keys(parameters)).toEqual(['state', 'summary', 'waitingFor', 'waitingOn', 'minutes', 'question', 'waitOver']);
-    expect(parameters.state.enum).toEqual(['done', 'waiting', 'needs-decision', 'failed']);
+    expect(parameters.state.enum).toContain('progress');
     expect(managedPermissionRules({ includeControl: true, includeWorkflow: true })).toEqual([
       { action: 'openchamber_workflow_answer', resource: '*', effect: 'deny' },
       { action: 'openchamber_report', resource: '*', effect: 'deny' },
@@ -634,9 +642,21 @@ describe('managed agent tool runtime', () => {
     // A subagent inherits the allow rule from its parent but reports to that
     // parent, so the plugin takes the tool out of its requests.
     const allow = [{ action: 'openchamber_report', resource: '*', effect: 'allow' }];
-    const sessions = { ses_child: { permissions: allow }, ses_sub: { data: { parentID: 'ses_child', permissions: allow } } };
+    const sessions = {
+      ses_child: { permissions: allow }, ses_sub: { data: { parentID: 'ses_child', permissions: allow } },
+      ses_worker: { permissions: allow, metadata: { openchamber: { kind: 'workflow-agent', poolId: 'pool_a', poolFence: 'claim1' } } },
+    };
     const hooks = {};
-    await loadTools(dataDir, 'report-tool-gate', hooks, [], [], { session: { get: async ({ sessionID }) => sessions[sessionID] } });
+    const before = [];
+    await loadTools(dataDir, 'report-tool-gate', hooks, [], [], {
+      session: { get: async ({ sessionID }) => sessions[sessionID] },
+      tool: { hook: async (name, callback) => { if (name === 'execute.before') before.push(callback); } },
+    });
+    for (const sessionID of ['ses_child', 'ses_worker']) {
+      const event = { sessionID, tool: 'opencode_worktree_remove', input: { directory: '/fixture', force: true } };
+      for (const check of before) await check(event);
+      expect(event.input).toEqual(sessionID === 'ses_worker' ? {} : { directory: '/fixture', force: true });
+    }
     const sees = async (hook, sessionID) => {
       const draft = { sessionID, agent: 'build', messages: [], tools: { openchamber: {}, openchamber_report: {} } };
       await hooks[hook](draft);
@@ -644,10 +664,143 @@ describe('managed agent tool runtime', () => {
     };
     for (const hook of ['context', 'compaction', 'generate']) {
       expect([await sees(hook, 'ses_child'), await sees(hook, 'ses_sub')]).toEqual([true, false]);
+      const schema = async (sessionID) => {
+        const draft = { sessionID, messages: [], tools: { openchamber_report: report } };
+        await hooks[hook](draft);
+        return draft.tools.openchamber_report.input.properties.parameters.properties;
+      };
+      const worker = await schema('ses_worker');
+      expect(worker.state.enum).toContain('progress');
+      expect(worker.tasks.items.properties.followUp.properties.findingId.type).toBe('string');
+      expect(worker.artifacts.items.properties.kind.enum).toContain('screenshot');
+      expect((await schema('ses_child')).state.enum).toEqual(['done', 'waiting', 'needs-decision', 'failed']);
     }
 
     await prepareManagedEnv(runtime, { includeControl: false, includeWeb: true });
     expect((await loadTools(dataDir, 'report-tool-off')).openchamber_report).toBeUndefined();
+  });
+
+  it.each([false, true])('delivers squad reports once and reuses the worker across tasks, remote=%s', async (remote) => {
+    const opencode = createFakeOpenCode();
+    const local = createWorkflowAgentSessions({ ...opencode.options, pollMs: 5 });
+    const session = { get: async ({ sessionID }) => ({
+      id: sessionID, location: { directory: '/repo' }, metadata: sessionID === 'ses_worker' ? opencode.state.metadata : {},
+      permissions: sessionID === 'ses_worker' ? opencode.state.permissions : [],
+    }) };
+    const client = () => ({ session });
+    const { runtime, dataDir } = await createRuntime({ executeAction: (...args) => control.execute(...args) });
+    const makeServer = (dir) => createPoolServer(dir, local, { shutdown() {} }, client, async () => ({}), () => {});
+    const hub = makeServer(dataDir);
+    const node = makeServer(path.join(dataDir, 'node'));
+    const control = createOpenChamberControlService({
+      poolRuntime: remote ? node : hub, createClient: client, ...opencode.options,
+    });
+    const machine = { id: 'abcdabcdabcd', agents: true, name: 'test' };
+    const caller = { hub: 'hub', hubLabel: 'owner' };
+    const deliver = async () => {
+      for (const entry of await outbox.list(caller.hub)) {
+        await hub.receive(entry, machine);
+        await outbox.ack(caller.hub, [entry.id]);
+      }
+    };
+    const outbox = createDispatchOutboxStore({ dataDir, onWrite: () => void deliver() });
+    const agents = createNodeWorkflowAgents({
+      dataDir, sessions: local, poolMailbox: node.mailbox, outbox: () => outbox,
+      reserveSlot: async () => ({ bind() {}, release() {} }),
+    });
+    if (remote) attachMachineAgentPort({
+      candidates: async () => [{ nodeId: machine.id, name: machine.name, directory: `/nodes/${machine.id}/repo` }],
+      call: async (_, request) => agents.execute(machineAgentRequestSchema.parse(request), caller),
+      drain() {},
+    });
+    const env = await prepareManagedEnv(runtime, { includeControl: true });
+    const hooks = {};
+    const tools = await loadTools(dataDir, 'squad-worker', hooks, [], [], { session });
+    const app = express();
+    runtime.registerRoutes(app, express);
+    const listener = await new Promise(resolve => {
+      const server = app.listen(0, '127.0.0.1', () => resolve(server));
+    });
+    vi.stubEnv('OPENCHAMBER_AGENT_TOOL_URL', `http://127.0.0.1:${listener.address().port}/api/openchamber/agent-tool`);
+    vi.stubEnv('OPENCHAMBER_AGENT_TOOL_TOKEN', env.OPENCHAMBER_AGENT_TOOL_TOKEN);
+    const send = async (id, parameters) => JSON.parse((await tools.openchamber_report.execute({ parameters }, {
+      id, messageID: 'msg_worker', sessionID: 'ses_worker', progress: async () => {},
+    })).content);
+    const verifyWorker = async squadId => {
+      const call = async (action, parameters) => JSON.parse((await tools.openchamber.execute({ action, parameters }, {
+        id: action, messageID: 'msg_worker', sessionID: 'ses_worker', progress: async () => {},
+      })).content);
+      for (const action of ['session.create', 'session.send', 'session.fork', 'lead.team', 'squad.create']) {
+        expect((await call(action, {})).error.message).toContain('Squad worker');
+      }
+      expect(await call('squad.status', { squadId })).toMatchObject({ ok: true });
+      for (const action of ['session.create', 'workflow.run', 'render.page', 'schedule.create', 'secret.request']) {
+        await expect(control.execute(action, {}, undefined, { contextSessionId: 'ses_worker' })).rejects.toMatchObject({ statusCode: 403 });
+      }
+      const spoof = await runtime.execute({ tool: 'openchamber', sessionID: 'ses_worker', contextSessionId: 'ses_owner', input: { action: 'session.create' } });
+      expect(spoof.error.message).toContain('Squad worker');
+      for (const action of ['question', 'subagent', 'execute', 'opencode_session_create', 'opencode_session_prompt', 'opencode_session_interrupt', 'opencode_session_move', 'opencode_worktree_create']) {
+        expect(isActionDenied(opencode.state.permissions, action), action).toBe(true);
+      }
+      for (const action of ['shell', 'edit', 'read', 'webfetch', 'websearch', 'skill', 'linear_search', 'openchamber_web', 'openchamber_actions']) {
+        expect(isActionDenied(opencode.state.permissions, action), action).toBe(false);
+      }
+      for (const action of ['browser.snapshot', 'actions.run', 'knowledge.list', 'terminal.read']) {
+        await control.assertWorkerAction(action, { contextSessionId: 'ses_worker' });
+      }
+      await expect(control.assertWorkerAction('knowledge.show', { contextSessionId: 'ses_worker' })).rejects.toMatchObject({ statusCode: 403 });
+      await control.assertWorkerAction('session.create', { contextSessionId: 'ses_owner' });
+      const draft = { sessionID: 'ses_worker', messages: [], tools: Object.fromEntries(Object.entries(tools)
+        .filter(([name]) => !isActionDenied(opencode.state.permissions, name))) };
+      draft.tools.opencode_worktree_remove = {};
+      await hooks.context(draft);
+      expect(draft.tools).not.toHaveProperty('opencode_worktree_remove');
+      expect(draft.tools.openchamber.input.properties.action.enum).toEqual(['squad.status', 'squad.result', 'squad.knowledge', 'squad.message', 'squad.messages']);
+      expect(draft.tools.openchamber_report.description).toContain('minutes');
+      expect(draft.tools.openchamber_report.input.properties.parameters.properties.minutes.maximum).toBe(1440);
+      expect(tools.openchamber.input.properties.action.enum).toContain('session.create');
+    };
+    try {
+      const model = 'fixture/model';
+      const { squadId } = await hub.executeAction('squad.create', { squad: {
+        goal: 'Check the fix', approvedModels: [model], roles: [{ name: 'execute', model, worker: 'tester',
+          target: remote ? { kind: 'node', node: machine.id } : { kind: 'local' } }],
+        tasks: [{ key: 'one', brief: 'Test' }],
+      } }, 'ses_owner');
+      const result = () => hub.executeAction('squad.result', { squadId }, 'ses_owner');
+      await vi.waitFor(() => expect(opencode.state.prompts).toBe(1));
+      const first = opencode.state.metadata.openchamber.poolFence;
+      await verifyWorker(squadId);
+      for (const extra of [{ knowledge: ['fact'] }, { tasks: [{ key: 'lost', brief: 'Lost' }] }, { question: 'Why?' }]) {
+        expect(await send('invalid', { state: 'progress', summary: 'Running', ...extra })).toMatchObject({ ok: false });
+      }
+      expect(await send('a', { state: 'progress', summary: 'Running' })).toMatchObject({ ok: true });
+      expect((await result()).tasks[0].progress.summary).toBe('Running');
+      const done = { state: 'done', summary: 'Passed', evidence: ['12 tests'], knowledge: ['No failures'],
+        tasks: [{ key: 'two', brief: 'Review' }], outcome: 'pass' };
+      for (let i = 0; i < 2; i++) expect(await send('b', done)).toMatchObject({ ok: true });
+      expect((await result()).tasks).toHaveLength(1);
+      opencode.reportTurn('The tests passed.');
+      await vi.waitFor(() => expect(opencode.state.prompts).toBe(2));
+      expect(opencode.state.metadata.openchamber.poolFence).not.toBe(first);
+      await verifyWorker(squadId);
+      expect(await runtime.execute({ tool: 'openchamber_report', poolFence: first, sessionID: 'ses_worker',
+        input: { action: 'report.send', ...done } })).toMatchObject({ ok: false });
+      expect(await send('c', { state: 'needs-decision', summary: 'Blocked', question: 'Which branch?' })).toMatchObject({ ok: true });
+      opencode.reportTurn('Which branch?', 'needs-decision');
+      await vi.waitFor(async () => expect((await result()).tasks).toMatchObject([
+        { key: 'one', state: 'done', summary: 'Passed', evidence: ['12 tests'] },
+        { key: 'two', state: 'blocked', question: 'Which branch?' },
+      ]));
+    } finally {
+      vi.unstubAllEnvs();
+      listener.close();
+      attachMachineAgentPort(null);
+      agents.close();
+      node.shutdown();
+      hub.shutdown();
+      local.stop();
+    }
   });
 
   it('lets only a subagent of a session another agent runs mark its turn as an interim note', async () => {

@@ -1,27 +1,36 @@
 import { z } from 'zod';
 import { parseJsonAnswer } from '../workflows/json-schema.js';
+import { artifactInputs, storedArtifacts } from './artifacts.js';
 
 const key = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,95}$/);
 const text = z.string().trim().min(1).max(8000);
 const model = z.string().max(256).regex(/^[^/#\s]+\/[^#\s]+(?:#[^#\s]+)?$/);
 const limit = z.number().int().min(1).max(8);
+const title = z.string().trim().min(1).max(160).optional();
+const worker = key.optional();
+const resources = z.array(key).max(32).default([]);
+const target = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('local') }), z.object({ kind: z.literal('auto') }),
+  z.object({ kind: z.literal('node'), node: text }),
+]).optional();
 const role = z.strictObject({
-  name: key, model, instructions: text.optional(), limit: limit.optional(),
-  target: z.discriminatedUnion('kind', [
-    z.object({ kind: z.literal('local') }), z.object({ kind: z.literal('auto') }),
-    z.object({ kind: z.literal('node'), node: text }),
-  ]).optional(),
+  name: key, model, worker, target, instructions: text.optional(), limit: limit.optional(),
 });
 const task = z.strictObject({
   key, brief: text, role: key.default('execute'), dependsOn: z.array(key).max(200).default([]),
-  resources: z.array(key).max(32).default([]), acceptance: text.optional(),
+  dependencyConditions: z.record(key, z.enum(['result', 'pass', 'accepted'])).optional(),
+  title, worker, resources, acceptance: text.optional(), requireAcceptance: z.boolean().optional(),
+  phases: z.array(z.strictObject({ name: key, brief: text, resources })).min(1).max(16).optional(),
+  verifies: key.optional(), maxRework: z.number().int().min(0).max(8).optional(),
+  followUp: z.strictObject({ squadId: key, key, attempt: z.number().int().positive(), findingId: key }).optional(),
 });
+export const taskDefinition = task.strip();
 const tasks = z.array(task).max(200);
 const facts = z.array(text).max(32);
 const roles = z.array(role).max(32);
 export const poolState = z.enum(['running', 'paused', 'stopping', 'stopped', 'done']);
 const config = z.strictObject({
-  approvedModels: z.array(model).min(1).max(32), roles, limit,
+  approvedModels: z.array(model).min(1).max(32), roles, limit, title,
 });
 export const createInput = config.extend({
   goal: text, roles: roles.default([]), limit: limit.default(2), tasks: tasks.default([]),
@@ -38,10 +47,33 @@ export const publication = z.object({
   source: key, text, sessionId: z.string().optional(), attempt: z.number().int().positive().optional(),
 });
 export const answerInput = z.strictObject({ key, answer: text });
+export const decisionInput = z.strictObject({ key, reason: text });
+export const resolutionInput = decisionInput.extend({ decision: z.enum(['retry', 'cancel']), attempt: z.number().int().positive() });
+export const outcome = z.enum(['pass', 'fail', 'partial', 'blocked', 'ready']);
+const findings = z.array(z.strictObject({ id: key, title: text.max(160), detail: text })).max(64)
+  .refine(list => new Set(list.map(f => f.id)).size === list.length, 'Give each finding a unique id');
 export const report = z.strictObject({
   summary: text, evidence: facts.default([]), knowledge: facts.default([]), tasks: tasks.default([]),
   question: text.optional(), target: key.optional(),
+  outcome: outcome.optional(), findings: findings.optional(),
+  state: z.enum(['progress', 'waiting', 'done', 'failed', 'needs-decision']).optional(),
+  waitingFor: text.optional(), waitingOn: z.array(text).max(64).optional(), minutes: z.number().int().positive().max(1440).optional(),
+  waitOver: z.boolean().optional(),
 });
+export const workerReport = report.extend({
+  artifacts: artifactInputs.optional(), knowledge: facts.optional(), tasks: tasks.optional(),
+}).superRefine((value, context) => {
+  if (value.state === 'progress' || value.state === 'waiting') {
+    const allowed = value.state === 'waiting' ? ['state', 'summary', 'evidence', 'minutes'] : ['state', 'summary', 'evidence'];
+    const extra = Object.keys(value).filter(field => !allowed.includes(field));
+    if (extra.length) context.addIssue({ code: 'custom', message: `A ${value.state} update accepts only ${allowed.join(', ')}. Remove ${extra.join(', ')}.` });
+  }
+  if (value.state === 'failed' && (value.outcome || value.findings || value.question || value.tasks?.length)) {
+    context.addIssue({ code: 'custom', message: 'Use failed for a technical failure with a summary and evidence. Report an audit verdict with state done.' });
+  }
+});
+const savedReport = report.extend({ artifacts: storedArtifacts.optional() });
+export type Report = z.infer<typeof savedReport>;
 export const readReport = (answer: string) => report.safeParse(parseJsonAnswer(answer)?.value);
 const time = z.number().optional();
 const usage = z.object({
@@ -50,28 +82,67 @@ const usage = z.object({
 const spent = z.object({ tokens: z.number(), cost: z.number(), missing: z.boolean() });
 const outcomeSchema = z.object({
   state: z.enum(['completed', 'error', 'cancelled']), text: z.string(), errorMessage: z.string(),
+  idleId: z.string().optional(),
+});
+const placed = z.object({ nodeId: z.string(), directory: z.string(), name: z.string() }).optional();
+const binding = z.object({
+  sessionId: z.string(), placed, model, idleId: z.string(), baseline: spent.optional(),
+  target,
+});
+export const intervalSchema = z.object({
+  attempt: z.number().int(), worker, model, startedAt: time, finishedAt: time, sessionId: z.string().optional(),
+  machine: z.string().optional(), machineId: z.string().optional(), phase: key.optional(), reason: text.optional(),
+  spent: spent.optional(), outcome: outcome.optional(),
 });
 const attempt = z.object({
   fence: key, profile: role, prompt: z.string(), sessionId: z.string().optional(),
-  placed: z.object({ nodeId: z.string(), directory: z.string(), name: z.string() }).optional(),
+  placed, worker, afterIdleId: z.string().optional(), baseline: spent.optional(),
+  report: savedReport.optional(), updates: z.array(savedReport).optional(),
+  reportRequired: z.boolean().optional(), reportIds: z.array(z.string()).optional(),
   admitted: z.boolean().default(false),
+  knowledgeAfter: z.number().int().nonnegative().optional(),
   delivered: z.object({ turn: z.string(), outcome: outcomeSchema, usage: usage.nullable().optional() }).optional(),
-  claimedAt: time, progressAt: time,
+  claimedAt: time, progressAt: time, waitUntil: time, stallAt: time,
 });
 export const itemSchema = task.extend({
+  messageDepth: z.number().int().positive().optional(),
+  replyTo: key.optional(), replyAttempt: z.number().int().positive().optional(),
   state: z.enum(['queued', 'running', 'blocked', 'done', 'cancelled']),
   attempt: attempt.optional(), question: text.optional(), answer: text.optional(),
   summary: text.optional(), evidence: facts.optional(), source: key.optional(),
   machine: z.object({ nodeId: z.string(), name: z.string() }).nullable().optional(),
   sessionId: z.string().optional(), model: model.optional(), attempts: z.number().int().default(0),
   queuedAt: time, startedAt: time, finishedAt: time, spent: spent.optional(),
+  accepted: z.boolean().optional(), outcome: outcome.optional(), findings: findings.optional(), artifacts: storedArtifacts.optional(),
+  linkedFinding: findings.element.optional(),
+  history: z.array(intervalSchema.extend({ report: savedReport.optional(), updates: z.array(savedReport).optional() })).optional(),
+  phaseIndex: z.number().int().nonnegative().optional(), reworks: z.number().int().nonnegative().optional(),
+  escalated: z.boolean().optional(), continueAfterQuestion: z.boolean().optional(), legacyVerify: z.boolean().optional(),
+  reason: text.optional(), decisions: z.array(z.object({ at: z.number(), by: z.string(), reason: text, attempt: z.number(), action: key })).optional(),
 });
+export const messageInput = z.strictObject({
+  to: z.union([z.strictObject({ agent: key }), z.strictObject({ task: key }),
+    z.strictObject({ role: key }), z.strictObject({ group: key }),
+    z.strictObject({ tasks: z.array(key).min(1).max(200) })]),
+  text: z.string().trim().min(1).max(4000),
+});
+export const poolMessage = messageInput.extend({
+  id: z.number().int().positive(), at: z.number(), from: key, recipients: z.array(key),
+  senderTask: key.optional(), senderAttempt: z.number().optional(), pending: z.array(key),
+  addressed: z.array(z.object({ key, attempt: z.number().int().nonnegative() })).optional(),
+  wakeDepth: z.number().int().nonnegative().optional(),
+});
+export const poolMessages = z.array(poolMessage).default([]);
 export const poolSchema = config.extend({
   version: z.literal(1), poolId: key, owner: z.string().min(1), directory: z.string().min(1), pid: z.number().int().optional(),
   goal: text, state: poolState,
+  closedAt: time, explicitVerification: z.literal(true).optional(),
+  bindings: z.array(binding.extend({ name: z.string() })).optional(),
   revision: z.number().int(), tasks: z.array(itemSchema).max(200),
   knowledge: z.array(publication),
-  outbox: z.array(z.object({ id: z.string(), kind: z.enum(['question', 'result']), key: key.optional(), text: z.string() })),
+  knowledgeNewest: z.number().int().nonnegative().optional(),
+  messages: poolMessages,
+  outbox: z.array(z.object({ id: z.string(), kind: z.enum(['question', 'result', 'stall']), key: key.optional(), text: z.string() })),
 });
 export type Pool = z.infer<typeof poolSchema>;
 export type Item = Pool['tasks'][number];

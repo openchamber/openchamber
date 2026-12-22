@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { useI18n, type Locale } from '@/lib/i18n';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { useLeadOverviewSync, useSelectedDirection } from '@/hooks/useLeadOverview';
+import { squadOutcomeSchema } from '@/hooks/usePoolDetails';
 import { retainSummary, summaryDeadline } from './leadPresentation';
 
 type Props = { sessionId: string; directory: string; digestAt?: number; sent: number; agents: boolean };
@@ -23,6 +24,11 @@ export type LeadStats = z.infer<typeof statsSchema>;
 const records = z.object({
   pools: z.array(z.object({
     poolId: z.string(), revision: z.number(), goal: z.string(), state: z.string(), total: z.number(), done: z.number(), running: z.number(), blocked: z.number(),
+    title: z.string().optional(), summary: z.string().optional(), accepted: z.number().optional(), outcome: squadOutcomeSchema.optional(), closedAt: z.number().optional(),
+    followUps: z.array(z.object({
+      key: z.string(), title: z.string().optional(),
+      followUp: z.object({ squadId: z.string(), key: z.string(), attempt: z.number(), findingId: z.string() }),
+    })).optional(),
   })),
   evidence: z.array(z.object({
     id: z.string(), source: z.enum(['session', 'quota', 'pool']), at: z.number(), text: z.string(), state: z.string(),
@@ -49,6 +55,7 @@ const directionSchema = records.extend({
 export type LeadDirection = z.infer<typeof directionSchema>;
 const compactDirection = directionSchema.omit({ evidence: true, decisions: true, pools: true, sessions: true }).extend({
   sessions: z.array(agentLink),
+  poolIds: z.array(z.string()).optional(),
 });
 export type DirectionPreview = z.infer<typeof compactDirection>;
 const historySchema = records.pick({ decisions: true }).extend({ nextBefore: z.number().nullable() });
