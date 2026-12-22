@@ -106,6 +106,13 @@ jobs:
           name: openchamber-offline-runtime-assets
           path: packages/mobile/android/app/src/main/assets/offline-runtime
 
+      - name: Preserve the gzip bundle through Android asset packaging
+        run: |
+          cd packages/mobile/android/app/src/main/assets/offline-runtime
+          mv openchamber-ubuntu-24.04.5-arm64.tar.gz openchamber-ubuntu-24.04.5-arm64.ocbundle
+          test -s openchamber-ubuntu-24.04.5-arm64.ocbundle
+          test -s runtime-manifest.properties
+
       - name: Run Android local runtime unit tests
         run: bun run --cwd packages/mobile android:test:unit
 

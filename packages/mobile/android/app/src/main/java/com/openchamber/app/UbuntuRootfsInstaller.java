@@ -25,7 +25,7 @@ final class UbuntuRootfsInstaller {
         "https://cdimages.ubuntu.com/ubuntu-base/releases/24.04/release/" + ARCHIVE_NAME;
     static final String SHA256 = "a91d5a93010193712d346d761372b7c9db6dfcf093893161c64ca107f05914f2";
     static final String READY_MARKER = ".openchamber-rootfs-ready";
-    static final String BUNDLED_ARCHIVE_ASSET = "offline-runtime/openchamber-ubuntu-24.04.5-arm64.tar.gz";
+    static final String BUNDLED_ARCHIVE_ASSET = "offline-runtime/openchamber-ubuntu-24.04.5-arm64.ocbundle";
     static final String BUNDLED_MANIFEST_ASSET = "offline-runtime/runtime-manifest.properties";
     static final String BUNDLED_ARCHIVE_NAME = "openchamber-ubuntu-24.04.5-arm64.tar.gz";
     static final int OFFLINE_RUNTIME_REVISION = 3;

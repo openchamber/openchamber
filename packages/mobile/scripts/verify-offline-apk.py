@@ -10,7 +10,7 @@ import zipfile
 from pathlib import Path
 
 MANIFEST_ENTRY = "assets/offline-runtime/runtime-manifest.properties"
-ARCHIVE_ENTRY = "assets/offline-runtime/openchamber-ubuntu-24.04.5-arm64.tar.gz"
+ARCHIVE_ENTRY = "assets/offline-runtime/openchamber-ubuntu-24.04.5-arm64.ocbundle"
 EXPECTED = {
     "schema_version": "1",
     "ubuntu_version": "24.04.5",

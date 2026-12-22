@@ -22,9 +22,9 @@ android {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
-            // The offline runtime is already gzip-compressed; storing it verbatim avoids
-            // spending build/install time recompressing a multi-hundred-megabyte asset.
-            noCompress 'gz'
+            // AAPT automatically expands assets ending in .gz and strips that suffix.
+            // The runtime is staged as .ocbundle to preserve its gzip bytes; store it verbatim.
+            noCompress 'ocbundle'
         }
     }
     signingConfigs {
