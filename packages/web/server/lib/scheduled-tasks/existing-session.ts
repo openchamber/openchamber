@@ -178,8 +178,6 @@ export const createExistingSessionTasks = ({ projectConfigRuntime, messageQueueR
           const { lastScheduledFor, sendRetry } = candidate.state;
           if (isFiniteNumber(lastScheduledFor) && (!isFiniteNumber(scheduledFor) || Math.abs(lastScheduledFor - scheduledFor) <= 5_000)) return false;
           if (!claimed.sendRetry) return true;
-          // A failed peer releases lastScheduledFor before its next retry. A
-          // late timer may only take the next attempt in the stored sequence.
           const attempts = sendRetry?.due === claimed.sendRetry.due ? sendRetry.attempts : 0;
           return claimed.sendRetry.attempts === attempts + 1;
         };

@@ -383,11 +383,7 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
         allowCreate: true,
       });
       await options?.guard?.(existingTask ?? null);
-      normalizedTask.state = keepServerOwnedState(normalizedTask.state, existingTask?.state);
-      if (options?.consumedOnce) {
-        delete normalizedTask.state.sendRetry;
-        delete normalizedTask.state.nextRunAt;
-      }
+      normalizedTask.state = keepServerOwnedState(normalizedTask.state, existingTask?.state, options?.consumedOnce);
       taskSync.assignOwnership(normalizedTask, existingTask, options);
 
       const nextTasks = current.scheduledTasks.slice();
@@ -464,8 +460,7 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
       }
 
       const consumedOnce = currentTask.enabled && currentTask.schedule.kind === 'once' && options?.consumeOnce?.(currentTask) === true;
-      const resolved = options?.resolvePatch?.(currentTask) ?? statePatch;
-      const patchObject = hasStateFields(resolved) ? resolved : {};
+      const patchObject = options?.resolvePatch?.(currentTask) ?? (hasStateFields(statePatch) ? statePatch : {});
       const state = { ...currentTask.state, ...patchObject, updatedAt: Date.now() };
       if (consumedOnce) state.nextRunAt = undefined;
       const nextTask: ScheduledTask = {
