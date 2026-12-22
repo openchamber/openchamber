@@ -15,7 +15,7 @@ public class LocalServerProcessGroupCommandBuilderTest {
         int term = command.indexOf("kill -TERM");
         int grace = command.indexOf("sleep 1");
         int kill = command.indexOf("kill -KILL");
-        int verify = command.indexOf("kill -0");
+        int verify = command.lastIndexOf("kill -0");
         assertTrue(term >= 0);
         assertTrue(grace > term);
         assertTrue(kill > grace);

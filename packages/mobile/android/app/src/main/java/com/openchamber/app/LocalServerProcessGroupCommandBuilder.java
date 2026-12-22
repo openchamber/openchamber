@@ -21,9 +21,11 @@ final class LocalServerProcessGroupCommandBuilder {
             "set -eu",
             "BB=" + busybox,
             "PGID=" + processGroup,
-            "kill -TERM -- -\"$PGID\" 2>/dev/null || true",
-            "\"$BB\" sleep 1",
-            "kill -KILL -- -\"$PGID\" 2>/dev/null || true",
+            "if kill -0 -- -\"$PGID\" 2>/dev/null; then",
+            "  kill -TERM -- -\"$PGID\" 2>/dev/null || true",
+            "  \"$BB\" sleep 1",
+            "  kill -KILL -- -\"$PGID\" 2>/dev/null || true",
+            "fi",
             "if kill -0 -- -\"$PGID\" 2>/dev/null; then exit 1; fi"
         );
         return busybox + " ash -c " + LinuxChrootCommandBuilder.shellQuote(script);
