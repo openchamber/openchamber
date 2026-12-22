@@ -364,7 +364,7 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
         close: () => undefined,
       },
     },
-    sessions: { holderOf: sessions.holderOf, confirmHolder: sessions.confirmHolder, findHolder: sessions.findHolder, isConflicting: (sessionId) => sessions.holderOf(sessionId) !== null && isSpaceSessionId(sessionId) },
+    sessions: { index: sessions.index, holderOf: sessions.holderOf, confirmHolder: sessions.confirmHolder, findHolder: sessions.findHolder, isConflicting: (sessionId) => sessions.holderOf(sessionId) !== null && isSpaceSessionId(sessionId) },
   });
   const delegation = createDelegation({
     host,
