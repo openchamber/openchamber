@@ -4,6 +4,53 @@ package com.openchamber.app;
 final class LocalServerProcessGroupCommandBuilder {
     private LocalServerProcessGroupCommandBuilder() {}
 
+    static String buildVerifiedTerminationCommand(
+        String busyboxPath,
+        String processGroup,
+        String startTicks,
+        String bootId
+    ) {
+        if (busyboxPath == null || busyboxPath.isEmpty() || !busyboxPath.startsWith("/")
+            || busyboxPath.indexOf('\0') >= 0 || busyboxPath.indexOf('\n') >= 0
+            || busyboxPath.indexOf('\r') >= 0) {
+            throw new IllegalArgumentException("busyboxPath must be an absolute safe path");
+        }
+        if (processGroup == null || !processGroup.matches("[1-9][0-9]{0,8}")) {
+            throw new IllegalArgumentException("processGroup must be a positive numeric PGID");
+        }
+        if (startTicks == null || !startTicks.matches("[0-9]{1,20}")) {
+            throw new IllegalArgumentException("startTicks must be a numeric process start time");
+        }
+        if (bootId == null || !bootId.matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")) {
+            throw new IllegalArgumentException("bootId must be a Linux boot UUID");
+        }
+
+        String busybox = LinuxChrootCommandBuilder.shellQuote(busyboxPath);
+        String expectedBootId = LinuxChrootCommandBuilder.shellQuote(bootId);
+        String script = ShellStrings.joinLines(
+            "set -eu",
+            "BB=" + busybox,
+            "PGID=" + processGroup,
+            "EXPECTED_START_TICKS=" + startTicks,
+            "EXPECTED_BOOT_ID=" + expectedBootId,
+            "if ! kill -0 -- -\"$PGID\" 2>/dev/null; then exit 0; fi",
+            "[ -r \"/proc/$PGID/stat\" ] || exit 1",
+            "CURRENT_BOOT_ID=\"$(\"$BB\" cat /proc/sys/kernel/random/boot_id)\"",
+            "[ \"$CURRENT_BOOT_ID\" = \"$EXPECTED_BOOT_ID\" ] || exit 1",
+            "STAT=\"$(\"$BB\" cat \"/proc/$PGID/stat\")\"",
+            "set -- $STAT",
+            "shift 21",
+            "[ \"$1\" = \"$EXPECTED_START_TICKS\" ] || exit 1",
+            "if kill -0 -- -\"$PGID\" 2>/dev/null; then",
+            "  kill -TERM -- -\"$PGID\" 2>/dev/null || true",
+            "  \"$BB\" sleep 1",
+            "  kill -KILL -- -\"$PGID\" 2>/dev/null || true",
+            "fi",
+            "if kill -0 -- -\"$PGID\" 2>/dev/null; then exit 1; fi"
+        );
+        return busybox + " ash -c " + LinuxChrootCommandBuilder.shellQuote(script);
+    }
+
     static String buildTerminationCommand(String busyboxPath, String processGroup) {
         if (busyboxPath == null || busyboxPath.isEmpty()
             || !busyboxPath.startsWith("/")

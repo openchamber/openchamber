@@ -6,6 +6,22 @@ import org.junit.Test;
 
 public class LocalServerProcessGroupCommandBuilderTest {
     @Test
+    public void verifiesBootIdAndProcessStartTicksBeforeKillingAnInstallGroup() {
+        String command = LocalServerProcessGroupCommandBuilder.buildVerifiedTerminationCommand(
+            "/data/adb/ksu/bin/busybox",
+            "43821",
+            "123456",
+            "7c3c7f2a-1111-2222-3333-444455556666"
+        );
+
+        assertTrue(command.contains("/proc/$PGID/stat"));
+        assertTrue(command.contains("EXPECTED_START_TICKS=123456"));
+        assertTrue(command.contains("EXPECTED_BOOT_ID"));
+        assertTrue(command.indexOf("CURRENT_BOOT_ID") < command.indexOf("kill -TERM"));
+        assertTrue(command.indexOf("START_TICKS") < command.indexOf("kill -TERM"));
+    }
+
+    @Test
     public void sendsTermThenKillAndVerifiesTheEntireProcessGroupIsGone() {
         String command = LocalServerProcessGroupCommandBuilder.buildTerminationCommand(
             "/data/adb/ksu/bin/busybox",
