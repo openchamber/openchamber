@@ -34,8 +34,9 @@ public class RootCommandProcessGroupTest {
         assertTrue(command.contains("PID_FILE="));
         assertTrue(command.contains("/proc/$$/stat"));
         assertTrue(command.contains("boot_id"));
-        assertTrue(command.contains("printf '%s %s %s\\n'"));
-        assertTrue(command.indexOf("printf '%s %s %s\\n'") < command.indexOf("exec /data/adb"));
+        String escapedPrintf = "printf '%s %s %s\\n'".replace("'", "'\\''");
+        assertTrue(command.contains(escapedPrintf));
+        assertTrue(command.indexOf(escapedPrintf) < command.indexOf("exec /data/adb"));
     }
 
     @Test
