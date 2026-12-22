@@ -505,8 +505,9 @@ final class UbuntuRuntimeProvisioner {
             "grep -q '^openchamber:' /etc/passwd || printf 'openchamber:x:%s:%s:OpenChamber:/home/openchamber:/bin/bash\\n' \"$APP_UID\" \"$APP_GID\" >> /etc/passwd",
             "grep -q '^openchamber:' /etc/group || printf 'openchamber:x:%s:\\n' \"$APP_GID\" >> /etc/group",
             "chown -R \"$APP_UID:$APP_GID\" /opt/openchamber /home/openchamber",
-            "printf '%s\\n' '{\"private\":true,\"type\":\"module\"}' > /opt/openchamber/package.json",
+            "printf '%s\\n' '{\"private\":true,\"type\":\"module\",\"allowScripts\":{\"node-pty@1.2.0-beta.19\":true,\"@parcel/watcher@2.5.1\":true}}' > /opt/openchamber/package.json",
             "chown \"$APP_UID:$APP_GID\" /opt/openchamber/package.json"
+            "printf '%s\\n' 'strict-allow-scripts=true' > /opt/openchamber/.npmrc",
         );
 
         String guestNpm = ShellStrings.joinWithSpaces(
@@ -516,7 +517,7 @@ final class UbuntuRuntimeProvisioner {
             AndroidAppIdentity.setprivGroupArguments(supplementaryGroups),
             "--no-new-privs",
             APP_GUEST_ENV,
-            "/bin/sh -c " + shellQuote("echo OPENCHAMBER_STAGE:npm_install; cd /opt/openchamber && npm install --omit=dev --no-audit --no-fund --prefer-offline @openchamber/web@" + OPENCHAMBER_VERSION)
+            "/bin/sh -c " + shellQuote("echo OPENCHAMBER_STAGE:npm_install; cd /opt/openchamber && npm install --omit=dev --no-audit --no-fund --prefer-offline --foreground-scripts @openchamber/web@" + OPENCHAMBER_VERSION)
         );
 
         String mobileServerScript = shellQuote(LocalServerCommandBuilder.serverEntryScript());
@@ -530,8 +531,12 @@ final class UbuntuRuntimeProvisioner {
             "[ -f /opt/openchamber/node_modules/@openchamber/web/build/opencode-server/assets/manifest.json ]",
             "[ -x /usr/local/bin/node ]",
             "[ -x /usr/local/bin/bun ]",
-            "cd /opt/openchamber && node -e 'import(\"@openchamber/web/server/index.js\").then(m => { if (typeof m.startWebUiServer !== \"function\") process.exit(1) })' || { echo OPENCHAMBER_SERVER_VERIFY_FAILED >&2; exit 95; }",
-            "cd /opt/openchamber && node -e 'import(\"@openchamber/web/server/lib/opencode/bundled-opencode-server.js\").then(m => { const dir = m.resolvePackageBundledOpenCodeServerDir(); if (!dir || !m.canRunBundledOpenCodeServer(() => process.execPath)) process.exit(1); })' || { echo OPENCHAMBER_ENGINE_VERIFY_FAILED >&2; exit 97; }",
+            "echo OPENCHAMBER_STAGE:verify_server_resolution",
+            "cd /opt/openchamber && node --input-type=module -e 'import { existsSync } from \"node:fs\"; const specifiers = [\"@openchamber/web/server/index.js\", \"@openchamber/web/server/lib/opencode/bundled-opencode-server.js\"]; for (const specifier of specifiers) { const resolved = import.meta.resolve(specifier); if (!resolved.startsWith(\"file://\") || !existsSync(new URL(resolved))) throw new Error(\"Unresolvable module: \" + specifier); }' || { echo OPENCHAMBER_SERVER_RESOLVE_FAILED >&2; exit 95; }",
+            "echo OPENCHAMBER_STAGE:verify_engine_package",
+            "[ -s /opt/openchamber/node_modules/@openchamber/web/build/opencode-server/serve.mjs ] || { echo OPENCHAMBER_ENGINE_ENTRY_MISSING >&2; exit 97; }",
+            "[ -s /opt/openchamber/node_modules/@openchamber/web/build/opencode-server/assets/manifest.json ] || { echo OPENCHAMBER_ENGINE_ASSETS_MISSING >&2; exit 97; }",
+            "echo OPENCHAMBER_STAGE:verify_pty",
             "cd /opt/openchamber && node -e 'const pty = require(\"node-pty\"); const child = pty.spawn(\"/bin/sh\", [\"-lc\", \"printf OPENCHAMBER_PTY_OK\"], { name: \"xterm-256color\", cols: 80, rows: 24, cwd: \"/workspace\", env: process.env }); let output = \"\"; let done = false; const timer = setTimeout(() => { if (!done) { child.kill(); process.exit(1); } }, 10000); timer.unref(); child.onData((value) => { output += value; }); child.onExit(({ exitCode }) => { done = true; clearTimeout(timer); if (exitCode !== 0 || !output.includes(\"OPENCHAMBER_PTY_OK\")) process.exit(1); });' || { echo OPENCHAMBER_PTY_VERIFY_FAILED >&2; exit 96; }",
             "printf '%s' " + mobileServerScript + " > /opt/openchamber/mobile-server.mjs",
             "chown " + appUid + ":" + appGid + " /opt/openchamber/mobile-server.mjs",

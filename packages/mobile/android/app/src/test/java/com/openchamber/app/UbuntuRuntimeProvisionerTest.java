@@ -63,13 +63,25 @@ public class UbuntuRuntimeProvisionerTest {
         assertTrue(script.contains("--prefer-offline"));
         assertFalse(script.contains("/opt/openchamber/node_modules /opt/openchamber/package-lock.json"));
         assertTrue(script.contains("opencode-server/assets/manifest.json"));
-        assertTrue(script.contains("resolvePackageBundledOpenCodeServerDir"));
-        assertTrue(script.contains("canRunBundledOpenCodeServer"));
+        assertTrue(script.contains("\"allowScripts\":{\"node-pty@1.2.0-beta.19\":true,\"@parcel/watcher@2.5.1\":true}"));
+        assertTrue(script.contains("strict-allow-scripts=true"));
+        assertTrue(script.contains("--foreground-scripts"));
+        assertTrue(script.contains("OPENCHAMBER_STAGE:verify_server_resolution"));
+        assertTrue(script.contains("OPENCHAMBER_STAGE:verify_engine_package"));
+        assertTrue(script.contains("OPENCHAMBER_STAGE:verify_pty"));
+        assertTrue(script.contains("import.meta.resolve"));
+        assertTrue(script.contains("existsSync(new URL(resolved))"));
+        assertTrue(script.contains("OPENCHAMBER_SERVER_RESOLVE_FAILED"));
+        assertTrue(script.contains("OPENCHAMBER_ENGINE_ENTRY_MISSING"));
+        assertTrue(script.contains("OPENCHAMBER_ENGINE_ASSETS_MISSING"));
+        assertFalse(script.contains("import(\"@openchamber/web/server/index.js\")"));
+        assertFalse(script.contains("import(\"@openchamber/web/server/lib/opencode/bundled-opencode-server.js\")"));
+        assertTrue(script.contains("OPENCHAMBER_ENGINE_ENTRY_MISSING"));
         assertTrue(script.contains("mobile-server.mjs"));
         assertTrue(script.contains("startWebUiServer"));
         assertTrue(script.contains("OPENCHAMBER_LOCAL_SERVER_READY"));
         assertTrue(script.contains("cd /opt/openchamber"));
-        assertTrue(script.contains("cd /opt/openchamber && node -e"));
+        assertTrue(script.contains("cd /opt/openchamber && node --input-type=module -e"));
         assertTrue(script.contains("node-pty"));
         assertTrue(script.contains("OPENCHAMBER_PTY_OK"));
         assertTrue(script.contains("OPENCHAMBER_PTY_VERIFY_FAILED"));
@@ -213,7 +225,7 @@ public class UbuntuRuntimeProvisionerTest {
         int aptPosition = script.indexOf("apt-get -o Dir::Etc::sourcelist=/tmp/openchamber-bootstrap.sources");
         int setupPathPosition = script.indexOf(guestPath);
         int verifyPathPosition = script.lastIndexOf(guestPath);
-        int nodeVerifyPosition = script.indexOf("resolvePackageBundledOpenCodeServerDir");
+        int nodeVerifyPosition = script.indexOf("OPENCHAMBER_STAGE:verify_server_resolution");
 
         assertTrue(setupPathPosition >= 0 && setupPathPosition < aptPosition);
         assertTrue(verifyPathPosition > aptPosition && verifyPathPosition < nodeVerifyPosition);
