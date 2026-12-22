@@ -23,6 +23,11 @@ public class LocalLinuxRuntimePlugin extends Plugin {
         thread.setDaemon(true);
         return thread;
     });
+    private static final ExecutorService SERVER_WORKER = Executors.newSingleThreadExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "openchamber-local-server-start");
+        thread.setDaemon(true);
+        return thread;
+    });
 
     private void publishRuntimeProgress(
         String phase,
@@ -400,7 +405,7 @@ public class LocalLinuxRuntimePlugin extends Plugin {
             }
         }
 
-        WORKER.execute(() -> {
+        SERVER_WORKER.execute(() -> {
             String password;
             try {
                 password = LocalServerCredentialStore.getOrCreate(appContext);
@@ -449,10 +454,6 @@ public class LocalLinuxRuntimePlugin extends Plugin {
         }
         WORKER.execute(() -> {
             String state = LocalLinuxRuntimeService.readState(appContext);
-            if ("running".equals(state) && !LocalLinuxRuntimeService.isHealthReady()) {
-                LocalLinuxRuntimeService.setState(appContext, "stopped", null);
-                state = "stopped";
-            }
             JSObject result = new JSObject();
             result.put("status", state);
             result.put("error", LocalLinuxRuntimeService.readError(appContext));

@@ -1,9 +1,15 @@
 name: Android Runtime Smoke Build
 
+permissions:
+  contents: read
+
 on:
   push:
     branches:
       - feat/android-ubuntu-chroot-runtime
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       run_ios_simulator:
@@ -20,10 +26,13 @@ jobs:
   android-debug:
     name: Android debug APK
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.5'
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -36,7 +45,7 @@ jobs:
           cache: gradle
 
       - name: Install dependencies
-        run: bun install
+        run: bun install --frozen-lockfile
 
       - name: Lint mobile package
         run: bun run lint:mobile
@@ -50,14 +59,26 @@ jobs:
       - name: Test local Linux runtime setup orchestration
         run: bun test --conditions=openchamber-source packages/ui/src/lib/nativeLocalLinuxRuntime.setup.test.ts
 
-      - name: Build Android debug APK
-        run: bun run mobile:build:android:debug
+      - name: Test local health challenge route
+        run: bun run --cwd packages/web vitest run server/lib/server-frame/health-route.test.js
 
       - name: Run Android local runtime unit tests
         run: ./packages/mobile/android/gradlew -p packages/mobile/android testDebugUnitTest
 
+      - name: Build Android debug APK
+        run: bun run mobile:build:android:debug
+
       - name: Compile Android instrumentation tests
         run: ./packages/mobile/android/gradlew -p packages/mobile/android assembleDebugAndroidTest
+
+      - name: Run Android instrumentation tests
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          script: ./packages/mobile/android/gradlew -p packages/mobile/android connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.openchamber.app.NetworkSecurityConfigTest,com.openchamber.app.RuntimeBackupRulesTest
 
       - name: Upload Android debug APK
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -65,22 +86,26 @@ jobs:
           name: openchamber-android-debug-apk
           path: packages/mobile/android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+          retention-days: 7
 
   ios-simulator:
     if: github.event_name == 'workflow_dispatch' && inputs.run_ios_simulator
     name: iOS simulator app
     runs-on: macos-26
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.5'
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
 
       - name: Install dependencies
-        run: bun install
+        run: bun install --frozen-lockfile
 
       - name: Build iOS simulator app
         run: bun run mobile:build:ios:simulator

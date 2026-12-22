@@ -639,9 +639,11 @@ export const prepareAndStartLocalUbuntuServer = async (
       return {
         ...fallback,
         status: 'phone_storage_permission_required',
-        error: requestStatus === 'settings_opened' || requestStatus === 'permission_prompted'
-          ? 'grant_phone_storage_and_tap_again'
-          : storage.status + ':' + requestStatus,
+        error: storage.status === 'scoped_storage_limited'
+          ? 'Android 10 (API 29) is not supported for the local Ubuntu runtime; Android 11 or later is required.'
+          : requestStatus === 'settings_opened' || requestStatus === 'permission_prompted'
+            ? 'grant_phone_storage_and_tap_again'
+            : storage.status + ':' + requestStatus,
       };
     }
 
