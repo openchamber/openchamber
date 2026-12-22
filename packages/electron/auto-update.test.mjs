@@ -13,6 +13,25 @@ import {
 
 const noopLog = { info: () => {}, warn: () => {}, error: () => {} };
 
+test('background failures report the cause without forwarding local paths or download URLs', async () => {
+  for (const [error, reason] of [
+    [new Error("ENOENT: no such file or directory, open '/Applications/OpenChamber.app/Contents/Resources/app-update.yml'"), 'missing-config'],
+    [new Error('net::ERR_CONNECTION_RESET at https://example.org/download'), 'ERR_CONNECTION_RESET'],
+    [Object.assign(new Error('Access denied'), { statusCode: 403 }), 'HTTP 403'],
+    [Object.assign(new Error('write to /private/example'), { code: 'ENOSPC' }), 'ENOSPC'],
+    [new Error('sha512 checksum mismatch'), 'ERR_CHECKSUM_MISMATCH'],
+  ]) {
+    const events = [];
+    await startBackgroundDesktopUpdateDownload({
+      app: { isPackaged: true }, autoUpdater: { downloadUpdate: async () => { throw error; } },
+      state: { pendingUpdate: { version: '2.11.2', electronUpdate: {} } }, log: noopLog,
+      readAutoUpdateEnabled: () => true, isLinuxPackageInstall: () => false, platform: 'darwin',
+      onTransfer: event => events.push(event),
+    });
+    assert.deepEqual(events.at(-1), { version: '2.11.2', status: 'failed', reason });
+  }
+});
+
 test('background transfers survive a renderer reload and ignore a superseded download', async () => {
   const events = [];
   const state = { pendingUpdate: { version: '2.0.0', electronUpdate: {} } };

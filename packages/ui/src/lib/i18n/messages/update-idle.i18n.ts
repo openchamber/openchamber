@@ -1,6 +1,8 @@
 /** Idle and automatic desktop updates, merged into each locale's main dictionary. */
 export const updateIdleI18n = {
   en: {
+    'updateDialog.error.missingConfig': 'This build is missing app-update.yml. Rebuild or reinstall OpenChamber to enable updates.',
+    'updateDialog.error.download': 'Couldn’t download the update.',
     'updateDialog.whatsNew': "What's new in {version}",
     'updateDialog.actions.installWhenIdle': 'Install when idle',
     'updateDialog.actions.installNow': 'Update now',
@@ -21,6 +23,8 @@ export const updateIdleI18n = {
     'settings.openchamber.about.toast.autoUpdateNotSaved': 'Could not save automatic updates setting.',
   },
   de: {
+    'updateDialog.error.missingConfig': 'In dieser Version fehlt app-update.yml. Erstelle OpenChamber neu oder installiere es erneut, um Updates zu aktivieren.',
+    'updateDialog.error.download': 'Das Update konnte nicht heruntergeladen werden.',
     'updateDialog.whatsNew': 'Neu in {version}',
     'updateDialog.actions.installWhenIdle': 'Installieren, sobald nichts läuft',
     'updateDialog.actions.installNow': 'Jetzt aktualisieren',
@@ -41,6 +45,8 @@ export const updateIdleI18n = {
     'settings.openchamber.about.toast.autoUpdateNotSaved': 'Einstellung für automatische Updates konnte nicht gespeichert werden.',
   },
   fr: {
+    'updateDialog.error.missingConfig': 'Le fichier app-update.yml manque dans cette version. Recompilez ou réinstallez OpenChamber pour activer les mises à jour.',
+    'updateDialog.error.download': 'Impossible de télécharger la mise à jour.',
     'updateDialog.whatsNew': 'Nouveautés de la version {version}',
     'updateDialog.actions.installWhenIdle': 'Installer quand tout est au repos',
     'updateDialog.actions.installNow': 'Mettre à jour maintenant',
@@ -61,6 +67,8 @@ export const updateIdleI18n = {
     'settings.openchamber.about.toast.autoUpdateNotSaved': 'Impossible d’enregistrer le paramètre de mises à jour automatiques.',
   },
   nl: {
+    'updateDialog.error.missingConfig': 'In deze versie ontbreekt app-update.yml. Bouw of installeer OpenChamber opnieuw om updates in te schakelen.',
+    'updateDialog.error.download': 'De update kon niet worden gedownload.',
     'updateDialog.whatsNew': 'Nieuw in {version}',
     'updateDialog.actions.installWhenIdle': 'Installeren zodra er niets draait',
     'updateDialog.actions.installNow': 'Nu updaten',
@@ -81,6 +89,8 @@ export const updateIdleI18n = {
     'settings.openchamber.about.toast.autoUpdateNotSaved': 'Kan instelling voor automatische updates niet opslaan.',
   },
   es: {
+    'updateDialog.error.missingConfig': 'Falta app-update.yml en esta versión. Vuelve a compilar o instalar OpenChamber para activar las actualizaciones.',
+    'updateDialog.error.download': 'No se pudo descargar la actualización.',
     'updateDialog.whatsNew': 'Novedades de {version}',
     'updateDialog.actions.installWhenIdle': 'Instalar cuando no haya nada en marcha',
     'updateDialog.actions.installNow': 'Actualizar ahora',
@@ -101,6 +111,8 @@ export const updateIdleI18n = {
     'settings.openchamber.about.toast.autoUpdateNotSaved': 'No se pudo guardar la configuración de actualizaciones automáticas.',
   },
   ja: {
+    'updateDialog.error.missingConfig': 'このビルドには app-update.yml がありません。更新を有効にするには OpenChamber を再ビルドまたは再インストールしてください。',
+    'updateDialog.error.download': '更新をダウンロードできませんでした。',
     'updateDialog.whatsNew': '{version} の新機能',
     'updateDialog.actions.installWhenIdle': '空いたらインストール',
     'updateDialog.actions.installNow': '今すぐインストール',
@@ -121,6 +133,8 @@ export const updateIdleI18n = {
     'settings.openchamber.about.toast.autoUpdateNotSaved': '自動アップデートの設定を保存できませんでした。',
   },
   'pt-BR': {
+    'updateDialog.error.missingConfig': 'Falta o arquivo app-update.yml nesta versão. Recompile ou reinstale o OpenChamber para ativar as atualizações.',
+    'updateDialog.error.download': 'Não foi possível baixar a atualização.',
     'updateDialog.whatsNew': 'Novidades da versão {version}',
     'updateDialog.actions.installWhenIdle': 'Instalar quando estiver ocioso',
     'updateDialog.actions.installNow': 'Atualizar agora',
@@ -141,6 +155,8 @@ export const updateIdleI18n = {
     'settings.openchamber.about.toast.autoUpdateNotSaved': 'Não foi possível salvar a configuração de atualizações automáticas.',
   },
   uk: {
+    'updateDialog.error.missingConfig': 'У цій збірці бракує файлу app-update.yml. Щоб увімкнути оновлення, перезбери або перевстанови OpenChamber.',
+    'updateDialog.error.download': 'Не вдалося завантажити оновлення.',
     'updateDialog.whatsNew': 'Що нового у {version}',
     'updateDialog.actions.installWhenIdle': 'Встановити, коли нічого не виконується',
     'updateDialog.actions.installNow': 'Оновити зараз',
@@ -161,6 +177,8 @@ export const updateIdleI18n = {
     'settings.openchamber.about.toast.autoUpdateNotSaved': 'Не вдалося зберегти налаштування автоматичних оновлень.',
   },
   ko: {
+    'updateDialog.error.missingConfig': '이 빌드에 app-update.yml이 없습니다. 업데이트를 사용하려면 OpenChamber를 다시 빌드하거나 설치하세요.',
+    'updateDialog.error.download': '업데이트를 다운로드하지 못했습니다.',
     'updateDialog.whatsNew': '{version}의 새로운 기능',
     'updateDialog.actions.installWhenIdle': '한가할 때 설치',
     'updateDialog.actions.installNow': '지금 업데이트',
@@ -181,6 +199,8 @@ export const updateIdleI18n = {
     'settings.openchamber.about.toast.autoUpdateNotSaved': '자동 업데이트 설정을 저장하지 못했습니다.',
   },
   pl: {
+    'updateDialog.error.missingConfig': 'W tej wersji brakuje pliku app-update.yml. Ponownie zbuduj lub zainstaluj OpenChamber, aby włączyć aktualizacje.',
+    'updateDialog.error.download': 'Nie udało się pobrać aktualizacji.',
     'updateDialog.whatsNew': 'Co nowego w {version}',
     'updateDialog.actions.installWhenIdle': 'Zainstaluj, gdy nic nie działa',
     'updateDialog.actions.installNow': 'Zaktualizuj teraz',
@@ -201,6 +221,8 @@ export const updateIdleI18n = {
     'settings.openchamber.about.toast.autoUpdateNotSaved': 'Nie udało się zapisać ustawienia automatycznych aktualizacji.',
   },
   'zh-CN': {
+    'updateDialog.error.missingConfig': '此版本缺少 app-update.yml。请重新构建或安装 OpenChamber 以启用更新。',
+    'updateDialog.error.download': '无法下载更新。',
     'updateDialog.whatsNew': '{version} 版新功能',
     'updateDialog.actions.installWhenIdle': '空闲时安装',
     'updateDialog.actions.installNow': '立即更新',
@@ -221,6 +243,8 @@ export const updateIdleI18n = {
     'settings.openchamber.about.toast.autoUpdateNotSaved': '无法保存自动更新设置。',
   },
   'zh-TW': {
+    'updateDialog.error.missingConfig': '此版本缺少 app-update.yml。請重新建置或安裝 OpenChamber 以啟用更新。',
+    'updateDialog.error.download': '無法下載更新。',
     'updateDialog.whatsNew': '{version} 版新功能',
     'updateDialog.actions.installWhenIdle': '空閒時安裝',
     'updateDialog.actions.installNow': '立即更新',
@@ -241,6 +265,8 @@ export const updateIdleI18n = {
     'settings.openchamber.about.toast.autoUpdateNotSaved': '無法儲存自動更新設定。',
   },
   tr: {
+    'updateDialog.error.missingConfig': 'Bu derlemede app-update.yml eksik. Güncellemeleri etkinleştirmek için OpenChamber’ı yeniden derleyin veya yükleyin.',
+    'updateDialog.error.download': 'Güncelleme indirilemedi.',
     'updateDialog.whatsNew': '{version} sürümündeki yenilikler',
     'updateDialog.actions.installWhenIdle': 'Boşta olunca kur',
     'updateDialog.actions.installNow': 'Şimdi güncelle',
@@ -261,6 +287,8 @@ export const updateIdleI18n = {
     'settings.openchamber.about.toast.autoUpdateNotSaved': 'Otomatik güncelleme ayarı kaydedilemedi.',
   },
   ar: {
+    'updateDialog.error.missingConfig': 'ملف app-update.yml مفقود في هذه النسخة. أعد بناء OpenChamber أو تثبيته لتفعيل التحديثات.',
+    'updateDialog.error.download': 'تعذّر تنزيل التحديث.',
     'updateDialog.whatsNew': 'الجديد في {version}',
     'updateDialog.actions.installWhenIdle': 'التثبيت عند الخمول',
     'updateDialog.actions.installNow': 'التحديث الآن',
@@ -281,6 +309,8 @@ export const updateIdleI18n = {
     'settings.openchamber.about.toast.autoUpdateNotSaved': 'تعذر حفظ إعداد التحديثات التلقائية.',
   },
   he: {
+    'updateDialog.error.missingConfig': 'הקובץ app-update.yml חסר בגרסה הזו. כדי להפעיל עדכונים יש לבנות או להתקין מחדש את OpenChamber.',
+    'updateDialog.error.download': 'הורדת העדכון נכשלה.',
     'updateDialog.whatsNew': 'מה חדש בגרסה {version}',
     'updateDialog.actions.installWhenIdle': 'התקנה כשאין עבודה',
     'updateDialog.actions.installNow': 'עדכן עכשיו',
@@ -301,6 +331,8 @@ export const updateIdleI18n = {
     'settings.openchamber.about.toast.autoUpdateNotSaved': 'לא ניתן לשמור את הגדרת העדכונים האוטומטיים.',
   },
   it: {
+    'updateDialog.error.missingConfig': 'In questa versione manca app-update.yml. Ricompila o reinstalla OpenChamber per attivare gli aggiornamenti.',
+    'updateDialog.error.download': 'Impossibile scaricare l’aggiornamento.',
     'updateDialog.whatsNew': 'Novità della versione {version}',
     'updateDialog.actions.installWhenIdle': "Installa quando inattivo",
     "updateDialog.actions.installNow": "Aggiorna ora",
@@ -321,6 +353,8 @@ export const updateIdleI18n = {
     'settings.openchamber.about.toast.autoUpdateNotSaved': "Impossibile salvare l'impostazione degli aggiornamenti automatici.",
   },
   gl: {
+    'updateDialog.error.missingConfig': 'Falta app-update.yml nesta versión. Volve compilar ou instalar OpenChamber para activar as actualizacións.',
+    'updateDialog.error.download': 'Non se puido descargar a actualización.',
     'updateDialog.whatsNew': 'Novidades de {version}',
     "updateDialog.actions.installWhenIdle": "Instalar cando non haxa nada en marcha",
     "updateDialog.actions.installNow": "Actualizar agora",
