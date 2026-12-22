@@ -790,7 +790,7 @@ final class UbuntuRuntimeProvisioner {
         }
     }
 
-    private static final class BoundedOutput {
+    static final class BoundedOutput {
         private final BoundedLogBuffer buffer = new BoundedLogBuffer();
 
         void read(InputStream input, RuntimeProgressListener progress) {
