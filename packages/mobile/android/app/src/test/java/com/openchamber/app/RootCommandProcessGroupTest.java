@@ -10,7 +10,7 @@ import org.junit.Test;
 
 public class RootCommandProcessGroupTest {
     @Test
-    public void wrapsCommandsInASetsidGroupAndWritesThePidBeforeExecution() {
+    public void wrapsCommandsInASetsidGroupAndWritesProcessIdentityBeforeExecution() {
         String command = RootCommandProcessGroup.wrapCommand(
             "/data/adb/ksu/bin/busybox",
             "/data/user/0/com.openchamber.app/no_backup/local-linux/runtime-install.pgid",
@@ -19,25 +19,30 @@ public class RootCommandProcessGroupTest {
 
         assertTrue(command.contains("setsid"));
         assertTrue(command.contains("PID_FILE="));
-        assertTrue(command.contains("printf '%s\\n' \"$$\""));
-        assertTrue(command.indexOf("printf '%s\\n' \"$$\"") < command.indexOf("exec /data/adb"));
+        assertTrue(command.contains("/proc/$$/stat"));
+        assertTrue(command.contains("boot_id"));
+        assertTrue(command.contains("printf '%s %s %s\\n'"));
+        assertTrue(command.indexOf("printf '%s %s %s\\n'") < command.indexOf("exec /data/adb"));
     }
 
     @Test
-    public void readsOnlyASinglePositiveNumericProcessGroupId() throws Exception {
+    public void readsOnlyACompletePidStartTimeAndBootIdRecord() throws Exception {
         File marker = File.createTempFile("openchamber-pgid", ".tmp");
         try {
-            write(marker, "43821\n");
-            assertEquals("43821", RootCommandProcessGroup.readProcessGroup(marker));
+            write(marker, "43821 1234 7c3c7f2a-1111-2222-3333-444455556666\n");
+            RootCommandProcessGroup.Marker identity = RootCommandProcessGroup.readMarker(marker);
+            assertEquals("43821", identity.processGroup);
+            assertEquals("1234", identity.startTicks);
+            assertEquals("7c3c7f2a-1111-2222-3333-444455556666", identity.bootId);
 
-            write(marker, "43821");
-            assertEquals(null, RootCommandProcessGroup.readProcessGroup(marker));
+            write(marker, "43821 1234 7c3c7f2a-1111-2222-3333-444455556666");
+            assertEquals(null, RootCommandProcessGroup.readMarker(marker));
 
-            write(marker, "0\n");
-            assertEquals(null, RootCommandProcessGroup.readProcessGroup(marker));
+            write(marker, "43821 1234 invalid-boot-id\n");
+            assertEquals(null, RootCommandProcessGroup.readMarker(marker));
 
-            write(marker, "43821\nmalicious\n");
-            assertEquals(null, RootCommandProcessGroup.readProcessGroup(marker));
+            write(marker, "43821 1234 7c3c7f2a-1111-2222-3333-444455556666\nextra\n");
+            assertEquals(null, RootCommandProcessGroup.readMarker(marker));
         } finally {
             marker.delete();
         }

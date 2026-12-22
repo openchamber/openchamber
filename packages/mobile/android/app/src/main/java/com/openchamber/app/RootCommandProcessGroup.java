@@ -7,7 +7,7 @@ import java.io.File;
 import java.io.FileReader;
 import java.io.IOException;
 
-/** Owns an app-private PGID marker for long-running privileged installation commands. */
+/** Owns an app-private, identity-checked PGID marker for privileged install commands. */
 final class RootCommandProcessGroup {
     private static final long MARKER_START_TIMEOUT_MS = 2_000L;
     private static final long TERMINATION_TIMEOUT_MS = 5_000L;
@@ -34,25 +34,30 @@ final class RootCommandProcessGroup {
             "set -eu",
             "BB=" + busybox,
             "PID_FILE=" + marker,
-            "printf '%s\\n' \"$$\" > \"$PID_FILE\"",
+            "STAT=\"$(\"$BB\" cat \"/proc/$$/stat\")\"",
+            "set -- $STAT",
+            "shift 21",
+            "START_TICKS=$1",
+            "BOOT_ID=\"$(\"$BB\" cat /proc/sys/kernel/random/boot_id)\"",
+            "[ -n \"$START_TICKS\" ] && [ -n \"$BOOT_ID\" ]",
+            "printf '%s %s %s\\n' \"$$\" \"$START_TICKS\" \"$BOOT_ID\" > \"$PID_FILE\"",
             "exec " + command
         );
         return busybox + " setsid " + busybox + " ash -c "
             + LinuxChrootCommandBuilder.shellQuote(launcher);
     }
 
+    /**
+     * Creates a marker before launch. A non-empty marker from an earlier app process is
+     * deliberately not signalled or overwritten: its PID may have been recycled.
+     */
     static boolean prepareMarker(String suPath, String busyboxPath, File markerFile) {
         if (suPath == null || suPath.isEmpty() || markerFile == null) return false;
         File parent = markerFile.getParentFile();
         if (parent == null || (!parent.isDirectory() && !parent.mkdirs())) return false;
 
         if (markerFile.exists()) {
-            String previousGroup = readProcessGroup(markerFile);
-            if (previousGroup == null) {
-                if (markerFile.length() != 0) return false;
-            } else if (!terminateProcessGroup(suPath, busyboxPath, previousGroup)) {
-                return false;
-            }
+            if (markerFile.length() != 0) return false;
             if (!markerFile.delete()) return false;
         }
 
@@ -64,8 +69,9 @@ final class RootCommandProcessGroup {
     }
 
     /**
-     * Waits for setsid to publish its PGID, terminates the full group, and only then
-     * removes the app-owned marker. An unreadable or malformed non-empty marker is retained.
+     * Waits for setsid to publish a complete identity record, verifies that the same
+     * boot/PID instance still owns the group, then terminates the group. The marker is
+     * removed only after the verified cleanup command succeeds.
      */
     static boolean cleanup(
         String suPath,
@@ -74,10 +80,10 @@ final class RootCommandProcessGroup {
         Process launcherProcess
     ) {
         if (markerFile == null) return false;
-        String processGroup = readProcessGroup(markerFile);
+        Marker marker = readMarker(markerFile);
         long deadline = System.nanoTime() + MARKER_START_TIMEOUT_MS * 1_000_000L;
-        while (processGroup == null && markerFile.exists()
-            && markerFile.length() == 0
+        while (marker == null
+            && markerFile.exists()
             && launcherProcess != null
             && isRunning(launcherProcess)
             && System.nanoTime() < deadline) {
@@ -87,41 +93,49 @@ final class RootCommandProcessGroup {
                 Thread.currentThread().interrupt();
                 return false;
             }
-            processGroup = readProcessGroup(markerFile);
+            marker = readMarker(markerFile);
         }
 
-        if (processGroup == null) {
+        if (marker == null) {
             if (markerFile.exists() && markerFile.length() != 0) return false;
             if (launcherProcess != null && isRunning(launcherProcess)) return false;
             return !markerFile.exists() || markerFile.delete();
         }
 
-        if (!terminateProcessGroup(suPath, busyboxPath, processGroup)) return false;
+        if (!terminateProcessGroup(suPath, busyboxPath, marker)) return false;
         return !markerFile.exists() || markerFile.delete();
     }
 
-    static String readProcessGroup(File markerFile) {
+    static Marker readMarker(File markerFile) {
         if (markerFile == null || !markerFile.isFile()) return null;
         try (BufferedReader reader = new BufferedReader(new FileReader(markerFile))) {
-            String value = reader.readLine();
-            if (value == null || !value.matches("[1-9][0-9]{0,8}")) return null;
-            // Do not accept a partially written PID prefix while the launcher is publishing it.
-            if (markerFile.length() != value.length() + 1L) return null;
-            if (reader.readLine() != null) return null;
-            return value;
+            String line = reader.readLine();
+            if (line == null || markerFile.length() != line.length() + 1L || reader.readLine() != null) {
+                return null;
+            }
+            String[] fields = line.split(" ", -1);
+            if (fields.length != 3
+                || !fields[0].matches("[1-9][0-9]{0,8}")
+                || !fields[1].matches("[0-9]{1,20}")
+                || !fields[2].matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")) {
+                return null;
+            }
+            return new Marker(fields[0], fields[1], fields[2]);
         } catch (IOException unavailable) {
             return null;
         }
     }
 
-    private static boolean terminateProcessGroup(String suPath, String busyboxPath, String processGroup) {
+    private static boolean terminateProcessGroup(String suPath, String busyboxPath, Marker marker) {
         if (suPath == null || suPath.isEmpty()) return false;
         Process killer = null;
         boolean interrupted = Thread.interrupted();
         try {
-            String command = LocalServerProcessGroupCommandBuilder.buildTerminationCommand(
+            String command = LocalServerProcessGroupCommandBuilder.buildVerifiedTerminationCommand(
                 busyboxPath,
-                processGroup
+                marker.processGroup,
+                marker.startTicks,
+                marker.bootId
             );
             killer = new ProcessBuilder(suPath, "-c", command).redirectErrorStream(true).start();
             long deadline = System.nanoTime() + TERMINATION_TIMEOUT_MS * 1_000_000L;
@@ -147,6 +161,18 @@ final class RootCommandProcessGroup {
         } finally {
             if (killer != null && isRunning(killer)) killer.destroy();
             if (interrupted) Thread.currentThread().interrupt();
+        }
+    }
+
+    static final class Marker {
+        final String processGroup;
+        final String startTicks;
+        final String bootId;
+
+        Marker(String processGroup, String startTicks, String bootId) {
+            this.processGroup = processGroup;
+            this.startTicks = startTicks;
+            this.bootId = bootId;
         }
     }
 
