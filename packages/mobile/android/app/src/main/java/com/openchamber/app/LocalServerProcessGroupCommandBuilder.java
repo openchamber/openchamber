@@ -53,8 +53,8 @@ final class LocalServerProcessGroupCommandBuilder {
 
     static String buildLegacyVerifiedTerminationCommand(String busyboxPath, String processGroup) {
         if (busyboxPath == null || busyboxPath.isEmpty() || !busyboxPath.startsWith("/")
-            || busyboxPath.indexOf('\\0') >= 0 || busyboxPath.indexOf('\\n') >= 0
-            || busyboxPath.indexOf('\\r') >= 0) {
+            || busyboxPath.indexOf('\${suffix}') >= 0 || busyboxPath.indexOf('\${suffix}') >= 0
+            || busyboxPath.indexOf('\${suffix}') >= 0) {
             throw new IllegalArgumentException("busyboxPath must be an absolute safe path");
         }
         if (processGroup == null || !processGroup.matches("[1-9][0-9]{0,8}")) {
