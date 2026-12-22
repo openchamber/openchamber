@@ -310,15 +310,17 @@ public final class LocalLinuxRuntimeService extends Service {
                 processGroup = readProcessGroup(groupFile);
             }
 
-            boolean cleanupVerified = processGroup != null
+            boolean markerPresentButInvalid = groupFile.exists() && processGroup == null;
+            boolean cleanupVerified = !markerPresentButInvalid && (processGroup != null
                 ? terminateServerProcessGroup(processGroup)
-                : process == null || !isRunning(process);
+                : process == null || !isRunning(process));
             try {
                 if (process != null && isRunning(process)) {
                     process.destroy();
                     cleanupVerified = waitForProcessExit(process, 1_500L) && cleanupVerified;
                 }
-                if (cleanupVerified && groupFile.exists() && !groupFile.delete()) {
+                if (LocalServerLifecyclePolicy.shouldDeleteProcessGroupMarker(cleanupVerified)
+                    && groupFile.exists() && !groupFile.delete()) {
                     cleanupVerified = false;
                 }
             } finally {
