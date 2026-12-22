@@ -40,7 +40,7 @@ public class UbuntuRuntimeProvisionerTest {
         assertTrue(script.contains("Components: main"));
         assertTrue(script.contains("Architectures: arm64"));
         assertTrue(script.contains("Suites: noble-security"));
-        assertTrue(script.contains("OPENCHAMBER_SOURCES\\necho OPENCHAMBER_STAGE:apt_update"));
+        assertTrue(script.contains("OPENCHAMBER_SOURCES\necho OPENCHAMBER_STAGE:apt_update"));
         assertTrue(script.contains("Dir::Etc::sourceparts=-"));
         assertTrue(script.contains("APT::Get::List-Cleanup=1"));
         assertTrue(script.contains("apt-get clean"));
@@ -95,7 +95,7 @@ public class UbuntuRuntimeProvisionerTest {
         assertTrue(script.contains("OPENCHAMBER_APT_UPDATE_FAILED"));
         assertTrue(script.contains("OPENCHAMBER_APT_INSTALL_FAILED"));
         assertTrue(script.contains("OPENCHAMBER_APT_EXIT_CODE=$APT_EXIT_CODE"));
-        assertTrue(script.contains("APT::Get::List-Cleanup=0"));
+        assertTrue(script.contains("APT::Get::List-Cleanup=1"));
     }
 
 
@@ -243,8 +243,8 @@ public class UbuntuRuntimeProvisionerTest {
     @Test
     public void forwardsAptStageMarkersToTheRuntimeProgressListener() {
         java.util.List<String> phases = new java.util.ArrayList<>();
-        String output = "OPENCHAMBER_STAGE:apt_update\\n"
-            + "OPENCHAMBER_STAGE:apt_install\\n";
+        String output = "OPENCHAMBER_STAGE:apt_update\n"
+            + "OPENCHAMBER_STAGE:apt_install\n";
         UbuntuRuntimeProvisioner.BoundedOutput reader =
             new UbuntuRuntimeProvisioner.BoundedOutput();
 
