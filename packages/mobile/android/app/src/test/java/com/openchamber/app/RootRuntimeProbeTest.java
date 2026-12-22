@@ -100,7 +100,14 @@ public class RootRuntimeProbeTest {
     public void forciblyEscalatesWhenAProbeProcessDoesNotExitAfterDestroy() throws Exception {
         Process process = new ProcessBuilder("sh", "-c", "exec sleep 30").start();
         RootRuntimeProbe.destroyProbeProcess(process);
-        assertFalse(RootRuntimeProbe.isRunning(process));
+        boolean exited = false;
+        try {
+            process.exitValue();
+            exited = true;
+        } catch (IllegalThreadStateException stillRunning) {
+            // The timeout cleanup must leave no live probe process.
+        }
+        assertTrue(exited);
     }
 
     @Test
