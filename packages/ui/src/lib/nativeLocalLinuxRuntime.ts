@@ -567,7 +567,7 @@ export const prepareAndStartLocalUbuntuServer = async (
       output,
     });
     const suffix = diagnostics.location
-      ? '; logs: ' + diagnostics.location
+      ? '; diagnostics saved privately: ' + diagnostics.location
       : diagnostics.error
         ? '; log export failed: ' + diagnostics.error
         : '';
@@ -584,14 +584,14 @@ export const prepareAndStartLocalUbuntuServer = async (
       serverReachedRunning = reused.status === 'running';
       if (!serverReachedRunning) {
         const error = reused.error || 'local_server:' + reused.status;
-        if (error.includes('; logs: ')) return reused;
+        if (error.includes('; diagnostics saved privately: ')) return reused;
         const diagnostics = await dependencies.exportDiagnostics({
           component: 'local_server',
           status: reused.status,
           output: error,
         });
         const suffix = diagnostics.location
-          ? '; logs: ' + diagnostics.location
+          ? '; diagnostics saved privately: ' + diagnostics.location
           : diagnostics.error
             ? '; log export failed: ' + diagnostics.error
             : '';
@@ -675,7 +675,7 @@ export const prepareAndStartLocalUbuntuServer = async (
     const runtime = await dependencies.provisionRuntime();
     if (runtime.status !== 'installed' && runtime.status !== 'already_ready') {
       if (runtime.diagnosticLocation) {
-        return { ...fallback, error: 'runtime_provision:' + runtime.status + '; logs: ' + runtime.diagnosticLocation };
+        return { ...fallback, error: 'runtime_provision:' + runtime.status + '; diagnostics saved privately: ' + runtime.diagnosticLocation };
       }
       if (runtime.diagnosticExportError) {
         return {
@@ -695,14 +695,14 @@ export const prepareAndStartLocalUbuntuServer = async (
     serverReachedRunning = started.status === 'running';
     if (!serverReachedRunning) {
       const error = started.error || 'local_server:' + started.status;
-      if (error.includes('; logs: ')) return started;
+      if (error.includes('; diagnostics saved privately: ')) return started;
       const diagnostics = await dependencies.exportDiagnostics({
         component: 'local_server',
         status: started.status,
         output: error,
       });
       const suffix = diagnostics.location
-        ? '; logs: ' + diagnostics.location
+        ? '; diagnostics saved privately: ' + diagnostics.location
         : diagnostics.error
           ? '; log export failed: ' + diagnostics.error
           : '';

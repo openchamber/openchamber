@@ -214,7 +214,7 @@ describe('prepareAndStartLocalUbuntuServer', () => {
 
     const result = await prepareAndStartLocalUbuntuServer(deps);
     expect(result.status).toBe('failed');
-    expect(result.error).toBe('ubuntu_rootfs:download_failed; logs: app-private/runtime-diagnostics/ubuntu-download.zip');
+    expect(result.error).toBe('ubuntu_rootfs:download_failed; diagnostics saved privately: app-private/runtime-diagnostics/ubuntu-download.zip');
     expect(calls).toContain('exportDiagnostics:ubuntu_rootfs:download_failed:HTTP 503: service unavailable');
   });
 
@@ -238,13 +238,13 @@ describe('prepareAndStartLocalUbuntuServer', () => {
     deps.provisionRuntime = async () => ({
       ...readyProvision,
       status: 'apt_failed' as const,
-      diagnosticLocation: 'Download/OpenChamber/openchamber-runtime-diagnostics-20261221-130000-000.zip',
+      diagnosticLocation: 'app-private/runtime-diagnostics/openchamber-runtime-diagnostics-20261221-130000-000.zip',
     });
 
     const result = await prepareAndStartLocalUbuntuServer(deps);
     expect(result.status).toBe('failed');
     expect(result.error).toBe(
-      'runtime_provision:apt_failed; logs: Download/OpenChamber/openchamber-runtime-diagnostics-20261221-130000-000.zip',
+      'runtime_provision:apt_failed; diagnostics saved privately: app-private/runtime-diagnostics/openchamber-runtime-diagnostics-20261221-130000-000.zip',
     );
   });
 
@@ -274,7 +274,7 @@ describe('prepareAndStartLocalUbuntuServer', () => {
     deps.exportDiagnostics = async ({ component, status, exitCode, output }) => {
       calls.push(`exportDiagnostics:${component}:${status}:${exitCode}:${output}`);
       return {
-        location: 'Download/OpenChamber/openchamber-runtime-diagnostics-chroot.zip',
+        location: 'app-private/runtime-diagnostics/openchamber-runtime-diagnostics-chroot.zip',
         error: null,
       };
     };
@@ -282,7 +282,7 @@ describe('prepareAndStartLocalUbuntuServer', () => {
     const result = await prepareAndStartLocalUbuntuServer(deps);
     expect(result.status).toBe('failed');
     expect(result.error).toBe(
-      'ubuntu_chroot:storage_mount_failed; logs: Download/OpenChamber/openchamber-runtime-diagnostics-chroot.zip',
+      'ubuntu_chroot:storage_mount_failed; diagnostics saved privately: app-private/runtime-diagnostics/openchamber-runtime-diagnostics-chroot.zip',
     );
     expect(calls).toContain(
       'exportDiagnostics:chroot_verification:storage_mount_failed:84:mount: permission denied',
