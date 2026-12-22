@@ -1,6 +1,9 @@
 package com.openchamber.app;
 
-/** Builds a bounded TERM/KILL command for a tracked local-server process group. */
+/**
+ * Builds a bounded TERM/KILL command for a tracked local-server process group.
+ * BusyBox ash requires a negative PGID directly; its kill builtin rejects GNU-style --.
+ */
 final class LocalServerProcessGroupCommandBuilder {
     private LocalServerProcessGroupCommandBuilder() {}
 
@@ -33,7 +36,7 @@ final class LocalServerProcessGroupCommandBuilder {
             "PGID=" + processGroup,
             "EXPECTED_START_TICKS=" + startTicks,
             "EXPECTED_BOOT_ID=" + expectedBootId,
-            "if ! kill -0 -- -\"$PGID\" 2>/dev/null; then exit 0; fi",
+            "if ! kill -0 -\"$PGID\" 2>/dev/null; then exit 0; fi",
             "[ -r \"/proc/$PGID/stat\" ] || exit 1",
             "CURRENT_BOOT_ID=\"$(\"$BB\" cat /proc/sys/kernel/random/boot_id)\"",
             "[ \"$CURRENT_BOOT_ID\" = \"$EXPECTED_BOOT_ID\" ] || exit 1",
@@ -41,12 +44,12 @@ final class LocalServerProcessGroupCommandBuilder {
             "set -- $STAT",
             "shift 21",
             "[ \"$1\" = \"$EXPECTED_START_TICKS\" ] || exit 1",
-            "if kill -0 -- -\"$PGID\" 2>/dev/null; then",
-            "  kill -TERM -- -\"$PGID\" 2>/dev/null || true",
+            "if kill -0 -\"$PGID\" 2>/dev/null; then",
+            "  kill -TERM -\"$PGID\" 2>/dev/null || true",
             "  \"$BB\" sleep 1",
-            "  kill -KILL -- -\"$PGID\" 2>/dev/null || true",
+            "  kill -KILL -\"$PGID\" 2>/dev/null || true",
             "fi",
-            "if kill -0 -- -\"$PGID\" 2>/dev/null; then exit 1; fi"
+            "if kill -0 -\"$PGID\" 2>/dev/null; then exit 1; fi"
         );
         return busybox + " ash -c " + LinuxChrootCommandBuilder.shellQuote(script);
     }
@@ -66,7 +69,7 @@ final class LocalServerProcessGroupCommandBuilder {
             "set -eu",
             "BB=BUSYBOX_PLACEHOLDER",
             "PGID=PGID_PLACEHOLDER",
-            "if ! kill -0 -- -\"$PGID\" 2>/dev/null; then exit 0; fi",
+            "if ! kill -0 -\"$PGID\" 2>/dev/null; then exit 0; fi",
             "[ -r \"/proc/$PGID/stat\" ] || exit 1",
             "CMDLINE=\"$(\"$BB\" tr '\\000' ' ' < \"/proc/$PGID/cmdline\")\"",
             "case \"$CMDLINE\" in *\"/opt/openchamber/mobile-server.mjs\"*) ;; *) exit 1 ;; esac",
@@ -84,12 +87,12 @@ final class LocalServerProcessGroupCommandBuilder {
             "set -- $CURRENT_STAT_REST",
             "shift 19",
             "[ \"$1\" = \"$EXPECTED_START_TICKS\" ] || exit 1",
-            "if kill -0 -- -\"$PGID\" 2>/dev/null; then",
-            "  kill -TERM -- -\"$PGID\" 2>/dev/null || true",
+            "if kill -0 -\"$PGID\" 2>/dev/null; then",
+            "  kill -TERM -\"$PGID\" 2>/dev/null || true",
             "  \"$BB\" sleep 1",
-            "  kill -KILL -- -\"$PGID\" 2>/dev/null || true",
+            "  kill -KILL -\"$PGID\" 2>/dev/null || true",
             "fi",
-            "if kill -0 -- -\"$PGID\" 2>/dev/null; then exit 1; fi"
+            "if kill -0 -\"$PGID\" 2>/dev/null; then exit 1; fi"
         );
         script = script.replace("BUSYBOX_PLACEHOLDER", busybox).replace("PGID_PLACEHOLDER", processGroup);
         return busybox + " ash -c " + LinuxChrootCommandBuilder.shellQuote(script);
@@ -111,12 +114,12 @@ final class LocalServerProcessGroupCommandBuilder {
             "set -eu",
             "BB=" + busybox,
             "PGID=" + processGroup,
-            "if kill -0 -- -\"$PGID\" 2>/dev/null; then",
-            "  kill -TERM -- -\"$PGID\" 2>/dev/null || true",
+            "if kill -0 -\"$PGID\" 2>/dev/null; then",
+            "  kill -TERM -\"$PGID\" 2>/dev/null || true",
             "  \"$BB\" sleep 1",
-            "  kill -KILL -- -\"$PGID\" 2>/dev/null || true",
+            "  kill -KILL -\"$PGID\" 2>/dev/null || true",
             "fi",
-            "if kill -0 -- -\"$PGID\" 2>/dev/null; then exit 1; fi"
+            "if kill -0 -\"$PGID\" 2>/dev/null; then exit 1; fi"
         );
         return busybox + " ash -c " + LinuxChrootCommandBuilder.shellQuote(script);
     }

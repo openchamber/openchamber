@@ -1,5 +1,6 @@
 package com.openchamber.app;
 
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -50,6 +51,35 @@ public class LocalServerProcessGroupCommandBuilderTest {
         assertTrue(kill > grace);
         assertTrue(verify > kill);
         assertTrue(command.contains("PGID=43821"));
+    }
+
+    @Test
+    public void usesBusyBoxAshCompatibleSignalsForEveryProcessGroupCleanupPath() {
+        String[] commands = {
+            LocalServerProcessGroupCommandBuilder.buildVerifiedTerminationCommand(
+                "/data/adb/ksu/bin/busybox",
+                "43821",
+                "123456",
+                "7c3c7f2a-1111-2222-3333-444455556666"
+            ),
+            LocalServerProcessGroupCommandBuilder.buildLegacyVerifiedTerminationCommand(
+                "/data/adb/ksu/bin/busybox",
+                "43821"
+            ),
+            LocalServerProcessGroupCommandBuilder.buildTerminationCommand(
+                "/data/adb/ksu/bin/busybox",
+                "43821"
+            )
+        };
+
+        for (String command : commands) {
+            assertTrue(command.contains("kill -0 -\\\"$PGID\\\""));
+            assertTrue(command.contains("kill -TERM -\\\"$PGID\\\""));
+            assertTrue(command.contains("kill -KILL -\\\"$PGID\\\""));
+            assertFalse(command.contains("kill -0 --"));
+            assertFalse(command.contains("kill -TERM --"));
+            assertFalse(command.contains("kill -KILL --"));
+        }
     }
 
     @Test(expected = IllegalArgumentException.class)
