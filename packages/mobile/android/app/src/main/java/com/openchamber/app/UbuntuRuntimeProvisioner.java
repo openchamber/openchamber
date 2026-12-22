@@ -737,7 +737,7 @@ final class UbuntuRuntimeProvisioner {
         private static final int HEAD_BYTES = 8 * 1024;
         private static final int TAIL_BYTES = MAX_BYTES - HEAD_BYTES;
         private static final String TRUNCATION_MARKER =
-            "\\n[... middle output truncated; showing first 8 KiB and last 16 KiB ...]\\n";
+            "\n[... middle output truncated; showing first 8 KiB and last 16 KiB ...]\n";
 
         private final ByteArrayOutputStream head = new ByteArrayOutputStream(HEAD_BYTES);
         private final byte[] tail = new byte[TAIL_BYTES];
