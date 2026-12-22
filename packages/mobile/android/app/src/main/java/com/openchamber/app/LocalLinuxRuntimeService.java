@@ -371,10 +371,10 @@ public final class LocalLinuxRuntimeService extends Service {
                     cleanupVerified = false;
                 }
             } finally {
-                if (activeProcess == process) activeProcess = null;
-                String currentState = readState(app);
                 boolean stopThisService = false;
                 synchronized (PROCESS_START_LOCK) {
+                    if (activeProcess == process) activeProcess = null;
+                    String currentState = readState(app);
                     if (cleanupVerified) {
                         if (cleanupHealthChallenge != null
                             && cleanupHealthChallenge.equals(activeHealthChallenge)) {
@@ -386,7 +386,7 @@ public final class LocalLinuxRuntimeService extends Service {
                             }
                             stopThisService = stopSelf(cleanupStartId);
                         }
-                    } else {
+                    } else if (latestStartId <= cleanupStartId && !"starting".equals(currentState)) {
                         setState(
                             app,
                             LocalServerLifecyclePolicy.cleanupResultState(false),
