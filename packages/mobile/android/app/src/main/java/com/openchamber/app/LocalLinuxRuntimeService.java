@@ -176,12 +176,19 @@ public final class LocalLinuxRuntimeService extends Service {
                 if (!LocalServerLifecyclePolicy.shouldLaunchProcess(stopping)) return;
                 // Never discard a process-group marker until Root confirms the old group is gone.
                 if (processGroupFile.exists()) {
-                    String previousGroup = readProcessGroup(processGroupFile);
-                    if (previousGroup == null) {
+                    RootCommandProcessGroup.Marker previousIdentity =
+                        RootCommandProcessGroup.readMarker(processGroupFile);
+                    String legacyProcessGroup = previousIdentity == null
+                        ? readLegacyProcessGroup(processGroupFile)
+                        : null;
+                    if (previousIdentity == null && legacyProcessGroup == null) {
                         fail("process_group_marker_invalid");
                         return;
                     }
-                    if (!terminateServerProcessGroup(previousGroup)) {
+                    boolean cleanupVerified = previousIdentity != null
+                        ? terminateServerProcessGroup(previousIdentity)
+                        : terminateLegacyServerProcessGroup(legacyProcessGroup);
+                    if (!cleanupVerified) {
                         fail("previous_process_group_cleanup_failed");
                         return;
                     }
@@ -306,26 +313,29 @@ public final class LocalLinuxRuntimeService extends Service {
         java.io.File groupFile = LocalServerCredentialStore.processGroupFile(app);
         final java.lang.Process process = activeProcess;
         Thread cleanup = new Thread(() -> {
-            String processGroup = readProcessGroup(groupFile);
-            // setsid writes its marker as the first command in the child session. A stop can
-            // arrive between ProcessBuilder.start() and that write, so wait briefly for it
-            // instead of killing only the su parent and leaking the chroot descendants.
+            RootCommandProcessGroup.Marker processGroup = RootCommandProcessGroup.readMarker(groupFile);
+            String legacyProcessGroup = processGroup == null ? readLegacyProcessGroup(groupFile) : null;
+            // The identity marker is written before exec. Wait briefly if stop races with marker creation.
             long markerDeadline = System.nanoTime() + 2_000_000_000L;
-            while (processGroup == null && process != null && isRunning(process)
-                && System.nanoTime() < markerDeadline) {
+            while (processGroup == null && legacyProcessGroup == null
+                && process != null && isRunning(process) && System.nanoTime() < markerDeadline) {
                 try {
                     Thread.sleep(50L);
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                     break;
                 }
-                processGroup = readProcessGroup(groupFile);
+                processGroup = RootCommandProcessGroup.readMarker(groupFile);
+                legacyProcessGroup = processGroup == null ? readLegacyProcessGroup(groupFile) : null;
             }
 
-            boolean markerPresentButInvalid = groupFile.exists() && processGroup == null;
+            boolean markerPresentButInvalid = groupFile.exists()
+                && processGroup == null && legacyProcessGroup == null;
             boolean cleanupVerified = !markerPresentButInvalid && (processGroup != null
                 ? terminateServerProcessGroup(processGroup)
-                : process == null || !isRunning(process));
+                : legacyProcessGroup != null
+                    ? terminateLegacyServerProcessGroup(legacyProcessGroup)
+                    : process == null || !isRunning(process));
             try {
                 if (process != null && isRunning(process)) {
                     process.destroy();
@@ -362,31 +372,50 @@ public final class LocalLinuxRuntimeService extends Service {
         cleanup.start();
     }
 
-    private static String readProcessGroup(java.io.File groupFile) {
+    private static String readLegacyProcessGroup(java.io.File groupFile) {
         try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.FileReader(groupFile))) {
             String value = reader.readLine();
-            return value != null && value.matches("[1-9][0-9]{0,8}") ? value : null;
+            if (value == null || groupFile.length() != value.length() + 1L || reader.readLine() != null) {
+                return null;
+            }
+            return value.matches("[1-9][0-9]{0,8}") ? value : null;
         } catch (IOException unavailable) {
             return null;
         }
     }
 
-    private boolean terminateServerProcessGroup(String processGroup) {
-        Context app = getApplicationContext();
-        android.content.SharedPreferences preferences = app.getSharedPreferences(
-            "openchamber_local_linux_runtime", Context.MODE_PRIVATE
+    private boolean terminateServerProcessGroup(RootCommandProcessGroup.Marker marker) {
+        String busybox = findBusyboxPath();
+        if (busybox == null || busybox.isEmpty()) return false;
+        return runServerProcessGroupTermination(
+            LocalServerProcessGroupCommandBuilder.buildVerifiedTerminationCommand(
+                busybox, marker.processGroup, marker.startTicks, marker.bootId
+            )
         );
-        String busybox = preferences.getString("verified_busybox_path", null);
+    }
+
+    private boolean terminateLegacyServerProcessGroup(String processGroup) {
+        String busybox = findBusyboxPath();
+        if (busybox == null || busybox.isEmpty()) return false;
+        return runServerProcessGroupTermination(
+            LocalServerProcessGroupCommandBuilder.buildLegacyVerifiedTerminationCommand(busybox, processGroup)
+        );
+    }
+
+    private String findBusyboxPath() {
+        return getApplicationContext().getSharedPreferences(
+            "openchamber_local_linux_runtime", Context.MODE_PRIVATE
+        ).getString("verified_busybox_path", null);
+    }
+
+    private boolean runServerProcessGroupTermination(String command) {
         String su = RootRuntimeProbe.findSuExecutable();
-        if (busybox == null || busybox.isEmpty() || su == null) return false;
+        if (su == null) return false;
 
         java.lang.Process killer = null;
         try {
-            String command = LocalServerProcessGroupCommandBuilder.buildTerminationCommand(
-                busybox, processGroup
-            );
             killer = new ProcessBuilder(su, "-c", command).redirectErrorStream(true).start();
-            long deadline = System.nanoTime() + 4_000_000_000L;
+            long deadline = System.nanoTime() + 5_000_000_000L;
             while (System.nanoTime() < deadline) {
                 try {
                     return killer.exitValue() == 0;

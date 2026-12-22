@@ -41,7 +41,10 @@ public class LocalServerCommandBuilderTest {
         assertTrue(command.contains("setsid"));
         assertTrue(command.contains("server.pgid"));
         assertTrue(command.contains("PID_FILE"));
-        assertTrue(command.contains("$$"));
+        assertTrue(command.contains("$"));
+        assertTrue(command.contains("/proc/$/stat"));
+        assertTrue(command.contains("/proc/sys/kernel/random/boot_id"));
+        assertTrue(command.contains("START_TICKS"));
     }
 
     @Test

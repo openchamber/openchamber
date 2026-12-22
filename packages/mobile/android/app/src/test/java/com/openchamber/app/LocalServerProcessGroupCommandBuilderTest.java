@@ -22,6 +22,19 @@ public class LocalServerProcessGroupCommandBuilderTest {
     }
 
     @Test
+    public void legacyNumericMarkersRequireTheOpenChamberServerCommandBeforeSignalling() {
+        String command = LocalServerProcessGroupCommandBuilder.buildLegacyVerifiedTerminationCommand(
+            "/data/adb/ksu/bin/busybox",
+            "43821"
+        );
+
+        assertTrue(command.contains("/proc/$PGID/cmdline"));
+        assertTrue(command.contains("/opt/openchamber/mobile-server.mjs"));
+        assertTrue(command.contains("EXPECTED_START_TICKS"));
+        assertTrue(command.indexOf("mobile-server.mjs") < command.indexOf("kill -TERM"));
+    }
+
+    @Test
     public void sendsTermThenKillAndVerifiesTheEntireProcessGroupIsGone() {
         String command = LocalServerProcessGroupCommandBuilder.buildTerminationCommand(
             "/data/adb/ksu/bin/busybox",

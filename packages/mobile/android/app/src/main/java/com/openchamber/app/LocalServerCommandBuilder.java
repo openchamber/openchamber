@@ -71,16 +71,9 @@ final class LocalServerCommandBuilder {
             "echo OPENCHAMBER_SERVER_STAGE:launch_chroot >&2",
             "exec \"$BB\" chroot \"$ROOTFS\" /usr/bin/setpriv --reuid \"$APP_UID\" --regid \"$APP_GID\" " + groupArguments + " --no-new-privs /usr/bin/env -i HOME=/home/openchamber USER=openchamber LOGNAME=openchamber SHELL=/bin/bash TERM=xterm-256color LANG=C.UTF-8 LC_ALL=C.UTF-8 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin OPENCHAMBER_HOST=127.0.0.1 OPENCHAMBER_RELAY_HOST=off OPENCHAMBER_OPENCODE_CWD=/workspace OPENCHAMBER_PORT=\"$PORT\" OPENCHAMBER_UI_PASSWORD=\"$PASSWORD\" OPENCHAMBER_DATA_DIR=/home/openchamber/.openchamber /opt/node/bin/node /opt/openchamber/mobile-server.mjs"
         );
-        String launcher = ShellStrings.joinLines(
-            "set -eu",
-            "BB=" + busybox,
-            "PID_FILE=" + processGroupFile,
-            "\"$BB\" rm -f \"$PID_FILE\"",
-            "printf '%s\\n' \"$$\" > \"$PID_FILE\"",
-            "\"$BB\" chmod 0644 \"$PID_FILE\"",
-            "exec \"$BB\" unshare -m --propagation private \"$BB\" ash -c " + LinuxChrootCommandBuilder.shellQuote(inner)
-        );
-        return busybox + " setsid " + busybox + " ash -c " + LinuxChrootCommandBuilder.shellQuote(launcher);
+        String serverCommand = busybox + " unshare -m --propagation private "
+            + busybox + " ash -c " + LinuxChrootCommandBuilder.shellQuote(inner);
+        return RootCommandProcessGroup.wrapCommand(busyboxPath, processGroupFilePath, serverCommand);
     }
 
     static String serverEntryScript() {
