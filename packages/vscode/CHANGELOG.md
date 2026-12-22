@@ -1,3 +1,20 @@
+## [2.11.2] - 2026-12-22
+
+### New
+
+- Model picker: Copy the provider, model ID and visible thinking variant without changing the model for your chat.
+
+### Improvements
+
+- **Work status:** Expand cards to see finished subagents and inactive MCP servers. Drag providers to reorder them in Usage and see each provider's tightest limit at a glance.
+- Chat: Searching a long conversation takes less time.
+
+### Fixes
+
+- Privacy: Chat no longer sends private hostnames to Google to fetch link icons.
+- Work status: Switching sessions no longer makes the cards jump as image counts load. Opening the panel beside chat also keeps messages from wrapping repeatedly.
+- Sidebar: Worktrees keep their icons when row actions are always visible.
+
 ## [2.11.1] - 2026-12-20
 
 ### New

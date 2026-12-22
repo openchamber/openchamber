@@ -2,6 +2,35 @@
 
 <!-- Legacy copy for app versions up to 1.22.1, which fetch this file for their update notes. Generated from changelog/*.md while it exists; delete it after 2026-09-19 and nothing will recreate it. -->
 
+## [2.11.2] - 2026-12-22
+
+### New
+
+- **Squads:** Agents can message each other while they work. Open a task in the lead panel to see what's blocking it, how long it ran and which files the agent attached to its report.
+- Getting started: The first launch walks you through choosing a model and opening a project. Replay the tour from Settings → About.
+- Chat: Copy a model ID from the picker without switching models. The copy includes the provider and the thinking variant shown in the picker.
+- Leads: To let a lead choose models on its own, turn off "Ask before choosing models in Lead mode" in Settings → Chat → Assistance → Leads.
+
+### Improvements
+
+- **Pages:** Filter the list to see pages you shared or pages others shared with you. See which ones need a reply, compare answers side by side and archive pages you're done with.
+- **Work status:** Cards keep active work and requests for you in view. Expand a list to see older results. Drag providers into your preferred order under Usage, where each shows its tightest limit.
+- Desktop: Track update downloads and restart from the sidebar. When you quit, automatic installation waits if the background server is still busy.
+- Pages: Open a shared page to reply or ask your agent about it. When adding a page, you can switch apps to copy the PIN without losing the link.
+- Chat: Page links stay in place when you edit queued messages or bring back an earlier prompt.
+- Leads: Overview groups active and completed tasks separately. Open a task to read the conversations of the agents who worked on it.
+- Search: Searching long conversations and large session lists takes less time.
+
+### Fixes
+
+- OpenCode Zen: Free models could reject a chat message with a 429 error even when you had quota left.
+- Lead mode: Chat now shows the secure input card when a lead is waiting for a password or API key.
+- Privacy: Chat keeps private hostnames on your device when showing link icons. Enterprise mode skips external icon requests for all links.
+- Windows: Closing a terminal now releases its resources even when the command produced no output.
+- Work status: Cards no longer jump several times when you switch sessions. The Session card stays hidden when it's empty.
+- Sidebar: Worktree icons no longer disappear when you set row actions to always show.
+- Themes: The workspace background now continues across the header, sidebar and docked Work status panel.
+
 ## [2.11.1] - 2026-12-20
 
 Give your lead a goal and agree on models once. The lead plans who does what, hands the work to agents and decides how to check the result.
