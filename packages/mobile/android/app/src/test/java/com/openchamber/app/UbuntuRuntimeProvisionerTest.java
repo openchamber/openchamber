@@ -35,8 +35,12 @@ public class UbuntuRuntimeProvisionerTest {
         );
 
         assertTrue(script.contains("unshare -m --propagation private"));
-        assertTrue(script.contains("apt-get -o APT::Status-Fd=1 update"));
-        assertTrue(script.contains("build-essential"));
+        assertTrue(script.contains("openchamber-bootstrap.sources"));
+        assertTrue(script.contains("Acquire::Languages=none"));
+        assertTrue(script.contains("Components: main"));
+        assertFalse(script.contains("build-essential"));
+        assertFalse(script.contains("python3"));
+        assertFalse(script.contains("ripgrep"));
         assertTrue(script.contains("tar -xJf"));
         assertTrue(script.contains("unzip -oq"));
         assertTrue(script.contains("bun-linux-aarch64/bun"));
@@ -81,6 +85,7 @@ public class UbuntuRuntimeProvisionerTest {
         assertTrue(script.contains("OPENCHAMBER_APT_UPDATE_FAILED"));
         assertTrue(script.contains("OPENCHAMBER_APT_INSTALL_FAILED"));
         assertTrue(script.contains("OPENCHAMBER_APT_EXIT_CODE=$APT_EXIT_CODE"));
+        assertTrue(script.contains("APT::Get::List-Cleanup=0"));
     }
 
 
@@ -190,7 +195,7 @@ public class UbuntuRuntimeProvisionerTest {
             Arrays.asList("192.0.2.53")
         );
         String guestPath = "export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
-        int aptPosition = script.indexOf("apt-get -o APT::Status-Fd=1 update");
+        int aptPosition = script.indexOf("openchamber-bootstrap.sources");
         int setupPathPosition = script.indexOf(guestPath);
         int verifyPathPosition = script.lastIndexOf(guestPath);
         int nodeVerifyPosition = script.indexOf("resolvePackageBundledOpenCodeServerDir");
