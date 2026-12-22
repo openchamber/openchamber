@@ -1,13 +1,19 @@
-name: Mobile Smoke Build
+name: Android Runtime Smoke Build
 
 on:
   push:
     branches:
       - feat/android-ubuntu-chroot-runtime
   workflow_dispatch:
+    inputs:
+      run_ios_simulator:
+        description: Also run the optional iOS simulator smoke build on macOS.
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
-  group: mobile-smoke-${{ github.ref }}
+  group: mobile-smoke-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && inputs.run_ios_simulator || false }}
   cancel-in-progress: true
 
 jobs:
@@ -60,6 +66,7 @@ jobs:
           if-no-files-found: error
 
   ios-simulator:
+    if: github.event_name == 'workflow_dispatch' && inputs.run_ios_simulator
     name: iOS simulator app
     runs-on: macos-26
     steps:
