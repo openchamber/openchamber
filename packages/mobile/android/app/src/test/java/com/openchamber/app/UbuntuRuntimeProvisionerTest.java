@@ -240,6 +240,22 @@ public class UbuntuRuntimeProvisionerTest {
     }
 
     @Test
+    public void forwardsAptStageMarkersToTheRuntimeProgressListener() {
+        java.util.List<String> phases = new java.util.ArrayList<>();
+        String output = "OPENCHAMBER_STAGE:apt_update\\n"
+            + "OPENCHAMBER_STAGE:apt_install\\n";
+        UbuntuRuntimeProvisioner.BoundedOutput reader =
+            new UbuntuRuntimeProvisioner.BoundedOutput();
+
+        reader.read(
+            new java.io.ByteArrayInputStream(output.getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+            (phase, artifact, downloadedBytes, totalBytes, bytesPerSecond) -> phases.add(phase)
+        );
+
+        assertEquals(Arrays.asList("apt_update", "apt_install"), phases);
+    }
+
+    @Test
     public void keepsTheBeginningAndEndOfLongProcessOutputForDiagnostics() {
         UbuntuRuntimeProvisioner.BoundedLogBuffer buffer =
             new UbuntuRuntimeProvisioner.BoundedLogBuffer();
