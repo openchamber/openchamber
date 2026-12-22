@@ -4,6 +4,11 @@ buildscript {
     
     repositories {
         google()
+        // Prefer Google's public mirror to avoid Maven Central rate-limit failures.
+        maven {
+            url 'https://maven-central.storage-download.googleapis.com/maven2/'
+        }
+        // Keep Maven Central as a fallback if the mirror is temporarily behind.
         mavenCentral()
     }
     dependencies {
@@ -20,6 +25,11 @@ apply from: "variables.gradle"
 allprojects {
     repositories {
         google()
+        // Prefer Google's public mirror to avoid Maven Central rate-limit failures.
+        maven {
+            url 'https://maven-central.storage-download.googleapis.com/maven2/'
+        }
+        // Keep Maven Central as a fallback if the mirror is temporarily behind.
         mavenCentral()
     }
 }
