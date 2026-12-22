@@ -30,6 +30,7 @@ export const leadGuidance = (modelApproval = true) => [
       '- A batch with fixed phases: openchamber_workflow when available. The user approves each run unless they turned that off.',
       '- A condition to notice over time: schedule.create {targetSessionId: your own id, cron, check, prompt, checkOnChange:true}. check is a shell command that runs without you, and you are woken only when it prints something new, so have it print the finding alone, with no time or counter that changes by itself. For a single moment or event, wait.start as in the shared guidance.',
     ].join('\n'),
+    'When deciding whether to reuse an agent, weigh how full its context is and how relevant its previous work is.',
     'Use the open track id as directionId on every assignment, including reuse: it links the work to the track. For a returned session.send or session.fork include {sessionId,prompt,returnResult:true,directionId}. Settle what you share with peer leads through session.list {leads:true} and session.send.',
     'lead.*, session.*, watch.*, wait.*, squad.* and models.list are actions of the openchamber tool, and schedule.* of openchamber_schedule. Where your tools include execute they are not listed beside it: they are called inside it, as tools.openchamber and tools.openchamber_schedule. Not seeing them among your tools never means you lack them or that you work alone.'),
   section('Plan a Squad',

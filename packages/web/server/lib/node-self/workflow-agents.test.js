@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ClientError } from '@opencode/client';
+import { workflowAgentResults } from '../nodes/workflow-agents.js';
 import { isActionDenied } from '../opencode/permission-rules.js';
 import { createOpenChamberControlService } from '../openchamber-control/service.js';
 import express from 'express';
@@ -492,8 +493,17 @@ describe('workflow agents run for a hub', () => {
     expect(restarted.written).toEqual([]);
     opencode.state.jobs = [];
     opencode.reportTurn();
+    opencode.state.records[1].tokens = { input: 9200, output: 600, reasoning: 200, cache: { read: 10000, write: 0 } };
     await restarted.wrote.promise;
     expect(restarted.written).toMatchObject([{ text: 'Tests passed.', metadata: { state: 'completed', outcome: { idleId: 'idle_2', usage: { usage: { cost: 0.5 } } } } }]);
+    const received = vi.fn(async () => true);
+    const accept = workflowAgentResults(received);
+    const entry = JSON.parse(JSON.stringify(restarted.written[0]));
+    await expect(accept(entry, { id: 'node' })).resolves.toBe('delivered');
+    expect(received.mock.calls[0][0].outcome).toMatchObject({ text: 'Tests passed.', context: 'Context: 20k · 0 compactions' });
+    delete entry.metadata.outcome.context;
+    await expect(accept(entry, { id: 'node' })).resolves.toBe('delivered');
+    expect(received.mock.calls[1][0].outcome.context).toBeUndefined();
     await vi.waitFor(async () => expect(await restarted.agents.execute({
       action: 'workflow-agent.attach', input: { ...start.input, ...receipt },
     }, HUB)).toEqual({ armed: false }));

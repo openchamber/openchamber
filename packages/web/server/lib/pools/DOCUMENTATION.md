@@ -174,6 +174,12 @@ measurement retry reenters the same phase at the back of the queue.
 
 ### Why workers return a report
 
+The worker machine adds the context reading at idle, alongside the outcome
+of that attempt. The owner sees it in notices and results. A named worker
+can take several tasks, so each history entry retains its own reading.
+Older machines omit the field. The worker's submitted report and evidence
+stay unchanged.
+
 The report tool stages updates and a final report against the current claim
 fence. Repeating the same call ID returns its receipt. Each attempt accepts up
 to 256 KiB of interim report JSON. A larger update rolls back with its attachments

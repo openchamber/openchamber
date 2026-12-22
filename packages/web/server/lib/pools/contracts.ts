@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { contextLine } from '../dispatch-results/context.js';
 import type { JsonValue } from '../shared/json-values.js';
 import { parseJsonAnswer } from '../workflows/json-schema.js';
 import { artifactInputs, storedArtifacts } from './artifacts.js';
@@ -102,6 +103,7 @@ const spent = z.object({ tokens: z.number(), cost: z.number(), missing: z.boolea
 const outcomeSchema = z.object({
   state: z.enum(['completed', 'error', 'cancelled']), text: z.string(), errorMessage: z.string(),
   idleId: z.string().optional(),
+  context: contextLine,
 });
 const placed = z.object({ nodeId: z.string(), directory: z.string(), name: z.string() }).optional();
 const binding = z.object({
@@ -112,7 +114,7 @@ export const intervalSchema = z.object({
   requestedHelp: z.literal(true).optional(),
   attempt: z.number().int(), worker, model, startedAt: time, finishedAt: time, sessionId: z.string().optional(),
   machine: z.string().optional(), machineId: z.string().optional(), phase: key.optional(), reason: text.optional(),
-  spent: spent.optional(), outcome: outcome.optional(),
+  spent: spent.optional(), outcome: outcome.optional(), context: contextLine,
 });
 const attempt = z.object({
   requestedHelp: z.literal(true).optional(),

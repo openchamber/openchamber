@@ -287,13 +287,12 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
     console.log(`[dispatch-results] gave ${entry.sessionId} the report tool`);
   };
 
-  const mintForParent = async (entry: DispatchEntry, title: string, target: string | null | undefined, message: { outcome: DispatchOutcome; body: string; status?: SessionReport['state']; wakesLead?: true }, wait = entry.waiting) => {
+  const mintForParent = (entry: DispatchEntry, title: string, target: string | null | undefined, message: { outcome: DispatchOutcome; body: string; status?: SessionReport['state']; wakesLead?: true }, wait = entry.waiting) => {
     entry.messageId = createMessageId(now());
     if (target) entry.targetIdleId = target;
     const outgoing = buildMessage({ sessionId: entry.sessionId, title, ...message });
     if (message.status === 'waiting' && wait) outgoing.metadata.wait = waitNote(wait);
     entry.outgoing = outgoing;
-    await persist([entry.id]);
     return 'minted' as const;
   };
 
@@ -472,7 +471,8 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
     if (!wait.overTold) {
       change({ overTold: true });
       entry.interim = true;
-      await mintForParent(entry, child.title, null, overNote(wait), wait);
+      mintForParent(entry, child.title, null, overNote(wait), wait);
+      await persist([entry.id]);
       await send();
     }
     entry.checkIn = stopCheckIn(wait);

@@ -95,6 +95,14 @@ The bundle carries the JavaScript of `@parcel/watcher` and `@ff-labs/fff-node` f
 
 `ffi-rs`, FFF's binary finder, photon's wasm loader and Turndown look for files next to their own package at run time, which a bundle no longer has; `jsonc-parser`'s `main` is a UMD build that requires its parts at run time. The plugin in `prepare-opencode-server.mjs` makes the same rewrites as OpenCode's Node build (`packages/cli/vite.node.config.ts`) and takes `jsonc-parser`'s ESM entry, so each loader reads the staged file or bundled module instead.
 
+### Context in native subagent reports
+
+The bundled server prefixes the body of `SubagentCompletion.deliver` before inbox admission. Both ordinary parents and leads get the same line. The stored job output, the child's reply, structured Code Mode results, tools, system instructions and provider transport stay untouched. In 2.6.6 `wait` leaves a subagent's result to its own notice. Putting the reading first also keeps it visible in a short preview.
+
+The execution chunk also handles active worktree moves. Bun takes the first matching loader, so that loader passes the instance service through to the report. The direct and restart callers supply the local store and instances to the shared delivery function. `serve` does not enable OpenCode's service-mode restart recovery. This patch leaves that choice alone. A replay reads the child's current window at delivery time. An already admitted notice keeps its original text.
+
+`subagent-context.mjs` shares the dispatch reading and formatter. It reads at most 50 recent records with media references, and one filtered page for a longer session. A full filtered page leaves the count unknown. Only a live instance supplies the model limit. No instance is started just to look up a limit. Missing usage, a successful compaction without a later measurement, a failed history read or a 250 ms timeout leaves the original report intact. External OpenCode binaries do not include this patch.
+
 ### Why a declared interim note waits in an agent-run parent's inbox
 
 OpenCode reports to the parent every time a subagent goes idle and wakes it for a model turn, also when the subagent only said "the build is running" and its own command will wake it again. The parent has nothing to act on, so that turn is wasted. `quietSubagentReportPlugin` changes `deliverReport` so that such a report is admitted to the parent's inbox without a wake; the parent reads it with whatever wakes it next, normally the subagent's final report.

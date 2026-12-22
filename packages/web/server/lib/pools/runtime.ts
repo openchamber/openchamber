@@ -109,12 +109,12 @@ export function createPoolRuntime(options: Options) {
       Object.assign(attempt, patch);
       supervision.watch(poolId, attempt);
     };
-    const complete = (text: string, error?: string, idleId?: string) => update(poolId, state => {
+    const complete = (text: string, error?: string, idleId?: string, context?: string) => update(poolId, state => {
       const task = current(state);
       if (!task) return false;
       const delivered = task.attempt?.delivered;
       state.outbox = state.outbox.filter(note => note.kind !== 'stall' || note.key !== task.key);
-      settle(state, task, text, error, delivered ? delivered.usage : usage, idleId);
+      settle(state, task, text, error, delivered ? delivered.usage : usage, idleId, context);
       if (!error) checkLinks(state);
       return true;
     });
@@ -168,7 +168,7 @@ export function createPoolRuntime(options: Options) {
     const settled = execute().finally(() => closed ? undefined : readSpend().catch(() => undefined));
     void settled.then(result => {
       if (closed) return;
-      complete(result.text, result.state === 'completed' ? undefined : result.errorMessage || result.state, result.idleId);
+      complete(result.text, result.state === 'completed' ? undefined : result.errorMessage || result.state, result.idleId, result.context);
     }).catch(error => {
       if (!closed) complete('', reason(error) || 'Worker failed');
     }).catch(() => later()).finally(() => {

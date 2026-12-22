@@ -107,6 +107,12 @@ const chatCardsPlugin = (rewritten) => ({
   },
 });
 
+const withSubagentInstances = (code) => {
+  const anchor = 'subagentJoinEnabled: subagentJoinEnabledFor2(store, instances),';
+  if (code.split(anchor).length !== 2) throw new Error('Cannot locate OpenCode subagent report dependencies');
+  return code.replace(anchor, `instances, ${anchor}`);
+};
+
 const worktreeReleasePlugin = (rewritten) => ({
   name: 'opencode-windows-worktrees',
   setup(build) {
@@ -146,7 +152,7 @@ import { Service as OCPty } from "./pty.js";\n${code}`
         }
         rewritten.add(active ? 'active' : 'idle');
         const patched = active
-          ? code.replace(moved, `Moved: (result) => ${release}.pipe(Effect.andThen(() => drain(sessionID, result.at))),`)
+          ? withSubagentInstances(code).replace(moved, `Moved: (result) => ${release}.pipe(Effect.andThen(() => drain(sessionID, result.at))),`)
           : code.replace(serialize, `const movedDirectly = ${serialize}`)
             .replace(committed, committed.replace('return;', 'return true;'))
             .replace(poke, `${poke}\n      if (movedDirectly) yield* ${release};`);
@@ -205,13 +211,28 @@ const quietSubagentReportPlugin = (rewritten) => ({
   name: 'opencode-quiet-subagent-report',
   setup(build) {
     build.onResolve({ filter: /^openchamber:quiet-subagent-report$/ }, () => ({ path: path.join(webRoot, 'opencode-server', 'quiet-subagent-report.mjs') }));
-    build.onLoad({ filter: /[/\\]@opencode[/\\]core[/\\]dist[/\\]chunks[/\\][^/\\]+\.js$/ }, async (args) => {
+    build.onResolve({ filter: /^openchamber:subagent-context$/ }, () => ({ path: path.join(webRoot, 'opencode-server', 'subagent-context.mjs') }));
+    build.onLoad({ filter: /[/\\]@opencode[/\\]core[/\\]dist[/\\](chunks[/\\][^/\\]+|session[/\\]execution[/\\]restart)\.js$/ }, async (args) => {
       const code = await Bun.file(args.path).text();
+      const replace = (from, to, imports = '') => {
+        if (code.split(from).length !== 2) throw new Error(`Cannot locate OpenCode subagent context: ${from}`);
+        rewritten.add(args.path);
+        return { loader: 'js', contents: imports + code.replace(from, to) };
+      };
+      if (code.includes('const deliverSubagentSafe = ')) {
+        return replace('notificationID\n      }, { join });', 'notificationID\n      }, { join, store, instances });');
+      }
+      if (code.includes('// src/session/subagent-completion.ts')) {
+        return replace('const formatted = formatBody2(body, recovery.childSessionID, outstanding);',
+          'const formatted = yield* __ocBody(Effect, __ocModel, options, recovery.childSessionID, formatBody2(body, recovery.childSessionID, outstanding));',
+          'import { Model as __ocModel } from "@opencode/core/model";\nimport { subagentBody as __ocBody } from "openchamber:subagent-context";\n');
+      }
       const start = code.indexOf('const deliverReport = Effect.fnUntraced(');
       if (start === -1) return undefined;
       const end = code.indexOf('const settleHeldReport = ', start);
       let body = code.slice(start, end);
       for (const [original, next] of [
+        ['deps.jobs, report, { join }', 'deps.jobs, report, { join, store: deps.store, instances: deps.instances }'],
         ['const delivered = yield* ', `const quiet = __ocTakeQuietReport({ report, join, parent: yield* deps.store.get(parentID) });
       const delivered = yield* `],
         ['wake: true', 'wake: !quiet'],
@@ -679,7 +700,7 @@ export const bundleOpenCodeServer = async ({
     throw new Error('Bundling the OpenCode server failed');
   }
   if (headWatches.size === 0) throw new Error('Failed to rewrite the HEAD watch');
-  if (!quietSubagentReports.size) throw new Error('Failed to hold interim subagent notes');
+  if (quietSubagentReports.size !== 3) throw new Error('Failed to patch OpenCode subagent reports and recovery');
   if (!chatCards.size) throw new Error('Failed to bundle Code Mode chat cards');
   if (worktreeReleases.size !== 5) throw new Error('Failed to bundle Windows worktree release');
   if (preserveRevertFiles.size !== 6) throw new Error('Failed to bundle conversation-only revert staging');

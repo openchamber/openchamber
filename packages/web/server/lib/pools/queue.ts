@@ -425,8 +425,9 @@ export function claim(pool: Pool, held: Held, recent: () => ReturnType<typeof la
 
 function ask(pool: Pool, item: Item, question: string, instruction: string) {
   item.question = question.slice(0, 8000);
+  const context = item.history?.at(-1)?.context;
   pool.outbox.push({ id: createMessageId(Date.now()), kind: 'question', key: item.key,
-    text: `Squad ${shownId(pool.poolId)}, task ${item.key}: ${item.question}\n${instruction}` });
+    text: `Squad ${shownId(pool.poolId)}, task ${item.key}: ${item.question}\n${context ? `${context}\n` : ''}${instruction}` });
 }
 
 function requestAcceptance(pool: Pool, item: Item) {
@@ -475,7 +476,7 @@ export function validateReport(item: Item, result: Report) {
   if ((item.verifies || item.requireAcceptance || item.legacyVerify) && result.outcome === 'pass' && !result.evidence.length && !result.artifacts?.length) throw new Error('Verification needs evidence');
 }
 
-export function settle(pool: Pool, item: Item, text: string, failure?: string, usage?: Usage | null, idleId?: string) {
+export function settle(pool: Pool, item: Item, text: string, failure?: string, usage?: Usage | null, idleId?: string, context?: string) {
   let result = item.attempt?.report;
   if (!failure && pool.state !== 'stopping') {
     if (!result) {
@@ -499,7 +500,7 @@ export function settle(pool: Pool, item: Item, text: string, failure?: string, u
   item.outcome = failure ? undefined : result?.outcome ?? 'pass';
   item.accepted = false;
   if (pool.state === 'stopping') delete item.outcome;
-  closeAttempt(pool, item, result, failure, usage, idleId);
+  closeAttempt(pool, item, result, failure, usage, idleId, context);
   if (pool.state === 'stopping') {
     item.state = 'cancelled';
     finish(pool);
