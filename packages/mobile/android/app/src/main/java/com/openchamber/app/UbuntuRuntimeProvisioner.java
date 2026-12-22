@@ -506,7 +506,7 @@ final class UbuntuRuntimeProvisioner {
             "grep -q '^openchamber:' /etc/group || printf 'openchamber:x:%s:\\n' \"$APP_GID\" >> /etc/group",
             "chown -R \"$APP_UID:$APP_GID\" /opt/openchamber /home/openchamber",
             "printf '%s\\n' '{\"private\":true,\"type\":\"module\",\"allowScripts\":{\"node-pty@1.2.0-beta.19\":true,\"@parcel/watcher@2.5.1\":true}}' > /opt/openchamber/package.json",
-            "chown \"$APP_UID:$APP_GID\" /opt/openchamber/package.json"
+            "chown \"$APP_UID:$APP_GID\" /opt/openchamber/package.json",
             "printf '%s\\n' 'strict-allow-scripts=true' > /opt/openchamber/.npmrc",
         );
 

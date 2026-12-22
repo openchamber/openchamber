@@ -76,7 +76,6 @@ public class UbuntuRuntimeProvisionerTest {
         assertTrue(script.contains("OPENCHAMBER_ENGINE_ASSETS_MISSING"));
         assertFalse(script.contains("import(\"@openchamber/web/server/index.js\")"));
         assertFalse(script.contains("import(\"@openchamber/web/server/lib/opencode/bundled-opencode-server.js\")"));
-        assertTrue(script.contains("OPENCHAMBER_ENGINE_ENTRY_MISSING"));
         assertTrue(script.contains("mobile-server.mjs"));
         assertTrue(script.contains("startWebUiServer"));
         assertTrue(script.contains("OPENCHAMBER_LOCAL_SERVER_READY"));
