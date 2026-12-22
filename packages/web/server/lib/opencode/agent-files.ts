@@ -8,14 +8,34 @@ interface AgentFile {
   path: string;
 }
 
+const DECLARED_NAME_CACHE_LIMIT = 2048;
+const declaredNames = new Map<string, { stamp: string; name: string | null }>();
+
+function fileStamp(filePath: string): string | null {
+  try {
+    const stat = fs.statSync(filePath, { bigint: true });
+    return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+  } catch {
+    return null;
+  }
+}
+
 export function declaredAgentName(filePath: string): string | null {
+  const stamp = fileStamp(filePath);
+  const cached = declaredNames.get(filePath);
+  if (cached?.stamp === stamp) return cached.name;
+  declaredNames.delete(filePath);
+  if (stamp === null) return null;
   let frontmatter;
   try {
     ({ frontmatter } = parseMdFile(filePath));
   } catch {
     return null;
   }
-  return isRecord(frontmatter) && isString(frontmatter.name) && frontmatter.name ? frontmatter.name : null;
+  const name = isRecord(frontmatter) && isString(frontmatter.name) && frontmatter.name ? frontmatter.name : null;
+  declaredNames.set(filePath, { stamp, name });
+  if (declaredNames.size > DECLARED_NAME_CACHE_LIMIT) declaredNames.delete(declaredNames.keys().next().value ?? '');
+  return name;
 }
 
 export function fileDefinesAgent(filePath: string, agentName: string): boolean {
