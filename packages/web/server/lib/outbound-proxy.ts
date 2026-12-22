@@ -11,11 +11,11 @@ const nodeNoProxy = (noProxy: string) => noProxy === '*' ? noProxy : `${noProxy}
 
 const readVariable = (env: NodeJS.ProcessEnv, name: string) => String(env[name]?.trim() || env[name.toLowerCase()]?.trim() || '').trim();
 
-interface ProxyEnv {
+type ProxyEnv = {
   NO_PROXY: string;
   HTTP_PROXY?: string;
   HTTPS_PROXY?: string;
-}
+};
 
 type ProxyHttpModule = typeof http & { setGlobalProxyFromEnv?: (env: ProxyEnv) => (() => void) | undefined };
 

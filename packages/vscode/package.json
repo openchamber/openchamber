@@ -361,22 +361,22 @@
     "package": "vsce package --no-dependencies"
   },
   "devDependencies": {
-    "@types/vscode": "^1.85.0",
-    "@vitejs/plugin-react": "^5.0.0",
-    "@vscode/vsce": "^4.0.0",
-    "concurrently": "^10.0.0",
-    "esbuild": "^0.28.0",
-    "typescript": "~7.1.0",
-    "vite": "^7.3.2"
+    "@types/vscode": "1.150.0",
+    "@vitejs/plugin-react": "5.2.0",
+    "@vscode/vsce": "4.1.1",
+    "concurrently": "10.1.0",
+    "esbuild": "0.28.2",
+    "typescript": "7.1.2",
+    "vite": "7.3.8"
   },
   "dependencies": {
     "@openchamber/ui": "workspace:*",
     "@opencode/client": "2.6.6",
-    "adm-zip": "^0.6.0",
-    "jsonc-parser": "^3.3.1",
-    "react": "^19.1.1",
-    "react-dom": "^19.1.1",
-    "yaml": "^2.8.1",
-    "zod": "^4.3.6"
+    "adm-zip": "0.6.1",
+    "jsonc-parser": "3.3.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "yaml": "2.9.1",
+    "zod": "4.6.7"
   }
 }

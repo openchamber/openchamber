@@ -134,10 +134,9 @@ jobs:
       - name: Build packages
         run: bun run build
 
-      # bun-patches/ reach users only through bundleDependencies.
-      - name: Check patched dependencies in an install of the tarball
+      - name: Build and verify the npm release archive
         working-directory: packages/web
-        run: bun run check:packed-install
+        run: bun run check:packed-install --keep-tarball
 
       # Both packages are packed and published with bun so the
       # `workspace:*` link from @openchamber/web to @openchamber/sdk is
@@ -150,26 +149,22 @@ jobs:
         env:
           NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}
 
-      - name: Build server and create npm tarball
-        working-directory: packages/web
-        # prepack emits build/server and build/bin before the tarball is read.
-        run: bun pm pack
-
       - name: Upload npm tarball to release
         if: ${{ github.event.inputs.dry_run != 'true' }}
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: v${{ needs.create-release.outputs.version }}
           draft: true
-          files: packages/web/*.tgz
+          files: packages/web/openchamber-web-${{ needs.create-release.outputs.version }}.tgz
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Publish to npm
         if: ${{ github.event.inputs.dry_run != 'true' }}
         working-directory: packages/web
-        run: bun publish --access public
+        run: bun publish "./openchamber-web-${VERSION}.tgz" --access public
         env:
+          VERSION: ${{ needs.create-release.outputs.version }}
           NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   shared-web:

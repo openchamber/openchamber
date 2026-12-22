@@ -29,8 +29,8 @@ type StoredState = z.infer<typeof storedStateSchema>;
 
 const isLayoutField = (key: string): boolean => LAYOUT_FIELDS.has(key);
 
-const readStoredState = (raw: string | null | Promise<string | null>): StoredState | null => {
-  if (raw === null || raw instanceof Promise) return null;
+const readStoredState = (raw: ReturnType<StateStorage['getItem']>): StoredState | null => {
+  if (typeof raw !== 'string') return null;
   try {
     const parsed = storedStateSchema.safeParse(JSON.parse(raw));
     return parsed.success ? parsed.data : null;
@@ -39,7 +39,7 @@ const readStoredState = (raw: string | null | Promise<string | null>): StoredSta
   }
 };
 
-const recordOfStoredState = (raw: string | null | Promise<string | null>): ContextWindowRecord => {
+const recordOfStoredState = (raw: ReturnType<StateStorage['getItem']>): ContextWindowRecord => {
   const stored = readStoredState(raw);
   return stored ? contextWindowRecordSchema.parse(stored.state) : EMPTY_CONTEXT_WINDOW_RECORD;
 };
@@ -80,7 +80,7 @@ export const createContextWindowUIStorage = ({
 
   const readRecord = (): ContextWindowRecord => {
     const pending = layoutStorage.getItem(CONTEXT_WINDOW_STATE_KEY);
-    if (pending && !(pending instanceof Promise)) return contextWindowRecordSchema.parse(pending.state);
+    if (pending && 'state' in pending) return contextWindowRecordSchema.parse(pending.state);
     return readContextWindowRecord(storage());
   };
 

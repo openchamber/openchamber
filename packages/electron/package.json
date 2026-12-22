@@ -9,22 +9,22 @@
   "main": "./dist-bundle/entry.mjs",
   "dependencies": {
     "@openchamber/web": "workspace:*",
-    "electron-context-menu": "^5.1.0",
-    "electron-log": "^5.4.3",
-    "electron-updater": "^6.8.12",
-    "zod": "^4.3.6"
+    "electron-context-menu": "5.1.0",
+    "electron-log": "5.4.4",
+    "electron-updater": "6.8.12",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@effect/platform-node": "4.1.0",
-    "@electron/rebuild": "^4.2.0",
+    "@electron/rebuild": "4.2.1",
     "@opencode/plugin": "2.6.6",
     "@opencode/schema": "2.6.6",
     "@opencode/server": "2.6.6",
     "@opencode/util": "2.6.6",
     "effect": "4.1.0",
-    "electron": "^45.6.1",
-    "electron-builder": "^26.0.0",
-    "node-abi": "^4.40.0"
+    "electron": "45.7.0",
+    "electron-builder": "26.18.1",
+    "node-abi": "4.43.0"
   },
   "trustedDependencies": [
     "electron"

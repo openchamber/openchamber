@@ -30,14 +30,18 @@ This package owns the browser build, Vite plugins, development launchers and web
   isolated install makes those copies symlinks; bun 1.4.4 and later pack them,
   bun 1.4.2 leaves them out without an error. Release and canary pack with the
   bun `packageManager` pins.
-  `check:packed-install` installs the packed tarball outside the repository
-  with bun and npm, runs its checks with the installed package as the working
-  directory so bare imports resolve as they do for its server, fails when that
-  resolves an unpatched zod or a bun-pty that drops output written before its first listener, or when a patched dependency is missing
-  from the list, and runs in release and canary before publishing. It packs the
-  SDK too and points the install at that tarball, because the web package
-  depends on an SDK version that may not be on npm yet. Patches of UI
-  dependencies need no entry: Vite bundles them into `dist`.
+  Patches of UI dependencies need no entry: Vite bundles them into `dist`.
+- Release and canary publish the archive produced by `bun run check:packed-install --keep-tarball`.
+  Plain `bun pm pack` produces the intermediate local build. The release step
+  derives a temporary npm shrinkwrap from `bun.lock`, installs the shared runtime
+  tree with `npm ci` and scripts disabled, and bundles it with the local SDK and
+  patched dependencies. Publishing the shrinkwrap itself causes npm 11 to
+  download binaries for other platforms. The archive declares platform binaries
+  as exact optional dependencies only at its root so global npm installs fetch
+  the matching binaries. Keep these packages free of further dependencies.
+  The check installs the archive outside the repository with Bun and global npm,
+  checks bundled versions and native binary selection, and exercises both patches
+  from the installed server's working directory.
 - Local `oc-dev` deployment resolves the installed executable from the
   package's `bin.openchamber`. Remote deployment uses the package manager's
   existing global `openchamber` command and restarts the host's service.
@@ -75,7 +79,7 @@ They stay in place and never overwrite inferred declarations in `build`.
 `preserveSymlinks` keeps inferred dependency names portable with Bun's isolated
 install layout. JavaScript checking stays disabled during the build-only step.
 
-### Why the server type check maps `chai` and does not follow symlinks
+### Why the server type check maps `chai` and `@clack/core`
 
 Vitest builds `expect(...).not` from Chai's global types. With
 `preserveSymlinks`, TypeScript looks for them beside the `packages/web` link and
@@ -83,6 +87,8 @@ misses the copy Bun installs next to Vitest, so `.not` disappears from the type.
 `tsconfig.server-check.json` points `chai` at Bun's unversioned link to
 `@types/chai`. Turning `preserveSymlinks` off there also restores `.not`, but it
 changes how other dependencies' types resolve and fails in the GitHub modules.
+The same lookup affects the `Validate` type and cancellation symbol imported by
+`@clack/prompts`. The `@clack/core` mapping keeps prompt callbacks typed.
 
 ### Why patched server dependencies are bundled and not left to the installer
 
