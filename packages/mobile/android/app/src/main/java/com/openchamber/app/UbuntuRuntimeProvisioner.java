@@ -90,6 +90,10 @@ final class UbuntuRuntimeProvisioner {
             this(status, installDirectory, downloadedBytes, Integer.MIN_VALUE, false, "");
         }
 
+        Result(Status status, String installDirectory, long downloadedBytes, String output) {
+            this(status, installDirectory, downloadedBytes, -1, false, output);
+        }
+
         Result(Status status, String installDirectory, long downloadedBytes, int exitCode, boolean timedOut, String output) {
             this.status = status;
             this.installDirectory = installDirectory;

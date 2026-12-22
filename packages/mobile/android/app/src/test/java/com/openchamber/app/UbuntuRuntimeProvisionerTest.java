@@ -9,6 +9,22 @@ import org.junit.Test;
 
 public class UbuntuRuntimeProvisionerTest {
     @Test
+    public void offlineBundleRequiredResultRetainsAnActionableMessageWithoutDownload() {
+        UbuntuRuntimeProvisioner.Result result = new UbuntuRuntimeProvisioner.Result(
+            UbuntuRuntimeProvisioner.Status.OFFLINE_BUNDLE_REQUIRED,
+            null,
+            0L,
+            "This installation requires the complete runtime bundled in the APK"
+        );
+
+        assertEquals(UbuntuRuntimeProvisioner.Status.OFFLINE_BUNDLE_REQUIRED, result.status);
+        assertEquals(0L, result.downloadedBytes);
+        assertEquals(-1, result.exitCode);
+        assertFalse(result.timedOut);
+        assertEquals("This installation requires the complete runtime bundled in the APK", result.output);
+    }
+
+    @Test
     public void pinsNodeBunAndPublishedOpenChamberPackageVersions() {
         assertEquals("26.15.1", UbuntuRuntimeProvisioner.NODE_VERSION);
         assertEquals("1.4.5", UbuntuRuntimeProvisioner.BUN_VERSION);
