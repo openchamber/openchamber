@@ -27,7 +27,9 @@
     "sim:kill": "node scripts/with-mobile-env.mjs \"serve-sim --kill\"",
     "open:ios": "cap open ios",
     "open:android": "cap open android",
-    "lint": "oxlint -c ../../oxlint.config.ts --report-unused-disable-directives ."
+    "lint": "oxlint -c ../../oxlint.config.ts --report-unused-disable-directives .",
+    "android:test:unit": "node scripts/with-mobile-env.mjs \"./android/gradlew -p android testDebugUnitTest\"",
+    "android:build:debug:prepared": "node scripts/with-mobile-env.mjs \"./android/gradlew -p android assembleDebug\""
   },
   "dependencies": {
     "@aparajita/capacitor-secure-storage": "^8.0.0",
