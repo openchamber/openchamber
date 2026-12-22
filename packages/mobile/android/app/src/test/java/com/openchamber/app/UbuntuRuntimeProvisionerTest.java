@@ -38,6 +38,11 @@ public class UbuntuRuntimeProvisionerTest {
         assertTrue(script.contains("openchamber-bootstrap.sources"));
         assertTrue(script.contains("Acquire::Languages=none"));
         assertTrue(script.contains("Components: main"));
+        assertTrue(script.contains("Architectures: arm64"));
+        assertTrue(script.contains("Dir::Etc::sourceparts=-"));
+        assertTrue(script.contains("apt-get clean"));
+        assertTrue(script.contains("git"));
+        assertTrue(script.contains("openssh-client"));
         assertFalse(script.contains("build-essential"));
         assertFalse(script.contains("python3"));
         assertFalse(script.contains("ripgrep"));
