@@ -54,7 +54,7 @@ final class UbuntuRuntimeProvisioner {
     private static final String APP_GUEST_ENV =
         "/usr/bin/env -i HOME=/home/openchamber USER=openchamber LOGNAME=openchamber SHELL=/bin/bash "
         + "TERM=dumb LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR=/tmp TMP=/tmp TEMP=/tmp "
-        + "NPM_CONFIG_CACHE=/home/openchamber/.npm-cache PATH=" + GUEST_PATH;
+        + "NPM_CONFIG_CACHE=/home/openchamber/.npm-cache NPM_CONFIG_PREFER_OFFLINE=true PATH=" + GUEST_PATH;
 
     enum Status {
         READY,
@@ -468,7 +468,7 @@ final class UbuntuRuntimeProvisioner {
             "if apt-get -o Dir::Etc::sourcelist=/tmp/openchamber-bootstrap.sources -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 -o Acquire::Languages=none -o Acquire::Retries=2 -o APT::Status-Fd=1 -o Dpkg::Progress-Fancy=0 -o Dpkg::Use-Pty=0 install -y --no-install-recommends --no-install-suggests bash ca-certificates curl git less libatomic1 libstdc++6 libgcc-s1 openssh-client xz-utils unzip util-linux; then rm -f /tmp/openchamber-bootstrap.sources; else APT_EXIT_CODE=$?; rm -f /tmp/openchamber-bootstrap.sources; echo OPENCHAMBER_APT_INSTALL_FAILED >&2; echo OPENCHAMBER_APT_EXIT_CODE=$APT_EXIT_CODE >&2; exit 91; fi",
             "apt-get clean",
             "echo OPENCHAMBER_STAGE:extract_node",
-            "rm -rf /opt/node /opt/node-v" + NODE_VERSION + "-linux-arm64 /opt/bun /opt/openchamber/node_modules /opt/openchamber/package-lock.json",
+            "rm -rf /opt/node /opt/node-v" + NODE_VERSION + "-linux-arm64 /opt/bun",
             "mkdir -p /opt /usr/local/bin /opt/openchamber /home/openchamber /home/openchamber/.npm-cache /home/openchamber/.openchamber",
             "tar -xJf /tmp/" + NODE_ARCHIVE + " -C /opt || { echo OPENCHAMBER_NODE_EXTRACT_FAILED >&2; exit 92; }",
             "mv /opt/node-v" + NODE_VERSION + "-linux-arm64 /opt/node",
@@ -501,7 +501,7 @@ final class UbuntuRuntimeProvisioner {
             AndroidAppIdentity.setprivGroupArguments(supplementaryGroups),
             "--no-new-privs",
             APP_GUEST_ENV,
-            "/bin/sh -c " + shellQuote("echo OPENCHAMBER_STAGE:npm_install; cd /opt/openchamber && npm install --omit=dev --no-audit --no-fund @openchamber/web@" + OPENCHAMBER_VERSION)
+            "/bin/sh -c " + shellQuote("echo OPENCHAMBER_STAGE:npm_install; cd /opt/openchamber && npm install --omit=dev --no-audit --no-fund --prefer-offline @openchamber/web@" + OPENCHAMBER_VERSION)
         );
 
         String mobileServerScript = shellQuote(LocalServerCommandBuilder.serverEntryScript());
