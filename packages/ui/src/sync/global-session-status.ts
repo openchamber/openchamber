@@ -156,21 +156,21 @@ export const hasBackgroundWork = (sessionId: string, activeSessionIds: ReadonlyS
   || hasSelfOrDescendant(sessionId, useExtensionWaitsStore.getState().bySession)
 );
 
-type SessionTurnActivity = 'running' | 'workflow' | 'subagent' | 'shell' | 'image' | 'pullRequest' | 'extensionWait';
+type SessionTurnActivity = 'running' | 'workflow' | 'subagent' | 'shell' | 'image' | 'video' | 'pullRequest' | 'extensionWait';
 
 export const resolveSessionTurnActivity = (
   status: 'running' | 'subagent' | null,
   workflowRunning: boolean,
   waitingOnShell: boolean,
   waitingOnPullRequest = false,
-  waitingOnImage = false,
+  waitingOnMedia: boolean | 'video' = false,
   waitingOnExtension = false,
 ): SessionTurnActivity | null => {
   if (status === 'running') return status;
   if (workflowRunning) return 'workflow';
   if (status) return status;
   if (waitingOnShell) return 'shell';
-  if (waitingOnImage) return 'image';
+  if (waitingOnMedia) return waitingOnMedia === 'video' ? 'video' : 'image';
   if (waitingOnPullRequest) return 'pullRequest';
   return waitingOnExtension ? 'extensionWait' : null;
 };
@@ -233,18 +233,21 @@ export const useSessionTurnActivityDetails = (
     skipLower ? '' : relatedWaitingSource(sessionId, relatedId, state.sessionIds)
   ));
   const waitingOnShell = shellSource !== '';
-  const imageSource = useBackgroundImagesStore((state) => (
+  const mediaSource = useBackgroundImagesStore((state) => (
     skipLower || waitingOnShell ? '' : relatedWaitingSource(sessionId, relatedId, state.sessionIds)
   ));
-  const waitingOnImage = imageSource !== '';
+  const waitingOnMedia = mediaSource !== '';
+  const waitingOnVideo = useBackgroundImagesStore((state) => (
+    waitingOnMedia && hasSelfOrDescendant(waitingSourceSessionId(mediaSource) ?? sessionId, state.videoSessionIds)
+  ));
   const pullRequestSource = usePrWatchStore((state) => (
-    skipLower || waitingOnShell || waitingOnImage
+    skipLower || waitingOnShell || waitingOnMedia
       ? ''
       : relatedWaitingSource(sessionId, relatedId, state.bySession)
   ));
   const waitingOnPullRequest = pullRequestSource !== '';
   const extensionSource = useExtensionWaitsStore((state) => (
-    skipLower || waitingOnShell || waitingOnImage || waitingOnPullRequest
+    skipLower || waitingOnShell || waitingOnMedia || waitingOnPullRequest
       ? ''
       : relatedWaitingSource(sessionId, relatedId, state.bySession)
   ));
@@ -254,15 +257,15 @@ export const useSessionTurnActivityDetails = (
     workflowRunning,
     waitingOnShell,
     waitingOnPullRequest,
-    waitingOnImage,
+    waitingOnVideo ? 'video' : waitingOnMedia,
     waitingOnExtension,
   );
   const waitingSource = activity === 'workflow'
     ? workflowSource
     : activity === 'shell'
       ? shellSource
-      : activity === 'image'
-        ? imageSource
+      : activity === 'image' || activity === 'video'
+        ? mediaSource
         : activity === 'pullRequest'
           ? pullRequestSource
           : activity === 'extensionWait'

@@ -67,7 +67,7 @@ import {
 import { ascendingId } from "./ids"
 import { matchSkillMentions, type SkillAttachmentRef, type SkillMentions } from "./skill-mentions"
 import { runningShellFromWire, shellCancellationNote, type RunningShell, type ShellToStop } from "./background-shell"
-import { runningImageJobFromWire, type RunningImageJob } from "./background-image"
+import { runningMediaJobs, type RunningMediaJob } from "./background-image"
 import { uploadTempFiles, type TempFileResult, type TempFileSource, type TempFileOptions } from "./temp-files"
 import { subagentCancellationNote } from "./subagent-run"
 import { toJsonRecord } from "./json"
@@ -723,10 +723,10 @@ class OpencodeService {
     await call("file.watch", () => this.clientFor(directory).experimental.file.watch({ path: relativePath }))
   }
 
-  async listImageModels(): Promise<Array<{ value: string; name: string; providerID: string }>> {
-    const client = this.clientFor(this.currentDirectory)
+  async listMediaModels(type: "image" | "video"): Promise<Array<{ value: string; name: string; providerID: string }>> {
+    const client = this.clientFor(type === "video" ? null : this.currentDirectory)
     await requireModelCatalogLocations([client], captureRuntimeInstance())
-    const models = await call("model.list", () => client.model.list({ types: ["image"] }).then((r) => r.data))
+    const models = await call("model.list", () => client.model.list({ types: [type] }).then((r) => r.data))
     return models.map((model) => ({ value: `${model.providerID}/${model.id}`, name: model.name, providerID: model.providerID }))
   }
 
@@ -1569,14 +1569,13 @@ class OpencodeService {
   }
 
 
-  async listRunningImageJobs(): Promise<RunningImageJob[] | null> {
-    try {
-      const jobs = await call("job.list", () => this.client.experimental.job.list({ kind: "image", status: "running" }))
-      return jobs.flatMap((job) => runningImageJobFromWire(job) ?? [])
-    } catch (error) {
-      if (isOpencodeNotFound(error)) return null
-      throw error
-    }
+  cancelBackgroundJob(id: string, directory?: string): Promise<void> {
+    return call("job.cancel", () => this.clientFor(directory).experimental.job.cancel({ id }))
+  }
+
+  listRunningMediaJobs(): Promise<RunningMediaJob[] | null> {
+    return call("job.list", () => this.client.experimental.job.list({ status: "running" }))
+      .then(runningMediaJobs, error => isOpencodeNotFound(error) ? null : Promise.reject(error))
   }
 
   async listRunningShells(directory: string): Promise<{ directory: string; shells: RunningShell[] }> {

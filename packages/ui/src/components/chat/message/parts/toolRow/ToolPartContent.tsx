@@ -168,7 +168,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
         shouldRenderExpandedContent || (presentation !== null && guestToolHeaderReadsOutput(presentation)),
         storeDirectory ?? undefined,
     );
-    const showsDuration = script || isShellTool(normalizedPartTool) || isTaskTool || part.tool === 'openchamber_image';
+    const showsDuration = script || isShellTool(normalizedPartTool) || isTaskTool || part.tool === 'openchamber_image' || part.tool === 'generate_video';
 
     if (!shouldTreatAsFinalized && !isActive && !isTaskTool) {
         return null;

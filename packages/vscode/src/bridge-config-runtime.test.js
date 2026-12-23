@@ -66,6 +66,23 @@ afterEach(() => {
 
 const readJson = (filePath) => JSON.parse(fs.readFileSync(filePath, 'utf8'));
 
+test('the video model bridge validates before writing the global config and preserves duration', async () => {
+  const root = fs.mkdtempSync(path.join(scratchConfigRoot, 'video-'));
+  tempRoots.push(root);
+  const file = path.join(root, 'opencode.json');
+  process.env.OPENCODE_CONFIG = file;
+  const initial = { experimental: { video_generate: { duration: 5 } }, model: 'p/chat' };
+  fs.writeFileSync(file, JSON.stringify(initial));
+  const write = payload => handleConfigBridgeMessage({ id: 'video', type: 'api:config/video-model', payload }, createCtx(root), deps);
+  expect((await write({ model: 'p/m', enabled: true })).success).toBe(false);
+  expect((await write({ model: '../secret' })).success).toBe(false);
+  expect(readJson(file)).toEqual(initial);
+  expect((await write({ model: 'openrouter/minimax/hailuo-3' })).success).toBe(true);
+  expect(readJson(file).experimental.video_generate).toEqual({ duration: 5, model: 'openrouter/minimax/hailuo-3' });
+  expect((await write({ model: null })).success).toBe(true);
+  expect(readJson(file)).toEqual(initial);
+});
+
 describe('VS Code config bridge plugin parity', () => {
   test('lists a config once and exposes paths for existing file discovery', async () => {
     const root = path.join(scratchConfigRoot, 'xdg', 'opencode');

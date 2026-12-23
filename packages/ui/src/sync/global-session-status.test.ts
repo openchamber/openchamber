@@ -6,6 +6,7 @@ import {
   applyGlobalSessionStatusSnapshot,
   getDirectoryOwnedSessionIds,
   hasActiveSubagent,
+  hasRunningBackgroundWork,
   setSessionParentResolver,
   useGlobalSessionStatusStore,
   replaceGlobalSessionStatusById,
@@ -15,6 +16,7 @@ import {
 import { resetSessionOrdering, useSessionOrderingStore } from "./session-ordering"
 import { needsHostTurnStarts, resetSessionActivityTiming, useSessionActivityTimingStore } from "./session-activity-timing"
 import { applyBackgroundShellEvents, resetBackgroundShells } from "./background-shells"
+import { applyBackgroundImageEvents, resetBackgroundImages } from "./background-images"
 import { applyPrWatches, resetPrWatchesForRuntimeSwitch } from "./pr-watch"
 import { applyExtensionWaits, resetExtensionWaitsForRuntimeSwitch } from "./extension-waits"
 
@@ -27,6 +29,22 @@ beforeEach(() => {
 })
 
 describe("global session status index", () => {
+  test("a child video holds the idle parent open until cancellation", () => {
+    setSessionParentResolver(id => id === "child" ? "parent" : undefined)
+    const job = { kind: "video" as const, id: "video_1", sessionID: "child", path: "out.mp4", startedAt: Date.now() }
+    const owner = { id: job.id, sessionID: job.sessionID }
+    try {
+      applyBackgroundImageEvents("/repo", [{ type: "media.job.updated", properties: { ...owner, job } }])
+      expect(hasRunningBackgroundWork("parent", new Set())).toBe(true)
+      expect(hasRunningBackgroundWork("other", new Set())).toBe(false)
+      applyBackgroundImageEvents("/repo", [{ type: "media.job.updated", properties: { ...owner, job: null } }])
+      expect(hasRunningBackgroundWork("parent", new Set())).toBe(false)
+    } finally {
+      resetBackgroundImages()
+      setSessionParentResolver(() => undefined)
+    }
+  })
+
   const activeSessionIds = (): ReadonlySet<string> => useGlobalSessionStatusStore.getState().activeSessionIds
 
   test("transition listeners see intermediate activity before a single batch publication and unsubscribe", () => {
@@ -289,6 +307,8 @@ describe("what a session row says keeps its turn open", () => {
     expect(resolveSessionTurnActivity("running", false, false, true)).toBe("running")
     // An image the session waits on comes after a command and before a pull request.
     expect(resolveSessionTurnActivity(null, false, false, true, true)).toBe("image")
+    expect(resolveSessionTurnActivity(null, false, false, true, "video")).toBe("video")
+    expect(resolveSessionTurnActivity(null, false, true, false, "video")).toBe("shell")
     expect(resolveSessionTurnActivity(null, false, true, false, true)).toBe("shell")
     // So does one waiting on a timer or an extension, last of all.
     expect(resolveSessionTurnActivity(null, false, false, false, false, true)).toBe("extensionWait")

@@ -1,7 +1,7 @@
 import type { IconName } from '@/components/icon/icons';
 import type { I18nKey, useI18n } from '@/lib/i18n';
 import { isInvisibleText } from '@/lib/invisibleText';
-import { fencedBlock, type CodemodeNotice, type PullRequestNotice, type SessionNotice } from '@/lib/opencode/session-notices';
+import { fencedBlock, type CodemodeNotice, type PullRequestNotice, type SessionNotice, type VideoNotice } from '@/lib/opencode/session-notices';
 import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
 import { changeRequestTermOfUrl, type RepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
 
@@ -25,7 +25,7 @@ type Line = { title: string; icon: IconName; iconClass?: string };
 export type SessionNoticeLine = Line & (
     { mode: 'plain' }
     | { mode: 'link'; url: string; description: string }
-    | { mode: 'folded'; group: 'basic' | 'wait' | 'page' | 'lead'; text: string }
+    | { mode: 'folded'; group: 'basic' | 'wait' | 'page' | 'lead' | 'video'; text: string; video?: VideoNotice }
 );
 
 export function codemodeNoticeSummary(notice: CodemodeNotice, t: ReturnType<typeof useI18n>['t']) {
@@ -102,6 +102,17 @@ export function sessionNoticeLine(notice: SessionNotice, t: ReturnType<typeof us
                 ...notice.suggestions.map(({ item, accepted }) => `- ${item}\n  **${t(accepted ? 'chat.leadDigest.accepted' : 'chat.leadDigest.declined')}**`),
             ].join('\n');
             return { mode: 'folded', group: 'lead', icon: 'survey', title: t('chat.sessionNotice.leadReply'), text };
+        }
+        case 'video': {
+            const title = t(`chat.video.${notice.state}`);
+            if (notice.state === 'completed' && notice.path) {
+                return { mode: 'folded', group: 'video', icon: 'file-video', title, video: notice,
+                    text: notice.path.split(/[\\/]/).pop() || notice.path };
+            }
+            const icon = notice.state === 'error' ? 'error-warning' : notice.state === 'cancelled' ? 'close-circle' : 'file-video';
+            const iconClass = notice.state === 'error' ? SESSION_NOTICE_ERROR_ICON_CLASS : undefined;
+            if (!notice.text.trim()) return { mode: 'plain', title, icon, iconClass };
+            return { mode: 'folded', group: 'basic', title, icon, iconClass, text: fencedBlock(notice.text, 'text') };
         }
         case 'codemode': {
             const { icon, failed, title } = codemodeNoticeSummary(notice, t);

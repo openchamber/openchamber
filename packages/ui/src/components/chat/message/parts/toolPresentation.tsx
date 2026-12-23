@@ -117,6 +117,9 @@ const getToolIconName = (toolName: string): IconName => {
     if (tool === 'openchamber_render') {
         return 'bar-chart-box';
     }
+    if (tool === 'generate_video') {
+        return 'file-video';
+    }
     if (tool === 'openchamber_image') {
         return 'image';
     }

@@ -694,6 +694,8 @@ existing model is a record before spreading it because the lookup uses a
 configured name.
 
 ## Public exports (config-files.js)
+
+`GET /api/config/video-model` reads the model and disabled flag from the global write target. `PUT` accepts exactly `{ model: "providerID/modelID" }` or `{ model: null }`. The web server and VS Code host validate with `videoModelUpdateSchema`, which follows OpenCode's own rule: the first slash ends the provider and the model ID may hold more, as in `openrouter/minimax/hailuo-3`. Variants, control characters and braces, which OpenCode would expand as `{env:…}`, are refused. `writeVideoModel` changes only `experimental.video_generate.model`, leaves duration and other options intact, and refuses to enable a disabled generator. Both hosts use their existing atomic config writer.
 - `OPENCODE_CONFIG_DIR`, `AGENT_DIR`, `COMMAND_DIR`, `SKILL_DIR`, `CONFIG_FILE`: Path constants rooted at `$XDG_CONFIG_HOME/opencode` when `XDG_CONFIG_HOME` is non-empty, otherwise `~/.config/opencode`. These constants are evaluated when the module loads; no files are migrated. `OPENCODE_CONFIG` remains a separate explicit config-file path and is resolved at call time for the custom config layer; it does not replace the global config directory.
 - `AGENT_SCOPE`, `COMMAND_SCOPE`, `SKILL_SCOPE`: Scope constants with USER and PROJECT values.
 - `ensureDirs()`: Creates required OpenCode directories.

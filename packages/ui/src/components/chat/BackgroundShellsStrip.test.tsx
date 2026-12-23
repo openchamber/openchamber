@@ -464,6 +464,25 @@ describe('BackgroundShellsStrip', () => {
     }
   });
 
+  test('a child video can retry a failed cancellation and leaves only after a terminal event', async () => {
+    const stop = spyOn(opencodeClient, 'cancelBackgroundJob').mockRejectedValueOnce(new Error('offline')).mockResolvedValue(undefined);
+    try {
+      await startImage('video_1', 'ses_child', '/repo/preview.mp4');
+      expect(host.textContent).toContain('Generating a video');
+      await act(async () => button('Stop preview.mp4')?.click());
+      expect(button('Stop')?.disabled).toBe(false);
+      await act(async () => button('Stop')?.click());
+      expect(stop.mock.calls).toEqual([['video_1', '/repo'], ['video_1', '/repo']]);
+      expect(host.textContent).toContain('preview.mp4');
+      await act(async () => applyBackgroundImageEvents('/repo', [{
+        type: 'media.job.updated', properties: { id: 'video_1', sessionID: 'ses_child', job: null },
+      }]));
+      expect(host.innerHTML).toBe('');
+    } finally {
+      stop.mockRestore();
+    }
+  });
+
   test('an image the session generates is its own row, without a stop', async () => {
     await startImage('image_1', 'ses_root', '/repo/assets/hero');
     expect(host.textContent).toContain('Generating an image');

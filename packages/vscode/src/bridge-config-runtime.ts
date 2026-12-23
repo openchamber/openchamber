@@ -55,14 +55,13 @@ import {
   expandSnippets,
   previewSnippet,
   setWebSearchSelection,
-  setWarmingEnabled,
-  setCompactionSettings,
   setSkillEnabled,
   getWebSearchSource,
   type SnippetScope,
 } from './opencodeConfig';
 import { deleteSkillSupportingFile, readSkillSupportingFile, writeSkillSupportingFile } from './skill-supporting-files';
-import { compactionUpdateSchema, parseWebSearchSelection, skillSwitchRequestSchema } from './opencode-config-v2';
+import { parseWebSearchSelection, skillSwitchRequestSchema } from './opencode-config-v2';
+import { saveBehaviorSetting } from './bridge-behavior-settings';
 import {
   getSkillsCatalogSourceItems,
   getSkillsCatalogSources,
@@ -79,7 +78,7 @@ import { appendInstalledSources } from '../../web/server/lib/skills-catalog/inst
 import { deleteBridgeSkill } from './bridge-skill-deletion';
 import { buildSkillsListResponse } from './skills-list-response';
 
-type BridgeMessageInput = {
+export type BridgeMessageInput = {
   id: string;
   type: string;
   payload?: unknown;
@@ -398,23 +397,10 @@ export async function handleConfigBridgeMessage(
       return { id, type, success: true, data: { success: true, changed: result.changed } };
     }
 
-    case 'api:config/warming': {
-      const enabled = (payload as { enabled?: unknown } | undefined)?.enabled;
-      if (typeof enabled !== 'boolean') {
-        return { id, type, success: false, error: 'enabled must be a boolean' };
-      }
-      const result = setWarmingEnabled(enabled);
-      return { id, type, success: true, data: { success: true, changed: result.changed } };
-    }
-
-    case 'api:config/compaction': {
-      const parsed = compactionUpdateSchema.safeParse(payload ?? {});
-      if (!parsed.success) {
-        return { id, type, success: false, error: 'buffer must be a token count, a share such as "20%" or null, keepTokens a token count or null, auto and background booleans' };
-      }
-      const result = setCompactionSettings(parsed.data);
-      return { id, type, success: true, data: { success: true, changed: result.changed } };
-    }
+    case 'api:config/warming':
+    case 'api:config/video-model':
+    case 'api:config/compaction':
+      return saveBehaviorSetting(type, message);
 
     case 'api:config/skill-switch': {
       const parsed = skillSwitchRequestSchema.extend({ directory: z.string().optional() }).safeParse(payload);

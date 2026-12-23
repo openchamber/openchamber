@@ -487,14 +487,28 @@ describe("routing helpers", () => {
 })
 
 describe("background jobs", () => {
-  test("an image job update says whether it still runs, and other kinds are not reported", () => {
+  test("video additions and duration changes refresh the correct gallery", () => {
+    const asset = { id: "a", key: "clip", sessionID: "ses_1", messageID: "m", type: "video" as const,
+      source: "generated" as const, mime: "video/mp4", time: { created: 1, updated: 2 } }
+    for (const type of ["session.asset.added", "session.asset.updated"] as const) {
+      expect(translateWireEvent({ ...base, type, data: { sessionID: "ses_1", asset } })).toEqual([
+        { type: "session.images.changed", properties: { sessionID: "ses_1" } },
+      ])
+    }
+  })
+
+  test("media jobs report their status and ignore unrelated job kinds", () => {
     const image = { kind: "image" as const, id: "image_1", sessionID: "ses_1", status: "running" as const, title: "dot", path: "/tmp/image_1", model: "fake/pic", time: { started: Date.now() } }
     expect(translateWireEvent({ ...base, type: "experimental.job.updated", data: { info: image } })).toEqual([
-      { type: "image.job.updated", properties: { id: "image_1", sessionID: "ses_1", job: { id: "image_1", sessionID: "ses_1", path: "/tmp/image_1", model: "fake/pic", startedAt: image.time.started } } },
+      { type: "media.job.updated", properties: { id: "image_1", sessionID: "ses_1", job: { kind: "image", id: "image_1", sessionID: "ses_1", path: "/tmp/image_1", model: "fake/pic", startedAt: image.time.started } } },
     ])
     expect(translateWireEvent({ ...base, type: "experimental.job.updated", data: { info: { ...image, status: "cancelled" } } })).toEqual([
-      { type: "image.job.updated", properties: { id: "image_1", sessionID: "ses_1", job: null } },
+      { type: "media.job.updated", properties: { id: "image_1", sessionID: "ses_1", job: null } },
     ])
+    const video = { kind: "video" as const, id: "video_1", sessionID: "ses_1", status: "running" as const, time: image.time, path: "preview.mp4" }
+    expect(translateWireEvent({ ...base, type: "experimental.job.updated", data: { info: video } })[0]).toMatchObject({
+      type: "media.job.updated", properties: { job: { kind: "video", path: "preview.mp4" } },
+    })
     // A running record without its file, or a status OpenCode does not send, ends nothing.
     expect(translateWireEvent({ ...base, type: "experimental.job.updated", data: { info: { ...image, path: "" } } })).toEqual([])
     expect(translateWireEvent({ ...base, type: "experimental.job.updated", data: { info: { ...image, status: "paused" } } } as never)).toEqual([])

@@ -80,6 +80,30 @@ const codemodeNoticeSchema = z.object({
 
 export type CodemodeNotice = z.infer<typeof codemodeNoticeSchema>
 
+const videoWakeSchema = z.object({
+  source: z.literal("generate_video"),
+  jobID: z.string().regex(/^video_[a-zA-Z0-9_-]+$/),
+  state: codemodeStateSchema,
+  path: z.string().min(1).optional(),
+})
+
+const videoNoticeSchema = videoWakeSchema.omit({ source: true }).extend({
+  kind: z.literal("video"),
+  sessionID: z.string(),
+  messageID: z.string(),
+  text: z.string(),
+})
+
+export type VideoNotice = z.infer<typeof videoNoticeSchema>
+
+export function savedVideoPaths(notice: VideoNotice): string[] {
+  const saved = /Saved (?:video|(\d+) videos): (.+)\.$/m.exec(notice.text)
+  if (!saved) return notice.path ? [notice.path] : []
+  if (!saved[1]) return [saved[2]]
+  const paths = saved[2].split(", ")
+  return paths.length === Number(saved[1]) ? paths : []
+}
+
 export type SessionNotice =
   | { kind: "plugin"; label: string; text: string }
   | { kind: "restart"; text: string }
@@ -90,6 +114,7 @@ export type SessionNotice =
   | PageAnswerNotice
   | LeadNotice
   | CodemodeNotice
+  | VideoNotice
 
 const HIDDEN_DESCRIPTIONS = new Set(["ACP embedded context"])
 
@@ -321,6 +346,16 @@ const readCodemodeWake = (text: string, metadata: Metadata): CodemodeNotice | un
 export function readSessionNotice(message: Message): SessionNotice | undefined {
   if (message.role === "system") return readMove(message)
   if (message.role !== "synthetic") return undefined
+  if (message.metadata?.source === "generate_video") {
+    const video = videoWakeSchema.safeParse(message.metadata)
+    if (video.success) {
+      const { jobID, state, path } = video.data
+      const text = unwrapBackgroundResult(message.text, "video") ?? message.text
+      const notice: VideoNotice = { kind: "video", jobID, state, sessionID: message.sessionID, messageID: message.id, text }
+      if (path) notice.path = path
+      return notice
+    }
+  }
   const lead = readLeadNotice(message.text, message.metadata ?? {})
   if (lead) return lead
   const description = message.description?.trim()
@@ -358,6 +393,7 @@ const noticeSchema = z.discriminatedUnion("kind", [
   leadAnswerNoticeSchema,
   leadHandoverNoticeSchema,
   codemodeNoticeSchema,
+  videoNoticeSchema,
 ])
 
 const noticePartMetadataSchema = z.object({ [NOTICE_METADATA_KEY]: noticeSchema })

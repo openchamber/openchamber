@@ -14,6 +14,7 @@ import { useRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatch
 import { cn } from '@/lib/utils';
 import { readWorkflowReport } from '@/lib/workflows/report';
 import { ReasoningTimelineBlock } from './parts/ReasoningPart';
+import { GeneratedVideo } from './SessionVideo';
 import { SESSION_NOTICE_ROW_TEXT_CLASS as ROW_TEXT_CLASS, sessionNoticeLine } from './sessionNoticePresentation';
 import { NAME_SLOT, readWake, WORKFLOW_REPORT_ICONS } from './wake';
 
@@ -65,7 +66,8 @@ export const SessionReportBlock: React.FC<{ report: Message; blockId: string }> 
 
 export const SessionNoticeBlock: React.FC<{ notice: SessionNotice; blockId: string }> = ({ notice, blockId }) => {
     const { t } = useI18n();
-    const openChatLink = useOpenChatLink(useEffectiveDirectory() ?? '');
+    const directory = useEffectiveDirectory() ?? '';
+    const openChatLink = useOpenChatLink(directory);
     const line = sessionNoticeLine(notice, t, useRepositoryUrlMatcher());
     if (line.mode === 'plain') return <PlainNoticeLine icon={line.icon} iconClass={line.iconClass} title={line.title} />;
     if (line.mode === 'link') {
@@ -100,6 +102,7 @@ export const SessionNoticeBlock: React.FC<{ notice: SessionNotice; blockId: stri
         <ReasoningTimelineBlock
             text={line.text}
             blockId={blockId}
+            body={line.video && <GeneratedVideo notice={line.video} directory={directory} />}
             presentation={{
                 icon: line.icon,
                 iconClassName: line.iconClass,

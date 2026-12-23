@@ -21,7 +21,6 @@ import { getCurrentIntlLocale, useI18n, type I18nKey } from '@/lib/i18n';
 import type { Session } from '@/lib/opencode/model';
 import {
   isNothingLost,
-  type OverviewActivity,
   type OverviewCleanupRow,
   type OverviewDoneSignal,
   type OverviewSessionSections,
@@ -42,6 +41,7 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 import { settleRunningOperatorChildren } from '@/sync/operator-children-done';
 import { OverviewAnswer, OverviewAnswerButton } from './OverviewAnswer';
 import { markOverviewSessionsDone, removeOverviewWorktree, type OverviewRemoveOutcome, type OverviewWorktreeTarget } from './overviewActions';
+import { ACTIVITY_KEY } from './overviewActivityLabels';
 import { answerableFields, useAskedText, useHeldRows, withOpenRow, useOverviewAnswering, useOverviewData, useOverviewReviewRequests, type OverviewAsk, type OverviewData, type OverviewWorktree } from './useOverviewData';
 import { revealPanelQuestion } from '@/lib/workflows/panel';
 import { openQuestionOf, openTriggeredRun, useTriggeredRunsAskingYou } from '@/lib/workflows/triggered';
@@ -77,15 +77,6 @@ const WAITING_KEY = {
 } satisfies Record<OverviewWaitingReason, I18nKey>;
 
 const NAMED_WAITING = new Set<OverviewWaitingReason>(['permission', 'question', 'error', 'conflict', 'checks']);
-
-const ACTIVITY_KEY = {
-  running: 'overview.activity.running',
-  subagent: 'overview.activity.subagent',
-  shell: 'overview.activity.shell',
-  image: 'overview.activity.image',
-  pullRequest: 'sessions.sidebar.session.status.waitingOnPullRequest',
-  extensionWait: 'sessions.sidebar.session.status.waitingOnExtension',
-} satisfies Record<OverviewActivity, I18nKey>;
 
 const SIGNAL_KEY = {
   merged: 'overview.signal.merged',

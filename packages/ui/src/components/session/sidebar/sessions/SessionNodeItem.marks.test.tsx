@@ -12,6 +12,7 @@ import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { replaceGlobalSessionStatusById } from '@/sync/global-session-status';
 import { applySessionActivityTimingMutations, resetSessionActivityTiming } from '@/sync/session-activity-timing';
 import { applyBackgroundShellEvents, resetBackgroundShells } from '@/sync/background-shells';
+import { backgroundImageRevision, replaceImageJobs, resetBackgroundImages } from '@/sync/background-images';
 import type { SessionNodeItemProps } from './SessionNodeItem';
 
 const surfaces: Array<{ mode: string; directory: string | null }> = [];
@@ -174,6 +175,7 @@ afterEach(async () => {
   replaceGlobalSessionStatusById(new Map());
   resetSessionActivityTiming();
   resetBackgroundShells();
+  resetBackgroundImages();
   surfaces.length = 0;
   links.length = 0;
   selected.length = 0;
@@ -226,6 +228,29 @@ test('a row takes its running duration from a linked /btw session waiting on a b
   await render({ ...props, node: { ...props.node, session } });
   expect(host.querySelector('[data-session-activity-indicator="shell"]')).not.toBeNull();
   expect(host.querySelector('[aria-label^="Active for"]')).not.toBeNull();
+});
+
+test('the media mark and duration follow the owner before its linked /btw session', async () => {
+  const props = rowProps();
+  const session = { ...props.node.session, metadata: { openchamber: { btwSessionID: 'ses_btw' } } };
+  const startedAt = Date.now() - 5000;
+  const video = { kind: 'video' as const, id: 'video_1', path: 'clip.mp4', sessionID: 'ses_btw', startedAt };
+  const image = { kind: 'image' as const, id: 'image_1', path: 'frame.png', sessionID: session.id, startedAt };
+  applySessionActivityTimingMutations([{
+    type: 'observe', sessionId: video.sessionID, phase: 'active', turnStart: { at: startedAt, source: 'host' },
+  }]);
+  replaceImageJobs([image, video], backgroundImageRevision());
+  await render({ ...props, node: { ...props.node, session } });
+  expect(host.querySelector('[data-session-activity-indicator="image"]')).not.toBeNull();
+  expect(host.querySelector('[aria-label^="Active for"]')).toBeNull();
+
+  await act(async () => replaceImageJobs([video], backgroundImageRevision()));
+  expect(host.querySelector('[data-session-activity-indicator="video"]')).not.toBeNull();
+  expect(host.querySelector('[aria-label^="Active for"]')).not.toBeNull();
+
+  await act(async () => replaceImageJobs([], backgroundImageRevision()));
+  expect(host.querySelector('[data-session-activity-indicator="video"]')).toBeNull();
+  expect(host.querySelector('[aria-label^="Active for"]')).toBeNull();
 });
 
 test('a row draws two marks in catalog order, each named by its extension', async () => {

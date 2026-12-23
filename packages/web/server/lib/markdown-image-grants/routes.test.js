@@ -112,6 +112,29 @@ describe('session image assets', () => {
       .send({ directory, messageId: 'msg_1', sources: [file] }).expect(404);
   });
 
+  it('grants every clip a completed video job saved, and nothing else it names', async () => {
+    const { app, directory, outsideRoot, fetchMock } = await createFixture();
+    const mp4 = Buffer.from([0, 0, 0, 0x14, ...Buffer.from('ftypmp42'), 0, 0, 0, 0]);
+    const [first, second, other, comma] = ['cut.mp4', 'cut-1.mp4', 'other.mp4', 'one, two.mp4'].map((name) => path.join(outsideRoot, name));
+    await Promise.all([first, second, other, comma].map((file) => fs.writeFile(file, mp4)));
+    const message = {
+      type: 'synthetic', id: 'msg_1', metadata: { source: 'generate_video', state: 'completed', jobID: 'video_1', path: first },
+      text: `<background-result kind="video">\nVideo request finished. Saved 2 videos: ${first}, ${second}.\n</background-result>`,
+    };
+    fetchMock.mockImplementation(async () => Response.json(message));
+    const both = await prepare(app, directory, [first, second, other]);
+    expect(both.body.results).toMatchObject([
+      { status: 'ready', path: await fs.realpath(first), outsideFileGrant: expect.any(String) },
+      { status: 'ready', path: await fs.realpath(second), outsideFileGrant: expect.any(String) },
+      { status: 'error' },
+    ]);
+    message.text = `Video request finished. Saved video: ${comma}.`;
+    expect((await prepare(app, directory, [comma, first])).body.results).toMatchObject([{ status: 'ready' }, { status: 'error' }]);
+    message.metadata.state = 'error';
+    await request(app).post('/api/openchamber/sessions/ses_1/markdown-image-grants')
+      .send({ directory, messageId: 'msg_1', sources: [comma] }).expect(404);
+  });
+
   it('prepares workspace images and images anywhere outside it with one message fetch', async () => {
     const fixture = await createFixture({ sources: ['workspace.png'] });
     await fs.writeFile(path.join(fixture.directory, 'workspace.png'), PNG);
