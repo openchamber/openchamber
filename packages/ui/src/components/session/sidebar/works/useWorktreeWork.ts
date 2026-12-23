@@ -5,6 +5,7 @@ import { canArchiveWorktrees, setGitWorktreePinned, setGitWorktreeTitle } from '
 import { useI18n } from '@/lib/i18n';
 import { getLeadAvatar } from '@/lib/sessionLead';
 import { getSessionPinList } from '@/lib/sessionPins';
+import { getBtwSessionID } from '@/lib/sessionBtwMetadata';
 import { setSessionPinList } from '@/sync/session-pins';
 import { useWorktreeRemoving } from '@/lib/worktrees/worktreeRemovalState';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
@@ -207,7 +208,19 @@ export function useWorktreeWork({ group, projectId, collapsed, onNavigate }: Arg
 
   const activityState = useCollapsedSessionActivityState({ nodes: group.sessions });
   const workSessionIds = React.useMemo(() => sessions.flatMap((session) => (session.parentID ? [] : [session.id])), [sessions]);
-  const runningSessionId = useFirstSessionWithOpenTurn(workSessionIds);
+  const linkedSessionIds = React.useMemo(() => {
+    const links = new Map<string, string[]>();
+    const rootIds = new Map<string, string>();
+    for (const session of sessions) {
+      const rootId = session.parentID ? rootIds.get(session.parentID) : session.id;
+      if (!rootId) continue;
+      rootIds.set(session.id, rootId);
+      const btwSessionId = getBtwSessionID(session);
+      if (btwSessionId) links.set(rootId, [...(links.get(rootId) ?? []), btwSessionId]);
+    }
+    return links.size > 0 ? links : undefined;
+  }, [sessions]);
+  const runningSessionId = useFirstSessionWithOpenTurn(workSessionIds, linkedSessionIds);
   const unreadSessionId = useGlobalSessionsStore(React.useCallback((state) => (
     workSessionIds.find((id) => isSessionUnread(state.entityById.get(id))) ?? null
   ), [workSessionIds]));

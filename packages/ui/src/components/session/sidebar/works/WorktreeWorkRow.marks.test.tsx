@@ -9,6 +9,8 @@ import type { InstalledGuest } from '@/lib/guests/types';
 import { useGitStore } from '@/stores/useGitStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
+import { applyGlobalSessionStatusEvent, replaceGlobalSessionStatusById } from '@/sync/global-session-status';
+import { resetSessionActivityTiming } from '@/sync/session-activity-timing';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import type { SessionGroup } from '../types';
 
@@ -125,6 +127,8 @@ afterEach(async () => {
   await act(async () => root.unmount());
   useProjectsStore.setState(originalProjects, true);
   useSessionUIStore.setState(originalSessionUI, true);
+  replaceGlobalSessionStatusById(new Map());
+  resetSessionActivityTiming();
   surfaces.length = 0;
   links.length = 0;
   await win.happyDOM.close();
@@ -269,4 +273,27 @@ test('a machine worktree is named like a local one, with the machine only as a m
     useGitStore.setState(originalGit, true);
     useSessionDisplayStore.setState({ worktreeNameByBranch: originalNameByBranch });
   }
+});
+
+test("a collapsed work row counts the time of a child session's running /btw", async () => {
+  const session = (id: string): SessionGroup['sessions'][number]['session'] => ({
+    id, projectID: 'project-a', title: id, directory: WORKTREE, cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created: 1, updated: 1 },
+  });
+  const child = { ...session('ses_child'), parentID: 'ses_root', metadata: { openchamber: { btwSessionID: 'ses_btw' } } };
+  await act(async () => root.render(row(false, [
+    { session: session('ses_root'), children: [{ session: child, children: [], worktree: null }], worktree: null },
+  ])));
+  const duration = () => host.querySelector('[aria-label^="Active for"]');
+  expect(duration()).toBeNull();
+
+  await act(async () => applyGlobalSessionStatusEvent(WORKTREE, {
+    type: 'session.status',
+    properties: { sessionID: 'ses_btw', status: { type: 'busy' }, turnStart: { at: Date.now() - 5000, source: 'host' } },
+  }));
+  expect(duration()).not.toBeNull();
+
+  await act(async () => applyGlobalSessionStatusEvent(WORKTREE, { type: 'session.idle', properties: { sessionID: 'ses_btw' } }));
+  expect(duration()).toBeNull();
 });

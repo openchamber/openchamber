@@ -5,6 +5,7 @@ import { getLinkedIssues, isLinkedChange } from '@/lib/linkedIssues';
 import { getSessionGoal } from '@/lib/sessionGoalMetadata';
 import { isLeadSession } from '@/lib/sessionLead';
 import { getSessionPinList } from '@/lib/sessionPins';
+import { getBtwSessionID } from '@/lib/sessionBtwMetadata';
 import { getSessionWork, isDoneSuggested } from '@/lib/sessionWorkMetadata';
 import { DEFAULT_PIN_LIST, type SidebarWorkFacts } from '@/lib/sidebarSections';
 import type { SessionNode } from '../types';
@@ -132,7 +133,11 @@ export const buildSidebarWorkFacts = (ref: SidebarWorkRef, context: FactsContext
     pins: [...pins],
     inWork,
     done: !inWork && topFacts.some((facts) => facts.work === 'done'),
-    running: all.some((session) => context.live.activeIds.has(session.id)),
+    running: all.some((session) => {
+      if (context.live.activeIds.has(session.id)) return true;
+      const btwSessionId = getBtwSessionID(session);
+      return Boolean(btwSessionId && context.live.activeIds.has(btwSessionId));
+    }),
     needsAnswer: all.some((session) => context.live.blockingIds.has(session.id)),
     unread: top.some((session) => context.live.unreadIds.has(session.id)),
     failed: top.some((session) => context.live.failedIds.has(session.id)),

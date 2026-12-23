@@ -11,9 +11,9 @@ const session = (metadata: Session['metadata']): Session => ({
   time: { created: 1, updated: 2 }, metadata,
 });
 
-const factsFor = (record: Session, doneHintEnabled = true) => buildSidebarWorkFacts(
+const factsFor = (record: Session, doneHintEnabled = true, activeIds: ReadonlySet<string> = new Set()) => buildSidebarWorkFacts(
   { kind: 'session', key: 'session:s1', projectId: 'p', rootSessionId: 's1' },
-  { sessionById: new Map([['s1', record]]), childrenMap: new Map(), runKeyBySessionId: new Map(), live: EMPTY_SIDEBAR_LIVE_FACTS, planSessionIds: new Set(), planKnownProjectIds: new Set(), folderByMember: new Map([['s1', { folderId: 'folder', projectId: 'p' }]]), doneHintEnabled },
+  { sessionById: new Map([['s1', record]]), childrenMap: new Map(), runKeyBySessionId: new Map(), live: { ...EMPTY_SIDEBAR_LIVE_FACTS, activeIds }, planSessionIds: new Set(), planKnownProjectIds: new Set(), folderByMember: new Map([['s1', { folderId: 'folder', projectId: 'p' }]]), doneHintEnabled },
 );
 
 describe('buildSidebarWorkFacts', () => {
@@ -121,6 +121,12 @@ describe('buildSidebarWorkFacts', () => {
     expect(factsFor(before)).toMatchObject({ scheduled: true, lead: false, inWork: false });
     const after = session({ openchamber: { kind: 'scheduled', lead: { at: 2 }, work: { state: 'open', at: 3 } } });
     expect(factsFor(after)).toMatchObject({ scheduled: true, lead: true, inWork: true });
+  });
+
+  test('a session with a running linked /btw session reads as running', () => {
+    const record = session({ openchamber: { btwSessionID: 'btw' } });
+    expect(factsFor(record, true, new Set(['btw']))).toMatchObject({ running: true });
+    expect(factsFor(record, true, new Set())).toMatchObject({ running: false });
   });
 
   test('a running child excludes its open parent even while that child needs an answer', () => {
