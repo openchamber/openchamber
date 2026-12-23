@@ -27,7 +27,7 @@ function tags(root: HTMLElement) {
   if (!content) return;
   content.setAttribute("data-testid", state.id);
   content.querySelector("h1, h2")?.setAttribute("data-testid", `${state.id}-title`);
-  if ("format" in state.page && state.page.format === "message") content.querySelector("textarea")?.setAttribute("data-testid", `${state.id}-field`);
+  if ("format" in state.page && state.page.format === "message") content.querySelector("textarea")?.closest(".oc-field")?.setAttribute("data-testid", `${state.id}-field`);
   const dictionary = SHARE_DOCUMENT_MESSAGES[state.locale];
   const sendNames = [dictionary["chat.uiBlock.send"], dictionary["shareDocument.plan.looksGood"], dictionary["shareDocument.plan.sendFeedback"]];
   const send = [...content.querySelectorAll("button")].find((button) => sendNames.includes(button.textContent?.trim() ?? ""));

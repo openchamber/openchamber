@@ -144,6 +144,7 @@ export function MessageSharePage(props: MessageSharePageProps) {
               <Textarea
                 testID={part(props.testID, "field")}
                 value={reply()}
+                fieldMinHeight={94}
                 accessibilityLabel={t("shareDocument.message.replyLabel")}
                 disabled={state.busy()}
                 onChange={(next) => reply.set(next.slice(0, props.answers?.maxReplyLength ?? next.length))}

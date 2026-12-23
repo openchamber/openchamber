@@ -17,7 +17,7 @@ function tag(root: HTMLElement) {
     if (state.page === "message") {
       const section = page.querySelector(":scope > section");
       mark(section, section?.querySelector("label") ? "form" : "reply");
-      mark(section?.querySelector("textarea")?.parentElement, "field");
+      mark(section?.querySelector("textarea")?.closest(".oc-field"), "field");
     } else {
       if (state.sent === null && state.canSend) mark(page.querySelector(":scope > p:first-of-type"), "hint");
       const list = page.querySelector(":scope > ol");
