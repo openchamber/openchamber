@@ -9,7 +9,7 @@ type FormMarkdownProps = {
 };
 
 export function FormMarkdownFallback(props: FormMarkdownProps) {
-  const typography = () => props.size === "meta" ? "text-[12.5px] leading-[18px]" : "text-[12px] leading-[17px]";
+  const typography = () => props.size === "meta" ? "text-[12.5px] leading-[18px] pointer-coarse:text-[14px] pointer-coarse:leading-[23px]" : "text-[12px] leading-[17px] pointer-coarse:text-[14px] pointer-coarse:leading-[23px]";
   return (
     <View class={`${typography()} ${props.className ?? ""} whitespace-pre-wrap`}>
       {props.content ? <Text class="whitespace-pre-wrap select-text">{props.content}</Text> : null}

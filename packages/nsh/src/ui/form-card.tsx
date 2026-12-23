@@ -47,10 +47,10 @@ export type FormCardProps = {
   testID?: string;
 };
 
-const META = "text-[12.5px] leading-[18px]";
-const MICRO = "text-[12px] leading-[17px]";
-const ICON_BUTTON = "rounded p-1 text-muted-foreground transition-colors hover:bg-interactive-hover/30 hover:text-foreground";
-const FOOTER_ACTION = `flex-row items-center gap-1 px-2 py-1 ${META} font-medium rounded transition-colors disabled:opacity-50`;
+const META = "text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
+const MICRO = "text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
+const ICON_BUTTON = "pointer-coarse:min-h-9 pointer-coarse:min-w-9 justify-center rounded p-1 text-muted-foreground transition-colors hover:bg-interactive-hover/30 hover:text-foreground";
+const FOOTER_ACTION = `pointer-coarse:min-h-9 flex-row items-center gap-1 px-2 py-1 ${META} font-medium rounded transition-colors disabled:opacity-50`;
 
 function GenericFormCard(props: FormCardProps) {
   const part = (name: string) => props.testID ? `${props.testID}-${name}` : undefined;

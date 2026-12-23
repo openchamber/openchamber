@@ -36,8 +36,10 @@ export function markdownClasses(variant: MarkdownVariant, phone = false, linkCla
   const codeType = phone ? CODE_BLOCK_TYPE.phone : CODE_BLOCK_TYPE.desktop;
   const color = EMPHASIS_COLOR[variant];
   const heading = variant === "reasoning" ? `${HEADING} text-surface-muted-foreground` : HEADING;
-  const prose = phone && variant === "assistant" ? "text-[16px] leading-[26px]" : PROSE[variant];
-  const inlineCodeType = variant === "tool" ? "text-[12.5px] leading-[15.625px]" : "text-[12px] leading-[15px]";
+  const phoneProse = { ...PROSE, assistant: "text-[16px] leading-[26px]", tool: "text-[14px] leading-[23px]" };
+  const prose = phone ? phoneProse[variant] : PROSE[variant];
+  const toolCodeType = phone ? "text-[14px] leading-[17.5px]" : "text-[12.5px] leading-[15.625px]";
+  const inlineCodeType = variant === "tool" ? toolCodeType : "text-[12px] leading-[15px]";
   return {
     root: cx("min-w-0 w-full gap-[10.4px]", prose, PROSE_COLOR[variant]),
     paragraph: tight ? "mb-0" : undefined,
