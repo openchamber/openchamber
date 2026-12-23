@@ -14,8 +14,7 @@ import { Icon } from "@/components/icon/Icon";
 import { PROJECT_NOTE_BODY_MAX_LENGTH } from '@/lib/projectContextApi';
 import { useProjectContextStore } from '@/stores/useProjectContextStore';
 import { summarizeSelectionForNotes } from '@/lib/smallModel';
-import { resolveProjectForSessionDirectory } from '@/lib/projectResolution';
-import { useSpaceProjectDirectory } from '@/lib/spaces/spaces-store';
+import { useSelectionProjectRef } from './useSelectionProjectRef';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useElementSize } from '@/hooks/useElementSize';
 import { isVSCodeRuntime } from '@/lib/desktop';
@@ -630,16 +629,12 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
   }, [hideMenu]);
 
   const selectionDirectory = effectiveDirectory ?? currentSessionDirectory ?? '';
-  const spaceProjectDirectory = useSpaceProjectDirectory(selectionDirectory);
-  const currentProjectRef = React.useMemo(() => {
-    const resolved = resolveProjectForSessionDirectory(projects, availableWorktreesByProject, selectionDirectory, spaceProjectDirectory);
-    return resolved ? { id: resolved.id, path: resolved.path } : null;
-  }, [availableWorktreesByProject, projects, selectionDirectory, spaceProjectDirectory]);
+  const { currentProjectRef, isRemoteSession } = useSelectionProjectRef(projects, availableWorktreesByProject, selectionDirectory, currentSessionId);
 
   const handleAddToNotes = React.useCallback(async () => {
     if (!selectedText || !currentProjectRef) {
       if (!currentProjectRef) {
-        toast.error(t('chat.textSelection.toast.noProject'));
+        toast.error(t(isRemoteSession ? 'chat.textSelection.toast.remoteNotesUnavailable' : 'chat.textSelection.toast.noProject'));
       }
       return;
     }
@@ -648,8 +643,12 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     notesSelectionRef.current = started;
     try {
       setIsAddingToNotes(true);
-      const noteText = await summarizeSelectionForNotes(selectedTextMarkdown || selectedText, currentSessionId);
-      const insight = normalizeDistilledInsight(noteText);
+      const selection = selectedTextMarkdown || selectedText;
+      const insight = isRemoteSession ? selection.trim() : normalizeDistilledInsight(await summarizeSelectionForNotes(selection, currentSessionId));
+      if (insight.length > PROJECT_NOTE_BODY_MAX_LENGTH) {
+        toast.error(t('chat.textSelection.toast.addToNotesFailed'), { description: t('chat.textSelection.toast.addToNotesTooLong', { limit: PROJECT_NOTE_BODY_MAX_LENGTH }) });
+        return;
+      }
       if (!insight) {
         toast.error(t('chat.textSelection.toast.addToNotesFailed'));
         return;
@@ -673,7 +672,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     } finally {
       setIsAddingToNotes(false);
     }
-  }, [currentProjectRef, currentSessionId, hideMenu, nestedTranscript, selectedMessageId, selectedText, selectedTextMarkdown, t]);
+  }, [currentProjectRef, currentSessionId, hideMenu, isRemoteSession, nestedTranscript, selectedMessageId, selectedText, selectedTextMarkdown, t]);
 
   const { selectionActions, runSelectionAction } = useGuestSelectionActions({
     entries: guestActions, sessionId: currentSessionId, messageId: selectedMessageId,

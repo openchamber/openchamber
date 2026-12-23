@@ -58,6 +58,13 @@ turn projection and scroll-follow policy.
   selection in the `/btw` panel records the session alone: that panel shows
   another session's messages inside the column, and its message would not
   belong to the session the note names (`noteOrigin` in `selectionOwner.ts`).
+  On a remote-machine session, "Add to notes" uses the matched hub project from
+  `useMachineHubProject` (the same mapping the side panel uses); if no hub
+  project matches, it shows an unavailable message instead of saying the
+  session has no project. A remote selection is saved as selected: the Small
+  Model request would run on the hub, whose settings can pick another provider
+  than the one the session uses. A remote selection over the note length limit
+  is refused with the reason, because nothing shortens it first.
 - A selection spanning long-answer rows belongs to the row where it starts.
   Quote anchors count the entire message text across slices. Page anchors count
   the page's own text and retain the source message and render-part identity.
