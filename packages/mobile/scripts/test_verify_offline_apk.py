@@ -1,4 +1,6 @@
 import hashlib
+import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -55,6 +57,20 @@ class VerifyOfflineApkTests(unittest.TestCase):
                 archive.writestr(ARCHIVE_ENTRY, payload, compress_type=zipfile.ZIP_DEFLATED)
             with self.assertRaisesRegex(ValueError, "stored without"):
                 verify_apk(apk)
+
+    def test_hyphenated_cli_entry_point_imports_the_verifier_module(self):
+        with tempfile.TemporaryDirectory() as directory:
+            apk = Path(directory) / "valid-cli.apk"
+            self.create_apk(apk, b"\\x1f\\x8b" + b"runtime-data" * 8)
+            cli = Path(__file__).with_name("verify-offline-apk.py")
+            result = subprocess.run(
+                [sys.executable, str(cli), str(apk)],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(0, result.returncode, msg=result.stderr)
+            self.assertIn("APK offline runtime verification passed:", result.stdout)
 
 
 if __name__ == "__main__":
