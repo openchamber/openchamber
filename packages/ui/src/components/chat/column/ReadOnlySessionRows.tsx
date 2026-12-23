@@ -13,12 +13,15 @@ import { PullRequestWatchStrip } from '../PullRequestWatchStrip';
 import { QueuedMessagesStrip } from '../QueuedMessagesStrip';
 import { SessionGoalRow } from '../SessionGoalRow';
 import { SessionTrustPausedRow } from '../SessionTrustPausedRow';
+import { ReadOnlySessionMetaRow } from './ReadOnlySessionMetaRow';
 
 export const ReadOnlySessionRows: React.FC<{
     sessionId: string | null;
     directory: string | undefined;
     folderInBanner: boolean;
-}> = ({ sessionId, directory: transcriptDirectory, folderInBanner }) => {
+    archivedSpace?: boolean;
+    hideReturnToParent?: boolean;
+}> = ({ sessionId, directory: transcriptDirectory, folderInBanner, archivedSpace = false, hideReturnToParent = false }) => {
     const { t } = useI18n();
     const sessionDirectory = useSessionUIStore(
         React.useCallback((state) => (sessionId ? state.getDirectoryForSession(sessionId) : null), [sessionId]),
@@ -32,6 +35,13 @@ export const ReadOnlySessionRows: React.FC<{
     );
     return (
         <>
+            <ReadOnlySessionMetaRow
+                sessionId={sessionId}
+                directory={transcriptDirectory}
+                folderInBanner={folderInBanner}
+                archivedSpace={archivedSpace}
+                hideReturnToParent={hideReturnToParent}
+            />
             {trustPaused && directory ? <SessionTrustPausedRow directory={directory} /> : null}
             {worktreeSetupPending ? <ComposerStatusStrip icon="loader-4" spin text={t('chat.worktreeSetup.running')} /> : null}
             <SessionGoalRow sessionId={sessionId} directory={directory} />

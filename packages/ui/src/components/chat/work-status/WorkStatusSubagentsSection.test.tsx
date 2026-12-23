@@ -3,6 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { OpenCode } from '@opencode/client';
+import { useConfigStore } from '@/stores/useConfigStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { I18nProvider } from '@/lib/i18n';
 import { SyncProvider } from '@/sync/sync-context';
@@ -178,6 +179,31 @@ describe('subagent status rows', () => {
     await publish({ session: [parent, { ...worker, title: 'Worker live', model: undefined }] });
     expect(rowContent().textContent).toContain('Worker live');
     expect(/build\s*·\s*Opus/.test(rowContent().textContent ?? '')).toBe(true);
+  });
+
+  test('names the effort of a catalog model with levels and leaves it off for a model outside the catalog', async () => {
+    const initialConfig = useConfigStore.getState();
+    const worker: Session = { ...child, agent: 'build', model: { providerID: 'known', id: 'reasoner', variant: 'high' } };
+    try {
+      await act(async () => useConfigStore.setState({
+        providers: [{
+          id: 'known', name: 'Known', activation: 'enabled', package: '@ai-sdk/anthropic',
+          models: [{
+            id: 'reasoner', modelID: 'reasoner', providerID: 'known', name: 'Reasoner', variants: [{ id: 'high' }],
+            capabilities: { tools: true, input: ['text'], output: ['text'] }, time: { released: 0 }, cost: [],
+            limit: { context: 200_000, output: 8_000 }, status: 'active', enabled: true,
+          }],
+        }],
+      }));
+      await publish({ session: [parent, worker] });
+      expect(rowContent().textContent).toContain('Reasoner');
+      expect(rowContent().textContent).toContain('high');
+      await publish({ session: [parent, { ...worker, model: { providerID: 'custom', id: 'custom-reasoner', variant: 'xhigh' } }] });
+      expect(rowContent().textContent).toContain('Custom Reasoner');
+      expect(rowContent().textContent).not.toContain('xhigh');
+    } finally {
+      await act(async () => useConfigStore.setState(initialConfig, true));
+    }
   });
 
   test('keeps live subagents in view and folds all but the two newest finished ones', async () => {

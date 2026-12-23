@@ -75,9 +75,10 @@ const ReadOnlyComposer: React.FC<{
     directory: string | undefined;
     permissionCount: number;
     spaceArchiveName: string | null;
+    hideReturnToParent: boolean;
     sessionStatusType: string;
     recordingSlot: string;
-}> = ({ sessionId, directory, permissionCount, spaceArchiveName, sessionStatusType, recordingSlot }) => {
+}> = ({ sessionId, directory, permissionCount, spaceArchiveName, hideReturnToParent, sessionStatusType, recordingSlot }) => {
     const { t } = useI18n();
     const recording = useSlotComposerRecording(recordingSlot);
     const session = usePromptSession(sessionId, directory);
@@ -119,7 +120,7 @@ const ReadOnlyComposer: React.FC<{
                 action={spaceArchiveName === null && outsideFolder && folderMissing
                     ? <FolderGoneMoveButton sessionId={sessionId} directory={outsideFolder} busy={sessionStatusType !== 'idle'} />
                     : null}
-                topRows={<ReadOnlySessionRows sessionId={sessionId} directory={directory} folderInBanner={outsideFolder !== null} />}
+                topRows={<ReadOnlySessionRows sessionId={sessionId} directory={directory} folderInBanner={outsideFolder !== null} archivedSpace={spaceArchiveName !== null} hideReturnToParent={hideReturnToParent} />}
                 leading={recording ? (
                     <DictationStatusControls
                         view={recording.view}
@@ -152,6 +153,7 @@ export const ComposerSlot: React.FC<{
     isMobile: boolean;
     permissionCount: number;
     spaceArchiveName: string | null;
+    hideReturnToParent: boolean;
     sessionStatusType: string;
     active: boolean;
     onScreen: boolean;
@@ -176,6 +178,7 @@ export const ComposerSlot: React.FC<{
     isMobile,
     permissionCount,
     spaceArchiveName,
+    hideReturnToParent,
     sessionStatusType,
     active,
     onScreen,
@@ -239,6 +242,7 @@ export const ComposerSlot: React.FC<{
                     directory={directory}
                     permissionCount={permissionCount}
                     spaceArchiveName={spaceArchiveName}
+                    hideReturnToParent={hideReturnToParent}
                     sessionStatusType={sessionStatusType}
                     recordingSlot={recordingSlot}
                 />
