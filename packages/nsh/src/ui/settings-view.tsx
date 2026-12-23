@@ -109,7 +109,7 @@ const PAGE_ORDER: readonly SettingsPageSlug[] = [
   "isolated-spaces", "providers", "web-search", "agents", "behavior", "commands", "mcp", "plugins",
   "magic-prompts", "snippets", "skills.installed", "skills.catalog",
 ];
-const PAGE_FILLS_VIEWPORT = "grow";
+const PAGE_FILLS_VIEWPORT = "min-h-0 flex-1";
 const CLOSE_BUTTON_CLEARANCE = 32;
 const TRACK_INSET = 8;
 const PAGE_RANK = new Map(PAGE_ORDER.map((page, index) => [page, index]));

@@ -250,7 +250,7 @@ export function Sidebar(props: SidebarProps) {
         >
           <View class={cx("min-h-0 flex-1 flex-col overflow-hidden", skipContent() && !visible() && "hidden")}>
             {props.topBar}
-            <ScrollableOverlay outerClass="flex-1 min-h-0 pr-0" contentClass="grow" disableHorizontal>
+            <ScrollableOverlay outerClass="flex-1 min-h-0 pr-0" contentClass="min-h-0 flex-1" disableHorizontal>
               <ErrorBoundary>{props.children}</ErrorBoundary>
             </ScrollableOverlay>
           </View>

@@ -74,8 +74,8 @@ export function ScrollableOverlay(props: ScrollableOverlayProps) {
           if (props.memoryKey && props.memoryReady !== false) memory.set(props.memoryKey, event.offset.y);
           props.onScroll?.(event);
         }}
-        class={`${props.fillContainer === false ? "w-full" : "min-h-0 w-full flex-1"} ${props.class ?? ""}`}
-        frameClass={props.fillContainer === false ? "w-full" : "min-h-0 w-full flex-1"}
+        class={`${props.fillContainer === false ? "w-full" : "min-h-0 w-full flex-auto"} ${props.class ?? ""}`}
+        frameClass={props.fillContainer === false ? "w-full" : "min-h-0 w-full flex-auto"}
         contentClass={props.contentClass}
       >
         {props.children}
