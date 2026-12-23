@@ -249,9 +249,9 @@ describe("WorkflowRunDialog", () => {
     const app = await openUnit(id);
     const field = `id:${control("summary", id)}`;
     const before = app.layout(field)?.height;
-    expect(before).toBe(112);
+    expect(before).toBe(124);
     await app.drag(`${field}-resize`, { y: 40 });
-    expect(app.layout(field)?.height).toBe(152);
+    expect(app.layout(field)?.height).toBe(164);
   });
 
   test("the form scrolls independently of the footer at half the window height", async () => {

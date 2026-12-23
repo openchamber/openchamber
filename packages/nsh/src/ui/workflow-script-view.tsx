@@ -19,6 +19,7 @@ import { WorkflowStructuredResult } from "./workflow-structured-result";
 
 const META = "text-[12.5px] leading-[18px]";
 const MICRO = "text-[12px] leading-[17px]";
+const BARE = "text-[16px] leading-[24px]";
 const CODE = "font-mono text-[12px] leading-[18px]";
 
 const SAVED_STATUS = {
@@ -38,13 +39,14 @@ export type WorkflowScriptViewProps = {
 
 const part = (id: string | undefined, suffix: string) => id ? `${id}-${suffix}` : undefined;
 
-function ArgValue(props: { node: JsonNode; testID?: string }) {
+function ArgValue(props: { node: JsonNode; bare?: boolean; testID?: string }) {
   const node = props.node;
+  const size = props.bare ? BARE : META;
   if (node.kind === "scalar" && node.tone === "boolean") {
-    return <Text class={`${META} text-foreground`}>{t(node.text === "true" ? "workflows.panel.args.yes" : "workflows.panel.args.no")}</Text>;
+    return <Text class={`${size} text-foreground`}>{t(node.text === "true" ? "workflows.panel.args.yes" : "workflows.panel.args.no")}</Text>;
   }
   if (node.kind === "scalar") {
-    return <Text class={`${META} whitespace-pre-wrap text-foreground`} style={{ writingDirection: "auto" }}>{node.text}</Text>;
+    return <Text class={`${size} whitespace-pre-wrap text-foreground`} style={{ writingDirection: "auto" }}>{node.text}</Text>;
   }
   if (node.kind === "list" && node.items.every((item) => item.kind === "scalar")) {
     return (
@@ -133,7 +135,7 @@ export function WorkflowScriptView(props: WorkflowScriptViewProps) {
           <Icon name={detail.saved ? "file-list-2" : "code-sslash"} class="size-3.5 shrink-0 text-muted-foreground" />
           <Text class={`shrink-0 text-foreground ${META}`}>{t(detail.saved ? "workflows.panel.script.savedFile" : "workflows.panel.script.notSaved")}</Text>
           {detail.saved ? (
-            <Text testID={id("path")} class={`min-w-0 truncate font-mono text-muted-foreground ${MICRO}`} style={{ writingDirection: "ltr" }} tooltip={rowTooltip(detail.saved.path)}>
+            <Text testID={id("path")} class={`min-w-0 shrink truncate font-mono text-muted-foreground ${MICRO}`} style={{ writingDirection: "ltr" }} tooltip={rowTooltip(detail.saved.path)}>
               {detail.saved.path}
             </Text>
           ) : null}
@@ -153,7 +155,7 @@ export function WorkflowScriptView(props: WorkflowScriptViewProps) {
                 ])}
               </View>
             ) : null}
-            {other ? <ArgValue node={other} testID={id("other-arg")} /> : null}
+            {other ? <ArgValue node={other} bare testID={id("other-arg")} /> : null}
           </View>
           <View testID={id("logs")} class="min-w-0 rounded-lg bg-oc-tile px-3 py-2.5">
             <View class={`mb-1.5 flex-row items-center gap-2 font-medium text-muted-foreground ${MICRO}`}>

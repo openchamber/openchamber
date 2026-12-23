@@ -45,6 +45,9 @@ const PROBLEM_KEYS = {
 
 const EMPTY_DRAFT: WorkflowArgDraft = { text: {}, flags: {} };
 
+// Four 21 px lines, the field's 10 px top padding and the 30 px below it.
+const TEXT_AREA_HEIGHT = 124;
+
 type ArgFieldProps = {
   name: string;
   spec: WorkflowArgSpec;
@@ -66,13 +69,13 @@ const isOptional = (spec: WorkflowArgSpec) => !spec.required && spec.type !== "b
 
 function ArgLabel(props: { name: string; spec: WorkflowArgSpec }) {
   return (
-    <View class="min-w-0 flex-col gap-0.5">
+    <View class="min-w-0 shrink flex-col gap-0.5">
       <View class="min-w-0 flex-row items-baseline gap-2">
-        <Text class="font-mono text-[12.5px] leading-[18px] text-foreground" style={{ writingDirection: "ltr" }}>
+        <Text class="min-w-0 shrink font-mono text-[12.5px] leading-[18px] text-foreground" style={{ writingDirection: "ltr" }}>
           {props.name}
         </Text>
         {isOptional(props.spec) ? (
-          <Text class="text-[12px] leading-[17px] text-muted-foreground">{t("workflows.panel.args.optional")}</Text>
+          <Text class="shrink-0 text-[12px] leading-[17px] text-muted-foreground">{t("workflows.panel.args.optional")}</Text>
         ) : null}
       </View>
       {props.spec.description ? (
@@ -86,6 +89,7 @@ function ArgLabel(props: { name: string; spec: WorkflowArgSpec }) {
 
 function ArgField(props: ArgFieldProps) {
   const text = () => props.draft.text[props.name] ?? "";
+  const areaHeight = signal(TEXT_AREA_HEIGHT);
   const label = () => [
     props.name,
     isOptional(props.spec) ? t("workflows.panel.args.optional") : "",
@@ -125,7 +129,8 @@ function ArgField(props: ArgFieldProps) {
           testID={sub(props.testID, "control")}
           accessibilityLabel={label()}
           resizeLabel={t("textarea.resizeHandleAria")}
-          class="md:text-[13.5px] md:leading-[20px]"
+          resizedHeight={areaHeight()}
+          onResizeHeightChange={(height) => areaHeight.set(height)}
           value={text()}
           onChange={(next) => props.onText(next)}
           placeholder={props.spec.type === "array" ? t("workflows.panel.args.lineHint") : undefined}
@@ -135,7 +140,6 @@ function ArgField(props: ArgFieldProps) {
           testID={sub(props.testID, "control")}
           label={label()}
           autoFocus={props.autoFocus}
-          inputClass="md:text-[13.5px] md:leading-[20px]"
           value={text()}
           placeholder={props.spec.type === "array" ? t("workflows.panel.args.listHint") : undefined}
           onChange={(next) => props.onText(next)}
