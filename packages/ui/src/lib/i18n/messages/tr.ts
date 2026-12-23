@@ -3614,6 +3614,7 @@ export const dict = {
   'contextFileOpen.failure.tooLargeSize': '{limit} üzeri · {size}',
   'contextFileOpen.failure.missing': '{name} bulunamadı',
   'contextFileOpen.failure.unreadable': '{name} açılamadı',
+  'contextFileOpen.failure.ambiguous': '{name} ile eşleşen birden fazla dosya var',
   'quota.window.5h': '5 Saatlik',
   'quota.reset.inDuration': '{duration} içinde',
   'quota.reset.lessThanMinute': 'bir dakikadan az',

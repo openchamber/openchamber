@@ -3813,6 +3813,7 @@ export const dict = {
   'contextFileOpen.failure.tooLargeSize': 'Larger than {limit} · {size}',
   'contextFileOpen.failure.missing': '{name} was not found',
   'contextFileOpen.failure.unreadable': 'Couldn\'t open {name}',
+  'contextFileOpen.failure.ambiguous': 'More than one file matches {name}',
   'quota.window.5h': '5-Hour',
   'quota.reset.inDuration': 'in {duration}',
   'quota.reset.lessThanMinute': 'less than a minute',

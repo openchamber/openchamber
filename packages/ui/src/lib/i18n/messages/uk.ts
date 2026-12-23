@@ -3804,6 +3804,7 @@ export const dict: Record<I18nKey, string> = {
   "contextFileOpen.failure.tooLargeSize": "Понад {limit} · {size}",
   "contextFileOpen.failure.missing": "{name} не знайдено",
   "contextFileOpen.failure.unreadable": "Не вдалося відкрити {name}",
+  "contextFileOpen.failure.ambiguous": "Більше ніж один файл відповідає {name}",
   "quota.window.5h": "5 годин",
   "quota.reset.inDuration": "через {duration}",
   "quota.reset.lessThanMinute": "менше хвилини",

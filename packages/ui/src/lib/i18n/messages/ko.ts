@@ -3813,6 +3813,7 @@ export const dict: Record<I18nKey, string> = {
   'contextFileOpen.failure.tooLargeSize': '{limit} 초과 · {size}',
   'contextFileOpen.failure.missing': '{name}을(를) 찾을 수 없습니다',
   'contextFileOpen.failure.unreadable': '{name}을(를) 열 수 없습니다',
+  'contextFileOpen.failure.ambiguous': '{name}과(와) 일치하는 파일이 여러 개 있습니다',
   'quota.window.5h': '5시간',
   'quota.reset.inDuration': '{duration} 후',
   'quota.reset.lessThanMinute': '1분 이내',

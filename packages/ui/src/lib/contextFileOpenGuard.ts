@@ -18,6 +18,7 @@ type ContextFileOpenFailure =
   | { reason: 'too-large-size'; sizeBytes: number }
   | { reason: 'missing' }
   | { reason: 'unreadable'; message: string | null }
+  | { reason: 'ambiguous'; paths: string[] }
   | { reason: 'binary' };
 
 type ContextFileOpenValidationResult = { ok: true } | ({ ok: false } & ContextFileOpenFailure);
@@ -169,6 +170,9 @@ export const toastContextFileOpenFailure = (path: string, failure: ContextFileOp
       return;
     case 'missing':
       toast.error(t('contextFileOpen.failure.missing', { name }));
+      return;
+    case 'ambiguous':
+      toast.error(t('contextFileOpen.failure.ambiguous', { name }), { description: failure.paths.join(', ') });
       return;
     case 'binary':
       toast.error(t('filesView.editor.cannotPreviewBinary'));

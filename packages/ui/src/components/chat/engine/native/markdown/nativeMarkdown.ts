@@ -527,7 +527,7 @@ export class NativeMarkdownView {
       };
       const activate = (event: MouseEvent | KeyboardEvent) => {
         if (path) {
-          activateMarkdownFile(event, (external) => { void this.actions?.openFile(raw, path ?? undefined, external); });
+          activateMarkdownFile(event, (external) => { void this.actions?.openTapped(raw, () => block.active, 'path', external, path); });
         } else if (!('key' in event) && this.state?.presentation.fileNavigation && !this.state.presentation.fileReferences) {
           activateTappedInlineCode(event, () => { void this.actions?.openTapped(raw, () => block.active && code.isConnected); });
         }
@@ -776,7 +776,7 @@ export class NativeMarkdownView {
       const target = event.target.closest('[data-openchamber-file-link="true"]');
       const raw = target?.getAttribute('data-openchamber-file-ref');
       if (raw) activateMarkdownFile(event, (external) => {
-        void this.actions?.openFile(raw, target?.getAttribute('data-openchamber-file-path') ?? undefined, external);
+        void this.actions?.openTapped(raw, () => block.active, 'path', external, target?.getAttribute('data-openchamber-file-path'));
       });
     };
     if (!this.options.user) {

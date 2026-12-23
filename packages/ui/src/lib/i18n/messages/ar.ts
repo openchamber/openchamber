@@ -3673,6 +3673,7 @@ export const dict: Record<I18nKey, string> = {
   'contextFileOpen.failure.tooLargeSize': 'أكبر من {limit} · {size}',
   'contextFileOpen.failure.missing': 'لم يُعثر على {name}',
   'contextFileOpen.failure.unreadable': 'تعذّر فتح {name}',
+  'contextFileOpen.failure.ambiguous': 'يطابق أكثر من ملف {name}',
   'quota.window.5h': '5 ساعات',
   'quota.reset.inDuration': 'خلال {duration}',
   'quota.reset.lessThanMinute': 'أقل من دقيقة',

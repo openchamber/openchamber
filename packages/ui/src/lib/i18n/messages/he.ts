@@ -3672,6 +3672,7 @@ export const dict = {
   'contextFileOpen.failure.tooLargeSize': 'גדול מ-{limit} · {size}',
   'contextFileOpen.failure.missing': '{name} לא נמצא',
   'contextFileOpen.failure.unreadable': 'לא ניתן לפתוח את {name}',
+  'contextFileOpen.failure.ambiguous': 'יותר מקובץ אחד תואם ל-{name}',
   'quota.window.5h': '5 שעות',
   'quota.reset.inDuration': 'בעוד {duration}',
   'quota.reset.lessThanMinute': 'פחות מדקה',
