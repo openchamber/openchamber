@@ -72,7 +72,7 @@ describe('haveSameSidebarStructure', () => {
 
 describe('haveSameSidebarHierarchy', () => {
   const hierarchy = (rootIds: string[], children: Array<[string, string[]]>) => ({
-    activeSessionIds: [], activeRootIds: rootIds, activeChildrenByParentId: new Map(children), activeIdsByDirectory: new Map(),
+    activeSessionIds: [], activeRootIds: rootIds, activeChildrenByParentId: new Map(children), allChildrenByParentId: new Map(children), activeIdsByDirectory: new Map(),
   });
 
   test('a rebuilt hierarchy with the same nesting counts as the same', () => {

@@ -8,6 +8,7 @@ import { upstreamKeyOf, type UpstreamKey } from "@/lib/locations/location"
 import { runtimeFetch } from "@/lib/runtime-fetch"
 import { z } from "zod"
 import type { DescendantSession } from "./session-descendants"
+import { getKnownSession } from "./known-session"
 
 type StagedRevert = NonNullable<Session["revert"]>
 export type RevertTurn = { since: number; until: number | null }
@@ -73,7 +74,7 @@ export async function clearDescendantReverts(descendants: DescendantSession[], a
 
 export function descendantRevertCutoff(state: { session: readonly Session[] }, target: Message): number {
   const run = readSubagentRun(target)
-  const child = run ? state.session.find((session) => session.id === run.childSessionID) : undefined
+  const child = run ? (state.session.find((session) => session.id === run.childSessionID) ?? getKnownSession(run.childSessionID)) : undefined
   return child ? Math.min(child.time.created, target.time.created) : target.time.created
 }
 

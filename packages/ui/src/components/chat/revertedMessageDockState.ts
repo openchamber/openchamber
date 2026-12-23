@@ -1,4 +1,4 @@
-import type { Message, Part, SyntheticMessage, UserMessage } from '@/lib/opencode/model';
+import type { Message, Part, Session, SyntheticMessage, UserMessage } from '@/lib/opencode/model';
 import type { State } from '@/sync/types';
 import { findMessageIndex } from '@/sync/message-ordering';
 
@@ -39,12 +39,13 @@ export const buildRevertedMessageDockState = (
     state: Pick<State, 'session' | 'message' | 'part'>,
     sessionId: string | null,
     previous: RevertedMessageDockState = EMPTY_REVERTED_MESSAGE_DOCK_STATE,
+    fallbackSession?: Session,
 ): RevertedMessageDockState => {
     if (!sessionId) {
         return EMPTY_REVERTED_MESSAGE_DOCK_STATE;
     }
 
-    const session = state.session.find((item) => item.id === sessionId);
+    const session = state.session.find((item) => item.id === sessionId) ?? fallbackSession;
     const revertMessageID = session?.revert?.messageID;
     if (!revertMessageID) {
         return EMPTY_REVERTED_MESSAGE_DOCK_STATE;

@@ -3,6 +3,7 @@ import { getCurrentIntlLocale, useI18n } from '@/lib/i18n';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { buildSessionMessageRecordsSnapshot, useDirectoryStore, useDirectorySync, useSessionMessageRecords, useSyncDirectory, useSyncRuntime } from '@/sync/sync-context';
 import { normalizePath } from '@/lib/pathNormalization';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import {
   WorkStatusCollapsibleSection,
   WorkStatusRow,
@@ -45,10 +46,11 @@ export const WorkStatusTelemetrySection: React.FC<Props> = ({ sessionId, directo
   const syncDirectory = useSyncDirectory();
   const store = useDirectoryStore(directory ?? undefined);
   const scope = JSON.stringify([runtimeKey, normalizePath(directory ?? syncDirectory), sessionId]);
+  const archived = useGlobalSessionsStore((state) => Boolean(sessionId && state.entityById.get(sessionId)?.time?.archived !== undefined));
   const status = useDirectorySync(
     React.useCallback((state) => sessionId
-      ? state.session_status[sessionId]?.type ?? (state.sessionStatusReady && !state.sessionStatusInvalidated?.[sessionId] ? 'idle' : 'unknown')
-      : 'unknown', [sessionId]),
+      ? state.session_status[sessionId]?.type ?? (archived || (state.sessionStatusReady && !state.sessionStatusInvalidated?.[sessionId]) ? 'idle' : 'unknown')
+      : 'unknown', [archived, sessionId]),
     directory ?? undefined,
   );
   const eligibleForStats = Boolean(sessionId && status === 'idle');

@@ -4,6 +4,8 @@ import { useSyncRuntime } from '@/sync/sync-context';
 import { findLiveSession } from '@/sync/live-aggregate';
 import { getBtwBoundaryMessageID, getBtwSessionID, wasPromotedBtwSession } from '@/lib/sessionBtwMetadata';
 import { useBtwStore } from '@/stores/useBtwStore';
+import { getKnownSession } from '@/sync/known-session';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 
 export type BtwPanelState = {
   parentPromoted: boolean;
@@ -28,22 +30,26 @@ function useLiveSessionValue<T extends string | boolean | null>(
   const { childStores } = useSyncRuntime();
   const getSnapshot = React.useCallback(() => {
     if (!sessionID) return read(undefined);
-    if (directory) {
-      const sessions = childStores.getChild(directory)?.getState().session;
-      return read(sessions?.find((session) => session.id === sessionID));
-    }
-    const states = Array.from(childStores.children.values(), (store) => store.getState());
-    return read(findLiveSession(states, sessionID));
+    const live = directory
+      ? childStores.getChild(directory)?.getState().session.find((session) => session.id === sessionID)
+      : findLiveSession(Array.from(childStores.children.values(), (store) => store.getState()), sessionID);
+    return read(live ?? getKnownSession(sessionID));
   }, [childStores, directory, read, sessionID]);
 
   const subscribe = React.useCallback((notify: () => void) => {
-    if (directory) {
-      return childStores.ensureChild(directory, { bootstrap: false }).subscribe((state, previous) => {
-        if (state.session !== previous.session) notify();
-      });
-    }
-    return childStores.subscribeAllSelected((state) => state.session, notify);
-  }, [childStores, directory]);
+    const stopLive = directory
+      ? childStores.ensureChild(directory, { bootstrap: false }).subscribe((state, previous) => {
+          if (state.session !== previous.session) notify();
+        })
+      : childStores.subscribeAllSelected((state) => state.session, notify);
+    const stopGlobal = useGlobalSessionsStore.subscribe((state, previous) => {
+      if (sessionID && state.entityById.get(sessionID) !== previous.entityById.get(sessionID)) notify();
+    });
+    return () => {
+      stopLive();
+      stopGlobal();
+    };
+  }, [childStores, directory, sessionID]);
 
   return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }

@@ -3,15 +3,13 @@ import { readLeadReturn } from "@/lib/leadReturn"
 import { createContextPart, type ContextPart, type ContextPartMetadata } from "@/lib/messages/contextParts"
 import { getLeadDigest, isLeadSession } from "@/lib/sessionLead"
 import type { AttachedFile } from "@/stores/types/sessionTypes"
-import { getAllSyncSessionMap, getSyncMessages, getDirectoryState } from "./sync-refs"
-import { Binary } from "./binary"
+import { getKnownSession, getKnownSessionDirectory } from "./known-session"
+import { getSyncMessages } from "./sync-refs"
 
 function leadReturnContextPart(sessionId: string, directory: string | null | undefined, now: number): ContextPart | null {
-  const sessions = directory ? getDirectoryState(directory)?.session : undefined
-  const match = sessions && Binary.search(sessions, sessionId, (item) => item.id)
-  const session = match?.found ? sessions?.[match.index] : getAllSyncSessionMap().get(sessionId)
+  const session = getKnownSession(sessionId)
   if (!isLeadSession(session)) return null
-  const messages = getSyncMessages(sessionId, directory ?? session?.directory ?? undefined)
+  const messages = getSyncMessages(sessionId, directory ?? session?.directory ?? getKnownSessionDirectory(sessionId) ?? undefined)
   const found = readLeadReturn(messages, getLeadDigest(session)?.questions.length ?? 0, now)
   return found ? createContextPart({ kind: "lead-return", ...found }) : null
 }

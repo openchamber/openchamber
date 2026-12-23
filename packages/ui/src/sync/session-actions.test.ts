@@ -939,6 +939,27 @@ describe("moveSessionToDirectory", () => {
     expect(globalUpsertedSessions).toHaveLength(0)
   })
 
+  test("moves an archived session's records without listing it in the destination", async () => {
+    const message: Message = { id: "message-a", sessionID: "session-a", role: "user", time: { created: 1 } }
+    const archived: Session = {
+      id: "session-a", projectID: "project", title: "Archived", directory: "/source", cost: 0,
+      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      time: { created: 1, updated: 1, archived: 2 },
+    }
+    const source = createStore({}, { session: [archived], sessionTotal: 1, message: { "session-a": [message] } })
+    const destination = createStore({})
+    const { moveSessionToDirectory, setActionRefs } = await import("./session-actions")
+    setActionRefs(createChildStores([["/source", source], ["/destination", destination]]), () => "/source")
+
+    await moveSessionToDirectory(archived, "/source", "/destination")
+
+    expect(source.getState().session).toEqual([])
+    expect(source.getState().sessionTotal).toBe(0)
+    expect(destination.getState().session).toEqual([])
+    expect(destination.getState().sessionTotal).toBe(0)
+    expect(destination.getState().message["session-a"]).toEqual([message])
+  })
+
   test("an event-applied move updates the global directory and the worktree attachment", async () => {
     // SAFETY: test fixture; only the worktree path and branch are read.
     const worktree = {
@@ -4683,6 +4704,24 @@ describe("revertToMessage passes session directory", () => {
     await expect(revertToMessage(session.id, second.id, { redoFrom: first.id })).rejects.toThrow("cannot guarantee a conversation-only rewind")
     await expect(clearStagedRevert(session.id)).rejects.toThrow("cannot guarantee a conversation-only rewind")
     expect(openchamberRouteRequests.filter(({ path }) => path.includes("/revert/conversation-only"))).toEqual([])
+  })
+
+  test("commits a staged revert when the global snapshot is stale and only the live store has the marker", async () => {
+    const session = sessionFixture("stale-global-revert")
+    const message: Message = { id: "msg_1", sessionID: session.id, role: "user", time: { created: 1 } }
+    const staged = { ...session, revert: { messageID: message.id } }
+    const store = createStore({}, { session: [staged], message: { [session.id]: [message] } })
+    sessionRecords.set(session.id, staged)
+    const previousGlobal = globalActiveSessions
+    globalActiveSessions = [session]
+    try {
+      const { setActionRefs, commitStagedRevert } = await import("./session-actions")
+      setActionRefs(createChildStores([["/test/project", store]]), () => "/test/project")
+      await commitStagedRevert(session.id, "/test/project")
+      expect(commitRevertCalls).toBe(1)
+    } finally {
+      globalActiveSessions = previousGlobal
+    }
   })
 
   test("waits before committing a revert for non-prompt input", async () => {

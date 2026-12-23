@@ -12,6 +12,7 @@ import { useMessageSelectionKeys, useMessageSelecting } from '@/stores/useMessag
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useSkillsStore } from '@/stores/useSkillsStore';
 import { findLiveSession } from '@/sync/live-aggregate';
+import { getKnownSession } from '@/sync/known-session';
 import { useSyncRuntime } from '@/sync/sync-context';
 import { useChatColumnActions, useChatSessionSelection, useComposerTarget } from '../../../chatColumnSession';
 import { useChatQuoteHighlightApi } from '../../../hooks/chatQuoteHighlightStore';
@@ -61,11 +62,17 @@ export function useNativeUserEnvironment(directory: string | undefined) {
     const watchOriginTitle = React.useCallback((id: string, publish: (title: string | undefined) => void) => {
         const read = () => {
             const states = Array.from(childStores.children.values(), (store) => store.getState());
-            publish(findLiveSession(states, id)?.title?.trim() || undefined);
+            publish((findLiveSession(states, id) ?? getKnownSession(id))?.title?.trim() || undefined);
         };
-        const stop = childStores.subscribeAllSelected((state) => state.session, read);
+        const stopLive = childStores.subscribeAllSelected((state) => state.session, read);
+        const stopGlobal = useGlobalSessionsStore.subscribe((state, previous) => {
+            if (state.entityById.get(id) !== previous.entityById.get(id)) read();
+        });
         read();
-        return stop;
+        return () => {
+            stopLive();
+            stopGlobal();
+        };
     }, [childStores]);
     return React.useMemo(() => ({
         surface, sessionId, selecting, selectedKeys, skillPaths, urls, descriptorOf, trackerUrls, openAttachment, openReceivedPage,

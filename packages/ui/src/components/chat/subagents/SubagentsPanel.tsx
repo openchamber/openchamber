@@ -33,8 +33,8 @@ const useSubagentTask = (parentId: string, childId: string, directory: string | 
 const SubagentDetails: React.FC<{ row: SubagentRow; parentId: string; directory: string | null; onOpenSession: (() => void) | null }> = ({ row, parentId, directory, onOpenSession }) => {
   const { t } = useI18n();
   const childId = row.child.id;
-  const permissions = useDirectorySync(React.useCallback((state: State) => state.permission[childId] ?? NO_PERMISSIONS, [childId]));
-  const forms = useDirectorySync(React.useCallback((state: State) => state.form[childId] ?? NO_FORMS, [childId]));
+  const permissions = useDirectorySync(React.useCallback((state: State) => state.permission[childId] ?? NO_PERMISSIONS, [childId]), directory ?? undefined);
+  const forms = useDirectorySync(React.useCallback((state: State) => state.form[childId] ?? NO_FORMS, [childId]), directory ?? undefined);
   const task = useSubagentTask(parentId, childId, directory);
   const [taskOpen, setTaskOpen] = React.useState(false);
 

@@ -101,8 +101,8 @@ export const useSubagentRows = (sessionId: string | null, directory: string | nu
 
   const { perChildCost } = useSubagentCostRollup(sessionId);
 
-  const permissions = useDirectorySync(React.useCallback((state: State) => state.permission, []));
-  const forms = useDirectorySync(React.useCallback((state: State) => state.form, []));
+  const permissions = useDirectorySync(React.useCallback((state: State) => state.permission, []), directory ?? undefined);
+  const forms = useDirectorySync(React.useCallback((state: State) => state.form, []), directory ?? undefined);
   const statusReady = useDirectorySync(
     React.useCallback((state: State) => state.sessionStatusReady, []),
     directory ?? undefined,

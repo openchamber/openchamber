@@ -22,15 +22,15 @@ import { cn } from '@/lib/utils';
 import { isZoneShown } from '@/lib/workspace/zones';
 import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUIStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { useSessions } from '@/sync/sync-context';
+import { useSession } from '@/sync/sync-context';
 
 const folderName = (path: string | undefined): string => path?.replace(/\\/g, '/').replace(/\/+$/, '').split('/').pop() ?? '';
 
 const useFollowedLabel = (): string => {
   const sessionId = useSessionUIStore((state) => state.currentSessionId);
-  const sessions = useSessions();
+  const session = useSession(sessionId);
   const directory = useEffectiveDirectory();
-  const title = sessionId ? sessions.find((session) => session.id === sessionId)?.title?.trim() : '';
+  const title = session?.title?.trim() ?? '';
   return title || folderName(directory);
 };
 

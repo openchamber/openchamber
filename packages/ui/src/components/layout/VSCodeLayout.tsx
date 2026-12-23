@@ -9,6 +9,7 @@ import { useSessions, useDirectorySync, useSessionMessages, useSessionMessagesRe
 import { useSubagentCostRollup } from '@/components/chat/work-status/useSubagentCostRollup';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useContextWindowLimits } from '@/hooks/useContextWindowLimits';
+import { useKnownSessionTitle } from './useKnownSessionTitle';
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { buildSessionContextUsage, isSameContextUsage } from '@/stores/utils/tokenUtils';
 import { ContextUsageDisplay } from '@/components/ui/ContextUsageDisplay';
@@ -88,14 +89,7 @@ export const VSCodeLayout: React.FC = () => {
     return normalizePath(activeProject?.path ?? null);
   }, [activeProjectId, projects]);
   const newSessionDraftOpen = useSessionUIStore((state) => Boolean(state.newSessionDraft?.open));
-  const activeSessionTitleValue = useDirectorySync(
-    React.useCallback((state) => {
-      if (!currentSessionId) {
-        return null;
-      }
-      return state.session.find((session) => session.id === currentSessionId)?.title || null;
-    }, [currentSessionId]),
-  );
+  const activeSessionTitleValue = useKnownSessionTitle(currentSessionId);
   const activeSessionTitle = currentSessionId
     ? activeSessionTitleValue || t('vscodeLayout.title.sessionFallback')
     : null;
@@ -554,11 +548,7 @@ const VSCodeHeader: React.FC<VSCodeHeaderProps> = ({ title, showBack, onBack, on
   const workStatus = useWorkStatusToggle(Boolean(showWorkStatus) && !hidden);
 
   const updateSessionTitle = useSessionUIStore((state) => state.updateSessionTitle);
-  const sessionTitle = useDirectorySync(
-    React.useCallback((state) => (
-      currentSessionId ? state.session.find((session) => session.id === currentSessionId)?.title ?? null : null
-    ), [currentSessionId]),
-  );
+  const sessionTitle = useKnownSessionTitle(currentSessionId);
   const [renamingSessionId, setRenamingSessionId] = React.useState<string | null>(null);
   const [titleDraft, setTitleDraft] = React.useState('');
   const renameRequestedRef = React.useRef(false);

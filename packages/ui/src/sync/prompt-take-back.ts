@@ -13,6 +13,7 @@ import { transcriptCutForMessage } from './transcript-cut';
 import { restorePageReferences } from './restore-page-references';
 import { contextCarriersForMessage } from './user-message-history';
 import { hideRevertBar, showRevertBar } from './revert-bar-visibility';
+import { getKnownSession } from './known-session';
 import {
   abortCurrentOperation,
   dirStoreForSession,
@@ -42,7 +43,7 @@ const queueIsEmpty = (sessionId: string, directory: string | undefined) => {
 
 const canTakeBack = (sessionId: string) => {
   const { store, directory } = dirStoreForSession(sessionId);
-  const session = store.getState().session.find((candidate) => candidate.id === sessionId);
+  const session = store.getState().session.find((candidate) => candidate.id === sessionId) ?? getKnownSession(sessionId);
   return Boolean(session && !session.parentID && !session.revert)
     && queueIsEmpty(sessionId, directory)
     && composerIsEmpty(sessionId, directory);

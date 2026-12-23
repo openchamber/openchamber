@@ -80,20 +80,22 @@ export async function resyncDirectoryAfterReconnect(
     if (!session) return
 
     const nextSession = stripSessionDiffSnapshots(session)
-    store.setState((state: DirectoryStore) => {
-      const sessions = upsertSessionRecord(state.session, nextSession)
-      let sessionTotal = state.sessionTotal
+    if (!nextSession.time?.archived || store.getState().session.some((item) => item.id === nextSession.id)) {
+      store.setState((state: DirectoryStore) => {
+        const sessions = upsertSessionRecord(state.session, nextSession)
+        let sessionTotal = state.sessionTotal
 
-      if (sessions === state.session) {
-        return state
-      }
-      if (!state.session.some((item) => item.id === nextSession.id) && !nextSession.parentID) sessionTotal += 1
+        if (sessions === state.session) {
+          return state
+        }
+        if (!state.session.some((item) => item.id === nextSession.id) && !nextSession.parentID) sessionTotal += 1
 
-      return {
-        session: sessions,
-        sessionTotal,
-      }
-    })
+        return {
+          session: sessions,
+          sessionTotal,
+        }
+      })
+    }
 
     setIndexedSessionDirectory(routingIndex, nextSession.id, directory)
     setIndexedSessionMessages(routingIndex, sessionId, directory, store.getState().message[sessionId] ?? [])

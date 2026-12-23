@@ -1,6 +1,6 @@
 import React from 'react';
 import type { Session } from '@/lib/opencode/model';
-import { useSessions } from '@/sync/sync-context';
+import { useSession } from '@/sync/sync-context';
 import { useChatSessionSelection } from './chatColumnSession';
 
 export const isRequestFromSubagent = (
@@ -14,9 +14,9 @@ export const isRequestFromSubagent = (
 
 export const useIsRequestFromSubagent = (sourceSessionId: string): boolean => {
   const { sessionId: currentSessionId, directory: currentSessionDirectory } = useChatSessionSelection();
-  const sessions = useSessions(currentSessionDirectory ?? undefined);
+  const sourceSession = useSession(sourceSessionId, currentSessionDirectory ?? undefined);
   return React.useMemo(
-    () => isRequestFromSubagent(sessions, sourceSessionId, currentSessionId),
-    [currentSessionId, sessions, sourceSessionId],
+    () => Boolean(currentSessionId && sourceSessionId !== currentSessionId && sourceSession?.parentID),
+    [currentSessionId, sourceSession, sourceSessionId],
   );
 };

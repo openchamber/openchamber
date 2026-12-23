@@ -1,5 +1,5 @@
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { getSyncSessions } from '@/sync/sync-refs';
+import { getKnownSession } from '@/sync/known-session';
 import { useUIStore } from '@/stores/useUIStore';
 import { getRuntimeUrlResolver } from './runtime-url';
 import { opencodeClient } from './opencode/client';
@@ -54,8 +54,7 @@ const getCurrentDirectory = (): string => {
   const state = useSessionUIStore.getState();
   const currentSessionId = state.currentSessionId;
   if (!currentSessionId) return '';
-  const sessions = getSyncSessions();
-  const session = sessions.find((s) => s.id === currentSessionId);
+  const session = getKnownSession(currentSessionId);
   return typeof session?.directory === 'string' ? session.directory : '';
 };
 

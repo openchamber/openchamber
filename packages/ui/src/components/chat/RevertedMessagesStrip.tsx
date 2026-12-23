@@ -9,7 +9,7 @@ import { useI18n } from '@/lib/i18n';
 import { useSourceControlDescriptorOf, type SourceControlDescriptorOf } from '@/lib/source-control/providers/registry';
 import { clearStagedRevert } from '@/sync/session-actions';
 import { attachmentBasename } from '@/lib/attachmentIdentity';
-import { useDirectorySync } from '@/sync/sync-context';
+import { useDirectorySync, useSession } from '@/sync/sync-context';
 import { readSubagentRun } from '@/lib/opencode/subagent-run';
 import { attachSyntheticContext } from './lib/attachSyntheticContext';
 import { getPromptPreviewText } from './lib/messagePreview';
@@ -46,12 +46,13 @@ export const RevertedMessagesStrip: React.FC<RevertedMessagesStripProps> = React
     const [expandedFor, setExpandedFor] = React.useState<string | null>(null);
     const listId = React.useId();
     const revertedStateRef = React.useRef<RevertedMessageDockState>(EMPTY_REVERTED_MESSAGE_DOCK_STATE);
+    const session = useSession(sessionId, directory);
     const revertedState = useDirectorySync(
         React.useCallback((state) => {
-            const next = buildRevertedMessageDockState(state, sessionId, revertedStateRef.current);
+            const next = buildRevertedMessageDockState(state, sessionId, revertedStateRef.current, session);
             revertedStateRef.current = next;
             return next;
-        }, [sessionId]),
+        }, [session, sessionId]),
         directory,
     );
     const noTextContent = t('chat.revertPopover.noTextContent');

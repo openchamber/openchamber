@@ -24,7 +24,7 @@ export const SessionReviewHintRow: React.FC<SessionReviewHintRowProps> = React.m
   const requestWalkthroughTarget = useWalkthroughStore((state) => state.requestTarget);
   const isIdle = !status || status.type === 'idle';
 
-  if (!sessionId || !directory || !reviewOfferEnabled || !isIdle || !isReviewSuggested(session, sessionDoneHintEnabled)) return null;
+  if (!sessionId || !directory || !reviewOfferEnabled || !isIdle || session?.time?.archived || !isReviewSuggested(session, sessionDoneHintEnabled)) return null;
 
   const handleWalkthrough = () => {
     requestWalkthroughTarget(directory, { source: { kind: 'working-tree', scope: 'all' } });

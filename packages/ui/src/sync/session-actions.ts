@@ -98,7 +98,7 @@ import { applyForkInheritance } from "@/lib/sessionForkInheritance"
 import { getSessionGoal } from "@/lib/sessionGoalMetadata"
 import { fetchGoalObjectiveContent, writeGoalObjectiveFile } from "@/lib/goalObjectiveFiles"
 import { isVSCodeRuntime } from "@/lib/desktop"
-import { insertLiveSession, mirrorSessionIntoLiveStores, sessionMutationPatch, sessionsMutationPatch, setLiveSessionStores } from "./live-session-writes"
+import { insertLiveSession, mirrorSessionIntoKnownStores, mirrorSessionIntoLiveStores, sessionMutationPatch, sessionsMutationPatch, setLiveSessionStores } from "./live-session-writes"
 import { fetchRecentSendConfirmationRecords, reconcileConfirmedSendStatus, watchAppBackground } from "./send-confirmation"
 
 const MESSAGE_REFETCH_LIMIT = 100
@@ -225,17 +225,14 @@ function reconcileSessionMove(
   }
 
   const destinationSessionIndex = destinationState.session.findIndex((candidate) => candidate.id === session.id)
+  const insertsSession = destinationSessionIndex === -1 && !movedSession.time?.archived
   const destinationSessions = [...destinationState.session]
-  if (destinationSessionIndex === -1) destinationSessions.push(movedSession)
-  else destinationSessions[destinationSessionIndex] = movedSession
+  if (insertsSession) destinationSessions.push(movedSession)
+  else if (destinationSessionIndex !== -1) destinationSessions[destinationSessionIndex] = movedSession
+  const destinationTotal = insertsSession ? destinationState.sessionTotal + 1 : destinationState.sessionTotal
 
   if (!sourceStore || !sourceState) {
-    destinationStore.setState({
-      session: destinationSessions,
-      sessionTotal: destinationSessionIndex === -1
-        ? destinationState.sessionTotal + 1
-        : destinationState.sessionTotal,
-    })
+    destinationStore.setState({ session: destinationSessions, sessionTotal: destinationTotal })
     return movedSession
   }
 
@@ -259,9 +256,7 @@ function reconcileSessionMove(
   })
   destinationStore.setState({
     session: destinationSessions,
-    sessionTotal: destinationSessionIndex === -1
-      ? destinationState.sessionTotal + 1
-      : destinationState.sessionTotal,
+    sessionTotal: destinationTotal,
     session_status: status.destination,
     permission: permissions.destination,
     form: forms.destination,
@@ -468,7 +463,7 @@ async function clearStagedRevertNow(sessionId: string): Promise<void> {
   }
   const { directory } = dirStoreForSession(sessionId)
   const restoredWithoutFiles = await clearWithoutFileRestore(sessionId, directory, assertRuntime)
-  if (restoredWithoutFiles) return mirrorSessionIntoLiveStores(restoredWithoutFiles, directory)
+  if (restoredWithoutFiles) return mirrorSessionIntoKnownStores(restoredWithoutFiles, directory)
   if (!(await loadSessionChildren([sessionId]))) throw new Error("Could not load the session's subsessions")
   assertRuntime()
   const descendants = getDescendantSessions(sessionId).filter(({ session }) => session.revert)
@@ -476,13 +471,13 @@ async function clearStagedRevertNow(sessionId: string): Promise<void> {
     { sessionId, messageId: null, directory },
     ...descendants.map(({ session, directory }) => ({ sessionId: session.id, messageId: null, directory })),
   ], assertRuntime)
-  await clearDescendantReverts(descendants, assertRuntime, mirrorSessionIntoLiveStores)
+  await clearDescendantReverts(descendants, assertRuntime, mirrorSessionIntoKnownStores)
   assertRuntime()
   await opencodeClient.clearRevert(sessionId, directory)
   assertRuntime()
-  const restored = await opencodeClient.getSession(sessionId, directory)
+  const cleared = await opencodeClient.getSession(sessionId, directory)
   assertRuntime()
-  mirrorSessionIntoLiveStores(restored, directory)
+  mirrorSessionIntoKnownStores(cleared, directory)
   if (directory) {
     sessionEvents.requestGitRefresh({ directory })
     fileTreeChanges.unknownChange(directory)
@@ -532,7 +527,7 @@ export async function waitForPendingRevert(sessionId: string, directory?: string
           const session = await opencodeClient.getSession(sessionId, targetDirectory)
           if (!isCurrentRuntime()) throw new Error("Runtime changed while reconciling the revert.")
           if (revision !== revertRevision || pendingRevertsForSession(sessionId).length > 0) return
-          mirrorSessionIntoLiveStores(session, targetDirectory)
+          mirrorSessionIntoKnownStores(session, targetDirectory)
           unreconciledReverts.delete(key)
         })
         const promise = read.finally(() => {
@@ -558,7 +553,7 @@ export async function waitForPendingRevert(sessionId: string, directory?: string
 export async function commitStagedRevert(sessionId: string, directory?: string | null): Promise<void> {
   await waitForPendingRevert(sessionId, directory)
   await runRevertOperation(sessionId, async () => {
-    if (!findLiveSession(sessionId)?.revert) return
+    if (!(findLiveSession(sessionId) ?? getGlobalSessionSnapshot(sessionId))?.revert) return
     await opencodeClient.commitRevert(sessionId, directory)
   }, false)
 }
@@ -1615,7 +1610,7 @@ export async function optimisticSend(input: Pick<SendMessageOptions, "messageIds
   const store = targetDirectory ? dirStoreForDirectory(targetDirectory) : dirStore()
   const stateBeforeSend = store.getState()
   const markedBusyFromIdle = shouldMarkBusyFromIdle(stateBeforeSend.session_status[input.sessionId], input.markBusy)
-  const sessionBeforeSend = stateBeforeSend.session.find((session) => session.id === input.sessionId)
+  const sessionBeforeSend = stateBeforeSend.session.find((session) => session.id === input.sessionId) ?? getGlobalSessionSnapshot(input.sessionId) ?? undefined
   const revertMessageID = sessionBeforeSend?.revert?.messageID
   const messagesBeforeSend = stateBeforeSend.message[input.sessionId] ?? []
   const revertedMessages = messagesFrom(messagesBeforeSend, revertMessageID).filter((message) => !isCachedTranscriptRecord(message))
@@ -2089,7 +2084,7 @@ function recoveredAnswerSelection(question: RecoveredQuestion): RecoveredAnswerS
       variant: message.variant,
     }
   }
-  const session = state.session.find((candidate) => candidate.id === question.sessionID)
+  const session = state.session.find((candidate) => candidate.id === question.sessionID) ?? getGlobalSessionSnapshot(question.sessionID) ?? undefined
   if (session?.model) {
     return {
       providerID: session.model.providerID,
@@ -2343,14 +2338,14 @@ async function stageRevertToMessage(sessionId: string, messageId: string, reques
     descendantRevertCutoff(store.getState(), targetMessage), assertRuntime, isSessionBusyNow, files)
   const stageDescendants = () => stageDescendantReverts(descendants, assertRuntime, async (plan) => (
     await stageAndReadRevert(plan.sessionId, plan.messageId, plan.turns, plan.directory, assertRuntime)
-  ).session, mirrorSessionIntoLiveStores)
+  ).session, mirrorSessionIntoKnownStores)
   assertRuntime()
   const conversationResult = files === false
     ? await stageAndReadRevert(sessionId, revertMessageID, [], directory, assertRuntime, files, redoFrom)
     : undefined
 
   const latestState = store.getState()
-  const prevRevert = latestState.session.find((candidate) => candidate.id === sessionId)?.revert
+  const prevRevert = (latestState.session.find((candidate) => candidate.id === sessionId) ?? getGlobalSessionSnapshot(sessionId))?.revert
   const sessions = [...latestState.session]
   const sessionIdx = sessions.findIndex((s) => s.id === sessionId)
   if (!conversationResult && sessionIdx >= 0) {
@@ -2389,7 +2384,7 @@ async function stageRevertToMessage(sessionId: string, messageId: string, reques
     if (idx >= 0) {
       updated[idx] = revertedSession
       store.setState({ session: updated, ...sessionMutationPatch(store.getState(), sessionId, false) })
-    }
+    } else mirrorSessionIntoKnownStores(revertedSession, directory ?? undefined)
     if (files !== false && directory) {
       sessionEvents.requestGitRefresh({ directory })
       fileTreeChanges.unknownChange(directory)

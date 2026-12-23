@@ -25,7 +25,7 @@ export const SessionDoneHintRow: React.FC<SessionDoneHintRowProps> = React.memo(
   const [pending, setPending] = React.useState(false);
   const isIdle = !status || status.type === 'idle';
 
-  if (!sessionId || !session || !sessionWorkEnabled || !sessionDoneHintEnabled || !isIdle || !isDoneSuggested(session)) return null;
+  if (!sessionId || !session || !sessionWorkEnabled || !sessionDoneHintEnabled || !isIdle || session.time?.archived || !isDoneSuggested(session)) return null;
 
   const handleMarkDone = async () => {
     if (pending) return;

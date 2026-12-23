@@ -7,7 +7,7 @@ const sessionModelOf = (sessionId: string): ModelChoice | null => {
   const selection = useSelectionStore.getState();
   const saved = selection.getSessionModelPick(sessionId) ?? selection.getSessionModelSelection(sessionId);
   if (saved) return saved;
-  const model = useGlobalSessionsStore.getState().activeSessions.find((session) => session.id === sessionId)?.model;
+  const model = useGlobalSessionsStore.getState().entityById.get(sessionId)?.model;
   return model ? { providerId: model.providerID, modelId: model.id } : null;
 };
 

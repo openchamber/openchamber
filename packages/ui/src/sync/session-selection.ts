@@ -6,6 +6,7 @@ import { isAutoModel } from "@/lib/routing/autoModel"
 import { captureRuntimeInstance } from "@/lib/runtime-switch"
 import { useSelectionStore } from "./selection-store"
 import { selectCatalogLoadedForDirectory, selectConfigAgentsForDirectory, selectProvidersForDirectory, useConfigStore } from "@/stores/useConfigStore"
+import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
 import { getAllSyncSessions, getDirectoryState } from "./sync-refs"
 
 export function isSessionModelChosen(sessionId: string, providerID: string, modelID: string): boolean {
@@ -75,6 +76,7 @@ export async function resolveSendSelection(
   if (!isCurrentRuntime()) throw new Error("Message was not sent because the runtime changed.")
   const syncSession = getDirectoryState(directory)?.session.find((candidate) => candidate.id === sessionId)
     ?? getAllSyncSessions().find((candidate) => candidate.id === sessionId)
+    ?? useGlobalSessionsStore.getState().entityById.get(sessionId)
   const runsOn = (session: Session | undefined) => Boolean(session?.model && isSameModelRef(session.model, model))
   const modelChanged = desired.keepSessionModel
     ? !serverSession.model

@@ -14,7 +14,7 @@ import { invokeDesktop, isElectronShell } from '@/lib/desktop';
 import { useDesktopWindowControlsLayout } from '@/hooks/useDesktopWindowControlsLayout';
 import { useTrafficLightHeaderHeight } from '@/hooks/useTrafficLightHeaderHeight';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { useSessionMessages, useSessions } from '@/sync/sync-context';
+import { useSession, useSessionMessages } from '@/sync/sync-context';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { Icon } from "@/components/icon/Icon";
 import { useContextWindowLimits } from '@/hooks/useContextWindowLimits';
@@ -43,7 +43,6 @@ const MiniChatHeader: React.FC<{ mode: MiniChatMode }> = ({ mode }) => {
   const draftTarget = useSessionUIStore((state) => state.newSessionDraft.target);
   const draftProjectId = useSessionUIStore((state) => state.newSessionDraft?.selectedProjectId ?? null);
   const currentDirectory = useDirectoryStore((state) => state.currentDirectory);
-  const sessions = useSessions();
   const currentSessionMessages = useSessionMessages(currentSessionId ?? '');
   const draftDirectory = useSessionUIStore((state) => {
     if (!state.newSessionDraft?.open) return '';
@@ -66,10 +65,7 @@ const MiniChatHeader: React.FC<{ mode: MiniChatMode }> = ({ mode }) => {
         : ''
     : '';
 
-  const session = React.useMemo(
-    () => currentSessionId ? sessions.find((entry) => entry.id === currentSessionId) ?? null : null,
-    [currentSessionId, sessions],
-  );
+  const session = useSession(currentSessionId) ?? null;
 
   React.useEffect(() => {
     if (!isElectronShell()) return;
