@@ -78,10 +78,10 @@ import { markSessionUnreadSeen } from "./session-unread"
 import { captureRuntimeInstance, getRuntimeKey } from "@/lib/runtime-switch"
 import { isCachedTranscriptRecord, openSessionMessages } from "./transcript-cache-sync"
 import { markDefiniteTransportFailure } from "@/lib/relay/transport-error"
-import { isRelayModeActive } from "@/lib/relay/runtime-tunnel"
 import { getErrorStatus, isAmbiguousSendFailure } from "./send-failure-classification"
 import { isFormAlreadySettledError, isFormRequestNotFoundError } from "./form-request-error"
 import { ConnectionLostError } from "./connection-lost-error"
+import { watchLiveReconnection } from "./live-reconnection"
 import { noteSessionMoveEvent, requestSessionMove } from "./session-move-confirmation"
 import { promoteRestoredSessionOrdering } from "./session-ordering"
 import { normalizePath } from "@/lib/pathNormalization"
@@ -367,24 +367,21 @@ function connectionLostError(): ConnectionLostError {
   return new ConnectionLostError({ reason: lastDisconnectReason || null, everConnected: hasEverConnected })
 }
 
-const CONNECTION_GRACE_MS = 2000
-const CONNECTION_PROBE_MS = 500
-const RELAY_CONNECTION_GRACE_MS = 3000
-const RELAY_CONNECTION_PROBE_MS = 3000
+const CONNECTION_GRACE_MS = 3000
 export async function waitForConnectionOrThrow(): Promise<void> {
+  const isCurrentRuntime = captureRuntimeInstance()
   await waitForOpenCodeStartup()
-  const relayed = isRelayModeActive()
-  const deadline = Date.now() + (relayed ? RELAY_CONNECTION_GRACE_MS : CONNECTION_GRACE_MS)
-  const probeMs = relayed ? RELAY_CONNECTION_PROBE_MS : CONNECTION_PROBE_MS
-  while (Date.now() < deadline) {
-    if (useConfigStore.getState().isConnected) return
-    const remainingMs = deadline - Date.now()
-    if (remainingMs <= 0) break
-    if (await useConfigStore.getState().probeConnection({ timeoutMs: Math.min(probeMs, remainingMs) })) return
-    const sleepMs = Math.min(100, deadline - Date.now())
-    if (sleepMs > 0) {
-      await new Promise((resolve) => setTimeout(resolve, sleepMs))
+  if (useConfigStore.getState().isConnected) return
+  const deadline = Date.now() + CONNECTION_GRACE_MS
+  const { reconnected, stop } = watchLiveReconnection(isCurrentRuntime)
+  try {
+    while (Date.now() < deadline) {
+      const probe = useConfigStore.getState().probeConnection({ timeoutMs: deadline - Date.now() })
+      if (await Promise.race([reconnected, probe])) return
+      if (await Promise.race([reconnected, wait(Math.max(0, Math.min(100, deadline - Date.now()))).then(() => false)])) return
     }
+  } finally {
+    stop()
   }
   throw connectionLostError()
 }

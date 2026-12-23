@@ -33,7 +33,9 @@ let _initializeAppInFlight: Promise<void> | null = null;
 
 export const createConfigConnection: ConfigSlice<'probeConnection' | 'checkConnection' | 'initializeApp'> = (set, get) => ({
     probeConnection: async (options?: { timeoutMs?: number }) => {
+        const runtimeContext = captureConfigRuntimeContext();
         const isHealthy = await probeOpenCodeHealth(options?.timeoutMs);
+        if (!isConfigRuntimeContextCurrent(runtimeContext)) return false;
         if (isHealthy) {
             set({ isConnected: true, hasEverConnected: true, connectionPhase: "connected" });
             return true;
