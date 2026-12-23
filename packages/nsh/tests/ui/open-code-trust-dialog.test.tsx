@@ -6,6 +6,7 @@ import interactions from "../../units/open-code-trust-dialog/interactions.json";
 import reactDark from "../../units/open-code-trust-dialog/react.dark.layout.json";
 import reactLight from "../../units/open-code-trust-dialog/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import type { ReferenceNode } from "../helpers/reference-a";
 
 type LayoutNode = ReferenceNode & { text?: string };
@@ -108,7 +109,9 @@ describe("OpenCodeTrustDialog", () => {
       if (id.endsWith("hover-skip") || id.endsWith("hover-trust")) {
         const target = id.endsWith("hover-skip") ? skip : trust;
         const reference = reactLight.nodes.find((node: LayoutNode) => selector(node.testID) === target);
-        expect(app.viewStyle(target)?.backgroundColor ?? null).toBe(reference?.states?.hover?.background ?? null);
+        expectReactBox({ id: target, hover: app.viewStyle(target)?.backgroundColor ?? null }, {
+          id: target, hover: reference?.states?.hover?.background ?? null,
+        });
         expect(probeCount(app, "skip") + probeCount(app, "trust")).toBe(0);
       } else if (id.endsWith("-saving")) {
         for (const button of [skip, trust]) {
@@ -155,11 +158,9 @@ describe("OpenCodeTrustDialog", () => {
         const texts = app.texts();
         for (const node of expected) {
           const target = selector(node.testID);
-          const actual = app.layout(target);
-          expect({ id: node.testID, heightMatches: Math.abs((actual?.height ?? -1000) - node.bounds.height) < 1 }).toEqual({
-            id: node.testID, heightMatches: true,
+          expectReactBox({ id: node.testID, height: app.layout(target)?.height, fill: app.viewStyle(target)?.backgroundColor ?? null }, {
+            id: node.testID, height: node.bounds.height, fill: node.background,
           });
-          expect(app.viewStyle(target)?.backgroundColor ?? null).toBe(node.background);
           if (node.text && node.testID !== id) expect(texts).toContain(node.text);
         }
       }

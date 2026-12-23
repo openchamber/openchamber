@@ -49,7 +49,7 @@ function expectReference(app: App, reference: typeof desktopLtrInitialLight, rtl
     width: reference.root.width,
     height: reference.root.height,
   });
-  expect(app.viewStyle("id:fixture")?.backgroundColor).toBe(reference.root.background);
+  expectReactBox({ id: "fixture", fill: app.viewStyle("id:fixture")?.backgroundColor ?? null }, { id: "fixture", fill: reference.root.background });
 
   let nextTextStart = rtl ? reference.root.width - 16 : 16;
   for (const { testID, bounds, text, font, color, background, effectiveOpacity } of reference.nodes) {
@@ -66,7 +66,7 @@ function expectReference(app: App, reference: typeof desktopLtrInitialLight, rtl
     }
 
     if (!layout) throw new Error(`Missing layout for ${testID}`);
-    expect({ testID, fill: style?.backgroundColor ?? null, effectiveOpacity: style?.effectiveOpacity }).toEqual({
+    expectReactBox({ testID, fill: style?.backgroundColor ?? null, effectiveOpacity: style?.effectiveOpacity }, {
       testID, fill: background, effectiveOpacity,
     });
 
@@ -91,7 +91,7 @@ function expectReference(app: App, reference: typeof desktopLtrInitialLight, rtl
       lineHeight: paragraph.lineHeight,
     }).toEqual({ testID, color, size: font.size, weight: font.weight, lineHeight: font.lineHeight });
     expect(Math.abs(layout.y - root.y - bounds.y)).toBeLessThanOrEqual(1);
-    expect(Math.abs(layout.height - bounds.height)).toBeLessThan(1);
+    expectReactBox({ testID, height: layout.height }, { testID, height: bounds.height });
 
     const left = layout.x - root.x;
     const right = left + layout.width;

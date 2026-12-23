@@ -5,6 +5,7 @@ import interactions from "../../units/outbound-proxy-settings/interactions.json"
 import reactDark from "../../units/outbound-proxy-settings/react.dark.layout.json";
 import reactLight from "../../units/outbound-proxy-settings/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 
 const unit = "outbound-proxy-settings";
 const invalidMessage = "Enter an HTTP or HTTPS proxy URL without credentials or a path.";
@@ -37,9 +38,9 @@ describe("OutboundProxySettings", () => {
           const expected = nodes.find((node) => node.testID === id);
           expect(expected?.testID).toBe(id);
           expect(app.count(`id:${id}`)).toBe(1);
-          const height = app.layout(`id:${id}`)?.height ?? NaN;
-          expect(Math.abs(height - (expected?.bounds.height ?? NaN))).toBeLessThan(1);
-          expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(expected?.background);
+          expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
+            id, height: expected?.bounds.height, fill: expected?.background,
+          });
           if (expected?.text) expect(texts).toContain(expected.text);
         }
         expect(app.value(control(state.id, "input"))).toBe(state.setting.draft);
@@ -123,7 +124,9 @@ describe("OutboundProxySettings", () => {
         const nodes: ReferenceNode[] = reference.light.nodes;
         const hover = nodes.find((node) => node.testID === `${interaction.from}-${part}`)?.states?.hover;
         expect(hover?.background).toBeDefined();
-        expect(app.viewStyle(control(interaction.from, part))?.backgroundColor).toBe(hover?.background);
+        expectReactBox({ id: control(interaction.from, part), hover: app.viewStyle(control(interaction.from, part))?.backgroundColor ?? null }, {
+          id: control(interaction.from, part), hover: hover?.background,
+        });
         expect(submitted).toBe(0);
       } else if (result === "save-focus") {
         expect(submitted).toBe(0);

@@ -6,6 +6,7 @@ import { LONG_TITLE, switcherStates } from "../../src/ui/session-switcher-dropdo
 import reactDark from "../../units/session-switcher-dropdown/react.dark.layout.json";
 import reactLight from "../../units/session-switcher-dropdown/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox, matchesReactColor } from "../helpers/react-box";
 
 type ReferenceNode = { testID: string; bounds: { height: number; width: number }; background: string | null; states: { hover: { background: string } } };
 const reference = { light: reactLight, dark: reactDark };
@@ -24,7 +25,7 @@ const fill = (app: App, part: string, state?: string) => app.viewStyle(id(part, 
 const highlighted = (app: App, part: string, state?: string) => {
   const expected = referenceNode("light", "ses_other").states.hover.background;
   expect(expected).toBeTruthy();
-  return app.waitUntil(() => fill(app, part, state) === expected);
+  return app.waitUntil(() => matchesReactColor(fill(app, part, state), expected));
 };
 const closed = (app: App, state?: string) => app.waitFor(id("new-session", state), { state: "gone" });
 const open = (state: string, width = 1280) => openUnit("session-switcher-dropdown", { width }, { state: `switcher-${state}` });
@@ -38,13 +39,16 @@ describe("SessionSwitcherDropdown", () => {
         const expected = referenceNode(scheme, part);
         const actual = app.layout(id(part));
         if (!actual) throw new Error(`NSH fixture is missing ${part}`);
-        expect(Math.abs(actual.height - expected.bounds.height) < 1).toBe(true);
         expect(Math.abs(actual.width - expected.bounds.width) <= 1).toBe(true);
-        expect(fill(app, part)).toBe(expected.background);
+        expectReactBox({ id: part, height: actual.height, fill: fill(app, part) }, {
+          id: part, height: expected.bounds.height, fill: expected.background,
+        });
       }
       expect(app.count(id("ses_child"))).toBe(0);
       await app.hover(id("ses_other"));
-      expect(fill(app, "ses_other")).toBe(referenceNode(scheme, "ses_other").states.hover.background);
+      expectReactBox({ id: "ses_other", hover: fill(app, "ses_other") }, {
+        id: "ses_other", hover: referenceNode(scheme, "ses_other").states.hover.background,
+      });
     });
   }
 

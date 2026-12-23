@@ -4,6 +4,7 @@ import { markdownStates } from "../../src/ui/markdown.states";
 import reactDark from "../../units/markdown/react.dark.layout.json";
 import reactLight from "../../units/markdown/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 
 type ReferenceNode = {
   testID: string;
@@ -29,8 +30,9 @@ describe("MarkdownContent", () => {
         const expected = react.nodes.find((node: ReferenceNode) => node.testID === id);
         const height = app.layout(`id:${id}`)?.height;
         if (!expected || height === undefined) throw new Error(`Missing layout for ${id}`);
-        expect({ id, heightMatches: Math.abs(height - expected.bounds.height) < 1 }).toEqual({ id, heightMatches: true });
-        expect({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({ id, fill: expected.background });
+        expectReactBox({ id, height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
+          id, height: expected.bounds.height, fill: expected.background,
+        });
       }
     });
 

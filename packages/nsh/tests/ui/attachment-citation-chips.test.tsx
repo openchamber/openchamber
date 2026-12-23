@@ -7,6 +7,7 @@ import interactions from "../../units/attachment-citation-chips/interactions.jso
 import reactDark from "../../units/attachment-citation-chips/react.dark.layout.json";
 import reactLight from "../../units/attachment-citation-chips/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { referenceState } from "../helpers/react-reference";
 
 type ReferenceNode = {
   testID: string;
@@ -32,7 +33,7 @@ describe("withAttachmentChips", () => {
           });
           if (!expected || !actual) throw new Error(`Missing layout node: ${part}`);
           expectReactBox({ id: expected?.testID, height: actual.height }, { id: expected?.testID, height: expected.bounds.height });
-          expect(app.viewStyle(`id:${part}`)?.backgroundColor ?? null).toBe(expected.background);
+          expectReactBox({ id: part, fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null }, { id: part, fill: expected.background });
           if (expected.text?.trim()) expect(texts).toContain(normalize(expected.text));
         }
       }
@@ -79,9 +80,10 @@ describe("withAttachmentChips", () => {
         if ("press" in step && step.press) await app.press(`id:${step.press}`);
         if ("hover" in step) {
           const selector = `id:${step.hover}`;
-          const background = app.viewStyle(selector)?.backgroundColor;
           await app.hover(selector);
-          expect(app.viewStyle(selector)?.backgroundColor).toBe(background);
+          expectReactBox({ id: step.hover, hover: app.viewStyle(selector)?.backgroundColor ?? null }, {
+            id: step.hover, hover: referenceState(reactLight, step.hover, "hover"),
+          });
         }
         if ("key" in step && step.key) await app.keyboard.press(step.key.toLowerCase());
         if ("waitFor" in step && step.waitFor) await app.waitFor(`id:${step.waitFor}`);

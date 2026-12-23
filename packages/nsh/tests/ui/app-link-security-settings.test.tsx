@@ -8,6 +8,7 @@ import interactions from "../../units/app-link-security-settings/interactions.js
 import reactDark from "../../units/app-link-security-settings/react.dark.layout.json";
 import reactLight from "../../units/app-link-security-settings/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { referenceState } from "../helpers/react-reference";
 
 const unit = "app-link-security-settings";
@@ -34,10 +35,9 @@ describe("AppLinkSecuritySettings", () => {
       }
       for (const node of reference.nodes) {
         const selector = `id:${node.testID}`;
-        const height = app.layout(selector)?.height;
-        expect({ id: node.testID, heightMatches: height !== undefined && Math.abs(height - node.bounds.height) < 1 })
-          .toEqual({ id: node.testID, heightMatches: true });
-        expect(app.viewStyle(selector)?.backgroundColor ?? null).toBe(node.background);
+        expectReactBox({ id: node.testID, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
+          id: node.testID, height: node.bounds.height, fill: node.background,
+        });
         if (node.text) expect(app.texts()).toContain(node.text);
       }
     });
@@ -97,7 +97,7 @@ describe("AppLinkSecuritySettings", () => {
         const testID = `${base}-remove-obsidian`;
         const fill = referenceState(reactLight, testID, "hover");
         expect(fill).not.toBeNull();
-        expect(app.viewStyle(`id:${testID}`)?.backgroundColor).toBe(fill);
+        expectReactBox({ id: testID, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, { id: testID, fill });
       }
       const removed = removedByInteraction.get(id) ?? [];
       for (const scheme of appLinkSecuritySettingsSchemes) {

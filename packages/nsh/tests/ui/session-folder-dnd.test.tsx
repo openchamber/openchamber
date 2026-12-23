@@ -7,12 +7,15 @@ import interactions from "../../units/session-folder-dnd/interactions.json";
 import reactDark from "../../units/session-folder-dnd/react.dark.layout.json";
 import reactLight from "../../units/session-folder-dnd/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
-import { expectReferenceBoxes } from "../helpers/react-reference";
+import { expectReactBox, matchesReactColor } from "../helpers/react-box";
+import { expectReferenceBoxes, referenceState } from "../helpers/react-reference";
 import type { ReferenceDump } from "../helpers/react-reference";
 
 const open = () => openUnit("session-folder-dnd");
 const row = (name = "ses_a", state = "default") => `id:${sessionFolderDndItemId(state, name)}`;
 const folder = (name = "folder-ui", state = "default") => `id:${sessionFolderDndItemId(state, name)}`;
+const reactFill = (selector: string) =>
+  reactLight.nodes.find((node: { testID: string | null }) => `id:${node.testID}` === selector)?.background;
 const calls = (app: App, kind: string) =>
   (app.storage().__probe__ ?? "").split("\n").filter((call) => call.startsWith(`${kind}:`)).map((call) => call.slice(kind.length + 1));
 
@@ -60,7 +63,6 @@ describe("sessionFolderDnd", () => {
   for (const interaction of interactions) {
     test(interaction.id, async () => {
       const app = await open();
-      const fill = app.viewStyle(folder())?.backgroundColor;
       for (const step of interaction.steps) {
         if ("hover" in step) await app.hover(`id:${step.hover}`);
         if ("key" in step) await app.keyboard.press(step.key === "ArrowDown" ? "down" : step.key.toLowerCase());
@@ -72,7 +74,9 @@ describe("sessionFolderDnd", () => {
         expect(app.accessibility(`id:${focused}`)?.pressed ?? null).toBeNull();
       } else {
         expect(app.accessibility(`id:${target}`)?.role ?? null).toBe(role);
-        expect(app.viewStyle(`id:${target}`)?.backgroundColor).toBe(fill);
+        expectReactBox({ id: target, hover: app.viewStyle(`id:${target}`)?.backgroundColor ?? null }, {
+          id: target, hover: referenceState(reactLight, target ?? "", "hover"),
+        });
         expect(calls(app, "focus")).toEqual([]);
       }
       expect(calls(app, "drop")).toEqual([]);
@@ -88,19 +92,20 @@ describe("sessionFolderDnd", () => {
 
   test("the hover target and dimmed source clear on drop, which reports the complete route once", async () => {
     const app = await open();
-    const idleFill = app.viewStyle(folder())?.backgroundColor;
+    const idleFill = reactFill(folder());
+    expect(idleFill).toBeTruthy();
     const idlePosition = app.layout(row());
     await app.dragAndHold(row(), distance(app, row(), folder()));
     expect(app.layout(row())).toEqual(idlePosition);
-    expect(app.viewStyle(row())?.opacity).toBe(0.3);
+    expect(app.viewStyle(row())?.opacity).toBe(Math.fround(0.3));
     expect(app.accessibility(row())?.pressed).toBe("true");
-    expect(app.viewStyle(folder())?.backgroundColor).not.toBe(idleFill);
+    expect(matchesReactColor(app.viewStyle(folder())?.backgroundColor, idleFill)).toBe(false);
     expect(app.texts().filter((text) => text === "Session search")).toHaveLength(2);
     expect(app.count("role:button[Session search]")).toBe(1);
     expect(calls(app, "drop")).toEqual([]);
     await app.drop();
     expect(app.viewStyle(row())?.opacity).toBe(1);
-    expect(app.viewStyle(folder())?.backgroundColor).toBe(idleFill);
+    expectReactBox({ id: folder(), fill: app.viewStyle(folder())?.backgroundColor ?? null }, { id: folder(), fill: idleFill });
     expect(app.texts().filter((text) => text === "Session search")).toHaveLength(1);
     expect(calls(app, "drop")).toEqual([drop()]);
   });
@@ -113,11 +118,12 @@ describe("sessionFolderDnd", () => {
 
   test("Escape clears an active drag and releasing it does not move the session", async () => {
     const app = await open();
-    const idleFill = app.viewStyle(folder())?.backgroundColor;
+    const idleFill = reactFill(folder());
+    expect(idleFill).toBeTruthy();
     await app.dragAndHold(row(), distance(app, row(), folder()));
     await app.keyboard.press("escape");
     expect(app.viewStyle(row())?.opacity).toBe(1);
-    expect(app.viewStyle(folder())?.backgroundColor).toBe(idleFill);
+    expectReactBox({ id: folder(), fill: app.viewStyle(folder())?.backgroundColor ?? null }, { id: folder(), fill: idleFill });
     await app.drop();
     expect(calls(app, "drop")).toEqual([]);
   });
@@ -127,9 +133,8 @@ describe("sessionFolderDnd", () => {
     await app.drag(row(), { x: 400 });
     for (const name of ["folder-disabled", "folder-archived", "folder-foreign"]) {
       const target = folder(name);
-      const idleFill = app.viewStyle(target)?.backgroundColor;
       await app.dragAndHold(row(), distance(app, row(), target));
-      expect(app.viewStyle(target)?.backgroundColor).toBe(idleFill);
+      expectReactBox({ id: target, fill: app.viewStyle(target)?.backgroundColor ?? null }, { id: target, fill: reactFill(target) });
       await app.drop();
     }
     for (const [name, state] of [
@@ -151,7 +156,7 @@ describe("sessionFolderDnd", () => {
     const { name } = app.accessibility(source) ?? {};
     expect(name).toBe("Session without folders");
     await app.dragAndHold(source, { y: 24 });
-    expect(app.viewStyle(source)?.opacity).toBe(0.3);
+    expect(app.viewStyle(source)?.opacity).toBe(Math.fround(0.3));
     expect(app.texts().filter((text) => text === name)).toHaveLength(1);
     await app.drop();
     expect(app.viewStyle(source)?.opacity).toBe(1);
@@ -182,7 +187,7 @@ describe("sessionFolderDnd", () => {
     await app.touch([{ id: 1, actions: [
       { type: "down", target: row() }, { type: "pause", duration: 220 }, { type: "move", position: { x, y: y + 24 } },
     ] }]);
-    expect(app.viewStyle(row())?.opacity).toBe(0.3);
+    expect(app.viewStyle(row())?.opacity).toBe(Math.fround(0.3));
     await app.touch([
       { id: 1, actions: [{ type: "pause" }, { type: "up" }] },
       { id: 2, actions: [{ type: "down", target: row() }, { type: "pause" }, { type: "move", position: { x: x + delta.x, y: y + delta.y } }, { type: "up" }] },

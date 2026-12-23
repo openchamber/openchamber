@@ -4,13 +4,17 @@ import { windowsWindowControlsStates } from "../../src/ui/windows-window-control
 import interactions from "../../units/windows-window-controls/interactions.json";
 import reactDark from "../../units/windows-window-controls/react.dark.layout.json";
 import reactLight from "../../units/windows-window-controls/react.light.layout.json";
+import trafficDark from "../../units/windows-window-controls-traffic/react.dark.layout.json";
+import trafficLight from "../../units/windows-window-controls-traffic/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 
 const unit = "windows-window-controls";
 const trafficUnit = `${unit}-traffic`;
 const base = `${unit}-base`;
 const reference = { light: reactLight, dark: reactDark };
+const trafficReference = { light: trafficLight, dark: trafficDark };
 const actions = ["minimize", "maximize", "close"] as const;
 
 const english = {
@@ -46,17 +50,17 @@ describe("WindowsWindowControls", () => {
     test(`draws the traffic lights at their fixed sizes and colors in ${scheme}`, async () => {
       const app = await openUnit(trafficUnit, { colorScheme: scheme });
       await app.waitFor(`id:${trafficUnit}`);
-      const fills = { close: "#ff5f57ff", minimize: "#febc2eff", maximize: "#28c940ff" };
       for (const { id } of windowsWindowControlsStates.filter(({ style }) => style === "traffic-lights")) {
         expect(app.layout(`id:${id}`)?.height).toBe(32);
         for (const action of actions) {
           const button = `id:${id}-${action}`;
           expect(app.layout(button)?.height).toBe(32);
           expect(app.layout(`${button}-dot`)?.height).toBe(14);
-          expect(app.viewStyle(`${button}-dot`)?.backgroundColor).toBe(fills[action]);
           expect(app.layout(`${button}-icon`)?.height).toBe(10);
         }
       }
+      expect(trafficReference[scheme].nodes.some((node: { testID: string | null }) => node.testID?.endsWith("-close-dot"))).toBe(true);
+      expectHeightsAndFills(app, trafficReference[scheme]);
     });
 
     for (const { id, from, steps } of interactions) {
@@ -82,7 +86,9 @@ describe("WindowsWindowControls", () => {
         } else if (id === `${unit}-close-hovered`) {
           const closeId = `${base}-close`;
           const close = reference[scheme].nodes.find((node: { testID: string | null }) => node.testID === closeId);
-          expect(app.viewStyle(`id:${closeId}`)?.backgroundColor).toBe(close?.states?.hover?.background);
+          expectReactBox({ id: closeId, hover: app.viewStyle(`id:${closeId}`)?.backgroundColor ?? null }, {
+            id: closeId, hover: close?.states?.hover?.background,
+          });
         } else if (external) {
           expect(app.accessibility(`id:${base}-maximize`)?.name).toBe(english.restore);
           expect(probeCount(app, `${base}:maximize`)).toBe(0);

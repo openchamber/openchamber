@@ -4,6 +4,7 @@ import { markdownUiBlockStates } from "../../src/ui/markdown-ui-block.states";
 import reactDark from "../../units/markdown-ui-block/react.dark.layout.json";
 import reactLight from "../../units/markdown-ui-block/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 
 describe("MarkdownUiBlock", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
@@ -15,12 +16,12 @@ describe("MarkdownUiBlock", () => {
         expect(app.count(`id:${id}`)).toBe(1);
         const layout = app.layout(`id:${id}`);
         if (!layout) throw new Error(`NSH fixture has no layout for ${id}`);
-        expect({
+        expectReactBox({
           id,
-          heightMatches: Math.abs(layout.height - expected.bounds.height) < 1,
+          height: layout.height,
           fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null,
-        }).toEqual({
-          id, heightMatches: true, fill: expected.background,
+        }, {
+          id, height: expected.bounds.height, fill: expected.background,
         });
       }
       const texts = app.texts();

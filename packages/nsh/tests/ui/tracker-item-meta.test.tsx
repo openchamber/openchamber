@@ -2,6 +2,7 @@ import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { relatedTrackerItemStates, trackerItemMetaStates } from "../../src/ui/tracker-item-meta.states";
+import theme from "../../theme/themes/openchamber.theme.json";
 import reactDark from "../../units/tracker-item-meta/react.dark.layout.json";
 import reactLight from "../../units/tracker-item-meta/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
@@ -108,18 +109,19 @@ describe("TrackerItemMeta", () => {
     const call = `${full}:open:${JSON.stringify(parent)}`;
     expect(app.accessibility(`id:${staticParent}`)?.role ?? null).toBe(null);
     await app.keyboard.press("tab");
-    const focusFill = app.viewStyle(`id:${fullParent}`)?.backgroundColor ?? null;
-    expect(focusFill).not.toBe(null);
+    // React gives a button with keyboard focus the hover fill (:focus-visible in design-system.css).
+    const focusFill = theme.cssVars.light["interactive-hover"];
+    expectReactBox({ id: fullParent, fill: app.viewStyle(`id:${fullParent}`)?.backgroundColor ?? null }, { id: fullParent, fill: focusFill });
     expect(probeCount(app, call)).toBe(0);
     await app.keyboard.press("enter");
     expect(probeCount(app, call)).toBe(1);
-    expect(app.viewStyle(`id:${fullParent}`)?.backgroundColor).toBe(focusFill);
+    expectReactBox({ id: fullParent, fill: app.viewStyle(`id:${fullParent}`)?.backgroundColor ?? null }, { id: fullParent, fill: focusFill });
     await app.keyboard.press("space");
     expect(probeCount(app, call)).toBe(2);
     await app.keyboard.press("tab");
     expect(app.viewStyle(`id:${fullParent}`)?.backgroundColor ?? null).toBe(null);
     expect(app.viewStyle(`id:${staticParent}`)?.backgroundColor ?? null).toBe(null);
-    expect(app.viewStyle(`id:${nextParent}`)?.backgroundColor).toBe(focusFill);
+    expectReactBox({ id: nextParent, fill: app.viewStyle(`id:${nextParent}`)?.backgroundColor ?? null }, { id: nextParent, fill: focusFill });
   });
 
   test("only the actionable row changes its title color on hover", async () => {

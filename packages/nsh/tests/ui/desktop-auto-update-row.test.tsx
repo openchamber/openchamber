@@ -10,6 +10,7 @@ import interactions from "../../units/desktop-auto-update-row/interactions.json"
 import reactDark from "../../units/desktop-auto-update-row/react.dark.layout.json";
 import reactLight from "../../units/desktop-auto-update-row/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { referenceState } from "../helpers/react-reference";
 
 const unit = "desktop-auto-update-row";
 const label = "Mises à jour automatiques";
@@ -81,9 +82,10 @@ describe("DesktopAutoUpdateRow", () => {
   test("hover keeps the off fill and neither hover nor keyboard focus saves", async () => {
     const app = await openRow();
     const off = `id:${unit}-off`;
-    const fill = app.viewStyle(off)?.backgroundColor;
     await play(app, "hovered");
-    expect(app.viewStyle(off)?.backgroundColor).toBe(fill);
+    expectReactBox({ id: `${unit}-off`, hover: app.viewStyle(off)?.backgroundColor ?? null }, {
+      id: `${unit}-off`, hover: referenceState(reactLight, `${unit}-off`, "hover"),
+    });
     await play(app, "keyboard-focus");
     expect(app.accessibility(off)?.checked).toBe("false");
     expect(probeCount(app, `${unit}-off:update:true`)).toBe(0);

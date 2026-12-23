@@ -80,10 +80,12 @@ describe("ModelPickerSectionRail", () => {
 
   test("the active section takes the selection fill, the others none", async () => {
     const app = await openUnit("model-picker-section-rail");
-    const active = app.viewStyle(`id:${BASE}-provider:openai`)?.backgroundColor;
-    expect(active).toBeTruthy();
+    for (const id of [`${BASE}-provider:openai`, "model-picker-section-rail-pinned-active-favorites"]) {
+      const react = reactLight.nodes.find((node: { testID: string | null }) => node.testID === id);
+      expect(react?.background).toBeTruthy();
+      expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: react?.background });
+    }
     expect(app.viewStyle(`id:${BASE}-provider:anthropic`)?.backgroundColor ?? null).toBeNull();
-    expect(app.viewStyle("id:model-picker-section-rail-pinned-active-favorites")?.backgroundColor).toBe(active);
     expect(app.viewStyle("id:model-picker-section-rail-none-active-favorites")?.backgroundColor ?? null).toBeNull();
   });
 
@@ -170,13 +172,15 @@ describe("ModelPickerSectionRail inside ModelPickerList", () => {
     const recent = "role:navigation[Models] >> role:button[Recent]";
     const favorites = "role:navigation[Models] >> role:button[Favorites]";
     expect(app.viewStyle(recent)?.backgroundColor ?? null).toBeNull();
-    const activeFill = app.viewStyle(favorites)?.backgroundColor;
-    expect(activeFill).toBeTruthy();
+    const activeFill = reactLight.nodes.find((node: { testID: string | null }) => node.testID === "model-picker-section-rail-pinned-active-favorites")?.background;
+    expectReactBox({ id: "favorites", fill: app.viewStyle(favorites)?.backgroundColor ?? null }, { id: "favorites", fill: activeFill });
     await app.keyboard.press("tab");
     await app.keyboard.press("tab");
     await app.keyboard.press("tab");
     await app.keyboard.press("enter");
-    expect(app.viewStyle(recent)?.backgroundColor).toBe(activeFill);
+    // Focus moves on, because React lays its keyboard focus fill over the selection.
+    await app.keyboard.press("tab");
+    expectReactBox({ id: "recent", fill: app.viewStyle(recent)?.backgroundColor ?? null }, { id: "recent", fill: activeFill });
     expect(app.viewStyle(favorites)?.backgroundColor ?? null).toBeNull();
     expect(app.storage()["__probe__"]?.includes(":select:") ?? false).toBe(false);
   });

@@ -3,10 +3,12 @@ import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
 import { savedSecretsListStates } from "../../src/ui/saved-secrets-list.states";
+import theme from "../../theme/themes/openchamber.theme.json";
 import interactions from "../../units/saved-secrets-list/interactions.json";
 import reactDark from "../../units/saved-secrets-list/react.dark.layout.json";
 import reactLight from "../../units/saved-secrets-list/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { referenceState } from "../helpers/react-reference";
 
 const unit = "saved-secrets-list";
 const base = `${unit}-base`;
@@ -118,16 +120,17 @@ describe("SavedSecretsList", () => {
   test("hover and keyboard focus show the remove control's interaction fill", async () => {
     const selector = `id:${base}-remove-0`;
     const hovered = await openList();
-    const rest = hovered.viewStyle(selector)?.backgroundColor ?? null;
     await play(hovered, "remove-hovered");
-    const fill = hovered.viewStyle(selector)?.backgroundColor;
-    expect(fill).toBeTruthy();
-    expect(fill).not.toBe(rest);
+    const id = `${base}-remove-0`;
+    const hover = referenceState(reactLight, id, "hover");
+    expect(hover).toBeTruthy();
+    expectReactBox({ id, hover: hovered.viewStyle(selector)?.backgroundColor ?? null }, { id, hover });
     expectRemoval(hovered, base, baseNames);
 
     const focused = await openList();
     await play(focused, "remove-focused");
-    expect(focused.viewStyle(selector)?.backgroundColor).toBe(fill);
+    // React gives a button with keyboard focus the hover fill (:focus-visible in design-system.css).
+    expectReactBox({ id, fill: focused.viewStyle(selector)?.backgroundColor ?? null }, { id, fill: theme.cssVars.light["interactive-hover"] });
     expect(focused.shows(popup)).toBe(false);
     expectRemoval(focused, base, baseNames);
   });

@@ -2,10 +2,12 @@ import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
 import { guestRowMarksStates, linkMark, panelMark, staticMark } from "../../src/ui/guest-row-marks.states";
+import theme from "../../theme/themes/openchamber.theme.json";
 import interactions from "../../units/guest-row-marks/interactions.json";
 import reactDark from "../../units/guest-row-marks/react.dark.layout.json";
 import reactLight from "../../units/guest-row-marks/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectReferenceBoxes } from "../helpers/react-reference";
 import type { ReferenceDump } from "../helpers/react-reference";
 
@@ -104,22 +106,28 @@ describe("Guest row marks", () => {
       const app = await openUnit(unit, { platform: "linux", clock: {} });
       await app.waitFor(id(actions));
       const popup = id(`${trigger}-tooltip`);
-      const restFill = app.viewStyle(id(trigger))?.backgroundColor ?? null;
+      const resting = reactLight.nodes.find((node: { testID: string | null }) => node.testID === trigger);
+      if (!resting) throw new Error(`Missing React layout for ${trigger}`);
       expect(app.count(popup)).toBe(0);
       await play(app, scenario);
       expect(app.texts()).toContain(label(mark));
       const tip = app.layout(popup)!;
       expect(app.layout(id(trigger))!.y - tip.y - tip.height).toBe(6);
       if (scenario === "keyboard-focus") {
-        expect(app.viewStyle(id(trigger))?.backgroundColor).toBeTruthy();
+        // React gives a button with keyboard focus the hover fill (:focus-visible in design-system.css).
+        expectReactBox({ id: trigger, fill: app.viewStyle(id(trigger))?.backgroundColor ?? null }, {
+          id: trigger, fill: theme.cssVars.light["interactive-hover"],
+        });
         await app.keyboard.press("tab");
         await app.waitFor(id(`${link}-tooltip`));
       } else {
-        expect(app.viewStyle(id(trigger))?.backgroundColor ?? null).toBe(restFill);
+        expectReactBox({ id: trigger, hover: app.viewStyle(id(trigger))?.backgroundColor ?? null }, {
+          id: trigger, hover: resting.states.hover.background,
+        });
         await app.hover(id(`${unit}-all-lines`));
       }
       await app.waitUntil(() => !app.shows(popup));
-      expect(app.viewStyle(id(trigger))?.backgroundColor ?? null).toBe(restFill);
+      expectReactBox({ id: trigger, fill: app.viewStyle(id(trigger))?.backgroundColor ?? null }, { id: trigger, fill: resting.background });
       expect(countOpens(app, mark)).toBe(0);
     });
   }

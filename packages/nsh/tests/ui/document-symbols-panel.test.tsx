@@ -16,6 +16,8 @@ const OPEN = `${UNIT}-open`;
 const search = (label = t("filesView.symbols.placeholder")) => `id:${OPEN}-command-root >> label:${label} >> nth=0`;
 const markdown = documentSymbolsPanelDocuments.markdown.symbols;
 const row = (state: string, from: number) => `id:${state}-command-${from}`;
+// React opens the panel with its first symbol selected, so this is its fill for whichever row is selected.
+const selectedFill = reactLight.nodes.find((node: { testID: string | null }) => node.testID === `${OPEN}-command-${markdown[0].from}`)?.background;
 const selectCalls = (app: App) => (app.storage()[PROBE_KEY] ?? "").split("\n").filter((call) => call.startsWith(`${OPEN}:select:`));
 
 async function play(app: App, state: string) {
@@ -129,11 +131,12 @@ describe("DocumentSymbolsPanel", () => {
 
   test("Down moves the active option and Enter chooses it", async () => {
     const app = await openUnit(UNIT);
-    const fill = app.viewStyle(row(OPEN, markdown[0].from))?.backgroundColor;
-    expect(fill).toBeTruthy();
+    const first = row(OPEN, markdown[0].from);
+    const second = row(OPEN, markdown[1].from);
+    expectReactBox({ id: first, fill: app.viewStyle(first)?.backgroundColor ?? null }, { id: first, fill: selectedFill });
     await play(app, "arrow-down");
-    expect(app.viewStyle(row(OPEN, markdown[1].from))?.backgroundColor).toBe(fill);
-    expect(app.viewStyle(row(OPEN, markdown[0].from))?.backgroundColor).not.toBe(fill);
+    expectReactBox({ id: second, fill: app.viewStyle(second)?.backgroundColor ?? null }, { id: second, fill: selectedFill });
+    expect(app.viewStyle(first)?.backgroundColor ?? null).toBe(null);
     await app.keyboard.press("enter");
     await expectClosed(app, markdown[1]);
   });
@@ -153,11 +156,12 @@ describe("DocumentSymbolsPanel", () => {
 
   test("hover highlights an option without choosing it", async () => {
     const app = await openUnit(UNIT);
-    const fill = app.viewStyle(row(OPEN, markdown[0].from))?.backgroundColor;
-    expect(fill).toBeTruthy();
+    const first = row(OPEN, markdown[0].from);
+    const second = row(OPEN, markdown[1].from);
+    expectReactBox({ id: first, fill: app.viewStyle(first)?.backgroundColor ?? null }, { id: first, fill: selectedFill });
     await play(app, "row-hover");
-    expect(app.viewStyle(row(OPEN, markdown[1].from))?.backgroundColor).toBe(fill);
-    expect(app.viewStyle(row(OPEN, markdown[0].from))?.backgroundColor).not.toBe(fill);
+    expectReactBox({ id: second, fill: app.viewStyle(second)?.backgroundColor ?? null }, { id: second, fill: selectedFill });
+    expect(app.viewStyle(first)?.backgroundColor ?? null).toBe(null);
     expect(selectCalls(app)).toEqual([]);
   });
 

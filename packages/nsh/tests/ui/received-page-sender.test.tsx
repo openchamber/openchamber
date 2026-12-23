@@ -4,6 +4,7 @@ import { receivedPageSenderStates } from "../../src/ui/received-page-sender.stat
 import reactDark from "../../units/received-page-sender/react.dark.layout.json";
 import reactLight from "../../units/received-page-sender/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 
 const unit = "received-page-sender";
 const identityParts = ["frame", "identity", "label", "badge"];
@@ -22,10 +23,9 @@ describe("ReceivedPageSender", () => {
           const selector = `id:${testID}`;
           const actual = app.layout(selector);
           if (!expected || !actual) throw new Error(`Missing ${testID} in ${expected ? "NSH" : "React"}`);
-          expect({ testID, heightWithinOnePoint: Math.abs(actual.height - expected.bounds.height) < 1 }).toEqual({
-            testID, heightWithinOnePoint: true,
+          expectReactBox({ id: testID, height: actual.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
+            id: testID, height: expected.bounds.height, fill: expected.background,
           });
-          expect(app.viewStyle(selector)?.backgroundColor ?? null).toBe(expected.background);
           if (expected.text) {
             expect(app.accessibility(selector)?.name?.trimEnd()).toBe(expected.text.trimEnd());
             expect(app.spanStyle(selector).color).toBe(expected.color);

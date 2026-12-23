@@ -46,11 +46,8 @@ describe("SharedTrustConfirmDialog", () => {
         for (const node of nodes) {
           const selector = `id:${node.testID}`;
           const height = app.layout(selector)?.height;
-          expect({ id: node.testID, sameHeight: Math.abs((height ?? Infinity) - node.bounds.height) < 1 }).toEqual({
-            id: node.testID, sameHeight: true,
-          });
-          expectReactBox({ id: node.testID, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
-            id: node.testID, fill: node.background,
+          expectReactBox({ id: node.testID, height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
+            id: node.testID, height: node.bounds.height, fill: node.background,
           });
           if (node.text && node.testID !== state.id) expect(texts).toContain(node.text);
         }

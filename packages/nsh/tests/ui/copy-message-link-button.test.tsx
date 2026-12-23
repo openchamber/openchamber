@@ -2,6 +2,7 @@ import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { copyMessageLinkButtonStates } from "../../src/ui/copy-message-link-button.states";
+import theme from "../../theme/themes/openchamber.theme.json";
 import interactionSteps from "../../units/copy-message-link-button/interactions.json";
 import reactDark from "../../units/copy-message-link-button/react.dark.layout.json";
 import reactLight from "../../units/copy-message-link-button/react.light.layout.json";
@@ -40,7 +41,8 @@ describe("CopyMessageLinkButton", () => {
     test(id, async () => {
       const app = await openUnit(unit, { clock: {} });
       await app.waitUntil(() => app.accessibility(`id:${from}`)?.name === label);
-      const restFill = app.viewStyle(`id:${from}`)?.backgroundColor ?? null;
+      const resting = reactLight.nodes.find((node: { testID: string | null }) => node.testID === from);
+      if (!resting) throw new Error(`Missing React layout for ${from}`);
 
       for (const step of steps) {
         if (step.hover) await app.hover(`id:${step.hover}`);
@@ -65,10 +67,11 @@ describe("CopyMessageLinkButton", () => {
       }
 
       if (steps.some((step) => step.key === "Tab")) {
-        expect(app.viewStyle(`id:${from}`)?.backgroundColor ?? null).not.toBe(restFill);
+        // React gives a button with keyboard focus the hover fill (:focus-visible in design-system.css).
+        expectReactBox({ id: from, fill: app.viewStyle(`id:${from}`)?.backgroundColor ?? null }, { id: from, fill: theme.cssVars.light["interactive-hover"] });
         if (from !== base) await app.waitUntil(() => !app.shows(`id:${base}-tooltip`));
       } else {
-        expect(app.viewStyle(`id:${from}`)?.backgroundColor ?? null).toBe(restFill);
+        expectReactBox({ id: from, hover: app.viewStyle(`id:${from}`)?.backgroundColor ?? null }, { id: from, hover: resting.states.hover.background });
       }
       expect(probeCount(app, `${from}:onCopyLink`)).toBe(activated ? 1 : 0);
       expect(probeCount(app, `${from}:parentPress`)).toBe(0);

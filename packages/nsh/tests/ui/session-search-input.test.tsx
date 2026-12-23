@@ -48,15 +48,16 @@ describe("SessionSearchInput", () => {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) throw new Error(`React layout is missing ${id}`);
         await app.hover(`id:${id}`);
-        expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(expected.states.hover.background);
+        expectReactBox({ id, hover: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, hover: expected.states.hover.background });
       }
       const filled = "id:session-search-input-filled";
-      const restFill = app.viewStyle(filled)?.backgroundColor ?? null;
+      const resting = react.nodes.find((node: { testID: string | null }) => node.testID === "session-search-input-filled");
+      expect(resting).toBeDefined();
       await app.type("id:session-search-input-empty-input", "draft");
       await app.keyboard.press("escape");
       await app.keyboard.press("tab");
       await app.hover(filled);
-      expect(app.viewStyle(filled)?.backgroundColor ?? null).toBe(restFill);
+      expectReactBox({ id: filled, fill: app.viewStyle(filled)?.backgroundColor ?? null }, { id: filled, fill: resting?.background });
     });
   }
 
@@ -217,14 +218,14 @@ describe("SessionSearchInput", () => {
     const app = await openUnit("session-search-input", { colorScheme: "dark" });
     const quiet = "id:session-search-input-quiet";
     const filled = "id:session-search-input-quiet-filled";
-    const fieldFill = app.viewStyle("id:session-search-input-empty")?.backgroundColor;
+    const fieldFill = reactDark.nodes.find((node: { testID: string | null }) => node.testID === "session-search-input-quiet-filled")?.background;
     expect(fieldFill).toBeTruthy();
     expect(app.viewStyle(quiet)?.backgroundColor ?? null).toBe(null);
-    expect(app.viewStyle(filled)?.backgroundColor).toBe(fieldFill);
+    expectReactBox({ id: filled, fill: app.viewStyle(filled)?.backgroundColor ?? null }, { id: filled, fill: fieldFill });
     await app.type("id:session-search-input-inactive-input", " ");
     await app.keyboard.press("tab");
     await app.keyboard.press("tab");
-    expect(app.viewStyle(quiet)?.backgroundColor).toBe(fieldFill);
+    expectReactBox({ id: quiet, fill: app.viewStyle(quiet)?.backgroundColor ?? null }, { id: quiet, fill: fieldFill });
   });
 
   test("an empty field offers no clear button", async () => {

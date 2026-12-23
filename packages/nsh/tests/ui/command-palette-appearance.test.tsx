@@ -6,6 +6,7 @@ import interactions from "../../units/command-palette-appearance/interactions.js
 import reactDark from "../../units/command-palette-appearance/react.dark.layout.json";
 import reactLight from "../../units/command-palette-appearance/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 import type { ReferenceNode } from "../helpers/reference-a";
 
@@ -106,7 +107,7 @@ describe("appearanceCommands", () => {
       const app = await openUnit(APPEARANCE_UNIT, {}, { state: interaction.from });
       const first = `id:${base}-cycle-theme`;
       const second = `id:${base}-toggle-reasoning-traces`;
-      const selectedFill = app.viewStyle(first)?.backgroundColor;
+      const selectedFill = reactLight.nodes.find((node: { testID: string | null }) => node.testID === `${base}-cycle-theme`)?.background;
       for (const step of interaction.steps) {
         if (step.waitFor) await app.waitFor(`id:${step.waitFor}`);
         if ("press" in step && step.press) await app.press(`id:${step.press}`);
@@ -125,7 +126,7 @@ describe("appearanceCommands", () => {
       expect(app.shows(second)).toBe(!closed);
       if (!closed) {
         expect(Boolean(selectedFill)).toBe(true);
-        expect(app.viewStyle(second)?.backgroundColor).toBe(selectedFill);
+        expectReactBox({ id: second, fill: app.viewStyle(second)?.backgroundColor ?? null }, { id: second, fill: selectedFill });
         expect(app.viewStyle(first)?.backgroundColor ?? null).toBe(null);
       }
     });

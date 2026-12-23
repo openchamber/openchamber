@@ -3,6 +3,7 @@ import { describe, expect, test } from "nsh/test";
 import type { AccessibilityNode, App } from "nsh/test";
 
 import { commandPaletteMessagesStates, messageChosenId, messageStateId } from "../../src/ui/command-palette-messages.states";
+import theme from "../../theme/themes/openchamber.theme.json";
 import interactionSteps from "../../units/command-palette-messages/interactions.json";
 import reactDark from "../../units/command-palette-messages/react.dark.layout.json";
 import reactLight from "../../units/command-palette-messages/react.light.layout.json";
@@ -19,7 +20,6 @@ const keys = new Map([
   ["Tab", "tab"], ["ArrowDown", "down"], ["ArrowUp", "up"],
   ["End", "end"], ["Home", "home"], ["Enter", "return"], ["Escape", "escape"],
 ]);
-const matchFill = { light: "#b3501840", dark: "#db7c4840" };
 
 type Interaction = {
   id: string;
@@ -80,7 +80,7 @@ describe("MessageHitItem", () => {
       const expected = nodes.find((node) => node.testID === base);
       if (!expected?.background) throw new Error("Missing initial selection fill");
       await play(app, hover);
-      expect(app.viewStyle(`id:${archived}`)?.backgroundColor).toBe(expected.background);
+      expectReactBox({ id: archived, fill: app.viewStyle(`id:${archived}`)?.backgroundColor ?? null }, { id: archived, fill: expected.background });
       expect(app.viewStyle(`id:${base}`)?.backgroundColor ?? null).toBe(null);
       for (const { id, hit } of rows) expect(probeCount(app, `${id}:select:${JSON.stringify(hit)}`)).toBe(0);
     });
@@ -88,8 +88,11 @@ describe("MessageHitItem", () => {
     test(`the server's matched runs are highlighted inline (${scheme})`, async () => {
       const app = await openUnit(unit, { colorScheme: scheme });
       await app.waitFor(`id:${base}`);
-      expect(app.spanStyle(`id:${base}-snippet >> text:proxy`).backgroundColor).toBe(matchFill[scheme]);
-      expect(app.spanStyle(`id:${base}-snippet >> text:cache`).backgroundColor).toBe(matchFill[scheme]);
+      // The layout capture keeps no fill for a run inside a line, so this is what Chromium computed for React's bg-primary/25.
+      const fill = theme.cssVars[scheme]["match-mark"];
+      for (const run of ["proxy", "cache"]) {
+        expectReactBox({ run, fill: app.spanStyle(`id:${base}-snippet >> text:${run}`).backgroundColor ?? null }, { run, fill });
+      }
       expect(app.spanStyle(`id:${base}-snippet >> text:Check the `).backgroundColor ?? null).toBe(null);
     });
   }

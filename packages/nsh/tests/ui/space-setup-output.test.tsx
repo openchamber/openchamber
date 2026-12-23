@@ -19,6 +19,7 @@ import interactions from "../../units/space-setup-output/interactions.json";
 import reactDark from "../../units/space-setup-output/react.dark.layout.json";
 import reactLight from "../../units/space-setup-output/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 
 type ReferenceNode = {
   testID: string;
@@ -57,12 +58,8 @@ describe("SpaceSetupOutputDialog", () => {
       const texts = app.texts().join("\n");
       for (const node of nodes) {
         const selector = sel(node.testID);
-        const layout = app.layout(selector);
-        expect({ id: node.testID, heightMatches: Math.abs((layout?.height ?? -1000) - node.bounds.height) < 1 }).toEqual({
-          id: node.testID, heightMatches: true,
-        });
-        expect({ id: node.testID, fill: app.viewStyle(selector)?.backgroundColor ?? null }).toEqual({
-          id: node.testID, fill: node.background,
+        expectReactBox({ id: node.testID, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
+          id: node.testID, height: node.bounds.height, fill: node.background,
         });
         if (node.text) expect(texts).toContain(node.text);
       }
@@ -70,7 +67,9 @@ describe("SpaceSetupOutputDialog", () => {
       if (!hover) throw new Error("Missing Allow hover interaction");
       const allow = row(FIRST_DOMAIN, "allow");
       await play(app, hover.steps);
-      expect(app.viewStyle(sel(allow))?.backgroundColor).toBe(nodes.find((node) => node.testID === allow)?.states.hover.background);
+      expectReactBox({ id: allow, hover: app.viewStyle(sel(allow))?.backgroundColor ?? null }, {
+        id: allow, hover: nodes.find((node) => node.testID === allow)?.states.hover.background,
+      });
       expect(probeCount(app, `allow:${FIRST_DOMAIN}`)).toBe(0);
     });
   }

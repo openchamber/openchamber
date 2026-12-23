@@ -5,6 +5,7 @@ import interactions from "../../units/ipad-sidebar-resize-handle/interactions.js
 import reactDark from "../../units/ipad-sidebar-resize-handle/react.dark.layout.json";
 import reactLight from "../../units/ipad-sidebar-resize-handle/react.light.layout.json";
 import { headless, openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 
 const unit = "ipad-sidebar-resize-handle";
@@ -73,12 +74,12 @@ describe("IpadSidebarResizeHandle", () => {
 
   test("captures a drag outside the hit area, shows the line until release, and reports one start and end", async () => {
     const app = await openUnit(unit);
-    const activeFill = app.viewStyle(`id:${unit}-left-active-indicator`)?.backgroundColor;
+    const activeFill = reactLight.nodes.find((node: { testID: string | null }) => node.testID === `${unit}-left-active-indicator`)?.background;
     expect(activeFill).toBeTruthy();
 
     if (headless(app)) {
       await app.dragAndHold(`id:${base}`, { x: 48 });
-      expect(app.viewStyle(indicator)?.backgroundColor).toBe(activeFill);
+      expectReactBox({ id: indicator, fill: app.viewStyle(indicator)?.backgroundColor ?? null }, { id: indicator, fill: activeFill });
       expect(probeCount(app, `${base}:up`)).toBe(0);
       await app.drop();
     } else {

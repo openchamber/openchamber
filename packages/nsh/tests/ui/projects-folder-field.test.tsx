@@ -65,12 +65,15 @@ describe("ProjectsFolderField", () => {
       const expected = react.nodes.find((node: { testID: string | null }) => node.testID === `${base}-input`);
       if (!expected) throw new Error(`React reference is missing ${base}-input`);
       await play(app, "input-hover");
-      expect(app.viewStyle(`id:${base}-input`)?.backgroundColor).toBe(expected.states.hover.background);
+      expectReactBox({ id: `${base}-input`, hover: app.viewStyle(`id:${base}-input`)?.backgroundColor ?? null }, {
+        id: `${base}-input`, hover: expected.states.hover.background,
+      });
 
-      const loading = "id:projects-folder-field-loading-input";
-      const restingFill = app.viewStyle(loading)?.backgroundColor;
+      // A disabled React input ignores the pointer, so it keeps its resting fill; the capture's forced hover does not apply.
+      const loading = "projects-folder-field-loading-input";
+      const resting = react.nodes.find((node: { testID: string | null }) => node.testID === loading);
       await play(app, "disabled-hover");
-      expect(app.viewStyle(loading)?.backgroundColor).toBe(restingFill);
+      expectReactBox({ id: loading, fill: app.viewStyle(`id:${loading}`)?.backgroundColor ?? null }, { id: loading, fill: resting?.background });
     });
   }
 

@@ -126,15 +126,17 @@ describe("MobilePinToSheet", () => {
     const app = await openState(state);
     const pinned = `id:${base}-pinned`;
     const triageRow = `id:${base}-list-triage-row`;
-    const selectedFill = app.viewStyle(triageRow)?.backgroundColor;
-    expect(selectedFill).toBeDefined();
+    const selectedFill = reactLight.nodes.find((node: { testID: string | null }) => node.testID === `${base}-list-triage-row`)?.background;
+    expectReactBox({ id: triageRow, fill: app.viewStyle(triageRow)?.backgroundColor ?? null }, { id: triageRow, fill: selectedFill });
     await app.press(pinned);
     expect(probeCount(app, "pin:default")).toBe(1);
     await app.press(`id:${base}-open`);
     await app.waitFor(pinned);
     await app.wait(enterTime);
-    expect(app.viewStyle(`${pinned}-row`)?.backgroundColor).toBe(selectedFill);
-    expect(app.viewStyle(triageRow)?.backgroundColor).not.toBe(selectedFill);
+    expectReactBox({ id: `${base}-pinned-row`, fill: app.viewStyle(`${pinned}-row`)?.backgroundColor ?? null }, {
+      id: `${base}-pinned-row`, fill: selectedFill,
+    });
+    expect(app.viewStyle(triageRow)?.backgroundColor ?? null).toBe(null);
   });
 
   for (const suffix of ["sections-full", "lists-full"]) {

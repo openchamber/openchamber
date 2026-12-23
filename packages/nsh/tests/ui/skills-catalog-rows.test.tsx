@@ -4,6 +4,7 @@ import { skillsCatalogRowsStates } from "../../src/ui/skills-catalog-rows.states
 import reactDark from "../../units/skills-catalog-rows/react.dark.layout.json";
 import reactLight from "../../units/skills-catalog-rows/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 
 const liveRow = (index: number) => `id:skills-catalog-rows-live-skill-${index}`;
 const scroller = "id:skills-catalog-rows-scroll";
@@ -13,13 +14,14 @@ describe("SkillsCatalogRows", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit("skills-catalog-rows", { colorScheme: scheme });
-      for (const { id, mode } of skillsCatalogRowsStates) {
+      for (const { id } of skillsCatalogRowsStates) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         const layout = app.layout(`id:${id}`);
         expect({ id, drawn: layout !== null, reference: !!expected }).toEqual({ id, drawn: true, reference: true });
         if (!expected || !layout) continue;
-        expect(Math.abs(layout.height - expected.bounds.height)).toBeLessThanOrEqual(mode === "virtual" ? 1 : 0);
-        expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(expected.background);
+        expectReactBox({ id, height: layout.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
+          id, height: expected.bounds.height, fill: expected.background,
+        });
       }
     });
   }

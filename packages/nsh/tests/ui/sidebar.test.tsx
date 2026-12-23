@@ -85,12 +85,17 @@ describe("Sidebar", () => {
     await play(app, "sidebar-opened-by-press");
     expect(probeCount(app, "sidebar-closed:toggle")).toBe(1);
     await app.press("id:sidebar-closed-action");
-    const activeFill = app.viewStyle("id:sidebar-closed-action")?.backgroundColor;
-    expect(activeFill).toBeTruthy();
+    // React draws its closed pane without this button, so its pressed fill comes from the pane that starts selected.
+    const activeFill = reactLight.nodes.find((node: { testID: string | null }) => node.testID === "sidebar-peek-out-action")?.background;
+    expectReactBox({ id: "sidebar-closed-action", fill: app.viewStyle("id:sidebar-closed-action")?.backgroundColor ?? null }, {
+      id: "sidebar-closed-action", fill: activeFill,
+    });
     await app.press("id:sidebar-closed-toggle");
     expect(app.shows("id:sidebar-closed-action")).toBe(false);
     await app.press("id:sidebar-closed-toggle");
-    expect(app.viewStyle("id:sidebar-closed-action")?.backgroundColor).toBe(activeFill);
+    expectReactBox({ id: "sidebar-closed-action", fill: app.viewStyle("id:sidebar-closed-action")?.backgroundColor ?? null }, {
+      id: "sidebar-closed-action", fill: activeFill,
+    });
     expect(probeCount(app, "sidebar-closed:action")).toBe(1);
     expect(probeCount(app, "sidebar-closed:toggle")).toBe(3);
   });

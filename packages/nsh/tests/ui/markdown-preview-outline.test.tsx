@@ -29,11 +29,15 @@ function box(app: App, selector: string) {
   return layout;
 }
 
-function expectHighlight(app: App, index: number, fill: string | null | undefined) {
-  expect(Boolean(fill)).toBe(true);
-  expect(app.viewStyle(row(OPEN, index))?.backgroundColor).toBe(fill);
+// React opens the outline with its first heading selected, so this is its fill for whichever row is selected.
+const selectedFill = reactLight.nodes.find((node: { testID: string | null }) => node.testID === `${OPEN}-command-0`)?.background;
+
+function expectHighlight(app: App, index: number) {
+  const id = `${OPEN}-command-${index}`;
+  expect(selectedFill).toBeTruthy();
+  expectReactBox({ id, fill: app.viewStyle(row(OPEN, index))?.backgroundColor ?? null }, { id, fill: selectedFill });
   const otherIndex = (index + 1) % markdownPreviewOutlineHeadings.length;
-  expect(app.viewStyle(row(OPEN, otherIndex))?.backgroundColor).not.toBe(fill);
+  expect(app.viewStyle(row(OPEN, otherIndex))?.backgroundColor ?? null).toBe(null);
 }
 
 function expectSelection(app: App, index: number) {
@@ -189,9 +193,8 @@ describe("MarkdownPreviewOutline", () => {
   ] as const) {
     test(`${key} moves the active option and Return selects it from the autofocused search`, async () => {
       const app = await openUnit(UNIT, {}, { state: OPEN });
-      const activeFill = app.viewStyle(row(OPEN, 0))?.backgroundColor;
       await app.keyboard.press(key);
-      expectHighlight(app, index, activeFill);
+      expectHighlight(app, index);
       await app.keyboard.press("return");
       expectSelection(app, index);
     });
@@ -199,10 +202,9 @@ describe("MarkdownPreviewOutline", () => {
 
   test("Home returns to the first option and Down loops from the last", async () => {
     const app = await openUnit(UNIT, {}, { state: OPEN });
-    const activeFill = app.viewStyle(row(OPEN, 0))?.backgroundColor;
     await app.keyboard.press("end");
     await app.keyboard.press("down");
-    expectHighlight(app, 0, activeFill);
+    expectHighlight(app, 0);
     await app.keyboard.press("end");
     await app.keyboard.press("home");
     await app.keyboard.press("return");
@@ -211,9 +213,8 @@ describe("MarkdownPreviewOutline", () => {
 
   test("hover highlights the row and leaves the search focused for Return", async () => {
     const app = await openUnit(UNIT, {}, { state: OPEN });
-    const activeFill = app.viewStyle(row(OPEN, 0))?.backgroundColor;
     await app.hover(row(OPEN, 3));
-    expectHighlight(app, 3, activeFill);
+    expectHighlight(app, 3);
     await app.keyboard.press("return");
     expectSelection(app, 3);
   });

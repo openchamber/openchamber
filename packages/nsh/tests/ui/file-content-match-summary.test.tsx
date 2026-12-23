@@ -2,6 +2,7 @@ import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { fileContentMatchSummaryStates } from "../../src/ui/file-content-match-summary.states";
+import theme from "../../theme/themes/openchamber.theme.json";
 import reactDark from "../../units/file-content-match-summary/react.dark.layout.json";
 import reactLight from "../../units/file-content-match-summary/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
@@ -27,7 +28,9 @@ describe("FileContentMatchSummary", () => {
           expect(expected?.testID).toBe(testID);
           expect(app.count(selector)).toBe(1);
           expectReactBox({ id: expected?.testID, height: app.layout(selector)?.height }, { id: expected?.testID, height: expected?.bounds.height });
-          expect(app.viewStyle(selector)?.backgroundColor ?? null).toBe(expected?.background);
+          expectReactBox({ id: testID, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
+            id: testID, fill: expected?.background,
+          });
           if (expected?.text) expect(texts).toContain(expected.text);
         }
       }
@@ -40,15 +43,17 @@ describe("FileContentMatchSummary", () => {
       const preview = `${base}-preview`;
       const plain = app.spanStyle(`${preview} >> text:return`);
       const matched = app.spanStyle(`${preview} >> text:needle >> nth=0`);
-      expect(app.spanStyle(`${preview} >> text:needle >> nth=1`).backgroundColor).toBe(matched.backgroundColor);
+      // The layout capture keeps no fill for a run inside a line, so this is what Chromium computed for React's bg-primary/25.
+      const matchFill = theme.cssVars[scheme]["match-mark"];
+      for (const run of [`${preview} >> text:needle >> nth=0`, `${preview} >> text:needle >> nth=1`, `${cut}-preview >> text:fallback`]) {
+        expectReactBox({ id: run, fill: app.spanStyle(run).backgroundColor ?? null }, { id: run, fill: matchFill });
+      }
 
       expect(app.texts()).toContain("return needle + needle;");
       expect(app.texts()).toContain("…cache.get(key) ?? fallback;");
       expect(matched.color).toBe(app.spanStyle(`${base}-name >> text:search.ts`).color);
       expect(plain.color).toBe(app.spanStyle(`${base}-line >> text:42`).color);
       expect(plain.backgroundColor ?? null).toBeNull();
-      expect(matched.backgroundColor).toBe(scheme === "light" ? "#b3501840" : "#db7c4840");
-      expect(app.spanStyle(`${cut}-preview >> text:fallback`).backgroundColor).toBe(matched.backgroundColor);
       expect(app.spanStyle("id:file-content-match-summary-root-file-preview >> text:Project documentation").backgroundColor ?? null).toBeNull();
     });
   }

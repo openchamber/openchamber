@@ -53,7 +53,9 @@ describe("PreviewDomainField", () => {
       await play(app, "hovered");
       const expected = react.nodes.find((node: { testID: string | null }) => node.testID === empty);
       if (!expected) throw new Error(`Missing React layout for ${empty}`);
-      expect(app.viewStyle(selector(empty))?.backgroundColor).toBe(expected.states.hover.background);
+      expectReactBox({ id: empty, hover: app.viewStyle(selector(empty))?.backgroundColor ?? null }, {
+        id: empty, hover: expected.states.hover.background,
+      });
     });
   }
 
@@ -74,19 +76,23 @@ describe("PreviewDomainField", () => {
       expect(probeCount(app, `${id}:change:x`)).toBe(0);
       expect(probeCount(app, `${id}:blur:${app.value(selector(id))}`)).toBe(0);
     }
-    const idleFill = app.viewStyle(`id:${unit}-saving`)?.backgroundColor;
     await play(app, "hovered-disabled");
-    expect(app.viewStyle(`id:${unit}-saving`)?.backgroundColor).toBe(idleFill);
+    // A disabled React input ignores the pointer, so it keeps its resting fill; the capture's forced hover does not apply.
+    const saving = reactLight.nodes.find((node: { testID: string | null }) => node.testID === `${unit}-saving`);
+    expectReactBox({ id: `${unit}-saving`, fill: app.viewStyle(`id:${unit}-saving`)?.backgroundColor ?? null }, {
+      id: `${unit}-saving`, fill: saving?.background,
+    });
     expect(app.viewStyle(`id:${unit}-saving`)?.effectiveOpacity).toBe(0.5);
   });
 
   test("Tab reaches the URL field and Enter saves once through blur", async () => {
     const app = await openUnit(unit);
     await app.waitFor(selector(empty));
-    const idleFill = app.viewStyle(selector(empty))?.backgroundColor;
     await play(app, "keyboard-focused");
     await app.hover(selector(empty));
-    expect(app.viewStyle(selector(empty))?.backgroundColor).toBe(idleFill);
+    // React's input takes the hover fill only while it has no focus.
+    const field = reactLight.nodes.find((node: { testID: string | null }) => node.testID === empty);
+    expectReactBox({ id: empty, fill: app.viewStyle(selector(empty))?.backgroundColor ?? null }, { id: empty, fill: field?.background });
     await play(app, "enter-saved");
     expect(app.value(selector(empty))).toBe(updatedDomain);
     expect(probeCount(app, `${empty}:change:${updatedDomain}`)).toBe(1);

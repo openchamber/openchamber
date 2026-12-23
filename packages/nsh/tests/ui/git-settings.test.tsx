@@ -6,6 +6,7 @@ import interactions from "../../units/git-settings/interactions.json";
 import reactDark from "../../units/git-settings/react.dark.layout.json";
 import reactLight from "../../units/git-settings/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox, matchesReactColor } from "../helpers/react-box";
 import { referenceState } from "../helpers/react-reference";
 import type { ReferenceDump } from "../helpers/react-reference";
 
@@ -46,9 +47,9 @@ describe("GitSettings", () => {
           if (!node) throw new Error(`React reference is missing ${testID}`);
           const selector = `id:${testID}`;
           expect(app.count(selector)).toBe(1);
-          const height = app.layout(selector)?.height ?? 0;
-          expect({ testID, matchesHeight: Math.abs(height - node.bounds.height) < 1 }).toEqual({ testID, matchesHeight: true });
-          expect(app.viewStyle(selector)?.backgroundColor ?? null).toBe(node.background);
+          expectReactBox({ id: testID, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
+            id: testID, height: node.bounds.height, fill: node.background,
+          });
         }
       }
 
@@ -132,7 +133,7 @@ describe("GitSettings", () => {
             await app.hover(`id:${control}`);
             const fill = referenceState(reference, control, "hover");
             expect(fill).not.toBeNull();
-            await app.waitUntil(() => app.viewStyle(`id:${control}`)?.backgroundColor === fill);
+            await app.waitUntil(() => matchesReactColor(app.viewStyle(`id:${control}`)?.backgroundColor, fill));
           }
           if ("focus" in step && step.focus) {
             const index = tabOrder.indexOf(step.focus);

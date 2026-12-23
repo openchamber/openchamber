@@ -6,6 +6,7 @@ import interactions from "../../units/pin-field/interactions.json";
 import reactDark from "../../units/pin-field/react.dark.layout.json";
 import reactLight from "../../units/pin-field/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { referenceState } from "../helpers/react-reference";
 
 type TestApp = Awaited<ReturnType<typeof openUnit>>;
 const indexes = [1, 2, 3, 4, 5, 6];
@@ -59,7 +60,6 @@ describe("PinField", () => {
   for (const { id, from, steps } of interactions) {
     test(id, async () => {
       const app = await openUnit("pin-field");
-      const restingFill = app.viewStyle(digit(from, 1))?.backgroundColor;
       for (const step of steps) {
         if ("hover" in step && step.hover) await app.hover(`id:${step.hover}`);
         if ("focus" in step && step.focus) await app.press(`id:${step.focus}`);
@@ -83,7 +83,9 @@ describe("PinField", () => {
 
       switch (id) {
         case "pin-field-hover":
-          expect(app.viewStyle(digit(from, 1))?.backgroundColor).toBe(restingFill);
+          expectReactBox({ id: `${from}-digit-1`, hover: app.viewStyle(digit(from, 1))?.backgroundColor ?? null }, {
+            id: `${from}-digit-1`, hover: referenceState(reactLight, `${from}-digit-1`, "hover"),
+          });
           expect(values(app, from)).toEqual(empty);
           break;
         case "pin-field-keyboard-focus":
