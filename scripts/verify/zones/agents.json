@@ -124,7 +124,7 @@
         {"do": "file.expect", "path": ".opencode/agents/net-helper.md", "contains": "Updated helper"},
         {"do": "file.expect", "path": ".opencode/agents/net-helper.md", "contains": "Updated prompt."},
         {"do": "file.expect", "path": ".opencode/agents/net-helper.md", "contains": "mode: all"},
-        {"do": "click", "on": "agents.row", "text": "build"},
+        {"do": "click", "on": "agents.row", "text": "Build"},
         {"do": "click", "on": "agents.row", "text": "net-helper"},
         {"do": "field", "on": "agents.field", "field": "system-prompt", "equals": "Updated prompt."},
         {"do": "see", "on": "settings.chipOn", "item": "agents.mode", "text": "All", "exact": true}
@@ -184,7 +184,7 @@
         {"do": "click", "on": "agents.noModel", "text": "Not selected"},
         {"do": "see", "on": "settings.menu", "item": "agents.model", "text": "Not selected"},
         {"do": "gone", "on": "agents.field", "field": "variant"},
-        {"do": "click", "on": "agents.row", "text": "build"},
+        {"do": "click", "on": "agents.row", "text": "Build"},
         {"do": "click", "on": "agents.row", "text": "net-helper"},
         {"do": "see", "on": "settings.menu", "item": "agents.model", "text": "Not selected"},
         {"do": "gone", "on": "agents.field", "field": "variant"}
@@ -297,7 +297,7 @@
         {"do": "file.expect", "path": ".opencode/agents/net-helper.md", "contains": "Original prompt."},
         {"do": "click", "on": "dialog.button", "text": "Cancel", "exact": true},
         {"do": "see", "on": "agents.row", "text": "net-helper"},
-        {"do": "see", "on": "agents.row", "text": "build"}
+        {"do": "see", "on": "agents.row", "text": "Build"}
       ]
     }, {
       "id": "delete-failure",
@@ -329,12 +329,12 @@
         {"do": "open"},
         {"do": "click", "on": "sidebar.settings"},
         {"do": "click", "on": "dialog.button", "text": "Agents", "exact": true, "timeout": 60},
-        {"do": "click", "on": "agents.row", "text": "plan", "button": "right"},
+        {"do": "click", "on": "agents.row", "text": "Plan", "button": "right"},
         {"do": "see", "on": "menu.item", "text": "Rename", "count": 0},
         {"do": "see", "on": "menu.item", "text": "Delete", "count": 0},
         {"do": "click", "on": "menu.item", "text": "Disable", "exact": true},
-        {"do": "see", "on": "agents.enable", "name": "plan"},
-        {"do": "click", "on": "agents.row", "text": "build", "button": "right"},
+        {"do": "see", "on": "agents.enable", "name": "Plan"},
+        {"do": "click", "on": "agents.row", "text": "Build", "button": "right"},
         {"do": "see", "on": "menu.item", "text": "Duplicate", "exact": true},
         {"do": "see", "on": "menu.item", "text": "Disable", "count": 0}
       ]
@@ -383,12 +383,12 @@
         {"do": "file.expect", "path": ".opencode/agents/net-helper.md", "contains": "effect: ask"},
         {"do": "click", "on": "agents.permission", "label": "Permission for shell", "text": "Deny", "exact": true},
         {"do": "file.expect", "path": ".opencode/agents/net-helper.md", "contains": "effect: deny"},
-        {"do": "click", "on": "agents.row", "text": "build"},
+        {"do": "click", "on": "agents.row", "text": "Build"},
         {"do": "click", "on": "agents.row", "text": "net-helper"},
         {"do": "see", "on": "agents.permissionOn", "label": "Default permission for all tools", "text": "Ask", "exact": true},
         {"do": "see", "on": "agents.permissionOn", "label": "Permission for shell", "text": "Deny", "exact": true},
         {"do": "click", "on": "agents.permission", "label": "Permission for shell", "text": "Inherit", "exact": true},
-        {"do": "click", "on": "agents.row", "text": "build"},
+        {"do": "click", "on": "agents.row", "text": "Build"},
         {"do": "click", "on": "agents.row", "text": "net-helper"},
         {"do": "see", "on": "agents.permissionOn", "label": "Permission for shell", "text": "Inherit", "exact": true},
         {"do": "see", "on": "agents.permissionOn", "label": "Default permission for all tools", "text": "Ask", "exact": true}
@@ -411,14 +411,14 @@
         {"do": "click", "on": "agents.permission", "label": "Action for shell pattern", "text": "Deny", "exact": true},
         {"do": "file.expect", "path": ".opencode/agents/net-helper.md", "contains": "git push *"},
         {"do": "file.expect", "path": ".opencode/agents/net-helper.md", "contains": "effect: deny"},
-        {"do": "click", "on": "agents.row", "text": "build"},
+        {"do": "click", "on": "agents.row", "text": "Build"},
         {"do": "click", "on": "agents.row", "text": "net-helper"},
         {"do": "click", "on": "agents.permissionTool", "text": "Shell"},
         {"do": "see", "on": "agents.permissionOn", "label": "Action for shell pattern", "text": "Deny", "exact": true},
         {"do": "click", "on": "agents.removeRule"},
         {"do": "gone", "on": "agents.pattern", "key": "shell"},
         {"do": "file.expect", "path": ".opencode/agents/net-helper.md", "contains": "    effect: ask\n---"},
-        {"do": "click", "on": "agents.row", "text": "build"},
+        {"do": "click", "on": "agents.row", "text": "Build"},
         {"do": "click", "on": "agents.row", "text": "net-helper"},
         {"do": "click", "on": "agents.permissionTool", "text": "Shell"},
         {"do": "see", "on": "agents.pattern", "key": "shell", "count": 0},
@@ -441,7 +441,7 @@
         {"do": "see", "on": "agents.permissionOn", "label": "Permission for fixture_tool", "text": "Ask", "exact": true},
         {"do": "click", "on": "agents.permission", "label": "Permission for fixture_tool", "text": "Deny", "exact": true},
         {"do": "file.expect", "path": ".opencode/agents/net-helper.md", "contains": "effect: deny"},
-        {"do": "click", "on": "agents.row", "text": "build"},
+        {"do": "click", "on": "agents.row", "text": "Build"},
         {"do": "click", "on": "agents.row", "text": "net-helper"},
         {"do": "see", "on": "agents.permissionOn", "label": "Permission for fixture_tool", "text": "Deny", "exact": true}
       ]
@@ -479,18 +479,18 @@
         {"do": "open"},
         {"do": "click", "on": "sidebar.settings"},
         {"do": "click", "on": "dialog.button", "text": "Agents", "exact": true, "timeout": 60},
-        {"do": "see", "on": "agents.row", "text": "build"},
+        {"do": "see", "on": "agents.row", "text": "Build"},
         {"do": "click", "on": "agents.search"},
         {"do": "type", "text": "Reviews local changes"},
         {"do": "see", "on": "agents.row", "text": "net-helper"},
-        {"do": "gone", "on": "agents.row", "text": "build"},
+        {"do": "gone", "on": "agents.row", "text": "Build"},
         {"do": "click", "on": "agents.search", "clicks": 3},
         {"do": "type", "text": "zzzz-missing-agent-zzzz"},
         {"do": "see", "on": "agents.row", "count": 0},
         {"do": "see", "on": "dialog", "text": "Nothing matches"},
         {"do": "press", "key": "Escape"},
         {"do": "see", "on": "agents.row", "text": "net-helper"},
-        {"do": "see", "on": "agents.row", "text": "build"}
+        {"do": "see", "on": "agents.row", "text": "Build"}
       ]
     }]
   }]

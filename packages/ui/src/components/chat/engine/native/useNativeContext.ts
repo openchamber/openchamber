@@ -4,6 +4,8 @@ import { useShallow } from 'zustand/react/shallow';
 import { useDeviceInfo } from '@/lib/device';
 import { useI18n } from '@/lib/i18n';
 import { useUIStore } from '@/stores/useUIStore';
+import { useConfigStore } from '@/stores/useConfigStore';
+import { selectConfigAgentsForDirectory } from '@/stores/config/selectors';
 import type { IslandHub } from './islandHub';
 import type { NativeContext } from './types';
 import { useNativeToolRowsEnvironment } from './tools/useNativeToolRowsEnvironment';
@@ -20,6 +22,7 @@ export const useNativeContext = (hub: IslandHub, sessionId: string, directory: s
     const user = useNativeUserEnvironment(directory);
     const assistant = useNativeAssistantEnvironment(sessionId);
     const notices = useNoticeEnvironment();
+    const agents = useConfigStore((state) => selectConfigAgentsForDirectory(state, directory ?? null));
     const conversationOnlyRewind = useServerCapability(CONVERSATION_ONLY_REWIND_CAPABILITY, directory);
     const settings = useUIStore(useShallow((state) => ({
         showToolFileIcons: state.showToolFileIcons,
@@ -38,11 +41,12 @@ export const useNativeContext = (hub: IslandHub, sessionId: string, directory: s
         device,
         directory,
         sessionId,
+        agents,
         conversationOnlyRewind,
         settings,
         toolRows,
         user,
         assistant,
         notices,
-    }), [assistant, conversationOnlyRewind, device, directory, hub, i18n, notices, sessionId, settings, toolRows, user]);
+    }), [agents, assistant, conversationOnlyRewind, device, directory, hub, i18n, notices, sessionId, settings, toolRows, user]);
 };

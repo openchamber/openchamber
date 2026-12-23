@@ -33,7 +33,6 @@ export type SubagentRow = {
   done: boolean;
   finished: boolean;
   detached: boolean;
-  identity: string;
   agent: string | undefined;
   modelName: string | undefined;
   effort: string | null;
@@ -185,7 +184,6 @@ export const useSubagentRows = (sessionId: string | null, directory: string | nu
         done,
         finished,
         detached: !isSessionDirectoryAdmitted(resolveGlobalSessionDirectory(child), projects, worktrees),
-        identity: resolved.identity,
         agent: resolved.agent,
         modelName: resolved.modelName,
         effort: resolved.effort,

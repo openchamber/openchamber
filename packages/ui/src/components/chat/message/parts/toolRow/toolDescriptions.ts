@@ -1,7 +1,8 @@
 import { getToolMetadata } from '@/lib/toolHelpers';
-import type { ToolInput, ToolPart as ToolPartType, ToolState as ToolStateUnion } from '@/lib/opencode/model';
+import type { Agent, ToolInput, ToolPart as ToolPartType, ToolState as ToolStateUnion } from '@/lib/opencode/model';
 import { useI18n } from '@/lib/i18n';
-import { isShellTool, isTodoWriteTool, isOpenChamberTool, normalizeToolName, openChamberCallSummary, toolDescription, type ToolDescription } from '@/lib/opencode/tools';
+import { agentLabelById } from '@/lib/agentLabel';
+import { isShellTool, isSubagentTool, isTodoWriteTool, isOpenChamberTool, normalizeToolName, openChamberCallSummary, subagentAgent, subagentDescription, toolDescription, type ToolDescription } from '@/lib/opencode/tools';
 import { CANCEL_TOOL, cancelToolIds } from '@/lib/opencode/cancelTool';
 import { toolContentShellEnvelope } from '@/lib/opencode/toolContentShells';
 import { opencodeCallSucceeded, opencodeToolVerb } from '../opencodeToolResult';
@@ -56,7 +57,7 @@ export const toolDisplayName = (toolName: string, t: DescriptionTranslate): stri
     isTodoWriteTool(toolName) ? t('chat.workStatus.section.tasks') : getToolMetadata(toolName).displayName
 );
 
-export const getToolDescription = (part: ToolPartType, state: ToolStateUnion, currentDirectory: string, t: DescriptionTranslate, namespace?: string): string => {
+export const getToolDescription = (part: ToolPartType, state: ToolStateUnion, currentDirectory: string, t: DescriptionTranslate, agents: readonly Pick<Agent, 'name' | 'displayName' | 'native'>[], namespace?: string): string => {
     const stateWithData = state as ToolStateWithMetadata;
     if (isShellTool(part.tool)) {
         const command = stateWithData.input?.command;
@@ -64,6 +65,10 @@ export const getToolDescription = (part: ToolPartType, state: ToolStateUnion, cu
             const workdir = typeof stateWithData.input?.workdir === 'string' ? stateWithData.input.workdir : undefined;
             return formatShellCommandPreview(command, currentDirectory, workdir);
         }
+    }
+    if (isSubagentTool(part.tool) && !subagentDescription(stateWithData.input)) {
+        const agent = subagentAgent(stateWithData.input);
+        return agent ? agentLabelById(agents, agent, t) : '';
     }
     if (normalizeToolName(part.tool) === CANCEL_TOOL) {
         return cancelToolIds(stateWithData.input).join(', ');

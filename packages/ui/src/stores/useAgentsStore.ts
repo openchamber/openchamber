@@ -102,7 +102,7 @@ const buildAgentsSignature = (agents: Agent[]): string => {
     .map((agent) => {
       const extended = agent as AgentWithExtras;
       return [
-        agent.name,
+        `${agent.name}|${agent.displayName}`,
         extended.mode ?? '',
         formatModelSelection(
           agent.model
@@ -291,10 +291,10 @@ interface AgentDraft {
 }
 
 interface AgentsStore {
-
   selectedAgentName: string | null;
   agents: Agent[];
   agentsByDirectory: Record<string, Agent[]>;
+  knownAgentsByDirectory: Record<string, Agent[]>;
   isLoading: boolean;
   agentDraft: AgentDraft | null;
 
@@ -374,14 +374,20 @@ export const selectAgentsForDirectory = (
   return state.agentsByDirectory[cacheKey] ?? EMPTY_AGENTS;
 };
 
+export const selectKnownAgentsForDirectory = (state: Pick<AgentsStore, 'knownAgentsByDirectory'>, directory?: string | null): Agent[] =>
+  state.knownAgentsByDirectory[getAgentsCacheKey(resolveDirectory(directory))] ?? EMPTY_AGENTS;
+
+const mergeKnownAgents = (known: Agent[] = EMPTY_AGENTS, listed: Agent[]): Agent[] =>
+  [...listed, ...known.filter((agent) => !listed.some((entry) => entry.name === agent.name))];
+
 export const useAgentsStore = create<AgentsStore>()(
   devtools(
     persist(
       (set, get) => ({
-
         selectedAgentName: null,
         agents: [],
         agentsByDirectory: {},
+        knownAgentsByDirectory: {},
         disabledAgentsByDirectory: {},
         isLoading: false,
         agentDraft: null,
@@ -422,7 +428,7 @@ export const useAgentsStore = create<AgentsStore>()(
           agentsLoadInFlight.clear();
           agentsLoadGeneration.clear();
           opencodeClient.clearAgentListRequests();
-          set({ agents: [], agentsByDirectory: {}, isLoading: false });
+          set({ agents: [], agentsByDirectory: {}, knownAgentsByDirectory: {}, isLoading: false });
         },
 
         loadAgents: async (requestedDirectory?: string | null) => {
@@ -529,6 +535,7 @@ export const useAgentsStore = create<AgentsStore>()(
                   set((state) => {
                     const next: Partial<AgentsStore> = {
                       agentsByDirectory: { ...state.agentsByDirectory, [cacheKey]: agentsWithScope },
+                      knownAgentsByDirectory: { ...state.knownAgentsByDirectory, [cacheKey]: mergeKnownAgents(state.knownAgentsByDirectory[cacheKey], agentsWithScope) },
                       isLoading: false,
                     };
                     if (cacheKey === getAgentsCacheKey(getConfigDirectory())) next.agents = agentsWithScope;
@@ -736,7 +743,6 @@ export const useAgentsStore = create<AgentsStore>()(
           }
         },
 
-
         getAgentByName: (name: string, requestedDirectory?: string | null) => {
           return selectAgentsForDirectory(get(), requestedDirectory).find((agent) => agent.name === name);
         },
@@ -921,17 +927,8 @@ export async function reloadOpenCodeConfiguration(options?: {
   }
 }
 
-let unsubscribeAgentsConfigChanges: (() => void) | null = null;
-
-if (!unsubscribeAgentsConfigChanges) {
-  unsubscribeAgentsConfigChanges = subscribeToConfigChanges((event) => {
-    if (event.source === CONFIG_EVENT_SOURCE) {
-      return;
-    }
-
-    if (scopeMatches(event, "agents")) {
-      const { loadAgents } = useAgentsStore.getState();
-      void loadAgents();
-    }
-  });
-}
+subscribeToConfigChanges((event) => {
+  if (event.source !== CONFIG_EVENT_SOURCE && scopeMatches(event, "agents")) {
+    void useAgentsStore.getState().loadAgents();
+  }
+});

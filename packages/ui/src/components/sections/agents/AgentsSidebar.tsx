@@ -20,10 +20,11 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@/components/ui/context-menu';
 import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
-import { selectAgentsForDirectory, selectDisabledAgentsForDirectory, useAgentsStore, isAgentBuiltIn, isAgentHidden, isAgentManageable, type AgentScope, type AgentWithExtras } from '@/stores/useAgentsStore';
+import { selectAgentsForDirectory, selectDisabledAgentsForDirectory, selectKnownAgentsForDirectory, useAgentsStore, isAgentBuiltIn, isAgentHidden, isAgentManageable, type AgentScope, type AgentWithExtras } from '@/stores/useAgentsStore';
 import { isPrimaryMode } from '@/components/chat/mobileControlsUtils';
 import { useShallow } from 'zustand/react/shallow';
 import { cn } from '@/lib/utils';
+import { agentLabel } from '@/lib/agentLabel';
 import type { Agent } from '@/lib/opencode/model';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { SettingsSidebarNoMatches, SettingsSidebarSearch } from '@/components/sections/shared/SettingsSidebarSearch';
@@ -71,8 +72,18 @@ export const AgentsSidebar: React.FC<AgentsSidebarProps> = ({ onItemSelect }) =>
   const settingsDirectory = useSettingsDirectory();
   const agents = useAgentsStore((state) => selectAgentsForDirectory(state, settingsDirectory));
 
+  const knownAgents = useAgentsStore((state) => selectKnownAgentsForDirectory(state, settingsDirectory));
   const disabledAgents = useAgentsStore((state) => selectDisabledAgentsForDirectory(state, settingsDirectory));
   const [pendingToggleAgent, setPendingToggleAgent] = React.useState<string | null>(null);
+
+  const displayLabel = (name: string) => {
+    const known = [...agents, ...knownAgents].find((entry) => entry.name === name);
+    return known ? agentLabel(known, t) : name;
+  };
+  const deleteLabel = (name: string) => {
+    const label = displayLabel(name);
+    return label === name ? name : `${label} (${name})`;
+  };
 
   React.useEffect(() => {
     void loadAgents(settingsDirectory);
@@ -98,7 +109,7 @@ export const AgentsSidebar: React.FC<AgentsSidebarProps> = ({ onItemSelect }) =>
       setPendingToggleAgent(null);
     }
   };
-  const shownDisabledAgents = disabledAgents.filter((agent) => matchesRankQuery([agent.name, agent.description], query));
+  const shownDisabledAgents = disabledAgents.filter((agent) => matchesRankQuery([agent.name, displayLabel(agent.name), agent.description], query));
 
   const bgClass = 'bg-background';
 
@@ -142,7 +153,7 @@ export const AgentsSidebar: React.FC<AgentsSidebarProps> = ({ onItemSelect }) =>
       const result = await deleteAgent(confirmDeleteAgent.name, (confirmDeleteAgent as Agent & { scope?: AgentScope }).scope, settingsDirectory);
 
       if (result.ok) {
-        toast.success(t('settings.agents.sidebar.toast.agentDeleted', { name: confirmDeleteAgent.name }));
+        toast.success(t('settings.agents.sidebar.toast.agentDeleted', { name: displayLabel(confirmDeleteAgent.name) }));
         closeConfirmDeleteDialog();
       } else {
         toast.error(t('settings.agents.sidebar.toast.deleteFailed'));
@@ -262,7 +273,7 @@ export const AgentsSidebar: React.FC<AgentsSidebarProps> = ({ onItemSelect }) =>
 
   const disabledNames = new Set(disabledAgents.map((agent) => agent.name));
   const manageableAgents = agents.filter((agent) => isAgentManageable(agent) && !disabledNames.has(agent.name));
-  const shownAgents = manageableAgents.filter((agent) => matchesRankQuery([agent.name, agent.description], query));
+  const shownAgents = manageableAgents.filter((agent) => matchesRankQuery([agent.name, agentLabel(agent, t), agent.description], query));
   const builtInAgents = shownAgents.filter(isAgentBuiltIn);
   const customAgents = shownAgents.filter((agent) => !isAgentBuiltIn(agent));
 
@@ -406,7 +417,7 @@ export const AgentsSidebar: React.FC<AgentsSidebarProps> = ({ onItemSelect }) =>
             {shownDisabledAgents.map((agent) => (
               <div key={agent.name} className="flex items-center gap-2 rounded-md px-1.5 py-1">
                 <div className="min-w-0 flex-1">
-                  <div className="typography-ui-label truncate text-muted-foreground">{agent.name}</div>
+                  <div className="typography-ui-label truncate text-muted-foreground">{displayLabel(agent.name)}</div>
                   {agent.description ? (
                     <div className="typography-micro oc-truncate leading-tight text-muted-foreground">{agent.description}</div>
                   ) : null}
@@ -416,7 +427,7 @@ export const AgentsSidebar: React.FC<AgentsSidebarProps> = ({ onItemSelect }) =>
                   variant="outline"
                   disabled={pendingToggleAgent === agent.name}
                   onClick={() => void setAgentDisabled(agent.name, false)}
-                  aria-label={t('settings.agents.sidebar.actions.enableAria', { name: agent.name })}
+                  aria-label={t('settings.agents.sidebar.actions.enableAria', { name: displayLabel(agent.name) })}
                 >
                   {t('settings.agents.sidebar.actions.enable')}
                 </Button>
@@ -438,7 +449,7 @@ export const AgentsSidebar: React.FC<AgentsSidebarProps> = ({ onItemSelect }) =>
           <DialogHeader>
             <DialogTitle>{t('settings.agents.sidebar.dialog.deleteTitle')}</DialogTitle>
             <DialogDescription>
-              {t('settings.agents.sidebar.dialog.deleteDescription', { name: confirmDeleteAgent?.name ?? '' })}
+              {t('settings.agents.sidebar.dialog.deleteDescription', { name: confirmDeleteAgent ? deleteLabel(confirmDeleteAgent.name) : '' })}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -561,7 +572,7 @@ const AgentListItem: React.FC<AgentListItemProps> = ({
         >
           <div className="flex items-center gap-1.5">
             <span className="typography-ui-label font-normal truncate text-foreground">
-              {agent.name}
+              {agentLabel(agent, t)}
             </span>
             {getAgentModeIcon(agent.mode)}
             {(extAgent.scope || isAgentBuiltIn(agent)) && (

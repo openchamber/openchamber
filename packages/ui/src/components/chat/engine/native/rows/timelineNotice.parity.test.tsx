@@ -1,7 +1,7 @@
-import { afterAll, afterEach, expect, jest, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, expect, jest, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import React, { act } from 'react';
-import type { Message, Metadata, Session, SyntheticMessage } from '@/lib/opencode/model';
+import type { Agent, Message, Metadata, Session, SyntheticMessage } from '@/lib/opencode/model';
 import type { ChatMessageEntry } from '../../../lib/turns/types';
 import type { TimelineRowContextValue } from '../../../timeline/timelineRowContext';
 import type { RenderRow } from '../../../timeline/types';
@@ -15,6 +15,7 @@ const { useGuestsStore } = await import('@/lib/guests/store');
 const { projectTurnRecords } = await import('../../../lib/turns/projectTurnRecords');
 const { createLiveTailStore } = await import('../../../timeline/liveTailStore');
 const { projectSubagentHistory } = await import('@/lib/opencode/subagent-run');
+const { useConfigStore } = await import('@/stores/useConfigStore');
 const { useUIStore } = await import('@/stores/useUIStore');
 const { useSessionUIStore } = await import('@/sync/session-ui-store');
 const { useChildStoreManager } = await import('@/sync/directory-sync-hooks');
@@ -49,6 +50,7 @@ const user: ChatMessageEntry = {
 const subagent = synthetic('subagent', { source: 'subagent', childID: 'child', state: 'completed', agent: 'explore' });
 const called = synthetic('called', subagent.metadata);
 const jsonReport = synthetic('json-report', subagent.metadata, '{"toString":"result"}');
+const calledUnnamed = { ...synthetic('called-unnamed', subagent.metadata), description: undefined };
 const calledFailed = { ...synthetic('called-failed', { ...subagent.metadata, agent: 'reviewer', state: 'error' }), description: 'review' };
 const STUDIO = { kind: 'node', id: 'f0f00f5875a1', name: 'studio' };
 const studioMarks = parseNodeMarks([{ ...STUDIO, state: 'complete', reach: 'online' }]) ?? [];
@@ -57,7 +59,7 @@ projectSubagentHistory([{
     parts: [{ type: 'tool', tool: 'subagent', id: 'tool', callID: 'tool', sessionID, messageID: 'answer', state: {
         status: 'completed', input: {}, output: '', time: { start: time.created, end: time.completed }, metadata: { sessionID: 'child' },
     } }],
-}, { info: calledFailed, parts: [] }, { info: jsonReport, parts: [] }, { info: called, parts: [] }], () => time.created);
+}, { info: calledUnnamed, parts: [] }, { info: calledFailed, parts: [] }, { info: jsonReport, parts: [] }, { info: called, parts: [] }], () => time.created);
 
 const cases: [string, Message][] = [
     ['compaction', compaction],
@@ -94,8 +96,15 @@ let view: InstanceType<typeof RowView>;
 const settings = useUIStore.getState();
 const nodes = useNodesStore.getState();
 const guests = useGuestsStore.getState();
+const config = useConfigStore.getState();
+const agent = (name: string, displayName: string): Agent => ({
+    id: name, name, displayName, native: true, mode: 'subagent', hidden: false,
+    request: { settings: {}, headers: {}, body: {} }, permissions: [],
+});
 
+beforeEach(() => { useConfigStore.setState({ activeDirectoryKey: '/project', agents: [agent('explore', 'explore')] }); });
 afterEach(async () => {
+    useConfigStore.setState(config, true);
     view?.dispose();
     await harness?.dispose();
     useGuestsStore.setState(guests, true);
@@ -170,17 +179,22 @@ async function drawCalled(info: Message) {
         expect(line.element.querySelector('[title]')?.getAttribute('title')).toBe(label);
         expect(line.element.textContent?.startsWith(label)).toBe(true);
     };
+    const redraw = () => harness.commit(() => {
+        view.update(row, env, harness.context());
+        line.update(input, harness.context());
+    });
+    const rename = async (...agents: Agent[]) => {
+        await act(async () => useConfigStore.setState({ agents }));
+        await redraw();
+    };
     const update = async (title: string, enabled: boolean) => {
         await act(async () => useGuestsStore.setState({ guests: [{
             id: 'labels', name: 'Labels', icon: 'tools', enabled, capabilities: { requested: [], granted: [] },
             tools: [{ match: 'subagent', title, name: 'Fallback', subtitle: 'Extra detail' }],
         }] }));
-        await harness.commit(() => {
-            view.update(row, env, harness.context());
-            line.update(input, harness.context());
-        });
+        await redraw();
     };
-    return { line, check, update };
+    return { line, check, update, rename };
 }
 
 test('a called notice and its folded line follow tool title changes on the same turn', async () => {
@@ -213,6 +227,24 @@ test('a failed called notice and its folded line keep a task whose text is part 
         check('Subagent failed: reviewer · review');
         await update('{input.agent}: {input.description}', true);
         check('Subagent failed: reviewer: review');
+    } finally { line.dispose(); }
+});
+
+test('an extension title keeps the agent id while the default label follows a renamed agent', async () => {
+    const { line, check, update, rename } = await drawCalled(calledUnnamed);
+    try {
+        await rename(agent('explore', 'Track Scout'));
+        check('Subagent finished: Track Scout');
+        await update('Run by {input.agent}', true);
+        check('Subagent finished: Run by explore');
+        await rename(agent('explore', 'Pit Wall'));
+        check('Subagent finished: Run by explore');
+        await update('{input.description}', true);
+        check('Subagent finished: Pit Wall');
+        await rename(agent('explore', 'Race Engineer'));
+        check('Subagent finished: Race Engineer');
+        await rename(agent('build', 'Build'));
+        check('Subagent finished: explore');
     } finally { line.dispose(); }
 });
 
@@ -295,6 +327,31 @@ test('a subagent run reverts and forks from its row, with the actions each surfa
         await harness.commit(() => view.update(row, env, { ...context, notices: { ...notices, surface } }));
         expect(actions().map((button) => button.dataset.rowTooltip)).toEqual(tooltips.map((key) => context.i18n.t(key)));
     }
+});
+
+test('a subagent notice without a description names its agent, folded and expanded, and follows the catalog', async () => {
+    const row = firstRow({ ...subagent, description: undefined }, true);
+    useConfigStore.setState({ agents: [agent('explore', 'Track Scout')] });
+    await draw(row);
+    const headerRow = () => harness.native.querySelector<HTMLElement>('.group\\/tool');
+    expect(headerRow()?.textContent).toContain('Track Scout');
+    await harness.commit(() => harness.native.querySelector<HTMLElement>('.cursor-pointer .cursor-pointer')?.click());
+    expect(headerRow()?.textContent).toContain('Track Scout');
+    expect(harness.native.querySelector('[aria-hidden="false"]') === null).toBe(false);
+    await act(async () => useConfigStore.setState({ agents: [agent('explore', 'Pit Wall')] }));
+    await harness.commit(() => view.update(row, env, harness.context()));
+    expect(headerRow()?.textContent).toContain('Pit Wall');
+    await act(async () => useConfigStore.setState({ agents: [agent('build', 'Build')] }));
+    await harness.commit(() => view.update(row, env, harness.context()));
+    expect(headerRow()?.textContent).toContain('explore');
+});
+
+test('a subagent notice keeps its task description over the agent name', async () => {
+    useConfigStore.setState({ agents: [agent('explore', 'Track Scout')] });
+    await draw(firstRow(subagent, true));
+    const text = harness.native.querySelector('.group\\/tool')?.textContent;
+    expect(text).toContain('Background result');
+    expect(text).not.toContain('Track Scout');
 });
 
 for (const { label, status, output, truncated, shown, hidden } of [

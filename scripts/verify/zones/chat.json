@@ -1097,7 +1097,7 @@
             {"do": "session.send", "session": "s", "prompt": "Bump TypeScript to 5.7 and fix whatever breaks."},
             {"do": "open", "session": "s"},
             {"do": "see", "on": "chat.footer", "text": "Fixture stream, seeding speed"},
-            {"do": "see", "on": "chat.footer", "text": "build"}
+            {"do": "see", "on": "chat.footer", "text": "Build"}
           ]
         },
         {

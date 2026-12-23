@@ -20,7 +20,8 @@ turn projection and scroll-follow policy.
   machine's active `subagent` tool rule. The status comes first, then the title,
   then the task description unless the title already shows it. Matching text is
   not enough to drop the task: `review` stays beside the agent `reviewer`. An
-  empty title keeps the default label.
+  empty title keeps the default label: the task, or without one the agent's
+  display name. A template's `{input.agent}` still prints the agent id.
   The report keeps its own status icon and answer even if the rule supplies a
   custom tool body.
 - Quote highlights use the CSS Custom Highlight API without modifying rendered

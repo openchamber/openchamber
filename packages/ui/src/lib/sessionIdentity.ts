@@ -15,7 +15,6 @@ type ResolvedSessionIdentity = {
   agent: string | undefined;
   modelName: string | undefined;
   effort: string | null;
-  identity: string;
 };
 
 export const readLastAssistantIdentity = (
@@ -63,6 +62,5 @@ export const resolveSessionIdentity = ({
   const effort = modelName && (hasLevels || (showUncatalogedEffort && !catalogModel && Boolean(explicitVariant)))
     ? shownEffortLabel(rawVariant)
     : null;
-  const identity = [agent, [modelName, effort].filter(Boolean).join(' / ')].filter(Boolean).join(' · ');
-  return { agent, modelName, effort, identity };
+  return { agent, modelName, effort };
 };
