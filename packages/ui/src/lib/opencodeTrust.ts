@@ -27,7 +27,7 @@ const refusalSchema = z.object({ code: z.literal(OPENCODE_TRUST_REQUIRED), direc
 export type OpenCodeTrustItem = z.infer<typeof itemSchema>;
 type OpenCodeTrustAssessment = z.infer<typeof assessmentSchema>;
 
-export type OpenCodeTrustChoice = 'trust' | 'skip';
+export type OpenCodeTrustChoice = 'trust' | 'skip' | 'cancel';
 type OpenCodeTrustOutcome = 'saved' | 'failed' | 'changed' | 'skipped';
 
 type PendingOpenCodeTrustRequest = {
@@ -63,7 +63,7 @@ export const settleOpenCodeTrust = (choice: OpenCodeTrustChoice): Promise<OpenCo
 
 subscribeRuntimeEndpointWillChange(() => {
   runtimeGeneration += 1;
-  void pendingRequest?.settle('skip');
+  void pendingRequest?.settle('cancel');
   inFlight.clear();
   declined.clear();
   paused.clear();
@@ -138,9 +138,9 @@ const askForTrust = (requestedDirectory: string, assessment: OpenCodeTrustAssess
       directory: current.directory,
       items: current.items,
       settle: async (choice) => {
-        if (choice === 'skip') {
+        if (choice !== 'trust') {
           declined.add(`${current.directory}\n${current.fingerprint}`);
-          if (!activation) pauseFolder(current.directory, spellings);
+          if (choice === 'skip' && !activation) pauseFolder(current.directory, spellings);
           pendingRequest = null;
           emitChange();
           resolve(false);
@@ -150,6 +150,7 @@ const askForTrust = (requestedDirectory: string, assessment: OpenCodeTrustAssess
         try {
           answer = await recordTrust(requestedDirectory, current, activation);
         } catch (error) {
+          if (generation !== runtimeGeneration) return 'skipped';
           console.warn('[opencode-trust] Failed to save the answer:', error);
           return 'failed';
         }

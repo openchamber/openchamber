@@ -33,22 +33,25 @@ const itemKey = (item: OpenCodeTrustItem): string => `${item.kind}-${item.source
  * App-level dialog shown when OpenCode is about to open a folder whose
  * configuration the user has to trust: what it runs (plugins, MCP servers,
  * language servers, formatters, a custom shell), the values it reads from
- * the machine and the permissions it allows. It lists exactly that. Closing
- * it without choosing keeps the folder closed this time.
+ * the machine and the permissions it allows. It lists exactly that. Escape
+ * and the close button cancel the request without pausing the folder; a click
+ * outside does nothing.
  */
 export const OpenCodeTrustDialog = () => {
   const { t } = useI18n();
   const request = React.useSyncExternalStore(subscribeOpenCodeTrust, getOpenCodeTrustSnapshot, getOpenCodeTrustSnapshot);
-  const [saving, setSaving] = React.useState(false);
+  const [savingRequest, setSavingRequest] = React.useState<typeof request>(null);
+  const saving = request !== null && savingRequest === request;
 
   const settle = React.useCallback(async (choice: OpenCodeTrustChoice) => {
-    setSaving(true);
+    const answered = getOpenCodeTrustSnapshot();
+    setSavingRequest(answered);
     try {
       if (await settleOpenCodeTrust(choice) === 'failed') {
         toast.error(t('projects.opencodeTrust.saveFailed'));
       }
     } finally {
-      setSaving(false);
+      setSavingRequest((current) => current === answered ? null : current);
     }
   }, [t]);
 
@@ -85,8 +88,9 @@ export const OpenCodeTrustDialog = () => {
   return (
     <Dialog
       open={Boolean(request)}
+      disablePointerDismissal
       onOpenChange={(open: boolean) => {
-        if (!open && !saving) void settle('skip');
+        if (!open && !saving) void settle('cancel');
       }}
     >
       <DialogContent layerClassName="z-[70]" backdropProps={{ className: 'z-[70]' }}>

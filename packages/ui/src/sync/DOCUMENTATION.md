@@ -741,7 +741,10 @@ The folder first goes through the existing OpenCode fingerprint trust check.
 Empty configurations and previously trusted fingerprints register without a
 prompt. Other configurations show `OpenCodeTrustDialog` immediately. Declining
 keeps the folder unregistered and suppresses repeated background prompts for
-that fingerprint. A deliberate open can ask again. Failed checks and
+that fingerprint. A deliberate open can ask again. Escape and the close button
+cancel the same way but never mark the folder as paused; background prompts stay
+suppressed because catalog loads retry a refused read and would reopen the
+dialog at once. A click outside the dialog leaves it open. Failed checks and
 registrations after a move preserve the raw session and retry at 1, 2 and 4
 seconds. Declines do not retry. Disposal, a vanished destination or a runtime
 switch invalidates retries. A failed trust read stays distinct from a user's
