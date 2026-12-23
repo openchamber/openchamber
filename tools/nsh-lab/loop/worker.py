@@ -127,7 +127,9 @@ class Place:
 
     def env(self):
         # The folders at MOUNT exist in every tip, so the names alone are enough here.
-        return {**build.environment(MOUNT, make=False), "LOOP_REPO": str(REPO), "LOOP_WORK": str(self.folder), "OPENCODE_BINARY": str(TOOLS / "opencode")}
+        # Checkouts from before SHOTS_BUNDLED_OPENCODE run the stock OPENCODE_BINARY.
+        return {**build.environment(MOUNT, make=False), "LOOP_REPO": str(REPO), "LOOP_WORK": str(self.folder), "OPENCODE_BINARY": str(TOOLS / "opencode"),
+                "SHOTS_BUNDLED_OPENCODE": str(REPO / "packages/web/build/opencode-server")}
 
     def run(self, command, cwd=REPO, **how):
         """One command in the checkout, under the limit all agent builds share."""
@@ -370,7 +372,20 @@ def start_pages(place):
          *place.inside("node", str(KIT / "pages.mjs"), json.dumps({"ports": ports, "sites": {
              "nsh": str(place.folder / "site"), "tip": str(tip_site), "before": str(WORK / (place.read().get("reference") or "_unused") / "site")
          }, "out": str(place.folder / "stand.json")})))
-    wait_for((place.folder / "stand.json").exists, "The pages", 120, log)
+
+    def ready():
+        if (place.folder / "stand.json").exists():
+            return True
+        if subprocess.run(["systemctl", "--user", "is-active", "--quiet", f"{place.unit}-pages.service"], env=user_env(), check=False).returncode:
+            sys.exit(f"The pages stopped while starting\n{log.read_text()[-3000:] if log.exists() else ''}")
+        return False
+
+    try:
+        # shots.mjs gives its fixture, server and OpenCode 225 s together.
+        wait_for(ready, "The pages", 240, log)
+    except SystemExit:
+        stop_unit(f"{place.unit}-pages")
+        raise
     print(f"Server and pages started in {time.time() - started:.0f}s", file=sys.stderr, flush=True)
 
 
@@ -445,7 +460,7 @@ def reuse(git, commit, stage):
         return
     last = current_tip()
     made = ["packages/web/dist", "packages/web/build", "packages/web/server/built-in-extensions", "packages/account-core/dist"]
-    parts = ["packages/ui", "packages/web", "packages/sdk", "packages/account-core", "packages/extensions", "bun.lock"]
+    parts = ["packages/ui", "packages/web", "packages/sdk", "packages/account-core", "packages/extensions", "bun.lock", "bun-patches"]
     same = subprocess.run([*git, "diff", "--quiet", last, commit, "--", *parts], check=False).returncode == 0
     for folder in (made if same else []) + ["tmp/ui-shots/seed"]:
         if (TIPS / last / "files/repo" / folder).exists() and not (stage / "files/repo" / folder).exists():
@@ -487,7 +502,7 @@ def seal(commit):
                 units = stage / "files/repo/packages/nsh/units"
                 units.mkdir(parents=True, exist_ok=True)
                 subprocess.run(["cp", "-r", "--update=none", f"{ROOT}/layouts/.", str(units)], check=True)
-            print(f"React {place.quiet('react', '[ -f packages/web/dist/index.html ] || bun run --cwd packages/web build'):.0f}s", flush=True)
+            print(f"React {place.quiet('react', '[ -f packages/web/dist/index.html ] && [ -f packages/web/build/opencode-server/serve.mjs ] || bun run --cwd packages/web build'):.0f}s", flush=True)
             print(f"Sessions {place.quiet('sessions', f'node {KIT}/pages.mjs seed || node {KIT}/pages.mjs seed'):.0f}s", flush=True)
             print(f"Types {place.quiet('types', 'cd packages/nsh && ../../node_modules/.bin/tsc --noEmit --incremental --tsBuildInfoFile .nsh/loop.tsbuildinfo -p tsconfig.json || true'):.0f}s", flush=True)
             tree = subprocess.run([*git, "rev-parse", f"{commit}^{{tree}}"], stdout=subprocess.PIPE, check=True).stdout.decode().strip()

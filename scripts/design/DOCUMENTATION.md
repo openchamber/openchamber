@@ -31,13 +31,22 @@ scratch project's files. The page's fixed clock and the wait for a still page ar
 - Shots drive the UI as a user does: pointer, keyboard shortcuts and URL
   routes, through attributes the app already has.
 
+## OpenCode
+
+By default the server runs the `opencode` that `OPENCODE_BINARY` or `PATH` names.
+`SHOTS_BUNDLED_OPENCODE=packages/web/build/opencode-server` runs the server the
+app ships instead, configured as the app configures it. The run stops when a file
+of it is missing or the server picked another OpenCode. Seeding, `--hold-only`
+and the shots start only after `/health` reports OpenCode ready, within 90 s.
+
 ## Decisions
 
 ### Why the seed is cached and the times are stamped on every run
 
 Seeding replays fifteen sessions through OpenCode, which takes about a minute,
 so the resulting state is copied to `seed/` and restored on later runs; its key
-covers the conversations, the project files, the fixture and the server setup.
+covers the conversations, the project files, the fixture and the server setup,
+and the manifest of the bundled OpenCode when that one runs.
 Seeding runs at fixture speed, so every session would read "now" and every turn
 "0s". After each restore the run rewrites the timestamps in OpenCode's database
 relative to a fixed moment, which keeps relative ages and turn durations the

@@ -74,6 +74,11 @@ const GIT_ENV = {
 // is the same on every run); the fixture provider answers for all of them.
 const SEED_MODEL = "anthropic/claude-sonnet-5-5"
 const SERVER_ENV = { OPENCODE_DISABLE_MODELS_FETCH: "1" }
+// A folder with the OpenCode server the app ships, to run instead of a CLI.
+const BUNDLED_OPENCODE = process.env.SHOTS_BUNDLED_OPENCODE ? resolve(process.env.SHOTS_BUNDLED_OPENCODE) : null
+const OPENCODE = BUNDLED_OPENCODE
+  ? { opencodeBinary: null, env: { ...SERVER_ENV, OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR: BUNDLED_OPENCODE } }
+  : { env: SERVER_ENV }
 const projectConfig = (fixturePort) => {
   const provider = { npm: "@ai-sdk/openai-compatible", options: { baseURL: `http://127.0.0.1:${fixturePort}/v1`, apiKey: "unused" } }
   return {
@@ -170,6 +175,7 @@ const seedKey = () => {
   for (const file of ["scripts/perf/fixture-provider.mjs", "scripts/perf/isolated-server.mjs"]) {
     hash.update(readFileSync(join(REPO_ROOT, file)))
   }
+  if (BUNDLED_OPENCODE) hash.update(readFileSync(join(BUNDLED_OPENCODE, "assets/manifest.json")))
   return hash.digest("hex").slice(0, 16)
 }
 
@@ -293,7 +299,22 @@ const startStack = async () => {
   return { fixturePort, serverPort }
 }
 
+/** The page answers before OpenCode does, or without it. Chats, seeding and shots need both. */
+const openCodeReady = async (server, logFile) => {
+  let health
+  for (const end = Date.now() + 90_000; Date.now() < end; await wait(200)) {
+    health = await fetch(`${server.url}/health`, { signal: AbortSignal.timeout(5000) }).then((response) => response.json(), () => null)
+    if (health?.isOpenCodeReady) {
+      // The server takes an installed OpenCode when its Node cannot run the bundled one.
+      if (BUNDLED_OPENCODE && health.opencodeBinarySource !== "bundled") throw new Error(`The server runs ${health.opencodeBinaryResolved ?? "another OpenCode"} (${health.opencodeBinarySource}) instead of ${BUNDLED_OPENCODE}. Node ${process.version} may be too old for it; see ${logFile}.`)
+      return
+    }
+  }
+  throw new Error(`OpenCode did not start in 90 s: ${health?.lastOpenCodeError ?? "no error reported"}\n${logFile}:\n${readFileSync(logFile, "utf8").slice(-2000)}`)
+}
+
 const startServer = async (ports) => {
+  const logFile = join(ROOT, "server.log")
   const server = await startIsolatedServer({
     repo: REPO_ROOT,
     dist: DIST,
@@ -301,10 +322,11 @@ const startServer = async (ports) => {
     project: PROJECT,
     port: ports.serverPort,
     fixturePort: ports.fixturePort,
-    logFile: join(ROOT, "server.log"),
-    env: SERVER_ENV,
+    logFile,
+    ...OPENCODE,
   })
   cleanups.push(() => server.stop())
+  await openCodeReady(server, logFile)
   return server
 }
 
@@ -867,6 +889,10 @@ const main = async () => {
   const startedAt = Date.now()
   const shots = selectShots(options.only)
   const firstRun = shots.every((shot) => shot.firstRun)
+  // The server would go on without OpenCode, or with whichever one is installed.
+  for (const file of BUNDLED_OPENCODE ? ["serve.mjs", "assets/manifest.json"] : []) {
+    if (!existsSync(join(BUNDLED_OPENCODE, file))) throw new Error(`No OpenCode server: ${join(BUNDLED_OPENCODE, file)} is missing; run bun run --cwd packages/web build.`)
+  }
   const ports = await startStack()
   const now = fixedNow()
   let seed = { key: null, ids: {} }
@@ -882,7 +908,7 @@ const main = async () => {
       port: ports.serverPort,
       fixturePort: ports.fixturePort,
       logFile: join(ROOT, "server-first-run.log"),
-      env: SERVER_ENV,
+      ...OPENCODE,
     })
     cleanups.push(() => server.stop())
     log(`first-run server ${server.url} on an empty state`)

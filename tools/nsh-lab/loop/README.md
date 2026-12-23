@@ -28,7 +28,7 @@ The gate also counts lint findings per file, and comments in code are one. Run t
 
 ## Scenarios
 
-A scenario plays once in each app. Before each the server goes back to the same chats and files (4 s), so a scenario may change and delete things. Then `pair` prints `same` or `DIFF` for every fact it notes. Exit code 1 means something differs. `--sides react,nsh,tip` adds the branch tip without your edits, `--only NAME` picks one scenario. Pictures come to this Mac; the last line says where.
+A scenario plays once in each app. Before each the server goes back to the same chats and files (about 6 s), so a scenario may change and delete things. Then `pair` prints `same` or `DIFF` for every fact it notes. Exit code 1 means something differs. `--sides react,nsh,tip` adds the branch tip without your edits, `--only NAME` picks one scenario. Pictures come to this Mac; the last line says where.
 
 ```js
 export const scenarios = [{ name: "rename", run: async (side, { note, shot, motion, net, wait }) => {
@@ -44,6 +44,8 @@ export const scenarios = [{ name: "rename", run: async (side, { note, shot, moti
 `side` has `click`, `hover`, `type`, `press`, `paste`, `wait`, `waitText`, `find`, `texts`, `controls` and `evaluate`. They find things by what a person sees, `{ text }`, `{ contains }`, `{ label }`, `{ role }` or `{ sel }`, through shadow roots, so one scenario fits both apps. `click` also takes `{ x, y }` and `{ modifiers: ["shift"] }`. `net.log()` lists the requests.
 
 Each side has a real local server and Git project under `state.project`. Use `node:fs` in the scenario for file assertions. `state.server` is the direct server port, `state[kind]` goes through the fault proxy. `setup({ net, state, sessions })` runs before navigation. `await net.unanswered()` keeps the successful idle record but withholds the assistant messages from the last turn. `net.clear()` makes the reply available on the next read. `net.cut()` closes the streams and returns `{ count }`; pass seconds to hold the connection offline. See [recovery.mjs](scenarios/recovery.mjs).
+
+Every side runs on the OpenCode server the app ships, configured as the app configures it, so our own routes such as `/revert/conversation-only` answer. It is `packages/web/build/opencode-server` of the sealed tip. The seal builds it when `packages/web`, `ui`, `sdk`, `account-core`, `extensions`, `bun.lock` or `bun-patches` changed and otherwise keeps the last tip's. Your own edit to our OpenCode patches shows after `loop sh 'cd packages/web && bun scripts/prepare-opencode-server.mjs'`. A checkout from before this change runs the stock OpenCode until `loop update`. An open `loop show` page keeps the server it started with; `pair` starts a new one. The landing's smoke runs on its own older fixture server.
 
 `pair` stops its server when finished. The [receipt](../DOCUMENTATION.md#landing-and-paired-evidence) points to a temporary Mac directory containing the scenario and its sibling `.mjs` files. Replay needs that directory. A new pair on the same tree replaces the receipt, even clearing it on an incomplete run. Preserve evidence needed for handoff separately. Make a fresh comparison after `update`.
 
