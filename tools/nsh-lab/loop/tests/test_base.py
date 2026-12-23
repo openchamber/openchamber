@@ -9,6 +9,40 @@ from baseline import borrow
 from test_replay import loop
 
 
+class FindingsTests(unittest.TestCase):
+    def test_only_what_failed_is_shown(self):
+        test_ownkit.OwnKit.setUp(self)
+        found = test_ownkit.worker(self.root / "kit").findings("""▶ type-check
+no type errors
+▶ lint
+ui lint:   ! rule(old): an old warning
+ui lint:   1 | its code
+ui lint:   x rule(new): an error
+ui lint:   2 | broken
+ui lint:   ! rule(old): another warning
+▶ ratchet
+  no-comments: 2 → 3 (grew in a.ts)
+▶ file size
+  No file over the limit grew.
+✗ Failed: lint, ratchet
+""")
+        self.assertEqual(found, ["ui lint:   x rule(new): an error", "ui lint:   2 | broken", "▶ ratchet", "  no-comments: 2 → 3 (grew in a.ts)", "✗ Failed: lint, ratchet"])
+
+
+    def test_a_lint_failure_without_a_cross_is_shown_in_its_own_words(self):
+        test_ownkit.OwnKit.setUp(self)
+        found = test_ownkit.worker(self.root / "kit").findings("""▶ lint
+web lint:   ! rule(old): an old warning
+web lint:   1 | its code
+web lint: server/a.js: server and CLI code is TypeScript
+▶ file size
+  No file over the limit grew.
+✗ Failed: lint
+""")
+        self.assertIn("web lint: server/a.js: server and CLI code is TypeScript", found)
+        self.assertNotIn("web lint:   1 | its code", found)
+
+
 class BaseTests(unittest.TestCase):
     """A place on an older tip than the newest."""
 

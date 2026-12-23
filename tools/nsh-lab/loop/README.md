@@ -8,6 +8,7 @@ Run `~/.openchamber-nsh/loop` in a [landing copy](../START.md). It sends the cha
 | `loop bundle` | update the page files without starting a server | 30 simultaneous string edits: 1.90 s median on BB at `28a0b2fa1` |
 | `loop test FILE...` | these test files have no failure that the base lacks | 5 s for logic, 38 s for a file that opens the whole chat |
 | `loop types` | the app type-checks | 3 s |
+| `loop gate` | the landing queue would take this change by itself: types, lint, new comments, file sizes | 23 s at load 13 |
 | `loop pair SCENARIO` | React and NSH do the same, and move the same | 16 s for a look, 60 s for six recorded movements |
 | `loop recapture UNIT...` | what React measures for these units now, stored for the tests | 45 s for one unit in light and dark, about 10 s for each further one |
 | `loop view` | forwards the worker ports until Ctrl+C; open the printed local URLs yourself after `show` | |
@@ -27,11 +28,11 @@ The worker compiles Rust, NSH engine patches and opencode-kit changes in separat
 
 `loop test` (or `loop test --affected`) selects tests from paths changed since the sealed tip, including deletions. `loop test --all` runs the full NSH suite. These options require a copy with the test runner. Name `packages/ui` test files explicitly.
 
-The gate also counts lint findings per file, and comments in code are one. Run the same rules before you land: `loop sh 'bun x oxlint -c oxlint.anti-slop.config.ts FILE...'`.
+`loop gate` makes the checks that `land submit` makes before your change enters the queue: `types` and `check:changed --fast` against the tip of your place. Comments in code count as findings. Run it before the last pair, because every fix changes the tree and needs a new one. A tree that passed is not checked again.
 
 ### Waiting for memory
 
-Everything on BB shares 34 GiB. A command that needs much of it starts only when what it usually takes still fits: 6 GiB for `types` after an edit in `packages/ui`, 3 for other `types` and for compiling Rust, 2 for a pair, a bundle, a recapture or the start of a test run, 1 for the pages of `show`. It keeps that much until it ends, and 7 GiB more stay free for short peaks. Commands go in the order they came, each with one turn for all its steps, and the pair of a landing first. Meanwhile yours prints every 30 s which number it has and what it waits for, and starts by itself. Test files also have [a pool](tests/README.md). `loop sh` and `loop inspect` don't wait, so prefer the named commands for heavy work.
+Everything on BB shares 34 GiB. A command that needs much of it starts only when what it usually takes still fits: 6 GiB for `types` after an edit in `packages/ui`, 4 for `gate`, 3 for other `types` and for compiling Rust, 2 for a pair, a bundle, a recapture or the start of a test run, 1 for the pages of `show`. It keeps that much until it ends, and 7 GiB more stay free for short peaks. Commands go in the order they came, each with one turn for all its steps, and the pair of a landing first. Meanwhile yours prints every 30 s which number it has and what it waits for, and starts by itself. Test files also have [a pool](tests/README.md). `loop sh` and `loop inspect` don't wait, so prefer the named commands for heavy work.
 
 If the memory runs out all the same, the command prints `KILLED FOR MEMORY` and ends with 3. That is no failure and no `DIFF`, and a pair gives no receipt. Run it again. A landing whose pair is killed twice goes back into the queue as a fault of the worker.
 
@@ -39,7 +40,7 @@ A pair ends with 13 when its page does not build. It ends with 12 when the serve
 
 ## Change the loop itself
 
-Only for developing the loop. Ordinary commands run the installed kit, which each landing replaces. To try an edit of `tools/nsh-lab/loop` before it lands, put `--own-kit` before `show`, `bundle`, `test`, `types`, `pair`, `view`, `sh`, `inspect` or `recapture --check`:
+Only for developing the loop. Ordinary commands run the installed kit, which each landing replaces. To try an edit of `tools/nsh-lab/loop` before it lands, put `--own-kit` before `show`, `bundle`, `test`, `types`, `gate`, `pair`, `view`, `sh`, `inspect` or `recapture --check`:
 
 ```sh
 loop --own-kit pair tools/nsh-lab/loop/scenarios/tool-row.mjs

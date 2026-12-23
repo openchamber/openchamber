@@ -56,7 +56,8 @@ CARGO_LOCKS = (".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock")
 OWN_KIT_IDLE = 3 * 3600
 # Only on the second machine: the tips that the build server keeps there, without what Cargo compiled.
 MIRRORED = ROOT / "mirrored.json"
-OWN_KIT_VERBS = ("start", "show", "bundle", "test", "types", "pair", "ports", "sh", "recapture", "inspect", "close", "pictures", "recaptured")
+OWN_KIT_VERBS = ("start", "show", "bundle", "test", "types", "gate", "pair", "ports", "sh", "recapture", "inspect", "close", "pictures", "recaptured")
+FOUND = 10  # `gate` found something in the change. Every other failure ends with another code, most with 1, and blames nobody.
 ARCHIVE = "packages/nsh/tools/test-layouts/react.jsonl.xz"
 TIP_TEST = "tests/chat/list-scroll-anchor.test.tsx"
 
@@ -570,7 +571,7 @@ def room(place):
 
 # GiB a command usually takes at most, measured on BB. Of 92 pairs 79 stayed under 1.7 with their server; one check of all of
 # packages/ui always takes 6. A test run starts with 2 and then takes places in the pool.
-NEEDS = dict(pair=2, recapture=2, rust=3, bundle=2, types=3, types_ui=6, test=2, pages=1)
+NEEDS = dict(pair=2, recapture=2, rust=3, bundle=2, types=3, types_ui=6, gate=4, test=2, pages=1)
 # Kept free for the few that take more for a moment: a pair up to 5, a Rust build or a big test run up to 6. Their peaks are
 # short and rarely meet, so all share this. With the peak kept for each one, half of the memory lay idle and 28 commands waited.
 SPARE = 7
@@ -979,6 +980,60 @@ def types(place):
         return code
     print(f"{'FAILED' if code else 'ok'} types {time.time() - started:.1f}s", flush=True)
     return int(bool(code))
+
+
+def findings(report):
+    """What failed in the output of `check:changed`, without the thousand warnings that were there before."""
+    lines = report.splitlines()
+    failed = next((line for line in reversed(lines) if line.startswith("✗ Failed: ")), "")
+    if not failed:
+        return lines[-40:]
+    shown, section, left, rest = [], "", 0, []
+    for line in lines:
+        if line.startswith("▶ "):
+            section, left = line[2:], 0
+        named = section and section in failed
+        if section.endswith("lint"):  # Also `UI lint`, a part of it.
+            # A warning starts with an exclamation mark, an error with a cross. Its code follows.
+            if mark := re.search(r"(?:^|: ) *([×x!⚠]) ", line):
+                left = 0 if mark[1] in "!⚠" else 14
+                rest = [] if left else rest
+            if left:
+                shown.append(line)
+                left -= 1
+            elif named and line.strip() and not re.search(r": *(?:[0-9]+ \||[|:`,!]|help:|note:)", line):
+                rest = [*rest[-24:], line]
+        elif named and line.strip():
+            shown.append(line)
+    # Lint also has checks of ours, which name what is wrong in words of their own.
+    return [*(shown if any(re.search(r"(?:^|: ) *[×x] ", line) for line in shown) or "lint" not in failed else [*rest, *shown])[-80:], failed]
+
+
+def gate(place):
+    """What the landing queue would refuse this change for by itself: its types, and the findings, comments and file sizes it
+    adds. The checkout has no Git, so the checks get a folder of their own that borrows the landing's objects."""
+    wrong = types(place)
+    if wrong == KILLED:
+        return wrong
+    tip, borrowed, log = place.read()["tip"], place.folder / "gate.git", place.folder / "logs/gate.log"
+    log.parent.mkdir(exist_ok=True)
+    wait_for_memory("gate", place)
+    started = time.time()
+    with log.open("wb") as output:
+        code = place.run(f"""rm -rf {borrowed} && export GIT_DIR={borrowed} GIT_WORK_TREE={REPO} && git init -q &&
+            echo {LAND}/repo/.git/objects > {borrowed}/objects/info/alternates && git update-ref HEAD {tip} && git read-tree {tip} &&
+            bun run check:changed -- --fast --base {tip}""", stdout=output, stderr=output)
+    shutil.rmtree(borrowed, ignore_errors=True)
+    if code == KILLED:
+        return code
+    if code:
+        report = log.read_text(errors="replace")
+        print("\n".join(findings(report)), flush=True)
+        if "✗ Failed: " not in report:
+            print("check:changed broke off, which says nothing about the change", flush=True)
+            return FOUND if wrong else 1
+    print(f"{'FAILED' if code else 'ok'} check:changed {time.time() - started:.1f}s", flush=True)
+    return FOUND if wrong or code else 0
 
 
 def recapture(place, arguments):
@@ -1392,7 +1447,7 @@ def command(place, verb, rest):
         place.save(shown=None, shell=True)
         return place.run(rest[0])
     return {"test": lambda: test(place, rest), "types": lambda: types(place), "pair": lambda: pair(place, rest),
-            "recapture": lambda: recapture(place, rest)}[verb]()
+            "recapture": lambda: recapture(place, rest), "gate": lambda: gate(place)}[verb]()
 
 
 def main():
@@ -1496,8 +1551,8 @@ def main():
             return 0
         with build.locked(ROOT / "publish.lock", fcntl.LOCK_SH):
             place = open_place(name, rest[0] if verb == "start" and rest else None)
-        if verb in ("pair", "reference") and place.read().get("shell") and not place.own_kit:
-            print("Preserving shell work. Comparing in a separate place.", file=sys.stderr)
+        if verb in ("pair", "reference", "gate") and place.read().get("shell") and not place.own_kit:
+            print("Preserving shell work. Working in a separate place.", file=sys.stderr)
             return 94
         if verb == "start":
             print(json.dumps({"tree": place.read()["tree"], "tip": place.read()["tip"]}))

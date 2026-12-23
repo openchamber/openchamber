@@ -619,6 +619,9 @@ def submit(args):
             log.write(f"{time.time()}\t{tree}\t{json.dumps(proof)}\t{json.dumps(args.accept_diff)}\n")
     merged = merged_main(args, base)
     rebase(base, change, git("rev-parse", TIP))
+    if args.proof and not merged:
+        copy = Path(args.copy or ".").resolve()
+        alone(git("rev-parse", "--show-toplevel", cwd=copy), git("rev-parse", f"{change}^{{tree}}"))
     ticket = Ticket.create(base, change, merged, args)
     try:
         gave_up, said = [], None
@@ -642,6 +645,17 @@ def submit(args):
         screenshot(result["build"], Path(tempfile.gettempdir()) / f"nsh-land-{result['build'][:10]}.png")
     if not args.check and not args.delta:
         refresh(Path(args.copy or ".").resolve(), change, result["commit"])
+
+
+def alone(copy, tree):
+    """Everything that judges this change by itself, before it can cost others a round."""
+    client = git("show", f"{SOURCE}:tools/nsh-lab/loop/loop")
+    print("Checking your change by itself: types, lint, comments, file sizes")
+    code = subprocess.run([sys.executable, "-c", client, "gate", tree], cwd=copy, stdin=subprocess.DEVNULL).returncode
+    if code == 10:
+        raise Refused("Your change does not pass its own checks, so it did not enter the queue. Fix what is named above and run `pair` again.")
+    if code:
+        print("These checks did not finish, which says nothing about your change. The round makes them.")
 
 
 def refresh(copy, change, commit):

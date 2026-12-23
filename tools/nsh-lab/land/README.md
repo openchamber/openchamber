@@ -4,7 +4,7 @@
 
 ## What one round does
 
-`submit` requires a completed React and NSH comparison of the author's tree. It puts a ticket in `queue/` and waits for its answer. Whoever gets the lock first starts a round as a separate process (`land lead`), so stopping an author's command never stops a round that others wait for. One round:
+`submit` requires a completed React and NSH comparison of the author's tree. Then `loop gate` checks the change by itself in the author's place: types and `check:changed --fast` against its own base. A finding refuses it before it can cost others a round. If the checks break down, the change goes on and the round makes them. The round makes them in any case, because two changes can pass alone and exceed a limit together. It puts a ticket in `queue/` and waits for its answer. Whoever gets the lock first starts a round as a separate process (`land lead`), so stopping an author's command never stops a round that others wait for. One round:
 
 1. Fetches the branch and takes the first waiting changes, at most eight. Each is merged onto the one before it (three-way, from the commit its author started on) and becomes its own commit with its author's message. A change that conflicts with the branch is refused and the files are named. One that conflicts only with a change of this batch waits for the next round.
 2. Replays each saved scenario whose commit differs from its tested tree or whose base changed. A difference on replay requires a fresh comparison. Then checks the last commit on the worker, in `NSH_LAND_ROOT/repo`: install, `check:changed --fast` against the tip, `nsh check`, `tsc` for `packages/nsh`, the web package, the test files the batch touches, then `web-smoke.mjs` in Chrome against a fresh fixture server.

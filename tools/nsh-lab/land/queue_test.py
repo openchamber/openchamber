@@ -29,10 +29,14 @@ bad=$(git grep -l BAD "$2" -- packages | sed "s/^[^:]*://") || true
 echo "verified $2"
 '''
 
-REPLAY = '''import json, os, sys, time
+REPLAY = '''import json, os, subprocess, sys, time
 def say(*words):
     with open(os.environ["NSH_LAND_HOME"] + "/played", "a") as log:
         log.write(" ".join(words) + "\\n")
+if sys.argv[1] == "gate":
+    found = subprocess.run(["git", "grep", "-l", "LINT", sys.argv[2], "--", "packages"], stdout=subprocess.PIPE, text=True).stdout
+    print(found, "checks")
+    sys.exit(10 if found else 1 if subprocess.run(["git", "grep", "-q", "TIRED", sys.argv[2], "--", "packages"]).returncode == 0 else 0)
 if sys.argv[2] == "close":
     sys.exit(say("closed", sys.argv[3]))
 proof = json.load(sys.stdin)
@@ -273,6 +277,17 @@ class Queue(unittest.TestCase):
         # All four, then the three without it, then that one alone. It plays twice in each of its rounds.
         self.assertEqual(len([word for word, *_ in self.played() if word == "starts"]), 10)
         self.assertEqual(len(self.calls("verify")), 3)
+
+    def test_a_change_that_fails_by_itself_never_enters_the_queue(self):
+        self.pairs()
+        answer = self.submit("a", "LINT").communicate(timeout=60)[0]
+        self.assertIn("did not enter the queue", answer)
+        self.assertIn("src/a.ts", answer)
+        self.assertFalse((self.worker / "calls").exists())
+        # Its checks broke down, which is no finding: the round makes them again.
+        answers = self.finish({"b": self.submit("b", "TIRED")})
+        self.assertEqual(answers["b"][1], 0, answers)
+        self.assertIn("says nothing about your change", answers["b"][0])
 
     def test_a_pair_that_differs_once_plays_again_and_lands(self):
         self.pairs(once="b")

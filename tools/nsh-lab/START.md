@@ -26,7 +26,7 @@ Run the relevant test and scenario before editing. Pick the actual files for you
 
 Edit in the copy. Run `~/.openchamber-nsh/loop test` for tests affected by the edits, including new files and deletions. `--affected` is the default. Use `--all` for all NSH tests or name specific files, including any `packages/ui` tests. Check the [report](loop/tests/README.md) for new failures. Until the record of your base is ready, they are compared with the last one before it.
 
-Repeat the pair and run `~/.openchamber-nsh/loop types`. Check each result. `pair` runs the edited code itself. `show` and `view` are optional for interactive inspection. Keep scratch scenarios outside the copy, in their own temporary folder.
+Run `~/.openchamber-nsh/loop gate`: types, lint, new comments and file sizes, as the queue checks them. Fix what it names, then repeat the pair. Check each result. `pair` runs the edited code itself. `show` and `view` are optional for interactive inspection. Keep scratch scenarios outside the copy, in their own temporary folder.
 
 Pick the closest scenario in `tools/nsh-lab/loop/scenarios`. If none fits, [write a scenario](loop/README.md#scenarios) that records the behavior you changed with `note`. Use `motion` for anything that moves or responds to hover. Add `--sides react,nsh,tip` to see the unedited tip. A `DIFF` needs investigation. An incomplete comparison gives no proof. Check the pictures and the values, including cases where both apps did the wrong thing.
 
@@ -40,6 +40,6 @@ For lab edits [refresh the inventory](DOCUMENTATION.md#update-the-inventory) bef
 ~/.openchamber-nsh/land/land submit -m "fix(nsh): describe the visible change"
 ```
 
-The queue runs the shared checks, builds, opens the app in Chrome and pushes. A failed check leaves your edits in place. After any edit, repeat the affected checks and the pair. Use `--accept-diff "reason"` only for a verified, expected difference. A closed queue means keep the copy and send the owner its name and evidence.
+`submit` first makes the checks of `loop gate`, unless this tree passed them already, and refuses a change with a finding. The queue then checks your change together with the others, builds, opens the app in Chrome and pushes. A failed check leaves your edits in place. After any edit, repeat the affected checks and the pair. Use `--accept-diff "reason"` only for a verified, expected difference. A closed queue means keep the copy and send the owner its name and evidence.
 
 When you no longer need the current worker folder, `~/.openchamber-nsh/loop close` deletes it, including any worker-only files. Local edits, pins, pictures and archived folders survive it. Archives go when the copy lands or [with age](DOCUMENTATION.md#copy-and-worker-lifetime). `land drop` deletes them and the current worker folder at once. Use `~/.openchamber-nsh/loop update --archive` before closing to save the current folder too. Drop a clean copy with `~/.openchamber-nsh/land/land drop my-topic` from outside it after landing.

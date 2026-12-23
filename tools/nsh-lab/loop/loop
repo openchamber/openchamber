@@ -310,8 +310,8 @@ def main():
     if root.name.endswith(OWN_KIT):
         sys.exit(f"A copy cannot be called *{OWN_KIT}: that is where loop --own-kit works")
     name = root.name + (OWN_KIT if own else "")
-    if own and (verb not in ("show", "bundle", "test", "types", "pair", "view", "sh", "recapture", "inspect", "close") or verb == "recapture" and "--check" not in arguments):
-        sys.exit("--own-kit works with show, bundle, test, types, pair, view, sh, inspect, close and recapture --check. Only a landed kit may store references.")
+    if own and (verb not in ("show", "bundle", "test", "types", "gate", "pair", "view", "sh", "recapture", "inspect", "close") or verb == "recapture" and "--check" not in arguments):
+        sys.exit("--own-kit works with show, bundle, test, types, gate, pair, view, sh, inspect, close and recapture --check. Only a landed kit may store references.")
     if own:
         print("RESULTS OF AN UNLANDED KIT. Not proof of anything about the app, and never a landing receipt.", flush=True)
     where = None
@@ -374,6 +374,8 @@ def main():
         os.execvp(WORKER[0], [*WORKER, "-N", *forwards])
     if verb == "recapture":
         return recapture(root, arguments, name if own else None, where)
+    if verb == "gate":
+        return gate(name, root, arguments[0] if arguments else tree_now(), own)
     if verb not in ("show", "bundle", "test", "types", "pair", "sh"):
         sys.exit(__doc__)
     if verb == "pair" and "--before" in arguments:
@@ -402,6 +404,25 @@ def main():
             sys.exit(code)
         return compare(name, root, arguments, extra, tree, receipt)
     sys.exit(send(name, root, [verb, *arguments], extra))
+
+
+def gate(name, root, tree, own):
+    """`land submit` asks for exactly the tree it hands over. What passed once is not checked again."""
+    passed = Path.home() / ".openchamber-nsh/land/gates" / tree
+    if not own and passed.exists():
+        print("This tree already passed its own checks")
+        return
+    code = send(name, root, ["gate"], version=tree)
+    if code == 94:
+        isolated = "pair_" + uuid.uuid4().hex
+        try:
+            code = send(isolated, root, ["gate"], version=tree)
+        finally:
+            forget(isolated)
+    if not code and not own:
+        passed.parent.mkdir(exist_ok=True)
+        passed.touch()
+    sys.exit(code)
 
 
 def recapture(root, arguments, own, where):
