@@ -5,6 +5,7 @@ import { formatCanaryBuild, parseCanaryVersion } from "@/lib/updateChannel";
 
 import { currentIntlLocale, t } from "../lib/i18n";
 import { DateTimeFormat } from "../lib/i18n/intl";
+import { cx } from "./class-names";
 import { Icon } from "./icon";
 import { ReleaseNotesBody } from "./release-notes-body";
 import { SETTINGS_SECTION_TITLE_CLASS, SettingsSection } from "./settings-section";
@@ -99,11 +100,11 @@ export function AboutReleaseNotes(props: AboutReleaseNotesProps) {
       <SettingsSection
         testID={props.testID}
         title={(
-          <Text role="header" accessibilityLevel={2} class={SETTINGS_SECTION_TITLE_CLASS}>
+          <Text role="header" accessibilityLevel={2} class={cx(SETTINGS_SECTION_TITLE_CLASS, "max-w-full")}>
             {since
               ? t(TITLE_KEYS[owner].since, { version: props.describeVersion(since, version) })
               : t(TITLE_KEYS[owner].current, { version: props.describeVersion(version) })}
-            {showDate && single ? <Text class="whitespace-nowrap text-[12.5px] leading-[18px] text-muted-foreground">{` · ${formatDate(single.date)}`}</Text> : null}
+            {showDate && single ? <Text class="whitespace-nowrap text-[12.5px] leading-[18px] text-muted-foreground">{` · ${formatDate(single.date)}`.replaceAll(" ", "\u00a0")}</Text> : null}
           </Text>
         )}
         headerAction={(

@@ -136,6 +136,7 @@ export function ProjectActionsDialog(props: ProjectActionsDialogProps) {
             renderGroup={() => null}
             placeholder={t("projectActions.dialog.placeholder")}
             empty={props.runner?.available ? t("projectActions.dialog.empty") : t("projectActions.dialog.noProject")}
+            emptyClass={props.runner?.available ? undefined : "px-4 text-[12.5px] leading-[18px] text-muted-foreground"}
             onSelect={(itemId) => {
               if (itemId === CONFIGURE_ITEM_VALUE) {
                 configure();

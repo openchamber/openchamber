@@ -378,7 +378,7 @@ export function BranchIntegrationSection(props: BranchIntegrationSectionProps) {
       <View class="w-full">
         <View class="gap-1 border-b border-oc-edge-muted py-3">
           <Text testID={id("title")} class="text-[14px] leading-[20px] font-semibold text-foreground">{t("gitView.branch.updateTitle")}</Text>
-          <Text testID={id("description")} class={`${MICRO} text-muted-foreground`}>
+          <Text testID={id("description")} class={`${MICRO} leading-[18px] text-muted-foreground`}>
             {t("gitView.branch.updateDescriptionPrefix")}{" "}<Text class="font-mono text-foreground">{current()}</Text>.
           </Text>
         </View>

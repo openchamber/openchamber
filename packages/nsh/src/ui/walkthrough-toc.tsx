@@ -109,7 +109,7 @@ function TocStop(props: {
         <View
           testID={part("files")}
           accessibilityHint={files().map((file) => file.path).join("\n")}
-          class={cx("min-w-0 flex-row items-baseline gap-1.5 ps-6 text-muted-foreground", props.page ? META : MICRO)}
+          class={cx("min-w-0 flex-row items-baseline gap-1.5 ps-6 text-muted-foreground", props.page ? META : MICRO, !props.page && files().length > 1 && "min-h-[18px]")}
         >
           <Text class="min-w-0 shrink truncate font-mono" style={{ direction: "ltr" }}>
             {filename()}

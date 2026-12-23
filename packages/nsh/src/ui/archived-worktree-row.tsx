@@ -5,6 +5,7 @@ import type { GitWorktreeArchive } from "@/lib/api/types";
 import { currentIntlLocale, t } from "../lib/i18n";
 import { dateToLocaleDateString } from "../lib/i18n/intl";
 import { Button } from "./button";
+import { cx } from "./class-names";
 import { Icon } from "./icon";
 import { Spinner } from "./spinner";
 import { TooltipContent } from "./tooltip";
@@ -115,7 +116,7 @@ export function ArchivedWorktreeRow(props: ArchivedWorktreeRowProps) {
   const date = () => props.sessionDateLabel ?? defaultDateLabel(props.archive.archivedAt);
   const showBranch = () => Boolean(props.archive.branch) && props.archive.branch !== label();
   const metadata = (className: string) => (
-    <Text testID={partID("meta")} class={`${META} ${className}`}>
+    <Text testID={partID("meta")} class={cx(META, showBranch() && "leading-[18px]", className)}>
       {showBranch() ? <Text class="font-mono">{props.archive.branch}</Text> : null}
       {showBranch() ? " · " : null}{date()}
     </Text>

@@ -30,7 +30,8 @@ describe("AboutReleaseNotes", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("about-release-notes");
     await app.waitFor("id:about-release-notes-base-release-0");
-    const texts = app.texts();
+    // Live React keeps the date on the version's line with nowrap; here non-breaking spaces do, and they read as the same text.
+    const texts = app.texts().map((text) => text.replaceAll("\u00a0", " "));
     for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
   });
 

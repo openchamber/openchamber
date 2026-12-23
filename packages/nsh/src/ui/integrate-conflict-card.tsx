@@ -284,7 +284,7 @@ export function IntegrateConflictCard(props: IntegrateConflictCardProps) {
       {hasConflicts() ? (
         <>
           <Text testID={id("count")} class={META}>{t("gitView.integrate.conflictsInFiles", { count: files().length })}</Text>
-          <Text testID={id("commit")} class={MICRO}>
+          <Text testID={id("commit")} class={`${MICRO} leading-[18px]`}>
             {`${t("gitView.integrate.currentCommit")}: `}<Text class="font-mono">{state().currentCommit.slice(0, 7)}</Text>
           </Text>
           <View testID={id("files")} class="flex-row flex-wrap gap-1.5">

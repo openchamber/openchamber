@@ -266,7 +266,7 @@ export function DesktopNetworkSettings(props: DesktopNetworkSettingsProps) {
           size="xs"
           onPress={() => void handleSaveAndRestart()}
           disabled={saveDisabled()}
-          class="self-start !font-normal"
+          class="mt-[1.5px] self-start !font-normal"
           label={isSaving() ? t("settings.common.actions.saving") : t("settings.openchamber.desktopNetwork.actions.saveAndRestart")}
         />
       </SettingsSection>

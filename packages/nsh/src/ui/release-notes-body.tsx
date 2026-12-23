@@ -44,7 +44,7 @@ function ReleaseGroup(props: { group: ReleaseNotesContent["groups"][number]; tes
           role="button"
           accessibilityLabel={toggleLabel()}
           onPress={() => expanded.set(!expanded())}
-          class="mt-1 self-start"
+          class="mt-1 mb-0.5 self-start"
         >
           <Text class={TEXT_BUTTON_CLASS}>{toggleLabel()}</Text>
         </View>
