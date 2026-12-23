@@ -6,6 +6,7 @@ import { mergeThemeLibrary } from "../../src/state/theme-library";
 import { hasUnsupportedThemeLook } from "../../src/state/theme-look";
 import { resolveThemeTokens } from "../../src/state/theme-tokens";
 import { dotPatternLayout } from "../../src/ui/theme-backdrop-geometry";
+import { reactColorSteps } from "../helpers/react-box";
 
 test("an imported palette replaces the built-in with the same id until it is removed", () => {
   const builtIn = themes[0];
@@ -30,13 +31,6 @@ test("the package notice identifies unsupported styles without warning about sup
   expect(hasUnsupportedThemeLook({ ...theme, fontFiles: { ui: "custom.woff2" } })).toBe(true);
 });
 
-function paintedBytes(hex: string): number[] {
-  const bytes = hex.slice(1).match(/../g)?.map((pair) => parseInt(pair, 16)) ?? [];
-  if (bytes.length !== 4) throw new Error(`Expected an RGBA token: ${hex}`);
-  const alpha = bytes[3];
-  return [...bytes.slice(0, 3).map((channel) => Math.round(channel * alpha / 255)), alpha];
-}
-
 test("runtime theme tokens match the Chromium palette for every built-in appearance", async () => {
   const fixtures = new Map<string, Record<"light" | "dark", Record<string, string>>>();
   for (const [family, url] of THEME_FILE_URLS) {
@@ -44,7 +38,7 @@ test("runtime theme tokens match the Chromium palette for every built-in appeara
     if (!response.ok) throw new Error(`Missing Chromium fixture for ${family}`);
     fixtures.set(family, (await response.json()).cssVars);
   }
-  const differences: string[] = [];
+  const differences: { steps: number | null; text: string }[] = [];
   for (const theme of themes) {
     const { id, variant } = theme.metadata;
     const expected = fixtures.get(id.replace(/-(light|dark)$/, ""))?.[variant];
@@ -53,12 +47,13 @@ test("runtime theme tokens match the Chromium palette for every built-in appeara
     for (const key of new Set([...Object.keys(expected), ...Object.keys(actual)])) {
       const reference = expected[key], token = actual[key];
       if (reference === token) continue;
-      if (reference?.startsWith("#") && token?.startsWith("#")) {
-        const channels = paintedBytes(reference), result = paintedBytes(token);
-        if (channels.every((channel, i) => Math.abs(channel - result[i]) <= 1)) continue;
-      }
-      differences.push(`${id} ${key}: ${reference} → ${token}`);
+      const steps = reactColorSteps(token, reference);
+      if (steps === 0) continue;
+      const size = steps === null ? "" : ` (${steps} ${steps === 1 ? "step" : "steps"})`;
+      differences.push({ steps, text: `${id} ${key}: ${reference} → ${token}${size}` });
     }
   }
-  expect(differences).toEqual([]);
+  // Names, fonts and missing tokens come first, then colors from the largest difference down.
+  differences.sort((a, b) => (b.steps ?? 256) - (a.steps ?? 256) || a.text.localeCompare(b.text));
+  expect(differences.map(({ text }) => text)).toEqual([]);
 });

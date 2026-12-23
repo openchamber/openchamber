@@ -15,14 +15,6 @@ function call(id: string, url: string, modifiers = "0000") {
   return `${id}:${url}:${fixtureDirectory}:${modifiers}`;
 }
 
-function premultipliedColor(hex: string | null) {
-  if (!hex) return null;
-  const alpha = Number.parseInt(hex.slice(7, 9) || "ff", 16);
-  return [alpha, ...[1, 3, 5].map((start) => (
-    Math.round(Number.parseInt(hex.slice(start, start + 2), 16) * alpha / 255)
-  ))];
-}
-
 describe("ReferenceLinkChipButton", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`every chip has React's height, fill and text (${scheme})`, async () => {
@@ -32,9 +24,7 @@ describe("ReferenceLinkChipButton", () => {
         const layout = app.layout(`id:${id}`);
         if (!node || !layout) throw new Error(`Missing reference or NSH layout for ${id}`);
         expectReactBox({ id: node?.testID, height: layout.height }, { id: node?.testID, height: node.bounds.height });
-        expect(premultipliedColor(app.viewStyle(`id:${id}`)?.backgroundColor ?? null)).toEqual(
-          premultipliedColor(node.background),
-        );
+        expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: node.background });
         if (chip.label) expect(app.count(`id:${id} >> text:${chip.label}`)).toBe(1);
       }
       for (const node of react.nodes) if (node.text) expect(app.texts()).toContain(node.text);

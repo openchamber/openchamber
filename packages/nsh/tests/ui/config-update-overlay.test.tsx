@@ -15,12 +15,6 @@ type ReferenceNode = {
   text?: string | null;
 };
 
-function canvasChannels(fill: string | null | undefined) {
-  if (!fill || !/^#[\da-f]{8}$/i.test(fill)) throw new Error(`Expected an RGBA fill, got ${fill}`);
-  const alpha = Number.parseInt(fill.slice(7, 9), 16);
-  return [alpha, ...[1, 3, 5].map((start) => Math.round(Number.parseInt(fill.slice(start, start + 2), 16) * alpha / 255))];
-}
-
 describe("ConfigUpdateOverlay", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
@@ -38,7 +32,8 @@ describe("ConfigUpdateOverlay", () => {
         const overlay = app.layout(`id:${id}`);
         expectReactBox({ id: expected?.testID, height: overlay?.height }, { id: expected?.testID, height: expected?.bounds.height });
         expect({ x: overlay?.x, y: overlay?.y, width: overlay?.width }).toEqual({ x: frame?.x, y: frame?.y, width });
-        expect(canvasChannels(app.viewStyle(`id:${id}`)?.backgroundColor)).toEqual(canvasChannels(expected?.background));
+        expect(expected?.background).toBeTruthy();
+        expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: expected?.background });
       }
     });
   }

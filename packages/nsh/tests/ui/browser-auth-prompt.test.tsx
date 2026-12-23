@@ -14,13 +14,6 @@ const NARROW = `${UNIT}-narrow`;
 const IDLE = `${UNIT}-idle`;
 const selector = (id: string) => `id:${id}`;
 
-function premultipliedFill(fill: string | null) {
-  if (fill === null) return null;
-  const alpha = fill.length === 9 ? Number.parseInt(fill.slice(7, 9), 16) : 255;
-  const rgb = [1, 3, 5].map((start) => Math.round(Number.parseInt(fill.slice(start, start + 2), 16) * alpha / 255));
-  return [...rgb, alpha];
-}
-
 async function openPrompt(state?: string) {
   const app = await openUnit(UNIT, {}, state ? { state, locale: "en" } : { locale: "en" });
   await app.waitFor(selector(`${state ?? BASE}-frame`));
@@ -48,7 +41,7 @@ describe("BrowserAuthPrompt", () => {
           expect(height).toBeDefined();
           expectReactBox({ id: expected?.testID, height: height }, { id: expected?.testID, height: expected.bounds.height });
           const fill = app.viewStyle(selector(part))?.backgroundColor ?? null;
-          expect(premultipliedFill(fill)).toEqual(premultipliedFill(expected.background));
+          expectReactBox({ id: part, fill }, { id: part, fill: expected.background });
         }
       }
     });

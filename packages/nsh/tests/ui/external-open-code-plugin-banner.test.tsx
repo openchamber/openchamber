@@ -23,12 +23,6 @@ const addLabel = "إضافة إلى إعدادات OpenCode";
 const removeLabel = "إزالة";
 const copyLabel = "نسخ المسار";
 
-function canvasFill(color: string | null | undefined) {
-  if (!color) return null;
-  const alpha = color.length === 9 ? Number.parseInt(color.slice(7), 16) : 255;
-  return [...[1, 3, 5].map((offset) => Math.round((Number.parseInt(color.slice(offset, offset + 2), 16) * alpha) / 255)), alpha];
-}
-
 async function openBanner(colorScheme: "light" | "dark" = "light") {
   const app = await openUnit(BANNER_UNIT, { colorScheme });
   await app.waitFor(selector("base-add"));
@@ -61,8 +55,8 @@ describe("ExternalOpenCodePluginBanner", () => {
         }
         expect(expected).toBeDefined();
         expect(app.count(`id:${id}`)).toBe(1);
-        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: canvasFill(app.viewStyle(`id:${id}`)?.backgroundColor) }, {
-          id, height: expected?.bounds.height, fill: canvasFill(expected?.background),
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
+          id, height: expected?.bounds.height, fill: expected?.background,
         });
       }
     });
@@ -74,7 +68,9 @@ describe("ExternalOpenCodePluginBanner", () => {
       await play(app, interaction.steps);
       const expected = react.nodes.find((node: ReferenceNode) => node.testID === banner("base-copy"));
       expect(expected?.states?.hover?.background).toBeTruthy();
-      expect(canvasFill(app.viewStyle(selector("base-copy"))?.backgroundColor)).toEqual(canvasFill(expected?.states?.hover?.background));
+      expectReactBox({ id: "base-copy", hover: app.viewStyle(selector("base-copy"))?.backgroundColor ?? null }, {
+        id: "base-copy", hover: expected?.states?.hover?.background,
+      });
     });
   }
 

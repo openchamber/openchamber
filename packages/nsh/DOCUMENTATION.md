@@ -389,7 +389,7 @@ A token keeps its CSS variable's name without `--` (`muted-foreground`, `interac
 
 ### Runtime tokens and the Chromium reference
 
-At runtime NSH reads `CSSVariableGenerator.generate()`, the root color defaults and `derived.json` for the selected palette. The generated files still supply the built-in startup theme and the Chromium reference. The runtime comparison checks the same token names and font lists, with at most one byte of difference per premultiplied RGB or alpha channel. Premultiplication keeps a low-opacity color's unpremultiplication from looking like a large difference when it paints the same pixel.
+At runtime NSH reads `CSSVariableGenerator.generate()`, the root color defaults and `derived.json` for the selected palette. The generated files still supply the built-in startup theme and the Chromium reference. The runtime comparison checks the same token names and font lists. Colors must have the same alpha and the same RGB bytes once premultiplied. Premultiplication keeps a low-opacity color's unpremultiplication from looking like a difference when it paints the same pixel. The failure lists the largest color differences first, with their size in premultiplied bytes.
 
 Appearance uses the shared Open VSX catalog and VS Code theme importer. It accepts JSON/JSONC and `.octheme` files through the picker, and `.octheme` through the native drop zone. An imported theme takes precedence over a built-in with the same ID; deleting it makes the built-in available again.
 

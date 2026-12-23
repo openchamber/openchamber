@@ -31,13 +31,6 @@ function referenceNode(theme: keyof typeof reference, id: string): ReferenceNode
   return node;
 }
 
-function canvasColor(color: string | null) {
-  if (!color || color.length !== 9) return color;
-  const alpha = parseInt(color.slice(7, 9), 16);
-  if (!alpha) return null;
-  return [1, 3, 5].map((index) => Math.round(parseInt(color.slice(index, index + 2), 16) * alpha / 255)).concat(alpha);
-}
-
 async function openApproval(colorScheme: "light" | "dark" = "light", platform: "linux" | "macos" = "linux") {
   const app = await openUnit(UNIT, { platform, colorScheme, clock: {} });
   await app.waitFor(`id:${UNIT}-desktop`);
@@ -85,7 +78,7 @@ describe("SelectionApprovalButton", () => {
         const layout = app.layout(`id:${id}`);
         if (!layout) throw new Error(`Missing button: ${id}`);
         expectReactBox({ id: expected?.testID, height: layout.height }, { id: expected?.testID, height: expected.bounds.height });
-        expect(canvasColor(app.viewStyle(`id:${id}`)?.backgroundColor ?? null)).toEqual(canvasColor(expected.background));
+        expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: expected.background });
         expect(expected.text !== null).toBe(mobile);
       }
       expect(app.texts()).toEqual(selectionApprovalButtonStates.filter(({ mobile }) => mobile).map(({ id }) => labelOf(id)));
@@ -96,7 +89,7 @@ describe("SelectionApprovalButton", () => {
       const id = await play(app, "hover");
       const expected = referenceNode(scheme, id).states?.hover?.background ?? null;
       expect(expected).not.toBeNull();
-      expect(canvasColor(app.viewStyle(`id:${id}`)?.backgroundColor ?? null)).toEqual(canvasColor(expected));
+      expectReactBox({ id, hover: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, hover: expected });
       expect(app.texts().filter((text) => text === labelOf(id))).toHaveLength(1);
       expect(probeCount(app, `${id}:getSelection`)).toBe(0);
     });
@@ -126,7 +119,7 @@ describe("SelectionApprovalButton", () => {
       const id = await play(app, "focus");
       const hover = referenceNode("light", id).states?.hover?.background ?? null;
       expect(hover).not.toBeNull();
-      expect(canvasColor(app.viewStyle(`id:${id}`)?.backgroundColor ?? null)).toEqual(canvasColor(hover));
+      expectReactBox({ id, hover: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, hover });
       expect(probeCount(app, `${id}:getSelection`)).toBe(0);
     });
   }

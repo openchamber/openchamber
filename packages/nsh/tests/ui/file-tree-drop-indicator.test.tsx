@@ -8,13 +8,6 @@ import { openUnit } from "../helpers/open-unit";
 
 const unit = "file-tree-drop-indicator";
 
-function premultipliedFill(color: string | null) {
-  if (!color) return null;
-  const alpha = Number.parseInt(color.slice(7, 9), 16);
-  const channels = [1, 3, 5].map((start) => Math.round(Number.parseInt(color.slice(start, start + 2), 16) * alpha / 255));
-  return [...channels, alpha];
-}
-
 describe("FileTreeDropIndicator", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
@@ -29,9 +22,9 @@ describe("FileTreeDropIndicator", () => {
         expectReactBox({
           id,
           height: app.layout(`id:${id}`)?.height,
-          fill: premultipliedFill(app.viewStyle(`id:${id}`)?.backgroundColor ?? null),
+          fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null,
         }, {
-          id, height: expected.bounds.height, fill: premultipliedFill(expected.background),
+          id, height: expected.bounds.height, fill: expected.background,
         });
       }
     });

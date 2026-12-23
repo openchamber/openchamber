@@ -17,13 +17,6 @@ type ReferenceNode = {
 
 const states = [...diffPreviewStates, ...writePreviewStates.filter(({ nativeOnly }) => !nativeOnly)];
 
-function premultipliedFill(color: string | null) {
-  if (!color) return null;
-  const alpha = color.length === 9 ? Number.parseInt(color.slice(7, 9), 16) : 255;
-  if (alpha === 0) return null;
-  return [1, 3, 5].map((at) => Math.round(Number.parseInt(color.slice(at, at + 2), 16) * alpha / 255)).concat(alpha);
-}
-
 describe("chat diff and write previews", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`matches React's heights, fills and text in ${scheme}`, async () => {
@@ -39,9 +32,9 @@ describe("chat diff and write previews", () => {
         expectReactBox({
           id: node.testID,
           height: app.layout(selector)?.height,
-          fill: premultipliedFill(app.viewStyle(selector)?.backgroundColor ?? null),
+          fill: app.viewStyle(selector)?.backgroundColor ?? null,
         }, {
-          id: node.testID, height: node.bounds.height, fill: premultipliedFill(node.background),
+          id: node.testID, height: node.bounds.height, fill: node.background,
         });
         if (node.text && node.textBounds) expect(texts).toContain(node.text);
       }

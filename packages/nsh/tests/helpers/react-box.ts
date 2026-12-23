@@ -13,17 +13,24 @@ export function matchesReactHeight(actual: Box["height"], expected: Box["height"
 }
 
 // The React capture reads colors off a canvas, which stores them premultiplied in 8 bits: `#2625210a` comes back as `#1a1a1a0a`.
-function stored(color: Color): string | null {
+function stored(color: Color): number[] | null {
   const match = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(color ?? "");
   if (!match?.[1]) return null;
   const rgb = Number.parseInt(match[1], 16);
   const alpha = Number.parseInt(match[2] ?? "ff", 16);
-  return [rgb >> 16, (rgb >> 8) & 255, rgb & 255].map((channel) => Math.round((channel * alpha) / 255)).concat(alpha).join();
+  return [rgb >> 16, (rgb >> 8) & 255, rgb & 255].map((channel) => Math.round((channel * alpha) / 255)).concat(alpha);
+}
+
+/** The largest difference of a premultiplied channel or alpha, in 8-bit steps. Null when either is not a color. */
+export function reactColorSteps(actual: Color, expected: Color) {
+  const color = stored(actual);
+  const reference = stored(expected);
+  if (!color || !reference) return null;
+  return Math.max(...color.map((channel, index) => Math.abs(channel - (reference[index] ?? NaN))));
 }
 
 export function matchesReactColor(actual: Color, expected: Color) {
-  const color = stored(actual);
-  return color !== null && color === stored(expected);
+  return reactColorSteps(actual, expected) === 0;
 }
 
 /** Equal objects, where a height within a pixel and a color the canvas stores alike count as React's. */

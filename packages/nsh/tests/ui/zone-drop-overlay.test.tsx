@@ -20,12 +20,6 @@ type ReferenceNode = {
   text: string | null;
 };
 
-function paintedFill(color: string | null | undefined) {
-  if (!color) return null;
-  const alpha = color.length === 9 ? Number.parseInt(color.slice(7), 16) : 255;
-  return [alpha, ...[1, 3, 5].map((offset) => Math.round(Number.parseInt(color.slice(offset, offset + 2), 16) * alpha / 255))];
-}
-
 describe("ZoneDropOverlay", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`the scrim, zones and chip have React's height, fill and text, ${scheme}`, async () => {
@@ -37,8 +31,8 @@ describe("ZoneDropOverlay", () => {
         const expected = nodes.find((node) => node.testID === id);
         expect(expected?.bounds.height).toBeGreaterThan(0);
         expect(app.count(`id:${id}`)).toBe(1);
-        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: paintedFill(app.viewStyle(`id:${id}`)?.backgroundColor) }, {
-          id, height: expected?.bounds.height, fill: paintedFill(expected?.background),
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
+          id, height: expected?.bounds.height, fill: expected?.background,
         });
         if (expected?.text) expect(app.texts()).toContain(expected.text);
       }
@@ -66,13 +60,14 @@ describe("ZoneDropOverlay", () => {
           ["", state.drag.frames[zone], state.hovered === zone ? active : idle],
           ["-plate", state.inContextWindow ? state.drag.targets[zone] : null, plate],
         ] as const) {
-          const selector = `id:${state.id}-${zone}${suffix}`;
+          const id = `${state.id}-${zone}${suffix}`;
+          const selector = `id:${id}`;
           if (!rect || rect.width <= 0 || rect.height <= 0) {
             expect(app.count(selector)).toBe(0);
             continue;
           }
           expect(app.layout(selector)).toMatchObject({ x: rect.left, y: rect.top, width: rect.width, height: rect.height });
-          expect(app.viewStyle(selector)?.backgroundColor).toBe(background);
+          expectReactBox({ id, fill: app.viewStyle(selector)?.backgroundColor ?? null }, { id, fill: background });
         }
       }
 

@@ -15,12 +15,6 @@ const cancel = "إلغاء إعادة تسمية الفرع";
 const saving = "جارٍ حفظ اسم الفرع";
 const input = "اسم الفرع";
 
-function canvasBytes(fill: string | null) {
-  if (!fill) return null;
-  const alpha = fill.length === 9 ? Number.parseInt(fill.slice(7), 16) : 255;
-  return [...[1, 3, 5].map((at) => Math.round(Number.parseInt(fill.slice(at, at + 2), 16) * alpha / 255)), alpha];
-}
-
 async function openDisplay(colorScheme: "light" | "dark" = "light") {
   const app = await openUnit(unit, { colorScheme, clock: {} });
   await app.waitFor(`${row("invalid")}-input`);
@@ -40,9 +34,9 @@ describe("WorktreeBranchDisplay", () => {
         expectReactBox({
           id,
           height: app.layout(`id:${id}`)?.height,
-          fill: canvasBytes(app.viewStyle(`id:${id}`)?.backgroundColor ?? null),
+          fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null,
         }, {
-          id, height: expected.bounds.height, fill: canvasBytes(expected.background),
+          id, height: expected.bounds.height, fill: expected.background,
         });
       }
     });

@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { expectReactBox, matchesReactColor, matchesReactHeight } from "./react-box";
+import { expectReactBox, matchesReactColor, matchesReactHeight, reactColorSteps } from "./react-box";
 
 test("only fractional React height differences pass", () => {
   for (const [actual, expected] of [[199, 198.984375], [372, 372.1875], [122, 121.796875], [10, 10.984375]]) {
@@ -43,4 +43,7 @@ test("a translucent color matches as the canvas stores it; alpha and opaque colo
   for (const [actual, expected] of [["#da7c47ff", "#da7e49ff"], ["#e6e2de99", "#e4e1de99"], ["#2625210a", "#2625210b"], [null, "#00000000"], ["#00000000", null], ["#fff", "#ffffff"]]) {
     expect(matchesReactColor(actual, expected)).toBe(false);
   }
+  expect(reactColorSteps("#f4f3f1ff", "#faf9f7ff")).toBe(6);
+  expect(reactColorSteps("#ffffff05", "#ffffff06")).toBe(1);
+  expect(reactColorSteps("#ffffff", null)).toBe(null);
 });

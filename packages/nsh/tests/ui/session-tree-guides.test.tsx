@@ -11,19 +11,6 @@ const rtlTitles = new Set(
   sessionTreeGuideStates.filter((state) => state.direction === "rtl").map((state) => `${state.id}-title`),
 );
 
-function matchesReferenceFill(actual: string | null, expected: string | null): boolean {
-  if (actual === expected) return true;
-  if (!actual || !expected || actual.length !== 9 || expected.length !== 9) return false;
-  const alpha = Number.parseInt(expected.slice(7, 9), 16);
-  if (alpha === 0 || alpha === 255 || actual.slice(7, 9) !== expected.slice(7, 9)) return false;
-  for (const offset of [1, 3, 5]) {
-    const channel = Number.parseInt(actual.slice(offset, offset + 2), 16);
-    const shown = Number.parseInt(expected.slice(offset, offset + 2), 16);
-    if (Math.round((Math.round((channel * alpha) / 255) * 255) / alpha) !== shown) return false;
-  }
-  return true;
-}
-
 describe("SessionTreeGuides", () => {
   test("row and disclosure presses stay on the same mounted fixture and the guides take no press", async () => {
     const app = await openUnit("session-tree-guides");
@@ -91,10 +78,7 @@ describe("SessionTreeGuides", () => {
         }
 
         const style = app.viewStyle(`id:${node.testID}`);
-        expect({
-          id: node.testID,
-          matches: matchesReferenceFill(style?.backgroundColor ?? null, node.background),
-        }).toEqual({ id: node.testID, matches: true });
+        expectReactBox({ id: node.testID, fill: style?.backgroundColor ?? null }, { id: node.testID, fill: node.background });
         expect({ id: node.testID, opacity: style?.effectiveOpacity }).toEqual({
           id: node.testID,
           opacity: node.effectiveOpacity,
@@ -110,9 +94,9 @@ describe("SessionTreeGuides", () => {
       for (const id of ["guides-none-row", "guides-line-row", "guides-nested-rtl-row"]) {
         await app.hover(`id:${id}`);
         const node = reference[scheme].nodes.find((entry) => entry.testID === id);
-        expect({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, hover: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id,
-          fill: node?.states.hover.background ?? null,
+          hover: node?.states.hover.background,
         });
       }
     });
