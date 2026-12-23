@@ -687,7 +687,11 @@ for it.
 On desktop the Context row carries its meter between the label and the
 reading, and the cache hit leads the muted line under it as "Cache 99.9%"
 (the full name and what it means in its tooltip), with the session and
-subagent cost split at the line's end when there is one. Hidden in a tooltip it
+subagent cost split at the line's end when there is one, or on a line of its
+own when it does not fit there, so the amounts are never cut off. With no cache
+reading the split stays at the line's end while it fits, so it does not jump
+when the reading goes away. Text that wraps begins at the line's start. A narrow
+line breaks only after the dot, keeping each label with its amount. Hidden in a tooltip it
 went unread, and it is a figure people watch. It is a row of its own on the
 phone and when there is no context reading to attach it to. The cache reading answers "what is the provider caching now":
 the cache hit of the reply the context reading comes from, on every surface.

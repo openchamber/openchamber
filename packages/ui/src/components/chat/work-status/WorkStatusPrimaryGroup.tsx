@@ -269,7 +269,12 @@ export const WorkStatusPrimaryGroup: React.FC<Props> = ({ sessionId, directory, 
   const costBreakdown = t('chat.workStatus.cost.breakdown', {
     session: formatCost(ownCost),
     subagents: formatCost(subagentCost),
-  });
+  }).split(' · ').map((part, index, parts) => (
+    <React.Fragment key={part}>
+      <span className="whitespace-nowrap">{index < parts.length - 1 ? `${part} ·` : part}</span>
+      {index < parts.length - 1 ? ' ' : null}
+    </React.Fragment>
+  ));
   const sessionRows = (
     <>
       {contextUsage !== null ? (
@@ -290,9 +295,9 @@ export const WorkStatusPrimaryGroup: React.FC<Props> = ({ sessionId, directory, 
           {contextUsage.state === 'compacted' ? (
             <WorkStatusNote tooltip={t('contextUsage.compacted.description')}>{t('contextUsage.compacted.short')}</WorkStatusNote>
           ) : null}
-          {touch && showCostBreakdown ? <WorkStatusNote truncate>{costBreakdown}</WorkStatusNote> : null}
+          {touch && showCostBreakdown ? <WorkStatusNote>{costBreakdown}</WorkStatusNote> : null}
           {!touch && (showCostBreakdown || cacheHitText !== null) ? (
-            <div className="mx-1 mb-1 flex min-w-0 items-baseline gap-3 text-[0.6875rem] leading-4 tabular-nums text-muted-foreground">
+            <div className="mx-1 mb-1 flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 text-[0.6875rem] leading-4 tabular-nums text-muted-foreground">
               {cacheHitText !== null ? (
                 <Tooltip delayDuration={300}>
                   <TooltipTrigger asChild>
@@ -306,7 +311,7 @@ export const WorkStatusPrimaryGroup: React.FC<Props> = ({ sessionId, directory, 
                   </TooltipContent>
                 </Tooltip>
               ) : null}
-              <span className="min-w-0 flex-1 truncate text-end">{showCostBreakdown ? costBreakdown : null}</span>
+              <span className={cacheHitText === null ? 'ms-auto min-w-0' : 'min-w-0'}>{showCostBreakdown ? costBreakdown : null}</span>
             </div>
           ) : null}
         </>

@@ -195,6 +195,16 @@ describe('i18n dictionaries', () => {
     }
   });
 
+  // The work panel wraps the cost split only at this separator; without it the line cannot break.
+  test('the session cost split has one separator between its two amounts in every locale', () => {
+    for (const [locale, dictionary] of Object.entries(localeDictionaries)) {
+      const amounts = dictionary['chat.workStatus.cost.breakdown']
+        .split(' · ')
+        .map((part) => part.match(/\{\w+\}/g));
+      expect({ locale, amounts }).toEqual({ locale, amounts: [['{session}'], ['{subagents}']] });
+    }
+  });
+
   test('telemetry translations retain the numeric token placeholders', () => {
     for (const dictionary of Object.values(localeDictionaries)) {
       expect(dictionary['chat.workStatus.telemetry.tokens.inOut']).toContain('{input}');

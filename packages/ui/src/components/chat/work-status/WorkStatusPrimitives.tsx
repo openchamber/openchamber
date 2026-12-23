@@ -466,14 +466,14 @@ export const WorkStatusRowFold: React.FC<{
   );
 };
 
-export const WorkStatusNote: React.FC<{ children: React.ReactNode; truncate?: boolean; tooltip?: string }> = ({ children, truncate, tooltip }) => {
+export const WorkStatusNote: React.FC<{ children: React.ReactNode; tooltip?: string }> = ({ children, tooltip }) => {
   const touch = React.useContext(WorkStatusTouchContext);
   const note = (
     <p
       className={cn(
         'text-muted-foreground tabular-nums',
         touch ? 'mb-2 ms-[2.625rem] me-2.5 typography-meta' : 'mx-1 mb-1 text-[0.6875rem] leading-4',
-        (truncate || tooltip) && 'truncate',
+        tooltip && 'truncate',
       )}
       tabIndex={tooltip ? 0 : undefined}
     >
