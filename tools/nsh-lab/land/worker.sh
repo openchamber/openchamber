@@ -107,15 +107,15 @@ sealed_tests() {
       baseline=${summaries[0]}
     fi
   fi
-  python3 -B - "$baseline" "$logs/reports" "$parent" "$commit" "$@" <<'PY'
+  python3 -B - "$baseline" "$loop/test-results" "$logs/reports" "$parent" "$commit" "$@" <<'PY'
 import gzip, json, subprocess, sys
 from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, "tools/nsh-lab/loop/tests")
-from baseline import gate_failures
+from baseline import gate_failures, inherit, target
 
-baseline, reports, parent, commit, *files = sys.argv[1:]
+baseline, records, reports, parent, commit, *files = sys.argv[1:]
 report, = Path(reports).glob("*/*/results.json.gz")
 previous = {}
 if baseline != "-":
@@ -123,6 +123,8 @@ if baseline != "-":
         previous = json.load(source)
 with gzip.open(report) as source:
     current = json.load(source)
+if previous and not target(Path(records), parent).exists():
+    inherit(previous, files, Path(records), parent)
 if set(current) != set(files):
     sys.exit("Missing or unexpected files in the landing report")
 failed = False

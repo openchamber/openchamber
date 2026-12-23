@@ -1,11 +1,13 @@
 """Results of clean commits, indexed by the inputs the NSH bundler actually read."""
 
+import contextlib
 import functools
 import gzip
 import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 from collections import Counter
 
@@ -311,6 +313,66 @@ def observe(runs):
                 extra["flaky" if green else "ways"].append(dict(
                     name=name, status="Failed", failure=dict(message=cause(item), stack=item["failure"].get("stack")), times=times, failed=len(red), runs=len(seen), most=max(way[key] for way in ways)))
     return results, extra, short
+
+
+def pack(rows):
+    """The runs of one file for the baseline: equal ones once, with their number."""
+    found = {}
+    for row in rows:
+        key = tuple(sorted((item["name"], item["status"], signature(item) if item["failure"] else ()) for item in row["results"]))
+        found.setdefault(key, [0, row["results"]])[0] += 1
+    return list(found.values())
+
+
+def unpack(row):
+    """Every clean run behind this row. A record that carries the file on keeps them, because its inputs are the same."""
+    return [dict(results=results) for times, results in row.get("seen", [[1, row["results"]]]) for _ in range(times)]
+
+
+def disagree(rows):
+    """Runs of the same inputs that came out differently: the file races."""
+    return len({frozenset(outcome(row).items()) for row in rows}) > 1
+
+
+def write(path, value):
+    path.with_suffix(".new").write_text(json.dumps(value))
+    path.with_suffix(".new").replace(path)
+
+
+def racy(folder, reports):
+    """The files known to race, and those that turned out calm with the time that was settled.
+
+    They come from the list in Git, from earlier records and from what the runs of agents noted beside their reports. Only a note
+    made later brings a calm file back."""
+    found, calm = set((Path(__file__).parent / "racy.txt").read_text().split()), {}
+    with contextlib.suppress(OSError, ValueError, TypeError, KeyError, AttributeError):
+        state = json.loads((folder / "racy.json").read_text())
+        found, calm = found | set(state["files"]), {file: float(at) for file, at in state["calm"].items()}
+    found -= calm.keys()
+    for path in reports.glob("*/*/racy.json"):
+        # Anybody's run writes these. One that makes no sense must not stop the record.
+        with contextlib.suppress(OSError, ValueError, TypeError):
+            at, noted = path.stat().st_mtime, set(json.loads(path.read_text()))
+            found |= {file for file in noted if calm.get(file, 0) < at}
+    return found, {file: at for file, at in calm.items() if file not in found}
+
+
+def inherit(previous, files, folder, parent, root="."):
+    """Adds the recorded flaky failures of the nearest ancestor that has a baseline, when `parent` was skipped and has none.
+
+    They count for a file only if nothing it depends on changed up to the parent. A record carries them on by the same rule."""
+    def git(*arguments):
+        return os.fsdecode(subprocess.check_output(["git", *arguments], cwd=root))
+    ancestor = next((commit for commit in git("rev-list", "--first-parent", "-n", "300", parent).split() if target(folder, commit).exists()), None)
+    if not ancestor:
+        return
+    recorded = read(folder, ancestor)
+    changes = set(git("diff", "--no-renames", "--name-only", "-z", ancestor, parent).split("\0")[:-1])
+    for file in set(files) & previous.keys() & recorded.keys() - affected(set(recorded), recorded, changes):
+        for key in ("flaky", "ways"):
+            if recorded[file].get(key):
+                previous[file][key] = recorded[file][key]
+    print(f"The parent was never recorded; known flaky failures come from {ancestor[:10]}")
 
 
 def check_coverage(results, previous, changed=False):

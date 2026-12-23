@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import os
 import signal
 import subprocess
@@ -11,7 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import run
-from baseline import affected, publish, read, unsettled
+from baseline import affected, publish, racy, read, unsettled
 from engine import Lost, check_killed
 from pool import Pool, shares
 
@@ -194,6 +195,17 @@ class LostTests(unittest.TestCase):
                 row = read(Path(folder), tip)["packages/nsh/a.test.ts"]
             self.assertEqual((row["results"][0]["status"], len(row.get("flaky", []))), (status, flaky))
 
+    def test_resuming_adds_to_the_runs_carried_from_earlier_tips(self):
+        tip, file = "a" * 40, "packages/nsh/a.test.ts"
+        results = [dict(name="press", status="Passed", failure=None)]
+        rows = {file: dict(results=results, deps=[], seen=[[6, results]])}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, NSH_TEST_BASELINES=folder):
+            unsettled(Path(folder), tip).touch()
+            (Path(folder) / "racy.json").write_text(json.dumps(dict(files=[file], calm={})))
+            code, text = self.play("bad", "passed", "bad", "passed", arguments=("--record", tip), baseline={"b" * 40: rows, tip: rows}, tip="b" * 40)
+            row = read(Path(folder), tip)[file]
+        self.assertEqual((code, sum(times for times, _ in row["seen"]), row["flaky"][0]["times"], row["flaky"][0]["runs"]), (0, 10, 2, 10))
+
     def test_a_rare_second_way_gets_more_rounds_until_it_is_seen_twice(self):
         tip = "a" * 40
         for rounds, ways in ((["bad", "other", "bad", "bad", "bad", "bad", "other"], 1), (["bad", "other"] + ["bad"] * 11, 0)):
@@ -210,7 +222,123 @@ class LostTests(unittest.TestCase):
         code, text = self.play(arguments=("--affected",), baseline=False)
         self.assertEqual(code, 4)
         self.assertIn("record has not started", text)
+        with tempfile.TemporaryDirectory() as folder, patch.object(run, "TOOLS", Path(folder) / "tools"):
+            (Path(folder) / "tips" / ("a" * 40)).mkdir(parents=True)
+            (Path(folder) / "tips" / ("a" * 40) / "skipped").touch()
+            self.assertIn("run loop update", self.play(arguments=("--affected",), baseline=False)[1])
+            code, text = self.play(baseline=False)
+            self.assertEqual(code, 4)
+            self.assertIn("run loop update", text)
+            self.assertNotIn("FAILED", text)
         self.assertEqual(self.play("bad", arguments=("--all",), baseline=False)[0], 1)
+
+
+class RaceTests(unittest.TestCase):
+    """What the record learns about files that race, over several tips."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder, self.runs = Path(folder.name), 0
+        self.args = SimpleNamespace(jobs=1, timeout=1)
+        self.state(["race"])
+
+    def state(self, files, **calm):
+        (self.folder / "racy.json").write_text(json.dumps(dict(files=files, calm=calm)))
+
+    def listed(self):
+        return json.loads((self.folder / "racy.json").read_text())["files"]
+
+    def row(self, text=None):
+        return dict(results=[dict(name="press", status="Failed" if text else "Passed", failure=dict(message=text) if text else None)], deps=["dep"])
+
+    def settle(self, complete, report, baseline, *rounds, queued=False):
+        """`rounds` give the message of each repeat, None for a pass."""
+        left = list(rounds)
+
+        async def suite(files, *_):
+            text = left.pop(0)
+            self.runs += len(files)
+            return {file: self.row(text) for file in files}
+
+        complete = {**complete, **report}
+        with patch.multiple(run, suite=suite, queued=lambda: queued), contextlib.redirect_stdout(io.StringIO()):
+            run.settle(complete, report, baseline, self.args, self.folder, self.folder / "reports")
+        self.assertEqual(left, [])
+        return complete
+
+    def test_one_sighting_per_tip_adds_up_while_the_inputs_stay(self):
+        first = self.settle({"race": self.row()}, {}, {"race": self.row()}, None, "late", None, None)
+        self.assertNotIn("flaky", first["race"])
+        second = self.settle(first, {}, first, None, None, "late", None)
+        flaky, = second["race"]["flaky"]
+        self.assertEqual((flaky["times"], flaky["runs"], second["race"]["deps"]), (2, 9, ["dep"]))
+
+    def test_changed_inputs_start_afresh_and_always_repeat(self):
+        old = self.settle({"race": self.row()}, {}, {"race": self.row()}, "late", "late", None, None)
+        self.assertEqual(len(old["race"]["flaky"]), 1)
+        new = self.settle(old, {"race": self.row()}, old, "late", None, None, None)
+        self.assertNotIn("flaky", new["race"])
+        self.assertEqual(sum(times for times, _ in new["race"]["seen"]), 5)
+
+    def test_repeats_end_with_enough_runs_and_wait_for_other_tips(self):
+        rows = {"race": self.row()}
+        rows = self.settle(rows, {}, rows, queued=True)
+        for repeats in [4] * 7 + [1]:
+            rows = self.settle(rows, {}, rows, *[None] * repeats)
+        self.assertEqual(rows["race"]["seen"][0][0], run.ENOUGH)
+        self.assertEqual(len(rows["race"]["seen"]), 1)
+        self.settle(rows, {}, rows)
+        # The same holds for a file the landing changed, whether or not it was known to race.
+        self.settle({}, {"race": self.row(), "calm": self.row()}, {"race": self.row("old"), "calm": self.row("old")}, "late", queued=True)
+        self.assertEqual(self.listed(), ["calm", "race"])
+
+    def test_a_file_outside_the_list_is_left_alone_until_it_races(self):
+        rows = {"calm": self.row(), "race": dict(self.row(), seen=[[run.ENOUGH, self.row()["results"]]])}
+        self.assertEqual(self.settle(rows, {}, rows), rows)
+        self.settle(rows, {"calm": self.row("new")}, rows, None, None, None, None)
+        self.assertEqual(self.listed(), ["calm", "race"])
+
+    def test_an_agent_notes_only_files_its_edit_does_not_reach(self):
+        directory = self.folder / "reports/copy/1"
+        directory.mkdir(parents=True)
+        baseline = {file: self.row() for file in ("a", "b", "c")}
+        baseline["b"]["deps"] = ["edited"]
+        runs = dict(a=[self.row("late")["results"]], b=[self.row("late")["results"]], c=[self.row()["results"]])
+        run.note_races(runs, set(baseline), baseline, {"edited"}, directory)
+        self.assertEqual(json.loads((directory / "racy.json").read_text()), ["a"])
+        self.assertLessEqual({"a", "race"}, racy(self.folder, self.folder / "reports")[0])
+
+    def test_a_note_that_makes_no_sense_is_ignored(self):
+        for number, text in enumerate(("42", "[[1]]", "{", "null")):
+            note = self.folder / f"reports/copy/{number}/racy.json"
+            note.parent.mkdir(parents=True)
+            note.write_text(text)
+        (self.folder / "reports/copy/dir/racy.json").mkdir(parents=True)
+        self.assertIn("race", racy(self.folder, self.folder / "reports")[0])
+        (self.folder / "racy.json").write_text("42")
+        rows = {"race": self.row()}
+        self.settle(rows, {}, rows)
+
+    def test_a_file_that_always_agrees_leaves_until_somebody_sees_it_race(self):
+        rows = {"race": dict(self.row(), seen=[[run.ENOUGH - 2, self.row()["results"]]])}
+        rows = self.settle(rows, {}, rows, None, None)
+        self.assertEqual(self.listed(), [])
+        self.settle(rows, {"race": self.row()}, rows)
+        note = self.folder / "reports/copy/1/racy.json"
+        note.parent.mkdir(parents=True)
+        note.write_text('["race"]')
+        self.assertIn("race", racy(self.folder, self.folder / "reports")[0])
+        os.utime(note, (1, 1))
+        self.assertNotIn("race", racy(self.folder, self.folder / "reports")[0])
+
+    def test_a_tip_waits_when_a_second_record_is_queued(self):
+        with patch.object(run, "TOOLS", self.folder / "tools"):
+            self.assertFalse(run.queued())
+            for name, waits in (("a", False), ("b", True)):
+                (self.folder / "tips" / name).mkdir(parents=True)
+                (self.folder / "tips" / name / "record.json").touch()
+                self.assertEqual(run.queued(), waits)
 
 
 if __name__ == "__main__":

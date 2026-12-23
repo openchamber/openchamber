@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 import tempfile
@@ -5,7 +6,7 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
-from baseline import affected, check_coverage, classify, fixed, judge, observe, outcome, publish, read, recorded_ways, save, target
+from baseline import affected, check_coverage, classify, fixed, gate_failures, inherit, judge, observe, outcome, publish, read, recorded_ways, save, target
 
 
 def failure(text, name="press"):
@@ -164,9 +165,31 @@ class VerdictTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as folder:
                 for path, row in (("before.gz", dict(results=results, **extra)), ("reports/copy/1/results.json.gz", dict(results=[now]))):
                     save(Path(folder) / path, {"a.test.ts": row})
-                done = subprocess.run([sys.executable, "-B", "-", folder + "/before.gz", folder + "/reports", "p", "c", "a.test.ts"], input=script.encode(),
+                save(target(Path(folder), "a" * 40), {"a.test.ts": row})
+                done = subprocess.run([sys.executable, "-B", "-", folder + "/before.gz", folder, folder + "/reports", "a" * 40, "c", "a.test.ts"], input=script.encode(),
                                       cwd=Path(__file__).resolve().parents[4], stdout=subprocess.PIPE)
             self.assertEqual(done.returncode, code, done.stdout)
+
+    def test_a_landing_on_a_skipped_parent_knows_the_flakes_of_the_last_record(self):
+        results, extra, _ = observe([dict(results=[item]) for item in (failed("late"), passed(), failed("late"))])
+        with tempfile.TemporaryDirectory() as folder:
+            def git(*arguments):
+                return subprocess.check_output(["git", "-c", "user.name=t", "-c", "user.email=t@t", *arguments], cwd=folder).decode().strip()
+            git("init", "-q")
+            commits = []
+            for text in ("recorded", "first skipped", "parent"):
+                (Path(folder) / "edited.ts").write_text(text)
+                git("add", "edited.ts")
+                git("commit", "-qm", text)
+                commits.append(git("rev-parse", "HEAD"))
+            row = dict(results=results, seconds=1, **extra)
+            save(target(Path(folder), commits[0]), {"same": dict(row, deps=["other.ts"]), "changed": dict(row, deps=["edited.ts"])})
+            previous = {file: dict(results=[passed()]) for file in ("same", "changed", "new")}
+            inherit(previous, list(previous), Path(folder), commits[2], folder)
+            self.assertEqual({file: gate_failures([failed("late")], row) for file, row in previous.items()}, {"same": 0, "changed": 1, "new": 1})
+            self.assertEqual(gate_failures([failed("broken")], previous["same"]), 1)
+            os.remove(target(Path(folder), commits[0]))
+            inherit({}, [], Path(folder), commits[2], folder)
 
     def test_a_steady_failure_is_new_and_an_occasional_one_unstable(self):
         self.assertEqual(labels([[failed("a")]] * 3, results=[passed()]), [("press", "NEW")])

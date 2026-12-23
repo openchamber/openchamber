@@ -11,13 +11,16 @@ import time
 import subprocess
 from collections import Counter, defaultdict
 
-from baseline import affected, category, cause, check_coverage, classify, clean_rate, fixed, incomplete, judge, lost, observe, outcome, publish, read, recorded_ways, save, unsettled
+from baseline import affected, category, cause, check_coverage, classify, clean_rate, disagree, fixed, incomplete, judge, lost, observe, outcome, pack, publish, racy, read, recorded_ways, save, unpack, unsettled, write
 from engine import NSH, ROOT, TOOLS, run
 from pool import Pool
 
 
 # A test that never passes can fail in a second way so rarely that five runs show it once. More runs cost only its own file.
 ROUNDS, RARE_ROUNDS = 4, 12
+# Clean runs of a file that races, over all tips with the same inputs. A failure counts once two runs showed it, so a test that fails
+# in a fifth of its runs is then missed one time in 95.
+ENOUGH = 30
 # Above this the edit broke something general, and repeats would only take the pool from others.
 REPEATED = 40
 
@@ -120,31 +123,64 @@ def repeat(report, baseline, args):
     return runs, gone
 
 
-def settle(report, baseline, args):
-    """Repeats the files of a clean commit that came out differently than before, to find the tests that only sometimes fail."""
-    before = {file: baseline[file] for file in report if file in baseline and not incomplete(baseline[file])}
-    observed = {file: [report[file]] for file, row in before.items() if not incomplete(report[file])
-                and (row.get("flaky") or row.get("ways") or outcome(row) != outcome(report[file]))}
+def queued():
+    """Another tip waits for its record."""
+    return len(list((TOOLS.parent / "tips").glob("*/record.json"))) > 1
+
+
+def settle(complete, report, baseline, args, folder, reports):
+    """Repeats files of a clean commit to find the tests that only sometimes fail.
+
+    `report` holds the files this record ran. Their inputs changed, so what earlier commits showed doesn't count: they repeat if they
+    came out differently than before or are known to race. Of the others only the known races repeat, until they have ENOUGH clean
+    runs, and only while no other tip waits. Those add to the runs of earlier commits, which had the same inputs."""
+    start, (races, calm) = time.monotonic(), racy(folder, reports)
+    before = {file: row for file, row in baseline.items() if not incomplete(row)}
+    observed = {file: [row] for file, row in report.items() if not incomplete(row) and (
+        file in races or file in before and (before[file].get("flaky") or before[file].get("ways") or outcome(before[file]) != outcome(row)))}
+    always = {file for file in observed if file in races or before.get(file, {}).get("flaky") or before.get(file, {}).get("ways")}
+    carried = {file: unpack(row) for file, row in complete.items() if file in races and file not in report and not incomplete(row)}
+    carried = {file: rows for file, rows in carried.items() if len(rows) < ENOUGH} if not queued() else {}
+    observed.update(carried)
     left = sorted(observed)
     for number in range(RARE_ROUNDS):
         if not left:
             break
-        print(f"Running {len(left)} files again that differ from the previous baseline or between runs", flush=True)
+        print(f"Running {len(left)} files again: {len(carried.keys() & set(left))} known races with the same inputs, {len(set(left) - carried.keys())} that this record ran", flush=True)
         for file, row in asyncio.run(suite(left, args.jobs, args.timeout)).items():
             if not incomplete(row):
                 observed[file].append(row)
-        # A change that repeats is real. Only files that disagree with themselves need more runs.
-        left = [file for file in left if observe(observed[file])[2]] if number + 1 >= ROUNDS else [
-            file for file in left if before[file].get("flaky") or before[file].get("ways") or any(outcome(row) != outcome(observed[file][0]) for row in observed[file])]
+        if queued():
+            print("Another tip waits for its record, so the other repeats are left to later records", flush=True)
+            break
+        if number + 1 >= ROUNDS:
+            left = [file for file in left if file not in carried and observe(observed[file])[2]]
+        else:
+            # A change that repeats is real. Only files that disagree with themselves need more runs.
+            left = [file for file in left if (len(observed[file]) < ENOUGH if file in carried else file in always or disagree(observed[file]))]
     found = Counter()
     for file, rows in observed.items():
-        report[file]["results"], extra, _ = observe(rows)
-        for key, items in extra.items():
-            report[file].pop(key, None)
-            if items:
-                report[file][key] = items
-                found[key] += len(items)
-    print(f"{len(observed)} files repeated: {found['flaky']} flaky failures, {found['ways']} more ways that failing tests fail", flush=True)
+        results, extra, _ = observe(rows)
+        row = {key: value for key, value in complete[file].items() if key not in ("flaky", "ways")}
+        complete[file] = dict(row, results=results, seen=pack(rows), **{key: items for key, items in extra.items() if items})
+        found.update({key: len(items) for key, items in extra.items()})
+        if disagree(rows):
+            races.add(file)
+            calm.pop(file, None)
+        elif len(rows) >= ENOUGH:
+            races.discard(file)
+            calm[file] = time.time()
+    write(folder / "racy.json", dict(files=sorted(races & complete.keys()), calm=calm))
+    print(f"{len(observed)} files repeated in {time.monotonic() - start:.0f}s, {len(carried)} of them with the same inputs as before: {found['flaky']} flaky failures, "
+          f"{found['ways']} more ways that failing tests fail. {len(races & complete.keys())} files are known to race.", flush=True)
+
+
+def note_races(runs, files, baseline, changes, directory):
+    """Files that this edit doesn't reach and that still came out differently than on the clean commit. The next record repeats them."""
+    found = [file for file in runs.keys() & baseline.keys() - affected(files, baseline, changes)
+             if disagree([baseline[file], *(row for row in (dict(results=results) for results in runs[file]) if not incomplete(row))])]
+    if found:
+        write(directory / "racy.json", sorted(found))
 
 
 def progress(tip):
@@ -173,8 +209,16 @@ def main():
         parser.error("use 1 to 16 jobs and a positive timeout")
     tip = os.environ.get("NSH_TEST_TIP")
     folder = Path(os.environ.get("NSH_TEST_BASELINES", TOOLS.parent / "test-results"))
+    # The worker replaces an overlay on a tip change. Keep evidence outside its lifetime.
+    reports = Path(os.environ.get("NSH_TEST_REPORTS", TOOLS.parent / "test-reports"))
     baseline = read(folder, tip)
+    # The landing gate runs outside the loop's folders, so this never stops it. It has its own answer to a skipped parent.
+    if tip and not baseline and not args.record and (TOOLS.parent / "tips" / tip / "skipped").exists():
+        print(f"There is no baseline for {tip[:10]} and there will be none, because a newer tip replaced it before its record started: run loop update", flush=True)
+        return 4
     print(f"Comparing with {tip[:10]}" if baseline else "No clean baseline for this revision. All failures count.", flush=True)
+    if tip and not baseline and not args.affected and not args.record:
+        print(f"{progress(tip)}.", flush=True)
     if baseline and unsettled(folder, tip).exists():
         print("Its record is still repeating files: some known flaky failures may show as NEW or UNSTABLE until it is done", flush=True)
     files = set(discover())
@@ -206,15 +250,13 @@ def main():
         # The first pass is published, but its repeats were interrupted.
         report = {file: row for file, row in complete.items() if row != baseline.get(file)}
         print(f"Resuming the repeats of {args.record[:10]}", flush=True)
-        settle(report, baseline, args)
+        settle(complete, report, baseline, args, folder, reports)
         publish(folder, args.record, complete)
         unsettled(folder, args.record).unlink()
         return 0
     print(f"Running {len(selected)} of {len(files)} files", flush=True)
     # Start the longest files first so one chat test doesn't hold up the rest at the end.
     order = sorted(selected, key=lambda f: (-baseline.get(f, {}).get("seconds", 0), "/tests/app/" not in f, f))
-    # The worker replaces an overlay on a tip change. Keep evidence outside its lifetime.
-    reports = Path(os.environ.get("NSH_TEST_REPORTS", TOOLS.parent / "test-reports"))
     copy = Path(os.environ.get("LOOP_WORK", ROOT)).name
     directory = reports / copy / str(time.time_ns())
     directory.mkdir(parents=True)
@@ -240,6 +282,9 @@ def main():
         gone |= more
         if any(len(results) > 1 for results in runs.values()):
             save(directory / "repeats.json.gz", {file: results[1:] for file, results in runs.items() if len(results) > 1})
+        # What a shell changed on the worker is not in the list of changes.
+        if args.changes and not gone and not killed and os.environ.get("NSH_TEST_SHELL") != "1":
+            note_races(runs, files, baseline, changes, directory)
     counts, steady = Counter(), 0
     groups = defaultdict(set)
     for file, row in sorted(report.items()):
@@ -285,7 +330,7 @@ def main():
         folder.mkdir(parents=True, exist_ok=True)
         unsettled(folder, args.record).touch()
         publish(folder, args.record, complete)
-        settle(report, baseline, args)
+        settle(complete, report, baseline, args, folder, reports)
         publish(folder, args.record, complete)
         unsettled(folder, args.record).unlink()
         return 0

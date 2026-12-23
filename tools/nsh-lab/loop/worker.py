@@ -548,7 +548,7 @@ def layouts(place, tip, paths):
 
 def runner(place, args, tip, native):
     changes = place.folder / "changes.json"
-    env = [f"NSH_TEST_TIP={tip}", f"NSH_TEST_NATIVE={int(native)}", f"NSH_TEST_CHANGES={changes}"]
+    env = [f"NSH_TEST_TIP={tip}", f"NSH_TEST_NATIVE={int(native)}", f"NSH_TEST_CHANGES={changes}", f"NSH_TEST_SHELL={int(bool(place.read().get('shell')))}"]
     # The launcher sources this script. Include the launcher in selection without
     # changing the exact Git paths passed in NSH_TEST_CHANGES.
     paths = json.loads(changes.read_text())
@@ -762,8 +762,26 @@ def has_runner(commit):
                           stderr=subprocess.DEVNULL).returncode == 0
 
 
+def skip_superseded():
+    """Drops the records that a newer tip replaced before they started. Its own record then covers their changes too."""
+    tasks = sorted(TIPS.glob("*/record.json"), key=lambda path: json.loads(path.read_text())["queued"])
+    skipped = {}
+    for task in tasks:
+        commit, job = task.parent.name, json.loads(task.read_text())
+        previous = skipped.get(job["previous"], job["previous"])
+        if task != tasks[-1] and not job["attempts"] and not baseline(commit).exists():
+            skipped[commit] = previous
+        elif previous != job["previous"]:
+            build.write(task, json.dumps({**job, "previous": previous}))
+    # Last, so that an interruption leaves a record too many and never a gap.
+    for commit in skipped:
+        build.write(TIPS / commit / "skipped", tasks[-1].parent.name)
+        (TIPS / commit / "record.json").unlink()
+
+
 def schedule_record():
     """Called under publish.lock. Only the head can run, even after a reboot."""
+    skip_superseded()
     for task in sorted(TIPS.glob("*/record.json"), key=lambda path: json.loads(path.read_text())["queued"]):
         commit = task.parent.name
         job = json.loads(task.read_text())
@@ -822,6 +840,7 @@ def publish_tip(commit, stage):
         previous = current_tip() if (TIPS / "current").exists() else commit
         task = TIPS / commit / "record.json"
         if has_runner(commit) and not task.exists() and not baseline(commit).exists():
+            (TIPS / commit / "skipped").unlink(missing_ok=True)
             build.write(task, json.dumps({"previous": previous, "queued": time.time_ns(), "attempts": 0}))
         build.write(TIPS / "current", commit)
         schedule_record()

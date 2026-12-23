@@ -83,5 +83,40 @@ class SavedTests(unittest.TestCase):
         self.assertIn("size unknown", said.call_args[0][0])
 
 
+class SkippedRecordTests(unittest.TestCase):
+    def setUp(self):
+        test_ownkit.OwnKit.setUp(self)
+        self.w = test_ownkit.worker(self.root / "kit")
+        (self.root / "test-results").mkdir(exist_ok=True)
+
+    def queue(self, *jobs):
+        for number, (name, previous, attempts) in enumerate(jobs):
+            folder = self.w.TIPS / (name * 40)
+            folder.mkdir(parents=True)
+            (folder / "record.json").write_text(json.dumps({"previous": previous * 40, "queued": number, "attempts": attempts}))
+
+    def left(self):
+        return {path.parent.name[0]: json.loads(path.read_text())["previous"][0] for path in self.w.TIPS.glob("*/record.json")}
+
+    def test_the_newest_tip_takes_over_the_changes_of_those_that_never_started(self):
+        self.queue(("b", "a", 1), ("c", "b", 0), ("d", "c", 0), ("e", "d", 0))
+        self.w.skip_superseded()
+        self.assertEqual(self.left(), {"b": "a", "e": "b"})
+        self.assertEqual((self.w.TIPS / ("c" * 40) / "skipped").read_text(), "e" * 40)
+        self.w.skip_superseded()
+        self.assertEqual(self.left(), {"b": "a", "e": "b"})
+
+    def test_started_records_and_those_with_a_first_stage_stay(self):
+        self.queue(("b", "a", 0), ("c", "b", 2), ("d", "c", 0))
+        self.w.baseline("b" * 40).touch()
+        self.w.skip_superseded()
+        self.assertEqual(self.left(), {"b": "a", "c": "b", "d": "c"})
+
+    def test_an_interrupted_skip_is_finished_later(self):
+        self.queue(("b", "a", 0), ("c", "a", 0))
+        self.w.skip_superseded()
+        self.assertEqual(self.left(), {"c": "a"})
+
+
 if __name__ == "__main__":
     unittest.main()
