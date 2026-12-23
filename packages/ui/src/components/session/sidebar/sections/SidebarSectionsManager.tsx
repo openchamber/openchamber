@@ -103,6 +103,7 @@ const TEMPLATE_KEY = {
 const STATE_KEY = {
   running: 'sessions.sidebar.sections.state.running',
   'needs-answer': 'sessions.sidebar.sections.state.needsAnswer',
+  'waiting-on-you': 'sessions.sidebar.sections.state.waitingOnYou',
   unread: 'sessions.sidebar.sections.state.unread',
   failed: 'sessions.sidebar.sections.state.failed',
   'looks-done': 'sessions.sidebar.sections.state.looksDone',

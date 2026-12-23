@@ -19,6 +19,7 @@ import { IntakeError, prepareCheckout, restoreMoveCheckout } from './intake.js';
 import { createMoveCoordinator } from './move-coordinator.js';
 import { answerMovePeer, createMoveParticipant } from './move-participant.js';
 import { createMovedSessions } from './moved-sessions.js';
+import { rewriteExport } from './move-session.js';
 import { digestMoveData, MOVE_WIRE_BYTES, signMoveEnvelope } from './move-security.js';
 import { createOpenCodeMoveAccess } from './opencode-move.js';
 import { createMachineWork } from './server.js';
@@ -986,5 +987,22 @@ echo 'ref: ${ref}' > '${elsewhereHead}'
     } finally {
       work.close();
     }
+  });
+});
+
+describe('rewriteExport: the waiting sign', () => {
+  const sign = { forMessageID: 'msg_a1', at: 10, waits_reader: true };
+  const movedSign = (time) => rewriteExport(
+    { info: { id: ID, time, metadata: { openchamber: { turnSigns: sign } } }, messages: [] },
+    [], 'ses_copy', {},
+  ).info.metadata.openchamber.turnSigns;
+
+  it.each([
+    ['a later turn start', { idle: 9, busy: 11 }, undefined],
+    ['a later turn end', { idle: 11, busy: 9 }, undefined],
+    ['neither', { idle: 10, busy: 9 }, sign],
+    ['no turn times at all', {}, sign],
+  ])('moves along only while it counts: %s', (_name, time, expected) => {
+    expect(movedSign(time)).toEqual(expected);
   });
 });

@@ -404,7 +404,7 @@ describe('buildSessionSidebarRowModel', () => {
     ];
     const factsOf = (): SidebarWorkFacts => ({
       kind: 'session', inWorktree: false, projectId: null, folderId: null, pins: [], inWork: false, done: false, running: true, needsAnswer: false,
-      unread: false, failed: false, looksDone: false, hasPr: false, hasIssue: false, hasTrackerItem: false, hasPlan: false, planKnown: false, hasGoal: false, lastActivityAt: 0, texts: [], lead: false, scheduled: false,
+      unread: false, failed: false, looksDone: false, waitingOnYou: false, hasPr: false, hasIssue: false, hasTrackerItem: false, hasPlan: false, planKnown: false, hasGoal: false, lastActivityAt: 0, texts: [], lead: false, scheduled: false,
     });
     const membership = resolveComputersMembership({
       sections: hubVisible,

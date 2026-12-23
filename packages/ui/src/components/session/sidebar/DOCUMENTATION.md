@@ -2277,8 +2277,10 @@ each turn's start and end, while the rows that changed were one to three. The
 structure now keeps its input list while every record in it has the same
 structural key (`list/sidebarStructureKey.ts`): the record minus the fields
 only a row shows (tokens, cost, outcome, model, agent, `time.idle` and the
-`openchamber.turn` metadata), plus the facts the structure derives from them
-(a done or review suggestion, which `time.idle` decides). `time.updated`
+`openchamber.turn` and `openchamber.turnSigns` metadata), plus the facts the
+structure derives from them (a done or review suggestion, which `time.idle`
+decides, and a waiting reply, which `time.idle` and `time.busy` decide).
+`time.updated`
 counts only while the sidebar reads it: projects sorted by recent activity, a
 custom section filtered by activity, a search. A row reads its session's
 current record from the global store by id (`sessions/useLiveSessionNode.ts`),

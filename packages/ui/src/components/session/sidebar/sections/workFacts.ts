@@ -6,7 +6,7 @@ import { getSessionGoal } from '@/lib/sessionGoalMetadata';
 import { isLeadSession } from '@/lib/sessionLead';
 import { getSessionPinList } from '@/lib/sessionPins';
 import { getBtwSessionID } from '@/lib/sessionBtwMetadata';
-import { getSessionWork, isDoneSuggested } from '@/lib/sessionWorkMetadata';
+import { getSessionWork, isDoneSuggested, isWaitingOnYou } from '@/lib/sessionWorkMetadata';
 import { DEFAULT_PIN_LIST, type SidebarWorkFacts } from '@/lib/sidebarSections';
 import type { SessionNode } from '../types';
 import { findWorkFolderId, type SidebarFolderMembership, type SidebarWorkRef } from '../works/sidebarWorks';
@@ -23,6 +23,7 @@ const scheduledRunSchema = z.object({ openchamber: z.object({ kind: z.literal('s
 type SessionRecordFacts = {
   work: 'open' | 'done' | null;
   looksDone: boolean;
+  waitingOnYou: boolean;
   lead: boolean;
   scheduled: boolean;
   pin: string | null;
@@ -42,6 +43,7 @@ const recordFacts = (session: Session): SessionRecordFacts => {
   const facts: SessionRecordFacts = {
     work: getSessionWork(session)?.state ?? null,
     looksDone: isDoneSuggested(session),
+    waitingOnYou: isWaitingOnYou(session),
     lead: isLeadSession(session),
     scheduled: scheduledRunSchema.safeParse(session.metadata).success,
     pin: getSessionPinList(session),
@@ -139,6 +141,7 @@ export const buildSidebarWorkFacts = (ref: SidebarWorkRef, context: FactsContext
       return Boolean(btwSessionId && context.live.activeIds.has(btwSessionId));
     }),
     needsAnswer: all.some((session) => context.live.blockingIds.has(session.id)),
+    waitingOnYou: top.some((session) => !context.live.activeIds.has(session.id) && recordFacts(session).waitingOnYou),
     unread: top.some((session) => context.live.unreadIds.has(session.id)),
     failed: top.some((session) => context.live.failedIds.has(session.id)),
     looksDone: context.doneHintEnabled && topFacts.some((facts) => facts.looksDone),

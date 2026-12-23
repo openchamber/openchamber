@@ -113,6 +113,7 @@ export type Session = {
     created: number
     updated: number
     idle?: number
+    busy?: number
     viewed?: number
     archived?: number
   }

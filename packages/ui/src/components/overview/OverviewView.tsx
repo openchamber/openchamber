@@ -25,7 +25,6 @@ import {
   type OverviewCleanupRow,
   type OverviewDoneSignal,
   type OverviewSessionSections,
-  type OverviewVeto,
   type OverviewWaitingReason,
   type OverviewWorktreeLosses,
 } from '@/lib/overview/overviewModel';
@@ -41,6 +40,7 @@ import { useUIStore } from '@/stores/useUIStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { settleRunningOperatorChildren } from '@/sync/operator-children-done';
 import { OverviewAnswer, OverviewAnswerButton } from './OverviewAnswer';
+import { dismissibleWaits, SIGNAL_KEY, VETO_KEY, WAITING_KEY } from './overviewReasons';
 import { markOverviewSessionsDone, removeOverviewWorktree, type OverviewRemoveOutcome, type OverviewWorktreeTarget } from './overviewActions';
 import { answerableFields, useAskedText, useHeldRows, withOpenRow, useOverviewAnswering, useOverviewData, useOverviewReviewRequests, type OverviewAsk, type OverviewData, type OverviewWorktree } from './useOverviewData';
 import { revealPanelQuestion } from '@/lib/workflows/panel';
@@ -57,6 +57,7 @@ const WAITING_MARK = {
   error: { icon: 'error-warning', color: 'var(--status-error)' },
   conflict: { icon: 'git-pull-request', color: 'var(--pr-blocked)' },
   checks: { icon: 'git-pull-request', color: 'var(--pr-blocked)' },
+  waitingOnYou: { icon: 'question', color: 'var(--status-info)' },
   finished: { icon: 'checkbox-circle', color: 'var(--status-success)' },
 } satisfies Record<OverviewWaitingReason, Mark>;
 
@@ -67,16 +68,7 @@ const SIGNAL_MARK = {
   hint: { icon: 'sparkling', color: 'var(--status-info)' },
 } satisfies Record<OverviewDoneSignal, Mark>;
 
-const WAITING_KEY = {
-  permission: 'overview.reason.permission',
-  question: 'overview.reason.question',
-  error: 'overview.reason.error',
-  conflict: 'overview.reason.conflict',
-  checks: 'overview.reason.checks',
-  finished: 'overview.reason.finished',
-} satisfies Record<OverviewWaitingReason, I18nKey>;
-
-const NAMED_WAITING = new Set<OverviewWaitingReason>(['permission', 'question', 'error', 'conflict', 'checks']);
+const NAMED_WAITING = new Set<OverviewWaitingReason>(['permission', 'question', 'error', 'conflict', 'checks', 'waitingOnYou']);
 
 const ACTIVITY_KEY = {
   running: 'overview.activity.running',
@@ -86,19 +78,6 @@ const ACTIVITY_KEY = {
   pullRequest: 'sessions.sidebar.session.status.waitingOnPullRequest',
   extensionWait: 'sessions.sidebar.session.status.waitingOnExtension',
 } satisfies Record<OverviewActivity, I18nKey>;
-
-const SIGNAL_KEY = {
-  merged: 'overview.signal.merged',
-  issueClosed: 'overview.signal.issueClosed',
-  issueDropped: 'overview.signal.issueDropped',
-  hint: 'overview.signal.hint',
-} satisfies Record<OverviewDoneSignal, I18nKey>;
-
-const VETO_KEY = {
-  failed: 'overview.veto.failed',
-  suggestion: 'overview.veto.suggestion',
-  uncommitted: 'overview.veto.uncommitted',
-} satisfies Record<OverviewVeto, I18nKey>;
 
 const LEFT_AS_IS_KEY = {
   busy: 'overview.toast.busy',
@@ -319,6 +298,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
   const waitingPages = useReceivedPagesStore((state) => state.waitingForAnswer);
   const openReceivedPage = useOpenReceivedPage();
   const data = useOverviewData();
+  const workEnabled = useUIStore((state) => state.sessionWorkEnabled);
   const reviews = useOverviewReviewRequests();
   const askingRuns = useTriggeredRunsAskingYou();
   const openTrackerItem = useOpenTrackerItem();
@@ -453,8 +433,10 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
     </Tooltip>
   );
 
+  const guessedWaits = dismissibleWaits(sections, { workEnabled, answeringId: open?.session.id });
+  const bulkDoneRows = [...sections.done, ...guessedWaits];
   const bulkDone = async () => {
-    const items = sections.done.map((row) => ({ key: row.session.id, title: titleOf(row.session), reason: t(SIGNAL_KEY[row.signal]) }));
+    const items = bulkDoneRows.map((row) => ({ key: row.session.id, title: titleOf(row.session), reason: t(row.section === 'done' ? SIGNAL_KEY[row.signal] : WAITING_KEY[row.reason]) }));
     const leftOut = data.leftOut.map((row) => ({ key: row.session.id, title: titleOf(row.session), reason: row.veto ? t(VETO_KEY[row.veto]) : '' }));
     const confirmed = await ask({
       title: items.length === 1 ? t('overview.bulkDone.titleOne') : t('overview.bulkDone.titleMany', { count: items.length }),
@@ -463,8 +445,12 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
       items,
       leftOut,
     });
-    if (confirmed) await markDone(sections.done.map((row) => row.session));
+    if (confirmed) await markDone(bulkDoneRows.map((row) => row.session));
   };
+
+  const doneAllButton = bulkDoneRows.length > 1 ? (
+    <Button size="xs" variant="outline" onClick={() => void bulkDone()}>{t('overview.action.doneAll')}</Button>
+  ) : null;
 
   const cleanupReason = (row: OverviewCleanupRow) => (isNothingLost(row.losses)
     ? t(row.kind === 'merged' ? 'overview.cleanup.merged' : 'overview.cleanup.stale')
@@ -508,7 +494,8 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
       const reason = area ? 'question' : row.reason;
       const asks = reason === 'permission' || reason === 'question';
       const ask: OverviewAsk | undefined = area ? { kind: 'form', request: area.form } : asks ? data.asks.get(row.session.id) : undefined;
-      const sub = ask ? askedOf(ask) : reason === 'finished' ? recapOf(row.session) : null;
+      const sub = ask ? askedOf(ask) : reason === 'finished' || reason === 'waitingOnYou' ? recapOf(row.session) : null;
+      const dismissible = guessedWaits.includes(row);
       const answerable = ask?.kind === 'form' && answerableFields(ask.request) ? ask.request : null;
       return {
         key: row.session.id,
@@ -522,7 +509,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
           note: NAMED_WAITING.has(reason) ? t(WAITING_KEY[reason]) : null,
           noteColor: asks ? undefined : WAITING_MARK[reason].color,
           sub,
-          ...endOf(row.session),
+          ...endOf(row.session, undefined, manyProjects && !(mobile && reason === 'waitingOnYou')),
           actions: (
             <>
               {row.pr?.url ? (
@@ -530,9 +517,10 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
                   {t('overview.action.openPr')}
                 </Button>
               ) : null}
+              {dismissible ? doneButton(row.session) : null}
               {answerable ? (
                 <OverviewAnswerButton rowId={row.session.id} expanded={area !== null} onClick={() => (area ? close() : answer(row.session, answerable))} />
-              ) : openButton(row.session)}
+              ) : mobile && dismissible ? null : openButton(row.session)}
             </>
           ),
           onOpen: () => openSession(row.session),
@@ -605,7 +593,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
   const add = (render: (divider: boolean) => React.ReactNode) => shown.push(render(shown.length > 0));
 
   if (drawn.length > 0 || reviews.items.length > 0) add((divider) => (
-    <Section key="waiting" ref={sectionRef('waiting')} divider={divider} label={t('overview.section.waiting')} count={String(waitingCount)}>
+    <Section key="waiting" ref={sectionRef('waiting')} divider={divider} label={t('overview.section.waiting')} count={String(waitingCount)} action={sections.done.length === 0 ? doneAllButton : null}>
       {drawn.map((row) => (
         <React.Fragment key={row.key}>
           <OverviewRow {...row.props} settled={row.settled} />
@@ -661,9 +649,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
       divider={divider}
       label={t('overview.section.done')}
       count={String(sections.done.length)}
-      action={sections.done.length > 1 ? (
-        <Button size="xs" variant="outline" onClick={() => void bulkDone()}>{t('overview.action.doneAll')}</Button>
-      ) : null}
+      action={doneAllButton}
     >
       {sections.done.map((row) => {
         const target = removalTarget(data, row.session);

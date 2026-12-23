@@ -86,6 +86,8 @@ describe('sourceOwnedLinksPatch', () => {
     expect(sourceOwnedLinksPatch({ openchamber: { kind: 'review', originalSessionID: 'p' } })).toBeNull();
     // A fork of a scheduled run is the user's own work again.
     expect(sourceOwnedLinksPatch({ openchamber: { kind: 'scheduled' } })).toEqual({ kind: null });
+    // The sign belongs to a reply the fork may not have.
+    expect(sourceOwnedLinksPatch({ openchamber: { turnSigns: { forMessageID: 'm', at: 1, waits_reader: true } } })).toEqual({ turnSigns: null });
     expect(sourceOwnedLinksPatch(undefined)).toBeNull();
   });
 });
