@@ -45,7 +45,7 @@ export function SidebarPageRow(props: SidebarPageRowProps) {
         class={cx(
           "my-px w-full flex-row items-center gap-1.5 rounded-md py-[5px] pe-2.5 focus-visible:ring-2 focus-visible:ring-ring",
           page.open
-            ? "bg-oc-chat-background bg-linear-to-b from-interactive-selection to-interactive-selection text-interactive-selection-foreground"
+            ? "bg-oc-selected text-interactive-selection-foreground"
             : "hover:bg-interactive-hover/60",
         )}
       >
