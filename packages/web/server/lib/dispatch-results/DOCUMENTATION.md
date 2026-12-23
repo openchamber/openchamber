@@ -208,7 +208,9 @@ parent runs says itself whether it is done or waiting (*Delivery by status*).
 ### Why context comes from the reporting machine
 
 The last measured assistant step before the report's idle marker gives the
-window size. A successful compaction invalidates earlier readings. Assignment
+window size. A successful compaction invalidates earlier readings, also an
+idle compaction after the reported turn: the reading is taken at the newest
+idle record standing for that turn (`latestIdleId`). Assignment
 and session totals measure spend across steps and stay separate. Only the
 worker's directory knows the answering model's limit. OpenCode 2.6.6 sets
 `cursor.next` on every nonempty message page. Its SQL query filters before
@@ -311,7 +313,7 @@ after the cursor: turns that ended before one read go out together in one
 message, each with its own body, so a failed turn still says it failed, and the message's state is `error` when any of them failed. Before posting, the follower persists the minted `messageId` with the
 idle record it covers (`targetIdleId`); a retry after a crash resends exactly
 those turns under that id, so OpenCode's 409 acknowledges them, and newer
-turns follow under a new id in the same tick. When the link goes (the user
+turns follow under a new id in the same tick. An idle record whose records since the previous idle record hold a `compaction` and no `assistant`, `user` or `synthetic` record, whatever its outcome, is OpenCode compacting the idle session, not a turn of the child: it is not delivered, gets no status check-in and is no turn after the cursor. A compaction that also started a reply or took in input is a turn as any other, so a failed or stopped turn that took in input is still reported. An idle record with no older idle record in view is never treated as compaction-only. When the page of 50 ends before it shows what its oldest idle record ended, and an entry's cursor is not on that page, one older page is read and joined to it, so neither the compaction nor an answer behind it is misread; a failed read of that page retries the tick. Workflow steps and auto-review do the same with their own baseline (`withOlderRecords`). A compaction-only idle record stands for the newest idle record before it that is a turn (`realIdleId` in `turns.ts`): a report's `afterIdleId`, the newest idle record and a saved cursor are resolved that way where they are compared (the raw cursor still bounds history and retries), since the report tool records the compaction's id when a compaction came just before its turn. `readDispatchOutcome` looks past such records too, down to the caller's baseline, so a compaction neither uses up a one-answer entry nor ends a workflow or auto-review step, and an answer it followed is still found. When the link goes (the user
 took the session over) or the session is archived, the follower is dropped
 without sending what came after. An archived session starts no turn, so its
 `session.archived` event ticks it at once, and its entry leaves the file

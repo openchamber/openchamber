@@ -66,7 +66,7 @@ const seed = async (dataDir, entry = {}) => {
   }] }));
 };
 
-const startRuntime = ({ dataDir, openCode, outbox }) => {
+const startRuntime = ({ dataDir, openCode, outbox, ...options }) => {
   let eventListener;
   const runtime = createDispatchResultsRuntime({
     globalEventHub: { subscribeEvent: (listener) => { eventListener = listener; return () => {}; }, subscribeStatus: () => () => {} },
@@ -79,6 +79,7 @@ const startRuntime = ({ dataDir, openCode, outbox }) => {
     settleRecheckMs: 5,
     outbox: () => outbox,
     machineLabel: () => 'Box',
+    ...options,
   });
   runtimes.push(runtime);
   runtime.start();
@@ -160,6 +161,45 @@ describe('a session another machine runs', () => {
     expect(openCode.state.synthetic.filter((body) => body.metadata?.source === 'openchamber-session')).toEqual([]);
     expect(await outbox.list('another-hub-server-id-00')).toEqual([]);
     await vi.waitFor(async () => expect(await storedEntry(dataDir)).toMatchObject({ afterIdleId: 'msg_i30' }));
+  });
+
+  it('writes nothing to the outbox for a compaction OpenCode ran on the idle child', async () => {
+    const dataDir = await makeDataDir();
+    await seed(dataDir);
+    const outbox = createDispatchOutboxStore({ dataDir });
+    const openCode = createOpenCode();
+    const runtime = startRuntime({ dataDir, openCode, outbox, waitGraceMs: 0 });
+    await vi.waitFor(async () => expect(await storedEntry(dataDir)).toMatchObject({ afterIdleId: 'msg_i30' }));
+    expect(await outbox.list(HUB)).toHaveLength(1);
+
+    openCode.state.records.push({ type: 'compaction', id: 'msg_c40', status: 'completed', reason: 'manual', time: { created: 40 } }, { type: 'idle', id: 'msg_i41', outcome: 'succeeded', time: { created: 41 } });
+    const messageReads = () => openCode.fetchImpl.mock.calls.filter(([url]) => new URL(url).pathname === '/api/session/ses_child/message').length;
+    // Ticks of one session never overlap, so a second read means the tick behind the first one is over.
+    const finishTick = async () => {
+      for (let round = 0; round < 2; round += 1) {
+        const before = messageReads();
+        runtime.processPayload({ type: 'session.status', properties: { sessionID: 'ses_child', status: { type: 'idle' } } });
+        await vi.waitFor(() => expect(messageReads()).toBeGreaterThan(before));
+      }
+      await runtime.flush();
+    };
+    await finishTick();
+    expect(await outbox.list(HUB)).toHaveLength(1);
+    expect(openCode.state.synthetic).toEqual([]);
+
+    openCode.state.session.metadata.openchamber.report = { state: 'done', summary: 'Fixed again', at: 50, afterIdleId: 'msg_i41' };
+    openCode.state.records.push(
+      { type: 'user', id: 'msg_u45', text: 'once more', time: { created: 45 } },
+      { type: 'assistant', id: 'msg_a50', content: [{ type: 'text', text: 'Second answer' }], time: { created: 50, completed: 51 } },
+      { type: 'idle', id: 'msg_i55', outcome: 'succeeded', time: { created: 55 } },
+    );
+    await finishTick();
+    await vi.waitFor(async () => expect(await storedEntry(dataDir)).toMatchObject({ afterIdleId: 'msg_i55' }));
+    await finishTick();
+    const results = await outbox.list(HUB);
+    expect(results).toHaveLength(2);
+    expect(results.filter(({ text }) => text.includes('Second answer'))).toHaveLength(1);
+    expect(openCode.state.synthetic).toEqual([]);
   });
 
   it.each([

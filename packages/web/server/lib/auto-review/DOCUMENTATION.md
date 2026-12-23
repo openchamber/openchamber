@@ -82,7 +82,8 @@ Each step is one send and the end of the turn it starts.
 4. The turn is over when the session is idle and OpenCode has appended an
    `idle` record newer than the baseline (`readDispatchOutcome` of
    `../dispatch-results`, with `withText`: the text comes from the newest reply
-   of the turn that has any). `interrupted` settles it as `stopped`, `failed`
+   of the turn that has any). One that only ended a compaction does not count.
+   `interrupted` settles it as `stopped`, `failed`
    settles it as failed with OpenCode's message, a turn with no text fails it
    too.
 5. The reply decides the next send. The handoff fills `{{handoff}}` of the

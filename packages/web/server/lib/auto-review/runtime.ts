@@ -5,7 +5,7 @@ import { assertOpenCodeApiResponse } from '../opencode/prompt-response.js';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { createSessionActivityProbe } from '../opencode/session-activity.js';
 import { createMessageId } from '../dispatch-results/runtime.js';
-import { readDispatchOutcome } from '../dispatch-results/turns.js';
+import { readDispatchOutcome, withOlderRecords } from '../dispatch-results/turns.js';
 import { createHubSubscription } from '../event-stream/hub-subscription.js';
 
 const FILE_NAME = 'auto-review.json';
@@ -88,7 +88,7 @@ const runSchema = z.object({
 const storedFileSchema = z.object({ revision: z.number().int().nonnegative().optional(), runs: z.array(z.unknown()) });
 const runIdentitySchema = z.object({ originalSessionID: sessionIdSchema, reviewSessionID: sessionIdSchema, directory: z.string().min(1) });
 const recordTypeSchema = z.object({ type: z.string(), id: z.string().optional() });
-const messagePageSchema = z.object({ data: z.array(z.unknown()) });
+const messagePageSchema = z.object({ data: z.array(z.unknown()), cursor: z.object({ next: z.string().nullish() }).optional().catch(undefined) });
 const sessionRecordSchema = z.object({ revert: z.object({}).nullish() });
 const statusEventSchema = z.object({
   type: z.literal('session.status'),
@@ -373,7 +373,7 @@ export function createAutoReviewRuntime({
 
   const activityProbe = createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders, timeoutMs: FETCH_TIMEOUT_MS, fetchImpl, signal: undefined });
 
-  const readSession = async (sessionID: string): Promise<SessionRead | null> => {
+  const readSession = async (sessionID: string, baselines: (string | null)[]): Promise<SessionRead | null> => {
     const statuses = await activityProbe.fetchActiveSessionStatuses();
     if (!statuses) return null;
     if (statuses[sessionID]) return { kind: 'running' };
@@ -381,11 +381,12 @@ export function createAutoReviewRuntime({
     if (subagentsWorking === null) return null;
     if (subagentsWorking) return { kind: 'subagents' };
     try {
-      const page = parsedValue(messagePageSchema.safeParse(await openCodeRequest(`/api/session/${encodeURIComponent(sessionID)}/message`, {
-        query: { limit: String(MESSAGE_PAGE_LIMIT), order: 'desc' },
+      const readPage = async (from: Record<string, string>) => parsedValue(messagePageSchema.safeParse(await openCodeRequest(`/api/session/${encodeURIComponent(sessionID)}/message`, {
+        query: { limit: String(MESSAGE_PAGE_LIMIT), ...from },
       })));
-      if (!page) return null;
-      return { kind: 'idle', records: page.data };
+      const page = await readPage({ order: 'desc' });
+      const records = page && await withOlderRecords(page, MESSAGE_PAGE_LIMIT, baselines, (cursor) => readPage({ cursor }));
+      return records && { kind: 'idle', records };
     } catch (error) {
       if (errorProperty(error, 'status') === 404) return { kind: 'deleted' };
       return null;
@@ -543,7 +544,7 @@ export function createAutoReviewRuntime({
     try {
       const sessionID = watchedSessionOf(run);
       if (!sessionID) return;
-      const watched = await readSession(sessionID);
+      const watched = await readSession(sessionID, run.send || !run.awaiting ? [] : [run.awaiting.afterIdleID]);
       if (!stillCurrent(run)) return;
       if (watched === null) {
         const count = (readFailures.get(originalSessionID) ?? 0) + 1;

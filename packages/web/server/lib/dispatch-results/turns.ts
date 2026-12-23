@@ -28,17 +28,64 @@ const OUTCOME_STATES = {
   succeeded: 'completed', failed: 'error', interrupted: 'cancelled',
 } satisfies Record<z.infer<typeof idleRecordSchema>['outcome'], DispatchOutcome['state']>;
 
+const idleRecords = (records: unknown[]) => records.flatMap((record, index) => {
+  const idle = parsedData(idleRecordSchema.safeParse(record));
+  return idle ? [{ ...idle, index }] : [];
+});
+
+type IdleRecord = ReturnType<typeof idleRecords>[number];
+
+const typesOf = (records: unknown[]) => records.map((record) => parsedData(recordTypeSchema.safeParse(record))?.type);
+const isTurnType = (type: string | undefined) => type === 'assistant' || type === 'user' || type === 'synthetic';
+
+const compactionOnly = (records: unknown[], idles: IdleRecord[], idle: IdleRecord) => {
+  const older = idles[idles.indexOf(idle) + 1];
+  if (!older) return false;
+  const types = typesOf(records.slice(idle.index + 1, older.index));
+  return types.includes('compaction') && !types.some(isTurnType);
+};
+
+const turnIdle = (records: unknown[], idles: IdleRecord[], from: IdleRecord, baseline?: string | null) => {
+  let idle = from;
+  while (idle.id !== baseline && compactionOnly(records, idles, idle)) idle = idles[idles.indexOf(idle) + 1] ?? idle;
+  return idle;
+};
+
+export const realIdleId = (records: unknown[], idleId: string) => {
+  const idles = idleRecords(records);
+  const idle = idles.find(({ id }) => id === idleId);
+  return idle ? turnIdle(records, idles, idle).id : idleId;
+};
+
+const needsOlderRecords = (records: unknown[], cursors: (string | null | undefined)[]) => {
+  const oldest = idleRecords(records).at(-1);
+  if (!oldest || typesOf(records.slice(oldest.index + 1)).some(isTurnType)) return false;
+  return cursors.some((cursor) => !cursor || !records.some((record) => parsedData(recordIdSchema.safeParse(record))?.id === cursor));
+};
+
+interface RecordPage<Item> {
+  data: Item[];
+  cursor?: { next?: string | null | undefined } | undefined;
+}
+
+export const withOlderRecords = async <Item>(page: RecordPage<Item>, limit: number, cursors: (string | null | undefined)[], readOlder: (cursor: string) => Promise<RecordPage<Item> | null>) => {
+  const next = page.cursor?.next;
+  if (page.data.length < limit || !next || !needsOlderRecords(page.data, cursors)) return page.data;
+  const older = await readOlder(next);
+  return older && [...page.data, ...older.data];
+};
+
 export const readDispatchOutcome = (records: unknown[], dispatchedAt: number, afterIdleId?: string | null, { withText = false }: { withText?: boolean } = {}): DispatchOutcome | null => {
-  const idleIndex = records.findIndex((record) => parsedData(recordTypeSchema.safeParse(record))?.type === 'idle');
-  if (idleIndex === -1) return null;
-  const idle = parsedData(idleRecordSchema.safeParse(records[idleIndex]));
-  if (!idle) return null;
+  const idles = idleRecords(records);
+  const newest = idles[0];
+  if (!newest || newest.index !== typesOf(records).indexOf('idle')) return null;
+  const idle = turnIdle(records, idles, newest, afterIdleId);
   const byOrder = afterIdleId !== undefined;
   if (byOrder ? idle.id === afterIdleId : idle.time.created < dispatchedAt) return null;
   const baselineIndex = byOrder && afterIdleId !== null
     ? records.findIndex((record) => parsedData(recordIdSchema.safeParse(record))?.id === afterIdleId)
     : -1;
-  const turnRecords = records.slice(idleIndex + 1, baselineIndex === -1 ? undefined : baselineIndex);
+  const turnRecords = records.slice(idle.index + 1, baselineIndex === -1 ? undefined : baselineIndex);
   const replies = turnRecords
     .map((record) => parsedData(assistantRecordSchema.safeParse(record)))
     .filter((assistant): assistant is z.infer<typeof assistantRecordSchema> => assistant !== null && (byOrder || assistant.time.created >= dispatchedAt));
@@ -56,15 +103,17 @@ export interface FollowedTurn {
   outcome: DispatchOutcome;
 }
 
+export const latestIdleId = (records: unknown[], idleId: string) => {
+  const real = realIdleId(records, idleId);
+  return idleRecords(records).find(({ id }) => realIdleId(records, id) === real)?.id ?? idleId;
+};
+
 export const turnsAfter = (records: unknown[], entry: Pick<DispatchEntry, 'afterIdleId' | 'dispatchedAt'>, upTo?: string): FollowedTurn[] => {
-  const idles = records.flatMap((record, index) => {
-    const idle = parsedData(idleRecordSchema.safeParse(record));
-    return idle ? [{ index, id: idle.id }] : [];
-  });
+  const idles = idleRecords(records);
   if (entry.afterIdleId === undefined) {
     const outcome = readDispatchOutcome(records, entry.dispatchedAt);
     const newest = idles[0];
-    return outcome && newest ? [{ idleId: newest.id, outcome }] : [];
+    return outcome && newest ? [{ idleId: turnIdle(records, idles, newest).id, outcome }] : [];
   }
   const baseline = entry.afterIdleId === null ? -1 : idles.findIndex((idle) => idle.id === entry.afterIdleId);
   let newer = (baseline === -1 ? idles : idles.slice(0, baseline)).reverse();
@@ -73,6 +122,7 @@ export const turnsAfter = (records: unknown[], entry: Pick<DispatchEntry, 'after
     if (last !== -1) newer = newer.slice(0, last + 1);
   }
   return newer.flatMap((idle, position) => {
+    if (compactionOnly(records, idles, idle)) return [];
     const before = position === 0 ? entry.afterIdleId ?? null : newer[position - 1]?.id ?? null;
     const outcome = readDispatchOutcome(records.slice(idle.index), entry.dispatchedAt, before);
     return outcome ? [{ idleId: idle.id, outcome }] : [];

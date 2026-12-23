@@ -8,7 +8,7 @@ import type { ShellState } from './bound-wait.js';
 import type { OwnWork } from './own-work.js';
 import type { SessionReport, WaitNote } from './report.js';
 import type { DispatchEntry, DispatchOutcome, DispatchPermissionRule, DispatchResultMessage } from './runtime.js';
-import { turnEndedBy, type FollowedTurn } from './turns.js';
+import { realIdleId, turnEndedBy, type FollowedTurn } from './turns.js';
 import { ownerKeyOf } from './remote-owner.js';
 
 export const CHECK_IN_SOURCE = 'openchamber-check-in';
@@ -121,10 +121,13 @@ const ASKS_LINE = 'Something it runs waits on an answer or an approval right now
 const unusedReport = (entry: DispatchEntry, report: SessionReport | null) =>
   (report && report.at > Math.max(entry.reportAt ?? 0, entry.dispatchedAt) ? report : null);
 
-const placeReport = (entry: DispatchEntry, report: SessionReport, turns: FollowedTurn[], newestIdleId: string | null): ReportPlacement => {
-  const after = report.afterIdleId;
-  if (after === undefined) return 'by-time';
-  const turn = turns.findIndex((_, index) => (index === 0 ? entry.afterIdleId : turns[index - 1]?.idleId) === after);
+const resolvedCursor = (entry: Pick<DispatchEntry, 'afterIdleId'>, records: unknown[]) =>
+  (entry.afterIdleId ? realIdleId(records, entry.afterIdleId) : entry.afterIdleId);
+
+const placeReport = (entry: DispatchEntry, report: SessionReport, turns: FollowedTurn[], newestIdleId: string | null, records: unknown[]): ReportPlacement => {
+  if (report.afterIdleId === undefined) return 'by-time';
+  const after = report.afterIdleId === null ? null : realIdleId(records, report.afterIdleId);
+  const turn = turns.findIndex((_, index) => (index === 0 ? resolvedCursor(entry, records) : turns[index - 1]?.idleId) === after);
   if (turn !== -1) return { turn };
   if (after === newestIdleId) return 'pending';
   return (entry.afterIdleId ?? null) === null ? 'by-time' : 'passed';
@@ -240,11 +243,11 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
     console.log(`[dispatch-results] checked in with ${entry.sessionId} (${checkIn.reason})`);
   };
 
-  const sendSavedCheckIn = async (entry: DispatchEntry, child: Pick<WatchedChild, 'report' | 'newestIdleId'>) => {
+  const sendSavedCheckIn = async (entry: DispatchEntry, child: Pick<WatchedChild, 'report' | 'newestIdleId' | 'records'>) => {
     const { checkIn } = entry;
     if (!checkIn) return;
     const report = unusedReport(entry, child.report);
-    if (checkIn.stop ? !report || report.state === 'waiting' : !report && child.newestIdleId === entry.afterIdleId) return sendCheckIn(entry);
+    if (checkIn.stop ? !report || report.state === 'waiting' : !report && child.newestIdleId === resolvedCursor(entry, child.records)) return sendCheckIn(entry);
     if (checkIn.waitAt !== undefined && entry.waiting) entry.waiting = { ...entry.waiting, at: checkIn.waitAt };
     delete entry.checkIn;
     await persist([entry.id]);
@@ -555,7 +558,7 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
     if (missed.length > 0) return deliverMissed(entry, child, missed);
     if (forgotten) await persist([entry.id]);
     const report = unusedReport(entry, child.report);
-    const placement = report ? placeReport(entry, report, turns, child.newestIdleId) : null;
+    const placement = report ? placeReport(entry, report, turns, child.newestIdleId, child.records) : null;
     if (report && placement === 'passed' && entry.afterIdleId) {
       return deliverReported(entry, child, [], { idleId: entry.afterIdleId, outcome: COMPLETED }, report);
     }

@@ -41,6 +41,7 @@ const assistant = (text, created, extra = {}) => ({
 });
 const idle = (outcome, created) => ({ type: 'idle', id: `msg_i${created}`, outcome, time: { created } });
 const user = (created) => ({ type: 'user', id: `msg_u${created}`, text: 'go', time: { created } });
+const compaction = (created) => ({ type: 'compaction', id: `msg_c${created}`, status: 'completed', reason: 'manual', time: { created } });
 
 /**
  * A stand-in for the OpenCode routes the runtime reads and writes. Records
@@ -115,8 +116,9 @@ const createOpenCode = () => {
       const type = query.get('type');
       if (type === 'compaction' && state.compactionsDown) return json({ error: 'down' }, 503);
       const rows = [...(state.records[id] ?? [])].reverse().filter(row => !type || row.type === type);
-      const data = rows.slice(0, Number(query.get('limit') ?? 50));
-      return json({ data, cursor: data.length ? { previous: 'previous', next: 'next' } : { previous: null, next: null } });
+      const from = Number(query.get('cursor') ?? 0);
+      const data = rows.slice(from, from + Number(query.get('limit') ?? 50));
+      return json({ data, cursor: data.length ? { previous: 'previous', next: String(from + data.length) } : { previous: null, next: null } });
     }
     const session = pathname.match(/^\/api\/session\/([^/]+)$/);
     if (session && init.method === 'PATCH') {
@@ -242,6 +244,19 @@ describe('readDispatchOutcome', () => {
     expect(readDispatchOutcome([idle('failed', 30), assistant('', 20, { error: { type: 'APIError', message: 'rate limited' } })], 10))
       .toEqual({ state: 'error', text: '', errorMessage: 'rate limited' });
     expect(readDispatchOutcome([idle('interrupted', 30), assistant('half', 20)], 10)?.state).toBe('cancelled');
+  });
+
+  it.each([['the baseline', 1_000, 'msg_i5'], ['the time of the dispatch', 10, undefined]])('looks past a compaction of the idle session, matching by %s', (_by, dispatchedAt, baseline) => {
+    const before = [idle('succeeded', 5), assistant('older', 4), idle('succeeded', 3)];
+    expect(readDispatchOutcome([idle('succeeded', 15), compaction(14), ...before], dispatchedAt, baseline)).toBeNull();
+    expect(readDispatchOutcome([idle('succeeded', 41), compaction(40), idle('succeeded', 30), assistant('Done', 20), user(16), ...before], dispatchedAt, baseline))
+      .toEqual({ state: 'completed', text: 'Done', errorMessage: '' });
+  });
+
+  it('stops at a baseline that is itself the end of a compaction', () => {
+    const records = [idle('succeeded', 21), compaction(20), idle('succeeded', 15), compaction(14), idle('succeeded', 5), assistant('older', 4)];
+    expect(readDispatchOutcome(records, 10, 'msg_i15')).toBeNull();
+    expect(readDispatchOutcome(records, 10, 'msg_i21')).toBeNull();
   });
 
   it('never hands back a reply from before the dispatch', () => {
@@ -1956,6 +1971,229 @@ describe('dispatch results runtime', () => {
       await reaches('ses_parent', 3);
       expect(sentTo('ses_parent')[2].text).toContain('Status: done\nNow with a status\n\nFourth answer');
       expect(runtime.pending()).toEqual([expect.not.objectContaining({ unreported: true })]);
+    });
+
+    describe('a compaction OpenCode runs on the idle child', () => {
+      const compactIdle = (openCode, emit, ...records) => {
+        openCode.state.records.ses_child.push(compaction(7_000), ...records, idle('succeeded', 7_001));
+        emit({ type: 'session.status', properties: { sessionID: 'ses_child', status: { type: 'idle' } } });
+      };
+
+      it('is no turn of the child: nothing reaches the parent and the child is not reminded', async () => {
+        const { openCode, end, sentTo, reaches, emit } = await start({ waitGraceMs: 60_000 });
+        end({ state: 'done', summary: 'Answered' }, 'The answer');
+        await reaches('ses_parent', 1);
+        compactIdle(openCode, emit);
+        await settle();
+        expect(sentTo('ses_parent')).toHaveLength(1);
+        expect(sentTo('ses_child')).toEqual([]);
+      });
+
+      it('is a turn when it also started an answer', async () => {
+        const { openCode, end, reportNow, sentTo, reaches, emit } = await start({ waitGraceMs: 60_000 });
+        end({ state: 'done', summary: 'Answered' }, 'The answer');
+        await reaches('ses_parent', 1);
+        reportNow({ state: 'done', summary: 'Answered after the compaction' });
+        compactIdle(openCode, emit, assistant('Answer started by the compaction', 7_000));
+        await reaches('ses_parent', 2);
+        expect(sentTo('ses_parent')[1].text).toContain('Status: done\nAnswered after the compaction\n\nAnswer started by the compaction');
+        expect(sentTo('ses_child')).toEqual([]);
+      });
+
+      it('leaves the next real turn to deliver once, with its own answer only', async () => {
+        const { openCode, end, sentTo, reaches, emit } = await start({ waitGraceMs: 60_000 });
+        end({ state: 'done', summary: 'Answered' }, 'The answer');
+        await reaches('ses_parent', 1);
+        compactIdle(openCode, emit);
+        await settle();
+        end({ state: 'done', summary: 'Answered again' }, 'The second answer');
+        await reaches('ses_parent', 2);
+        await settle();
+        expect(sentTo('ses_parent')).toHaveLength(2);
+        expect(sentTo('ses_parent')[1].text).toContain('Status: done\nAnswered again\n\nThe second answer');
+        expect(sentTo('ses_parent')[1].text).not.toContain('The answer\n');
+        expect(sentTo('ses_child')).toEqual([]);
+      });
+
+      it('places a report the child made while the turn after it runs on that turn, and delivers it with its text', async () => {
+        const { openCode, end, open, say, close, sentTo, reaches, emit } = await start({ waitGraceMs: 60_000 });
+        end({ state: 'done', summary: 'Answered' }, 'The answer');
+        await reaches('ses_parent', 1);
+        compactIdle(openCode, emit);
+        await settle();
+        open();
+        await say({ state: 'done', summary: 'Reported mid-turn' });
+        await settle();
+        expect(sentTo('ses_parent')).toHaveLength(1);
+        close('The second answer');
+        await reaches('ses_parent', 2);
+        expect(sentTo('ses_parent')[1].text).toContain('Status: done\nReported mid-turn\n\nThe second answer');
+        expect(sentTo('ses_child')).toEqual([]);
+      });
+
+      it.each([
+        ['completed', false],
+        ['failed', true],
+      ])('shows the context reading of a turn after a later compaction that %s: %s', async (status, shown) => {
+        const openCode = createOpenCode();
+        openCode.state.sessions.ses_child.metadata = { openchamber: { kind: 'operator-child', parentID: 'ses_parent', report: { state: 'done', summary: 'Answered', at: 900, afterIdleId: '' } } };
+        openCode.state.records.ses_child.push(assistant('The answer', 12, { tokens: { total: 42000 } }), idle('succeeded', 13), { ...compaction(14), status }, idle('succeeded', 15));
+        const dataDir = await seedUnreported({ unreported: undefined, afterIdleId: null });
+        const { runtime } = await createRuntime({ openCode, dataDir, now: () => 1_000, waitCheckMs: 10 });
+        runtime.start();
+        await vi.waitFor(() => expect(syntheticPosts(openCode)).toHaveLength(1));
+        expect(syntheticPosts(openCode)[0].text).toContain('The answer');
+        expect(syntheticPosts(openCode)[0].text.includes('Context: 42k')).toBe(shown);
+      });
+
+      it('does not drop a check-in saved for a waiting child', async () => {
+        const checkIn = { messageId: 'msg_000000000002AAAAAAAAAAAAAA', reason: 'overdue', text: 'You reported waiting for: bun run verify' };
+        const waiting = { since: 900, at: 1_000, minutes: 20, waitingFor: 'bun run verify', summary: 'Verify is running', checkIns: 1 };
+        const openCode = createOpenCode();
+        openCode.state.sessions.ses_child.metadata = { openchamber: { kind: 'operator-child', parentID: 'ses_parent', report: { ...waitingOnVerify, at: 900 } } };
+        openCode.state.jobs = [job];
+        openCode.state.records.ses_child.push(assistant('Started verify', 12), idle('succeeded', 13), compaction(14), idle('succeeded', 15));
+        const dataDir = await seedUnreported({ unreported: undefined, afterIdleId: 'msg_i13', reportAt: 900, waiting, checkIn });
+        const { runtime } = await createRuntime({ openCode, dataDir, now: () => 1_000, waitCheckMs: 10 });
+        runtime.start();
+        await vi.waitFor(() => expect(runtime.pending()).toEqual([expect.not.objectContaining({ checkIn: expect.anything() })]));
+        await settle();
+        expect(syntheticPosts(openCode).map((post) => post.id)).toEqual([checkIn.messageId]);
+        expect(openCode.state.synthetic).toEqual([expect.objectContaining({ sessionID: 'ses_child' })]);
+      });
+
+      it('delivers a reported turn to a follower registered with a compaction idle record as its cursor', async () => {
+        const openCode = createOpenCode();
+        openCode.state.sessions.ses_child.metadata = { openchamber: { kind: 'operator-child', parentID: 'ses_parent', report: { state: 'done', summary: 'Reported', at: 1_100, afterIdleId: 'msg_i15' } } };
+        openCode.state.records.ses_child.push(assistant('Older answer', 12), idle('succeeded', 13), compaction(14), idle('succeeded', 15), assistant('The real answer', 20), idle('succeeded', 21));
+        const dataDir = await seedUnreported({ unreported: undefined, afterIdleId: 'msg_i15', reportAt: 900 });
+        const { runtime } = await createRuntime({ openCode, dataDir, now: () => 1_200, waitCheckMs: 10 });
+        runtime.start();
+        await vi.waitFor(() => expect(openCode.state.synthetic).toHaveLength(1));
+        await settle();
+        expect(openCode.state.synthetic).toEqual([expect.objectContaining({ sessionID: 'ses_parent' })]);
+        expect(openCode.state.synthetic[0].text).toContain('Status: done\nReported\n\nThe real answer');
+      });
+
+      it('sends a saved check-in of a waiting child whose cursor is a compaction idle record', async () => {
+        const checkIn = { messageId: 'msg_000000000002AAAAAAAAAAAAAA', reason: 'overdue', text: 'You reported waiting for: bun run verify' };
+        const waiting = { since: 900, at: 1_000, minutes: 20, waitingFor: 'bun run verify', summary: 'Verify is running', checkIns: 1 };
+        const openCode = createOpenCode();
+        openCode.state.sessions.ses_child.metadata = { openchamber: { kind: 'operator-child', parentID: 'ses_parent', report: { ...waitingOnVerify, at: 900 } } };
+        openCode.state.jobs = [job];
+        openCode.state.records.ses_child.push(assistant('Started verify', 12), idle('succeeded', 13), compaction(14), idle('succeeded', 15));
+        const dataDir = await seedUnreported({ unreported: undefined, afterIdleId: 'msg_i15', reportAt: 900, waiting, checkIn });
+        const { runtime } = await createRuntime({ openCode, dataDir, now: () => 1_000, waitCheckMs: 10 });
+        runtime.start();
+        await vi.waitFor(() => expect(runtime.pending()).toEqual([expect.not.objectContaining({ checkIn: expect.anything() })]));
+        await settle();
+        expect(syntheticPosts(openCode).map((post) => post.id)).toEqual([checkIn.messageId]);
+      });
+
+      it('stays quiet and keeps the wait of a waiting child watched when a standalone compaction is interrupted', async () => {
+        const { openCode, end, sentTo, reaches, emit, runtime } = await start();
+        end(waitingOnVerify, 'Started verify');
+        await reaches('ses_parent', 1);
+        const waiting = runtime.pending()[0].waiting;
+        expect(waiting).toMatchObject({ waitingFor: 'bun run verify' });
+        openCode.state.records.ses_child.push(compaction(7_000), idle('interrupted', 7_001));
+        emit({ type: 'session.status', properties: { sessionID: 'ses_child', status: { type: 'idle' } } });
+        await settle();
+        expect(sentTo('ses_parent')).toHaveLength(1);
+        expect(sentTo('ses_child')).toEqual([]);
+        expect(runtime.pending()).toEqual([expect.objectContaining({ waiting })]);
+      });
+
+      it.each([['with', 'msg_i5'], ['without', undefined]])('does not use up a one-answer result %s a baseline, before or after the answer', async (_with, afterIdleId) => {
+        const { runtime, openCode, emit, replayAfterDelivery } = await createRuntime();
+        const { records } = openCode.state;
+        records.ses_child.push(assistant('Older answer', 4), idle('succeeded', 5), compaction(11), idle('succeeded', 12));
+        await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 10, afterIdleId });
+        await settle();
+        expect(openCode.state.synthetic).toEqual([]);
+        expect(runtime.pending()).toHaveLength(1);
+
+        records.ses_child.push(user(20), assistant('The real answer', 21), idle('succeeded', 22), compaction(30), idle('succeeded', 31));
+        emit({ type: 'session.status', properties: { sessionID: 'ses_child', status: { type: 'idle' } } });
+        await replayAfterDelivery();
+        expect(syntheticPosts(openCode)).toHaveLength(1);
+        expect(openCode.state.synthetic[0].text).toContain('The real answer');
+        expect(openCode.state.synthetic[0].metadata.assignment).toMatchObject({ id: 'msg_u20', ended: 22 });
+      });
+
+      it('leaves a follower stored without a baseline waiting for the answer, and moves its cursor to that answer', async () => {
+        const openCode = createOpenCode();
+        openCode.state.sessions.ses_child.metadata = { openchamber: { kind: 'operator-child', parentID: 'ses_parent' } };
+        openCode.state.records.ses_child.push(assistant('Older answer', 4), idle('succeeded', 5), compaction(11), idle('succeeded', 12));
+        const dataDir = await seedUnreported({ unreported: undefined, afterIdleId: undefined });
+        const { runtime, emit } = await createRuntime({ openCode, dataDir });
+        runtime.start();
+        await settle();
+        expect(openCode.state.synthetic).toEqual([]);
+
+        openCode.state.records.ses_child.push(user(20), assistant('The real answer', 21), idle('succeeded', 22), compaction(30), idle('succeeded', 31));
+        emit({ type: 'session.status', properties: { sessionID: 'ses_child', status: { type: 'idle' } } });
+        await vi.waitFor(() => expect(runtime.pending()).toEqual([expect.objectContaining({ afterIdleId: 'msg_i22' })]));
+        await settle();
+        expect(openCode.state.synthetic).toEqual([expect.objectContaining({ text: expect.stringContaining('The real answer') })]);
+      });
+
+      describe('at the end of the 50 newest records', () => {
+        const older = [assistant('Older answer', 4), idle('succeeded', 5)];
+        const steps = (count) => Array.from({ length: count }, (_, step) => assistant(`Step ${step}`, 100 + step));
+        const switches = Array.from({ length: 48 }, (_, index) => ({ type: 'agent-switched', id: `msg_s${100 + index}`, time: { created: 100 + index } }));
+        const deliver = async (records, afterIdleId = 'msg_i5') => {
+          const openCode = createOpenCode();
+          openCode.state.sessions.ses_child.metadata = { openchamber: { kind: 'operator-child', parentID: 'ses_parent' } };
+          openCode.state.records.ses_child.push(...records);
+          const { runtime } = await createRuntime({ openCode, dataDir: await seedUnreported({ afterIdleId }) });
+          runtime.start();
+          await settle();
+          const olderReads = openCode.fetchImpl.mock.calls.filter(([url]) => new URL(url).searchParams.has('cursor'));
+          return { texts: openCode.state.synthetic.map(({ text }) => text), olderReads: olderReads.length };
+        };
+
+        it.each([
+          ['the compaction is the first record out of view', [...older, compaction(11), idle('succeeded', 12), ...steps(48), idle('succeeded', 200)]],
+          ['the turn before the compaction is out of view', [...older, compaction(11), idle('succeeded', 12), ...steps(47), idle('succeeded', 200)]],
+        ])('delivers only the real turn when %s', async (_case, records) => {
+          const { texts, olderReads } = await deliver(records);
+          expect(texts).toHaveLength(1);
+          expect(texts[0]).toContain('Step 4');
+          expect(texts[0]).not.toContain('without a text reply');
+          expect(olderReads).toBeGreaterThan(0);
+        });
+
+        it('delivers an answer that is out of view behind the compaction', async () => {
+          const { texts } = await deliver([...older, user(7), assistant('The real answer', 8), idle('succeeded', 9), compaction(11), ...switches, idle('succeeded', 200)]);
+          expect(texts).toEqual([expect.stringContaining('The real answer')]);
+          expect(texts[0]).not.toContain('without a text reply');
+        });
+
+        it.each([
+          ['the page shows a turn at its end', [...older, ...steps(60), idle('succeeded', 200)], 'msg_i5', 1],
+          ['the page shows the cursor', [...older, compaction(11), idle('succeeded', 12), ...steps(48), idle('succeeded', 200)], 'msg_i12', 1],
+          ['nothing is new', [...older, compaction(11), ...switches, idle('succeeded', 200)], 'msg_i200', 0],
+        ])('reads no further when %s', async (_case, records, afterIdleId, sent) => {
+          const { texts, olderReads } = await deliver(records, afterIdleId);
+          expect(texts).toHaveLength(sent);
+          expect(olderReads).toBe(0);
+        });
+      });
+
+      it.each([
+        ['an admitted prompt', user(7_000)],
+        ['an admitted note', { type: 'synthetic', id: 'msg_s7000', time: { created: 7_000 } }],
+      ])('still reports a turn stopped after the compaction took in %s', async (_input, input) => {
+        const { openCode, end, sentTo, reaches, emit } = await start({ waitGraceMs: 60_000 });
+        end({ state: 'done', summary: 'Answered' }, 'The answer');
+        await reaches('ses_parent', 1);
+        openCode.state.records.ses_child.push(compaction(7_000), input, idle('interrupted', 7_001));
+        emit({ type: 'session.status', properties: { sessionID: 'ses_child', status: { type: 'idle' } } });
+        await reaches('ses_parent', 2);
+        expect(sentTo('ses_parent')[1].metadata).toMatchObject({ state: 'cancelled' });
+        expect(sentTo('ses_child')).toEqual([]);
+      });
     });
 
     it('sends the turn that had no status along when the reminded child reports', async () => {
