@@ -182,9 +182,9 @@ function Queue({ props, pool, entry }: { props: Props; pool: Squad; entry: Entry
         </div>
         {data ? <Tasks tasks={data.tasks} status={props.status} select={select} /> : null}
       </> : data ? <>
-        <h3 className="typography-ui-label font-medium">{t(`lead.squad.${entry.view}`)}</h3>
+        {entry.view !== 'graph' ? <h3 className="typography-ui-label font-medium">{t(`lead.squad.${entry.view}`)}</h3> : null}
         {entry.view === 'messages' ? <Messages request={data} directory={directory} tasks={data.tasks} />
-          : <SquadChart tasks={data.tasks} view={entry.view} select={select} />}
+          : <SquadChart tasks={data.tasks} view={entry.view} select={select} status={props.status} />}
       </> : null}
   </>;
 }
