@@ -3528,6 +3528,7 @@ export const dict: Record<I18nKey, string> = {
   'updateDialog.fallback.runAsRoot': 'نفّذ على الخادم بحساب root:',
   'updateDialog.error.npmPermissionDenied': 'تعذّرت الكتابة في {directory}.',
   'updateDialog.desktopHostInstall': 'يتوفر OpenChamber {version}. حدّثه على الكمبيوتر الذي يعمل عليه.',
+  'updateDialog.containerInstall': 'يتوفر OpenChamber {version}. يعمل هذا الخادم داخل حاوية، ولا يستطيع OpenChamber التأكد من أنه سيبدأ مجددًا بعد التحديث. حدّثه من الكمبيوتر الذي يشغّل الحاوية: نزّل صورة بالإصدار الجديد أو ابنِها، ثم أعد إنشاء الحاوية. إذا كان OpenChamber مثبّتًا داخل الحاوية بمدير حزم، فثبّت الإصدار الجديد بمدير الحزم نفسه عبر docker exec، ثم شغّل docker restart.',
   'updateDialog.openCodeTooOld': 'يتطلب OpenChamber {version} الإصدار OpenCode {required}. يعمل هذا الخادم بالإصدار {current}. حدّث OpenCode أولًا.',
   'updateDialog.actions.copyCommand': 'نسخ الأمر',
   'updateDialog.actions.copied': 'تم النسخ!',

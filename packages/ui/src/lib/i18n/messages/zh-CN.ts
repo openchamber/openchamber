@@ -3634,6 +3634,7 @@ export const dict: Record<I18nKey, string> = {
   'updateDialog.fallback.runAsRoot': '在服务器上以 root 身份运行：',
   'updateDialog.error.npmPermissionDenied': '无法写入 {directory}。',
   'updateDialog.desktopHostInstall': 'OpenChamber {version} 已可用。请在运行它的电脑上更新。',
+  'updateDialog.containerInstall': 'OpenChamber {version} 已可用。此服务器在容器中运行，OpenChamber 无法确认它在更新后会再次启动。请在运行容器的电脑上更新：拉取或构建包含新版本的镜像，然后重新创建容器。如果 OpenChamber 是在容器内通过包管理器安装的，请通过 docker exec 用同一包管理器安装新版本，然后运行 docker restart。',
   'updateDialog.openCodeTooOld': 'OpenChamber {version} 需要 OpenCode {required}。此服务器为 {current}。请先更新 OpenCode。',
   'updateDialog.actions.copyCommand': '复制命令',
   'updateDialog.actions.copied': '已复制！',

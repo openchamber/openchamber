@@ -20,6 +20,7 @@ import { runtimeFetch } from '@/lib/runtime-fetch';
 import { loadDesktopSettings, updateDesktopSettings } from '@/lib/persistence';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { reloadOpenCodeConfiguration } from '@/stores/useAgentsStore';
+import { ContainerUpdateNotice } from '@/components/update/ContainerUpdateNotice';
 import { fetchOpenCodeUpgradeStatus, runOpenCodeUpgrade, type OpenCodeUpgradeStatus } from '@/components/update/openCodeUpgrade';
 import { useDesktopRemoteHostActive } from '@/hooks/useDesktopRemoteHostActive';
 import { getDesktopAppVersion } from '@/lib/desktopNative';
@@ -355,11 +356,7 @@ export const AboutSettings: React.FC<AboutSettingsProps> = ({ initialUpdateDialo
     if (info?.installBlocked === 'opencode-version') {
       return (
         <p className="typography-meta text-[var(--status-warning)]">
-          {t('updateDialog.openCodeTooOld', {
-            version: describeVersion(info.version || ''),
-            required: info.requiredOpenCodeVersion || '',
-            current: info.openCodeVersion || '',
-          })}
+          {t('updateDialog.openCodeTooOld', { version: describeVersion(info.version || ''), required: info.requiredOpenCodeVersion || '', current: info.openCodeVersion || '' })}
         </p>
       );
     }
@@ -370,6 +367,7 @@ export const AboutSettings: React.FC<AboutSettingsProps> = ({ initialUpdateDialo
         </p>
       );
     }
+    if (info?.installBlocked === 'container') return <ContainerUpdateNotice info={info} version={describeVersion(info.version || '')} />;
     if (info?.installBlocked === 'manual-install') {
       return (
         <p className="typography-meta text-muted-foreground">

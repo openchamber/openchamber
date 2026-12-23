@@ -26,6 +26,12 @@ describe('browser host updates', () => {
     }, { status: 409 }))).toEqual({ success: false, error, unwritableDirectory: '/usr/local/bin' });
   });
 
+  test('tells a container refusal apart so the dialog can show the host steps', async () => {
+    expect(await installWebUpdate(async () => Response.json({
+      code: 'CONTAINER_UPDATE_MANUAL', error: 'Update it from the host',
+    }, { status: 409 }))).toEqual({ success: false, error: 'Update it from the host', refusedInContainer: true });
+  });
+
   test('keeps native polling on the web host route until the target is installed', async () => {
     let requests = 0;
     const result = await waitForUpdateApplied({ owner: 'electron', version: '1.22.3' }, '1.22.2', {

@@ -286,6 +286,7 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
       process,
       server,
       cliEntry,
+      openchamberVersion,
       openchamberDataDir,
       modelsDevApiUrl,
       modelsMetadataCacheTtl,

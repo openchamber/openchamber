@@ -3700,6 +3700,7 @@ export const dict: Record<I18nKey, string> = {
   'updateDialog.fallback.runAsRoot': 'Uruchom na serwerze jako root:',
   'updateDialog.error.npmPermissionDenied': 'Brak prawa zapisu do {directory}.',
   'updateDialog.desktopHostInstall': 'OpenChamber {version} jest dostępny. Zaktualizuj go na komputerze, na którym działa.',
+  'updateDialog.containerInstall': 'OpenChamber {version} jest dostępny. Ten serwer działa w kontenerze i OpenChamber nie może potwierdzić, że uruchomi się ponownie po aktualizacji. Zaktualizuj go z komputera, na którym działa kontener: pobierz lub zbuduj obraz z nową wersją i utwórz kontener ponownie. Jeśli OpenChamber zainstalowano w kontenerze menedżerem pakietów, zainstaluj nową wersję tym samym menedżerem przez docker exec, a potem uruchom docker restart.',
   'updateDialog.openCodeTooOld': 'OpenChamber {version} wymaga OpenCode {required}. Ten serwer ma {current}. Najpierw zaktualizuj OpenCode.',
   'updateDialog.header.updateAvailable': 'Dostępna aktualizacja',
   'updateDialog.header.updating': 'Aktualizowanie OpenChamber...',

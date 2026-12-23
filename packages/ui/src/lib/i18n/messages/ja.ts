@@ -3664,6 +3664,7 @@ export const dict: Record<I18nKey, string> = {
   'updateDialog.fallback.runAsRoot': 'サーバーで root として実行:',
   'updateDialog.error.npmPermissionDenied': '{directory} に書き込めません。',
   'updateDialog.desktopHostInstall': 'OpenChamber {version} が利用可能です。実行しているコンピューター上で更新してください。',
+  'updateDialog.containerInstall': 'OpenChamber {version} が利用可能です。このサーバーはコンテナ内で動作しており、アップデート後に再起動することを OpenChamber が確認できません。コンテナを実行しているコンピューターからアップデートしてください。新しいバージョンのイメージを取得またはビルドし、コンテナを作り直します。コンテナ内にパッケージマネージャーで OpenChamber をインストールした場合は、docker exec を使って同じパッケージマネージャーで新しいバージョンをインストールし、その後 docker restart を実行してください。',
   'updateDialog.openCodeTooOld': 'OpenChamber {version} には OpenCode {required} が必要です。このサーバーは {current} です。先に OpenCode を更新してください。',
   'updateDialog.actions.copyCommand': 'コマンドをコピー',
   'updateDialog.actions.copied': 'コピーしました！',

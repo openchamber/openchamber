@@ -3668,6 +3668,7 @@ export const dict = {
   'updateDialog.fallback.runAsRoot': 'Run on the server as root:',
   'updateDialog.error.npmPermissionDenied': "Can't write to {directory}.",
   'updateDialog.desktopHostInstall': 'OpenChamber {version} is available. Update it on the computer it runs on.',
+  'updateDialog.containerInstall': "OpenChamber {version} is available. This server runs in a container, and OpenChamber can't confirm it would start again after an update. Update it from the computer that runs the container: pull or build an image with the new version and recreate the container. If OpenChamber was installed inside the container with a package manager, install the new version with that package manager through docker exec, then run docker restart.",
   'updateDialog.openCodeTooOld': 'OpenChamber {version} needs OpenCode {required}. This server has {current}. Update OpenCode first.',
   'updateDialog.actions.copyCommand': 'Copy command',
   'updateDialog.actions.copied': 'Copied!',

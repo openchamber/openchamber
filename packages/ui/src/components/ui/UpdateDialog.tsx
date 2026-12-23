@@ -18,6 +18,7 @@ import { getCurrentIntlLocale, useI18n } from '@/lib/i18n';
 import { installWebUpdate, waitForUpdateApplied } from '@/lib/web-update';
 import { formatCanaryBuild, parseCanaryVersion } from '@/lib/updateChannel';
 import { formatReleaseDate, linkReleaseNoteMentions, parseReleaseNotesMarkdown, type ReleaseNotesContent } from '@/components/update/releaseNotes';
+import { ContainerUpdateNotice } from '@/components/update/ContainerUpdateNotice';
 import { ReleaseNotesBody } from '@/components/update/ReleaseNotesBody';
 import { ReleaseIllustration } from '@/components/update/ReleaseIllustration';
 import { useUpdateStore } from '@/stores/useUpdateStore';
@@ -170,6 +171,7 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
   const [webUpdateState, setWebUpdateState] = useState<WebUpdateState>('idle');
   const [webError, setWebError] = useState<string | null>(null);
   const [unwritableDirectory, setUnwritableDirectory] = useState<string | null>(null);
+  const [refusedInContainer, setRefusedInContainer] = useState(false);
   const [stillRunningVersion, setStillRunningVersion] = useState<string | null>(null);
 
   const releaseUrl = info?.version
@@ -201,6 +203,10 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
 
   const isWebRuntime = runtimeType === 'web';
   const desktopHostInstall = isWebRuntime && info?.installBlocked === 'desktop-host';
+  const manualInstall = isWebRuntime && info?.installBlocked === 'manual-install';
+  const serviceManagerInstall = isWebRuntime && info?.installBlocked === 'service-manager';
+  const containerInstall = isWebRuntime && (info?.installBlocked === 'container' || refusedInContainer);
+  const webInstallBlocked = desktopHostInstall || containerInstall || manualInstall || serviceManagerInstall;
   const needsNewerOpenCode = isWebRuntime && info?.installBlocked === 'opencode-version';
   const isMobileRuntime = runtimeType === 'mobile';
   const updateCommand = unwritableDirectory ? 'sudo openchamber update' : (info?.updateCommand || 'openchamber update');
@@ -210,6 +216,7 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
       setWebUpdateState('idle');
       setWebError(null);
       setUnwritableDirectory(null);
+      setRefusedInContainer(false);
       setStillRunningVersion(null);
     }
   }, [open]);
@@ -233,6 +240,11 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
     const result = await installWebUpdate();
 
     if (!result.success) {
+      if (result.refusedInContainer) {
+        setWebUpdateState('idle');
+        setRefusedInContainer(true);
+        return;
+      }
       setWebUpdateState('error');
       setWebError(result.error || t('updateDialog.error.updateFailed'));
       setUnwritableDirectory(result.unwritableDirectory ?? null);
@@ -432,12 +444,18 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
             </div>
           )}
 
-          {isWebRuntime && info?.packageManager !== 'electron' && info?.installBlocked !== 'manual-install' && (webUpdateState === 'error' || webUpdateState === 'failed') && (
+          {isWebRuntime && info?.packageManager !== 'electron' && info?.installBlocked !== 'manual-install' && !containerInstall && (serviceManagerInstall || webUpdateState === 'error' || webUpdateState === 'failed') && (
             <div className="space-y-2 mt-4">
-              <div className="flex items-center gap-2 typography-meta text-muted-foreground">
-                <Icon name="terminal" className="h-4 w-4" />
-                <span>{t(unwritableDirectory ? 'updateDialog.fallback.runAsRoot' : 'updateDialog.fallback.updateViaTerminal')}</span>
-              </div>
+              {serviceManagerInstall ? (
+                <p className="typography-meta text-muted-foreground">
+                  {t('settings.openchamber.about.serviceManagerUpdate', { version: describeVersion(info?.version || '', info?.currentVersion) })}
+                </p>
+              ) : (
+                <div className="flex items-center gap-2 typography-meta text-muted-foreground">
+                  <Icon name="terminal" className="h-4 w-4" />
+                  <span>{t(unwritableDirectory ? 'updateDialog.fallback.runAsRoot' : 'updateDialog.fallback.updateViaTerminal')}</span>
+                </div>
+              )}
               <div className="flex items-center gap-2 p-1 ps-3 bg-surface-elevated/50 rounded-md border border-border">
                 <ScrollableOverlay as="code" outerClassName="overlay-scrollbar-wrapper--no-gutter flex-1 min-w-0" fillContainer={false} className="font-mono text-sm text-foreground whitespace-nowrap">
                   {updateCommand}
@@ -465,6 +483,18 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
           {desktopHostInstall && (
             <p className="mt-4 typography-meta text-muted-foreground">
               {t('updateDialog.desktopHostInstall', { version: info?.version || '' })}
+            </p>
+          )}
+
+          {containerInstall && (
+            <div className="mt-4">
+              <ContainerUpdateNotice info={info} version={describeVersion(info?.version || '', info?.currentVersion)} />
+            </div>
+          )}
+
+          {manualInstall && (
+            <p className="mt-4 typography-meta text-muted-foreground">
+              {t('settings.openchamber.about.manualInstallUpdate', { version: describeVersion(info?.version || '', info?.currentVersion) })}
             </p>
           )}
 
@@ -589,7 +619,7 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
               </button>
             )}
 
-            {isWebRuntime && !isWebUpdating && webUpdateState !== 'failed' && !desktopHostInstall && (
+            {isWebRuntime && !isWebUpdating && webUpdateState !== 'failed' && !webInstallBlocked && (
               <button
                 onClick={handleWebUpdate}
                 disabled={needsNewerOpenCode}

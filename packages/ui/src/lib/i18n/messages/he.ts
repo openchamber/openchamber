@@ -3527,6 +3527,7 @@ export const dict = {
   'updateDialog.fallback.runAsRoot': 'יש להריץ בשרת בתור root:',
   'updateDialog.error.npmPermissionDenied': 'אין הרשאת כתיבה אל {directory}.',
   'updateDialog.desktopHostInstall': 'OpenChamber {version} זמין. יש לעדכן אותו במחשב שבו הוא פועל.',
+  'updateDialog.containerInstall': 'OpenChamber {version} זמין. השרת הזה פועל בתוך קונטיינר, ו-OpenChamber לא יכול לוודא שהוא יופעל שוב אחרי עדכון. יש לעדכן אותו מהמחשב שמריץ את הקונטיינר: להוריד או לבנות תמונה עם הגרסה החדשה וליצור מחדש את הקונטיינר. אם OpenChamber הותקן בתוך הקונטיינר עם מנהל חבילות, יש להתקין את הגרסה החדשה באמצעות אותו מנהל חבילות דרך docker exec, ואז להריץ docker restart.',
   'updateDialog.openCodeTooOld': 'OpenChamber {version} דורש OpenCode {required}. בשרת הזה מותקנת גרסה {current}. יש לעדכן קודם את OpenCode.',
   'updateDialog.actions.copyCommand': 'העתק פקודה',
   'updateDialog.actions.copied': 'הועתק!',

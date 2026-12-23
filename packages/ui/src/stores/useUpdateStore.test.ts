@@ -181,6 +181,7 @@ describe('useUpdateStore idle install', () => {
 describe('parseUpdateCheckResponse', () => {
   test('keeps the reasons the server cannot install an update and drops unknown ones', () => {
     expect(parseUpdateCheckResponse({ available: true, installBlocked: 'manual-install' }).installBlocked).toBe('manual-install')
+    expect(parseUpdateCheckResponse({ available: true, installBlocked: 'container' }).installBlocked).toBe('container')
     expect(parseUpdateCheckResponse({ available: true, installBlocked: 'service-manager' }).installBlocked).toBe('service-manager')
     expect(parseUpdateCheckResponse({ available: true, installBlocked: 'desktop-host' }).installBlocked).toBe('desktop-host')
     expect(parseUpdateCheckResponse({ available: true, installBlocked: 'something-else' }).installBlocked).toBeUndefined()
@@ -193,6 +194,8 @@ describe('parseUpdateCheckResponse', () => {
       requiredOpenCodeVersion: '2.3.0',
       openCodeVersion: '2.2.6',
     })).toMatchObject({ installBlocked: 'opencode-version', requiredOpenCodeVersion: '2.3.0', openCodeVersion: '2.2.6' })
+    expect(parseUpdateCheckResponse({ available: true, installBlocked: 'container', requiredOpenCodeVersion: '2.3.0', openCodeVersion: '2.2.6' }))
+      .toMatchObject({ installBlocked: 'container', requiredOpenCodeVersion: '2.3.0', openCodeVersion: '2.2.6' })
     expect(parseUpdateCheckResponse({ available: true, installBlocked: 'opencode-version', openCodeVersion: '2.2.6' }))
       .toMatchObject({ installBlocked: undefined, requiredOpenCodeVersion: undefined, openCodeVersion: undefined })
   })
