@@ -335,8 +335,8 @@ export const VoiceSettings: React.FC = () => {
                 signal: controller.signal,
             });
             if (!response.ok) {
-                const failure = z.object({ error: z.string() }).safeParse(await response.json().catch(() => null));
-                throw new Error(failure.data?.error ?? 'Preview failed');
+                const { data } = z.object({ error: z.string(), reasonCode: z.string().optional() }).safeParse(await response.json().catch(() => null));
+                throw new Error(data?.reasonCode === 'provider_response_unreadable' ? t('settings.voice.opencode.unreadableResponse', { model: String(body.model) }) : data?.error ?? 'Preview failed');
             }
             const blob = await response.blob();
             if (controller.signal.aborted) return;
@@ -367,7 +367,7 @@ export const VoiceSettings: React.FC = () => {
             finish();
             if (current) onFailed?.(error instanceof Error ? error.message : String(error));
         }
-    }, [beginPreview]);
+    }, [beginPreview, t]);
 
     const previewVoice = useCallback((voice = sayVoice, language = '') => {
         if (isPreviewPlaying && previewLanguage === language) {

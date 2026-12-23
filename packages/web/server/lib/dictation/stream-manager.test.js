@@ -6,6 +6,7 @@ import { PendingTranscriptionSession } from './pending-session.js';
 import { BufferedTranscriptionSession } from './buffered-session.js';
 import { SherpaSegmentTranscriptionSession } from './local/sherpa-recognizer.js';
 import { pcm16ToWav } from './audio.js';
+import { OpenCodeVoiceError } from '../tts/opencode-voice.js';
 
 const FORMAT = 'audio/pcm;rate=16000;bits=16';
 
@@ -337,6 +338,17 @@ describe('DictationStreamManager', () => {
     const error = messages.find((m) => m.type === 'error');
     expect(error.payload.reasonCode).toBe('model_download_in_progress');
     expect(error.payload.retryable).toBe(true);
+  });
+
+  it('carries the reason of a failed transcription to the client', async () => {
+    const session = new FakeSttSession();
+    const { manager, messages } = createManager(session);
+    await manager.handleStart('d1', FORMAT, {});
+    session.emit('error', new OpenCodeVoiceError('unreadable', 502, 'provider_response_unreadable'));
+    expect(messages.at(-1)).toEqual({
+      type: 'error',
+      payload: { dictationId: 'd1', error: 'unreadable', retryable: true, reasonCode: 'provider_response_unreadable' },
+    });
   });
 
   it('emits partials as segment transcripts arrive', async () => {
