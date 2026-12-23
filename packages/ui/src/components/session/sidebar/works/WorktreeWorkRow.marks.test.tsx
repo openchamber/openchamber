@@ -12,6 +12,7 @@ import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { applyGlobalSessionStatusEvent, replaceGlobalSessionStatusById } from '@/sync/global-session-status';
 import { resetSessionActivityTiming } from '@/sync/session-activity-timing';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { worktreeForSection } from '../sessionRowFolders';
 import type { SessionGroup } from '../types';
 
 const surfaces: Array<{ mode: string; directory: string | null }> = [];
@@ -214,6 +215,34 @@ test('a one-line work row with a lead reads lead, worktree, title, and keeps its
     expect(lead?.compareDocumentPosition(worktreeMark ?? host) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(worktreeMark?.compareDocumentPosition(title ?? host) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   }
+});
+
+test('a folded group moved to In work opens its unfinished session, not the finished lead it still lists', async () => {
+  const task = (id: string, metadata: SessionGroup['sessions'][number]['session']['metadata']): SessionGroup['sessions'][number] => ({
+    session: {
+      id, projectID: 'project-a', title: id, directory: WORKTREE, cost: 0,
+      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      time: { created: 1, updated: 1 }, metadata,
+    },
+    children: [],
+    worktree: null,
+  });
+  const moved = worktreeForSection(group([
+    task('ses_done_lead', { openchamber: { lead: { at: 1 }, work: { state: 'done' } } }),
+    task('ses_open', { openchamber: { work: { state: 'open' } } }),
+  ]), 'activity:work', new Map(), true);
+  const opened: Array<string | null> = [];
+  useSessionUIStore.setState({ setCurrentSession: (id) => { opened.push(id); } });
+  await act(async () => root.render(
+    <I18nProvider>
+      <WorktreeWorkRow
+        group={moved} groupKey="project-a:worktree:feature-login" projectId="project-a" depth={0} detailed={false} mixed
+        inPinnedZone={false} collapsed empty={false} alwaysShowActions={false} mobileVariant={false} onToggle={noop} setSessionSwitcherOpen={noop}
+      />
+    </I18nProvider>,
+  ));
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label^="Open "]')?.click());
+  expect(opened).toEqual(['ses_open']);
 });
 
 test('a machine worktree is named like a local one, with the machine only as a mark and in its tooltip', async () => {

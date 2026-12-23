@@ -864,7 +864,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
         push({ kind: 'draft', key: keyFor(`${containerKey}:draft:${entry.draft.id}`), estimateSize: detailed ? TIMELINE_SESSION_ESTIMATE : SESSION_ESTIMATE, draft: entry.draft, depth: 0, projectId: entry.projectId, mixed: true, detailed });
         continue;
       }
-      appendGroup(worktreeForSection(entry.group, zoneScopeKey, runIndex.runKeyBySessionId), entry.groupKey, entry.projectId, false, undefined, {
+      appendGroup(worktreeForSection(entry.group, zoneScopeKey, runIndex.runKeyBySessionId, movedGroupKeys.has(entry.groupKey)), entry.groupKey, entry.projectId, false, undefined, {
         keyPrefix: `${containerKey}:`, depth: 0, mixed: true, zoneScopeKey,
       });
     }
@@ -875,7 +875,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     if (!more && !fewer) return;
     const hiddenNodes = hidden.flatMap((entry) => (
       entry.kind === 'session' ? [entry.item.node]
-        : entry.kind === 'group' ? (worktreeForSection(entry.group, zoneScopeKey, runIndex.runKeyBySessionId).listedSessions ?? entry.group.sessions).filter((node) => !isMovedToZone(node.session.id))
+        : entry.kind === 'group' ? (worktreeForSection(entry.group, zoneScopeKey, runIndex.runKeyBySessionId, movedGroupKeys.has(entry.groupKey)).listedSessions ?? entry.group.sessions).filter((node) => !isMovedToZone(node.session.id))
           : []
     ));
     if (zoneScopeKey && hiddenNodes.length > 0) {

@@ -777,7 +777,8 @@ session is, and Done marks all of those done (`collectSessionWorkInWork`).
 Root sessions in a linked worktree offer Track / Done alongside the worktree
 header on desktop, web and phone. Done on a root leaves sibling tasks and
 the worktree itself alone. In work hides completed roots unless a nested
-task is still open. Other sections and search retain the history. Nested
+task is still open or the group has left its project for In work, where its
+header still opens an unfinished session. Other sections and search retain the history. Nested
 sessions, parallel run lanes and sessions inside an isolated space still
 leave Track / Done to their parent. The composer's Mark done closes the
 open session alone.

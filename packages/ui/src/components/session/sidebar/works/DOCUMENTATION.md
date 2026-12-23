@@ -25,8 +25,11 @@ view, In work, Drafts, Folders with worktrees) describes how they are laid out.
   session. `worktreeFolderMemberId` is a worktree's or a space's member id in
   a root folder.
 - In work, `listedSessions` limits worktree navigation and visible rows to
-  roots still listed after individual Done actions. The full `sessions` list
-  remains authoritative for worktree actions, including archive and delete.
+  roots still listed after individual Done actions. When a worktree group is
+  moved out of its project into In work (`movedGroupKeys`), done roots stay
+  listed there so they are not hidden from both sections, and
+  `navigationSessions` keeps them from becoming what the header opens. The full
+  `sessions` list remains authoritative for worktree actions, including archive and delete.
 - `workActions.ts`: the session a click opens (`findWorkLead`, the work's lead
   anywhere in its tree, because a folded row hides it and the lead is where
   the work is steered; else `pickLatestWorkSession`: past reviews and forks,
