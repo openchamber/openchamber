@@ -6,6 +6,8 @@ import { I18nProvider } from '@/lib/i18n';
 import { OpenCodeCompatibilityGate } from './OpenCodeCompatibilityGate';
 import { prefetchOpenCodeCompatibility } from './openCodeCompatibilityCheck';
 import { recoverOpenCode } from '@/lib/opencode/compatibility';
+import { getRuntimeKey, MOBILE_DISCONNECTED_RUNTIME_KEY, subscribeRuntimeEndpointChanged, switchRuntimeEndpoint } from '@/lib/runtime-switch';
+import { isAutoConnectSuppressed } from '@/apps/mobileAutoConnectGate';
 
 let root: Root;
 let host: HTMLDivElement;
@@ -27,6 +29,7 @@ beforeEach(() => {
     window: dom,
     document: dom.document,
     HTMLElement: dom.HTMLElement,
+    CustomEvent: dom.CustomEvent,
     getComputedStyle: dom.getComputedStyle.bind(dom),
     requestAnimationFrame: dom.requestAnimationFrame.bind(dom),
     cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom),
@@ -345,4 +348,33 @@ test('switching to a remote runtime cannot reuse an in-flight local readiness ve
   expect(host.textContent).not.toContain('Application mounted');
   expect(requests).toHaveLength(1);
   expect(host.textContent).toContain('OpenCode v2 required');
+});
+
+// These two stay last: each switches servers through the runtime module, which
+// keeps the switch for every later test.
+test('a reconnect check that answers after a server switch restarts nothing', async () => {
+  let complete: (response: Response) => void = () => { throw new Error('Missing check request'); };
+  const asked = new Promise<void>((resolveAsked) => {
+    respond = () => new Promise<Response>((resolve) => { complete = resolve; resolveAsked(); });
+  });
+  const recovery = recoverOpenCode();
+  await asked;
+  respond = async () => Response.json({ success: true });
+  switchRuntimeEndpoint({ apiBaseUrl: 'http://192.0.2.20:2606', clientToken: null, runtimeKey: 'next-server' });
+  complete(version('2.0.14'));
+  await expect(recovery).rejects.toThrow('The server changed before the request was sent.');
+  expect(requests.filter((url) => url.includes('/api/config/reload'))).toHaveLength(0);
+});
+
+test('phone recovery leaves the incompatible server for the server list', async () => {
+  Object.defineProperty(window, 'Capacitor', { configurable: true, value: { isNativePlatform: () => true } });
+  await render();
+  const button = Array.from(host.querySelectorAll('button')).find(item => item.textContent === 'Use another server');
+  if (!button) throw new Error('Missing server list action');
+  const switched = new Promise<void>((resolve) => {
+    const stop = subscribeRuntimeEndpointChanged(() => { stop(); resolve(); });
+  });
+  await act(async () => { button.click(); await switched; });
+  expect(getRuntimeKey()).toBe(MOBILE_DISCONNECTED_RUNTIME_KEY);
+  expect(isAutoConnectSuppressed()).toBe(true);
 });

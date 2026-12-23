@@ -26,6 +26,16 @@ const leaveForServerList = async () => {
   switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null, runtimeKey: MOBILE_DISCONNECTED_RUNTIME_KEY });
 };
 
+export const ServerListButton: React.FC<{ size?: 'sm' }> = ({ size }) => {
+  const { t } = useI18n();
+  if (!isCapacitorMobileApp()) return null;
+  return (
+    <Button type="button" size={size} variant="outline" onClick={() => void leaveForServerList()}>
+      {t('mobile.connect.cancelPassword')}
+    </Button>
+  );
+};
+
 const restartActionFor = (unavailable: ServerUnavailability): RestartAction => {
   if (isVSCodeRuntime() || unavailable === 'opencode') return 'opencode';
   return isDesktopLocalOriginActive() ? 'app' : null;
@@ -113,11 +123,7 @@ const ServerUnavailableNotice: React.FC<{
         {checking || busy === 'retry' ? <Spinner className="size-4" aria-hidden /> : null}
         {t('connection.unavailable.checkAgain')}
       </Button>
-      {unavailable === 'server' && isCapacitorMobileApp() ? (
-        <Button type="button" size={warm ? 'sm' : undefined} variant="outline" onClick={() => void leaveForServerList()}>
-          {t('mobile.connect.cancelPassword')}
-        </Button>
-      ) : null}
+      {unavailable === 'server' ? <ServerListButton size={warm ? 'sm' : undefined} /> : null}
       <Button type="button" size={warm ? 'sm' : undefined} variant="ghost" onClick={() => void copyLogs()} disabled={warm ? busy !== null : busy === 'logs'}>
         {t('connection.unavailable.copyLogs')}
       </Button>
