@@ -12,7 +12,7 @@ type Prompt = { session: string; text: string };
 
 const probeCalls = (app: App): string[] => (app.storage()[PROBE_KEY] ?? "").split("\n").filter(Boolean);
 
-const openComposer = (prompts: Prompt[] = [], follows: string[] = [], hangPrompts = false) =>
+const openComposer = (prompts: Prompt[] = [], follows: string[] = []) =>
   open("./composer-btw-app.tsx", {
     platform: "macos",
     width: 1280,
@@ -21,7 +21,6 @@ const openComposer = (prompts: Prompt[] = [], follows: string[] = [], hangPrompt
       "openchamber-native": {
         "Data.prompt": (session: string, text: string) => {
           prompts.push({ session, text });
-          return hangPrompts ? new Promise<void>(() => undefined) : undefined;
         },
         "Data.followSide": (id: string) => {
           follows.push(id);
@@ -48,30 +47,33 @@ describe("/btw in the live composer", () => {
     expect(prompts).toEqual([]);
   });
 
-  test("/btw <question> still starts while the session cannot take a message", async () => {
+  test("/btw <question> still starts while an earlier message is on its way", async () => {
     const prompts: Prompt[] = [];
-    const app = await openComposer(prompts, [], true);
+    const app = await openComposer(prompts);
+    await app.press("id:hold-prompt");
     await sendText(app, "a long task");
-    await app.waitUntil(() => prompts.length === 1);
+    await app.waitUntil(() => app.texts().includes("pending a long task") && app.value(INPUT) === "");
+
     await app.type(INPUT, "quick question");
-    expect(app.enabled(SEND)).toBe(false);
+    expect(app.enabled(SEND)).toBe(true);
     await app.clear(INPUT);
 
-    await sendText(app, "/btw is it done?");
+    await app.type(INPUT, "/btw is it done?");
+    await app.keyboard.press("enter");
     await app.waitUntil(() => probeCalls(app).includes("start:ses_parent:is it done?:/work/app"));
-    expect(prompts).toHaveLength(1);
+    expect(prompts).toEqual([]);
   });
 
   test("picking /btw in the command picker opens the btw question the same way", async () => {
     const prompts: Prompt[] = [];
     const app = await openComposer(prompts);
     await app.type(INPUT, "/b");
-    await app.waitFor("id:suggestion-btw");
-    await app.press("id:suggestion-btw");
+    await app.waitFor("text:/btw");
+    await app.press("text:/btw");
 
     await app.waitFor(PANEL);
     expect(app.texts()).toContain(t("chat.btw.draftHint"));
-    expect(app.count("id:suggestion-btw")).toBe(0);
+    expect(app.count("text:/btw")).toBe(0);
     expect(prompts).toEqual([]);
   });
 
@@ -138,7 +140,7 @@ describe("/btw in the live composer", () => {
 
   test("in a running btw, ArrowUp walks the fork's history, which records the btw composer's sends, never the parent's", async () => {
     const app = await openComposer();
-    await app.press(INPUT);
+    await app.type(INPUT, "");
     await app.keyboard.press("up");
     await app.waitUntil(() => app.value(INPUT) === "Parent prompt");
     await app.clear(INPUT);
@@ -148,7 +150,7 @@ describe("/btw in the live composer", () => {
     await sendText(app, "and a follow-up");
     await app.waitUntil(() => app.texts().includes("fork history and a follow-up"));
 
-    await app.press(INPUT);
+    await app.type(INPUT, "");
     await app.keyboard.press("up");
     await app.waitUntil(() => app.value(INPUT) === "and a follow-up");
     await app.keyboard.press("up");

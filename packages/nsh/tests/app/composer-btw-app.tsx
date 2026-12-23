@@ -15,13 +15,14 @@ import { probe } from "../../harness/probe";
 import { ComposerHost } from "../../src/app/composer/ComposerHost";
 import { btwActions } from "../../src/app/btw/btw-actions";
 import { btwPendingComposerKey } from "../../src/app/btw/btw-state";
+import { pendingPrompts } from "../../src/chat/pending-prompts";
 import { select, track } from "../../src/state/bind";
 import { catalogFor } from "./composer-context-catalog";
 import { installComposerContextProviders } from "./composer-context-providers";
 import { Button } from "../../src/ui/button";
 import { getRuntimeKey } from "../../src/state/runtime-switch";
 import { Toaster } from "../../src/ui/sonner";
-import { installComposerSync } from "./composer-sync";
+import { holdNextPrompt, installComposerSync } from "./composer-sync";
 
 const SESSION = "ses_parent";
 const DIRECTORY = "/work/app";
@@ -102,6 +103,7 @@ const state = () => {
 mount(() => (
   <View class="flex-1 justify-end bg-background pt-[600px]">
     <ComposerHost sessionId={SESSION} directory={DIRECTORY} draft={false} btw testID="composer-host" />
+    <Button testID="hold-prompt" label="Hold the next prompt" onPress={() => { holdNextPrompt(); }} />
     <Button testID="fail-start" label="Fail next start" onPress={() => { failNextStart = true; }} />
     <Button
       testID="pending-auto"
@@ -122,6 +124,7 @@ mount(() => (
     />
     <Text testID="question-comments">{`question comments ${questionComments()}`}</Text>
     <Text testID="fork-history">{`fork history ${forkHistory()}`}</Text>
+    <Text testID="pending">{() => `pending ${pendingPrompts().map((prompt) => prompt.message.parts.map((part) => part.preview).join("|")).join(",")}`}</Text>
     <Text testID="panel-state">{`panel ${state()}`}</Text>
     <Toaster />
   </View>

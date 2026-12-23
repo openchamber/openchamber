@@ -840,7 +840,6 @@ export function ComposerHost(props: ComposerHostProps) {
             return;
           }
           const forkDirectory = session.directory || directory;
-          promptHistory.record(runtimeKey, session.id, forkDirectory, message.text, message.attachments);
           noteStartedFork({ parentSessionId: parentId, id: session.id, directory: forkDirectory, boundaryMessageID });
           drafts.move(sendKey, sessionKey(session.id));
           moveComposerContext({ directory, sessionKey: pendingId }, { directory: forkDirectory, sessionKey: session.id }, runtimeKey);
