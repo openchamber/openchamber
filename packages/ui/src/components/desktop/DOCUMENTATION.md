@@ -8,7 +8,7 @@ This module owns the desktop instance menu, host-switching UI, project app launc
 
 - The menu trigger and switcher header resolve the current instance through the same resolver, including the runtime fallback when saved instances are unavailable. The sidebar survives runtime switches, so endpoint-change notifications refresh its label.
 - The default label names only a selectable host. Local can be absent when no local server exists.
-- Remote update checks are status-only and do not report usage for the remote installation. Shared response parsing preserves `installBlocked` so the dialog cannot offer an unusable update command.
+- Remote update checks are status-only and do not report usage for the remote installation. Shared response parsing preserves `installBlocked` so the dialog cannot offer an unusable update command, and turns an `error` in a 200 answer or an answer without a valid result into a failure, never into up to date.
 - The keyboard shortcut opens the sidebar before its footer menu, because a collapsed sidebar gives the menu a zero-width anchor.
 - Configuration is authoritative for pruning host statuses. A probe can start before configuration loads and cannot establish that an instance is removed.
 - SSH selection and opening an SSH instance in a new window both connect the tunnel first and reload the host entry for the rewritten forward URL and client token. A new tunnel invalidates the cached probe for the previous forward.

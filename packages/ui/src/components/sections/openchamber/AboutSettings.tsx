@@ -10,6 +10,7 @@ import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
 import { AboutLogo } from '@/components/ui/AboutLogo';
 import { AboutHeader, GITHUB_URL, DISCORD_URL, X_URL } from './AboutHeader';
+import { checksConfirmLatestVersion } from './aboutUpdateChecks';
 import { Icon } from "@/components/icon/Icon";
 import { Spinner } from '@/components/ui/spinner';
 import { getCurrentIntlLocale, useI18n } from '@/lib/i18n';
@@ -55,20 +56,17 @@ const IDLE_SERVER_UPDATE: ConnectedServerUpdate = { info: null, checking: false,
 
 function useConnectedServerUpdate(enabled: boolean) {
   const [state, setState] = React.useState<ConnectedServerUpdate>(IDLE_SERVER_UPDATE);
+  const latestCheck = React.useRef(0);
 
   const check = React.useCallback(async () => {
     if (!enabled) return;
+    const request = ++latestCheck.current;
     setState((current) => ({ ...current, checking: true, error: null }));
     try {
       const info = await checkConnectedServerForUpdates();
-      setState({ info, checking: false, available: info.available, error: null });
+      if (request === latestCheck.current) setState({ info, checking: false, available: info.available, error: null });
     } catch (error) {
-      setState({
-        info: null,
-        checking: false,
-        available: false,
-        error: error instanceof Error ? getUpdateCheckErrorMessage(error) : String(error),
-      });
+      if (request === latestCheck.current) setState({ ...IDLE_SERVER_UPDATE, error: error instanceof Error ? getUpdateCheckErrorMessage(error) : String(error) });
     }
   }, [enabled]);
 
@@ -516,6 +514,7 @@ export const AboutSettings: React.FC<AboutSettingsProps> = ({ initialUpdateDialo
 
   const remoteHostUpdateChecking = remoteHostUpdate?.checking ?? false;
   const remoteHostUpdateAvailable = remoteHostUpdate?.available ?? false;
+  const remoteHostUpdateError = remoteHostUpdate?.error ?? null;
 
   const didInitiateCheck = React.useRef(false);
   const appChecking = isAndroidApp && updateStore.checking;
@@ -528,8 +527,8 @@ export const AboutSettings: React.FC<AboutSettingsProps> = ({ initialUpdateDialo
     } else if (showChecking && !appChecking) {
       const timer = setTimeout(() => {
         setShowChecking(false);
-        const remoteHostPending = remoteHostUpdateChecking || remoteHostUpdateAvailable;
-        if (didInitiateCheck.current && !update.available && !update.error && !remoteHostPending) {
+        const remoteHost = { checking: remoteHostUpdateChecking, available: remoteHostUpdateAvailable, error: remoteHostUpdateError };
+        if (didInitiateCheck.current && checksConfirmLatestVersion({ available: update.available, error: update.error }, remoteHost)) {
           toast.success(appUpdateOffered
             ? t('settings.openchamber.about.toast.serverLatestAppUpdate')
             : isNativeApp
@@ -540,7 +539,7 @@ export const AboutSettings: React.FC<AboutSettingsProps> = ({ initialUpdateDialo
       }, MIN_CHECKING_DURATION);
       return () => clearTimeout(timer);
     }
-  }, [t, isNativeApp, update.checking, showChecking, update.available, update.error, remoteHostUpdateChecking, remoteHostUpdateAvailable, appChecking, appUpdateOffered]);
+  }, [t, isNativeApp, update.checking, showChecking, update.available, update.error, remoteHostUpdateChecking, remoteHostUpdateAvailable, remoteHostUpdateError, appChecking, appUpdateOffered]);
 
   const isChecking = update.checking || showChecking;
 
@@ -576,7 +575,7 @@ export const AboutSettings: React.FC<AboutSettingsProps> = ({ initialUpdateDialo
         {updateChannelControl && <div className="flex justify-center">{updateChannelControl}</div>}
 
         <div className="flex justify-center">
-          {!update.available && !update.error && (
+          {!update.available && (
             <Button
               type="button"
               variant="outline"

@@ -28,13 +28,28 @@ test('names a failed check by its status or network code, without the response d
   assert.equal(describeCheckFailure(new Error('Cannot parse feed\nmore details')), 'Cannot parse feed');
 });
 
-test('treats missing update feed (404) as no update available', async () => {
+for (const [error, detail] of [
+  [new Error('getaddrinfo ENOTFOUND github.com'), 'ENOTFOUND'],
+  [Object.assign(new Error('404 Not Found: /openchamber/openchamber/releases.atom'), { statusCode: 404 }), 'HTTP 404'],
+  [Object.assign(new Error('503 Service Unavailable: /latest-linux-arm64.yml'), { statusCode: 503 }), 'HTTP 503'],
+]) {
+  test(`reports ${detail} as a failed check without a pending update`, async () => {
+    await assert.rejects(checkForDesktopUpdate({
+      autoUpdater: { checkForUpdates: async () => { throw error; } },
+      currentVersion: '2.10.2',
+      pendingUpdate: null,
+    }), { message: `Unable to check for updates (${detail})` });
+  });
+}
+
+const missingManifest = () => Object.assign(
+  new Error('Cannot find latest-linux.yml in the latest release artifacts: HttpError: 404 Not Found'),
+  { code: 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND' },
+);
+
+test('treats an unpublished fallback manifest as no update available', async () => {
   const result = await checkForDesktopUpdate({
-    autoUpdater: {
-      checkForUpdates: async () => {
-        throw new Error('HttpError: 404 Not Found "https://github.com/.../latest-linux.yml"');
-      },
-    },
+    autoUpdater: { checkForUpdates: async () => { throw missingManifest(); } },
     currentVersion: '1.15.0',
     pendingUpdate: null,
   });
@@ -43,17 +58,15 @@ test('treats missing update feed (404) as no update available', async () => {
   assert.equal(result.nextVersion, '1.15.0');
 });
 
-for (const message of ['ENOTFOUND', 'HttpError: 404 Not Found']) {
-  test(`preserves a downloaded update on feed failure: ${message}`, async () => {
-    const pendingUpdate = { version: '2.0.0', downloaded: true, downloadedFile: '/cache/A' };
-    await assert.rejects(checkForDesktopUpdate({
-      autoUpdater: { checkForUpdates: async () => { throw new Error(message); } },
-      currentVersion: '1.0.0', pendingUpdate,
-    }), /Unable to check for updates/);
-    assert.equal(pendingUpdate.downloaded, true);
-    assert.equal(pendingUpdate.downloadedFile, '/cache/A');
-  });
-}
+test('preserves a downloaded update when the fallback manifest is missing', async () => {
+  const pendingUpdate = { version: '2.0.0', downloaded: true, downloadedFile: '/cache/A' };
+  await assert.rejects(checkForDesktopUpdate({
+    autoUpdater: { checkForUpdates: async () => { throw missingManifest(); } },
+    currentVersion: '1.0.0', pendingUpdate,
+  }), /Unable to check for updates/);
+  assert.equal(pendingUpdate.downloaded, true);
+  assert.equal(pendingUpdate.downloadedFile, '/cache/A');
+});
 
 test('download A, check B, finish A never marks B ready or starts a second download', async () => {
   let finish;
@@ -181,11 +194,11 @@ test('drops the downloaded payload when a newer version appears', async () => {
   assert.equal(result.pendingUpdate.downloaded, undefined);
 });
 
-test('a missing manifest on the mirror is a failed check, so GitHub is asked', async () => {
+test('reports a missing mirror manifest as a failed check', async () => {
   await assert.rejects(checkForDesktopUpdate({
-    autoUpdater: { checkForUpdates: async () => { throw new Error('HttpError: 404 Not Found'); } },
+    autoUpdater: { checkForUpdates: async () => { throw missingManifest(); } },
     currentVersion: '2.7.0',
     pendingUpdate: null,
     missingFeedIsError: true,
-  }), /Unable to check for updates \(HTTP 404\)/);
+  }), /Unable to check for updates/);
 });

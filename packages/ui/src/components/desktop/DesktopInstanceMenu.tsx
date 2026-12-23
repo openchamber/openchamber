@@ -18,11 +18,11 @@ import {
   withLocalDesktopHost,
 } from '@/lib/desktopCurrentHost';
 import { useI18n } from '@/lib/i18n';
-import { runtimeFetch } from '@/lib/runtime-fetch';
 import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { formatShortcutForDisplay, getEffectiveShortcutCombo } from '@/lib/shortcuts';
+import { getUpdateCheckErrorMessage } from '@/lib/updateCheckError';
 import { useUIStore } from '@/stores/useUIStore';
-import { parseUpdateCheckResponse } from '@/stores/useUpdateStore';
+import { checkConnectedServerForUpdates } from '@/stores/useUpdateStore';
 
 type Props = {
   className?: string;
@@ -87,17 +87,10 @@ function DesktopInstanceMenuContent({ className }: Props): React.ReactNode {
     setRemoteUpdateError(null);
     try {
       const params = new URLSearchParams({ appType: 'web', instanceMode: 'remote', reportUsage: 'false' });
-      const response = await runtimeFetch(`/api/openchamber/update-check?${params.toString()}`, {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-      });
-      if (!response.ok) {
-        throw new Error(`Server responded with ${response.status}`);
-      }
-      setRemoteUpdateInfo(parseUpdateCheckResponse(await response.json()));
+      setRemoteUpdateInfo(await checkConnectedServerForUpdates(params));
     } catch (error) {
       setRemoteUpdateInfo(null);
-      setRemoteUpdateError(error instanceof Error ? error.message : t('header.services.remoteUpdate.error'));
+      setRemoteUpdateError(error instanceof Error ? getUpdateCheckErrorMessage(error) : t('header.services.remoteUpdate.error'));
     } finally {
       setRemoteUpdateChecking(false);
     }

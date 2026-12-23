@@ -699,6 +699,7 @@ export function readUpdateChannel(currentVersion = getCurrentVersion()) {
 }
 
 async function fetchDistTags() {
+  const failure = (detail: string) => new Error(`Unable to read the latest version from the npm registry (${detail})`);
   try {
     const request = resolveNpmRegistryRequest(PACKAGE_NAME);
     const response = await fetchWithOutboundProxy(request.url, {
@@ -706,14 +707,14 @@ async function fetchDistTags() {
       signal: AbortSignal.timeout(10000),
     });
 
-    if (!response.ok) {
-      throw new Error(`Registry responded with ${response.status}`);
-    }
+    if (!response.ok) return failure(`HTTP ${response.status}`);
 
     const data: JsonValue = await response.json();
     return (hasJsonFields(data) ? data['dist-tags'] : undefined) ?? {};
-  } catch {
-    return null;
+  } catch (error) {
+    const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error;
+    const code = cause instanceof Error && 'code' in cause && isText(cause.code) ? cause.code : undefined;
+    return failure(code ?? (error instanceof Error ? error.name : 'unknown error'));
   }
 }
 
@@ -737,7 +738,7 @@ export async function fetchRequiredOpenCodeVersion(version: VersionValue) {
 
 async function getLatestVersion() {
   const tags = await fetchDistTags();
-  return (hasJsonFields(tags) && tags.latest) || null;
+  return tags instanceof Error ? tags : (hasJsonFields(tags) && tags.latest) || null;
 }
 
 async function fetchChangelogNotes(fromVersion: VersionValue, toVersion: VersionValue) {
@@ -749,8 +750,8 @@ async function checkChannelForUpdates(channel: string, currentVersion: VersionVa
     checkForUpdatesFromApi(currentVersion, options),
     fetchDistTags(),
   ]);
-  if (!distTags) {
-    return { available: false, currentVersion, error: 'Unable to determine versions' };
+  if (distTags instanceof Error) {
+    return { available: false, currentVersion, error: distTags.message };
   }
   const target = normalizeTargetVersion(hasJsonFields(distTags) ? (channel === 'canary' ? distTags.canary : distTags.latest) : undefined);
   if (!target) {
@@ -807,9 +808,8 @@ export async function checkForUpdates(options: UpdateCheckOptions = {}): Promise
     if (remote) {
       if (remote.available && appType === 'web') {
         const npmLatest = await getLatestVersion();
-        if (!npmLatest || compareVersions(npmLatest, remote.version) < 0) {
-          remote.available = false;
-        }
+        if (npmLatest instanceof Error) return { available: false, currentVersion, error: npmLatest.message };
+        if (!npmLatest || compareVersions(npmLatest, remote.version) < 0) remote.available = false;
       }
       return {
         ...remote,
@@ -820,7 +820,7 @@ export async function checkForUpdates(options: UpdateCheckOptions = {}): Promise
   }
 
   const latestVersion = await getLatestVersion();
-
+  if (latestVersion instanceof Error) return { available: false, currentVersion, error: latestVersion.message };
   if (!latestVersion || currentVersion === 'unknown') {
     return {
       available: false,
