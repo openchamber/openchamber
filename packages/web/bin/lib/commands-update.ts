@@ -24,6 +24,8 @@ import type { CliOptions } from './cli-args.js';
 import type { ServeOptions } from './commands-serve.js';
 import { readLaunchEnv, withLaunchEnv } from './cli-launch-env.js';
 import type { JsonValue } from '../../server/lib/shared/json-values.js';
+import { withOutboundProxyFromEnv } from '../../server/lib/outbound-proxy.js';
+import { applySystemCertificates } from '../../server/lib/system-ca.js';
 
 export type RunningInstance = Awaited<ReturnType<typeof discoverRunningInstances>>[number];
 
@@ -92,7 +94,8 @@ function createUpdateCommand({
 
     updateSpin?.start('Checking for updates...');
 
-    const updateInfo = await checkForUpdates();
+    applySystemCertificates();
+    const updateInfo = await withOutboundProxyFromEnv(checkForUpdates);
     if (updateInfo.error) {
       updateSpin?.error('Update check failed');
       if (showOutput) {

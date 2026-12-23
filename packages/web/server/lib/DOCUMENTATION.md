@@ -36,6 +36,7 @@ belong to `../DOCUMENTATION.md`.
 - Outbound proxy environment resolution accepts uppercase and lowercase names,
   appends loopback bypasses and writes both NO_PROXY spellings. Node's optional
   global proxy API and Bun's environment-based fetch retain their own behavior.
+  On Node, `withOutboundProxyFromEnv` applies that proxy around one call, then restores the previous globals; it never writes NO_PROXY. On Bun, fetch ignores it and applies the environment proxy to every request itself.
 - Only quota and usage queries, models.dev metadata, skill catalogs and server
   update checks use the saved outbound proxy. New requests check enterprise
   policy when selecting the proxy. The override never changes the launch

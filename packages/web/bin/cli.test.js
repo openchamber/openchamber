@@ -4,7 +4,7 @@ import os from 'os';
 import path from 'path';
 import { createServer } from 'http';
 import net from 'net';
-import { spawn } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { spawn as spawnPty } from 'node-pty';
 
@@ -2236,6 +2236,40 @@ describe('the CLI entrypoint', () => {
       expect(result.unanswered).toEqual([]);
       expect(result.output).toContain('dry-run complete (no changes applied)');
       expect(fs.existsSync(path.join(home, file))).toBe(false);
+    });
+  });
+});
+
+describe('openchamber update', () => {
+  it('trusts the system CA store and sends only its version check through HTTP_PROXY', async () => {
+    await withTempOpenChamberDataDir(() => {
+      const hostNetworkVariable = /^(?:(?:https?|all|no)_proxy|node_(?:options|use_env_proxy|use_system_ca|extra_ca_certs)|ssl_cert_(?:file|dir))$/i;
+      const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !hostNetworkVariable.test(name)));
+      const result = spawnSync(process.execPath, ['--input-type=module', '--eval', `
+        import assert from 'node:assert/strict';
+        import { writeFileSync } from 'node:fs';
+        import { createServer } from 'node:http';
+        import tls from 'node:tls';
+        const proxy = createServer((req, res) => res.end('{"dist-tags":{"latest":"0.0.0"}}')).on('connect', (req, socket) => {
+          socket.write('HTTP/1.1 200 Connection Established\\r\\n\\r\\n');
+          proxy.emit('connection', socket);
+        });
+        await new Promise((done) => proxy.listen(0, '127.0.0.1', done));
+        const dir = process.env.OPENCHAMBER_DATA_DIR;
+        writeFileSync(dir + '/system-ca.pem', tls.getCACertificates('bundled')[0]);
+        Object.assign(process.env, {
+          HTTP_PROXY: 'http://127.0.0.1:' + proxy.address().port, SSL_CERT_FILE: dir + '/system-ca.pem', DO_NOT_TRACK: '1',
+          OPENCHAMBER_UPDATE_API_URL: 'http://openchamber.invalid/', npm_config_registry: 'http://openchamber.invalid/',
+          npm_config_userconfig: dir + '/npmrc',
+        });
+        tls.setDefaultCACertificates([]);
+        const { commands } = await import(${JSON.stringify(new URL('./cli.js', import.meta.url).href)});
+        await commands.update({ quiet: true });
+        await assert.rejects(fetch('http://openchamber.invalid/'));
+        assert.notEqual(tls.getCACertificates('default').length, 0);
+        process.exit(0);
+      `], { env, encoding: 'utf8', timeout: 25_000 });
+      expect(result.status, result.stderr).toBe(0);
     });
   });
 });
