@@ -11,6 +11,7 @@ import { UI_BLOCK_ANSWER_METADATA_KEY, uiBlockAnswerRecord } from './uiBlockRepl
 const wakes = new Set([
   'openchamber-session', 'openchamber-workflow', 'openchamber-wait', 'openchamber-pr-watch',
   'openchamber-watch', 'openchamber-pool', 'openchamber-strategy', 'openchamber-share-answer', 'openchamber-lead-handover',
+  'openchamber-publish-reminder',
   'shell', 'subagent', 'codemode',
 ]);
 

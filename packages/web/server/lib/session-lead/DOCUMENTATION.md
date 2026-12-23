@@ -6,7 +6,16 @@ the outer tool ID, so use the plugin's message ID. On idle or reconnect,
 read through that step in descending history. Only its immediate final text
 answer in a successful turn qualifies. Steering or another tool cancels it.
 Merge `openchamber.leadPublished[answerID] = true` before removing the request;
-replay writes the same key. No inbox entry or model wake is involved.
+replay writes the same key.
+
+`lead.digest` stages each question card it opens or changes in the same table,
+with a `["card",messageID,revision]` anchor, so an older server drops the row
+as an unknown step. When a background turn succeeds and nothing from it
+reached Chat, `publish-reminder.ts` wakes the lead once if the turn left an
+open card or a cancelled `lead.publish`. A turn the user started or joined, an
+interrupted turn, a turn a reminder started, an answered card, and an archived
+or reverted session get none. The rows go only after the reminder is sent, so
+a failed send is retried on the next idle or reconnect.
 
 ## Ownership
 
@@ -730,6 +739,12 @@ turn and name the replies that always go out through `lead.publish`. A decision
 is published along with its card: the card holds the open question, Chat tells
 the user it is there. Publishing every turn was rejected, because it turns Chat
 into a feed the user stops reading.
+
+The rules alone depend on the model, so the server also reminds the lead about
+the two cases it can tell for certain: an open card and a cancelled
+publication. A question mark in an unpublished reply was left out as a guess.
+The server does not publish the reply itself, because the lead wrote it for
+Activity and it may hold what the user should not have to read.
 
 ### Why the lead is woken by exception and looks at its own cadence
 
