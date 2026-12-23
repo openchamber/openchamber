@@ -1,5 +1,6 @@
 import { cleanup, computed, effect, keymap, platform, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import type { ScrollRef, Signal, ViewRef } from "nsh";
+import { REWIND_MODES } from "@/components/chat/message/rewindModes";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 import type { ChatColumnSession } from "@/components/chat/chatColumnSession";
 
@@ -21,7 +22,7 @@ export type TimelinePrompt = {
   preview: string;
 };
 
-type RevertAction = (sessionId: string, messageId: string) => Promise<{ filesUnchanged: boolean } | void>;
+type RevertAction = (sessionId: string, messageId: string, options: { files: boolean }) => Promise<{ filesUnchanged: boolean } | boolean>;
 type ForkAction = (sessionId: string, messageId: string) => Promise<void>;
 
 export type TimelineDialogProps = {
@@ -43,12 +44,10 @@ export type TimelineDialogProps = {
   testID?: string;
 };
 
-const rowHeight = 36;
 const meta = "text-[12.5px] leading-[18px]";
 const iconAction = "size-5 items-center justify-center text-muted-foreground hover:text-foreground transition-colors";
-const arrowClass = "size-4 rtl:scale-x-[-1]";
 
-function TimelineRowAction(props: { id?: string; icon: IconName; iconClass?: string; label: string; busy?: boolean; touch: boolean; onPress: () => void }) {
+function TimelineRowAction(props: { id?: string; icon: IconName; label: string; busy?: boolean; touch: boolean; onPress: () => void }) {
   const tooltipOpen = signal<true | undefined>(undefined);
   let timeout: ReturnType<typeof setTimeout> | undefined;
   cleanup(() => clearTimeout(timeout));
@@ -67,7 +66,7 @@ function TimelineRowAction(props: { id?: string; icon: IconName; iconClass?: str
       <Icon
         name={props.busy ? "loader-4" : props.icon}
         testID={props.busy && props.id ? `${props.id}-spinner` : undefined}
-        class={props.busy ? "size-4 animate-spin" : props.iconClass}
+        class={props.busy ? "size-4 animate-spin" : undefined}
       />
     </View>
   );
@@ -117,6 +116,7 @@ function TimelineBody(body: {
   const forking = signal<string | null>(null);
   const selected = signal<string | null>(null);
   const offset = signal(0);
+  const rowHeight = signal(60);
   const headerHeight = signal(46);
   const searchHeight = signal(32);
   const footerHeight = signal(148);
@@ -130,7 +130,7 @@ function TimelineBody(body: {
   };
   const listMaxHeight = () => {
     const fixed = headerHeight() + searchHeight() + footerHeight() + (showLoad() ? loadHeight() + 16 : 0);
-    return Math.max(rowHeight + dateHeight(), bodyMaxHeight() - fixed - 48 - 8 - (mobile() ? 8 : 16));
+    return Math.max(rowHeight() + dateHeight(), bodyMaxHeight() - fixed - 48 - 8 - (mobile() ? 8 : 16));
   };
   const mobileTypography = () => alwaysShowActions() && windowSize().width <= 1024;
   const metaHeight = () => mobileTypography() ? 23 : 18;
@@ -156,7 +156,7 @@ function TimelineBody(body: {
         top += dateHeight();
       }
       group.rows.push({ prompt, top });
-      top += rowHeight;
+      top += rowHeight();
     }
     return result;
   });
@@ -199,7 +199,7 @@ function TimelineBody(body: {
 
   function loadEarlier() {
     if (!props.canLoadEarlier || props.isLoadingEarlier || !props.onLoadEarlier) return;
-    const row = visibleRows().find(({ top }) => top + rowHeight >= offset());
+    const row = visibleRows().find(({ top }) => top + rowHeight() >= offset());
     if (row) {
       anchor = { id: row.prompt.id, offset: row.top - offset(), before: prompts() };
     }
@@ -239,19 +239,28 @@ function TimelineBody(body: {
     if (messageId) void navigate(messageId);
   };
 
-  async function actOnMessage(action: "fork" | "revert", messageId: string) {
+  async function forkFrom(messageId: string) {
     const sessionId = selection().sessionId;
-    if (!sessionId || (action === "fork" && forking() === messageId)) return;
-    const store = useSessionUIStore.getState();
-    if (action === "fork") forking.set(messageId);
+    if (!sessionId || forking() === messageId) return;
+    forking.set(messageId);
     try {
-      const perform = action === "fork" ? props.forkFromMessage ?? store.forkFromMessage : props.revertToMessage ?? store.revertToMessage;
-      await perform(sessionId, messageId);
-      if (active && (action === "fork" || selection().sessionId === sessionId)) props.onOpenChange(false);
+      await (props.forkFromMessage ?? useSessionUIStore.getState().forkFromMessage)(sessionId, messageId);
+      if (active) props.onOpenChange(false);
     } catch {
       return;
     } finally {
-      if (forking() === messageId && action === "fork") forking.set(null);
+      if (forking() === messageId) forking.set(null);
+    }
+  }
+
+  async function rewindTo(messageId: string, files: boolean) {
+    const sessionId = selection().sessionId;
+    if (!sessionId) return;
+    try {
+      const rewound = await (props.revertToMessage ?? useSessionUIStore.getState().revertToMessage)(sessionId, messageId, { files });
+      if (rewound && active && selection().sessionId === sessionId) props.onOpenChange(false);
+    } catch {
+      return;
     }
   }
 
@@ -317,7 +326,7 @@ function TimelineBody(body: {
         </View>
       ) : null}
       <View class="min-h-0" style={{ maxHeight: listMaxHeight(), height: messages().length
-        ? messages().length * rowHeight + groups().length * dateHeight()
+        ? messages().length * rowHeight() + groups().length * dateHeight()
         : 88 }}>
         <ScrollableOverlay disableHorizontal outerClass="min-h-0 flex-1" testID={id("list")}
           ref={(ref) => {
@@ -349,33 +358,38 @@ function TimelineBody(body: {
                   return snippet ?? (prompt.preview ? `${prompt.preview}${prompt.preview.length >= 80 ? "…" : ""}` : t("chat.timeline.noTextContent"));
                 };
                 const row = `row-${prompt.id}`;
-                const revert = () => t("chat.revert.actions.conversationAndFiles");
                 const fork = () => t("chat.timeline.actions.forkFromHere");
                 return (
                   <View testID={id(row) ?? `timeline-message-${prompt.id}`} ref={(ref) => { view = ref; rowViews.set(prompt.id, ref); }}
                     role="button" accessibilityLabel={summary()} accessibilityState={{ selected: isSelected() }}
-                    focusable={false} onPress={() => void navigate(prompt.id)}
+                    focusable={false} onLayout={({ bounds }) => rowHeight.set(bounds.size.height)} onPress={() => void navigate(prompt.id)}
                     onMouseEnter={() => { hovered.set(true); selected.set(prompt.id); if (!anchor) reveal(prompt.id); }}
                     onMouseLeave={() => hovered.set(false)}
-                    class={`group h-9 flex-row items-center gap-3 py-1.5 rounded cursor-pointer transition-colors hover:bg-interactive-hover/30 ${isSelected() ? "bg-interactive-selection" : ""}`}>
-                    <View class="min-w-0 flex-1 flex-row items-center gap-3">
-                      <Text testID={id(`${row}-time`)} class={`min-w-16 shrink-0 text-end whitespace-nowrap tabular-nums ${metaClass()} ${isSelected() ? "text-interactive-selection-foreground/70" : "text-muted-foreground"}`}>
-                        {timeFormat().format(prompt.created)}
-                      </Text>
-                      <Text testID={id(`${row}-preview`)} style={{ writingDirection: "auto" }}
-                        class={`min-w-0 flex-1 truncate text-start text-[16px] leading-[24px] ${isSelected() ? "text-interactive-selection-foreground" : "text-foreground"}`}>
-                        {summary()}
-                      </Text>
+                    class={`group py-1.5 rounded cursor-pointer transition-colors hover:bg-interactive-hover/30 ${isSelected() ? "bg-interactive-selection" : ""}`}>
+                    <View class="h-6 flex-row items-center gap-3">
+                      <View class="min-w-0 flex-1 flex-row items-center gap-3">
+                        <Text testID={id(`${row}-time`)} class={`min-w-16 shrink-0 text-end whitespace-nowrap tabular-nums ${metaClass()} ${isSelected() ? "text-interactive-selection-foreground/70" : "text-muted-foreground"}`}>
+                          {timeFormat().format(prompt.created)}
+                        </Text>
+                        <Text testID={id(`${row}-preview`)} style={{ writingDirection: "auto" }}
+                          class={`min-w-0 flex-1 truncate text-start text-[16px] leading-[24px] ${isSelected() ? "text-interactive-selection-foreground" : "text-foreground"}`}>
+                          {summary()}
+                        </Text>
+                      </View>
+                      <View class="h-5 shrink-0 me-2 flex-row items-center">
+                        {alwaysShowActions() || hovered() ? (
+                          <View class="flex-row gap-1">
+                            <TimelineRowAction id={id(`${row}-fork`)} icon="git-branch" label={fork()} busy={busy()}
+                              touch={alwaysShowActions()} onPress={() => void forkFrom(prompt.id)} />
+                          </View>
+                        ) : null}
+                      </View>
                     </View>
-                    <View class="h-5 shrink-0 me-2 flex-row items-center">
-                      {alwaysShowActions() || hovered() ? (
-                        <View class="flex-row gap-1">
-                          <TimelineRowAction id={id(`${row}-revert`)} icon="arrow-go-back" iconClass={arrowClass} label={revert()}
-                            touch={alwaysShowActions()} onPress={() => void actOnMessage("revert", prompt.id)} />
-                          <TimelineRowAction id={id(`${row}-fork`)} icon="git-branch" label={fork()} busy={busy()}
-                            touch={alwaysShowActions()} onPress={() => void actOnMessage("fork", prompt.id)} />
-                        </View>
-                      ) : null}
+                    <View class="flex-row flex-wrap justify-end gap-x-1 pe-2">
+                      {REWIND_MODES.map(({ label, files }) => (
+                        <Button testID={id(`${row}-revert-${files ? "files" : "conversation"}`)} size="xs" variant="ghost"
+                          label={t(label)} onPress={() => void rewindTo(prompt.id, files)} />
+                      ))}
                     </View>
                   </View>
                 );

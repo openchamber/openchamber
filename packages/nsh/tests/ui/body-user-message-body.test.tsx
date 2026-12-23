@@ -82,7 +82,7 @@ describe("UserMessageBody", () => {
     await app.keyboard.press("tab");
     await app.waitUntil(() => app.viewStyle(`id:${id}-action-buttons`)?.opacity === 1);
     await app.keyboard.press("enter");
-    await app.waitUntil(() => probeCount(app, `${id}:revert`) === 1);
+    await app.waitFor(`id:${id}-revert-conversation`);
   });
 
   test("revert and copy call their handlers once, with React's labels", async () => {
@@ -94,6 +94,8 @@ describe("UserMessageBody", () => {
     expect(app.accessibility(`id:${id}-copy`)?.name).toBe(t("chat.messageBody.actions.copyMessageAria"));
     expect(app.accessibility(`id:${id}-more`)?.name).toBe(t("chat.messageBody.actions.moreActions"));
     await app.press(`id:${id}-revert`);
+    await app.press(`id:${id}-revert-files`);
+    await app.waitUntil(() => probeCount(app, `${id}:revert`) === 1);
     await app.press(`id:${id}-copy`);
     await app.waitUntil(() => probeCount(app, `${id}:copy`) === 1);
     expect(probeCount(app, `${id}:revert`)).toBe(1);
@@ -123,7 +125,8 @@ describe("UserMessageBody", () => {
     await app.waitFor(`id:${id}-menu-fork`);
     for (const item of ["save-as-snippet", "select-messages", "pin-context", "fork"]) expect(app.count(`id:${id}-menu-${item}`)).toBe(1);
     expect(app.count(`id:${id}-menu-copy`)).toBe(0);
-    expect(app.count(`id:${id}-menu-revert`)).toBe(0);
+    expect(app.count(`id:${id}-menu-revert-conversation`)).toBe(0);
+    expect(app.count(`id:${id}-menu-revert-files`)).toBe(0);
     expect(app.accessibility(`id:${id}-menu-pin-context`)?.name).toContain(t("chat.messageBody.actions.pinContext"));
     await app.press(`id:${id}-menu-fork`);
     await app.waitUntil(() => probeCount(app, `${id}:fork`) === 1);
@@ -206,8 +209,8 @@ describe("UserMessageBody", () => {
     await app.press(`id:${id}-more`);
     await app.waitFor(`id:${id}-sheet-copy`);
     expect(app.count(`id:${id}-sheet-timestamp`)).toBe(1);
-    for (const item of ["copy", "save-as-snippet", "select-messages", "pin-context", "fork", "revert"]) expect(app.count(`id:${id}-sheet-${item}`)).toBe(1);
-    await app.press(`id:${id}-sheet-revert`);
+    for (const item of ["copy", "save-as-snippet", "select-messages", "pin-context", "fork", "revert-conversation", "revert-files"]) expect(app.count(`id:${id}-sheet-${item}`)).toBe(1);
+    await app.press(`id:${id}-sheet-revert-conversation`);
     await app.waitUntil(() => probeCount(app, `${id}:revert`) === 1);
     await app.waitUntil(() => app.count(`id:${id}-sheet-copy`) === 0);
   });

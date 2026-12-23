@@ -37,15 +37,15 @@
   {
     "id": "timeline-dialog-hovered",
     "from": "timeline-dialog-open",
-    "steps": [{ "hover": "timeline-dialog-open-row-first" }, { "waitFor": "timeline-dialog-open-row-first-revert" }]
+    "steps": [{ "hover": "timeline-dialog-open-row-first" }, { "waitFor": "timeline-dialog-open-row-first-fork" }]
   },
   {
     "id": "timeline-dialog-tooltip",
     "from": "timeline-dialog-open",
     "steps": [
       { "hover": "timeline-dialog-open-row-first" },
-      { "hover": "timeline-dialog-open-row-first-revert" },
-      { "waitFor": "timeline-dialog-open-row-first-revert-tooltip" }
+      { "hover": "timeline-dialog-open-row-first-fork" },
+      { "waitFor": "timeline-dialog-open-row-first-fork-tooltip" }
     ]
   },
   {
@@ -88,7 +88,7 @@
     "from": "timeline-dialog-open",
     "steps": [
       { "hover": "timeline-dialog-open-row-first" },
-      { "press": "timeline-dialog-open-row-first-revert" },
+      { "press": "timeline-dialog-open-row-first-revert-files" },
       { "waitFor": "timeline-dialog-open-trigger" }
     ]
   },
@@ -97,7 +97,7 @@
     "from": "timeline-dialog-action-fails",
     "steps": [
       { "hover": "timeline-dialog-action-fails-row-first" },
-      { "press": "timeline-dialog-action-fails-row-first-revert" },
+      { "press": "timeline-dialog-action-fails-row-first-revert-files" },
       { "waitFor": "timeline-dialog-action-fails-search" }
     ]
   },

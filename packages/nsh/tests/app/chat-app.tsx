@@ -167,8 +167,8 @@ const data: ChatData = {
       probe(`message.start:${session}:${answer}`)();
       return null;
     },
-    revert: async (session, message) => {
-      probe(`message.revert:${session}:${message}`)();
+    revert: async (session, message, _directory, files) => {
+      probe(`message.revert:${session}:${message}:${files ? "files" : "conversation"}`)();
       transcriptListener?.([{ kind: "replace", messages: [], revert: { messageId: message, prompts: [{ id: message, text: "Read the app" }] } }]);
       return { filesUnchanged: true };
     },

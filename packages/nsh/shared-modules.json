@@ -2,6 +2,8 @@
   "known": {
     "stores/useSmallModelStore.ts": "src/app/composer/ComposerHost.tsx reads the Small Model availability the goal button needs, as React's useGoalCheckAvailable does; runs through the state binding (zustand aliased to src/state/zustand.ts) and reads only GET /api/small-model over the route bridge. Its only test imports happy-dom, so the sweep has no runnable case yet",
     "components/session/sidebar/sessions/sessionRowOrder.tsx": "mergeSessionRowLifecycle is the lifecycle registry the sidebar row model owns; NSH imports only that helper, never the React provider",
+    "lib/opencode/conversation-revert.ts": "ConversationRevertRefused, whose reason src/app/chat/ChatColumn.tsx turns into its message; already in the graph of sync/revert-stage.ts, which src/app/chat/rewind.ts runs. Covered by tests/app/rewind.test.ts",
+    "components/chat/message/rewindModes.ts": "The two rewind choices as data: their labels and whether files go back too. No imports",
     "components/chat/message/parts/toolDiffUtils.ts": "getDiffPatchEntries splits a reply's diff fence into the files src/ui/markdown-diff-preview.tsx draws. Pure: it reads only the patch parser of @pierre/diffs, which the diff view already bundles. Covered by tests/ui/markdown-diff-preview.test.tsx",
     "lib/updateChannel.ts": "parseCanaryVersion is pure; formatCanaryBuild formats with the global Intl, which in NSH writes some locales (uk, ar, he) in English. Imported by src/ui/update-dialog before the sweep existed",
     "lib/i18n/messages/en.ts": "The English catalog as data, for the update dialog fixture's release notes",

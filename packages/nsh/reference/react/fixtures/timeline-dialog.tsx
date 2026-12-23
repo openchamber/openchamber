@@ -25,7 +25,7 @@ const session: Session = {
   time: { created: 0, updated: 1 },
 };
 
-function tagTimeline(frame: HTMLElement, state: TimelineDialogState, revertLabel: string, forkLabel: string) {
+function tagTimeline(frame: HTMLElement, state: TimelineDialogState, forkLabel: string) {
   const popup = frame.querySelector('[data-slot="dialog-content"]');
   if (!popup) return;
   const tag = (element: Element | null | undefined, part?: string) =>
@@ -63,20 +63,18 @@ function tagTimeline(frame: HTMLElement, state: TimelineDialogState, revertLabel
     if (row.previousElementSibling?.classList.contains("sticky")) {
       tag(row.previousElementSibling, `date-${row.dataset.timelineMessageId}`);
     }
-    const buttons = row.querySelectorAll("button");
-    const actionGroup = buttons[0]?.parentElement;
-    if (actionGroup && getComputedStyle(actionGroup).display !== "none") {
-      tag(buttons[0], `${rowId}-revert`);
-      tag(buttons[1], `${rowId}-fork`);
-      if (buttons[1]?.disabled) tag(buttons[1].querySelector("svg"), `${rowId}-fork-spinner`);
-      for (const [index, label, action] of [[0, revertLabel, "revert"], [1, forkLabel, "fork"]] as const) {
-        const labelled = buttons[index]?.getAttribute("aria-describedby");
-        const tooltip = tips.find((node) => labelled ? node.id === labelled : node.textContent === label);
-        if (tooltip && (labelled || row.matches(":hover"))) tag(tooltip, `${rowId}-${action}-tooltip`);
-      }
-    } else {
-      buttons.forEach((button) => button.removeAttribute("data-testid"));
+    const [fork, conversation, files] = row.querySelectorAll("button");
+    tag(conversation, `${rowId}-revert-conversation`);
+    tag(files, `${rowId}-revert-files`);
+    if (!fork?.parentElement || getComputedStyle(fork.parentElement).display === "none") {
+      fork?.removeAttribute("data-testid");
+      continue;
     }
+    tag(fork, `${rowId}-fork`);
+    if (fork.disabled) tag(fork.querySelector("svg"), `${rowId}-fork-spinner`);
+    const labelled = fork.getAttribute("aria-describedby");
+    const tooltip = tips.find((node) => labelled ? node.id === labelled : node.textContent === forkLabel);
+    if (tooltip && (labelled || row.matches(":hover"))) tag(tooltip, `${rowId}-fork-tooltip`);
   }
 }
 
@@ -115,7 +113,7 @@ function SeededTimeline({ frame, state }: { frame: HTMLElement; state: TimelineD
   }, [store, state]);
 
   useLayoutEffect(() => {
-    const tag = () => tagTimeline(frame, state, t("chat.timeline.actions.revertFromHere"), t("chat.timeline.actions.forkFromHere"));
+    const tag = () => tagTimeline(frame, state, t("chat.timeline.actions.forkFromHere"));
     const observer = new MutationObserver(tag);
     observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled", "aria-describedby"] });
     frame.addEventListener("pointerover", tag);

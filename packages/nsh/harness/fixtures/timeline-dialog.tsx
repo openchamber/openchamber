@@ -68,7 +68,7 @@ export function TimelineDialogFixture() {
           }}
           onScrollByTurnOffset={(offset) => { if (offset === -1) recordPrevious(); }}
           onResumeToLatest={recordLatest}
-          revertToMessage={(_, id) => act("revert", id)}
+          revertToMessage={async (_, id) => { await act("revert", id); return true; }}
           forkFromMessage={(_, id) => act("fork", id)}
         />
       ) : null}

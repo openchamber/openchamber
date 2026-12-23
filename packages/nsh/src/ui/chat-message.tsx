@@ -62,7 +62,7 @@ export type ChatMessageProps = ComponentProps<typeof ReactChatMessage> & {
   copyAssistantText?: (text: string) => Promise<boolean>;
   copyText?: (text: string) => Promise<boolean>;
   onFork?: (sessionID: string, messageID: string) => void;
-  onRevert?: (sessionID: string, messageID: string) => void;
+  onRevert?: (sessionID: string, messageID: string, files: boolean) => void;
   bodyInputs?: Omit<Partial<Body>, keyof MessageBodyProps>;
   renderBody?: (slot: ChatMessageBodySlot) => JSX.Element;
   testID?: string;
@@ -227,9 +227,9 @@ export function ChatMessage(props: ChatMessageProps) {
     const showWait = pending && props.showSteerWait;
     const selectPrompt = props.selection?.promptUnitKey ?? null;
     const pinAction = !props.isVSCode && info.time?.created && (!isUser || !historyLocked) && props.setPinnedIntoContext ? () => void togglePin() : undefined;
-    const revert = historyLocked ? undefined : () => {
-      if (props.onRevert) props.onRevert(info.sessionID, info.id);
-      else void snapshot(useSessionUIStore).revertToMessage(info.sessionID, info.id).catch(() => undefined);
+    const revert = historyLocked ? undefined : (files: boolean) => {
+      if (props.onRevert) props.onRevert(info.sessionID, info.id, files);
+      else void snapshot(useSessionUIStore).revertToMessage(info.sessionID, info.id, { files }).catch(() => undefined);
     };
     const fork = historyLocked ? undefined : () => {
       if (props.onFork) props.onFork(info.sessionID, info.id);

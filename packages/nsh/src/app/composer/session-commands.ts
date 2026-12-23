@@ -44,8 +44,8 @@ async function promptsFrom(sessionId: string, directory: string, stop: (message:
   return prompts.reverse();
 }
 
-const revertToPrompt = async (...target: Parameters<typeof import("../chat/native-chat-data").revertToPrompt>) =>
-  (await import("../chat/native-chat-data")).revertToPrompt(...target);
+const revertToPrompt = async (...target: Parameters<typeof import("../chat/rewind").revertToPrompt>) =>
+  (await import("../chat/rewind")).revertToPrompt(...target);
 
 async function undo(options: SessionCommandOptions) {
   const { sessionId, directory } = options;
@@ -61,7 +61,7 @@ async function undo(options: SessionCommandOptions) {
     return false;
   }, { order: "desc", isCurrent: captureRuntimeInstance() }, directory);
   if (!target || !options.isCurrent()) return;
-  const { filesUnchanged, text } = await revertToPrompt(sessionId, target.id, directory, options.working, options.isCurrent);
+  const { filesUnchanged, text } = await revertToPrompt(sessionId, target.id, directory, true, options.working, options.isCurrent);
   if (filesUnchanged) toast.warning(t("chat.revert.toast.filesUnchanged"));
   else toast.success(t("chat.revert.toast.undo", { preview: text ? text.slice(0, 50) + (text.length > 50 ? "..." : "") : "[No text]" }));
 }
@@ -73,7 +73,7 @@ async function redo(options: SessionCommandOptions) {
   const prompts = await promptsFrom(sessionId, directory, (message) => message.id === boundary);
   const next = prompts[1];
   if (!next || !options.isCurrent()) return;
-  await revertToPrompt(sessionId, next.id, directory, options.working, options.isCurrent);
+  await revertToPrompt(sessionId, next.id, directory, true, options.working, options.isCurrent, boundary);
   toast.success(t("chat.revert.toast.redo"));
 }
 

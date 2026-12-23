@@ -38,7 +38,7 @@ export type ChatData = {
     setPin: (sessionId: string, directory: string, message: ContextObligatoryMessage, pinned: boolean) => Promise<unknown>;
     fork: (sessionId: string, messageId: string, directory: string, after: boolean, isCurrent: () => boolean) => Promise<Session | null>;
     startFromAnswer?: (sessionId: string, answer: string, directory: string, execution: ForkSessionExecution, isCurrent: () => boolean) => Promise<Session | null>;
-    revert?: (sessionId: string, messageId: string, directory: string, working: boolean, isCurrent: () => boolean) => Promise<{ filesUnchanged: boolean }>;
+    revert?: (sessionId: string, messageId: string, directory: string, files: boolean, working: boolean, isCurrent: () => boolean) => Promise<{ filesUnchanged: boolean }>;
     restore?: (sessionId: string, directory: string, isCurrent: () => boolean) => Promise<void>;
   };
 };

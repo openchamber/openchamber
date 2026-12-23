@@ -12,7 +12,8 @@ type UserBody = Parameters<typeof UserMessageBody>[0];
 type AssistantBody = Parameters<typeof AssistantMessageBody>[0];
 type UserFields = "parts" | "isPending" | "messageCreatedAt" | "isMobile" | "alwaysShowActions" | "hasTouchInput" | "hasTextContent" | "onCopyMessage" | "copiedMessage" | "onSaveAsSnippet" | "onSelectMessages" | "onShowPopup" | "agentMention" | "onRevert" | "onFork" | "contextPinned" | "contextPinPending" | "onToggleContextPin" | "userMessagePart" | "extraActions" | "promptOrigin";
 
-export type MessageBodyProps = Omit<ReactProps, "extraActions"> & {
+export type MessageBodyProps = Omit<ReactProps, "extraActions" | "onRevert"> & {
+  onRevert?: UserBody["onRevert"];
   extraActions?: MessageExtraAction[];
   userBody?: Omit<UserBody, UserFields>;
   assistantBody?: Omit<AssistantBody, keyof ReactProps>;
@@ -45,7 +46,7 @@ export function MessageBody(props: MessageBodyProps) {
       extraActions={props.extraActions}
       promptOrigin={props.promptOrigin}
     />
-  ) : <AssistantMessageBody {...props} {...props.assistantBody} />;
+  ) : <AssistantMessageBody {...props} onRevert={undefined} {...props.assistantBody} />;
 }
 
 export default MessageBody;

@@ -2,6 +2,7 @@ import { computed, effect, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 
 import type { MessageExtraAction as ReactExtraAction } from "@/components/chat/message/body/messageBodyProps";
+import { REWIND_MODES } from "@/components/chat/message/rewindModes";
 import { INLINE_TEXT_LINK_STYLE, USER_BUBBLE_TEXT_LINK_CLASS } from "@/components/chat/message/body/userBubbleLinkStyle";
 import type { AgentMentionInfo, ToolPopupContent } from "@/components/chat/message/types";
 import { isInvisibleText } from "@/lib/invisibleText";
@@ -22,6 +23,7 @@ import { MobileSheetRow } from "./mobile-sheet-list/mobile-sheet-list";
 import UserTextPart, { type UserTextPartProps } from "./parts-user-text-part";
 import { PromptOriginLink, type PromptOriginLinkProps } from "./prompt-origin-link";
 import { useReferenceLinkChips } from "./reference-link-chips";
+import { RewindMenu } from "./rewind-menu";
 import { sessionMentionChipsOf, type SessionMentionSources } from "./session-mention-chips";
 import { toast } from "./toast";
 import { Tooltip } from "./tooltip";
@@ -45,7 +47,7 @@ export type UserMessageBodyProps = {
   onSelectMessages?: () => void;
   onShowPopup: (content: ToolPopupContent) => void;
   agentMention?: AgentMentionInfo;
-  onRevert?: () => void;
+  onRevert?: (files: boolean) => void;
   onFork?: () => void;
   contextPinned?: boolean;
   contextPinPending?: boolean;
@@ -90,6 +92,7 @@ export function UserMessageBody(props: UserMessageBodyProps) {
   const textLinesByPartIndex = signal<ReadonlyMap<number, number>>(new Map());
   const sheetOpen = signal(false);
   const menuOpen = signal(false);
+  const rewindOpen = signal(false);
 
   effect(() => {
     if (!collapsible()) messageExpanded.set(false);
@@ -199,14 +202,16 @@ export function UserMessageBody(props: UserMessageBodyProps) {
     }
     const onRevert = props.onRevert;
     if (onRevert) {
-      actions.push({ id: "revert", label: t("chat.messageBody.actions.revert"), icon: <Icon name="arrow-go-back" class="h-4 w-4" />, onSelect: () => onRevert() });
+      for (const { label, files } of REWIND_MODES) {
+        actions.push({ id: files ? "revert-files" : "revert-conversation", label: t(label), icon: <Icon name="arrow-go-back" class="h-4 w-4" />, onSelect: () => onRevert(files) });
+      }
     }
     for (const extra of props.extraActions ?? []) {
       actions.push({ id: extra.id, label: extra.label, icon: extra.icon, onSelect: extra.onSelect });
     }
     return actions;
   });
-  const userMenuActions = () => userSheetActions().filter((action) => action.id !== "copy" && action.id !== "revert");
+  const userMenuActions = () => userSheetActions().filter((action) => action.id !== "copy" && !action.id.startsWith("revert-"));
 
   const timestamp = computed(() => {
     const createdAt = props.messageCreatedAt ?? 0;
@@ -271,20 +276,7 @@ export function UserMessageBody(props: UserMessageBodyProps) {
 
   const desktopActions = () => (
     <>
-      {props.onRevert ? (
-        <Tooltip sideOffset={6} content={<Text>{t("chat.messageBody.actions.revert")}</Text>}>
-          <Button
-            testID={id("revert")}
-            variant="ghost"
-            size="icon"
-            class={ICON_BUTTON}
-            accessibilityLabel={t("chat.messageBody.actions.revertAria")}
-            onPress={() => props.onRevert?.()}
-          >
-            <Icon name="arrow-go-back" class={ACTION_ICON} />
-          </Button>
-        </Tooltip>
-      ) : null}
+      {props.onRevert ? <RewindMenu testID={id("revert")} triggerClass={ICON_BUTTON} iconClass={ACTION_ICON} onOpenChange={rewindOpen.set} onRevert={props.onRevert} /> : null}
       {canCopyMessage() && hasCopyableText() ? (
         <Tooltip sideOffset={6} content={<Text>{t("chat.messageBody.actions.copyMessage")}</Text>}>
           <Button
@@ -347,7 +339,7 @@ export function UserMessageBody(props: UserMessageBodyProps) {
         testID={id("action-buttons")}
         class={cx(
           "flex-row items-center justify-end gap-1.5",
-          showActionsAlways() || menuOpen() ? "pointer-events-auto opacity-100" : ACTIONS_REVEAL,
+          showActionsAlways() || menuOpen() || rewindOpen() ? "pointer-events-auto opacity-100" : ACTIONS_REVEAL,
         )}
       >
         {timestamp() && !showActionsAlways() && !props.isPending ? timestampView() : null}

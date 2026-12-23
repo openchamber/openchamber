@@ -7,6 +7,7 @@ import { EMPTY_DIGEST_DRAFT, isDecided, keepDigestItems, sendsOnLastChoice } fro
 import { MULTIRUN_EXECUTION_FORK_PROMPT_META_TEXT } from "@/lib/messages/executionMeta";
 import { suggestPlanTitleFromText } from "@/lib/messages/messageText";
 import { getMultiRunIdentity } from "@/lib/multirun/identity";
+import { ConversationRevertRefused } from "@/lib/opencode/conversation-revert";
 import type { Session } from "@/lib/opencode/model";
 import type { ProjectRef } from "@/lib/projectContextApi";
 import { isChatDirectoryPath } from "@/lib/chatDirectories";
@@ -78,7 +79,7 @@ import { createEntryPosition } from "./entry-position";
 import { createPromptNavigation } from "./prompt-navigation";
 import { createSessionLoadState, keepSavedHistory } from "./saved-history";
 import { createColumnRequests } from "./column-requests";
-import { RevertDialog } from "./revert-dialog";
+import { REVERT_REFUSALS } from "./revert-failure";
 import { loadSearchHits } from "./search-hits";
 import { createWorkStatusCard } from "./work-status-card";
 import { phoneSurface } from "../../host/phone-surface";
@@ -499,24 +500,19 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     const comparison = answerComparison();
     if (comparison && !comparison.scope.isCurrent()) answerComparison.set(null);
   });
-  const revertDialog = signal<{ scope: NonNullable<ReturnType<typeof actionScope>>; messageId: string } | null>(null);
   const reverting = signal(false);
-  effect(() => {
-    const target = revertDialog();
-    if (target && !target.scope.isCurrent()) revertDialog.set(null);
-  });
-  const confirmRevert = async () => {
-    const target = revertDialog();
-    const revert = target?.scope.actions.revert;
-    if (!target || !revert || !target.scope.isCurrent() || reverting()) return;
-    const { scope, messageId } = target;
+  const revertTo = async (messageId: string, files: boolean) => {
+    const scope = actionScope();
+    const revert = scope?.actions.revert;
+    if (!scope || !revert || reverting()) return false;
     reverting.set(true);
     try {
-      const result = await revert(scope.sessionId, messageId, scope.directory, working(), scope.isCurrent);
+      const result = await revert(scope.sessionId, messageId, scope.directory, files, working(), scope.isCurrent);
       if (scope.isCurrent() && result.filesUnchanged) toast.warning(t("chat.revert.toast.filesUnchanged"));
-      if (revertDialog() === target) revertDialog.set(null);
-    } catch {
-      if (scope.isCurrent()) toast.error(t("chat.revert.toast.failed"));
+      return true;
+    } catch (error) {
+      if (scope.isCurrent()) toast.error(t(error instanceof ConversationRevertRefused ? REVERT_REFUSALS[error.reason] : "chat.revert.toast.failed"));
+      return false;
     } finally {
       reverting.set(false);
     }
@@ -717,10 +713,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
       pinned={pinned()}
       onPin={row().created > 0 && !promptReadOnly() && (prompt || hasActionText(message)) ? onPin : undefined}
       onRevert={prompt && !promptReadOnly() && !review() && data.messageActions?.revert
-        ? () => {
-          const scope = actionScope();
-          if (scope && !reverting()) revertDialog.set({ scope, messageId: row().messageId });
-        } : undefined}
+        ? (files) => void revertTo(row().messageId, files) : undefined}
       onFork={!promptReadOnly() && !review() ? onFork : undefined}
       onStartFromAnswer={!prompt && !promptReadOnly() && !review() && data.messageActions?.startFromAnswer
         ? () => {
@@ -880,14 +873,6 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
               loadSnippets={snapshot(useSnippetsStore).loadSnippets}
               createSnippet={snapshot(useSnippetsStore).createSnippet}
             />
-            <RevertDialog
-              testID={part("revert-dialog")}
-              confirmTestID={part("confirm-revert")}
-              open={revertDialog() !== null}
-              reverting={reverting()}
-              onClose={() => revertDialog.set(null)}
-              onConfirm={() => void confirmRevert()}
-            />
             {() => {
               const dialog = answerFork();
               return dialog ? (
@@ -945,6 +930,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
               isLoadingEarlier={history?.loading()}
               onLoadEarlier={history?.loadOlder}
               forkFromMessage={forkFromTimeline}
+              revertToMessage={(_session, messageId, { files }) => revertTo(messageId, files)}
               prompts={promptNavigation.timelinePrompts}
               sessionSelection={{ sessionId: props.sessionId, directory: props.directory }}
               syncDirectory={props.directory ?? undefined}

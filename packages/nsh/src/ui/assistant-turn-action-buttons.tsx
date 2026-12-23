@@ -1,6 +1,7 @@
 import { computed, effect, platform, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 
+import { REWIND_MODES } from "@/components/chat/message/rewindModes";
 import type { Session } from "@/lib/opencode/model";
 
 import { t } from "../lib/i18n";
@@ -15,6 +16,7 @@ import { phoneSurface } from "../host/phone-surface";
 import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel";
 import { MobileSheetRow } from "./mobile-sheet-list/mobile-sheet-list";
 import type { IconName } from "./icon";
+import { RewindMenu } from "./rewind-menu";
 import { Tooltip } from "./tooltip";
 import { useFooterSheetActions } from "./use-footer-sheet-actions";
 import type { FooterSheetAction } from "./use-footer-sheet-actions";
@@ -224,10 +226,11 @@ export function TranscriptRowActions(props: {
   onPin?: () => Promise<void>;
   onFork?: () => Promise<void>;
   onStartFromAnswer?: () => void;
-  onRevert?: () => void;
+  onRevert?: (files: boolean) => void;
 }) {
   const menu = signal(false);
   const branch = signal(false);
+  const rewind = signal(false);
   const focused = signal(false);
   const pinPending = signal(false);
   const touch = platform.idiom === "phone" || platform.idiom === "pad";
@@ -242,7 +245,7 @@ export function TranscriptRowActions(props: {
   // React reveals the row actions on hover (group-hover); NSH only watched focus, so a pointer
   // resting on the row saw nothing and the More actions button could not be pressed at all.
   const hovered = signal(false);
-  const shown = () => props.visible || menu() || branch() || focused() || hovered() || touch;
+  const shown = () => props.visible || menu() || branch() || rewind() || focused() || hovered() || touch;
   const pinLabel = () => t(props.pinned ? "chat.messageBody.actions.unpinContext" : "chat.messageBody.actions.pinContext");
   const pinIcon = () => props.pinned ? "pushpin-2-fill" : "pushpin-2";
   const pin = async () => {
@@ -315,7 +318,7 @@ export function TranscriptRowActions(props: {
         {props.onStartFromAnswer ? sheetRow("chat-new", t("chat.messageBody.actions.startNewSession"), props.onStartFromAnswer) : null}
         {props.onAskOtherModels ? sheetAction(<ArrowsMerge class="size-4" />, t("chat.messageBody.actions.askOtherModels"), props.onAskOtherModels) : null}
         {props.onMultiRun ? sheetAction(<ArrowsMerge class="size-4" />, t("chat.messageBody.actions.startNewMultiRun"), props.onMultiRun) : null}
-        {props.onRevert ? sheetRow("arrow-go-back", t("chat.messageBody.actions.revert"), props.onRevert) : null}
+        {props.onRevert ? REWIND_MODES.map(({ label, files }) => sheetRow("arrow-go-back", t(label), () => props.onRevert?.(files))) : null}
       </MobileOverlayPanel>
     </View>
   );
@@ -338,14 +341,7 @@ export function TranscriptRowActions(props: {
               <Text class={`${ITEM_TEXT} tabular-nums`}>{props.timestamp}</Text>
             </View>
           ) : <Text class={ITEM_TEXT}>{props.timestamp}</Text> : null}
-          {props.onRevert && !touch ? (
-            <Tooltip sideOffset={6} content={<Text>{t("chat.messageBody.actions.revert")}</Text>}>
-              <Button variant="ghost" size="icon" class={ROW_ACTION}
-                accessibilityLabel={t("chat.messageBody.actions.revertAria")} onPress={props.onRevert}>
-                <Icon name="arrow-go-back" class="size-[13px]" />
-              </Button>
-            </Tooltip>
-          ) : null}
+          {props.onRevert && !touch ? <RewindMenu triggerClass={ROW_ACTION} iconClass="size-[13px]" onOpenChange={rewind.set} onRevert={props.onRevert} /> : null}
           {props.onCopy ? (
             <Each of={copyRows()} key={(identity: string) => identity}>
               {() => (
@@ -382,7 +378,9 @@ export function TranscriptRowActions(props: {
                 <DropdownMenuItem icon="checkbox-multiple" label={t("chat.messageSelection.action")} onSelect={props.onSelect} />
                 {props.onPin ? <DropdownMenuItem icon={pinIcon()} label={pinLabel()} disabled={pinPending()} onSelect={() => void pin()} /> : null}
                 {props.onFork ? <DropdownMenuItem icon="git-branch" label={t("chat.messageBody.actions.fork")} onSelect={() => void props.onFork?.()} /> : null}
-                {props.onRevert && touch ? <DropdownMenuItem icon="arrow-go-back" label={t("chat.messageBody.actions.revert")} onSelect={props.onRevert} /> : null}
+                {props.onRevert && touch ? REWIND_MODES.map(({ label, files }) => (
+                  <DropdownMenuItem icon="arrow-go-back" label={t(label)} onSelect={() => props.onRevert?.(files)} />
+                )) : null}
               </>
             ) : <AnswerMoreItems actions={answerMoreItems()} />}
           </DropdownMenu>

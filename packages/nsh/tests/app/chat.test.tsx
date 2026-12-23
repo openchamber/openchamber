@@ -65,14 +65,14 @@ describe("the chat screen", () => {
     await app.waitUntil(() => app.clipboard() === "I read the source.\n\nDone");
   });
 
-  test("Revert waits for confirmation, then Restore shows the staged history", async () => {
+  test("Revert offers the conversation alone or with files, then Restore shows the staged history", async () => {
     const app = await openChat("message-actions");
     await app.hover("id:transcript-row-u:m1");
     await app.press("label:Revert to this message");
-    await app.waitFor("id:chat-revert-dialog");
-    expect(probeCount(app, "message.revert:child:m1")).toBe(0);
-    await app.press("id:chat-confirm-revert");
+    await app.waitFor("label:Rewind conversation and files");
+    await app.press("label:Rewind conversation only");
     await app.waitFor("id:chat-reverted-restore");
+    expect(probeCount(app, "message.revert:child:m1:conversation")).toBe(1);
     expect(app.count("id:transcript-row-u:m1")).toBe(0);
     await app.press("id:chat-reverted-restore");
     await app.waitFor("id:transcript-row-u:m1");
