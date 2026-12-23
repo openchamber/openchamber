@@ -61,7 +61,7 @@ export function SessionRowActions(props: SessionRowActionsProps) {
   const showEditor = computed(() => layout().showOpenInEditorAction);
   const reveal = () => sessionRowClasses(layout().revealOnHoverClass);
   const workActionLabel = () => props.isInWork ? t("sessions.sidebar.session.work.markDone") : t("sessions.sidebar.session.work.track");
-  const placement = () => props.isTimelineRow && !props.isOneLineTimelineRow ? "top-1.5 h-5" : "inset-y-0";
+  const placement = () => props.isTimelineRow && !props.isOneLineTimelineRow ? "top-1.5 h-5" : "top-1/2 -translate-y-1/2";
   const visibility = () => props.isSessionMenuOpen
       ? "opacity-100"
       : props.alwaysShowActions && !props.isVSCode

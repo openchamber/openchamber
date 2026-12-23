@@ -30,7 +30,7 @@ The codemod also re-added entries of other landed units that the base's file lac
 ## packages/nsh/DOCUMENTATION.md
 
 ```md
-| SessionRowActions | `components/session/sidebar/sessions/SessionRowActions.tsx` → `src/ui/session-row-actions.tsx` | `layout` is React's `resolveSessionRowActionLayout` result (its module is not shared; the caller resolves it); its `inset-e-*` classes map to `end-*` points at padding scale 1, and its `group-hover` reveal classes are used as given (the row is the `group`). Vertical centering is `inset-y-0` instead of `top-1/2 -translate-y-1/2`. The trigger and buttons' pointer/mouse-down `stopPropagation` handlers have no counterpart (a press in NSH does not reach the row). `pointer-fine:hidden` hides the menu button unless actions always show, except on phones and tablets. The landed `DropdownMenu` has no `onOpenChangeComplete`: it is called right after `onMenuOpenChange`. |
+| SessionRowActions | `components/session/sidebar/sessions/SessionRowActions.tsx` → `src/ui/session-row-actions.tsx` | `layout` is React's `resolveSessionRowActionLayout` result (its module is not shared; the caller resolves it); its `inset-e-*` classes map to `end-*` points at padding scale 1, and its `group-hover` reveal classes are used as given (the row is the `group`). The trigger and buttons' pointer/mouse-down `stopPropagation` handlers have no counterpart (a press in NSH does not reach the row). `pointer-fine:hidden` hides the menu button unless actions always show, except on phones and tablets. The landed `DropdownMenu` has no `onOpenChangeComplete`: it is called right after `onMenuOpenChange`. |
 ```
 
 ## Lifted props

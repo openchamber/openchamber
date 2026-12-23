@@ -403,7 +403,7 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
         testID={sub(props.testID, "actions")}
         class={cx(
           "absolute end-1 z-10 flex-row items-center gap-0.5",
-          props.detailed ? "top-1.5 h-5" : "top-0 bottom-0",
+          props.detailed ? "top-1.5 h-5" : "top-1/2 -translate-y-1/2",
           renaming() && "hidden",
           always ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
         )}
@@ -473,7 +473,7 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
       <ContextMenu
         disabled={renaming()}
         triggerTestID={props.testID}
-        triggerClass={worktreeRemoving ? "opacity-60" : undefined}
+        triggerClass={cx("my-0.5", worktreeRemoving && "opacity-60")}
         popupClass="min-w-[180px]"
         trigger={
           <View
@@ -481,7 +481,7 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
             style={{ paddingStart: px(props.detailed ? sessionDetailedRowPaddingLeft(props.depth) : sessionTreeRowPaddingLeft(props.depth)) }}
             onPress={(event) => openWork(event.modifiers.alt === true)}
             class={cx(
-              "group relative my-0.5 rounded-md pe-2.5",
+              "group relative rounded-md pe-2.5",
               props.detailed ? "flex-col gap-px py-1.5" : "flex-row items-center gap-1.5 py-[5px]",
               selected ? "bg-oc-selected" : "hover:bg-interactive-hover/60",
             )}
