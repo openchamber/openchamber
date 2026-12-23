@@ -70,7 +70,7 @@ import { useStableCallback } from '@/hooks/useStableCallback';
 import { startPointerZoneDrag, startZoneDragGesture } from './zoneDrag';
 import { setZoneBody, setZoneHeaderSlot, useZoneHostsStore } from './zoneHosts';
 import { useOpenUntilSettled, useOpenWhenSettled } from '@/hooks/useOpenUntilSettled';
-import { isZoneExposed } from './zoneInteractiveContext';
+import { isZoneExposed, messageBoxKeepsFocus } from './zoneInteractiveContext';
 import { ContextZoneWindowButtons } from './ContextZoneWindowButtons';
 import { REPOSITORY_KIND_ICONS } from '@/components/references/referencePickerItems';
 import { ContextPanelRevealMenuItem } from './ContextPanelRevealMenuItem';
@@ -504,7 +504,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
     }
 
     const frame = window.requestAnimationFrame(() => {
-      focusSinkRef.current?.focus({ preventScroll: true });
+      if (!messageBoxKeepsFocus()) focusSinkRef.current?.focus({ preventScroll: true });
     });
 
     wasOpenRef.current = true;

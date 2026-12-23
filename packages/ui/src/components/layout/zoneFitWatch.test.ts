@@ -138,4 +138,20 @@ describe('watchZoneFit displacing the other side', () => {
     store().closeContextZone(directory, 'right');
     expect(isZoneDisplaced(directory, 'right')).toBe(false);
   });
+
+  test('shared panels arriving on both sides of a narrow window leave one open, here only', () => {
+    rowWidth = 600;
+    store().moveContextSurfaceToZone('terminal', 'left');
+    store().openContextPanelTab('/wide', { mode: 'git' });
+    store().openContextPanelTab('/wide', { mode: 'terminal' });
+    useUIStore.setState({ sharedContextPanels: null });
+    store().setPanelsRememberedPerFolder('/wide', false);
+    store().closeContextZone(directory, 'right', { onlyHere: true });
+    watch();
+    store().showSharedContextPanels(directory, ['git', 'terminal']);
+    const panel = store().contextPanelByDirectory[directory];
+    expect([getZoneView(panel, 'left').isOpen, getZoneView(panel, 'right').isOpen]).toEqual([false, true]);
+    expect([...store().sharedContextPanels?.open ?? []].sort()).toEqual(['git', 'terminal']);
+    store().setPanelsRememberedPerFolder('/wide', true);
+  });
 });

@@ -1,6 +1,6 @@
 import React from 'react';
 
-import type { ContextPanelMode } from '@/stores/useUIStore';
+import { useUIStore, type ContextPanelMode } from '@/stores/useUIStore';
 
 export const ZoneInteractiveContext = React.createContext(true);
 export const ZoneClosingContext = React.createContext(false);
@@ -23,4 +23,9 @@ const leavesInertOnOpen = (mode: ContextPanelMode | undefined): boolean => mode 
 
 export const isZoneExposed = (isOpen: boolean, settledOpen: boolean, mode: ContextPanelMode | undefined): boolean => (
   settledOpen || (isOpen && leavesInertOnOpen(mode))
+);
+
+export const messageBoxKeepsFocus = (): boolean => (
+  useUIStore.getState().sharedPanelsFollowedChat
+  && document.activeElement?.closest('[data-chat-input="true"]') != null
 );

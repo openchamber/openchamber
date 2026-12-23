@@ -16,6 +16,14 @@ export const PANEL_SIDES_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     isAvailable: (ctx) => !ctx.isMobile && !ctx.isVSCode,
   },
   {
+    id: 'layout.panels-per-folder',
+    page: 'general',
+    titleKey: 'settings.layout.general.panels.perFolder',
+    descriptionKey: 'settings.layout.general.panels.perFolderDescription',
+    keywords: ['panel', 'panels', 'rail', 'extension', 'project', 'global', 'stay open', 'switch chat'],
+    isAvailable: (ctx) => !ctx.isMobile && !ctx.isVSCode,
+  },
+  {
     id: 'appearance.sidebar-edge-peek',
     page: 'general',
     titleKey: 'settings.openchamber.visual.field.sidebarEdgePeek',
