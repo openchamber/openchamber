@@ -1,11 +1,10 @@
 import React, { useRef, useCallback } from "react"
 import type { Session, SessionStatus } from "@/lib/opencode/model"
-import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
+import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
 import { ChildStoreManager } from "./child-store"
 import { aggregateLiveSessions, aggregateLiveSessionStatuses, areSessionListsEquivalent, areStatusMapsEquivalent, findLiveSession, indexedSession } from "./live-aggregate"
 import { countSyncPerformance } from "./performance-diagnostics"
 import { withGlobalRecord } from "./session-records"
-import { getAllSyncSessions } from "./sync-refs"
 import type { State } from "./types"
 import { useSyncRuntime } from "./sync-runtime-context"
 import { useDirectorySync, useDirectoryStore } from "./directory-sync-hooks"
@@ -155,16 +154,82 @@ const getSessionById = (sessions: State["session"], sessionID?: string | null): 
 }
 
 export function useParentSession(sessionID: string | null, directory?: string): Session | null {
-  return useDirectorySync(
-    useCallback((state: State) => {
+  const { childStores } = useSyncRuntime()
+  const liveParentID = React.useSyncExternalStore(
+    useCallback((notify: () => void) => {
+      if (!sessionID) return () => undefined
+      if (directory) {
+        return childStores.ensureChild(directory, { bootstrap: false }).subscribe((state, previous) => {
+          if (state.session !== previous.session || state.sessionDeletedRevision !== previous.sessionDeletedRevision) {
+            notify()
+          }
+        })
+      }
+      const unsubSessions = childStores.subscribeAllSelected((state) => state.session, notify)
+      const unsubDeleted = childStores.subscribeAllSelected((state) => state.sessionDeletedRevision, notify)
+      return () => {
+        unsubSessions()
+        unsubDeleted()
+      }
+    }, [childStores, directory, sessionID]),
+    useCallback((): string | null | undefined => {
       if (!sessionID) return null
-      const current = getSessionById(state.session, sessionID)
-      if (!current?.parentID) return null
-      return getSessionById(state.session, current.parentID)
-        ?? getAllSyncSessions().find((s) => s.id === current.parentID)
-        ?? null
-    }, [sessionID]),
-    directory,
+      if (directory) {
+        const state = childStores.getChild(directory)?.getState()
+        if (!state) return undefined
+        if (state.sessionDeletedRevision?.[sessionID] !== undefined) return null
+        const session = getSessionById(state.session, sessionID)
+        return session === undefined ? undefined : (session.parentID ?? null)
+      }
+      const states = getLiveStates(childStores)
+      const session = findLiveSession(states, sessionID)
+      if (session) return session.parentID ?? null
+      return states.some((state) => state.sessionDeletedRevision?.[sessionID] !== undefined) ? null : undefined
+    }, [childStores, directory, sessionID]),
+    () => null,
+  )
+  const globalParentID = useGlobalSessionsStore(
+    useCallback((state) => (
+      sessionID && liveParentID === undefined
+        ? state.entityById.get(sessionID)?.parentID ?? null
+        : null
+    ), [liveParentID, sessionID]),
+  )
+  const parentID = liveParentID !== undefined ? liveParentID : globalParentID
+  const globalParent = useGlobalSessionsStore(
+    useCallback((state) => (parentID ? state.entityById.get(parentID) ?? null : null), [parentID]),
+  )
+  return React.useSyncExternalStore(
+    useCallback((notify: () => void) => {
+      if (!parentID) return () => undefined
+      const unsubSessions = childStores.subscribeAllSelected((state) => state.session, notify)
+      const unsubDeleted = childStores.subscribeAllSelected((state) => state.sessionDeletedRevision, notify)
+      return () => {
+        unsubSessions()
+        unsubDeleted()
+      }
+    }, [childStores, parentID]),
+    useCallback((): Session | null => {
+      if (!parentID) return null
+      const parentDir = globalParent ? resolveGlobalSessionDirectory(globalParent) : null
+      if (parentDir) {
+        const parentState = childStores.getChild(parentDir)?.getState()
+        if (parentState) {
+          const inParentDir = getSessionById(parentState.session, parentID)
+          if (inParentDir) return inParentDir
+          if (parentState.sessionDeletedRevision?.[parentID] !== undefined) return null
+        }
+      }
+      if (directory && directory !== parentDir) {
+        const local = childStores.getChild(directory)?.getState()
+        const sameDir = local ? getSessionById(local.session, parentID) : undefined
+        if (sameDir) return sameDir
+      }
+      const live = findLiveSession(getLiveStates(childStores), parentID)
+      if (live) return live
+      return globalParent
+    }, [childStores, directory, globalParent, parentID]),
+    () => null,
   )
 }
 

@@ -516,6 +516,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                         isMobile={isMobile}
                         permissionCount={sessionPermissions.length}
                         spaceArchiveName={spaceArchive?.name ?? null}
+                        hideReturnToParent={hideReturnToParent}
                         sessionStatusType={sessionStatusForCurrent.type}
                         active={active}
                         onScreen={onScreen}

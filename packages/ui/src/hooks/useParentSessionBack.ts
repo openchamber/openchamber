@@ -1,5 +1,6 @@
 import React from 'react';
 import type { Session } from '@/lib/opencode/model';
+import { resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
 
 export function useParentSessionBack(
   parentSession: Session | null | undefined,
@@ -8,7 +9,7 @@ export function useParentSessionBack(
   register?: (handler: (() => void) | null) => void,
 ): () => void {
   const returnToParent = React.useCallback(() => {
-    if (parentSession) openSession(parentSession.id, parentSession.directory ?? null);
+    if (parentSession) openSession(parentSession.id, resolveGlobalSessionDirectory(parentSession));
   }, [openSession, parentSession]);
   React.useLayoutEffect(() => {
     if (!register) return;

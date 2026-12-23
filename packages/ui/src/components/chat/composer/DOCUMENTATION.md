@@ -244,17 +244,37 @@ other. The parent follows session ancestry across directories. When the
 composer or transcript has two forms with the same ID, each card keeps its
 own session, answer draft and reply target.
 
-The read-only banner also carries, as its top rows, every composer row that
+The read-only banner also carries, as its top rows, a quiet child metadata row (`ReadOnlySessionMetaRow`: agent, model and reasoning level shared with `useSubagentRows`, live or worktree branch, and a clickable parent link) followed by every composer row that
 says what the session waits on or runs (`ReadOnlySessionRows`: trust pause,
 worktree setup, goal, auto-review, PR watch, extension waits, background
 commands, the queue), the same components in the same order, because a lead's
 worker is read-only and still waits, and its own chat is where the user sees
-what it waits on and stops it. Rows that feed the next message (suggestion,
+what it runs on, what it waits on and stops it. Rows that feed the next message (suggestion,
 done and review hints, the agent for the next message, reverted messages) stay
 out, and queued messages there offer reorder and remove but no Edit or Send:
 nobody writes into a session another agent runs until they take it over. A
 folder the banner already names (outside the project, or gone) hides the trust
 pause row, as the composer's folder-missing row does.
+
+### Why child session metadata lives in `ReadOnlyPromptBanner` and not the header or tab strip
+
+When Session Tabs are enabled on desktop, `Header.tsx` hands its center space to
+the fixed-width `SessionTabsStrip` and hides the centered session title and
+context, and Work Status may be closed. Putting `ReadOnlySessionMetaRow` inside
+`ReadOnlyPromptBanner` (rather than adding another strip to `Header.tsx` or
+crowding `w-44` tabs) keeps agent, model, effort, git branch, and lead
+navigation visible on desktop, mobile, and VS Code inside the banner that
+already measures transient composer height via `data-composer-transient`. It
+shares `resolveSessionIdentity` with `useSubagentRows` so reasoning effort
+follows the same catalog rules, except that only this row names an explicit
+effort for a model missing from the catalog (`showUncatalogedEffort`; Work
+Status shows effort for catalog models alone), reads sync stores strictly from the column's
+admitted transcript directory (never bootstrapping an unadmitted or missing
+`session.directory`), hides its parent button when `hideReturnToParent` is true
+(such as a pinned side-chat origin session), and hides branch labels for chat
+directories, archived spaces, outside/missing-folder banners, and detached
+`HEAD` so stale worktree metadata cannot contradict live git status or folder
+warnings.
 
 The composer's top rows render inside the box and inside the mobile pill, so
 the surface stays one shape. Top to bottom: the session's folder being gone

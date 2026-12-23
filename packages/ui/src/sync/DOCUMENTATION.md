@@ -2820,3 +2820,14 @@ The app shell and composer are usable before OpenCode answers its first health c
 ### Why a lead history seek publishes one prepend
 
 Older pages stay in fetch order until the requested input and its turn boundary are covered. Flatten once in transcript order and preserve the oldest page's cursor. Repeated prepends would make every subscriber process an ever larger prefix. Regular scrolling still stops at the first aligned window.
+
+### Why `useParentSession` falls back to the global store with folder-scoped tombstone checks
+
+After a cold reload directly onto a child session in a linked worktree, the
+parent's repository directory may not be bootstrapped into a live directory
+store yet, so checking live stores alone hides the parent link. `useParentSession`
+prefers the parent's own live directory store, then the child's store, then any
+other live store, and finally `useGlobalSessionsStore.entityById`; a deletion
+tombstone in the parent's own directory store suppresses the fallback (deleted),
+while a tombstone in a different directory store does not (moved from an old
+folder).
