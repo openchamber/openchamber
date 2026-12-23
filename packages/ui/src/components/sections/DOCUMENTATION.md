@@ -864,6 +864,8 @@ Invariants:
   shows the error with Retry in the open block and never reads as "Not
   connected" in the card header. Such an answer names no accounts, so the last
   known ones stay listed for display; `connected` is false until a read succeeds.
+  Opening the block re-reads such a status once; while it stays open only Retry
+  reads again.
   After an activation the server has already saved the selection, so `setStatus`
   takes the activated account id and moves the `current` mark to it.
 - The github.com device flow (`openchamber/GitHubComAccountSection.tsx`) shows
