@@ -168,6 +168,6 @@ describe("CustomProviderModelDiscovery", () => {
     expect(app.accessibility("id:discovery-few-import")?.role).toBe("button");
     expect(app.accessibility("id:discovery-few-import")?.name).toBe(t("settings.providers.page.custom.discovery.importSelected", { count: 2 }));
     expect(app.accessibility("id:discovery-few-cancel")?.name).toBe(t("settings.providers.page.custom.discovery.cancel"));
-    expect(app.accessibility("id:discovery-many-search")?.name).toBe(t("settings.agents.modelSelector.searchPlaceholder"));
+    expect(app.accessibility("id:discovery-many-search >> label:Search models")?.name).toBe(t("settings.agents.modelSelector.searchPlaceholder"));
   });
 });

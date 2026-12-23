@@ -15,7 +15,7 @@ function tagParts(fixture: HTMLElement) {
     texts?.[0]?.setAttribute("data-testid", `${id}-title`);
     texts?.[1]?.setAttribute("data-testid", `${id}-counts`);
     header?.querySelector(":scope > button")?.setAttribute("data-testid", `${id}-toggle-all`);
-    root.querySelector("input")?.setAttribute("data-testid", `${id}-search`);
+    root.querySelector("input[placeholder]")?.setAttribute("data-testid", `${id}-search`);
     const list = parts[parts.length - 2];
     list?.setAttribute("data-testid", `${id}-list`);
     Array.from(list?.querySelectorAll('[role="button"][aria-pressed]') ?? []).forEach((row, index) => {

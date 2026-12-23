@@ -1,4 +1,4 @@
-import { computed, signal, Text, untracked, View } from "nsh";
+import { computed, signal, Text, untracked, View, windowSize } from "nsh";
 import type { DiscoveredModel } from "@/components/sections/providers/discovered-model";
 import { formatGoalTokens } from "@/lib/sessionGoalMetadata";
 
@@ -51,6 +51,8 @@ export function CustomProviderModelDiscovery(props: CustomProviderModelDiscovery
     selected.set(next);
   };
 
+  const listMaxHeight = () => Math.min(288, windowSize().height * 0.45);
+
   return (
     <View testID={props.testID} class="gap-2">
       <View class="flex-row items-end justify-between gap-2">
@@ -97,9 +99,10 @@ export function CustomProviderModelDiscovery(props: CustomProviderModelDiscovery
       </If>
 
       <ScrollableOverlay
-        testID={id("list")}
-        outerClass="bg-tile-inset max-h-[288px] rounded-md"
-        class="px-2 py-1"
+        frameTestID={id("list")}
+        outerClass={`bg-tile-inset max-h-[${listMaxHeight()}px] rounded-md`}
+        class={`px-2 py-1 max-h-[${listMaxHeight()}px]`}
+        fillContainer={false}
         disableHorizontal
         useScrollShadow
       >

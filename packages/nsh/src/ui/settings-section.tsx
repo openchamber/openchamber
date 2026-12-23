@@ -1,5 +1,5 @@
 import { computed, context, signal, Text, View } from "nsh";
-import type { JSX } from "nsh";
+import type { JSX, ViewRef } from "nsh";
 import type { SettingsSearchAvailabilityContext } from "@/lib/settings/search";
 import { useUIStore } from "@/stores/useUIStore";
 
@@ -438,23 +438,29 @@ export type SettingsCheckboxRowProps = {
 export function SettingsCheckboxRow(props: SettingsCheckboxRowProps) {
   const anchor = settingsAnchor(() => props.settingsItem);
   return () => {
-    const { checked, onChange, label, description, disabled = false, ariaLabel, settingsItem, labelAccessory, info, footer, testID } = props;
+    const { onChange, label, description, disabled = false, ariaLabel, settingsItem, labelAccessory, info, footer, testID } = props;
+    let node: ViewRef | null = null;
     const toggle = () => {
-      if (!disabled) onChange(!checked);
+      if (disabled) return;
+      node?.focus();
+      onChange(!props.checked);
     };
     const hasDescription = description != null;
     const row = (
       <View
-        ref={footer == null ? anchor.ref : undefined}
+        ref={(next) => {
+          node = next;
+          if (footer == null) anchor.ref(next);
+        }}
         testID={footer == null ? testID : part(testID, "row")}
         role="button"
-        accessibilityState={{ pressed: checked, disabled }}
+        accessibilityState={{ pressed: props.checked, disabled }}
         disabled={disabled}
         onPress={toggle}
-        class={cx("group flex flex-row gap-2 py-0.5 pointer-coarse:min-h-9", hasDescription ? "items-start" : "items-center", props.class, footer == null && anchor.highlightClass())}
+        class={cx("group flex flex-row gap-2 py-0.5 focus-visible:bg-interactive-hover pointer-coarse:min-h-9", hasDescription ? "items-start" : "items-center", props.class, footer == null && anchor.highlightClass())}
       >
         <View class={hasDescription ? "mt-0.5 self-start" : "self-center"}>
-          <Checkbox testID={props.controlTestID ?? part(testID, "checkbox")} checked={checked} onChange={onChange} disabled={disabled} ariaLabel={ariaLabel} />
+          <Checkbox testID={props.controlTestID ?? part(testID, "checkbox")} checked={props.checked} onChange={onChange} disabled={disabled} ariaLabel={ariaLabel} />
         </View>
         <View class="flex min-w-0 shrink flex-col">
           <View testID={part(testID, "label-row")} class="flex flex-row min-w-0 items-center gap-1.5">
