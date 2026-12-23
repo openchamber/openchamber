@@ -45,8 +45,9 @@ export function StatusRow(props: StatusRowProps) {
 
   return () => {
     if (!props.isWorking) return null;
+    const pillAlone = Boolean(props.abortActive) || (!props.retryInfo && !props.isWaitingForPermission && !props.status);
     return (
-      <View testID={props.testID} class="items-start">
+      <View testID={props.testID} class={pillAlone ? "items-start pt-1" : "items-start"}>
         <View
           testID={part(props.testID, "pill")}
           class="h-7 max-w-full flex-row items-center gap-2 whitespace-nowrap rounded-full bg-oc-surface-floating text-surface-elevated-foreground ps-1.5 pe-2"
