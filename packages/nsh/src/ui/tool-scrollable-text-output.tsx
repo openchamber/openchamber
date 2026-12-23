@@ -44,15 +44,16 @@ export function ToolScrollableTextOutput(props: ToolScrollableTextOutputProps) {
         </View>
       );
     }
-    const code = (language: string) => (
-      <HighlightedCode
-        code={output}
-        language={language}
-        style={{ backgroundColor: "transparent" }}
-        codeStyle={COLLAPSED_CODE}
-        wrap
-      />
-    );
+    const code = (language: string) =>
+      output === "" ? null : (
+        <HighlightedCode
+          code={output}
+          language={language}
+          style={{ backgroundColor: "transparent" }}
+          codeStyle={COLLAPSED_CODE}
+          wrap
+        />
+      );
     if (mode === "text" || mode === "code") {
       return <View testID={props.testID}>{code(mode === "code" ? presentation?.language ?? "text" : "text")}</View>;
     }
