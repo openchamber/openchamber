@@ -2795,6 +2795,84 @@ describe('Zhipu AI Coding Plan quota provider (VS Code parity)', () => {
     assert.equal(result.ok, false);
     assert.equal(result.error, 'API error: 1001');
   });
+
+  // The web provider's tests cover every branch of the shared reader; these prove the extension uses it.
+  describe('team plan', () => {
+    const noPersonalPlan = { code: 500, msg: '当前用户不存在coding plan', success: false };
+    const customerInfo = (...projectIds: string[]) => ({
+      code: 200,
+      success: true,
+      data: { organizations: [{ organizationId: 'org-1', projects: projectIds.map((projectId) => ({ projectId, projectType: 2 })) }] },
+    });
+    const teamQuota = (percentage: number) => ({
+      code: 200,
+      success: true,
+      data: { limits: [{ type: 'TOKENS_LIMIT', unit: 3, number: 5, percentage }], level: 'max' },
+    });
+    const useKey = (value: string) => configureOpenCodeCredentials({
+      list: async () => [{ ...key('zhipuai-coding-plan'), value: { type: 'key', key: value } }],
+    });
+    const stubBodies = (...bodies: object[]) => {
+      const requests: Array<{ url: string; project: string | null }> = [];
+      stubFetchReturning(async (url, init) => {
+        requests.push({ url, project: new Headers(init?.headers).get('bigmodel-project') });
+        return mockResponse(bodies[requests.length - 1]);
+      });
+      return requests;
+    };
+
+    afterEach(() => configureOpenCodeCredentials({ list: async () => baseCredentialList() }));
+
+    test('shows the only team project and looks it up again for a rotated key', async () => {
+      const requests = stubBodies(
+        noPersonalPlan, customerInfo('proj-old'), teamQuota(42),
+        noPersonalPlan, teamQuota(43),
+        noPersonalPlan, customerInfo('proj-new'), teamQuota(7),
+      );
+
+      useKey('vscode-team-key');
+      const first = await fetchQuotaForProvider('zhipuai-coding-plan');
+      const cached = await fetchQuotaForProvider('zhipuai-coding-plan');
+      useKey('vscode-team-key-rotated');
+      const rotated = await fetchQuotaForProvider('zhipuai-coding-plan');
+
+      assert.equal(first.ok, true);
+      assert.equal(first.planLabel, 'max');
+      assert.equal(first.usage?.windows['5h']?.usedPercent, 42);
+      assert.equal(cached.usage?.windows['5h']?.usedPercent, 43);
+      assert.equal(rotated.usage?.windows['5h']?.usedPercent, 7);
+      assert.deepEqual(requests.map((request) => request.project), [null, null, 'proj-old', null, 'proj-old', null, null, 'proj-new']);
+    });
+
+    test('keeps the error when the key has several team projects', async () => {
+      const requests = stubBodies(noPersonalPlan, customerInfo('proj-a', 'proj-b'));
+
+      useKey('vscode-several-projects');
+      const result = await fetchQuotaForProvider('zhipuai-coding-plan');
+
+      assert.equal(result.ok, false);
+      assert.equal(result.error, '当前用户不存在coding plan (this key has several team projects)');
+      assert.equal(requests.length, 2);
+    });
+
+    test('recovers after a business failure in discovery and a malformed team quota', async () => {
+      stubBodies(
+        noPersonalPlan, { code: 500, msg: '系统繁忙', success: false },
+        noPersonalPlan, customerInfo('proj-team'), { code: 200, success: true, data: {} },
+        noPersonalPlan, customerInfo('proj-team'), teamQuota(15),
+      );
+
+      useKey('vscode-recovering-key');
+      const discoveryFailed = await fetchQuotaForProvider('zhipuai-coding-plan');
+      const malformed = await fetchQuotaForProvider('zhipuai-coding-plan');
+      const recovered = await fetchQuotaForProvider('zhipuai-coding-plan');
+
+      assert.equal(discoveryFailed.error, '当前用户不存在coding plan');
+      assert.equal(malformed.ok, false);
+      assert.equal(malformed.usage, null);
+      assert.equal(recovered.ok, true);
+    });
+  });
 });
 
 describe('NeuralWatt quota provider (VS Code parity)', () => {

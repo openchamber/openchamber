@@ -19,6 +19,7 @@ import { codexAccessToken, codexCredentialEntry } from '../../web/server/lib/quo
 import { codexStoredLabel, codexUsageWindows } from '../../web/server/lib/quota/providers/codex-usage.js';
 import { isUsageTimeout, requestCodexUsage, requestUsageWithDeadline, type UsageResponse } from './usageRequest';
 import { fetchCursorSummaryWindow } from '../../web/server/lib/quota/providers/cursor-summary.js';
+import { readTeamQuotaAfterFailure } from '../../web/server/lib/quota/providers/zhipuai-team-quota.js';
 import { CLAUDE_ACCESS_EXPIRED_ERROR, CLAUDE_HOME_UNREADABLE_ERROR, CLAUDE_SESSION_EXPIRED_ERROR, claudeAccessState, claudeAccountSource, claudeLoginExpiry, isClaudeConnected, type ClaudeCredential } from '../../web/server/lib/quota/providers/claude/auth.js';
 import { findClaudeLogin } from './claudeLogin';
 
@@ -2242,9 +2243,8 @@ const fetchZhipuaiCodingPlanQuota = async (): Promise<ProviderResult> => {
       return buildResult({
         providerId: 'zhipuai-coding-plan',
         providerName: 'Zhipu AI Coding Plan',
-        ok: false,
         configured: true,
-        error: failure,
+        ...await readTeamQuotaAfterFailure(apiKey, payload, failure),
       });
     }
 
