@@ -2723,6 +2723,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.messageBody.tts.stopSpeaking': 'إيقاف القراءة',
   'chat.messageBody.tts.readAloud': 'القراءة بصوت عالٍ',
   'chat.messageBody.tts.readAloudWithProvider': 'القراءة بصوت عالٍ (صوت {provider})',
+  'chat.messageBody.tts.nothingToRead': 'لا يوجد ما يُقرأ بصوت عالٍ. تُتخطّى كتل الشيفرة والروابط.',
   'planView.tts.readAloud': 'قراءة الخطة بصوت عالٍ',
   'planView.tts.stopSpeaking': 'إيقاف القراءة',
   'filesView.tts.readAloud': 'قراءة الملف بصوت عالٍ',

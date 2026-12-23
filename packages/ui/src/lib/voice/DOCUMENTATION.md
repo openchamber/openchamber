@@ -48,6 +48,8 @@ Recognition starts synchronously in the user gesture path to preserve mobile Saf
 
 Audio context resume and explicit unlock run from a user gesture to satisfy browser autoplay restrictions. Unlock plays silent audio and speaks a silent mobile utterance so later synthesis can proceed; synthesis also leaves 50 ms after context resume for audio readiness.
 
+Local Preview and manual Read Aloud resume the shared context and schedule a silent buffer during the tap. Summarization and synthesis can outlast that gesture. Audible playback still waits for the playback guard and audio focus.
+
 ### Why sanitization preserves inline words and not code blocks
 
 Sanitization supplies speakable text when server summarization is skipped. Fenced code is unreadable aloud, but inline code often contains meaningful words such as a branch name. Absolute paths are removed while interword slashes in names such as `iOS/Android` and `origin/main` remain speech.
