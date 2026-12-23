@@ -2,7 +2,6 @@ import type { ReceivedPage } from '@/lib/received-pages/api';
 
 
 const ENVELOPE = 'openchamber-shared-page';
-const OUTLINE_LIMIT = 6;
 
 const escapeAttribute = (value: string) => value
   .replace(/&/g, '&amp;')
@@ -37,29 +36,6 @@ export function htmlReadableText(html: string): string {
   if (document.body) walk(document.body);
   lines.push(line);
   return lines.map((text) => text.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n');
-}
-
-export function htmlHeadings(html: string): string[] {
-  return [...parseHtml(html).querySelectorAll('h1, h2, h3')]
-    .map((heading) => (heading.textContent ?? '').replace(/\s+/g, ' ').trim())
-    .filter(Boolean)
-    .slice(0, OUTLINE_LIMIT);
-}
-
-export async function receivedPageOutline(page: ReceivedPage, html: string | null): Promise<string[]> {
-  const source = page.source;
-  if (source?.format === 'ui') {
-    const { sharePageQuestions } = await import('../questions');
-    return sharePageQuestions(source.text).slice(0, OUTLINE_LIMIT);
-  }
-  if (source?.format === 'plan' && source.steps) return source.steps.map((step) => step.title).slice(0, OUTLINE_LIMIT);
-  if (source?.format === 'message') {
-    const { readableReplyText } = await import('../../uiBlocks/replyBlocks');
-    return readableReplyText(source.text).split('\n').map((line) => line.trim()).filter(Boolean).slice(0, 1);
-  }
-  const headings = htmlHeadings(source?.text ?? html ?? '');
-  if (headings.length > 0) return headings;
-  return source?.summary ? [source.summary] : [];
 }
 
 export function openedPageAgentText(page: ReceivedPage, html: string | null): string {

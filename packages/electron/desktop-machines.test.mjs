@@ -61,6 +61,32 @@ test('a v2.9.0 profile keeps its remote instances as machines, and settings.json
   expect(fs.readFileSync(settingsFilePath, 'utf8')).toBe(before);
 });
 
+test('existing and newly paired computers appear before desktop sign-in and keep their hub identity afterwards', async () => {
+  const { settingsFilePath, machines } = profile();
+  const registry = createNodeRegistry({ directory: path.join(path.dirname(settingsFilePath), 'nodes') });
+  const relay = v290Settings.desktopHosts[1];
+  const { node } = await registry.add({ name: 'My machine', source: 'pairing', serverId: 'srv-home',
+    routes: [{ kind: 'relay', ...relay.relay }], clientId: 'hub-client', token: 'oc_client_hub', last: null });
+  const restarted = createDesktopMachines({ settingsFilePath });
+  const expected = [{ id: node.id, serverId: node.serverId, name: node.name, addresses: [] }];
+  expect(machines.readWindowChoices()).toEqual({ hosts: [], unpairedWindows: expected });
+  expect(restarted.readWindowChoices().unpairedWindows).toEqual(expected);
+  await machines.writeHosts([v290Settings.desktopHosts[0]]);
+  const entry = { ...relay, nodeId: node.id, serverId: node.serverId };
+  await expect(restarted.attachWindow({ ...entry, serverId: 'other' })).rejects.toThrow();
+  await expect(restarted.attachWindow({ ...entry, relay: { ...relay.relay, serverId: 'other' } })).rejects.toThrow();
+  await restarted.attachWindow(entry);
+  await expect(machines.attachWindow({ ...entry, id: 'duplicate' })).rejects.toThrow();
+  expect(machines.readWindowChoices().unpairedWindows).toEqual([]);
+  expect(machines.readHosts()).toHaveLength(2);
+  expect(machines.readHosts().find((host) => host.id === relay.id)).toMatchObject({ nodeId: node.id, label: node.name, clientToken: relay.clientToken });
+  expect(await registry.tokenOf(node.id)).toBe('oc_client_hub');
+  expect(await registry.list()).toMatchObject([{ id: node.id, name: node.name, clientId: node.clientId, agents: node.agents, source: node.source }]);
+  await machines.writeHosts([]);
+  expect(restarted.readWindowChoices().unpairedWindows).toEqual([]);
+  await expect(restarted.attachWindow(entry)).rejects.toThrow();
+});
+
 test('removing an SSH machine sends a window that started on it back to this computer', async () => {
   const { settingsFilePath, machines, manager } = profile();
   await machines.importFromSettings(v290Settings);

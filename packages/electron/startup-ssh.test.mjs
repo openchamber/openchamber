@@ -40,14 +40,14 @@ test('a connect that outlasts the bound is stopped', async () => {
   assert.deepEqual(manager.disconnected, ['ssh-1']);
 });
 
-test('native windows retain a failed SSH startup fallback without changing serverless environment targets', () => {
+test('native windows retain the startup target and reuse the local window after switching machines', () => {
   for (const bundled of [false, true]) {
-    for (const scenario of ['fallback', 'remote', 'environment']) {
+    for (const scenario of ['fallback', 'remote', 'environment', 'relay']) {
       const result = spawnSync(process.execPath, [
         '--import', new URL('../web/scripts/register-server-sources.mjs', import.meta.url).href,
         '--conditions=openchamber-source', '--input-type=module',
         '--eval', `await (${runNativeWindowScenario.toString()})(${JSON.stringify({ bundled, scenario, mainUrl: new URL('./main.mjs', import.meta.url).href, edgeUrl: new URL('./test-support/native-electron.mjs', import.meta.url).href })})`,
-      ], { encoding: 'utf8', timeout: 20_000, windowsHide: true });
+      ], { cwd: import.meta.dirname, encoding: 'utf8', timeout: 20_000, windowsHide: true });
       assert.equal(result.status, 0, `${scenario}, bundled=${bundled}\n${result.stdout}\n${result.stderr}`);
     }
   }
@@ -63,6 +63,11 @@ async function runNativeWindowScenario({ bundled, scenario, mainUrl, edgeUrl }) 
   process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
   const host = { id: 'ssh-1', label: 'SSH', url: 'http://127.0.0.1:43001/', clientToken: 'fixture-ssh', requestHeaders: { 'X-Fixture-Ssh': 'remote' } };
   const settings = { desktopDefaultHostId: scenario === 'environment' ? 'local' : host.id, desktopHosts: [host], desktopSshInstances: scenario === 'fallback' ? [{ id: host.id, sshCommand: 'ssh fixture' }] : [], desktopLocalClientToken: 'fixture-local' };
+  if (scenario === 'relay') {
+    settings.desktopDefaultHostId = 'local';
+    const hostEncPubJwk = { kty: 'EC', crv: 'P-256', x: 'f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU', y: 'x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0' };
+    settings.desktopHosts = [{ id: 'home', label: 'Home', url: 'relay://home', relay: { relayUrl: 'wss://relay.example/ws', serverId: 'home', hostEncPubJwk } }];
+  }
   process.env.OPENCHAMBER_DATA_DIR = dir;
   process.resourcesPath = dir;
   process.env.OPENCHAMBER_ELECTRON_DEV = '1';
@@ -115,7 +120,7 @@ async function runNativeWindowScenario({ bundled, scenario, mainUrl, edgeUrl }) 
     assert.ok(windows[0]?.url);
     process.env.OPENCHAMBER_ELECTRON_USE_BUNDLED_UI = bundled ? '1' : '0';
     const reopened = await reopen();
-    const expected = scenario === 'fallback'
+    const expected = scenario === 'fallback' || scenario === 'relay'
       ? { apiBaseUrl: 'http://127.0.0.1:3901', clientToken: 'fixture-local', requestHeaders: {} }
       : scenario === 'remote'
         ? { apiBaseUrl: host.url, clientToken: host.clientToken, requestHeaders: host.requestHeaders }
@@ -124,12 +129,31 @@ async function runNativeWindowScenario({ bundled, scenario, mainUrl, edgeUrl }) 
     if (scenario !== 'environment' || bundled) {
       assert.equal(reopened.url, bundled ? 'openchamber-ui://app/index.html' : expected.apiBaseUrl);
     }
-    if (scenario !== 'environment') {
+    if (scenario === 'fallback' || scenario === 'remote') {
       const additional = await newWindow(reopened);
       assert.deepEqual(runtimeOf(additional), expected);
       assert.equal(additional.url, reopened.url);
     }
-    if (scenario === 'fallback') {
+    if (scenario === 'relay') {
+      // Switch the main window to a private relay, then follow two local notifications.
+      const invoke = (window, command, args) => handlers.get('openchamber:invoke')({ sender: window.webContents }, command, args);
+      await invoke(reopened, 'desktop_set_window_runtime_key', { runtimeKey: 'host:home', privateRelay: true });
+      const open = (sessionId) => invoke(reopened, 'desktop_open_host_session', { runtimeKey: 'local', sessionId });
+      const count = windows.length;
+      await open('ses_first');
+      const local = windows.at(-1);
+      assert.equal(new URL(local.url).searchParams.get('session'), 'ses_first');
+      const prefix = '--openchamber-runtime-key=';
+      const runtimeKey = bundled ? local.__ocRuntimeConfig.runtimeKey
+        : local.options.webPreferences.additionalArguments.find((arg) => arg.startsWith(prefix)).slice(prefix.length);
+      await invoke(local, 'desktop_set_window_runtime_key', { runtimeKey });
+      local.webContents.isLoading = () => false;
+      const events = [];
+      local.webContents.send = (_, payload) => events.push(payload);
+      await open('ses_second');
+      assert.equal(windows.length, count + 1);
+      assert.deepEqual(events, [{ event: 'openchamber:open-session', detail: { sessionId: 'ses_second' } }]);
+    } else if (scenario === 'fallback') {
       // A different default must remain selectable after the failed SSH boot.
       settings.desktopDefaultHostId = 'another-host';
       const otherHost = { id: 'another-host', label: 'Other', url: 'https://other.example.test/', clientToken: 'fixture-other', requestHeaders: { 'X-Fixture-Other': 'other' } };

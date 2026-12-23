@@ -10,7 +10,7 @@ import { bodyRouteOf, machinePathFor, translateBody, translateQuery } from './pa
 import { createAnswerRewriter, createLineRewriter } from './answer-rewriter.js';
 import type { AnswerPath } from './answer-rewriter.js';
 import { adaptSessionRecord, isUnderNodesRoot, keyOnNode, parseNodeKey, SESSION_ID_ROUTE } from './paths.js';
-import { classifyNodeRoute, INTERNAL_NODE_REFUSAL, isQuotaLimitReset, isQuotaRoute, machineReadPath, machineUpdatePath } from './policy.js';
+import { classifyNodeRoute, INTERNAL_NODE_REFUSAL, isQuotaLimitReset, isQuotaRoute, machineReadPath, machineUpdatePath, squadArtifactRefusal } from './policy.js';
 import { admittedSessionOf, promptMessageIdOf, VIA_MESSAGE_HEADER } from './push-rule.js';
 import { NODE_ID } from './registry.js';
 import { NODE_QUOTA_CAPABILITY, NODE_QUOTA_LIMIT_RESETS_CAPABILITY, NODE_UPDATE_CAPABILITY } from '../node-self/status.js';
@@ -307,6 +307,11 @@ export function createNodeDispatcher({ nodes, sessions, project = (_, record) =>
             parsed = JSON.parse(raw.toString('utf8'));
           } catch {
             answerFailure(res, 400, 'invalid_body', 'This request body is not JSON.');
+            return;
+          }
+          const blocked = control && isJsonObject(parsed) && squadArtifactRefusal(parsed.action, parsed.input);
+          if (blocked) {
+            answerFailure(res, blocked.status, blocked.code, blocked.message);
             return;
           }
           if (control && isJsonObject(parsed) && isJsonObject(parsed.input)

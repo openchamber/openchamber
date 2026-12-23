@@ -92,7 +92,7 @@ export const RevertedMessagesStrip: React.FC<RevertedMessagesStripProps> = React
                         disabled={restoring}
                         onClick={() => { void restore(); }}
                         onMouseDown={(event) => event.preventDefault()}
-                        className="shrink-0 text-primary/80 hover:bg-transparent hover:text-primary"
+                        className="typography-meta shrink-0 text-primary/80 hover:bg-transparent hover:text-primary"
                     >
                         {restoring ? <Icon name="loader-4" className="size-3 animate-spin" aria-hidden="true" /> : null}
                         {items.length === 1 ? t('chat.revertPopover.restore') : t('chat.revertPopover.restoreAll')}
@@ -107,7 +107,7 @@ export const RevertedMessagesStrip: React.FC<RevertedMessagesStripProps> = React
         return (
             <div role="group" className={`${ROW_CLASS} border-b border-edge`} aria-label={t('chat.revertPopover.title')}>
                 <Icon name="arrow-go-back" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">{items[0].text}</span>
+                <span className="min-w-0 flex-1 truncate typography-meta text-muted-foreground">{items[0].text}</span>
                 {restoreButton}
             </div>
         );
@@ -129,7 +129,7 @@ export const RevertedMessagesStrip: React.FC<RevertedMessagesStripProps> = React
                             onMouseDown={(event) => event.preventDefault()}
                             aria-expanded={expanded}
                             aria-controls={expanded ? listId : undefined}
-                            className="min-w-0 flex-1 shrink justify-start gap-2 px-0 text-sm font-normal normal-case text-muted-foreground hover:!bg-transparent hover:text-foreground has-[>svg]:px-0"
+                            className="min-w-0 flex-1 shrink justify-start gap-2 px-0 typography-meta font-normal normal-case text-muted-foreground hover:!bg-transparent hover:text-foreground has-[>svg]:px-0"
                         >
                             <Icon name="arrow-go-back" className="size-3.5 shrink-0" aria-hidden="true" />
                             <span className="min-w-0 truncate text-start">
@@ -147,7 +147,7 @@ export const RevertedMessagesStrip: React.FC<RevertedMessagesStripProps> = React
                     {items.map((item) => (
                         <div key={item.id} className={ROW_CLASS}>
                             <span className="size-3.5 shrink-0" aria-hidden="true" />
-                            <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">{item.text}</span>
+                            <span className="min-w-0 flex-1 truncate typography-meta text-muted-foreground">{item.text}</span>
                         </div>
                     ))}
                 </ScrollableOverlay>

@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { withSourceControlFileLock } from '../source-control/file-lock.js';
 import type { SessionActivityProbe } from '../opencode/session-activity.js';
+import { mergeAsked } from './asked.js';
 import type { DispatchEntry } from './runtime.js';
 
 interface StoreOptions {
@@ -35,7 +36,9 @@ interface Change {
   after: DispatchEntry | undefined;
 }
 
-const samePair = (left: DispatchEntry, right: DispatchEntry) =>
+type SentMessage = Pick<DispatchEntry, 'sessionId' | 'parentSessionId' | 'remoteOwner' | 'dispatchedAt' | 'asked'>;
+
+const samePair = (left: SentMessage, right: SentMessage) =>
   left.sessionId === right.sessionId && left.parentSessionId === right.parentSessionId && left.remoteOwner?.hub === right.remoteOwner?.hub;
 
 export function createDispatchResultStore({ filePath, entries, readFile, version, maxEntries, readRunning, busyHere }: StoreOptions) {
@@ -107,6 +110,35 @@ export function createDispatchResultStore({ filePath, entries, readFile, version
     return (entry) => owesNothing(entry) && !running[entry.sessionId] && !busyHere(entry.sessionId);
   };
 
+  const markSent = async (local: DispatchEntry, sent: SentMessage) => {
+    const mark = (entry: DispatchEntry) => {
+      entry.awaitingTurn = true;
+      entry.promptedAt = sent.dispatchedAt;
+      mergeAsked(entry, sent.asked);
+      return persist([entry.id]);
+    };
+    await mark(local).catch((cause: unknown) => {
+      const adopted = entries.get(local.id);
+      if (!adopted || adopted === local) throw cause;
+      return mark(adopted);
+    }).catch((cause: unknown) => {
+      console.warn(`[dispatch-results] could not mark ${sent.sessionId} as owing ${sent.parentSessionId} an answer; it may give its place before that answer:`, cause instanceof Error ? cause.message : cause);
+    });
+  };
+
+  const noteSent = async (sent: SentMessage) => {
+    const findLocal = () => Array.from(entries.values()).find((candidate) => samePair(candidate, sent));
+    if (!findLocal()) {
+      await enqueue(async () => {
+        const stored = (await readFile()).find((candidate) => samePair(candidate, sent));
+        if (stored && !entries.has(stored.id)) adopt(stored.id, stored);
+      });
+    }
+    const local = findLocal();
+    if (local) await markSent(local, sent);
+    return local !== undefined;
+  };
+
   const register = async (entry: DispatchEntry) => {
     const foldsHere = Array.from(entries.values()).some((candidate) => candidate.follow && samePair(candidate, entry));
     const readBefore = !foldsHere && entries.size >= maxEntries ? await readCanYield() : undefined;
@@ -151,11 +183,7 @@ export function createDispatchResultStore({ filePath, entries, readFile, version
     }
     const local = entries.get(registered.id);
     if (local && local.id !== entry.id) {
-      local.awaitingTurn = true;
-      local.promptedAt = entry.dispatchedAt;
-      await persist([registered.id]).catch((cause: unknown) => {
-        console.warn(`[dispatch-results] could not mark ${entry.sessionId} as owing ${entry.parentSessionId} an answer; it may give its place before that answer:`, cause instanceof Error ? cause.message : cause);
-      });
+      await markSent(local, entry);
     }
     return registered;
   };
@@ -209,5 +237,5 @@ export function createDispatchResultStore({ filePath, entries, readFile, version
     });
   };
 
-  return { load, register, persist, flush: () => writePromise };
+  return { load, register, noteSent, persist, flush: () => writePromise };
 }

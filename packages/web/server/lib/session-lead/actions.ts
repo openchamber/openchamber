@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { parseGuestIconRef } from '@openchamber/sdk';
 import { BRIEF_MAX_LENGTH, briefFill, briefForDisplay, changeStrands, holdsStrandsSection, readBriefDocument, writeBriefDocument } from './brief-document.js';
-import { answeredAfter, applyDigestChanges, DIGEST_SECTIONS, digestPatch, LEAD_BOT_KEYS, LEAD_COLOR_KEYS, LEAD_HEX_COLOR, LEAD_NO_COLOR, openDigest, parseDigestInput, readLead, sectionInputSchema } from './metadata.js';
+import { answeredAfter, applyDigestChanges, DIGEST_SECTIONS, digestForLead, digestPatch, LEAD_BOT_KEYS, LEAD_COLOR_KEYS, LEAD_HEX_COLOR, LEAD_NO_COLOR, openDigest, parseDigestInput, readLead, sectionInputSchema } from './metadata.js';
 import type { AppliedDigest, LeadDigest } from './metadata.js';
 import type { createDirections } from './directions.js';
 import { createOneAtATime } from './one-at-a-time.js';
@@ -10,6 +10,7 @@ import type { ControlInput } from '../openchamber-control/contracts.js';
 import type { LeadBriefStore } from './brief-store.js';
 import { decisionInput, pageInput, replySchema, type LeadJournal } from './journal.js';
 import { answeredKey } from './metadata.js';
+import { cardAnchor } from './publication.js';
 import type { createLeadOverview, OverviewLocale } from './overview.js';
 import type { createStrategy } from './strategy.js';
 import type { createTeamStatus } from './team-status.js';
@@ -179,7 +180,7 @@ export const createLeadActions = ({ getSession, updateMetadata, hasAvailableIcon
     });
   };
 
-  const digest = async (sessionId: string | null, input: LeadActionInput) => {
+  const digest = async (sessionId: string | null, input: LeadActionInput, messageId?: string) => {
     const fields = digestInputSchema.safeParse(input);
     if (!fields.success) throw createError('questions, tracks, news and suggestions are lists. Nothing was saved.', 400);
     const session = await requireLead(sessionId);
@@ -190,7 +191,7 @@ export const createLeadActions = ({ getSession, updateMetadata, hasAvailableIcon
         json_extract(body,'$.machineId') AS machineId,json_extract(body,'$.assignment.id') AS assignmentId,
         json_extract(body,'$.at') AS at FROM lead_facts WHERE owner=? AND json_extract(body,'$.source')='session'
         ORDER BY sequence DESC LIMIT 40`, [session.id]);
-      const result = { sessionId: session.id, empty: !open, digest: open ?? null };
+      const result = { sessionId: session.id, empty: !open, digest: open ? digestForLead(open) : null };
       return reports?.length ? { ...result, reports } : result;
     }
     if (await briefs.read(session.id) === null) {
@@ -214,6 +215,12 @@ export const createLeadActions = ({ getSession, updateMetadata, hasAvailableIcon
     if (!changed || !written) throw createError('The user turned this session back into an ordinary one just now. Nothing was saved.', 409);
     directions?.save(session.id, previous, parsed.changes.tracks, written.digest.updatedAt);
     if (parsed.changes.tracks.length) changedOverview?.(session.id);
+    if (messageId && lead) {
+      const known = new Set(previous?.questions.map(answeredKey));
+      for (const key of written.digest.questions.map(answeredKey)) {
+        if (!known.has(key)) journal.stagePublication(session.id, cardAnchor(messageId, key), lead.at);
+      }
+    }
     const notes = [
       written.answeredRemoved.length > 0 ? 'The user answered the questions in answeredRemoved, so they left the queue; their answers reached you in a message.' : null,
       written.droppedSuggestions.length > 0 ? 'The user dismissed the suggestions in droppedFromSuggestions before, so they were left out. Do not offer them again.' : null,
@@ -318,11 +325,16 @@ export const createLeadActions = ({ getSession, updateMetadata, hasAvailableIcon
       return readTeam(session.id, readLead(session.metadata)?.digest);
     }
     if (action === 'lead.poolDetails') {
-      if (contextSessionId) throw createError('Only the user reads pool details by session', 403);
-      const request = z.object({ sessionId: z.string().min(1), poolId: z.string().min(1), key: z.string().min(1).optional(), selectedKey: z.string().min(1).optional() }).safeParse(input);
-      if (!request.success) throw createError('Expected a lead and a pool', 400);
+      if (contextSessionId) throw createError('Only the user reads squad details by session', 403);
+      const request = z.object({
+        sessionId: z.string().min(1), poolId: z.string().min(1), key: z.string().min(1).optional(),
+        selectedKey: z.string().min(1).optional(), artifactId: z.uuid().optional(), messages: z.boolean().optional(),
+      }).refine(({ key, selectedKey, artifactId, messages }) =>
+        (!artifactId || (key && !selectedKey)) && (!messages || (!key && !selectedKey))).safeParse(input);
+      if (!request.success) throw createError('Expected a lead and a squad', 400);
       const session = await requireLead(request.data.sessionId);
-      return readPool(session.id, request.data.poolId, request.data.key, request.data.selectedKey);
+      const { poolId, key, selectedKey, artifactId, messages } = request.data;
+      return readPool(session.id, poolId, key, selectedKey, artifactId, messages);
     }
     if (action === 'lead.readBrief') {
       if (contextSessionId) throw createError('Only the user reads a brief by session', 403);
@@ -374,7 +386,7 @@ export const createLeadActions = ({ getSession, updateMetadata, hasAvailableIcon
     if (action === 'lead.brief' || action === 'lead.digest') {
       const error = leadFieldError(action, input);
       if (error) throw createError(error, 400);
-      return action === 'lead.brief' ? brief(contextSessionId, input) : digest(contextSessionId, input);
+      return action === 'lead.brief' ? brief(contextSessionId, input) : digest(contextSessionId, input, anchor);
     }
     throw createError(`Unsupported lead action: ${action}`, 400);
   };

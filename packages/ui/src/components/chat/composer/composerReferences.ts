@@ -19,6 +19,7 @@ export const guestComposerReference = (issue: AttachIssueRequest, providerId = i
 export type ComposerReference =
     | {
         kind: 'shared-page';
+        marker?: string;
         shareKey: string;
         receivedId: string | null;
         host: string;
@@ -173,6 +174,7 @@ export const toContextReference = (reference: ComposerReference): ComposerContex
         case 'shared-page':
             return {
                 kind: 'shared-page',
+                marker: reference.marker,
                 receivedId: reference.receivedId,
                 host: reference.host,
                 title: reference.title ?? '',

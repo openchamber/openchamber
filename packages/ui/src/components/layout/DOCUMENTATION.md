@@ -105,11 +105,9 @@ new-session draft decline it.
   shown. The project icon sits at the start; on hover or keyboard focus the
   close button takes its slot, so the tab reserves no room for a control.
 - While the session or one of its subagents waits for an answer or a
-  permission, the mark and the title text blink (`useWaitingBlink`), on the
-  active tab too. The tab's background, project icon, lead mark and close
-  button stay still, as does an open rename field. Reduced motion keeps the
-  mark and the title steady. The hook sits in the mark and the title, so a
-  tick does not re-render the sortable tab with its menu.
+  permission, only the yellow request icon moves, on the active tab too.
+  The title and rename field stay still. Reduced motion or turning off
+  animated indicators keeps the request icon static, as in the sidebar.
 - A lead session's tab carries the lead's face, the sidebar's lead mark in
   the lead's color (`LeadAvatarIcon`, see the sidebar's *Leads*), between the
   project icon and the title, so the working set shows which of its sessions

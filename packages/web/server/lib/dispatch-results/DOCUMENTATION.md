@@ -17,8 +17,8 @@ terminal has no session to deliver into.
 ## Files
 
 - `runtime.ts` — `createDispatchResultsRuntime(...)`: pending entries,
-  persistence, the delivery loop, event handling; plus the pure
-  `readDispatchOutcome`. `message.ts` holds `buildDispatchResultMessage`, the
+  persistence, the delivery loop, event handling. `turns.ts` holds the pure
+  `readDispatchOutcome` and the turns after a cursor. `message.ts` holds `buildDispatchResultMessage`, the
   one builder of the `<openchamber-session>` block for a local child and for a
   machine's (`machine="<name>"` and `metadata.origin` when a hub delivers it),
   `createMessageId` and `escapeAttribute`; `runtime.ts` re-exports them.
@@ -50,6 +50,8 @@ out of results.
   a reported status, the watch over a wait, the messages sent into the
   child (*Delivery by status*), and the report tool for a child made before it
   (*Children made before the report tool*).
+- `asked.ts` — the messages the parent sent after the creating prompt, and
+  which turn took each one in (*An answer to the parent's own message*).
 - `team-standing.ts` — who of a lead's sessions works, waits or has stopped,
   the early release of its batch and the words for it (*Delivery*).
 - `tick-timers.ts` — the one timer per session. A timer an event armed is never
@@ -203,6 +205,19 @@ parent runs says itself whether it is done or waiting (*Delivery by status*).
 
 ## Delivery
 
+### Why context comes from the reporting machine
+
+The last measured assistant step before the report's idle marker gives the
+window size. A successful compaction invalidates earlier readings. Assignment
+and session totals measure spend across steps and stay separate. Only the
+worker's directory knows the answering model's limit. OpenCode 2.6.6 sets
+`cursor.next` on every nonempty message page. Its SQL query filters before
+applying the requested limit, so a shorter page covers the full history.
+At the limit, read one page filtered to compactions. Omit the count if that
+page also reaches the limit or the read fails. Both optional reads share
+250 ms. Omit unavailable figures and keep the original answer intact. The
+line travels inside the envelope so Watch and older hubs keep it on replay.
+
 Before posting to a local owner, offer the minted report to `../watch`.
 Acceptance commits the original report and replaces the POST. The follower
 still advances and checks its bound work. An approval that releases a legacy
@@ -228,7 +243,7 @@ A child on another machine is read from the lead's team
 its newest report is older than the lead's newest prompt to it, otherwise by
 that report. Its open turn counts as working, because the hub hears a report
 only when the turn ends. A failed read of any part answers null and releases
-nothing; the batch then goes out at its own time. Pools, workflows and native
+nothing; the batch then goes out at its own time. Squads, workflows and native
 subagents are not part of this check. Watch asks `readTeam` again when it
 sends the batch, and `describeTeam` words the first line from that answer.
 
@@ -447,6 +462,51 @@ again. `done` and `failed` end the wait and its count.
 The check-in that says to stop polling (`stop` on it) goes out whatever the
 child did since, unless its newest report is no longer `waiting`.
 
+### An answer to the parent's own message
+
+The quiet rules above cover the prompt that created the session and the turns
+nobody asked for: background results, timers, check-ins. Every later message
+the parent sends is a question or a correction, with or without
+`returnResult`. The first turn that took it in goes to the parent at once with
+`wakesLead`, whatever status the child reports, so it also passes a lead's
+batch when the status is `done`. Later turns are quiet again until the parent
+writes again.
+
+- `waiting`: the note wakes the parent and carries the full answer instead of
+  the pointer.
+- No status while a wait stands: the answer goes out with the line that the
+  child goes on waiting. No reminder, and the wait is not touched.
+- No status and no wait: the one reminder still goes first, so the answer
+  arrives with a status. Without one the kept answer goes out when the
+  reminded turn ends (`held.asked`), not after the work the child still runs.
+
+The wait episode keeps its clock, first estimate, count and overdue handling.
+Quiet turns that ended before the answering one stay in `passed`, so each text
+reaches the parent once.
+
+The entry keeps the messages as `asked`. `session.send` hands over the id
+OpenCode gave the prompt, through `register` with `returnResult` and through
+`noteParentMessage` without it. `noteParentMessage` starts no delivery: it
+marks an entry that exists, so a child created with `returnResult: false`
+stays silent. The tick finds the `user` record with that id, and the first idle
+record after it is the turn that answers, also when something else started that
+turn. OpenCode returns no id for a command, so
+`../openchamber-sessions/command-position.ts` reads the newest record and the
+pending inbox items right before the dispatch call. The command is the first
+`user` record after that position that was not pending, is not signed by an
+agent (`metadata.openchamber.promptedBy`) and is not in `claimed`, the last
+twenty messages already placed. Accepted window: a sibling's command that
+lands during the dispatch call itself can be taken for it. A message
+that is neither on the page nor in the inbox began a turn longer than the
+page, so it belongs to the oldest undelivered turn.
+
+The child can answer before the send is noted here. `quiet` keeps the idle ids
+of the last three turns that passed quietly, and a message found in one of
+them sends that turn's answer late instead of losing it. A child another
+server registered after this one loaded is read from the file before the note
+is given up. When another server
+changed the entry meanwhile, the mark is applied again to the stored one.
+
 ### What a wait episode is
 
 An episode is one thing a child waits for, from its first accepted `waiting`
@@ -499,7 +559,11 @@ OpenCode and the server list: a shell or job whose job OpenCode lists as
 running, a subagent that is busy or owns a running job, itself or through a
 subagent of its own, a pending session result, a listed wait, a workflow run that has not ended. Once per
 connection to OpenCode (start and every hub reconnect) a bound shell is also
-asked of OpenCode's shell route itself. An item that ended is reported to the
+asked of OpenCode's shell route itself. A command a subagent runs is asked
+there on every read (`own-work.ts`): OpenCode goes on listing it as running after
+a restart that ended it, and the subagent would look at work forever. For the
+same reason a subagent's own subagent counts only while it is busy or owns
+running work. An item that ended is reported to the
 child once, after the same 30 seconds a wake gets to start a turn, counted
 per item (`ended` on
 the item, persisted), in a check-in that says per item what became of it:
@@ -573,6 +637,20 @@ as "you are late" makes an agent stop work it still needs.
 is in the parent's history the next time something real wakes it, and a parent
 that wants the state sooner reads `session.list` with `mine`, which carries
 each child's report.
+
+### Why an answer is known by the message and not by the status
+
+A lead asked a waiting child a question, the child answered and reported
+`waiting` again, and the answer stayed in the child: the note said "its full
+answer is left out" and woke nobody. Without a status the turn passed in
+silence. The status says where the work stands, not whether someone waits for
+this turn. Guessing from the text whether it answers anything would fail both
+ways, and the `returnResult` flag says how a session was set up, while a parent
+that writes to its child again wants to hear back either way. The creating
+prompt is the assignment: `waiting` after it is the normal course and stays
+quiet. `awaitingTurn` could not decide this, since it is set by the creating
+prompt too and any delivered turn clears it, the quiet one before the answer
+included.
 
 ### Why a report is tied to its turn by record order and not by time
 

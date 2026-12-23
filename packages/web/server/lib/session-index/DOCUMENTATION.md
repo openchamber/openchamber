@@ -94,7 +94,7 @@ the directory to resolve only the active children in its own scope (`packages/ui
 
 ### Why usage has a separate listener
 
-Overview needs a worker's latest usage, idle boundary and pool membership
+Overview needs a worker's latest usage, idle boundary and squad membership
 even when none of the listed fields changed. `onUsage` invalidates only
 those projections. Publishing a general list change on every step would
 wake unrelated consumers such as folder sync.

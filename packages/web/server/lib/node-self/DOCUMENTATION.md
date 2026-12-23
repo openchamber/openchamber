@@ -1,9 +1,18 @@
 # What a server answers about itself to a hub
 
-While following an admitted Pool turn, the machine also carries manual
-knowledge requests in the hub's outbox. `workflow-agent.pool-reply` on the
-existing agent route answers a pending request from that hub only. Turning
-agents off suppresses both directions. See `../pools/DOCUMENTATION.md`.
+While following an admitted squad turn, the machine carries squad requests
+and reports in the hub's outbox. `workflow-agent.pool-reply` answers a pending
+request from that hub only. `workflow-agent.pool-notice` delivers to a bound
+worker on the same attempt. Turning agents off suppresses both directions.
+The outbox rejects entries that exceed one page before writing. It drops
+artifact contents on acknowledgement and withholds them from reads when the
+administrator blocks file sharing. See `../pools/DOCUMENTATION.md`.
+
+`node.squad.v1` advertises support for worker reports and permission
+restrictions. It also names the envelope around Squad starts and follow-ups.
+An older server rejects this action if the machine changes version between
+the status read and admission. Existing turns still attach by their saved
+request ID, and ordinary workflow requests keep their original format.
 
 ## Ownership
 
@@ -13,10 +22,11 @@ It also owns this server's side of delegation: the agent slots a hub reserves (`
 
 ## Invariants
 
-- `status` is `{ v: 1, serverId, name, version, platform, capabilities, slots, models, satellite, agentsOff }`. `agentsOff` lists the server ids of the hubs whose agents this machine refuses. `models` lists the `provider/model` ids this server's OpenCode offers, read from its own catalog (`readOpenCodeCatalog`) at most once a minute, without the ones its settings hide.
+- `status` is `{ v: 1, serverId, name, icon?, version, platform, capabilities, slots, models, satellite, agentsOff }`. `agentsOff` lists the server ids of the hubs whose agents this machine refuses. `models` lists the `provider/model` ids this server's OpenCode offers, read from its own catalog (`readOpenCodeCatalog`) at most once a minute, without the ones its settings hide.
+- The machine owns its icon in the instance setting `nodeIcon`. Hardware detection only fills an unset value, checked again under the settings write lock. A paired hub can change it with `PUT /api/openchamber/node/icon`. Changes publish the same status event as slot changes. Only the icon ID travels to hubs, which retain the last known icon for offline rows.
 - The same object goes out on this server's control stream `/api/openchamber/events` as `openchamber:node.status` when `slots`, `satellite` or `agentsOff` change, at most once per 2 seconds (`status-publisher.ts`); a busy or idle change of one of this server's own sessions is what makes it look. `capabilities` lists only what this server implements; a hub uses `node.hub.v1` to tell a machine it can work with from one that needs an update, and `node.update.v1` to tell a machine it can update from one that has to be updated on that computer once.
 - `slots.total` is the setting `nodeAgentSlots` (1 to 64) or, unset, `max(1, min(64, floor(available CPUs / 2), floor(memory GiB / 4)))`. `slots.busy` counts this machine's busy sessions without a native parent. A subagent rides on its root. Downstream machine and space events contribute to the UI snapshot and stay out of the snapshot used to admit and retire slots.
-- A hub whose record has `agentsOff` (`../client-auth/`) is refused on every route its agents take, with 403 `AGENTS_OFF` (`../nodes/agent-actions.ts`), so a hub that does not know the setting is refused too. `registerHubAgentGate` lets the user-only Overview, Brief, pool, answer and appearance actions through the control route. It refuses other control actions and the separate agent-action route before execution. A new route for a hub's agents goes into `HUB_AGENT_ROUTES`. The workflow agent route refuses every action but `workflow-agent.attach`. The code is the existing `refused_by_policy`, because an older hub retries a workflow agent forever on a code it does not know.
+- A hub whose record has `agentsOff` (`../client-auth/`) is refused on every route its agents take, with 403 `AGENTS_OFF` (`../nodes/agent-actions.ts`), so a hub that does not know the setting is refused too. `registerHubAgentGate` lets the user-only Overview, Brief, squad, answer and appearance actions through the control route. It refuses other control actions and the separate agent-action route before execution. A new route for a hub's agents goes into `HUB_AGENT_ROUTES`. The workflow agent route refuses every action but `workflow-agent.attach`. The code is the existing `refused_by_policy`, because an older hub retries a workflow agent forever on a code it does not know.
 - A hub with `agentsOff` that attaches to a running workflow agent gets a failed turn in the outbox, and its outbox lists every workflow turn as failed with the `AGENTS_OFF` text and without its answer. A hub ends the agent on that. It ignores a refused attach and would wait for as long as the agents stay off. A result for one of the hub's sessions is listed as a final, failed notice with the `AGENTS_OFF` reason in place of the child's answer, so a parent waiting on it learns why and the hub closes the delegation; once acknowledged, that answer is not listed again when the agents are on. The session itself keeps running. Both routes read `agentsOff` apart from the hub's identity, so anything but a plain `false` counts as off there: a hub revoked between the two reads gets nothing.
 - `node.delegation.v1` says this server accepts `remoteOwner` and `requireSlot` and keeps an outbox. `node.project-files.sealed.v1` allows a hub to verify and pin the file key during enrollment. `node.secret-answer.v1` says a hub's window can answer this server's secret cards through the hub (`../machine-work/secret-answer.ts`).
 - A slot is reserved under one lock (`createSlotReservations`, used by the control route's `session.create` with `requireSlot: true`): the reservation counts as busy from the moment it is taken until its session shows as busy, the create fails, or 60 seconds pass, and with no free slot the create answers 409 `no_free_slot` and creates nothing. Two hubs asking for the last slot at once get one session and one refusal. `PUT /slots` writes `nodeAgentSlots`, 1 to 64.
@@ -28,6 +38,10 @@ It also owns this server's side of delegation: the agent slots a hub reserves (`
   pre-prompt idle cursor, and whether OpenCode admitted the prompt. A
   schema answer is written there before the callback accepts it; following
   the turn after a restart reads that answer from the same receipt.
+  Squad workers bind their mailbox before the prompt. A new assignment in the
+  same session reserves a slot again. After the turn enters the durable outbox,
+  the receipt records delivery so a delayed attach or cancellation cannot
+  take over a later assignment in that session.
 - `workflow-agent.cancel-admission` aborts that request's admission if it
   is still running and interrupts the session its receipt names. It is a
   single best-effort call from a hub whose run stopped; nothing is kept for

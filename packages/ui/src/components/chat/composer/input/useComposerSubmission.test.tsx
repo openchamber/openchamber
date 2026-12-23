@@ -21,6 +21,8 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 import { ChildStoreManager } from '@/sync/child-store';
 import { setActionRefs } from '@/sync/session-actions';
 import { setSyncRefs } from '@/sync/sync-refs';
+import type { ComposerReference } from '../composerReferences';
+import { sharedPageChipFor } from '../../sharePages/received/addReceivedPageToChat';
 import { createComposerText } from '../state/composerText';
 import { useParallelComposer } from '../parallel/useParallelComposer';
 import type { ComposerSendHandlers } from './composerSendHandlers';
@@ -87,6 +89,8 @@ const sendHandlers: ComposerSendHandlers = {
 };
 
 type ProbeProps = {
+    references?: ComposerReference[];
+    reveal?: React.Dispatch<React.SetStateAction<string | null>>;
     text: string;
     sessionPhase: 'idle' | 'busy' | 'retry';
     queuedMessages?: QueuedMessage[];
@@ -98,6 +102,8 @@ type ProbeProps = {
 };
 
 function Probe({
+    references = [],
+    reveal,
     text,
     sessionPhase,
     queuedMessages = [],
@@ -236,7 +242,8 @@ function Probe({
             readSessionMentionsBeforeSend: async () => true,
             guestCommands: [],
             availableSkills: [],
-            linkedReferences: [],
+            linkedReferences: references,
+            setOpenSharedPageKey: reveal ?? (() => {}),
             referenceLinksIn: () => [],
             sessionMentionsIn: () => [],
         },
@@ -316,6 +323,17 @@ afterEach(() => {
     replySpy.mockRestore();
     useSpacesStore.getState().resetForRuntimeSwitch();
     dom.restore();
+});
+
+test('an open page still waiting for its document keeps the message in the composer and reveals the page', async () => {
+    const text = 'check https://share.test/p/rp_1';
+    const reference = sharedPageChipFor({ receivedId: 'rp_1', host: 'share.test', opened: true, title: 'Review' });
+    const revealed: React.SetStateAction<string | null>[] = [];
+    renderProbe({ text, sessionPhase: 'idle', references: [reference], reveal: (key) => revealed.push(key) });
+    await act(async () => { await submission.handleSubmit(); });
+    expect(revealed).toEqual(['shared-page:rp_1']);
+    expect(sentCalls).toEqual([]);
+    expect(liveText.get()).toBe(text);
 });
 
 describe('useComposerSubmission with waiting ownWork worker (#8474)', () => {

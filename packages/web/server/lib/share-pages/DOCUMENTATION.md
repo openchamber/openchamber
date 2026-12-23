@@ -52,11 +52,17 @@ crypto, the signed relay calls, polling, delivery and the card's routes.
 
 Routes under UI auth, `/api/openchamber/sessions/:sessionId/share-pages/:callId`:
 
-- `GET` -> `{ title, kind: page|questionnaire|message|plan, expectAnswer,
+- `GET` -> `{ sessionId, callId, createdAt, archivedAt, title, kind: page|questionnaire|message|plan, expectAnswer,
   summary, expiresAt, documentState: preparing|ready, message, plan,
   recipients: [{ recipientId, label, delivery: link|account, email, status:
   draft|preparing|confirm|no-account|open|locked|answered|expired|cancelled|failed,
-  link, pin, opens, expiresAt, answeredAt, answerSummary, error }] }`. A recipient's `expiresAt`
+  link, pin, opens, sentAt, openedAt, expiresAt, answeredAt, answerSummary,
+  answer, delivered, error }] }`. `answer` holds `summary`, `data` and
+  `submittedAt` for comparison. `delivered` is null before an answer, false
+  while delivery to the source session is pending and true after admission.
+  `openedAt` is the last reported open. `sentAt` records the relay's acceptance
+  of a send or resend. Older groups without a send timestamp use creation time.
+  A recipient's `expiresAt`
   is its own link's deadline: the group's, or a later one after a resend.
   `link` (`url#base64url(linkKey)`) and
   `pin` are null until that recipient's share exists on the relay, and always
@@ -80,14 +86,26 @@ Routes under UI auth, `/api/openchamber/sessions/:sessionId/share-pages/:callId`
 - `POST .../recipients/:recipientId/cancel`: withdraws that link. 409 when
   that person already answered or the link expired.
 - `POST .../recipients/:recipientId/dismiss`: the author stops waiting on an
-  expired link: it is marked `dismissed` and leaves the waiting list, and the
-  card still says expired. 409 for any other status, so a link another window
+  expired link: the group detail returns `dismissed: true` for the recipient
+  until resend. The recipient leaves the waiting list and stays expired in
+  history. 409 for any other status, so a link another window
   replaced meanwhile is never withdrawn by it.
 - `POST .../recipients/:recipientId/resend`: a new link and PIN for that
   person, living two working days from now, sealed from the stored document;
   answers the group. A live old link is withdrawn first, the way cancel does
   it, so an answer that got there first wins (409). 409 too after an answer, a
   cancel, or while the document is still preparing.
+- `GET /api/openchamber/share-pages/sent` returns `{ pages }` across all
+  retained groups on permitted relays, newest creation first. Drafts, read-only
+  pages, archived groups and every final state remain visible. Rows include
+  the source session and call, title, kind, `expectAnswer`, `createdAt`,
+  `archivedAt`, `expiresAt`, `documentReady` and each recipient's id, label,
+  delivery method, email, status, times and `delivered`. Links, PINs, open
+  history, answers and document content stay out of this list.
+- `POST .../archive` takes `{ archived: boolean }` and returns the same object
+  after saving locally. The received page route accepts the same request.
+  `archivedAt` is a timestamp in milliseconds, null for active and older pages.
+  Archiving leaves status, delivery, polling, retention and relay state alone.
 - `GET /api/openchamber/share-pages/waiting` -> `{ pages: [{ sessionId, callId,
   title, documentReady, recipients: [{ recipientId, label, delivery, email,
   status, link, pin, sentAt, expiresAt, opens, error }] }]
@@ -372,6 +390,8 @@ Routes under UI auth, `/api/openchamber/received-pages`:
 - `GET /:id`, `POST /:id/status` (asks the relay; 502 when it cannot be read,
   and the state already kept stays), `GET /:id/document` (`{ html }`, 404
   until opened).
+- `POST /:id/archive` sets or clears `archivedAt` with the same account,
+  device and relay checks as the detail read.
 - `POST /:id/open` `{ pin }`: proves the PIN and decrypts the page. A wrong
   PIN answers the page with `pinRejected: true` and `attemptsLeft`; locked,
   expired, answered and withdrawn answer the page in that status.
@@ -379,7 +399,7 @@ Routes under UI auth, `/api/openchamber/received-pages`:
   submittedAt }` and posts it. 409 after an answer, for a page that takes
   none, or when the relay no longer takes one (`code: page_<status>`).
 
-A page is `{ receivedId, host, status: open|locked|answered|expired|
+A page is `{ receivedId, archivedAt, host, status: open|locked|answered|expired|
 cancelled|missing, kind, wantsAnswer, expiresAt, attemptsLeft, opened, title,
 source, answer, via: link|account, sender: { label, contact }|null }`;
 changes are broadcast as `openchamber:received-page` `{ receivedId }`. An
@@ -428,6 +448,13 @@ Invariants:
   what is sealed and signed is exactly what the person reviewed.
 
 ## Decisions
+
+### Why the archive timestamp commits with the page
+
+The store publishes `archivedAt` only after the atomic rename succeeds.
+An inbox update queued while that write runs takes the committed timestamp
+when its turn comes. Otherwise a sync could undo an archive or make a failed
+restore permanent. Each archive change emits the usual page event.
 
 ### Why runtime inputs stay unchecked until their existing guards
 
@@ -539,10 +566,9 @@ its own label.
 
 ### Why a resend makes a new link and not a longer old one
 
-The lifetime is short (two working days) and the agent can only shorten it.
-The waiting list (`GET .../share-pages/waiting`) is where the author sees what
-is still out, so that is where a link gets more time: a resend replaces the
-person's link and PIN with new ones that live two working days from now.
+The lifetime is 2 working days and the agent can only shorten it.
+A resend replaces the person's link and PIN with new ones that live
+2 working days from now.
 Extending the old link was rejected: the relay deletes an expired page, a
 locked link needs a new PIN anyway, and a link that went to the wrong place
 should stop working. The other recipients keep their links and deadlines.

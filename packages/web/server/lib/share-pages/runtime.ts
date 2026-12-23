@@ -28,6 +28,7 @@ import {
 } from './crypto.js';
 import { shareDeadline } from './expiry.js';
 import { shareGroupId } from './store.js';
+import { deadlineOf, linkOf, sentAtOf, sentPageSummary, viewOf } from './sent-view.js';
 
 const SHARE_ANSWER_SOURCE = 'openchamber-share-answer';
 
@@ -58,9 +59,6 @@ const WAITING_STATUSES = new Set(['draft', 'preparing', 'confirm', 'no-account',
 const EXPIRED_LISTED_MS = 7 * 24 * 60 * 60_000;
 
 type ShareRecipient = ShareGroup['recipients'][number];
-
-const deadlineOf = (group: ShareGroup, recipient: ShareRecipient) => recipient.expiresAt ?? group.expiresAt;
-const sentAtOf = (group: ShareGroup, recipient: ShareRecipient) => recipient.sentAt ?? group.createdAt;
 
 export interface ContactChoiceInput {
   action?: unknown;
@@ -160,33 +158,14 @@ export const createSharePagesRuntime = ({
     announce(group);
   };
 
-  const linkOf = (recipient: ShareRecipient) => ({
-    link: recipient.url ? `${recipient.url}#${recipient.linkKey}` : null,
-    pin: recipient.shareId ? recipient.pin : null,
-  });
-
-  const viewOf = (group: ShareGroup) => ({
-    title: group.title,
-    kind: group.kind,
-    expectAnswer: group.expectAnswer,
-    summary: group.summary,
-    expiresAt: group.expiresAt,
-    documentState: group.documentState,
-    message: group.message ?? null,
-    plan: group.plan ?? null,
-    recipients: group.recipients.map((recipient) => ({
-      recipientId: recipient.recipientId,
-      label: recipient.label,
-      ...accountViewOf(recipient),
-      status: recipient.status,
-      ...linkOf(recipient),
-      expiresAt: deadlineOf(group, recipient),
-      opens: recipient.opens,
-      answeredAt: recipient.answeredAt,
-      answerSummary: recipient.answer ? recipient.answer.summary : null,
-      error: recipient.error,
-    })),
-  });
+  const listSent = async () => {
+    if (!isAvailable()) throw enterpriseRefusal();
+    const pages = (await store.list())
+      .filter((group) => isRelayBaseAllowed(group.relayBase))
+      .sort((left, right) => right.createdAt - left.createdAt)
+      .map(sentPageSummary);
+    return { pages };
+  };
 
   const isWaiting = (group: ShareGroup, recipient: ShareRecipient) => {
     if (recipient.dismissed) return false;
@@ -311,6 +290,18 @@ export const createSharePagesRuntime = ({
 
   const getGroup = async (sessionId: string | undefined, callId: string | undefined) => viewOf(await findGroup(sessionId, callId));
 
+  const setArchived = async (sessionId: string | undefined, callId: string | undefined, archived: boolean) => {
+    const { id } = await findGroup(sessionId, callId);
+    return withLock(id, async () => {
+      const group = await findGroup(sessionId, callId);
+      if ((group.archivedAt != null) !== archived) {
+        await store.save(group, { archivedAt: archived ? now() : null });
+        announce(group);
+      }
+      return { archived };
+    });
+  };
+
   const preview = async (sessionId: string | undefined, callId: string | undefined) => {
     const group = await findGroup(sessionId, callId);
     const html = await store.readDocument(group.id);
@@ -334,7 +325,7 @@ export const createSharePagesRuntime = ({
         authHash: keys.authHash,
       });
       if (!isCreatedShare(created)) throw new Error('The relay answered without a share id');
-      Object.assign(recipient, { shareId: created.id, url: created.url, status: 'open', error: null, reached: true });
+      Object.assign(recipient, { shareId: created.id, url: created.url, status: 'open', error: null, reached: true, sentAt: now() });
     } catch (error) {
       logger.warn(`[share-pages] upload for ${group.id}/${recipient.recipientId} failed:`, controlErrorFields(error)?.message ?? error);
       Object.assign(recipient, { status: 'failed', error: `Could not upload: ${controlErrorFields(error)?.message ?? 'unknown error'}` });
@@ -680,8 +671,16 @@ export const createSharePagesRuntime = ({
     const { group, recipient } = await findRecipient(sessionId, callId, recipientId);
     return withLock(group.id, async () => {
       if (recipient.status !== 'expired') throw new OpenChamberControlError('Only an expired link can leave the waiting list', 409);
-      recipient.dismissed = true;
-      await persist(group);
+      if (!recipient.dismissed) {
+        recipient.dismissed = true;
+        try {
+          await store.save(group);
+        } catch (error) {
+          delete recipient.dismissed;
+          throw error;
+        }
+        announce(group);
+      }
       return viewOf(group);
     });
   };
@@ -782,5 +781,5 @@ export const createSharePagesRuntime = ({
     }
   };
 
-  return { isAvailable, parseRequest: parseShareRequest, createGroup, getGroup, hasPendingAnswer, listWaiting, uploadDocument, cancelRecipient, dismissRecipient, resendRecipient, chooseContact, sendMessage, preview, poll, handleShareState, start };
+  return { isAvailable, parseRequest: parseShareRequest, createGroup, getGroup, hasPendingAnswer, listWaiting, listSent, setArchived, uploadDocument, cancelRecipient, dismissRecipient, resendRecipient, chooseContact, sendMessage, preview, poll, handleShareState, start };
 };

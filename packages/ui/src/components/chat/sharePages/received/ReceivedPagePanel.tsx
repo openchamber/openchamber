@@ -3,10 +3,15 @@ import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { BusyDots } from '@/components/ui/busy-dots';
 import { Button } from '@/components/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { useI18n } from '@/lib/i18n';
-import { fetchReceivedPageDocument, refreshReceivedPage } from '@/lib/received-pages/api';
+import { fetchReceivedPageDocument, refreshReceivedPage, type ReceivedPage } from '@/lib/received-pages/api';
+import { isSharingTurnedOff } from '@/lib/share-pages/api';
+import { planSummaryText } from '@/share-document/authoredAnswers';
 
+import { AnswerReviewView } from './AnswerReviewView';
+import { SharedPageActions, type PageAction } from '../inbox/SharedPageActions';
+import { useSharedPageForm } from '@/hooks/useSharedPageForm';
+import { reviewAnswer } from './answerReview';
 import { useReceivedPageTabTitle } from './openReceivedPage';
 import { addReceivedPageToChat } from './addReceivedPageToChat';
 import { PinPrompt } from './PinPrompt';
@@ -15,59 +20,91 @@ import { ReceivedPageSender } from './ReceivedPageSender';
 import { receivedStatusLook, takesAnswerNow } from './status';
 import { useReceivedPage } from './useReceivedPage';
 
-export function ReceivedPagePanel({ receivedId, onAddedToChat, canAddToChat = true }: {
+type PanelProps = {
   receivedId: string;
   onAddedToChat?: () => void;
   canAddToChat?: boolean;
-}) {
+};
+
+export function ReceivedPagePanel(props: PanelProps) {
+  return <ReceivedViewer key={props.receivedId} {...props} />;
+}
+
+function ReceivedViewer({ receivedId, onAddedToChat, canAddToChat = true }: PanelProps) {
   const { t } = useI18n();
   const state = useReceivedPage(receivedId);
   const { accept, fail, reload } = state;
   const page = state.page;
-  const [document, setDocument] = React.useState<{ id: string; html: string } | null>(null);
-  const [documentError, setDocumentError] = React.useState<string | null>(null);
+  const [html, setHtml] = React.useState<string | null>(null);
+  const [documentError, setDocumentError] = React.useState(false);
+  const [attempt, setAttempt] = React.useState(0);
+  const [showAnswer, setShowAnswer] = React.useState(false);
+  const focusAnswer = React.useRef<() => void>(null);
+  const changed = React.useRef(false);
+  const acceptAction = React.useCallback((next: ReceivedPage) => {
+    changed.current = true;
+    accept(next);
+  }, [accept]);
   const opened = page?.opened === true;
   React.useEffect(() => {
     let live = true;
-    refreshReceivedPage(receivedId).then((next) => { if (live) accept(next); }, () => undefined);
+    refreshReceivedPage(receivedId).then((next) => {
+      if (live && !changed.current) accept(next);
+    }, (error) => {
+      if (live && error instanceof Error && isSharingTurnedOff(error)) fail(error);
+    });
     return () => { live = false; };
-  }, [accept, receivedId]);
+  }, [accept, fail, receivedId]);
   useReceivedPageTabTitle(receivedId, opened ? page?.title ?? null : null);
 
   React.useEffect(() => {
-    if (!opened) return;
+    if (!opened) {
+      setHtml(null);
+      return;
+    }
     let live = true;
-    setDocumentError(null);
+    setDocumentError(false);
     fetchReceivedPageDocument(receivedId).then(
-      (html) => { if (live) setDocument({ id: receivedId, html }); },
-      (error) => { if (live) setDocumentError(error instanceof Error ? error.message : String(error)); },
+      (document) => { if (live) setHtml(document); },
+      (error) => {
+        if (!live) return;
+        if (error instanceof Error && isSharingTurnedOff(error)) fail(error);
+        else setDocumentError(true);
+      },
     );
     return () => { live = false; };
-  }, [opened, receivedId]);
+  }, [attempt, fail, opened, receivedId]);
 
   const message = (text: React.ReactNode) => (
     <div className="flex h-full items-center justify-center p-6 text-center text-sm text-muted-foreground">{text}</div>
   );
 
-  if (state.turnedOff) return message(t('chat.sharedPage.turnedOff'));
-  if (state.missing) return message(t('chat.sharedPage.card.gone'));
+  const route = { kind: 'received', receivedId } as const;
+  const placeholder = (content: React.ReactNode) => (
+    <div className="flex h-full min-h-0 flex-col">
+      <SharedPageActions route={route} />
+      <div className="min-h-0 flex-1">{content}</div>
+    </div>
+  );
+  if (state.turnedOff) return placeholder(message(t('chat.sharedPage.turnedOff')));
+  if (state.missing) return placeholder(message(t('chat.sharedPage.card.gone')));
   if (!page) {
-    return message(state.error ? (
+    return placeholder(message(state.error ? (
       <span className="flex items-center gap-2">
         {t('chat.sharedPage.panel.loadFailed')}
         <Button type="button" size="xs" variant="ghost" onClick={() => { void reload(); }}>{t('chat.sharedPage.retry')}</Button>
       </span>
-    ) : <>{t('chat.sharedPage.panel.loading')}<BusyDots /></>);
+    ) : <>{t('chat.sharedPage.panel.loading')}<BusyDots /></>));
   }
 
   const look = receivedStatusLook(page);
   if (!opened) {
-    return (
+    return placeholder(
       <div className="flex h-full items-center justify-center p-6">
-        <div className="flex max-w-sm flex-col items-center gap-3 text-center text-sm">
+        <div className="flex min-w-0 max-w-sm flex-col items-center gap-3 text-center text-sm">
           <Icon name="pages" className="size-5 text-muted-foreground" />
           {page.status === 'open'
-            ? <PinPrompt receivedId={receivedId} onPage={accept} onFailure={fail} centered />
+            ? <PinPrompt receivedId={receivedId} onPage={acceptAction} onFailure={fail} centered />
             : <p className="text-muted-foreground" style={look.color ? { color: look.color } : undefined}>{t(look.key)}</p>}
         </div>
       </div>
@@ -75,55 +112,61 @@ export function ReceivedPagePanel({ receivedId, onAddedToChat, canAddToChat = tr
   }
 
   const title = page.title || t('chat.sharedPage.untitled');
-  const status = page.answer ? t('chat.sharedPage.panel.answered', { summary: page.answer.summary }) : t(look.key);
-  const addToChat = () => {
-    addReceivedPageToChat(page);
-    onAddedToChat?.();
-  };
+  const takesAnswer = takesAnswerNow(page);
+  const actions: PageAction[] = [];
+  if (canAddToChat) actions.push({
+    icon: 'chat-ai-3', label: t('chat.sharedPage.panel.askAgent'), variant: 'outline',
+    onClick: () => {
+      addReceivedPageToChat(page);
+      onAddedToChat?.();
+    },
+  });
+  if (takesAnswer) actions.push({
+    icon: 'edit', label: t('chat.sharedPage.panel.answer'), variant: 'default',
+    disabled: !html, onClick: () => focusAnswer.current?.(),
+  });
+  else if (page.answer) actions.push({
+    icon: 'chat-check', label: t('chat.sharedPage.panel.yourAnswer'), variant: 'chip',
+    pressed: showAnswer, onClick: () => setShowAnswer(!showAnswer),
+  });
   return (
-    <div className="@container flex h-full min-h-0 flex-col">
-      {page.via === 'account' && page.sender ? <ReceivedPageSender sender={page.sender} /> : null}
-      <div className="flex min-w-0 shrink-0 items-center gap-1.5 px-3 py-1.5 text-[0.8125rem]">
-        <span className="flex min-w-0 flex-1 items-center gap-1.5" style={look.color ? { color: look.color } : undefined}>
+    <div className="flex h-full min-h-0 flex-col">
+      <SharedPageActions route={route} actions={actions}>
+        {page.via === 'account' && page.sender ? <ReceivedPageSender sender={page.sender} />
+          : <p className="truncate text-muted-foreground" dir="ltr" title={page.host}>{page.host}</p>}
+        <span className="flex min-w-0 items-center gap-1.5 [overflow-wrap:anywhere]" style={look.color ? { color: look.color } : undefined}>
           <Icon name={look.icon} className="size-3.5 shrink-0" />
-          <span className="min-w-0 truncate" dir="auto" title={status}>{status}</span>
+          {t(look.key)}
         </span>
-        {canAddToChat ? (
-          <>
-            <Button type="button" size="xs" variant="ghost" className="hidden shrink-0 text-muted-foreground @[26rem]:inline-flex pointer-coarse:h-9" onClick={addToChat}>
-              <Icon name="attachment-2" className="size-3.5" />
-              {t('chat.sharedPage.panel.addToChat')}
-            </Button>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button type="button" size="xs" variant="ghost" className="shrink-0 text-muted-foreground @[26rem]:hidden pointer-coarse:size-9" aria-label={t('chat.sharedPage.panel.moreActions')}>
-                  <Icon name="more" className="size-3.5" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={addToChat}>
-                  <Icon name="attachment-2" className="size-3.5 shrink-0" />
-                  {t('chat.sharedPage.panel.addToChat')}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </>
-        ) : null}
-      </div>
+      </SharedPageActions>
+      {showAnswer && page.answer ? <SentDecision source={page.source} answer={page.answer} /> : null}
       <div className="min-h-0 flex-1">
-        {document?.id === receivedId ? (
+        {html ? (
           <ReceivedPageFrame
+            focusAnswer={focusAnswer}
             receivedId={receivedId}
-            html={document.html}
+            html={html}
             title={title}
-            takesAnswer={takesAnswerNow(page)}
+            takesAnswer={takesAnswer}
             answer={page.answer?.data ?? null}
             reviewBeforeSending={page.via === 'account'}
             source={page.source}
-            onAnswered={accept}
+            onAnswered={acceptAction}
           />
-        ) : message(documentError ?? <>{t('chat.sharedPage.panel.loading')}<BusyDots /></>)}
+        ) : message(documentError ? (
+          <span>{t('chat.sharedPage.panel.loadFailed')} <Button type="button" size="sm" variant="ghost" onClick={() => setAttempt(attempt + 1)}>{t('chat.sharedPage.retry')}</Button></span>
+        ) : <>{t('chat.sharedPage.panel.loading')}<BusyDots /></>)}
       </div>
     </div>
+  );
+}
+
+function SentDecision({ source, answer }: { source: ReceivedPage['source']; answer: NonNullable<ReceivedPage['answer']> }) {
+  const { t } = useI18n();
+  const form = useSharedPageForm(source?.format === 'ui' ? source.text : null);
+  return (
+    <section className="mx-3 mb-2 max-h-[45%] overflow-y-auto rounded-lg oc-tile p-3 text-[0.8125rem]">
+      <AnswerReviewView review={reviewAnswer(source, answer.data, answer.summary, planSummaryText(t), form)} />
+    </section>
   );
 }

@@ -11,23 +11,32 @@ let dom: Window;
 let root: Root;
 let host: HTMLDivElement;
 let restoreGlobals: () => void;
+let restoreIndicators: () => void;
 let renderStrip: (renaming?: boolean) => Promise<void>;
 let setPending: (entries: Array<[string, Partial<PendingBlockingRequests>]>) => Promise<void>;
+let motion: ReturnType<Window['matchMedia']>;
 
 const permission = { id: 'per_1', sessionID: 'waiting', action: 'bash', resources: [] };
 const form = { id: 'frm_1', sessionID: 'waiting', title: 'Which one?' };
 
 beforeEach(async () => {
   dom = new Window({ url: 'http://localhost' });
+  motion = dom.matchMedia('(prefers-reduced-motion: reduce)');
   const globals = {
     window: dom, document: dom.document, navigator: dom.navigator, localStorage: dom.localStorage,
+    matchMedia: (query: string) => query === motion.media ? motion : dom.matchMedia(query),
     Node: dom.Node, Element: dom.Element, HTMLElement: dom.HTMLElement,
     Event: dom.Event, CustomEvent: dom.CustomEvent, MouseEvent: dom.MouseEvent, KeyboardEvent: dom.KeyboardEvent,
     MutationObserver: dom.MutationObserver, ResizeObserver: dom.ResizeObserver,
     getComputedStyle: dom.getComputedStyle.bind(dom),
     requestAnimationFrame: dom.requestAnimationFrame.bind(dom),
     cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom),
-    fetch: async () => new Response('[]', { headers: { 'content-type': 'application/json' } }),
+    fetch: async (input: RequestInfo | URL) => {
+      const path = new URL(input instanceof Request ? input.url : String(input), 'http://localhost').pathname;
+      if (path.endsWith('/location')) return Response.json({ directory: '/repo', project: { id: 'project', directory: '/repo' } });
+      if (path.endsWith('/session')) return Response.json({ data: [], cursor: {} });
+      return Response.json([]);
+    },
     IS_REACT_ACT_ENVIRONMENT: true,
   };
   const previous = Object.keys(globals).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
@@ -48,6 +57,10 @@ beforeEach(async () => {
   const { I18nProvider } = await import('@/lib/i18n');
   const { SessionTabsStrip } = await import('./SessionTabsStrip');
   const { useSessionTabsStore } = await import('@/stores/useSessionTabsStore');
+  const { useSessionDisplayStore } = await import('@/stores/useSessionDisplayStore');
+  const { animatedActivityIndicators } = useSessionDisplayStore.getState();
+  restoreIndicators = () => useSessionDisplayStore.setState({ animatedActivityIndicators });
+  useSessionDisplayStore.setState({ animatedActivityIndicators: true });
   const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
   const { useGlobalBlockingRequestsStore } = await import('@/sync/global-blocking-requests');
   const { useSessionUIStore } = await import('@/sync/session-ui-store');
@@ -99,6 +112,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await setPending([]);
   await act(async () => root.unmount());
+  restoreIndicators();
   jest.useRealTimers();
   await dom.happyDOM.close();
   restoreGlobals();
@@ -116,37 +130,34 @@ for (const [name, pending, label] of [
   ['permission', { permissions: [permission] }, 'Permission required'],
   ['question', { forms: [form] }, 'Pending question'],
 ] as const) {
-  test(`a pending ${name} blinks only the tab's title and status mark until it clears`, async () => {
+  test(`a pending ${name} animates only its icon until it clears`, async () => {
     await renderStrip();
     await setPending([['waiting', pending]]);
     expect(dimmed('waiting')).toEqual([]);
 
     await second();
-    const [title, mark, ...rest] = dimmed('waiting');
-    expect(rest).toEqual([]);
-    expect(title?.textContent).toBe('Title waiting');
-    expect(title?.querySelector('button')).toBeNull();
-    expect(mark?.getAttribute('aria-label')).toBe(label);
-    expect(dimmed('other')).toEqual([]);
-
-    await second();
+    expect(tab('waiting').textContent).toContain('Title waiting');
     expect(dimmed('waiting')).toEqual([]);
-
-    await second();
-    expect(dimmed('waiting')).toHaveLength(2);
+    const mark = tab('waiting').querySelector(`[aria-label="${label}"]`);
+    expect(mark?.querySelector('[data-progress-glyph]')?.getAttribute('data-progress-glyph')).toBe(name);
+    expect(tab('other').querySelector('[data-progress-glyph]')).toBeNull();
+    Object.defineProperty(motion, 'matches', { value: true, configurable: true });
+    await act(async () => { motion.dispatchEvent(new dom.Event('change')); });
+    expect(mark?.querySelector('[data-progress-glyph]')).toBeNull();
+    expect(mark?.querySelector('use')?.getAttribute('href')).toBe(name === 'permission' ? '#oc-shield' : '#oc-question');
     await setPending([]);
-    expect(dimmed('waiting')).toEqual([]);
-    await second();
-    expect(dimmed('waiting')).toEqual([]);
+    expect(tab('waiting').querySelector(`[aria-label="${label}"]`)).toBeNull();
   });
 }
 
-test('the rename field on a waiting tab stays still while its status mark blinks', async () => {
+test('the active title stays still during and after renaming a waiting tab', async () => {
   await renderStrip(true);
   await setPending([['other', { permissions: [{ ...permission, sessionID: 'other' }] }]]);
   await second();
-  expect(dimmed('other').map((element) => element.getAttribute('aria-label'))).toEqual(['Permission required']);
+  expect(dimmed('other')).toEqual([]);
+  expect(tab('other').querySelector('[data-progress-glyph="permission"]')).not.toBeNull();
 
   await renderStrip(false);
-  expect(dimmed('other')).toHaveLength(2);
+  expect(dimmed('other')).toEqual([]);
+  expect(tab('other').querySelector('[data-progress-glyph="permission"]')).not.toBeNull();
 });

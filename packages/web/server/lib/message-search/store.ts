@@ -360,7 +360,7 @@ export const openMessageSearchStore = (connection: SqliteConnection) => {
       );
     },
 
-    searchSessions: ({ match, directories = [], role = null, lifecycle = 'all', before = null, limit, exclude = [], withTotals = false }: StoreSessionSearchOptions) => {
+    searchSessions: ({ match, directories = [], role = null, lifecycle = 'all', before = null, limit, exclude = [], withTotals = false }: StoreSessionSearchOptions) => connection.transaction(() => {
       const filters = [];
       const filterParams = [];
       if (directories.length > 0) {
@@ -374,15 +374,15 @@ export const openMessageSearchStore = (connection: SqliteConnection) => {
       if (lifecycle === 'active') filters.push('s.lifecycle_known = 1 AND s.archived_at IS NULL');
       if (lifecycle === 'archived') filters.push('s.lifecycle_known = 1 AND s.archived_at IS NOT NULL');
       const filterSql = filters.length > 0 ? ` AND ${filters.join(' AND ')}` : '';
-      const orderedMatches = `SELECT m.id AS rowId, m.message_id AS messageId, m.session_id AS sessionId, m.role, m.created_at AS createdAt, m.text, s.title AS sessionTitle, s.directory, s.archived_at AS archivedAt
+      const orderedMatches = `SELECT m.seq, m.session_id AS sessionId, m.created_at AS createdAt
         FROM messages AS m INDEXED BY messages_by_created
         JOIN sessions s ON s.id = m.session_id
         WHERE m.seq IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)${filterSql}
         ORDER BY m.created_at DESC, m.session_id DESC, m.id DESC`;
-      const pageHits = [];
+      const pageKeys = [];
       const representedSessions = new Set<SQLOutputValue>();
       for (const row of connection.iterate(orderedMatches, [match, ...filterParams])) {
-        if (row.sessionId === undefined) throw new TypeError('Missing sessionId column in search index');
+        if (row.sessionId === undefined || row.seq === undefined) throw new TypeError('Missing search index key');
         if (representedSessions.has(row.sessionId)) continue;
         representedSessions.add(row.sessionId);
         const isAfterCursor = before && (
@@ -390,12 +390,21 @@ export const openMessageSearchStore = (connection: SqliteConnection) => {
           || (row.createdAt === before.createdAt && sessionIdAtOrAfter(row.sessionId, before.sessionId))
         );
         if (isAfterCursor) continue;
-        pageHits.push({ row, sessionId: row.sessionId });
-        if (pageHits.length === limit) break;
+        pageKeys.push({ seq: row.seq, sessionId: row.sessionId });
+        if (pageKeys.length === limit) break;
       }
-      const pageIds = pageHits.map((hit) => hit.sessionId);
+      const pageIds = pageKeys.map((hit) => hit.sessionId);
+      const rowsBySeq = new Map<SQLOutputValue | undefined, Record<string, SQLOutputValue>>();
       const counts = new Map<SQLOutputValue | undefined, SQLOutputValue | undefined>();
       if (pageIds.length > 0) {
+        const representatives = connection.all(
+          `SELECT m.seq, m.id AS rowId, m.message_id AS messageId, m.session_id AS sessionId, m.role, m.created_at AS createdAt, m.text,
+                  s.title AS sessionTitle, s.directory, s.archived_at AS archivedAt
+           FROM messages m JOIN sessions s ON s.id = m.session_id
+           WHERE m.seq IN (${pageKeys.map(() => '?').join(', ')})`,
+          pageKeys.map((hit) => hit.seq),
+        );
+        for (const { seq, ...row } of representatives) rowsBySeq.set(seq, row);
         const messageFilters = [];
         const messageFilterParams = [];
         if (role) {
@@ -413,7 +422,11 @@ export const openMessageSearchStore = (connection: SqliteConnection) => {
         );
         for (const row of rows) counts.set(row.sessionId, row.matchCount);
       }
-      const hits = pageHits.map(({ row, sessionId }): typeof row & { sessionId: SQLOutputValue; matchCount: SQLOutputValue } => ({ ...row, sessionId, matchCount: counts.get(sessionId) ?? 0 }));
+      const hits = pageKeys.map(({ seq, sessionId }): Record<string, SQLOutputValue> & { sessionId: SQLOutputValue; matchCount: SQLOutputValue } => {
+        const row = rowsBySeq.get(seq);
+        if (!row) throw new Error('Missing message in search snapshot');
+        return { ...row, sessionId, matchCount: counts.get(sessionId) ?? 0 };
+      });
       let totals: SessionSearchTotals | null = null;
       if (withTotals) {
         const totalsFilters = ['messages_fts MATCH ?'];
@@ -461,7 +474,7 @@ export const openMessageSearchStore = (connection: SqliteConnection) => {
         }
       }
       return { hits, totals };
-    },
+    }),
 
     optimizeFts: () => {
       connection.run("INSERT INTO messages_fts(messages_fts) VALUES('optimize')");

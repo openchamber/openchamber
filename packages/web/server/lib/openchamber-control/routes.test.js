@@ -19,6 +19,28 @@ const createApp = (execute, answerPage = vi.fn()) => {
 };
 
 describe('OpenChamber control route', () => {
+  it('withholds squad attachments from a paired hub when file sharing is disabled', async () => {
+    const app = express();
+    const execute = vi.fn(async () => ({ base64: 'ZmlsZQ==' }));
+    registerOpenChamberControlRoutes(app, { controlService: { execute },
+      hubCallerOf: async req => req.headers.authorization ? { hub: 'hub', hubLabel: 'Laptop' } : null });
+    const body = { action: 'lead.poolDetails', input: { sessionId: 'lead', poolId: 'pool_1', key: 'build', artifactId: crypto.randomUUID() } };
+    const read = () => request(app).post('/api/openchamber/control').set('authorization', 'Bearer hub-token').send(body);
+    vi.stubEnv('OPENCHAMBER_ENTERPRISE_MODE', '1');
+    vi.stubEnv('OPENCHAMBER_ALLOW_REMOTE_MACHINES', '1');
+    try {
+      await read().expect(403);
+      expect(execute).not.toHaveBeenCalled();
+      await request(app).post('/api/openchamber/control').set('authorization', 'Bearer hub-token')
+        .send({ action: body.action, input: { sessionId: 'lead', poolId: 'pool_1' } }).expect(200);
+      await request(app).post('/api/openchamber/control').send(body).expect(200);
+      vi.stubEnv('OPENCHAMBER_ALLOW_REMOTE_MACHINE_FILES', '1');
+      await read().expect(200);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('lets the service read a paired hub\'s standing again from that hub\'s own request', async () => {
     const hubStandingOf = vi.fn(async (req) => (req.headers.authorization === 'Bearer hub-token' ? 'agents_off' : 'allowed'));
     let standing = null;

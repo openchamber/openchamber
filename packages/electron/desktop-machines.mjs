@@ -15,6 +15,15 @@ const storedHosts = (entries) => (Array.isArray(entries) ? entries : []).map((en
 
 const machinesDirectory = (settingsFilePath) => path.join(path.dirname(settingsFilePath), 'nodes');
 
+export const desktopHostChoices = (config, sshManager, localOrigin, remoteMachinesBlocked) => ({
+  ...config,
+  hosts: config.hosts.map((host) => sshManager.isForwardedApiUrl(host.apiUrl || host.url, host.id)
+    ? { ...host, sshForwarded: true }
+    : host),
+  localOrigin,
+  remoteMachinesBlocked,
+});
+
 export const createDesktopMachines = ({ settingsFilePath, sanitizeSshInstance, onWindowsChanged = () => {}, onMachinesRemoved = () => {}, log = console }) => {
   const directory = machinesDirectory(settingsFilePath);
   const windows = createDesktopWindows({ directory });
@@ -49,6 +58,15 @@ export const createDesktopMachines = ({ settingsFilePath, sanitizeSshInstance, o
 
   return {
     readHosts: () => storedHosts(read().hosts),
+    readWindowChoices: () => {
+      const { hosts, unpairedWindows = [] } = read();
+      return { hosts: storedHosts(hosts), unpairedWindows };
+    },
+    attachWindow: changed((entry) => {
+      const host = withIdentity(entry, buildStoredHostEntry(entry));
+      if (!host || (entry.relay && !host.relay)) throw new Error('Invalid desktop connection');
+      return windows.attachWindow(host);
+    }),
     writeHosts: changed((hosts) => windows.writeHosts(storedHosts(hosts))),
     importFromSettings,
     sshStore: {

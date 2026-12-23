@@ -32,6 +32,40 @@ describe('local diagnostic runtime', () => {
     }
   });
 
+  test('VS Code reports a failed policy pin without exporting the extension host path', async () => {
+    const originalWindow = globalThis.window;
+    const originalFetch = globalThis.fetch;
+    const originalResolver = getRuntimeUrlResolver();
+    try {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: { __VSCODE_CONFIG__: {}, location: new URL('http://localhost/') },
+      });
+      setRuntimeUrlResolver(createRuntimeUrlResolver({ apiBaseUrl: 'http://localhost' }));
+      const requested: string[] = [];
+      globalThis.fetch = async (input) => {
+        const { pathname } = new URL(input instanceof Request ? input.url : input.toString());
+        requested.push(pathname);
+        if (pathname === '/health') return Response.json({
+          openCodeRunning: false, isOpenCodeReady: false,
+          lastOpenCodeError: 'Failed to start OpenCode: The OpenCode CLI pinned by your administrator (opencodeBinary in the OpenChamber policy file) is missing or not executable: /private/user/opencode.',
+        });
+        return new Response(null, { status: 503 });
+      };
+      const log = await buildDiagnosticLog();
+      expect(log).toContain('Active runtime: VS Code extension host');
+      expect(log).toContain('Last OpenCode start error: policy-pinned CLI missing or not executable');
+      expect(log).toContain('OpenCode running=false, ready=false');
+      expect(log).not.toContain('/private/user');
+      expect(log).not.toContain('remote runtime');
+      expect(requested.some((path) => path.startsWith('/api/diagnostics/'))).toBe(false);
+    } finally {
+      globalThis.fetch = originalFetch;
+      setRuntimeUrlResolver(originalResolver);
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: originalWindow });
+    }
+  });
+
   test('exports the remote server health and probes without local events, paths or hosts', async () => {
     const originalWindow = globalThis.window;
     const originalResolver = getRuntimeUrlResolver();

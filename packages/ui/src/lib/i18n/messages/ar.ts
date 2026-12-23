@@ -1,3 +1,4 @@
+import { tourI18n } from './tour.i18n';
 import type { I18nKey } from './en';
 import { settingsDict } from './ar.settings';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
@@ -41,6 +42,7 @@ import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
+import { workStatusLayoutI18n } from './work-status-layout.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
@@ -71,6 +73,7 @@ import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
 import { overviewI18n } from './overview.i18n';
@@ -693,6 +696,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.activity.chatsEmpty': 'لا توجد محادثات بعد.',
   'sessions.sidebar.timeline.noSessionsYet': 'لا توجد جلسات بعد',
   'chat.chatInput.chooseProject': 'اختر مشروعًا',
+  'chat.chatInput.noProject': 'بدون مشروع',
   'sessions.sidebar.header.projectDisplay.label': 'إظهار المشاريع',
   'sessions.sidebar.header.projectDisplay.all': 'كل المشاريع',
   'sessions.sidebar.header.listGrouping.label': 'الجلسات',
@@ -1174,6 +1178,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.history.renderDiffAnyway': 'العرض على أي حال',
   'gitView.history.title': 'السجل',
   'gitView.history.refresh': 'تحديث',
+  'gitView.list.title': 'قائمة',
   'gitView.graph.title': 'الرسم البياني',
   'gitView.integrate.checking': 'جارٍ التحقق…',
   'gitView.integrate.cherryPickAbortedToast': 'أُلغي الانتقاء (cherry-pick)',
@@ -2946,6 +2951,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.modelControls.customPrompt': 'موجّه مخصص',
   'chat.modelControls.selectModel': 'اختيار نموذج',
   'chat.modelControls.thinking': 'التفكير',
+  'chat.modelControls.copyId': 'نسخ معرّف النموذج',
+  'chat.modelControls.idCopied': 'تم نسخ معرّف النموذج',
   'chat.modelControls.inheritedVariantTooltip': 'التفكير: {variant}، الافتراضي لهذا النموذج',
   'chat.modelControls.rememberedVariantTooltip': 'التفكير: {variant}، آخر مستوى استخدم مع هذا النموذج',
   'chat.modelControls.default': 'الافتراضي',
@@ -3724,14 +3731,11 @@ export const dict: Record<I18nKey, string> = {
   'chat.workStatus.subagent.needsPermission': 'يحتاج إلى إذن',
   'chat.workStatus.subagent.askedQuestion': 'طرح سؤالًا',
   'chat.workStatus.section.contextBreakdown': 'مصادر السياق',
-  'chat.workStatus.breakdown.skills': 'المهارات',
   'chat.workStatus.breakdown.pinnedNote': 'ملاحظة',
   'chat.workStatus.breakdown.unpin': 'إلغاء التثبيت من السياق',
   'chat.workStatus.breakdown.pinnedPlan': 'خطة',
-  'chat.workStatus.breakdown.memory': 'ذاكرة الوكيل',
   'chat.workStatus.breakdown.pinnedKnowledgeSingle': '{count} مثبّت',
   'chat.workStatus.breakdown.pinnedKnowledgePlural': '{count} مثبّتة',
-  'chat.workStatus.breakdown.mcp': 'خوادم MCP',
   'chat.workStatus.action.openChanges': 'فتح التغييرات',
   'chat.workStatus.action.openGit': 'فتح لوحة Git',
   'chat.workStatus.action.openPr': 'فتح طلب السحب',
@@ -3786,24 +3790,6 @@ export const dict: Record<I18nKey, string> = {
   'chat.workStatus.pinned.unpin': 'إلغاء تثبيت الرسالة',
   'chat.workStatus.pinned.reveal': 'الانتقال إلى الرسالة',
   'chat.workStatus.pinned.unpinFailed': 'تعذّر إلغاء تثبيت الرسالة',
-  'chat.workStatus.section.openDecisions': 'القرارات المفتوحة',
-  'chat.workStatus.openDecisions.untitledBlock': 'خيارات في رد',
-  'chat.workStatus.openDecisions.untitledPage': 'صفحة',
-  'chat.workStatus.openDecisions.locating': 'صفحة، جارٍ البحث…',
-  'chat.workStatus.openDecisions.hiddenByRevert': 'مخفية بسبب تراجع',
-  'chat.workStatus.openDecisions.notFound': 'غير موجودة في هذه الجلسة',
-  'chat.workStatus.openDecisions.scanning': 'جارٍ قراءة الرسائل…',
-  'chat.workStatus.openDecisions.rechecking': 'جارٍ التحقق مرة أخرى…',
-  'chat.workStatus.openDecisions.checking': 'لا يزال التحقق من بعض الردود جارياً',
-  'chat.workStatus.openDecisions.unknown': 'تعذّر التحقق من بعض الردود',
-  'chat.workStatus.openDecisions.error': 'تعذّرت قراءة الرسائل',
-  'chat.workStatus.openDecisions.retry': 'إعادة المحاولة',
-  'chat.workStatus.openDecisions.incomplete': 'الرسائل الأقدم لم تُفحص بعد',
-  'chat.workStatus.openDecisions.checkOlder': 'فحص الأقدم',
-  'chat.workStatus.openDecisions.pagesLoading': 'جارٍ تحميل الصفحات المفتوحة',
-  'chat.workStatus.openDecisions.pagesFailed': 'تعذّرت قراءة الصفحات المفتوحة',
-  'chat.workStatus.openDecisions.pagesUnavailable': 'الصفحات غير متاحة هنا',
-  'chat.workStatus.openDecisions.none': 'لا توجد قرارات مفتوحة',
   'chat.workStatus.action.openContext': 'فتح لوحة السياق',
   'chat.workStatus.section.linkedIssues': 'المرتبطة',
   'chat.workStatus.linkedIssues.openOnProvider': 'فتح {reference} على {provider}',
@@ -4115,6 +4101,7 @@ export const dict: Record<I18nKey, string> = {
   ...selectionApprovalI18n.ar,
   ...pendingSteerI18n.ar,
   ...linearIssuePickerI18n.ar,
+  ...tourI18n.ar,
   ...machineWorkI18n.ar,
   ...referencePickerI18n.ar,
   ...repositoryDiscussionsI18n.ar,
@@ -4155,6 +4142,7 @@ export const dict: Record<I18nKey, string> = {
   ...machineUsageI18n.ar,
   ...openCodeProxyI18n.ar,
   ...workStatusAccountsI18n.ar,
+  ...workStatusLayoutI18n.ar,
   ...compactionSettingsI18n.ar,
   ...usageAccountSourceI18n.ar,
   ...heapSnapshotI18n.ar,
@@ -4183,6 +4171,7 @@ export const dict: Record<I18nKey, string> = {
   ...worktreeArchiveI18n.ar,
   ...operatorChildrenI18n.ar,
   ...leadI18n.ar,
+  ...squadI18n.ar,
   ...syncedItemsI18n.ar,
   ...omniSearchI18n.ar,
   ...overviewI18n.ar,

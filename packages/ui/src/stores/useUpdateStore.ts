@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { z } from 'zod';
-import type { UpdateInfo, UpdateProgress } from '@/lib/desktop';
+import type { DesktopTransfer, UpdateInfo, UpdateProgress } from '@/lib/desktop';
 import type { IdleDesktopUpdate } from '@/lib/idle-desktop-update';
 import { getDeviceInfo } from '@/lib/device';
 import { useUIStore } from './useUIStore';
@@ -34,6 +34,7 @@ type UpdateState = {
   idleRemainingMs: number;
   info: UpdateInfo | null;
   progress: UpdateProgress | null;
+  transfer: DesktopTransfer | null;
   error: string | null;
   runtimeType: 'desktop' | 'web' | 'vscode' | 'mobile' | null;
   lastChecked: number | null;
@@ -48,6 +49,7 @@ interface UpdateStore extends UpdateState {
   cancelIdleInstall: () => Promise<void>;
   applyIdleUpdate: (status: IdleDesktopUpdate) => void;
   markDownloaded: (version: string) => void;
+  applyTransfer: (event: DesktopTransfer) => void;
   dismiss: () => void;
   reset: () => void;
 }
@@ -263,6 +265,7 @@ const initialState: UpdateState = {
   idleRemainingMs: 0,
   info: null,
   progress: null,
+  transfer: null,
   error: null,
   runtimeType: null,
   lastChecked: null,
@@ -283,6 +286,7 @@ export const useUpdateStore = create<UpdateStore>()((set, get) => ({
       let suggestedSec: number | null = null;
 
       if (runtime === 'desktop') {
+        const previousTransfer = get().transfer;
         const appVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : undefined;
         const [desktopResult, apiResult] = await Promise.allSettled([
           checkForDesktopUpdates(),
@@ -305,7 +309,11 @@ export const useUpdateStore = create<UpdateStore>()((set, get) => ({
         if (!desktopInfo.available || (offeredVersion && lastDownloadedDesktopVersion && lastDownloadedDesktopVersion !== offeredVersion)) {
           lastDownloadedDesktopVersion = null;
         }
+        const live = get().transfer;
+        const transfer = live !== previousTransfer && live?.version === offeredVersion ? live : desktopInfo.transfer;
+        const currentTransfer = desktopInfo.available && transfer?.version === offeredVersion ? transfer : null;
         const isDownloaded = desktopInfo.available && (
+          currentTransfer?.status === 'ready' ||
           desktopInfo.downloaded === true
           || (offeredVersion !== null && lastDownloadedDesktopVersion === offeredVersion)
           || (!versionChanged && get().downloaded)
@@ -317,6 +325,7 @@ export const useUpdateStore = create<UpdateStore>()((set, get) => ({
           lastChecked: Date.now(),
           nextCheckInSec: suggestedSec,
           downloaded: isDownloaded,
+          transfer: isDownloaded ? null : currentTransfer,
           ...(!desktopInfo.available || versionChanged
             ? { progress: null }
             : {}),
@@ -359,7 +368,7 @@ export const useUpdateStore = create<UpdateStore>()((set, get) => ({
       return;
     }
 
-    set({ downloading: true, error: null, progress: null });
+    set({ downloading: true, error: null, progress: null, transfer: null });
 
     try {
       const desktopInfo = await checkForDesktopUpdates();
@@ -372,7 +381,7 @@ export const useUpdateStore = create<UpdateStore>()((set, get) => ({
           ? {
             ...state.info,
             ...desktopInfo,
-            body: state.info.body || desktopInfo.body,
+            body: state.info.version === desktopInfo.version ? desktopInfo.body || state.info.body : desktopInfo.body,
             available: state.info.available,
           }
           : desktopInfo,
@@ -385,7 +394,7 @@ export const useUpdateStore = create<UpdateStore>()((set, get) => ({
         throw new Error('Desktop update only works on Local instance');
       }
       const stillOffered = get().available && get().info?.version === desktopInfo.version;
-      set({ downloading: false, downloaded: stillOffered, ...(stillOffered ? {} : { progress: null }) });
+      set({ downloading: false, downloaded: stillOffered, ...(stillOffered ? { transfer: null } : { progress: null }) });
     } catch (error) {
       set({
         downloading: false,
@@ -460,18 +469,29 @@ export const useUpdateStore = create<UpdateStore>()((set, get) => ({
     }
   },
 
+  applyTransfer: (event) => {
+    const state = get();
+    if (state.runtimeType !== 'desktop' || (!state.checking && (!state.available || state.info?.version !== event.version))) return;
+    if (event.status === 'ready') {
+      state.markDownloaded(event.version);
+      return;
+    }
+    if (state.downloaded && state.info?.version === event.version) return;
+    set({ transfer: event });
+  },
+
   markDownloaded: (version) => {
     lastDownloadedDesktopVersion = version;
     set((state) => (
       state.runtimeType === 'desktop' && state.available && state.info?.version === version
-        ? { downloaded: true, downloading: false, progress: null }
+        ? { downloaded: true, downloading: false, progress: null, transfer: null }
         : {}
     ));
   },
 
   dismiss: () => {
     lastDownloadedDesktopVersion = null;
-    set({ available: false, downloaded: false, installing: false, idlePhase: 'idle', idleReason: null, idleRemainingMs: 0, info: null });
+    set({ available: false, downloading: false, downloaded: false, transfer: null, progress: null, installing: false, idlePhase: 'idle', idleReason: null, idleRemainingMs: 0, info: null });
   },
 
   reset: () => {

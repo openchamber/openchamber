@@ -62,7 +62,7 @@ export function VoiceDestination({ conversation, sessionId, fallback = false, is
                 </button>
             )}
             {fallback && (
-                <button type="button" className="min-h-10 shrink-0 text-[var(--status-error-text)]" onClick={conversation.end}>
+                <button type="button" className="min-h-10 shrink-0 text-[var(--status-error-text)]" onClick={conversation.finish}>
                     {t('voice.chat.end')}
                 </button>
             )}

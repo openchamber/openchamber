@@ -6,7 +6,7 @@ type DesktopBridgeGlobal = {
   openExternal?: (url: string) => Promise<unknown>;
 };
 
-const parseUrlSafely = (value: string): URL | null => {
+export const parseUrlSafely = (value: string): URL | null => {
   try {
     return new URL(value);
   } catch {
@@ -75,15 +75,6 @@ export const isAppLinkUrl = (url: string): boolean => {
     return false;
   }
   return isAppLinkScheme(scheme, appLinkSchemeContext());
-};
-
-export const getExternalFaviconUrl = (url: string): string | null => {
-  const parsed = parseUrlSafely(url.trim());
-  if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
-    return null;
-  }
-
-  return `https://icons.duckduckgo.com/ip3/${parsed.hostname.toLowerCase()}.ico`;
 };
 
 const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '0.0.0.0', '::1']);

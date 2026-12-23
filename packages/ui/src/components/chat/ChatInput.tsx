@@ -101,7 +101,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const referencePickerState = useComposerReferencePickerState();
     const mobileShell = useComposerMobileShell({
         preferences, expansion, referencePickerState, editorState, mobilePanels, historySearchState,
-        dropState, largePasteState,
+        dropState, largePasteState, language,
     });
     const referenceDrafts = useComposerReferenceDrafts({ draftText, sessionScope });
     const queueState = useComposerQueueState({ sessionScope });
@@ -219,7 +219,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                 editorHandlers, paste, dictation, selection,
             })}
             {renderComposerDialogs({
-                referencePickerState, mobileShell, language, referencePicker, referenceDrafts,
+                referencePickerState, mobileShell, language, referencePicker, referenceDrafts, editorState,
                 sessionScope, reviewFlow, attachmentPreview, preferences, referenceActions, filePicker,
                 mobilePanels, i18n, draftTarget,
             })}

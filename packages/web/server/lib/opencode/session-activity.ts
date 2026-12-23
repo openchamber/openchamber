@@ -39,6 +39,7 @@ export interface SessionJob extends RunningSessionJob {
 export interface SubagentLink {
   parentID: string | null;
   title: string;
+  directory?: string | undefined;
 }
 
 export type SessionActivityProbe = ReturnType<typeof createSessionActivityProbe>;
@@ -54,7 +55,7 @@ const sessionLineageSchema = z.object({
   parentID: z.string().min(1).nullish(),
   metadata: z.unknown().optional(),
 });
-const subagentLinkSchema = z.object({ parentID: z.string().min(1).nullish(), title: z.string().nullish() });
+const subagentLinkSchema = z.object({ parentID: z.string().min(1).nullish(), title: z.string().nullish(), location: z.object({ directory: z.string() }).nullish() });
 const runningShellsSchema = z.array(z.object({
   status: z.string(),
   command: z.string(),
@@ -201,7 +202,7 @@ export const createSessionActivityProbe = ({ buildOpenCodeUrl, getOpenCodeAuthHe
     if (response?.status === 404) return undefined;
     if (!response?.ok) return null;
     const parsed = subagentLinkSchema.safeParse(unwrapOpenCodeResponse(await response.json().catch(() => null)));
-    return parsed.success ? { parentID: parsed.data.parentID ?? null, title: parsed.data.title ?? '' } : null;
+    return parsed.success ? { parentID: parsed.data.parentID ?? null, title: parsed.data.title ?? '', directory: parsed.data.location?.directory } : null;
   };
 
   const fetchAllRunningBackgroundJobs = async ({ includeSubagents = true } = {}): Promise<RunningSessionJob[] | null | undefined> => {

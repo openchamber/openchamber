@@ -162,7 +162,7 @@ export function useComposerDraftTarget({
 
     return {
         showDraftTargetSelectors, messageWaitsForSpace, showDesktopDraftPresentation,
-        draftPresentationClassName, draftHeading, draftProjectLabel, selectedDraftProject, draftProjects,
+        draftPresentationClassName, draftHeading, selectedDraftProject, draftProjects,
         selectedMachineId, machineOptions, handleDraftMachineChange,
         selectedDraftDirectory, selectedDraftBranchLabel, selectedDraftBranchIsKnown,
         selectedDraftDirectoryHasUncommittedChanges, projectRootBranchOption, worktreeBranchOptions,

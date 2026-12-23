@@ -21,14 +21,14 @@ const hasStatusLabel = (status: PrWatch['status']): status is keyof typeof STATU
 
 const NO_WATCHES: readonly PrWatch[] = [];
 
-const STOP_BUTTON_CLASS = 'shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground';
+const STOP_BUTTON_CLASS = 'typography-meta shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground';
 
 const WatchRow: React.FC<{ watch: PrWatch; urls: RepositoryUrlMatcher; onStop: (watch: PrWatch) => void }> = ({ watch, urls, onStop }) => {
   const { t } = useI18n();
   return (
     <div className="flex oc-composer-row min-w-0 items-center gap-2 ps-3 pe-1.5">
       <Icon name="git-pull-request" className="size-3.5 flex-shrink-0 text-muted-foreground" aria-hidden="true" />
-      <span className="min-w-0 flex-1 truncate text-sm text-foreground" title={watch.title || undefined}>
+      <span className="min-w-0 flex-1 truncate typography-meta text-foreground" title={watch.title || undefined}>
         {t(changeRequestCopy('chat.prWatch.title', changeRequestTermOfUrl(watch.url, urls)), { number: watch.number })}
         {hasStatusLabel(watch.status) ? <span className="text-muted-foreground"> · {t(STATUS_LABEL[watch.status])}</span> : null}
       </span>
@@ -88,7 +88,7 @@ export const PullRequestWatchStrip = memo(({ sessionId }: { sessionId: string | 
               onMouseDown={(event) => event.preventDefault()}
               aria-expanded={expanded}
               aria-controls={expanded ? listId : undefined}
-              className="min-w-0 flex-1 shrink justify-start gap-2 px-0 text-sm font-normal normal-case text-muted-foreground hover:!bg-transparent hover:text-foreground has-[>svg]:px-0"
+              className="min-w-0 flex-1 shrink justify-start gap-2 px-0 typography-meta font-normal normal-case text-muted-foreground hover:!bg-transparent hover:text-foreground has-[>svg]:px-0"
             >
               <Icon name="git-pull-request" className="size-3.5 shrink-0" aria-hidden="true" />
               <span className="min-w-0 flex-1 truncate text-start">

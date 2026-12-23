@@ -1,5 +1,5 @@
 import { planZoneFit } from '@/lib/workspace/zoneFit';
-import { canZoneExpand, CONTEXT_ZONE_DEFAULT_WIDTH, CONTEXT_ZONES, getZoneView, isZoneShown, resolveZoneActiveTab } from '@/lib/workspace/zones';
+import { canZoneExpand, CONTEXT_ZONE_DEFAULT_WIDTH, getZoneView, isZoneShown, resolveZoneActiveTab } from '@/lib/workspace/zones';
 import { useUIStore } from '@/stores/useUIStore';
 
 type Side = 'left' | 'right';
@@ -34,8 +34,7 @@ export const watchZoneFit = ({ directoryKey, folded, readRowWidth }: ZoneFitWatc
   };
   const anyZoneExpanded = (state: UIState): boolean => {
     const panel = state.contextPanelByDirectory[directoryKey];
-    if (!panel) return false;
-    return CONTEXT_ZONES.some((zone) => getZoneView(panel, zone).expanded && canZoneExpand(panel, state, zone));
+    return Boolean(state.expandedContextZone && canZoneExpand(panel, state, state.expandedContextZone));
   };
 
   let displaced: { side: Side; by: Side; tabId: string } | null = null;

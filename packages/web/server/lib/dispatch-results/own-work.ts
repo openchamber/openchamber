@@ -1,6 +1,6 @@
 import { isRunningJob } from '../opencode/session-activity.js';
 import type { SessionActivityProbe, SessionJob, SubagentLink } from '../opencode/session-activity.js';
-import type { WorkItem } from './bound-wait.js';
+import type { ShellState, WorkItem } from './bound-wait.js';
 
 export interface OwnWorkSources {
   extensionWaits: { load: () => Promise<void>; snapshot: () => { waits: { waitId: string; sessionID: string; source: string; title?: string | undefined }[] } };
@@ -20,6 +20,7 @@ interface OwnWorkOptions {
   jobs: Pick<SessionActivityProbe, 'fetchBackgroundJobs' | 'fetchSubagentLink'>;
   sources: (() => OwnWorkSources) | undefined;
   dispatched: (sessionId: string, active: ReadonlySet<string>) => string[];
+  readShell: (shellId: string, directory: string) => Promise<ShellState | null>;
 }
 
 const COMMAND_SHOWN = 120;
@@ -29,7 +30,14 @@ const jobItems = (sessionId: string, running: readonly SessionJob[]): WorkItem[]
   .filter((job) => job.sessionID === sessionId && job.kind !== 'subagent')
   .map((job) => ({ kind: job.kind === 'shell' ? 'shell' : 'job', id: job.id, label: job.command ?? job.title ?? job.kind }));
 
-export const createOwnWork = ({ jobs, sources, dispatched }: OwnWorkOptions) => {
+const isLiveNestedSubagent = (job: SessionJob, unfinished: readonly SessionJob[], active: ReadonlySet<string>, seen: ReadonlySet<string> = new Set()): boolean => {
+  const child = job.childSessionID;
+  if (!child || active.has(child)) return true;
+  if (seen.has(child)) return false;
+  return unfinished.some((own) => own.sessionID === child && (own.kind !== 'subagent' || isLiveNestedSubagent(own, unfinished, active, new Set([...seen, child]))));
+};
+
+export const createOwnWork = ({ jobs, sources, dispatched, readShell }: OwnWorkOptions) => {
   const links = new Map<string, SubagentLink>();
 
   const workingSubagents = async (sessionId: string, listed: readonly SessionJob[], busy: ReadonlySet<string>) => {
@@ -63,6 +71,14 @@ export const createOwnWork = ({ jobs, sources, dispatched }: OwnWorkOptions) => 
     return unknown ? null : { items: [...items.values()], busyIds };
   };
 
+  const isLostSubagentShell = async (job: SessionJob, sessionId: string) => {
+    if (job.kind !== 'shell' || job.sessionID === sessionId) return false;
+    const known = links.get(job.sessionID) ?? await jobs.fetchSubagentLink(job.sessionID);
+    if (!known?.directory) return false;
+    links.set(job.sessionID, known);
+    return await readShell(job.id, known.directory) === 'gone';
+  };
+
   const readSources = async (sessionId: string, related: readonly string[]) => {
     if (!sources) return { running: [], items: [], waitsOnAnswer: false };
     const { extensionWaits, prWatch, workflows, waitsOnAnswer } = sources();
@@ -88,7 +104,10 @@ export const createOwnWork = ({ jobs, sources, dispatched }: OwnWorkOptions) => 
     const listed = await jobs.fetchBackgroundJobs(sessionId);
     if (!listed) return null;
     const now = Date.now();
-    const background = listed.filter((job) => isRunningJob(job, now));
+    const unfinished = listed.filter((job) => isRunningJob(job, now));
+    const lost = await Promise.all(unfinished.map((job) => isLostSubagentShell(job, sessionId)));
+    const kept = unfinished.filter((_job, index) => !lost[index]);
+    const background = kept.filter((job) => job.kind !== 'subagent' || job.sessionID === sessionId || isLiveNestedSubagent(job, kept, active));
     const children = dispatched(sessionId, active);
     const subagents = await workingSubagents(sessionId, listed, new Set([...active, ...background.map((job) => job.sessionID)]));
     if (!subagents) return null;

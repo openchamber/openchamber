@@ -16,6 +16,7 @@
     "resolveJsonModule": true,
     "types": ["node"],
     "paths": {
+      "@clack/core": ["../../node_modules/.bun/node_modules/@clack/core/dist/index.d.mts"],
       "chai": ["../../node_modules/.bun/node_modules/@types/chai/index.d.ts"]
     }
   },

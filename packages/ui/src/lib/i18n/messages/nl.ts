@@ -1,3 +1,4 @@
+import { tourI18n } from './tour.i18n';
 import type { LocaleDictionary } from './en';
 import { settingsDict } from './nl.settings';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
@@ -41,6 +42,7 @@ import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
+import { workStatusLayoutI18n } from './work-status-layout.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
@@ -71,6 +73,7 @@ import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
 import { overviewI18n } from './overview.i18n';
@@ -243,6 +246,7 @@ export const dict: LocaleDictionary = {
   ...selectionApprovalI18n.nl,
   ...pendingSteerI18n.nl,
   ...linearIssuePickerI18n.nl,
+  ...tourI18n.nl,
   ...machineWorkI18n.nl,
   ...referencePickerI18n.nl,
   ...repositoryDiscussionsI18n.nl,
@@ -283,6 +287,7 @@ export const dict: LocaleDictionary = {
   ...machineUsageI18n.nl,
   ...openCodeProxyI18n.nl,
   ...workStatusAccountsI18n.nl,
+  ...workStatusLayoutI18n.nl,
   ...compactionSettingsI18n.nl,
   ...usageAccountSourceI18n.nl,
   ...heapSnapshotI18n.nl,
@@ -311,6 +316,7 @@ export const dict: LocaleDictionary = {
   ...worktreeArchiveI18n.nl,
   ...operatorChildrenI18n.nl,
   ...leadI18n.nl,
+  ...squadI18n.nl,
   ...syncedItemsI18n.nl,
   ...omniSearchI18n.nl,
   ...overviewI18n.nl,
@@ -811,6 +817,7 @@ export const dict: LocaleDictionary = {
   'sessions.sidebar.activity.chatsEmpty': 'Nog geen gesprekken.',
   'sessions.sidebar.timeline.noSessionsYet': 'Nog geen sessies',
   'chat.chatInput.chooseProject': 'Kies project',
+  'chat.chatInput.noProject': 'Geen project',
   'sessions.sidebar.header.projectDisplay.label': 'Projecten tonen',
   'sessions.sidebar.header.projectDisplay.all': 'Alle projecten',
   'sessions.sidebar.header.listGrouping.label': 'Sessies',
@@ -1288,6 +1295,7 @@ export const dict: LocaleDictionary = {
   'gitView.history.renderDiffAnyway': 'Toch weergeven',
   'gitView.history.title': 'Geschiedenis',
   'gitView.history.refresh': 'Vernieuwen',
+  'gitView.list.title': 'Lijst',
   'gitView.graph.title': 'Grafiek',
   'gitView.integrate.checking': 'Controleren…',
   'gitView.integrate.cherryPickAbortedToast': 'Cherry-pick afgebroken',
@@ -3087,6 +3095,8 @@ export const dict: LocaleDictionary = {
   'chat.modelControls.customPrompt': 'Aangepaste prompt',
   'chat.modelControls.selectModel': 'Model kiezen',
   'chat.modelControls.thinking': 'Denken',
+  'chat.modelControls.copyId': 'Model-ID kopiëren',
+  'chat.modelControls.idCopied': 'Model-ID gekopieerd',
   'chat.modelControls.inheritedVariantTooltip': 'Denken: {variant}, standaard voor dit model',
   'chat.modelControls.rememberedVariantTooltip': 'Denken: {variant}, laatst gebruikt met dit model',
   'chat.modelControls.default': 'Standaard',
@@ -3862,14 +3872,11 @@ export const dict: LocaleDictionary = {
   'chat.workStatus.subagent.needsPermission': 'heeft toestemming nodig',
   'chat.workStatus.subagent.askedQuestion': 'heeft een vraag gesteld',
   'chat.workStatus.section.contextBreakdown': 'Contextbronnen',
-  'chat.workStatus.breakdown.skills': 'Skills',
   'chat.workStatus.breakdown.pinnedNote': 'notitie',
   'chat.workStatus.breakdown.unpin': 'Uit context halen',
   'chat.workStatus.breakdown.pinnedPlan': 'plan',
-  'chat.workStatus.breakdown.memory': 'Agentgeheugen',
   'chat.workStatus.breakdown.pinnedKnowledgeSingle': '{count} vastgezet',
   'chat.workStatus.breakdown.pinnedKnowledgePlural': '{count} vastgezet',
-  'chat.workStatus.breakdown.mcp': 'MCP-servers',
   'chat.workStatus.action.openChanges': 'Wijzigingen openen',
   'chat.workStatus.action.openGit': 'Git-paneel openen',
   'chat.workStatus.action.openPr': 'Pull request openen',
@@ -3924,24 +3931,6 @@ export const dict: LocaleDictionary = {
   'chat.workStatus.pinned.unpin': 'Vastzetting opheffen',
   'chat.workStatus.pinned.reveal': 'Naar het bericht',
   'chat.workStatus.pinned.unpinFailed': 'Kan de vastzetting niet opheffen',
-  'chat.workStatus.section.openDecisions': 'Openstaande beslissingen',
-  'chat.workStatus.openDecisions.untitledBlock': 'Keuzes in een antwoord',
-  'chat.workStatus.openDecisions.untitledPage': 'Pagina',
-  'chat.workStatus.openDecisions.locating': 'Pagina, wordt gezocht…',
-  'chat.workStatus.openDecisions.hiddenByRevert': 'Verborgen door een terugdraaiing',
-  'chat.workStatus.openDecisions.notFound': 'Niet gevonden in deze sessie',
-  'chat.workStatus.openDecisions.scanning': 'Berichten worden gelezen…',
-  'chat.workStatus.openDecisions.rechecking': 'Opnieuw controleren…',
-  'chat.workStatus.openDecisions.checking': 'Sommige antwoorden worden nog gecontroleerd',
-  'chat.workStatus.openDecisions.unknown': 'Sommige antwoorden konden niet worden gecontroleerd',
-  'chat.workStatus.openDecisions.error': 'De berichten konden niet worden gelezen',
-  'chat.workStatus.openDecisions.retry': 'Opnieuw proberen',
-  'chat.workStatus.openDecisions.incomplete': 'Oudere berichten nog niet gecontroleerd',
-  'chat.workStatus.openDecisions.checkOlder': 'Oudere controleren',
-  'chat.workStatus.openDecisions.pagesLoading': 'Openstaande pagina’s worden geladen',
-  'chat.workStatus.openDecisions.pagesFailed': 'De openstaande pagina’s konden niet worden gelezen',
-  'chat.workStatus.openDecisions.pagesUnavailable': 'Pagina’s zijn hier niet beschikbaar',
-  'chat.workStatus.openDecisions.none': 'Geen openstaande beslissingen',
   'chat.workStatus.action.openContext': 'Contextpaneel openen',
   'chat.workStatus.section.linkedIssues': 'Gekoppeld',
   'chat.workStatus.linkedIssues.openOnProvider': '{reference} openen op {provider}',

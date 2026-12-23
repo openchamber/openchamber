@@ -1261,7 +1261,7 @@ const mountMobileChangesOpen = async ({ isGitRepo, discoveryFailed = false }: { 
       root.render(<SyncProvider sdk={SYNC_SDK} directory="/repo"><I18nProvider><RuntimeAPIContext.Provider value={apis}>
         <DedicatedMobileAppProvider actions={{
           openChanges: () => {}, openFiles: () => { filesOpened += 1; },
-          openSourceBoard: () => {}, openPlan: () => {}, openReceivedPage: () => {},
+          openSourceBoard: () => {}, openPlan: () => {}, openSharedPage: () => {},
         }}>
           <MobileChangesPane rootDirectory="/repo"
             repository={{ rootIsGitRepo: isGitRepo, gitDirectory: isGitRepo ? '/repo' : null, nestedRepos: isGitRepo || discoveryFailed ? null : [], nestedRepoSelection: null,

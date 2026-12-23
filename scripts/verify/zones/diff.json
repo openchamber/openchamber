@@ -402,6 +402,7 @@
             {"do": "see", "on": "diff.flatRowReview", "path": "src/api/client.ts", "label": "Unmark as reviewed"},
             {"do": "settings", "values": {"gitChangesViewMode": "tree"}},
             {"do": "reload"},
+            {"do": "click", "on": "diff.expandPanel"},
             {"do": "see", "on": "diff.treeRow", "path": "src/api"},
             {"do": "see", "on": "diff.treeRow", "path": "src/api/client.ts"},
             {"do": "gone", "on": "diff.flatRow", "path": "src/api/client.ts"}

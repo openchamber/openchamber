@@ -568,7 +568,7 @@ function prepareOpenCodeServer() {
 
 function buildElectronApp() {
   prepareOpenCodeServer();
-  run('bun', ['run', 'electron:build'], { env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' } });
+  run('bun', ['run', 'electron:build'], { env: isMac ? {} : { CSC_IDENTITY_AUTO_DISCOVERY: 'false' } });
   const distDir = path.join(repoRoot, 'packages/electron/dist');
   if (!existsSync(distDir) || !isMac) return;
   const artifact = latestFileByExtensions(distDir, ['.dmg', '-mac.zip']);
@@ -631,7 +631,7 @@ async function confirmServerReplacement(options) {
 async function installElectronApp(options) {
   if (!isMac) throw new Error('install-electron-app replaces /Applications/OpenChamber.app and runs on macOS only.');
   prepareOpenCodeServer();
-  run('bun', ['run', 'electron:build', '--', '--dir'], { env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' } });
+  run('bun', ['run', 'electron:build', '--', '--dir']);
   const distDir = path.join(repoRoot, 'packages/electron/dist');
   const built = readdirSync(distDir)
     .filter((name) => name.startsWith('mac'))

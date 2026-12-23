@@ -11,10 +11,11 @@ import { findSessionLinks, parseSessionLink, sessionLinkKey, type SessionLinkTar
 import { useUIStore } from '@/stores/useUIStore';
 import { findAttachmentCitationRanges } from '../../../attachmentCitations';
 import { resolveKnownName } from '../../../composer/language/prefixTokens';
-import { findWebLinks } from '../../../composer/referenceLinks';
+import { isVSCodeRuntime } from '@/lib/desktop';
+import type { ContextPartPayload } from '@/lib/messages/contextParts';
 import { joinChipPunctuation } from '../../../message/parts/attachmentCitationChips';
 import { markPlainTextLineDirections } from '../../../message/parts/plainTextLineDirection';
-import type { ReferenceLinkChips } from '../../../message/parts/referenceLinkChips';
+import { inlineReferenceRanges, type ReferenceLinkChips } from '../../../message/parts/referenceLinkChips';
 import type { SessionMentionChips } from '../../../message/parts/sessionMentionChips';
 import { SKILL_TOKEN_PATTERN } from '../../../message/parts/userTextPartContent';
 import type { AgentMentionInfo } from '../../../message/types';
@@ -159,7 +160,7 @@ export function plainUserText(
         nodes = splitStrings(nodes, (run) => splitChips(run, findSessionLinks(run, origins), ({ target }) => sessionChip(target, sessions)));
     }
     if (references.size) {
-        nodes = splitStrings(nodes, (run) => splitChips(run, findWebLinks(run), ({ link }) => referenceChip(link, references, context)));
+        nodes = splitStrings(nodes, (run) => splitChips(run, inlineReferenceRanges(run), ({ link }) => referenceChip(link, references, context)));
     }
     nodes = splitStrings(nodes, (run) => attachmentCitationNodes(run, filenames, context.user?.themeVariant ?? 'dark', isOpenable));
     return markPlainTextLineDirections(joinChipPunctuation(nodes, isChip, (chip, trailing) => {
@@ -174,9 +175,21 @@ function sessionChip(target: SessionLinkTarget, sessions: SessionMentionChips) {
     return chip && chipButton(chip.label, chip.title, chip.icon, () => void openSessionLink(target.sessionId, target.messageId));
 }
 
+export function pageChip(page: Extract<ContextPartPayload, { kind: 'shared-page' }>, context: NativeContext) {
+    const title = page.title || context.i18n.t('chat.sharedPage.chip.label', { host: page.host });
+    const button = chipButton(title, title, 'pages', () => {
+        if (page.receivedId) context.user?.openReceivedPage(page.receivedId, title);
+    });
+    button.dataset.component = 'received-page-pill';
+    button.disabled = !page.receivedId || isVSCodeRuntime();
+    button.lastElementChild?.setAttribute('dir', 'auto');
+    return button;
+}
+
 function referenceChip(href: string, references: ReferenceLinkChips, context: NativeContext) {
     const reference = references.get(href);
     if (!reference) return;
+    if ('page' in reference) return pageChip(reference.page, context);
     const { chip, url } = reference;
     return chipButton(chip.label, chip.title, chip.icon, (event) => {
         event.preventDefault();

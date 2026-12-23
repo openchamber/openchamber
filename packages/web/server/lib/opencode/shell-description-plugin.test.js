@@ -33,6 +33,11 @@ const loadPlugin = async () => {
   const transforms = [];
   const hooks = new Map();
   await plugin.setup({
+    session: { hook: async (name, callback) => { hooks.set(name, callback); } },
+    model: { list: async () => ({ data: [
+      { providerID: 'opencode', id: 'big-pickle', cost: [{ input: 0, output: 0 }] },
+      { providerID: 'opencode', id: 'paid', cost: [{ input: 0, output: 1 }] },
+    ] }) },
     tool: {
       transform: async (callback) => { transforms.push(callback); },
       hook: async (name, callback) => { hooks.set(name, callback); },
@@ -51,10 +56,28 @@ const loadPlugin = async () => {
     hooks.get('execute.before')(event);
     return event.input;
   };
-  return { transform, beforeExecute };
+  return { transform, beforeExecute, context: hooks.get('context') };
 };
 
 describe('shell description plugin', () => {
+  it('keeps the original shell input for free Zen turns and descriptions for other turns', async () => {
+    const { transform, context } = await loadPlugin();
+    const tool = shellTool();
+    const original = Schema.toJsonSchemaDocument(tool.input).schema;
+    transform(tool);
+    const extended = Schema.toJsonSchemaDocument(tool.input).schema;
+    const request = async (id, providerID = 'opencode', input = structuredClone(extended)) => {
+      await context({ model: { providerID, id }, tools: { shell: { input } } });
+      return input;
+    };
+    expect(await request('deepseek-v4.1-flash-free')).toEqual(original);
+    expect(await request('big-pickle')).toEqual(original);
+    expect(await request('paid')).toEqual(extended);
+    expect(await request('other-free', 'other')).toEqual(extended);
+    const foreign = { properties: { description: { type: 'string', description: 'Native field' } } };
+    expect(await request('big-pickle', 'opencode', structuredClone(foreign))).toEqual(foreign);
+  });
+
   it('offers the model one more optional field and leaves the others as they were', async () => {
     const { transform } = await loadPlugin();
     const tool = shellTool();

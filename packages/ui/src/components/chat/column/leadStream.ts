@@ -1,11 +1,10 @@
 import type { Part } from '@/lib/opencode/model';
-import { renderedPage } from '@/lib/opencode/tools';
 import { scriptCards } from '@/lib/opencode/script-cards';
-import { mayHaveReplyBlock } from '@/lib/leadConversation';
+import { isLeadChatCard, mayHaveReplyBlock } from '@/lib/leadConversation';
 import { isPartAppend } from '@/sync/part-appends';
 
-const page = (part: Part) => part.type === 'tool' && part.state.status !== 'pending'
-    && (renderedPage(part.tool, part.state) !== null || scriptCards(part).some((card) => card.tool === 'openchamber_render'));
+const hasCard = (part: Part) => part.type === 'tool' && part.state.status !== 'pending'
+    && (isLeadChatCard(part) || scriptCards(part).some(isLeadChatCard));
 const closingLine = /^ {0,3}(?:`{3,}|~{3,})[ \t]*$/;
 
 function changedBlock(before: Part, after: Part) {
@@ -32,7 +31,7 @@ export function compareLeadStream(id: string, background: boolean) {
             const left = before[i];
             const right = after[i];
             if (left === right) continue;
-            if ((left && page(left)) || (right && page(right))) return false;
+            if ((left && hasCard(left)) || (right && hasCard(right))) return false;
             if (!background) continue;
             if (!left || !right) {
                 if (mayHaveReplyBlock(left ?? right)) return false;

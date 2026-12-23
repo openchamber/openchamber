@@ -3,16 +3,32 @@ import { createMessageId } from '../dispatch-results/message.js';
 import type { DispatchOutboxStore } from '../node-self/outbox.js';
 import type { WorkflowAgentResults } from '../nodes/result-delivery.js';
 import type { MachineAgentPort } from '../workflows/machine-agents.js';
-import { knowledgeInput } from './contracts.js';
-import { knowledgePage } from './knowledge.js';
+import type { SyntheticMessage } from '../workflows/contracts.js';
+import type { JsonValue } from '../shared/json-values.js';
+import { areRemoteMachineFilesBlocked } from '../enterprise-mode.js';
+import { OpenChamberControlError } from '../openchamber-control/error.js';
+import { knowledgeInput, workerReport } from './contracts.js';
+import { captureArtifacts, capturedArtifacts, discardStagedArtifacts } from './artifacts.js';
 import type { createPoolRuntime } from './runtime.js';
 
-const request = z.object({
-  kind: z.literal('pool-knowledge'), fence: z.string().min(1), directory: z.string().min(1), input: knowledgeInput,
-});
+const actionName = z.enum(['squad.knowledge', 'squad.message', 'squad.messages', 'squad.status', 'squad.result', 'report.send']);
+const address = z.object({ fence: z.string().min(1), directory: z.string().min(1) });
+const request = z.discriminatedUnion('kind', [
+  address.extend({ kind: z.literal('pool-knowledge'), input: knowledgeInput }),
+  address.extend({ kind: z.literal('pool-request'), action: actionName, input: z.json(), captured: capturedArtifacts.optional(), reportId: z.string().max(512).optional() }),
+]);
 export const reply = z.object({
-  id: z.string(), directory: z.string(), page: knowledgePage.nullable(),
+  id: z.string(), directory: z.string(), page: z.json(), error: z.string().optional(),
+  chunk: z.object({ index: z.number().int().nonnegative(), last: z.boolean(), text: z.string().max(120000) }).optional(),
 });
+export const workerNotice = address.extend({
+  runId: z.string(), agentKey: z.string(), sessionId: z.string(),
+  id: z.string().regex(/^msg_[a-zA-Z0-9]{8,64}$/), kind: z.enum(['message', 'knowledge']), text: z.string().max(64000),
+});
+export function noticeBody({ id, text, kind, runId }: z.infer<typeof workerNotice>): SyntheticMessage {
+  return { id, text, description: 'Squad', metadata: { source: 'openchamber-pool', poolId: runId, kind },
+    delivery: 'steer', resume: kind === 'message' };
+}
 export interface Route {
   runId: string;
   agentKey: string;
@@ -21,9 +37,10 @@ export interface Route {
   requestId?: string | undefined;
 }
 
-export function createPoolMailbox() {
+export function createPoolMailbox(post: (session: string, message: SyntheticMessage) => Promise<void>, enabled: () => Promise<boolean>) {
   const claims = new Map<string, { route: Route; outbox: () => DispatchOutboxStore | null }>();
-  const pending = new Map<string, { hub: string; session: string; resolve: (page: z.infer<typeof reply>['page']) => void }>();
+  type Reply = z.infer<typeof reply>;
+  const pending = new Map<string, { hub: string; session: string; chunks: string[]; resolve: (page: Reply | null) => void }>();
 
   function bind(session: string, route: Route, outbox: () => DispatchOutboxStore | null) {
     const entry = { route, outbox };
@@ -34,36 +51,63 @@ export function createPoolMailbox() {
       for (const wait of pending.values()) if (wait.session === session) wait.resolve(null);
     };
   }
-  async function exchange(session: string, poolId: string, input: z.infer<typeof knowledgeInput>) {
+  async function notice(hub: string, input: z.infer<typeof workerNotice>) {
+    if (!await enabled()) throw new OpenChamberControlError('Squad control is off', 403);
+    const route = claims.get(input.sessionId)?.route;
+    if (!route || route.hub !== hub || route.runId !== input.runId || route.agentKey !== input.agentKey ||
+      route.directory !== input.directory || route.requestId !== input.fence) throw new OpenChamberControlError('No current claim for this squad', 403);
+    try {
+      await post(input.sessionId, noticeBody(input));
+    } catch (error) {
+      if (!z.object({ status: z.literal(409) }).safeParse(error).success) throw error;
+    }
+  }
+  async function exchange(session: string, poolId: string, input: JsonValue, action: string, poolFence?: string, reportId?: string) {
     const claim = claims.get(session);
-    if (!claim || claim.route.runId !== poolId) throw new Error('No current claim for this pool');
+    if (!claim || claim.route.runId !== poolId) throw new Error('No current claim for this squad');
     const { hub, runId, agentKey, requestId, directory } = claim.route;
     const store = claim.outbox();
     if (!store) throw new Error('The machine outbox is unavailable');
-    const outcome = request.parse({ kind: 'pool-knowledge', fence: requestId, directory, input: input ?? {} });
+    if (!requestId || poolFence !== requestId) throw new Error('No current claim for this squad');
+    const report = action === 'report.send' ? workerReport.parse(input) : undefined;
+    if (report?.artifacts?.length && areRemoteMachineFilesBlocked()) throw new Error('The administrator turned off sending files between machines');
+    const captured = report?.artifacts?.length ? captureArtifacts(requestId, report.artifacts) : undefined;
+    const outcome = request.parse(action === 'squad.knowledge'
+      ? { kind: 'pool-knowledge', fence: requestId, directory, input }
+      : { kind: 'pool-request', fence: requestId, directory, action, input, captured, reportId });
     const id = createMessageId(Date.now());
-    const response = new Promise<z.infer<typeof reply>['page']>(resolve => pending.set(id, { hub, session, resolve }));
+    const response = new Promise<Reply | null>(resolve => pending.set(id, { hub, session, chunks: [], resolve }));
     const timeout = setTimeout(() => pending.get(id)?.resolve(null), 45000);
     try {
       await store.write({
         id, hub, sessionId: session, recipient: { kind: 'workflow-agent', runId, agentKey },
         metadata: { source: 'openchamber-session', sessionID: session, state: 'completed', outcome },
-        text: '', description: 'Pool knowledge', wake: false, at: new Date().toISOString(), acked: false,
+        text: '', description: 'Squad request', wake: false, at: new Date().toISOString(), acked: false,
       });
-      const page = await response;
-      if (!page || claims.get(session) !== claim) throw new Error('No current pool answer from the hub. Check the claim and connection.');
-      return page;
+      const result = await response;
+      if (result?.error) throw new Error(result.error);
+      if (!result?.page || claims.get(session) !== claim) throw new Error('No current squad answer from the hub. Check the claim and connection.');
+      if (report?.artifacts?.length && z.object({ accepted: z.literal(true) }).safeParse(result.page).success) {
+        discardStagedArtifacts(requestId, report.artifacts);
+      }
+      return result.page;
     } finally {
       clearTimeout(timeout);
       pending.delete(id);
-      await store.ack(hub, [id]).catch(() => undefined);
+      if (action !== 'report.send' && action !== 'squad.message') await store.ack(hub, [id]).catch(() => undefined);
     }
   }
   function answer(hub: string, input: z.infer<typeof reply>) {
     const wait = pending.get(input.id);
-    if (wait?.hub === hub) wait.resolve(input.page);
+    if (wait?.hub !== hub) return;
+    if (!input.chunk) return wait.resolve(input);
+    const { index, text, last } = input.chunk;
+    if (index === 0) wait.chunks = [];
+    if (index !== wait.chunks.length || index >= 256) return wait.resolve(null);
+    wait.chunks.push(text);
+    if (last) wait.resolve({ ...input, page: z.json().parse(JSON.parse(wait.chunks.join(''))) });
   }
-  return { bind, exchange, answer, active: (session: string) => claims.has(session) };
+  return { bind, exchange, answer, notice, active: (session: string) => claims.has(session) };
 }
 
 export function receivePoolKnowledge(
@@ -78,15 +122,28 @@ export function receivePoolKnowledge(
     const port = machines();
     if (!port || !node.agents) return 'skipped';
     const { input, fence, directory } = data.data;
-    let page = null;
+    const action = data.data.kind === 'pool-request' ? data.data.action : 'squad.knowledge';
+    const captured = data.data.kind === 'pool-request' ? data.data.captured : undefined;
+    let page: z.infer<typeof reply>['page'] = null;
+    let error: string | undefined;
     if (await enabled()) {
       try {
-        page = pools.knowledge(entry.sessionId, recipient.runId, input, { nodeId: node.id, key: recipient.agentKey, fence });
-      } catch {
-        page = null;
+        if (captured && areRemoteMachineFilesBlocked()) throw new Error('The administrator turned off sending files between machines');
+        const reportId = data.data.kind === 'pool-request' ? data.data.reportId : undefined;
+        const result = await pools.workerAction(entry.sessionId, recipient.runId, action, input, { nodeId: node.id, key: recipient.agentKey, fence, captured, reportId });
+        page = z.json().parse(JSON.parse(JSON.stringify(result)));
+      } catch (cause) {
+        if (cause instanceof Error && !(cause instanceof OpenChamberControlError && cause.statusCode === 403)) error = cause.message;
       }
     }
-    await port.call(node.id, { action: 'workflow-agent.pool-reply', input: { directory, id: entry.id, page } });
+    const send = (input: z.infer<typeof reply>) => port.call(node.id, { action: 'workflow-agent.pool-reply', input });
+    const body = JSON.stringify(page);
+    const base = { directory, id: entry.id, page: null };
+    if (body.length <= 120000 || action === 'squad.knowledge') await send({ ...base, page, error });
+    else if (body.length > 256 * 120000) await send({ ...base, error: 'Squad response too large. Request fewer tasks.' });
+    else for (let offset = 0; offset < body.length; offset += 120000) {
+      await send({ ...base, chunk: { index: offset / 120000, text: body.slice(offset, offset + 120000), last: offset + 120000 >= body.length } });
+    }
     return 'delivered';
   };
 }

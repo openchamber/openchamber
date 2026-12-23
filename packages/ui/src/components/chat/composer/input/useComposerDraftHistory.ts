@@ -21,6 +21,8 @@ import { createInputHistoryIdentity, selectInputHistoryEntries, useInputHistoryS
 import { buildInputHistoryNavigatorIdentity } from '../../inputHistory';
 import { useComposerHistoryValues } from './useComposerHistoryValues';
 import { useTranscriptHistory } from '@/sync/sync-context';
+import { readLinkedReferences, useLinkedReferenceDrafts } from '../linkedReferenceDrafts';
+import { withComposerReferences } from '../composerReferences';
 
 type Dependencies = {
     dictationState: Pick<ReturnType<typeof useComposerDictationState>, 'dictationOriginRef'>;
@@ -140,6 +142,12 @@ export function useComposerDraftHistory({
         const identity = promptHistorySearchIdentityRef.current;
         const text = withMissingCitations(value.text, value.attachments).replace(/\r\n?/g, '\n');
         recalled.current = { text, attachments: value.attachments };
+        if (value.pages?.length && !isBtwActive) {
+            const references = withComposerReferences(readLinkedReferences(chatDraftIdentity), value.pages.map((page) => ({
+                ...page, kind: 'shared-page', shareKey: page.receivedId, opened: false, contextText: '',
+            })));
+            useLinkedReferenceDrafts.getState().set(references, chatDraftIdentity);
+        }
         setMessage(text);
         useInputStore.getState().setAttachedFiles([...value.attachments], chatDraftIdentity);
         scheduleHistoryFocusFrame(() => {
@@ -150,7 +158,7 @@ export function useComposerDraftHistory({
             editor.focus();
             editor.setSelection(position, position);
         });
-    }, [chatDraftIdentity, scheduleHistoryFocusFrame, setMessage, composerRef, composerText]);
+    }, [chatDraftIdentity, isBtwActive, scheduleHistoryFocusFrame, setMessage, composerRef, composerText]);
 
     React.useEffect(() => {
         currentChatDraftIdentityRef.current = chatDraftIdentity;

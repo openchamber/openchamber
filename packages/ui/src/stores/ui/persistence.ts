@@ -315,8 +315,8 @@ const uiStorePersistOptions = {
   },
   partialize: (state) => ({
     theme: state.theme,
-    isSidebarOpen: state.isSidebarOpen,
-    sidebarFoldedForExpandedZone: state.sidebarFoldedForExpandedZone,
+    isSidebarOpen: state.isSidebarOpen || state.sidebarFoldedForExpandedZone,
+    sidebarFoldedForExpandedZone: false,
     sidebarWidth: state.sidebarWidth,
     contextPanelByDirectory: withoutForeignComparisons(state.contextPanelByDirectory),
     contextRailOrder: state.contextRailOrder,
@@ -349,6 +349,7 @@ const uiStorePersistOptions = {
     settingsRemoteInstancesSelectedId: state.settingsRemoteInstancesSelectedId,
     isSessionCreateDialogOpen: state.isSessionCreateDialogOpen,
     showReasoningTraces: state.showReasoningTraces,
+    leadModelApprovalEnabled: state.leadModelApprovalEnabled,
     sessionRecapEnabled: state.sessionRecapEnabled,
     sessionSuggestionEnabled: state.sessionSuggestionEnabled,
     sessionWorkEnabled: state.sessionWorkEnabled,

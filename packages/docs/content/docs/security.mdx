@@ -202,6 +202,10 @@ To check it worked, open Settings → Providers: an Enterprise mode notice with 
 
 ### What changes
 
+- Squad reports can include attachments from a remote worker only when both machines allow `remoteMachineFiles`. Local workers can still attach files.
+
+- Chat links and web fetches use local icons. OpenChamber skips Google favicon requests, even for public sites.
+
 - "Work looks done" and "Waiting on you" notifications require an administrator-pinned classification provider.
 
 - The outbound proxy setting is unavailable. The server uses the proxy from its launch environment.

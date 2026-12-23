@@ -7,8 +7,9 @@ import { compactHistoryPart, historyPartImageBytes } from "@/lib/opencode/histor
 export type CachedTranscriptRecord = { info: Message; parts: Part[] }
 
 const DATABASE = "openchamber-transcripts"
-const DATABASE_VERSION = 1
+const DATABASE_VERSION = 2
 const STORE = "transcripts"
+const RECENCY = "recency"
 const SAVED_AT_INDEX = "savedAt"
 const TRANSCRIPT_CACHE_SCHEMA = 1
 const TRANSCRIPT_CACHE_MAX_RECORDS = 30
@@ -32,11 +33,33 @@ const openDatabase = (): Promise<IDBDatabase | null> => {
       resolve(null)
       return
     }
-    request.onupgradeneeded = () => {
-      request.result.createObjectStore(STORE, { keyPath: "key" }).createIndex(SAVED_AT_INDEX, "savedAt")
+    request.onupgradeneeded = (event) => {
+      const recency = request.result.createObjectStore(RECENCY, { keyPath: "key" })
+      recency.createIndex(SAVED_AT_INDEX, "savedAt")
+      if (event.oldVersion === 0) {
+        request.result.createObjectStore(STORE, { keyPath: "key" })
+        return
+      }
+      const store = request.transaction!.objectStore(STORE)
+      const keys = store.index(SAVED_AT_INDEX).openKeyCursor()
+      keys.onsuccess = () => {
+        const cursor = keys.result
+        if (!cursor) return store.deleteIndex(SAVED_AT_INDEX)
+        recency.put({ key: cursor.primaryKey, savedAt: cursor.key })
+        cursor.continue()
+      }
     }
-    request.onsuccess = () => resolve(request.result)
-    request.onerror = () => resolve(null)
+    request.onsuccess = () => {
+      const database = request.result
+      database.onversionchange = () => database.close()
+      database.onclose = () => { databasePromise = null }
+      databasePromise = Promise.resolve(database)
+      resolve(database)
+    }
+    request.onerror = () => {
+      databasePromise = null
+      resolve(null)
+    }
     request.onblocked = () => resolve(null)
   })
   return databasePromise
@@ -86,8 +109,9 @@ const belongsTo = (stored: StoredRecord, runtimeKey: string, sessionID: string):
     info.sessionID === sessionID && parts.every((part) => part.sessionID === sessionID && part.messageID === info.id)
   ))
 
-const deleteKey = (database: IDBDatabase, key: string): void => {
-  void requestResult(database.transaction(STORE, "readwrite").objectStore(STORE).delete(key)).catch(() => undefined)
+const deleteKey = (transaction: IDBTransaction, key: IDBValidKey): void => {
+  transaction.objectStore(STORE).delete(key)
+  transaction.objectStore(RECENCY).delete(key)
 }
 
 export const readCachedTranscript = async (runtimeKey: string, sessionID: string): Promise<CachedTranscriptRecord[] | null> => {
@@ -99,7 +123,7 @@ export const readCachedTranscript = async (runtimeKey: string, sessionID: string
     if (raw === undefined) return null
     const parsed = storedRecordSchema.safeParse(raw)
     if (!parsed.success || !belongsTo(parsed.data, runtimeKey, sessionID) || !startsAtPrompt(parsed.data.records.map(({ info }) => info))) {
-      deleteKey(database, key)
+      void forgetCachedTranscript(runtimeKey, sessionID)
       return null
     }
     return parsed.data.records.map(({ info, parts }) => ({
@@ -113,12 +137,15 @@ export const readCachedTranscript = async (runtimeKey: string, sessionID: string
 
 let writeChain: Promise<void> = Promise.resolve()
 
-const pruneTranscripts = (database: IDBDatabase): Promise<void> => new Promise((resolve, reject) => {
-  const transaction = database.transaction(STORE, "readwrite")
+const mutate = (database: IDBDatabase, operation: (transaction: IDBTransaction) => void): Promise<void> => new Promise((resolve, reject) => {
+  const transaction = database.transaction([STORE, RECENCY], "readwrite")
   transaction.oncomplete = () => resolve()
-  transaction.onerror = () => reject(transaction.error ?? new Error("Transcript cache prune failed."))
-  transaction.onabort = () => reject(transaction.error ?? new Error("Transcript cache prune aborted."))
-  const store = transaction.objectStore(STORE)
+  transaction.onabort = () => reject(transaction.error ?? new Error("Transcript cache write aborted."))
+  operation(transaction)
+})
+
+const pruneTranscripts = (transaction: IDBTransaction): void => {
+  const store = transaction.objectStore(RECENCY)
   const countRequest = store.count()
   countRequest.onsuccess = () => {
     let excess = countRequest.result - TRANSCRIPT_CACHE_MAX_RECORDS
@@ -127,12 +154,12 @@ const pruneTranscripts = (database: IDBDatabase): Promise<void> => new Promise((
     cursorRequest.onsuccess = () => {
       const cursor = cursorRequest.result
       if (!cursor || excess <= 0) return
-      store.delete(cursor.primaryKey)
+      deleteKey(transaction, cursor.primaryKey)
       excess -= 1
       cursor.continue()
     }
   }
-})
+}
 
 const enqueue = (operation: (database: IDBDatabase) => Promise<void>): Promise<void> => {
   writeChain = writeChain.then(async () => {
@@ -142,15 +169,38 @@ const enqueue = (operation: (database: IDBDatabase) => Promise<void>): Promise<v
   return writeChain
 }
 
-export const writeCachedTranscript = (runtimeKey: string, sessionID: string, records: readonly CachedTranscriptRecord[]): Promise<void> =>
-  enqueue(async (database) => {
-    const record = { key: recordKey(runtimeKey, sessionID), schema: TRANSCRIPT_CACHE_SCHEMA, runtimeKey, sessionID, savedAt: Date.now(), records }
-    await requestResult(database.transaction(STORE, "readwrite").objectStore(STORE).put(record))
-    await pruneTranscripts(database)
-  })
+export const writeCachedTranscript = (
+  runtimeKey: string,
+  sessionID: string,
+  records: readonly CachedTranscriptRecord[],
+  previous?: string,
+): Promise<string | undefined> => {
+  let committed: string | undefined
+  return enqueue(async (database) => {
+    const key = recordKey(runtimeKey, sessionID)
+    const revision = previous ?? crypto.getRandomValues(new Uint32Array(4)).join(".")
+    await mutate(database, (transaction) => {
+      const recency = transaction.objectStore(RECENCY)
+      const savedAt = Date.now()
+      const save = (unchanged: boolean) => {
+        if (!unchanged) {
+          transaction.objectStore(STORE).put({ key, schema: TRANSCRIPT_CACHE_SCHEMA, runtimeKey, sessionID, savedAt, records })
+        }
+        recency.put({ key, savedAt, revision })
+        if (!unchanged) pruneTranscripts(transaction)
+      }
+      if (!previous) return save(false)
+      const request = recency.get(key)
+      request.onsuccess = () => save(request.result?.revision === previous)
+    })
+    committed = revision
+  }).then(() => committed)
+}
 
 export const forgetCachedTranscript = (runtimeKey: string, sessionID: string): Promise<void> =>
-  enqueue((database) => requestResult(database.transaction(STORE, "readwrite").objectStore(STORE).delete(recordKey(runtimeKey, sessionID))).then(() => undefined))
+  enqueue(async (database) => {
+    await mutate(database, (transaction) => deleteKey(transaction, recordKey(runtimeKey, sessionID)))
+  })
 
 const cachedObjects = new WeakSet<object>()
 

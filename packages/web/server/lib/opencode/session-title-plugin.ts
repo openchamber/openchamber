@@ -15,7 +15,19 @@ const TITLE_SYSTEM_PROMPT = [
 const SHORT_MESSAGE_LENGTH = 20;
 const MAX_ATTACHED_CONTEXT_LENGTH = 2000;
 
-export const SESSION_TITLE_PLUGIN_HELPERS = `const TITLE_SYSTEM_PROMPT = ${JSON.stringify(TITLE_SYSTEM_PROMPT)}
+export const FREE_ZEN_MODEL_HELPER = `/** Free Zen models do not all end in -free (big-pickle). */
+const isFreeZenModel = async (ctx, model) => {
+  if (model?.providerID !== "opencode") return false
+  const catalog = await ctx.model.list().then((result) => result?.data, () => undefined)
+  const info = Array.isArray(catalog) && catalog.find((entry) => entry.providerID === model.providerID && entry.id === model.id)
+  // No price to go by (a failed read, or a model the list leaves out): the -free suffix still marks a free model.
+  if (!info?.cost?.length) return model.id.endsWith("-free")
+  return info.cost.every((tier) => tier.input === 0 && tier.output === 0)
+}
+`;
+
+export const SESSION_TITLE_PLUGIN_HELPERS = `${FREE_ZEN_MODEL_HELPER}
+const TITLE_SYSTEM_PROMPT = ${JSON.stringify(TITLE_SYSTEM_PROMPT)}
 const SHORT_MESSAGE_LENGTH = ${SHORT_MESSAGE_LENGTH}
 const MAX_ATTACHED_CONTEXT_LENGTH = ${MAX_ATTACHED_CONTEXT_LENGTH}
 
@@ -33,15 +45,6 @@ const attachedContextOfShortFirstMessage = (messages) => {
     .slice(0, MAX_ATTACHED_CONTEXT_LENGTH)
 }
 
-/** Whether OpenCode's catalog prices this Zen model at zero. Free Zen models do not all end in -free (big-pickle). */
-const isFreeZenModel = async (ctx, model) => {
-  if (model?.providerID !== "opencode") return false
-  const catalog = await ctx.model.list().then((result) => result?.data, () => undefined)
-  const info = Array.isArray(catalog) && catalog.find((entry) => entry.providerID === model.providerID && entry.id === model.id)
-  // No price to go by (a failed read, or a model the list leaves out): the -free suffix still marks a free model.
-  if (!info?.cost?.length) return model.id.endsWith("-free")
-  return info.cost.every((tier) => tier.input === 0 && tier.output === 0)
-}
 `;
 
 export const createSessionTitleSetupCode = ({ isActiveExpr = 'true' }: { isActiveExpr?: string } = {}) => `    let originalTitleSystem

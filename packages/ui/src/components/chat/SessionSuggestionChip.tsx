@@ -55,7 +55,7 @@ export const SessionSuggestionChip: React.FC<SessionSuggestionChipProps> = React
               onClick={() => onApply(suggestion)}
               onMouseDown={(event) => event.preventDefault()}
               aria-label={t('chat.suggestion.applyAria')}
-              className="min-w-0 flex-1 shrink justify-start px-0 text-sm font-normal normal-case text-muted-foreground hover:!bg-transparent hover:text-foreground has-[>svg]:px-0"
+              className="min-w-0 flex-1 shrink justify-start px-0 typography-meta font-normal normal-case text-muted-foreground hover:!bg-transparent hover:text-foreground has-[>svg]:px-0"
             >
               <Icon name="pencil-ai-2" className="size-3.5 shrink-0 opacity-70 transition-opacity group-hover:opacity-100" />
               <span className="truncate">{suggestion}</span>

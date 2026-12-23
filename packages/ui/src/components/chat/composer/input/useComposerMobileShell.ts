@@ -6,9 +6,11 @@ import type { useComposerExpansion } from './useComposerExpansion';
 import type { useComposerEditorState } from './useComposerEditorState';
 import type { useComposerDropState } from './useComposerDropState';
 import type { useComposerLargePasteState } from './useComposerLargePasteState';
+import type { useComposerLanguage } from './useComposerLanguage';
 import { useMobileComposerShell } from '../../composer/state/useMobileComposerShell';
 
 type Dependencies = {
+    language: Pick<ReturnType<typeof useComposerLanguage>, 'openSharedPageKey'>;
     preferences: Pick<ReturnType<typeof useComposerPreferences>, 'isMobile' | 'hasHardwareKeyboard' | 'isTabletLayout' | 'roomyForOnePanel'>;
     expansion: Pick<ReturnType<typeof useComposerExpansion>, 'setExpandedInput'>;
     referencePickerState: Pick<ReturnType<typeof useComposerReferencePickerState>, 'referencePicker'>;
@@ -20,7 +22,7 @@ type Dependencies = {
 };
 
 export function useComposerMobileShell({
-    preferences, expansion, referencePickerState, editorState, mobilePanels, historySearchState, dropState, largePasteState,
+    preferences, expansion, referencePickerState, editorState, mobilePanels, historySearchState, dropState, largePasteState, language,
 }: Dependencies) {
     const { largeTextPasteOffer } = largePasteState;
     const { isMobile, hasHardwareKeyboard, isTabletLayout, roomyForOnePanel } = preferences;
@@ -45,7 +47,7 @@ export function useComposerMobileShell({
             referencePickerOpen: referencePicker !== null,
             promptHistorySearchOpen: promptHistorySearch !== null || historyFocusPending,
             isDragging,
-            choicePending: largeTextPasteOffer !== null,
+            choicePending: largeTextPasteOffer !== null || language.openSharedPageKey !== null,
         },
     });
 

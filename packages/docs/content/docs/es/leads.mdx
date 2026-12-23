@@ -38,10 +38,10 @@ En **Chat** puedes cambiar el plan sobre la marcha. Aclara si el nuevo encargo s
 
 Pulsa **Abrir la vista general** encima de la conversación. El número indica cuántas preguntas esperan respuesta.
 
-- **Todas las líneas de trabajo** muestra el conjunto. Elige una línea para ver cambios, resultados y decisiones. En **Agentes** puedes abrir cada sesión. La pestaña **Subagentes** abarca las sesiones de todo el equipo.
+- **Tareas activas** muestra las tareas en curso y **Tareas completadas** las terminadas. Elige una tarea para ver cambios, resultados y decisiones. En **Agentes** puedes abrir cada sesión. La pestaña **Subagentes** abarca las sesiones de todo el equipo. Vuelve a **Resumen** para ver el resto.
 - Amplía el panel y abre **Brief** en la barra lateral para consultar objetivos, reglas, permisos y responsables. En el móvil, pídeselo al lead en el chat. Dile allí qué cambiar.
 
-Las cifras al pie corresponden a la línea elegida o al conjunto. Si tres agentes trabajan una hora a la vez, cuenta como una hora. Si una máquina no responde, puede faltar el estado de sus agentes.
+Las cifras al pie corresponden a la tarea elegida o al conjunto. Si tres agentes trabajan una hora a la vez, cuenta como una hora. Si una máquina no responde, puede faltar el estado de sus agentes.
 
 ### Responder preguntas
 
@@ -51,16 +51,16 @@ En **Sugerencias**, **Aceptar** le dice al lead que siga adelante con una sugere
 
 ### Cuándo aparece el resumen
 
-Con la vista general abierta, OpenChamber puede generar un **Resumen** a partir de nuevos informes, resultados y decisiones. Elige **Configuración → Sesiones → Modelo pequeño** o configura un modelo para títulos en OpenCode. Sin ellos podrás leer las líneas de trabajo y los informes, pero no se usará el modelo del chat como sustituto.
+Con la vista general abierta, OpenChamber puede generar un **Resumen** a partir de nuevos informes, resultados y decisiones. Elige **Configuración → Sesiones → Modelo pequeño** o configura un modelo para títulos en OpenCode. Sin ellos podrás leer las tareas y los informes, pero no se usará el modelo del chat como sustituto.
 
-Generarlo consume tokens y requiere novedades y fuentes completas. Pasan al menos 15 minutos entre intentos. Si falla, se conserva el último resumen. Mira la hora y abre la línea de trabajo para ver resultados más recientes.
+Generarlo consume tokens y requiere novedades y fuentes completas. Pasan al menos 15 minutos entre intentos. Si falla, se conserva el último resumen. Mira la hora y abre la tarea para ver resultados más recientes.
 
 ## Cómo repartir el trabajo
 
 - **Encargo directo**: «Corrige el tiempo de espera del inicio de sesión y enséñame la prueba». La sesión informa por su cuenta. El lead sigue trabajando mientras espera la comprobación.
 - **Watch**: «Agrupa los informes cada diez minutos y avisa enseguida de fallos y decisiones». Se incluye el último resultado. Si solo quieres intervenciones, los cierres normales quedan en Actividad sin despertar al lead. Indica cuándo revisarlos.
 - **Wait**: «Avísame cuando la compilación esté lista para probar». Un script comprueba la condición sin llamar al modelo cada vez. Despierta al lead una sola vez al cumplirse, si falla o si vence el plazo.
-- **Grupo de tareas (Pool)**: Pide expresamente un equipo estable, por ejemplo tres agentes, uno de ellos revisor. Acuerda funciones y modelos. Los agentes toman tareas al completarse las dependencias. La vista general muestra la cola y los bloqueos.
+- **Cuadrilla (Squad)**: Pide expresamente un grupo estable, por ejemplo tres agentes, uno de ellos revisor. Acuerda funciones y modelos. Los agentes toman tareas al completarse las dependencias. La vista general muestra la cola y los bloqueos.
 - **[Workflows](/es/workflows/)**: «Revisa cada paquete por separado y compara los resultados». Para muchas tareas similares, acuerda el plan y los modelos de cada fase. **Configuración → General → Herramientas de OpenChamber → Iniciar ejecuciones sin mi aprobación → Para leads** solo evita el clic de confirmación.
 
 ## Revisar la estrategia
@@ -89,7 +89,7 @@ Por eso, cuando un lead lleva inactivo más tiempo del que su proveedor mantiene
 
 Una sesión que mantienes activa nunca se acorta así. Los leads que están trabajando o archivados y las conversaciones cortas no se tocan.
 
-Desactiva **Acortar leads en reposo** en **Configuración → General → Herramientas de OpenChamber** para todos los leads. OpenCode seguirá acortando las conversaciones cuando se llene la ventana de contexto.
+Desactiva **Acortar leads en reposo** en **Configuración → Chat → Asistencia → Leads** para todos los leads. OpenCode seguirá acortando las conversaciones cuando se llene la ventana de contexto.
 
 ## Dónde funcionan los leads
 

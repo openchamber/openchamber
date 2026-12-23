@@ -1342,8 +1342,10 @@ copy.
    enable file or directory searches containing spaces. Only typing and pasting open a picker: text the app sets
    through the editor's `value` prop (a restored draft, a git conflict prompt)
    arrives with `ComposerChange.fromValueProp` and closes any open picker.
-- `tokenize.ts` — one pass producing every highlight range. Adding a construct
-   to the language means adding it here, once.
+- `tokenize.ts` produces highlight ranges and passes the same mentions, skills
+  and snippets to the chip builder for that edit. A token at the typing boundary
+  keeps its highlight while its chip waits. Attachment chips scan separately
+  because they also include pending and missing files.
 
 ### Why completion follows selection and not chip rendering
 
@@ -1933,6 +1935,18 @@ command can leave the queue untouched and delivery can take only part of it.
   that selection. The pick holds no slot, so two drafts sent at once can both
   land on a machine's last slot (known residual); agent-started Auto sessions
   reserve theirs on the machine.
+- In a project draft, the project name in the heading opens the picker.
+  The branch trigger sits below the heading. `input/ComposerDraftTitle.tsx`
+  keeps both controls with the composer and portals them into the same
+  column's `DraftWelcome` on compact surfaces. In Chats, the project picker
+  reads "No project" in the branch position. Keep the triggers above the
+  input when the heading is unavailable.
+  The desktop draft centers the editor between equal grid tracks. The upper
+  track reserves two heading lines for narrow columns, and the lower one
+  fades project starters in and out. Centering the whole stack would move
+  the editor on every switch between Chats and a project.
+  When a mobile browser pins the form outside normal flow, the welcome
+  area ends at the top of the form so the branch stays reachable.
 - `ui/DraftTargetSelectors.tsx` owns the controlled project/worktree picker
   state and registers its application shortcuts locally. The desktop project
   picker is a searchable popup: it ranks the current projects with
@@ -1941,7 +1955,7 @@ command can leave the queue untouched and delivery can take only part of it.
   through the existing project-change flow only on explicit activation.
   Filtering changes the result area beyond the anchored input without moving
   the search field. When less than 240px is left under the trigger and more
-  is above it, as in Mini Chat where the picker sits near the window's bottom,
+  is above it,
   the popup opens upward with the search field at its bottom, next to the
   trigger, and the results above it. The side is chosen once per open
   (`usePopupSideOnOpen`, `components/ui/popup-side.ts`) and never flips while
@@ -2195,7 +2209,10 @@ its submodules' links already read through it.
   a draft no longer on screen (a picker that finished reading after a session
   switch). Picking an item again with its link already there writes nothing.
   A click on the chip opens the item in the Tracker; an extension's item goes
-  back to its extension, a shared page opens its card.
+  back to its extension. A shared page opens its preview when ready and
+  shows its PIN or current status at the chip otherwise. An attached page's
+  exact link sets the chip boundary in the editor, preview, queue and send.
+  A question typed against the chip belongs to the prompt even without a space.
 - The sent message draws the same chips where the links stand
   (`message/parts/referenceLinkChips.tsx`, from the message's context parts;
   in Markdown mode through `MarkdownLink`, by the link's `href`). A link names
@@ -2231,8 +2248,8 @@ pasted link drew in place: two looks and two ways to remove the same item. A
 pasted link is part of the sentence ("compare this with that"), and the
 maintainer chose that one form for everything attached from outside: an item
 is its link's chip where the caret was, and the text decides what goes. A
-shared page is a chip like the rest; its PIN and status live in the card the
-chip opens, so it needs no row of its own above the input.
+shared page is a chip like the rest. Its PIN popover anchors to that chip,
+so it needs no row of its own above the input.
 
 ### Why the files are a pool the text cites
 
@@ -2330,9 +2347,9 @@ Invariants:
   large-paste check, the offer, attach-as-file (`pasted-context-N.txt` holds the
   Markdown), inline, inline-double-paste and the image-plus-text attach. Only the
   URL-over-selection link wrap reads `text/plain`.
-- The text that becomes `pasted-context-N.txt` goes through `withoutShareLinkKeys`
-  before the file is made, on every attach path. The draft keeps the key until the
-  share-link chip intake has read it.
+- `withoutShareLinkKeys` removes share keys and labelled PINs before text enters
+  the editor, including its undo history, or becomes `pasted-context-N.txt`.
+  Only inline intake uses the original invitation to register the page.
 - A rich paste in the ordinary path runs `markFileMentionPasteSuppression()`,
   `pastedSessionIds.expect()` and the reference-link read first, as a native paste
   does, then `preventDefault()` and one `insertText(markdown, { paste: true })`.

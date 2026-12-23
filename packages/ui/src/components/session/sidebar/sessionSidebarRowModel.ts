@@ -10,7 +10,7 @@ import type { RowPlace, SessionGroup, SessionNode, WorktreePin } from './types';
 import { computerHeadingRow, headedMachineOf, type SessionSidebarBlock, type SessionSidebarProjectGroup } from './sessionSidebarBlocks';
 import type { ProjectSection } from './projects/sessionProjectRender';
 import { collectUnfiledRoots, compareNodes, orderRootNodes, splitSessionWorktrees } from './sessionRowWorktrees';
-import { isPinnedWorktreePlacement, projectTimelineSessionFolders, registerSessionRowWorks } from './sessionRowFolders';
+import { isPinnedWorktreePlacement, worktreeForSection, projectTimelineSessionFolders, registerSessionRowWorks } from './sessionRowFolders';
 import { buildGroupRenderDescriptors } from './projects/sessionProjectRender';
 import { normalizeFolderRoots, selectFolderIdsForProjection, selectFolderRootNodes, type BlockingBadgeSessionScope } from './sessions/sessionNodeItemUtils';
 import { getAuthoritativeSessionFolderOwnerKey, getGroupFolderOwnerKey, getSessionFolderIdentityKey, getSessionFolderScopes, isArchivedFolderScope, resolveSessionFolderOwnerKey } from './sessions/sessionFolderIdentity';
@@ -287,7 +287,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     ...(args.chatGroup?.sessions ?? []),
     ...(args.archivedChatGroup?.sessions ?? []),
   ];
-  const worktreePinByRootId = args.sessionRows && !search ? registerSessionRowWorks(args.authoritativeSections, selectionWorks) : undefined;
+  const worktreePinByRootId = search ? undefined : registerSessionRowWorks(args.authoritativeSections, selectionWorks, args.sessionRows === true);
   const authorityStack = [...authoritativeRoots];
   while (authorityStack.length > 0) {
     const node = authorityStack.pop();
@@ -503,7 +503,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     hideHeader = hideHeader || sessionGroup;
     const rowKeyBase = `${placement.keyPrefix}${groupKey}`;
     const { nodes: worktreeNodes, worktreeByRootId } = collectUnfiledRoots(sessionWorktrees, args.foldersMap);
-    const sourceNodes = orderRootNodes([...group.sessions, ...worktreeNodes].filter((node) => !isMovedToZone(node.session.id)), pinned, args.sessionOrderIndex, worktreePinByRootId);
+    const sourceNodes = orderRootNodes([...(group.listedSessions ?? group.sessions), ...worktreeNodes].filter((node) => !isMovedToZone(node.session.id)), pinned, args.sessionOrderIndex, worktreePinByRootId);
     const indexed = indexNodes(sourceNodes);
     const selectionPoolOffset = selectionDescendantIds.length;
     selectionDescendantIds.push(...indexed.preorderIds);
@@ -521,7 +521,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
       const nodeId = nodeIdOfLocation(sessionById.get(sessionId)?.directory);
       return nodeId ? { branchLabel: null, machineName: args.machineNodes?.get(nodeId)?.name || null, place: 'machine' } : detailedMeta ?? null;
     };
-    const insideWork = isGroupWork(group) && !sessionGroup;
+    const insideWork = isGroupWork(group) && !sessionGroup && (!group.worktree || Boolean(group.space));
     const empty = sourceNodes.length === 0
       && groupDrafts.length === 0
       && groupLoaded
@@ -875,7 +875,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
         push({ kind: 'draft', key: keyFor(`${containerKey}:draft:${entry.draft.id}`), estimateSize: detailed ? TIMELINE_SESSION_ESTIMATE : SESSION_ESTIMATE, draft: entry.draft, depth: 0, projectId: entry.projectId, mixed: true, detailed });
         continue;
       }
-      appendGroup(entry.group, entry.groupKey, entry.projectId, false, undefined, {
+      appendGroup(worktreeForSection(entry.group, zoneScopeKey, runIndex.runKeyBySessionId), entry.groupKey, entry.projectId, false, undefined, {
         keyPrefix: `${containerKey}:`, depth: 0, mixed: true, zoneScopeKey,
       });
     }
@@ -886,7 +886,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     if (!more && !fewer) return;
     const hiddenNodes = hidden.flatMap((entry) => (
       entry.kind === 'session' ? [entry.item.node]
-        : entry.kind === 'group' ? entry.group.sessions.filter((node) => !isMovedToZone(node.session.id))
+        : entry.kind === 'group' ? (worktreeForSection(entry.group, zoneScopeKey, runIndex.runKeyBySessionId).listedSessions ?? entry.group.sessions).filter((node) => !isMovedToZone(node.session.id))
           : []
     ));
     if (zoneScopeKey && hiddenNodes.length > 0) {

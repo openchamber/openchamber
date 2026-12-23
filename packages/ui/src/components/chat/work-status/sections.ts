@@ -12,7 +12,6 @@ export const WORK_STATUS_SECTION_IDS = [
   'tasks',
   'workflows',
   'mcp',
-  'openDecisions',
   'pinned',
 ] as const;
 
@@ -27,7 +26,6 @@ export const WORK_STATUS_SECTION_LABEL_KEYS = {
   tasks: 'chat.workStatus.section.tasks',
   workflows: 'chat.workStatus.section.workflows',
   mcp: 'chat.workStatus.section.mcp',
-  openDecisions: 'chat.workStatus.section.openDecisions',
   pinned: 'chat.workStatus.section.pinned',
   contextSources: 'chat.workStatus.section.contextBreakdown',
 } as const satisfies Record<WorkStatusSectionId, I18nKey>;
@@ -57,12 +55,12 @@ const DEFAULT_ORDER_WITH_CONTEXT_SOURCES_LAST: readonly WorkStatusPanelSectionId
 ];
 
 const isDefaultOrderWithContextSourcesLast = (order: readonly WorkStatusPanelSectionId[]): boolean => {
-  const placed = order.filter((id) => id !== 'telemetry' && id !== 'workflows' && id !== 'tasks' && id !== 'openDecisions');
+  const placed = order.filter((id) => id !== 'telemetry' && id !== 'workflows' && id !== 'tasks');
   return placed.length === DEFAULT_ORDER_WITH_CONTEXT_SOURCES_LAST.length
     && placed.every((id, index) => id === DEFAULT_ORDER_WITH_CONTEXT_SOURCES_LAST[index]);
 };
 
-const PLACED_AFTER = new Map<WorkStatusSectionId, WorkStatusSectionId>([['tasks', 'subagents'], ['openDecisions', 'mcp']]);
+const PLACED_AFTER = new Map<WorkStatusSectionId, WorkStatusSectionId>([['tasks', 'subagents']]);
 
 export const sanitizeWorkStatusSectionOrder = (
   value: readonly string[] | null | undefined,

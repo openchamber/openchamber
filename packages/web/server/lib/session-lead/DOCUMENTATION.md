@@ -6,7 +6,19 @@ the outer tool ID, so use the plugin's message ID. On idle or reconnect,
 read through that step in descending history. Only its immediate final text
 answer in a successful turn qualifies. Steering or another tool cancels it.
 Merge `openchamber.leadPublished[answerID] = true` before removing the request;
-replay writes the same key. No inbox entry or model wake is involved.
+replay writes the same key.
+
+`lead.digest` stages each question card it opens or changes in the same table,
+with a `["card",messageID,revision]` anchor, so an older server drops the row
+as an unknown step. When a background turn succeeds and nothing from it
+reached Chat, `publish-reminder.ts` wakes the lead once if the turn left an
+open card or a cancelled `lead.publish`. A turn the user started or joined, an
+interrupted turn, a turn a reminder started, an answered card, and an archived
+or reverted session get none. The rows go only after the reminder is sent, so
+a failed send is retried on the next idle or reconnect. One reminder covers
+every missed turn, under an ID taken from the newest one's idle record, so
+OpenCode refuses a repeat it already admitted (409). A row staged during the
+history read leaves the decision to the next pass, which sees that row too.
 
 ## Ownership
 
@@ -39,13 +51,17 @@ entries (`../session-knowledge/`), the control service routes the actions
   a missing ancestor. Revisit that branch on a tree change. A full rebuild
   reconciles all paths. A ready, empty lead index skips activity recovery;
   adding the first lead must recover jobs and sessions already running.
-- Pool events carry one committed summary. Only a complete owner listing
-  can remove a missing pool. Reconcile reservations and remote members per
-  pool so one update cannot settle workers in its siblings.
+- Squad events carry one committed summary. Only a complete owner listing
+  can remove a missing squad. Reconcile reservations and remote members per
+  squad so one update cannot settle workers in its siblings.
 
 - `lead.poolDetails` is a user read, never an agent action. Validate the
-  lead before reading its pool. The overview carries only pool summaries
-  and revisions. See `../pools/DOCUMENTATION.md` for the two detail levels.
+  lead before reading its squad. The overview carries only squad summaries
+  and revisions. Each summary keeps the outcome separate from the completion
+  count and carries follow-up references so a task can link to another squad
+  without opening every queue. Request messages separately with `messages: true`. Request
+  one attachment with both `key` and `artifactId`. Deleting the owner removes
+  the stored bytes. See `../pools/DOCUMENTATION.md` for the detail levels.
 
 - `journal.ts` owns the `lead_` tables in `<dataDir>/openchamber.sqlite`.
   `../orchestrator/` handles schema changes and imports the previous journal.
@@ -71,9 +87,9 @@ entries (`../session-knowledge/`), the control service routes the actions
 - `recordReport` receives the original report before Watch chooses delivery.
   Deduplication uses owner and original message ID on local and remote paths.
   Only quota events come back from Watch. Their cursor commits with each page.
-  A Pool revision contributes its goal and counts. Its questions stay with the
+  A Squad revision contributes its goal and counts. Its questions stay with the
   owner agent. A failed source marks the projection stale and keeps prior facts.
-  New reports and changes to the Pool snapshot emit `openchamber:lead-overview-changed`
+  New reports and changes to the Squad snapshot emit `openchamber:lead-overview-changed`
   with `properties.sessionId` after storage. Reading the panel never emits it.
 - Reading or paging `lead.overview` costs no model call. Only a visible panel
   requests `lead.refreshOverview`. New facts, direction changes, decisions and
@@ -90,13 +106,13 @@ entries (`../session-knowledge/`), the control service routes the actions
 `lead.team` (`team-status.ts`) answers only the calling lead, about itself. It
 is a projection over injected reads: `inventory` and `held` requests, the live
 roster, recorded reports and assignments, the dispatch entries and the open
-Pools. It writes nothing and calls no model.
+Squads. It writes nothing and calls no model.
 
 - A member is a direct child: a local, unarchived `operator-child` of the lead,
   or an open delegation. What runs below a member is summed into its `subtree`.
-  Pool and workflow workers are no members.
-- `totals` counts every session once, archived ones and Pool workers included,
-  and leaves the lead's own usage in `totals.lead`. A Pool's `tokens` and
+  Squad and workflow workers are no members.
+- `totals` counts every session once, archived ones and Squad workers included,
+  and leaves the lead's own usage in `totals.lead`. A Squad's `tokens` and
   `cost` are already in there: never add them.
 - The first matching state wins: `blocked` (a held request, or its wait needs
   an answer), `working`, `waiting`, then the latest report (`done`, `failed`,
@@ -117,7 +133,7 @@ Pools. It writes nothing and calls no model.
 - `lastProgressAt` is the last usage update this server saw. It is kept in
   memory, so after a restart it is the last report or idle time.
 - A remote member's `model` is null: the hub holds no record of that session.
-- Pools that are done or stopped are left out. `waiting` shows 20 tasks, and
+- Squads that are done or stopped are left out. `waiting` shows 20 tasks, and
   `waitingOmitted` counts the rest.
 
 Freshness: usage and live state are current. What a wait is bound to is
@@ -157,7 +173,7 @@ would require a journal migration and is outside this fix.
 
 `lead.overview` without selectors keeps the full response. `compact: true`
 on Overview, refresh or strategy returns direction previews (including results,
-stats and machine-qualified session labels). `directionId` reads one complete
+stats, linked pool IDs and machine-qualified session labels). `directionId` reads one complete
 direction or null. With `compact: true`, `before` returns just the decision
 page. A successful brief write emits `openchamber:lead-brief-changed` for that
 session independently of statistics.
@@ -175,7 +191,7 @@ whether its own usage was contained in a measured window.
 Structure, ownership, assignment changes, index replacement, external database
 writes and reconnect invalidate historical inputs. Usage and idle changes use
 a dedicated index listener, never the session-list notification channel.
-Evidence pages deduplicate citations, assignments and Pool membership before
+Evidence pages deduplicate citations, assignments and Squad membership before
 applying the per-direction limit. An older client can still request every
 direction in one query batch. On restart SQLite supplies history and only
 new live observations supply activity.
@@ -200,7 +216,7 @@ Track IDs survive closure. Reusing one resumes that direction. Pass
 `directionId` with an owned create or a send with result delivery. The hub
 records the returned prompt message ID (`assignmentId`) against the caller,
 machine and worker. `lead.digest` accepts `assignmentIds` for previous work,
-`reportIds` for citations only and `poolIds` for complete pools. Reading it
+`reportIds` for citations only and `squadIds` for complete squads (stored as `poolIds`, see `../pools/DOCUMENTATION.md`). Reading it
 also lists recent report references. `sessionIds` are navigation only:
 sharing a session never imports its previous work. Decisions and questions
 use `directionId`.
@@ -252,7 +268,7 @@ with nonzero or unknown usage and no observed interval, not missing minutes.
 ### Strategic review
 
 - Team time is the union of active intervals from the lead, its descendants,
-  delegated workers and running Pool tasks. A pending permission or form
+  delegated workers and running Squad tasks. A pending permission or form
   suspends that participant. A disconnect checkpoints elapsed time and clears
   live membership. Reconnect reconciles active sessions with outstanding
   requests and the current index. Stored history cannot start a clock.
@@ -423,7 +439,7 @@ page and lets other clients pay only for the digest they already show.
   A session running at that moment returns its answer to the lead through
   dispatch results, counted from its last idle record.
 - A lead whose agent has the `openchamber` tool gets two instruction entries:
-  the fixed lead rules (`LEAD_GUIDANCE`) and its brief. A session that is no
+  the lead rules (`leadGuidance`) and its brief. A session that is no
   lead, or whose agent has no tool, has both removed. Unknown metadata leaves
   both as they are.
 - `work.name` on a lead renames the session itself, unless the user named it
@@ -612,7 +628,11 @@ does extend has a deadline and a next step. The server's overdue notice
 tells the child to find the cause, and the rules tell the lead not to
 countermand that.
 
-### Why the user agrees the models once and the lead does not pick them alone
+### Why leads ask about models by default
+
+When `leadModelApprovalEnabled` is false, the next context sync omits the
+whole "Models and spend" section. Users with their own delegation rules can
+then rely on those rules without a second policy. The brief stays intact.
 
 A lead left to pick "a strong one" and "a cheaper one" chose differently from
 one child to the next, a cheap model where the user wanted their strong one,
@@ -626,7 +646,7 @@ the design itself, go on without it, so a user with a small duty is not
 asked to choose models for work that uses none; models the user already
 named need no card. In live trials a lead that was only told to agree on
 models dispatched immediately, so the rule says no agent starts before the
-answer. Nothing here is enforced in code: a Pool checks its roles against a
+answer. Nothing here is enforced in code: a Squad checks its roles against a
 list the lead itself writes.
 
 ### Why authority comes first and constraints carry their scope
@@ -711,16 +731,23 @@ stale as soon as the child stopped. The track carries the child's session
 id, and the UI reads that session's own status, which is live. The line holds
 what the lead alone knows: what is reached and what comes next.
 
-### Why the lead writes one line in turns the user did not start
+### Why the lead decides on every background turn whether to publish
 
-The chat folds every turn started by a child's report, a wait or a compaction
-to one line, and the user does not open them. Prose a lead wrote there was
-never read, and a later "see the cards above" pointed at nothing the user had
-seen. So in those turns the lead updates the digest and ends with the one
-line the chat shows, and everything that waits on the user is a question
-card. The rules have it settle who the reply is for first: leads greeted the
-user in such notes and later counted the result as told. A finished answer to
-a user's request goes out through `lead.publish`, also while other work runs.
+A reply to a turn the user did not start stays in Activity, which the user
+rarely opens. Told only to publish replies "for the user" and keep
+"intermediate progress" out, a lead counted almost everything as progress:
+a question to the user, the answer to one of theirs and a blocker all sat in
+Activity for hours. So the rules ask one question at the end of each background
+turn and name the replies that always go out through `lead.publish`. A decision
+is published along with its card: the card holds the open question, Chat tells
+the user it is there. Publishing every turn was rejected, because it turns Chat
+into a feed the user stops reading.
+
+The rules alone depend on the model, so the server also reminds the lead about
+the two cases it can tell for certain: an open card and a cancelled
+publication. A question mark in an unpublished reply was left out as a guess.
+The server does not publish the reply itself, because the lead wrote it for
+Activity and it may hold what the user should not have to read.
 
 ### Why the lead is woken by exception and looks at its own cadence
 
@@ -737,9 +764,9 @@ agents. For a duty with no end the rules name a scheduled task with a check
 command (`../scheduled-tasks/`): it costs no model call while the check
 finds nothing, which a wait that the lead re-arms each time would.
 
-### Why Pool is one of the lead's own means
+### Why Squad is one of the lead's own means
 
-Three texts said a Pool was only for an explicit request, so a lead with
+Three texts said a Squad was only for an explicit request, so a lead with
 many similar tasks over shared resources never weighed one and ran a dozen
 separate children instead. Choosing how to organize the work is the lead's
 technical call, like choosing between an owner and a subagent, so the rules
@@ -752,7 +779,12 @@ waits on the user in every reply after a wake, and to ask through forms and
 pages that hold the turn. A lead's rules differ: work goes out, the digest
 holds what waits, and questions go on its cards.
 Both in one context, models followed whichever they read last, so a lead
-gets its own rules only (`buildGuidance` in `../session-knowledge/`).
+gets its own rules only (`buildKnowledgeEntries` in `../session-knowledge/`).
+
+The memory rules split the same way. "Save user corrections" made a lead store
+a correction to its own reporting as a global memory, where it would steer
+every other session. A lead is told to keep those in its brief, which survives
+compaction and ends with the lead.
 
 ### Why changes go to child sessions and not to subagents
 
@@ -768,7 +800,7 @@ OpenCode's summary template asks for work state, including uncommitted
 changes. A state block added to the request would be summarized again with
 the rest. What the summary drops on purpose is environment such as the
 session id, which the lead gets again from the environment; the way back to
-the full history is one of the lead rules (`LEAD_GUIDANCE`), so it holds after
+the full history is one of the lead rules (`leadGuidance`), so it holds after
 any compaction. The history read starts from the last turns, because a lead
 lives for weeks and reading all of it into the context would refill it.
 

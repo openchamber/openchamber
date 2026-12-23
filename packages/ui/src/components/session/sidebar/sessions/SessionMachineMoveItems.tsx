@@ -1,4 +1,4 @@
-import { Icon } from '@/components/icon/Icon';
+import { MachineIcon } from '@/components/icon/MachineIcon';
 import { openMachineWorkDialog } from '@/components/machine-work/machineWorkDialogState';
 import { useMachines } from '@/hooks/useMachines';
 import { useI18n } from '@/lib/i18n';
@@ -23,7 +23,7 @@ export function SessionMachineMoveItems({ Item, directory, source, projectLabel,
       <div className="px-2 py-1 typography-meta text-muted-foreground" aria-hidden>{section}</div>
       {source && (
         <Item onClick={() => openMachineWorkDialog({ kind: 'move-session', sessionId, title, source, machineId: 'local' })}>
-          <Icon name="server" className="me-1 h-4 w-4" />
+          <MachineIcon nodeId={null} className="me-1 h-4 w-4" />
           {t('settings.machines.thisComputer')}
         </Item>
       )}
@@ -39,7 +39,7 @@ export function SessionMachineMoveItems({ Item, directory, source, projectLabel,
               openMachineWorkDialog({ kind: 'move-session', sessionId, title, machineId: machine.id, source });
             }
           }}>
-            <Icon name="server" className="me-1 h-4 w-4" />
+            <MachineIcon nodeId={machine.id} className="me-1 h-4 w-4" />
             <span dir="auto" className="min-w-0 truncate">{machine.name || t('sessions.sidebar.grouping.machineUnnamed')}</span>
             {unavailable || missing ? <span className="ms-auto shrink-0 typography-micro text-muted-foreground">
               {[missing ? t('machineWork.move.projectMissing') : null, unavailable ? t('machineWork.picker.offline') : null].filter(Boolean).join(' · ')}

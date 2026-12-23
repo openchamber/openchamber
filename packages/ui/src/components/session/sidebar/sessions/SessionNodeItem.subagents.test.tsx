@@ -64,7 +64,7 @@ let root: Root;
 let host: HTMLElement;
 const descriptors = new Map<string, PropertyDescriptor | undefined>();
 const originalProjects = useProjectsStore.getState();
-const originalShowSubagentSessions = useSessionDisplayStore.getState().showSubagentSessions;
+const { showSubagentSessions, animatedActivityIndicators } = useSessionDisplayStore.getState();
 const originalSessionUI = useSessionUIStore.getState();
 const originalMultiSelect = useSessionMultiSelectStore.getState();
 
@@ -116,7 +116,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   resetGlobalBlockingRequests();
   useProjectsStore.setState(originalProjects, true);
-  useSessionDisplayStore.setState({ showSubagentSessions: originalShowSubagentSessions });
+  useSessionDisplayStore.setState({ showSubagentSessions, animatedActivityIndicators });
   useSessionUIStore.setState(originalSessionUI, true);
   useSessionMultiSelectStore.setState(originalMultiSelect, true);
   takeWaitingPageReveal(null);
@@ -205,7 +205,7 @@ const click = async (element: HTMLElement | null): Promise<void> => {
 const PERMISSION_BADGE = '[data-pending-request-badge="permission"]';
 
 test('the badge of a one-line row opens the hidden subagent that asks, in its own worktree, and not the parent', async () => {
-  useSessionDisplayStore.setState({ showSubagentSessions: false });
+  useSessionDisplayStore.setState({ showSubagentSessions: false, animatedActivityIndicators: true });
   await askPermissionOn('/worktrees/checks', 'ses_subagent');
   const { selected, handleSessionSelect } = recordSelections();
   await render({ ...rowProps(), node: subagentParentNode('/worktrees/checks'), handleSessionSelect });
@@ -213,6 +213,7 @@ test('the badge of a one-line row opens the hidden subagent that asks, in its ow
   const badge = host.querySelector<HTMLElement>(PERMISSION_BADGE);
   expect(badge?.tagName).toBe('BUTTON');
   expect(badge?.getAttribute('aria-label')).toBe('Permission required. Opens the session that asks');
+  expect(badge?.querySelector('[data-progress-glyph="permission"]')).not.toBeNull();
   await click(badge);
   expect(selected).toEqual([['ses_subagent', '/worktrees/checks']]);
 });
@@ -235,7 +236,7 @@ test('a one-line row keeps its badge out of what hides under the hover actions, 
 });
 
 test('the badge of a detailed row opens the waiting page of the hidden subagent and asks the chat to show it', async () => {
-  useSessionDisplayStore.setState({ showSubagentSessions: false });
+  useSessionDisplayStore.setState({ showSubagentSessions: false, animatedActivityIndicators: true });
   await act(async () => applyWaitingPageEvent(
     { type: 'openchamber.page-waiting', properties: { sessionID: 'ses_subagent', directory: '/project-a', page: { id: 'call-1', title: 'Pick a layout' } } },
     () => '/project-a',
@@ -244,6 +245,7 @@ test('the badge of a detailed row opens the waiting page of the hidden subagent 
   await render({ ...rowProps(), detailed: true, handleSessionSelect });
 
   const badge = host.querySelector<HTMLElement>('[data-pending-request-badge="form"]');
+  expect(badge?.querySelector('[data-progress-glyph="question"]')).not.toBeNull();
   expect(badge?.tagName).toBe('BUTTON');
   await click(badge);
   expect(selected).toEqual([['ses_subagent', '/project-a']]);

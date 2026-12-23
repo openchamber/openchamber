@@ -147,14 +147,17 @@ describe('SherpaSegmentTranscriptionSession', () => {
     const session = new SherpaSegmentTranscriptionSession({ engine });
     await session.connect();
 
-    session.appendPcm16(pcm(2));
+    const packet = pcm(2);
+    session.appendPcm16(packet);
     const first = session.takePendingSegment();
 
-    session.appendPcm16(pcm(3));
+    const tail = pcm(10).subarray(-32000);
+    session.appendPcm16(tail);
     const second = session.takePendingSegment();
 
-    expect(first.pcm16.length).toBe(pcm(2).length);
-    expect(second.pcm16.length).toBe(pcm(3).length);
+    expect(first.pcm16).toBe(packet);
+    expect(second.pcm16.equals(tail)).toBe(true);
+    expect(second.pcm16.buffer).not.toBe(tail.buffer);
     expect(first.segmentId).not.toBe(second.segmentId);
   });
 });

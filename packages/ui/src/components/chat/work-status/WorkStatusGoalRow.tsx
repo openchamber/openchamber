@@ -7,6 +7,7 @@ import { setSessionGoalStatus } from '@/lib/sessionGoalActions';
 import { sessionGoalStatusColor } from '@/lib/sessionGoalPresentation';
 import { SessionGoalDialog } from '@/components/chat/SessionGoalDialog';
 import { WorkStatusRow, WorkStatusRowAction } from './WorkStatusPrimitives';
+import { useWorkStatusGoalObjective } from './goalObjective';
 
 type Props = {
   sessionId: string | null;
@@ -15,7 +16,8 @@ type Props = {
 
 export const WorkStatusGoalRow: React.FC<Props> = ({ sessionId, directory }) => {
   const { t } = useI18n();
-  const { goal, enabled } = useSessionGoal(sessionId ?? '', directory ?? undefined);
+  const { goal } = useSessionGoal(sessionId ?? '', directory ?? undefined);
+  const objective = useWorkStatusGoalObjective(sessionId, directory);
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
 
@@ -31,7 +33,6 @@ export const WorkStatusGoalRow: React.FC<Props> = ({ sessionId, directory }) => 
     }
   }, [busy, directory, sessionId, t]);
 
-  const objective = enabled && goal ? goal.objective?.trim() || null : null;
   if (!objective || !sessionId) return null;
 
   const canPause = goal?.status === 'active';

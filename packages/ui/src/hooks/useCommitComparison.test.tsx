@@ -36,7 +36,7 @@ test('commit history asks for HEAD while the worktree is detached', async () => 
     if (url.pathname !== '/api/git/log') {
       throw new Error(`Unexpected request ${url.pathname}`);
     }
-    requestedRefs.push(url.searchParams.get('to'));
+    requestedRefs.push(url.searchParams.get('all') === 'true' ? 'all' : url.searchParams.get('to'));
     return Response.json({ all: [commit], latest: commit, total: 1 });
   }, originalFetch);
   const { createRoot } = await import('react-dom/client');
@@ -46,10 +46,11 @@ test('commit history asks for HEAD while the worktree is detached', async () => 
   const { useCommitComparison } = await import('./useCommitComparison');
   const apis = createWebAPIs();
   let branch: string | null = 'HEAD';
+  let graph = false;
   type Capture = { current: ReturnType<typeof useCommitComparison> | null };
   const captured: Capture = { current: null };
   function Harness() {
-    captured.current = useCommitComparison('/repo', branch, true);
+    captured.current = useCommitComparison('/repo', branch, true, undefined, 50, graph);
     return null;
   }
   const container = document.createElement('div');
@@ -70,6 +71,12 @@ test('commit history asks for HEAD while the worktree is detached', async () => 
     branch = 'feature';
     await render();
     expect(requestedRefs).toEqual(['HEAD', 'refs/heads/feature']);
+    graph = true;
+    await render();
+    graph = false;
+    await render();
+    expect(requestedRefs.slice(-2)).toEqual(['all', 'refs/heads/feature']);
+    expect(captured.current?.selectedCommit?.hash).toBe(commit.hash);
   } finally {
     await act(async () => { root.unmount(); });
     globalThis.fetch = originalFetch;

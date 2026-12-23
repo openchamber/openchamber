@@ -8,13 +8,22 @@ import { subscribeServerConnect } from '@/sync/server-connect';
 
 const emptyImages: SessionImage[] = [];
 const empty = { count: 0, images: emptyImages, failed: false };
+type ImagePage = { count: number; images: SessionImage[] };
+const LAST_PAGES_LIMIT = 50;
+const lastPages = new Map<string, ImagePage>();
+const rememberPage = (owner: string, page: ImagePage) => {
+  lastPages.delete(owner);
+  lastPages.set(owner, page);
+  const oldest = lastPages.keys().next();
+  if (lastPages.size > LAST_PAGES_LIMIT && !oldest.done) lastPages.delete(oldest.value);
+};
 
-export function useSessionImages(sessionId: string | null, directory: string | null, visible: boolean, contextOpen: boolean, revert?: string) {
+export function useSessionImages(sessionId: string | null, directory: string | null, visible: boolean, contextOpen: boolean, revert?: string, readImages: typeof readSessionImages = readSessionImages) {
   const runtime = React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeKey, getRuntimeKey);
   const owner = `${runtime}\0${directory}\0${sessionId}`;
   const [opened, setOpened] = React.useState<string | null>(null);
   const expanded = opened === owner && contextOpen && visible;
-  const [result, setResult] = React.useState({ owner, ...empty });
+  const [result, setResult] = React.useState<{ owner: string | null; count: number; images: SessionImage[]; failed: boolean }>({ owner: null, ...empty });
   if (opened && !expanded) setOpened(null);
   const [retry, refresh] = React.useReducer((n: number) => n + 1, 0);
 
@@ -26,10 +35,12 @@ export function useSessionImages(sessionId: string | null, directory: string | n
       controller?.abort();
       controller = new AbortController();
       const { signal } = controller;
-      void runBackgroundNetworkTask(() => readSessionImages(directory, sessionId, expanded, signal)).then((page) => {
-        if (!signal.aborted && page) setResult({ owner, ...page, failed: false });
+      void runBackgroundNetworkTask(() => readImages(directory, sessionId, expanded, signal)).then((page) => {
+        if (signal.aborted || !page) return;
+        rememberPage(owner, page);
+        setResult({ owner, ...page, failed: false });
       }, () => {
-        if (!signal.aborted) setResult((old) => old.owner === owner ? { ...old, failed: true } : old);
+        if (!signal.aborted) setResult((old) => ({ ...(old.owner === owner ? old : lastPages.get(owner) ?? empty), owner, failed: true }));
       });
     };
     const schedule = () => {
@@ -45,8 +56,11 @@ export function useSessionImages(sessionId: string | null, directory: string | n
       unsubscribe();
       disconnect();
     };
-  }, [owner, directory, sessionId, visible, expanded, revert, retry]);
-  return { ...(result.owner === owner ? result : empty), owner, expanded, refresh, toggle: () => setOpened(expanded ? null : owner) };
+  }, [owner, directory, sessionId, visible, expanded, revert, retry, readImages]);
+  const remembered = lastPages.get(owner);
+  const shown = result.owner === owner ? result : remembered ? { ...remembered, failed: false } : empty;
+  const known = result.owner === owner || remembered !== undefined;
+  return { ...shown, owner, known, expanded, refresh, toggle: () => setOpened(expanded ? null : owner) };
 }
 
 export function useSessionImagePreview(load: (signal: AbortSignal) => Promise<Blob>) {

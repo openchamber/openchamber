@@ -38,10 +38,10 @@ Kenar çubuğu ve sekmelerdeki robotu ve rengi değiştirmek için liderin menü
 
 Konuşmanın üstünde **Genel bakışı aç** seçeneğine basın. Yanındaki sayı yanıt bekleyen soruları gösterir.
 
-- **Tüm çalışma alanları** işin tamamını gösterir. Değişiklikleri, sonuçları ve kararları görmek için bir alan seçin. **Agent'ler** bölümünden oturumları tek tek açabilirsiniz. **Subagent'ler** sekmesi tüm ekibin oturumlarını gösterir.
+- **Etkin görevler** süren görevleri, **Tamamlanan görevler** bitenleri gösterir. Değişiklikleri, sonuçları ve kararları görmek için bir görev seçin. **Agent'ler** bölümünden oturumları tek tek açabilirsiniz. **Subagent'ler** sekmesi tüm ekibin oturumlarını gösterir. Geri kalanını görmek için **Genel bakış** (telefonda **Özet**) seçeneğine dönün.
 - Hedefleri, kuralları, izinleri ve sorumluları görmek için paneli genişletip kenar çubuğunda **Görev özeti** seçeneğini açın. Telefonda liderden bunu sohbette göstermesini isteyin. Değişiklikleri de oradan iletin.
 
-Alttaki sayılar seçili alanı veya tüm işi kapsar. Üç ajan aynı anda bir saat çalışırsa bu süre bir saat sayılır. Erişilemeyen makinelerdeki ajanların durumu bilinmeyebilir.
+Alttaki sayılar seçili görevi veya tüm işi kapsar. Üç ajan aynı anda bir saat çalışırsa bu süre bir saat sayılır. Erişilemeyen makinelerdeki ajanların durumu bilinmeyebilir.
 
 ### Soruları yanıtlama
 
@@ -51,16 +51,16 @@ Alttaki sayılar seçili alanı veya tüm işi kapsar. Üç ajan aynı anda bir 
 
 ### Özet ne zaman görünür?
 
-Genel bakış açıkken OpenChamber yeni raporlardan, sonuçlardan ve kararlardan bir **Özet** oluşturabilir. **Ayarlar → Session'lar → Küçük Model** yolundan bir model seçin veya OpenCode’da başlık modeli ayarlayın. İkisi de yoksa alanları ve raporları okuyabilirsiniz. Sohbet modeli onların yerine kullanılmaz.
+Genel bakış açıkken OpenChamber yeni raporlardan, sonuçlardan ve kararlardan bir **Özet** oluşturabilir. **Ayarlar → Session'lar → Küçük Model** yolundan bir model seçin veya OpenCode’da başlık modeli ayarlayın. İkisi de yoksa görevleri ve raporları okuyabilirsiniz. Sohbet modeli onların yerine kullanılmaz.
 
-Özet oluşturmak token harcar. Yeni bilgi ve eksiksiz kaynaklar gerekir. Denemeler arasında en az 15 dakika geçer. Güncelleme başarısız olursa önceki özet kalır. Saate bakın ve daha yeni sonuçlar için çalışma alanını açın.
+Özet oluşturmak token harcar. Yeni bilgi ve eksiksiz kaynaklar gerekir. Denemeler arasında en az 15 dakika geçer. Güncelleme başarısız olursa önceki özet kalır. Saate bakın ve daha yeni sonuçlar için görevi açın.
 
 ## İşi dağıtma
 
 - **Doğrudan görev**: “Oturum açma zaman aşımını düzelt ve testi göster.” Oturum kendiliğinden rapor verir. Lider test sırasında başka işlere devam edebilir.
 - **Watch**: “Raporları on dakikada bir grupla, hataları ve karar gerektiren durumları hemen bildir.” Son sonuç da gruba girer. Yalnızca müdahale gerektiğinde bildirim isterseniz olağan tamamlanmalar lideri uyandırmadan Etkinlik bölümünde kalır. Ne zaman inceleneceklerini belirtin.
 - **Wait**: “Derleme teste hazır olunca haber ver.” Bir betik her seferinde modeli çağırmadan koşulu kontrol eder. Koşul gerçekleştiğinde, hata olduğunda veya süre dolduğunda lideri bir kez uyandırır.
-- **Görev havuzu (Pool)**: Kalıcı bir ekip istediğinizi açıkça söyleyin. Örneğin üç ajandan biri inceleme yapabilir. Rolleri ve modelleri kararlaştırın. Ajanlar ön koşullar tamamlandıkça görev alır. Genel bakışta görevleri ve engelleri görebilirsiniz.
+- **Tim (Squad)**: Kalıcı bir tim istediğinizi açıkça söyleyin. Örneğin üç ajandan biri inceleme yapabilir. Rolleri ve modelleri kararlaştırın. Ajanlar ön koşullar tamamlandıkça görev alır. Genel bakışta görevleri ve engelleri görebilirsiniz.
 - **[İş akışları](/tr/workflows/)**: “Her paketi ayrı incele ve sonuçları karşılaştır.” Çok sayıda benzer görev için planı ve her aşamanın modelini kararlaştırın. **Ayarlar → Genel → OpenChamber Araçları → Çalıştırmaları onayım olmadan başlat → Liderler için** yalnızca ayrı onay tıklamasını kaldırır.
 
 ## Stratejiyi gözden geçirme
@@ -89,7 +89,7 @@ Bu yüzden bir lider, sağlayıcısının önbelleği tuttuğu süreden daha uzu
 
 Sıcak tuttuğunuz bir oturum hiçbir zaman bu şekilde kısaltılmaz. Çalışmakta olan ya da arşivlenmiş liderlere ve kısa konuşmalara dokunulmaz.
 
-Tüm liderler için **Ayarlar → Genel → OpenChamber Araçları** altında **Uyuyan lead’leri kısalt** seçeneğini kapatın. Bağlam penceresi dolduğunda OpenCode konuşmaları yine kısaltır.
+Tüm liderler için **Ayarlar → Sohbet → Yardım → Lead’ler** altında **Uyuyan lead’leri kısalt** seçeneğini kapatın. Bağlam penceresi dolduğunda OpenCode konuşmaları yine kısaltır.
 
 ## Liderlerin çalıştığı yerler
 

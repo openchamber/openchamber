@@ -62,7 +62,7 @@ export function ConnectedDevicesList({ clients, pending, loading, onRevoke, agen
         return (
           <li key={client.id} className="py-1.5">
             <div className="flex min-h-8 items-center gap-2">
-              <Icon name={isComputer ? 'server' : 'smartphone'} className="size-4 shrink-0 text-muted-foreground" />
+              <Icon name={isComputer ? 'machine' : 'smartphone'} className="size-4 shrink-0 text-muted-foreground" />
               <span className="flex min-w-0 flex-1 items-baseline gap-2">
                 <span dir="auto" className="shrink-0 truncate typography-ui-label font-medium max-w-[60%]" title={name}>{name}</span>
                 <span id={`${descriptionId}-${client.id}`} className="min-w-0 truncate typography-meta text-muted-foreground">

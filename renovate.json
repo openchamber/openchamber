@@ -2,11 +2,23 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended"],
   "timezone": "Europe/Kyiv",
-  "minimumReleaseAge": "1 day",
-  "dependencyDashboard": true,
+  "minimumReleaseAge": "7 days",
+  "vulnerabilityAlerts": {
+    "minimumReleaseAge": "0 days"
+  },
+  "dependencyDashboard": {
+    "enabled": true
+  },
   "prConcurrentLimit": 5,
   "prHourlyLimit": 2,
   "packageRules": [
+    {
+      "description": "Keep application dependencies exact. SDK consumers can share compatible runtime dependencies.",
+      "matchManagers": ["npm"],
+      "matchFileNames": ["!packages/sdk/package.json"],
+      "matchDepTypes": ["dependencies", "devDependencies", "optionalDependencies"],
+      "rangeStrategy": "pin"
+    },
     {
       "description": "Group non-major development dependency updates",
       "matchDepTypes": ["devDependencies"],
@@ -37,6 +49,11 @@
     {
       "description": "@lydell/node-pty must equal the version @opencode/core pins (prepare-opencode-server.mjs refuses any other); lift it with the OpenCode bump",
       "matchPackageNames": ["@lydell/node-pty"],
+      "enabled": false
+    },
+    {
+      "description": "@ff-labs/fff-node must equal the version @opencode/core resolves (prepare-opencode-server.mjs refuses any other), and released builds never load it, so a bump alone brings nothing; lift it with the OpenCode bump",
+      "matchPackageNames": ["@ff-labs/fff-node"],
       "enabled": false
     },
     {

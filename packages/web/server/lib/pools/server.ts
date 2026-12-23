@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { GlobalMessageStreamHub } from '../event-stream/global-hub.js';
 import { machineAgentPort, workflowAgentResults } from '../nodes/workflow-agents.js';
 import type { SessionClient } from '../openchamber-sessions/opencode-client-contract.js';
 import type { IndexedSession } from '../session-index/index.js';
@@ -8,7 +9,7 @@ import type { createWorkflowAgentSessions } from '../workflows/agent-session.js'
 import type { createWorkflowServices } from '../workflows/services.js';
 import { createPoolRuntime } from './runtime.js';
 import { createPoolMailbox, receivePoolKnowledge } from './mailbox.js';
-import { knowledgeInput } from './contracts.js';
+import { storedId } from './names.js';
 
 export function createPoolServer(
   dataDir: string,
@@ -18,11 +19,12 @@ export function createPoolServer(
   settings: () => Promise<SettingsDocument>,
   changed: Parameters<typeof createPoolRuntime>[0]['changed'],
   indexed: (sessionId: string) => Pick<IndexedSession, 'tokens' | 'cost' | 'updated'> | null | undefined = () => null,
+  events?: Pick<GlobalMessageStreamHub, 'subscribeEvent'>,
 ) {
-  const mailbox = createPoolMailbox();
   const enabled = async () => (await settings()).agentControlToolEnabled !== false;
+  const mailbox = createPoolMailbox(local.postSynthetic, enabled);
   const pools = createPoolRuntime({
-    dataDir, local, machines: machineAgentPort, postSynthetic: local.postSynthetic, changed, enabled,
+    dataDir, local, machines: machineAgentPort, postSynthetic: local.postSynthetic, changed, enabled, events,
     usageOf: (id, nodeId) => {
       const entry = nodeId ? null : indexed(id);
       return entry ? { tokens: entry.tokens, cost: entry.cost, updatedAt: entry.updated } : null;
@@ -30,7 +32,7 @@ export function createPoolServer(
     ownerDirectory: async (sessionID) => {
       const owner = await client().session.get({ sessionID });
       const link = owner.metadata?.openchamber;
-      if (owner.parentID || (isRecord(link) && link.kind === 'workflow-agent')) throw new Error('Only a primary session can own a pool');
+      if (owner.parentID || (isRecord(link) && link.kind === 'workflow-agent')) throw new Error('Only a primary session can own a squad');
       return owner.location.directory;
     },
   });
@@ -38,10 +40,12 @@ export function createPoolServer(
     ? pools.receiveAgentTurn(turn) : workflows.receiveAgentTurn(turn));
   return {
     ...pools, mailbox,
+    readCaller: (sessionID: string) => client().session.get({ sessionID }),
     async executeAction(...args: Parameters<typeof pools.executeAction>) {
       const [action, input, session] = args;
-      if (action === 'pool.knowledge' && session && mailbox.active(session) && await enabled()) {
-        return mailbox.exchange(session, z.string().min(1).parse(input.poolId), knowledgeInput.parse(input.pool ?? {}));
+      if (session && mailbox.active(session) && await enabled()) {
+        return mailbox.exchange(session, storedId(z.string().min(1).parse(input.squadId)), z.json().parse(input.squad ?? {}),
+          action, z.string().optional().parse(input.poolFence), z.string().optional().parse(input.poolReportId));
       }
       return pools.executeAction(...args);
     },

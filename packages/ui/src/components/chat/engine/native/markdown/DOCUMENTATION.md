@@ -35,6 +35,14 @@ Preview, file and other Markdown surfaces keep `MarkdownContent`.
 
 ## Decisions
 
+### Why the insertion point is looked up only for a newly visible block
+
+Streamdown can revise earlier blocks as a link definition or footnote arrives.
+The view compares each source, but unchanged and rebuilt visible blocks already
+have their wrapper in place. Reading `nextSibling` for every wrapper on each
+update is unnecessary. Only a formerly invisible block between existing blocks
+needs an anchor, and its nearest visible predecessor may be several blocks back.
+
 ### Why reuse the patched Streamdown compiler
 
 Streamdown applies special handling for incomplete syntax, HTML literals and

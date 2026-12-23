@@ -122,8 +122,18 @@ def inspect(row, expected, *, merging=False):
     return hashlib.sha256(json.dumps(value).encode()).hexdigest()
 
 
+def require_write_access():
+    query = f'query {{repository(owner:"{REPO.split("/")[0]}",name:"{REPO.split("/")[1]}"){{viewerPermission}}}}'
+    result = json.loads(run("gh", "api", "graphql", "-f", f"query={query}"))
+    permission = ((result.get("data") or {}).get("repository") or {}).get("viewerPermission")
+    require(not result.get("errors") and permission in ("WRITE", "MAINTAIN", "ADMIN"),
+            f"No write permission on {REPO}")
+
+
 def prepare(row):
     n = str(row["number"])
+    if row["repo"] == REPO:
+        require_write_access()
     author = api(f'commits/{row["head"]}').get("author") or {}
     require(author.get("login") == row["author"], "Source tip does not prove the contributor's identity")
     wt, state = ROOT / f"wt-{n}", ROOT / f"st-{n}"
@@ -141,9 +151,12 @@ def prepare(row):
 def prepared(row):
     n = row["number"]
     wt, state = ROOT / f"wt-{n}", ROOT / f"st-{n}"
-    owner, branch, allowed, lease = (state / "cur.txt").read_text().split()
-    require(lease == row["head"] and branch == row["branch"] and f"{owner}/openchamber" == row["repo"]
-            and allowed == "true", "Prepared source differs or cannot be modified")
+    source, branch, allowed, lease = (state / "cur.txt").read_text().split()
+    # prep.sh writes a bare owner for <owner>/openchamber and any other repository in full.
+    repository = source if "/" in source else f"{source}/openchamber"
+    require(lease == row["head"] and branch == row["branch"] and repository == row["repo"]
+            # The flag describes forks only; prepare() and push-pending.py check our permission here.
+            and (allowed == "true" or repository == REPO), "Prepared source differs or cannot be modified")
     token, base, index, files = (state / "prepared.txt").read_text().split()
     require(token == row["preparation"] and SHA.fullmatch(base)
             and run("git", "symbolic-ref", "HEAD", cwd=wt) == f"refs/heads/pr{n}"

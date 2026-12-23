@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isMissingFileError } from './file-errors.js';
+import { pageSnapshot, parseStoredJson } from './json-file.js';
 import type { JsonValue, ShareStoreOptions } from './contracts.js';
 
 const DIRECTORY_NAME = 'received-pages';
@@ -58,6 +59,7 @@ const receivedSchema = z.object({
   linkKey: z.string(),
   secrets: z.object({ auth: z.string().min(1), enc: z.string().min(1) }).nullable(),
   createdAt: z.number(),
+  archivedAt: z.number().nullish(),
   updatedAt: z.number(),
   status: z.enum(['open', 'locked', 'answered', 'expired', 'cancelled', 'missing']),
   kind: z.string().nullable(),
@@ -101,7 +103,8 @@ export const createReceivedPageStore = ({ fsPromises, path, dataDir, now = Date.
     for (const name of names) {
       if (!name.endsWith('.json')) continue;
       const filePath = path.join(directory, name);
-      const parsed = receivedSchema.safeParse(await fsPromises.readFile(filePath, 'utf8').then(JSON.parse).catch(() => null));
+      const raw = await fsPromises.readFile(filePath, 'utf8');
+      const parsed = parseStoredJson(raw, receivedSchema);
       if (parsed.success) {
         records.set(parsed.data.id, parsed.data);
       } else {
@@ -146,11 +149,13 @@ export const createReceivedPageStore = ({ fsPromises, path, dataDir, now = Date.
     }
   };
 
-  const save = async (record: ReceivedPage) => {
-    const snapshot = JSON.stringify(receivedSchema.parse(record));
+  const save = async (record: ReceivedPage, archive?: { archivedAt: number | null }) => {
+    const snapshot = pageSnapshot(receivedSchema.parse(record));
     await load();
     return enqueue(async () => {
-      await writeAtomic(jsonFile(record.id), snapshot);
+      if (archive && records.get(record.id) !== record) throw new Error('The received page is no longer available');
+      await writeAtomic(jsonFile(record.id), snapshot(archive ? archive.archivedAt : record.archivedAt));
+      if (archive) record.archivedAt = archive.archivedAt;
       records.set(record.id, record);
       await prune(record).catch((error) => {
         console.warn('[received-pages] failed to prune records:', error?.message ?? error);

@@ -16,7 +16,7 @@ Sources: `packages/core/src/tool.ts`, `plugin/internal.ts`,
    `execute` turns Code Mode off, and its tools then come back as direct
    tools, so it hides nothing.
 3. **Disable an internal plugin.** `-<plugin.id>` in the config `plugins`
-   list. `managed-config-file.js` writes `-opencode.browser` into
+   list. `managed-config-file.ts` writes `-opencode.browser` into
    `opencode.managed.json`, and `-opencode.tool.image-generate` while
    `openchamber_image` is on.
 

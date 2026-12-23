@@ -1,9 +1,24 @@
-import type { ControlOptions } from './service.js';
+import type { CommandPosition } from '../openchamber-sessions/command-position.js';
+import type { HubCaller } from '../node-self/routes.js';
+import type { HubStanding } from '../client-auth/hub-clients.js';
 import type { TextMessage } from './session-text-messages.js';
 import type { FolderRef } from './session-folders.js';
 import type { JsonValue } from '../shared/json-values.js';
 
 export type { SessionMetadata as StoredSessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
+
+export interface ControlOptions {
+  signal?: AbortSignal | undefined;
+  contextSessionId?: string;
+  contextCallId?: string;
+  contextPoolFence?: string;
+  contextMessageId?: string;
+  startedByExtension?: string;
+  secretRunAuthorized?: boolean;
+  onAccepted?: () => void;
+  hubCaller?: HubCaller;
+  hubStanding?: () => Promise<HubStanding>;
+}
 
 export interface PendingPermission {
   directory?: JsonValue | undefined;
@@ -34,6 +49,8 @@ export interface SessionActionResult {
   folder?: FolderRef;
   folderError?: string;
   promptDispatched: boolean;
+  assignmentId?: string;
+  commandPosition?: CommandPosition;
   baselineAssistantMessageId?: string;
   baselineIdleRecordId?: string | null;
   lastAssistantMessage?: TextMessage | null;
@@ -66,7 +83,8 @@ export interface SessionControlExecute {
 export interface ControlInput {
   poolId?: unknown;
   selectedKey?: unknown;
-  pool?: unknown;
+  squadId?: unknown;
+  squad?: unknown;
   name?: unknown;
   title?: unknown;
   model?: unknown;

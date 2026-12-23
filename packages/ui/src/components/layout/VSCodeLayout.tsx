@@ -28,6 +28,7 @@ import { cn } from '@/lib/utils';
 import { normalizePath } from '@/lib/pathNormalization';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useKeybinds } from '@/hooks/useKeybind';
+import { useWorkStatusToggle } from './useWorkStatusToggle';
 import { useTerminalSessionKeepalive } from '@/hooks/useTerminalSessionKeepalive';
 import { useUpdatePolling } from '@/hooks/useUpdatePolling';
 import { useI18n } from '@/lib/i18n';
@@ -40,7 +41,8 @@ import { useSessionListSync } from '@/components/session/sidebar/list/useSession
 import { RunOverview } from '@/components/multirun/RunOverview';
 import { RunAutoFusion } from '@/lib/multirun/autoFusion';
 import { WORK_STATUS_COLUMN_WIDTH } from '@/components/chat/work-status/useWorkStatusVisibility';
-import { beginLayoutAnimation, LAYOUT_ANIMATION_EASING } from '@/lib/layoutAnimation';
+import { LAYOUT_ANIMATION_EASING } from '@/lib/layoutAnimation';
+import { useLayoutAnimationOnChange } from '@/hooks/useLayoutAnimationOnChange';
 import { useLayoutAnimationMs } from '@/hooks/useLayoutAnimationMs';
 import { setChatCovered, setWorkStatusHost, useRightSlotStore } from './rightSlot';
 import { useVSCodeSidebarResize } from './useVSCodeSidebarResize';
@@ -498,12 +500,7 @@ const VSCodeChatArea: React.FC<{ active: boolean }> = ({ active }) => {
     return () => setChatCovered(false);
   }, [runOverviewOpen]);
   const column = reserved && !runOverviewOpen;
-  const columnRef = React.useRef(column);
-  React.useLayoutEffect(() => {
-    if (columnRef.current === column) return;
-    columnRef.current = column;
-    beginLayoutAnimation(layoutAnimationMs);
-  }, [column, layoutAnimationMs]);
+  useLayoutAnimationOnChange(column, layoutAnimationMs);
 
   return (
     <div className="relative flex min-h-0 flex-1 overflow-hidden" data-chat-area="true">
@@ -554,20 +551,7 @@ const VSCodeHeader: React.FC<VSCodeHeaderProps> = ({ title, showBack, onBack, on
   const { totalCost: sessionTotalCost } = useSubagentCostRollup(currentSessionId ?? null);
   const currentSessionMessages = useSessionMessages(currentSessionId ?? '');
   const currentSessionMessagesResolved = useSessionMessagesResolved(currentSessionId ?? '');
-  const workStatusPanelEnabled = useUIStore((state) => state.workStatusPanelEnabled);
-  const setWorkStatusPanelEnabled = useUIStore((state) => state.setWorkStatusPanelEnabled);
-  const workStatusPanelFits = useUIStore((state) => state.workStatusPanelFits);
-  const workStatusOverlayOpen = useUIStore((state) => state.workStatusOverlayOpen);
-  const setWorkStatusOverlayOpen = useUIStore((state) => state.setWorkStatusOverlayOpen);
-  const workStatusOverlayForm = workStatusPanelEnabled && !workStatusPanelFits;
-  const workStatusToggleActive = workStatusOverlayForm ? workStatusOverlayOpen : workStatusPanelEnabled;
-  const handleWorkStatusToggle = () => {
-    if (workStatusOverlayForm) setWorkStatusOverlayOpen(!workStatusOverlayOpen);
-    else setWorkStatusPanelEnabled(!workStatusPanelEnabled);
-  };
-  const workStatusToggleTitle = workStatusToggleActive
-    ? t('header.workStatusPanel.hide')
-    : t(workStatusOverlayForm ? 'header.workStatusPanel.showOverlay' : 'header.workStatusPanel.show');
+  const workStatus = useWorkStatusToggle(Boolean(showWorkStatus) && !hidden);
 
   const updateSessionTitle = useSessionUIStore((state) => state.updateSessionTitle);
   const sessionTitle = useDirectorySync(
@@ -780,16 +764,16 @@ const VSCodeHeader: React.FC<VSCodeHeaderProps> = ({ title, showBack, onBack, on
         <button
           type="button"
           data-work-status-toggle="true"
-          onClick={handleWorkStatusToggle}
+          onClick={workStatus.toggle}
           className={cn(
             'inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-            workStatusToggleActive
+            workStatus.active
               ? 'oc-selected text-interactive-selection-foreground'
               : 'text-muted-foreground hover:bg-interactive-hover/60 hover:text-foreground',
           )}
           aria-label={t('header.workStatusPanel.toggleAria')}
-          aria-pressed={workStatusToggleActive}
-          title={workStatusToggleTitle}
+          aria-pressed={workStatus.active}
+          title={workStatus.shortcut ? `${workStatus.label} (${workStatus.shortcut})` : workStatus.label}
         >
           <Icon name="panel-card" className="h-4 w-4" />
         </button>

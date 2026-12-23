@@ -25,19 +25,19 @@ it('names every reason a queued task waits, and calls claimable exactly what the
     check: undefined,
     recheck: [{ reason: 'role-limit', role: 'verify', running: 1, limit: 1 }],
     ship: [{ reason: 'dependency', key: 'check', state: 'running' }],
-    seed: [{ reason: 'resource', name: 'db', poolId: 'pool_other', key: 'migrate' }],
+    seed: [{ reason: 'resource', name: 'db', squadId: 'squad_other', key: 'migrate' }],
     free: [],
   });
   expect(read()).toMatchObject({ limit: 3, free: 2, queued: 4, claimable: 1 });
   expect(scheduled()).toEqual(['free']);
 
-  mutate(pool, 'pool.configure', { limit: 1 });
-  expect(waits(read()).free).toEqual([{ reason: 'pool-limit', running: 1, limit: 1 }]);
+  mutate(pool, 'squad.configure', { limit: 1 });
+  expect(waits(read()).free).toEqual([{ reason: 'squad-limit', running: 1, limit: 1 }]);
   expect(read()).toMatchObject({ free: 0, claimable: 0 });
   expect(scheduled()).toEqual([]);
 
-  mutate(pool, 'pool.configure', { limit: 3 });
-  mutate(pool, 'pool.pause');
+  mutate(pool, 'squad.configure', { limit: 3 });
+  mutate(pool, 'squad.pause');
   expect(waits(read()).free).toEqual([{ reason: 'paused' }]);
   expect(scheduled()).toEqual([]);
 });

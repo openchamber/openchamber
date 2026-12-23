@@ -140,6 +140,7 @@ export interface UIStore {
   gitSidebarWidth: number;
   workflowsSidebarWidth: number;
   contextZoneSizes: Partial<Record<ContextZone, number>>;
+  expandedContextZone: ContextZone | null;
   contextZoneExpandedChatSizes: Partial<Record<ContextZone, number>>;
   workStatusExpandedSections: Record<string, boolean>;
   messageQueueExpanded: boolean;
@@ -198,6 +199,7 @@ export interface UIStore {
   eventStreamStatus: EventStreamStatus;
   eventStreamHint: string | null;
   showReasoningTraces: boolean;
+  leadModelApprovalEnabled: boolean;
   sessionRecapEnabled: boolean;
   sessionSuggestionEnabled: boolean;
   sessionWorkEnabled: boolean;

@@ -28,11 +28,11 @@ describe('lead return', () => {
     const sent = { ...user(150), metadata: { openchamber: { promptedBy: { sessionID: 'child' } } } };
     const messages = [
       first, reply(199), report(180), reply(179), sent, reply(149), report(140, 'shell'), reply(139),
-      report(130, 'openchamber-strategy'), reply(129), second, reply(39), report(38, 'openchamber-watch'), reply(37),
+      report(130, 'openchamber-strategy'), reply(129), report(120, 'openchamber-publish-reminder'), reply(119), second, reply(39), report(38, 'openchamber-watch'), reply(37),
     ];
     expect(leadConversation(messages.map((info) => ({ info, parts: [] }))).messages.map(({ info }) => info))
       .toEqual([first, reply(199), second, reply(39)]);
-    expect(readLeadReturn(messages.slice(0, -4), 0, NOW)?.turns).toBe(4);
+    expect(readLeadReturn(messages.slice(0, -4), 0, NOW)?.turns).toBe(5);
     expect(readLeadReturn(messages, 0, NOW)?.turns).toBe(1);
   });
 

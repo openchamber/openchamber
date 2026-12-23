@@ -529,10 +529,9 @@ jobs:
       - name: Build packages
         run: bun run build
 
-      # bun-patches/ reach users only through bundleDependencies.
-      - name: Check patched dependencies in an install of the tarball
+      - name: Build and verify the npm canary archive
         working-directory: packages/web
-        run: bun run check:packed-install
+        run: bun run check:packed-install --keep-tarball
 
       # A re-run after the web publish failed finds this SDK already there.
       - name: Publish SDK to npm
@@ -549,9 +548,8 @@ jobs:
 
       # A re-run after a desktop build failed finds this version already there;
       # the `canary` tag then already points at it, or at a newer night's build.
-      - name: Build server and publish to npm
+      - name: Publish the verified archive to npm
         working-directory: packages/web
-        # bun publish runs prepack, including the server build.
         env:
           NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}
           VERSION: ${{ needs.prepare.outputs.version }}
@@ -559,7 +557,7 @@ jobs:
           if npm view "@openchamber/web@$VERSION" version >/dev/null 2>&1; then
             echo "@openchamber/web@$VERSION is already published."
           else
-            bun publish --access public --tag canary
+            bun publish "./openchamber-web-${VERSION}.tgz" --access public --tag canary
           fi
 
   # The phone apps are Canary only until they have store releases: the

@@ -69,7 +69,7 @@ const literalSourceParser = unified().use(remarkParse).use(remarkLiteralText).us
 const CODE_SOURCE_NODES: ReadonlySet<string> = new Set(['code', 'inlineCode']);
 const LITERAL_SOURCE_NODES: ReadonlySet<string> = new Set(['code', 'inlineCode', 'math', 'inlineMath', 'image', 'definition']);
 
-const literalSourceRanges = (markdown: string, kind: 'literal' | 'code' = 'literal'): Array<[number, number]> => {
+export const literalSourceRanges = (markdown: string, kind: 'literal' | 'code' = 'literal'): Array<[number, number]> => {
     const ranges: Array<[number, number]> = [];
     const nodes = kind === 'code' ? CODE_SOURCE_NODES : LITERAL_SOURCE_NODES;
     const walk = (node: Root | RootContent): void => {

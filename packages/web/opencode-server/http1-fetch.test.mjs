@@ -71,12 +71,6 @@ const nodeInstallsEnvProxy = () => {
   return execFileSync(process.execPath, ['-e', probe], { env: { ...cleanEnv(), ...PROXY_PLACEHOLDER }, encoding: 'utf8' }) === 'true';
 };
 
-// Node 26.15.0's http2 no longer leaves the aborted stream to throw on idle, even with the undici 8.12 OpenCode pins.
-const runtimeSurvivesAbortedHttp2 = () => {
-  const [major, minor] = process.versions.node.split('.').map(Number);
-  return major > 26 || (major === 26 && minor >= 15);
-};
-
 const runFixture = (certDir, mode, client, { envProxy }) => new Promise((resolve) => {
   const env = envProxy ? { ...cleanEnv(), ...PROXY_PLACEHOLDER } : cleanEnv();
   const child = spawn(process.execPath, [fixture, certDir, mode, client], {
@@ -90,7 +84,7 @@ const runFixture = (certDir, mode, client, { envProxy }) => new Promise((resolve
   child.on('close', (code) => resolve({ code, stdout, stderr }));
 });
 
-test('an aborted request on an HTTP/2 server no longer crashes the process when its connection goes idle', { skip: !hasOpenSsl && 'needs openssl for a TLS certificate' }, async (t) => {
+test('an aborted request on an HTTP/2 server leaves the process running when its connection goes idle, and the bundled server speaks HTTP/1.1', { skip: !hasOpenSsl && 'needs openssl for a TLS certificate' }, async (t) => {
   const certDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-http1-'));
   t.after(() => fs.rmSync(certDir, { recursive: true, force: true }));
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', path.join(certDir, 'key.pem'), '-out', path.join(certDir, 'cert.pem'), '-days', '1', '-subj', '/CN=localhost'], { stdio: 'ignore' });
@@ -105,13 +99,8 @@ test('an aborted request on an HTTP/2 server no longer crashes the process when 
   ]);
 
   assert.match(before.stdout, /"loopback":"2\.0"/);
-  if (runtimeSurvivesAbortedHttp2()) {
-    assert.equal(before.code, 0, before.stderr);
-    assert.match(before.stdout, /survived/);
-  } else {
-    assert.match(before.stderr, /UND_ERR_INFO/);
-    assert.notEqual(before.code, 0);
-  }
+  assert.equal(before.code, 0, before.stderr);
+  assert.match(before.stdout, /survived/);
 
   assert.equal(direct.code, 0, direct.stderr);
   const directRequests = { loopback: '1.1', proxied: 'failed: ENOTFOUND', plainProxied: 'failed: ENOTFOUND', tunnels: 0, forwards: 0 };

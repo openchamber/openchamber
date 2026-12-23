@@ -16,6 +16,7 @@ import { useSyncRuntime } from '@/sync/sync-context';
 import { useChatColumnActions, useChatSessionSelection, useComposerTarget } from '../../../chatColumnSession';
 import { useChatQuoteHighlightApi } from '../../../hooks/chatQuoteHighlightStore';
 import { useOpenAttachment } from '../../../message/useOpenAttachment';
+import { useOpenReceivedPage } from '../../../sharePages/received/openReceivedPage';
 import { useChatSurfaceMode } from '../../../useChatSurfaceMode';
 import { useChatGuestScope } from '@/lib/guests/machine-scope-context';
 
@@ -45,6 +46,7 @@ export function useNativeUserEnvironment(directory: string | undefined) {
     const descriptorOf = useSourceControlDescriptorOf();
     const trackerUrls = useTrackerUrlMatcher();
     const openAttachment = useOpenAttachment(undefined);
+    const openReceivedPage = useOpenReceivedPage();
     const commentSource = useOpenCommentSource(directory ?? null);
     const quoteHighlights = useChatQuoteHighlightApi();
     const theme = useOptionalThemeSystem()?.currentTheme;
@@ -66,10 +68,10 @@ export function useNativeUserEnvironment(directory: string | undefined) {
         return stop;
     }, [childStores]);
     return React.useMemo(() => ({
-        surface, sessionId, selecting, selectedKeys, skillPaths, urls, descriptorOf, trackerUrls, openAttachment,
+        surface, sessionId, selecting, selectedKeys, skillPaths, urls, descriptorOf, trackerUrls, openAttachment, openReceivedPage,
         commentSource, quoteHighlights, theme, themeVariant, guestLinks, guestActions, chatScope, focusInput, composerTarget, watchOriginTitle, isPinned, watchPin,
     }), [
-        surface, sessionId, selecting, selectedKeys, skillPaths, urls, descriptorOf, trackerUrls, openAttachment,
+        surface, sessionId, selecting, selectedKeys, skillPaths, urls, descriptorOf, trackerUrls, openAttachment, openReceivedPage,
         commentSource, quoteHighlights, theme, themeVariant, guestLinks, guestActions, chatScope, focusInput, composerTarget, watchOriginTitle,
     ]);
 }

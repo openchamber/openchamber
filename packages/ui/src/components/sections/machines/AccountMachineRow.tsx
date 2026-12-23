@@ -61,7 +61,7 @@ export function AccountMachineRow({ accountWindow, account, ...link }: AccountMa
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1 space-y-0.5">
           <div className="flex min-h-7 min-w-0 items-center gap-1.5">
-            <Icon name="server" className="size-4 shrink-0 text-muted-foreground" />
+            <Icon name="machine" className="size-4 shrink-0 text-muted-foreground" />
             <span dir="auto" className="truncate typography-ui-label font-medium" title={machine.name}>{machine.name}</span>
             {machine.state === 'connecting' && <Spinner aria-hidden className="size-3.5" />}
           </div>

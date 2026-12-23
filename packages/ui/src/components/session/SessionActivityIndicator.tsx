@@ -41,7 +41,7 @@ export const SessionActivityIndicator: React.FC<{
       data-session-activity-indicator={state}
     >
       {running && animated ? (
-        <ProgressGlyph className="text-status-info" />
+        <ProgressGlyph state={state} className="text-status-info" />
       ) : (
         <Icon
           name={presentation.icon}

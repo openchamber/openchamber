@@ -23,9 +23,9 @@ const setup = (overrides = {}) => {
       stored = { ...stored, state: { ...stored.state, ...patch } };
       return { task: stored };
     },
-    updateScheduledTaskStateIf: async (_project, _task, predicate, patch) => {
+    updateScheduledTaskStateIf: async (_project, _task, predicate, patch, options) => {
       if (!predicate(stored)) return { task: stored, updated: false };
-      stored = { ...stored, state: { ...stored.state, ...patch } };
+      stored = { ...stored, state: { ...stored.state, ...(options?.resolvePatch?.(stored) ?? patch) } };
       return { task: stored, updated: true };
     },
     upsertScheduledTask: async (_project, input) => {
@@ -462,12 +462,12 @@ describe('existing session scheduling', () => {
     const notFound = () => Response.json({ name: 'NotFoundError', message: 'Not found' }, { status: 404 });
 
     // One minute before the task is due, with the scheduler started on a store that holds it.
-    const startOnce = async ({ answer = (_call, url) => found(url), stub = () => {} } = {}) => {
+    const startOnce = async ({ answer = (_call, url) => found(url), stub = () => {}, runCheckCommand } = {}) => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date('2026-10-07T08:00:00Z'));
       const fixture = setup();
       await fixture.projectConfigRuntime.upsertScheduledTask('project-1', ONCE);
-      stub(fixture);
+      await stub(fixture);
       const lookups = vi.fn((url) => answer(lookups.mock.calls.length, url));
       vi.stubGlobal('fetch', async (url) => lookups(url));
       const warn = vi.fn();
@@ -477,11 +477,65 @@ describe('existing session scheduling', () => {
         chatsScope: { id: 'project-1', root: '/repo', contains: () => true },
         buildOpenCodeUrl: (route) => `http://opencode.test${route}`, getOpenCodeAuthHeaders: () => ({}),
         sendRetry: { maxAttempts: 3, delayMs: () => 10_000, leaseMs: 120_000 },
+        runCheckCommand,
       });
       const scheduler = createScheduler();
       await scheduler.start();
       return { ...fixture, scheduler, createScheduler, lookups, warn };
     };
+
+    it('shares one retry budget across two schedulers when the session is down', async () => {
+      const { scheduler, createScheduler, stored, lookups } = await startOnce({ answer: notFound });
+      const peer = createScheduler();
+      try {
+        vi.spyOn(Math, 'random').mockReturnValue(0);
+        await peer.start();
+        await vi.advanceTimersByTimeAsync(90_000);
+        expect(lookups).toHaveBeenCalledTimes(3);
+        expect(stored()).toMatchObject({ enabled: false, state: { lastStatus: 'failed' } });
+      } finally {
+        vi.restoreAllMocks();
+        scheduler.stop();
+        peer.stop();
+      }
+    });
+
+    it('uses the saved prompt and ignores a check removed after the timer was armed', async () => {
+      const runCheckCommand = vi.fn();
+      const { scheduler, projectConfigRuntime, messageQueueRuntime } = await startOnce({
+        runCheckCommand,
+        stub: ({ projectConfigRuntime }) => projectConfigRuntime.upsertScheduledTask('project-1',
+          { ...ONCE, execution: { ...ONCE.execution, check: 'old check' } }),
+      });
+      try {
+        await projectConfigRuntime.upsertScheduledTask('project-1', { ...ONCE, execution: { ...ONCE.execution, prompt: 'Changed' } });
+        await vi.advanceTimersByTimeAsync(65_000);
+        expect(runCheckCommand).not.toHaveBeenCalled();
+        expect(messageQueueRuntime.enqueue).toHaveBeenCalledWith('ses_target', '/repo', expect.objectContaining({ content: 'Changed' }));
+      } finally {
+        scheduler.stop();
+      }
+    });
+
+    it('a skipped check consumes only the time it claimed, even if the task moved during the check', async () => {
+      const { scheduler, stored, projectConfigRuntime, messageQueueRuntime } = await startOnce({
+        stub: ({ projectConfigRuntime }) => projectConfigRuntime.upsertScheduledTask('project-1',
+          { ...ONCE, execution: { ...ONCE.execution, check: 'empty' } }),
+        runCheckCommand: async () => {
+          await projectConfigRuntime.upsertScheduledTask('project-1', { ...ONCE, schedule: { ...ONCE.schedule, time: '08:02' } });
+          return { command: 'empty', success: true, exitCode: 0, stdout: '', capturedBytes: 0 };
+        },
+      });
+      try {
+        await vi.advanceTimersByTimeAsync(65_000);
+        expect(stored()).toMatchObject({ enabled: true, schedule: { time: '08:02' } });
+        expect(messageQueueRuntime.enqueue).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(messageQueueRuntime.enqueue).toHaveBeenCalledOnce();
+      } finally {
+        scheduler.stop();
+      }
+    });
 
     it('stays on while its prompt waits in the queue and turns off once the prompt is sent', async () => {
       const { scheduler, messageQueueRuntime, stored, warn } = await startOnce();

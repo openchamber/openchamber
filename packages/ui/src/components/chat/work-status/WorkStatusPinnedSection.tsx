@@ -8,7 +8,7 @@ import { readMessageFocusInFlight, requestMessageFocus, subscribeMessageFocusSta
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { getContextObligatoryMessages } from '@/lib/contextObligatoryMessages';
 import { setContextObligatoryMessage } from '@/sync/session-actions';
-import { WorkStatusRow, WorkStatusSection } from './WorkStatusPrimitives';
+import { WorkStatusRow, WorkStatusRowFold, WorkStatusSection } from './WorkStatusPrimitives';
 import { usePinnedMessageLabels } from '@/hooks/usePinnedMessageLabels';
 import { useLeaveWorkStatus } from './leaveWorkStatus';
 import { useReportWorkStatusPresence } from './presenceContext';
@@ -17,6 +17,8 @@ type Props = {
   sessionId: string | null;
   directory: string | null;
 };
+
+const PINNED_LIMIT = 3;
 
 export const WorkStatusPinnedSection: React.FC<Props> = ({ sessionId, directory }) => {
   const { t } = useI18n();
@@ -66,8 +68,8 @@ export const WorkStatusPinnedSection: React.FC<Props> = ({ sessionId, directory 
   if (pinned.length === 0) return null;
 
   return (
-    <WorkStatusSection title={t('chat.workStatus.section.pinned')} icon="pushpin">
-      {pinned.map((entry) => (
+    <WorkStatusSection title={t('chat.workStatus.section.pinned')}>
+      <WorkStatusRowFold resetKey={sessionId} limit={PINNED_LIMIT} rows={pinned.map((entry) => (
         <WorkStatusRow
           key={entry.id}
           leading={(
@@ -100,7 +102,7 @@ export const WorkStatusPinnedSection: React.FC<Props> = ({ sessionId, directory 
           onClick={() => handleReveal(entry.id)}
           ariaLabel={t('chat.workStatus.pinned.reveal')}
         />
-      ))}
+      ))} />
     </WorkStatusSection>
   );
 };

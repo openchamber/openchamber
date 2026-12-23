@@ -75,6 +75,10 @@ preferences are inputs to these owners.
   Clearing the draft starts the next recall at the newest prompt. History
   skips entries without text or restorable files, including old comment-only
   sends. Only the draft endpoint can restore a blank field.
+- History normalizes shared-page markers to local reference links and keeps only
+  the page id, title and host alongside them. Recall rebuilds the chip for the
+  target draft and reads the page again, so a saved prompt cannot replay stale
+  answers or bypass the current sharing policy.
 - In normal mode, empty-composer history recall edits the newest editable queued message
   when present; recalling a copy would queue it twice. Shell mode leaves the
   queue alone and recalls the session's shell commands, and a shell submission
@@ -105,9 +109,16 @@ preferences are inputs to these owners.
   links reset on runtime switch, drop a tracker entry when its re-paste fails or
   when `useTrackerAuthStore` disconnects their tracker provider or site, and
   outgoing send and queue assembly filter out disconnected tracker references.
-- Shared-page keys go only to server intake and never remain in queued or sent
-  text. A pasted shared page replaces a selection directly; wrapping it as a
-  Markdown link could leave its key in the draft.
+- A paste gives the shared-page key and a labelled PIN to page intake before
+  CodeMirror sees the text. Undo, the draft and pasted files only see the
+  cleaned text. A pasted page replaces a selection directly. The PIN popover
+  anchors to the inline chip in this composer's form and keeps its mobile
+  editor mounted while the PIN field has focus.
+- Send and Queue reveal the first attached page without a prepared copy and
+  leave the draft intact. A page that was opened elsewhere can still be
+  waiting for its document. Once ready, each page gets one marker shared by
+  its position in the message and its context. Queue editing and recovery
+  restore the inline chip before the next send makes a fresh marker.
 - The outgoing send captures identity, selections, effort revision and recovery
   context before any asynchronous preparation. A later session switch cannot
   redirect either the send or its bookkeeping.

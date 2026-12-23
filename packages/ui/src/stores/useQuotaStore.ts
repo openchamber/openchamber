@@ -90,6 +90,7 @@ interface QuotaStore extends QuotaSettingsState {
   setDisplayMode: (mode: 'usage' | 'remaining') => void;
   setResetDisplay: (display: 'absolute' | 'relative') => void;
   setProviderInDropdown: (providerId: QuotaProviderId, shown: boolean) => string[];
+  orderDropdownProviders: (orderedIds: readonly string[]) => string[];
   setSelectedModels: (providerId: string, modelNames: string[]) => void;
   setExpandedFamilies: (providerId: string, familyIds: string[]) => void;
   toggleFamilyExpanded: (providerId: string, familyId: string) => void;
@@ -99,6 +100,11 @@ interface QuotaStore extends QuotaSettingsState {
   refreshAfterCredentialChange: () => Promise<void>;
   reconcileClaudeSelection: (options: { changed: boolean }) => Promise<void>;
 }
+
+const savedOrDefaultDropdownProviderIds = (state: Pick<QuotaStore, 'savedDropdownProviderIds' | 'scopes'>): readonly string[] => (
+  state.savedDropdownProviderIds
+    ?? [...new Set([...quotaProviderIds([]), ...Object.values(state.scopes).flatMap((scope) => quotaProviderIds(scope.extensionProviders))])]
+);
 
 const resolveDropdownProviderIds = (saved: readonly string[] | null, known: readonly QuotaProviderId[]): QuotaProviderId[] => (
   saved === null
@@ -440,10 +446,17 @@ export const useQuotaStore = create<QuotaStore>()(
       setDisplayMode: (mode) => set({ displayMode: mode }),
       setResetDisplay: (display) => set({ resetDisplay: display }),
       setProviderInDropdown: (providerId, shown) => {
-        const state = get();
-        const base: readonly string[] = state.savedDropdownProviderIds
-          ?? [...new Set([...quotaProviderIds([]), ...Object.values(state.scopes).flatMap((scope) => quotaProviderIds(scope.extensionProviders))])];
+        const base = savedOrDefaultDropdownProviderIds(get());
         const next = shown ? [...new Set([...base, providerId])] : base.filter((id) => id !== providerId);
+        set({ savedDropdownProviderIds: next });
+        return next;
+      },
+
+      orderDropdownProviders: (orderedIds) => {
+        const base = savedOrDefaultDropdownProviderIds(get());
+        const moved = new Set(orderedIds);
+        const queue = orderedIds.filter((id) => base.includes(id));
+        const next = base.map((id) => (moved.has(id) ? queue.shift() ?? id : id));
         set({ savedDropdownProviderIds: next });
         return next;
       },

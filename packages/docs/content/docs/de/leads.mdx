@@ -38,10 +38,10 @@ Im **Chat** kannst du den Plan jederzeit ändern. Sag, ob der neue Auftrag den a
 
 Wähle über dem Gespräch **Übersicht öffnen**. Die Zahl daneben zählt offene Fragen.
 
-- **Alle Arbeitsbereiche** zeigt den gesamten Auftrag. Wähle einen Bereich für Änderungen, Ergebnisse und Entscheidungen. Unter **Agenten** öffnest du einzelne Sitzungen. Der Tab **Subagenten** zeigt die Sitzungen des gesamten Teams.
+- **Aktive Aufgaben** zeigt laufende Aufgaben, **Abgeschlossene Aufgaben** die erledigten. Wähle eine Aufgabe, um Änderungen, Ergebnisse und Entscheidungen zu sehen. Unter **Agenten** öffnest du einzelne Sitzungen. Der Tab **Subagenten** zeigt die Sitzungen des gesamten Teams. Kehre über **Übersicht** (auf dem Handy **Zusammenfassung**) zum ganzen Auftrag zurück.
 - Zieh das Fenster breiter und öffne **Briefing** in der Seitenleiste für Ziele, Regeln, Freigaben und Zuständigkeiten. Auf dem Handy kannst du den Lead im Chat darum bitten und dort Änderungen angeben.
 
-Die Zahlen unten gelten für den gewählten Bereich oder das ganze Team. Arbeiten drei Agenten eine Stunde gleichzeitig, zählt das als eine Stunde. Bei unerreichbaren Rechnern kann der Status fehlen.
+Die Zahlen unten gelten für die gewählte Aufgabe oder das ganze Team. Arbeiten drei Agenten eine Stunde gleichzeitig, zählt das als eine Stunde. Bei unerreichbaren Rechnern kann der Status fehlen.
 
 ### Fragen beantworten
 
@@ -51,16 +51,16 @@ Unter **Vorschläge** sagt **Annehmen** dem Lead, dass er einen Vorschlag umsetz
 
 ### Wann erscheint die Zusammenfassung?
 
-Bei geöffneter Übersicht kann OpenChamber aus neuen Berichten, Ergebnissen und Entscheidungen eine **Zusammenfassung** erstellen. Wähle **Einstellungen → Sitzungen → Kleines Modell** oder richte in OpenCode ein Modell für Titel ein. Sonst bleiben Bereiche und Berichte lesbar, ohne dass das Chatmodell einspringt.
+Bei geöffneter Übersicht kann OpenChamber aus neuen Berichten, Ergebnissen und Entscheidungen eine **Zusammenfassung** erstellen. Wähle **Einstellungen → Sitzungen → Kleines Modell** oder richte in OpenCode ein Modell für Titel ein. Sonst bleiben Aufgaben und Berichte lesbar, ohne dass das Chatmodell einspringt.
 
-Das Erstellen verbraucht Tokens und setzt neue Informationen und vollständige Quellen voraus. Zwischen Versuchen liegen mindestens 15 Minuten. Bei Fehlern bleibt die letzte Fassung stehen. Prüfe die Zeitangabe und öffne den Bereich für neuere Ergebnisse.
+Das Erstellen verbraucht Tokens und setzt neue Informationen und vollständige Quellen voraus. Zwischen Versuchen liegen mindestens 15 Minuten. Bei Fehlern bleibt die letzte Fassung stehen. Prüfe die Zeitangabe und öffne die Aufgabe für neuere Ergebnisse.
 
 ## Arbeit verteilen
 
 - **Direkter Auftrag**: „Behebe die Zeitüberschreitung beim Anmelden und zeig mir den Test.“ Die Sitzung meldet sich selbst. Der Lead arbeitet weiter, während sie auf den Test wartet.
 - **Watch**: „Bündle Berichte alle zehn Minuten, melde Fehler und nötige Entscheidungen sofort.“ Auch das letzte Ergebnis kommt mit. Soll der Lead nur bei Problemen eingreifen, bleiben normale Abschlüsse unter Aktivität, ohne ihn zu wecken. Vereinbare einen Zeitpunkt für die Durchsicht.
 - **Wait**: „Sag mir, wenn der Build zum Testen bereit ist.“ Ein Skript prüft die Bedingung ohne wiederholte Modellaufrufe und weckt den Lead einmal bei Erfolg, Fehler oder Fristablauf.
-- **Aufgabenpool (Pool)**: Bitte ausdrücklich um ein festes Team, etwa drei Agenten, davon einer für die Prüfung. Vereinbare Rollen und Modelle. Sobald Vorarbeiten erledigt sind, übernehmen Agenten freie Aufgaben. Die Übersicht zeigt Aufgaben und Hindernisse.
+- **Trupp (Squad)**: Bitte ausdrücklich um eine feste Gruppe von Agenten, etwa drei, davon einer für die Prüfung. Vereinbare Rollen und Modelle. Sobald Vorarbeiten erledigt sind, übernehmen Agenten freie Aufgaben. Die Übersicht zeigt Aufgaben und Hindernisse.
 - **[Workflows](/de/workflows/)**: „Prüfe jedes Paket einzeln und vergleiche die Ergebnisse.“ Vereinbare bei vielen ähnlichen Aufgaben den Plan und die Modelle je Phase. **Einstellungen → Allgemein → OpenChamber-Werkzeuge → Läufe ohne meine Freigabe starten → Für Leads** spart nur den Bestätigungsklick.
 
 ## Strategie prüfen lassen
@@ -89,7 +89,7 @@ Wenn ein Lead also länger untätig war, als sein Anbieter den Cache hält, und 
 
 Eine Sitzung, die du warm hältst, wird nie so gekürzt. Leads, die gerade arbeiten oder archiviert sind, und kurze Gespräche bleiben unberührt.
 
-Deaktiviere **Schlafende Leads kürzen** unter **Einstellungen → Allgemein → OpenChamber-Werkzeuge** für alle Leads. OpenCode kürzt Gespräche weiterhin, wenn das Kontextfenster voll ist.
+Deaktiviere **Schlafende Leads kürzen** unter **Einstellungen → Chat → Assistenz → Leads** für alle Leads. OpenCode kürzt Gespräche weiterhin, wenn das Kontextfenster voll ist.
 
 ## Wo Leads arbeiten
 

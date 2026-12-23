@@ -6,7 +6,7 @@ import { POOL_REPORT, createFakeOpenCode } from './agent-session.test-support.js
 import { createSessionDirectoryCanonicalizer } from '../opencode/directory-canonicalization.js';
 
 /** Creates an agent's session and stops before its prompt, to read the request. */
-const createSessionRequest = async ({ parent, allowTools, model, getSessionDirectoryCanonicalizer, runId, approvedRound }) => {
+const createSessionRequest = async ({ parent, allowTools, model, getSessionDirectoryCanonicalizer, runId, requestId, approvedRound }) => {
   const created = [];
   const sessions = createWorkflowAgentSessions({
     getSessionDirectoryCanonicalizer,
@@ -28,6 +28,7 @@ const createSessionRequest = async ({ parent, allowTools, model, getSessionDirec
     directory: '/repo',
     parentSessionId: 'ses_parent',
     runId,
+    requestId,
     approvedRound,
     title: 'agent',
     model,
@@ -84,10 +85,11 @@ describe('workflow agent sessions', () => {
 
   it('keeps the pool checkout when its owner moves to a different worktree', async () => {
     const request = await createSessionRequest({
-      parent: { id: 'ses_parent', location: { directory: '/repo/worktree' } }, runId: 'pool_one',
+      parent: { id: 'ses_parent', location: { directory: '/repo/worktree' } }, runId: 'pool_one', requestId: 'claim',
     });
     expect(request.location.directory).toBe('/repo');
-    expect(request.metadata.openchamber.poolId).toBe('pool_one');
+    expect(request.metadata.openchamber).toMatchObject({ poolId: 'pool_one', poolFence: 'claim' });
+    expect(request.permissions).toContainEqual({ action: 'openchamber_report', resource: '*', effect: 'allow' });
   });
 
   it('links the agent to its parent by metadata, without an OpenCode parentID that would wake the parent', async () => {
@@ -603,8 +605,20 @@ describe('a pool worker turn that ends while its background command runs', () =>
     expect(seen.outcome.text).toBe('Still waiting for the second command');
   });
 
+  it.each(['tool', 'legacy'])('holds a %s report until the last job ends', async (source) => {
+    const opencode = createFakeOpenCode();
+    opencode.state.jobs = [opencode.job()];
+    if (source === 'tool') opencode.reportTurn();
+    else opencode.endTurn(POOL_REPORT);
+    const { seen } = follow(opencode);
+    await minutes(1);
+    expect(seen.outcome).toBeNull();
+    opencode.state.jobs = [];
+    await poll();
+    expect(seen.outcome).toMatchObject({ state: 'completed', idleId: 'idle_1' });
+  });
+
   it.each([
-    ['a valid report, though a dev server still runs', POOL_REPORT, 'succeeded', true],
     ['a failed turn with nothing running', '', 'failed', false],
     ['a turn stopped in its chat with nothing running', '', 'interrupted', false],
   ])('ends at once on %s', async (_when, text, outcome, running) => {

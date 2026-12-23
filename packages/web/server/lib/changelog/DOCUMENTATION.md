@@ -12,6 +12,10 @@ belongs to `../package-manager.js`.
   without notes. Empty results mean no matching notes; null means a failed read.
 - Feed fields are normalized at the network boundary. Releases lacking a valid
   version or date and website entries lacking groups are left out.
+- Stable releases may carry `presentation`, compact JSON for the illustration
+  and ordered App highlight icons. About receives the string directly. The
+  Markdown update body wraps it in a single `oc-art` comment so older clients
+  can still read the prose. The UI validates the drawing independently.
 - Update notes cover the installed version exclusively through the offered
   version inclusively, newest first. About shows that range when moving forward
   and the selected version alone for its own notes or a return from Canary.

@@ -24,6 +24,7 @@ const createApp = async (agentsOff = async () => false) => {
   directories.push(dataDir);
   const outbox = createDispatchOutboxStore({ dataDir });
   const writeSlotSetting = vi.fn(async () => undefined);
+  const writeIcon = vi.fn(async () => undefined);
   const app = express();
   registerHubAgentGate(app, agentsOff, express);
   registerNodeSelfRoutes(app, {
@@ -35,9 +36,19 @@ const createApp = async (agentsOff = async () => false) => {
     agentsOff,
     outbox,
     writeSlotSetting,
+    writeIcon,
   });
-  return { app, outbox, writeSlotSetting, dataDir };
+  return { app, outbox, writeSlotSetting, writeIcon, dataDir };
 };
+
+it('only lets a paired hub set a known machine icon', async () => {
+  const { app, writeIcon } = await createApp();
+  const path = '/api/openchamber/node/icon';
+  await request(app).put(path).send({ icon: 'linux' }).expect(403);
+  await request(app).put(path).set('authorization', 'Bearer oc_client_a').send({ icon: 'auto' }).expect(400);
+  await request(app).put(path).set('authorization', 'Bearer oc_client_a').send({ icon: 'linux' }).expect(200, { icon: 'linux' });
+  expect(writeIcon.mock.calls).toEqual([['linux']]);
+});
 
 const result = (id, hub) => ({
   id, hub, recipient: { kind: 'session', sessionId: 'ses_parent' }, sessionId: 'ses_child', text: 'done', description: 'done',

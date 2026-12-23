@@ -11,6 +11,28 @@ describe('a received page prepared for the app', () => {
   beforeAll(() => { Object.assign(globalThis, { DOMParser: dom.DOMParser }); });
   afterAll(() => { Object.assign(globalThis, { DOMParser: saved }); });
 
+  test('Answer reaches the first editable field in an existing document without clicking its send button', () => {
+    const html = lockDownReceivedDocument('<button>Help</button><input disabled><textarea></textarea><button>Send</button>', null);
+    const parsed = new dom.DOMParser().parseFromString(html, 'text/html');
+    const events = new EventTarget();
+    const parent = new EventTarget();
+    const field = parsed.querySelector('textarea');
+    if (!field) throw new Error('missing field');
+    let focused = false;
+    let scrolled = false;
+    Object.assign(field, { getClientRects: () => [{}], focus: () => { focused = true; }, scrollIntoView: () => { scrolled = true; } });
+    new Function('window', 'document', 'parent', parsed.querySelector('script')?.textContent ?? '')(
+      { addEventListener: events.addEventListener.bind(events) }, parsed, parent,
+    );
+    const send = (source: EventTarget) => events.dispatchEvent(Object.assign(new Event('message'), {
+      source, data: { source: 'openchamber-share-host', type: 'focus-answer' },
+    }));
+    send(new EventTarget());
+    expect(focused).toBe(false);
+    send(parent);
+    expect(focused && scrolled).toBe(true);
+  });
+
   test('puts its policy ahead of a script written before <html>, and its sent answer ahead of every script', () => {
     const page = lockDownReceivedDocument('<script>fetch("https://x.test")</script><html><head><script>boot()</script></head><body>hi</body></html>', { pick: '</script>b' });
     // A parser may put the early script in the head or the body; either way it comes after both.
@@ -44,7 +66,7 @@ const runShell = ({ activationApi = true } = {}) => {
   const page: Party = { postMessage: (message) => { toPage.push(message); } };
   const app: Party = { postMessage: (message) => { toApp.push(message); } };
   const frameEvents = new EventTarget();
-  const frame = { contentWindow: page, srcdoc: '', addEventListener: frameEvents.addEventListener.bind(frameEvents) };
+  const frame = { contentWindow: page, srcdoc: '', focused: false, focus() { this.focused = true; }, addEventListener: frameEvents.addEventListener.bind(frameEvents) };
   const events = new EventTarget();
   const activation = { isActive: false };
   new Function('window', 'document', 'navigator', script)(
@@ -73,6 +95,18 @@ describe('the shell between the app and a received page', () => {
     shell.send(shell.app, { source: 'openchamber-share-host', type: 'page', page: '<p>swapped</p>' });
     shell.send(shell.page, { source: 'openchamber-share-host', type: 'page', page: '<p>from the page</p>' });
     expect(shell.frame.srcdoc).toBe('<p>page</p>');
+  });
+
+  test('forwards focus from the host without data, activation or a submission', () => {
+    const shell = runShell({ activationApi: false });
+    shell.show();
+    const focus = { source: 'openchamber-share-host', type: 'focus-answer' };
+    shell.send(shell.page, focus);
+    expect(shell.frame.focused).toBe(false);
+    shell.send(shell.app, { ...focus, data: 'dropped' });
+    expect(shell.frame.focused).toBe(true);
+    expect(shell.toPage).toEqual([focus]);
+    expect(shell.toApp).toEqual([]);
   });
 
   test('refuses an answer posted with no gesture after the page showed, even while the click that opened it is still active', async () => {

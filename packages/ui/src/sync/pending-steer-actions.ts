@@ -11,6 +11,8 @@ import { holdForDraft } from "@/stores/useHeldQueuedSendStore"
 import { restoredAttachedFile, useInputStore } from "./input-store"
 import { isPendingInboxMessage } from "./optimistic"
 import { withContextIds } from "./synthetic-context-part"
+import { restorePageReferences } from "./restore-page-references"
+import { readContextPart, type ContextPartMetadata } from "@/lib/messages/contextParts"
 import { dirStoreForSession, getSessionLastAssistantModel } from "./session-actions"
 import { useSessionUIStore } from "./session-ui-store"
 
@@ -69,7 +71,7 @@ type SteerSnapshot = {
   directory: string | undefined
   text: string
   files: Awaited<ReturnType<typeof historyFilesForDraft>>
-  context: Array<{ id: string; text: string }>
+  context: Array<{ id: string; text: string; metadata?: ContextPartMetadata }>
 }
 
 const pendingContextBefore = (messages: readonly Message[], messageId: string) => {
@@ -77,7 +79,9 @@ const pendingContextBefore = (messages: readonly Message[], messageId: string) =
   for (let index = messages.findIndex((message) => message.id === messageId) - 1; index >= 0; index -= 1) {
     const message = messages[index]
     if (message.role !== "synthetic" || !isPendingInboxMessage(message)) break
-    context.unshift({ id: message.id, text: message.text })
+    const page = readContextPart({ metadata: message.metadata })
+    const metadata = page?.kind === "shared-page" && page.receivedId ? { openchamberContext: page } : undefined
+    context.unshift({ id: message.id, text: message.text, metadata })
   }
   return context
 }
@@ -98,8 +102,10 @@ function restoreToComposer(sessionId: string, steer: SteerSnapshot, composerTarg
   const identity = createChatDraftIdentity(getRuntimeKey(), steer.directory, sessionId)
   const input = useInputStore.getState()
   for (const file of steer.files) input.addRestoredAttachment(file, identity)
-  if (steer.context.length > 0) holdForDraft(identity, { goal: null, synthetic: withContextIds(steer.context.map(({ text }) => ({ text, synthetic: true }))) })
-  const text = withMissingCitations(steer.text, steer.files.map((file) => ({ filename: attachmentBasename(file.filename) })))
+  const synthetic = steer.context.filter((part) => !part.metadata)
+  if (synthetic.length > 0) holdForDraft(identity, { goal: null, synthetic: withContextIds(synthetic.map(({ text }) => ({ text, synthetic: true }))) })
+  const pages = restorePageReferences(steer.text, steer.context, identity)
+  const text = withMissingCitations(pages.text, steer.files.map((file) => ({ filename: attachmentBasename(file.filename) })))
   if (!text) return
   const composerShowsSession = composerTarget !== null || useSessionUIStore.getState().currentSessionId === sessionId
   if (composerShowsSession) {
@@ -171,7 +177,9 @@ export async function runPendingSteerAction(
       content: steer.text,
       text: steer.text,
       ...(steer.files.length > 0 && { attachments: steer.files.map(restoredAttachedFile) }),
-      ...(steer.context.length > 0 && { context: steer.context.map(({ text }) => ({ kind: "synthetic" as const, text })) }),
+      ...(steer.context.length > 0 && { context: steer.context.map(({ text, metadata }) => metadata
+        ? { kind: "context" as const, text, metadata }
+        : { kind: "synthetic" as const, text }) }),
       sendConfig,
     })
   } catch (error) {

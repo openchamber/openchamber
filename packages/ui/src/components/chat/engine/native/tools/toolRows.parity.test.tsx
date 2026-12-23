@@ -243,7 +243,7 @@ test('native tool rows match React markup and keep tool interactions on their or
             toolPart('glob', { pattern: '**/*.ts' }, 'running'),
             toolPart('grep', { pattern: 'function' }),
             toolPart('list', { path: 'src' }),
-            toolPart('webfetch', { url: 'https://example.org/guide' }),
+            toolPart('webfetch', { url: 'https://github.com/example/guide' }),
             toolPart('skill', { id: 'review' }, 'completed', { name: 'review', directory: '/repo/.agents/skills/review' }),
         ];
         let now = startedAt + 10_000;
@@ -313,10 +313,7 @@ test('native tool rows match React markup and keep tool interactions on their or
                                 expect(hub.getSnapshot()).toHaveLength(0);
                             }
                             if (part.tool === 'webfetch') {
-                                await act(async () => {
-                                    reactHost.querySelector('img')?.dispatchEvent(new Event('error'));
-                                    view.element.querySelector('img')?.dispatchEvent(new Event('error'));
-                                });
+                                expect(view.element.querySelector('a use')?.getAttribute('href')).toBe('#oc-github-fill');
                                 view.update(input, context);
                                 expect(normalized(view.element)).toBe(normalized(reactHost.firstElementChild));
                                 expect(hub.getSnapshot()).toHaveLength(0);

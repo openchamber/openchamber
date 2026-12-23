@@ -1,5 +1,5 @@
 import { shownMobileWorkspaceTabs, storedMobileWorkspaceTabOrder } from '@/lib/mobileWorkspaceTabs';
-import { carrySurfaceToZone, getZoneView, railDockOf, resolveZoneActiveTabId, withRailDock, withZoneView, zoneOfMode, CONTEXT_ZONES } from '@/lib/workspace/zones';
+import { carrySurfaceToZone, getZoneView, railDockOf, resolveZoneActiveTabId, withRailDock, withZoneView, zoneOfMode } from '@/lib/workspace/zones';
 import { carryShownSurfaces } from '@/lib/contextWindow/layoutState';
 import type { ContextZonePlacement } from '@/lib/workspace/zones';
 import { sanitizeWorkStatusSectionOrder } from '@/components/chat/work-status/sections';
@@ -196,21 +196,7 @@ export const createWorkspaceActions: UIStoreSlice<
       return;
     }
 
-    set((state) => {
-      const prev = state.contextPanelByDirectory[normalizedDirectory];
-      const current = touchContextPanelState(prev, state.contextSurfaceZones);
-      const expanded = !getZoneView(current, zone).expanded;
-      let next = current;
-      for (const other of CONTEXT_ZONES) {
-        next = withZoneView(next, other, { expanded: other === zone ? expanded : false });
-      }
-      const byDirectory = {
-        ...state.contextPanelByDirectory,
-        [normalizedDirectory]: next,
-      };
-
-      return { contextPanelByDirectory: clampContextPanelRoots(byDirectory, 20) };
-    });
+    set((state) => ({ expandedContextZone: state.expandedContextZone === zone ? null : zone }));
   },
 
   setContextZoneSize: (zone, size) => {
@@ -263,7 +249,12 @@ export const createWorkspaceActions: UIStoreSlice<
         }
       }
 
-      return { contextSurfaceZones: placement, contextPanelByDirectory: byDirectory, contextZoneReturnStack };
+      return {
+        contextSurfaceZones: placement,
+        contextPanelByDirectory: byDirectory,
+        contextZoneReturnStack,
+        expandedContextZone: state.expandedContextZone === from ? null : state.expandedContextZone,
+      };
     });
   },
 
@@ -279,6 +270,7 @@ export const createWorkspaceActions: UIStoreSlice<
       return {
         contextSurfaceZones: placement,
         contextPanelByDirectory: carryShownSurfaces(state.contextPanelByDirectory, state.contextSurfaceZones, placement),
+        expandedContextZone: null,
         contextZoneReturnStack: {},
       };
     });

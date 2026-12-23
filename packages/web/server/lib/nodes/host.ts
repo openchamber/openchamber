@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { machineIcon, type MachineIcon } from '../node-self/machine-icon.js';
 
 import { createNodeEnrollment, readRelayCandidate, revokeOnNode } from './enroll.js';
 import type { EnrollRequest, HubIdentity } from './enroll.js';
@@ -38,6 +39,7 @@ export type NodeReach = 'checking' | 'online' | 'unreachable' | 'needs_update' |
 const healthSchema = z.object({ serverId: z.string().optional() }).passthrough();
 const slotsSchema = z.object({ total: z.number(), busy: z.number(), free: z.number() });
 const statusSchema = z.object({
+  icon: machineIcon.optional().catch(undefined),
   v: z.literal(1),
   serverId: z.string(),
   name: z.string(),
@@ -98,6 +100,7 @@ interface KnownNodes {
 }
 
 export interface NodeView {
+  icon?: MachineIcon;
   id: string;
   linked: boolean;
   removal: 'pending' | null;
@@ -342,7 +345,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
           state.readingProjects = null;
         });
       }
-      const last = result.status ? { version: result.status.version, platform: result.status.platform, capabilities: result.status.capabilities } : node.last;
+      const last = result.status ? { version: result.status.version, platform: result.status.platform, capabilities: result.status.capabilities, ...(result.status.icon && { icon: result.status.icon }) } : node.last;
       if (!node.lastSeenAt || now() - Date.parse(node.lastSeenAt) >= HEALTH_INTERVAL_MS || JSON.stringify(node.last) !== JSON.stringify(last)) {
         void registry.update(nodeId, (entry) => isLive(nodeId, state) && entry.clientId === node.clientId ? { ...entry, lastSeenAt: new Date(now()).toISOString(), last } : entry, true)
           .catch(() => logger.warn?.(`[nodes] could not save the last status of machine ${nodeId}`));
@@ -385,9 +388,11 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     const state = states.get(node.id);
     const linkFailure = state?.reach === 'refused' ? linkFailures.get(node.id) : undefined;
     const accessRevoked = linkFailure?.code === 'account_access_revoked' ? linkFailure : undefined;
+    const icon = state?.status?.icon ?? node.last?.icon;
     return {
       id: node.id,
       linked: true,
+      ...(icon && { icon }),
       removal: node.removal ?? null,
       name: node.name,
       serverId: node.serverId,
@@ -707,12 +712,23 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     if (!connected && state.route !== 'relay') schedule(nodeId, 0);
   };
 
+  const acceptIcon = (nodeId: string, icon: MachineIcon) => {
+    const state = states.get(nodeId);
+    if (!state?.status || state.status.icon === icon) return;
+    state.status = { ...state.status, icon };
+    void registry.update(nodeId, entry => entry.last && entry.serverId === state.status?.serverId
+      ? { ...entry, last: { ...entry.last, icon } } : entry, true)
+      .catch(() => logger.warn?.(`[nodes] could not cache the icon of machine ${nodeId}`));
+    changed(nodeId, true);
+  };
+
   const acceptStatus = <Status,>(nodeId: string, value: Status) => {
     const state = states.get(nodeId);
     const parsed = statusSchema.safeParse(value);
     if (!state || !parsed.success || state.reach !== 'online') return false;
     const node = known.nodes.find((entry) => entry.id === nodeId);
     if (node && parsed.data.serverId !== node.serverId) return false;
+    if (parsed.data.icon) acceptIcon(nodeId, parsed.data.icon);
     state.status = parsed.data;
     state.checkedAt = now();
     return true;
@@ -773,7 +789,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     known: readKnown,
     isKnown: async (nodeId: string) => (await readKnown()).some((entry) => entry.id === nodeId),
     reachOf: (nodeId: string) => states.get(nodeId)?.reach ?? null,
-    request, openSocket, hostOf, want, open, isWanted, setControlConnected, acceptStatus, rereadProjects, keepRelayProjectsFresh, liveOf, demandStatus, onChange,
+    request, openSocket, hostOf, want, open, isWanted, setControlConnected, acceptStatus, acceptIcon, rereadProjects, keepRelayProjectsFresh, liveOf, demandStatus, onChange,
     tokenOf: (nodeId: string) => registry.tokenOf(nodeId),
     nameOf: async (nodeId: string) => (isBlocked() ? '' : (await readKnown()).find((node) => node.id === nodeId)?.name ?? ''),
     isBlocked,

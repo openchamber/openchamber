@@ -167,7 +167,7 @@ test("the phone's composer label opens the comparison a comment was written on, 
   commentComposer.setScope({ runtimeKey: getRuntimeKey(), ...target });
   const mobileActions = {
     openChanges: () => undefined, openFiles: () => undefined, openSourceBoard: () => undefined,
-    openPlan: () => undefined, openReceivedPage: () => undefined,
+    openPlan: () => undefined, openSharedPage: () => undefined,
   };
 
   const container = document.createElement('div');

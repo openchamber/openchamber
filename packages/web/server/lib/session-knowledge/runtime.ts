@@ -17,10 +17,11 @@ import { z } from 'zod';
 import type { PinCopy } from './contracts.js';
 
 import { UI_BLOCKS_ASKING_GUIDANCE, UI_BLOCKS_GUIDANCE } from './ui-blocks-guidance.js';
-import { LEAD_GUIDANCE, leadBriefEntry } from '../session-lead/guidance.js';
+import { leadBriefEntry, leadGuidance } from '../session-lead/guidance.js';
 import { readLead } from '../session-lead/metadata.js';
 import { createKeyedSerializer } from '../fs/text-write.js';
 import { isActionDenied } from '../opencode/permission-rules.js';
+import { workerGuidance, workerLink } from '../pools/worker-policy.js';
 
 const pinCopies = z.array(z.object({ kind: z.enum(['note', 'plan']), id: z.string(), body: z.string(), title: z.string() }));
 const PINS_METADATA_KEY = 'project_context_pins';
@@ -93,7 +94,12 @@ const memoryTitleLines = (entries: MemoryTitle[]) => entries
   .sort((a, b) => (b.updatedAt ?? b.createdAt) - (a.updatedAt ?? a.createdAt))
   .map((entry) => `- ${entry.title}`);
 
-const MEMORY_SAVE_GUIDANCE = 'openchamber_memory persists across sessions. Save to it in the moment without asking: user corrections, preferences and confirmed non-obvious solutions.'
+const MEMORY_SAVE_SCOPE = 'Save to it in the moment without asking: user corrections, preferences and confirmed non-obvious solutions.';
+
+const LEAD_MEMORY_SAVE_SCOPE = 'What the user says about how you lead goes in lead.brief, not here: corrections to how you run this work or report, its constraints and approvals.'
+  + ' Save to memory without asking only what clearly holds outside this session: facts about the user, their general preferences and confirmed non-obvious solutions.';
+
+const memorySaveGuidance = (isLead: boolean) => `openchamber_memory persists across sessions. ${isLead ? LEAD_MEMORY_SAVE_SCOPE : MEMORY_SAVE_SCOPE}`
   + ' Record project decisions with reasons, rules, recipes and hard-won findings in matching AGENTS.md, skills or module docs; use memory only if none exist or for private facts.'
   + ' Skip duplicates of code, docs or commits, unresolved decisions and unfinished work (use todos/plans). Mention saves and doc updates after your last tool call in the final reply.';
 
@@ -108,7 +114,7 @@ export const WAIT_GUIDANCE = 'Code Mode: JSON.parse openchamber results, check o
 
 export const DISPATCH_GUIDANCE = 'Small tasks: subagent tool. New chat for user interaction: session.create without ownWork. Delegate for your own result (even if user requested): nested ownership only from session.create with ownWork: true.'
   + ' Find existing sessions by title via session.list. For a result from session.send or session.fork, pass returnResult: true with the prompt.'
-  + ' Background subagents and ownWork results wake you. Keep immediate delivery unless noisy (watch.start childIds, minutes; watch.read for detail). Many similar tasks or a standing team sharing resources: weigh pool.create within the approved models, verify pool.result evidence.';
+  + ' Background subagents and ownWork results wake you. Keep immediate delivery unless noisy (watch.start childIds, minutes; watch.read for detail). Many similar tasks or a standing group sharing resources: weigh squad.create within the approved models, verify squad.result evidence.';
 
 export const WAKE_REPLY_GUIDANCE = 'After a background or session wake, say in your final reply what changed since your last one and repeat outstanding questions, decisions and user steps. Do not recap earlier findings.';
 
@@ -126,8 +132,8 @@ export const LEAD_ASKING_GUIDANCE = 'Asking the user: a decision goes on a lead.
 
 const LEAD_UI_BLOCKS_GUIDANCE = UI_BLOCKS_GUIDANCE.replace(UI_BLOCKS_ASKING_GUIDANCE, () => LEAD_ASKING_GUIDANCE);
 
-const memoryRules = ({ global, project, enabled }: MemoryIndex) => [
-  enabled ? MEMORY_SAVE_GUIDANCE : '',
+const memoryRules = ({ global, project, enabled }: MemoryIndex, isLead: boolean) => [
+  enabled ? memorySaveGuidance(isLead) : '',
   enabled || global.length || project.length
     ? 'Memory titles only, newest first. Before acting read every relevant entry via openchamber_memory for conditions and reasons, once per conversation and again after summarization. Verify files, flags and commands.'
     : '',
@@ -213,7 +219,7 @@ export const buildKnowledgeEntries = ({ notes, plans, memory, linking = false, n
   const isLead = linking && Boolean(lead);
   const directTools = [rendering ? RENDER_TOOL : '', secrets ? SECRET_TOOL : '', workflows ? WORKFLOW_TOOL : ''].filter(Boolean);
   const entries: KnowledgeEntries = {
-    [KNOWLEDGE_ENTRY_KEYS.memoryRules]: memoryRules(memory),
+    [KNOWLEDGE_ENTRY_KEYS.memoryRules]: memoryRules(memory, isLead),
     [KNOWLEDGE_ENTRY_KEYS.memory]: truncate(buildMemoryBlock(memory)),
     [KNOWLEDGE_ENTRY_KEYS.guidance]: linking ? [
       SESSION_LINK_GUIDANCE, WAIT_GUIDANCE,
@@ -245,7 +251,7 @@ export const buildKnowledgeEntries = ({ notes, plans, memory, linking = false, n
     entries[KNOWLEDGE_ENTRY_KEYS.lead] = '';
     entries[KNOWLEDGE_ENTRY_KEYS.leadBrief] = '';
   } else if (lead) {
-    entries[KNOWLEDGE_ENTRY_KEYS.lead] = LEAD_GUIDANCE;
+    entries[KNOWLEDGE_ENTRY_KEYS.lead] = leadGuidance(lead.modelApproval);
     if (lead.brief !== undefined) entries[KNOWLEDGE_ENTRY_KEYS.leadBrief] = leadBriefEntry(lead.brief);
   }
   return entries;
@@ -271,6 +277,7 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
     isMachineWorkAvailable = async () => false,
     readExtensionInstructions = async () => '',
     readLeadBrief = null,
+    isLeadModelApprovalEnabled,
     readSessionMetadata = null,
     persistSessionMetadata = null,
     instructionEntries = null,
@@ -450,8 +457,14 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
         extensions: await readExtensionInstructions(directory).catch(() => null) ?? undefined,
         lead: await readLeadContext(sessionId, session),
       });
-      if (toolHost === null) {
-        for (const key of TOOL_ENTRY_KEYS) delete entries[key];
+      if (workerLink(session?.metadata)) {
+        for (const key of TOOL_ENTRY_KEYS) {
+          if (key !== KNOWLEDGE_ENTRY_KEYS.checkout && key !== KNOWLEDGE_ENTRY_KEYS.memory &&
+              key !== KNOWLEDGE_ENTRY_KEYS.memoryRules && key !== KNOWLEDGE_ENTRY_KEYS.actions) entries[key] = '';
+        }
+        entries[KNOWLEDGE_ENTRY_KEYS.guidance] = workerGuidance;
+      } else if (toolHost === null || (readSessionMetadata && !session)) {
+        for (const key of TOOL_ENTRY_KEYS) if (toolHost === null || entries[key]) delete entries[key];
       }
       const current = await instructionEntries.list?.(sessionId, directory).catch(() => undefined);
       const held = current && new Map(current.map(({ key, value }) => [key, value]));
@@ -472,8 +485,11 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
   const readLeadContext = async (sessionId: string, session: { metadata: SessionMetadata | undefined } | null): Promise<KnowledgeInput['lead'] | undefined> => {
     if (!session) return undefined;
     if (!readLead(session.metadata)) return null;
-    if (!readLeadBrief) return { brief: undefined };
-    return { brief: await readLeadBrief(sessionId).catch(() => undefined) };
+    const [brief, modelApproval] = await Promise.all([
+      readLeadBrief?.(sessionId).catch(() => undefined),
+      isLeadModelApprovalEnabled?.() ?? true,
+    ]);
+    return { brief, modelApproval };
   };
 
   const syncLeadBrief = async (sessionId: string, directory: string, brief: string) => {

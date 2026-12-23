@@ -65,14 +65,14 @@ test('a paused surface stops the shimmer and resuming brings it back while the t
     expect(shimmering(node)).toBe(true);
 });
 
-test('removing a running row clears its shimmer and stops the clock', () => {
-    const clearInterval = spyOn(window, 'clearInterval');
+test('a running title uses no interval and loses its shimmer on disposal', () => {
+    const timer = spyOn(window, 'setInterval');
     const { node, busy } = title();
     busy.update(true, 'title', 300);
     expect(shimmering(node)).toBe(true);
 
     busy.dispose();
     expect(shimmering(node)).toBe(false);
-    expect(clearInterval.mock.calls.length).toBe(1);
-    clearInterval.mockRestore();
+    expect(timer).not.toHaveBeenCalled();
+    timer.mockRestore();
 });

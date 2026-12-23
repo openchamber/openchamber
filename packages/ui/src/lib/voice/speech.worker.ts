@@ -29,6 +29,10 @@ async function accept(chunk: Int16Array) {
 }
 
 let pending = Promise.resolve();
-self.onmessage = ({ data }: MessageEvent<Int16Array>) => {
-    pending = pending.then(() => accept(data)).catch(fail);
+self.onmessage = ({ data }: MessageEvent<Int16Array | 'finish'>) => {
+    pending = pending.then(async () => {
+        if (data !== 'finish') return accept(data);
+        if (cursor > 64) await accept(new Int16Array(samples.length - cursor));
+        self.postMessage('finished');
+    }).catch(fail);
 };

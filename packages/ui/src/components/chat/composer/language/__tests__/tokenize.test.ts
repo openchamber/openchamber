@@ -19,12 +19,12 @@ const context = (overrides: Partial<ComposerLanguageContext> = {}): ComposerLang
 
 /** The substring and style of every range, sorted for stable comparison. */
 const styled = (text: string, ctx = context()) =>
-    tokenizeComposer(text, ctx)
+    tokenizeComposer(text, ctx).ranges
         .map((range) => [text.slice(range.start, range.end), range.style] as const)
         .sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]));
 
 const stylesOf = (text: string, ctx = context()) =>
-    new Set(tokenizeComposer(text, ctx).map((range) => range.style));
+    new Set(tokenizeComposer(text, ctx).ranges.map((range) => range.style));
 
 describe('tokenizeComposer — reference constructs', () => {
     test('a known agent mention is styled as an agent', () => {
@@ -109,7 +109,7 @@ describe('tokenizeComposer — emphasis and attention', () => {
     });
 
     test('shell mode still disables everything', () => {
-        expect(tokenizeComposer('**bold** ~a/b.ts !!! x', context({ inputMode: 'shell' })))
+        expect(tokenizeComposer('**bold** ~a/b.ts !!! x', context({ inputMode: 'shell' })).ranges)
             .toEqual([]);
     });
 });
@@ -127,12 +127,12 @@ describe('tokenizeComposer — markdown still applies', () => {
 
 describe('tokenizeComposer — disabled and empty paths', () => {
     test('shell mode tokenizes nothing', () => {
-        expect(tokenizeComposer('@build /review #sig', context({ inputMode: 'shell' })))
+        expect(tokenizeComposer('@build /review #sig', context({ inputMode: 'shell' })).ranges)
             .toEqual([]);
     });
 
     test('empty text tokenizes nothing', () => {
-        expect(tokenizeComposer('', context())).toEqual([]);
+        expect(tokenizeComposer('', context()).ranges).toEqual([]);
     });
 
     test('empty registries leave their sigils plain', () => {
@@ -147,7 +147,7 @@ describe('tokenizeComposer — ranges are usable', () => {
     test('every range indexes real text', () => {
         const text = '# H\n@src/a.ts /review #sig `code` [x.png]';
         const ctx = context({ attachmentFilenames: ['x.png'] });
-        for (const range of tokenizeComposer(text, ctx)) {
+        for (const range of tokenizeComposer(text, ctx).ranges) {
             expect(range.start >= 0).toBe(true);
             expect(range.end <= text.length).toBe(true);
             expect(range.end > range.start).toBe(true);
@@ -156,7 +156,7 @@ describe('tokenizeComposer — ranges are usable', () => {
 
     test('the ranges reconstruct the text exactly through buildHighlightParts', () => {
         const text = 'ping @build about /review\n> quoted `code`';
-        const parts = buildHighlightParts(text, tokenizeComposer(text, context()));
+        const parts = buildHighlightParts(text, tokenizeComposer(text, context()).ranges);
         expect(parts).not.toBeNull();
         expect(parts!.map((part) => part.text).join('')).toBe(text);
     });
@@ -165,7 +165,7 @@ describe('tokenizeComposer — ranges are usable', () => {
         // Mentions outrank code in the priority table, so a referenced path
         // stays recognizable even when the user wrapped it in backticks.
         const text = '`@src/app.ts`';
-        const parts = buildHighlightParts(text, tokenizeComposer(text, context()));
+        const parts = buildHighlightParts(text, tokenizeComposer(text, context()).ranges);
         expect(parts!.map((part) => part.text)).toEqual(['`', '@src/app.ts', '`']);
     });
 });

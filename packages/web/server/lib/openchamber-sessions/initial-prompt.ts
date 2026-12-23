@@ -1,7 +1,9 @@
 import { asControlError } from '../openchamber-control/error.js';
+import type { CommandPosition } from './command-position.js';
 
 export interface InitialPromptResult {
   assignmentId?: string;
+  commandPosition?: CommandPosition;
   promptDispatched: boolean;
   dispatchedAsCommand: boolean;
   promptError?: string;

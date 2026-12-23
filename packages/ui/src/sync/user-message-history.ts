@@ -2,14 +2,35 @@ import type { Message, Part } from "@/lib/opencode/model"
 import { readPromptOrigin } from "@/lib/opencode/prompt-origin"
 import type { State } from './types';
 import { messagesBefore } from './message-ordering';
+import { historyWithPages, type InputHistoryPage } from '@/lib/messages/sharedPageHistory';
+
+type HistoryContext = Extract<Message, { role: 'synthetic' }>;
+const NO_CONTEXT: HistoryContext[] = [];
+
+function contextBefore(messages: readonly Message[], index: number) {
+  if (index <= 0 || messages[index - 1].role !== 'synthetic') return NO_CONTEXT;
+  const context: HistoryContext[] = [];
+  for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
+    const candidate = messages[cursor];
+    if (candidate.role !== 'synthetic') break;
+    context.push(candidate);
+  }
+  return context.reverse();
+}
+
+export function contextCarriersForMessage(messages: readonly Message[], messageID: string) {
+  return contextBefore(messages, messages.findIndex((message) => message.id === messageID));
+}
 
 type UserMessageHistoryRecord = {
   message: Message;
   parts: Part[];
+  context: HistoryContext[];
 };
 
 export type TranscriptPrompt = {
   text: string;
+  pages?: InputHistoryPage[];
   createdAt: number;
 };
 
@@ -47,6 +68,9 @@ const areRecordsEqual = (left: UserMessageHistoryRecord[], right: UserMessageHis
     if (left[index]?.message !== right[index]?.message || left[index]?.parts !== right[index]?.parts) {
       return false;
     }
+    const context = left[index].context;
+    const next = right[index].context;
+    if (context.length !== next.length || context.some((item, i) => item !== next[i])) return false;
   }
   return true;
 };
@@ -69,7 +93,7 @@ const buildPromptHistory = (records: readonly UserMessageHistoryRecord[]): Trans
     if (readPromptOrigin(record.message)) continue;
     const text = getFirstTextFromParts(record.parts);
     if (text.length > 0) {
-      history.push({ text, createdAt: record.message.time.created });
+      history.push({ ...historyWithPages(text, record.context), createdAt: record.message.time.created });
     }
   }
   return history;
@@ -89,7 +113,8 @@ export const buildUserMessageHistorySnapshot = (
   const revertMessageID = session?.revert?.messageID;
   const records: UserMessageHistoryRecord[] = [];
   const commands: TranscriptPrompt[] = [];
-  for (const message of messagesBefore(messages, revertMessageID)) {
+  const visible = messagesBefore(messages, revertMessageID);
+  for (const [index, message] of visible.entries()) {
     if (message.role === 'shell') {
       if (message.command.length > 0) commands.push({ text: message.command, createdAt: message.time.created });
       continue;
@@ -99,6 +124,7 @@ export const buildUserMessageHistorySnapshot = (
     }
     records.push({
       message,
+      context: contextBefore(visible, index),
       parts: state.part[message.id] ?? EMPTY_PARTS,
     });
   }

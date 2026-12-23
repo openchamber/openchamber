@@ -1,5 +1,5 @@
 import type { ControlInput } from '../openchamber-control/contracts.js';
-import { poolActions } from '../pools/actions.js';
+import { squadActions } from '../pools/actions.js';
 import { SCHEDULE_PARAMETER_NAMES } from './schedule-parameters.js';
 
 export const LINK_PARAMETER = {
@@ -25,7 +25,7 @@ const browser = ['tabId', 'dialog'];
 export const SECRET_RUN_FIELDS = ['program', 'args', 'reason', 'inputs', 'timeoutMs'];
 
 export const ACTION_PARAMETER_NAMES = new Map(Object.entries({
-  ...Object.fromEntries(poolActions.map(({ action }) => [action, action === 'pool.list' ? [] : action === 'pool.create' ? ['pool'] : ['poolId', 'pool']])),
+  ...Object.fromEntries(squadActions.map(({ action }) => [action, action === 'squad.list' ? [] : action === 'squad.create' ? ['squad'] : ['squadId', 'squad']])),
   'projects.list': ['target'],
   'models.list': ['target'],
   'models.search': ['directory', 'query', 'provider', 'all', 'limit', 'offset', 'target'],

@@ -23,7 +23,7 @@ Browser-owned URLs cannot attach the normal `Authorization` header. Use short-li
 - Never manually append `oc_url_token`.
 - Never place a long-lived client bearer token in a URL.
 - Treat `oc_client_token` query use as legacy stripping/rejection only.
-- Add browser-readable GET or realtime paths to the narrow allowlist in `packages/web/server/lib/ui-auth/ui-auth.js`.
+- Add browser-readable GET or realtime paths to the narrow allowlist in `packages/web/server/lib/ui-auth/url-auth-paths.ts`.
 - Add allowlist tests; never allow arbitrary `/api/*` URL-token access.
 
 ## Showing Somebody Else's Page
@@ -38,14 +38,9 @@ internals — which ages badly and fails silently.
   and tunnelling raw bytes (`packages/web/server/lib/dev-tunnel/`), so the page
   keeps its own origin at the root of its own host.
 - Runtimes without a Chromium host fall back to a plain iframe that can display
-  a page but cannot inspect one. State that limit; do not emulate around it.
+  a page but cannot inspect one. Keep inspection unavailable there so a page cannot claim host privileges.
 - Do not use `postMessage('*')`; target a known origin.
 
 ## Security Tests
 
-Prefer focused coverage in:
-
-- `packages/ui/src/lib/runtime-url.test.ts`
-- `packages/ui/src/lib/runtime-auth.test.ts`
-- `packages/web/server/lib/ui-auth/ui-auth.test.js`
-- `packages/web/server/lib/dev-tunnel/tunnel.test.js`
+Find tests for the affected auth or tunnel path in [the implementation map](implementation-map.md#tests-to-prefer).

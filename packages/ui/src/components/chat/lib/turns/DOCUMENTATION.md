@@ -123,6 +123,8 @@ height estimates.
   wake rows.
 - A line is unread when its answer finished after `readVisitBaseline`, the view
   watermark from before this visit; the visit's own views do not move it.
+  A tool step's completion time never counts as an answer, even when a new
+  prompt starts another turn while the agent is still working.
   The watermark outlives a remount of the list: leaving ends the visit a task
   later (`endSessionVisitSoon`), and a list that mounts again for the same
   session before that keeps it (`beginSessionVisit`). Ended at once, a session

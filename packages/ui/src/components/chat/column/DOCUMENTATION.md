@@ -1,12 +1,20 @@
 # Chat column
 
 The strip and panel share the digest by metadata identity and the reply history
-by immutable message array. Only confirmed tail inserts and changes to unrelated
+by immutable message array. A usage update can replace all metadata. Reuse the
+previous digest only when the visible cards still match: answers and dismissals
+can change them without changing the digest timestamp.
+Only confirmed tail inserts and changes to unrelated
 roles carry that history forward. A replacement, prepend or rewind rebuilds it.
 Overview combines live signals in one read window. Brief listens to its own write
 event and reconnect. Compact directions keep navigation labels and machine IDs;
-only the selected direction loads its full records. Pool refresh includes the
-selected task, while opening a task alone uses the single-key read.
+only the selected direction loads its full records. Squad refresh includes the
+selected task, while opening a task alone uses the single-key read. Pages in
+one squad share the mounted queue. Each visit still has its own scroll offset
+and disclosures. A background read leaves the rows in place: an in-flow
+spinner above an existing list moves the whole viewport on every revision.
+Team messages are append-only. A matching queue message count lets the open
+list reuse its messages while still taking updated titles from the queue.
 
 In direction details, `useAgentWaits` supplies the sidebar's activity indicator
 and priority resolver. Filter the live sources by the assignment window and
@@ -19,11 +27,15 @@ The column binds one shown session to its transcript, composer, navigation, load
 
 ## Invariants
 
-- `LeadPool` uses the same summary in all directions and a linked direction.
-  Only an expanded card requests its queue. Only an expanded task requests
-  its evidence. The pool revision from the live Overview drives both reads;
-  closing either disclosure cancels its request. Session links keep the
-  machine ID of the worker that actually ran the task.
+- Overview and each direction preview the first two squads, with active and
+  blocked work first. The Squads list uses the compact direction links and
+  stored task titles. A missing title falls back to the task's original
+  position, so a status change cannot rename it. The done count measures
+  execution. Only a reported outcome indicates success or findings.
+- Only an open squad reads its queue. A selected task reads instructions,
+  attempts and evidence metadata. Messages and file contents are separate
+  user reads. Closing a view cancels its request. Session links preserve the
+  machine of each attempt. The time chart uses recorded intervals only.
 
 - Session ID and directory travel together through deferred selection so timeline keys, subscriptions, and loader targets always refer to the same session. The live selection updates the sidebar, URL, and tab before the interruptible transcript transition finishes; a transition a live stream keeps interrupting is forced after 300 ms (`sync/DOCUMENTATION.md`, "Session switch commit").
 - A pinned column navigates locally and resets only when its owner supplies a different origin. Its timeline dialog is local; the main column uses app state so the global shortcut can open it. Returning to a parent is hidden at the pinned origin because that parent is already in the main chat, but remains available in deeper subtasks.
@@ -55,7 +67,7 @@ The column binds one shown session to its transcript, composer, navigation, load
   locale on Overview reads, refreshes and strategy updates. A locale change
   re-reads the panel so the server can mark a summary in the previous language
   outdated. Keep the last successful summary and its generation time first until a new one replaces it for the same lead. Pending updates, cooldowns and failures do not move it. Before the first summary, show the lead's active line or recent update. Accumulated results have no timestamps and belong in direction details. Keep completed rows folded and reports and news under Sources. `lead.refreshOverview` joins running work or starts when the server requests an update and the 15-minute cooldown has expired. The server owns that limit and the per-lead strategic review switch. Only decision history pages with `nextBefore`.
-- Overview, Brief, pool details, answers and appearance pass the lead's directory to `runtimeFetch`. It attaches a routing header for a lead on a paired machine or in an isolated space. Local leads and VS Code keep their existing request path.
+- Overview, Brief, squad details, answers and appearance pass the lead's directory to `runtimeFetch`. It attaches a routing header for a lead on a paired machine or in an isolated space. Local leads and VS Code keep their existing request path.
 - Choices stay local until the reply goes out as one synthetic input with `openchamberLeadAnswer` metadata, `{ answers: [{ id?, question, answer?, note? }], suggestions }`, where `question` is the card's title; messages from before notes hold `{ question, answer }` answers, and the oldest a single `{ question, answer }`. The reply wakes the lead and shows in the transcript as a notice. It goes out on the last choice (below) or on Send for whatever is staged, a typed note on an undecided card included; a typed note never sends by itself. The text tells the lead each answer by title, that accepted suggestions join its queue behind the work in progress, and that answered questions left the queue.
 - An answered question leaves the queue. Before the reply is sent, `sendLeadReply` asks the server to record the revisions it answers (`lead.answer` with `add`, keys `<id>@<at>`), and takes them back out (`remove`) when the send fails, so a failed reply leaves its cards in the queue; a failed record stops the send. `getLeadDigest` hides a question only when its own `<id>@<at>` is in `lead.answered`, on every client; a card the lead asks again gets a new `at` and shows. Each answer in the reply carries its card's `at`, so until the record reaches this client the revisions it sent and the loaded replies hide the same cards: by `<id>@<at>` for a reply with `at`, and by id or title only for older replies sent since the digest's `updatedAt`. Declined suggestions go into `lead.dismissed` as a merge patch of that key only, one write per session at a time (`patchLead`).
 - The draft (picks, notes, an open note field, what was sent) is kept per card revision (`<id>@<at>`) and per suggestion text (`leadDigestDraft.ts`). A digest write that leaves an item as it was, a news line for one, keeps what the user staged for it; an item that changes or leaves loses its part of the draft. While a reply is being sent the draft is not trimmed, because the recorded answers hide their cards before the send finishes and a failed send brings them back with their picks.
@@ -109,7 +121,7 @@ A cross-worktree worker can load its transcript through its parent's directory w
 
 ### How Overview keeps a direction selected
 
-`LeadScope` keeps the server's direction ID across width changes. The sidebar and inline list open the same detail. Only the server assigns descendants, pools, decisions and evidence. The footer reads the selected scope's live count; its disclosure shows the historical count. Missing measurements use a dash and partial measurements carry an asterisk. An unrelated machine's connection state never qualifies a value.
+`LeadScope` keeps the server's direction ID across width changes. The sidebar and inline list open the same detail. Only the server assigns descendants, squads, decisions and evidence. The footer reads the selected scope's live count; its disclosure shows the historical count. Missing measurements use a dash and partial measurements carry an asterisk. An unrelated machine's connection state never qualifies a value.
 
 `PanelViewHeader` shares the Workflows fit steps. Strategic review lives in the header popover. On Subagents the popover reads the setting without requesting a summary.
 
@@ -206,6 +218,8 @@ Virtualized row remounts can cancel a long smooth scroll before its target. Prom
 Chat reads `metadata.openchamber.leadPublished` by assistant ID on both live updates and history loads. Only a successful, finished background answer contributes its text at its original position. A display-only boundary keeps it from replacing the previous direct reply or sharing its copy action. Activity still reads the original transcript once.
 
 Rendered pages and complete UI blocks are addressed to the reader even when the lead stops before publishing text. Project those parts in place under their original message and call IDs so form state survives a view switch. A later publication replaces that projection, and the live tail must never substitute unfiltered parts for it. In lead Chat a settled form stays visible even on a direct turn. A reply block's recorded answer opens a human exchange without a second prompt bubble.
+
+Chat also shows a background secret request while it waits. For a script, keep only the card with its own call ID so the answer reaches the waiting call and the script stays in Activity. The live comparison checks both sides so the card disappears when the call settles.
 
 ### Why the live message has a slot in the lead projection
 

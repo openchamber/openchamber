@@ -174,6 +174,27 @@ describe('a once task whose session does not answer', () => {
     expect(state.prompts).toEqual(['Witness']);
   });
 
+  it('does not retry a delivery another scheduler finished after the recovery timer was armed', async () => {
+    const { store, scheduler, state, task, stored } = await setUp({ down: false });
+    await store.updateScheduledTaskState('proj', task.id, { lastScheduledFor: DUE, nextRunAt: Date.now() - 1 });
+    const update = store.updateScheduledTaskStateIf;
+    let recovery;
+    store.updateScheduledTaskStateIf = async (...args) => {
+      if (args[3].sendRetry && args[3].lastStatus === 'queued') {
+        await store.updateScheduledTaskState('proj', task.id, {
+          sendRetry: undefined, nextRunAt: undefined, lastStatus: 'queued', lastSessionId: SESSION,
+        });
+        recovery = await update(...args);
+        return recovery;
+      }
+      return update(...args);
+    };
+    await scheduler.start();
+    await expect.poll(() => recovery?.updated).toBe(false);
+    expect((await stored()).state.sendRetry).toBeUndefined();
+    expect(state.prompts).toEqual([]);
+  });
+
   it('never sends after the task was deleted', async () => {
     const { store, scheduler, state, task, witnessSent } = await setUp();
     await scheduler.start();

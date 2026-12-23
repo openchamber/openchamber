@@ -232,9 +232,8 @@ async function fixture(messageId: string, source: string, streaming: boolean) {
           ['models.dev', 'https://models.dev'],
           ['named', 'https://example.com/path'],
         ]);
-        const favicons = Array.from(root?.querySelectorAll('img') ?? [], (img) => img.getAttribute('src'));
-        expect(favicons).toHaveLength(1);
-        expect(favicons[0]).toContain('example.com');
+        expect(root?.querySelectorAll('[data-message-image-export-exclude] use[href="#oc-global"]')).toHaveLength(1);
+        expect(root?.querySelector('img')).toBeNull();
       }
     }
     if (messageId.startsWith('widgets')) {
@@ -290,6 +289,15 @@ test('streaming preserves already displayed blocks and ignores a shorter update'
     expect(view.element.textContent).toBe('First.Second.Third.Fourth.');
     view.update(longer, false);
     expect(view.element.querySelector('[data-oc-markdown-block]')).toBe(first);
+    view.update('First.\n\n\u200b\n\n\u200b\n\nFourth.', false);
+    const last = view.lastBlock;
+    view.update('First.\n\n\u200b\n\nThird.\n\nFourth.', true);
+    expect(view.element.textContent).toBe('First.Third.Fourth.');
+    expect(view.lastBlock).toBe(last);
+    view.update('\u200b\n\n\u200b\n\nThird.\n\nFourth.', false);
+    view.update(longer, true);
+    expect(view.element.textContent).toBe('First.Second.Third.Fourth.');
+    expect(view.lastBlock).toBe(last);
   } finally {
     view.dispose();
   }

@@ -691,7 +691,10 @@ describe('pages to a person in another account', () => {
     const pages = await both.sync();
     expect(pages).toHaveLength(2);
     ready.delete(olha.accountId);
-    expect((await both.received.list()).pages).toHaveLength(1);
+    const visible = (await both.received.list()).pages;
+    expect(visible).toHaveLength(1);
+    const hidden = pages.find((page) => page.receivedId !== visible[0].receivedId);
+    await expect(both.received.setArchived(hidden.receivedId, true)).rejects.toMatchObject({ statusCode: 404 });
     await both.inbox.forgetAccount(olha.accountId);
     ready.add(olha.accountId);
     expect((await both.received.list()).pages).toHaveLength(1);

@@ -11,6 +11,23 @@ the restart call.
 
 ## Invariants
 
+- The optional product tour belongs to the main web and desktop window. It waits
+  for a confirmed project list and policy. A profile with projects has already
+  started work. Completion and dismissal are local to the browser profile.
+  Settings → About can replay it even on a development server.
+- `OPENCHAMBER_SKIP_ONBOARDING=1` suppresses automatic presentation only.
+  Development servers and isolated stands default to skipping. `0` opts back in.
+  This flag never skips the host chooser, recovery or project trust prompts.
+- The tour uses the same language save path as Appearance. Provider setup opens
+  Settings and closing it returns to the same step. The project action opens the
+  existing directory dialog. The examples are local WebP captures of the site
+  demos. The navigation, Pages tabs and Machines overlay follow the UI locale.
+  The public tour reads the integration catalog on the welcome screen so the
+  Claude Agent instructions appear with the rest of the model screen.
+- Enterprise mode removes provider setup and the integrations catalog. Pairing
+  and remote computers have independent permissions, including outside enterprise
+  mode. Each controls both its copy and its illustration.
+
 - An enterprise-pinned OpenCode binary wins over the user's saved path in both
   the chooser and local setup. The field shows the pinned value and stays
   disabled, and Browse and Apply disappear, because the server ignores the saved

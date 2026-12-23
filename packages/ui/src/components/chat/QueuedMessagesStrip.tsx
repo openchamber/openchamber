@@ -43,7 +43,7 @@ const QueuedMessageAgentBadge: React.FC<{ agentName: string }> = ({ agentName })
     return (
         <Tooltip>
             <TooltipTrigger asChild>
-                <span className="flex min-w-0 max-w-[40%] shrink items-center gap-1.5 typography-ui-label font-medium" style={{ color }}>
+                <span className="flex min-w-0 max-w-[40%] shrink items-center gap-1.5 typography-meta font-medium" style={{ color }}>
                     <Icon name="ai-agent" className="size-3.5 shrink-0" aria-hidden="true" />
                     <span className="truncate">{label}</span>
                 </span>
@@ -89,7 +89,7 @@ const QueuedMessageRow: React.FC<QueuedMessageRowProps> = ({ message, target, co
                     <Icon name="target-fill" className="size-3.5" aria-hidden="true" />
                 </span>
             ) : null}
-            <span className="min-w-0 flex-1 truncate text-sm text-foreground">
+            <span className="min-w-0 flex-1 truncate typography-meta text-foreground">
                 {firstLine ? withAttachmentChips(firstLine, attachmentFilenames, `queued-${message.id}`) : t('chat.queuedMessage.empty')}
                 {attachmentCount > 0 && (
                     <span className="ms-1 text-muted-foreground">{t('chat.queuedMessage.attachments', { count: attachmentCount })}</span>
@@ -285,7 +285,7 @@ export const QueuedMessagesStrip = memo(({ target, composerAgentName, onEditMess
                             onMouseDown={(event) => event.preventDefault()}
                             aria-expanded={expanded}
                             aria-controls={expanded ? listId : undefined}
-                            className="min-w-0 flex-1 shrink justify-start gap-2 px-0 text-sm font-normal normal-case text-muted-foreground hover:!bg-transparent hover:text-foreground has-[>svg]:px-0"
+                            className="min-w-0 flex-1 shrink justify-start gap-2 px-0 typography-meta font-normal normal-case text-muted-foreground hover:!bg-transparent hover:text-foreground has-[>svg]:px-0"
                         >
                             <Icon name="time" className="size-3.5 shrink-0" aria-hidden="true" />
                             <span className="min-w-0 flex-1 truncate text-start">

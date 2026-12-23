@@ -69,7 +69,7 @@ export interface KnowledgeInput {
   checkout?: Checkout | null;
   responseStyleInstruction?: string | null | undefined;
   extensions?: string | undefined;
-  lead?: { brief: string | null | undefined } | null | undefined;
+  lead?: { brief: string | null | undefined; modelApproval?: boolean } | null | undefined;
 }
 
 export interface KnowledgeEntries {
@@ -137,6 +137,7 @@ export interface SessionKnowledgeDependencies {
   isMachineWorkAvailable?: () => boolean | Promise<boolean>;
   readExtensionInstructions?: (directory: string) => Promise<string | null>;
   readLeadBrief?: ((sessionId: string) => Promise<string | null>) | null;
+  isLeadModelApprovalEnabled?: () => Promise<boolean>;
   readSessionMetadata?: ((sessionId: string) => Promise<SessionMetadata | undefined>) | null;
   persistSessionMetadata?: ((sessionId: string, directory: string, patch: {
     openchamber: { project_context_pins: SessionPins };

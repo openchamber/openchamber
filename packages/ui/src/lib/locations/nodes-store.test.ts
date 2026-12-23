@@ -20,6 +20,16 @@ const wire = (overrides: Record<string, unknown> = {}) => ({
 afterEach(() => useNodesStore.getState().resetForRuntimeSwitch());
 
 describe('the nodes mark of the global session list', () => {
+  test('keeps an offline icon only for the same server and accepts icon-only changes', () => {
+    const update = (changes: Record<string, unknown>) => {
+      applyNodeMarks(parseNodeMarks([wire({ serverId: 'one', ...changes })]));
+      return useNodesStore.getState().nodes.get(ID)?.icon;
+    };
+    expect(update({ icon: 'laptop' })).toBe('laptop');
+    expect(update({ icon: 'docker' })).toBe('docker');
+    expect(update({ reach: 'unreachable' })).toBe('docker');
+    expect(update({ serverId: 'two', icon: 'unknown' })).toBeUndefined();
+  });
   test('a missing field keeps the last known machines, an empty list clears them', () => {
     applyNodeMarks(parseNodeMarks([wire()]));
     const known = useNodesStore.getState().nodes;

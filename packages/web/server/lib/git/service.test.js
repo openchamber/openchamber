@@ -8318,14 +8318,61 @@ describe.runIf(canRunGit())('getUnpushedBranchCounts', () => {
   it('counts only commits ahead of a locally known upstream', async () => {
     const { repository } = createRepositoryWithRemote();
     runGit(repository, ['branch', '--set-upstream-to=origin/react', 'next']);
+    runGit(repository, ['branch', 'base']);
     fs.writeFileSync(path.join(repository, 'ahead.txt'), 'ahead\n');
     runGit(repository, ['add', 'ahead.txt']);
     runGit(repository, ['commit', '-m', 'ahead']);
     runGit(repository, ['checkout', '-b', 'no-upstream']);
 
-    await expect(getUnpushedBranchCounts(repository, ['next', 'no-upstream', 'remotes/origin/react'])).resolves.toEqual({
-      counts: { next: 1 },
+    runGit(repository, ['branch', 'topic/nested']);
+    runGit(repository, ['branch', '--set-upstream-to=base', 'topic/nested']);
+    runGit(repository, ['tag', 'base']);
+    runGit(repository, ['tag', 'origin/react']);
+    const names = ['next', 'no-upstream', 'remotes/origin/react', 'topic/nested'];
+    await expect(getUnpushedBranchCounts(repository, names)).resolves.toEqual({
+      counts: { next: 1, 'topic/nested': 1 },
     });
+    runGit(repository, ['update-ref', '-d', 'refs/remotes/origin/react']);
+    await expect(getUnpushedBranchCounts(repository, names)).resolves.toEqual({
+      counts: { 'topic/nested': 1 },
+    });
+  });
+
+  it.skipIf(process.platform === 'win32')('shares upstream discovery and isolates Git failures', async () => {
+    const { repository } = createRepositoryWithRemote();
+    runGit(repository, ['commit', '--allow-empty', '-m', 'ahead']);
+    const names = ['a', 'b', 'c', 'd', 'e', 'extra'];
+    for (const name of names) {
+      runGit(repository, ['branch', name]);
+      runGit(repository, ['branch', '--set-upstream-to=origin/react', name]);
+    }
+    const bin = createTempDir();
+    const log = path.join(bin, 'commands');
+    const realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+    fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh
+if [ "$1" = -C ]; then cd "$2" || exit 128; shift 2; fi
+echo "$1" >> "${log}"
+if [ "$1" = for-each-ref ]; then
+  if [ -f "${bin}/fail" ]; then echo 'fatal: unavailable' >&2; exit 128; fi
+  "${realGit}" "$@" | awk '{printf "%s\\r\\n", $0}'
+  exit $?
+fi
+if [ "$1" = rev-list ] && [ -f "${bin}/fail" ]; then
+  case "$*" in *..b) echo 'fatal: bad revision' >&2; exit 128;; esac
+fi
+exec "${realGit}" "$@"
+`, { mode: 0o755 });
+    vi.stubEnv('PATH', `${bin}${path.delimiter}${process.env.PATH || ''}`);
+    try {
+      const request = ['a', ...names];
+      expect(await getUnpushedBranchCounts(repository, request)).toEqual({ counts: { a: 1, b: 1, c: 1, d: 1, e: 1 } });
+      const commands = fs.readFileSync(log, 'utf8').trim().split('\n');
+      expect(commands.length).toBeLessThanOrEqual(7); // Repository context, upstream discovery and five counts.
+      fs.writeFileSync(path.join(bin, 'fail'), '');
+      expect(await getUnpushedBranchCounts(repository, request)).toEqual({ counts: { a: 1, c: 1, d: 1, e: 1 } });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 

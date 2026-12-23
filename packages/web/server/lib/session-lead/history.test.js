@@ -331,10 +331,12 @@ describe('lead history', () => {
     const run = (goal, stale = false) => {
       store.transaction((save) => save(pool));
       const context = reviewContext(journal, owner, goal, { stale, pools: store.owned(owner),
-        evidence: [{ id: 'fact', source: 'session', text: 'Isolated runner available now' }] });
+        evidence: [{ id: 'fact', source: 'session', text: 'Isolated runner available now' },
+          { id: `pool:${pool.poolId}:1`, source: 'pool', text: '1/2 done' }] });
+      expect(context.prompt).not.toMatch(/pool/i);
       const experiment = { kind: 'capacity', action: 'Run verify', check: 'Compare validation latency', reason: 'Avoid delay',
         objectiveQuote: 'Verify in parallel', taskKey: 'verify', feasibilityQuote: 'Isolated runner available now',
-        evidenceIds: ['fact', `pool:${pool.poolId}:${pool.revision}`] };
+        evidenceIds: ['fact', `squad:${pool.poolId.replace('pool_', 'squad_')}:${pool.revision}`] };
       expect(context.accept({ recommendations: [] }).recommendations).toEqual([]);
       return context.accept({ recommendations: [experiment] }).recommendations;
     };
@@ -365,15 +367,19 @@ describe('lead history', () => {
       server.recordReport(owner, 'original', message);
       expect((await read()).evidence).toHaveLength(1);
       expect(broadcast).toHaveBeenCalledExactlyOnceWith({ type: 'openchamber:lead-overview-changed', properties: { sessionId: owner } });
-      pools.push({ poolId: 'pool', goal: 'Verify', revision: 1, state: 'running', total: 1, running: 1, done: 0, blocked: 0 });
+      pools.push({ poolId: 'pool', goal: 'Verify', revision: 1, state: 'running', total: 1, running: 1, done: 0, blocked: 0,
+        title: 'Pages audit', outcome: 'partial', summary: 'Three issues found', accepted: 0 });
       server.poolChanged(owner);
       server.poolChanged(owner);
-      expect((await read()).active).toBe(true);
+      expect(await read()).toMatchObject({ active: true, pools });
       expect(broadcast).toHaveBeenCalledTimes(2);
+      Object.assign(pools[0], { revision: 2, state: 'done', running: 0, done: 1, closedAt: 123456 });
+      server.poolChanged(owner);
+      expect(await read()).toMatchObject({ active: false, pools });
       pools.length = 0;
       server.poolChanged(owner);
       expect((await read()).active).toBe(false);
-      expect(broadcast).toHaveBeenCalledTimes(3);
+      expect(broadcast).toHaveBeenCalledTimes(4);
     } finally {
       server.stop();
     }

@@ -675,15 +675,6 @@ button:enabled:hover > .oc-action-disc:not([data-idle]) {
   margin-inline-start: 0;
 }
 
-.dark .oc-status-column {
-  --oc-status-tint: 1%;
-}
-
-.oc-status-column {
-  --background: color-mix(in srgb, var(--surface-foreground) var(--oc-status-tint, 1.5%), var(--oc-chat-background));
-  --surface-background: var(--background);
-}
-
 /* Dark themes add a faint lit top line to the hairline. */
 .dark .oc-chat-frame::after,
 .dark .oc-panel-edge::after {
@@ -932,6 +923,23 @@ button:enabled:hover > .oc-action-disc:not([data-idle]) {
    longer list would spill past the box, a scroller would flash its bar. */
 [data-height-morphing] {
   overflow: hidden !important;
+}
+
+/* Approximate the layout spring within 1.4% so iOS WebKit can composite the fade. */
+.oc-status-reveal {
+  transition: opacity var(--oc-motion-layout-duration) cubic-bezier(0.217, 0.267, 0.068, 1.106);
+}
+
+@starting-style {
+  .oc-status-reveal {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .oc-status-reveal {
+    transition: none;
+  }
 }
 
 /* Keyboard focus draws no ring anywhere in the app. Chromium matches
