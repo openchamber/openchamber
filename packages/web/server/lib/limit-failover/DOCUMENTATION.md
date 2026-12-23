@@ -52,10 +52,14 @@ same token.
    `use-credential` elsewhere it calls `credential.activate`, unless half of
    `ACCOUNT_LEASE_MS` has passed since it read the accounts. For a model
    switch it calls `session.switchModel`. Any success sets the decision to
-   retry now. OpenCode repeats the same step, and every attempt resolves the
-   active credential and the session's model and builds its request again
-   (`core/src/model-resolver.ts`, `session/model-request.ts` in OpenCode), so
-   the next attempt runs on the new account or model and no tool call repeats.
+   retry now, except a model switch for a compaction summary, which leaves
+   OpenCode's decision. For a turn's step, OpenCode repeats the same step, and every
+   attempt resolves the active credential and the session's model and builds
+   its request again (`core/src/model-resolver.ts`, `session/model-request.ts`
+   in OpenCode), so the next attempt runs on the new account or model and no
+   tool call repeats. A compaction summary is different: it is built once, with
+   its model and credential, and every attempt sends that again
+   (`session/compaction.ts`, `deliver`).
    On `none`, or any failure on the way, OpenCode's own decision stands.
 5. While an account is borrowed, the plugin's `http.request` hook for that
    provider puts the borrowed account's secret (a key, or a sign-in's access
@@ -90,6 +94,17 @@ account out it switched accounts first.
 
 - A session with `metadata.openchamber.poolId` or `metadata.openchamber.roundId` keeps its owner-approved model.
   A model switch ticket is settled as unapplied before changing the session.
+- A request is a compaction summary only when the retry event says so
+  (`event.kind`), never because of the model it ran on.
+- A refused summary moves the session only when the session's own model ran
+  out, at most once, and is not resent for that move. It leaves the session
+  alone when the summary ran on another model than the session does
+  (`event.sessionModel`), or when the session is already on the fallback model.
+- A refused turn of a session already on the fallback model is retried at once
+  with no second move or notice, whatever `event.attempt` says: the count
+  includes failures that have nothing to do with the limit.
+- Without `event.kind` (an OpenCode other than the bundled one) every refused
+  request moves the session and is retried.
 
 - The plugin's error filter is generated from `LIMIT_ERROR_TYPES` in
   `policy.ts`, the list `classifyLimitFailure` checks. When OpenCode gives a
@@ -212,6 +227,34 @@ runtime keeps the array check and narrows string selections before calling the
 model parser. Other selection values still produce no model or variant.
 Ticket announcements and decision results use the
 runtime's exported contracts.
+
+### Why the retry event names the request kind
+
+A turn's retry resolves the session's model again. A compaction summary is
+built once and keeps its model, so moving the session and retrying at once
+sends the refused model again, up to OpenCode's ten retries, and can take the
+session off a model that still works. OpenCode gives the `session.retry` hook
+the session's agent and the failed model, but not which of the two it was, so
+the bundled server adds the kind (`../../../opencode-server/DOCUMENTATION.md`,
+*Why the retry hook gets the request kind*).
+
+Comparing the failed model with the `compaction` agent's was rejected: a router
+(GitHub Copilot's `auto`) can run a turn on that same model, and the turn must
+still move. A limit on `event.attempt` was rejected too: a turn with earlier
+unrelated failures would stop although its session already moved.
+
+For a summary the bundled server also names the model the session resolved to
+(`event.sessionModel`). The plugin compares it with the failed model by
+provider and id. Reading the `compaction` agent's setting and the session's
+stored model instead was rejected: a session can have no stored model, a
+router's stored model never matches the one that ran, and OpenCode uses the
+session's model when the configured one is unavailable. A summary event with
+`kind` but no `sessionModel` moves the session.
+
+What remains: a router set as the fallback model fails under the routed
+model's id, which looks like a turn sent before the move, so it is retried
+until OpenCode's own limit, without further notices. Account switching still
+counts accounts a resent summary never used (#9377).
 
 ### Why the generated plugin has no imports and not shared server dependencies
 

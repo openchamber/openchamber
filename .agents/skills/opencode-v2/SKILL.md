@@ -114,7 +114,7 @@ Watched upstream issues, checked on every new tag (status with
 ## Patches over OpenCode's bugs
 
 The bundled server carries patches in `packages/web/scripts/prepare-opencode-server.mjs` and `packages/web/opencode-server/` (reasons in `packages/web/opencode-server/DOCUMENTATION.md`). When assessing a new tag for adoption, check
-`git diff vPINNED..vNEWEST -- packages/core/src/filesystem/watcher.ts packages/core/src/filesystem/location-watcher.ts packages/core/src/vcs.ts packages/core/src/mcp/stdio.ts packages/core/src/mcp/pool.ts packages/core/src/session/execution/subagent-report.ts packages/cli/script/build.ts`
+`git diff vPINNED..vNEWEST -- packages/core/src/filesystem/watcher.ts packages/core/src/filesystem/location-watcher.ts packages/core/src/vcs.ts packages/core/src/mcp/stdio.ts packages/core/src/mcp/pool.ts packages/core/src/session/execution/subagent-report.ts packages/core/src/session/model-request.ts packages/core/src/session/compaction.ts packages/plugin/src/promise/session.ts packages/cli/script/build.ts`
 for changes that invalidate a patch or make it redundant:
 
 - **Deleted folder** (`fs.watch` wrapper in `windows-folder-watch.mjs`): goes when `watcher.ts` itself closes
@@ -154,6 +154,14 @@ for changes that invalidate a patch or make it redundant:
   Walkthrough and Small Model calls. Bundling fails if `GenerateHandler`'s
   `services` line or handler return statement changes: port the rewrite, or drop
   it when upstream OpenCode honors the request directory itself.
+- **Request kind in the retry hook** (`retryKindPlugin` in
+  `packages/web/scripts/retry-kind-plugin.mjs`): adds `kind` to the
+  `session.retry` event so limit failover can tell a compaction summary from a
+  turn, and `sessionModel` to a summary's event so it can tell a separate
+  summary model from the session's. Bundling fails when the hook call in
+  `session/model-request.ts`, or `selectModel` or `deliver` in
+  `session/compaction.ts`, changes: port the rewrite, or drop each field once
+  `SessionRetry` in `packages/plugin/src/promise/session.ts` has it.
 - **Declared interim subagent notes** (`quietSubagentReportPlugin` in
   `packages/web/scripts/prepare-opencode-server.mjs`, `packages/web/opencode-server/quiet-subagent-report.mjs`
   and the `openchamber_interim` tool in `packages/web/server/lib/agent-tool/interim-note.ts`):
