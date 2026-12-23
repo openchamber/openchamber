@@ -48,18 +48,34 @@ NATIVE_IMPORT = re.compile(rb"""["'`]openchamber-native["'`/]""")
 NATIVE_ALIAS = re.compile(rb""":\s*"openchamber-native["/]""")  # Another name for it in nsh.json. The dependency is a key there.
 
 
+FIXTURES = "packages/nsh/tests/fixtures/"
+
+
+def sources(baseline):
+    """The text of every file that any test's bundle was made of. A deleted one is a change of its own."""
+    for path in set().union(*(row["deps"] for row in baseline.values())):
+        if path.endswith((*SCRIPTS, "nsh.json")):
+            with contextlib.suppress(FileNotFoundError, IsADirectoryError):
+                yield path, Path(path).read_bytes()
+
+
+def fixture_readers(baseline, changed):
+    """The files that may open these recorded fixtures. A test opens them by path while it runs, so the bundler doesn't
+    see it. A path can be put together from parts, so naming the folder is enough. None if our Rust has one built in."""
+    names = "|".join(sorted({re.escape(path.removeprefix(FIXTURES).split("/")[0]) for path in changed}))
+    named = re.compile(rf"""fixtures/(?:{names})(?![\w-])""".encode())
+    if any(named.search(path.read_bytes()) for path in Path("packages/nsh/ext").rglob("*.rs") if "target" not in path.parts):
+        return None
+    folder = re.compile(rb"""tests/fixtures|["'`]fixtures["'`]""")
+    return {path for path, text in sources(baseline) if folder.search(text) or named.search(text)}
+
+
 def native_importers(baseline):
     """The TypeScript files that import our Rust, of all that any test's bundle was made of. None if they may
     import it under another name."""
     found = set()
-    for path in set().union(*(row["deps"] for row in baseline.values())):
+    for path, text in sources(baseline):
         config = path.endswith("nsh.json")  # Every test reads it, and it names the module as a dependency.
-        if not config and not path.endswith(SCRIPTS):
-            continue
-        try:
-            text = Path(path).read_bytes()
-        except (FileNotFoundError, IsADirectoryError):  # A deleted file is a change of its own.
-            continue
         if config and NATIVE_ALIAS.search(text):
             return None
         if not config and NATIVE_IMPORT.search(text):
@@ -77,8 +93,14 @@ def affected(files, baseline, changes):
         if not importers:
             return files
         paths = (paths - called) | importers
+    opened = {path for path in paths if path.startswith(FIXTURES)}
+    if opened:
+        readers = fixture_readers(baseline, opened)
+        if readers is None:
+            return files
+        paths |= readers
     global_inputs = ("packages/nsh/ext/", "packages/nsh/patches/", "packages/nsh/tools/",
-                     "packages/nsh/tests/fixtures/", "packages/ui/src/lib/i18n/")
+                     "packages/ui/src/lib/i18n/")
     execution_inputs = {
         "bun.lock", "package.json", "packages/nsh/scripts/nsh-patches.sh",
         "tools/nsh-lab/loop/tests/baseline.py", "tools/nsh-lab/loop/tests/engine.py",

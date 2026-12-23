@@ -41,10 +41,11 @@ LAYERS, KEYS, RUNS, REQUESTS, LINE, WAITING, DECLARATIONS, BASE = (
 PLACES, COMPILE_PLACES, MOST_PLACES = 10, 6, 20
 # The stands on the worker take most of its memory, and a build takes 6 GiB while it links the web runtime.
 # Past the limit Linux stops a build instead of the whole machine. No MemoryHigh: it slows builds to a halt.
+# Outside the slice a landing takes about 3 GiB of 47 and everything else 1. The rest is the file cache of the overlays.
 FREE_MEMORY_GIB = 9
 # A compiler takes its memory only after a while, so the next one starts later and sees what is left.
 COMPILE_FREE_MEMORY_GIB, COMPILE_PAUSE = 14, 30
-MEMORY_LIMITS = ("MemoryHigh=infinity", "MemoryMax=28G", "MemorySwapMax=1G")
+MEMORY_LIMITS = ("MemoryHigh=infinity", "MemoryMax=34G", "MemorySwapMax=1G")
 KEEP_KEYS, LOW_DISK_KEYS, LOW_DISK_GIB, KEEP_DECLARATIONS, MOST_LAYERS = 12, 3, 45, 12, 6
 # Part of the key, so that a change here starts new layers.
 PROFILE = {"CARGO_PROFILE_DEV_DEBUG": "0"}

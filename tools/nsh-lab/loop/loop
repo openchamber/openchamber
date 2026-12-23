@@ -36,6 +36,7 @@ WORKER = [os.environ.get("NSH_LOOP_SSH", str(Path.home() / ".openchamber-nsh/bb.
 HOME = "oc-workers/nsh-loop"
 OWN_KIT = "_ownkit"
 MOVED = 93
+KILLED = 3  # The worker took the command down for memory.
 # What a new React reading may write in the checkout.
 REFERENCES = re.compile(r"packages/nsh/(tools/test-layouts/react\.jsonl\.xz|units/[a-z0-9-]+/react\.(dark|light)\.(layout\.json|png))")
 
@@ -209,6 +210,11 @@ def replay(tree, proof):
     try:
         extra = {path.name: path for path in folder.glob("*.mjs")}
         code = send(name, Path.cwd(), ["pair", *args], extra, tree)
+        if code == KILLED:
+            code = send(name, Path.cwd(), ["pair", *args], extra, tree)
+        if code == KILLED:
+            print("The comparison was killed twice for memory, which says nothing about the change.")
+            sys.exit(75)  # The queue then blames the worker and tries this landing again.
         if code == 10:
             pictures = call(name, ["pictures", Path(args[0]).stem], stdout=subprocess.PIPE, check=True).stdout
             with tarfile.open(fileobj=io.BytesIO(pictures)) as tar:

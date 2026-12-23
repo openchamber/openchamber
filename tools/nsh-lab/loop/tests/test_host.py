@@ -18,7 +18,7 @@ FILE = "packages/nsh/ext/openchamber-native/src/lib.rs"
 class Place:
     """Cargo and the test runner, reduced to which Rust the things they used were made from."""
 
-    name = "a-copy"
+    name, unit = "a-copy", "nsh-loop-a-copy"
 
     def __init__(self, folder, worker):
         self.folder, self.worker, self.rust, self.used, self.cargo, self.state = folder, worker, "tip", None, 0, {"tip": "0" * 40}
@@ -43,16 +43,14 @@ class Place:
 
     def run(self, command, *_, **__):
         if "tests/run.py" in command and not command.startswith("test -f"):
-            if "NSH_TEST_NATIVE=1" in command:
-                self.make(self.worker.TEST_HOST)
             self.used = self.made(self.worker.TEST_HOST)
         elif "tsc" in command:
             self.used = self.made(self.worker.DECLARATIONS)
         return 0
 
     def quiet(self, name, *_, **__):
-        assert name == "check", name
-        self.make([*self.worker.DECLARATIONS, self.worker.DESCRIPTION])
+        self.make({"check": [*self.worker.DECLARATIONS, self.worker.DESCRIPTION], "host": self.worker.TEST_HOST}[name])
+        return 0
 
 
 class HostTests(unittest.TestCase):

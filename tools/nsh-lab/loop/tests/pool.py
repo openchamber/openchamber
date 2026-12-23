@@ -11,19 +11,22 @@ from pathlib import Path
 import time
 
 SIZE = 16
-# Everybody waits for a baseline, and until it exists their runs are the longest.
-RECORDER = 8
+# What the record of a new tip gets however many others run. A copy on that tip compares with the last record meanwhile.
+RECORDER = 4
+# Its name in the pool. Checkouts from before this rule look for `record_` and would leave it 8 places, also unused ones.
+RECORD = "the record of "
 
 
 def shares(wants, size=SIZE, reserved=None):
-    """How many files each run may have at once: equal parts, and what one doesn't need goes to the others."""
+    """How many files each run may have at once: equal parts, and what one doesn't need goes to the others.
+    A reserved part is a minimum, not something on top of the equal part."""
     given = [min(want, first) for want, first in zip(wants, reserved or [0] * len(wants))]
     size -= sum(given)
-    while size and any(have < want for have, want in zip(given, wants)):
-        for index, want in enumerate(wants):
-            if size and given[index] < want:
-                given[index] += 1
-                size -= 1
+    for _ in range(size):
+        short = [index for index, want in enumerate(wants) if given[index] < want]
+        if not short:
+            break
+        given[min(short, key=lambda index: given[index])] += 1
     return given
 
 
@@ -80,7 +83,7 @@ class Pool:
             runs = self.runs()
             mine = next(index for index, run in enumerate(runs) if run is self.state)
             free = self.size - sum(run["held"] for run in runs)
-            reserved = [min(RECORDER, self.size // 2) if run["copy"].startswith("record_") else 0 for run in runs]
+            reserved = [min(RECORDER, self.size // 2) if run["copy"].startswith(RECORD) else 0 for run in runs]
             short = [max(0, min(first, run["want"]) - run["held"]) for run, first in zip(runs, reserved)]
             waiting = [index for index, run in enumerate(runs) if not run["held"] and run["want"] and not reserved[index]]
             others = free - sum(short) + short[mine]

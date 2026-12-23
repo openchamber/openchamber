@@ -90,13 +90,16 @@ class BaseTests(unittest.TestCase):
         with mock.patch.object(self.w, "landed", side_effect=subprocess.CalledProcessError(128, "git")):
             self.assertIsNone(self.w.nearest_record(place, self.tips[1]))
 
-    def test_only_a_skipped_tip_borrows_the_nearest_record(self):
+    def test_only_a_tip_without_a_record_borrows_the_nearest_one(self):
         place, tip = self.open("old", self.tips[2]), self.tips[2]
         for number in (0, 1):
             self.w.baseline(self.tips[number]).touch()
         self.assertIsNone(self.w.nearest_record(place, tip))
-        (self.w.TIPS / tip / "skipped").touch()
-        self.assertEqual(self.w.nearest_record(place, tip), dict(commit=self.tips[1], changes=["other.ts"]))
+        for state in ("record.json", "skipped"):
+            (self.w.TIPS / tip / state).touch()
+            self.assertEqual(self.w.nearest_record(place, tip), dict(commit=self.tips[1], changes=["other.ts"]))
+            if state == "record.json":
+                (self.w.TIPS / tip / state).unlink()
         self.w.baseline(tip).touch()
         self.assertIsNone(self.w.nearest_record(place, tip))
 

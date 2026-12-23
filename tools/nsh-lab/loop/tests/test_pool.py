@@ -14,7 +14,7 @@ from unittest.mock import patch
 import run
 from baseline import affected, publish, racy, read, unsettled
 from engine import Lost, check_killed
-from pool import Pool, shares
+from pool import RECORD, Pool, shares
 
 HOLD = """
 import sys, time
@@ -39,6 +39,8 @@ class PoolTests(unittest.TestCase):
         self.assertEqual(shares([10, 1]), [10, 1])
         self.assertEqual(shares([10, 10, 10]), [6, 5, 5])
         self.assertEqual(shares([1] * 18), [1] * 16 + [0, 0])
+        self.assertEqual(shares([10, 10, 10, 10], 16, [4, 0, 0, 0]), [4, 4, 4, 4])
+        self.assertEqual(shares([10, 2, 10], 16, [4, 0, 0]), [7, 2, 7])
 
     def test_a_full_pool_says_who_runs_and_a_dead_run_frees_it(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -76,7 +78,7 @@ class PoolTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, Pool(folder, "a", 4, 4) as a:
             for _ in range(3):
                 self.assertIsNone(a.take())
-            with Pool(folder, "b", 4, 4) as b, Pool(folder, "record_x", 4, 4) as record:
+            with Pool(folder, "b", 4, 4) as b, Pool(folder, RECORD + "x", 4, 4) as record:
                 self.assertIsNotNone(b.take())
                 self.assertIsNone(record.take())
                 a.give(3)
@@ -87,6 +89,30 @@ class PoolTests(unittest.TestCase):
                 self.assertIsNone(b.take())
 
 
+class UnreadTests(unittest.TestCase):
+    def test_only_a_reader_that_left_counts(self):
+        read_end, write_end = os.pipe()
+        with os.fdopen(write_end, "w") as output, tempfile.TemporaryFile() as file:
+            self.assertFalse(run.unread(output))
+            os.close(read_end)
+            self.assertTrue(run.unread(output))
+            self.assertFalse(run.unread(file))
+        self.assertFalse(run.unread(io.StringIO()))
+
+    def test_a_run_nobody_reads_gives_its_places_back(self):
+        started = []
+
+        async def once(*_):
+            started.append(1)
+            return [], []
+
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, NSH_TEST_POOL=folder), \
+                patch.multiple(run, run=once, unread=lambda _: len(started) == 2), self.assertRaisesRegex(SystemExit, "is gone"):
+            run.asyncio.run(run.suite(["a", "b", "c", "d"], 1, 1))
+        self.assertEqual(len(started), 2)
+        self.assertEqual(list(Path(folder).glob("*.json")), [])
+
+
 class LostTests(unittest.TestCase):
     def test_only_a_kill_from_outside_is_a_loss(self):
         for number, word in ((signal.SIGKILL, "memory"), (signal.SIGTERM, "systemd")):
@@ -95,9 +121,9 @@ class LostTests(unittest.TestCase):
         for code in (0, 1, -signal.SIGABRT, -signal.SIGSEGV):
             check_killed(SimpleNamespace(returncode=code), "test host")
 
-    def play(self, *rounds, arguments=("a.test.ts",), baseline=True, tip="a" * 40, landed=None):
-        """Runs main() with one test file that ends as `rounds` say. With `landed` the tip was skipped, and those paths changed
-        since the record of commit b."""
+    def play(self, *rounds, arguments=("a.test.ts",), baseline=True, tip="a" * 40, landed=None, state="skipped"):
+        """Runs main() with one test file that ends as `rounds` say. With `landed` the tip has no record, and those paths changed
+        since the record of commit b. `state` says whether its own was skipped or is still to come."""
         passed = dict(name="press", status="Passed", failure=None)
         bad = dict(name="press", status="Failed", failure=dict(message="broken"))
         gone = dict(name="[file]", status="Failed", failure=dict(message="INFRASTRUCTURE: killed"), lost=True)
@@ -111,9 +137,9 @@ class LostTests(unittest.TestCase):
             (Path(folder) / "changes.json").write_text("[]")
             nearest = {}
             if landed is not None:
-                skipped = Path(folder) / "tips" / tip / "skipped"
-                skipped.parent.mkdir(parents=True)
-                skipped.touch()
+                mark = Path(folder) / "tips" / tip / state
+                mark.parent.mkdir(parents=True)
+                mark.touch()
                 (Path(folder) / "nearest.json").write_text(json.dumps(dict(commit="b" * 40, changes=landed)))
                 nearest, before = dict(NSH_TEST_NEAREST=folder + "/nearest.json"), {"b" * 40: before, tip: {}}
             with patch.dict(os.environ, NSH_TEST_POOL=folder + "/pool", NSH_TEST_REPORTS=folder, NSH_TEST_TIP=tip, NSH_TEST_CHANGES=folder + "/changes.json", **nearest), \
@@ -172,6 +198,20 @@ class LostTests(unittest.TestCase):
             self.assertEqual(found, code, landed)
             self.assertEqual("run loop update" in text, code == 4)
         self.assertEqual(self.play("bad", baseline=rows, landed=["bun.lock"])[0], 1)
+
+    def test_a_tip_whose_record_is_still_to_come_borrows_too(self):
+        file = "packages/nsh/a.test.ts"
+        bad = dict(name="press", status="Failed", failure=dict(message="broken"))
+        rows = {file: dict(results=[bad], deps=["packages/nsh/read.ts"])}
+        code, text = self.play("bad", baseline=rows, landed=["packages/nsh/other.ts"], state="record.json")
+        self.assertEqual(code, 0)
+        self.assertIn("has no record yet. Comparing with bbbbbbbbbb", text)
+        self.assertIn(f"\nKNOWN {file}", text)
+        self.assertEqual(self.play("bad", baseline=rows, landed=["packages/nsh/read.ts"], state="record.json")[0], 1)
+        code, text = self.play(arguments=("--affected",), baseline=rows, landed=["bun.lock"], state="record.json")
+        self.assertEqual(code, 4)
+        self.assertIn("or wait. Its record has not started yet", text)
+        self.assertNotIn("run loop update", text)
 
     def test_a_borrowed_record_that_is_not_done_says_so(self):
         rows = {"packages/nsh/a.test.ts": dict(results=[dict(name="press", status="Passed", failure=None)], deps=[])}

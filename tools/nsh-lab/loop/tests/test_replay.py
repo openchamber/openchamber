@@ -62,6 +62,20 @@ class Replay(unittest.TestCase):
         self.assertFalse(self.passes(([], []), ([], []), tree="u" * 40))
         self.assertTrue(self.passes(([], []), ([], []), code=0))
 
+    def test_a_replay_killed_for_memory_runs_again_and_then_blames_the_worker(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "scenario").mkdir()
+            (Path(folder) / "scenario/a.mjs").write_text("")
+            for codes, ending in (([loop.KILLED, 0], None), ([loop.KILLED, loop.KILLED], 75)):
+                with mock.patch.object(loop, "send", side_effect=codes), mock.patch.object(loop, "git", return_value=folder), \
+                        mock.patch.object(loop, "call"), contextlib.redirect_stdout(io.StringIO()):
+                    try:
+                        loop.replay("t" * 40, dict(pictures=folder, arguments=["a.mjs"]))
+                        found = None
+                    except SystemExit as stopped:
+                        found = stopped.code
+                self.assertEqual(found, ending)
+
 
 if __name__ == "__main__":
     unittest.main()

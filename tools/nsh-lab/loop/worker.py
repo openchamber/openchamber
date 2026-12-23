@@ -37,6 +37,8 @@ IDLE = 2 * 3600
 # Archives hold what an update moved aside. Without a shell in the place every edit in it came from the Mac.
 SAVED_AGE = 24 * 3600
 SAVED_SYNCED_AGE = 3 * 3600
+# What a command ends with when the kernel or systemd took it down. The test runner ends a lost run with it too.
+KILLED = 3
 OWN_KIT = "_ownkit"
 # In the root of a place, beside whatever agents write to $LOOP_WORK.
 ASIDE = ".cargo-aside-"
@@ -70,6 +72,23 @@ def slice_for(name):
 
 def stop_unit(name):
     subprocess.run(["systemctl", "--user", "stop", f"{name}.service"], env=user_env(), stderr=subprocess.DEVNULL, check=False)
+
+
+def leave_result(path):
+    """systemd writes into this file how the unit ended: `oom-kill` once the kernel has killed any part of it for memory."""
+    path.unlink(missing_ok=True)
+    return "-p", f"ExecStopPost=/bin/sh -c 'echo $$SERVICE_RESULT > {path}'"
+
+
+def killed_for_memory(path):
+    with contextlib.suppress(FileNotFoundError):
+        return path.read_text().strip() == "oom-kill"
+    return False
+
+
+def say_killed(what):
+    print(f"KILLED FOR MEMORY: {what}, because the worker ran out of it. This is no failure and no DIFF, and it says nothing about your edit. "
+          "Run the same command again.", flush=True)
 
 
 def wait_for(ready, what, limit, log=None):
@@ -187,19 +206,25 @@ class Place:
 
     def run(self, command, cwd=REPO, limits=(), longest="90min", **how):
         """One command in the checkout, under the limit all agent builds share."""
-        task = f"{self.unit}_command"
+        task, ended = f"{self.unit}_command", self.folder / "ended"
         scope = ["systemd-run", "--user", "--wait", "--pipe", "--expand-environment=no", "--quiet", "--collect", f"--unit={task}", f"--slice={slice_for(self.unit)}",
-                 "-p", "TimeoutStopSec=4", "-p", f"RuntimeMaxSec={longest}", *limits]
+                 "-p", "TimeoutStopSec=4", "-p", f"RuntimeMaxSec={longest}", *leave_result(ended), *limits]
         try:
-            return subprocess.run([*scope, *self.inside("bash", "-c", f"cd {cwd} && {command}")], env=user_env(), stdin=subprocess.DEVNULL, **how).returncode
+            code = subprocess.run([*scope, *self.inside("bash", "-c", f"cd {cwd} && {command}")], env=user_env(), stdin=subprocess.DEVNULL, **how).returncode
         finally:
             self.rest()
+        if code and killed_for_memory(ended):
+            say_killed("the kernel stopped this command")
+            return KILLED
+        return code
 
     def quiet(self, name, command, cwd=REPO):
         started, log = time.time(), self.folder / "logs" / f"{name}.log"
         log.parent.mkdir(exist_ok=True)
         with log.open("wb") as output:
             code = self.run(command, cwd, stdout=output, stderr=output)
+        if code == KILLED and killed_for_memory(self.folder / "ended"):
+            sys.exit(KILLED)
         if code:
             print(f"FAILED {name}\n" + "\n".join(log.read_text(errors="replace").splitlines()[-60:]), flush=True)
             sys.exit(1)
@@ -474,14 +499,108 @@ def compiling(place, *made):
         yield False
         return
     print("Rust or engine patches differ from the tip here, or did before, so Cargo first brings up to date what it made", flush=True)
-    room()
+    room(place)
     yield True
 
 
-def room():
-    if build.free_memory() < 7 or shutil.disk_usage(ROOT).free < 46 * 2**30:
+def room(place):
+    if shutil.disk_usage(ROOT).free < 46 * 2**30:
         sys.exit("Too little room to compile Rust. Close loop places you do not need. If you took a Rust edit back in this copy, "
                  "loop close here helps too: the next command then uses the tip's build and compiles nothing.")
+    wait_for_memory("rust", place)
+
+
+# GiB at the peak, measured on BB: a pair up to 4.6 and its server 0.9, `nsh package` with its compilers 6, one bundle 1.5,
+# the type checker 2.4. A test run starts with 2 and then takes places in the pool.
+NEEDS = dict(pair=6, recapture=2, rust=6, bundle=2, types=3, test=2, pages=1)
+RESERVED = build.SLOTS / "memory-reserved"
+
+
+def slice_folder():
+    user = os.getuid()
+    return Path(f"/sys/fs/cgroup/user.slice/user-{user}.slice/user@{user}.service/nshbuilds.slice")
+
+
+def memory_of(group):
+    """GiB that a group of processes holds. The file cache doesn't count: the kernel takes it back."""
+    used = dict(line.split() for line in (group / "memory.stat").read_text().splitlines())
+    return (sum(int(used[key]) for key in ("anon", "shmem", "kernel")) - int(used["slab_reclaimable"])) / 2**30
+
+
+def memory_left():
+    """GiB that everything under the shared limit can still take."""
+    try:
+        limit = (slice_folder() / "memory.max").read_text().strip()
+        left = float("inf") if limit == "max" else int(limit) / 2**30 - memory_of(slice_folder())
+    except (OSError, KeyError, ValueError):
+        left = float("inf")  # No build has made the slice yet.
+    return min(left, build.free_memory())
+
+
+def unit_memory(name):
+    folder = slice_folder() if slice_for(name) == "nshbuilds.slice" else slice_folder() / slice_for(name)
+    with contextlib.suppress(OSError, KeyError, ValueError):
+        return memory_of(folder / f"{name}.service")
+    return 0  # It hasn't started yet or is over.
+
+
+def reserve(place, kind):
+    """Keeps the peak of a command free until this process ends or asks for something else. It holds a lock on the file, so
+    nothing stays behind when it is killed."""
+    units = [f"{place.unit}{part}" for part in {"pair": ("_command", "-pages"), "pages": ("-pages",)}.get(kind, ("_command",))]
+    path = RESERVED / f"{os.getpid()}-{place.name}"
+    build.write(path, json.dumps(dict(need=NEEDS[kind], units=units)))
+    held = path.open("r")
+    fcntl.flock(held, fcntl.LOCK_EX)
+    place.reserved = held
+
+
+def give_back(place):
+    if held := getattr(place, "reserved", None):
+        Path(held.name).unlink(missing_ok=True)
+        held.close()
+        place.reserved = None
+
+
+def still_to_come():
+    """GiB that the commands already let in may take beyond what they hold now. Only the head of the queue asks."""
+    more = 0
+    for path in RESERVED.glob("[!.]*"):
+        with contextlib.suppress(FileNotFoundError), path.open("r") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                kept = json.loads(lock.read())
+                more += max(0, kept["need"] - sum(map(unit_memory, kept["units"])))
+            else:
+                path.unlink(missing_ok=True)
+    return more
+
+
+def wait_for_memory(kind, place):
+    """Lets the big commands in one after another, while there is memory for the next one at its peak. Without this they all
+    start at once, and the kernel then kills a hundred processes of everybody. Test files have a pool of their own. The pair
+    of a landing goes ahead, because everybody waits for that.
+
+    Says why it waits on stderr, because `ports` prints for the client."""
+    # Its last step is over. Commands that kept their part while they wait here could all wait for each other.
+    give_back(place)
+    need, began, told = NEEDS[kind], time.time(), None
+    RESERVED.mkdir(parents=True, exist_ok=True)
+    with contextlib.redirect_stdout(sys.stderr), \
+            build.first_in_line("memory", 0 if place.name.startswith("replay_") else began), \
+            build.locked(build.SLOTS / "memory-queue.lock"):  # A landing's pair can come to the head while another waits there.
+        while True:
+            left = memory_left() - still_to_come()
+            if left >= need:
+                reserve(place, kind)
+                return
+            now = time.time()
+            if told is None or now - told >= 30:
+                told = now
+                print(f"Waiting for memory for {now - began:.0f}s, not hung: this needs {need} GiB, and {max(0, left):.1f} are left beside what runs "
+                      "and what that may still take. It starts by itself. An open page that you no longer need takes 1 GiB until loop close.", flush=True)
+            time.sleep(2)
 
 
 # What Cargo leaves in a place, from its `files`.
@@ -520,7 +639,7 @@ def fit_description(place):
     if description(place) in (place.read().get("described"), [tip_rust(place), None]):
         return
     print("The exports of our Rust were described for another version, so that is done again first", flush=True)
-    room()
+    room(place)
     check(place)
 
 
@@ -573,6 +692,7 @@ def show(place, pages=True, proof=False):
     fast = not proof and literals.preview(TIPS / place.read()["tip"] / "template", place.folder / "files/repo/packages/nsh", output, changes)
     if not fast:
         fit_description(place)
+        wait_for_memory("bundle", place)
         with build.take_place("bundle", time.time(), lambda: 6, 8):
             place.quiet("bundle", f"{TOOLS}/live_bundle {NSH}/bundle.tsx {NSH}/.nsh/rust-describe/description.json {output}", NSH)
     seconds = time.monotonic() - start
@@ -617,10 +737,11 @@ def pages_run(place):
     return state.returncode == 0 and (place.folder / "stand.json").exists()
 
 
-def start_pages(place):
+def start_pages(place, kind="pages"):
     """The tip's own server, with made-up sessions, behind one address per app."""
     if pages_run(place):
         return
+    wait_for_memory(kind, place)
     started = time.time()
     stop_unit(f"{place.unit}-pages")
     (place.folder / "stand.json").unlink(missing_ok=True)
@@ -639,7 +760,7 @@ def start_pages(place):
     if project.is_dir():
         place.quiet("save-project", f"tar cf {place.folder}/project-{time.time_ns()}.tar -C tmp/ui-shots project")
     (place.folder / "used-server").unlink(missing_ok=True)
-    unit(f"{place.unit}-pages", "-p", f"StandardOutput=file:{log}", "-p", f"StandardError=file:{log}",
+    unit(f"{place.unit}-pages", *leave_result(place.folder / "pages-ended"), "-p", f"StandardOutput=file:{log}", "-p", f"StandardError=file:{log}",
          *place.inside("node", str(KIT / "pages.mjs"), json.dumps({"ports": ports, "sites": {
              "nsh": str(place.folder / "site"), "tip": str(tip_site), "before": str(WORK / (place.read().get("reference") or "_unused") / "site")
          }, "out": str(place.folder / "stand.json")})))
@@ -672,8 +793,8 @@ def layouts(place, tip, paths):
 
 
 def nearest_record(place, tip):
-    """For a tip whose record was skipped: the last recorded commit before it, and what landed in between."""
-    if baseline(tip).exists() or not (TIPS / tip / "skipped").exists():
+    """For a tip whose record was skipped or isn't there yet: the last recorded commit before it, and what landed in between."""
+    if baseline(tip).exists() or not any((TIPS / tip / name).exists() for name in ("skipped", "record.json")):
         return None
     try:
         commit = next((commit for commit in landed("rev-list", "--first-parent", "-n", "300", tip).split() if baseline(commit).exists()), None)
@@ -689,7 +810,7 @@ def nearest_record(place, tip):
 
 def runner(place, args, tip, native):
     changes = place.folder / "changes.json"
-    env = [f"NSH_TEST_TIP={tip}", f"NSH_TEST_NATIVE={int(native)}", f"NSH_TEST_CHANGES={changes}", f"NSH_TEST_SHELL={int(bool(place.read().get('shell')))}"]
+    env = [f"NSH_TEST_TIP={tip}", f"NSH_TEST_CHANGES={changes}", f"NSH_TEST_SHELL={int(bool(place.read().get('shell')))}"]
     # The launcher sources this script. Include the launcher in selection without
     # changing the exact Git paths passed in NSH_TEST_CHANGES.
     paths = json.loads(changes.read_text())
@@ -711,11 +832,17 @@ def runner(place, args, tip, native):
         # In the environment, because the runner is the place's own and an older one refuses arguments it doesn't know.
         build.write(place.folder / "nearest.json", json.dumps(nearest))
         env.append(f"NSH_TEST_NEAREST={place.folder / 'nearest.json'}")
+    if native:
+        # Here and not in the runner, where one killed test must not stop the others: this is under what `compiling` reserved.
+        took = place.quiet("host", "./scripts/nsh test tests/chat/list-scroll-anchor.test.tsx --filter __prepare_host__", NSH)
+        print(f"Compiled the test host in {took:.0f}s", flush=True)
+    wait_for_memory("test", place)
     started = time.time()
     # Without OOMPolicy systemd stops the whole run when the kernel kills one test, and the report just ends.
     code = place.run(shlex.join([*env, "python3", "-B", "tools/nsh-lab/loop/tests/run.py", *args]), limits=("-p", "OOMPolicy=continue"),
-                     # A record that stops halfway starts over, and until it is done nobody has a baseline.
-                     longest="6h" if "--record" in args else "90min")
+                     # The whole suite needs five hours of one place in the pool, so a run that shares it can take three. Each file
+                     # has a limit of its own, and the runner stops when nobody waits for it any more.
+                     longest="6h")
     cut = [path for path in (ROOT / "test-reports" / place.name).glob("*/results.partial.jsonl") if path.stat().st_mtime >= started]
     if code and cut:
         print(f"INFRASTRUCTURE FAILURE: the test run was stopped before it finished. This says nothing about your edit. Run it again.\n"
@@ -741,8 +868,8 @@ def test(place, files):
                     sys.exit("This checkout predates the test runner. Run loop update or name a test file.")
                 name = shlex.quote(file.removeprefix("packages/nsh/"))
                 code = place.run(f"timeout -k 5 1500 ./scripts/nsh test {name} 2>&1 | grep -vE '^warn |^check-imports|is not in shared-modules|reaches |^ +at .*bundle.js' > /tmp/nsh-test.$$; code=${{PIPESTATUS[0]}}; head -c 12000 /tmp/nsh-test.$$; grep '^✗' /tmp/nsh-test.$$; rm /tmp/nsh-test.$$; exit $code", NSH)
-            print(f"{'FAILED' if code else 'ok'} {file} {time.time() - started:.1f}s", flush=True)
-            failed |= bool(code)
+            print(f"{'KILLED' if code == KILLED else 'FAILED' if code else 'ok'} {file} {time.time() - started:.1f}s", flush=True)
+            failed = max(failed, KILLED if code == KILLED else int(bool(code)))
         if not failed:
             old_page(place)
     return int(failed)
@@ -753,9 +880,12 @@ def types(place):
     with compiling(place, *DECLARATIONS) as changed:
         if changed:
             check(place)
+        wait_for_memory("types", place)
         # The app reads packages/ui through its declarations. Both compilers keep their results, so a small edit takes seconds.
         code = place.run("node_modules/.bin/tsc -b packages/ui/tsconfig.build.json && node_modules/.bin/tsc -p packages/nsh/tools/web-api/tsconfig.json"
                          " && cd packages/nsh && ../../node_modules/.bin/tsc --noEmit --incremental --tsBuildInfoFile .nsh/loop.tsbuildinfo -p tsconfig.json")
+    if code == KILLED:
+        return code
     print(f"{'FAILED' if code else 'ok'} types {time.time() - started:.1f}s", flush=True)
     return int(bool(code))
 
@@ -765,6 +895,7 @@ def recapture(place, arguments):
     out = place.folder / "recapture"
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir()
+    wait_for_memory("recapture", place)
     code = place.run(f"python3 -B {KIT}/captures.py record {out} {shlex.join(arguments)}")
     for left in ("reads", "node_modules"):
         shutil.rmtree(out / left, ignore_errors=True)
@@ -778,8 +909,16 @@ def pair(place, arguments):
     try:
         if place.read().get("shown") != place.read()["tree"] or place.read().get("fast"):
             show(place, pages=False, proof=True)
-        start_pages(place)
-        return place.run(f"node {KIT}/play.mjs {place.folder}/scenario/{shlex.join(arguments)}")
+        start_pages(place, "pair")
+        code = place.run(f"node {KIT}/play.mjs {place.folder}/scenario/{shlex.join(arguments)}")
+        if code not in (0, KILLED) and not pages_run(place):
+            # The apps lost their server on the way, so every difference may come from that.
+            if killed_for_memory(place.folder / "pages-ended"):
+                say_killed("the kernel stopped the server of the pages")
+            else:
+                print(f"The server of the pages stopped before the comparison was over, so it says nothing about your edit. Run it again. See {place.folder}/pages.log", flush=True)
+            return KILLED
+        return code
     finally:
         stop_unit(f"{place.unit}-pages")
 

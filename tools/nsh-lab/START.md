@@ -24,7 +24,7 @@ Run the relevant test and scenario before editing. Pick the actual files for you
 ~/.openchamber-nsh/loop pair tools/nsh-lab/loop/scenarios/composer.mjs --only recall
 ```
 
-Edit in the copy. Run `~/.openchamber-nsh/loop test` for tests affected by the edits, including new files and deletions. `--affected` is the default. Use `--all` for all NSH tests or name specific files, including any `packages/ui` tests. Check the [report](loop/tests/README.md) for new failures. Until the first baseline for a revision is ready, affected selection can run the whole suite and every failure counts.
+Edit in the copy. Run `~/.openchamber-nsh/loop test` for tests affected by the edits, including new files and deletions. `--affected` is the default. Use `--all` for all NSH tests or name specific files, including any `packages/ui` tests. Check the [report](loop/tests/README.md) for new failures. Until the record of your base is ready, they are compared with the last one before it.
 
 Repeat the pair and run `~/.openchamber-nsh/loop types`. Check each result. `pair` runs the edited code itself. `show` and `view` are optional for interactive inspection. Keep scratch scenarios outside the copy, in their own temporary folder.
 

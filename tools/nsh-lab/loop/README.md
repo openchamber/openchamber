@@ -29,6 +29,12 @@ The worker compiles Rust, NSH engine patches and opencode-kit changes in separat
 
 The gate also counts lint findings per file, and comments in code are one. Run the same rules before you land: `loop sh 'bun x oxlint -c oxlint.anti-slop.config.ts FILE...'`.
 
+### Waiting for memory
+
+Everything on BB shares 34 GiB. A command that needs much of it starts only when its peak still fits: 6 GiB for a pair or for compiling Rust, 3 for `types`, 2 for a bundle, a recapture or the start of a test run, 1 for the pages of `show`. It keeps that much until it ends. Commands go in the order they came, and the pair of a landing first. Meanwhile yours prints `Waiting for memory for ...` every 30 s and starts by itself. Test files also have [a pool](tests/README.md). `loop sh` and `loop inspect` don't wait, so prefer the named commands for heavy work.
+
+If the memory runs out all the same, the command prints `KILLED FOR MEMORY` and ends with 3. That is no failure and no `DIFF`, and a pair gives no receipt. Run it again. A landing whose pair is killed twice goes back into the queue as a fault of the worker.
+
 ## Change the loop itself
 
 Only for developing the loop. Ordinary commands run the installed kit, which each landing replaces. To try an edit of `tools/nsh-lab/loop` before it lands, put `--own-kit` before `show`, `bundle`, `test`, `types`, `pair`, `view`, `sh`, `inspect` or `recapture --check`:

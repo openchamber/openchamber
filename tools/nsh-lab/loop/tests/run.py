@@ -6,6 +6,8 @@ import asyncio
 import json
 import os
 import re
+import select
+import sys
 from pathlib import Path
 import time
 import subprocess
@@ -13,7 +15,7 @@ from collections import Counter, defaultdict
 
 from baseline import affected, borrow, category, cause, check_coverage, classify, clean_rate, disagree, fixed, incomplete, judge, lost, observe, outcome, pack, publish, racy, read, recorded_ways, save, unpack, unsettled, write
 from engine import NSH, ROOT, TOOLS, run
-from pool import Pool
+from pool import RECORD, Pool
 
 
 # A test that never passes can fail in a second way so rarely that five runs show it once. More runs cost only its own file.
@@ -43,9 +45,24 @@ def restore_layouts(changes):
     stamp.write_text(digest)
 
 
+def unread(output):
+    """Whether nobody reads this output any more: `loop` was killed or lost its connection. A file always has room."""
+    poll = select.poll()
+    try:
+        poll.register(output, select.POLLOUT)
+    except (OSError, ValueError):  # No descriptor behind it, as in a test of this file.
+        return False
+    return any(event & (select.POLLERR | select.POLLHUP) for _, event in poll.poll(0))
+
+
 async def turn(pool):
     """Waits for a place in the pool all copies share."""
-    while wait := pool.take():
+    while True:
+        if unread(sys.stdout):
+            # Nobody will see the result, and for hours others would wait for its places.
+            raise SystemExit("Stopped, because the loop command that asked for this run is gone")
+        if not (wait := pool.take()):
+            return
         waited = time.monotonic() - pool.idle_since
         # Only while nothing of this run runs, so silence would look like a hang.
         if wait["position"] and (pool.told is None or waited - pool.told >= 30):
@@ -59,6 +76,8 @@ async def suite(files, jobs, timeout, journal=None):
     report = {}
     left = list(files)
     copy = Path(os.environ.get("LOOP_WORK", ROOT)).name
+    if copy.startswith("record_"):
+        copy = RECORD + copy[len("record_"):][:10]
 
     async def worker(pool, gate):
         while left:
@@ -214,7 +233,8 @@ def main():
     baseline = read(folder, tip)
     # The landing gate runs outside the loop's folders, so this never stops it. It has its own answer to a skipped parent.
     skipped = tip and not baseline and not args.record and (TOOLS.parent / "tips" / tip / "skipped").exists()
-    nearest = json.loads(Path(os.environ["NSH_TEST_NEAREST"]).read_text()) if skipped and "NSH_TEST_NEAREST" in os.environ else None
+    waiting = tip and not baseline and not args.record and (TOOLS.parent / "tips" / tip / "record.json").exists()
+    nearest = json.loads(Path(os.environ["NSH_TEST_NEAREST"]).read_text()) if (skipped or waiting) and "NSH_TEST_NEAREST" in os.environ else None
     recorded = read(folder, nearest["commit"]) if nearest else {}
     if skipped and not recorded:
         print(f"There is no baseline for {tip[:10]} and there will be none, because a newer tip replaced it before its record started: run loop update", flush=True)
@@ -232,12 +252,14 @@ def main():
     reached, unknown = None, set()
     if recorded:
         baseline, reached, unknown = borrow(files, recorded, set(nearest["changes"]), changes)
+        state = f"{tip[:10]} has no record yet" if waiting else f"{tip[:10]} was never recorded"
         if args.affected and not baseline and reached == files:
-            print(f"{tip[:10]} was never recorded, and since the last record, {nearest['commit'][:10]}, something landed that every test depends on. "
-                  "The whole suite would run and give no verdict: run loop update", flush=True)
+            print(f"{state}, and since the last record, {nearest['commit'][:10]}, something landed that every test depends on. "
+                  "The whole suite would run and give no verdict: " + (f"name the test files of what you changed, or wait. {progress(tip)}" if waiting else "run loop update"), flush=True)
             return 4
-        print(f"{tip[:10]} was never recorded. Comparing with {nearest['commit'][:10]}, the last record before it. "
-              f"What landed in between changed something that {len(unknown)} of {len(files)} files read: their failures are UNKNOWN until loop update", flush=True)
+        print(f"{state}. Comparing with {nearest['commit'][:10]}, the last record before it. "
+              f"What landed in between changed something that {len(unknown)} of {len(files)} files read: their failures are UNKNOWN until "
+              + (f"the record is there. {progress(tip)}" if waiting else "loop update"), flush=True)
     if args.affected and not baseline and not recorded and tip:
         print(f"There is no baseline for {tip[:10]} yet, so the affected files are unknown. {progress(tip)}.\n"
               "Name the test files of what you changed: loop test tests/ui/button.test.tsx\n"

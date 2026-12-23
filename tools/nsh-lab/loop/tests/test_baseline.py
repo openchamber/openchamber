@@ -70,6 +70,28 @@ class BaselineTests(unittest.TestCase):
                 self.assertEqual(affected(files, report, [native + path, native + "sync/inbox.rs"]), files, path)
             self.assertEqual(affected({"button"}, {"button": report["button"]}, [native + "sync/inbox.rs"]), {"button"})
 
+    def test_a_recorded_fixture_selects_the_tests_that_may_open_it(self):
+        fixtures = "packages/nsh/tests/fixtures/"
+        texts = {"literal.test.tsx": 'open({ fixtures: "tests/fixtures/transcript-patches" })', "built.test.tsx": "`tests/fixtures/${name}`",
+                 "joined.test.tsx": 'join("tests", "fixtures", name)', "relative.test.tsx": 'read("../fixtures/transcript-patches/a")',
+                 "harness.test.tsx": 'import { A } from "./fixtures/button"', "other.test.tsx": 'read("../fixtures/transcript-patches-old/a")'}
+        with tempfile.TemporaryDirectory() as folder:
+            self.addCleanup(os.chdir, os.getcwd())
+            os.chdir(folder)
+            rust = Path("packages/nsh/ext/crate/src/source.rs")
+            rust.parent.mkdir(parents=True)
+            rust.write_text('include_str!("../../../../tests/fixtures/transcript-small/stream.jsonl")')
+            for name, text in texts.items():
+                Path(name).write_text(text)
+            report = {name: {"results": [dict(name="ok", status="Passed", failure=None)], "deps": [name]} for name in texts}
+            opened = {"literal.test.tsx", "built.test.tsx", "joined.test.tsx", "relative.test.tsx"}
+            self.assertEqual(affected(set(texts), report, [fixtures + "transcript-patches/session.json"]), opened)
+            self.assertEqual(affected(set(texts), report, [fixtures + "transcript-patches/session.json", "other.test.tsx"]), opened | {"other.test.tsx"})
+            self.assertEqual(affected(set(texts) | {"new"}, report, [fixtures + "shot.png"]), opened - {"relative.test.tsx"} | {"new"})
+            # The default conversation is compiled into the crate.
+            self.assertEqual(affected(set(texts), report, [fixtures + "transcript-small/stream.jsonl"]), set(texts))
+            os.chdir("/")
+
     def test_every_way_to_import_the_crate_counts(self):
         change = ["packages/nsh/ext/openchamber-native/src/sync/inbox.rs"]
         with tempfile.TemporaryDirectory() as folder:
