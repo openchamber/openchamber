@@ -40,6 +40,14 @@ Count failing cases from the report's `results` by file and test name. One case 
 
 Each test file has its own native test host, bytecode and source maps. The bundler reads the exports of our Rust from `.nsh/rust/description.json`, which `nsh test` writes together with the host. `.nsh/rust-describe/description.json` belongs to `nsh check` and `nsh package` and may describe other Rust. NSH's test protocol requests a bundle for the test and for the apps it opens. For the shared harness we generate a smaller registry from its imports and the unit's `registration.md`. Tests using several fixtures may need an entry in `PAGES` in `engine.py`. The original harness supplies the wrapper. The host is the native test executable prepared at seal or by `NSH_TEST_NATIVE=1`. File timeout, startup and bundle errors are failures even if the file already reported some passing cases.
 
+## A tip without a record
+
+A tip that was skipped never gets a record, and a copy can stay on it. `loop test` then compares with the last recorded commit before it. A result from there counts only for a test file that nothing landed in between can reach, by the same rule that selects affected tests. Every failure in the other files is `UNKNOWN`, also one that the older record shows, and `loop test` ends with 1 as for a new failure. `loop update` gives them a verdict.
+
+`loop test` without files also runs the tests that landed changes reach, because the older record doesn't know what those import now. It adds tests that the record doesn't have too. Landed Rust selects no further tests, but makes all verdicts `UNKNOWN`. Only `.rs` files under `ext/openchamber-native/src/sync` and `src/transcript` are narrower: tests whose bundle doesn't import `openchamber-native` keep their verdicts. A test file that only you added is judged as usual.
+
+The command ends with 4 and asks for `loop update` when there is no earlier record, and without files also when something landed that every test depends on, such as `bun.lock`, the engine patches, the shared fixtures or the translations: the whole suite would run without a verdict. Named files still run then.
+
 ## Worker setup
 
 Use the same NSH 0.9.0 workspace, Rust toolchain, cached crates and build slice as the live bundler. On BB, with Cargo on PATH:
@@ -65,4 +73,4 @@ When the parent of a landing was skipped, the gate runs the touched files on the
 
 Omit `--changes` for a full recomputation. Use `NSH_TEST_BASELINES` for isolated experiments. A failed assertion in a seal is available for comparison; a host failure always stays red.
 
-Run `python3 -B tools/nsh-lab/loop/tests/test_baseline.py` to check selection and comparisons locally, `test_tips.py` for the files sealed tips share, `test_pool.py` for the pool and lost processes, `test_host.py` for the Rust the test host is built from, `test_captures.py` for the React references that `loop recapture` stores, `test_ownkit.py` for what `loop --own-kit` may and may not do, and `test_replay.py` for what the landing queue makes of a replayed pair. `node --test tools/nsh-lab/loop/tests/test_motion.mjs` checks how movements are compared.
+Run `python3 -B tools/nsh-lab/loop/tests/test_baseline.py` to check selection and comparisons locally, `test_base.py` for places on an older tip and the record they borrow, `test_tips.py` for the files sealed tips share, `test_pool.py` for the pool and lost processes, `test_host.py` for the Rust the test host is built from, `test_captures.py` for the React references that `loop recapture` stores, `test_ownkit.py` for what `loop --own-kit` may and may not do, and `test_replay.py` for what the landing queue makes of a replayed pair. `node --test tools/nsh-lab/loop/tests/test_motion.mjs` checks how movements are compared.

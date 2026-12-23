@@ -11,7 +11,7 @@ import time
 import subprocess
 from collections import Counter, defaultdict
 
-from baseline import affected, category, cause, check_coverage, classify, clean_rate, disagree, fixed, incomplete, judge, lost, observe, outcome, pack, publish, racy, read, recorded_ways, save, unpack, unsettled, write
+from baseline import affected, borrow, category, cause, check_coverage, classify, clean_rate, disagree, fixed, incomplete, judge, lost, observe, outcome, pack, publish, racy, read, recorded_ways, save, unpack, unsettled, write
 from engine import NSH, ROOT, TOOLS, run
 from pool import Pool
 
@@ -213,19 +213,32 @@ def main():
     reports = Path(os.environ.get("NSH_TEST_REPORTS", TOOLS.parent / "test-reports"))
     baseline = read(folder, tip)
     # The landing gate runs outside the loop's folders, so this never stops it. It has its own answer to a skipped parent.
-    if tip and not baseline and not args.record and (TOOLS.parent / "tips" / tip / "skipped").exists():
+    skipped = tip and not baseline and not args.record and (TOOLS.parent / "tips" / tip / "skipped").exists()
+    nearest = json.loads(Path(os.environ["NSH_TEST_NEAREST"]).read_text()) if skipped and "NSH_TEST_NEAREST" in os.environ else None
+    recorded = read(folder, nearest["commit"]) if nearest else {}
+    if skipped and not recorded:
         print(f"There is no baseline for {tip[:10]} and there will be none, because a newer tip replaced it before its record started: run loop update", flush=True)
         return 4
-    print(f"Comparing with {tip[:10]}" if baseline else "No clean baseline for this revision. All failures count.", flush=True)
-    if tip and not baseline and not args.affected and not args.record:
+    if not recorded:
+        print(f"Comparing with {tip[:10]}" if baseline else "No clean baseline for this revision. All failures count.", flush=True)
+    if tip and not baseline and not recorded and not args.affected and not args.record:
         print(f"{progress(tip)}.", flush=True)
-    if baseline and unsettled(folder, tip).exists():
+    if (baseline or recorded) and unsettled(folder, nearest["commit"] if recorded else tip).exists():
         print("Its record is still repeating files: some known flaky failures may show as NEW or UNSTABLE until it is done", flush=True)
     files = set(discover())
     changes = set(json.loads(Path(args.changes).read_text())) if args.changes else set()
     if not files:
         parser.error("no NSH tests found; run from the repository root")
-    if args.affected and not baseline and tip:
+    reached, unknown = None, set()
+    if recorded:
+        baseline, reached, unknown = borrow(files, recorded, set(nearest["changes"]), changes)
+        if args.affected and not baseline and reached == files:
+            print(f"{tip[:10]} was never recorded, and since the last record, {nearest['commit'][:10]}, something landed that every test depends on. "
+                  "The whole suite would run and give no verdict: run loop update", flush=True)
+            return 4
+        print(f"{tip[:10]} was never recorded. Comparing with {nearest['commit'][:10]}, the last record before it. "
+              f"What landed in between changed something that {len(unknown)} of {len(files)} files read: their failures are UNKNOWN until loop update", flush=True)
+    if args.affected and not baseline and not recorded and tip:
         print(f"There is no baseline for {tip[:10]} yet, so the affected files are unknown. {progress(tip)}.\n"
               "Name the test files of what you changed: loop test tests/ui/button.test.tsx\n"
               "loop test --all runs the whole suite, and every failure counts as new.", flush=True)
@@ -239,7 +252,7 @@ def main():
     elif not args.all:
         if not args.record and not args.changes:
             parser.error("--affected requires the list of changes from loop")
-        selected = affected(files, baseline, changes) if args.changes else files
+        selected = reached if recorded else affected(files, baseline, changes) if args.changes else files
     else:
         selected = files
     if os.environ.get("NSH_TEST_NATIVE") == "1":
@@ -256,7 +269,7 @@ def main():
         return 0
     print(f"Running {len(selected)} of {len(files)} files", flush=True)
     # Start the longest files first so one chat test doesn't hold up the rest at the end.
-    order = sorted(selected, key=lambda f: (-baseline.get(f, {}).get("seconds", 0), "/tests/app/" not in f, f))
+    order = sorted(selected, key=lambda f: (-(recorded or baseline).get(f, {}).get("seconds", 0), "/tests/app/" not in f, f))
     copy = Path(os.environ.get("LOOP_WORK", ROOT)).name
     directory = reports / copy / str(time.time_ns())
     directory.mkdir(parents=True)
@@ -278,7 +291,8 @@ def main():
     killed = kills()
     runs = {file: [row["results"]] for file, row in report.items()}
     if baseline and not args.record:
-        runs, more = repeat(report, baseline, args)
+        again, more = repeat({file: row for file, row in report.items() if file not in unknown}, baseline, args)
+        runs.update(again)
         gone |= more
         if any(len(results) > 1 for results in runs.values()):
             save(directory / "repeats.json.gz", {file: results[1:] for file, results in runs.items() if len(results) > 1})
@@ -292,11 +306,12 @@ def main():
         counts.update(item["status"] for item in results)
         if len(report) <= 20:
             print(f"{file}: {len(results)} tests in {row['seconds']}s")
-        unknown = file in baseline and lost(baseline[file])
-        if unknown:
+        unclear = file in unknown
+        if file in baseline and lost(baseline[file]):
+            unclear = True
             print(f"UNKNOWN {file}: the worker lost this file on the clean commit too, so nothing says which failures are yours")
         for item, label, times in judge(runs[file], baseline.get(file, {})):
-            status = "LOST" if item.get("lost") else "UNKNOWN" if unknown else label if baseline else "FAILED"
+            status = "LOST" if item.get("lost") else "UNKNOWN" if unclear else label if baseline or recorded else "FAILED"
             counts[status] += 1
             group = category(item)
             groups[group].add(file)

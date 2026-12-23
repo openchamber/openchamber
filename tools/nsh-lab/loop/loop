@@ -92,6 +92,13 @@ def call(name, arguments, data=b"", **how):
     return subprocess.run([*WORKER, command], input=data, **how)
 
 
+def base_of(root):
+    """The tip this checkout works on: the one its place has, or the landed commit under its edits."""
+    state = Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{root.name}.json"
+    known = json.loads(state.read_text()).get("tip") if state.exists() else None
+    return known or git("merge-base", "HEAD", "origin/port/nsh", check=False)
+
+
 def send(name, root, arguments, extra=None, version=None, reference=None):
     after = version or tree_now()
     state = Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{name}.json"
@@ -100,7 +107,9 @@ def send(name, root, arguments, extra=None, version=None, reference=None):
         before = known.get("tree") or ""
         tip = known.get("tip")
         if not tip or not before or git("cat-file", "-t", before, check=False) is None:
-            started = call(name, ["start"], stdout=subprocess.PIPE)
+            # The queue replays on the newest tip, because that is what the change lands on.
+            base = None if name.startswith("replay_") else base_of(root)
+            started = call(name, ["start", *([base] if base else [])], stdout=subprocess.PIPE)
             if started.returncode:
                 sys.exit(started.returncode)
             place = json.loads(started.stdout)
@@ -110,6 +119,10 @@ def send(name, root, arguments, extra=None, version=None, reference=None):
             if not git("cat-file", "-t", before, check=False):
                 sys.exit("Unknown worker snapshot. Kept it intact. Use loop inspect 'COMMAND', then loop update --archive.")
             print(f"Loop base: {tip[:9]}", flush=True)
+        if name.removesuffix(OWN_KIT) == root.name and (under := git("merge-base", "HEAD", "origin/port/nsh", check=False)) and under != tip \
+                and git("merge-base", tip, under, check=False) == tip:
+            # Only for a copy newer than its place: it asked before its commit was sealed, or somebody moved it with Git.
+            print(f"Your files are on {under[:9]} and the worker's place on the older {tip[:9]}, so what landed in between counts as your edit. Run loop update.", flush=True)
         data, changed, gone = package(root, before, after, extra or {}, tip, reference)
         if changed or gone:
             print(f"{len(changed)} files sent" + (f", {len(gone)} deleted" if gone else ""), flush=True)

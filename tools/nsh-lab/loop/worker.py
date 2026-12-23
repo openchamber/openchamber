@@ -271,15 +271,16 @@ def current_tip():
     return (TIPS / "current").read_text().strip()
 
 
-def open_place(name, tip=None):
+def open_place(name, base=None):
+    """An existing place stays on the tip it started from until `loop update`. A new one starts from `base` if that is still sealed."""
     place = Place(WORK / name, name)
-    tip = tip or current_tip()
-    if place.state.exists() and (place.read()["tip"] != tip or place.read().get("copying")):
-        why = "An interrupted transfer" if place.read().get("copying") else f"Base changed from {place.read()['tip'][:10]} to {tip[:10]}"
+    if place.state.exists() and place.read().get("copying"):
+        why = "An interrupted transfer"
         if place.own_kit:
             sys.exit(f"{why}. Run loop --own-kit close, which deletes this place, and then the command again.")
-        sys.exit(f"{why}. Kept {place.folder} intact. Use loop inspect 'COMMAND' to read your outputs, then loop update to archive this place and follow the new base.")
+        sys.exit(f"{why}. Kept {place.folder} intact. Use loop inspect 'COMMAND' to read your outputs, then loop update to archive this place.")
     if not place.state.exists():
+        tip = base if base and re.fullmatch(r"[0-9a-f]{40}", base) and (TIPS / base / "tip.json").exists() else current_tip()
         tree = json.loads((TIPS / tip / "tip.json").read_text())["tree"]
         place.folder.mkdir(parents=True, exist_ok=True)
         if any(place.folder.iterdir()):
@@ -287,6 +288,34 @@ def open_place(name, tip=None):
         place.save(tip=tip, tree=tree)
     place.mount()
     return place
+
+
+def landed(*arguments):
+    """Paths or lines from the landed history, which only the landing's clone has."""
+    return os.fsdecode(subprocess.check_output(["git", "-C", str(LAND / "repo"), *arguments]))
+
+
+def behind(place):
+    """One line about the newer tip, or None. Nothing about the place changes until its owner runs `loop update`."""
+    tip, now = place.read()["tip"], current_tip()
+    if tip == now:
+        return None
+    try:
+        try:
+            landed("merge-base", "--is-ancestor", tip, now)
+        except subprocess.CalledProcessError as error:
+            if error.returncode != 1:
+                raise
+            return f"This place's base {tip[:10]} is not an ancestor of the newest tip {now[:10]}. Run loop update."
+        count = int(landed("rev-list", "--count", "--first-parent", f"{tip}..{now}"))
+        changes = set(landed("diff", "--no-renames", "--name-only", "-z", tip, now).split("\0")[:-1])
+    except subprocess.CalledProcessError as error:
+        # The files are already synced, and this line is no reason to stop the command.
+        return f"How far this place is behind {now[:10]} is unknown: git ended with {error.returncode}. The command goes on."
+    shared = sorted(changes & set(json.loads((place.folder / "changes.json").read_text())))
+    names = ", ".join(shared[:5]) + (f" and {len(shared) - 5} more" if len(shared) > 5 else "")
+    return (f"This place is {count} landing{'s' if count > 1 else ''} behind {now[:10]}. "
+            f"{f'They changed {len(shared)} of the files you edited: {names}' if shared else 'None of them changed a file you edited'}. loop update moves it.")
 
 
 def take(place):
@@ -564,6 +593,22 @@ def layouts(place, tip, paths):
     return [path for path in paths if path != ARCHIVE] + json.loads(found)
 
 
+def nearest_record(place, tip):
+    """For a tip whose record was skipped: the last recorded commit before it, and what landed in between."""
+    if baseline(tip).exists() or not (TIPS / tip / "skipped").exists():
+        return None
+    try:
+        commit = next((commit for commit in landed("rev-list", "--first-parent", "-n", "300", tip).split() if baseline(commit).exists()), None)
+        if not commit:
+            return None
+        changes = landed("diff", "--no-renames", "--name-only", "-z", commit, tip).split("\0")[:-1]
+    except subprocess.CalledProcessError:
+        return None  # The runner then says that there is no baseline.
+    if ARCHIVE in changes:
+        changes = layouts(place, commit, changes)
+    return dict(commit=commit, changes=changes)
+
+
 def runner(place, args, tip, native):
     changes = place.folder / "changes.json"
     env = [f"NSH_TEST_TIP={tip}", f"NSH_TEST_NATIVE={int(native)}", f"NSH_TEST_CHANGES={changes}", f"NSH_TEST_SHELL={int(bool(place.read().get('shell')))}"]
@@ -584,6 +629,10 @@ def runner(place, args, tip, native):
             args[args.index("--changes") + 1] = str(selection)
         else:
             args += ["--changes", str(selection)]
+    if "--record" not in args and (nearest := nearest_record(place, tip)):
+        # In the environment, because the runner is the place's own and an older one refuses arguments it doesn't know.
+        build.write(place.folder / "nearest.json", json.dumps(nearest))
+        env.append(f"NSH_TEST_NEAREST={place.folder / 'nearest.json'}")
     started = time.time()
     # Without OOMPolicy systemd stops the whole run when the kernel kills one test, and the report just ends.
     code = place.run(shlex.join([*env, "python3", "-B", "tools/nsh-lab/loop/tests/run.py", *args]), limits=("-p", "OOMPolicy=continue"),
@@ -1087,7 +1136,7 @@ def main():
             pictures(place, rest[0])
             return 0
         with build.locked(ROOT / "publish.lock", fcntl.LOCK_SH):
-            place = open_place(name)
+            place = open_place(name, rest[0] if verb == "start" and rest else None)
         if verb in ("pair", "reference") and place.read().get("shell") and not place.own_kit:
             print("Preserving shell work. Comparing in a separate place.", file=sys.stderr)
             return 94
@@ -1096,6 +1145,8 @@ def main():
             return 0
         if verb != "ports":
             take(place)
+            if (line := behind(place)) and (place.own_kit or "_" not in name):
+                print(line, file=sys.stderr, flush=True)
         return own_kit(place, verb, rest) if place.own_kit else command(place, verb, rest)
 
 

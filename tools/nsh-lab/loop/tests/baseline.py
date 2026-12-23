@@ -93,6 +93,16 @@ def affected(files, baseline, changes):
             or incomplete(baseline[file])}
 
 
+def borrow(files, recorded, landed, changes):
+    """For a tip without a record, from the nearest recorded commit: the results that still hold on the tip, the tests that
+    `changes` can reach, and the tests nothing is known about because what landed since changed something they read."""
+    rows = {file: recorded[file] for file in files - affected(files, recorded, landed)}
+    # Rust and the lab import no TypeScript, so what they changed cannot have led an edit to more tests.
+    imports = {path for path in landed if not path.startswith(("packages/nsh/ext/", "tools/nsh-lab/"))}
+    own = {file for file in changes if file not in recorded and file not in landed}
+    return rows, affected(files, recorded, changes) | affected(files, recorded, imports), files - rows.keys() - own
+
+
 def incomplete(row):
     return not row["results"] or any(item["name"] == "[file]" for item in row["results"])
 

@@ -95,8 +95,9 @@ class LostTests(unittest.TestCase):
         for code in (0, 1, -signal.SIGABRT, -signal.SIGSEGV):
             check_killed(SimpleNamespace(returncode=code), "test host")
 
-    def play(self, *rounds, arguments=("a.test.ts",), baseline=True, tip="a" * 40):
-        """Runs main() with one test file that ends as `rounds` say."""
+    def play(self, *rounds, arguments=("a.test.ts",), baseline=True, tip="a" * 40, landed=None):
+        """Runs main() with one test file that ends as `rounds` say. With `landed` the tip was skipped, and those paths changed
+        since the record of commit b."""
         passed = dict(name="press", status="Passed", failure=None)
         bad = dict(name="press", status="Failed", failure=dict(message="broken"))
         gone = dict(name="[file]", status="Failed", failure=dict(message="INFRASTRUCTURE: killed"), lost=True)
@@ -108,8 +109,15 @@ class LostTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()) as out:
             before = {"packages/nsh/a.test.ts": dict(results=[passed], deps=[])} if baseline is True else baseline or {}
             (Path(folder) / "changes.json").write_text("[]")
-            with patch.dict(os.environ, NSH_TEST_POOL=folder + "/pool", NSH_TEST_REPORTS=folder, NSH_TEST_TIP=tip, NSH_TEST_CHANGES=folder + "/changes.json"), \
-                    patch.multiple(run, run=once, read=lambda _, commit: before.get(commit, before), discover=lambda: ["packages/nsh/a.test.ts"],
+            nearest = {}
+            if landed is not None:
+                skipped = Path(folder) / "tips" / tip / "skipped"
+                skipped.parent.mkdir(parents=True)
+                skipped.touch()
+                (Path(folder) / "nearest.json").write_text(json.dumps(dict(commit="b" * 40, changes=landed)))
+                nearest, before = dict(NSH_TEST_NEAREST=folder + "/nearest.json"), {"b" * 40: before, tip: {}}
+            with patch.dict(os.environ, NSH_TEST_POOL=folder + "/pool", NSH_TEST_REPORTS=folder, NSH_TEST_TIP=tip, NSH_TEST_CHANGES=folder + "/changes.json", **nearest), \
+                    patch.multiple(run, TOOLS=run.TOOLS if landed is None else Path(folder) / "tools", run=once, read=lambda _, commit: before.get(commit, before), discover=lambda: ["packages/nsh/a.test.ts"],
                                    restore_layouts=lambda _: None, kills=lambda: 0), patch.object(sys, "argv", ["run.py", *arguments]):
                 return run.main(), out.getvalue()
 
@@ -136,6 +144,41 @@ class LostTests(unittest.TestCase):
         self.assertNotIn("NEW packages", text)
         self.assertNotIn("KNOWN packages", text.replace("UNKNOWN", ""))
         self.assertEqual(self.play("gone", baseline=stored)[0], 3)
+
+    def test_a_skipped_tip_compares_with_the_last_record_before_it(self):
+        file = "packages/nsh/a.test.ts"
+        bad = dict(name="press", status="Failed", failure=dict(message="broken"))
+        rows = {file: dict(results=[bad], deps=["packages/nsh/read.ts"])}
+        code, text = self.play("bad", baseline=rows, landed=["packages/nsh/other.ts"])
+        self.assertEqual(code, 0)
+        self.assertIn(f"\nKNOWN {file}", text)
+        code, text = self.play("other", "other", "other", baseline=rows, landed=["packages/nsh/other.ts"])
+        self.assertEqual(code, 1)
+        self.assertIn(f"\nNEW {file}", text)
+        # One round only: a repeat would find no second one. The same failure as in the record is no verdict either.
+        for ending in ("bad", "other"):
+            code, text = self.play(ending, baseline=rows, landed=["packages/nsh/read.ts"])
+            self.assertEqual(code, 1)
+            self.assertIn(f"\nUNKNOWN {file}", text)
+            self.assertNotIn(f"\nKNOWN {file}", text)
+            self.assertNotIn(f"\nNEW {file}", text)
+        self.assertEqual(self.play("passed", baseline=rows, landed=["packages/nsh/read.ts"])[0], 0)
+        self.assertEqual(self.play("passed", baseline={}, landed=[])[0], 4)
+
+    def test_a_skipped_tip_starts_no_full_run_without_a_verdict(self):
+        rows = {"packages/nsh/a.test.ts": dict(results=[dict(name="press", status="Passed", failure=None)], deps=[])}
+        for landed, code in ((["bun.lock"], 4), (["packages/nsh/patches/1.patch"], 4), (["packages/nsh/ext/a.rs"], 0)):
+            found, text = self.play(arguments=("--affected",), baseline=rows, landed=landed)
+            self.assertEqual(found, code, landed)
+            self.assertEqual("run loop update" in text, code == 4)
+        self.assertEqual(self.play("bad", baseline=rows, landed=["bun.lock"])[0], 1)
+
+    def test_a_borrowed_record_that_is_not_done_says_so(self):
+        rows = {"packages/nsh/a.test.ts": dict(results=[dict(name="press", status="Passed", failure=None)], deps=[])}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, NSH_TEST_BASELINES=folder):
+            self.assertNotIn("still repeating", self.play("passed", baseline=rows, landed=[])[1])
+            unsettled(Path(folder), "b" * 40).touch()
+            self.assertIn("still repeating", self.play("passed", baseline=rows, landed=[])[1])
 
     def test_tests_that_finished_before_the_kill_are_not_stored(self):
         rows = [dict(name="press", status="Passed", failure=None), dict(name="[file]", status="Failed", failure={"message": "x"}, lost=True)]
