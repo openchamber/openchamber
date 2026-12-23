@@ -29,6 +29,7 @@ import { splitTimelineDays, type TimelineActivity, type TimelineDay } from './ti
 import { gatherRunMembers } from './sessionSidebarZoneRuns';
 import { collapseRunEntries, isRunEntry, isWorktreeEntry, mergeWorktreeEntries, type ListedEntry, type RunEntry, type WorktreeInFolder } from './sessionSidebarEntries';
 import { collectGroupActivityNodes, collectWorkEntryActivityNodes } from './sessions/collapsedActivityState';
+import { createRunSubtreeSecondaryMeta, resolveGroupSecondaryMetaOptions } from './sessionRowSecondaryMeta';
 
 export type SessionSidebarActivityItem = {
   node: SessionNode;
@@ -352,7 +353,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     archived: boolean;
     renderContext: SessionSidebarRenderContext;
     secondaryMeta?: SessionSidebarActivityItem['secondaryMeta'];
-    getSecondaryMeta?: SessionSidebarActivityItem['getSecondaryMeta'];
+    getSecondaryMeta?: (sessionId: string, node?: SessionNode, isRoot?: boolean) => SessionSidebarActivityItem['secondaryMeta'];
     getBlockingBadgeSessionScopes?: (sessionId: string) => readonly BlockingBadgeSessionScope[] | undefined;
     indexedNodes?: IndexedSessionNodes;
     selectionPoolOffset?: number;
@@ -450,7 +451,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
         archived: options.archived,
         renderContext: rowContext,
         secondaryMeta: options.getSecondaryMeta
-          ? options.getSecondaryMeta(current.node.session.id)
+          ? options.getSecondaryMeta(current.node.session.id, current.node, current.depth === baseDepth && options.insideWork !== true)
           : options.secondaryMeta ?? null,
       });
       const subtreeRange = options.indexedNodes?.subtreeRangeByNode.get(current.node);
@@ -506,11 +507,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     const groupLoaded = !status || status.state === 'ready';
     const groupDrafts = args.draftsByGroupKey?.get(groupKey) ?? EMPTY_DRAFTS;
     const detailedWorks = args.detailedZoneRows === true && (group.isMain === true || sessionGroup) && limits?.renderContext !== 'tree-chat';
-    const detailedMeta = detailedWorks && group.branch ? { branchLabel: group.branch } : undefined;
-    const getSecondaryMeta = group.machine ? undefined : (sessionId: string): SessionSidebarActivityItem['secondaryMeta'] => {
-      const nodeId = nodeIdOfLocation(sessionById.get(sessionId)?.directory);
-      return nodeId ? { branchLabel: null, machineName: args.machineNodes?.get(nodeId)?.name || null, place: 'machine' } : detailedMeta ?? null;
-    };
+    const groupMeta = resolveGroupSecondaryMetaOptions({ group, detailedWorks, sessionById, sessionOwnerById: args.sessionOwnerById, machineNodes: args.machineNodes });
     const insideWork = isGroupWork(group) && !sessionGroup && (!group.worktree || Boolean(group.space));
     const empty = sourceNodes.length === 0
       && groupDrafts.length === 0
@@ -626,7 +623,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
         }
         return;
       }
-      appendSessions({ nodes: listedRoots(entry.nodes, args.showSubagentSessions ?? true), containerKey: folderKey, projectId, groupDirectory: entry.scopeDirectory ?? group.directory, selectionScopeKey: ownerKey, zoneScopeKey: placement.zoneScopeKey, archived: group.isArchivedBucket === true, renderContext: 'project', indexedNodes: indexed, selectionPoolOffset, baseDepth: folderDepth + 1, detailedRoots: detailedWorks, secondaryMeta: detailedMeta, getSecondaryMeta, insideWork });
+      appendSessions({ nodes: listedRoots(entry.nodes, args.showSubagentSessions ?? true), containerKey: folderKey, projectId, groupDirectory: entry.scopeDirectory ?? group.directory, selectionScopeKey: ownerKey, zoneScopeKey: placement.zoneScopeKey, archived: group.isArchivedBucket === true, renderContext: 'project', indexedNodes: indexed, selectionPoolOffset, baseDepth: folderDepth + 1, detailedRoots: detailedWorks, ...groupMeta, insideWork });
       appendRemoteSessions(entry.remote, folderKey, folderDepth + 1, false);
       for (const worktree of folderWorktrees) {
         appendGroup(worktree.group, worktree.groupKey, projectId, false, undefined, {
@@ -661,8 +658,9 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     let pendingWorktree: WorktreeInFolder | undefined;
     const flushSessions = (): void => {
       if (pendingNodes.length === 0) return;
-      const branch = pendingWorktree?.group.branch;
-      const worktreeMeta = pendingWorktree ? { secondaryMeta: detailedWorks && branch ? { branchLabel: branch } : null } : { secondaryMeta: detailedMeta, getSecondaryMeta };
+      const worktreeMeta = pendingWorktree
+        ? resolveGroupSecondaryMetaOptions({ group: pendingWorktree.group, detailedWorks, sessionById, sessionOwnerById: args.sessionOwnerById, machineNodes: args.machineNodes })
+        : groupMeta;
       appendSessions({ nodes: pendingNodes, containerKey: pendingWorktree ? `${placement.keyPrefix}${pendingWorktree.groupKey}` : rowKeyBase, projectId, groupDirectory: (pendingWorktree?.group ?? group).directory, selectionScopeKey: ownerKey, zoneScopeKey: placement.zoneScopeKey, archived: group.isArchivedBucket === true, renderContext: limits?.renderContext ?? 'project', indexedNodes: indexed, selectionPoolOffset, baseDepth: contentDepth, detailedRoots: detailedWorks, ...worktreeMeta, insideWork });
       pendingNodes = [];
     };
@@ -752,15 +750,11 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     const indexed = indexNodes(lanes);
     const selectionPoolOffset = selectionDescendantIds.length;
     selectionDescendantIds.push(...indexed.preorderIds);
-    const metaById = new Map(entry.items.map((item) => [
-      item.node.session.id,
-      item.getSecondaryMeta ? item.getSecondaryMeta(item.node.session.id) : item.secondaryMeta,
-    ]));
     const badgeScopesById = new Map(entry.items.map((item) => [item.node.session.id, item.blockingBadgeSessionScopes]));
     appendRun({ run: entry.run, lanes }, {
       nodes: lanes, containerKey, projectId: first.projectId, groupDirectory: first.groupDirectory,
       selectionScopeKey: null, zoneScopeKey, archived: false, renderContext,
-      getSecondaryMeta: (sessionId) => metaById.get(sessionId) ?? null,
+      getSecondaryMeta: createRunSubtreeSecondaryMeta(entry.items),
       getBlockingBadgeSessionScopes: (sessionId) => badgeScopesById.get(sessionId),
       indexedNodes: indexed, selectionPoolOffset,
     });

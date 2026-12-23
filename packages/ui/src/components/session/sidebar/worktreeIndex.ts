@@ -63,6 +63,24 @@ export const findPrefixWorktreeEntry = <T>(
   return bestPath === null ? null : index.get(bestPath) ?? null;
 };
 
+export const isInsideWorktreeCheckout = (
+  worktree: WorktreeMetadata,
+  ownerScopeDirectory: string | null | undefined,
+): boolean => {
+  const path = normalizePath(worktree.path);
+  const scope = normalizePath(ownerScopeDirectory ?? null);
+  return !path || !scope || !scope.startsWith(`${path}/`);
+};
+
+export const checkoutRootOfChild = (
+  session: { parentID?: string | null },
+  directory: string | null,
+  ownerRoot: string | null | undefined,
+): string | null => {
+  const root = normalizePath(ownerRoot ?? null);
+  return session.parentID && directory && root && directory.startsWith(`${root}/`) ? root : null;
+};
+
 export const resolveBranchLiveFirst = (
   directory: string,
   worktreePath: string | null,

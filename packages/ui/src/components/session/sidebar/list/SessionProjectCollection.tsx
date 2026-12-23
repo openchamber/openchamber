@@ -57,8 +57,9 @@ import { isChatDirectoryPath } from '@/lib/chatDirectories';
 import { useChatsRoot } from '@/hooks/useChatsRoot';
 import { sidebarOpensVSCodeSessionTabs } from '@/lib/vscodeBootstrap';
 import { isCapacitorApp } from '@/lib/platform';
-import { deriveTimelineActivityItems } from '../recent/activitySections';
+import { collectActiveZoneLocationSessions, deriveTimelineActivityItems } from '../recent/activitySections';
 import { resolveSidebarSessionLocations, type SidebarSessionLocation } from '../recent/sessionLocation';
+import { buildWorktreeByPathIndex } from '../worktreeIndex';
 import { ACTIVITY_TITLE_KEY } from '../sessionSidebarActivityLabels';
 import { sidebarComputerKey } from '../sessionSidebarBlocks';
 import { buildSessionSidebarRowModel, PROJECTS_CAPTION_COLLAPSE_KEY, sidebarSectionActivityKey, type SearchResultSection, type SessionSidebarTimelineEntry, type SessionSidebarWorkEntry } from '../sessionSidebarRowModel';
@@ -340,6 +341,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     setCurrentSession(sessionId, sessionDirectory);
   }, [setCurrentSession]);
   const prefetchSession = usePrefetchSessionMessages();
+  const allWorktreeByPath = React.useMemo(() => buildWorktreeByPathIndex(topology.availableWorktreesByProject, topology.projects), [topology.availableWorktreesByProject, topology.projects]);
   const { buildGroupedSessions, getGroupingSessions } = useSessionGrouping({
     homeDirectory: view.homeDirectory,
     worktreeMetadata: topology.worktreeMetadata,
@@ -353,14 +355,14 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     sessionOwners: ownership.bySessionId,
     spacesByProject,
     machineWorksByProject: machineWorks.worksByProject,
-    machineWorktrees: machineWorks.worktrees, goneArchivedIds: collection.goneArchivedIds,
+    machineWorktrees: machineWorks.worktrees, allWorktreeByPath, goneArchivedIds: collection.goneArchivedIds,
     machineNames,
     runKeyBySessionId,
   });
   const { getSessionsForProject, getArchivedSessionsForProject } = useProjectSessionLists({ ownership });
   const separateMachines = focusSection ? NO_MACHINE_SIDEBARS : machineSidebars;
   const { chatGroup, archivedChatGroup, machineChatGroups } = useSidebarChatGroups({
-    collection, separateMachines, showSubagentSessions, isVSCode: topology.isVSCode, showInlineArchived: view.showInlineArchived,
+    collection, separateMachines, showSubagentSessions, isVSCode: topology.isVSCode, showInlineArchived: view.showInlineArchived, worktreeMetadata: topology.worktreeMetadata, allWorktreeByPath, sessionOwners: ownership.bySessionId,
   });
   const { projectSections, flatSectionsForRender } = useSessionSidebarSections({
     normalizedProjects: topology.projects,
@@ -633,7 +635,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   const buildZoneItems = React.useCallback((zone: readonly Session[]) => {
     if (zone.length === 0) return EMPTY_ZONE_ITEMS;
     const locations = resolveSidebarSessionLocations({
-      sessions: zone.filter((session) => !isChatDirectoryPath(session.directory)),
+      sessions: collectActiveZoneLocationSessions(zone, collection.childrenMap),
       projects: topology.projects,
       ownerBySessionId: ownership.bySessionId,
       spaceLabelById,
@@ -644,14 +646,12 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
       rootBranchByProjectId: topology.projectRootBranches,
       hideBranchMatchingProjectLabel: false,
     });
-    const nodes = new Map(zone.map((session) => [session.id, {
-      ...buildActiveSessionNode(collection.childrenMap, session),
-      worktree: locations.get(session.id)?.worktree ?? null,
-    }]));
+    const worktreeOf = (entry: Session): WorktreeMetadata | null => locations.get(entry.id)?.worktree ?? null;
+    const nodes = new Map(zone.map((session) => [session.id, buildActiveSessionNode(collection.childrenMap, session, worktreeOf)]));
     return deriveTimelineActivityItems({
       sessions: zone,
       getSessionLocation: (sessionId) => locations.get(sessionId) ?? null,
-      getSessionNode: (session) => nodes.get(session.id) ?? buildActiveSessionNode(collection.childrenMap, session),
+      getSessionNode: (session) => nodes.get(session.id) ?? buildActiveSessionNode(collection.childrenMap, session, worktreeOf),
     });
   }, [collection.childrenMap, machineNames, ownership.bySessionId, spaceLabelById, topology.availableWorktreesByProject, topology.gitBranches, topology.projectRootBranches, topology.projects, view.homeDirectory]);
   const toWorkEntries = React.useCallback((refs: readonly SidebarWorkRef[]): readonly SessionSidebarWorkEntry[] => {

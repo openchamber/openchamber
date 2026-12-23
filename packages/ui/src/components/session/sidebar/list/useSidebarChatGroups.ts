@@ -5,6 +5,8 @@ import { getChatsRootFromDirectory, isChatDirectoryPath } from '@/lib/chatDirect
 import { useI18n } from '@/lib/i18n';
 import { nodeIdOfLocation } from '@/lib/locations/location';
 import { isVSCodeWithoutWorkspace } from '@/lib/vscodeBootstrap';
+import type { WorktreeMetadata } from '@/types/worktree';
+import { resolveWorktreeFromIndex } from '../recent/activitySections';
 import type { SessionGroup } from '../types';
 import { normalizePath } from '../utils';
 import type { MachineSidebar } from './machineProjects';
@@ -14,18 +16,22 @@ type Collection = Pick<ReturnType<typeof useSessionProjectCollection>, 'chatSess
 
 const NO_MACHINE_CHATS: ReadonlyMap<string, SessionGroup> = new Map();
 
-export const useSidebarChatGroups = ({ collection, separateMachines, showSubagentSessions, isVSCode, showInlineArchived }: {
+export const useSidebarChatGroups = ({ collection, separateMachines, showSubagentSessions, isVSCode, showInlineArchived, worktreeMetadata, allWorktreeByPath, sessionOwners }: {
   collection: Collection;
   separateMachines: readonly MachineSidebar[];
   showSubagentSessions: boolean;
   isVSCode: boolean;
   showInlineArchived: boolean;
+  worktreeMetadata: ReadonlyMap<string, WorktreeMetadata>;
+  allWorktreeByPath: ReadonlyMap<string, { meta: WorktreeMetadata }>;
+  sessionOwners: ReadonlyMap<string, { scopeDirectory: string }>;
 }) => {
   const { t } = useI18n();
   const knownChatsRoot = useChatsRoot();
   const { chatSessions, childrenMap, nestedSessionIds, archivedSessions } = collection;
   const { chatGroup, machineChatGroups } = React.useMemo(() => {
     if (isVSCode && !isVSCodeWithoutWorkspace()) return { chatGroup: null, machineChatGroups: NO_MACHINE_CHATS };
+    const resolveWorktree = (entry: Session) => resolveWorktreeFromIndex(entry, worktreeMetadata, allWorktreeByPath, sessionOwners);
     const groupOf = (sessions: readonly Session[], knownRoot: string | null): SessionGroup | null => {
       const chatsRoot = knownRoot ?? sessions.map((session) => getChatsRootFromDirectory(session.directory)).find(Boolean) ?? null;
       if (!chatsRoot) return null;
@@ -47,7 +53,7 @@ export const useSidebarChatGroups = ({ collection, separateMachines, showSubagen
         draftTarget: 'chat',
         sessions: sessions
           .filter((session) => !session.time?.archived && listedAsRoot(session, nestedSessionIds, showSubagentSessions))
-          .map((session) => buildActiveSessionNode(childrenMap, session)),
+          .map((session) => buildActiveSessionNode(childrenMap, session, resolveWorktree)),
       };
     };
     if (separateMachines.length === 0) return { chatGroup: groupOf(chatSessions, knownChatsRoot), machineChatGroups: NO_MACHINE_CHATS };
@@ -61,7 +67,7 @@ export const useSidebarChatGroups = ({ collection, separateMachines, showSubagen
         return group && group.sessions.length > 0 ? [[nodeId, group]] : [];
       })),
     };
-  }, [chatSessions, childrenMap, isVSCode, knownChatsRoot, nestedSessionIds, separateMachines, showSubagentSessions]);
+  }, [allWorktreeByPath, chatSessions, childrenMap, isVSCode, knownChatsRoot, nestedSessionIds, separateMachines, sessionOwners, showSubagentSessions, worktreeMetadata]);
   const archivedChatGroup = React.useMemo<SessionGroup | null>(() => {
     if (!chatGroup || !isVSCode || !showInlineArchived) return null;
     const sessions = archivedSessions
