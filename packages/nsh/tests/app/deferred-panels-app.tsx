@@ -24,9 +24,13 @@ useUIStore.setState({
   isSidebarOpen: false, isMobile: false, workStatusPanelEnabled: host.params.card !== "off",
   contextPanelByDirectory: {}, contextSurfaceZones: { git: "right", terminal: "bottom", notes: "left" }, contextZoneSizes: { right: 500, left: 640, bottom: 260 },
 });
+if (host.params.sizes) useUIStore.setState({ contextZoneSizes: JSON.parse(host.params.sizes) });
 for (const mode of (host.params.open ?? "").split(",")) {
   if (mode === "git" || mode === "terminal" || mode === "notes") useUIStore.getState().openContextSurface(key, mode);
 }
+
+const expanded = host.params.expanded;
+if (expanded === "left" || expanded === "right" || expanded === "bottom") useUIStore.getState().toggleContextPanelExpanded(key, expanded);
 
 let arrive: (() => void) | undefined;
 let fail: (() => void) | undefined;

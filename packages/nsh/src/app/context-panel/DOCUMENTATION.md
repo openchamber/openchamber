@@ -1,8 +1,8 @@
 # Context panel screen
 
-`ContextPanelScreen({ zone, availableSize, git, terminal, files, testID })` mounts the `ContextPanel` unit for one zone (`right` by default) and fills its lifted props from the stores and hooks React's `components/layout/ContextPanel.tsx` reads. React hooks run through the NSH hooks layer (`useHook`). Every action calls the UI store action React calls. The shell renders this screen for both the docked and detached zones. The detached variant ignores the main chat's cover state and does not claim the main window's Work Status slot; the docked screen still hosts Work Status while its panel content is detached.
+`ContextPanelScreen({ zone, availableSize, git, terminal, files, testID })` mounts the `ContextPanel` unit for one zone (`right` by default) and fills its lifted props from the stores and hooks React's `components/layout/ContextPanel.tsx` reads. React hooks run through the NSH hooks layer (`useHook`). Every action calls the UI store action React calls. The shell renders this screen for both the docked and detached zones. The detached variant ignores the main chat's cover state. The Session card's column belongs to the shell, so it stays with the chat while the panel content is detached.
 
-- `availableSize` is the width of the shell row holding chat and the side panel. The expanded panel uses this width minus the chat width, with a 320-point minimum. A regular side panel leaves 320 points for chat when there is room. A smaller window clamps the displayed width and preserves the saved width for when the window grows again.
+- `availableSize` is the width of the shell row holding chat and the side panel. A side zone gets it without the other side's share (the other zone's saved width, or the Session card's column). The expanded panel takes what is left minus the chat width, with a 320-point minimum. A regular side panel leaves 320 points for chat when there is room. A smaller window clamps the displayed width and preserves the saved width for when the window grows again.
 - `onDetach` is the shell's open-in-window action for the docked panel header, passed through to `ContextPanel` and its window buttons. The shell leaves it out inside the detached window, whose panels are already there.
 - `git`, `terminal` and `files` are the tab bodies other screens assemble. The unit shows them as `retainedContent` while the zone's active tab is the `git`, `terminal` or a `file` tab.
 - `diff` and `walkthrough` render the Changes and Walkthrough tab bodies (`app/diff`). The screen calls them while the active tab is a `diff` tab (with that tab, read again from the store as its scope changes, and whether it is the shown one) or the `walkthrough` tab (with its target directory, else the panel directory). They are called while the unit reads its body, inside the panel's header slot, so their toolbars move into the panel header as React's `ContextSurfacePanes` puts them.
@@ -32,7 +32,7 @@ The container reads what React reads:
 
 `panel-state.ts` holds the derivations React computes inline: mode and tab labels, the active mode's tabs, and the tab texts (truncation, folder disambiguation, titles).
 
-The container keeps the last shown tab while a zone closes, as `useClosingZoneTab` does, so the body does not switch during the close. On the right zone it registers a work status host (`rightSlot`, ported) and renders that host's content in the reserved column.
+The container keeps the last shown tab while a zone closes, as `useClosingZoneTab` does, so the body does not switch during the close.
 
 ## Unadmitted modules used
 

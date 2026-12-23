@@ -16,6 +16,7 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 import { ContextPanelScreen } from "../../src/app/context-panel";
 import type { ContextPanelScreenProps } from "../../src/app/context-panel";
 import { AppShell } from "../../src/app/shell";
+import { WorkStatusColumn } from "../../src/app/shell/work-status-column";
 import { RegisterFileTabClose } from "../../src/app/files/tab-close";
 import { useFileCloseState, useFileClosing } from "../../src/ported/components/views/files/view/useFileClosing";
 import { setWorkStatusColumn, useRightSlotStore } from "../../src/ported/components/layout/rightSlot";
@@ -222,6 +223,7 @@ mount(() => surface === "pop-out" ? (
 ) : (
   <View class="h-[800px] w-[1280px] flex-row bg-background">
     <View class="flex-1" />
+    {surface === "work-status" ? <WorkStatusColumn rightZoneShown={false} /> : null}
     <Panel />
   </View>
 ));

@@ -24,7 +24,7 @@ import { UNASSIGNED_SHORTCUT } from "@/lib/shortcuts/combo";
 import { getEffectiveShortcutCombo } from "@/lib/shortcuts/effectiveCombo";
 import { getEffectiveShortcutPrefix } from "@/lib/shortcuts/schema";
 import type { ShortcutActionId } from "@/lib/shortcuts/schema";
-import { railDockOf } from "@/lib/workspace/zones";
+import { isZoneShown, railDockOf } from "@/lib/workspace/zones";
 import type { ContextZone } from "@/lib/workspace/zones";
 import { useEffectiveDirectory } from "@/hooks/useEffectiveDirectory";
 import { usePaletteShortcuts } from "@/hooks/usePaletteShortcuts";
@@ -62,6 +62,7 @@ import { useHook } from "../../state/hooks/use-hook";
 import { AccountConsentHost } from "./account-consent-host";
 import { syncGuestScope } from "./guest-scope";
 import { workStatusContextUsage } from "../chat/work-status-card";
+import { WorkStatusColumn } from "./work-status-column";
 import { chatAreaWidth } from "../chat/work-status-placement";
 import { ArchiveView } from "../../ui/archive-view";
 import { archiveData } from "../sidebar/archive-data";
@@ -416,6 +417,12 @@ export function AppShell(props: AppShellProps) {
     </View>
   );
 
+  const rightZoneShown = select(useUIStore, (state) => {
+    const key = directoryKey();
+    return isZoneShown(key ? state.contextPanelByDirectory[key] : undefined, state.contextSurfaceZones, "right");
+  });
+  const statusColumn = () => <WorkStatusColumn testID={part(props.testID, "status-column")} rightZoneShown={!detached() && rightZoneShown()} />;
+
   if (webPanel?.parent) {
     return <View class="flex-1 bg-background">{webPanel.ready() ? renderPanelWindow(webPanel.bringBack) : null}</View>;
   }
@@ -511,7 +518,10 @@ export function AppShell(props: AppShellProps) {
                   {props.contextPanels({ zone: "left", get availableSize() { return contextAreaWidth(); }, get detached() { return detached(); }, get onDetach() { return detachPanel(); } })}
                   <View testID={part(props.testID, "chat-area")} class="min-h-0 min-w-0 flex-1 flex-row overflow-hidden" onLayout={publishChatArea}>
                     <View class="min-h-0 min-w-0 flex-1 flex-col">
-                      {center()}
+                      <View class="min-h-0 min-w-0 flex-1 flex-row">
+                        {center()}
+                        {statusColumn()}
+                      </View>
                       {props.contextPanels({ zone: "bottom", get availableSize() { return contextAreaHeight(); }, get detached() { return detached(); }, get onDetach() { return detachPanel(); } })}
                     </View>
                     {props.contextPanels({ zone: "right", get availableSize() { return contextAreaWidth(); }, get detached() { return detached(); }, get onDetach() { return detachPanel(); } })}
@@ -519,7 +529,7 @@ export function AppShell(props: AppShellProps) {
                 </>
               ) : (
                 <View testID={part(props.testID, "chat-area")} class="min-h-0 min-w-0 flex-1 flex-row overflow-hidden" onLayout={publishChatArea}>
-                  {center()}{props.renderContextPanel ? props.renderContextPanel(contextAreaWidth) : props.contextPanel ?? null}
+                  {center()}{statusColumn()}{props.renderContextPanel ? props.renderContextPanel(contextAreaWidth) : props.contextPanel ?? null}
                 </View>
               )}
             </View>

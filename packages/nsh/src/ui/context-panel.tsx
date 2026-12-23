@@ -6,10 +6,8 @@ import { isPluginContextPanelMode } from "@/lib/surfaces/modes";
 import { CONTEXT_SURFACES } from "@/lib/surfaces/registry";
 import type { ContextZone } from "@/lib/workspace/zones";
 import type { ContextPanelTab } from "@/stores/ui/types";
-import { clampContextEditorTreeWidth } from "@/stores/useUIStore";
 
 import { direction, t, translate } from "../lib/i18n";
-import { workStatusHostHeight } from "../ported/components/layout/rightSlot";
 import { memo } from "../state/bind";
 import { Button } from "./button";
 import { ContextMenu, ContextMenuItem, ContextMenuSeparator } from "./context-menu";
@@ -18,7 +16,7 @@ import { ContextPanelOpenChatButton, ContextPanelOpenChatMenuItem } from "./cont
 import { ContextPanelHeaderSlotProvider, createContextPanelHeaderSlot, useInContextPanelHeader } from "./context-panel-header-slot";
 import { ContextPanelRevealMenuItem } from "./context-panel-reveal-menu-item";
 import type { ContextPanelRevealMenuItemProps } from "./context-panel-reveal-menu-item";
-import { clampContextZoneSize, contextZoneSize } from "./context-panel-size";
+import { clampContextZoneSize, contextZoneSize, draggedTreeWidth } from "./context-panel-size";
 import { ContextPanelContent } from "./context-sidebar-tab";
 import { ContextZoneWindowButtons } from "./context-zone-window-buttons";
 import { Edge } from "./edge";
@@ -49,7 +47,7 @@ export type ContextPanelProps = {
   size?: number;
   availableSize?: number;
   expandedChatSize?: number;
-  workStatus?: { columnWidth: number; beside: boolean; content?: JSX.Element };
+  statusColumnWidth?: number;
   chatCovered?: boolean;
   leftZoneShown?: boolean;
   rightSlotFilled?: boolean;
@@ -156,13 +154,10 @@ export function ContextPanel(props: ContextPanelProps) {
   const open = computed(() => Boolean(props.open && props.activeTab && !(vertical() && props.chatCovered)));
   const treeOnly = () => !vertical() && props.activeTab?.mode === "file" && !props.fileVisibility?.editor;
   const expanded = () => open() && props.expanded === true && !treeOnly() && !props.variant;
-  const workStatusWidth = () => zone() === "right" && !props.chatCovered ? props.workStatus?.columnWidth ?? 0 : 0;
-  const beside = () => workStatusWidth() > 0 && props.workStatus?.beside === true && !expanded();
-  const panelOffset = () => beside() ? workStatusWidth() : 0;
   const clampDrag = (value: number) => {
     const available = props.availableSize;
-    if (treeOnly()) return Math.min(clampContextEditorTreeWidth(value), available ?? Infinity);
-    return clampContextZoneSize(value, vertical(), available === undefined ? undefined : available - panelOffset());
+    if (treeOnly()) return draggedTreeWidth(value, available);
+    return clampContextZoneSize(value, vertical(), available === undefined ? undefined : available - (expanded() ? 0 : props.statusColumnWidth ?? 0));
   };
   const liveSize = signal<number | null>(null);
   const size = () => {
@@ -252,20 +247,14 @@ export function ContextPanel(props: ContextPanelProps) {
       class={`relative min-h-0 shrink-0 overflow-hidden ${center() ? "w-full flex-1 bg-background" : vertical() ? "w-full" : "h-full"}`}
       style={center() ? undefined : vertical()
         ? { height: open() ? size() : 0, maxHeight: "100%" }
-        : { width: open() ? size() + panelOffset() : workStatusWidth(), maxWidth: "100%" }}
+        : { width: open() ? size() : 0, maxWidth: "100%" }}
     >
       <View class="absolute size-0 overflow-hidden" ref={(ref) => { focusSink = ref; }} focusable accessibilityElementsHidden />
-      {zone() === "right" && props.workStatus?.content ? (
-        <View class={`absolute inset-y-0 flex-row ${beside() ? "start-0" : "end-0"}`} style={{ visibility: props.chatCovered ? "hidden" : "visible" }}
-          onLayout={({ bounds }) => workStatusHostHeight.set(bounds.size.height > 0 ? bounds.size.height : null)}>
-          {props.workStatus.content}
-        </View>
-      ) : null}
       {open() && !center() ? (
         <View
           testID={id("resize")}
           class={vertical() ? "absolute inset-x-0 top-1 z-50 h-2" : `absolute bottom-2 top-0 z-50 w-2 ${zone() === "right" ? "start-1" : "end-1"}`}
-          style={{ cursor: vertical() ? "row-resize" : "col-resize", marginStart: panelOffset() }}
+          style={{ cursor: vertical() ? "row-resize" : "col-resize" }}
           role="adjustable"
           accessibilityLabel={t("contextPanel.actions.resizePanelAria")}
           accessibilityValue={{ now: size() }}
@@ -301,7 +290,7 @@ export function ContextPanel(props: ContextPanelProps) {
           style={{
             width: bodyWidth(),
             height: bodyHeight(),
-            marginStart: vertical() ? (props.leftZoneShown || center() ? 0 : 8) : (zone() === "right" ? 8 + panelOffset() : 6),
+            marginStart: vertical() ? (props.leftZoneShown || center() ? 0 : 8) : (zone() === "right" ? 8 : 6),
             marginEnd: vertical() && !props.rightSlotFilled && !center() ? 6 : 0,
             pointerEvents: visible() ? "auto" : "none",
           }}

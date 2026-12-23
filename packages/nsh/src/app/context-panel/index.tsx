@@ -24,7 +24,7 @@ import { useGitStatus } from "@/stores/useGitStore";
 
 import { t } from "../../lib/i18n";
 import { WORK_STATUS_COLUMN_WIDTH } from "../../ported/components/chat/work-status/useWorkStatusVisibility";
-import { createWorkStatusHost, registerWorkStatusHost, useRightSlotStore } from "../../ported/components/layout/rightSlot";
+import { useRightSlotStore } from "../../ported/components/layout/rightSlot";
 import { withLocalReveal } from "../../sources/server-locality";
 import { memo, select, snapshot, track } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
@@ -40,6 +40,7 @@ import { ReceivedPagesSurface, SubagentsSurface, WorkflowsSurface } from "../sur
 import { guestTabsOf, keptGuestPanes, seenGuestTabs } from "./guest-panes";
 import { BrowserPanel } from "../browser";
 import { RegisterFileTabClose, type CloseFileTabs } from "../files/tab-close";
+import { otherSideReserved } from "../other-side-zone";
 import { ChatSurface } from "./chat-surface";
 import { modeLabel, modeTabs, tabTexts } from "./panel-state";
 import { ContextSurface, NotesSurface } from "./surfaces";
@@ -99,6 +100,8 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
   const treeWidth = select(useUIStore, (state) => state.contextEditorTreeWidth);
   const treeSide = select(useUIStore, (state) => state.fileTreeSide);
   const zoneSize = memo(() => track(useUIStore).contextZoneSizes[zone()]);
+  const availableSize = memo(() => props.availableSize === undefined || props.variant ? props.availableSize
+    : props.availableSize - otherSideReserved(zone(), panelState(), track(useUIStore), track(useRightSlotStore)));
   const expandedChatManual = memo(() => track(useUIStore).contextZoneExpandedChatSizes[zone()]);
   const sidebarWidth = select(useUIStore, (state) => state.sidebarWidth);
   const guests = select(useGuestsStore, (state) => state.guests);
@@ -275,19 +278,8 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
     </Each>
   );
 
-  const workStatusHost = createWorkStatusHost();
-  if (zone() === "right" && !props.variant) cleanup(registerWorkStatusHost(workStatusHost));
-  const workStatusContent = memo(() => {
-    const render = workStatusHost.content();
-    return render ? untracked(render) : undefined;
-  });
-  const workStatus = () => zone() === "right" && !props.variant
-    ? {
-      columnWidth: workStatusReserved() ? WORK_STATUS_COLUMN_WIDTH : 0,
-      beside: workStatusBeside(),
-      content: workStatusContent(),
-    }
-    : undefined;
+  const statusColumnWidth = () => zone() === "right" && !props.variant && workStatusReserved() && workStatusBeside() && !chatCovered()
+    ? WORK_STATUS_COLUMN_WIDTH : 0;
 
   const withKey = (run: (key: string) => void) => {
     const key = directoryKey();
@@ -306,12 +298,12 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
       open={isOpen()}
       expanded={zoneView().expanded}
       size={zoneSize()}
-      availableSize={props.availableSize}
+      availableSize={availableSize()}
       expandedChatSize={expandedChatSizeOf(zone(), expandedChatManual(), sidebarWidth())}
-      workStatus={workStatus()}
+      statusColumnWidth={statusColumnWidth()}
       chatCovered={chatCovered()}
       leftZoneShown={zone() === "bottom" && isZoneShown(panelState(), placement(), "left")}
-      rightSlotFilled={zone() === "bottom" && ((workStatusReserved() && !chatCovered()) || isZoneShown(panelState(), placement(), "right"))}
+      rightSlotFilled={zone() === "bottom" && isZoneShown(panelState(), placement(), "right")}
       effectiveDirectory={directory()}
       directoryKey={directoryKey()}
       modeLabel={pluginLabel()}

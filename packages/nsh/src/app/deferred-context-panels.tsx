@@ -7,12 +7,12 @@ import { getZoneView, isZoneShown, resolveZoneActiveTab, showsFileTreeOnly } fro
 import type { ContextZone } from "@/lib/workspace/zones";
 import { normalizeContextPanelDirectoryKey, useUIStore } from "@/stores/useUIStore";
 
-import { WORK_STATUS_COLUMN_WIDTH } from "../ported/components/chat/work-status/useWorkStatusVisibility";
 import { useRightSlotStore } from "../ported/components/layout/rightSlot";
 import { memo, track } from "../state/bind";
 import { useHook } from "../state/hooks/use-hook";
 import { contextZoneSize, expandedChatSizeOf } from "../ui/context-panel-size";
 import { loadSurface } from "./load-surface";
+import { otherSideReserved } from "./other-side-zone";
 
 export type ContextPanelSlot = {
   zone: ContextZone;
@@ -34,11 +34,10 @@ function ContextZoneSpace(props: Pick<ContextPanelSlot, "zone" | "availableSize"
     const zone = props.zone;
     const shown = panel();
     const vertical = zone === "bottom";
-    const column = zone === "right" && slot.workStatusReserved && !slot.chatCovered ? WORK_STATUS_COLUMN_WIDTH : 0;
     const tab = shown && !props.detached && !(vertical && slot.chatCovered) && isZoneShown(shown, ui.contextSurfaceZones, zone)
       ? resolveZoneActiveTab(shown, ui.contextSurfaceZones, zone)
       : null;
-    if (!shown || !tab) return column;
+    if (!shown || !tab) return 0;
     const treeOnly = !vertical && showsFileTreeOnly(shown, tab, ui);
     const expanded = getZoneView(shown, zone).expanded && !treeOnly;
     return contextZoneSize({
@@ -46,9 +45,9 @@ function ContextZoneSpace(props: Pick<ContextPanelSlot, "zone" | "availableSize"
       treeWidth: treeOnly ? ui.contextEditorTreeWidth : null,
       expanded,
       size: ui.contextZoneSizes[zone],
-      available: props.availableSize,
+      available: props.availableSize === undefined ? undefined : props.availableSize - otherSideReserved(zone, shown, ui, slot),
       expandedChatSize: expandedChatSizeOf(zone, ui.contextZoneExpandedChatSizes[zone], ui.sidebarWidth),
-    }) + (slot.workStatusBesidePanel && !expanded ? column : 0);
+    });
   });
   return (
     <View

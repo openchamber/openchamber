@@ -1,4 +1,5 @@
 import { CONTEXT_ZONE_DEFAULT_WIDTH } from "@/lib/workspace/zones";
+import { clampContextEditorTreeWidth } from "@/stores/useUIStore";
 
 export type ContextZoneSizing = {
   vertical: boolean;
@@ -16,6 +17,9 @@ export function clampContextZoneSize(value: number, vertical: boolean, available
   const maximum = available === undefined ? Infinity : Math.max(minimum(vertical), available - chatMinimum(vertical));
   return Math.min(maximum, Math.max(minimum(vertical), Math.round(value)));
 }
+
+export const draggedTreeWidth = (value: number, available = Infinity): number =>
+  Math.min(clampContextEditorTreeWidth(value), Math.max(1, available));
 
 export function contextZoneSize(input: ContextZoneSizing): number {
   const { vertical, treeWidth, expanded, available } = input;
