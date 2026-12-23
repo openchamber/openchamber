@@ -67,7 +67,7 @@ import { registerCloseTabTarget } from '@/lib/closeTabTarget';
 import { useClosingZoneTab } from './useClosingZoneTab';
 import { ZoneMoveMenuItems } from './ZoneMoveMenuItems';
 import { beginZoneDrag, cancelZoneDrag, finishZoneDrag, startZoneDragGesture, updateZoneDrag } from './zoneDrag';
-import { setZoneBody, setZoneHeaderSlot } from './zoneHosts';
+import { setZoneBody, setZoneHeaderSlot, useZoneHostsStore } from './zoneHosts';
 import { useOpenUntilSettled, useOpenWhenSettled } from '@/hooks/useOpenUntilSettled';
 import { isZoneExposed } from './zoneInteractiveContext';
 import { ContextZoneWindowButtons } from './ContextZoneWindowButtons';
@@ -960,7 +960,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
   const contentShown = useOpenUntilSettled(isOpen);
   const panelInert = isOpen ? contentHidden : !contentShown;
   const isClosing = !isOpen && contentShown;
-  const isClosedAtRest = !isOpen && !contentShown && variant !== 'center';
+  const skipsRendering = useZoneHostsStore((state) => state.browserPagesZone !== zone) && !isOpen && !contentShown && variant !== 'center';
   const activeNonChatContent = activeTab?.mode === 'context'
         ? <ContextPanelHeaderSlotProvider value={headerSlotEl}><ContextPanelContent visible={contentShown} /></ContextPanelHeaderSlotProvider>
         : activeTab?.mode === 'pr'
@@ -997,7 +997,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
       : isVertical
         ? { width: leftZoneShown ? '100%' : 'calc(100% - var(--oc-sidebar-gap, 0.5rem))' }
         : null),
-    contentVisibility: isClosedAtRest ? 'hidden' : undefined,
+    contentVisibility: skipsRendering ? 'hidden' : undefined,
   };
 
   return (
