@@ -374,11 +374,11 @@ export function registerProviderRoutes(app: Router, {
       const context = await validateReadContext?.({
         directory,
         repositoryId: req.query?.repositoryId,
-        provider: id,
-        instance,
+        provider: id, instance,
         accountId: req.query?.accountId,
         bindingRevision: Number(req.query?.bindingRevision),
         primaryRemote: req.query?.primaryRemote,
+        linked: req.query?.linked === '1' || undefined,
       });
       return context && req.query?.linked === '1' ? { ...context, linked: true } : context;
     };

@@ -13,7 +13,7 @@ import { useSourceControlProviders } from '@/lib/source-control/providers/regist
 import { useRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
 import { useGitStore, useIsGitRepo, useNestedRepos, type NestedRepoDiscovery } from '@/stores/useGitStore';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
-import type { SourceBoardTab } from '@/stores/useSourceBoardStore';
+import { useSourceBoardStore, type SourceBoardTab } from '@/stores/useSourceBoardStore';
 import { useSourceControlAuthStore } from '@/stores/useSourceControlAuthStore';
 import { normalizeContextPanelDirectoryKey } from '@/stores/useUIStore';
 
@@ -69,20 +69,28 @@ export const shouldRememberAll = (resolution: BoardRepository, storedAll: boolea
     focusPending && resolution.all && storedAll !== true
 );
 
+export function useRepositoryLinkFocus(projectId: string | null) {
+    const focusPending = useSourceBoardStore((state) => state.repositoryFocus !== null);
+    const [linkProjectId, setLinkProjectId] = React.useState<string | null>(null);
+    if (focusPending && linkProjectId !== projectId) setLinkProjectId(projectId);
+    return { focusPending, opensLink: projectId !== null && linkProjectId === projectId };
+}
+
 export function resolveBoardTab(options: {
     chosen: SourceBoardTab;
     hasRepository: boolean;
+    opensLink: boolean;
     repositoryStatus: BoardRepository['status'];
     trackers: {
         connected: readonly string[];
         pending: boolean;
     };
 }): SourceBoardTab | null {
-    const { chosen, hasRepository, repositoryStatus, trackers } = options;
+    const { chosen, hasRepository, opensLink, repositoryStatus, trackers } = options;
     const chosenTracker = trackerOfSource(chosen);
     if (chosenTracker && trackers.connected.includes(chosenTracker)) return chosen;
     if (chosenTracker && trackers.pending) return null;
-    if (hasRepository) return 'repository';
+    if (hasRepository || (opensLink && repositoryStatus === 'ready')) return 'repository';
     if (repositoryStatus === 'pending' || trackers.pending) return null;
     const first = trackers.connected[0];
     return first === undefined ? null : trackerReferenceSource(first);

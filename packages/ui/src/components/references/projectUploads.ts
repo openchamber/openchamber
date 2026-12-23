@@ -8,7 +8,7 @@ import { getRuntimeUrlResolver } from '@/lib/runtime-url';
 import { useSourceControlProvider } from '@/lib/source-control/providers/registry';
 import type { SourceControlReadContext } from '@/lib/source-control/types';
 
-import { useRepositoryReadContext } from './referenceSources';
+import { useReferenceReadContext } from './referenceSources';
 import { joinProjectPath } from '@/lib/source-control/projectPath';
 
 const UPLOAD_PATH = String.raw`\/uploads\/[0-9a-f]{32}\/[^\s)"'<>]+`;
@@ -145,9 +145,7 @@ export function useProjectUploadRewrite(directory: string | null, reference: Rep
     const provider = useSourceControlProvider(reference?.provider);
     const uploads = provider.features.projectUploads;
     const absoluteUploads = provider.features.absoluteProjectUploads;
-    const bound = useRepositoryReadContext(uploads ? directory : null);
-    const linked = reference?.linked === true;
-    const context = React.useMemo(() => (bound && bound !== 'missing' && linked ? { ...bound, linked: true as const } : bound), [bound, linked]);
+    const context = useReferenceReadContext(uploads ? directory : null, reference?.linked ? reference.url : null);
     const [tokenChecked, setTokenChecked] = React.useState(false);
     React.useEffect(() => {
         if (!uploads) return undefined;

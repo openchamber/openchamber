@@ -154,8 +154,11 @@ export function createGerritResourceService({
   };
 
   const boundProject = async (directory: string, selector: ProjectSelector | null | undefined, remote: string | undefined, { linked = false }: { linked?: boolean | undefined } = {}) => {
+    if (linked && selector) {
+      const project = joinProjectPath(selector.owner, selector.name);
+      return { owner: selector.owner, name: selector.name, project, repoPath: project, url: `${origin}/admin/repos/${project}`, remoteName: remote ?? '' };
+    }
     const primary = await primaryProject(directory, remote);
-    if (linked && selector) return { ...primary, project: joinProjectPath(selector.owner, selector.name), owner: selector.owner, name: selector.name };
     if (selector && joinProjectPath(selector.owner, selector.name) !== primary.project) throw notFound('Gerrit project is outside the bound project');
     return primary;
   };

@@ -8,13 +8,13 @@ import {
 const context = { repositoryId: 'repo-1', bindingRevision: 2, primaryRemote: 'origin', directory: '/repo' };
 const providerTarget = { project: 'platform/app', number: 42 };
 
-function setup(routes = {}, { local = { sha: PS3, changeId: fixtures.changeId }, upstream = 'master', reviewThreads } = {}) {
+function setup(routes = {}, { local = { sha: PS3, changeId: fixtures.changeId }, upstream = 'master', reviewThreads, resolveProjects = resolvePlatformApp } = {}) {
   const gerrit = fakeGerrit(changeRoutes(routes));
   const client = createGerritClient({ origin: ORIGIN, login: 'alice', password: 'pw', fetch: gerrit.fetch, delay: async () => {} });
   const options = {
     origin: ORIGIN,
     client,
-    resolveProjects: resolvePlatformApp,
+    resolveProjects,
     readLocalRevision: async () => local,
     readUpstreamBranch: async () => upstream,
   };
@@ -180,6 +180,16 @@ describe('Gerrit change context', () => {
       'GET /changes/other%2Fapp~7/revisions/current/related': { changes: [] },
     });
     const { changeRequest } = await service.changeRequestContext('/repo', 7, { project: { owner: 'other', name: 'app' }, remote: 'origin', linked: true });
+    expect(changeRequest).toMatchObject({ number: 7 });
+  });
+
+  it('reads a linked change from a folder without a remote', async () => {
+    const { service } = setup({
+      'GET /changes/other%2Fapp~7': { ...fixtures.change, _number: 7, project: 'other/app' },
+      'GET /changes/other%2Fapp~7/comments': {},
+      'GET /changes/other%2Fapp~7/revisions/current/related': { changes: [] },
+    }, { resolveProjects: async () => ({ projects: [] }) });
+    const { changeRequest } = await service.changeRequestContext('/repo', 7, { project: { owner: 'other', name: 'app' }, remote: '', linked: true });
     expect(changeRequest).toMatchObject({ number: 7 });
   });
 
