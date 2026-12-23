@@ -1446,6 +1446,25 @@ describe('buildSessionSidebarRowModel', () => {
       ]);
     });
 
+    test('keeps done sessions visible inside a worktree group moved out of projects into In work', () => {
+      const doneNode = {
+        ...node('wt-done'),
+        session: { ...session('wt-done'), directory: '/wt', metadata: { openchamber: { work: { state: 'done' } } } },
+      };
+      const activeNode = {
+        ...node('wt-active'),
+        session: { ...session('wt-active'), directory: '/wt', metadata: { openchamber: { work: { state: 'open' } } } },
+      };
+      const work = worktree([activeNode, doneNode]);
+      const input = args([project([group([node('other')]), work])]);
+      input.workEntries = [{ kind: 'group', groupKey: 'project-a:worktree:/wt', projectId: 'project-a', group: work }];
+      input.movedGroupKeys = new Set(['project-a:worktree:/wt']);
+
+      expect(listedOf(buildSessionSidebarRowModel(input).rows)).toEqual([
+        'zone:work', 'work:worktree:/wt@0:mixed', 'project:wt-active@1', 'project:wt-done@1', 'project:project-a', 'project:other@0',
+      ]);
+    });
+
     test('Done hides only finished roots in In work and Track brings them back', () => {
       const task = (id: string, state: 'open' | 'done', children: SessionNode[] = []) => ({
         ...node(id, children), session: { ...session(id), directory: '/wt', metadata: { openchamber: { work: { state } } } },

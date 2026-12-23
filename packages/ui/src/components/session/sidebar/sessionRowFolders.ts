@@ -8,14 +8,20 @@ import type { SessionGroup, WorktreePin } from './types';
 import { collectSessionWorkInWork, projectsSessionRows, worktreeFolderMemberId } from './works/sidebarWorks';
 import { getSessionWork } from '@/lib/sessionWorkMetadata';
 
-export const worktreeForSection = (group: SessionGroup, scope: string | undefined, lanes: ReadonlyMap<string, string>): SessionGroup => {
+export const worktreeForSection = (
+  group: SessionGroup,
+  scope: string | undefined,
+  lanes: ReadonlyMap<string, string>,
+  keepDone = false,
+): SessionGroup => {
   if (!group.worktree || group.isMain || group.space) return group;
   const inWork = group.machine ? scope === `activity:section:${group.machine.nodeId}/work` : scope === 'activity:work';
   if (!inWork) return group;
   const listedSessions = group.sessions.filter((node) => lanes.has(node.session.id)
     || getSessionWork(node.session)?.state !== 'done'
     || collectSessionWorkInWork(node).length > 0);
-  return listedSessions.length === group.sessions.length ? group : { ...group, listedSessions };
+  if (listedSessions.length === group.sessions.length) return group;
+  return keepDone ? { ...group, navigationSessions: listedSessions } : { ...group, listedSessions };
 };
 
 export const isPinnedWorktreePlacement = (group: SessionGroup, scope: string | undefined): boolean => (
