@@ -10,7 +10,7 @@ const BACKGROUNDS = new Set([
 const isBackground = (path: string): boolean =>
   BACKGROUNDS.has(path) || path.endsWith('.background') || path.endsWith('Background');
 
-const opaqueSurface = (value: string): string =>
+export const opaqueSurface = (value: string): string =>
   value.trim().toLowerCase() === 'transparent' ? 'Canvas' : opaqueColor(value);
 
 export function opaqueWindowTheme(theme: Theme): Theme {

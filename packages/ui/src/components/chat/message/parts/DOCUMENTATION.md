@@ -985,7 +985,10 @@ native, unusable-patch and long-diagnostic cases.
 - Bootstrap theme defaults live in a style element so the page's own root rules
   can override them. Theme and answer styles use separate elements so a theme
   replacement preserves answer state. Frame and page color schemes agree to
-  keep the frame canvas transparent.
+  keep the frame canvas transparent. In `/btw` (`peek`) the inline frame paints
+  the theme's canvas with its alpha removed, because the panel's glass would
+  show the blurred transcript through the page. `--surface-background` cannot
+  do this: a translucent window sets it to `transparent`.
 - Bootstrap insertion ignores raw-text elements and comments while locating the
   document head. JSON embedded in a script escapes `<` so answer data cannot
   terminate the element.
