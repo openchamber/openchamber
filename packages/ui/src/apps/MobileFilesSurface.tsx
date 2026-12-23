@@ -29,7 +29,7 @@ import { useUIStore } from '@/stores/useUIStore';
 import { cn } from '@/lib/utils';
 import { normalizePath as normalizePathImpl } from '@/lib/pathNormalization';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
-import { ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-menu';
+import { ContextMenuGroup, ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-menu';
 import { toast } from '@/components/ui';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
@@ -333,29 +333,31 @@ const MobileFilesSurfaceForRoot: React.FC<MobileFilesSurfaceProps & { root: stri
       </div>
 
       <ScrollableOverlay memoryKey={list.key} memoryReady={list.ready} outerClassName="min-h-0 flex-1" className="px-2 pb-3 pt-1" useScrollShadow disableHorizontal>
-        {directoryError ? (
-          <MobileFilesState message={directoryError} />
-        ) : query.trim() ? (
-          <MobileSearchResults root={root} results={visibleSearchResults} isSearching={list.searchLoading} actions={fileActions} onOpenFile={openFile} />
-        ) : (
-          <>
-            {entries.length === 0 && !isLoadingDirectory ? (
-              <div className="px-4 py-8 text-center typography-ui-label text-muted-foreground">{t('mobile.files.empty.directory')}</div>
-            ) : null}
-            {entries.map((entry) => (
-              <MobileFileRow
-                key={entry.path}
-                name={entry.name}
-                path={entry.path}
-                directory={entry.isDirectory}
-                meta={entry.isDirectory ? undefined : formatFileSize(entry.size)}
-                actions={fileActions}
-                onClick={() => entry.isDirectory ? openDirectory(entry.path) : openFile(entry.path)}
-              />
-            ))}
-          </>
-        )}
-      </ScrollableOverlay>
+        <ContextMenuGroup>
+          {directoryError ? (
+            <MobileFilesState message={directoryError} />
+          ) : query.trim() ? (
+            <MobileSearchResults root={root} results={visibleSearchResults} isSearching={list.searchLoading} actions={fileActions} onOpenFile={openFile} />
+          ) : (
+            <>
+              {entries.length === 0 && !isLoadingDirectory ? (
+                <div className="px-4 py-8 text-center typography-ui-label text-muted-foreground">{t('mobile.files.empty.directory')}</div>
+              ) : null}
+              {entries.map((entry) => (
+                <MobileFileRow
+                  key={entry.path}
+                  name={entry.name}
+                  path={entry.path}
+                  directory={entry.isDirectory}
+                  meta={entry.isDirectory ? undefined : formatFileSize(entry.size)}
+                  actions={fileActions}
+                  onClick={() => entry.isDirectory ? openDirectory(entry.path) : openFile(entry.path)}
+                />
+              ))}
+            </>
+          )}
+        </ContextMenuGroup>
+        </ScrollableOverlay>
     </div>
   );
 };

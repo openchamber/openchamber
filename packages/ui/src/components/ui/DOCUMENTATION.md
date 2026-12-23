@@ -137,7 +137,7 @@ A menu opened through the controlled `open` prop must not close because the poin
 
 ### Why replacing a row menu skips its exit animation
 
-The mobile sidebar groups its row context menus so a new row can take over even while Base UI is still ignoring outside presses from the previous long press. A replacement removes the old popup immediately; letting it play its exit animation would still put two menus on screen. Ordinary dismissal keeps the animation. The popup's ref releases its own open state once the DOM node is gone, so a removed row cannot keep its menu open, and ref cleanup followed by immediate reattachment does not cancel the menu.
+The mobile sidebar and the mobile Files list group their row context menus so a new row can take over even while Base UI is still ignoring outside presses from the previous long press. A replacement removes the old popup immediately; letting it play its exit animation would still put two menus on screen. Ordinary dismissal keeps the animation. The popup's ref releases its own open state once the DOM node is gone, so a removed row cannot keep its menu open, and ref cleanup followed by immediate reattachment does not cancel the menu.
 
 ### Why Base UI stays at 1.7 or later
 
