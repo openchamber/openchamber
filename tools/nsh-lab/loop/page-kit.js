@@ -115,36 +115,41 @@
   }
   const parentOf = (node) => node.parentElement ?? (node.getRootNode() instanceof ShadowRoot ? node.getRootNode().host : null)
   // One entry per line of text, named by how it begins: the apps split a line into elements differently.
-  const seen = (root) => {
+  let area
+  const seen = (root, contents) => {
     const parts = [], styles = new Map(), about = new Map(), range = document.createRange()
     const styleOf = (node) => { let style = styles.get(node); if (!style) styles.set(node, style = getComputedStyle(node)); return style }
-    // Opacity, clip, background and turn a node gets from everything around it.
+    // Opacity, clip, background, turn and scale a node gets from everything around it.
     const around = (node) => {
-      if (!node) return { opacity: 1, top: 0, bottom: innerHeight, left: 0, right: innerWidth, background: "", turn: 0 }
+      if (!node) return { opacity: 1, top: 0, bottom: innerHeight, left: 0, right: innerWidth, background: "", turn: 0, scale: 1 }
       const known = about.get(node)
       if (known) return known
       const style = styleOf(node), outer = around(parentOf(node))
       // The chat's own scroller cuts whatever passes its edge; that is scrolling, not a row opening.
       const hides = style.overflowY !== "visible" || style.overflowX !== "visible", rect = hides ? node.getBoundingClientRect() : null
       const clips = hides && rect.height < innerHeight * 0.6
+      // A side panel is as tall as the window and opens by its width, so sideways every edge counts.
+      const across = style.overflowX !== "visible"
       const own = {
         opacity: style.visibility === "hidden" ? 0 : outer.opacity * Number(style.opacity),
         top: clips ? Math.max(outer.top, rect.top) : outer.top, bottom: clips ? Math.min(outer.bottom, rect.bottom) : outer.bottom,
-        left: clips ? Math.max(outer.left, rect.left) : outer.left, right: clips ? Math.min(outer.right, rect.right) : outer.right,
+        left: across ? Math.max(outer.left, rect.left) : outer.left, right: across ? Math.min(outer.right, rect.right) : outer.right,
         background: /, 0\)$|^transparent$/.test(style.backgroundColor) ? outer.background : style.backgroundColor,
-        turn: outer.turn,
+        turn: outer.turn, scale: outer.scale,
       }
       if (style.rotate !== "none") own.turn += Math.round(parseFloat(style.rotate))
-      if (style.transform !== "none") { const matrix = new DOMMatrix(style.transform); own.turn += Math.round(Math.atan2(matrix.b, matrix.a) * 180 / Math.PI) }
+      if (style.scale !== "none") own.scale *= Math.abs(parseFloat(style.scale))
+      if (style.transform !== "none") { const matrix = new DOMMatrix(style.transform); own.turn += Math.round(Math.atan2(matrix.b, matrix.a) * 180 / Math.PI); own.scale *= Math.hypot(matrix.a, matrix.b) }
       about.set(node, own)
       return own
     }
     const add = (text, node, rect, tint) => {
       if (rect.bottom < 0 || rect.top > innerHeight || !rect.width) return
-      const { opacity, background, turn, top, bottom, left, right } = around(node)
+      const { opacity, background, turn, scale, top, bottom, left, right } = around(node)
       const from = Math.max(rect.top, top), height = Math.min(rect.bottom, bottom) - from
-      if (height <= 0.5 || Math.min(rect.right, right) <= Math.max(rect.left, left) || opacity < 0.01) return
-      parts.push({ text, x: rect.left, right: rect.right, y: rect.top, middle: rect.top + Math.min(rect.height, 24) / 2, height, opacity, turn, color: tint ?? styleOf(node).color, background: tint ? around(parentOf(node)).background : background })
+      const width = Math.min(rect.right, right) - Math.max(rect.left, left)
+      if (height <= 0.5 || width <= 0 || opacity < 0.01) return
+      parts.push({ text, x: rect.left, right: rect.right, y: rect.top, middle: rect.top + Math.min(rect.height, 24) / 2, height, width, opacity, turn, scale, color: tint ?? styleOf(node).color, background: tint ? around(parentOf(node)).background : background })
     }
     const walk = (node) => {
       for (const child of node.childNodes) {
@@ -161,8 +166,10 @@
         }
       }
     }
-    const top = window.__kit.find(root)[0]
-    if (top) { if (top.shadowRoot) walk(top.shadowRoot); walk(top) }
+    // Looking through the whole page in every frame would slow the page down and change the movement being recorded.
+    if (!area?.isConnected || !shown(area)) area = window.__kit.find(root)[0]
+    const top = area
+    if (top && contents) { if (top.shadowRoot) walk(top.shadowRoot); walk(top) }
     parts.sort((a, b) => a.middle - b.middle)
     const lines = []
     for (const part of parts) {
@@ -173,7 +180,14 @@
     const put = (name, part) => {
       const count = (used.get(name) ?? 0) + 1
       used.set(name, count)
-      out[count > 1 ? `${name} (${count})` : name] = { y: Math.round(part.y), height: Math.round(part.height), opacity: round(part.opacity), turn: part.turn, color: stored(part.color), background: stored(part.background) }
+      out[count > 1 ? `${name} (${count})` : name] = { x: Math.round(part.x), y: Math.round(part.y), width: Math.round(part.width), height: Math.round(part.height), scale: round(part.scale), opacity: round(part.opacity), turn: part.turn, color: stored(part.color), background: stored(part.background) }
+    }
+    // The root itself, as far as it shows: a panel often keeps its width while the box around it uncovers it.
+    if (top) {
+      const rect = top.getBoundingClientRect(), clip = around(top)
+      const x = Math.max(rect.left, clip.left), y = Math.max(rect.top, clip.top)
+      const width = Math.min(rect.right, clip.right) - x, height = Math.min(rect.bottom, clip.bottom) - y
+      if (width > 0.5 && height > 0.5 && clip.opacity >= 0.01) put("the area itself", { ...clip, x, y, width, height, color: styleOf(top).color })
     }
     for (const line of lines) {
       line.parts.sort((a, b) => a.x - b.x)
@@ -186,7 +200,8 @@
     return out
   }
   window.__kit = {
-    find: (spec) => deep().filter((element) => shown(element) && matches(element, spec)),
+    // Whether it shows costs a style per ancestor, so only what matches is asked.
+    find: (spec) => deep().filter((element) => matches(element, spec) && shown(element)),
     center: (element) => {
       const rect = element.getBoundingClientRect()
       return { ...box(element), cx: rect.left + rect.width / 2, cy: rect.top + rect.height / 2 }
@@ -275,17 +290,19 @@
       return text
     },
     // What a person sees move under `root`: every text and icon, once a frame, from the first input on.
-    // Opacity is multiplied up the tree and height is what its scrolling or clipping parents let through, so
+    // Opacity and scale are multiplied up the tree, and height and width are what its scrolling or clipping parents let through, so
     // it does not matter which element an app animates, or how.
-    record: (root, ms) => new Promise((done) => {
+    // Without `contents` only the root itself is measured, which costs a busy page nearly nothing.
+    record: (root, ms, contents = true) => new Promise((done) => {
       const frames = []
+      area = undefined
       let start = null
       const begin = () => { start ??= performance.now() }
-      for (const type of ["pointerdown", "pointermove", "keydown"]) addEventListener(type, begin, { capture: true, once: true })
+      for (const type of ["pointerdown", "pointermove", "keydown", "wheel"]) addEventListener(type, begin, { capture: true, once: true })
       const asked = performance.now()
       const tick = () => {
         const at = start === null ? -1 : performance.now() - start
-        if (start !== null || !frames.length) frames.push([Math.max(0, Math.round(at)), seen(root)])
+        if (start !== null || !frames.length) frames.push([Math.max(0, Math.round(at)), seen(root, contents)])
         if (start === null && performance.now() - asked > 8000) return done({ error: "no input reached the page" })
         if (at < ms) requestAnimationFrame(tick)
         else done({ frames, start: performance.timeOrigin + start })

@@ -196,11 +196,14 @@ def replay(tree, proof):
     try:
         extra = {path.name: path for path in folder.glob("*.mjs")}
         code = send(name, Path.cwd(), ["pair", *args], extra, tree)
-        if code == 10 and proof.get("accepted") and proof.get("differences"):
+        if code == 10:
             pictures = call(name, ["pictures", Path(args[0]).stem], stdout=subprocess.PIPE, check=True).stdout
             with tarfile.open(fileobj=io.BytesIO(pictures)) as tar:
                 result = json.load(tar.extractfile("./pair.json"))
-            if result["tree"] == tree and result["differences"] == proof["differences"]:
+            # How something moved depends on how busy the server is, so `pair` has shown it above and it rejects nothing.
+            # Receipts from before `motion` kept those among the differences, with their lines as the fifth part.
+            before = [item for item in proof.get("differences", []) if not (len(item) == 5 and isinstance(item[4], list))]
+            if result["tree"] == tree and result["differences"] == before and (proof.get("accepted") or not result["differences"]):
                 return
         if code:
             sys.exit("The comparison changed after another landing. Run loop update and pair again.")

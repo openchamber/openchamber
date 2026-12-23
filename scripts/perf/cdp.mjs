@@ -263,6 +263,8 @@ export class CdpClient {
   // an hour with its own --timeout unable to fire. Generous enough for
   // Profiler.stop and Tracing.end on long captures.
   send(method, params = {}, { timeoutMs = 300_000 } = {}) {
+    // A closed socket swallows what it is given.
+    if (this.socket.readyState !== WebSocket.OPEN) return Promise.reject(new Error("CDP connection closed"))
     const id = this.nextId++
     return new Promise((resolveSend, reject) => {
       const timer = setTimeout(() => {

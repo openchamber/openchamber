@@ -1,13 +1,14 @@
 // Plays scenarios in both apps on one server and prints what each did: `same` or `DIFF` per fact.
 //   node play.mjs <file>.mjs [--only a,b] [--sides react,nsh] [--theme dark]
 // Sides: react, nsh (your checkout), tip (the branch tip without your edits).
-// A file exports `scenarios`: [{ name, width?, height?, touch?, query?, run(side, ctx) }].
+// A file exports `scenarios`: [{ name, width?, height?, touch?, reducedMotion?, query?, run(side, ctx) }].
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { cpus, loadavg } from "node:os"
 import { basename, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import process from "node:process"
 import { fixedNow, launch, openSide, readState, wait, WORK } from "./driver.mjs"
-import { compareMotion, summarize } from "./motion.mjs"
+import { compareMotion, frozen, summarize } from "./motion.mjs"
 
 const argv = process.argv.slice(2)
 const option = (name, usual) => { const index = argv.indexOf(`--${name}`); return index < 0 ? usual : argv[index + 1] }
@@ -88,19 +89,31 @@ const fresh = async (net) => {
 const chrome = await launch({ touch: picked.every((scenario) => scenario.touch) })
 for (const name of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(name, () => { void chrome.stop().then(() => process.exit(130)) })
 let differs = 0, errors = 0, compared = 0
-const differences = []
+const differences = [], moved = []
+const TRIES = 3
 try {
   for (const scenario of picked) {
-    const notes = {}, motions = {}, films = {}
-    for (const kind of sides) {
+    const notes = {}, motions = {}, films = {}, before = errors
+    // Only movement is measured again. The first try alone decides everything else, or a second one could hide a difference.
+    let pending = [], broken = ""
+    const again = () => {
+      if (errors !== before || broken) return false
+      pending = Object.keys(motions).filter((label) => frozen(motions[label]))
+      return pending.length > 0
+    }
+    for (let attempt = 1; attempt === 1 || (attempt <= TRIES && again()); attempt++) for (const kind of sides) {
       const { side, close } = await openSide(chrome.port, kind)
-      const log = notes[kind] = new Map()
+      const log = attempt === 1 ? (notes[kind] = new Map()) : new Map()
       const note = (key, value) => { log.set(key, value); return value }
-      const shot = (label) => side.shot(join(out, `${scenario.name}.${label}.${kind}.png`))
+      const shot = async (label) => attempt > 1 && label !== "error" ? undefined : side.shot(join(out, `${scenario.name}.${label}.${kind}.png`))
       const net = network(state[kind])
-      /** Records everything that moves under `root` (the chat unless told otherwise) while `action` plays. */
-      const motion = async (label, action, { root = CHAT[kind === "react" ? "react" : "nsh"], ms = 900, pictures = true } = {}) => {
-        const recorded = side.evaluate(`window.__kit.record(${JSON.stringify(root)}, ${ms})`)
+      /** Records everything that moves under `root` (the chat unless told otherwise) while `action` plays.
+       * With `contents: false` only the root's own place, size and look. */
+      const motion = async (label, action, { root = CHAT[kind === "react" ? "react" : "nsh"], ms = 900, pictures = true, contents = true } = {}) => {
+        const taken = motions[label] ??= {}
+        if (attempt > 1 && Object.keys(taken).length === sides.length && !frozen(taken)) { await action(); await wait(ms + 150); return }
+        const recorded = side.evaluate(`window.__kit.record(${JSON.stringify(root)}, ${ms}, ${contents})`)
+        recorded.catch(() => undefined) // An action that throws closes the page; the action's own error is the one to show.
         let point
         const play = async () => { point = await action() }
         if (pictures) (films[label] ??= { point: null, sides: {} }).sides[kind] = await film(side, ms, play)
@@ -110,26 +123,37 @@ try {
         if (pictures) films[label].sides[kind] = films[label].sides[kind].map(([at, data]) => [Math.round(at - result.start), data])
         if (pictures && point) films[label].point ??= point
         writeFileSync(join(out, `${scenario.name}.${label}.${kind}.json`), JSON.stringify(result.frames))
-        ;(motions[label] ??= {})[kind] = summarize(result)
+        // Both apps in one try, side by side in time.
+        if (kind === sides[0]) for (const other of sides) delete taken[other]
+        taken[kind] = { ...summarize(result), load: loadavg()[0] }
       }
       try {
         await fresh(net)
         await net.clear()
         await scenario.setup?.({ state, sessions: state.sessions, kind, net })
-        await side.prepare({ theme: scenario.theme ?? theme, viewport: { width: scenario.width ?? 1454, height: scenario.height ?? 841, deviceScaleFactor: 1 }, now, connection: state, touch: scenario.touch, locale: scenario.locale })
+        await side.prepare({ theme: scenario.theme ?? theme, viewport: { width: scenario.width ?? 1454, height: scenario.height ?? 841, deviceScaleFactor: 1 }, now, connection: state, touch: scenario.touch, locale: scenario.locale, reducedMotion: scenario.reducedMotion })
         await side.open(state, scenario.query ? scenario.query({ sessions: state.sessions, kind, state }) : `?session=${state.sessions.main}`)
         await scenario.run(side, { sessions: state.sessions, state, kind, note, shot, motion, net, wait, react: kind === "react" })
       } catch (error) {
-        errors++
-        differs = 1
-        log.set("ERROR", String(error.message).slice(0, 500))
+        const message = String(error.message).slice(0, 500)
+        // The first try is complete without this one. Only what it was to measure again stays unmeasured.
+        if (attempt > 1) broken ||= `try ${attempt} failed in ${kind}: ${message}`
+        else {
+          errors++
+          differs = 1
+          log.set("ERROR", message)
+        }
         await shot("error").catch(() => undefined)
       } finally {
         await net.clear().catch(() => undefined)
         const unexpected = side.errors.filter((message) => !scenario.expectedConsole?.(message))
         if (unexpected.length || side.exceptions.length) {
-          errors++
-          log.set("page errors", [...new Set([...side.exceptions, ...unexpected])].slice(0, 6))
+          const messages = [...new Set([...side.exceptions, ...unexpected])].slice(0, 6)
+          if (attempt > 1) broken ||= `try ${attempt} had page errors in ${kind}: ${messages.join("; ").slice(0, 500)}`
+          else {
+            errors++
+            log.set("page errors", messages)
+          }
         }
         await close()
       }
@@ -145,19 +169,29 @@ try {
       sides.forEach((kind, index) => console.log(`        ${kind.padEnd(5)} ${shown[index]?.slice(0, 600)}`))
     }
     for (const [label, recorded] of Object.entries(motions)) {
-      if (sides.some((kind) => !recorded[kind])) {
+      const lost = pending.includes(label) ? broken : ""
+      if (!lost && sides.some((kind) => !recorded[kind])) {
         console.error(`Incomplete motion: ${label}`)
         errors++
         continue
       }
-      const [first, ...others] = sides.filter((kind) => recorded[kind])
+      const [first, ...others] = sides
       for (const other of others) {
-        const { same, different, lines } = compareMotion(recorded[first], recorded[other], [first, other])
-        if (different) {
+        const still = lost || frozen({ [first]: recorded[first], [other]: recorded[other] })
+        const load = `server load ${Math.max(...sides.map((kind) => recorded[kind]?.load ?? 0), lost ? loadavg()[0] : 0).toFixed(0)} on ${cpus().length} cores`
+        if (still) {
+          // Not known to be the same, so the author has to say something about it before landing.
           differs = 1
-          differences.push([scenario.name, label, first, other, lines])
+          moved.push([scenario.name, label, first, other, "not measured", [still], load])
+          console.log(`  not measured  motion ${label}: ${still}${lost ? "" : `, in each of ${TRIES} tries`}. That is no verdict on the movement (${load})`)
+          continue
         }
-        console.log(`  ${different ? "DIFF" : "same"}  motion ${label}: ${same} movements alike, ${different} not (${recorded[first].frames} and ${recorded[other].frames} frames)`)
+        const { same, different, unsure, lines } = compareMotion(recorded[first], recorded[other], [first, other])
+        if (different) differs = 1
+        // Also when the two look alike: a jump and a glide do, if no frame was drawn in between.
+        if (unsure) lines.push(`Unreliable: ${unsure} ${unsure === 1 ? "movement" : "movements"} fell into a gap without a frame`)
+        moved.push([scenario.name, label, first, other, different ? "DIFF" : "same", lines, load])
+        console.log(`  ${different ? "DIFF" : "same"}  motion ${label}: ${same} movements alike, ${different} not${unsure ? `, ${unsure} of all unreliable` : ""} (${[first, other].map((kind) => `${kind} ${recorded[kind].frames} frames, longest gap ${recorded[kind].gap} ms`).join("; ")}; ${load})`)
         for (const line of lines.slice(0, 60)) console.log(`        ${line}`)
       }
       const taken = films[label]
@@ -171,6 +205,6 @@ try {
 } finally { await chrome.stop() }
 if (!errors && compared === picked.length && sides.includes("react") && sides.includes("nsh")) {
   const { tree, tip } = JSON.parse(readFileSync(join(WORK, "state.json"), "utf8"))
-  writeFileSync(join(out, "pair.json"), JSON.stringify({ tree, tip, sides, scenarios: picked.map((s) => s.name), differs, differences, arguments: [basename(file), ...argv.slice(1)] }))
+  writeFileSync(join(out, "pair.json"), JSON.stringify({ tree, tip, sides, scenarios: picked.map((s) => s.name), differs, differences, motion: moved, arguments: [basename(file), ...argv.slice(1)] }))
 }
 process.exit(errors || compared !== picked.length ? 11 : differs ? 10 : 0)

@@ -64,7 +64,7 @@ export const scenarios = [{ name: "rename", run: async (side, { note, shot, moti
 } }]
 ```
 
-`side` has `click`, `hover`, `type`, `press`, `paste`, `wait`, `waitText`, `find`, `texts`, `controls` and `evaluate`. They find things by what a person sees, `{ text }`, `{ contains }`, `{ label }`, `{ role }` or `{ sel }`, through shadow roots, so one scenario fits both apps. `click` also takes `{ x, y }` and `{ modifiers: ["shift"] }`. `net.log()` lists the requests.
+`side` has `click`, `hover`, `wheel`, `drag`, `type`, `press`, `paste`, `wait`, `waitText`, `find`, `texts`, `controls` and `evaluate`. They find things by what a person sees, `{ text }`, `{ contains }`, `{ label }`, `{ role }` or `{ sel }`, through shadow roots, so one scenario fits both apps. `click` also takes `{ x, y }` and `{ modifiers: ["shift"] }`. `net.log()` lists the requests.
 
 Each side has a real local server and Git project under `state.project`. Use `node:fs` in the scenario for file assertions. `state.server` is the direct server port, `state[kind]` goes through the fault proxy. `setup({ net, state, sessions })` runs before navigation. `await net.unanswered()` keeps the successful idle record but withholds the assistant messages from the last turn. `net.clear()` makes the reply available on the next read. `net.cut()` closes the streams and returns `{ count }`; pass seconds to hold the connection offline. See [recovery.mjs](scenarios/recovery.mjs).
 
@@ -99,7 +99,7 @@ Check motion whenever you touch something that opens, closes, arrives, leaves or
 await motion("open the row", () => side.click({ text: "Explored codebase" }))
 ```
 
-This records every line of text and every icon of the chat in each frame: place, visible height, opacity, turn, color, background. It compares when each starts, how long it takes and the way there:
+This records every line of text and every icon of the chat in each frame: place across and down, visible width and height, scale, opacity, turn, color, background. `the area itself` is the part of the recorded root that shows, such as a panel that is uncovered from one side. Where an app scales something and the other does not, the places and sizes that only follow the scale are left out. It compares when each starts, how long it takes and the way there:
 
 ```
 DIFF  motion group open
@@ -108,7 +108,21 @@ DIFF  motion group open
         nsh   631 → 663 at once at 92 ms
 ```
 
-Here React opens the row smoothly and NSH jumps. Another area: `motion(label, action, { root: { sel: ... }, ms: 900 })`. `*.strip.png` beside the pictures shows both apps at 0, 40, 80 … 420 ms, and `*.json` has every frame. A frame takes about 35 ms here, so a difference of one or two frames is not one. [`scenarios/tool-row.mjs`](scenarios/tool-row.mjs) is a complete example.
+Here React opens the row smoothly and NSH jumps. Another area: `motion(label, action, { root: { sel: ... }, ms: 900 })`. `*.strip.png` beside the pictures shows both apps at 0, 40, 80 … 420 ms, and `*.json` has every frame. `contents: false` records only the root's own place, size and look, which is enough for a panel, a menu or a scrolled line.
+
+Each result says how many frames each app drew and its longest gap. React usually draws every 17 ms with gaps up to 50 ms, NSH the same in a quiet moment, but up to 90 ms while a full panel opens or is dragged. A jump inside a gap longer than 50 ms may have been a glide, so such a line is marked `Unreliable`, and the result says how many there are, also when it is `same`. The receipt keeps that count. `which is layout` marks a movement that is the same but starts or ends at another place.
+
+What passes as the same: NSH starting up to 200 ms later, something appearing or leaving up to 100 ms later, and a duration within 80 ms or a quarter of React's. NSH starting earlier is never reported. So React starting 100 ms later, or moving 70 ms longer, still says `same`.
+
+An app that draws nothing for more than 150 ms was starved by the server, or is stuck. The scenario then plays again, up to three times in all, and only for the movements that are still missing: everything else it reports comes from the first try. A movement that never recorded cleanly, or whose repeat failed, prints `not measured` with the gap or the error. That is neither `same` nor `DIFF`, and `land submit` asks for `--accept-diff` as it does for a difference. If the gap comes back on a quiet server, the app itself is stuck there.
+
+Movement is evidence for the author and the checker in `loop pair`, not a gate of the landing queue. The clock is the server's, so one tree gives slightly different movements each time, and more so under load: each line ends with the server load, so doubt a result from a loaded run. When the queue replays a pair, it shows movement and rejects nothing for it. All other facts of the scenario have to match exactly. The receipt keeps movement under `motion`, apart from `differences`.
+
+Choose the root so that it holds one column: a line is named by all text at its height, and a whole page mixes the sidebar's lines with the chat's. [`scenarios/tool-row.mjs`](scenarios/tool-row.mjs) is a complete example, and [`scenarios/movement.mjs`](scenarios/movement.mjs) has one for each kind below.
+
+`side.wheel(spec, { y: -240 })` turns the wheel over something, `x` sideways. `side.drag(spec, { x: 80, ms: 240, during })` presses, moves and lets go, with `during` running just before. A drag keeps its pace even when the page is slow. The wheel turns one notch every 100 ms, or later if the page has not drawn the one before. Both send mouse events: a browser's own `draggable` elements, touch swipes and the momentum of a trackpad are not covered.
+
+`reducedMotion: true` on a scenario plays it for someone who asked the system for less motion.
 
 ## How it works
 

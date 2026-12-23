@@ -58,7 +58,7 @@ export class Side {
     }
   }
 
-  async prepare({ theme, viewport, now, connection, touch = false, locale = LOCALE }) {
+  async prepare({ theme, viewport, now, connection, touch = false, locale = LOCALE, reducedMotion = false }) {
     const { client } = this.page
     await client.send("Page.addScriptToEvaluateOnNewDocument", { source: clockScript(now) })
     await client.send("Page.addScriptToEvaluateOnNewDocument", { source: steadyCssScript() })
@@ -76,7 +76,7 @@ export class Side {
     })
     await client.send("Emulation.setDeviceMetricsOverride", { ...viewport, mobile: touch })
     if (touch) await client.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 })
-    await client.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }, { name: "prefers-reduced-motion", value: "no-preference" }] })
+    await client.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }, { name: "prefers-reduced-motion", value: reducedMotion ? "reduce" : "no-preference" }] })
     if (this.kind !== "react") {
       await client.send("Page.addScriptToEvaluateOnNewDocument", {
         source: `(() => {
@@ -148,6 +148,49 @@ export class Side {
     await wait(40)
     await send("mouseReleased", 0)
     return point
+  }
+
+  // A hand does not wait for the page: Chrome answers an input when the page has handled it, and a slow page would
+  // otherwise get a slower hand. A page that is gone fails its answers before the last step, so each is caught at once.
+  async paced(steps, ms, send) {
+    const started = Date.now(), sent = []
+    let failed
+    for (let step = 1; step <= steps && !failed; step += 1) {
+      sent.push(send(step).catch((error) => { failed ??= error }))
+      await wait(Math.max(0, started + (ms * step) / steps - Date.now()))
+    }
+    await Promise.all(sent)
+    if (failed) throw failed
+  }
+
+  // Turns the wheel over the element: `y` pixels down, `x` pixels right. A notch waits until the page has drawn the
+  // one before, because Chrome merges notches that pile up. The pace is slow enough for both apps: at 32 ms React kept up
+  // and NSH took 66, so the recording showed the speed of the test and not of the scrolling.
+  async wheel(spec, { x = 0, y = 0, steps = 6, index = 0 } = {}) {
+    const point = spec.x === undefined ? await this.point(spec, { index }).then(({ cx, cy }) => ({ x: cx, y: cy })) : { x: spec.x, y: spec.y }
+    for (let step = 0; step < steps; step += 1) {
+      const pause = wait(100)
+      await this.page.client.send("Input.dispatchMouseEvent", { type: "mouseWheel", ...point, deltaX: x / steps, deltaY: y / steps })
+      await this.evaluate("new Promise((done) => requestAnimationFrame(() => done(true)))")
+      await pause
+    }
+    return point
+  }
+
+  // Presses on the element, moves by { x, y } pixels in `steps` over about `ms`, and lets go. `during` runs before
+  // letting go, for a picture. Drags by pointer events; a browser's own drag and drop (draggable="true") is not this.
+  async drag(spec, { x = 0, y = 0, steps = 12, ms = 240, index = 0, during } = {}) {
+    const from = spec.x === undefined ? await this.point(spec, { index }).then(({ cx, cy }) => ({ x: cx, y: cy })) : { x: spec.x, y: spec.y }
+    const send = (type, part, buttons) => this.page.client.send("Input.dispatchMouseEvent", { type, x: from.x + x * part, y: from.y + y * part, button: "left", buttons, clickCount: type === "mouseMoved" ? 0 : 1 })
+    await this.page.mouse("mouseMoved", from)
+    await wait(this.pointed ? 60 : 400)
+    this.pointed = true
+    await send("mousePressed", 0, 1)
+    await wait(40)
+    await this.paced(steps, ms, (step) => send("mouseMoved", step / steps, 1))
+    await during?.()
+    await send("mouseReleased", 1, 0)
+    return from
   }
 
   // Clicks a text field on its first line, `fromRight` pixels before the line's end: where the
