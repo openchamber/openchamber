@@ -2793,7 +2793,7 @@ async function main(options: WebUiServerOptions = {}) {
       const address = server?.address?.();
       return address && !isString(address) ? address.address : null;
     },
-    devServerScanner,
+    devServerScanner, getActiveTunnel: () => { const tunnel = tunnelRuntimeContextHolder?.tunnelService; return tunnel ? { url: tunnel.getPublicUrl(), provider: tunnel.resolveActiveProvider(), mode: tunnel.resolveActiveMode() } : null; },
     buildAugmentedPath,
     projectConfigRuntime,
     projectContextRuntime,

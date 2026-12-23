@@ -6,6 +6,7 @@ import os from 'os';
 import path from 'path';
 import { registerLinearRoutes } from './routes.js';
 import { setLinearAuth, setLinearSessionCommentsEnabled } from './auth.js';
+import { createServerPublicOriginResolver } from '../trackers/session-origin.js';
 
 const makeTempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-linear-routes-'));
 
@@ -657,5 +658,114 @@ describe('Linear auth routes', () => {
       issueIdentifier: 'ENG-12',
     }).expect(200);
     expect(response.body).toEqual({ connected: false });
+  });
+
+  it('uses the server public origin on /api/linear/session-status when a desktop client sends a local origin', async () => {
+    await setLinearSessionCommentsEnabled(true);
+    setLinearAuth({
+      accessToken: 'access-1',
+      refreshToken: 'refresh-1',
+      tokenType: 'Bearer',
+      expiresAt: Date.now() + 86_400_000,
+      scope: 'read,write,comments:create',
+    });
+    let postedBody = '';
+    vi.stubGlobal('fetch', vi.fn(async (_url, options) => {
+      const body = JSON.parse(String(options.body));
+      if (body.query.includes('query GetLinearIssue')) {
+        return jsonResponse({
+          data: {
+            issue: {
+              id: 'issue-1',
+              identifier: 'ENG-12',
+              title: 'Broken login',
+              url: 'https://linear.app/openchamber/issue/ENG-12',
+              state: { name: 'Todo', type: 'unstarted' },
+              assignee: null,
+              description: null,
+              comments: { nodes: [] },
+            },
+          },
+        });
+      }
+      postedBody = body.variables?.input?.body ?? body.variables?.body ?? '';
+      return jsonResponse({
+        data: { commentCreate: { success: true, comment: { id: 'comment-desktop' } } },
+      });
+    }));
+
+    const app = express();
+    registerLinearRoutes(app, { resolvePublicSessionOrigin: async () => 'https://demo.trycloudflare.com' });
+    const response = await request(app).post('/api/linear/session-status').send({
+      kind: 'started',
+      sessionId: 'ses_desktop',
+      issueIdentifier: 'ENG-12',
+      sessionOrigin: 'http://127.0.0.1:3001',
+    }).expect(200);
+    expect(response.body).toEqual({
+      connected: true,
+      posted: true,
+      commentId: 'comment-desktop',
+    });
+    expect(postedBody).toBe('[OpenChamber session started](https://demo.trycloudflare.com/?session=ses_desktop)');
+  });
+
+  it.each([
+    ['serve', 'http://127.0.0.1:3001', undefined, null],
+    ['serve', undefined, undefined, null],
+    ['serve', 'https://box.tail1234.ts.net', undefined, null],
+    ['serve', 'https://box.tail1234.ts.net', 'https://chamber.example.com', 'https://chamber.example.com'],
+    ['serve', undefined, 'https://chamber.example.com', 'https://chamber.example.com'],
+    ['funnel', 'http://127.0.0.1:3001', undefined, 'https://box.tail1234.ts.net'],
+    ['funnel', 'https://box.tail1234.ts.net', undefined, 'https://box.tail1234.ts.net'],
+  ])('with Tailscale %s, client origin %s and saved origin %s links to %s', async (mode, sessionOrigin, publicOrigin, expected) => {
+    await setLinearSessionCommentsEnabled(true);
+    setLinearAuth({
+      accessToken: 'access-1',
+      refreshToken: 'refresh-1',
+      tokenType: 'Bearer',
+      expiresAt: Date.now() + 86_400_000,
+      scope: 'read,write,comments:create',
+    });
+    const posted = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url, options) => {
+      const body = JSON.parse(String(options.body));
+      if (body.query.includes('query GetLinearIssue')) {
+        return jsonResponse({
+          data: {
+            issue: {
+              id: 'issue-1',
+              identifier: 'ENG-12',
+              title: 'Broken login',
+              url: 'https://linear.app/openchamber/issue/ENG-12',
+              state: { name: 'Todo', type: 'unstarted' },
+              assignee: null,
+              description: null,
+              comments: { nodes: [] },
+            },
+          },
+        });
+      }
+      posted.push(body.variables?.input?.body ?? body.variables?.body);
+      return jsonResponse({ data: { commentCreate: { success: true, comment: { id: 'comment-1' } } } });
+    }));
+
+    const getActiveTunnel = () => ({ url: 'https://box.tail1234.ts.net', provider: 'tailscale', mode });
+    const app = express();
+    registerLinearRoutes(app, {
+      resolvePublicSessionOrigin: createServerPublicOriginResolver({ env: {}, getActiveTunnel, readSettings: async () => ({ publicOrigin }) }),
+      getActiveTunnel,
+    });
+    const response = await request(app).post('/api/linear/session-status').send({
+      kind: 'started', sessionId: 'ses_ts', issueIdentifier: 'ENG-12', sessionOrigin,
+    }).expect(200);
+
+    if (expected) {
+      expect(response.body).toEqual({ connected: true, posted: true, commentId: 'comment-1' });
+      expect(posted).toEqual([`[OpenChamber session started](${expected}/?session=ses_ts)`]);
+    } else {
+      expect(response.body).toEqual({ connected: true, posted: false, skipped: 'origin-not-public' });
+      expect(posted).toEqual([]);
+    }
   });
 });

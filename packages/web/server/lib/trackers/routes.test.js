@@ -10,6 +10,7 @@ import { LINEAR_TRACKER_DESCRIPTOR } from '../linear/tracker.js';
 import { createTrackerRegistry } from './registry.js';
 import { TrackerRouteError } from './route-error.js';
 import { registerTrackerRoutes } from './routes.js';
+import { createServerPublicOriginResolver } from './session-origin.js';
 
 const descriptorFor = (id, capabilities = {}) => {
   const descriptor = structuredClone(LINEAR_TRACKER_DESCRIPTOR);
@@ -318,6 +319,126 @@ describe('tracker routes', () => {
     });
     await request(app).post('/api/tracker/fake/session-status').send({ kind: 'completed', sessionId: 's' }).expect(200);
     expect(tracker.sessionStatus.post).toHaveBeenLastCalledWith({ kind: 'completed', sessionId: 's' });
+  });
+
+  it('falls back to the server public origin when a started post carries a local or missing origin', async () => {
+    const resolvePublicSessionOrigin = vi.fn(async () => 'https://demo.trycloudflare.com');
+    const fallbackApp = express();
+    registerTrackerRoutes(fallbackApp, {
+      registry: createTrackerRegistry([{ descriptor: descriptorFor('fake'), load: async () => tracker }], { foreignIds: [] }),
+      resolvePublicSessionOrigin,
+    });
+
+    await request(fallbackApp)
+      .post('/api/tracker/fake/session-status')
+      .send({ kind: 'started', sessionId: 's1', identifier: 'ENG-12', sessionOrigin: 'http://127.0.0.1:3001' })
+      .expect(200);
+    expect(tracker.sessionStatus.post).toHaveBeenLastCalledWith({
+      kind: 'started', sessionId: 's1', identifier: 'ENG-12', sessionOrigin: 'https://demo.trycloudflare.com',
+    });
+
+    await request(fallbackApp)
+      .post('/api/tracker/fake/session-status')
+      .send({ kind: 'started', sessionId: 's2', identifier: 'ENG-12' })
+      .expect(200);
+    expect(tracker.sessionStatus.post).toHaveBeenLastCalledWith({
+      kind: 'started', sessionId: 's2', identifier: 'ENG-12', sessionOrigin: 'https://demo.trycloudflare.com',
+    });
+
+    resolvePublicSessionOrigin.mockClear();
+    await request(fallbackApp)
+      .post('/api/tracker/fake/session-status')
+      .send({ kind: 'started', sessionId: 's3', identifier: 'ENG-12', sessionOrigin: 'https://chamber.example.com' })
+      .expect(200);
+    expect(resolvePublicSessionOrigin).not.toHaveBeenCalled();
+    expect(tracker.sessionStatus.post).toHaveBeenLastCalledWith({
+      kind: 'started', sessionId: 's3', identifier: 'ENG-12', sessionOrigin: 'https://chamber.example.com',
+    });
+
+    resolvePublicSessionOrigin.mockResolvedValueOnce('http://127.0.0.1:3902');
+    await request(fallbackApp)
+      .post('/api/tracker/fake/session-status')
+      .send({ kind: 'started', sessionId: 's4', identifier: 'ENG-12', sessionOrigin: 'http://127.0.0.1:3001' })
+      .expect(200);
+    expect(tracker.sessionStatus.post).toHaveBeenLastCalledWith({
+      kind: 'started', sessionId: 's4', identifier: 'ENG-12', sessionOrigin: 'http://127.0.0.1:3001',
+    });
+
+    resolvePublicSessionOrigin.mockClear();
+    await request(fallbackApp)
+      .post('/api/tracker/fake/session-status')
+      .send({ kind: 'completed', sessionId: 's1' })
+      .expect(200);
+    expect(resolvePublicSessionOrigin).not.toHaveBeenCalled();
+    expect(tracker.sessionStatus.post).toHaveBeenLastCalledWith({ kind: 'completed', sessionId: 's1' });
+  });
+
+  it('resolves the server public origin from env, active tunnel, and settings in order while refusing private hosts', async () => {
+    const readSettings = vi.fn(async () => ({ publicOrigin: 'https://settings.example.com' }));
+
+    const fromEnv = createServerPublicOriginResolver({
+      env: { OPENCHAMBER_PUBLIC_ORIGIN: 'https://env.example.com' },
+      getActiveTunnel: () => ({ url: 'https://tunnel.trycloudflare.com', provider: 'cloudflare', mode: 'quick' }),
+      readSettings,
+    });
+    expect(await fromEnv()).toBe('https://env.example.com');
+    expect(readSettings).not.toHaveBeenCalled();
+
+    const fromTunnel = createServerPublicOriginResolver({
+      env: { OPENCHAMBER_PUBLIC_ORIGIN: 'http://127.0.0.1:3001' },
+      getActiveTunnel: () => ({ url: 'https://tunnel.trycloudflare.com/', provider: 'cloudflare', mode: 'quick' }),
+      readSettings,
+    });
+    expect(await fromTunnel()).toBe('https://tunnel.trycloudflare.com');
+    expect(readSettings).not.toHaveBeenCalled();
+
+    const fromSettings = createServerPublicOriginResolver({
+      env: {},
+      getActiveTunnel: () => null,
+      readSettings,
+    });
+    expect(await fromSettings()).toBe('https://settings.example.com');
+    expect(readSettings).toHaveBeenCalledTimes(1);
+
+    const onlyPrivate = createServerPublicOriginResolver({
+      env: { OPENCHAMBER_PUBLIC_ORIGIN: 'http://localhost:3000' },
+      getActiveTunnel: () => ({ url: 'http://192.168.1.20:3001', provider: 'cloudflare', mode: 'quick' }),
+      readSettings: async () => ({ publicOrigin: 'http://127.0.0.1:3001' }),
+    });
+    expect(await onlyPrivate()).toBeNull();
+  });
+
+  describe('with a Tailscale tunnel', () => {
+    const TS_ORIGIN = 'https://box.tail1234.ts.net:8443';
+    const postStarted = async ({ mode, sessionOrigin, env = {}, publicOrigin }) => {
+      const getActiveTunnel = () => ({ url: TS_ORIGIN, provider: 'tailscale', mode });
+      const tunnelApp = express();
+      registerTrackerRoutes(tunnelApp, {
+        registry: createTrackerRegistry([{ descriptor: descriptorFor('fake'), load: async () => tracker }], { foreignIds: [] }),
+        resolvePublicSessionOrigin: createServerPublicOriginResolver({ env, getActiveTunnel, readSettings: async () => ({ publicOrigin }) }),
+        getActiveTunnel,
+      });
+      await request(tunnelApp)
+        .post('/api/tracker/fake/session-status')
+        .send({ kind: 'started', sessionId: 's', identifier: 'ENG-12', sessionOrigin })
+        .expect(200);
+      return tracker.sessionStatus.post.mock.lastCall[0].sessionOrigin;
+    };
+
+    it.each([
+      ['a loopback client', 'http://127.0.0.1:3001', 'http://127.0.0.1:3001'],
+      ['a client without an origin', undefined, undefined],
+      ['a client on the Serve address', TS_ORIGIN, undefined],
+    ])('never hands the tracker a Serve address for %s', async (_label, sessionOrigin, expected) => {
+      expect(await postStarted({ mode: 'serve', sessionOrigin })).toBe(expected);
+      expect(await postStarted({ mode: 'serve', sessionOrigin, publicOrigin: TS_ORIGIN })).toBe(expected);
+      expect(await postStarted({ mode: 'serve', sessionOrigin, publicOrigin: 'https://settings.example.com' })).toBe('https://settings.example.com');
+      expect(await postStarted({ mode: 'serve', sessionOrigin, env: { OPENCHAMBER_PUBLIC_ORIGIN: 'https://env.example.com' } })).toBe('https://env.example.com');
+    });
+
+    it.each([['http://127.0.0.1:3001'], [undefined], [TS_ORIGIN]])('links to the Funnel address when the client sends %s', async (sessionOrigin) => {
+      expect(await postStarted({ mode: 'funnel', sessionOrigin })).toBe(TS_ORIGIN);
+    });
   });
 
   it('leaves non-string mapping paths for the provider to sanitize', async () => {

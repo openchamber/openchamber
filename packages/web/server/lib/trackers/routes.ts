@@ -3,6 +3,7 @@ import express from 'express';
 import { renderOauthCallbackPage, requestOrigin } from '../guests/routes.js';
 import { isPlainObject, isString } from '../shared/guards.js';
 import { TrackerRouteError } from './route-error.js';
+import { resolveEffectiveSessionOrigin, type ActiveTunnelReader, type PublicSessionOriginResolver } from './session-origin.js';
 import { hasErrorMessage } from '../guests/input-guards.js';
 
 import type { Application, Request, RequestHandler } from '../shared/http-contracts.js';
@@ -84,7 +85,10 @@ function readListOptions(req: Request, descriptor: TrackerDescriptor) {
   };
 }
 
-export function registerTrackerRoutes(app: Application, { registry }: { registry: TrackerRegistry }) {
+export function registerTrackerRoutes(
+  app: Application,
+  { registry, resolvePublicSessionOrigin, getActiveTunnel }: { registry: TrackerRegistry; resolvePublicSessionOrigin?: PublicSessionOriginResolver | undefined; getActiveTunnel?: ActiveTunnelReader | undefined },
+) {
   const parseJsonBody = express.json({ limit: JSON_LIMIT });
 
   function handle<Tracker extends RegisteredTrackerImplementation, Result>(action: string, run: (context: RouteContext<Tracker>) => Result, supports: (descriptor: TrackerDescriptor, tracker: RegisteredTrackerImplementation) => tracker is Tracker): TrackerHandler;
@@ -271,7 +275,7 @@ export function registerTrackerRoutes(app: Application, { registry }: { registry
   }, hasPreferences));
 
   const hasSessionStatus = (descriptor: TrackerDescriptor, tracker: RegisteredTrackerImplementation): tracker is SessionStatusTracker => descriptor.capabilities.sessionComments && Boolean(tracker.sessionStatus);
-  app.post('/api/tracker/:provider/session-status', parseJsonBody, handle('post session status', ({ req, tracker }) => {
+  app.post('/api/tracker/:provider/session-status', parseJsonBody, handle('post session status', async ({ req, tracker }) => {
     const body = readBody(req);
     const kind = readString(body.kind);
     const sessionId = readString(body.sessionId);
@@ -279,7 +283,10 @@ export function registerTrackerRoutes(app: Application, { registry }: { registry
     if (!sessionId) throw invalid('sessionId is required');
     const identifier = readString(body.identifier);
     if (identifier.length > 128) throw invalid('identifier is too long');
-    const sessionOrigin = readString(body.sessionOrigin);
+    const rawSessionOrigin = readString(body.sessionOrigin);
+    const sessionOrigin = kind === 'started'
+      ? await resolveEffectiveSessionOrigin(rawSessionOrigin, resolvePublicSessionOrigin, getActiveTunnel)
+      : rawSessionOrigin;
     const instance = readString(body.instance);
     if (instance.length > 2_048) throw invalid('instance is too long');
     const input: TrackerSessionStatusInput = { kind, sessionId };
