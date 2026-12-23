@@ -4,15 +4,16 @@ export const meta = {
   phases: ['Review', 'Fix', 'Second look', 'Apply', 'Commit'],
 };
 
-// args: { groups: number[][], decisions?: { [number]: string }, ready?: verdict[], editors?: number }
+// args: { models: { reviewer, editor, second }, groups: number[][], decisions?: { [number]: string }, ready?: verdict[], editors?: number }
+// second must differ from editor: it checks the editor's work.
 // ready holds verdicts from an earlier run whose question is settled in decisions: they go straight to Fix.
 // One with a repair ({ commit, base, subject, problem }) starts from its unpushed landing commit in its worktree.
 // editors caps the Fix and Apply agents at once (default 3).
 const REPO = 'openchamber/openchamber';
 const SKILL = '.agents/skills/triage-prs/SKILL.md';
-const REVIEWER = 'openai/gpt-6.2-sol';
-const EDITOR = 'claude-agent/opus';
-const SECOND = 'openai/gpt-6.1-sol';
+const { reviewer: REVIEWER, editor: EDITOR, second: SECOND } = args.models || {};
+if (!REVIEWER || !EDITOR || !SECOND) throw new Error('args.models needs reviewer, editor and second');
+if (SECOND === EDITOR) throw new Error('args.models.second must differ from editor');
 const STAGED = 'bash .agents/skills/triage-prs/scripts/staged-finish.sh';
 const decisions = args.decisions || {};
 const link = (n) => `https://github.com/${REPO}/pull/${n}`;
@@ -56,7 +57,7 @@ const decisionLines = (list) => list.filter((n) => decisions[n]).map((n) => `Mai
 const reviewPrompt = (list) => `Review these OpenChamber pull requests: ${list.map(link).join(', ')}.
 ${decisionLines(list)}
 
-Follow your pull request instructions and the pr-review skill. In ${SKILL} read "Skeptical scope pass" and "Standing decisions", and read .agents/skills/triage-issues/references/product-stances.md. All apply here.
+Follow your pull request instructions and the pr-review skill. In ${SKILL} read the "Scope" list of Phase 3 and "Standing decisions", and read .agents/skills/triage-issues/references/product-stances.md. All apply here.
 
 How the maintainer wants product matters judged: what users wish for is not law. An obvious UX improvement can be taken. Otherwise be picky: one person's wish or way of working must not become the flow for everyone. Neither reject everything nor wave everything through; weigh whether the change makes sense for most users and what it costs to keep.
 
@@ -74,7 +75,6 @@ Return one verdict per PR, none left out:
 - readyAction: English. For fixes, a finite list an implementer can execute: file, defect, intended behavior. For MERGE, one short thank-you sentence. For DECLINE, the close comment.
 - checks: name each failing check on the head with its cause from the log (caused by this PR, or broken regardless of it), or "green".
 - closes: issues the merge really closes. needsHands: Ukrainian, only a manual check that gates the merge, else "".
-Main itself was red on 18.12 (voice, provider, workflow and chat tests) and was fixed by 60765c4f76 and 2d8b3e4bf2, so a red run from that day can be stale; say so when its failures are the same ones.
 Read only: no comments, merges, checkouts, edits, pushes or local test runs.`;
 
 const workRules = (n) => `Rules:
