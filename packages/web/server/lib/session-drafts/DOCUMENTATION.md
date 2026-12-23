@@ -37,7 +37,11 @@ sidebar on the phone too and opens there with its attachments.
 - `PUT /api/session-drafts/:id`: creates or replaces a draft. An attachment
   carries `dataUrl` when its bytes are new, `path` for a server file, or only
   its id to keep what the draft already holds; anything else is dropped, and
-  files no longer listed are removed.
+  files no longer listed are removed. `attachmentNotes` adds or updates notes
+  about files too large to upload with the draft, and `removedAttachmentNotes`
+  lists the note ids the client removed. A save that names neither keeps the
+  stored notes, so a client without the file, or an older one, cannot clear
+  another window's note by editing the text.
 - `DELETE /api/session-drafts/:id`: removes the draft and its files.
 - `GET /api/session-drafts/:id/attachments/:attachmentId`: a stored
   attachment's bytes.

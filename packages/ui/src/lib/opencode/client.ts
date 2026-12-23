@@ -68,7 +68,7 @@ import { ascendingId } from "./ids"
 import { matchSkillMentions, type SkillAttachmentRef, type SkillMentions } from "./skill-mentions"
 import { runningShellFromWire, shellCancellationNote, type RunningShell, type ShellToStop } from "./background-shell"
 import { runningImageJobFromWire, type RunningImageJob } from "./background-image"
-import { writeTempFiles, type TempFileResult, type TempFileSource } from "./temp-files"
+import { uploadTempFiles, type TempFileResult, type TempFileSource, type TempFileOptions } from "./temp-files"
 import { subagentCancellationNote } from "./subagent-run"
 import { toJsonRecord } from "./json"
 import { projectProviderCatalog, type ProviderCatalog } from "./provider-catalog"
@@ -1868,17 +1868,16 @@ class OpencodeService {
   async writeOpenCodeTempFiles(
     directory: string | null | undefined,
     files: readonly TempFileSource[],
-    options?: { isCurrentRuntime?: () => boolean },
+    options?: TempFileOptions,
   ): Promise<TempFileResult[]> {
-    const assertCurrent = () => {
-      if (options?.isCurrentRuntime && !options.isCurrentRuntime()) throw new Error("The file was not saved because the runtime changed.")
-    }
-    assertCurrent()
-    const client = this.clientFor(directory)
-    const info = await call("server.info", () => client.server.info())
-    return writeTempFiles(info.paths.tmp, files, assertCurrent, async (path, payload) => (
-      (await call("file.write", () => client.experimental.file.write({ path, payload }))).data.path
-    ))
+    const scope = directory === null ? null : this.resolveDirectory(directory)
+    const client = this.clientFor(scope)
+    return uploadTempFiles(files, options, {
+      directory: scope, root: toOpencodeClientRoot(this.baseUrl),
+      tempDirectory: async () => (await call("server.info", () => client.server.info({ signal: options?.signal }))).paths.tmp,
+      writeBytes: async (path, payload) => (await call("file.write", () => client.experimental.file.write({ path, payload }, { signal: options?.signal }))).data.path,
+      uploadError: (status) => new OpencodeApiError("file.write", "Upload failed", { status }),
+    })
   }
 
 

@@ -29,6 +29,11 @@ preferences are inputs to these owners.
 - `useComposerSending` creates and publishes both outgoing handler refs. Queue
   and submission mechanics receive those refs, and external submit requests
   follow draft restoration. Dictation handles only recorded transcripts.
+- `saveAttachmentsHeldForSend` owns one abort controller per uploading draft.
+  `AttachmentUploadStrip` listens only to that draft. It shows the total size
+  until the transport reports bytes sent. Cancel and changing servers abort
+  the write. A failed write leaves the draft intact, and a 413 points to the
+  upload limits on the server and reverse proxy.
 - A send or queue that resumes through a handler ref after a wait (files still
   being read, held files being saved, a space starting, open permissions or
   forms being dismissed before a send turns into a queue) passes the draft key

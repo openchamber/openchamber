@@ -3,7 +3,8 @@ import { Icon } from '@/components/icon/Icon';
 import { formatFileSize } from '@/lib/fileSize';
 import { useI18n } from '@/lib/i18n';
 import { getRuntimeKey } from '@/lib/runtime-switch';
-import { useSessionDraftsStore, type SessionDraftAttachmentNote } from '@/stores/useSessionDraftsStore';
+import { attachmentIdOf, isSessionDraftNoteHeldHere, useSessionDraftsStore, type SessionDraftAttachmentNote } from '@/stores/useSessionDraftsStore';
+import { useInputStore } from '@/sync/input-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 
 const NO_NOTES: readonly SessionDraftAttachmentNote[] = [];
@@ -23,10 +24,13 @@ export const DraftAttachmentNotes: React.FC = React.memo(() => {
       ? state.drafts.find((draft) => draft.id === draftId)?.attachmentNotes ?? NO_NOTES
       : NO_NOTES
   ));
-  if (notes.length === 0) return null;
+  const attachedFiles = useInputStore((state) => state.attachedFiles);
+  const missing = notes.filter((note) => !(draftId && isSessionDraftNoteHeldHere(draftId, note.id))
+    && !attachedFiles.some((file) => attachmentIdOf(file) === note.id || (file.filename === note.filename && file.size === note.size)));
+  if (missing.length === 0) return null;
   return (
     <div className="border-b border-edge">
-      {notes.map((note) => {
+      {missing.map((note) => {
         const size = formatFileSize(note.size);
         return (
           <div key={note.id} className="flex min-h-8 items-start gap-2 py-1.5 ps-3 pe-3">

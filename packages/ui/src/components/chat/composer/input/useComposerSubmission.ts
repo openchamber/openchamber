@@ -42,6 +42,7 @@ import { loadMagicPrompts } from '@/lib/magicPrompts';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { createChatDraftIdentity, getChatDraftIdentityKey, type ChatDraftIdentity } from '@/lib/chatDraftPersistence';
 import { useBtwStore } from '@/stores/useBtwStore';
+import { useConfigStore } from '@/stores/useConfigStore';
 import { buildBtwSyntheticTexts, btwPendingComposerKey, preparePendingBtwSend, startBtwSession } from '@/lib/btw';
 import { parseAgentMentions } from '@/lib/messages/agentMentions';
 import { toast } from '@/components/ui';
@@ -97,7 +98,7 @@ type Dependencies = {
     parallelRun: Pick<ReturnType<typeof useComposerParallelRun>, 'parallel'>;
     sessionLifecycle: Pick<ReturnType<typeof useComposerSessionLifecycle>, 'sessionPhase' | 'autoReviewRunning'>;
     queueState: Pick<ReturnType<typeof useComposerQueueState>, 'messageQueueTarget' | 'takeForSend'>;
-    selection: Pick<ReturnType<typeof useComposerSelection>, 'effectiveBtwSelection' | 'currentProviderId' | 'currentModelId' | 'currentAgentName' | 'currentVariant' | 'mailboxTarget'>;
+    selection: Pick<ReturnType<typeof useComposerSelection>, 'effectiveBtwSelection' | 'currentProviderId' | 'currentModelId' | 'currentAgentName' | 'currentVariant' | 'mailboxTarget' | 'currentModelMetadata'>;
     language: Pick<ReturnType<typeof useComposerLanguage>, 'readSessionMentionsBeforeSend' | 'guestCommands' | 'availableSkills' | 'linkedReferences' | 'referenceLinksIn' | 'sessionMentionsIn' | 'setOpenSharedPageKey'>;
     preferences: Pick<ReturnType<typeof useComposerPreferences>, 'isMobile'>;
     expansion: Pick<ReturnType<typeof useComposerExpansion>, 'setExpandedInput'>;
@@ -199,6 +200,8 @@ export function useComposerSubmission({
         if (attachmentsWerePending) {
             return submitComposerRef.current(resumed, endPreparation);
         }
+        if (isBtwActive && currentSessionId && (btwPanel.creating || useBtwStore.getState().byParent[currentSessionId]?.pendingSend)) return;
+        if (pendingFirstSend) return;
         if (!options?.queuedOnly) {
             const message = options?.presetText ?? getCurrentInputSnapshot().message;
             const blocked = blockedSharedPage(message, linkedReferences);
@@ -207,21 +210,18 @@ export function useComposerSubmission({
                 toast.error(t('chat.sharedPage.chip.blocked'));
                 return;
             }
+            if (parallel.isActive) {
+                if (parallel.runCount >= 2) await parallel.launch();
+                return;
+            }
             const sent = attachmentsToSend(message);
             const draftDirectory = newSessionDraft.target === 'chat' ? null : newSessionDraft.bootstrapPendingDirectory ?? newSessionDraft.directoryOverride;
             const sessionDirectory = isBtwActive ? btwDirectory ?? currentSessionDirectoryForSync : messageQueueTarget?.directory ?? currentSessionDirectoryForSync;
             const fileDirectory = (newSessionDraftOpen ? draftDirectory : sessionDirectory) ?? currentDirectory;
-            const held = await saveAttachmentsHeldForSend(chatDraftIdentity, fileDirectory ?? undefined, sent, t);
+            const model = isBtwActive && shownModel ? useConfigStore.getState().getModelMetadata(shownModel.providerId, shownModel.modelId) : selection.currentModelMetadata;
+            const held = await saveAttachmentsHeldForSend(chatDraftIdentity, fileDirectory ?? undefined, sent, t, model?.modalities?.input);
             if (held === 'stopped') return;
-            if (held === 'saved') {
-                return submitComposerRef.current(resumed, endPreparation);
-            }
-        }
-        if (isBtwActive && currentSessionId && (btwPanel.creating || useBtwStore.getState().byParent[currentSessionId]?.pendingSend)) return;
-        if (pendingFirstSend) return;
-        if (parallel.isActive && !options?.queuedOnly) {
-            if (parallel.runCount >= 2) void parallel.launch();
-            return;
+            if (held === 'saved') return submitComposerRef.current(resumed, endPreparation);
         }
         const submitRuntimeKey = getRuntimeKey();
         const isSubmitRuntime = captureRuntimeInstance();

@@ -13,7 +13,7 @@ import {
 } from '@/stores/useInputHistoryStore';
 import type { AttachedFile } from '@/stores/types/sessionTypes';
 import type { TranscriptPrompt } from '@/sync/user-message-history';
-import { toServerFileUrl } from './composer/attachments/filePaths';
+import { vscodeFileAttachment } from '@/sync/input-store';
 
 type HistoryQueuedMessage = {
   content: string;
@@ -97,17 +97,7 @@ function materializeHistoryAttachment(attachment: InputHistoryAttachment): Attac
   }
 
   if (attachment.source === 'vscode-file') {
-    return {
-      id: `history-${attachment.key}`,
-      file: new File([], attachment.filename, { type: attachment.mimeType }),
-      dataUrl: toServerFileUrl(attachment.reference),
-      mimeType: attachment.mimeType,
-      filename: attachment.filename,
-      size: attachment.size,
-      source: 'vscode',
-      vscodePath: attachment.reference,
-      vscodeSource: 'file',
-    };
+    return vscodeFileAttachment(`history-${attachment.key}`, attachment.reference, attachment.filename, attachment.size);
   }
 
   return null;

@@ -1,3 +1,5 @@
+import { TunnelFrameType } from './protocol';
+import { chunkPayload, encodeTunnelFrame } from './tunnel-codec';
 import type {
   TunnelHttpResponsePayload,
   TunnelStreamAbortPayload,
@@ -39,7 +41,37 @@ interface NormalizedTunnelRequest {
   headers: Record<string, string>;
   body: AsyncIterable<Uint8Array> | null;
   signal?: AbortSignal;
+  onUploadProgress?: (loaded: number) => void;
 }
+
+interface UploadChannel {
+  send(frame: Uint8Array): void;
+  waitForUploadCapacity(stopped: () => boolean): Promise<void>;
+}
+
+const EMPTY_PAYLOAD = new Uint8Array(0);
+
+export const sendTunnelRequestBody = async (
+  request: NormalizedTunnelRequest, streamId: number, channel: UploadChannel, stopped: () => boolean,
+): Promise<void> => {
+  let uploaded = 0;
+  if (request.body) {
+    for await (const chunk of request.body) {
+      if (stopped()) return;
+      if (!chunk.byteLength) continue;
+      for (const piece of chunkPayload(chunk)) {
+        await channel.waitForUploadCapacity(stopped);
+        if (stopped()) return;
+        channel.send(encodeTunnelFrame(TunnelFrameType.HttpBody, streamId, piece));
+        uploaded += piece.byteLength;
+        request.onUploadProgress?.(uploaded);
+      }
+    }
+    if (stopped()) return;
+    if (!uploaded) channel.send(encodeTunnelFrame(TunnelFrameType.HttpBody, streamId, EMPTY_PAYLOAD));
+  }
+  if (!stopped()) channel.send(encodeTunnelFrame(TunnelFrameType.StreamEnd, streamId, EMPTY_PAYLOAD));
+};
 
 const singleChunk = (bytes: Uint8Array): AsyncIterable<Uint8Array> => ({
   async *[Symbol.asyncIterator]() {
@@ -50,13 +82,18 @@ const singleChunk = (bytes: Uint8Array): AsyncIterable<Uint8Array> => ({
 const streamChunks = (stream: ReadableStream<Uint8Array>): AsyncIterable<Uint8Array> => ({
   async *[Symbol.asyncIterator]() {
     const reader = stream.getReader();
+    let complete = false;
     try {
       for (;;) {
         const { done, value } = await reader.read();
-        if (done) return;
+        if (done) {
+          complete = true;
+          return;
+        }
         if (value) yield value;
       }
     } finally {
+      if (!complete) void reader.cancel().catch(() => undefined);
       reader.releaseLock();
     }
   },
@@ -73,6 +110,7 @@ const resolveBody = async (
 ): Promise<{ body: AsyncIterable<Uint8Array> | null; contentType?: string }> => {
   if (body === null || body === undefined) return { body: null };
   if (body instanceof ReadableStream) return { body: streamChunks(body) };
+  if (body instanceof Blob) return { body: streamChunks(body.stream()), contentType: body.type || undefined };
   if (typeof body === 'string') return { body: singleChunk(new TextEncoder().encode(body)) };
   if (body instanceof ArrayBuffer) return { body: singleChunk(new Uint8Array(body.slice(0))) };
   if (ArrayBuffer.isView(body)) return { body: singleChunk(copyBytes(body)) };
@@ -82,9 +120,11 @@ const resolveBody = async (
   return { body: singleChunk(bytes), contentType };
 };
 
+export type TunnelRequestInit = RequestInit & { onUploadProgress?: (loaded: number, total: number) => void };
+
 export const normalizeTunnelRequest = async (
   input: string | URL | Request,
-  init?: RequestInit,
+  init?: TunnelRequestInit,
 ): Promise<NormalizedTunnelRequest> => {
   let urlValue: string;
   const headers = new Headers();
@@ -111,6 +151,8 @@ export const normalizeTunnelRequest = async (
 
   const url = ABSOLUTE_URL_PATTERN.test(urlValue) ? new URL(urlValue) : new URL(urlValue, TUNNEL_PARSE_BASE);
   const { body, contentType } = await resolveBody(bodySource);
+  const total = bodySource instanceof Blob ? bodySource.size : undefined;
+  const progress = init?.onUploadProgress;
   if (contentType && !headers.has('content-type')) headers.set('content-type', contentType);
 
   const headerRecord: Record<string, string> = {};
@@ -125,5 +167,6 @@ export const normalizeTunnelRequest = async (
     headers: headerRecord,
     body,
     signal,
+    onUploadProgress: total !== undefined && progress ? (loaded) => progress(loaded, total) : undefined,
   };
 };

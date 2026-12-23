@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { opencodeClient } from "@/lib/opencode/client"
+import { readTempFileSource } from "@/lib/opencode/temp-files"
 import { useConfigStore } from "@/stores/useConfigStore"
 import { useUIStore } from "@/stores/useUIStore"
 import type { AttachedFile } from "@/stores/types/sessionTypes"
@@ -48,9 +49,8 @@ describe("attachments sent to a model without their input type", () => {
     expect(write).toHaveBeenCalledTimes(1)
     expect(write.mock.calls[0]?.[0]).toBe("/repo")
     expect(write.mock.calls[0]?.[1][0]?.filename).toBe("manual.pdf")
-    const source = write.mock.calls[0]?.[1][0]?.bytes
-    const bytes = source instanceof Uint8Array ? source : await source?.()
-    expect(new TextDecoder().decode(bytes)).toBe("%PDF-1.4")
+    const bytes = await readTempFileSource(write.mock.calls[0][1][0].bytes)
+    expect(bytes instanceof Blob ? await bytes.text() : new TextDecoder().decode(bytes)).toBe("%PDF-1.4")
     expect(converted.filename).toBe("manual.pdf")
     expect(converted.mime).toBe("text/plain")
     expect(noteText(converted.url)).toContain("[manual.pdf](/tmp/opencode/openchamber/test/manual.pdf)")
@@ -307,6 +307,21 @@ describe("attachments sent to a model without their input type", () => {
     const again = await filesForModel(model, first, "/repo", current)
     expect(again).toEqual(first)
     expect(write).toHaveBeenCalledTimes(1)
+  })
+
+  test("a parallel text model reuses the copy sent alongside a video to a capable model", async () => {
+    withInputs(["text", "video"])
+    const write = mockWrite()
+    const video = { ...text, mime: "video/mp4", url: `data:video/mp4;base64,${btoa("clip")}`, filename: "clip.mp4" }
+    const [media, note] = await filesForModel(model, [video], "/repo", current)
+    withInputs(["text"])
+    const shared = [media, { ...note, filename: "/tmp/opencode/openchamber/test/clip.mp4" }]
+    const sent = await filesForModel(model, shared, "/repo", current)
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(sent).toHaveLength(1)
+    expect(sent[0].mime).toBe("text/plain")
+    expect(noteText(sent[0].url)).toContain("/tmp/opencode/openchamber/test/clip.mp4")
+    expect(noteText(sent[0].url)).not.toContain("The same file is attached")
   })
 
   test("audio whose copy cannot be saved stops the send and names the file, so the draft stays", async () => {

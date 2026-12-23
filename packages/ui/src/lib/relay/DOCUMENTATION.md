@@ -27,6 +27,7 @@ This folder is the client half of the OpenChamber private relay. The host half, 
 - Client-initiated streams use odd ids from 1; even ids are reserved.
 - Encrypt and send are serialized so IV counters reach the wire in encryption order; decrypt is serialized so the counter check sees wire order. One `encrypt()` call is one encrypted message and one counter tick, whether it carries a batch or a lone frame.
 - A request with any body source sets `hasBody`, and a body source that yields no bytes still sends one empty body frame so the host can tell it from body frames lost in transit.
+- Blob and File requests read the browser stream one chunk at a time. Before each body frame, the producer waits for pending encryption and for the socket queue to drain to 512 KiB or less. Other streams can still send control frames. Progress counts body bytes handed to the channel. Only the HTTP response confirms the write.
 - Once a request head has been written to the channel, a lost stream is an ambiguous transport failure: the response was lost, not the request. Transports tag that state and callers read the tag; message text is never matched.
 - Delivery acknowledgements count cumulative raw frame bytes on nonzero streams, including frames of cancelled streams, and are sent after decoding.
 - Only received frames prove peer liveness. Outbound retries never suppress the probe, and the pong deadline runs independently of the ping cadence.

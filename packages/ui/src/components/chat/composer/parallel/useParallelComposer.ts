@@ -4,6 +4,7 @@ import { useI18n } from '@/lib/i18n';
 import { isAutoModel } from '@/lib/routing/autoModel';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useInputStore } from '@/sync/input-store';
+import { saveAttachmentsHeldForSend } from '../input/saveAttachmentsHeldForSend';
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { attachmentWireName, attachmentsCitedIn } from '@/lib/attachmentIdentity';
 import { useMultiRunStore } from '@/stores/useMultiRunStore';
@@ -211,9 +212,11 @@ export function useParallelComposer(input: {
     setIsLaunching(true);
     const draftKey = useInputStore.getState().attachmentDraftKey;
     const isLaunchRuntime = captureRuntimeInstance();
-    const unsaved = await useInputStore.getState().saveAttachmentsHeldForSend(null, projectPath, new Set(cited.map((file) => file.id)));
-    if (unsaved.length > 0 || !isLaunchRuntime() || useInputStore.getState().attachmentDraftKey !== draftKey) {
-      if (unsaved.length > 0) toast.error(t('chat.chatInput.toast.imageCopySaveFailed', { files: unsaved.join(', ') }));
+    const { getModelMetadata } = useConfigStore.getState();
+    const inputs = variants.flatMap(({ models }) => models.flatMap(({ providerID, modelID }) =>
+      getModelMetadata(providerID, modelID)?.modalities?.input ?? []));
+    const held = await saveAttachmentsHeldForSend(null, projectPath, cited, t, inputs);
+    if (held === 'stopped' || !isLaunchRuntime() || useInputStore.getState().attachmentDraftKey !== draftKey) {
       setIsLaunching(false);
       return;
     }

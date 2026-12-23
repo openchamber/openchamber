@@ -114,14 +114,17 @@ const savedPath = async (
   return result && "path" in result ? result.path : null
 }
 
+const supportedInputs = (model: { providerID: string; modelID: string }) => {
+  const input = useConfigStore.getState().getModelMetadata(model.providerID, model.modelID)?.modalities?.input
+  return input ? new Set(input.map((modality) => modality.toLowerCase())) : null
+}
+
 const partsForModel = async <T extends FilePart>(
-  model: { providerID: string; modelID: string },
+  supported: Set<string> | null,
   files: T[],
   directory: string | null | undefined,
   isCurrentRuntime: () => boolean,
 ): Promise<Array<{ parts: T[]; copy?: SavedCopy }>> => {
-  const input = useConfigStore.getState().getModelMetadata(model.providerID, model.modelID)?.modalities?.input
-  const supported = input ? new Set(input.map((modality) => modality.toLowerCase())) : null
   const saveAllAttachmentsAsFiles = useUIStore.getState().attachmentSaveMode === "all"
   const noted = new Set(files.filter((file) => isPathNoteDataUrl(file.url)).map((file) => attachmentBasename(file.filename)))
   const deliveries = files.map((file) => {
@@ -153,7 +156,23 @@ export const filesForModel = async <T extends FilePart>(
   directory: string | null | undefined,
   isCurrentRuntime: () => boolean,
 ): Promise<T[]> => {
-  const converted = await partsForModel(model, files, directory, isCurrentRuntime)
+  const supported = supportedInputs(model)
+  const selected: T[] = []
+  for (let index = 0; index < files.length; index++) {
+    const file = files[index]
+    const copy = files[index + 1]
+    const modality = getAttachmentInputModality(file.mime)
+    if ((modality === "video" || modality === "audio") && !supported?.has(modality) && copy && isPathNoteDataUrl(copy.url)) {
+      const name = attachmentBasename(file.filename)
+      if (copy.url === noteDataUrl(savedFileNoteText(name, copy.filename, SAVED_COPY_DETAIL))) {
+        selected.push({ ...copy, url: noteDataUrl(savedFileNoteText(name, copy.filename, UNREADABLE_DETAIL)) })
+        index++
+        continue
+      }
+    }
+    selected.push(file)
+  }
+  const converted = await partsForModel(supported, selected, directory, isCurrentRuntime)
   return converted.flatMap(({ parts }) => parts)
 }
 
@@ -164,7 +183,7 @@ export const attachedFilesForModel = async (
   isCurrentRuntime: () => boolean,
 ): Promise<AttachedFile[]> => {
   const parts = files.map((file) => ({ mime: file.mimeType, url: file.dataUrl, filename: attachmentWireName(file) }))
-  const converted = await partsForModel(model, parts, directory, isCurrentRuntime)
+  const converted = await partsForModel(supportedInputs(model), parts, directory, isCurrentRuntime)
   return files.flatMap((file, index): AttachedFile[] => {
     const { parts: [sent], copy } = converted[index]
     if (sent !== parts[index]) {

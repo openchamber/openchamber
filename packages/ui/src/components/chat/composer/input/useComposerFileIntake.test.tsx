@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 
 import { toast } from '@/components/ui';
 import { opencodeClient } from '@/lib/opencode/client';
+import { readTempFileSource } from '@/lib/opencode/temp-files';
 import { useInputStore, type AddAttachedFileOptions } from '@/sync/input-store';
 import { useUIStore } from '@/stores/useUIStore';
 import { attachmentsCitedIn } from '@/lib/attachmentIdentity';
@@ -118,7 +119,10 @@ describe('useComposerFileIntake with office documents', () => {
             spyOn(toast, 'error').mockImplementation((message) => { errorToasts.push([message]); return 'error'; }),
             spyOn(opencodeClient, 'writeOpenCodeTempFiles').mockImplementation(async (directory, files, options) => {
                 const read = [];
-                for (const { filename, bytes } of files) read.push({ filename, bytes: Array.from(bytes instanceof Uint8Array ? bytes : await bytes()) });
+                for (const { filename, bytes } of files) {
+                    const payload = await readTempFileSource(bytes);
+                    read.push({ filename, bytes: Array.from(payload instanceof Blob ? new Uint8Array(await payload.arrayBuffer()) : payload) });
+                }
                 writes.push({ directory, current: options?.isCurrentRuntime?.(), files: read });
                 return writeResult(files);
             }),

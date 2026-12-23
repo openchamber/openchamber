@@ -3,7 +3,7 @@ import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { installHookTestDom } from '@/components/session/sidebar/test-utils/testDom';
-import { clearChatDraft, readChatDraft, writeChatDraft, type ChatDraftIdentity } from '@/lib/chatDraftPersistence';
+import { clearChatDraft, readChatDraft, workDraftComposerKey, writeChatDraft, type ChatDraftIdentity } from '@/lib/chatDraftPersistence';
 import { getDeferredSafeStorage } from '@/stores/utils/safeStorage';
 import { useInputStore } from '@/sync/input-store';
 import { useComposerDraft } from '../useComposerDraft';
@@ -177,6 +177,29 @@ describe('fork composer restoration', () => {
 });
 
 describe('attachment draft ownership', () => {
+    test('reopening a project draft merges its local upload with the server attachments', async () => {
+        const target = { ...source, sessionId: workDraftComposerKey('recording') };
+        const composer = renderComposer();
+        const input = useInputStore.getState();
+        const recording = new File([new Uint8Array(10 * 1024 * 1024 + 1)], 'clip.mp4', { type: 'video/mp4' });
+        try {
+            composer.render(target);
+            await input.addAttachedFile(recording, target);
+            input.addRestoredAttachment({ ...replayFile, filename: 'stale.txt' });
+            composer.render(source);
+            act(() => {
+                useInputStore.setState({ pendingComposerRestore: { target, text: 'Review [clip.mp4]', files: [replayFile] } });
+            });
+            composer.render(target);
+            const files = input.getAttachedFiles(target);
+            expect(files.map((file) => file.filename).sort()).toEqual(['clip.mp4', 'replay.txt']);
+            expect(files.find((file) => file.saveOnSend)?.file).toBe(recording);
+            expect(composer.result.text).toBe('Review [clip.mp4] [replay.txt]');
+        } finally {
+            composer.teardown();
+        }
+    });
+
     {
         test('keeps images and files with their draft', () => {
             const composer = renderComposer();
