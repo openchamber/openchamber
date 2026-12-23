@@ -167,7 +167,7 @@ export function Header(props: HeaderProps = {}) {
   const showMeta = () => !props.isChatContext && !props.workStatus?.visible
     && Boolean(project() || props.branch || props.hasLocationMark || (!draft() && props.worktreeBadge));
   const titlebar = (): NonNullable<HeaderProps["titlebar"]> =>
-    props.titlebar ?? { height: 48, startInset: direction() === "rtl" ? 10 : 12, headerEnd: direction() === "rtl" ? 12 : 10, controlsAtEnd: null, drag: false };
+    props.titlebar ?? { height: 40, startInset: direction() === "rtl" ? 10 : 12, headerEnd: direction() === "rtl" ? 12 : 10, controlsAtEnd: null, drag: false };
   const workActive = () => Boolean((props.workStatus?.enabled && props.workStatus.fits) || props.workStatus?.overlayOpen);
   const workHint = () => {
     const work = props.workStatus;

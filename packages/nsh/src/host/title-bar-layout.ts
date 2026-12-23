@@ -29,6 +29,7 @@ export function macosMajorOf(version: string): number {
 }
 
 const headerHeight = (chrome: TitleBarChrome, macosMajor: number) => {
+  if (chrome === "none") return 40;
   if (chrome !== "mac") return 48;
   return macosMajor <= 15 ? 56 : 44;
 };

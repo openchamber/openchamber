@@ -89,7 +89,7 @@ A tracker item can start in its mapped project or an override. The worktree adap
 
 ## Title bar
 
-`src/host/title-bar.ts` owns the window's title bar: the window attributes `App.tsx` gives its `<Window>`, the insets and height the header, the sidebar top bar and the left controls read (`currentTitleBar`), and whether a press on them drags the window (`windowDragEnabled`, off while a dialog or a menu is open). `title-bar-layout.ts` beside it holds Header.tsx's and early-startup.mjs's numbers as a pure function. The shell passes them down; the units keep the browser's 48 pt row without them.
+`src/host/title-bar.ts` owns the window's title bar: the window attributes `App.tsx` gives its `<Window>`, the insets and height the header, the sidebar top bar and the left controls read (`currentTitleBar`), and whether a press on them drags the window (`windowDragEnabled`, off while a dialog or a menu is open). `title-bar-layout.ts` beside it holds Header.tsx's and early-startup.mjs's numbers as a pure function. The shell passes them down; the header unit keeps the browser's 40 pt row without them.
 
 - macOS hides the system bar and keeps the window buttons, at Electron's `trafficLightPosition`: the same point, the close button's top left corner from the window's. The bar's `height` is the header's, so the buttons' container reaches down to them.
 - Windows and Linux without a native frame use `WindowsWindowControls`. `AppShell` integrates the buttons in its header; the window's shared wrapper supplies a draggable bar with the same buttons on every other screen. The wrapper also supplies `WindowResizeEdges` on Linux. Windows resizes a frameless window itself.

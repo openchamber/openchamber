@@ -23,6 +23,10 @@ describe("title bar layout", () => {
     expect([macosMajorOf("27.2.0"), macosMajorOf("10.15.7")]).toEqual([27, 15]);
   });
 
+  test("the browser's header is shorter than one that holds window buttons", () => {
+    expect(titleBarLayout({ ...mac, chrome: "none", lightsShown: false })).toMatchObject({ height: 40, startInset: 12, headerEnd: 10 });
+  });
+
   test("the app's own window buttons take the header's end only on the side the user picked", () => {
     expect(titleBarLayout(frameless)).toMatchObject({ height: 48, startInset: 12, headerEnd: 0, controlsAtEnd: "right" });
     expect(titleBarLayout({ ...frameless, controlsSide: "left" })).toMatchObject({ headerEnd: 10, controlsAtEnd: null });
