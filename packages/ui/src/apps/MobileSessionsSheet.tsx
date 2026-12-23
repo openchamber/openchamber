@@ -1,4 +1,5 @@
 import React from 'react';
+import { MobileInstanceButton } from './MobileInstanceButton';
 import { setSidebarSectionHidden, useSidebarSectionsUiStore } from '@/components/session/sidebar/sections/sectionActions';
 import { createPortal } from 'react-dom';
 import { isIMECompositionEvent } from '@/lib/ime';
@@ -534,18 +535,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
           >
             <div className="flex min-w-0 items-center">
               {footer.instanceLabel && footer.onOpenInstances ? (
-                <Button
-                  type="button"
-                  variant="info"
-                  size="lg"
-                  className="min-w-0 shrink justify-start"
-                  onClick={footer.onOpenInstances}
-                  aria-label={t('mobile.menu.instances')}
-                  style={{ touchAction: 'manipulation' }}
-                >
-                  <Icon name="machine" className="size-[18px]" />
-                  <span className="block min-w-0 truncate">{footer.instanceLabel}</span>
-                </Button>
+                <MobileInstanceButton label={footer.instanceLabel} onClick={footer.onOpenInstances} />
               ) : null}
             </div>
             <div className="flex shrink-0 items-center gap-1">

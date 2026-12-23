@@ -57,6 +57,7 @@ import { subscribeRuntimeEndpointChanged, switchRuntimeEndpoint } from '@/lib/ru
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { useHostSwitcherRechecks } from '@/hooks/useHostSwitcherRechecks';
 import { MachineUpdateAction } from '@/components/sections/machines/MachineUpdateAction';
+import { DesktopHostLabel } from './DesktopHostLabel';
 import {
   desktopSshConnect,
   desktopSshDisconnect,
@@ -77,6 +78,7 @@ import { useHostMachines } from './useHostMachines';
 import { finishSshWindowConnect, finishWindowOpen, hasPendingSshWindowConnect, isWindowOpenPending, startWindowOpen, usePendingWindowOpens } from './desktopWindowOpens';
 
 type HostStatus = DesktopHostStatus;
+
 
 type HostDisplayStatus = HostProbeResult['status'] | 'checking' | null;
 
@@ -839,9 +841,7 @@ export function DesktopHostSwitcherDialog({
                       <span title={statusLabel} className={cn('size-2 rounded-full shrink-0', embedded && 'size-[7px]', statusDotClass(statusKind))} />
                       <div className="flex-1 min-w-0 space-y-0.5">
                         <div className="flex min-w-0 items-center gap-1.5">
-                          <span dir="auto" title={displayLabel} className="typography-ui-label font-medium truncate text-inherit">
-                            {displayLabel}
-                          </span>
+                          <DesktopHostLabel active={isActive} label={displayLabel} runtimeKey={runtimeKeyForDesktopHost(host)} icon={hostMachine?.icon} />
                           {isActive && embedded && <Icon name="check" className="size-3.5 shrink-0" />}
                           {isActive && !embedded && (
                             <span className="typography-micro flex-shrink-0 text-muted-foreground bg-muted px-1 rounded leading-none pb-px border border-edge">

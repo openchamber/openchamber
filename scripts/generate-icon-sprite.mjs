@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url"
 import { glyphInner } from "./brand/geometry.mjs"
 import { leadBotGlyphs } from "./icons/lead-bots.mjs"
 import { openInAppGlyphs } from "./icons/open-in-apps.mjs"
+import { machineGlyphs } from "./icons/machines.mjs"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(__dirname, "..")
@@ -23,6 +24,7 @@ const outPath = resolve(repoRoot, "packages/ui/src/components/icon/sprite.ts")
 
 const customIconData = new Map([
   ...openInAppGlyphs,
+  ...machineGlyphs,
   ...leadBotGlyphs,
   ["machine", `<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 12h18M7 8h2M7 16h2"/></g>`],
   ["git-graph", `<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2v3m0 5v12M18 2v9m0 5v1c0 4-12 1-12 5"/><circle cx="6" cy="7.5" r="2.5"/><circle cx="18" cy="13.5" r="2.5"/></g>`],

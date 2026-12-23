@@ -1,4 +1,5 @@
 import { createSlotReservations } from './slots.js';
+import type { MachineIcon } from './machine-icon.js';
 import type { SlotReservations } from './slots.js';
 import type { SatelliteStatus } from './satellite.js';
 
@@ -24,6 +25,7 @@ export interface NodeSlots {
 }
 
 export interface NodeStatus {
+  icon?: MachineIcon | undefined;
   v: 1;
   serverId: string;
   name: string;
@@ -46,6 +48,7 @@ export const defaultSlotCount = ({ cores, totalMemoryBytes }: { cores: number; t
 const BUSY_STATES = new Set(['busy', 'retry']);
 
 export interface NodeStatusDependencies {
+  readIcon?: () => Promise<MachineIcon | undefined>;
   readServerId: () => Promise<string | null>;
   readName: () => string;
   version: string;
@@ -99,6 +102,7 @@ export function createNodeStatusReader(dependencies: NodeStatusDependencies) {
     v: 1,
     serverId: (await dependencies.readServerId()) ?? '',
     name: dependencies.readName(),
+    ...(dependencies.readIcon && { icon: await dependencies.readIcon() }),
     version: dependencies.version,
     platform: dependencies.platform,
     capabilities: [...NODE_CAPABILITIES],

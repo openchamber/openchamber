@@ -1,3 +1,4 @@
+import { MachineIcon } from '@/components/icon/MachineIcon';
 import React from 'react';
 import { requestPinTo } from '@/components/session/sidebar/sections/sectionActions';
 import { ArrowsMerge } from '@/components/icons/ArrowsMerge';
@@ -80,7 +81,7 @@ export const MobileWorktreeRow: React.FC<{
     : activityState ? <CollapsedActivityIndicator state={activityState} /> : null;
   const underMachine = React.useContext(UnderMachineContext);
   const machineMark = machineLocation && !underMachine
-    ? <Icon name="machine" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.machineNamed', { machine: machineLocation.name })} />
+    ? <MachineIcon nodeId={machineLocation.nodeId} className="size-3.5 shrink-0 text-muted-foreground" aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.machineNamed', { machine: machineLocation.name })} />
     : null;
   const branchMark = space ? (
     <Icon name="instance" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.space')} />

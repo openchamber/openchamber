@@ -1,3 +1,4 @@
+import { MachineIcon } from '@/components/icon/MachineIcon';
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { useFittingLabels } from '@/hooks/useFittingLabels';
@@ -53,7 +54,7 @@ export function MobileDraftTargetTriggers(
                     className={TRIGGER_CLASS}
                     onClick={() => onOpenPicker('machine')}
                 >
-                    <Icon name="machine" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                    <MachineIcon nodeId={selectedMachineValue} className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                     <span dir="auto" data-fit-label="machine" className={labelClass('machine')}>{selectedMachineLabel}</span>
                     {selectedMachine?.unavailable ? (
                         <span className="size-1.5 shrink-0 rounded-full bg-[var(--status-warning)]" aria-hidden="true" />

@@ -7,6 +7,7 @@ import { getFilesViewShowGitignored, setFilesViewShowGitignored } from '@/lib/fi
 import { UI_FONT_WEIGHT_OPTIONS, isMonoFontOption, isUiFontOption, type MonoFontOption, type UiFontOption } from '@/lib/fontOptions';
 import { LOCALES, type Locale } from '@/lib/i18n/runtime';
 import { useI18nStore } from '@/lib/i18n/store';
+import { machineIcon, machineIconBinding } from '@/lib/locations/machine-icons';
 import { isInputHistoryLimit, isInputHistoryScope, type InputHistoryScope } from '@/lib/inputHistoryScope';
 import { selectionQuickRepliesFromApprovalText, selectionQuickRepliesSchema, type SelectionQuickReply } from '@/lib/selectionQuickReplies';
 import { LIVE_BROWSER_TABS_MAX, LIVE_BROWSER_TABS_MIN } from '@/lib/browser/liveTabs';
@@ -296,6 +297,7 @@ export const SETTINGS_REGISTRY = {
   autoDeleteEnabled: field({ scope: 'instance', parse: parseBoolean, ui: uiStore('autoDeleteEnabled', (v) => useUIStore.getState().setAutoDeleteEnabled(v)) }),
   autoDeleteAfterDays: field({ scope: 'instance', parse: parseIntegerInRange(1, 365), ui: uiStore('autoDeleteAfterDays', (v) => useUIStore.getState().setAutoDeleteAfterDays(v)) }),
   nodeAgentSlots: field({ scope: 'instance', parse: fromSchema(z.number().int().min(1).max(64)) }),
+  nodeIcon: field({ scope: 'instance', parse: fromSchema(machineIcon), ui: machineIconBinding }),
   autoIncludesLocal: field({ scope: 'instance', parse: parseBoolean }),
   nodeProjectsRoot: field({ scope: 'instance', parse: parseTrimmedStringUpTo(4096) }),
   machinePreviewDomain: field({ scope: 'instance', parse: parseTrimmedStringUpTo(512) }),

@@ -27,6 +27,8 @@ test('shows machine status and enrollment errors, and only requests SSH installa
   let additions = 0;
   let canLoadMachines = true;
   let autoIncludesLocal = false;
+  let nodeIcon = 'server';
+  let remoteIcon = 'server';
   let markSettingSaved = () => {};
   const settingSaved = { promise: new Promise<void>((resolve) => { markSettingSaved = resolve; }) };
   const sshRequests: unknown[] = [];
@@ -35,9 +37,14 @@ test('shows machine status and enrollment errors, and only requests SSH installa
     if (path === '/api/config/settings') {
       if (init?.method === 'PUT' && typeof init.body === 'string') {
         autoIncludesLocal = JSON.parse(init.body).autoIncludesLocal ?? autoIncludesLocal;
+        nodeIcon = JSON.parse(init.body).nodeIcon ?? nodeIcon;
         markSettingSaved();
       }
-      return Response.json({ autoIncludesLocal });
+      return Response.json({ autoIncludesLocal, nodeIcon });
+    }
+    if (path === '/api/openchamber/nodes/node-test' && init?.method === 'PATCH' && typeof init.body === 'string') {
+      remoteIcon = JSON.parse(init.body).icon;
+      return Response.json({ ok: true });
     }
     if (path === '/api/openchamber/node/status') return Response.json({ slots: { total: 4, busy: 1, free: 3 } });
     if (path === '/api/openchamber/nodes' && init?.method === 'POST') {
@@ -57,7 +64,7 @@ test('shows machine status and enrollment errors, and only requests SSH installa
     }
     if (path === '/api/openchamber/nodes') {
       return canLoadMachines
-        ? Response.json({ nodes: additions >= 3 ? [node, offlineNode] : [] })
+        ? Response.json({ nodes: additions >= 3 ? [{ ...node, icon: remoteIcon }, offlineNode] : [] })
         : Response.json({ error: 'Unexpected server failure', code: 'nodes_failed' }, { status: 500 });
     }
     return Response.json({}, { status: 404 });
@@ -172,6 +179,23 @@ test('shows machine status and enrollment errors, and only requests SSH installa
     expect(dialogStatus()?.querySelector('.text-muted-foreground')?.textContent).toBe('ssh: Permission denied');
 
     await click('Cancel');
+    const changeIcon = async (selector: string, name: string) => {
+      const trigger = host.querySelector<HTMLButtonElement>(selector);
+      if (!trigger) throw new Error(`Missing picker for ${name}`);
+      await act(async () => trigger.click());
+      expect(document.querySelectorAll('[role="dialog"] button[aria-pressed]')).toHaveLength(15);
+      const choice = document.querySelector<HTMLButtonElement>(`[role="dialog"] button[aria-label="${name}"]`);
+      if (!choice) throw new Error(`Missing icon: ${name}`);
+      await act(async () => choice.click());
+      const until = performance.now() + 2000;
+      while (trigger.disabled && performance.now() < until) {
+        await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)); });
+      }
+      expect(trigger.getAttribute('aria-label')).toBe(`Machine icon: ${name}`);
+    };
+    await changeIcon('[data-settings-item="machines.icon"]', 'Laptop');
+    await changeIcon('button[aria-label="Machine icon: Server"]', 'Globe');
+    expect([nodeIcon, remoteIcon]).toEqual(['laptop', 'globe']);
     const actions = host.querySelector<HTMLButtonElement>('button[aria-label="Actions for Lab"]');
     if (!actions) throw new Error('Missing machine actions');
     await act(async () => actions.click());

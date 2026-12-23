@@ -1,3 +1,4 @@
+import { machineGlyphs } from '@/lib/locations/machine-icons';
 import React from 'react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/lib/i18n';
@@ -329,7 +330,7 @@ export const WorkStatusPrimaryGroup: React.FC<Props> = ({ sessionId, directory, 
 
       {!touch && projectLabel ? <WorkStatusRow icon="folder" label={projectLabel} labelDir="auto" /> : null}
       {spaceName ? <WorkStatusRow icon="instance" label={spaceName} labelDir="auto" tooltip={t('sessions.sidebar.group.space')} /> : null}
-      {machineName ? <WorkStatusRow icon="machine" label={machineName} labelDir="auto" tooltip={t('sessions.sidebar.group.machine')} /> : null}
+      {machineName ? <WorkStatusRow icon={machineGlyphs[machineMark?.icon ?? 'server']} label={machineName} labelDir="auto" tooltip={t('sessions.sidebar.group.machine')} /> : null}
 
       {branch ? (
         <WorkStatusRow
