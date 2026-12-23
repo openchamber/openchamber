@@ -2843,6 +2843,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.messageBody.tts.stopSpeaking': '停止朗讀',
   'chat.messageBody.tts.readAloud': '朗讀',
   'chat.messageBody.tts.readAloudWithProvider': '朗讀（{provider} 語音）',
+  'chat.messageBody.tts.nothingToRead': '沒有可朗讀的內容。程式碼區塊和連結會被略過。',
   'planView.tts.readAloud': '朗讀計畫',
   'planView.tts.stopSpeaking': '停止朗讀',
   'filesView.tts.readAloud': '朗讀檔案',

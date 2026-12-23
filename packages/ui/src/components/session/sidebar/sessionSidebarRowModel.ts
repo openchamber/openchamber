@@ -16,6 +16,7 @@ import { normalizeFolderRoots, selectFolderIdsForProjection, selectFolderRootNod
 import { getAuthoritativeSessionFolderOwnerKey, getGroupFolderOwnerKey, getSessionFolderIdentityKey, getSessionFolderScopes, isArchivedFolderScope, resolveSessionFolderOwnerKey } from './sessions/sessionFolderIdentity';
 import type { SessionRowOrderEntry, SessionRowOrderWork } from './sessions/sessionRowOrder';
 import { computeSessionTreeGuides, type SessionTreeGuide } from './sessions/sessionTreeGeometry';
+import { sessionTreeLevelOf } from './sessions/sessionTreeLevel';
 import { EMPTY_MULTI_RUN_INDEX, type MultiRunIndex, type MultiRunSummary } from '@/lib/multirun/runs';
 import { isGroupWork, projectsSessionRows, worktreeFolderMemberId } from './works/sidebarWorks';
 import type { SessionDraft } from '@/stores/useSessionDraftsStore';
@@ -220,18 +221,6 @@ const HEADER_ESTIMATE = 32;
 const SECTION_HEADER_ESTIMATE = 34;
 const STATUS_ESTIMATE = 28;
 const DATE_HEADER_ESTIMATE = 24;
-
-const treeLevelOf = (row: SessionSidebarRow): number | null => {
-  switch (row.kind) {
-    case 'group-header': return row.depth;
-    case 'folder-header': return row.depth;
-    case 'draft':
-    case 'remote-session': return row.depth;
-    case 'session':
-    case 'run': return row.depth;
-    default: return null;
-  }
-};
 
 type FolderProjection = {
   folder: SessionFolder;
@@ -1115,7 +1104,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
   if ((!search || !args.searchIncomplete) && rows.length === pageRowCount) {
     push({ kind: 'empty', key: search ? 'sidebar:search-empty' : 'sidebar:empty', estimateSize: 72, emptyKind: search ? 'search' : 'sidebar' });
   }
-  const guides = computeSessionTreeGuides(rows.map(treeLevelOf));
+  const guides = computeSessionTreeGuides(rows.map(sessionTreeLevelOf));
   guides.forEach((treeGuides, index) => {
     const row = rows[index];
     if (treeGuides && row) rows[index] = Object.freeze({ ...row, treeGuides });

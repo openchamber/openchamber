@@ -746,3 +746,29 @@ test("picking relative reset times turns the row's clock time into a countdown",
     useConfigStore.setState({ currentProviderId: previousProvider });
   }
 });
+
+test('a long folded provider name can shrink so it truncates before the value', async () => {
+  const { root, container, close } = mountUsage();
+  const WorkStatusUsageSection = await loadUsageSection();
+  const previousQuota = useQuotaStore.getState();
+  const previousUI = useUIStore.getState();
+  const load = spyOn(useQuotaStore.getState(), 'ensureLoadedForRuntime').mockImplementation(async () => {});
+  try {
+    useUIStore.setState({ workStatusExpandedSections: { usage: true } });
+    useQuotaStore.setState({ savedDropdownProviderIds: ['ext-codebuddy-usage'] });
+    seedScope({
+      extensionProviders: [{ id: 'ext-codebuddy-usage', name: 'CodeBuddy Usage', icon: 'cup', guestId: 'codebuddy-usage', providers: [] }],
+      results: [usageAnswer('ext-codebuddy-usage', 'CodeBuddy Usage')],
+    });
+    await act(async () => root.render(await withWebRuntime(<WorkStatusUsageSection directory={null} />)));
+    const name = Array.from(container.querySelectorAll('span')).find((candidate) => candidate.textContent === 'CodeBuddy Usage');
+    expect(name).toBeDefined();
+    expect(name?.className).toContain('min-w-0');
+    expect(name?.className).not.toContain('shrink-0');
+  } finally {
+    await close();
+    load.mockRestore();
+    useUIStore.setState(previousUI);
+    useQuotaStore.setState(previousQuota);
+  }
+});

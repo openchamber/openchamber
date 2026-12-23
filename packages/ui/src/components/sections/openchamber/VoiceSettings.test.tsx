@@ -10,6 +10,7 @@ import { useI18nStore } from '@/lib/i18n/store';
 import { dict as ukDict } from '@/lib/i18n/messages/uk';
 import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import { buildSettingsSearchResults } from '@/lib/settings/search';
+import { gestureGatedAudio, held } from '@/hooks/gestureAudio.fixture';
 import { useVoiceTab, voiceTabForTarget } from './voiceSettingsTabs';
 
 type VoiceSettingsModule = typeof import('./VoiceSettings');
@@ -128,6 +129,40 @@ describe('VoiceSettings endpoint paths', () => {
     expect(downloads).toEqual([JSON.stringify({ acceptedLicense: 'OpenRAIL-M-2022-08-18' })]);
   });
 
+  test('plays a Local preview when synthesis finishes after the tap expires', async () => {
+    const wav = held();
+    const audio = gestureGatedAudio();
+    Object.defineProperty(windowInstance, 'AudioContext', { value: audio.AudioContext });
+    globalThis.fetch = async (input) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.endsWith('/api/voice/keys')) return Response.json({ openai: false, openaiCompatible: false, stt: false });
+      return url.endsWith('/api/dictation/tts/speak') ? wav.answer() : Response.json({});
+    };
+
+    useVoiceTab.getState().setTab('speech');
+    useConfigStore.setState({ voiceProvider: 'local', localTtsModelId: 'kokoro-v1_0' });
+    await act(async () => root.render(<I18nProvider><VoiceSettings /></I18nProvider>));
+    await act(async () => audio.tap(() => host.querySelector<HTMLButtonElement>('button[aria-label="Preview"]')?.click()));
+    await act(async () => wav.release(new Response(new Uint8Array([1]))));
+    expect(audio.played).toBe(1);
+  });
+
+  test('shows a Local preview failure in Assistant voice settings', async () => {
+    globalThis.fetch = async (input) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.endsWith('/api/voice/keys')) return Response.json({ openai: false, openaiCompatible: false, stt: false });
+      if (url.endsWith('/api/dictation/tts/speak')) {
+        return Response.json({ error: 'Kokoro model is unavailable' }, { status: 503 });
+      }
+      return Response.json({});
+    };
+    useVoiceTab.getState().setTab('speech');
+    useConfigStore.setState({ voiceProvider: 'local', localTtsModelId: 'kokoro-v1_0' });
+    await act(async () => root.render(<I18nProvider><VoiceSettings /></I18nProvider>));
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Preview"]')?.click());
+    expect(host.textContent).toContain('Kokoro model is unavailable');
+  });
+
   test('shows the saved speech endpoint path beside the custom server fields', async () => {
     useVoiceTab.getState().setTab('speech');
     useConfigStore.setState({
@@ -244,12 +279,6 @@ describe('VoiceSettings custom server voice list', () => {
   const listed = (voices: string[]) => () => Promise.resolve(Response.json({ voices }));
   const failed = (code: string, keyId?: string) => () => Promise.resolve(Response.json({ code, keyId }, { status: 502 }));
   const keySaved = (keyId: string) => () => Promise.resolve(Response.json({ openai: false, openaiCompatible: true, stt: false, openaiCompatibleKeyId: keyId }));
-  const held = () => {
-    let release = (_response: Response) => {};
-    const answer = new Promise<Response>((resolve) => { release = resolve; });
-    return { answer: () => answer, release: (response: Response) => release(response) };
-  };
-
   beforeEach(async () => {
     windowInstance = new Window();
     initialConfig = useConfigStore.getState();

@@ -25,6 +25,10 @@ const reportReadingFailed = (description: string) => {
     toast.error(formatMessage(useI18nStore.getState().dictionary, 'chat.messageBody.tts.readFailed'), { description });
 };
 
+const reportNothingToRead = (options?: PlayMessageTTSOptions) => {
+    if (options?.fromUserGesture) toast.info(formatMessage(useI18nStore.getState().dictionary, 'chat.messageBody.tts.nothingToRead'));
+};
+
 async function summarizeForSpeech(
     text: string,
     preferred: { providerID?: string; modelID?: string },
@@ -50,6 +54,7 @@ async function summarizeForSpeech(
 
 export interface PlayMessageTTSOptions {
     canStart?: () => boolean;
+    fromUserGesture?: boolean;
     summarize?: boolean;
 }
 
@@ -105,7 +110,7 @@ export function usePlayMessageTTS() {
     const { speak: speakSayTTS, stop: stopSayTTS, isAvailable: isSayTTSAvailable } = useSayTTS({
         enabled: shouldCheckSayAvailability,
     });
-    const { speak: speakLocalTTS, stop: stopLocalTTS } = useLocalTTS();
+    const { speak: speakLocalTTS, stop: stopLocalTTS, unlockAudio: unlockLocalAudio } = useLocalTTS();
 
     const stopPlayback = useCallback(() => {
         stopServerTTS();
@@ -122,13 +127,17 @@ export function usePlayMessageTTS() {
     }, []);
 
     return useCallback(async (key: string, text: string, options?: PlayMessageTTSOptions, onStart?: (token: symbol) => void) => {
-        if (!text.trim()) return;
+        if (!text.trim()) {
+            reportNothingToRead(options);
+            return;
+        }
 
         const { token, finish, beforePlayback } = startFocusedReading(key, stopPlayback, options?.canStart);
         ownTokenRef.current = token;
         onStart?.(token);
 
         try {
+            if (voiceProvider === 'local' && options?.fromUserGesture) unlockLocalAudio();
             let sourceText = text;
             const shouldSummarize = options?.summarize !== false
                 && ttsInputMode === 'summarized'
@@ -148,6 +157,11 @@ export function usePlayMessageTTS() {
             const shouldUseRaw = ttsInputMode === 'raw' && (isServerProvider || voiceProvider === 'opencode');
             const sanitizedText = sanitizeForTTS(sourceText, voiceProvider === 'local' ? localTtsModelId : undefined);
             const textToSpeak = shouldUseRaw ? sourceText : sanitizedText;
+            if (!textToSpeak) {
+                finish();
+                reportNothingToRead(options);
+                return;
+            }
 
             if (voiceProvider === 'opencode') {
                 await speakServerTTS(textToSpeak, {
@@ -193,7 +207,10 @@ export function usePlayMessageTTS() {
                     language: ttsFollowTextLanguage ? 'auto' : undefined,
                     beforePlayback,
                     onEnd: finish,
-                    onError: finish,
+                    onError: (error) => {
+                        finish();
+                        if (options?.fromUserGesture) reportReadingFailed(error);
+                    },
                 });
             } else if (voiceProvider === 'say' && isSayTTSAvailable) {
                 const wordsPerMinute = Math.round(100 + (speechRate - 0.5) * 200);
@@ -253,6 +270,7 @@ export function usePlayMessageTTS() {
         speakServerTTS,
         speakSayTTS,
         speakLocalTTS,
+        unlockLocalAudio,
         localTtsVoiceId,
         localTtsModelId,
         ttsFollowTextLanguage,

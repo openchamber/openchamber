@@ -127,6 +127,9 @@ itself; it can only ask and wait.
   pane. `browser.capture` never opens the panel or switches its tab: a hidden
   pane is drawn at zero opacity inside the window for the screenshot, because
   Chromium composites a transparent webview but not a hidden or clipped one.
+  For the same reason a closed zone that holds a loaded page keeps rendering:
+  under `content-visibility: hidden` a capture never returns, and a tab created
+  there has no size either, so no text.
   A Wayland compositor sends no frame callbacks to a window it is not showing
   (minimized, on a hidden workspace or tab, the screen locked or off). Such a
   window has no frame to put the stage in and no surface to copy, so the

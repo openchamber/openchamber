@@ -2847,6 +2847,7 @@ export const dict: Record<I18nKey, string> = {
   "chat.messageBody.tts.stopSpeaking": "Зупинити озвучення",
   "chat.messageBody.tts.readAloud": "Прочитати вголос",
   "chat.messageBody.tts.readAloudWithProvider": "Прочитати вголос (голос {provider})",
+  "chat.messageBody.tts.nothingToRead": "Немає що прочитати вголос. Блоки коду й посилання пропускаються.",
   "planView.tts.readAloud": "Прочитати план вголос",
   "planView.tts.stopSpeaking": "Зупинити читання",
   "filesView.tts.readAloud": "Прочитати файл вголос",

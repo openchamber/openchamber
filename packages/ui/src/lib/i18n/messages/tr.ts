@@ -2695,6 +2695,7 @@ export const dict = {
   'chat.messageBody.tts.stopSpeaking': 'Konuşmayı durdur',
   'chat.messageBody.tts.readAloud': 'Sesli oku',
   'chat.messageBody.tts.readAloudWithProvider': 'Sesli oku ({provider} sesi)',
+  'chat.messageBody.tts.nothingToRead': 'Sesli okunacak bir şey yok. Kod blokları ve bağlantılar atlanır.',
   'planView.tts.readAloud': 'Planı sesli oku',
   'planView.tts.stopSpeaking': 'Konuşmayı durdur',
   'filesView.tts.readAloud': 'Dosyayı sesli oku',
