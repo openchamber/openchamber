@@ -188,7 +188,7 @@ test("on another computer's server lists each computer once, marks that server, 
   ];
   switchRuntimeEndpoint({ apiBaseUrl: 'http://192.0.2.10:3000/studio', runtimeKey: 'host:paired' });
   const rows = () => [...document.querySelectorAll('[data-settings-item="machines.list"] .oc-tile:has(button[aria-label^="Actions for"])')]
-    .map((row) => row.querySelector('[title]')!.textContent + ['Current', 'Default'].filter((mark) => row.textContent!.includes(mark)).map((mark) => ` · ${mark}`).join(''));
+    .map((row) => row.querySelector('span[title]')!.textContent + ['Current', 'Default'].filter((mark) => row.textContent!.includes(mark)).map((mark) => ` · ${mark}`).join(''));
   const remove = async (items: HTMLElement[], action: string) => {
     await act(async () => items.find((item) => item.textContent === action)!.click());
     const question = document.querySelector('[role="dialog"]')!.textContent;
