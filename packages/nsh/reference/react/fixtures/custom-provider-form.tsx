@@ -47,8 +47,14 @@ const tagForm = (root: HTMLElement) => {
     tag(second, `${ID}-submit`);
   } else tag(first, `${ID}-submit`);
   tag(form.querySelector('[role="group"]'), `${ID}-icons`);
-  form.querySelectorAll('[role="group"] button').forEach((button, index) => {
+  form.querySelectorAll(`[data-testid="${ID}-icons"] button`).forEach((button, index) => {
     tag(button, `${ID}-icon-${["default", "server", "cloud", "database", "terminal", "code", "ai"][index]}`);
+  });
+  const choices = { mode: ["automatic", "manual"], format: ["openai", "openrouter", "litellm"] };
+  const groups = [...form.querySelectorAll('[role="group"]')].slice(1);
+  Object.entries(choices).forEach(([name, values], at) => {
+    tag(groups[at], `${ID}-list-${name}`);
+    groups[at]?.querySelectorAll("button").forEach((button, index) => tag(button, `${ID}-list-${name}-chip-${values[index]}`));
   });
 };
 

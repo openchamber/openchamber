@@ -7,6 +7,8 @@ import reactDark from "../../units/custom-provider-model-row/react.dark.layout.j
 import reactLight from "../../units/custom-provider-model-row/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
+type Edges = { x: number; width: number };
+
 const states = [...customProviderModelRowStates];
 const PARTS = ["toggle", "title", "id", "summary", "remove", "editor", "source", "tools", "image-generation", "field-id", "input-id", "error-id", "error-contextWindow"];
 
@@ -124,6 +126,19 @@ describe("CustomProviderModelRow", () => {
     expect(app.texts()).toContain(t("settings.providers.page.custom.discovery.source.models.dev"));
     expect(app.texts()).toContain(t("settings.providers.page.custom.discovery.source.provider-api"));
     expect(app.count("id:model-row-rtl-source")).toBe(0);
+  });
+
+  test("a long name leaves room for the ID in both directions, as in React", async () => {
+    const app = await openUnit("custom-provider-model-row");
+    const edges = (title?: Edges | null, id?: Edges | null) => {
+      const [first, last] = [title, id].sort((a, b) => (a?.x ?? NaN) - (b?.x ?? NaN));
+      return { titleFirst: first === title, start: Math.round(first?.x ?? NaN), end: Math.round((last?.x ?? NaN) + (last?.width ?? NaN)), gap: Math.round((last?.x ?? NaN) - (first?.x ?? NaN) - (first?.width ?? NaN)) };
+    };
+    const react = (id: string) => reactLight.nodes.find((node: { testID: string | null }) => node.testID === id)?.bounds;
+    for (const row of ["model-row-long", "model-row-rtl"]) {
+      expect(app.layout(`id:${row}-id`)?.width).toBeGreaterThan(0);
+      expect({ row, ...edges(app.layout(`id:${row}-title`), app.layout(`id:${row}-id`)) }).toEqual({ row, ...edges(react(`${row}-title`), react(`${row}-id`)) });
+    }
   });
 
   test("a wide row lays its fields out in two columns, a narrow one in one", async () => {

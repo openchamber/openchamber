@@ -44,6 +44,8 @@ const PRICE_FIELDS = [
 
 const CAPABILITY_LISTS = ["inputCapabilities", "outputCapabilities"] as const;
 
+export const INLINE_FIELD_LABEL_CLASS = "-mb-px pt-px text-[13.5px] leading-[24px] pointer-coarse:text-[14px] font-normal text-foreground";
+
 const META = "text-[12.5px] leading-[18px]";
 const FIELD_INPUT = "mt-1 h-8 rounded-md px-3";
 const MONO_INPUT = "font-mono text-[12px]";
@@ -81,7 +83,7 @@ export function CustomProviderModelRow(props: CustomProviderModelRowProps) {
 
   const field = (key: Exclude<ModelTextField, "variants">, label: string, options: { placeholder?: string; mono?: boolean }) => (
     <View testID={part(`field-${key}`)}>
-      <Text class={SETTINGS_FIELD_LABEL_CLASS}>{label}</Text>
+      <Text class={INLINE_FIELD_LABEL_CLASS}>{label}</Text>
       <Input
         testID={part(`input-${key}`)}
         value={props.model[key]}
@@ -118,12 +120,12 @@ export function CustomProviderModelRow(props: CustomProviderModelRowProps) {
             <View class="min-w-0 flex-row items-baseline gap-2">
               <Text
                 testID={part("title")}
-                class={cx("truncate", SETTINGS_FIELD_LABEL_CLASS, !name() && !id() && "text-muted-foreground")}
+                class={cx("min-w-0 shrink truncate", SETTINGS_FIELD_LABEL_CLASS, !name() && !id() && "text-muted-foreground")}
               >
                 {title()}
               </Text>
               <If when={name() && id() && name() !== id()}>
-                <Text testID={part("id")} class="truncate font-mono text-[12px] leading-[16px] text-muted-foreground">{id()}</Text>
+                <Text testID={part("id")} class="min-w-0 shrink truncate font-mono text-[12px] leading-[16px] text-muted-foreground">{id()}</Text>
               </If>
             </View>
             <If when={summary()}><Text testID={part("summary")} class={cx("truncate", SETTINGS_HELPER_CLASS)}>{summary()}</Text></If>
@@ -199,8 +201,8 @@ export function CustomProviderModelRow(props: CustomProviderModelRowProps) {
           </View>
 
           {CAPABILITY_LISTS.map((target) => (
-            <View testID={part(target)} class="gap-1">
-              <Text class={SETTINGS_FIELD_LABEL_CLASS}>
+            <View testID={part(target)}>
+              <Text class={INLINE_FIELD_LABEL_CLASS}>
                 {target === "inputCapabilities"
                   ? t("settings.providers.page.custom.models.inputCapabilities")
                   : t("settings.providers.page.custom.models.outputCapabilities")}

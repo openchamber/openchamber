@@ -35,7 +35,7 @@ import type { ConnectableProvider } from "./canonical-provider-picker";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./collapsible";
 import { CustomProviderModelDiscovery } from "./custom-provider-model-discovery";
 import { createProviderModelList } from "./custom-provider-model-list";
-import { CustomProviderModelRow } from "./custom-provider-model-row";
+import { CustomProviderModelRow, INLINE_FIELD_LABEL_CLASS } from "./custom-provider-model-row";
 import type { ModelTextField } from "./custom-provider-model-row";
 import { Icon } from "./icon";
 import type { IconName } from "./icons";
@@ -49,7 +49,6 @@ import {
   SettingsSection,
   SettingsStackedField,
   SETTINGS_CONTROL_CLUSTER_CLASS,
-  SETTINGS_FIELD_LABEL_CLASS,
   SETTINGS_FIELDS_STACK_CLASS,
   SETTINGS_HELPER_CLASS,
   SETTINGS_ICON_BUTTON_CLASS,
@@ -622,7 +621,7 @@ export function CustomProviderForm(props: CustomProviderFormProps) {
         testID={partID("add-model")}
         variant="outline"
         size="xs"
-        class="self-start font-normal"
+        class="mt-[1.5px] pointer-coarse:mt-0 self-start font-normal"
         label={t("settings.providers.page.custom.models.add")}
         onPress={() => {
           const row = addRow();
@@ -641,7 +640,7 @@ export function CustomProviderForm(props: CustomProviderFormProps) {
           <View class="flex-row items-start gap-2">
             <View class="min-w-0 flex-1 gap-2">
               <View>
-                <Text class={SETTINGS_FIELD_LABEL_CLASS}>{t("settings.providers.page.custom.headers.keyLabel")}</Text>
+                <Text class={INLINE_FIELD_LABEL_CLASS}>{t("settings.providers.page.custom.headers.keyLabel")}</Text>
                 <Input
                   testID={partID(`header-${index()}-key`)}
                   value={header().key}
@@ -654,7 +653,7 @@ export function CustomProviderForm(props: CustomProviderFormProps) {
                 {fieldError(`header-${index()}-key`, headerErrors()[index()]?.key)}
               </View>
               <View>
-                <Text class={SETTINGS_FIELD_LABEL_CLASS}>{t("settings.providers.page.custom.headers.valueLabel")}</Text>
+                <Text class={INLINE_FIELD_LABEL_CLASS}>{t("settings.providers.page.custom.headers.valueLabel")}</Text>
                 <Input
                   testID={partID(`header-${index()}-value`)}
                   value={header().value}
@@ -690,7 +689,7 @@ export function CustomProviderForm(props: CustomProviderFormProps) {
         testID={partID("add-header")}
         variant="outline"
         size="xs"
-        class="self-start font-normal"
+        class="mt-[1.5px] pointer-coarse:mt-0 self-start font-normal"
         label={t("settings.providers.page.custom.headers.add")}
         onPress={() => {
           update((previous) => ({ ...previous, headers: [...previous.headers, createHeaderRow()] }));
