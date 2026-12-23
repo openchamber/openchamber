@@ -201,7 +201,7 @@ export const ComposerSlot: React.FC<{
                     : 'relative',
                 isDesktopExpandedInput
                     ? 'flex-1 min-h-0'
-                    : draftLayoutVisible && !useCompactDraftLayout && 'flex-1 items-center justify-center pb-[6vh]'
+                    : draftLayoutVisible && !useCompactDraftLayout && 'flex-1 flex-col overflow-y-auto'
             )}
         >
             {showRiders && (

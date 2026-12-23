@@ -222,7 +222,7 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
   const underMachine = React.useContext(UnderMachineContext);
   const markedMachine = underMachine ? null : machineLocation;
   const machineMark = (className: string) => markedMachine ? (
-    <Icon name="server" className={cn(className, 'flex-shrink-0 text-muted-foreground')} aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.machineNamed', { machine: markedMachine.name })} />
+    <Icon name="machine" className={cn(className, 'flex-shrink-0 text-muted-foreground')} aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.machineNamed', { machine: markedMachine.name })} />
   ) : null;
   const workMark = (className: string) => space ? (
     <Icon name="instance" className={cn(className, 'flex-shrink-0 text-muted-foreground')} aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.space')} />
@@ -556,7 +556,7 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
               ) : null}
               {machineLocation ? (
                 <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-                  <Icon name="server" className="h-3 w-3 flex-shrink-0" />
+                  <Icon name="machine" className="h-3 w-3 flex-shrink-0" />
                   <span dir="auto" className="min-w-0 truncate">{machineLocation.name}</span>
                 </div>
               ) : null}

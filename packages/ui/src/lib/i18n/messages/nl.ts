@@ -817,6 +817,7 @@ export const dict: LocaleDictionary = {
   'sessions.sidebar.activity.chatsEmpty': 'Nog geen gesprekken.',
   'sessions.sidebar.timeline.noSessionsYet': 'Nog geen sessies',
   'chat.chatInput.chooseProject': 'Kies project',
+  'chat.chatInput.noProject': 'Geen project',
   'sessions.sidebar.header.projectDisplay.label': 'Projecten tonen',
   'sessions.sidebar.header.projectDisplay.all': 'Alle projecten',
   'sessions.sidebar.header.listGrouping.label': 'Sessies',

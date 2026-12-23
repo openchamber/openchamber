@@ -28,7 +28,7 @@ export function SettingsTargetSelectionProvider({ children }: { children: React.
 function MachineLabel({ machine, name }: { machine: string | null; name: string }) {
   return (
     <>
-      <Icon name={machine ? 'server' : 'computer'} className="size-3 shrink-0" />
+      <Icon name={machine ? 'machine' : 'computer'} className="size-3 shrink-0" />
       <span dir="auto" className="truncate">{name}</span>
     </>
   );
@@ -91,7 +91,7 @@ export function SettingsMachineMark({ machine }: { machine: string }) {
   const name = node.name || machine;
   return (
     <span className="inline-flex min-w-0 items-center gap-1 typography-meta font-normal normal-case tracking-normal text-muted-foreground">
-      <Icon name="server" className="size-3 shrink-0" /><span dir="auto" className="truncate">{name}</span>
+      <Icon name="machine" className="size-3 shrink-0" /><span dir="auto" className="truncate">{name}</span>
     </span>
   );
 }

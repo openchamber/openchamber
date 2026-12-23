@@ -159,7 +159,7 @@ export const MobileSessionRow: React.FC<{
   ) : null);
   const underMachine = React.useContext(UnderMachineContext);
   const machineMark = place === 'machine' && !underMachine
-    ? <Icon name="server" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden={false} role="img" aria-label={machineName ? t('sessions.sidebar.group.machineNamed', { machine: machineName }) : t('sessions.sidebar.group.machine')} />
+    ? <Icon name="machine" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden={false} role="img" aria-label={machineName ? t('sessions.sidebar.group.machineNamed', { machine: machineName }) : t('sessions.sidebar.group.machine')} />
     : null;
   const projectRoot = useProjectsStore(React.useCallback(
     (state) => (row.projectId ? state.projects.find((entry) => entry.id === row.projectId)?.path ?? null : null),

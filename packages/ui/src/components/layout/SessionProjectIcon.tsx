@@ -33,7 +33,7 @@ export function SessionProjectIcon({ directory, projectID = null, className }: {
     return <Icon name="chat-4" className={cn('h-3.5 w-3.5 shrink-0 text-muted-foreground', className)} />;
   }
   if (!project) {
-    return nodeId ? <Icon name="server" className={cn('h-3.5 w-3.5 shrink-0 text-muted-foreground', className)} /> : null;
+    return nodeId ? <Icon name="machine" className={cn('h-3.5 w-3.5 shrink-0 text-muted-foreground', className)} /> : null;
   }
 
   const iconName = project.icon ? PROJECT_ICON_MAP[project.icon] : null;

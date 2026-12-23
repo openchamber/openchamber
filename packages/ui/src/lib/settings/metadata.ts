@@ -295,7 +295,7 @@ export function getSettingsNavIcon(slug: SettingsPageSlug): IconName | null {
     case 'projects':
       return 'folders';
     case 'remote-instances':
-      return 'server';
+      return 'machine';
     case 'appearance':
       return 'palette';
     case 'chat':

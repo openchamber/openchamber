@@ -1935,6 +1935,18 @@ command can leave the queue untouched and delivery can take only part of it.
   that selection. The pick holds no slot, so two drafts sent at once can both
   land on a machine's last slot (known residual); agent-started Auto sessions
   reserve theirs on the machine.
+- In a project draft, the project name in the heading opens the picker.
+  The branch trigger sits below the heading. `input/ComposerDraftTitle.tsx`
+  keeps both controls with the composer and portals them into the same
+  column's `DraftWelcome` on compact surfaces. In Chats, the project picker
+  reads "No project" in the branch position. Keep the triggers above the
+  input when the heading is unavailable.
+  The desktop draft centers the editor between equal grid tracks. The upper
+  track reserves two heading lines for narrow columns, and the lower one
+  fades project starters in and out. Centering the whole stack would move
+  the editor on every switch between Chats and a project.
+  When a mobile browser pins the form outside normal flow, the welcome
+  area ends at the top of the form so the branch stays reachable.
 - `ui/DraftTargetSelectors.tsx` owns the controlled project/worktree picker
   state and registers its application shortcuts locally. The desktop project
   picker is a searchable popup: it ranks the current projects with
@@ -1943,7 +1955,7 @@ command can leave the queue untouched and delivery can take only part of it.
   through the existing project-change flow only on explicit activation.
   Filtering changes the result area beyond the anchored input without moving
   the search field. When less than 240px is left under the trigger and more
-  is above it, as in Mini Chat where the picker sits near the window's bottom,
+  is above it,
   the popup opens upward with the search field at its bottom, next to the
   trigger, and the results above it. The side is chosen once per open
   (`usePopupSideOnOpen`, `components/ui/popup-side.ts`) and never flips while

@@ -696,6 +696,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.activity.chatsEmpty': 'لا توجد محادثات بعد.',
   'sessions.sidebar.timeline.noSessionsYet': 'لا توجد جلسات بعد',
   'chat.chatInput.chooseProject': 'اختر مشروعًا',
+  'chat.chatInput.noProject': 'بدون مشروع',
   'sessions.sidebar.header.projectDisplay.label': 'إظهار المشاريع',
   'sessions.sidebar.header.projectDisplay.all': 'كل المشاريع',
   'sessions.sidebar.header.listGrouping.label': 'الجلسات',

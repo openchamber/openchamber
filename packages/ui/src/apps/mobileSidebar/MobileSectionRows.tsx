@@ -87,7 +87,7 @@ const MobileComputerHeading: React.FC<{
       aria-label={collapsed ? t('sessions.sidebar.group.expandAria', { label }) : t('sessions.sidebar.group.collapseAria', { label })}
       style={{ touchAction: 'manipulation' }}
     >
-      <Icon name={nodeId ? 'server' : 'computer'} className="size-4 shrink-0 text-muted-foreground" />
+      <Icon name={nodeId ? 'machine' : 'computer'} className="size-4 shrink-0 text-muted-foreground" />
       <span dir="auto" className="min-w-0 truncate typography-ui-label font-semibold text-foreground">{label}</span>
       {nodeId ? <MachineStatusMark nodeId={nodeId} /> : null}
       <Icon name={collapsed ? 'arrow-right-s' : 'arrow-down-s'} className="size-4 shrink-0 text-muted-foreground" />

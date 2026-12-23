@@ -38,7 +38,7 @@ export function SettingsMachineUnavailable({ area, machine, name, reason, onRetr
         className="my-auto h-auto flex-none"
         icon={(
           <span className="flex size-12 items-center justify-center rounded-xl bg-foreground/[0.04] text-muted-foreground">
-            <Icon name={machine ? 'server' : 'computer'} className="size-6" />
+            <Icon name={machine ? 'machine' : 'computer'} className="size-6" />
           </span>
         )}
         title={<span role="status" className="font-medium">{reason === 'checkout' && !machine ? t('settings.machineUnavailable.checkout.titleLocal') : t(COPY[reason].title, { machine: name })}</span>}

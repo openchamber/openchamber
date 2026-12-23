@@ -68,7 +68,7 @@ export function DraftMachinePicker({
                         aria-label={selectedLabel}
                         className="h-7 w-fit shrink-0 overflow-hidden bg-transparent dark:bg-transparent shadow-none px-1.5 hover:[background-image:none] data-[popup-open]:[background-image:none]"
                     >
-                        <Icon name="server" className="size-3.5 shrink-0 text-muted-foreground" />
+                        <Icon name="machine" className="size-3.5 shrink-0 text-muted-foreground" />
                         <span dir="auto" data-fit-label="machine" className={labelClassName}>{selectedLabel}</span>
                         {selectedUnavailable ? (
                             <Icon name="alert" className="size-3.5 shrink-0 text-[var(--status-warning)]" aria-hidden={false} aria-label={t('chat.chatInput.machines.unavailable', { machine: selectedLabel })} role="img" />
@@ -96,7 +96,7 @@ export function DraftMachinePicker({
                     {options.map((option) => (
                         <SelectItem key={option.id} value={option.id} className="max-w-[20rem] truncate">
                             <span className="inline-flex min-w-0 items-center gap-1.5">
-                                <Icon name="server" className="size-3.5 shrink-0 text-muted-foreground" />
+                                <Icon name="machine" className="size-3.5 shrink-0 text-muted-foreground" />
                                 <span dir="auto" className="truncate">{option.label}</span>
                                 {option.unavailable ? (
                                     <Icon name="alert" className="size-3.5 shrink-0 text-[var(--status-warning)]" aria-hidden={false} aria-label={t('chat.chatInput.machines.unavailable', { machine: option.label })} role="img" />
@@ -150,7 +150,7 @@ export function MobileDraftMachineSheet({
             {options.map((option) => (
                 <MobileSheetRow
                     key={option.id}
-                    icon="server"
+                    icon="machine"
                     selected={option.id === selectedValue}
                     onClick={() => {
                         onSelect(option.id);

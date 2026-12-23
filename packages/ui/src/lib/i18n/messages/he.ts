@@ -695,6 +695,7 @@ export const dict = {
   'sessions.sidebar.activity.chatsEmpty': 'אין עדיין צ\'אטים.',
   'sessions.sidebar.timeline.noSessionsYet': 'אין עדיין הפעלות',
   'chat.chatInput.chooseProject': 'בחר פרויקט',
+  'chat.chatInput.noProject': 'ללא פרויקט',
   'sessions.sidebar.header.projectDisplay.label': 'הצג פרויקטים',
   'sessions.sidebar.header.projectDisplay.all': 'כל הפרויקטים',
   'sessions.sidebar.header.listGrouping.label': 'הפעלות',

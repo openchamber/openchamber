@@ -40,7 +40,7 @@
   "composer.popupName": {"selector": ".oc-glass-popover span", "means": "A name in the composer's autocomplete list, such as a skill after $; pair it with the exact name."},
   "composer.mentionRow": {"selector": "[data-mention-list] [aria-label=\"{path}\"]", "means": "A file in the @ mention list."},
   "composer.mentionChip": {"selector": "[data-chat-input=\"true\"] [data-mention-name=\"{path}\"]", "means": "A file chip in the composer after picking it from the @ list."},
-  "composer.projectPicker": {"selector": "button[aria-haspopup=\"dialog\"]", "means": "The project picker above a new session's composer; pair it with its label, Choose project on a new Chat."},
+  "composer.projectPicker": {"selector": "button[aria-haspopup=\"dialog\"]", "means": "The project picker in the draft heading area; pair it with its label, No project on a new Chat."},
   "composer.projectOption": {"selector": "[role=\"dialog\"] [cmdk-item]", "means": "A project in the open project picker; pair it with the project's name."},
   "picker.search": {"selector": "input[role=\"combobox\"][placeholder=\"Search models\"]", "means": "The search field at the top of the model picker."},
   "picker.viewport": {"selector": ".oc-sticky-fade-scroller:has([role=\"listbox\"][aria-label=\"Models\"])", "means": "The scrollable viewport of the model picker."},

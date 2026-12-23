@@ -842,6 +842,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.activity.chatsEmpty': '尚無聊天。',
   'sessions.sidebar.timeline.noSessionsYet': '暫無會話',
   'chat.chatInput.chooseProject': '選擇專案',
+  'chat.chatInput.noProject': '無專案',
   'sessions.sidebar.header.projectDisplay.label': '顯示專案',
   'sessions.sidebar.header.projectDisplay.all': '所有專案',
   'sessions.sidebar.header.listGrouping.label': '會話',

@@ -817,6 +817,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.activity.chatsEmpty': '아직 채팅이 없습니다.',
   'sessions.sidebar.timeline.noSessionsYet': '아직 세션 없음',
   'chat.chatInput.chooseProject': '프로젝트 선택',
+  'chat.chatInput.noProject': '프로젝트 없음',
   'sessions.sidebar.header.projectDisplay.label': '프로젝트 표시',
   'sessions.sidebar.header.projectDisplay.all': '모든 프로젝트',
   'sessions.sidebar.header.listGrouping.label': '세션',

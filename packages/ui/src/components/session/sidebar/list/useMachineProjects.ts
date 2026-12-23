@@ -41,7 +41,7 @@ export const useMachineProjects = (registered: ReadonlyArray<{ path: string }>) 
   const machineProjects = useNodesStore((state) => (allowed && showOtherMachines ? JSON.stringify(unmatchedMachineProjects(state.nodes, hubRoots)) : '[]'));
   return React.useMemo(() => {
     const entries: MachineProjectEntry[] = JSON.parse(machineProjects);
-    return entries.map(({ icon, color, ...entry }) => ({ ...entry, normalizedPath: entry.path, ...(split ? { icon, color } : { icon: 'server' }) }));
+    return entries.map(({ icon, color, ...entry }) => ({ ...entry, normalizedPath: entry.path, ...(split ? { icon, color } : { icon: 'machine' }) }));
   }, [machineProjects, split]);
 };
 

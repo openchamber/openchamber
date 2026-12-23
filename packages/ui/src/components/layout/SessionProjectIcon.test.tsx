@@ -45,7 +45,7 @@ const drawn = async (directory: string): Promise<string | null | undefined> => {
 test("a machine session's tab shows the registered checkout's project when the preferred one is closed, and the server icon before the machine is known", async () => {
   useProjectsStore.setState({ projects: [{ id: 'alt', path: '/Users/me/app-alt', icon: 'code' }] });
   const directory = `/nodes/${ID}/home/me/app/src`;
-  expect(await drawn(directory)).toBe('#oc-server');
+  expect(await drawn(directory)).toBe('#oc-machine');
 
   await act(async () => applyNodeMarks(parseNodeMarks([{
     id: ID, name: 'island', state: 'complete', conflicts: 0, reach: 'online', route: 'ssh', slots: null,

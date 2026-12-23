@@ -816,6 +816,7 @@ export const dict = {
   'sessions.sidebar.activity.chatsEmpty': 'No chats yet.',
   'sessions.sidebar.timeline.noSessionsYet': 'No sessions yet',
   'chat.chatInput.chooseProject': 'Choose project',
+  'chat.chatInput.noProject': 'No project',
   'sessions.sidebar.header.projectDisplay.label': 'Show projects',
   'sessions.sidebar.header.projectDisplay.all': 'All projects',
   'sessions.sidebar.header.listGrouping.label': 'Sessions',

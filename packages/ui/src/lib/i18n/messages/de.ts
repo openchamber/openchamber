@@ -764,6 +764,7 @@ export const dict = {
   'sessions.sidebar.activity.chatsEmpty': 'Noch keine Chats.',
   'sessions.sidebar.timeline.noSessionsYet': 'Noch keine Sitzungen',
   'chat.chatInput.chooseProject': 'Projekt auswählen',
+  'chat.chatInput.noProject': 'Kein Projekt',
   'sessions.switcher.openAria': 'Sitzungswechsler öffnen',
   'header.sessionTabs.stripAria': 'Offene Sitzungen',
   'header.sourceControl.connectedWithLogin': '{provider}: {login}',

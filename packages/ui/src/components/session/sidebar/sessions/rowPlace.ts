@@ -6,7 +6,7 @@ import type { RowPlace } from '../types';
 
 export type RowPlaceMark = { place: RowPlace; label: string };
 
-export const rowPlaceIcon = (place: RowPlace): IconName => (place === 'space' ? 'instance' : 'server');
+export const rowPlaceIcon = (place: RowPlace): IconName => (place === 'space' ? 'instance' : 'machine');
 
 export const useRowPlaceMark = (place: RowPlace | null, machineName: string | null): RowPlaceMark | null => {
   const { t } = useI18n();

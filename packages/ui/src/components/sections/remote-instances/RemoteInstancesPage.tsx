@@ -2373,7 +2373,7 @@ export const RemoteInstancesPage: React.FC = () => {
                           </>
                         ) : forward.type === 'remote' ? (
                           <>
-                            <Icon name="server" className="h-3.5 w-3.5" />
+                            <Icon name="machine" className="h-3.5 w-3.5" />
                             <span className="font-mono text-foreground">{remoteEndpoint}</span>
                             <span>{t('settings.remoteInstances.page.preview.remote')}</span>
                             <Icon name="arrow-right" className="h-3.5 w-3.5" />
@@ -2387,7 +2387,7 @@ export const RemoteInstancesPage: React.FC = () => {
                             <span className="font-mono text-foreground">{localEndpoint}</span>
                             <span>{t('settings.remoteInstances.page.preview.local')}</span>
                             <Icon name="arrow-right" className="h-3.5 w-3.5" />
-                            <Icon name="server" className="h-3.5 w-3.5" />
+                            <Icon name="machine" className="h-3.5 w-3.5" />
                             <span className="font-mono text-foreground">{remoteEndpoint}</span>
                             <span>{t('settings.remoteInstances.page.preview.remote')}</span>
                           </>

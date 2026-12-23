@@ -737,6 +737,7 @@ export const dict = {
   'sessions.sidebar.empty.noMatches.description': 'Farklı bir başlık veya branch deneyin.',
   'sessions.sidebar.activity.chatsTitle': 'Sohbetler',
   'chat.chatInput.chooseProject': 'Proje seç',
+  'chat.chatInput.noProject': 'Proje yok',
   'sessions.sidebar.header.projectDisplay.label': 'Projeleri göster',
   'sessions.sidebar.header.projectDisplay.all': 'Tüm projeler',
   'sessions.sidebar.header.listGrouping.label': 'Session\'lar',

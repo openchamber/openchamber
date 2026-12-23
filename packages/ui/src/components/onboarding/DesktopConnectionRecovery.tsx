@@ -59,7 +59,7 @@ function getRecoveryIcon(iconKey: 'local' | 'remote'): React.ReactNode {
     case 'local':
       return <Icon name="macbook" className="h-8 w-8" />;
     case 'remote':
-      return <Icon name="server" className="h-8 w-8" />;
+      return <Icon name="machine" className="h-8 w-8" />;
   }
 }
 
@@ -180,7 +180,7 @@ export function DesktopConnectionRecovery({
                 disabled={isRetrying || updatingServer}
                 className="flex-1"
               >
-                <Icon name="server" className="h-4 w-4" />
+                <Icon name="machine" className="h-4 w-4" />
                 {t(config.useRemoteLabelKey)}
               </Button>
             )}

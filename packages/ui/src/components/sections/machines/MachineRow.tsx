@@ -224,7 +224,7 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1 space-y-0.5">
           <div className="flex min-h-7 min-w-0 items-center gap-1.5">
-            <Icon name="server" className="size-4 shrink-0 text-muted-foreground" />
+            <Icon name="machine" className="size-4 shrink-0 text-muted-foreground" />
             <span dir="auto" className="truncate typography-ui-label font-medium" title={displayName}>{displayName}</span>
             <span className={cn('size-1.5 shrink-0 rounded-full', reachDot[reach])} title={reachText} role="img" aria-label={reachText} />
             {currentWindow && <span className="shrink-0 typography-micro text-muted-foreground">{t('desktopHostSwitcher.header.current')}</span>}

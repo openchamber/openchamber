@@ -149,7 +149,7 @@ export const SessionSidebarComputerHeading: React.FC<{
     className="group -ms-2.5 -me-2 flex w-[calc(100%+1.125rem)] items-center gap-1.5 py-1 ps-4 pe-3.5 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
     aria-expanded={!collapsed}
   >
-    <Icon name={nodeId ? 'server' : 'computer'} className="size-4 shrink-0 text-muted-foreground" />
+    <Icon name={nodeId ? 'machine' : 'computer'} className="size-4 shrink-0 text-muted-foreground" />
     <span className="min-w-0 truncate typography-ui-label font-semibold text-foreground" dir="auto">{label}</span>
     {nodeId ? <MachineStatusMark nodeId={nodeId} /> : null}
     <Icon

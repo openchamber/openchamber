@@ -23,7 +23,7 @@ export function DesktopHostSwitcherInline() {
         className="w-full justify-center"
         onClick={() => setOpen(true)}
       >
-        <Icon name="server" className="h-4 w-4" />
+        <Icon name="machine" className="h-4 w-4" />
         {t('desktopHostSwitcher.actions.switchInstance')}
       </Button>
       <DesktopHostSwitcherDialog open={open} onOpenChange={setOpen} />

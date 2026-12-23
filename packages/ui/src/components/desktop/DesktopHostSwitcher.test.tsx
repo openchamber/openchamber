@@ -83,6 +83,13 @@ test('selecting a learned relay host during its background probe checks identity
       mounted.render(<I18nProvider><DesktopHostSwitcherDialog open embedded onOpenChange={() => undefined} /></I18nProvider>);
     });
     expect(isDesktopHostStatusPending(host.id)).toBe(true);
+    const active = container.querySelector('button[aria-current="true"]');
+    expect(active?.getAttribute('aria-label')).toBe('Switch to Local');
+    expect(active?.querySelector('use')?.getAttribute('href')).toBe('#oc-check');
+    expect(active?.textContent).toContain('1 ms');
+    expect(active?.textContent).not.toContain('Connected');
+    expect(active?.getAttribute('aria-description')).toContain('Connected');
+    expect(container.querySelector('button[aria-label="Switch to Plain server"]')?.textContent).toContain('Unreachable');
     const row = [...container.querySelectorAll<HTMLElement>('[role="button"], button')]
       .find((element) => element.textContent?.includes(host.label));
     expect(row).toBeDefined();

@@ -543,7 +543,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
                   aria-label={t('mobile.menu.instances')}
                   style={{ touchAction: 'manipulation' }}
                 >
-                  <Icon name="server" className="size-[18px]" />
+                  <Icon name="machine" className="size-[18px]" />
                   <span className="block min-w-0 truncate">{footer.instanceLabel}</span>
                 </Button>
               ) : null}

@@ -57,9 +57,10 @@ export const PROJECT_ICONS: Array<{ key: string; Icon: IconName; label: string }
   { key: 'planet',     Icon: 'planet',         label: 'Space' },
 ];
 
-export const PROJECT_ICON_MAP: Record<string, IconName> = Object.fromEntries(
-  PROJECT_ICONS.map((i) => [i.key, i.Icon])
-);
+export const PROJECT_ICON_MAP: Record<string, IconName> = Object.fromEntries<IconName>([
+  ...PROJECT_ICONS.map((i) => [i.key, i.Icon] as const),
+  ['machine', 'machine'],
+]);
 
 const LEGACY_PROJECT_COLORS = new Map<string, string>([
   ['keyword', 'var(--syntax-keyword)'],

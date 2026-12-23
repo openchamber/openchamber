@@ -185,7 +185,7 @@ function DesktopInstanceMenuContent({ className }: Props): React.ReactNode {
                 aria-label={t('header.services.openWithCurrent', { current: currentInstanceLabel })}
                 className={className}
               >
-                <Icon name="server" className="h-4 w-4 shrink-0" />
+                <Icon name="machine" className="h-4 w-4 shrink-0" />
                 <span className="truncate typography-ui-label">{currentInstanceLabel}</span>
               </button>
             </DropdownMenuTrigger>
@@ -202,7 +202,7 @@ function DesktopInstanceMenuContent({ className }: Props): React.ReactNode {
         <DropdownMenuContent
           side="top"
           align="end"
-          className="w-[min(27rem,calc(100vw-2rem))] max-h-[75vh] overflow-y-auto p-0"
+          className="w-[min(23rem,calc(100vw-2rem))] max-h-[75vh] overflow-y-auto p-0"
         >
           {!currentInstanceIsLocal ? (
             <div className="border-b border-[var(--interactive-border)] px-4 py-2.5">

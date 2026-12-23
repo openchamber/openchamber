@@ -828,6 +828,7 @@ export const dict: LocaleDictionary = {
   "sessions.sidebar.activity.chatsEmpty": "Aínda non hai chats.",
   "sessions.sidebar.timeline.noSessionsYet": "Aínda sen sesións",
   "chat.chatInput.chooseProject": "Escoller proxecto",
+  "chat.chatInput.noProject": "Sen proxecto",
   "sessions.sidebar.header.projectDisplay.label": "Amosar proxectos",
   "sessions.sidebar.header.projectDisplay.all": "Todos os proxectos",
   "sessions.sidebar.header.listGrouping.label": "Sesións",
