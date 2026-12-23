@@ -107,6 +107,38 @@ describe('prepareAndStartLocalUbuntuServer', () => {
     ]);
   });
 
+  test('does not export a second diagnostic archive for a native failure that already references a private archive', async () => {
+    const { calls, deps } = createDependencies();
+    deps.inspectServer = async () => {
+      calls.push('inspectServer');
+      return {
+        status: 'running' as const,
+        error: null,
+        url: 'http://127.0.0.1:43821',
+        port: 43821,
+      };
+    };
+    deps.startServer = async () => {
+      calls.push('startServer');
+      return {
+        status: 'failed',
+        url: null,
+        password: null,
+        port: 43821,
+        error: 'server_start_timeout (logs: app-private/runtime-diagnostics/already-exported.zip)',
+      };
+    };
+    deps.exportDiagnostics = async () => {
+      calls.push('exportDiagnostics');
+      return { location: 'app-private/runtime-diagnostics/duplicate.zip', error: null };
+    };
+
+    const result = await prepareAndStartLocalUbuntuServer(deps);
+    expect(result.status).toBe('failed');
+    expect(result.error).toContain('already-exported.zip');
+    expect(calls).toEqual(['inspectServer', 'startServer']);
+  });
+
   test('reuses an already running local server without probing or reinstalling RootFS', async () => {
     const { calls, deps } = createDependencies();
     deps.inspectServer = async () => {

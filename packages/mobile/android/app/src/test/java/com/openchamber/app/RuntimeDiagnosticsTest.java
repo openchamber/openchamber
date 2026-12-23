@@ -27,6 +27,25 @@ public class RuntimeDiagnosticsTest {
     }
 
     @Test
+    public void failureSummaryUsesTheUiRecognizedPrivateDiagnosticsContract() {
+        RuntimeDiagnostics.ExportResult exported = new RuntimeDiagnostics.ExportResult(
+            "runtime.zip",
+            "app-private/runtime-diagnostics/runtime.zip",
+            false,
+            null,
+            null
+        );
+        assertTrue(RuntimeDiagnostics.failureSummary("server_start_timeout", exported)
+            .equals("server_start_timeout; diagnostics saved privately: app-private/runtime-diagnostics/runtime.zip"));
+
+        RuntimeDiagnostics.ExportResult failed = new RuntimeDiagnostics.ExportResult(
+            null, null, false, null, "private_archive_failed: Permission denied"
+        );
+        assertTrue(RuntimeDiagnostics.failureSummary("server_start_timeout", failed)
+            .equals("server_start_timeout; diagnostic export failed"));
+    }
+
+    @Test
     public void nullOutputProducesAnEmptyDiagnosticString() {
         assertTrue(RuntimeDiagnostics.sanitizeText(null).isEmpty());
     }

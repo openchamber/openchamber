@@ -49,6 +49,17 @@ final class RuntimeDiagnostics {
 
     private RuntimeDiagnostics() {}
 
+    static String failureSummary(String status, ExportResult diagnostics) {
+        if (diagnostics == null || diagnostics.location == null) {
+            return status + "; diagnostic export failed";
+        }
+        String summary = status + "; diagnostics saved privately: " + diagnostics.location;
+        if (diagnostics.exportError != null && !diagnostics.exportError.isEmpty()) {
+            summary += "; " + diagnostics.exportError;
+        }
+        return summary;
+    }
+
     static ExportResult exportFailure(
         Context context,
         String component,

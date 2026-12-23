@@ -526,6 +526,10 @@ export type LocalUbuntuRuntimeSetupDependencies = {
  * requestRoot may show a Root manager prompt and requestStorage may open Android Settings.
  * If Settings must be visited, setup pauses and the user presses the action again after granting.
  */
+const hasPrivateDiagnosticsReference = (message: string) =>
+  message.includes('; diagnostics saved privately: app-private/runtime-diagnostics/')
+  || message.includes(' (logs: app-private/runtime-diagnostics/');
+
 export const prepareAndStartLocalUbuntuServer = async (
   overrides: Partial<LocalUbuntuRuntimeSetupDependencies> = {},
   onStage?: (stage: LocalUbuntuSetupStage) => void,
@@ -587,7 +591,7 @@ export const prepareAndStartLocalUbuntuServer = async (
       serverReachedRunning = reused.status === 'running';
       if (!serverReachedRunning) {
         const error = reused.error || 'local_server:' + reused.status;
-        if (error.includes('; diagnostics saved privately: ')) return reused;
+        if (hasPrivateDiagnosticsReference(error)) return reused;
         const diagnostics = await dependencies.exportDiagnostics({
           component: 'local_server',
           status: reused.status,
@@ -698,7 +702,7 @@ export const prepareAndStartLocalUbuntuServer = async (
     serverReachedRunning = started.status === 'running';
     if (!serverReachedRunning) {
       const error = started.error || 'local_server:' + started.status;
-      if (error.includes('; diagnostics saved privately: ')) return started;
+      if (hasPrivateDiagnosticsReference(error)) return started;
       const diagnostics = await dependencies.exportDiagnostics({
         component: 'local_server',
         status: started.status,
