@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM oven/bun:1.4.5 AS base
+FROM oven/bun:1.5.0 AS base
 WORKDIR /app
 
 FROM base AS deps
@@ -26,7 +26,7 @@ RUN bun run build:web
 
 FROM node:26-slim AS node-runtime
 
-FROM oven/bun:1.4.5 AS runtime
+FROM oven/bun:1.5.0 AS runtime
 WORKDIR /home/openchamber
 
 COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
