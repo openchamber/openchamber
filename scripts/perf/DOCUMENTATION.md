@@ -615,7 +615,13 @@ response.
 ```bash
 bun run profile:animation
 bun run profile:animation -- --variant border-color --count 8
+bun run profile:animation -- --scale 1.3 --variant run-svg-css --variant run-layer-css
 ```
+
+`--scale <n>` launches Chrome with `--force-device-scale-factor=<n>` and leaves
+the protocol's device metrics override off. Emulating a scale over the protocol
+keeps the layout zoom at 1 and hides what a scaled display costs. The run fails
+when the page reports another `devicePixelRatio`.
 
 Measured on this repository's fixture, at any element count from 1 to 32:
 
@@ -806,11 +812,34 @@ Each cell is renderer plus GPU process CPU, the range over the launches:
 
 Continuous motion costs 3 to 7 points whatever draws it, and a smooth composited
 keyframe animation costs no more than an animated image at a third of its frame
-rate. Parts of an SVG animate on the compositor too: neither `run-svg` variant
-recalculates style. Ten glyphs on one page cost about one more point than one,
+rate. Parts of an SVG animate on the compositor too at a device scale of 1:
+neither `run-svg` variant recalculates style there. Ten glyphs on one page cost about one more point than one,
 because composited animations share their frames. Only fewer changes a second approach a still page. The soft-edged window
 of `sweep-layer-css` costs the GPU process 9 to 11 points at 60 fps, so a moving
 mask is the one technique here that grows with the frame rate faster than the rest.
+
+A transform animation on a part of an SVG leaves the compositor at any device
+scale other than 1, because Chromium does not composite SVG transforms while the
+element's effective zoom differs from 1. A 130 percent display is such a case,
+and so is a 130 percent page zoom. `--scale` reproduces the display case; the
+protocol's metrics override does not. Measured with Chromium 159, headless, two
+elements each, 5 s per variant:
+
+| Variant | Scale | Style recalculations/sec | Layouts/sec |
+|---|---|---|---|
+| `pulse-css` | 1.3 | 0 | 0 |
+| `run-svg-css` (the dot is a child of the SVG) | 1.3 | 63 | 63 |
+| `run-layer-css` (the dot is an HTML layer that holds its own SVG) | 1.3 | 0 | 0 |
+| `run-svg-css` | 1 | 0 | 0 |
+
+Headless Chromium composites in software, so read the recalculation and layout
+columns and leave frames and CPU to a headed run.
+
+Electron 45.7.0 (Chromium 156) under Xvfb, read over its remote debugging port,
+gives the same result for the shipped glyph markup, at a device scale of 1.3 and
+at a `webPreferences.zoomFactor` of 1.3. The SVG version costs 60 style
+recalculations and 18 to 60 layouts a second, depending on the glyph. The
+layered version costs under 1 recalculation and no layouts.
 
 Add a variant to `animation-fixture.html` to measure a property or technique
 that is not listed.

@@ -245,6 +245,10 @@
   @keyframes oc-blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.23; } }
   .v-run-svg-opacity-css .run-dot { animation: oc-blink 1.25s ease-in-out infinite; }
   .v-run-svg-css .run-svg .run-dot { transform-box: fill-box; transform-origin: center; animation: oc-pulse 1.65s ease-in-out infinite; }
+  /* The same dot on an HTML layer that holds its own SVG, as the glyphs draw it now. */
+  .run-layer { position: relative; display: block; width: 12px; height: 12px; }
+  .run-layer-move { position: absolute; inset: 0; }
+  .v-run-layer-css .run-layer-move { animation: oc-pulse 1.65s ease-in-out infinite; }
 
   .v-activity-static, .v-activity-collapse { display: block; }
   .v-activity-static .cell, .v-activity-collapse .cell { width: 680px; height: auto; overflow: hidden; }
@@ -275,7 +279,7 @@
   const usesSpinner = variant.startsWith('spinner-');
   const usesGlyph = variant.startsWith('glyph-');
   const usesShimmer = variant.includes('shimmer');
-  const usesMotion = /^(sweep-apng|pulse-|sweep-layer-|sweep-hard-|sweep-stack-|sweep-clip-|run-svg-opacity-|sweep-glow-|run-svg-)/.test(variant);
+  const usesMotion = /^(sweep-apng|pulse-|sweep-layer-|sweep-hard-|sweep-stack-|sweep-clip-|run-svg-opacity-|sweep-glow-|run-svg-|run-layer-)/.test(variant);
   grid.classList.toggle('has-shimmer', usesShimmer);
   grid.classList.toggle('inline-cells', usesSpinner || usesGlyph || usesShimmer);
   for (let index = 0; index < count; index += 1) {
@@ -312,6 +316,7 @@
       cell.innerHTML = variant === 'sweep-apng' ? '<span class="label-apng">' + label + '</span>'
         : variant.startsWith('pulse-') ? '<span class="ring"><span class="ring-dot"></span></span>'
         : variant.startsWith('run-svg-') ? '<svg class="run-svg" viewBox="0 0 24 24" fill="#8ab"><circle cx="12" cy="12" r="9" fill="none" stroke="#8ab" stroke-width="2"/><circle class="run-dot" cx="12" cy="12" r="5.6"/></svg>'
+        : variant.startsWith('run-layer-') ? '<span class="run-layer"><svg class="run-svg" viewBox="0 0 24 24" fill="#8ab"><circle cx="12" cy="12" r="9" fill="none" stroke="#8ab" stroke-width="2"/></svg><span class="run-layer-move"><svg class="run-svg" viewBox="0 0 24 24" fill="#8ab"><circle cx="12" cy="12" r="5.6"/></svg></span></span>'
         : variant.startsWith('sweep-stack-') ? '<span class="sweep sweep-stack">' + label + ('<span class="sweep-window" aria-hidden="true"><span class="sweep-bright">' + label + '</span></span>').repeat(3) + '</span>'
         : variant.startsWith('sweep-clip-') ? '<span class="sweep sweep-clip" data-text="' + label + '">' + label + '</span>'
         : variant.startsWith('sweep-glow-') ? '<span class="sweep">' + label + '<span class="sweep-glow" aria-hidden="true">' + label + '</span></span>'

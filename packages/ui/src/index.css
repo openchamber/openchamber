@@ -2723,8 +2723,12 @@ diffs-container {
 
 /* Activity glyphs (components/ui/progress-glyph.tsx). Each moving part animates
    transform or opacity only, so the compositor draws the motion and the page
-   does no work per frame. Transforms are in the 24-unit icon space. Every
-   segment eases in and out like a sine. */
+   does no work per frame. A part that moves with transform is an HTML box the
+   size of the icon, because Chromium does not composite a transform animation
+   on an SVG element once the display is scaled or the page zoomed. Its
+   transform is relative to that box: 50% is the icon center and one unit of
+   the 24-unit icon space is 100% / 24. Every segment eases in and out like a
+   sine. */
 [data-progress-glyph] * {
   animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1);
   animation-iteration-count: infinite;
@@ -2738,7 +2742,7 @@ diffs-container {
   0%, 100% { transform: scale(0.39); opacity: 0.54; }
   48%, 55% { transform: scale(1); opacity: 1; }
 }
-.oc-glyph-pulse { transform-origin: 12px 12px; animation-name: oc-glyph-pulse; animation-duration: 1.65s; }
+.oc-glyph-pulse { animation-name: oc-glyph-pulse; animation-duration: 1.65s; }
 
 @keyframes oc-glyph-node {
   0%, 42%, 100% { opacity: 0; }
@@ -2747,12 +2751,12 @@ diffs-container {
 .oc-glyph-node { opacity: 0; animation-name: oc-glyph-node; animation-duration: 2.4s; }
 
 @keyframes oc-glyph-eyes {
-  0%, 12%, 80%, 86%, 100% { transform: translate(0, 13px) scale(1, 1); }
-  20%, 42% { transform: translate(1.55px, 13px) scale(1, 1); }
-  52%, 74% { transform: translate(-1.55px, 13px) scale(1, 1); }
-  83% { transform: translate(0, 13px) scale(1, 0.14); }
+  0%, 12%, 80%, 86%, 100% { transform: translate(0, 0) scale(1, 1); }
+  20%, 42% { transform: translate(calc(1.55 / 24 * 100%), 0) scale(1, 1); }
+  52%, 74% { transform: translate(calc(-1.55 / 24 * 100%), 0) scale(1, 1); }
+  83% { transform: translate(0, 0) scale(1, 0.14); }
 }
-.oc-glyph-eyes { transform-origin: 0 0; animation-name: oc-glyph-eyes; animation-duration: 3.8s; }
+.oc-glyph-eyes { transform-origin: 50% calc(13 / 24 * 100%); animation-name: oc-glyph-eyes; animation-duration: 3.8s; }
 
 @keyframes oc-glyph-blink {
   0%, 100% { opacity: 1; }
@@ -2764,7 +2768,7 @@ diffs-container {
 @keyframes oc-glyph-hand {
   to { transform: rotate(360deg); }
 }
-.oc-glyph-hand { transform-origin: 12px 13px; animation-name: oc-glyph-hand; animation-duration: 4s; animation-timing-function: linear; }
+.oc-glyph-hand { transform-origin: 50% calc(13 / 24 * 100%); animation-name: oc-glyph-hand; animation-duration: 4s; animation-timing-function: linear; }
 
 @keyframes oc-glyph-beat {
   0%, 18%, 55%, 100% { transform: scale(1, 0.66); opacity: 0.72; }
@@ -2772,7 +2776,7 @@ diffs-container {
   35% { transform: scale(1, 0.82); opacity: 0.82; }
   43% { transform: scale(1, 1); opacity: 0.94; }
 }
-.oc-glyph-beat { transform-origin: 12px 12px; animation-name: oc-glyph-beat; animation-duration: 2s; }
+.oc-glyph-beat { animation-name: oc-glyph-beat; animation-duration: 2s; }
 
 @keyframes oc-glyph-sway {
   0%, 54%, 100% { transform: rotate(0); }
@@ -2780,7 +2784,7 @@ diffs-container {
   28% { transform: rotate(14deg); }
   42% { transform: rotate(-7deg); }
 }
-.oc-glyph-sway { transform-origin: 12px 12px; animation-name: oc-glyph-sway; animation-duration: 2.4s; }
+.oc-glyph-sway { animation-name: oc-glyph-sway; animation-duration: 2.4s; }
 
 @keyframes oc-glyph-fill {
   0% { transform: scale(0.12); }
@@ -2791,7 +2795,7 @@ diffs-container {
   35% { opacity: 0.8; }
   55% { opacity: 0.65; }
 }
-.oc-glyph-fill { transform-origin: 12px 12px; animation-name: oc-glyph-fill; animation-duration: 2.4s; }
+.oc-glyph-fill { animation-name: oc-glyph-fill; animation-duration: 2.4s; }
 .oc-glyph-fade { opacity: 0; animation-name: oc-glyph-fade; animation-duration: 2.4s; }
 
 .oc-sh-cmd { color: color-mix(in oklab, var(--syntax-function) 40%, var(--tools-title)); }
