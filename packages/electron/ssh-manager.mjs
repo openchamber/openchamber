@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process';
 import { mutateDesktopSettings, parseJsonFileText } from './settings-writer.mjs';
 import { createDesktopMachines } from './desktop-machines.mjs';
 import { SshConnectAttempts, abortableDelay, reconnectAfterDrop, waitLocalForwardReady } from './ssh-connect-attempts.mjs';
+import { runBoundedSshOutput, sshSessionChildren, sshShutdownLimits } from './ssh-command-runner.mjs';
 import { createServerWatch, isLocalTunnelReachable } from './ssh-server-watch.mjs';
 import {
   installRemoteOpenChamber,
@@ -397,6 +398,7 @@ export class ElectronSshManager {
     this.logs = new Map();
     this.statuses = new Map();
     this.sessions = new Map();
+    this.disconnecting = new Set();
     this.monitorTimers = new Map();
     this.reconnectAttempts = new Map();
     this.connectAttempts = new Map();
@@ -471,37 +473,22 @@ export class ElectronSshManager {
     return this.trackSshProcess(child, parsed);
   }
 
-  async runSshOutput(parsed, preDestinationArgs, remoteCommand = null) {
-    return await new Promise((resolve, reject) => {
-      const child = this.trackSshProcess(this.spawnProcess('ssh', buildSshArgs(parsed, preDestinationArgs, remoteCommand), {
+  async runSshOutput(parsed, preDestinationArgs, remoteCommand = null, { timeoutMs } = {}) {
+    return runBoundedSshOutput({
+      spawnChild: () => this.trackSshProcess(this.spawnProcess('ssh', buildSshArgs(parsed, preDestinationArgs, remoteCommand), {
         stdio: ['ignore', 'pipe', 'pipe'],
         ...this.hiddenSpawnOptions(),
         env: this.authEnvironment(parsed),
-      }), parsed);
-
-      let stdout = '';
-      let stderr = '';
-      child.stdout?.on('data', (chunk) => {
-        stdout += chunk.toString();
-      });
-      child.stderr?.on('data', (chunk) => {
-        stderr = `${stderr}${chunk.toString()}`.slice(-MAX_PROCESS_ERROR_CAPTURE_CHARS);
-      });
-      child.on('error', () => {
-        reject(new Error(this.processErrorDetail(child, 'Failed to start SSH process')));
-      });
-      child.on('close', (code) => {
-        const auth = this.sshAuth.get(parsed);
-        resolve({
-          code: typeof code === 'number' ? code : -1,
-          stdout,
-          stderr: sanitizeProcessDiagnostic(stderr, auth?.sshPassword),
-        });
-      });
+      }), parsed),
+      getErrorDetail: (child) => this.processErrorDetail(child, 'Failed to start SSH process'),
+      sanitizeStderr: (text) => sanitizeProcessDiagnostic(text, this.sshAuth.get(parsed)?.sshPassword),
+      maxCaptureChars: MAX_PROCESS_ERROR_CAPTURE_CHARS,
+      timeoutMs,
+      onTimeout: (child) => this.sshAuth.get(parsed)?.children.delete(child),
     });
   }
 
-  async runRemoteCommand(parsed, controlPath, script, timeoutSec = DEFAULT_CONNECTION_TIMEOUT_SEC) {
+  async runRemoteCommand(parsed, controlPath, script, timeoutSec = DEFAULT_CONNECTION_TIMEOUT_SEC, { commandTimeoutMs } = {}) {
     const connectionArgs = this.usesControlMaster()
       ? ['-o', 'ControlMaster=no', '-o', `ControlPath=${controlPath}`]
       : this.independentConnectionArgs();
@@ -509,7 +496,7 @@ export class ElectronSshManager {
       ...connectionArgs,
       '-o', `ConnectTimeout=${timeoutSec}`,
       '-T',
-    ], `sh -lc ${shellQuote(script)}`);
+    ], `sh -lc ${shellQuote(script)}`, { timeoutMs: commandTimeoutMs });
     if (code !== 0) {
       const auth = this.sshAuth.get(parsed);
       throw new Error(sanitizeProcessDiagnostic(stderr || stdout, auth?.sshPassword) || 'Remote command failed');
@@ -524,7 +511,7 @@ export class ElectronSshManager {
     };
   }
 
-  async controlMasterOperation(parsed, controlPath, op, opArgs = []) {
+  async controlMasterOperation(parsed, controlPath, op, opArgs = [], { timeoutMs } = {}) {
     return await this.runSshOutput(parsed, [
       '-o', 'ControlMaster=no',
       '-o', `ControlPath=${controlPath}`,
@@ -532,7 +519,7 @@ export class ElectronSshManager {
       '-o', 'ConnectTimeout=3',
       '-O', op,
       ...opArgs,
-    ]);
+    ], null, { timeoutMs });
   }
 
   async isControlMasterAlive(parsed, controlPath) {
@@ -540,10 +527,10 @@ export class ElectronSshManager {
     return code === 0;
   }
 
-  async stopControlMasterBestEffort(parsed, controlPath) {
+  async stopControlMasterBestEffort(parsed, controlPath, { timeoutMs } = {}) {
     if (!this.usesControlMaster()) return;
     try {
-      await this.controlMasterOperation(parsed, controlPath, 'exit');
+      await this.controlMasterOperation(parsed, controlPath, 'exit', [], { timeoutMs });
     } catch {
     }
   }
@@ -1069,10 +1056,10 @@ export class ElectronSshManager {
     });
   }
 
-  async stopRemoteServerBestEffort(parsed, controlPath, remotePort, remoteBinPath) {
-    if (!remoteBinPath) return;
+  async stopRemoteServerBestEffort(parsed, controlPath, remotePort, remoteBinPath, { timeoutMs } = {}) {
+    if (!remoteBinPath || timeoutMs === 0) return;
     try {
-      await this.runRemoteCommand(parsed, controlPath, `${shellQuote(remoteBinPath)} stop --port ${remotePort}`);
+      await this.runRemoteCommand(parsed, controlPath, `${shellQuote(remoteBinPath)} stop --port ${remotePort}`, timeoutMs && Math.ceil(timeoutMs / 1000), { commandTimeoutMs: timeoutMs });
     } catch {
     }
   }
@@ -1242,7 +1229,7 @@ export class ElectronSshManager {
     return { remotePort, startedByUs, ownsRemoteServer: startedByUs || adopted?.daemon === true, remoteBinPath: binary.binPath };
   }
 
-  async disconnectInternal(id, reportIdle) {
+  async disconnectInternal(id, reportIdle, { remoteStopDeadlineAt } = {}) {
     const timer = this.monitorTimers.get(id);
     if (timer) {
       clearTimeout(timer);
@@ -1253,18 +1240,13 @@ export class ElectronSshManager {
     this.sessions.delete(id);
 
     if (session) {
+      this.disconnecting.add(session);
+      const limits = sshShutdownLimits(remoteStopDeadlineAt);
       if (session.ownsRemoteServer && session.remotePort && session.instance.remoteOpenchamber.mode === 'managed' && !session.instance.remoteOpenchamber.keepRunning) {
-        await this.stopRemoteServerBestEffort(session.parsed, session.controlPath, session.remotePort, session.remoteBinPath);
+        await this.stopRemoteServerBestEffort(session.parsed, session.controlPath, session.remotePort, session.remoteBinPath, { timeoutMs: limits.remoteStop() });
       }
-      await this.stopControlMasterBestEffort(session.parsed, session.controlPath);
-      const auth = this.sshAuth.get(session.parsed);
-      const children = new Set([
-        session.mainForward,
-        session.master,
-        ...session.extraForwards.map((entry) => entry.child),
-        ...(auth?.children || []),
-      ].filter(Boolean));
-      for (const child of children) {
+      await this.stopControlMasterBestEffort(session.parsed, session.controlPath, { timeoutMs: limits.masterExit() });
+      for (const child of sshSessionChildren(session, this.sshAuth.get(session.parsed))) {
         try {
           child.kill('SIGTERM');
         } catch {
@@ -1276,6 +1258,7 @@ export class ElectronSshManager {
       }
       await this.removeAskpassFiles(session.askpassCleanupPaths);
       this.sshAuth.delete(session.parsed);
+      this.disconnecting.delete(session);
     }
 
     this.clearRetryAttempt(id);
@@ -1530,12 +1513,13 @@ export class ElectronSshManager {
       .sort((left, right) => left.id.localeCompare(right.id));
   }
 
-  async shutdownAll() {
+  async shutdownAll({ remoteBudgetMs } = {}) {
+    const remoteStopDeadlineAt = remoteBudgetMs === undefined ? undefined : nowMillis() + remoteBudgetMs;
     const ids = [...new Set([...this.sessions.keys(), ...this.connecting.keys(), ...this.monitorTimers.keys()])];
     for (const id of ids) this.connecting.cancel(id);
     for (const id of ids) {
       this.connecting.cancel(id);
-      await this.disconnectInternal(id, false);
+      await this.disconnectInternal(id, false, { remoteStopDeadlineAt });
     }
   }
 }

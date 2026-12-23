@@ -34,6 +34,8 @@ import { applyDevDockIdentity, applyDockBadge } from './dev-dock-identity.mjs';
 import { attachDevWindowTape } from './dev-window-tape.mjs';
 import { resolveManagedOpenCodeCwd } from './opencode-cwd.mjs';
 import { stopEmbeddedServer } from './server-shutdown.mjs';
+import { DETACH_SERVER_LIMIT_MS, createQuitLifecycle, raceWithTimeout, settleBestEffort } from './quit-lifecycle.mjs';
+import { SSH_SHUTDOWN_REMOTE_BUDGET_MS, tearDownSshLocally } from './ssh-command-runner.mjs';
 import { launchDetachedOpenCodeKiller } from './opencode-killer.mjs';
 import { createQuitRisk } from './quit-risk.mjs';
 import { createUnsavedPageGuard } from './unsaved-page-guard.mjs';
@@ -388,11 +390,11 @@ const shutdownBackgroundServices = () => {
   if (!state.backgroundShutdownPromise) {
     keepAwake.dispose();
     shellEnvironmentAbort.abort();
-    state.backgroundShutdownPromise = Promise.all([
+    state.backgroundShutdownPromise = settleBestEffort([
       startShellEnvironmentProbe().catch(() => {}),
       killSidecar(),
       shutdownSshSessions(),
-    ]).finally(() => {
+    ], (reason) => log.warn('[electron] background service shutdown error:', reason)).finally(() => {
       state.backgroundShutdownComplete = true;
     });
   }
@@ -405,7 +407,7 @@ const shutdownSshSessions = async () => {
     return;
   }
 
-  state.sshShutdownPromise = sshManager.shutdownAll().catch((error) => {
+  state.sshShutdownPromise = sshManager.shutdownAll({ remoteBudgetMs: SSH_SHUTDOWN_REMOTE_BUDGET_MS }).catch((error) => {
     log.warn('[electron] failed to stop SSH sessions:', error);
   }).finally(() => {
     state.sshShutdownPromise = null;
@@ -430,10 +432,7 @@ const flushRendererStorage = async () => {
     .catch((error) => {
       log.warn('[electron] browser panel cookie flush before quit failed:', error);
     }));
-  await Promise.race([
-    Promise.all([...pages, ...panelCookies]),
-    new Promise((resolve) => setTimeout(resolve, RENDERER_STORAGE_FLUSH_TIMEOUT_MS)),
-  ]);
+  await raceWithTimeout(Promise.all([...pages, ...panelCookies]), RENDERER_STORAGE_FLUSH_TIMEOUT_MS);
   for (const storageSession of [session.defaultSession, ...browsingSessions]) {
     try {
       storageSession.flushStorageData();
@@ -479,7 +478,7 @@ const prepareForQuit = () => {
 
   keepAwake.dispose();
 
-  return Promise.all([flushRendererStorage(), fileDownloadSink.abortAll(), shutdownBackgroundServices(), windowGeometryState.settled()]);
+  return settleBestEffort([flushRendererStorage(), fileDownloadSink.abortAll(), shutdownBackgroundServices(), windowGeometryState.settled()], (reason) => log.warn('[electron] quit cleanup task failed:', reason));
 };
 
 const isLinuxPackageInstall = () => process.platform === 'linux'
@@ -490,7 +489,13 @@ const devRelaunchExitCode = Number(process.env.OPENCHAMBER_ELECTRON_DEV_RELAUNCH
 
 const relaunchApp = () => devRelaunchExitCode || relaunchInstalledApp({ app, isLinuxPackageInstall });
 
-const systemShutdown = createSystemShutdownTracker({ log, onCommitted: () => { state.quitRequested = true; } });
+const systemShutdown = createSystemShutdownTracker({
+  log,
+  onCommitted: (source) => {
+    state.quitRequested = true;
+    if (!quitLifecycle.escalateForSystemShutdown(source) && state.updateInstallPending) void performConfirmedQuit({ installOnQuit: false });
+  },
+});
 const unsavedPageGuard = createUnsavedPageGuard({
   getLocale: () => appMenuLocale, getWindows: () => BrowserWindow.getAllWindows(), log,
   revealWindow: (win) => { showWindow(win); win.focus(); },
@@ -509,42 +514,21 @@ const wasDeferred = (version) => {
   } catch { return false; }
 };
 
-const performConfirmedQuit = async ({ relaunch = false, installOnQuit = true, candidate = quitUpdateCandidate(), deferred = false } = {}) => {
-  if (state.updateInstallPending) {
-    log.info('[electron] quit suppressed: update install owns the exit');
-    return;
-  }
-  if (state.quitInProgress) return;
-  state.quitInProgress = true;
-  backgroundWindowNotifications.stop();
-  const osShuttingDown = systemShutdown.isActive();
-  const effectiveInstallOnQuit = installOnQuit && !osShuttingDown;
-  log.info('[electron] quit started', { pid: process.pid, relaunch, installOnQuit: effectiveInstallOnQuit, systemShutdown: osShuttingDown });
-  const release = !relaunch && effectiveInstallOnQuit && candidate === quitUpdateCandidate() ? candidate : null;
-  const plan = deferred && release ? 'defer' : await planQuitUpdate({ release, keepRunning: keepsServerAfterQuit(), server: state.serverHandle });
-  const installAfterQuit = plan === 'install' && release === quitUpdateCandidate() && !systemShutdown.isActive();
-  if (plan === 'defer') {
-    log.info('[electron] update deferred on quit: background server not confirmed idle');
-    try {
-      fs.writeFileSync(deferredFile(), releaseKey(release.version));
-    } catch (error) { log.warn('[electron] could not save update deferral', error); }
-  }
-  if (installAfterQuit) state.stopServerOnQuit = true;
-
-  try {
-    await prepareForQuit();
-  } catch (error) {
-    log.warn('[electron] background shutdown failed:', error);
-  } finally {
-    if (installAfterQuit && release === state.pendingUpdate && !systemShutdown.isActive() && tryInstallUpdateOnQuit({ app, autoUpdater, state, log, readAutoUpdateEnabled: isDesktopAutoUpdateEnabled, isLinuxPackageInstall, onFallbackExit: () => app.exit(0) })) return;
-    app.exit(relaunch ? relaunchApp() : 0);
-  }
-};
+const quitLifecycle = createQuitLifecycle({
+  state, systemShutdown, prepareForQuit, relaunchApp, log, quitUpdateCandidate,
+  keepsServerAfterQuit: () => keepsServerAfterQuit(),
+  saveDeferral: (release) => fs.writeFileSync(deferredFile(), releaseKey(release.version)),
+  tryInstallUpdateOnQuit: () => tryInstallUpdateOnQuit({ app, autoUpdater, state, log, readAutoUpdateEnabled: isDesktopAutoUpdateEnabled, isLinuxPackageInstall, onFallbackExit: () => app.exit(0) }),
+  onForcedExit: () => tearDownSshLocally(sshManager),
+  exitApp: (code) => app.exit(code),
+  onQuitStart: () => backgroundWindowNotifications.stop(),
+});
+const performConfirmedQuit = (options) => quitLifecycle.performConfirmedQuit(options);
 
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   takeOverQuitSignal(signal, () => {
     log.info('[electron] quit signal received', { pid: process.pid, signal });
-    void performConfirmedQuit({ installOnQuit: false });
+    void performConfirmedQuit({ installOnQuit: false, escalateIfInProgress: true });
   });
 }
 
@@ -1394,7 +1378,10 @@ const killSidecar = async () => {
       .catch((error) => log.warn('[service] could not stop the starting server:', error?.message || error));
   }
   if (!handle) return;
-  if (handle.detach && keepsServerAfterQuit()) return handle.detach();
+  if (handle.detach && keepsServerAfterQuit()) {
+    await raceWithTimeout(handle.detach(), DETACH_SERVER_LIMIT_MS, { onTimeout: () => log.warn('[service] detaching from the server timed out; continuing quit') });
+    return;
+  }
 
   await stopEmbeddedServer(handle, {
     launchFallback: launchDetachedOpenCodeKiller,
@@ -2257,13 +2244,13 @@ const createAllowedBrowserWindow = ({ label, restoreGeometry, url, runtimeConfig
     }
     if (!backgroundWindowClose.keepsApp() && BrowserWindow.getAllWindows().every((window) => window.__ocIdleUpdate)) {
       if (process.platform !== 'darwin') {
-        if (state.updateInstallPending) {
+        if (state.updateInstallPending && !systemShutdown.isActive()) {
           log.info('[electron] last window closed while an update install is pending; leaving the exit to the installer');
         } else if (state.installingUpdate) {
           log.info('[electron] last window closed after the installer took over; quitting');
           app.quit();
         } else {
-          performConfirmedQuit();
+          void performConfirmedQuit(systemShutdown.isActive() ? { installOnQuit: false } : undefined);
         }
       }
     }
@@ -2683,7 +2670,7 @@ const createMiniChatWindow = async ({ mode, sessionId = '', directory = '', proj
       }
     }
     if (process.platform !== 'darwin' && BrowserWindow.getAllWindows().some((window) => window.__ocIdleUpdate) &&
-      BrowserWindow.getAllWindows().every((window) => window.__ocIdleUpdate)) performConfirmedQuit();
+      BrowserWindow.getAllWindows().every((window) => window.__ocIdleUpdate)) void performConfirmedQuit(systemShutdown.isActive() ? { installOnQuit: false } : undefined);
   });
 
   attachMacTrafficLightRefreshers(browserWindow);
@@ -3011,6 +2998,7 @@ const installDownloadedUpdate = () => {
   }
   return installDownloadedDesktopUpdate({
     state,
+    systemShutdown,
     autoUpdater,
     log,
     shutdownBackgroundServices: () => Promise.all([flushRendererStorage(), shutdownBackgroundServices()]),
@@ -5044,7 +5032,7 @@ app.on('window-all-closed', () => {
   }
 
   if (process.platform !== 'darwin') {
-    if (state.updateInstallPending) {
+    if (state.updateInstallPending && !systemShutdown.isActive()) {
       log.info('[electron] window-all-closed while an update install is pending; leaving the exit to the installer');
       return;
     }
@@ -5052,19 +5040,21 @@ app.on('window-all-closed', () => {
       log.info('[electron] window-all-closed after the installer took over; quitting');
       app.quit();
     } else {
-      performConfirmedQuit();
+      void performConfirmedQuit(systemShutdown.isActive() ? { installOnQuit: false } : undefined);
     }
   }
 });
 
 app.on('before-quit', (event) => {
-  if (state.installingUpdate || state.updateInstallPending || systemShutdown.isActive()) {
+  const osShuttingDown = systemShutdown.isActive();
+  if (state.installingUpdate || state.updateInstallPending || osShuttingDown) {
     state.quitRequested = true;
     closeAllDevTunnels();
     if (state.installingUpdate) return;
+    if (osShuttingDown) quitLifecycle.escalateForSystemShutdown('before-quit');
     if (!state.backgroundShutdownComplete) {
       event.preventDefault();
-      void performConfirmedQuit(systemShutdown.isActive() ? { installOnQuit: false } : undefined);
+      void performConfirmedQuit(osShuttingDown ? { installOnQuit: false } : undefined);
     }
     return;
   }
