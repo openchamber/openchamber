@@ -78,6 +78,14 @@ class Replay(unittest.TestCase):
                 # A text ends with 1: the queue then splits the batch, or refuses the change when it is alone.
                 self.assertEqual(found[:len(ending)] if isinstance(ending, str) else found, ending)
 
+    def test_a_replay_needs_only_what_differs_between_react_and_nsh(self):
+        """The receipt also compared the old tip."""
+        seen = [["a", "fill", ["1", "2", "1"]], ["a", "height", ["5", "5", "4"]], ["a", "gone", [None, "3", "3"]]]
+        self.assertEqual(loop.between_react_and_nsh(seen, ["react", "nsh", "tip"]), [["a", "fill", ["1", "2"]], ["a", "gone", [None, "3"]]])
+        self.assertEqual(loop.between_react_and_nsh([["a", "fill", ["2", "1", "1"]], ["a", "x", ["2", "1", "2"]]], ["nsh", "tip", "react"]), [["a", "fill", ["1", "2"]]])
+        two = [["a", "fill", ["1", "2"]]]
+        self.assertEqual(loop.between_react_and_nsh(two, ["react", "nsh"]), two)
+
 
 if __name__ == "__main__":
     unittest.main()

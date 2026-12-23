@@ -249,6 +249,15 @@ def bisect(name, root, args, extra):
         (Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{name}.json").unlink(missing_ok=True)
 
 
+def between_react_and_nsh(differences, sides):
+    """The queue plays only these two. A pair with the old tip or a pinned version beside them also lists where just that one differs."""
+    if len(sides) < 3:
+        return differences
+    react, nsh = sides.index("react"), sides.index("nsh")
+    two = [[scenario, key, [shown[react], shown[nsh]]] for scenario, key, shown in differences]
+    return [item for item in two if item[2][0] != item[2][1]]
+
+
 def replay(tree, proof, place=None):
     """The landing queue stacked another change first. Compare the exact combined tree. In a `place` of the queue's, which stays,
     the next pair of the same batch finds the page finished."""
@@ -278,6 +287,7 @@ def replay(tree, proof, place=None):
             # How something moved depends on how busy the server is, so `pair` has shown it above and it rejects nothing.
             # Receipts from before `motion` kept those among the differences, with their lines as the fifth part.
             before = [item for item in proof.get("differences", []) if not (len(item) == 5 and isinstance(item[4], list))]
+            before = between_react_and_nsh(before, proof.get("sides", []))
             if result["tree"] == tree and result["differences"] == before and (proof.get("accepted") or not result["differences"]):
                 return
         if code:

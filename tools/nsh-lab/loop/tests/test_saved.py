@@ -119,13 +119,13 @@ class SavedTests(unittest.TestCase):
         return place.folder, said.getvalue()
 
     def test_the_sweep_drops_cargos_output_of_idle_places_only(self):
-        idle, used, shell, busy = self.filled("idle", 2.1), self.filled("used", 1.9), self.filled("shell", 9, shell=True), self.filled("busy", 9)
+        idle, used, busy = self.filled("idle", 2.1), self.filled("used", 1.9), self.filled("busy", 9)
         before = self.left(used)
         with (self.w.WORK / ".busy.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             self.w.sweep()
         self.assertEqual(self.left(idle), [path for path in before if not path.startswith(("build/", "target/"))])
-        self.assertEqual([self.left(folder) for folder in (used, shell, busy)], [before] * 3)
+        self.assertEqual([self.left(folder) for folder in (used, busy)], [before] * 2)
         self.assertEqual(list(self.w.WORK.glob("*/.cargo-aside-*")), [])
 
     def test_a_deletion_that_failed_stops_nothing_and_is_done_by_the_next_sweep(self):
@@ -187,10 +187,80 @@ class SavedTests(unittest.TestCase):
         self.assertIn("without Cargo's output", said)
         self.assertEqual(list(folder.glob(".cargo-aside-*")), [])
 
-    def test_an_archive_of_a_place_with_a_shell_keeps_cargos_folders(self):
-        folder, said = self.saved(self.filled("chat", 0, shell=True))
-        self.assertEqual(self.left(folder), ["build/debug/a.o", "repo/edited.ts", "target/unit.json"])
-        self.assertIn("with Cargo's output, because a shell ran there", said)
+    # As Cargo left them in real places on Dec 23.
+    CARGO = ("build/debug/.cargo-lock", "build/debug/.cargo-build-lock", "build/debug/incremental/a/dep.o", "build/debug/build/unit/1/out", "build/describe/.cargo-lock",
+             "build/wasm32-unknown-unknown/web/.cargo-build-lock", "build/wasm32-unknown-unknown/web/incremental/b", "target/debug/.cargo-lock",
+             "target/debug/nsh-app", "target/debug/nsh-app.d", "target/debug/deps/x.rlib", "target/debug/.fingerprint/x/f", "target/wasm32-unknown-unknown/web/.cargo-lock",
+             "target/wasm32-unknown-unknown/web/app.wasm", "target/wasm32-unknown-unknown/web/app.d")
+    MINE = ("build/debug/notes.txt", "build/my-build/result", "build/my-build/incremental/x", "target/debug/trace.json", "target/debug/my/deps/x", "target/list", "repo/edited.ts")
+
+    def shelled(self, name, idle):
+        folder = self.filled(name, idle, shell=True)
+        for path in (*self.CARGO, *self.MINE):
+            (folder / "files" / path).parent.mkdir(parents=True, exist_ok=True)
+            (folder / "files" / path).write_text("x")
+        return folder
+
+    def test_after_a_shell_only_what_cargo_makes_goes(self):
+        # `filled` puts two files there that Cargo doesn't make.
+        mine = sorted([*self.MINE, "build/debug/a.o", "target/unit.json"])
+        idle, used = self.shelled("idle", 2.1), self.shelled("used", 1.9)
+        with contextlib.redirect_stderr(io.StringIO()) as said:
+            self.w.sweep()
+            self.w.sweep()
+        self.assertEqual([path for path in self.left(idle) if not path.startswith("repo/packages")], mine)
+        self.assertEqual(said.getvalue().count("Dropped the Cargo output of idle"), 1)
+        self.assertTrue(set(self.CARGO) <= set(self.left(used)))
+        folder, said = self.saved(self.shelled("chat", 0))
+        self.assertEqual(self.left(folder), mine)
+        self.assertIn("without Cargo's output for about 24 h", said)
+
+    def test_a_link_in_place_of_cargos_folder_leads_nowhere(self):
+        """Somebody linked `target` to the tip's or to another copy's."""
+        folder, other = self.shelled("chat", 3), self.shelled("other", 0)
+        before = self.left(other)
+        for name in ("build", "target"):
+            shutil.rmtree(folder / "files" / name)
+            (folder / "files" / name).symlink_to(other / "files" / name)
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.w.sweep()
+            self.w.Place(folder, "chat").archive(self.root / "saved/chat").slim()
+        self.assertEqual(self.left(other), before)
+
+    def test_a_folder_with_nothing_of_the_authors_goes_whole(self):
+        folder = self.shelled("chat", 3)
+        shutil.rmtree(folder / "files/build/my-build")
+        for path in ("build/debug/notes.txt", "build/debug/a.o"):
+            (folder / "files" / path).unlink()
+        (folder / "files/build/.rustc_info.json").write_text("{}")
+        # A name that fits two rules is taken once.
+        (folder / "files/target/debug/nsh-app.wasm").write_text("x")
+        (folder / "files/target/debug/nsh-app.wasm.d").write_text("x")
+        self.w.sweep()
+        self.assertFalse((folder / "files/build").exists())
+        self.assertEqual(sorted(path.name for path in (folder / "files/target").iterdir()), ["debug", "list", "unit.json"])
+        self.assertEqual(sorted(path.name for path in (folder / "files/target/debug").iterdir()), ["my", "trace.json"])
+
+    def test_what_a_failed_drop_had_moved_goes_too(self):
+        folder, rename = self.shelled("chat", 3), Path.rename
+        def failing(path, target):
+            if "target" in path.parts:
+                raise OSError("busy")
+            return rename(path, target)
+        with patch.object(Path, "rename", failing), contextlib.redirect_stderr(io.StringIO()) as said:
+            self.w.sweep()
+        self.assertIn("Could not clean up the place chat", said.getvalue())
+        self.assertEqual(list(folder.glob(".cargo-aside-*")), [])
+
+    def test_a_link_out_of_cargos_folder_is_left_alone(self):
+        folder, outside = self.shelled("chat", 3), self.root / "outside"
+        (outside / "deps").mkdir(parents=True)
+        (outside / ".cargo-lock").write_text("")
+        (folder / "files/target/linked").symlink_to(outside)
+        shutil.rmtree(folder / "files/target/debug/deps")
+        (folder / "files/target/debug/deps").symlink_to(outside / "deps")
+        self.w.sweep()
+        self.assertTrue((outside / "deps").is_dir() and (outside / ".cargo-lock").exists() and (folder / "files/target/debug/deps").is_symlink())
 
     def test_a_test_in_an_archive_finds_its_layouts(self):
         for remeasured in (False, True):

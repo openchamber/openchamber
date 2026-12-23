@@ -49,6 +49,9 @@ NO_ROOM = 75
 OWN_KIT = "_ownkit"
 # In the root of a place, beside whatever agents write to $LOOP_WORK.
 ASIDE = ".cargo-aside-"
+# What Cargo itself makes in a profile's folder.
+CARGO_FOLDERS = ("build", "incremental", "deps", "examples", ".fingerprint")
+CARGO_LOCKS = (".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock")
 OWN_KIT_IDLE = 3 * 3600
 # Only on the second machine: the tips that the build server keeps there, without what Cargo compiled.
 MIRRORED = ROOT / "mirrored.json"
@@ -125,6 +128,43 @@ def guard(folder):
     shared = [ROOT, LAND, LAND.parent / "nsh-proof", LAND.parents[1] / "swarm", *(build.SLOTS / name for name in ("layers", "keys", "runs", "declarations", "base"))]
     own = [folder, ROOT / "test-reports" / folder.name, ROOT / "test-pool"]
     return "\n".join([*(bind(path, "ro") for path in shared), *(bind(path, "rw") for path in own)])
+
+
+def cargo_made(root):
+    """What to take from Cargo's output folder when a shell may have put files there: a list of paths. Only what Cargo makes,
+    in profiles like `debug` or `wasm32-unknown-unknown/web`, which hold a lock file of Cargo's. A finished program or library
+    has a list of its sources beside it, the same name with `.d`. A folder with nothing else goes whole, because the overlay
+    hides the tip's folder of that name if somebody had deleted this one before. Never through a link: that leads to
+    other people's output."""
+    if root.parent.is_symlink() or root.is_symlink() or not root.is_dir():
+        return []
+
+    def look(folder, depth):
+        """What Cargo made in here, and whether that is all there is."""
+        kinds = {path: path.lstat().st_mode for path in folder.iterdir()}
+        files = {path.name for path, mode in kinds.items() if stat.S_ISREG(mode)}
+        profile, made, alone = files & set(CARGO_LOCKS), [], True
+        listed = {name[:-2] for name in files if name.endswith(".d")}
+        for path, mode in kinds.items():
+            if stat.S_ISCHR(mode):
+                continue  # The overlay's mark for a deleted file.
+            if profile and (path.name in CARGO_FOLDERS if stat.S_ISDIR(mode) else path.name in files and (
+                    path.name in CARGO_LOCKS or path.name.endswith(".d") or path.name in listed
+                    or path.suffix in (".wasm", ".rlib", ".so", ".a") and path.stem in listed)):
+                made.append(path)
+            elif folder == root and path.name in files & {".rustc_info.json", "CACHEDIR.TAG"}:
+                made.append(path)
+            elif stat.S_ISDIR(mode) and depth:
+                inner, only = look(path, depth - 1)
+                made, alone = made + inner, alone and only
+            else:
+                alone = False
+        if made and alone:
+            return [folder], True
+        # The locks go last: without one this is no profile any more, and an interrupted run could not go on.
+        return sorted(made, key=lambda path: path.name in CARGO_LOCKS), alone
+
+    return look(root, 2)[0]
 
 
 class Place:
@@ -258,15 +298,15 @@ class Place:
     def set_aside(self):
         """Takes what Cargo made here out of the checkout: gigabytes after an engine patch. The tip's own output shows through
         again, and `take` gave the sources newer times than that has, so the next build that needs Rust compiles the difference
-        once more. Only renames, so an interruption leaves no half of a build. `discard` deletes it. Whether anything was there."""
-        if self.read().get("shell"):
-            return False  # A shell may have written files of its own there, and nobody else has those.
-        made = [path for name in ("build", "target") if (path := self.folder / "files" / name).exists()]
+        once more. Only renames. An interruption after a shell can leave a part of a build, and Cargo makes the rest again. `discard` deletes it. Whether anything was there."""
+        roots = [path for name in ("build", "target") if (path := self.folder / "files" / name).exists()]
+        # A shell may have written files of its own beside Cargo's, and nobody else has those.
+        made = [path for root in roots for path in cargo_made(root)] if self.read().get("shell") else roots
         aside = self.folder / f"{ASIDE}{time.time_ns()}"
         if made:
             aside.mkdir()
-        for path in made:
-            path.rename(aside / path.name)
+        for number, path in enumerate(made):
+            path.rename(aside / str(number))
         return bool(made)
 
     def discard(self):
@@ -323,11 +363,9 @@ class Place:
         except (EOFError, ValueError, KeyError, TypeError, OSError, lzma.LZMAError) as error:
             print(f"Kept the unpacked React layouts in the archive too: {error!r}", file=sys.stderr, flush=True)
         hours = (expires(self.folder) - time.time()) / 3600
-        if self.read().get("shell"):
-            what = "the previous place with Cargo's output, because a shell ran there,"
-        else:
-            whole = any((self.folder / "files" / name).exists() for name in ("build", "target")) or any(self.folder.glob(f"{ASIDE}*"))
-            what = "the previous place" if whole else "the previous place without Cargo's output"
+        roots = [self.folder / "files" / name for name in ("build", "target")]
+        whole = any(self.folder.glob(f"{ASIDE}*")) or any(cargo_made(root) if self.read().get("shell") else root.exists() for root in roots)
+        what = "the previous place" if whole else "the previous place without Cargo's output"
         print(f"Kept {what} for about {hours:.0f} h, or until this copy lands or is dropped. Read it with loop inspect {self.folder.name} 'COMMAND'")
 
 
@@ -1108,11 +1146,13 @@ def sweep():
                     # A place on the second machine belongs to one command, so its client is gone.
                     place.close()
                     continue
-                if idle > IDLE:
-                    place.stop()
-                    if place.set_aside():
-                        say(f"Dropped the Cargo output of {place.name}, idle for {idle / 3600:.1f} h")
-                place.discard()
+                try:
+                    if idle > IDLE:
+                        place.stop()
+                        if place.set_aside():
+                            say(f"Dropped the Cargo output of {place.name}, idle for {idle / 3600:.1f} h")
+                finally:
+                    place.discard()  # Also what it had moved before it failed, or that would pile up.
             except (Exception, SystemExit) as error:
                 say(f"Could not clean up the place {place.name}: {error!r}")
     for folder in archives():
