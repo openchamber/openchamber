@@ -105,6 +105,7 @@ export function createComposerPromptHistory(options: {
     runtimeKey: string;
     items: Awaited<ReturnType<typeof opencodeClient.getSessionMessages>>["items"];
   } | null>(null);
+  const loading = signal(false);
   const revert = signal<string | undefined>(undefined);
   let retryLoad: (() => void) | undefined;
 
@@ -113,6 +114,7 @@ export function createComposerPromptHistory(options: {
     const target = transcript();
     loaded.set(null);
     revert.set(undefined);
+    loading.set(target !== null);
     if (!target) return;
     let live = true;
     const isCurrent = captureRuntimeInstance();
@@ -142,11 +144,14 @@ export function createComposerPromptHistory(options: {
           for (const { info } of page.items) if (info.role === "user") userMessages.add(info.id);
           loaded.set({ target, runtimeKey, items: page.items });
           retryLoad = undefined;
+          loading.set(false);
         }
       } catch (error) {
         if (live && isCurrent()) {
           console.warn("[composer] prompt history could not load", error);
-          retryLoad = () => { void refresh(); };
+          retryLoad = () => { loading.set(true); void refresh(); };
+          const anotherReadFollows = dirty;
+          if (!anotherReadFollows) loading.set(false);
         }
       } finally {
         reading = false;
@@ -218,7 +223,7 @@ export function createComposerPromptHistory(options: {
     return buildComposerHistoryValues({ inputMode, scope: scope(), prompts, commands, entries })
       .map((value) => ({ text: value.text, attachments: value.attachments.map(toAttachment) }));
   });
-  const source: HistorySource = () => ({ values: values(), identity: navigatorIdentity() });
+  const source: HistorySource = () => ({ values: values(), identity: navigatorIdentity(), loading: loading() && (scope() === "session" || options.inputMode() === "shell") });
 
   // React's promptHistorySearch state: open for one history identity, closed when it changes.
   const search = signal<{ identity: string; initialQuery: string } | null>(null);

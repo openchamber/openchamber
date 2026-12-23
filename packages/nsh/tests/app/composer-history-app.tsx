@@ -2,6 +2,7 @@ import "../../src/host/install";
 
 import { host, mount, signal, Text, View } from "nsh";
 
+import { opencodeClient } from "@/lib/opencode/client";
 import { useConfigStore } from "@/stores/useConfigStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { createInputHistoryIdentity, createInputHistorySubmission, useInputHistoryStore } from "@/stores/useInputHistoryStore";
@@ -26,10 +27,26 @@ const identity = createInputHistoryIdentity(getRuntimeKey(), DIRECTORY, SESSION)
 useInputHistoryStore.getState().applyScope(scenario === "draft-global" ? "global" : "session");
 if (identity) {
   useInputHistoryStore.getState().clearSession(identity);
-  useInputHistoryStore.getState().appendSubmissions(identity, [
+  if (scenario === "late-partial") useInputHistoryStore.getState().appendSubmissions(identity, [createInputHistorySubmission("Older prompt", [])]);
+  else if (scenario !== "late") useInputHistoryStore.getState().appendSubmissions(identity, [
     createInputHistorySubmission("Read the retry helper", []),
     createInputHistorySubmission("Fix the retry in retry.ts", []),
   ]);
+}
+
+// "late": the chat's prompts are all there is to recall, and the server answers for them once the pointer enters
+// "answer". "late-partial": this browser already knows the older one.
+let answer = () => {};
+if (scenario.startsWith("late")) {
+  const answered = new Promise<void>((resolve) => { answer = resolve; });
+  // Newer than what this browser recorded above: the history is ordered by time.
+  const now = Date.now();
+  const prompt = (id: string, text: string, order: number) => ({ info: { id, role: "user", time: { created: now + order * 1_000 } }, parts: [{ type: "text", text }] });
+  // SAFETY: the prompt history reads a message's id, role, creation time and first text only.
+  opencodeClient.getSessionMessages = (async () => {
+    await answered;
+    return { items: [prompt("m2", "Newest prompt", 2), prompt("m1", "Older prompt", 1)] };
+  }) as never;
 }
 
 // "autocomplete": one agent for `@` to complete, so the suggestions open.
@@ -60,11 +77,15 @@ if (draft) {
 }
 
 const clearance = signal("none");
+const session = signal(SESSION);
 
 mount(() => (
   <View class="flex-1 bg-background">
-    <ComposerHost sessionId={draft ? null : SESSION} directory={DIRECTORY} draft={draft} testID="composer-host"
+    <ComposerHost sessionId={draft ? null : session()} directory={DIRECTORY} draft={draft} testID="composer-host"
       onFloatingPanelClearance={(value) => clearance.set(value ? String(value.clearance > 0) : "none")} />
+    {/* Another chat takes the composer over, and the composer keeps the focus. */}
+    <View testID="other-chat" class="h-8" onMouseEnter={() => session.set("ses-2")}><Text>{session()}</Text></View>
+    <View testID="answer" class="h-8" onMouseEnter={() => answer()}><Text>answer</Text></View>
     <Text testID="clearance">{`clearance:${clearance()}`}</Text>
   </View>
 ));

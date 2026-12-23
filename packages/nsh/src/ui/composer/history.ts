@@ -17,8 +17,8 @@ import type { Attachment } from "./attachments";
 
 export type HistoryDraft = MessageHistoryValue<Attachment>;
 
-/** What a host gives: the values, oldest first, and an identity that changes with their scope. */
-export type HistorySource = () => { readonly values: readonly HistoryDraft[]; readonly identity: string };
+/** What a host gives: the values, oldest first, an identity that changes with their scope, and whether they are still being read. */
+export type HistorySource = () => { readonly values: readonly HistoryDraft[]; readonly identity: string; readonly loading?: boolean };
 
 const LOCAL = "local";
 
@@ -59,6 +59,14 @@ export class DraftHistory {
   browsing(): boolean {
     const values = this.synced();
     return this.state.cursor !== values.length;
+  }
+
+  identity(): string {
+    return this.values().identity;
+  }
+
+  loading(): boolean {
+    return this.source?.().loading === true;
   }
 
   hasEntries(): boolean {

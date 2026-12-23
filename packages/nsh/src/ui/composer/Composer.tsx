@@ -23,7 +23,7 @@ import { chipInteraction, ChipTooltip } from "./chipInteraction";
 import { decorationsFor, fileIconRevision } from "./decorations";
 import { createEditorFiles, type DraftLanguage, type EditorWrite, type PasteChoice } from "./editor-files";
 import { bindEditorKeys } from "./editor-keys";
-import { createRecall } from "./recall";
+import { createRecall, recallOncePromptsLoad } from "./recall";
 import { DraftHistory, type HistoryDraft, type HistorySource } from "./history";
 import { sessionLink, suggestionsFor } from "./suggestions";
 import type { CommandEntry, NamedEntry, SessionEntry, Suggestion } from "./suggestions";
@@ -661,8 +661,8 @@ export function Composer(props: ComposerProps) {
     props.onDraftChange?.(text, mentionEntries());
     return true;
   };
-  const recall = (step: -1 | 1) => applyRecalled(history.step(step, shownDraft()), step === -1 ? "start" : "end");
   const recallsAt = (edge: "start" | "end") => activeFocus() && !composing() && recalls.takesKey(edge);
+  const recall = recallOncePromptsLoad({ history, draft, focused: activeFocus, takesUp: () => recallsAt("start"), recall: (step) => applyRecalled(history.step(step, shownDraft()), step === -1 ? "start" : "end") });
   const { enterSends, listTakesKeys } = bindEditorKeys({
     focused: activeFocus,
     mobile: () => props.mobile === true,

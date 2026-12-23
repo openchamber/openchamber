@@ -37,6 +37,59 @@ describe("the composer's prompt history", () => {
     expect(app.value(INPUT)).toBe("Read the retry helperx");
   });
 
+  // The app after `keys` in an empty composer, pressed before the server answered for the prompts.
+  const pressedEarly = async (keys: string[], scenario = "late") => {
+    const app = await openComposer(scenario);
+    await app.waitFor(INPUT);
+    await app.type(INPUT, "");
+    for (const key of keys) await app.keyboard.press(key);
+    return app;
+  };
+
+  test("ArrowUp before the prompts arrived recalls them once they do, one for each press", async () => {
+    const app = await pressedEarly(["up", "up"]);
+    expect(app.value(INPUT)).toBe("");
+    await app.hover("id:answer");
+    await app.waitUntil(() => app.value(INPUT) === "Older prompt");
+    await app.keyboard.press("down");
+    await app.waitUntil(() => app.value(INPUT) === "Newest prompt");
+  });
+
+  test("ArrowDown takes an early ArrowUp back", async () => {
+    const app = await pressedEarly(["up", "up", "down"]);
+    await app.hover("id:answer");
+    await app.waitUntil(() => app.value(INPUT) === "Newest prompt");
+  });
+
+  test("an early ArrowUp waits for a newer prompt than the ones this browser knows", async () => {
+    const app = await pressedEarly(["up"], "late-partial");
+    expect(app.value(INPUT)).toBe("");
+    await app.hover("id:answer");
+    await app.waitUntil(() => app.value(INPUT) === "Newest prompt");
+    await app.keyboard.press("up");
+    await app.waitUntil(() => app.value(INPUT) === "Older prompt");
+  });
+
+  test("an early ArrowUp is forgotten once something was typed, even when it was erased", async () => {
+    const app = await pressedEarly(["up", "x", "backspace"]);
+    await app.hover("id:answer");
+    await app.keyboard.press("up");
+    await app.waitUntil(() => app.value(INPUT) === "Newest prompt");
+    await app.keyboard.press("down");
+    await app.waitUntil(() => app.value(INPUT) === "");
+  });
+
+  test("an early ArrowUp does not recall a prompt in the chat opened after it", async () => {
+    const app = await pressedEarly(["up"]);
+    await app.hover("id:other-chat");
+    await app.waitFor("text:ses-2");
+    await app.hover("id:answer");
+    await app.keyboard.press("up");
+    await app.waitUntil(() => app.value(INPUT) === "Newest prompt");
+    await app.keyboard.press("down");
+    await app.waitUntil(() => app.value(INPUT) === "");
+  });
+
   test("typed text is never swapped for history, wherever the caret is", async () => {
     const app = await openComposer();
     await app.waitFor(INPUT);

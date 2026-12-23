@@ -5,6 +5,8 @@ import { withMissingCitations } from "@/lib/attachmentIdentity";
 import type { Attachment } from "./attachments";
 import type { DraftHistory, HistoryDraft } from "./history";
 
+const EARLY_UP_MS = 10_000;
+
 type RecallOptions = {
   history: DraftHistory;
   draft: () => string;
@@ -33,7 +35,7 @@ export function createRecall({ history, draft, attachments, shell, hasComments, 
 
   return {
     takesKey(edge: "start" | "end"): boolean {
-      if (!history.hasEntries()) return false;
+      if (!history.hasEntries() && !history.loading()) return false;
       const at = caretEdge();
       if (shell()) return draft() === "" || at[edge];
       return !hasComments() && unchanged() && (at.start || at.end);
@@ -42,5 +44,41 @@ export function createRecall({ history, draft, attachments, shell, hasComments, 
       shown = { text: withMissingCitations(text, files).replace(/\r\n?/g, "\n"), attachments: files };
       return shown;
     },
+  };
+}
+
+type EarlyRecallOptions = {
+  history: DraftHistory;
+  draft: () => string;
+  focused: () => boolean;
+  takesUp: () => boolean;
+  recall: (step: -1 | 1) => boolean;
+};
+
+export function recallOncePromptsLoad({ history, draft, focused, takesUp, recall }: EarlyRecallOptions) {
+  let earlyUps: { count: number; at: number; identity: string } | null = null;
+
+  effect(() => {
+    if (history.loading()) return;
+    const early = earlyUps;
+    earlyUps = null;
+    untracked(() => {
+      if (!early || early.identity !== history.identity() || Date.now() - early.at > EARLY_UP_MS || !takesUp()) return;
+      for (let step = 0; step < early.count; step += 1) recall(-1);
+    });
+  });
+  effect(() => {
+    if (draft() !== "" || !focused()) earlyUps = null;
+  });
+
+  return (step: -1 | 1): boolean => {
+    if (!history.loading() || draft() !== "") return recall(step);
+    if (step === 1) {
+      if (earlyUps && --earlyUps.count === 0) earlyUps = null;
+      return false;
+    }
+    const identity = history.identity();
+    earlyUps = { count: (earlyUps?.identity === identity ? earlyUps.count : 0) + 1, at: Date.now(), identity };
+    return false;
   };
 }
