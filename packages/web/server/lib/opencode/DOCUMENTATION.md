@@ -207,6 +207,10 @@ Bypassing package-manager wrappers still needs to support CPUs without AVX2. Res
 
 OpenCode accepts unquoted colons inside scalar values, so the reader retries with those values expressed as block scalars. A BOM and a closing frontmatter delimiter at EOF also remain valid; rejecting them would turn existing frontmatter into body text and duplicate it on save.
 
+### Why declared agent names are cached by file stamp and not directory listings
+
+Finding an agent by the name it declares means reading every agent file, and the agent list asks for each agent in its own request, so without a cache one load of 100 agents parsed agent files 10,200 times. `agent-files.ts` keeps each file's declared `name` with its device, inode, size, change time and modification time, and parses the file again only when one of them differs. A file that fails to read is not cached, so a temporary error such as `EBUSY` does not hide its name. The change time moves on every write, so a tool that puts back the modification time is still seen; only a second same-size write to the same file within one clock tick looks unchanged. The cache holds at most 2,048 files and drops the oldest first. Directories are still read on every lookup, because several files often land in one directory within a clock tick (a checkout, a copy), and a listing cached between them would hide the later ones until the next change.
+
 ### Why config removal uses scanned separators and not parser removal edits
 
 Removing a property or array element also removes one adjacent separator while preserving comments in surrounding gaps. The scanner distinguishes commas in comments, avoiding parser removals that leave a trailing comma or discard a neighbour's comment; the write boundary JSON-normalizes desired values so undefined fields behave like serialized removals.
