@@ -89,11 +89,11 @@ export const useGuestToolPresentation = (fullToolName: string | undefined | null
   }, [guests, fullToolName]);
 };
 
-const toolInputCode = z.string();
+const stringValue = z.string();
 
 export const resolveGuestToolInputCode = (rule: GuestToolContribution['inputCode'], input: ToolInput | undefined) => {
   if (!rule || !input || !Object.hasOwn(input, rule.field)) return null;
-  const code = toolInputCode.safeParse(input[rule.field]);
+  const code = stringValue.safeParse(input[rule.field]);
   if (!code.success || !code.data.trim()) return null;
   const language = rule.language.toLowerCase() === 'ansi' ? 'text' : rule.language;
   return { code: code.data, language };
@@ -126,8 +126,6 @@ export const stringifyTemplateValue = (value: TemplateValue, max: number = GUEST
   let text: string;
   if (value === undefined || value === null) {
     text = '';
-  } else if (String(value) === value) {
-    text = value;
   } else if (isJsonArray(value) || isJsonObject(value)) {
     text = JSON.stringify(value);
   } else {
@@ -152,7 +150,9 @@ export const renderTemplate = (template: string, context: TemplateContext): stri
 
 const TEMPLATE_NEEDS_OUTPUT = /\{output(?:\.|\})/;
 
-export const guestToolHeaderReadsOutput = (rule: GuestToolRule): boolean => Boolean(
+type GuestHeaderRule = Pick<GuestToolRule, 'title' | 'subtitle' | 'name'>;
+
+export const guestToolHeaderReadsOutput = (rule: GuestHeaderRule): boolean => Boolean(
   (rule.title && TEMPLATE_NEEDS_OUTPUT.test(rule.title))
   || (rule.subtitle && TEMPLATE_NEEDS_OUTPUT.test(rule.subtitle)),
 );
@@ -179,7 +179,7 @@ type GuestToolHeader = {
 };
 
 export const renderGuestToolHeader = (
-  rule: GuestToolRule,
+  rule: GuestHeaderRule,
   data: { input: ToolStateData | undefined; output: string | undefined; metadata: ToolStateData | undefined },
 ): GuestToolHeader => {
   const needsOutput = guestToolHeaderReadsOutput(rule);
@@ -210,8 +210,9 @@ export const GUEST_TOOL_CARD_ROWS_MAX = 200;
 const CARD_PLACEHOLDER = guestToolPlaceholderPattern(GUEST_TOOL_CARD_TEMPLATE_ROOTS);
 
 const cardScalar = (value: TemplateValue): string | null => {
-  if (String(value) === value) return value.trim() === '' ? null : value;
-  return Number(value) === value || Boolean(value) === value ? String(value) : null;
+  if (value === undefined || value === null || isJsonArray(value) || isJsonObject(value)) return null;
+  const text = String(value);
+  return text.trim() === '' ? null : text;
 };
 
 const renderCardText = (template: string, output: TemplateValue, max?: number): string | null => {
@@ -250,8 +251,9 @@ export const renderGuestToolLinkUrl = (
 ): string | null => {
   const whole = [...template.matchAll(CARD_PLACEHOLDER)];
   if (whole.length === 1 && whole[0]?.[0] === template) {
-    const value = whole[0][1] === 'output' ? readPath(data.output, (whole[0][2] ?? '').slice(1)) : undefined;
-    return String(value) === value ? safeHttpsAddress(value.trim()) : null;
+    if (whole[0][1] !== 'output') return null;
+    const value = stringValue.safeParse(readPath(data.output, (whole[0][2] ?? '').slice(1)));
+    return value.success ? safeHttpsAddress(value.data.trim()) : null;
   }
   let missing = whole.length === 0;
   const address = template.replace(CARD_PLACEHOLDER, (_written, root: string, rest: string) => {

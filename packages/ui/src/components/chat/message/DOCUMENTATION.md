@@ -16,6 +16,13 @@ turn projection and scroll-follow policy.
   tile is replaced, its chip takes focus. Later files with the same name keep
   their tiles because the chip opens the first matching file.
 - A dispatched session's transcript row shows the status its child reported, which describes where the work stands; if the child made no report, the row shows how the turn ended.
+- A subagent report and its folded line use the title template from the chat
+  machine's active `subagent` tool rule. The status comes first, then the title,
+  then the task description unless the title already shows it. Matching text is
+  not enough to drop the task: `review` stays beside the agent `reviewer`. An
+  empty title keeps the default label.
+  The report keeps its own status icon and answer even if the rule supplies a
+  custom tool body.
 - Quote highlights use the CSS Custom Highlight API without modifying rendered
   Markdown. Each column publishes and removes only its own marks; named browser
   highlights merge all owners because several columns can share a document.
