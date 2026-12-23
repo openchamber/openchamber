@@ -88,6 +88,11 @@ describe('withoutSourceOwnedLinks', () => {
     expect(withoutSourceOwnedLinks(metadata)).toEqual({});
   });
 
+  test('drops the sign of a reply the fork may not have', () => {
+    const metadata: Metadata = { openchamber: { turnSigns: { forMessageID: 'msg_a', at: 1, waits_reader: true }, goal: goal(false) } };
+    expect(withoutSourceOwnedLinks(metadata)).toEqual({ openchamber: { goal: goal(false) } });
+  });
+
   test('drops the scheduled-run marker, so the fork can go into In work', () => {
     expect(withoutSourceOwnedLinks({ other: 1, openchamber: { kind: 'scheduled' } })).toEqual({ other: 1 });
   });

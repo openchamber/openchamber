@@ -37,9 +37,10 @@ Sections, top to bottom (`lib/overview/overviewModel.ts` decides membership):
   parent), with what is asked named under the title. A question form has an
   Answer action that opens under the row; anything else has Open. An unread
   end with an error. A failed scheduled run. An own PR with failed
-  checks or a conflict, with an Open PR action. An unread finished session with
-  its recap. At the end, one folded line "PRs asking for your review: N" that
-  opens into the list.
+  checks or a conflict, with an Open PR action. A session whose last reply
+  seems to wait for the user, with its recap, Mark done and, on the desktop,
+  Open. An unread finished session with its recap. At the end, one folded line
+  "PRs asking for your review: N" that opens into the list.
 - **Running.** Rows with the activity mark, the turn timer and Open.
 - **Looks done.** Sessions in work, idle, read, with a done signal and no veto.
   Each row: Done, and Clean up where that is safe. A bulk "Mark all done".
@@ -83,6 +84,23 @@ moved there, so it now stays until closed. Holding a changed row as drawn hid a
 new question, so only order and whether a row has a second line are held. And on
 a phone the label, project and time left the title no room, so the title has its
 own line there.
+
+### A reply that seems to wait
+
+The row says "seems to wait for you" because a classification model guessed it;
+"asks a question" stays for a real request. It sorts after permission and
+question requests, errors and blocked PRs, which are host facts, and before
+"finished, unread", which says less. It carries Mark done because a session
+with a merged PR would otherwise lose that button to a wrong guess. The guess
+comes without a form, so the row never has Answer. Mark all done covers
+these rows too, by the maintainer's decision: they rest on a guess, and the
+confirmation lists each one with that reason.
+
+On the phone the row is laid out like every other, with the recap, but Mark done
+is its only button: beside Open too, the label was cut at 390 px and the project
+name had no room at all (measured in the live app). Even so a letter or two of
+the project was all that fit, so there the row leaves the project out. A tap on
+the row opens it.
 
 ### What "looks done" means
 
@@ -128,8 +146,9 @@ The sidebar's In work block has no "close all": nothing leaves it without the
 user's own click. The maintainer's point was that the overview is different
 because it builds a definition of done the user can trust, with the evidence on
 screen. So bulk exists only here: Mark all done covers Looks done, Jev-only rows
-included; Clean up all covers only worktrees where nothing is lost. Each
-confirmation lists every item with its reason and, folded, what it leaves out.
+and guessed waits included; Clean up all covers only worktrees where nothing is
+lost. Each confirmation lists every item with its reason and, folded, what it
+leaves out.
 
 ### Cleanup proposes worktrees, never plain sessions
 

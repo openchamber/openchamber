@@ -7399,6 +7399,21 @@ describe("setSessionWorkState", () => {
     expect(globalUpsertedSessions).toHaveLength(0)
   })
 
+  test("Done asks the server to drop the waiting sign the row shows, whatever the browser's clock says", async () => {
+    const { setSessionWorkState } = await import("./session-actions")
+    const turnSigns = { forMessageID: "msg_a", at: Date.now() + 60_000, waits_reader: true }
+    globalActiveSessions = [{ ...sessionFixture("ses-work"), metadata: { openchamber: { work: { state: "open" }, turnSigns } } }]
+    try {
+      await setSessionWorkState("ses-work", "/test/project", "done")
+
+      const request = openchamberRouteRequests.find((entry) => entry.path.endsWith("/ses-work/metadata"))
+      expect(request?.body).toMatchObject({ patch: { openchamber: { work: { state: "done" }, turnSigns: null } } })
+      expect(globalUpsertedSessions[0]).not.toHaveProperty("metadata.openchamber.turnSigns")
+    } finally {
+      globalActiveSessions = []
+    }
+  })
+
   test("a session the sidebar shows is tracked with one request and shown as tracked before it answers", async () => {
     const { setSessionWorkState } = await import("./session-actions")
     globalActiveSessions = [{ ...sessionFixture("ses-work"), metadata: {} }]

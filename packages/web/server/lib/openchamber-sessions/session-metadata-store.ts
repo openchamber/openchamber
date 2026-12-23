@@ -6,6 +6,7 @@ import { z } from 'zod';
 
 import { createOpenCodeClient as createOpenCodeClientDefault } from './opencode-client.js';
 import { preserveUnchangedLinkOwners } from './session-linked-issues.js';
+import { settleWorkClose } from '../session-work/state.js';
 import { hasCode, hasMessage, hasTag } from './contracts.js';
 import type { FileStoreOptions } from './contracts.js';
 import type { JsonValue } from '@opencode/client';
@@ -234,7 +235,7 @@ export const createSessionMetadataStore = ({
     return runForSession(id, async () => {
       const { fromLegacy, current } = await readCurrent(id, { directory });
       if (current === null) throw sessionNotFound(id);
-      const merged = mergeMetadataPatch(current, preserveUnchangedLinkOwners(current, patch));
+      const merged = mergeMetadataPatch(current, settleWorkClose(preserveUnchangedLinkOwners(current, patch), { now: now() }));
       const reportTakeover = await prepareTakeover?.(id, current, merged);
       await openCode.write(id, merged, { directory });
       await reportTakeover?.();

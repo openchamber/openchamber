@@ -14,7 +14,8 @@ Small Model is worth waking.
 Opt-in notification events also consume the same check. They ask for the
 measured looks-done signs or the existing `waits_reader` sign even with
 composer assistance off. They can classify a managed Chat without placing it
-In work. Only the hint settings can write hint metadata.
+In work. Only the hint settings write the two hints. A yes to `waits_reader` is
+kept with the session whatever asked it (`turnSigns` under "State").
 If a notification is the only reason to classify, Jev receives the reply
 without fenced code, and no prompt, attachment or conversation history.
 
@@ -29,7 +30,10 @@ without fenced code, and no prompt, attachment or conversation history.
 - `membership.ts` — which sessions can be in work and which ones the block
   shows.
 - `runtime.ts` — `createSessionWorkRuntime`: `processPayload` (a sent message,
-  a turn start, archive, or deletion), `evaluateTurnEnd` (called by session assist), `stop`.
+  a turn start, a finished compaction, a turn end, archive, or deletion),
+  `processWirePayload` (a failed compaction and a committed revert, which the
+  translation drops; the runtime subscribes to the hub for them), `evaluateTurnEnd` (called by session assist),
+  `renewWaitingSign` (also called when a quiet compaction ends), `stop`.
 
 ## State
 
@@ -44,6 +48,16 @@ without fenced code, and no prompt, attachment or conversation history.
 `metadata.openchamber.reviewOffer`: `{ at }` while Jev thinks the last turn
 handed over changes the user could look over. It lives outside `work` so it
 needs neither the In work block nor a session in work.
+
+`metadata.openchamber.turnSigns`: `{ forMessageID, at, waits_reader: true }`
+while the last reply, `forMessageID`, seems to wait for the user
+(`waits_reader` at 0.5 or more). A missing record means unknown, never no. The
+UI reads it through `isWaitingOnYou` for the sidebar section state and the
+Overview row. A turn start does not delete it. Done does, and so does a
+committed revert that removed or answered its reply; a fork drops it, and a move to another machine leaves an expired
+one behind. It adds no question and no classifier call: the sign is kept only
+when the check asks `waits_reader` anyway, for the next-step suggestion, a
+notification or a looks-done hint.
 
 `metadata.openchamber.pinned` is the UI's pin record
 (`packages/ui/src/lib/sessionPins.ts`); this module only parses it.
@@ -134,6 +148,10 @@ used for warning text.
   turn starts; the rule covers hints written by another process. It remembers
   those sessions in memory (`suggested`), so retiring a hint costs no metadata
   reads.
+- The waiting sign counts while `at` is not older than `session.time.idle` nor
+  than `session.time.busy`, the session is not reverted, no goal is `active`,
+  and the work is not `done` with `doneAt >= at`. The UI also leaves out a
+  session that is running.
 - Unless `sessionWorkIncludesPinned` is on, a pinned session is never in work, whether the session is pinned
   (`openchamber.pinned`, checked by `openPatch` against the record at write
   time) or its worktree is (`branch.<name>.openchamberPinned`,
@@ -219,6 +237,82 @@ subscriber once and does not retry a subscriber that failed.
 - Jev reads the request's first 1500 characters, the answer's first and last
   500 (what changed sits early, the outcome late), and three earlier turns cut
   as routing cuts them.
+
+## A reply that asks while other work is still running
+
+What the user sees when a reply waits for them and something of the session is
+still going:
+
+- A subagent, a background image, a working child session, or a shell command
+  started in this turn and running under 30 minutes: no sign is written. If
+  that work ends without waking the session, or the turn it wakes does not ask
+  again, there is no sign.
+- A `wait.start` timer or script, a pull request wait, or an older shell (a dev
+  server): the sign is written, and the sidebar and Overview keep the session
+  under running until that ends. A turn it starts makes the sign stale.
+- A scheduled prompt that has not fired yet is none of these: the sign shows
+  until its turn starts.
+
+## Why the waiting sign is not written while the agent waits on its own work
+
+The agent goes on by itself, which is why the "Waiting on you" notification
+stays quiet too. Storing the sign anyway and filtering it in every reader was
+rejected: the readers cannot tell work the agent waits on from a server left
+running.
+
+## Why only a yes is stored
+
+A turn that does not wait then costs no metadata write. A stored no would tell
+no reader anything, since none acts on "does not wait".
+
+## Why no turn deletes the waiting sign
+
+Deleting it at a turn's start needed this process to remember what it wrote, so
+a server restart could leave a sign that came back after the user had answered.
+The times decide instead, the same on every reload. `time.busy` is there because
+a turn cut by a restart never moves `time.idle`.
+
+OpenCode sets those times back in two cases, where an expired sign would count
+again. A committed revert deletes the sign when its reply is no longer the
+newest content, and keeps it when the user took the answer back, since the
+question is open again. The commit also counts as a turn start here, so a
+classifier answer about the reverted reply is not written afterwards; a write
+already under way at that moment checks the history once it lands. This needs the server to hear the commit and read the
+history; a commit it misses leaves the sign. A move to another machine imports
+`time.busy` no later than `time.idle`, so `rewriteExport`
+(`../machine-work/move-session.ts`) leaves out a sign that no longer counts by
+the source's times.
+
+## Why a compaction renews the waiting sign
+
+A turn that only compacts moves `time.idle` without a new reply, often hours
+after the question was asked, and it does so however it ends: completed,
+failed, interrupted by the user or with a turn error. The sign is then written
+again with a new time, with no classifier call, when the reply it names is still
+the newest content: the newest record besides transparent ones, compactions and
+the `idle` record that closes a compaction's turn. A committed revert uses the
+same test. Both look at the last 20 records only. The renewal writes only while
+the stored sign is still the one it read, so a sign removed by Done or a revert
+meanwhile stays removed. A compaction whose turn end was missed is forgotten at
+the next turn start, on archive or deletion, and past 500 sessions. A visible compaction is seen as `session.compacted` or
+`session.compaction.failed`, then `session.idle` or `session.error`; a quiet one
+never reports its turn's end, so its `onSettled` calls `renewWaitingSign`.
+
+## Why Done removes the sign on the server
+
+A cleared mark must not come back, also when the user tracks the session again,
+so Done deletes the sign instead of only outdating it. The metadata write queue
+does it (`settleWorkClose`, called by `setSessionMetadata`), because a sign can
+be stored just before Done arrives without the client having shown it. The same
+step replaces `doneAt` with this server's time. Comparing the browser's time
+with `at` was rejected: a slow browser clock left the sign standing.
+
+A Done pressed while the classifier is still answering keeps the sign from
+being written: the work's `doneAt` differs from the one read when the check
+started, and work that was open then and open now under another `openedAt` was
+closed and tracked again in between. A `doneAt` not older than the reply covers a Done pressed before that
+read. A sign written after Done is a new question, also in a session that stays
+out of In work, such as a pinned one.
 
 ## Measurement
 
@@ -322,7 +416,8 @@ group and folders: In work is an extra view of it, not a move.
 message, ineligible sessions, an open recovered after a failed read or write
 and after a restore, the retry bound, a retry that keeps the turn's hint, the combined turn-end
 call, the review offer with and without In work and looks done winning over
-it, a late answer after the next turn started, never closing, failure as
-unknown), plus the gate cases in
+it, a late answer after the next turn started, the waiting sign's write,
+renewal after a compaction and removal after a committed revert, never closing,
+failure as unknown), plus the gate cases in
 `../session-assist/runtime.test.js`, and `updateSessionMetadata` in
 `../openchamber-sessions/session-metadata-store.test.js`.

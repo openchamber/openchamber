@@ -989,3 +989,69 @@ test('when the answered question was the only one, a tap on the row that moves u
   clock.mockRestore();
   marked.mockRestore();
 });
+
+const guessedWait = (id: string, title: string, updated: number, work: Record<string, number | string> = { state: 'open', openedAt: 1 }) => session(id, title, {
+  time: { created: NOW - 9000, updated, idle: NOW - 2000, viewed: NOW - 1000 },
+  metadata: { openchamber: {
+    work,
+    turnSigns: { forMessageID: 'msg_w', at: NOW - 2000, waits_reader: true },
+    assist: { recap: `Recap of ${title}`, forMessageID: 'msg_w', generatedAt: NOW - 2000 },
+  } },
+});
+
+test('a guessed wait marked done under an open area keeps its place, and a second tap there reaches no neighbor', async () => {
+  const marked = spyOn(sessionActions, 'setSessionWorkState').mockImplementation(async (id) => {
+    useGlobalSessionsStore.getState().upsertSession(guessedWait(id, 'Beta', NOW - 2000, { state: 'done', doneAt: NOW }));
+    return null;
+  });
+  for (const [index, layout] of (['page', 'mobile'] as const).entries()) {
+    await act(async () => useGlobalSessionsStore.getState().applySnapshot([
+      session('a', 'Alpha'), guessedWait('b', 'Beta', NOW - 2000), guessedWait('c', 'Gamma', NOW - 3000),
+    ], [], 'ready'));
+    await ask(form('a', 'f1', [ASKED[2]]));
+    await mount(layout);
+    expect(titles()).toEqual(['Alpha', 'Beta', 'Beta', 'Gamma', 'Gamma']);
+    await click(button('Answer'));
+    await type('half');
+    const [beta, stood, drawn] = [row('Beta'), area()!, row('Beta').textContent];
+    const done = button('Mark done', beta);
+    await click(done);
+    expect(marked.mock.calls.map(([id]) => id)).toEqual(Array(index + 1).fill('b'));
+    expect([row('Beta') === beta, beta.textContent, titles()?.length]).toEqual([true, drawn, 5]);
+    expect([buttons('Mark done', beta).length, buttons('Open', beta).length]).toEqual([0, 0]);
+    await act(async () => { beta.dispatchEvent(new Event('click', { bubbles: true })); });
+    expect([marked.mock.calls.length, left, area() === stood, area()!.querySelector('textarea')!.value]).toEqual([index + 1, 0, true, 'half']);
+    // The neighbor stays live, and closing the area lets the finished row go.
+    expect(buttons('Mark done', row('Gamma')).length).toBe(1);
+    await escapeArea();
+    expect(titles()).toEqual(['Alpha', 'Gamma', 'Gamma']);
+    expect([replies.length, left]).toEqual([0, 0]);
+    await settle('a', 'f1');
+    resetFormDrafts();
+  }
+  marked.mockRestore();
+});
+
+test('a session that seems to wait again while its own area is open is not marked done until the area closes', async () => {
+  await act(async () => useGlobalSessionsStore.getState().applySnapshot([
+    guessedWait('a', 'Alpha', NOW - 1000), guessedWait('b', 'Beta', NOW - 2000), guessedWait('c', 'Gamma', NOW - 3000),
+  ], [], 'ready'));
+  await ask(form('a', 'f1', [ASKED[2]]));
+  await mount();
+  await click(button('Answer'));
+  await type('half');
+  await settle('a', 'f1');
+  expect(row('Alpha').textContent).toContain('asks a question');
+  expect(buttons('Mark done', row('Alpha')).length).toBe(0);
+  const dialog = () => [...document.querySelectorAll('[role="dialog"]')].at(-1)!;
+  await click(button('Mark all done'));
+  expect(dialog().textContent).toContain('Mark 2 sessions done?');
+  expect(dialog().textContent).not.toContain('Alpha');
+  await click(button('Cancel', dialog()));
+  await click(button('Close', area()!));
+  expect(row('Alpha').textContent).toContain('seems to wait for you');
+  expect(buttons('Mark done', row('Alpha')).length).toBe(1);
+  await click(button('Mark all done'));
+  expect(dialog().textContent).toContain('Mark 3 sessions done?');
+  await click(button('Cancel', dialog()));
+});

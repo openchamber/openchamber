@@ -143,4 +143,25 @@ describe('buildSidebarWorkFacts', () => {
     expect(matchesSidebarSectionFilter(filter, waiting, 4)).toBe(false);
     expect(matchesSidebarSectionFilter(filter, buildSidebarWorkFacts(ref, { ...context, live: EMPTY_SIDEBAR_LIVE_FACTS }), 4)).toBe(true);
   });
+
+  test('waits for the reader only for a top-level session with the sign that is not running', () => {
+    const turnSigns = { forMessageID: 'msg_a', at: 2, waits_reader: true };
+    const signed = session({ openchamber: { turnSigns } });
+    const sibling: Session = { ...session({}), id: 's2' };
+    const child: Session = { ...signed, id: 'child', parentID: 's1' };
+    const factsOfGroup = (records: Session[], activeIds: string[]) => buildSidebarWorkFacts(
+      {
+        kind: 'group', key: 'p:wt', projectId: 'p',
+        group: { id: 'wt', label: 'wt', branch: 'f', description: null, isMain: false, directory: '/wt', worktree: null, sessions: records.map((record) => ({ session: record, children: [], worktree: null })) },
+      },
+      { sessionById: new Map(), childrenMap: new Map(), runKeyBySessionId: new Map(), live: { ...EMPTY_SIDEBAR_LIVE_FACTS, activeIds: new Set(activeIds) }, planSessionIds: new Set(), folderByMember: new Map(), doneHintEnabled: true },
+    ).waitingOnYou;
+
+    expect(factsOfGroup([signed], [])).toBe(true);
+    // A running subagent keeps its parent in the running ids.
+    expect(factsOfGroup([signed], ['s1'])).toBe(false);
+    expect(factsOfGroup([signed, sibling], ['s2'])).toBe(true);
+    expect(factsOfGroup([sibling, child], [])).toBe(false);
+    expect(factsOfGroup([], [])).toBe(false);
+  });
 });

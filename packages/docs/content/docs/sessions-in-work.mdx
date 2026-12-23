@@ -62,6 +62,19 @@ With a [classification provider](/classification-providers/) set up, Jev checks 
 
 The hint shows once you've been quiet for 10 minutes after the turn, so it stays out of the way while you move from one step to the next. Press **Mark done** if Jev is right. If not, just keep going: the hint disappears with your next message. Without a classification provider there's no hint, and you mark sessions done yourself.
 
+## "Waiting on you"
+
+With a [classification provider](/classification-providers/), Jev also reads whether a reply waits for your answer or decision. When it does, the session matches the **Waiting on you** state: tick it in a section of your own in **Customize sections…**. It is a guess, separate from **Needs an answer**, which is a real question or permission request.
+
+The session leaves the state when the agent starts on your next message. To dismiss a wrong guess without one, choose **Mark done** on a session in work. The mark stays gone if you track the session again.
+
+Jev is asked about this when the next-message suggestion is on, or the **Waiting on you** or **Work looks done** notification, and for sessions in work also when the "looks done" hint runs alongside a recap. The state is also hidden while:
+
+- the session still counts as running: a timer, a pull request wait or a background command is active
+- a [session goal](/session-goals/) is keeping it going
+
+A reply that asks something while the agent's own subagent or a command it has just started is still running doesn't match the state at all.
+
 ## Recap and next-message suggestion
 
 After the agent finishes and the session stays quiet for a minute, OpenChamber can write two things with your Small Model (see [Providers, Models & Agents](/providers/)):

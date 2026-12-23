@@ -2,13 +2,14 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { OpenCode } from '@opencode/client';
+import type { JsonValue } from '../event-stream/contracts.js';
 import { z } from 'zod';
 import { readMergedSettingsSync } from '../settings/settings-files.js';
-import { loadAssistContext } from '../session-assist/context.js';
+import { loadAssistContext, newestContentId } from '../session-assist/context.js';
 import { markdownToPlainText } from '../notifications/plainText.js';
 import { turnsToHistory, excerptHead, excerptHeadTail } from '../routing/history.js';
 import { buildTurnEndRequest, decideAssist, decideReviewReady, decideWaitingOnYou, decideWrapUp } from './questions.js';
-import { clearSuggestionPatch, offerReviewPatch, openPatch, readWork, suggestDonePatch } from './state.js';
+import { clearSuggestionPatch, dropWaitingSignPatch, offerReviewPatch, openPatch, readWaitingSign, readWork, renewWaitingSignPatch, suggestDonePatch, waitingOnYouPatch } from './state.js';
 import { createWorkMembership } from './membership.js';
 import { readWorkSettings } from './settings.js';
 import { sessionParentId } from '../session-lineage.js';
@@ -17,7 +18,8 @@ import type { SessionActivityProbe, RunningSessionJob } from '../opencode/sessio
 import type { ClassifierEndpoint } from '../routing/classifier.js';
 import type { createJevClient } from '../routing/jev.js';
 import type { AssistTargets } from '../session-assist/contracts.js';
-import type { WorkMetadataPatch } from './state.js';
+import type { createGlobalMessageStreamHub } from '../event-stream/global-hub.js';
+import type { Work, WorkMetadataPatch } from './state.js';
 import type { SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
 
 type Client = ReturnType<typeof OpenCode.make>;
@@ -40,6 +42,7 @@ export interface SessionWorkOptions {
   chatRoots?: string[];
   lineage?: Pick<ReturnType<typeof createSessionLineage>, 'remember' | 'isChild'> | null;
   activityProbe?: SessionActivityProbe | null;
+  globalEventHub?: Pick<ReturnType<typeof createGlobalMessageStreamHub>, 'subscribeEvent'> | null;
   now?: () => number;
   openRetryDelaysMs?: number[];
   doneHintDelayMs?: number;
@@ -114,6 +117,7 @@ const ANSWER_EDGE_CHARS = 500;
 const SEEN_MESSAGES_LIMIT = 500;
 const OPEN_RETRY_DELAYS_MS = [2_000, 10_000, 60_000];
 const DONE_HINT_DELAY_MS = 10 * 60_000;
+const SIGN_PAGE_SIZE = 20;
 const BACKGROUND_SHELL_WAIT_MS = 30 * 60_000;
 
 const userMessageSchema = z.object({
@@ -144,6 +148,14 @@ const busySchema = z.object({
   type: z.literal('session.status'),
   properties: z.object({ sessionID: z.string().min(1), status: z.object({ type: z.literal('busy') }) }),
 });
+const compactionTurnSchema = z.object({
+  type: z.enum(['session.compacted', 'session.idle', 'session.error']),
+  properties: z.object({ sessionID: z.string().min(1) }),
+});
+const wireSchema = z.object({
+  type: z.enum(['session.compaction.failed', 'session.revert.committed']),
+  data: z.object({ sessionID: z.string().min(1) }),
+});
 const retiredSchema = z.object({
   type: z.enum(['session.archived', 'session.deleted']),
   properties: z.object({ sessionID: z.string().min(1) }),
@@ -162,6 +174,7 @@ export function createSessionWorkRuntime({
   chatRoots = [],
   lineage = null,
   activityProbe = null,
+  globalEventHub = null,
   now = Date.now,
   openRetryDelaysMs = OPEN_RETRY_DELAYS_MS,
   doneHintDelayMs = DONE_HINT_DELAY_MS,
@@ -171,6 +184,7 @@ export function createSessionWorkRuntime({
   const seenMessages = new Set<string>();
   const pendingOpens = new Map<string, PendingOpen>();
   const suggested = new Map<string, string>();
+  const compacted = new Map<string, string>();
   const turnGenerations = new Map<string, number>();
   let lastTurnGeneration = 0;
   const pendingDoneHints = new Map<string, ReturnType<typeof setTimeout>>();
@@ -212,12 +226,12 @@ export function createSessionWorkRuntime({
     return canBeInWork(session) ? session : null;
   };
 
-  const markSuggested = (sessionId: string, directory: string) => {
-    suggested.delete(sessionId);
-    suggested.set(sessionId, directory);
-    while (suggested.size > SEEN_MESSAGES_LIMIT) {
-      const oldest = suggested.keys().next();
-      if (!oldest.done) suggested.delete(oldest.value);
+  const remember = (directories: Map<string, string>, sessionId: string, directory: string) => {
+    directories.delete(sessionId);
+    directories.set(sessionId, directory);
+    while (directories.size > SEEN_MESSAGES_LIMIT) {
+      const oldest = directories.keys().next();
+      if (!oldest.done) directories.delete(oldest.value);
     }
   };
 
@@ -309,17 +323,88 @@ export function createSessionWorkRuntime({
       .catch((error) => console.warn('[session-work] could not retire a hint:', error instanceof Error ? error.message : String(error)));
   };
 
+  const replyIsNewest = async (sessionId: string, directory: string, replyId: string) => {
+    const page = await openCodeClient(directory).message.list(
+      { sessionID: sessionId, limit: SIGN_PAGE_SIZE, order: 'desc' },
+      { signal: AbortSignal.timeout(READ_TIMEOUT_MS) },
+    );
+    const records = page.data.filter((record) => !record.type.endsWith('-switched'));
+    return newestContentId(records.filter((record, index) => record.type !== 'compaction'
+      && !(record.type === 'idle' && records[index + 1]?.type === 'compaction'))) === replyId;
+  };
+
+  const renewWaitingSign = async (sessionId: string) => {
+    const directory = compacted.get(sessionId);
+    compacted.delete(sessionId);
+    if (directory === undefined || lineage?.isChild(sessionId) === true) return;
+    const generation = turnGeneration(sessionId);
+    try {
+      const sign = readWaitingSign(await readMetadata(sessionId, directory));
+      if (!sign || !await replyIsNewest(sessionId, directory, sign.forMessageID)) return;
+      await updateMetadata(
+        sessionId,
+        (metadata) => (turnGeneration(sessionId) === generation ? renewWaitingSignPatch(metadata, sign, { now: now() }) : null),
+        { directory },
+      );
+    } catch (error) {
+      console.warn('[session-work] could not renew the waiting sign:', error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const dropRevertedSign = async (sessionId: string, directory: string) => {
+    if (lineage?.isChild(sessionId) === true) return;
+    try {
+      const sign = readWaitingSign(await readMetadata(sessionId, directory));
+      if (!sign || await replyIsNewest(sessionId, directory, sign.forMessageID)) return;
+      await updateMetadata(sessionId, (metadata) => dropWaitingSignPatch(metadata, sign), { directory });
+    } catch (error) {
+      console.warn('[session-work] could not drop the waiting sign:', error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const writeWaitingSign = async ({ sessionId, directory, generation, ...answer }: HintRequest & { forMessageID: string; answeredAt: number; workBefore: Work | null }) => {
+    const { changed } = await updateMetadata(
+      sessionId,
+      (metadata) => (turnGeneration(sessionId) === generation ? waitingOnYouPatch(metadata, { ...answer, now: now() }) : null),
+      { directory },
+    );
+    if (changed && !stopped && turnGeneration(sessionId) !== generation) await dropRevertedSign(sessionId, directory);
+  };
+
+  const processWirePayload = (payload: JsonValue | undefined, directory = '') => {
+    if (stopped) return;
+    const wire = wireSchema.safeParse(payload);
+    if (!wire.success) return;
+    const { sessionID } = wire.data.data;
+    if (wire.data.type === 'session.revert.committed') {
+      advanceTurn(sessionID);
+      return dropRevertedSign(sessionID, directory);
+    }
+    remember(compacted, sessionID, directory);
+  };
+
   const processPayload = (payload: WorkEvent, directoryHint = '') => {
     if (stopped) return;
+    const turn = compactionTurnSchema.safeParse(payload);
+    if (turn.success) {
+      const { sessionID } = turn.data.properties;
+      if (turn.data.type === 'session.compacted') remember(compacted, sessionID, payload.properties?.directory || directoryHint);
+      else void renewWaitingSign(sessionID);
+      return;
+    }
     const busy = busySchema.safeParse(payload);
     if (busy.success) {
       advanceTurn(busy.data.properties.sessionID);
+      compacted.delete(busy.data.properties.sessionID);
       retireSuggestion(busy.data.properties.sessionID);
       return;
     }
     if (payload.type === 'session.archived' || payload.type === 'session.deleted') {
       const retired = retiredSchema.safeParse(payload);
-      if (retired.success) advanceTurn(retired.data.properties.sessionID);
+      if (retired.success) {
+        advanceTurn(retired.data.properties.sessionID);
+        compacted.delete(retired.data.properties.sessionID);
+      }
       return;
     }
     const unarchived = unarchivedSchema.safeParse(payload);
@@ -356,7 +441,7 @@ export function createSessionWorkRuntime({
       (metadata) => (turnGeneration(sessionId) === generation ? patch(metadata, { now: now() }) : null),
       { directory },
     );
-    if (changed) markSuggested(sessionId, directory);
+    if (changed) remember(suggested, sessionId, directory);
   };
 
   const scheduleDoneHint = ({ sessionId, directory, generation }: HintRequest) => {
@@ -400,6 +485,7 @@ export function createSessionWorkRuntime({
       const client = openCodeClient(directory);
       const session = await readSession(client, sessionId, signal);
       if (!session || session.revert?.messageID || !canClassify(session) || await isSessionArchived(sessionId)) return null;
+      const workBefore = readWork(session.metadata);
       const forWork = canBeInWork(session);
       if (!forWork && !notifications?.workDone && !notifications?.waitingOnYou) return null;
       const work = forWork && settings.enabled && settings.doneHint ? readWork(await readMetadata(sessionId, directory)) : null;
@@ -439,6 +525,10 @@ export function createSessionWorkRuntime({
           messageId: turn.assistant.id,
           isCurrent: () => !stopped && turnGeneration(sessionId) === generation,
         });
+        if (decideWaitingOnYou(answers)) {
+          writeWaitingSign({ sessionId, directory, generation, forMessageID: turn.assistant.id, answeredAt: turn.assistant.completed ?? 0, workBefore })
+            .catch((error) => console.warn('[session-work] could not keep the waiting sign:', error instanceof Error ? error.message : String(error)));
+        }
       }
       if (ask.reviewReady && decideReviewReady(answers)) {
         await writeHint({ sessionId, directory, generation, patch: offerReviewPatch });
@@ -453,16 +543,22 @@ export function createSessionWorkRuntime({
     }
   };
 
+  const unsubscribe = globalEventHub?.subscribeEvent(({ payload, directory }) => {
+    void processWirePayload(payload, directory === 'global' ? '' : directory);
+  });
+
   const stop = () => {
     stopped = true;
+    unsubscribe?.();
     seenMessages.clear();
     for (const pending of pendingOpens.values()) clearTimeout(pending.timer ?? undefined);
     pendingOpens.clear();
     for (const timer of pendingDoneHints.values()) clearTimeout(timer);
     pendingDoneHints.clear();
     suggested.clear();
+    compacted.clear();
     turnGenerations.clear();
   };
 
-  return { processPayload, evaluateTurnEnd, stop };
+  return { processPayload, processWirePayload, evaluateTurnEnd, renewWaitingSign, stop };
 }
