@@ -31,7 +31,7 @@ public class LocalServerProcessGroupCommandBuilderTest {
 
         assertTrue(command.contains("/proc/$PGID/cmdline"));
         assertTrue(command.contains("/opt/openchamber/mobile-server.mjs"));
-        assertTrue(command.contains("EXPECTED_START_TICKS"));
+        assertTrue(command.contains("[ \"${3:-}\" = \"$PGID\" ] && [ \"${4:-}\" = \"$PGID\" ]"));
         assertTrue(command.indexOf("mobile-server.mjs") < command.indexOf("kill -TERM"));
     }
 
