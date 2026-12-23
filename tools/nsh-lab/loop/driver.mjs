@@ -11,6 +11,13 @@ const { Page } = await import(join(REPO, "scripts/design/shots.mjs"))
 export { wait }
 
 const KIT = readFileSync(new URL("./page-kit.js", import.meta.url), "utf8")
+const HELD = readFileSync(new URL("./held-clock.js", import.meta.url), "utf8")
+// Exact in binary at any size of the clock, and no divisor of the usual 100, 150 or 200 ms, so nothing ends on the edge of a frame.
+const FRAME = 16.625
+const inTime = (promise, what, ms = 15_000) => {
+  let timer
+  return Promise.race([promise, new Promise((_, fail) => { timer = setTimeout(() => fail(new Error(`held clock: ${what} took over ${ms} ms`)), ms) })]).finally(() => clearTimeout(timer))
+}
 // A server has no mouse, and NSH would take its page for a touch screen.
 const MOUSE = "--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2"
 const PROJECT = join(REPO, "tmp/ui-shots/project")
@@ -42,6 +49,8 @@ export class Side {
     this.kind = kind
     this.errors = []
     this.exceptions = []
+    this.late = []
+    this.frames = 0
     page.client.on("Runtime.exceptionThrown", ({ exceptionDetails }) => {
       this.exceptions.push((exceptionDetails?.exception?.description ?? exceptionDetails?.text ?? "uncaught browser exception").slice(0, 400))
     })
@@ -58,9 +67,10 @@ export class Side {
     }
   }
 
-  async prepare({ theme, viewport, now, connection, touch = false, locale = LOCALE, reducedMotion = false }) {
+  async prepare({ theme, viewport, now, connection, touch = false, locale = LOCALE, reducedMotion = false, held = false }) {
     const { client } = this.page
     await client.send("Page.addScriptToEvaluateOnNewDocument", { source: clockScript(now) })
+    if (held) await client.send("Page.addScriptToEvaluateOnNewDocument", { source: HELD })
     await client.send("Page.addScriptToEvaluateOnNewDocument", { source: steadyCssScript() })
     await client.send("Page.addScriptToEvaluateOnNewDocument", { source: KIT })
     await client.send("Emulation.setTimezoneOverride", { timezoneId: TIMEZONE })
@@ -93,14 +103,76 @@ export class Side {
     await this.page.navigate(`http://127.0.0.1:${state[this.kind]}/${query}`)
   }
 
+  /** Takes the page's time into our hands until the page closes, so it passes only in `pause` and one frame at a time. */
+  async hold() {
+    if (this.going) return
+    // Chrome never reports the manifest finished.
+    const { client } = this.page, going = this.going = new Map()
+    client.on("Network.requestWillBeSent", ({ requestId, type, request }) => { if (["Fetch", "XHR", "Script"].includes(type) && !/\.webmanifest\b/.test(request.url)) going.set(requestId, request.url) })
+    client.on("Network.responseReceived", ({ requestId, response }) => { if (/event-stream/.test(response.mimeType ?? "")) going.delete(requestId) })
+    for (const end of ["loadingFinished", "loadingFailed"]) client.on(`Network.${end}`, ({ requestId }) => going.delete(requestId))
+    await client.send("Animation.enable")
+    await client.send("Animation.setPlaybackRate", { playbackRate: 0 })
+    await this.evaluate("window.__clock.hold()")
+    await this.follow()
+  }
+
+  /** Until the page and the server have done what follows from the last input or frame. No time passes for the page. */
+  async follow() {
+    for (let round = 0; round < 40; round += 1) {
+      await inTime(this.evaluate("window.__clock.settle()"), "settling")
+      if (!this.going.size) return
+      const until = Date.now() + 3000
+      while (this.going.size && Date.now() < until) await wait(2)
+      // Late from here on, so what it brings lands in whichever frame is next.
+      if (this.going.size) { this.late.push(...this.going.values()); this.going.clear() }
+    }
+  }
+
+  async frame() {
+    await this.follow()
+    const at = await inTime(this.evaluate(`window.__clock.frame(${FRAME})`), "a frame")
+    this.frames += 1
+    await this.follow()
+    await this.onFrame?.(at)
+  }
+
+  /** Waits as `wait` does. On a held clock that much time passes for the page, however long it takes. */
+  async pause(ms) {
+    if (!this.going) return wait(ms)
+    for (let frames = Math.ceil(ms / FRAME); frames > 0; frames -= 1) await this.frame()
+  }
+
+  /** Whether `ms` are not over yet, in the page's own time on a held clock: it passes several times slower than ours. */
+  patience(ms) {
+    if (!this.going) { const deadline = Date.now() + ms; return () => Date.now() < deadline }
+    const last = this.frames + Math.ceil(ms / FRAME)
+    return () => this.frames < last
+  }
+
+  /** What moves under `root` while `action` plays, by `record` of the page kit. */
+  async record(root, ms, contents, action) {
+    const recorded = this.evaluate(`window.__kit.record(${JSON.stringify(root)}, ${ms}, ${contents})`)
+    recorded.catch(() => undefined) // An action that throws closes the page; the action's own error is the one to show.
+    if (this.going) await this.evaluate("1") // The recorder listens before the first input is sent.
+    await action()
+    if (this.going) {
+      let done = false
+      const ended = () => { done = true }
+      recorded.then(ended, ended)
+      // The recorder waits 8 s of the page's time for an input before it says that none came.
+      for (let frames = Math.ceil((ms + 9000) / FRAME); frames > 0 && !done; frames -= 1) await this.frame()
+      return inTime(recorded, "the recording")
+    }
+    return recorded
+  }
+
   text() { return this.evaluate("window.__kit.text()") }
 
   async waitText(text, { timeoutMs = 20_000, gone = false } = {}) {
-    const deadline = Date.now() + timeoutMs
-    while (Date.now() < deadline) {
+    for (const left = this.patience(timeoutMs); left(); await this.pause(100)) {
       const has = (await this.text()).includes(text)
       if (gone ? !has : has) return
-      await wait(100)
     }
     throw new Error(`${this.kind}: timed out waiting for the text "${text}"${gone ? " to go away" : ""}`)
   }
@@ -110,11 +182,9 @@ export class Side {
   count(spec) { return this.evaluate(`window.__kit.find(${JSON.stringify(spec)}).length`) }
 
   async wait(spec, { timeoutMs = 20_000, gone = false } = {}) {
-    const deadline = Date.now() + timeoutMs
-    while (Date.now() < deadline) {
+    for (const left = this.patience(timeoutMs); left(); await this.pause(100)) {
       const found = await this.count(spec)
       if (gone ? found === 0 : found > 0) return found
-      await wait(100)
     }
     throw new Error(`${this.kind}: timed out waiting for ${JSON.stringify(spec)}${gone ? " to go away" : ""}`)
   }
@@ -142,10 +212,10 @@ export class Side {
     const mask = modifiers.reduce((sum, name) => sum | MODIFIERS[name], 0)
     const send = (type, buttons) => this.page.client.send("Input.dispatchMouseEvent", { type, ...point, button, buttons, clickCount: 1, modifiers: mask })
     await this.page.mouse("mouseMoved", point)
-    await wait(this.pointed ? 60 : 400)
+    await this.pause(this.pointed ? 60 : 400)
     this.pointed = true
     await send("mousePressed", button === "right" ? 2 : 1)
-    await wait(40)
+    await this.pause(40)
     await send("mouseReleased", 0)
     return point
   }
@@ -153,6 +223,10 @@ export class Side {
   // A hand does not wait for the page: Chrome answers an input when the page has handled it, and a slow page would
   // otherwise get a slower hand. A page that is gone fails its answers before the last step, so each is caught at once.
   async paced(steps, ms, send) {
+    if (this.going) {
+      for (let step = 1; step <= steps; step += 1) { await send(step); await this.pause(ms / steps) }
+      return
+    }
     const started = Date.now(), sent = []
     let failed
     for (let step = 1; step <= steps && !failed; step += 1) {
@@ -169,8 +243,9 @@ export class Side {
   async wheel(spec, { x = 0, y = 0, steps = 6, index = 0 } = {}) {
     const point = spec.x === undefined ? await this.point(spec, { index }).then(({ cx, cy }) => ({ x: cx, y: cy })) : { x: spec.x, y: spec.y }
     for (let step = 0; step < steps; step += 1) {
-      const pause = wait(100)
+      const pause = this.going ? undefined : wait(100)
       await this.page.client.send("Input.dispatchMouseEvent", { type: "mouseWheel", ...point, deltaX: x / steps, deltaY: y / steps })
+      if (this.going) { await this.pause(100); continue }
       await this.evaluate("new Promise((done) => requestAnimationFrame(() => done(true)))")
       await pause
     }
@@ -183,10 +258,10 @@ export class Side {
     const from = spec.x === undefined ? await this.point(spec, { index }).then(({ cx, cy }) => ({ x: cx, y: cy })) : { x: spec.x, y: spec.y }
     const send = (type, part, buttons) => this.page.client.send("Input.dispatchMouseEvent", { type, x: from.x + x * part, y: from.y + y * part, button: "left", buttons, clickCount: type === "mouseMoved" ? 0 : 1 })
     await this.page.mouse("mouseMoved", from)
-    await wait(this.pointed ? 60 : 400)
+    await this.pause(this.pointed ? 60 : 400)
     this.pointed = true
     await send("mousePressed", 0, 1)
-    await wait(40)
+    await this.pause(40)
     await this.paced(steps, ms, (step) => send("mouseMoved", step / steps, 1))
     await during?.()
     await send("mouseReleased", 1, 0)
@@ -202,9 +277,9 @@ export class Side {
     const point = { x: found.x + found.w - fromRight, y: found.y + found.h / 2 }
     await this.page.mouse("mouseMoved", point)
     await this.page.mouse("mousePressed", point, { button: "left", buttons: 1, clickCount: 1 })
-    await wait(40)
+    await this.pause(40)
     await this.page.mouse("mouseReleased", point, { button: "left", buttons: 0, clickCount: 1 })
-    await wait(250)
+    await this.pause(250)
     return point
   }
 
@@ -236,7 +311,7 @@ export class Side {
 
   async away() { await this.page.mouse("mouseMoved", { x: 1, y: 1 }) }
 
-  async settle() { return this.page.settle() }
+  async settle() { return this.going ? this.pause(600) : this.page.settle() }
 
   async shot(file) { await this.page.screenshot(file) }
 

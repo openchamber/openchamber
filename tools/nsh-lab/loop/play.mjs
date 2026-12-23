@@ -1,6 +1,7 @@
 // Plays scenarios in both apps on one server and prints what each did: `same` or `DIFF` per fact.
-//   node play.mjs <file>.mjs [--only a,b] [--sides react,nsh] [--theme dark]
+//   node play.mjs <file>.mjs [--only a,b] [--sides react,nsh] [--theme dark] [--held]
 // Sides: react, nsh (your checkout), tip (the branch tip without your edits).
+// --held: the page's time stands still from the first recorded movement on and passes a frame at a time (README, "A held clock").
 // A file exports `scenarios`: [{ name, width?, height?, touch?, reducedMotion?, query?, run(side, ctx) }].
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { cpus, loadavg } from "node:os"
@@ -13,6 +14,7 @@ import { compareMotion, frozen, summarize } from "./motion.mjs"
 const argv = process.argv.slice(2)
 const option = (name, usual) => { const index = argv.indexOf(`--${name}`); return index < 0 ? usual : argv[index + 1] }
 const file = argv[0], sides = option("sides", "react,nsh").split(","), theme = option("theme", "dark")
+const held = argv.includes("--held")
 const only = option("only", "").split(",").filter(Boolean)
 const out = join(WORK, "out", basename(file, ".mjs"))
 rmSync(out, { recursive: true, force: true })
@@ -65,6 +67,18 @@ const film = async (side, ms, action) => {
   return pictures
 }
 
+/** The same on a held clock: a picture of every second frame, at the time the page has. */
+const stills = async (side, action) => {
+  const pictures = []
+  let frame = 0
+  side.onFrame = async (at) => {
+    if (frame++ % 2) return
+    const { data } = await side.page.client.send("Page.captureScreenshot", { format: "jpeg", quality: 70, captureBeyondViewport: false })
+    pictures.push([at, data])
+  }
+  try { return [await action(), pictures] } finally { side.onFrame = undefined }
+}
+
 const strip = async (films, box, file) => {
   const times = [0, 40, 80, 120, 160, 220, 300, 420]
   const pick = (frames, at) => (frames.findLast(([time]) => time <= at + 8) ?? frames[0])?.[1]
@@ -111,14 +125,16 @@ try {
        * With `contents: false` only the root's own place, size and look. */
       const motion = async (label, action, { root = CHAT[kind === "react" ? "react" : "nsh"], ms = 900, pictures = true, contents = true } = {}) => {
         const taken = motions[label] ??= {}
-        if (attempt > 1 && Object.keys(taken).length === sides.length && !frozen(taken)) { await action(); await wait(ms + 150); return }
-        const recorded = side.evaluate(`window.__kit.record(${JSON.stringify(root)}, ${ms}, ${contents})`)
-        recorded.catch(() => undefined) // An action that throws closes the page; the action's own error is the one to show.
-        let point
+        if (attempt > 1 && Object.keys(taken).length === sides.length && !frozen(taken)) { await action(); await side.pause(ms + 150); return }
+        if (held) await side.hold()
+        let point, result
         const play = async () => { point = await action() }
-        if (pictures) (films[label] ??= { point: null, sides: {} }).sides[kind] = await film(side, ms, play)
-        else await play()
-        const result = await recorded
+        const pose = (films[label] ??= { point: null, sides: {} }).sides
+        if (held) {
+          const record = () => side.record(root, ms, contents, play)
+          if (pictures) [result, pose[kind]] = await stills(side, record)
+          else result = await record()
+        } else result = await side.record(root, ms, contents, async () => { if (pictures) pose[kind] = await film(side, ms, play); else await play() })
         if (result.error) throw new Error(`${label}: ${result.error}`)
         if (pictures) films[label].sides[kind] = films[label].sides[kind].map(([at, data]) => [Math.round(at - result.start), data])
         if (pictures && point) films[label].point ??= point
@@ -131,9 +147,9 @@ try {
         await fresh(net)
         await net.clear()
         await scenario.setup?.({ state, sessions: state.sessions, kind, net })
-        await side.prepare({ theme: scenario.theme ?? theme, viewport: { width: scenario.width ?? 1454, height: scenario.height ?? 841, deviceScaleFactor: 1 }, now, connection: state, touch: scenario.touch, locale: scenario.locale, reducedMotion: scenario.reducedMotion })
+        await side.prepare({ theme: scenario.theme ?? theme, viewport: { width: scenario.width ?? 1454, height: scenario.height ?? 841, deviceScaleFactor: 1 }, now, connection: state, touch: scenario.touch, locale: scenario.locale, reducedMotion: scenario.reducedMotion, held })
         await side.open(state, scenario.query ? scenario.query({ sessions: state.sessions, kind, state }) : `?session=${state.sessions.main}`)
-        await scenario.run(side, { sessions: state.sessions, state, kind, note, shot, motion, net, wait, react: kind === "react" })
+        await scenario.run(side, { sessions: state.sessions, state, kind, note, shot, motion, net, wait: (ms) => side.pause(ms), react: kind === "react" })
       } catch (error) {
         const message = String(error.message).slice(0, 500)
         // The first try is complete without this one. Only what it was to measure again stays unmeasured.
@@ -155,6 +171,7 @@ try {
             log.set("page errors", messages)
           }
         }
+        if (side.late.length) console.error(`  held clock, ${kind}: did not wait over 3 s for ${[...new Set(side.late)].slice(0, 4).map((url) => url.replace(/^https?:\/\/[^/]+/, "").slice(0, 100)).join(", ")}`)
         await close()
       }
     }
@@ -178,7 +195,7 @@ try {
       const [first, ...others] = sides
       for (const other of others) {
         const still = lost || frozen({ [first]: recorded[first], [other]: recorded[other] })
-        const load = `server load ${Math.max(...sides.map((kind) => recorded[kind]?.load ?? 0), lost ? loadavg()[0] : 0).toFixed(0)} on ${cpus().length} cores`
+        const load = `${held ? "held clock, " : ""}server load ${Math.max(...sides.map((kind) => recorded[kind]?.load ?? 0), lost ? loadavg()[0] : 0).toFixed(0)} on ${cpus().length} cores`
         if (still) {
           // Not known to be the same, so the author has to say something about it before landing.
           differs = 1

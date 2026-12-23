@@ -139,6 +139,25 @@ Choose the root so that it holds one column: a line is named by all text at its 
 
 `reducedMotion: true` on a scenario plays it for someone who asked the system for less motion.
 
+### A held clock
+
+`loop pair SCENARIO --held` takes the clock away from the server. From the first `motion` of a scenario on, the page's time stands still and passes 16.625 ms at a time, and each step waits until the page has drawn and its requests have answered. Every frame is there, no gap is longer than 17 ms, and a repeat gives the same recording to the byte at any load, except where the app itself depends on real time (see *Not exact*). Use it when a movement is `Unreliable` or `not measured`, or to prove that an edit left a movement alone: compare the `*.json` of two runs. Without `--held` nothing changes.
+
+It gives no landing receipt. A page that hangs for 300 ms is `not measured` in an ordinary pair and looks smooth here, so `land submit` still asks for an ordinary `loop pair`, and a receipt you already have stays. The held result is kept beside it as `land/pairs/TREE.held.json`.
+
+`side.click`, `wheel`, `drag`, `pause` and the scenario's `wait` pass held time. A plain `setTimeout` in a scenario does not, so the page stands still meanwhile. The verdict uses the same tolerances as before. Pictures show every second frame.
+
+It says how a movement looks, not how fast the app is: a page that needs 90 ms for a frame gets them. Measure speed without it. Messages, the network, workers and idle callbacks go on in real time. A step waits for requests for data and scripts that the page sent since the clock was taken, not for images or fonts. One open for over 3 s is no longer waited for, and the run names it. A `wait` for something to appear counts its 20 s in the page's time.
+
+The browser's smooth scrolling is played by us, with Chrome's own curve and duration. A second scroll that takes over the first starts from rest here, while Chrome keeps the speed.
+
+Not covered: a streaming answer, touch, a browser's own `draggable`, smooth scrolling set in CSS, and anything inside an iframe, which goes on in real time.
+
+Not exact, so repeat before you call such a difference one of your edit:
+
+- Opening a menu in NSH. It usually appears at once, and in one run of several it came a frame later with its whole animation.
+- Tool rows in NSH from the first opening after the page loads until the line has moved. The right edge of one code line there jumps from 521 to 510 px, at another moment each time, also without `--held`. React has 509 from the start. This is an open defect of NSH and not of the clock. Fonts, timers and idle callbacks do not cause it; what does is not known.
+
 ## How it works
 
 The [seal and baseline](../DOCUMENTATION.md#affected-tests-and-baselines) advance separately. While a seal runs, `tip` and React still refer to the previous seal. An existing worker folder stays on its own tip after that. Local edits may already have moved to the new Git tip when `loop update` asks you to repeat it after sealing. Until you do, what landed in between counts as your edit, and each command says so.

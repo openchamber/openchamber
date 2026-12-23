@@ -176,6 +176,23 @@ esac
         self.assertEqual([line.split()[:3] for line in asked], [["some-copy", "--own-kit", verb] for verb in ("start", "pair", "pictures")])
         self.assertFalse((self.home / ".openchamber-nsh/land/pairs").exists())
 
+    def test_a_held_pair_is_no_receipt_and_leaves_the_ordinary_one(self):
+        # What the worker would hand out for either: the client writes its own name into the arguments.
+        folder, pairs = self.home / "some-copy-pictures", self.home / ".openchamber-nsh/land/pairs"
+        tree = (folder / "complete").read_text()
+        self.ssh.write_text(self.ssh.read_text().replace("*) cat > /dev/null;;", f"""*" pair "*) cat > /dev/null; python3 -c 'import json,shlex,sys; w=shlex.split(sys.argv[1]); json.dump(dict(tree="{tree}", arguments=w[w.index("pair")+1:]), open("{folder}/pair.json","w"))' "$1";;
+  *) cat > /dev/null;;"""))
+        done, _ = self.loop("some-copy", "pair", "look.mjs")
+        self.assertIn("Pair recorded", done.stdout, done.stderr)
+        ordinary = (pairs / f"{tree}.json").read_text()
+        done, _ = self.loop("some-copy", "pair", "look.mjs", "--held")
+        self.assertIn("It is no landing receipt", done.stdout, done.stderr)
+        self.assertEqual((pairs / f"{tree}.json").read_text(), ordinary)
+        self.assertEqual(json.loads((pairs / f"{tree}.held.json").read_text())["arguments"], ["look.mjs", "--held"])
+        (pairs / f"{tree}.json").unlink()
+        self.loop("some-copy", "pair", "look.mjs", "--held")
+        self.assertFalse((pairs / f"{tree}.json").exists())
+
     def test_an_own_recapture_tells_the_worker_that_it_only_compares(self):
         _, asked = self.loop("some-copy", "--own-kit", "recapture", "--check", "button")
         self.assertIn("some-copy --own-kit recapture --check button", asked)

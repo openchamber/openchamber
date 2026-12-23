@@ -11,6 +11,7 @@
   loop test [--affected|--all|FILE...]  run affected tests by default
   loop types                    type-check
   loop pair SCENARIO [...]      play a scenario in React and NSH, print what is the same and what differs
+  loop pair SCENARIO --held     the same on a held clock, for movements a busy server spoils; no landing receipt
   loop recapture [--check] UNIT... [--all-fonts] [--allow-page-errors] [--replace-fonts]  read these units' React fixtures again and store what they measure now
   loop view                     open your pages on this Mac until Ctrl+C
   loop sh 'COMMAND'             run something in your checkout on the worker
@@ -320,14 +321,15 @@ def main():
         if where == "second":
             sys.exit("An unlanded kit runs only on the build server")
         where = "server"
-    receipt = None
+    # A held clock hides how long the app took for a frame, so what it finds stands beside the receipt and never for it.
+    receipt, held = None, "--held" in arguments
     if verb == "pair":
         os.chdir(root)
         tree = tree_now()
     if verb == "pair" and not own:
         pairs = Path.home() / ".openchamber-nsh/land/pairs"
         pairs.mkdir(exist_ok=True)
-        receipt = pairs / f"{tree}.json"
+        receipt = pairs / (f"{tree}.held.json" if held else f"{tree}.json")
         receipt.unlink(missing_ok=True)
     extra = {}
     if verb in ("pair", "bisect"):
@@ -554,7 +556,10 @@ def evidence(worker, arguments, code, name, tree, receipt, to=None):
                 i = replay_args.index("--sides")
                 del replay_args[i:i + 2]
             receipt.write_text(json.dumps({**proof, "pictures": str(out), "arguments": replay_args, "machine": "second" if to else "server"}))
-            print(f"Pair recorded for {tree[:10]}")
+            if receipt.name.endswith(".held.json"):
+                print(f"Held-clock result recorded for {tree[:10]}, for the review. It is no landing receipt: run loop pair without --held for one.")
+            else:
+                print(f"Pair recorded for {tree[:10]}")
         elif code == 11:
             receipt.unlink(missing_ok=True)
             print("Incomplete comparison. Fix the scenario and run it again.")

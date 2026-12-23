@@ -1226,7 +1226,7 @@
     },
     "loop/README.md": {
       "executable": false,
-      "sha256": "aad032ddb0ebc90a58240a3e7849ea4d94bb6c21c84cb6fb90c8cef8f023936c"
+      "sha256": "bd57c719f46e5407065be6c49b049cdfd2c13eddc988eb55ee83bae0b9d71c19"
     },
     "loop/basic-fonts.conf": {
       "executable": false,
@@ -1238,7 +1238,11 @@
     },
     "loop/driver.mjs": {
       "executable": false,
-      "sha256": "c51012208cadaba98f5d9d8778ac01b395c6a3f2714f7c8bcade312911dd7b43"
+      "sha256": "8c58e0045fcf4f0fe9b0d68ba6ad759ff0f2639d276bff6b8269841773d1cf2d"
+    },
+    "loop/held-clock.js": {
+      "executable": false,
+      "sha256": "ecf09f18886190828688d131e44e79a3f6453b0dac859cf75e9bbd4b03950329"
     },
     "loop/literals.py": {
       "executable": false,
@@ -1250,7 +1254,7 @@
     },
     "loop/loop": {
       "executable": true,
-      "sha256": "d78e64a90ba52c59d6c60a5d3d41b6b1746d56712af37b7d13cac1c7b7a2dd07"
+      "sha256": "2706003078942fccd3ccd950f09d810cf0a169ee8eddc6fc54166894ae185a00"
     },
     "loop/motion.mjs": {
       "executable": false,
@@ -1270,7 +1274,7 @@
     },
     "loop/play.mjs": {
       "executable": false,
-      "sha256": "5a570d9eb86ac338b09eb71cdcbbae6430b4e33d763ec5e35cd6c9fbd8dae6da"
+      "sha256": "47812aa1571fb695d59a110b6146e0a5b990b6230317591c0bcf519ca7697205"
     },
     "loop/proxy.mjs": {
       "executable": false,
@@ -1326,7 +1330,7 @@
     },
     "loop/tests/README.md": {
       "executable": false,
-      "sha256": "baf3b255bf605ffa27c9c94ba601c43fc930aaa3921e6bae29a12a2df5c2ce46"
+      "sha256": "07fe73e21a19a0f3d6277846a8d76a68d65c7d80e22d275b61b33ff5d515eb0d"
     },
     "loop/tests/baseline.py": {
       "executable": false,
@@ -1368,6 +1372,10 @@
       "executable": false,
       "sha256": "aac1aca3ec67b0340126290d493681c25db5e564d5490c541bfe2b8ba703c21d"
     },
+    "loop/tests/test_held.mjs": {
+      "executable": false,
+      "sha256": "7aee492c9cf179da3e748afb31acc600786daf54f7d60eb89c99d9b78518c53c"
+    },
     "loop/tests/test_host.py": {
       "executable": false,
       "sha256": "1fc72cbacc94fbd12e43ba09ac9c440b545c1630d7caca477ba594179e7c0059"
@@ -1386,7 +1394,7 @@
     },
     "loop/tests/test_ownkit.py": {
       "executable": false,
-      "sha256": "8c2a08c7dfcca19c68ba1a7785e1fab9ec461d1021666e880cc15a2440861ac9"
+      "sha256": "34eb37c470f2af10d859d248c04b04feb002cd9968c73cb247cdba5d81534682"
     },
     "loop/tests/test_pool.py": {
       "executable": false,
