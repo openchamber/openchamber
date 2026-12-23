@@ -26,7 +26,7 @@ import { FolderGoneMoveButton } from '../SessionFolderMissingRow';
 import { useFolderGone } from '@/lib/locations/folderPresence';
 import { nodeIdOfLocation } from '@/lib/locations/location';
 import { useNodeMark } from '@/lib/locations/nodes-store';
-import { usePromptSession } from './useColumnPromptReadOnly';
+import { usePromptSession, useSessionAwaitsDelete } from './useColumnPromptReadOnly';
 import { DictationStatusControls } from '@/components/dictation/DictationStatusControls';
 import { buttonVariants } from '@/components/ui/button-variants';
 import { PauseClock } from '@/components/ui/pause-clock';
@@ -89,7 +89,8 @@ const ReadOnlyComposer: React.FC<{
     const outsideFolder = ownDirectory && !selectedNestedFolder && (folderGone || !isSessionDirectoryAdmitted(ownDirectory, projects, worktrees)) ? ownDirectory : null;
     const folderMissing = useProjectFolderMissing(outsideFolder && !folderGone && !nodeIdOfLocation(outsideFolder) ? outsideFolder : undefined) || folderGone;
     const goneMachine = useNodeMark(nodeIdOfLocation(outsideFolder))?.name || t('sessions.sidebar.group.machine');
-    const sessionText = outsideFolder
+    const awaitsDelete = useSessionAwaitsDelete(sessionId);
+    const sessionText = awaitsDelete ? t('sessions.sidebar.session.delete.success') : outsideFolder
         ? (folderMissing && nodeIdOfLocation(outsideFolder)
             ? t('chat.container.readOnlyFolderMissingBannerOnMachine', { name: formatDirectoryName(outsideFolder), machine: goneMachine })
             : t(folderMissing ? 'chat.container.readOnlyFolderMissingBanner' : 'chat.container.readOnlyFolderOutsideBanner', { name: formatDirectoryName(outsideFolder) }))

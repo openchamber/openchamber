@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, jest, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Session } from '@/lib/opencode/model';
@@ -148,7 +148,6 @@ describe('explicit session row behavior', () => {
         useSessionUIStore.setState({
           archiveSession: async (id) => { calls.push(`archive ${id}`); return true; },
           archiveSessions: async (ids) => { calls.push(`archive ${ids.join(',')}`); return { archivedIds: ids, failedIds: [] }; },
-          deleteSession: async (id) => { calls.push(`delete ${id}`); return true; },
           deleteSessions: async (ids) => { calls.push(`delete ${ids.join(',')}`); return { deletedIds: ids, failedIds: [] }; },
         });
         let actions: ReturnType<typeof useSessionActions> | undefined;
@@ -164,8 +163,16 @@ describe('explicit session row behavior', () => {
         };
         const run = async (target: Session, source: { archivedBucket: boolean; hardDelete?: boolean }) => {
           await act(async () => actions?.handleDeleteSession(target, source));
-          if (showDeletionDialog) await act(async () => actions?.confirmDeleteSession());
+          await act(async () => {
+            const confirmed = showDeletionDialog ? actions?.confirmDeleteSession() : undefined;
+            jest.advanceTimersByTime(5000);
+            await confirmed;
+          });
         };
+        jest.useFakeTimers();
+        const frame = Object.getOwnPropertyDescriptor(globalThis, 'requestAnimationFrame');
+        // Sonner announces a dismissed toast on the next animation frame.
+        Object.assign(globalThis, { requestAnimationFrame: (next: FrameRequestCallback) => { next(0); return 0; } });
         try {
           await act(async () => root.render(<I18nProvider><Harness /></I18nProvider>));
           await run(session('gone'), { archivedBucket: true });
@@ -176,9 +183,12 @@ describe('explicit session row behavior', () => {
           await act(async () => root.unmount());
           useSessionUIStore.setState({
             archiveSession: original.archiveSession, archiveSessions: original.archiveSessions,
-            deleteSession: original.deleteSession, deleteSessions: original.deleteSessions,
+            deleteSessions: original.deleteSessions,
           });
           Reflect.deleteProperty(window, '__VSCODE_CONFIG__');
+          jest.useRealTimers();
+          if (frame) Object.defineProperty(globalThis, 'requestAnimationFrame', frame);
+          else Reflect.deleteProperty(globalThis, 'requestAnimationFrame');
           dom.restore();
         }
       });

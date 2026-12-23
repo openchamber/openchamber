@@ -1715,6 +1715,18 @@ rest it is as quiet as the button was.
 - Archive Undo restores exactly the successful IDs on their original runtime.
   It reopens an archived current session only if the user has not since selected
   another, and does not undo unrelated side effects such as deleted btw forks.
+- A session delete the user asks for, from any surface, waits 5 seconds behind
+  an Undo toast (`deleteSessionsAfterUndo`). The rows and tabs hide and an open
+  deleted session closes at once; Undo shows them again, reopens that session
+  under the same rule as Archive Undo, and sends nothing. A second request for a
+  waiting session starts no second window. When the window ends the delete is
+  sent. Switching runtime inside the window cancels it for good, even if the user
+  comes back before it would have ended (`captureRuntimeInstance`): the toast
+  goes and the rows are released. A session the server refuses to delete shows
+  its row again with the error toast and reopens under the same rule. While the
+  Undo toast is up, the toaster spreads every toast out
+  (`KEEP_TOAST_REACHABLE_CLASS`), so a newer one cannot cover the button. A worktree delete and the app's own deletes (`/btw` forks, retention) do
+  not wait.
 - Inline rename waits for menu close and focus cleanup before taking focus. Title
   selection waits until the seeded title reaches the input, and outside-click
   handling belongs to that occurrence so duplicate rows cannot save its edit.
@@ -1998,6 +2010,10 @@ indicators. Indicators stay inside the existing row/header action-padding bounda
 hover, keyboard focus, and always-visible action buttons move them left without hiding them.
 
 ## Decisions
+
+### Why a session delete waits in memory and is dropped on reload
+
+A misclick on Delete, Shift+click Delete or the bulk shortcut removed a session for good, and the confirmation dialog can be turned off. The delete now waits 5 seconds, as a note, plan or memory delete does in Project knowledge (`pendingKnowledgeDeletes.ts`). The pending delete lives in the window's memory, so a reload or a closed window inside those 5 seconds drops it and the session comes back. Flushing it on the way out would delete what the user may have been about to undo, and a page that unloads cannot wait for the answer anyway. Only the places that open a session (sidebar, Archive page, session tabs, both switchers, Overview, command palette, conversation search) hide it while it waits, through the same overlay a running delete uses, and a chat column still showing it, such as a side chat, swaps its composer for a "Session deleted" row (`useSessionAwaitsDelete`), so nobody writes into a session about to be deleted: removing the record from the stores would start folder, tray and persistence cleanup that Undo could not take back.
 
 ### Why every row resolves a session's directory the same way
 

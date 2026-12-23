@@ -46,6 +46,8 @@ const getToastCopyText = (message: string | React.ReactNode, data?: ExternalToas
 
 const DEFAULT_TOAST_DURATION_MS = 4000
 
+export const KEEP_TOAST_REACHABLE_CLASS = "oc-toast-keep-reachable"
+
 const withCountdown = (data?: ExternalToast): ExternalToast => {
   const duration = data?.duration ?? DEFAULT_TOAST_DURATION_MS
   if (!Number.isFinite(duration)) return { ...data }

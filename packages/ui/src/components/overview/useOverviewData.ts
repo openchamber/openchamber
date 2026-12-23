@@ -54,6 +54,7 @@ import { useExtensionWaitsStore } from '@/sync/extension-waits';
 import { useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests';
 import { useGlobalSessionStatusStore } from '@/sync/global-session-status';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { useWithoutPendingRemovals } from '@/sync/session-optimistic-edits';
 
 const MAX_SUBAGENT_DEPTH = 8;
 const GIT_READ_CONCURRENCY = 3;
@@ -323,9 +324,10 @@ export function useOverviewData(): OverviewData {
     [now, workEnabled],
   );
 
+  const listedSessions = useWithoutPendingRemovals(sessions);
   const topLevel = React.useMemo(
-    () => sessions.filter((session) => !session.parentID && session.time.archived === undefined),
-    [sessions],
+    () => listedSessions.filter((session) => !session.parentID && session.time.archived === undefined),
+    [listedSessions],
   );
 
   const followed = React.useMemo(() => topLevel.filter(isFollowed), [isFollowed, topLevel]);
