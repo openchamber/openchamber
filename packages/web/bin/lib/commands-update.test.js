@@ -2,9 +2,10 @@ import fs from 'fs';
 import http from 'http';
 import os from 'os';
 import path from 'path';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createUpdateCommand } from './commands-update.js';
+import { createUpdateCommand, runsFromInstall } from './commands-update.js';
+import { openRetainedRelease } from '../../server/lib/self-update/retained-release.js';
 
 async function withTempOpenChamberDataDir(fn) {
   const previous = process.env.OPENCHAMBER_DATA_DIR;
@@ -101,8 +102,13 @@ describe('update command', () => {
       serviceInstance: found = serviceInstance,
       findInstance = (running) => (running.includes(found) ? found : null),
       restart = () => {},
+      isUnanswered = () => false,
+      readServiceShells = async () => ({ state: 'idle', unit: 'openchamber.service' }),
+      openRelease = () => null,
+      onInstall = () => {},
       installResult = { success: true, exitCode: 0 },
       serveCommand: providedServeCommand,
+      options = {},
     }) {
       const calls = [];
       const servedNodeBinaries = [];
@@ -114,8 +120,11 @@ describe('update command', () => {
         packageManagerPath: '/fake/package-manager.js',
         serveCommand,
         discoverInstances: vi.fn(async () => instances),
+        readServiceShells: readServiceShells ?? undefined,
+        openRelease,
         startupService: {
           findInstance,
+          isUnanswered,
           restart: async (instance) => {
             calls.push(`restart ${instance.pid}`);
             await restart();
@@ -131,6 +140,7 @@ describe('update command', () => {
           getNpmUpdatePermissionError: () => null,
           executeUpdate: vi.fn(() => {
             calls.push('install');
+            onInstall();
             return installResult;
           }),
           getCurrentVersion: vi.fn(() => '1.0.0'),
@@ -140,7 +150,7 @@ describe('update command', () => {
         const originalWrite = process.stdout.write;
         process.stdout.write = vi.fn(() => true);
         try {
-          const error = await updateCommand({ json: true }).then(() => null, (failure) => failure);
+          const error = await updateCommand({ json: true, ...options }).then(() => null, (failure) => failure);
           return { calls, serveCommand, error, servedNodeBinaries };
         } finally {
           process.stdout.write = originalWrite;
@@ -154,6 +164,214 @@ describe('update command', () => {
       expect(error).toBeNull();
       expect(calls).toEqual(['install', 'restart 4242', 'wait 9.9.9']);
       expect(serveCommand).not.toHaveBeenCalled();
+    });
+
+    for (const state of ['busy', 'unknown']) {
+      it(`protects a ${state} foreground server when the service manager is unreachable`, async () => {
+        const result = await runUpdate({ serviceInstance: null, instances: [{ ...serviceInstance, pid: null, port: 1 }], readServiceShells: async () => ({ state, unit: null }) });
+        expect(result.error?.message).toMatch(/shell command/);
+        expect(result.calls).toEqual([]);
+        expect(result.serveCommand).not.toHaveBeenCalled();
+      });
+
+      it(`leaves every instance alone when the service shell state is ${state}`, async () => {
+        const manual = { ...serviceInstance, port: 1, pid: null };
+        const result = await runUpdate({ instances: [manual, serviceInstance], readServiceShells: async () => ({ state, unit: null }) });
+        expect(result.error?.message).toMatch(/shell command/);
+        expect(result.calls).toEqual([]);
+        expect(result.serveCommand).not.toHaveBeenCalled();
+      });
+    }
+
+    describe('on Linux, with real files', () => {
+      let root;
+      let packagePath;
+      const live = () => fs.readFileSync(path.join(packagePath, 'lazy.js'), 'utf8');
+      const service = { ...serviceInstance, pid: process.pid };
+      const shells = (...states) => {
+        const read = vi.fn();
+        for (const state of states) read.mockResolvedValueOnce({ state, unit: 'openchamber@wsl.service' });
+        return read;
+      };
+      const update = (input) => runUpdate({
+        serviceVersionReached: true,
+        serviceInstance: service,
+        instances: [service],
+        openRelease: () => openRetainedRelease(packagePath, 'npm'),
+        onInstall: () => {
+          fs.rmSync(packagePath, { recursive: true });
+          fs.mkdirSync(packagePath);
+          fs.writeFileSync(path.join(packagePath, 'lazy.js'), 'new');
+        },
+        ...input,
+      });
+
+      beforeEach(() => {
+        root = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-update-release-'));
+        packagePath = path.join(root, 'node_modules', '@openchamber', 'web');
+        fs.mkdirSync(packagePath, { recursive: true });
+        fs.writeFileSync(path.join(packagePath, 'lazy.js'), 'old');
+      });
+
+      afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+      for (const state of ['busy', 'unknown']) {
+        it(`keeps the service on its own files after a late ${state} state, then restarts without reinstalling`, async () => {
+          const held = await update({ readServiceShells: shells('idle', state) });
+          expect(held.error?.message).toMatch(/Update installed.*openchamber@wsl\.service.*openchamber update/);
+          expect(held.calls).toEqual(['install']);
+          expect(live()).toBe('old');
+
+          const seen = [];
+          const retried = await update({ readServiceShells: shells('idle', 'idle'), restart: () => { seen.push(live()); } });
+          expect(retried.error).toBeNull();
+          expect(retried.calls).toEqual([`restart ${process.pid}`, 'wait 9.9.9']);
+          expect(seen).toEqual(['new']);
+          expect(fs.readdirSync(path.dirname(packagePath))).toEqual(['web']);
+        });
+      }
+
+      it('puts the old files back when the service restart fails and the server is still alive', async () => {
+        const { error } = await update({ readServiceShells: shells('idle', 'idle'), restart: () => { throw new Error('Job canceled'); } });
+        expect(error?.message).toBe('Job canceled');
+        expect(live()).toBe('old');
+      });
+
+      it('returns every instance to the old version when a command starts while the others restart', async () => {
+        const daemon = { pid: 999999, port: 1, pidFilePath: '/fake/pid', instanceFilePath: '/fake/instance', launchMode: 'daemon' };
+        const served = [];
+        const { calls, error } = await update({
+          instances: [daemon, service],
+          readServiceShells: shells('idle', 'idle', 'busy'),
+          serveCommand: vi.fn(async () => { served.push(live()); return 1; }),
+        });
+        expect(error?.message).toMatch(/shell command is running/);
+        expect(calls).toEqual(['install']);
+        expect(served).toEqual(['new', 'old']);
+        expect(live()).toBe('old');
+      });
+
+      it('stops before touching anything while another update holds the folder', async () => {
+        const other = openRetainedRelease(packagePath, 'npm').lock;
+        other.acquire();
+        const { calls, error } = await update({ readServiceShells: shells('idle') });
+        expect(error?.message).toBe('An update is already running.');
+        expect(calls).toEqual([]);
+        expect(other.acquire()).toBe(false);
+        other.release();
+      });
+
+      it('stops for another update even when discovery found no server', async () => {
+        const other = openRetainedRelease(packagePath, 'npm').lock;
+        other.acquire();
+        const { calls, error } = await update({ serviceInstance: null, instances: [] });
+        expect(error?.message).toBe('An update is already running.');
+        expect(calls).toEqual([]);
+        other.release();
+      });
+
+      it('stops when the service runs but did not answer discovery', async () => {
+        const { calls, error } = await update({ serviceInstance: null, instances: [], isUnanswered: () => true });
+        expect(error?.message).toMatch(/running from this installation.*OPENCHAMBER_DATA_DIR/);
+        expect(calls).toEqual([]);
+        expect(live()).toBe('old');
+      });
+
+      it('recognizes a service of this installation without its PID file and ignores another installation', async () => {
+        const other = path.join(root, 'other', 'web');
+        const bin = path.join(root, 'bin');
+        for (const folder of [other, bin]) fs.mkdirSync(folder, { recursive: true });
+        fs.writeFileSync(path.join(other, 'lazy.js'), 'other');
+        fs.symlinkSync(path.join(packagePath, 'lazy.js'), path.join(bin, 'openchamber'));
+        const proc = path.join(root, 'proc');
+        const service = path.join(proc, '4242');
+        fs.mkdirSync(service, { recursive: true });
+        fs.symlinkSync(root, path.join(service, 'cwd'));
+        const updateWhileRunning = (script) => {
+          fs.writeFileSync(path.join(service, 'cmdline'), ['/usr/bin/node', script, 'serve', '--foreground', ''].join('\0'));
+          return update({ serviceInstance: null, instances: [], isUnanswered: () => runsFromInstall(4242, packagePath, proc) });
+        };
+
+        for (const script of [path.join(packagePath, 'lazy.js'), path.join(bin, 'openchamber')]) {
+          const { calls, error } = await updateWhileRunning(script);
+          expect(error?.message).toMatch(/running from this installation/);
+          expect(calls).toEqual([]);
+        }
+        const { calls, error } = await updateWhileRunning(path.join(other, 'lazy.js'));
+        expect(error).toBeNull();
+        expect(calls).toEqual(['install']);
+      });
+
+      it('restores the old files when the installer fails', async () => {
+        const { error } = await update({
+          readServiceShells: shells('idle'),
+          installResult: { success: false, exitCode: 1, error: 'Package manager exited with code 1' },
+        });
+        expect(error?.message).toMatch(/still running/);
+        expect(live()).toBe('old');
+      });
+    });
+
+    describe('reading the shell state from the server', () => {
+      // The server listens on ::1 only, so a request to the default host cannot reach it.
+      async function updateAgainst(answer, options) {
+        const requests = [];
+        const server = http.createServer((req, res) => {
+          requests.push(`${req.method} ${req.url}`);
+          const [status, body, headers] = req.url === '/api/system/info'
+            ? [200, { runtime: 'cli', pid: process.pid }]
+            : answer(req);
+          res.writeHead(status, { 'content-type': 'application/json', ...headers }).end(JSON.stringify(body));
+        });
+        await new Promise((resolve) => server.listen(0, '::1', resolve));
+        const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
+        const service = { ...serviceInstance, pid: process.pid, port: server.address().port, host: '::1' };
+        try {
+          const result = await runUpdate({ serviceVersionReached: true, serviceInstance: service, instances: [service], readServiceShells: null, options });
+          return { ...result, requests };
+        } finally {
+          platform.mockRestore();
+          await new Promise((resolve) => server.close(resolve));
+        }
+      }
+      const idle = { pid: process.pid, unit: 'openchamber.service', state: 'idle' };
+
+      it('uses the host discovery confirmed', async () => {
+        const { error, calls } = await updateAgainst(() => [200, idle]);
+        expect(error).toBeNull();
+        expect(calls).toEqual(['install', `restart ${process.pid}`, 'wait 9.9.9']);
+      });
+
+      it('signs in on that host and names a failed sign-in', async () => {
+        const answer = (req) => {
+          if (req.url === '/auth/session') return [200, {}, { 'set-cookie': 'oc_ui_session=ok; Path=/' }];
+          return req.headers.cookie ? [200, idle] : [401, { error: 'UI authentication required' }];
+        };
+        const signedIn = await updateAgainst(answer, { uiPassword: 'secret', explicitUiPassword: true });
+        expect(signedIn.error).toBeNull();
+        expect(signedIn.requests).toContain('POST /auth/session');
+
+        const refused = await updateAgainst(answer);
+        expect(refused.error?.message).toMatch(/Could not sign in.*--ui-password/);
+        expect(refused.calls).toEqual([]);
+      });
+
+      it('tells an older server from an unavailable OpenCode', async () => {
+        const older = await updateAgainst(() => [404, { error: 'Not found' }]);
+        expect(older.error?.message).toMatch(/older version.*systemctl --user restart openchamber\.service/);
+        expect(older.calls).toEqual([]);
+        const unavailable = await updateAgainst(() => [200, { ...idle, state: 'unknown' }]);
+        expect(unavailable.error?.message).toMatch(/Check the OpenCode connection/);
+        expect(unavailable.calls).toEqual([]);
+      });
+
+      it('names the unit the server reported when the late check is unclear', async () => {
+        const unit = 'openchamber@wsl.service';
+        const answers = [{ ...idle, unit }, { ...idle, unit, state: 'unknown' }];
+        const { error, calls } = await updateAgainst(() => [200, answers.shift()]);
+        expect(error?.message).toMatch(/Could not check openchamber@wsl\.service/);
+        expect(calls).toEqual(['install']);
+      });
     });
 
     it('fails when the service does not come back on the new version', async () => {

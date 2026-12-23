@@ -47,6 +47,7 @@ version still runs instead of waiting out the deadline; a timed-out check is no
 proof of a restart and does not count.
 
 - `registerOpenChamberRoutes(app, dependencies)`: registers OpenChamber endpoints:
+  - `GET /api/openchamber/update-shells` returns the serving PID, the systemd unit that owns the server (or null, also under Supervisor), and `idle`, `busy` or `unknown` for the CLI. The normal API authentication applies. It returns no command text or directories. Only shells owned by the managed OpenCode can block the restart. External and shared servers keep running independently.
   - `GET /api/openchamber/update-check`
     - Web server checks compare against the running process's startup
       `openchamberVersion`, so files replaced on disk while an update is still
@@ -112,8 +113,22 @@ proof of a restart and does not count.
       server service answers the check itself from the desktop release
       manifests (`packages/electron/server-service/DOCUMENTATION.md`); the npm
       channel and dist-tags never decide for a desktop host.
-    - Foreground servers running under a systemd unit queue installation in
-      a separate transient unit and restart the configured service afterwards.
+    - Foreground servers running under a systemd unit check for managed shell
+      commands before queuing the install. A running command or an incomplete
+      check returns 409. The transient unit installs the package and sets the
+      new release aside (*Why the old release stays in place until the
+      restart*). The running server checks again when the unit ends and
+      restarts only on a confirmed idle result. A late refusal leaves the
+      original process running on its own files. Completion polls return
+      `UPDATE_RESTART_FAILED`, and a retry restarts into the release already
+      set aside instead of installing it again. Polls report the running
+      version until the new process answers them.
+    - `systemd-run --wait` tracks each transient unit. A slow start is not a
+      failure: after five seconds the route answers and keeps tracking. If the
+      client dies or reports an error, the unit may still be running, so the
+      guard against a second install holds until `systemctl show` reports the
+      unit inactive. Installer output stays in the unit's journal, which is why
+      the client runs without `--pipe`.
       `OPENCHAMBER_SYSTEMD_UNIT` overrides the default `openchamber.service`.
       The job goes to the manager that started the server: the user manager when
       systemd set `MANAGERPID` (it does so only for user units), else the system
@@ -172,6 +187,56 @@ proof of a restart and does not count.
       in use" and the update ended with no server.
   - `GET /api/openchamber/models-metadata`
   - `GET /api/zen/models`
+
+### Why the running server checks shells twice
+
+A session shell can run with no active agent or background job. The server
+checks the shell list of each loaded OpenCode location under one deadline.
+Reading every saved project would start locations and their MCP servers.
+On Linux a command can survive location eviction in OpenCode's process
+daemon. When the API lists no running commands, the server also checks
+`/proc` for live children without a controlling terminal under OpenCode's
+`opencode-pty` child. The PID from `/api/info` must be the managed launcher
+or one of its descendants: a wrapper may stay alive as the server's parent.
+Interactive PTYs have a controlling terminal.
+An unreadable process tree leaves the state unknown.
+
+The systemd service stays online during installation, so a command can start
+after the first check. Keeping the second check in the server keeps its
+OpenCode credentials out of the transient unit. Neither check reserves the
+server against new work after the last read.
+
+### Why the old release stays in place until the restart
+
+The running server loads modules, workers and UI files from its package folder
+long after start. When a command started during the install and the restart was
+held, the old process went on with the new release's files. `retained-release.ts`
+copies the folder before the install. After it, the copy goes back to the live
+path and the new release waits beside it as `.<folder>.openchamber-next-<version>`.
+Two renames activate it right before the restart. A restart that fails or is
+cancelled swaps them back, so a server that is still alive always has its own
+files. The restart runs in its own transient unit: it outlives the server and
+deletes the old copy once the server's process is gone.
+
+The package manager still works on the live path, so files change under the
+running server during the install itself. Installing elsewhere and moving the
+result was rejected: pnpm shims and lock files record absolute paths, and each
+manager needs its own redirection. The unit of swapping is the package folder
+for npm, which nests dependencies inside it, and the shared `node_modules` (or
+pnpm's `global` folder) for the others. If another global package changed in the
+meantime, the release set aside is stale and the retry installs again.
+
+The copy gets its `previous` name by a rename, so a folder under that name is
+always complete. When an install unit is killed (out of memory, a cancelled
+job), its script cannot clean up: the server puts that copy back once systemd
+confirms the unit stopped, before it allows another install.
+
+A browser install and `openchamber update` are separate processes working on the
+same folder. Both take the lock file beside it (`release-lock.ts`) before they
+touch anything and keep it until the restart or the recovery. The lock names its
+process and, for the server, the transient unit: the unit outlives a server
+that stops midway. A lock is stale only when both are gone. An unreadable unit
+state counts as held.
 
 ### Why launch options retain decoded JSON types
 
