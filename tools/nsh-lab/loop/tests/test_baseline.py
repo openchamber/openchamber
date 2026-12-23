@@ -38,7 +38,7 @@ class BaselineTests(unittest.TestCase):
         report = {k: dict(deps=[k + ".tsx"], results=[failure("assertion")]) for k in ("button", "composer")}
         files = set(report)
         folder = "tools/nsh-lab/loop/tests/"
-        for name in ("README.md", "visual_backlog.py", "test_visual_backlog.py", "test_baseline.py"):
+        for name in ("README.md", "visual_backlog.py", "test_visual_backlog.py", "test_baseline.py", "test_captures.py"):
             self.assertEqual(affected(files, report, [folder + name]), set(), name)
             self.assertEqual(affected(files, report, [folder + name, "button.tsx"]), {"button"}, name)
         for name in ("baseline.py", "engine.py", "run.py", "pool.py", "install.sh", "test_bundle.rs"):

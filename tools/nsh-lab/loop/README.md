@@ -9,6 +9,7 @@ Run `~/.openchamber-nsh/loop` in a [landing copy](../START.md). It sends the cha
 | `loop test FILE...` | these test files pass | 5 s for logic, 38 s for a file that opens the whole chat |
 | `loop types` | the app type-checks | 3 s |
 | `loop pair SCENARIO` | React and NSH do the same, and move the same | 16 s for a look, 60 s for six recorded movements |
+| `loop recapture UNIT...` | what React measures for these units now, stored for the tests | 45 s for one unit in light and dark, about 10 s for each further one |
 | `loop view` | forwards the worker ports until Ctrl+C; open the printed local URLs yourself after `show` | |
 | `loop sh 'COMMAND'` | anything else in your checkout on the worker | |
 | `loop inspect 'COMMAND'` | run in the current worker checkout without syncing, even when its base has moved | |
@@ -48,6 +49,25 @@ Each side has a real local server and Git project under `state.project`. Use `no
 Every side runs on the OpenCode server the app ships, configured as the app configures it, so our own routes such as `/revert/conversation-only` answer. It is `packages/web/build/opencode-server` of the sealed tip. The seal builds it when `packages/web`, `ui`, `sdk`, `account-core`, `extensions`, `bun.lock` or `bun-patches` changed and otherwise keeps the last tip's. Your own edit to our OpenCode patches shows after `loop sh 'cd packages/web && bun scripts/prepare-opencode-server.mjs'`. A checkout from before this change runs the stock OpenCode until `loop update`. An open `loop show` page keeps the server it started with; `pair` starts a new one. The landing's smoke runs on its own older fixture server.
 
 `pair` stops its server when finished. The [receipt](../DOCUMENTATION.md#landing-and-paired-evidence) points to a temporary Mac directory containing the scenario and its sibling `.mjs` files. Replay needs that directory. A new pair on the same tree replaces the receipt, even clearing it on an incomplete run. Preserve evidence needed for handoff separately. Make a fresh comparison after `update`.
+
+## Refresh a React reference
+
+Tests compare units with stored React measurements, `packages/nsh/tools/test-layouts/react.jsonl.xz`. After correcting a fixture in `packages/nsh/reference/react/fixtures`, or when React itself changed, read the unit again:
+
+```sh
+loop recapture --check timeline-dialog   # compare only, and look at the pictures in the folder it prints
+loop recapture timeline-dialog           # store the new measurements in your copy
+loop test                                # only the tests that import this unit
+loop pair SCENARIO                       # again before land submit: storing changed the tree
+```
+
+It serves the fixtures of your copy with Vite on BB and reads each in light and dark with the reader of `ref.mjs unit`. Nothing is built, and only the named units are compiled. `same` means the stored bytes came out again. `DIFF` names each changed value. Exit 1 with `--check` is a difference, 2 a refused or unreadable fixture, 3 a failure of the command itself. Only units that differ change, so commit the reference with the fixture.
+
+114 units, such as `button` and `dialog`, keep their reference in Git as `units/UNIT/react.{dark,light}.layout.json` most with a picture beside it. For them `recapture` writes those files. Most were read elsewhere, with other fonts, so a first reading on BB moves nearly every text by a fraction of a pixel (`button`: 414 values). `recapture` then stores nothing until you add `--replace-fonts`.
+
+A unit is found in `fixtures/index.ts` or in the React section of its `units/UNIT/registration.md`. A fixture that no longer renders is reported with the page's own error, for example a provider React now needs, and then nothing is stored. A fixture that draws but throws, logs an error or misses a file is refused too. Requests to a server do not count, since fixtures have none. If the error is part of what the fixture shows, `--allow-page-errors` stores the reading and still prints the error.
+
+Text widths depend on fonts. Most units were read before BB got the medium and semibold Noto faces. `recapture` hides those faces ([basic-fonts.conf](basic-fonts.conf)) unless the stored reading used them, so old and new widths compare. A new unit is read with all faces. If a fixture has a new or reworded text in a weight its old fonts lack, `recapture` refuses it. `--all-fonts` reads every unit named in that run with all faces, so give it only the units that need it. Chrome's glyph count of a shortened line varies between runs. A reading that differs only there, by at most two glyphs, keeps the stored bytes.
 
 ## Motion and hover
 

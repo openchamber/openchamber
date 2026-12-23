@@ -29,6 +29,7 @@ LAND = ROOT.parent / "nsh-land"
 APP = "OpenChamber NSH Test"
 MOVED = 93
 IDLE = 2 * 3600
+ARCHIVE = "packages/nsh/tools/test-layouts/react.jsonl.xz"
 TIP_TEST = "tests/chat/list-scroll-anchor.test.tsx"
 
 os.environ["NSH_LOOP_PROFILE"] = "1"
@@ -226,8 +227,10 @@ def take(place):
                            input=b"".join(os.fsencode(path) + b"\0" for path in previous), check=True)
             print(f"Saved worker files before replacing them: {backup}", file=sys.stderr)
     # New times, so that Cargo and the type checker see each change.
+    # A new archive of React layouts would meet the files the old one unpacked and refuse them as somebody's work.
+    forget = f"python3 -B {KIT}/captures.py forget\n" if ARCHIVE in changed and (place.folder / "files/repo" / Path(ARCHIVE).parent.parent.parent / "units").is_dir() else ""
     copy = f"""set -e
-xargs -0r rm -f -- < {incoming}/gone
+{forget}xargs -0r rm -f -- < {incoming}/gone
 if [ -d {incoming}/files ]; then
     find {incoming}/files -type f -exec touch {{}} +
     rsync -rlpt --ignore-times --force {incoming}/files/ ./
@@ -389,15 +392,32 @@ def start_pages(place):
     print(f"Server and pages started in {time.time() - started:.0f}s", file=sys.stderr, flush=True)
 
 
+def layouts(place, tip, paths):
+    """A new archive of React layouts changes only the tests that import a unit it changed, not the whole suite."""
+    before = place.folder / "layouts-before.xz"
+    old = subprocess.run(["git", "-C", str(LAND / "repo"), "show", f"{tip}:{ARCHIVE}"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False)
+    if old.returncode:
+        return paths
+    before.write_bytes(old.stdout)
+    found = subprocess.run(place.inside("python3", "-B", str(KIT / "captures.py"), "changed", str(before)), stdout=subprocess.PIPE, check=True).stdout
+    return [path for path in paths if path != ARCHIVE] + json.loads(found)
+
+
 def runner(place, args, tip, native):
     changes = place.folder / "changes.json"
     env = [f"NSH_TEST_TIP={tip}", f"NSH_TEST_NATIVE={int(native)}", f"NSH_TEST_CHANGES={changes}"]
     # The launcher sources this script. Include the launcher in selection without
     # changing the exact Git paths passed in NSH_TEST_CHANGES.
     paths = json.loads(changes.read_text())
-    if "packages/nsh/scripts/nsh-patches.sh" in paths and ("--record" in args or "--affected" in args):
+    selecting = "--record" in args or "--affected" in args
+    given = paths
+    if selecting and "packages/nsh/scripts/nsh-patches.sh" in paths:
+        paths = [*paths, "packages/nsh/scripts/nsh"]
+    if selecting and ARCHIVE in paths:
+        paths = layouts(place, tip, paths)
+    if paths != given:
         selection = place.folder / "selection.json"
-        build.write(selection, json.dumps([*paths, "packages/nsh/scripts/nsh"]))
+        build.write(selection, json.dumps(paths))
         args = list(args)
         if "--changes" in args:
             args[args.index("--changes") + 1] = str(selection)
@@ -450,6 +470,19 @@ def types(place):
                          " && cd packages/nsh && ../../node_modules/.bin/tsc --noEmit --incremental --tsBuildInfoFile .nsh/loop.tsbuildinfo -p tsconfig.json")
     print(f"{'FAILED' if code else 'ok'} types {time.time() - started:.1f}s", flush=True)
     return int(bool(code))
+
+
+def recapture(place, arguments):
+    """Reads the units' React fixtures again. The checkout keeps its archive; the author's client takes the new one."""
+    out = place.folder / "recapture"
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir()
+    code = place.run(f"python3 -B {KIT}/captures.py record {out} {shlex.join(arguments)}")
+    for left in ("reads", "node_modules"):
+        shutil.rmtree(out / left, ignore_errors=True)
+    if not code:
+        build.write(out / "complete", place.read()["tree"])
+    return code
 
 
 def pair(place, arguments):
@@ -651,10 +684,10 @@ def main():
     if arguments[0] == "record":
         return record(arguments[1])
     name, verb, rest = arguments[0], arguments[1], arguments[2:]
-    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,70}|(?:before|bisect|replay|pair)_[a-f0-9]{32}", name) or name in ("tip", "seal"):
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,70}|(?:before|bisect|replay|pair|recapture)_[a-f0-9]{32}", name) or name in ("tip", "seal"):
         sys.exit("Use a checkout folder with a short name in small letters, digits and dashes")
     WORK.mkdir(parents=True, exist_ok=True)
-    if verb not in ("close", "pictures", "inspect", "saved", "advance") and shutil.disk_usage(ROOT).free < 45 * 2**30:
+    if verb not in ("close", "pictures", "recaptured", "inspect", "saved", "advance") and shutil.disk_usage(ROOT).free < 45 * 2**30:
         sweep()
         if shutil.disk_usage(ROOT).free < 45 * 2**30:
             sys.exit("Under 45 GiB free after sweeping. Close unused loop copies.")
@@ -694,6 +727,9 @@ def main():
             if place.folder.exists():
                 place.close()
             return 0
+        if verb == "recaptured":
+            subprocess.run(["tar", "c", "-C", str(place.folder / "recapture"), "."], check=True)
+            return 0
         if verb == "pictures":
             build.write(place.folder / "complete", place.read()["tree"])
             subprocess.run(["tar", "c", "-C", str(place.folder / "out" / rest[0]), ".", "-C", str(place.folder), "scenario", "complete"], check=True)
@@ -720,7 +756,8 @@ def main():
         if verb == "sh":
             place.save(shown=None, shell=True)
             return place.run(rest[0])
-        return {"test": lambda: test(place, rest), "types": lambda: types(place), "pair": lambda: pair(place, rest)}[verb]()
+        return {"test": lambda: test(place, rest), "types": lambda: types(place), "pair": lambda: pair(place, rest),
+                "recapture": lambda: recapture(place, rest)}[verb]()
 
 
 if __name__ == "__main__":

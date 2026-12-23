@@ -11,6 +11,7 @@
   loop test [--affected|--all|FILE...]  run affected tests by default
   loop types                    type-check
   loop pair SCENARIO [...]      play a scenario in React and NSH, print what is the same and what differs
+  loop recapture [--check] UNIT... [--all-fonts] [--allow-page-errors] [--replace-fonts]  read these units' React fixtures again and store what they measure now
   loop view                     open your pages on this Mac until Ctrl+C
   loop sh 'COMMAND'             run something in your checkout on the worker
   loop close                    stop your pages and delete your place on the worker
@@ -22,6 +23,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import subprocess
 import sys
@@ -32,6 +34,8 @@ import uuid
 WORKER = [os.environ.get("NSH_LOOP_SSH", str(Path.home() / ".openchamber-nsh/bb.sh"))]
 HOME = "oc-workers/nsh-loop"
 MOVED = 93
+# What a new React reading may write in the checkout.
+REFERENCES = re.compile(r"packages/nsh/(tools/test-layouts/react\.jsonl\.xz|units/[a-z0-9-]+/react\.(dark|light)\.(layout\.json|png))")
 
 
 def git(*args, env=None, check=True):
@@ -254,6 +258,8 @@ def main():
         print("\n".join(f"{side}: http://127.0.0.1:{port}/" for side, port in ports.items()), flush=True)
         forwards = [part for port in ports.values() for part in ("-L", f"{port}:127.0.0.1:{port}")]
         os.execvp(WORKER[0], [*WORKER, "-N", *forwards])
+    if verb == "recapture":
+        return recapture(root, arguments)
     if verb not in ("show", "bundle", "test", "types", "pair", "sh"):
         sys.exit(__doc__)
     if verb == "pair" and "--before" in arguments:
@@ -277,6 +283,68 @@ def main():
             sys.exit("Use --before NAME to compare a fixed version")
         return compare(name, root, arguments, extra, tree, receipt)
     sys.exit(send(name, root, [verb, *arguments], extra))
+
+
+def recapture(root, arguments):
+    """Always in a place of its own: a stored layout must come from these files and nothing a shell left behind."""
+    check = "--check" in arguments
+    options = [option for option in ("--all-fonts", "--allow-page-errors", "--replace-fonts") if option in arguments]
+    units = [unit for unit in arguments if unit not in ("--check", *options)]
+    if not units or any(not re.fullmatch(r"[a-z0-9-]+", unit) or unit.startswith("-") for unit in units):
+        sys.exit("Name the units, as in packages/nsh/units: loop recapture [--check] timeline-dialog")
+    tree, name = tree_now(), "recapture_" + uuid.uuid4().hex
+    try:
+        code = send(name, root, ["recapture", *options, *units], version=tree)
+        if code:
+            sys.exit(3 if code == 1 else code)
+        out = Path(tempfile.mkdtemp(prefix="nsh-recapture-")).resolve()
+        with tarfile.open(fileobj=io.BytesIO(call(name, ["recaptured"], stdout=subprocess.PIPE, check=True).stdout)) as tar:
+            for entry in tar:
+                if entry.isfile() and out in (out / entry.name).resolve().parents:
+                    tar.extract(entry, out)
+        if not (out / "complete").is_file() or (out / "complete").read_text() != tree:
+            failed("Incomplete download. Nothing was stored.")
+        print(f"Pictures: {out}")
+        fresh = sorted(str(path.relative_to(out / "files")) for path in (out / "files").rglob("*") if path.is_file())
+        if any(not REFERENCES.fullmatch(path) for path in fresh):
+            failed("Unexpected files in the download. Nothing was stored.")
+        if not fresh:
+            print("The stored layouts are up to date.")
+        elif check:
+            print("Not stored: --check only compares.")
+            sys.exit(1)
+        elif (out / "other-fonts").exists():
+            failed("Nothing was stored: see FONTS above.", 2)
+        elif tree_now() != tree:
+            failed("The checkout changed during the reading. Nothing was stored. Run it again.")
+        else:
+            store(root, out / "files", fresh)
+            print("Run loop test for the tests that read these units, then loop pair again before land submit.")
+    finally:
+        call(name, ["close"])
+        (Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{name}.json").unlink(missing_ok=True)
+
+
+def failed(text, code=3):
+    print(text, file=sys.stderr)
+    sys.exit(code)
+
+
+def store(root, source, paths):
+    """All of them or none, as far as a disk allows: written out in the Git folder first, then only renamed.
+    Half an archive would stop every test, and a new dark layout beside an old light one would mislead."""
+    with tempfile.TemporaryDirectory(dir=git("rev-parse", "--absolute-git-dir"), prefix="nsh-recapture-") as ready:
+        for number, path in enumerate(paths):
+            (Path(ready) / str(number)).write_bytes((source / path).read_bytes())
+        done = 0
+        try:
+            for number, path in enumerate(paths):
+                os.replace(Path(ready) / str(number), root / path)
+                done += 1
+                print(f"Stored in {path}")
+        except BaseException:
+            print(f"Stopped after {done} of {len(paths)} files, so old and new references are mixed: {', '.join(paths)}. Run it again.", file=sys.stderr)
+            raise
 
 
 def compare(name, root, arguments, extra, tree, receipt, reference=None):

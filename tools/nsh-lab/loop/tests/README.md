@@ -39,4 +39,4 @@ Reinstall after changing `test_bundle.rs`. This builds a helper against NSH's ex
 
 Only the seal should run `python3 -B tools/nsh-lab/loop/tests/run.py --record SHA --changes PATH`. It carries forward unaffected files from the previous tip, drops removed files and atomically publishes the complete report under `nsh-loop/test-results/SHA.json.gz`. Omit `--changes` for a full recomputation. Use `NSH_TEST_BASELINES` for isolated experiments. A failed assertion in a seal is available for comparison; a host failure always stays red.
 
-Run `python3 -B tools/nsh-lab/loop/tests/test_baseline.py` to check selection and comparisons locally, and `test_pool.py` for the pool and lost processes.
+Run `python3 -B tools/nsh-lab/loop/tests/test_baseline.py` to check selection and comparisons locally, `test_pool.py` for the pool and lost processes, and `test_captures.py` for the React references that `loop recapture` stores.

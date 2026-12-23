@@ -13,6 +13,7 @@ Start with [START.md](START.md) for the edit and landing workflow. On the Mac,
 | Refresh assets, start pages or open them locally | `loop bundle`, `loop show`, `loop view` | [Edit loop](loop/README.md) |
 | Compare React, the edit and the sealed tip | `loop pair SCENARIO --sides react,nsh,tip` | [Scenarios, faults and disposable projects](loop/README.md#scenarios), [motion](loop/README.md#motion-and-hover) |
 | Save a version or find a regression | `loop pin NAME`, `loop pair SCENARIO --before NAME`, `loop bisect GOOD BAD SCENARIO` | [Version comparisons](loop/README.md) |
+| Read a React reference again after a fixture fix | `loop recapture [--check] UNIT...` | [Refresh a React reference](loop/README.md#refresh-a-react-reference) |
 | Submit when authorized, including docs | `land submit -m "docs(nsh): describe the edit loop"` | [Final React + NSH pair required](START.md#land-a-finished-change) |
 | Save the worker folder before deleting it | `loop update --archive`, then `loop close` | [Cleanup](START.md#land-a-finished-change). Run `land drop NAME` outside the clean copy. |
 
