@@ -8,7 +8,9 @@ The Mac copy holds the proposed source. [The client](loop/loop) snapshots it wit
 
 The client and worker check the base before synchronizing. A moved base or interrupted transfer can leave files on BB that the Mac has never seen. Stop on a mismatch and use `loop inspect 'COMMAND'` to read them without syncing. `loop update` merges local edits onto the new base, keeps a backup ref and leaves the edits unstaged. Overlap stops the merge before changing local files.
 
-On a base change the worker archives the old folder under `saved/` in `~/oc-workers/nsh-loop` on BB. `loop saved` lists the IDs for this copy. `loop inspect ID 'COMMAND'` opens the corresponding archive. Move any source edits back to the Mac explicitly. `loop update --archive` also saves a folder on an unchanged base. `loop close` deletes the current worker folder. Archives and the runner's separate `test-reports/COPY/RUN/` survive it.
+On a base change the worker archives the old folder under `saved/` in `~/oc-workers/nsh-loop` on BB. `loop saved` lists the IDs for this copy with their size and when each one goes. `loop inspect ID 'COMMAND'` opens the corresponding archive. Move any source edits back to the Mac explicitly. `loop update --archive` also saves a folder on an unchanged base. `loop close` deletes the current worker folder. Archives and the runner's separate `test-reports/COPY/RUN/` survive it.
+
+An archive also keeps its whole base tip, about 0.9 GB, so archives are deleted when the copy lands or `land drop` removes it. `land drop` deletes the current worker folder too. The sweep deletes the rest: 24 hours after the last use when a shell ran in the place, because only then can it hold files the Mac never had, and 3 hours after it otherwise. `loop inspect ID` starts that time again. `loop saved --delete ID` or `--all` deletes them at once.
 
 `loop --own-kit` is for people who change the loop. It runs the kit of a copy in a second, disposable place, `work/COPY_ownkit`, inside a mount namespace that the installed worker builds with the shared folders read-only. `loop close`, `loop update` and the sweep after three idle hours delete that place without archiving it. See [what it may write](loop/README.md#change-the-loop-itself).
 
@@ -48,7 +50,7 @@ On BB, use `~/oc-workers/nsh-loop` and full commit IDs for `SHA`.
 
 On BB, `systemctl --user is-active nsh-disk-sweep.timer` should print `active`. The timer runs every five minutes. Check `~/oc-workers/nsh-land/disk_sweep.args` for the effective thresholds and exclusions and `~/oc-workers/nsh-land/disk_sweep.log` for actions. The installed arguments override script defaults.
 
-[The sweep](land/disk_sweep.py) invokes loop maintenance first. It stops idle processes while keeping author files, retries missing seals and records, and prunes obsolete tips only when current work, archives and pending records no longer need them. Cache cleanup targets regenerable build output outside protected folders. It checks Cargo locks and running programs before deleting profiles. Test bundles have their own idle cutoff because Cargo locks do not protect them.
+[The sweep](land/disk_sweep.py) invokes loop maintenance first. It stops idle processes while keeping author files, retries missing seals and records, and prunes obsolete tips only when current work, archives and pending records no longer need them. It deletes [expired archives](#copy-and-worker-lifetime) first. Cache cleanup targets regenerable build output outside protected folders. It checks Cargo locks and running programs before deleting profiles. Test bundles have their own idle cutoff because Cargo locks do not protect them.
 
 ## Prepare the machine map
 

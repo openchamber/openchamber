@@ -471,6 +471,7 @@ def refresh(copy, change, commit):
         print(f"{copy} has newer edits, so it stays on its old base")
         return
     git("reset", "-q", "--hard", commit, cwd=copy)
+    forget(copy.name, ["saved", "--delete", "--all"])
 
 
 def make_copy(args):
@@ -486,12 +487,26 @@ def make_copy(args):
     print(target)
 
 
+def forget(name, *commands):
+    """Deletes what the loop keeps on the worker for a copy that landed or is gone.
+
+    Each call waits for the lock of the copy, which a running command holds. The change has landed by now, so not for long."""
+    settings = config()
+    loop = Path(settings["root"]).parent / "nsh-loop"
+    calls = "; ".join(f"timeout -k 5 30 python3 -B kit/worker.py {shlex.join([name, *command])} || failed=1" for command in commands)
+    if subprocess.run([*settings["ssh"], settings["host"], f"cd {shlex.quote(str(loop))} 2>/dev/null && [ -f kit/worker.py ] || exit 0; failed=0; {calls}; exit $failed"],
+                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL).returncode:
+        print(f"The worker did not delete all loop folders of {name}, perhaps because a command still runs there. The sweep deletes its archives later."
+              + (f" For its current folder run `land copy {name}`, `loop close` there and `land drop {name}` again." if ["close"] in commands else ""))
+
+
 def drop(args):
     target = ROOT / "copies" / args.name
     flags = ["--force"] if args.discard else []
     if not args.discard and git("rev-list", "HEAD", f"^{TIP}", cwd=target):
         raise Refused("The copy has commits that did not land; add --discard to lose them")
     git("worktree", "remove", *flags, str(target))
+    forget(target.name, ["saved", "--delete", "--all"], ["close"])
 
 
 def status(_):

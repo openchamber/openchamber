@@ -13,12 +13,13 @@ Run `~/.openchamber-nsh/loop` in a [landing copy](../START.md). It sends the cha
 | `loop view` | forwards the worker ports until Ctrl+C; open the printed local URLs yourself after `show` | |
 | `loop sh 'COMMAND'` | anything else in your checkout on the worker | |
 | `loop inspect 'COMMAND'` | run in the current worker checkout without syncing, even when its base has moved | |
-| `loop saved` | list worker folders preserved during updates | |
+| `loop saved` | list worker folders preserved during updates, with size and expiry | |
+| `loop saved --delete ID` | delete one, or all of this copy with `--all` | |
 | `loop inspect ID 'COMMAND'` | run inside a preserved checkout; `$LOOP_WORK` points to that folder | |
 | `loop close` | stops your pages and deletes your place | |
 | `loop --own-kit COMMAND` | the same command, done by the loop kit in your checkout | |
 
-Use `loop update` when other changes land. It moves local edits to the tip in place. A conflict leaves the copy alone. The previous worker folder stays available under `loop saved`. Worker-only edits stay there. Copy them back to the Mac if they belong in the change. `loop update --archive` keeps the current worker folder even if the tip has not moved. Idle cleanup stops processes and keeps the files. After `loop sh`, `pair` uses a separate checkout to prove the exact files on your Mac.
+Use `loop update` when other changes land. It moves local edits to the tip in place. A conflict leaves the copy alone. The previous worker folder stays available under `loop saved`. Worker-only edits stay there. Copy them back to the Mac before the change lands: landing or dropping the copy deletes its archives, and the sweep deletes them after 3 hours, or 24 if you used a shell there. `loop update --archive` keeps the current worker folder even if the tip has not moved. Idle cleanup stops processes and keeps the files. After `loop sh`, `pair` uses a separate checkout to prove the exact files on your Mac.
 
 `loop pin old` saves a snapshot, including untracked files. `loop pair SCENARIO --before old` compares React, that snapshot and your current version. A commit or `HEAD` works too. `loop bisect GOOD BAD SCENARIO` checks both endpoints then searches the first-parent history for the first difference from React. Use a single stable observation that changes once. A scenario exception stops the search. Historical versions run against the current fixture and React build.
 

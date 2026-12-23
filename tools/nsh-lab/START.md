@@ -13,7 +13,7 @@ cd ~/.openchamber-nsh/land/copies/my-topic
 
 Choose your own short name. Run each command from the printed folder. In a new shell, `cd` there again. If you already have a copy, run `~/.openchamber-nsh/loop update` there. It keeps local edits unstaged and saves a backup. Overlapping edits stop the update before any files change.
 
-When the worker base changes, your next command stops before touching your copy. Read any worker-only results with `~/.openchamber-nsh/loop inspect 'COMMAND'`. Run `~/.openchamber-nsh/loop update` to keep that entire worker folder in an archive and resume from the new base with your local edits. Use `~/.openchamber-nsh/loop saved` and `~/.openchamber-nsh/loop inspect ID 'COMMAND'` to return to the old results.
+When the worker base changes, your next command stops before touching your copy. Read any worker-only results with `~/.openchamber-nsh/loop inspect 'COMMAND'`. Run `~/.openchamber-nsh/loop update` to keep that entire worker folder in an archive for 3 hours, or 24 if a shell ran there, and resume from the new base with your local edits. Use `~/.openchamber-nsh/loop saved` and `~/.openchamber-nsh/loop inspect ID 'COMMAND'` to return to the old results.
 
 ## Reproduce, edit and prove
 
@@ -42,4 +42,4 @@ For lab edits [refresh the inventory](DOCUMENTATION.md#update-the-inventory) bef
 
 The queue runs the shared checks, builds, opens the app in Chrome and pushes. A failed check leaves your edits in place. After any edit, repeat the affected checks and the pair. Use `--accept-diff "reason"` only for a verified, expected difference. A closed queue means keep the copy and send the owner its name and evidence.
 
-When you no longer need the current worker folder, `~/.openchamber-nsh/loop close` deletes it, including any worker-only files. Local edits, pins, pictures and archived folders survive. Use `~/.openchamber-nsh/loop update --archive` before closing to save the current folder too. Drop a clean copy with `~/.openchamber-nsh/land/land drop my-topic` from outside it after landing.
+When you no longer need the current worker folder, `~/.openchamber-nsh/loop close` deletes it, including any worker-only files. Local edits, pins, pictures and archived folders survive it. Archives go when the copy lands or [with age](DOCUMENTATION.md#copy-and-worker-lifetime). `land drop` deletes them and the current worker folder at once. Use `~/.openchamber-nsh/loop update --archive` before closing to save the current folder too. Drop a clean copy with `~/.openchamber-nsh/land/land drop my-topic` from outside it after landing.

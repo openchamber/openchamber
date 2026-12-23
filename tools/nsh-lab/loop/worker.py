@@ -31,6 +31,9 @@ LAND = ROOT.parent / "nsh-land"
 APP = "OpenChamber NSH Test"
 MOVED = 93
 IDLE = 2 * 3600
+# Archives hold what an update moved aside. Without a shell in the place every edit in it came from the Mac.
+SAVED_AGE = 24 * 3600
+SAVED_SYNCED_AGE = 3 * 3600
 OWN_KIT = "_ownkit"
 OWN_KIT_IDLE = 3 * 3600
 OWN_KIT_VERBS = ("start", "show", "bundle", "test", "types", "pair", "ports", "sh", "recapture", "inspect", "close", "pictures", "recaptured")
@@ -191,7 +194,54 @@ class Place:
         saved.mkdir(parents=True, exist_ok=True)
         key = f"{self.read()['tip'][:10]}-{time.time_ns()}"
         self.folder.rename(saved / key)
-        print(f"Kept the whole previous place. Read it with loop inspect {key} 'COMMAND'")
+        hours = (expires(saved / key) - time.time()) / 3600
+        print(f"Kept the whole previous place for about {hours:.0f} h, or until this copy lands or is dropped. Read it with loop inspect {key} 'COMMAND'")
+
+
+def archives(name="*"):
+    """The preserved places of a copy or of all, the oldest first. One without its state is what an interrupted deletion left."""
+    found = (folder for folder in ROOT.glob(f"saved/{name}/*") if re.fullmatch(r"[0-9a-f]{10}-[0-9]+", folder.name))
+    return sorted(found, key=lambda folder: int(folder.name.split("-")[1]))
+
+
+def had_shell(folder):
+    with contextlib.suppress(FileNotFoundError):
+        return bool(json.loads((folder / "state.json").read_text()).get("shell"))
+    return False
+
+
+def expires(folder):
+    """When the sweep may delete an archive. Reading it starts the time again."""
+    used = [int(folder.name.split("-")[1]) / 1e9]
+    with contextlib.suppress(FileNotFoundError):
+        used.append((folder / "used").stat().st_mtime)
+    return max(used) + (SAVED_AGE if had_shell(folder) else SAVED_SYNCED_AGE)
+
+
+def delete_archive(folder):
+    """The caller holds the lock of the copy, so nobody reads the archive."""
+    Place(folder, f"saved_{folder.parent.name}").close()
+    with contextlib.suppress(OSError):
+        folder.parent.rmdir()
+
+
+def saved_places(name, arguments):
+    found = archives(name)
+    if not arguments:
+        for folder in found:
+            size = subprocess.run(["sudo", "-n", "du", "-sm", str(folder)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.decode().split()
+            shell = "may hold files made in a shell" if had_shell(folder) else "only synced edits and output"
+            print(f"{folder.name}  {size[0] + ' MB' if size else 'size unknown'}, {shell}, deleted in {max(0, expires(folder) - time.time()) / 3600:.1f} h  {folder}")
+        return 0
+    if len(arguments) != 2 or arguments[0] != "--delete":
+        sys.exit("Use loop saved, loop saved --delete ID or loop saved --delete --all")
+    chosen = found if arguments[1] == "--all" else [folder for folder in found if folder.name == arguments[1]]
+    if not chosen and arguments[1] != "--all":
+        sys.exit("Choose an id from loop saved")
+    for folder in chosen:
+        delete_archive(folder)
+        print(f"Deleted {folder.name}")
+    return 0
 
 
 def rust_of(place):
@@ -607,6 +657,16 @@ def sweep():
                 place.close()
             elif idle > IDLE:
                 place.stop()
+    for folder in archives():
+        with build.locked(WORK / f".{folder.parent.name}.lock", fcntl.LOCK_EX | fcntl.LOCK_NB) as free:
+            try:
+                if free and expires(folder) < time.time():
+                    delete_archive(folder)
+                    print(f"Deleted the archive {folder}", flush=True)
+            except (Exception, SystemExit) as error:
+                # The next tip is sealed below. One bad archive must not hold up everybody.
+                print(f"Could not delete the archive {folder}: {error!r}", flush=True)
+    # After the archives: they kept their tips.
     with build.locked(ROOT / "publish.lock"):
         if (TIPS / "current").exists():
             schedule_record()
@@ -825,9 +885,7 @@ def main():
         place = Place(WORK / name, name)
         saved = ROOT / "saved" / name
         if verb == "saved":
-            for state in sorted(saved.glob("*/state.json")):
-                print(state.parent.name, state.parent)
-            return 0
+            return saved_places(name, rest)
         if verb == "inspect":
             if len(rest) == 2:
                 if not re.fullmatch(r"[0-9a-f]{10}-[0-9]+", rest[0]):
@@ -837,7 +895,8 @@ def main():
                 sys.exit("No such place")
             place.mount()
             try:
-                place.save(shown=None, shell=True)
+                if len(rest) == 1:
+                    place.save(shown=None, shell=True)
                 return place.run(rest[-1])
             finally:
                 if len(rest) == 2:

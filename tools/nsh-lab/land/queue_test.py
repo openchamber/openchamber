@@ -104,6 +104,23 @@ class Queue(unittest.TestCase):
         holder.communicate()
         return answers
 
+    def test_the_loop_forgets_a_copy_that_landed_or_was_dropped(self):
+        loop, calls = self.top / "nsh-loop/kit/worker.py", self.top / "calls"
+        loop.parent.mkdir(parents=True)
+        loop.write_text(f"import sys\nopen({str(calls)!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n")
+        self.submit("a", "one").communicate()
+        self.assertEqual(calls.read_text(), "a saved --delete --all\n")
+        land = str(self.home / "land")
+        subprocess.run([land, "copy", "b"], env=self.env, check=True, stdout=subprocess.DEVNULL)
+        subprocess.run([land, "drop", "b/"], env=self.env, check=True)
+        self.assertEqual(calls.read_text().splitlines()[1:], ["b saved --delete --all", "b close"])
+        subprocess.run([land, "copy", "c"], env=self.env, check=True, stdout=subprocess.DEVNULL)
+        loop.write_text(f"import sys\nopen({str(calls)!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\nraise SystemExit(sys.argv[2] == 'saved')\n")
+        dropped = subprocess.run([land, "drop", "c"], env=self.env, check=True, stdout=subprocess.PIPE).stdout.decode()
+        self.assertIn("did not delete all loop folders of c", dropped)
+        self.assertEqual(calls.read_text().splitlines()[-1], "c close")
+        self.assertFalse((self.home / "copies/c").exists())
+
     def test_waiting_changes_land_together_as_own_commits(self):
         answers = self.queue({name: "new" for name in "abcd"})
         self.assertEqual([code for _, code in answers.values()], [0] * 4, answers)

@@ -5,7 +5,7 @@
   loop bundle                   publish the bundle without starting a server
   loop update                   move your edits to the latest tip
   loop inspect [ID] 'COMMAND'   read the worker copy without sending local edits
-  loop saved                    list copies preserved by update
+  loop saved [--delete ID|--all]  list or delete places preserved by update
   loop pin NAME                 remember this version for pair --before NAME
   loop bisect GOOD BAD SCENARIO find the first change that differs from React
   loop test [--affected|--all|FILE...]  run affected tests by default
