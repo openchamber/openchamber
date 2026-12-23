@@ -10,11 +10,14 @@ import {
   deriveProjectRepositories,
   listRepositoryDirectories,
   NO_PROJECT_REPOSITORIES,
-  repositoriesToReadForHint,
+  splitHintedReads,
+  SWEEP_LIMIT_MS,
+  sweepPauseAfter,
   wantsFullStatus,
   type ProjectRepositories,
 } from '@/lib/projectRepositories';
 import { sessionEvents } from '@/lib/sessionEvents';
+import { afterDelay } from '@/lib/timing/afterDelay';
 import { selectNestedReposCompleteness } from '@/stores/nestedRepoDiscovery';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useGitStore } from '@/stores/useGitStore';
@@ -24,10 +27,22 @@ const READS_OF_A_SUPERSEDED_STATUS = 3;
 
 type FailedReads = { scope: string; directories: ReadonlySet<string> };
 
+type ReadTurn = { since: number; done: Promise<void> };
+
+type ScopePace = {
+  holders: number;
+  owed: Set<string>;
+  readers: Set<() => void>;
+  stopDeadline: (() => void) | null;
+  endedAt: number;
+  endedTick: number;
+  sweepMs: number;
+};
+
 type ReadLedger = {
   scope: string;
   asked: Set<string>;
-  running: Map<string, object>;
+  running: Map<string, ReadTurn>;
   owed: Set<string>;
   refreshOwed: boolean;
   active: string | null;
@@ -62,6 +77,19 @@ const showScope = (scope: string) => {
   return () => change(-1);
 };
 
+const paces = new Map<string, ScopePace>();
+
+const paceOf = (scope: string): ScopePace => {
+  const pace = paces.get(scope) ?? { holders: 0, owed: new Set(), readers: new Set(), stopDeadline: null, endedAt: 0, endedTick: 0, sweepMs: 0 };
+  paces.set(scope, pace);
+  return pace;
+};
+
+const oweQueuedReads = (ledger: ReadLedger) => {
+  for (const directory of ledger.owed) paces.get(ledger.scope)?.owed.add(directory);
+  ledger.owed.clear();
+};
+
 const newLedger = (scope: string): ReadLedger => (
   { scope, asked: new Set(), running: new Map(), owed: new Set(), refreshOwed: false, active: null }
 );
@@ -91,6 +119,7 @@ export const useProjectRepositories = (
   const searchesNested = root ? discoversNestedRepos(root, homeDirectory) : false;
   const nested = useNestedGitDirectory(root, { enabled: visible, recheckOnOpen: !background });
   const { rootIsGitRepo, gitDirectory, nestedRepos } = nested;
+  const discoveryListed = Array.isArray(nestedRepos);
   const bootstrapPending = useWorktreeBootstrapPending(root);
 
   const runtimeKey = useGitStore((state) => state.runtimeKey);
@@ -117,19 +146,32 @@ export const useProjectRepositories = (
   const failedReads = failed.scope === scope ? failed.directories : NO_DIRECTORIES;
   const ledgerRef = React.useRef<ReadLedger>(newLedger(scope));
 
-  const read = React.useCallback((directory: string, force: boolean, pastRunningRead = false) => {
+  React.useEffect(() => {
+    const pace = paceOf(scope);
+    pace.holders += 1;
+    return () => {
+      oweQueuedReads(ledgerRef.current);
+      pace.holders -= 1;
+      if (pace.holders > 0) return;
+      pace.stopDeadline?.();
+      paces.delete(scope);
+    };
+  }, [scope]);
+
+  const read = React.useCallback((directory: string, force: boolean, pastRunningRead = false): Promise<void> => {
     const ledger = ledgerRef.current;
-    if (!root || ledger.scope !== scope) return;
+    if (!root || ledger.scope !== scope) return Promise.resolve();
     if (!reading) {
       ledger.refreshOwed = true;
-      return;
+      return Promise.resolve();
     }
     ledger.asked.add(directory);
-    if (ledger.running.has(directory) && !pastRunningRead) {
+    const running = ledger.running.get(directory);
+    if (running && !pastRunningRead) {
       ledger.owed.add(directory);
-      return;
+      return performance.now() - running.since < SWEEP_LIMIT_MS ? running.done : Promise.resolve();
     }
-    const turn = {};
+    const turn: ReadTurn = { since: performance.now(), done: Promise.resolve() };
     const hasTurn = () => ledger.running.get(directory) === turn;
     const ask = (forced: boolean, light: boolean) => fetchStatus(
       directory,
@@ -139,10 +181,11 @@ export const useProjectRepositories = (
     ledger.running.set(directory, turn);
     ledger.owed.delete(directory);
     setFailed((current) => failedAmong(current, scope, (entry) => entry !== directory));
-    void (async () => {
+    turn.done = (async () => {
       try {
         let forced = force;
         do {
+          if (forced) paces.get(scope)?.owed.delete(directory);
           const before = useGitStore.getState();
           const light = !wantsFullStatus(directory, {
             root,
@@ -157,6 +200,7 @@ export const useProjectRepositories = (
             await ask(false, false);
           }
           forced = true;
+          turn.since = performance.now();
         } while (hasTurn() && ledger.owed.delete(directory));
       } finally {
         if (hasTurn()) {
@@ -165,6 +209,7 @@ export const useProjectRepositories = (
         }
       }
     })();
+    return turn.done;
   }, [fetchStatus, git, reading, root, scope]);
 
   React.useEffect(() => {
@@ -175,9 +220,13 @@ export const useProjectRepositories = (
       ledger.asked.delete(directory);
       ledger.owed.delete(directory);
     }
+    const { owed } = paceOf(scope);
+    if (discoveryListed) {
+      for (const directory of owed) if (!directories.includes(directory)) owed.delete(directory);
+    }
     setFailed((current) => failedAmong(current, scope, (directory) => directories.includes(directory)));
     if (!reading) {
-      ledger.owed.clear();
+      oweQueuedReads(ledger);
       if (yields) {
         ledger.active = activeDirectory;
         ledger.refreshOwed = false;
@@ -192,17 +241,56 @@ export const useProjectRepositories = (
     ledger.active = activeDirectory;
     for (const directory of directories) {
       const asked = ledger.asked.has(directory);
-      if (!asked || refresh || directory === activated) read(directory, asked || directory === activated, refresh);
+      if (!asked && background && directory !== activated && owed.has(directory)) continue;
+      if (!asked || refresh || directory === activated) read(directory, asked || directory === activated || owed.has(directory), refresh);
     }
-  }, [activeDirectory, directories, read, reading, scope, yields]);
+  }, [activeDirectory, background, directories, discoveryListed, read, reading, scope, yields]);
 
   React.useEffect(() => {
     if (!root || !reading) return;
-    return sessionEvents.onGitRefreshHint((hint) => {
+    const pace = paceOf(scope);
+    let stopPause = () => {};
+    const sweepWhenDue = () => {
+      stopPause();
+      const due = directories.filter((directory) => pace.owed.has(directory));
+      if (pace.stopDeadline || due.length === 0) return;
+      const startedAt = performance.now();
+      const paused = Math.max(startedAt - pace.endedTick, Date.now() - pace.endedAt);
+      const wait = sweepPauseAfter(pace.sweepMs, background) - paused;
+      if (wait > 0) {
+        stopPause = afterDelay(wait, sweepWhenDue);
+        return;
+      }
+      const reads = due.map((directory) => read(directory, true));
+      for (const directory of due) pace.owed.delete(directory);
+      const end = () => {
+        if (pace.stopDeadline !== stopDeadline) return;
+        stopDeadline();
+        pace.stopDeadline = null;
+        pace.endedAt = Date.now();
+        pace.endedTick = performance.now();
+        pace.sweepMs = pace.endedTick - startedAt;
+        for (const wake of pace.readers) wake();
+      };
+      const stopDeadline = afterDelay(SWEEP_LIMIT_MS, end);
+      pace.stopDeadline = stopDeadline;
+      void Promise.all(reads).then(end);
+    };
+    pace.readers.add(sweepWhenDue);
+    sweepWhenDue();
+    const stopHints = sessionEvents.onGitRefreshHint((hint) => {
       const hinted = normalizePath(hint.directory);
-      for (const directory of repositoriesToReadForHint(root, directories, hint)) read(directory, directory !== hinted);
+      const { atOnce, sweep } = splitHintedReads({ root, activeDirectory, directories, hint });
+      for (const directory of atOnce) read(directory, directory !== hinted);
+      for (const directory of sweep) pace.owed.add(directory);
+      sweepWhenDue();
     });
-  }, [directories, read, reading, root]);
+    return () => {
+      stopHints();
+      stopPause();
+      pace.readers.delete(sweepWhenDue);
+    };
+  }, [activeDirectory, background, directories, read, reading, root, scope]);
 
   const sharedRef = React.useRef<{ scope: string; model: ProjectRepositories }>({ scope, model: NO_PROJECT_REPOSITORIES });
   const model = React.useMemo(() => {

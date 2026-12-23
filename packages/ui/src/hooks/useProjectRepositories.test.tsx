@@ -1,5 +1,5 @@
 import React from 'react';
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, jest, setSystemTime, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
 import type { GitStatus } from '@/lib/api/types';
@@ -93,7 +93,8 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-const mount = async (root: string, prepare: (server: ReturnType<typeof createServer>) => void) => {
+// `badge` mounts the rail's background consumer beside the surface, hidden or shown.
+const mount = async (root: string, prepare: (server: ReturnType<typeof createServer>) => void, badge: boolean | null = null) => {
   const dom = new Window({ url: 'http://localhost' });
   const globals = {
     window: dom, document: dom.document, navigator: dom.navigator, location: dom.location,
@@ -127,13 +128,13 @@ const mount = async (root: string, prepare: (server: ReturnType<typeof createSer
   const renders: Model[] = [];
   const renderWatchers = new Set<() => void>();
   const visibilityWatchers = new Set<(visible: boolean) => void>();
-  function Harness({ visible }: { visible: boolean }) {
-    renders.push(useProjectRepositories(root, { visible }));
+  function Harness({ visible, shownRoot }: { visible: boolean; shownRoot: string }) {
+    renders.push(useProjectRepositories(shownRoot, { visible }));
     for (const watcher of [...renderWatchers]) watcher();
     // Runs after the hook's own effects for the same commit.
     React.useEffect(() => {
       for (const watcher of [...visibilityWatchers]) watcher(visible);
-    }, [visible]);
+    }, [visible, shownRoot]);
     return null;
   }
   const latest = (): Model => {
@@ -152,18 +153,36 @@ const mount = async (root: string, prepare: (server: ReturnType<typeof createSer
     check();
   });
 
+  function Badge({ visible }: { visible: boolean }) {
+    useProjectRepositories(root, { visible, background: true });
+    return null;
+  }
+  const shown = { panel: true, visible: true, root, badge };
+  const render = () => reactRoot.render(
+    <RuntimeAPIContext.Provider value={apis}>
+      {shown.badge === null ? null : <Badge key="badge" visible={shown.badge} />}
+      {shown.panel ? <Harness key="panel" visible={shown.visible} shownRoot={shown.root} /> : null}
+    </RuntimeAPIContext.Provider>,
+  );
+  // Mounts, unmounts, shows or hides either consumer, all in one commit.
+  const arrange = (change: { panel?: boolean; badge?: boolean | null }) => {
+    Object.assign(shown, change);
+    render();
+  };
+
   const container = document.createElement('div');
   document.body.append(container);
   const reactRoot = createRoot(container);
   const apis = createWebAPIs();
-  const show = (visible: boolean) => new Promise<void>((resolve) => {
+  const show = (visible: boolean, shownRoot = root) => new Promise<void>((resolve) => {
     const applied = (now: boolean) => {
       if (now !== visible) return;
       visibilityWatchers.delete(applied);
       resolve();
     };
     visibilityWatchers.add(applied);
-    reactRoot.render(<RuntimeAPIContext.Provider value={apis}><Harness visible={visible} /></RuntimeAPIContext.Provider>);
+    Object.assign(shown, { visible, root: shownRoot });
+    render();
   });
   cleanups.push(() => reactRoot.unmount());
   await show(true);
@@ -177,7 +196,8 @@ const mount = async (root: string, prepare: (server: ReturnType<typeof createSer
   const everyRepositoryRead = (count: number) => (model: Model) => (
     model.repositories.length === count && model.repositories.every((entry) => entry.read.kind === 'read')
   );
-  return { server, renders, latest, until, show, repository, directoriesOf, everyRepositoryRead, sessionEvents, useGitStore, git: apis.git };
+  const unmount = () => reactRoot.unmount();
+  return { server, renders, latest, until, show, arrange, unmount, repository, directoriesOf, everyRepositoryRead, sessionEvents, useGitStore, git: apis.git };
 };
 
 const readsOf = (reads: StatusRead[], directory: string) => reads.filter((read) => read.directory === directory).map((read) => read.mode);
@@ -742,4 +762,517 @@ test('a runtime switch shows nothing the previous runtime answered, and shows th
   expect(stand.repository(web).read).toEqual({ kind: 'pending' });
   // `cli` cannot be read on the new server, and that failure is its own.
   await stand.until(() => stand.repository(cli).read.kind === 'failed');
+});
+
+// Puts the clock in the test's hands once the first reads are over. Time passes
+// only here (a millisecond more for each turn below); each turn lets a status batch start on its zero timer and lets its
+// answer arrive.
+const takeClock = () => {
+  jest.useFakeTimers();
+  const passTime = async (milliseconds: number) => {
+    jest.advanceTimersByTime(milliseconds);
+    for (let turn = 0; turn < 20; turn += 1) {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      jest.advanceTimersByTime(0);
+    }
+  };
+  cleanups.push(async () => {
+    await passTime(0);
+    jest.useRealTimers();
+  });
+  return passTime;
+};
+
+// SAFETY: Bun has `getTimerCount`; the local `bun:test` types do not list it.
+const clock = jest as typeof jest & { getTimerCount: () => number };
+
+// A root with three clean repositories, `api` the active one, all read.
+const mountPaced = async (root: string, badge: boolean | null = null) => {
+  const [api, web, cli] = [`${root}/api`, `${root}/web`, `${root}/cli`];
+  const stand = await mount(root, (server) => {
+    server.state.nested = [api, web, cli];
+    for (const directory of [root, api, web, cli]) server.answers.set(directory, status('main'));
+  }, badge);
+  await stand.until(stand.everyRepositoryRead(4));
+  stand.latest().activate(api);
+  await stand.until((model) => model.active?.directory === api);
+  await stand.server.untilReads((reads) => readsOf(reads, api).includes('full'));
+  const passTime = takeClock();
+  await passTime(0);
+  if (badge) {
+    // The rail is there before a panel opens: let it read every repository once.
+    stand.arrange({ panel: false });
+    await passTime(0);
+    stand.arrange({ panel: true });
+    await passTime(0);
+  }
+  stand.server.reads.length = 0;
+
+  const readCounts = () => [root, api, web, cli].map((directory) => readsOf(stand.server.reads, directory).length);
+  const hint = async (directory = root, paths?: string[]) => {
+    stand.sessionEvents.requestGitRefresh(paths ? { directory, paths } : { directory });
+    await passTime(0);
+  };
+  // A sweep whose answers take `milliseconds`.
+  const slowSweep = async (milliseconds: number) => {
+    const release = holdAnswers(stand.server);
+    await hint();
+    await passTime(milliseconds);
+    release();
+    await passTime(0);
+  };
+  return { ...stand, root, api, web, cli, passTime, readCounts, hint, slowSweep };
+};
+
+test('the first hint after a quiet time reads every repository at once', async () => {
+  const stand = await mountPaced('/idle/work');
+
+  await stand.hint();
+
+  expect(stand.readCounts()).toEqual([1, 1, 1, 1]);
+});
+
+test('hints during and after a sweep read the root and the active repository each time, the others once after the pause', async () => {
+  const stand = await mountPaced('/busy/work');
+  const release = holdAnswers(stand.server);
+  await stand.hint();
+  await stand.passTime(1000);
+  await stand.hint();
+  await stand.hint();
+  release();
+  await stand.passTime(0);
+  expect(stand.readCounts()).toEqual([2, 2, 1, 1]);
+
+  await stand.hint();
+  expect(stand.readCounts()).toEqual([3, 3, 1, 1]);
+  await stand.passTime(3500);
+  expect(stand.readCounts()).toEqual([3, 3, 1, 1]);
+  await stand.passTime(1000);
+  expect(stand.readCounts()).toEqual([3, 3, 2, 2]);
+
+  await stand.passTime(300_000);
+  expect(stand.readCounts()).toEqual([3, 3, 2, 2]);
+});
+
+test('the pause after a sweep is four times its length, at most a minute', async () => {
+  const stand = await mountPaced('/paced/work');
+  const others = () => stand.readCounts().slice(2);
+
+  await stand.hint();
+  await stand.passTime(200);
+  await stand.hint();
+  expect(others()).toEqual([2, 2]);
+  await stand.passTime(200);
+
+  await stand.slowSweep(5000);
+  await stand.hint();
+  await stand.passTime(19_000);
+  expect(others()).toEqual([3, 3]);
+  await stand.passTime(1500);
+  expect(others()).toEqual([4, 4]);
+  // That sweep's answers were taken in after the whole step, so it counts as slow.
+  await stand.passTime(10_000);
+
+  await stand.slowSweep(30_000);
+  await stand.hint();
+  await stand.passTime(59_000);
+  expect(others()).toEqual([5, 5]);
+  await stand.passTime(1500);
+  expect(others()).toEqual([6, 6]);
+});
+
+test('a hint for a folder inside one repository reads that repository at once and nothing else, also during a pause', async () => {
+  const stand = await mountPaced('/inside/work');
+  await stand.slowSweep(5000);
+  stand.server.reads.length = 0;
+
+  await stand.hint(`${stand.web}/src`);
+  expect(stand.readCounts()).toEqual([0, 0, 1, 0]);
+  await stand.passTime(300_000);
+  expect(stand.readCounts()).toEqual([0, 0, 1, 0]);
+});
+
+test('a hint with paths during a pause reads its repositories at once, and the owed sweep leaves them out', async () => {
+  const stand = await mountPaced('/pathed/work');
+  await stand.slowSweep(5000);
+  stand.server.reads.length = 0;
+  await stand.hint();
+  expect(stand.readCounts()).toEqual([1, 1, 0, 0]);
+
+  await stand.hint(stand.root, ['web/a.ts']);
+  expect(stand.readCounts()).toEqual([2, 1, 1, 0]);
+  await stand.passTime(30_000);
+  expect(stand.readCounts()).toEqual([2, 1, 1, 1]);
+});
+
+test('hiding during a pause clears its timer, and the return reads everything once', async () => {
+  const stand = await mountPaced('/paused-hidden/work');
+  await stand.slowSweep(5000);
+  await stand.hint();
+  stand.server.reads.length = 0;
+
+  await stand.show(false);
+  expect(clock.getTimerCount()).toBe(0);
+  await stand.hint();
+  await stand.passTime(300_000);
+  expect(stand.readCounts()).toEqual([0, 0, 0, 0]);
+
+  await stand.show(true);
+  await stand.passTime(0);
+  await stand.passTime(300_000);
+  expect(stand.readCounts()).toEqual([1, 1, 1, 1]);
+});
+
+test('a root change during a pause drops the sweep owed to the previous root', async () => {
+  const stand = await mountPaced('/paused-root/work');
+  await stand.slowSweep(5000);
+  await stand.hint();
+  stand.server.reads.length = 0;
+
+  stand.server.state.nested = [];
+  await stand.show(true, stand.web);
+  await stand.passTime(0);
+  expect(clock.getTimerCount()).toBe(0);
+  await stand.passTime(300_000);
+
+  expect([stand.api, stand.cli].flatMap((directory) => readsOf(stand.server.reads, directory))).toEqual([]);
+});
+
+test('a runtime switch during a pause drops the sweep owed to the previous runtime', async () => {
+  const stand = await mountPaced('/paused-runtime/work');
+  const { getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+  const previous = { apiBaseUrl: getRuntimeApiBaseUrl(), runtimeKey: getRuntimeKey() };
+  cleanups.push(() => switchRuntimeEndpoint(previous));
+  await stand.slowSweep(5000);
+  await stand.hint();
+  stand.server.reads.length = 0;
+
+  switchRuntimeEndpoint({ apiBaseUrl: 'http://localhost', runtimeKey: 'paced-server' });
+  stand.useGitStore.getState().resetForRuntimeSwitch('paced-server');
+  await stand.passTime(0);
+  await stand.passTime(300_000);
+
+  expect(readsOf(stand.server.reads, stand.web)).toHaveLength(1);
+  expect(readsOf(stand.server.reads, stand.cli)).toHaveLength(1);
+});
+
+test('unmounting during a sweep leaves no timer and drops the queued re-reads', async () => {
+  const stand = await mountPaced('/unmounted-mid-sweep/work');
+  const release = holdAnswers(stand.server);
+  await stand.hint();
+  await stand.hint(`${stand.web}/src`);
+  stand.server.reads.length = 0;
+
+  stand.unmount();
+  await stand.passTime(0);
+  expect(clock.getTimerCount()).toBe(0);
+  release();
+  await stand.passTime(300_000);
+  expect(stand.readCounts()).toEqual([0, 0, 0, 0]);
+});
+
+test('unmounting during a pause clears its timer', async () => {
+  const stand = await mountPaced('/paused-unmount/work');
+  await stand.slowSweep(5000);
+  await stand.hint();
+  stand.server.reads.length = 0;
+
+  stand.unmount();
+  await stand.passTime(0);
+  expect(clock.getTimerCount()).toBe(0);
+  await stand.passTime(300_000);
+  expect(stand.readCounts()).toEqual([0, 0, 0, 0]);
+});
+
+test('refresh during a pause reads everything at once, and the owed sweep does not read it again', async () => {
+  const stand = await mountPaced('/paused-refresh/work');
+  await stand.slowSweep(5000);
+  await stand.hint();
+  stand.server.reads.length = 0;
+
+  stand.latest().refresh();
+  await stand.passTime(0);
+  expect(stand.readCounts()).toEqual([1, 1, 1, 1]);
+  await stand.passTime(300_000);
+  expect(stand.readCounts()).toEqual([1, 1, 1, 1]);
+});
+
+test('a sweep read that fails or never returns does not stop later sweeps', async () => {
+  const stand = await mountPaced('/hung/work');
+  stand.server.answers.set(stand.web, 'never');
+  stand.server.answers.set(stand.cli, { error: 'spawn git EAGAIN' });
+  const readsOfCli = () => stand.readCounts()[3];
+
+  await stand.hint();
+  await stand.hint();
+  expect(readsOfCli()).toBe(1);
+  // The sweep is given up on after a minute, and the pause after it is a minute.
+  await stand.passTime(60_000);
+  await stand.passTime(59_000);
+  expect(readsOfCli()).toBe(1);
+  await stand.passTime(1500);
+  expect(readsOfCli()).toBe(2);
+
+  // Later sweeps no longer wait for the read that is stuck, so the pause is short again.
+  await stand.passTime(10_000);
+  await stand.hint();
+  expect(readsOfCli()).toBe(3);
+});
+
+const setClockBack = (milliseconds: number) => {
+  cleanups.push(() => { setSystemTime(); });
+  setSystemTime(Date.now() - milliseconds);
+};
+
+// Set back an hour, the clock shows a time before the last sweep ended. Set back
+// 5 s ten seconds into a pause, it shows a time after it, but too early.
+for (const [back, into] of [[3_600_000, 0], [5_000, 10_000]] as const) {
+  test(`a clock set back ${back / 1000} s does not hold an owed sweep past its pause`, async () => {
+    const stand = await mountPaced(`/set-back-${back}/work`);
+    await stand.slowSweep(5000);
+    await stand.hint();
+    await stand.passTime(into);
+    setClockBack(back);
+    await stand.hint();
+    stand.server.reads.length = 0;
+
+    await stand.passTime(19_000 - into);
+    expect(stand.readCounts()).toEqual([0, 0, 0, 0]);
+    await stand.passTime(1500);
+    expect(stand.readCounts()).toEqual([0, 0, 1, 1]);
+  });
+}
+
+test('a clock set back does not make later sweeps wait for a stuck read again', async () => {
+  const stand = await mountPaced('/set-back-stuck/work');
+  stand.server.answers.set(stand.web, 'never');
+  await stand.hint();
+  await stand.passTime(60_000);
+  await stand.passTime(61_000);
+  setClockBack(3_600_000);
+  await stand.hint();
+  await stand.passTime(10_000);
+  stand.server.reads.length = 0;
+
+  await stand.hint();
+
+  expect(readsOf(stand.server.reads, stand.cli)).toHaveLength(1);
+});
+
+for (const [how, stop] of [['hidden', { visible: false }], ['unmounted', { panel: false }]] as const) {
+  const stopPanel = async (stand: Awaited<ReturnType<typeof mountPaced>>) => {
+    if ('panel' in stop) stand.arrange(stop);
+    else await stand.show(false);
+    await stand.passTime(0);
+  };
+
+  test(`a panel ${how} during a pause leaves what is owed to the badge, which waits 30 s from the sweep`, async () => {
+    const stand = await mountPaced(`/handed-${how}/work`, true);
+    await stand.slowSweep(5000);
+    await stand.hint();
+    await stand.passTime(10_000);
+    stand.server.reads.length = 0;
+
+    await stopPanel(stand);
+    await stand.passTime(19_000);
+    expect(stand.readCounts()).toEqual([0, 0, 0, 0]);
+    await stand.passTime(1500);
+    expect(stand.readCounts()).toEqual([0, 0, 1, 1]);
+    await stand.passTime(300_000);
+    expect(stand.readCounts()).toEqual([0, 0, 1, 1]);
+  });
+
+  test(`a panel ${how} while its sweep runs: the badge waits for that sweep and its pause, then reads what was owed once`, async () => {
+    const stand = await mountPaced(`/handed-running-${how}/work`, true);
+    const release = holdAnswers(stand.server);
+    await stand.hint();
+    await stand.hint();
+    stand.server.reads.length = 0;
+
+    await stopPanel(stand);
+    await stand.passTime(5000);
+    release();
+    await stand.passTime(0);
+    await stand.passTime(29_000);
+    expect(stand.readCounts()).toEqual([0, 0, 0, 0]);
+    await stand.passTime(1500);
+    expect(stand.readCounts()).toEqual([1, 1, 1, 1]);
+    await stand.passTime(300_000);
+    expect(stand.readCounts()).toEqual([1, 1, 1, 1]);
+  });
+}
+
+test('a re-read owed behind a slow read is taken over by the badge at once', async () => {
+  const stand = await mountPaced('/handed-behind/work', true);
+  const release = holdAnswers(stand.server);
+  await stand.hint(`${stand.web}/src`);
+  await stand.hint(`${stand.web}/src`);
+  expect(stand.readCounts()).toEqual([0, 0, 1, 0]);
+
+  stand.arrange({ panel: false });
+  await stand.passTime(0);
+  await stand.passTime(0);
+  expect(stand.readCounts()).toEqual([0, 0, 2, 0]);
+  release();
+  await stand.passTime(300_000);
+  expect(stand.readCounts()).toEqual([0, 0, 2, 0]);
+});
+
+test('closing the panel with no badge mounted reads nothing and leaves nothing behind', async () => {
+  const stand = await mountPaced('/unbadged/work');
+  await stand.slowSweep(5000);
+  await stand.hint();
+  stand.server.reads.length = 0;
+
+  stand.arrange({ panel: false });
+  await stand.passTime(0);
+  expect(clock.getTimerCount()).toBe(0);
+  await stand.passTime(300_000);
+  expect(stand.readCounts()).toEqual([0, 0, 0, 0]);
+
+  stand.arrange({ panel: true });
+  await stand.passTime(0);
+  await stand.passTime(300_000);
+  expect(stand.readCounts()).toEqual([1, 1, 1, 1]);
+});
+
+test('the badge waits at least 30 s between sweeps, however short they are', async () => {
+  const stand = await mountPaced('/floored/work', true);
+  stand.arrange({ panel: false });
+  await stand.passTime(2000);
+  stand.server.reads.length = 0;
+
+  await stand.hint();
+  expect(stand.readCounts()).toEqual([1, 1, 1, 1]);
+  await stand.hint();
+  await stand.passTime(29_000);
+  expect(stand.readCounts()).toEqual([2, 2, 1, 1]);
+  await stand.passTime(1500);
+  expect(stand.readCounts()).toEqual([2, 2, 2, 2]);
+});
+
+test('when the last consumer unmounts, the next one starts with no owed sweep and no pause', async () => {
+  const stand = await mountPaced('/released/work', true);
+  stand.arrange({ panel: false });
+  await stand.passTime(0);
+  await stand.slowSweep(5000);
+  await stand.hint();
+  stand.arrange({ badge: null });
+  await stand.passTime(2000);
+  stand.server.reads.length = 0;
+
+  stand.arrange({ badge: true });
+  await stand.passTime(0);
+
+  expect(stand.readCounts()).toEqual([1, 1, 1, 1]);
+});
+
+test('a panel opened again during the badge\'s pause over a handed sweep costs one round', async () => {
+  const stand = await mountPaced('/handed-back/work', true);
+  await stand.slowSweep(5000);
+  await stand.hint();
+  stand.arrange({ panel: false });
+  await stand.passTime(0);
+  // Past the client's short status cache, so every read below reaches the server.
+  await stand.passTime(2000);
+  stand.server.reads.length = 0;
+
+  stand.arrange({ panel: true });
+  await stand.passTime(0);
+  await stand.passTime(300_000);
+  expect(stand.readCounts()).toEqual([1, 1, 1, 1]);
+});
+
+test('a panel opened during the badge\'s own pause costs one round', async () => {
+  const stand = await mountPaced('/badge-pausing/work', true);
+  stand.arrange({ panel: false });
+  await stand.passTime(0);
+  await stand.slowSweep(5000);
+  await stand.hint();
+  await stand.passTime(2000);
+  stand.server.reads.length = 0;
+
+  stand.arrange({ panel: true });
+  await stand.passTime(0);
+  await stand.passTime(300_000);
+  expect(stand.readCounts()).toEqual([1, 1, 1, 1]);
+});
+
+test('opening a panel reads what the badge owes past the caches', async () => {
+  const stand = await mountPaced('/opened-owing/work', true);
+  stand.arrange({ panel: false });
+  await stand.passTime(0);
+  await stand.slowSweep(5000);
+  // `web` changes after the badge read it, and that answer is still cached.
+  stand.server.answers.set(stand.web, status('main', ['new.ts']));
+  await stand.hint();
+
+  stand.arrange({ panel: true });
+  await stand.passTime(0);
+
+  expect(stand.repository(stand.web).files.map((file) => file.path)).toEqual(['new.ts']);
+});
+
+test('a badge that never read the repositories leaves the owed ones to the paced sweep', async () => {
+  const stand = await mountPaced('/late-badge/work');
+  stand.arrange({ badge: true });
+  await stand.passTime(0);
+  const release = holdAnswers(stand.server);
+  await stand.hint();
+  await stand.hint();
+  stand.server.reads.length = 0;
+
+  stand.arrange({ panel: false });
+  await stand.passTime(5000);
+  expect(stand.readCounts()).toEqual([0, 0, 0, 0]);
+  release();
+  await stand.passTime(0);
+  await stand.passTime(29_000);
+  expect(stand.readCounts()).toEqual([0, 0, 0, 0]);
+  await stand.passTime(1500);
+  expect(stand.readCounts()).toEqual([1, 1, 1, 1]);
+});
+
+test('a repository owed to the badge, dropped by discovery and listed again during the pause, is read at once', async () => {
+  const stand = await mountPaced('/relisted-owing/work', true);
+  await stand.slowSweep(5000);
+  await stand.hint();
+  stand.arrange({ panel: false });
+  // Past the client's short status cache, so every read below reaches the server.
+  await stand.passTime(2000);
+  stand.server.reads.length = 0;
+  const discover = async (nested: string[]) => {
+    stand.server.state.nested = nested;
+    void stand.useGitStore.getState().ensureNestedRepos(stand.root, { force: true });
+    await stand.passTime(0);
+    expect(stand.useGitStore.getState().nestedReposByRoot.get(stand.root)).toMatchObject({ repositories: nested });
+  };
+
+  await discover([stand.api, stand.cli]);
+  expect(stand.readCounts()).toEqual([0, 0, 0, 0]);
+  await discover([stand.api, stand.web, stand.cli]);
+  expect(stand.readCounts()).toEqual([0, 0, 1, 0]);
+
+  // `cli` stayed listed, so the badge still pays what the panel left it, after the pause.
+  await stand.passTime(30_000);
+  expect(stand.readCounts()).toEqual([0, 0, 1, 1]);
+});
+
+test('a repository made active while a badge that never read it waits to sweep it is read at once', async () => {
+  const stand = await mountPaced('/late-badge-active/work');
+  stand.arrange({ badge: true });
+  await stand.passTime(0);
+  await stand.slowSweep(5000);
+  await stand.hint();
+  stand.arrange({ panel: false });
+  await stand.passTime(2000);
+  stand.server.reads.length = 0;
+
+  stand.useGitStore.getState().selectNestedRepo(stand.root, stand.web);
+  await stand.passTime(0);
+  expect(stand.readCounts()).toEqual([0, 0, 1, 0]);
+  expect(readsOf(stand.server.reads, stand.web)).toEqual(['full']);
+
+  await stand.passTime(30_000);
+  expect(stand.readCounts()).toEqual([0, 0, 1, 1]);
 });
