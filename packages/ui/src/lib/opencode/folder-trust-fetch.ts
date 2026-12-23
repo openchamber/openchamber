@@ -1,7 +1,8 @@
 import { clearOpenCodeTrustPause, isDeliberateOpenCodeRequest, readOpenCodeTrustRefusal, requestOpenCodeTrust } from "@/lib/opencodeTrust"
+import type { RuntimeFetchOptions } from "@/lib/runtime-fetch"
 import { requestMethodOf, requestUrlOf, type RequestInput } from "./request-target"
 
-type SendRequest = (input: RequestInput, init?: RequestInit) => Promise<Response>
+type SendRequest = (input: RequestInput, init?: RuntimeFetchOptions) => Promise<Response>
 
 const OPENS_LOCATION = /\/api\/(?:agent|provider|config)$/
 

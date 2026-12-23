@@ -9,7 +9,7 @@ import type { useComposerLargePasteState } from './useComposerLargePasteState';
 import type { useComposerMobileShell } from './useComposerMobileShell';
 import React from 'react';
 import { useUIStore } from '@/stores/useUIStore';
-import { MAX_ATTACHMENT_BYTES, MAX_INLINE_ATTACHMENT_BYTES, useInputStore, type AddAttachedFileOptions } from '@/sync/input-store';
+import { MAX_SAVED_ATTACHMENT_BYTES, MAX_INLINE_ATTACHMENT_BYTES, useInputStore, type AddAttachedFileOptions } from '@/sync/input-store';
 import { getChatDraftIdentityKey, workDraftIdOfComposerKey, type ChatDraftIdentity } from '@/lib/chatDraftPersistence';
 import { resolveOpenWorkDraftIdentity } from './composerDraftIdentity';
 import { toast } from '@/components/ui';
@@ -257,7 +257,7 @@ export function useComposerFileIntake({
                 }, { shared: true, saveOnSend: 'reference' });
                 followDraft(used);
             } catch {
-                rejected.push({ name: file.name, reason: file.size > MAX_ATTACHMENT_BYTES ? 'too-large' : 'unreadable' });
+                rejected.push({ name: file.name, reason: file.size > MAX_SAVED_ATTACHMENT_BYTES ? 'too-large' : 'unreadable' });
             } finally {
                 reserved.delete(file.name);
             }

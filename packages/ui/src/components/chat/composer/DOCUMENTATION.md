@@ -1275,13 +1275,15 @@ instead of text: refusing it would leave the agent nothing. `save`
 (shown as "Attach as is") attaches each document with `[name]` and holds its
 original bytes in the draft (`saveOnSend: 'reference'`), as a share from
 another app does; Send or Queue writes it where OpenCode runs and sends its
-path note, and Edit of a queued message gets the document back still held.
+path note. Edit restores the original for inline-sized documents. For a
+larger document Edit keeps the path note, so the queue never holds a large
+base64 copy.
 The desktop holds the bytes too, even for a document with its own path: a
 desktop app can run against an OpenCode on another machine, where that path
 does not exist. A converted file or image never reuses a name
 already in a `[name](path)` link in the draft, so a link's label cannot cite
-an unrelated attachment. A document over the 20 MB send limit
-(`MAX_ATTACHMENT_BYTES`) is refused by name before anything is read. No model
+an unrelated attachment. A document over the 100 MiB upload limit
+(`MAX_SAVED_ATTACHMENT_BYTES`) is refused by name before anything is read. No model
 check applies: the path note replaces the extraction for every model. A draft
 that changed while a document was read drops it, like any attachment read.
 `ask` posts one choice for the batch's documents in the large-paste

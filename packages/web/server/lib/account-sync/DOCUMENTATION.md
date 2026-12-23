@@ -414,7 +414,8 @@ authority outside the engine.
 An attachment above 5 MB is skipped by the engine and remains on its source.
 A path attachment's path and bytes never sync. Both cases add entries in
 `attachmentNotes` on `GET /api/session-drafts`. They contain the attachment
-id, reason and size, plus a display filename for oversized uploads. Imported
+id, reason and size, plus a display filename for oversized uploads. A client
+adds the same notes for files too large to upload with a draft. Imported
 drafts list portable attachments even when their bytes are pending. A
 remote discard defers if it would remove a draft holding local-only
 attachments; its downloaded files are kept too. Remote text edits can

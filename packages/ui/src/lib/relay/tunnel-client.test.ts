@@ -46,6 +46,7 @@ const isHttpRequestPayload = (
 
 class FakeEndpoint implements TunnelWireSocket {
   readyState = WS_OPEN;
+  bufferedAmount = 0;
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: unknown }) => void) | null = null;
   onclose: ((event: { code: number; reason: string }) => void) | null = null;
@@ -248,6 +249,7 @@ const setupClient = async (
   killWire: (code?: number) => void;
   sendTextToClient: (text: string) => void;
   clientBinaryCount: () => number;
+  setBufferedAmount: (bytes: number) => void;
   connectionUrls: string[];
 }> => {
   const hostKeyPair = await generateEcdhKeyPair();
@@ -287,6 +289,10 @@ const setupClient = async (
     killWire: (code = 1006) => lastClientEndpoint?.close(code, 'killed'),
     sendTextToClient: (text: string) => lastHostEndpoint?.send(text),
     clientBinaryCount: () => lastClientEndpoint?.binarySent ?? 0,
+    setBufferedAmount: (bytes) => {
+      if (!lastClientEndpoint) throw new Error('No open wire');
+      lastClientEndpoint.bufferedAmount = bytes;
+    },
   };
 };
 
@@ -333,6 +339,64 @@ describe('createRelayTunnelClient', () => {
     expect(b.status).toBe(200);
     expect(await b.text()).toBe(await new Response('{"ok":true}').text());
     expect(await c.text()).toBe('payload-xyz');
+  });
+
+  test('a Blob streams through the encrypted wire only as the socket drains, without blocking other requests', async () => {
+    const frames: TunnelFrame[] = [];
+    const { client, setBufferedAmount } = await setupClient({ recordFrame: (frame) => frames.push(frame) });
+    track(client);
+    await client.fetch('/health');
+    setBufferedAmount(2 ** 20);
+    const progress: number[][] = [];
+    let streamed = false;
+    class Upload extends Blob {
+      override stream() {
+        streamed = true;
+        return new ReadableStream<Uint8Array<ArrayBuffer>>({
+          start(controller) {
+            controller.enqueue(textEncoder.encode('first'));
+            controller.enqueue(textEncoder.encode('second'));
+            controller.close();
+          },
+        });
+      }
+    }
+    const response = client.fetch('/echo-body', {
+      method: 'POST', body: new Upload(['firstsecond'], { type: 'video/mp4' }),
+      onUploadProgress: (sent, size) => progress.push([sent, size]),
+    });
+    expect(await (await client.fetch('/health')).json()).toEqual({ ok: true });
+    expect(streamed).toBe(true);
+    expect(progress).toEqual([]);
+    expect(frames.some((frame) => frame.frameType === TunnelFrameType.HttpBody)).toBe(false);
+    setBufferedAmount(0);
+    expect(await (await response).text()).toBe('firstsecond');
+    expect(progress).toEqual([[5, 11], [11, 11]]);
+    const request = frames.filter((frame) => frame.frameType === TunnelFrameType.HttpRequest)
+      .map((frame) => decodeJsonPayload(frame.payload, isHttpRequestPayload)).find((head) => head.method === 'POST');
+    expect(request?.headers['content-type']).toBe('video/mp4');
+  });
+
+  test('cancelling while the wire is full stops reads and sends an abort instead of more body frames', async () => {
+    const frames: TunnelFrame[] = [];
+    const { client, setBufferedAmount } = await setupClient({ recordFrame: (frame) => frames.push(frame) });
+    track(client);
+    await client.fetch('/health');
+    setBufferedAmount(2 ** 20);
+    const controller = new AbortController();
+    let closed = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull(stream) { stream.enqueue(new Uint8Array(1024)); },
+      cancel() { closed = true; },
+    });
+    const response = client.fetch('/echo-body', { method: 'POST', body, signal: controller.signal });
+    await client.fetch('/health');
+    controller.abort();
+    expect(await response.catch((error) => error)).toMatchObject({ name: 'AbortError' });
+    await wait(40);
+    expect(closed).toBe(true);
+    expect(frames.some((frame) => frame.frameType === TunnelFrameType.StreamAbort)).toBe(true);
+    expect(frames.some((frame) => frame.frameType === TunnelFrameType.HttpBody)).toBe(false);
   });
 
   test('a body source with zero chunks still delivers an explicit empty body frame', async () => {

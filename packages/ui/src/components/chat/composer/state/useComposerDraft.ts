@@ -13,6 +13,7 @@ import {
     readChatDraft,
     readChatDraftClaimingFolderDraft,
     subscribeChatDraftDeletion,
+    workDraftIdOfComposerKey,
     writeChatDraft,
     type ChatDraftIdentity,
     type ChatDraftSnapshot,
@@ -193,11 +194,15 @@ export function useComposerDraft(options: ComposerDraftOptions): ComposerDraftCo
         clearPending();
         skipNextPersistRef.current = true;
         confirmedMentionsRef.current = new Set();
-        const text = withMissingCitations(pending.text, pending.files.map((file) => ({ filename: attachmentBasename(file.filename) })));
+        const local = workDraftIdOfComposerKey(pending.target.sessionId)
+            ? input.getAttachedFiles(pending.target).filter((file) => file.saveOnSend && !file.dataUrl)
+            : [];
+        const text = withMissingCitations(pending.text, [...local, ...pending.files.map((file) => ({ filename: attachmentBasename(file.filename) }))]);
         setMessage(text);
         persistNow(pending.target, text);
-        input.clearAttachedFiles();
-        for (const file of pending.files) input.addRestoredAttachment(file);
+        if (local.length) input.setAttachedFiles(local, pending.target);
+        else input.clearAttachedFiles(pending.target);
+        for (const file of pending.files) input.addRestoredAttachment(file, pending.target);
         requestAnimationFrame(() => {
             const current = currentIdentityRef.current;
             if (current && getChatDraftIdentityKey(current) === getChatDraftIdentityKey(pending.target)) {

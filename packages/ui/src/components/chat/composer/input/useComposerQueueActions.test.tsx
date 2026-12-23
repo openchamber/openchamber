@@ -110,7 +110,7 @@ function Probe({ session }: { session: Session }) {
             setOpenSharedPageKey: session.reveal ?? (() => {}),
             availableSkills: [], referenceLinksIn: () => [], sessionMentionsIn: () => [], rememberSessionMentions: () => {},
         },
-        selection: { currentProviderId: 'provider', currentModelId: 'model', mailboxTarget: null, currentAgentName: undefined, currentVariant: 'high' },
+        selection: { currentProviderId: 'provider', currentModelId: 'model', currentModelMetadata: undefined, mailboxTarget: null, currentAgentName: undefined, currentVariant: 'high' },
         mentionAttachments: {
             sanitizeAttachmentsForSend: (attachments) => [...(attachments ?? [])],
             prepareReadOnSendMentions: async () => {

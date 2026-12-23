@@ -137,14 +137,21 @@ test('a desktop reference is dropped when the draft is cleared while it is prepa
   expect(useInputStore.getState().attachedFiles).toEqual([]);
 });
 
-for (const name of ['capture.har', 'analysis.ipynb']) {
-  test(`a large ${name} is refused: a path would hand over what intake removes`, async () => {
+for (const [name, content] of [
+  ['capture.har', { log: { comment: 'x'.repeat(11 * 1024 * 1024), entries: [{ name: 'Authorization', value: 'removed-by-intake' }] } }],
+  ['analysis.ipynb', { cells: [{ cell_type: 'code', source: 'x'.repeat(11 * 1024 * 1024), outputs: [{ data: { 'image/png': 'removed-by-intake' } }] }] }],
+] as const) {
+  test(`a large ${name} is held as its prepared text: a path would hand over what intake removes`, async () => {
     const { useInputStore } = await import('./input-store');
     const store = useInputStore.getState();
     store.clearAttachedFiles();
 
-    await expect(store.addAttachedFile(new File([new Uint8Array(15 * 1024 * 1024)], name))).rejects.toThrow(name);
-    expect(useInputStore.getState().attachedFiles).toEqual([]);
+    expect(await store.addAttachedFile(new File([JSON.stringify(content)], name))).toBe(true);
+    const [held] = useInputStore.getState().attachedFiles;
+    expect(held).toMatchObject({ filename: name, saveOnSend: true, dataUrl: '' });
+    expect(held.agentPath).toBeUndefined();
+    expect(held.serverPath).toBeUndefined();
+    expect(await held.file.text()).not.toContain('removed-by-intake');
   });
 }
 

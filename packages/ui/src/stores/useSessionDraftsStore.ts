@@ -70,6 +70,8 @@ const putBodySchema = z.object({
   text: z.string(),
   mentions: z.array(z.string()),
   attachments: z.array(putAttachmentSchema),
+  attachmentNotes: z.array(attachmentNoteSchema).optional(),
+  removedAttachmentNotes: z.array(z.string()).optional(),
 });
 
 type PutBody = z.infer<typeof putBodySchema>;
@@ -155,9 +157,21 @@ const bumpRevision = (runtimeKey: string): void => {
   revisions.set(runtimeKey, revisionOf(runtimeKey) + 1);
 };
 
-const attachmentIdOf = (file: AttachedFile): string => file.draftAttachmentId ?? `a${file.id.replace(/[^A-Za-z0-9_.-]/g, '-')}`;
+export const attachmentIdOf = (file: AttachedFile): string => file.draftAttachmentId ?? `a${file.id.replace(/[^A-Za-z0-9_.-]/g, '-')}`;
 
 const composerAttachmentIds = new Map<string, Set<string>>();
+const MAX_ATTACHMENT_NOTES = 20;
+const heldNoteIds = new Map<string, Set<string>>();
+
+export const isSessionDraftNoteHeldHere = (draftId: string, noteId: string): boolean => (
+  heldNoteIds.get(uploadKey(draftId))?.has(noteId) === true
+);
+
+const notesAfter = (body: PutBody, previous: readonly SessionDraftAttachmentNote[] = []): SessionDraftAttachmentNote[] => {
+  const incoming = body.attachmentNotes ?? [];
+  const replaced = new Set([...body.removedAttachmentNotes ?? [], ...incoming.map((note) => note.id)]);
+  return [...previous.filter((note) => !replaced.has(note.id)), ...incoming];
+};
 
 export const forgetSessionDraftComposerAttachments = (draftId: string): void => {
   composerAttachmentIds.delete(uploadKey(draftId));
@@ -186,7 +200,7 @@ const unsyncedRowOf = (draftId: string, body: PutBody, previous: SessionDraft | 
     attachments: body.attachments.map(({ id, filename, mimeType, size, path }) => (
       path ? { id, filename, mimeType, size, kind: 'path' as const, path } : { id, filename, mimeType, size, kind: 'data' as const }
     )),
-    attachmentNotes: previous?.attachmentNotes,
+    attachmentNotes: notesAfter(body, previous?.attachmentNotes),
     createdAt: previous?.createdAt ?? at,
     updatedAt: at,
   };
@@ -219,6 +233,7 @@ export const useSessionDraftsStore = create<SessionDraftsState & SessionDraftsAc
     }
     forgetUnsynced(key);
     serverDraftKeys.add(key);
+    for (const id of body.removedAttachmentNotes ?? []) heldNoteIds.get(key)?.delete(id);
     const parsed = savedSchema.safeParse(await response.json().catch(() => null));
     if (!parsed.success || runtimeKey !== getRuntimeKey()) return;
     const draft = parsed.data.draft;
@@ -263,21 +278,30 @@ export const useSessionDraftsStore = create<SessionDraftsState & SessionDraftsAc
     },
 
     save: (draftId, content) => {
+      const runtimeKey = getRuntimeKey();
       const unloaded = storedAttachmentsOutsideComposer(draftId, content.attachments.map(attachmentIdOf));
       return enqueue(draftId, async () => {
-        const key = uploadKey(draftId);
-        if (finishedDraftKeys.has(key)) return;
-        const runtimeKey = getRuntimeKey();
+        const key = keyOf(runtimeKey, draftId);
+        if (finishedDraftKeys.has(key) || runtimeKey !== getRuntimeKey()) return;
         bumpRevision(runtimeKey);
         const uploaded = uploadedAttachmentIds.get(key) ?? new Set<string>();
+        const local: SessionDraftAttachmentNote[] = [];
         const attachments: PutBody['attachments'] = content.attachments.flatMap((file) => {
           const base = { id: attachmentIdOf(file), filename: file.filename, mimeType: file.mimeType, size: file.size };
+          if (file.source === 'local' && file.saveOnSend && !file.dataUrl) {
+            local.push({ id: base.id, filename: file.filename, size: file.size, reason: 'too-large' });
+            return [];
+          }
           const serverPath = serverPathOf(file);
           if (serverPath) return [{ ...base, path: serverPath }];
           if (file.source !== 'local' || !file.dataUrl.startsWith('data:')) return [];
           return [uploaded.has(base.id) ? base : { ...base, dataUrl: file.dataUrl }];
         });
         attachments.push(...unloaded);
+        const held = heldNoteIds.get(key) ?? new Set<string>();
+        for (const note of local) held.add(note.id);
+        heldNoteIds.set(key, held);
+        const removed = [...held].filter((id) => !local.some((note) => note.id === id));
         await put(draftId, runtimeKey, {
           directory: content.directory,
           projectId: content.projectId,
@@ -286,6 +310,8 @@ export const useSessionDraftsStore = create<SessionDraftsState & SessionDraftsAc
           text: content.text,
           mentions: [...content.mentions],
           attachments,
+          attachmentNotes: local.length > 0 ? local.slice(0, MAX_ATTACHMENT_NOTES) : undefined,
+          removedAttachmentNotes: removed.length > 0 ? removed : undefined,
         });
       });
     },
@@ -303,6 +329,7 @@ export const useSessionDraftsStore = create<SessionDraftsState & SessionDraftsAc
       const response = await runtimeFetch(`/api/session-drafts/${encodeURIComponent(draftId)}`, { method: 'DELETE' }).catch(() => null);
       const onServer = serverDraftKeys.has(key);
       if (response?.ok) serverDraftKeys.delete(key);
+      if (response?.ok || !onServer) heldNoteIds.delete(key);
       if (response?.ok || !onServer || runtimeKey !== getRuntimeKey()) return;
       const removed = previous.find((draft) => draft.id === draftId);
       if (removed && get().runtimeKey === runtimeKey) {
