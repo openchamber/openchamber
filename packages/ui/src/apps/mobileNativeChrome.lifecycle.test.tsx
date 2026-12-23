@@ -18,6 +18,7 @@ const Capacitor = {
 };
 Object.assign(globalThis, { window: dom, document: dom.document, Capacitor, IS_REACT_ACT_ENVIRONMENT: true });
 const { useNativeMobileLifecycle } = await import('./mobileNativeChrome');
+const { isAppInBackground } = await import('@/lib/appActivity');
 Object.assign(dom, { Capacitor: { isNativePlatform: () => true, getPlatform: () => 'android' } });
 
 let visibility = 'visible';
@@ -44,11 +45,13 @@ test('a page shown while the app stays in the background is not a return to the 
   listeners.get('appStateChange')?.({ isActive: false });
   show('hidden');
   show('visible');
+  expect(isAppInBackground()).toBe(true);
   show('hidden');
   expect(resumes).toBe(0);
 
   show('visible');
   listeners.get('appStateChange')?.({ isActive: true });
+  expect(isAppInBackground()).toBe(false);
   expect(resumes).toBe(1);
   await act(async () => root.unmount());
 });

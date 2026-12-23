@@ -101,4 +101,73 @@ describe('createEventPipeline — system resume reconnect', () => {
       releaseFirstStream();
     }
   });
+
+  it('interrupts hidden retry backoff on openchamber:system-resume even while visibilityState lags as hidden', async () => {
+    const winListeners = new Map();
+    globalThis.document = {
+      visibilityState: 'hidden',
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    globalThis.window = {
+      location: {
+        href: 'http://127.0.0.1:3000/',
+        origin: 'http://127.0.0.1:3000',
+      },
+      addEventListener(event, handler) {
+        const set = winListeners.get(event) ?? new Set();
+        set.add(handler);
+        winListeners.set(event, set);
+      },
+      removeEventListener(event, handler) {
+        winListeners.get(event)?.delete(handler);
+      },
+    };
+
+    let calls = 0;
+    const failedOnce = Promise.withResolvers();
+    const reconnected = Promise.withResolvers();
+    const sdk = {
+      event: {
+        subscribe: () => {
+          calls += 1;
+          if (calls === 1) {
+            return (async function* () {
+              failedOnce.resolve();
+              throw new Error('suspended while hidden');
+            })();
+          }
+          return (async function* () {
+            yield { id: 'evt_2', created: 2000, location: { directory: '/repo' }, type: 'session.status', data: { sessionID: 's1', status: { type: 'idle' } } };
+            await new Promise(() => {});
+          })();
+        },
+      },
+    };
+
+    const { cleanup } = createEventPipeline({
+      sdk,
+      transport: 'sse',
+      heartbeatTimeoutMs: 60_000,
+      reconnectDelayMs: 60_000,
+      onEvent: () => {},
+      onDisconnect: () => {},
+      onReconnect: () => {
+        reconnected.resolve();
+      },
+    });
+
+    try {
+      await failedOnce.promise;
+      // Wait for catch/waitForRetry registration in the pipeline loop.
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      for (const handler of [...(winListeners.get('openchamber:system-resume') ?? [])]) handler();
+      await reconnected.promise;
+      expect(calls).toBe(2);
+    } finally {
+      cleanup();
+    }
+  });
 });

@@ -99,13 +99,9 @@ import { getSessionGoal } from "@/lib/sessionGoalMetadata"
 import { fetchGoalObjectiveContent, writeGoalObjectiveFile } from "@/lib/goalObjectiveFiles"
 import { isVSCodeRuntime } from "@/lib/desktop"
 import { insertLiveSession, mirrorSessionIntoLiveStores, sessionMutationPatch, sessionsMutationPatch, setLiveSessionStores } from "./live-session-writes"
+import { fetchRecentSendConfirmationRecords, reconcileConfirmedSendStatus, watchAppBackground } from "./send-confirmation"
 
 const MESSAGE_REFETCH_LIMIT = 100
-const SEND_CONFIRMATION_REFETCH_LIMIT = 30
-const SEND_CONFIRMATION_REFETCH_ATTEMPTS = 3
-const SEND_CONFIRMATION_REFETCH_BASE_RETRY_MS = 250
-const SEND_CONFIRMATION_RECONNECT_TIMEOUT_MS = 3000
-const SEND_CONFIRMATION_RECONNECT_POLL_MS = 100
 let _childStores: ChildStoreManager | null = null
 let _getDirectory: () => string = () => ""
 let _enqueueSessionMaterialization: ((directory: string, sessionID: string, messageID: string) => void) | null = null
@@ -1600,8 +1596,10 @@ export async function optimisticSend(input: Pick<SendMessageOptions, "messageIds
   const optimisticRemove = _optimisticRemove
   const optimisticConfirm = _optimisticConfirm
 
+  const isCurrentRuntime = captureRuntimeInstance()
+  const isSendRuntimeCurrent = () => isCurrentRuntime() && (!input.runtimeKey || input.runtimeKey === getRuntimeKey())
   const assertRuntimeUnchanged = () => {
-    if (input.runtimeKey && input.runtimeKey !== getRuntimeKey()) {
+    if (!isSendRuntimeCurrent()) {
       throw new Error("Message was not sent because the runtime changed.")
     }
   }
@@ -1706,6 +1704,7 @@ export async function optimisticSend(input: Pick<SendMessageOptions, "messageIds
 
   const releasePrompt = trackPromptInFlight(input.sessionId, markedBusyFromIdle)
   let requestSent = false
+  const background = watchAppBackground()
   try {
     await input.ready
     assertRuntimeUnchanged()
@@ -1716,14 +1715,28 @@ export async function optimisticSend(input: Pick<SendMessageOptions, "messageIds
   } catch (error) {
     const status = getErrorStatus(error)
     const ambiguousFailure = requestSent && isAmbiguousSendFailure(error)
-    const acceptedRecords = ambiguousFailure
-      ? await fetchRecentSendConfirmationRecords(input.sessionId, messageID, targetDirectory)
+    const confirmation = ambiguousFailure && isSendRuntimeCurrent()
+      ? await fetchRecentSendConfirmationRecords(input.sessionId, messageID, targetDirectory, isSendRuntimeCurrent, undefined, background.seen())
       : null
 
-    if (acceptedRecords) {
-      materializeConfirmedSendRecords(store, input.sessionId, optimisticIDs, acceptedRecords)
-      for (const id of optimisticIDs) optimisticConfirm?.({ sessionID: input.sessionId, directory: targetDirectory, messageID: id })
+    if (confirmation && isSendRuntimeCurrent()) {
+      if (confirmation.kind === "tail") {
+        materializeConfirmedSendRecords(store, input.sessionId, optimisticIDs, confirmation.records)
+        for (const id of optimisticIDs) optimisticConfirm?.({ sessionID: input.sessionId, directory: targetDirectory, messageID: id })
+      } else {
+        const rows = store.getState().message[input.sessionId] ?? []
+        for (const id of optimisticIDs) {
+          const echoed = rows.some((row) => row.id === id && !isUnechoedOptimistic(row))
+          ;(echoed ? optimisticConfirm : optimisticRemove)?.({ sessionID: input.sessionId, directory: targetDirectory, messageID: id })
+        }
+        if (targetDirectory) {
+          void getImperativeSessionMessageLoader()?.refreshTail({ directory: targetDirectory, sessionID: input.sessionId }, MESSAGE_REFETCH_LIMIT)
+        }
+      }
       releasePrompt(true)
+      if (confirmation.resumedFromBackground && targetDirectory) {
+        void reconcileConfirmedSendStatus(store, input.sessionId, targetDirectory, isSendRuntimeCurrent)
+      }
       return
     }
 
@@ -1740,12 +1753,14 @@ export async function optimisticSend(input: Pick<SendMessageOptions, "messageIds
     console.warn("[session-actions] prompt send rejected; rolling back optimistic message", failureRecord)
 
     let revertStaged = !revertCommitted
-    if (revertCommitSent && !revertCommitted && ambiguousFailure) {
+    if (revertCommitSent && !revertCommitted && ambiguousFailure && isSendRuntimeCurrent()) {
       revertStaged = await opencodeClient.getSession(input.sessionId, targetDirectory).then((record) => !!record.revert, () => true)
     }
 
-    const rollbackDirectory = getSessionDirectory(input.sessionId) ?? targetDirectory
-    const rollbackStore = rollbackDirectory && rollbackDirectory !== targetDirectory ? dirStoreForDirectory(rollbackDirectory) : store
+    const rollbackDirectory = isSendRuntimeCurrent() ? (getSessionDirectory(input.sessionId) ?? targetDirectory) : targetDirectory
+    const rollbackStore = isSendRuntimeCurrent() && rollbackDirectory && rollbackDirectory !== targetDirectory
+      ? dirStoreForDirectory(rollbackDirectory)
+      : store
     const rowsAtFailure = rollbackStore.getState().message[input.sessionId] ?? []
     for (const optimisticID of optimisticIDs) {
       const confirmed = optimisticID !== messageID && rowsAtFailure.some((row) => row.id === optimisticID && !isUnechoedOptimistic(row))
@@ -1776,37 +1791,9 @@ export async function optimisticSend(input: Pick<SendMessageOptions, "messageIds
     ))
     throw error
   } finally {
+    background.stop()
     releasePrompt()
   }
-}
-
-async function fetchRecentSendConfirmationRecords(
-  sessionId: string,
-  messageID: string,
-  directory?: string | null,
-): Promise<Array<{ info: Message; parts: Part[] }> | null> {
-  const reconnectDeadline = Date.now() + SEND_CONFIRMATION_RECONNECT_TIMEOUT_MS
-  while (!useConfigStore.getState().isConnected && Date.now() < reconnectDeadline) {
-    await wait(SEND_CONFIRMATION_RECONNECT_POLL_MS)
-  }
-
-  for (let attempt = 0; attempt < SEND_CONFIRMATION_REFETCH_ATTEMPTS; attempt += 1) {
-    if (attempt > 0) await wait(SEND_CONFIRMATION_REFETCH_BASE_RETRY_MS * 2 ** (attempt - 1))
-    try {
-      const page = await opencodeClient.getSessionMessages(
-        sessionId,
-        { limit: SEND_CONFIRMATION_REFETCH_LIMIT },
-        directory,
-      )
-      const records = page.items.filter((record) => !!record.info?.id)
-      if (records.some((record) => record.info.id === messageID)) {
-        return records.reverse()
-      }
-    } catch {
-      // Confirmation is best-effort; if it fails, keep the original send error path.
-    }
-  }
-  return null
 }
 
 function materializeConfirmedSendRecords(
