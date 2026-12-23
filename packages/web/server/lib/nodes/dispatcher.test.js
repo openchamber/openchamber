@@ -492,6 +492,14 @@ describe('policy', () => {
     }
   });
 
+  it('keeps environment variables and saved secrets on the hub, whatever directory a request names', async () => {
+    for (const [method, route] of [['GET', '/api/environment'], ['PUT', '/api/environment'], ['PUT', '/api/environment/projects/path_repo'], ['GET', '/api/environment/claude-sign-in']]) {
+      const answer = await send(`${route}?${directory}`, { method });
+      expect([route, answer.status, answer.json().code]).toEqual([route, 403, 'host_only_route']);
+    }
+    expect(machine.seen).toHaveLength(0);
+  });
+
   it('sends sign-in operations to the paired machine without exposing the credential collection', async () => {
     for (const [method, route] of [
       ['GET', '/api/integration'],

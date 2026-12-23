@@ -4,11 +4,13 @@ import type { JsonValue } from '../event-stream/contracts.js';
 import type { ControlInput } from '../openchamber-control/contracts.js';
 import { isProviderLogoWrite, matchesProviderAction } from '../appearance/provider-logo-id.js';
 import { NODE_AGENT_ROUTE } from './agent-actions.js';
+import { admittedSessionOf } from './push-rule.js';
 
 export const HOST_ONLY_ROUTES = Object.freeze([
   '/api/auth',
   '/api/client-auth',
   '/api/config/settings',
+  '/api/environment',
   '/api/config/themes',
   '/api/themes',
   '/api/push',
@@ -71,6 +73,13 @@ export const isMachineSignInRoute = (method: string, pathname: string) =>
 
 export const isProviderToggle = (method: string, pathname: string) =>
   method === 'PUT' && /^api\/provider\/[^/]+\/disabled$/i.test(routeSegments(pathname)?.join('/') ?? '');
+
+export const marksHubRoute = (method: string, pathname: string) => admittedSessionOf(method, pathname) !== null || isMachineSignInRoute(method, pathname) || isProviderToggle(method, pathname)
+  || /^\/api\/(?:browser-control\/|openchamber\/secret\/)/i.test(pathname)
+  || /^\/api\/(?:routing|environment)(?:\/|$)/i.test(pathname)
+  || /^\/api\/quota\/(?:credentials(?:\/|$)|[^/]+\/(?:gift-reset|limit-resets?)(?:\/|$))/i.test(pathname)
+  || /^\/api\/config\/plugins(?:\/|$)/i.test(pathname)
+  || /^\/api\/(?:provider\/[^/]+\/source|config(?:\/mcp(?:\/[^/]+)?)?)\/?$/i.test(pathname);
 
 export const isClassifierWrite = (method: string, pathname: string) =>
   !READ_METHODS.has(method) && /^api\/(?:config\/machine-classification|routing)\/(?:token|classifier)(?:\/|$)/i.test(routeSegments(pathname)?.join('/') ?? '');

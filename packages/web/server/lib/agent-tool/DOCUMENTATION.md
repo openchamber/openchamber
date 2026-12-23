@@ -139,7 +139,8 @@ the user can want independently:
   the control service refuses the action when it is not. Never behind Code
   Mode, like render: the chat draws the images in place of the call's row from
   its stored result, which an `execute` script would hide.
-- `openchamber_secret` — `secret.run`, `secret.request` and `secret.forget`.
+- `openchamber_secret` — `secret.run`, `secret.request`, `secret.forget` and
+  `secret.list`.
   Its description and parameters live in `secret-tool.ts`, under names of
   their own, since `label` means something else in the web tool. `secret.run`
   asks OpenCode's shell permission for its command line in the
@@ -161,7 +162,9 @@ the user can want independently:
   that ends the wait when the user writes in the chat and leaves it running
   for an agent's or a queued prompt, the inbox events for the user's prompt
   moved to steer, and the inbox check
-  for a message sent before the card appeared). The value never
+  for a message sent before the card appeared). `secret.list` waits on
+  nothing: it names the saved secrets and answers, so the chat never ends it
+  as a card. The value never
   travels through the call: the chat posts it to the server, which writes it
   to a private file, and the call returns only `{ status, file }`
   (`../openchamber-control/secret-request.js`). Direct, never behind Code
@@ -296,8 +299,9 @@ both settings are `false`.
   `openchamber_image` and `openchamber_workflow` use Code Mode on hosts with
   nested chat cards (`card-tools.ts`). Other hosts keep direct calls. A
   script without a visible row, including a background check, can call
-  `workflow.status`, `workflow.result`, `workflow.list` and `workflow.check`
-  through the usual session-scoped callback. These reads need no card.
+  `workflow.status`, `workflow.result`, `workflow.list`, `workflow.check` and
+  `secret.list` through the usual session-scoped callback. These reads need no
+  card.
   All other actions of the four tools require a visible row before the
   callback. Only the host can mark a call as visible. The result
   adds saved image paths or the proposed run ID to the row; no secret value
@@ -317,7 +321,9 @@ both settings are `false`.
   with the other tools nested under it made them stop calling it.
 - The plugin accepts the action's inputs either inside `parameters` or beside
   `action`, because models produce both shapes; an explicit `parameters` object
-  wins on a conflict. Rejecting the flattened shape turned a call that plainly
+  wins on a conflict. It trims `action` once where it builds the arguments, as
+  the server and the chat do, so a padded `" secret.run "` meets the same
+  permission check and wait rule as `secret.run` instead of skipping them. Rejecting the flattened shape turned a call that plainly
   carried a `url` into "url is required", which reads as a broken tool rather
   than a malformed call. The schema declares the inputs only inside
   `parameters`. The input schema leaves fields open so OpenCode delivers

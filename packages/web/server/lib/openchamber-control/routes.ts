@@ -35,6 +35,7 @@ const isControlInput = (value: unknown): value is ControlInput => Boolean(value)
 const AGENT_TOOL_ONLY_ACTIONS = new Map<string, string>([
   ...OPENCHAMBER_TERMINAL_ACTIONS.map((action): [string, string] => [action, 'openchamber_terminal']),
   ...OPENCHAMBER_PROJECT_ACTIONS_ACTIONS.map((action): [string, string] => [action, 'openchamber_actions']),
+  ['secret.list', 'openchamber_secret'],
 ]);
 
 export const registerOpenChamberControlRoutes = (app: Application, { controlService, laterPages = null, hubCallerOf = async () => null, hubStandingOf = async () => 'revoked' }: ControlRoutesOptions) => {

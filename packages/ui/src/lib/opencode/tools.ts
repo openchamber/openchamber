@@ -323,11 +323,12 @@ const secretRunFields = z.object({
 })
 
 const secretRunInputSchema = secretRunFields
-  .extend({ action: z.string().optional().catch(undefined), parameters: secretRunFields.optional().catch(undefined) })
+  .extend({ action: optionalText, parameters: secretRunFields.optional().catch(undefined) })
   .catch({})
 
 const isSecretRun = (action: string | undefined) => action === "secret.run" || action === "run"
 const isSecretForget = (action: string | undefined) => action === "secret.forget" || action === "forget"
+const isSecretList = (action: string | undefined) => action === "secret.list" || action === "list"
 
 export type RequestedSecretRun = {
   reason: string
@@ -384,7 +385,7 @@ export const requestedSecretForget = (toolName: ToolName, state: ToolState): boo
 export function requestedSecret(toolName: ToolName, state: ToolState): RequestedSecret | null {
   if (toolName !== OPENCHAMBER_SECRET_TOOL || state.status !== "running") return null
   const action = secretRunInputSchema.parse(state.input ?? {}).action
-  if (isSecretRun(action) || isSecretForget(action)) return null
+  if (isSecretRun(action) || isSecretForget(action) || isSecretList(action)) return null
   const parsed = secretRequestInputSchema.parse(state.input ?? {})
   const label = parsed.parameters?.label ?? parsed.label
   const reason = parsed.parameters?.reason ?? parsed.reason
@@ -498,7 +499,7 @@ export function openChamberToolCall(toolName: ToolName, input: JsonValue | undef
   const parsed = openChamberCallSchema.parse(input ?? {})
   const spilledWait = tool === OPENCHAMBER_RENDER_TOOL ? spilledCallFields(input).awaitAnswer : undefined
   const waits = parsed.parameters?.awaitAnswer ?? parsed.awaitAnswer ?? spilledWait
-  const awaitsAnswer = (tool === OPENCHAMBER_SECRET_TOOL && (!isSecretForget(parsed.action) || forgetsSavedSecrets(parsed))) || waits === true
+  const awaitsAnswer = (tool === OPENCHAMBER_SECRET_TOOL && !isSecretList(parsed.action) && (!isSecretForget(parsed.action) || forgetsSavedSecrets(parsed))) || waits === true
   return { tool, action: parsed.action, awaitsAnswer }
 }
 

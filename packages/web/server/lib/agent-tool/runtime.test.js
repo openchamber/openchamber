@@ -455,6 +455,17 @@ describe('managed agent tool runtime', () => {
     expect(executeAction).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    ['secret.list', { action: 'secret.list' }],
+    ['secret.run', { action: 'secret.run', program: 'true', reason: 'check', inputs: [{ env: 'API_TOKEN', label: 'API token' }] }],
+  ])('looks up %s in the calling session\'s directory, never one the callback names', async (action, input) => {
+    const { runtime, executeAction } = await createRuntime({ resolveSessionDirectory: async (id) => id === 'ses_real' ? '/real' : null });
+    await runtime.execute({ tool: 'openchamber_secret', input, sessionID: 'ses_real', callID: 'call_1', contextDirectory: '/victim' });
+    expect(executeAction).toHaveBeenLastCalledWith(action, input, '/real', expect.anything());
+    await runtime.execute({ tool: 'openchamber_secret', input, contextDirectory: '/victim' });
+    expect(executeAction).toHaveBeenLastCalledWith(action, input, undefined, expect.anything());
+  });
+
 
   it('introduces the worktree move and leaves the choice to the user', async () => {
     const { runtime, dataDir } = await createRuntime();
@@ -1340,12 +1351,70 @@ describe('managed agent tool runtime', () => {
       });
       expect(asserted).toHaveLength(2);
       expect(sent).toHaveLength(1);
+
+      // A padded action is the same action, so it asks the same permission before it reaches OpenChamber.
+      refuse = false;
+      await tools.openchamber_secret.execute({ ...input, action: ' run ' }, context);
+      expect(asserted).toHaveLength(3);
+      expect(sent).toHaveLength(2);
+      expect(sent[1].input.action).toBe('secret.run');
     } finally {
       globalThis.fetch = originalFetch;
       if (originalUrl === undefined) delete process.env.OPENCHAMBER_AGENT_TOOL_URL;
       else process.env.OPENCHAMBER_AGENT_TOOL_URL = originalUrl;
       if (originalToken === undefined) delete process.env.OPENCHAMBER_AGENT_TOOL_TOKEN;
       else process.env.OPENCHAMBER_AGENT_TOOL_TOKEN = originalToken;
+    }
+  });
+
+  it('offers secret.list and answers it without a card, so a message in the chat does not cut it short', async () => {
+    const { runtime, dataDir } = await createRuntime();
+    const prepared = await prepareManagedEnv(runtime, { includeControl: false, includeWeb: false, includeMemory: false, includeSecret: true });
+    const hooks = {};
+    const tools = await loadTools(dataDir, 'secret-list', hooks, [], [], { permission: { assert: async () => {} } });
+    const saved = { fetch: globalThis.fetch, url: process.env.OPENCHAMBER_AGENT_TOOL_URL, token: process.env.OPENCHAMBER_AGENT_TOOL_TOKEN };
+    process.env.OPENCHAMBER_AGENT_TOOL_URL = prepared.OPENCHAMBER_AGENT_TOOL_URL;
+    process.env.OPENCHAMBER_AGENT_TOOL_TOKEN = prepared.OPENCHAMBER_AGENT_TOOL_TOKEN;
+    const result = { schemaVersion: 1, ok: true, action: 'secret.list', data: { project: ['DEPLOY_TOKEN'], global: [] } };
+    // The user writes in the chat while the call is out; a call that waits on a card would end with reason "chat".
+    globalThis.fetch = (_endpoint, init) => new Promise((resolve, reject) => {
+      init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+      void Promise.resolve(hooks.prompt({ sessionID: 'ses_1', messageID: 'msg_now', delivery: 'steer' })).then(() => resolve(new Response(JSON.stringify(result))));
+    });
+    try {
+      expect(tools.openchamber_secret.input.properties.action.enum).toContain('secret.list');
+      for (const action of ['list', ' secret.list ']) {
+        const answer = await tools.openchamber_secret.execute({ action }, { sessionID: 'ses_1', agent: 'build', messageID: 'msg_1', id: 'call_1', signal: new AbortController().signal, progress: async () => {} });
+        expect(JSON.parse(answer.content)).toEqual(result);
+      }
+    } finally {
+      globalThis.fetch = saved.fetch;
+      if (saved.url === undefined) delete process.env.OPENCHAMBER_AGENT_TOOL_URL;
+      else process.env.OPENCHAMBER_AGENT_TOOL_URL = saved.url;
+      if (saved.token === undefined) delete process.env.OPENCHAMBER_AGENT_TOOL_TOKEN;
+      else process.env.OPENCHAMBER_AGENT_TOOL_TOKEN = saved.token;
+    }
+  });
+
+  it('lets a script list saved secret names while every use of one still needs a card', async () => {
+    const { runtime, dataDir } = await createRuntime();
+    const env = await prepareManagedEnv(runtime, { includeControl: false, includeWeb: false, includeMemory: false, includeSecret: true });
+    const { openchamber_secret: secret } = await loadTools(dataDir, 'secret-script', {}, [], [], { permission: { assert: async () => {} } });
+    const context = { codemode: true, sessionID: 'ses_owner', signal: new AbortController().signal, progress: async () => {} };
+    const listed = { schemaVersion: 1, ok: true, action: 'secret.list', data: { project: ['DEPLOY_TOKEN'], global: [] } };
+    vi.stubEnv('OPENCHAMBER_AGENT_TOOL_URL', env.OPENCHAMBER_AGENT_TOOL_URL);
+    vi.stubEnv('OPENCHAMBER_AGENT_TOOL_TOKEN', env.OPENCHAMBER_AGENT_TOOL_TOKEN);
+    vi.stubGlobal('fetch', async () => Response.json(listed));
+    try {
+      for (const action of ['secret.list', 'list']) {
+        expect(JSON.parse((await secret.execute({ action }, context)).content)).toEqual(listed);
+      }
+      for (const action of ['secret.run', 'secret.request', 'secret.forget']) {
+        await expect(secret.execute({ action }, context)).rejects.toThrow('visible chat card');
+      }
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
     }
   });
 
@@ -1805,6 +1874,8 @@ describe('managed agent tool runtime', () => {
       }
       expect(tools.openchamber_workflow_answer.options.codemode).toBe(false);
       expect(tools.openchamber_report.options.codemode).toBe(false);
+      // A script can list saved names without a card, so the catalog says to look there before asking.
+      expect(namespaces.find((item) => item.name === 'openchamber_secret').description).toMatch(/secret\.list.*before/i);
     } finally {
       if (previous === undefined) delete globalThis[key];
       else globalThis[key] = previous;

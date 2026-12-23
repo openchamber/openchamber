@@ -858,7 +858,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     page: 'projects',
     titleKey: 'settings.projects.environment.title',
     descriptionKey: 'settings.projects.environment.info',
-    keywords: ['environment', 'env', 'variables', 'direnv', 'devenv', 'nix', 'envrc', 'path', 'terminal', 'git hooks', 'agent', 'shell', 'bash'],
+    keywords: ['environment', 'env', 'variables', 'direnv', 'devenv', 'nix', 'envrc', 'path', 'terminal', 'git hooks', 'agent', 'shell', 'bash', 'secret', 'saved secrets', 'api key', 'token'],
     isAvailable: (ctx) => !ctx.isVSCode,
   },
   ...PROJECT_DATA_SEARCH_ITEMS,

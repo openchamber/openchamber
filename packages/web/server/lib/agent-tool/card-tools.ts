@@ -1,17 +1,21 @@
 const support = 'globalThis[Symbol.for("openchamber.codemode.cards")] === true';
 const cards = {
   openchamber_render: 'Show an HTML page or ask the user on an interactive card in chat',
-  openchamber_secret: 'Ask privately for secrets or run a command with them. Never ask in chat text',
+  openchamber_secret: 'Ask privately for secrets or run a command with them. Never ask in chat text. Call secret.list before asking for a new one',
   openchamber_image: 'Generate or edit images when the user asks',
   openchamber_workflow: 'Check, run and manage multi-agent workflows',
 };
 
-const workflowReads = ['status', 'result', 'list', 'check'].flatMap((action) => [action, `workflow.${action}`]);
+const cardFreeReads = new Map([
+  ['openchamber_workflow', ['status', 'result', 'list', 'check'].flatMap((action) => [action, `workflow.${action}`])],
+  ['openchamber_secret', ['list', 'secret.list']],
+]);
 
 const cardGuard = (name: string) => {
   if (!Object.hasOwn(cards, name)) return '';
-  const needsCard = name === 'openchamber_workflow'
-    ? ` && !${JSON.stringify(workflowReads)}.includes(typeof input?.action === "string" ? input.action.trim() : "")`
+  const reads = cardFreeReads.get(name);
+  const needsCard = reads
+    ? ` && !${JSON.stringify(reads)}.includes(typeof input?.action === "string" ? input.action.trim() : "")`
     : '';
   return `if (context.codemode && !context.openchamberChatCard${needsCard}) throw new Error("${name} needs a visible chat card for this action. Script waits cannot show cards. Return {wake: 'reason'} and call it in chat, directly if offered or in a fresh execute.")`;
 };

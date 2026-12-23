@@ -75,6 +75,7 @@ const HOST_ONLY_ROUTES = Object.freeze([
   '/api/credential',
   '/api/auth',
   '/api/config/settings',
+  '/api/environment',
   '/api/config/themes',
   '/api/themes',
   '/api/github',

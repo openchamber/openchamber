@@ -400,6 +400,26 @@ constructor retains its existing `Object.assign` behavior.
   the card offers only this run and this chat, `secret.forget` with
   `saved: true` has nothing to forget, and the space's environment store
   refuses a `secrets` change from any route (`savesSecrets: false`).
+  `secret.list` answers at once, with no card and no wait: the names saved
+  for the session's project (`project`) and for all projects (`global`),
+  sorted, never a value, read through the same `createSavedSecrets` store a
+  `secret.run` uses, with a note telling the agent to reuse a listed name
+  exactly as an `env`, since the card offers a saved value only on an exact
+  match and still asks the user to confirm it. Inside an isolated space it
+  answers both lists empty with a note that every value is asked on the card.
+  A session outside every project gets only `global`, and one without a
+  directory fails with `400` rather than reporting nothing saved. It answers
+  `403` while `agentSecretToolEnabled` is `false`, like the other actions, and
+  the tool is not offered then. It takes no `target`: a machine session's
+  agent calls the server that started its OpenCode
+  (`OPENCHAMBER_AGENT_TOOL_URL`), so it lists that machine's store. A name
+  saved before the card had limits, which `secret.run` refuses as an env, is
+  left out. It answers only through the agent tool (`AGENT_TOOL_ONLY_ACTIONS`
+  in `routes.ts`), so neither a window nor a paired hub lists a computer's
+  names on `/api/openchamber/control`. Every `secret.*` action takes its
+  directory from the calling session (`sessionBound` in
+  `../agent-tool/runtime.ts`), never from a `contextDirectory` the callback
+  names.
 - `routes.js` is the authenticated CLI HTTP adapter. It forwards one action,
   preserves service status and partial-result details, and propagates request
   cancellation. It also carries the chat's answer to a waiting page.

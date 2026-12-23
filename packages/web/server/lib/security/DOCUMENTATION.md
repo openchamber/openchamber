@@ -62,11 +62,13 @@ HTTP and WebSocket consumers. `../ui-auth` owns credentials and session cookies;
   (encrypted end to end), or a loopback peer with no forwarding headers whose
   Host names this computer (`isLoopbackHostHeader`, which
   `../nodes/preview-listeners.ts` uses too). A proxy's `X-Forwarded-Proto`
-  counts only from a loopback peer or one named in
+  and RFC 7239 `Forwarded` count only from a loopback peer or one named in
   `OPENCHAMBER_TRUSTED_PROXIES`, the trust `rateLimitKey` gives
-  `X-Forwarded-For`, and only when every protocol it lists is https, because
-  appending proxies put theirs after the client's own claim; any other peer
-  that claims HTTPS is plain HTTP. Express's
+  `X-Forwarded-For`, and only when every hop of both headers says https, because
+  appending proxies put theirs after the client's own claim. `Forwarded` is split
+  on `,` and `;` outside quoted strings, so a `proto=https` inside a quoted value
+  counts for nothing; a hop with no `proto` or with two, and a header with an
+  unclosed quote, count as plain. Any other peer that claims HTTPS is plain HTTP. Express's
   `trust proxy` setting is not used here because it also trusts private LAN
   addresses, from which any computer on the network could claim HTTPS.
 

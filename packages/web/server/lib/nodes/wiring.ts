@@ -1,5 +1,5 @@
 import os from 'node:os';
-import { isMachineSignInRoute, isProviderToggle } from './policy.js';
+import { marksHubRoute } from './policy.js';
 import path from 'node:path';
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
@@ -65,7 +65,7 @@ import { createDomainPreviews } from './preview-domain.js';
 import { composeSocketAdmission, createNodeSockets } from './sockets.js';
 import { createTerminalAdmission } from '../terminal/socket-upgrade.js';
 import type { TerminalAdmissionOptions } from '../terminal/socket-upgrade.js';
-import { TURN_END_EVENT, admissionPatch, admittedSessionOf, createTurnPushGate, createViaRecorder, deliverOnRemote, deliverOnce, pushNow, viaOf } from './push-rule.js';
+import { TURN_END_EVENT, admissionPatch, createTurnPushGate, createViaRecorder, deliverOnRemote, deliverOnce, pushNow, viaOf } from './push-rule.js';
 import type { TurnKind, ViaPatch } from './push-rule.js';
 import { createClaimsStore } from './claims-store.js';
 import { trackFinalWrite } from './final-writes.js';
@@ -538,12 +538,7 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
       const issued = urlTokenClientOf(req);
       return issued?.client?.clientKind === HUB_CLIENT_KIND ? { hubServerId: issued.hubServerId ?? null } : null;
     },
-    marksHub: (method, pathname) => admittedSessionOf(method, pathname) !== null || isMachineSignInRoute(method, pathname) || isProviderToggle(method, pathname)
-      || /^\/api\/(?:browser-control\/|openchamber\/secret\/)/i.test(pathname)
-      || /^\/api\/routing(?:\/|$)/i.test(pathname)
-      || /^\/api\/quota\/(?:credentials(?:\/|$)|[^/]+\/(?:gift-reset|limit-resets?)(?:\/|$))/i.test(pathname)
-      || /^\/api\/config\/plugins(?:\/|$)/i.test(pathname)
-      || /^\/api\/(?:provider\/[^/]+\/source|config(?:\/mcp(?:\/[^/]+)?)?)\/?$/i.test(pathname),
+    marksHub: marksHubRoute,
   });
 
   setHubIdentifier(noTransit.identify);

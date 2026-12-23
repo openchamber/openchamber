@@ -97,6 +97,21 @@ describe('OpenChamber control route', () => {
       .expect(409);
     expect(response.body).toEqual({ error: 'The user is interacting with this page in the panel right now.' });
   });
+
+  it('keeps the names of saved secrets from a caller that is not an agent, a paired hub included', async () => {
+    const execute = vi.fn(async () => ({ project: ['API_TOKEN'], global: [] }));
+    const app = express();
+    registerOpenChamberControlRoutes(app, { controlService: { execute }, hubCallerOf: async (req) => req.headers.authorization ? { hub: 'hub', hubLabel: 'Laptop' } : null });
+    for (const route of ['/api/openchamber/control', '/api/openchamber/node/agent-action']) {
+      for (const hub of [true, false]) {
+        const call = request(app).post(route);
+        if (hub) call.set('authorization', 'Bearer hub-token');
+        const response = await call.send({ action: 'secret.list', input: {}, contextDirectory: '/victim' }).expect(403);
+        expect(JSON.stringify(response.body)).not.toContain('API_TOKEN');
+      }
+    }
+    expect(execute).not.toHaveBeenCalled();
+  });
 });
 
 describe('terminal output', () => {
