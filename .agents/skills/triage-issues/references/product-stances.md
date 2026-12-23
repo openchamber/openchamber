@@ -136,6 +136,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Chat, S
 - **Gitea and Forgejo are first-class source-control providers** (`packages/web/server/lib/gitea`, `forgejo`); their PRs are reviewed like GitHub and GitLab ones.
 - **Every Git network transfer gets its own audit entry** (kind, endpoint fingerprint, transport reference) before it starts, including endpoints found after planning such as nested submodules ([#6011](https://github.com/openchamber/openchamber/pull/6011), `lib/git/network-operations.ts`).
 - **A Walkthrough base an extension opens with becomes the remembered base**, the same as a manual pick ([#7144](https://github.com/openchamber/openchamber/pull/7144)).
+- The Merge button follows every GitHub branch rule: required reviews, checks and the merge queue, also for accounts allowed to bypass them. Bypassing is done on GitHub ([#9254](https://github.com/openchamber/openchamber/pull/9254)).
 
 ## Agent tools
 
@@ -146,6 +147,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Chat, S
 - One tool per job: while an OpenChamber tool is on, the OpenCode built-in that does the same job is disabled in the managed config (`opencode.tool.image-generate` for `openchamber_image`, `opencode.tool.automation` for `openchamber_schedule`).
 - **Retry never reverts.** A revert restores every file that changed in the folder during the turn, whoever changed it, so a one-click retry built on revert silently undoes other sessions' and the user's edits ([#5997](https://github.com/openchamber/openchamber/pull/5997), [#6005](https://github.com/openchamber/openchamber/issues/6005)).
 - **Inside an isolated space, secret.run offers only one-run and ten-minute keeping**; persistent saving is host-only ([#7101](https://github.com/openchamber/openchamber/pull/7101)).
+- The short description an agent gives a shell command stays in the language of the conversation, not the interface language ([#9341](https://github.com/openchamber/openchamber/pull/9341)).
 
 ## Extensions
 
