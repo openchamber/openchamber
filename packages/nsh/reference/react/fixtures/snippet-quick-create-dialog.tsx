@@ -44,7 +44,7 @@ function tagDialog(frame: HTMLElement) {
   (input?.closest('[data-slot="input"]') ?? row?.firstElementChild)?.setAttribute("data-testid", `${id}-name`);
   row?.querySelector('[data-slot="select-trigger"]')?.setAttribute("data-testid", `${id}-scope`);
   nameField?.children[2]?.setAttribute("data-testid", `${id}-status`);
-  contentField?.setAttribute("data-testid", `${id}-content-field`);
+  contentField?.setAttribute("data-testid", `${id}-content-group`);
   contentField?.lastElementChild?.setAttribute("data-testid", `${id}-content`);
   tag(form, '[data-slot="dialog-footer"]', `${id}-footer`);
   const buttons = form.querySelectorAll('[data-slot="dialog-footer"] button');

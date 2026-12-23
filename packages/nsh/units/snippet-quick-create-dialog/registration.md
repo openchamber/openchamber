@@ -50,7 +50,7 @@ import { SnippetQuickCreateDialogFixture } from "./snippet-quick-create-dialog";
 ## packages/nsh/DOCUMENTATION.md
 
 ```md
-| Snippet quick create dialog | `snippets/SnippetQuickCreateDialog.tsx`, `lib/snippetNames.ts` (shared) | `src/ui/snippet-quick-create-dialog.tsx` on the ported dialog, input, select, textarea, button and toast: the suggested name, the name normalized as typed, the taken / invalid / saved-as status line (a polite live region), the scope select, Return in the name and Cmd/Ctrl+Return in the text save, "Saving..." while the store writes, success and failure toasts | The snippets store is not admitted: its values are the lifted props below. The `<form>`'s submit is the name field's Return. `rows={6}` is dropped: React's `field-sizing-content` textarea ignores it; `max-h-[40vh]` is 40 % of the window's height |
+| Snippet quick create dialog | `snippets/SnippetQuickCreateDialog.tsx`, `lib/snippetNames.ts` (shared) | `src/ui/snippet-quick-create-dialog.tsx` on the ported dialog, input, select, textarea, button and toast: the suggested name, the name normalized as typed, the taken / invalid / saved-as status line (a polite live region), the scope select, Return in the name and Cmd/Ctrl+Return in the text save, "Saving..." while the store writes, success and failure toasts | The snippets store is not admitted: its values are the lifted props below. The `<form>`'s submit is the name field's Return. `rows={6}` is a 118 px minimum field height: six 18 px lines and the 10 px top padding; `max-h-[40vh]` is 40 % of the window's height |
 ```
 
 ## Lifted props

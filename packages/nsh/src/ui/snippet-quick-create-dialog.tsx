@@ -173,7 +173,7 @@ function QuickCreateForm(props: QuickCreateFormProps) {
             ) : null}
           </View>
         </View>
-        <View testID={sub(props.testID, "content-field")} class="flex-col gap-1.5" onFocusIn={bindSaveKeys} onFocusOut={release}>
+        <View testID={sub(props.testID, "content-group")} class="flex-col gap-1.5" onFocusIn={bindSaveKeys} onFocusOut={release}>
           <Text class="text-[12.5px] leading-[18px] font-medium text-muted-foreground">{t("settings.snippets.page.field.content")}</Text>
           <Textarea
             testID={sub(props.testID, "content")}
@@ -181,6 +181,7 @@ function QuickCreateForm(props: QuickCreateFormProps) {
             value={content()}
             onChange={(next) => content.set(next)}
             placeholder={t("settings.snippets.page.field.contentPlaceholder")}
+            fieldMinHeight={118}
             class={`max-h-[${Math.round(windowSize().height * 0.4)}px] font-mono text-[12.5px] leading-[18px]`}
           />
         </View>

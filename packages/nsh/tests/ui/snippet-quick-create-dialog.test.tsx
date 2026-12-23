@@ -6,7 +6,7 @@ import reactLight from "../../units/snippet-quick-create-dialog/react.light.layo
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const ID = "snippet-quick-create-dialog";
-const PARTS = ["popup", "header", "title", "description", "form", "name-field", "name", "scope", "status", "content-field", "content", "footer", "cancel", "save"].map((part) => `${ID}-${part}`);
+const PARTS = ["popup", "header", "title", "description", "form", "name-field", "name", "scope", "status", "content-group", "content", "footer", "cancel", "save"].map((part) => `${ID}-${part}`);
 
 describe("SnippetQuickCreateDialog", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
