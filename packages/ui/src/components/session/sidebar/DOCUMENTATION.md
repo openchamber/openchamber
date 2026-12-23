@@ -657,6 +657,25 @@ In work, and a worker in another worktree never makes it busy, so Done would
 leave workers running unseen. The question comes before anything changes,
 names the workers, and is the only place the user learns they still run.
 
+### Why child rows resolve their own worktree and live branch instead of inheriting the group's
+
+A lead's `ownWork` child can live in a different worktree or another project
+altogether, so stamping the group's branch across every row in a project group
+or multi-run lane reports the parent's branch on the child. A path prefix alone
+is not enough either: a checkout registered as its own project can sit inside
+the lead's folder (`/repo/tools` under `/repo`) or inside a worktree. The
+session's owner scope decides first, both for the group's branch
+(`sessionRowSecondaryMeta`) and for a containing worktree
+(`isInsideWorktreeCheckout`); the prefix only covers sessions with no owner.
+
+A child at the group's root or with a worktree gets no group branch. For every
+child `useSessionRowContext` reads the live branch of its own folder, then of
+its checkout root (`checkoutRootOfChild`), and only then a stored label: a
+subfolder rarely has a Git status entry, and the group's branch comes from
+`projectRootBranches`, which can lag behind Git by minutes. A detached `HEAD`
+therefore hides the stored branch instead of contradicting live Git state. The
+zones follow the same order in `sessionLocation`.
+
 ## Multi-run rows
 
 A multi-run (`lib/multirun/runs.ts`, two or more active members) renders as one

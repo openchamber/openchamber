@@ -3,7 +3,7 @@ import type { WorktreeMetadata } from '@/types/worktree';
 import type { DirectoryOwner } from '../sessions/sessionOwnership';
 import { formatDirectoryName } from '@/lib/utils';
 import { formatProjectLabel, namedBranch, normalizePath } from '../utils';
-import { buildWorktreeByPathIndex, findPrefixWorktreeEntry, resolveBranchLiveFirst } from '../worktreeIndex';
+import { buildWorktreeByPathIndex, checkoutRootOfChild, findPrefixWorktreeEntry, resolveBranchLiveFirst } from '../worktreeIndex';
 import type { RowPlace } from '../types';
 import { nodeIdOfLocation } from '@/lib/locations/location';
 
@@ -97,12 +97,13 @@ export const resolveSidebarSessionLocations = ({
     const worktreeHit = findPrefixWorktreeEntry(directory, worktreeByPath);
     const worktree = worktreeHit && worktreeHit.project.id === owner.id ? worktreeHit.meta : null;
     const projectLabel = formatProjectLabel(owner.label?.trim() || formatDirectoryName(owner.normalizedPath, homeDirectory) || owner.normalizedPath);
-    const rootBranch = normalizePath(owner.normalizedPath) === directory
+    const checkoutRoot = worktree ? normalizePath(worktree.path) : checkoutRootOfChild(session, directory, owner.normalizedPath);
+    const rootBranch = normalizePath(owner.normalizedPath) === (worktree ? directory : checkoutRoot ?? directory)
       ? rootBranchByProjectId?.get(owner.id)?.trim() || null
       : null;
     const branch = resolveBranchLiveFirst(
       directory,
-      worktree ? normalizePath(worktree.path) : null,
+      checkoutRoot,
       worktree?.branch,
       gitBranches,
     ) ?? rootBranch;

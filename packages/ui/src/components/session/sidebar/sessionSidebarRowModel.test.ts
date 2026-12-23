@@ -1780,6 +1780,113 @@ describe('buildSessionSidebarRowModel', () => {
 
     expect(buildSessionSidebarRowModel(input).sessionById.get('hidden')?.id).toBe('hidden');
   });
+
+  test('detailed project groups do not stamp the group branch onto children in another worktree or repository', () => {
+    const wt = { path: '/repo/.wt/feat', projectDirectory: '/repo', branch: 'feature/billing', label: 'feature/billing' };
+    const sameCheckoutChild: SessionNode = { session: { ...session('same-child'), parentID: 'lead', directory: '/repo/sub' }, children: [], worktree: null };
+    const worktreeChild: SessionNode = { session: { ...session('wt-child'), parentID: 'lead', directory: '/repo/.wt/feat' }, children: [], worktree: wt };
+    const otherRepoChild: SessionNode = { session: { ...session('other-child'), parentID: 'lead', directory: '/other-repo' }, children: [], worktree: null };
+    const leadNode: SessionNode = { session: { ...session('lead'), directory: '/repo' }, children: [sameCheckoutChild, worktreeChild, otherRepoChild], worktree: null };
+
+    const wtRootWorktree = { path: '/wt/alpha', projectDirectory: '/repo', branch: 'alpha', label: 'alpha' };
+    const wtSiblingWorktree = { path: '/wt/beta', projectDirectory: '/repo', branch: 'beta', label: 'beta' };
+    const wtChildInBeta: SessionNode = { session: { ...session('beta-child'), parentID: 'alpha-lead', directory: '/wt/beta' }, children: [], worktree: wtSiblingWorktree };
+    const alphaLead: SessionNode = { session: { ...session('alpha-lead'), directory: '/wt/alpha' }, children: [wtChildInBeta], worktree: wtRootWorktree };
+
+    const input = args([project([
+      group([leadNode], { branch: 'main', directory: '/repo', isMain: true }),
+      group([alphaLead], { id: 'worktree:/wt/alpha', branch: 'alpha', directory: '/wt/alpha', folderScopeKey: '/wt/alpha', isMain: false, worktree: wtRootWorktree }),
+    ])]);
+    input.detailedZoneRows = true;
+    input.sessionRows = true;
+    input.expandedParents = new Set(['project:active:lead', 'project:active:alpha-lead']);
+
+    const rows = buildSessionSidebarRowModel(input).rows;
+    const metaOf = (id: string) => {
+      const row = rows.find((candidate) => candidate.kind === 'session' && candidate.node.session.id === id);
+      return row?.kind === 'session' ? row.secondaryMeta : undefined;
+    };
+
+    expect(metaOf('lead')).toEqual({ branchLabel: 'main' });
+    expect(metaOf('same-child')).toEqual({ branchLabel: 'main' });
+    expect(metaOf('wt-child')).toBeNull();
+    expect(metaOf('other-child')).toBeNull();
+    expect(metaOf('alpha-lead')).toEqual({ branchLabel: 'alpha' });
+    expect(metaOf('beta-child')).toBeNull();
+  });
+
+  test('detailed project groups leave the branch to children that own a checkout or share the lead one', () => {
+    const child = (id: string, parentID: string, directory: string, worktree: SessionNode['worktree'] = null): SessionNode => ({ session: { ...session(id, parentID), directory }, children: [], worktree });
+    const wt = { path: '/wt/alpha', projectDirectory: '/repo', branch: 'alpha', label: 'alpha' };
+    const lead: SessionNode = { session: session('lead'), children: [
+      child('tools-worker', 'lead', '/repo/tools'),
+      child('tools-sub-worker', 'lead', '/repo/tools/src'),
+      child('own-sub', 'lead', '/repo/src'),
+      child('own-root', 'lead', '/repo'),
+    ], worktree: null };
+    const alphaLead: SessionNode = { session: { ...session('alpha-lead'), directory: '/wt/alpha' }, children: [child('alpha-child', 'alpha-lead', '/wt/alpha', wt)], worktree: wt };
+    const repo = { projectId: 'project-a', projectRoot: '/repo', scopeDirectory: '/repo', kind: 'project' as const };
+    const tools = { projectId: 'project-tools', projectRoot: '/repo/tools', scopeDirectory: '/repo/tools', kind: 'project' as const };
+    const metasFor = (branch: string) => {
+      const input = args([project([
+        group([lead], { branch, directory: '/repo', isMain: true }),
+        group([alphaLead], { id: 'worktree:/wt/alpha', branch: 'alpha', directory: '/wt/alpha', folderScopeKey: '/wt/alpha', isMain: false, worktree: wt }),
+      ])]);
+      input.detailedZoneRows = true;
+      input.sessionRows = true;
+      input.expandedParents = new Set(['project:active:lead', 'project:active:alpha-lead']);
+      input.sessionOwnerById = new Map([['lead', repo], ['own-sub', repo], ['own-root', repo], ['tools-worker', tools], ['tools-sub-worker', tools]]);
+      return Object.fromEntries(buildSessionSidebarRowModel(input).rows.flatMap((row) => (row.kind === 'session' ? [[row.node.session.id, row.secondaryMeta]] : [])));
+    };
+
+    expect(metasFor('main')).toEqual({
+      lead: { branchLabel: 'main' },
+      'tools-worker': null,
+      'tools-sub-worker': null,
+      'own-sub': { branchLabel: 'main' },
+      'own-root': null,
+      'alpha-lead': { branchLabel: 'alpha' },
+      'alpha-child': null,
+    });
+    expect(metasFor('HEAD')['own-sub']).toBeNull();
+  });
+
+  test('a zone multi-run resolves each expanded lane child through its own secondary meta', () => {
+    const laneMeta = (id: string): Session => ({
+      ...session(id),
+      metadata: withMultiRunMembership({}, {
+        version: 1, sessionID: id, group: { kind: 'id', id: '9f512893-6e63-4e49-a534-5de733ca103e' },
+        groupSlug: 'fix-auth', role: 'run', providerID: 'anthropic', modelID: 'claude', title: 'Fix auth',
+      }),
+    });
+    const lane1 = laneMeta('lane-1');
+    const lane2 = laneMeta('lane-2');
+    const child = { ...session('lane-1-child'), parentID: 'lane-1', directory: '/wt/feat' };
+    const metaBySession = new Map<string, SessionSidebarActivityItem['secondaryMeta']>([
+      ['lane-1', { projectLabel: 'repo', branchLabel: 'main' }],
+      ['lane-2', { projectLabel: 'repo', branchLabel: 'main' }],
+      ['lane-1-child', { projectLabel: 'docs', branchLabel: 'docs/api' }],
+    ]);
+    const input = args([]);
+    input.detailedZoneRows = true;
+    input.runIndex = buildMultiRunIndex([lane1, lane2], () => '/repo');
+    const runKey = [...input.runIndex.runs.keys()][0] ?? '';
+    input.workEntries = sessionWorks([
+      timelineItem('lane-1', {
+        node: { session: lane1, children: [{ session: child, children: [], worktree: null }], worktree: null },
+        getSecondaryMeta: (id) => metaBySession.get(id) ?? null,
+      }),
+      timelineItem('lane-2', {
+        node: { session: lane2, children: [], worktree: null },
+        getSecondaryMeta: (id) => metaBySession.get(id) ?? null,
+      }),
+    ]);
+    input.expandedParents = new Set([runExpansionKey('timeline-mixed', runKey), 'mixed-compact:active:lane-1']);
+
+    const rows = buildSessionSidebarRowModel(input).rows;
+    const childRow = rows.find((row) => row.kind === 'session' && row.node.session.id === 'lane-1-child');
+    expect(childRow?.kind === 'session' ? childRow.secondaryMeta : null).toEqual({ projectLabel: 'docs', branchLabel: 'docs/api' });
+  });
 });
 
 const originalHomeInfo = opencodeClient.getFilesystemHomeInfo;

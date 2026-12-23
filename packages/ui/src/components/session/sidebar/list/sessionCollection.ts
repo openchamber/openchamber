@@ -31,6 +31,7 @@ import type { ProjectSortOrder } from '@/stores/useSessionDisplayStore';
 import { haveSameSidebarHierarchy, haveSameSidebarStructure } from './sidebarStructureKey';
 import { useSidebarReadsActivityTime } from './useSidebarReadsActivityTime';
 import type { SessionNode } from '../types';
+import type { WorktreeMetadata } from '@/types/worktree';
 import type { ReadOnlySessionAssociation } from '@/lib/worktrees/readOnlySessionAssociation';
 
 type ProjectSidebarActiveSessionsArgs = {
@@ -191,6 +192,7 @@ export const listedAsRoot = (
 export const buildActiveSessionNode = (
   childrenMap: ReadonlyMap<string, readonly Session[]>,
   session: Session,
+  getWorktree?: (session: Session) => WorktreeMetadata | null,
 ): SessionNode => {
   const visited = new Set<string>([session.id]);
   const build = (current: Session): SessionNode => ({
@@ -200,7 +202,7 @@ export const buildActiveSessionNode = (
       visited.add(child.id);
       return [build(child)];
     }),
-    worktree: null,
+    worktree: getWorktree ? getWorktree(current) : null,
   });
   return build(session);
 };

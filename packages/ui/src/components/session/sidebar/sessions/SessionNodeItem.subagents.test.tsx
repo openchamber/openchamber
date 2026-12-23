@@ -5,6 +5,7 @@ import { Window } from 'happy-dom';
 import { compile } from 'tailwindcss';
 import { I18nProvider } from '@/lib/i18n';
 import { useProjectsStore } from '@/stores/useProjectsStore';
+import { useGitStore } from '@/stores/useGitStore';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { ChildStoreManager } from '@/sync/child-store';
 import { SessionMessageLoader } from '@/sync/session-message-loader';
@@ -15,8 +16,9 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 import { setSyncRefs } from '@/sync/sync-refs';
 import { useSessionMultiSelectStore } from '@/stores/useSessionMultiSelectStore';
 import { useUIStore } from '@/stores/useUIStore';
-import { sessionExpansionKey } from '../sessionSidebarRowModel';
-import type { SessionNode } from '../types';
+import { buildSessionSidebarRowModel, sessionExpansionKey } from '../sessionSidebarRowModel';
+import type { SessionGroup, SessionNode } from '../types';
+import { createSessionOwnershipIndex } from './sessionOwnership';
 import type { SessionNodeItemProps } from './SessionNodeItem';
 import { SessionNodeItem } from './SessionNodeItem';
 import { useSessionRowPlace } from './useSessionRowPlace';
@@ -383,4 +385,132 @@ test('the tooltip names no project when the owner is unresolved', async () => {
 
 test('a detailed zone row keeps its project icon when the owner index has no owner for its directory', async () => {
   expect((await rowContextOf({ projectId: 'project-a', ownerProjectId: null }, 'timeline-mixed')).timelineProjectId).toBe('project-a');
+});
+
+const gitEntry = (current: string) => ({
+  isGitRepo: true,
+  repoUnreadable: null,
+  status: { current, tracking: null, ahead: 0, behind: 0, files: [], isClean: true },
+  linesOwed: false,
+  branches: null,
+  log: null,
+  identity: null,
+  diffCache: new Map(),
+  indexRevision: 0,
+  lastRepoCheckAt: 0,
+  lastStatusFetch: 0,
+  lastStatusChange: 0,
+  lastLogFetch: 0,
+  lastBranchesFetch: 0,
+  lastIdentityFetch: 0,
+  logMaxCount: 25,
+  askedRemoteOnlyBranches: [],
+  isLoadingStatus: false,
+  isLoadingLog: false,
+  isLoadingBranches: false,
+  isLoadingIdentity: false,
+});
+
+test('the tooltip of a nested child prefers live git status over stale worktree metadata and resolves a cross-repo root branch', async () => {
+  const initialGit = useGitStore.getState();
+  useProjectsStore.setState({ projects: [{ id: 'project-a', path: '/project-a', label: 'graphforge' }, { id: 'project-b', path: '/project-b', label: 'train-opt' }] });
+  const directories = new Map(initialGit.directories);
+  directories.set('/project-a/.wt/feat', gitEntry('feature/switched'));
+  directories.set('/project-b', gitEntry('develop'));
+  useGitStore.setState({ directories });
+  try {
+    const readBranch = async (childNode: SessionNode, sessionDirectory: string): Promise<string | null> => {
+      let branch: string | null = null;
+      const Probe = (): null => {
+        const context = useSessionRowContext({
+          node: childNode, projectId: 'project-a', secondaryMeta: null, renderContext: 'project', archivedBucket: false, isVSCode: true,
+          sessionDirectory, sessionProjectId: 'project-b', projectRootDirectory: '/project-b',
+        });
+        branch = context.tooltipBranchLabel;
+        return null;
+      };
+      await act(async () => root.render(<I18nProvider><SyncRuntimeContext.Provider value={runtime}><Probe /></SyncRuntimeContext.Provider></I18nProvider>));
+      return branch;
+    };
+
+    const worktreeChild: SessionNode = {
+      ...subagentParentNode('/project-a/.wt/feat').children[0],
+      worktree: { path: '/project-a/.wt/feat', projectDirectory: '/project-a', branch: 'feature/initial', label: 'feature/initial' },
+    };
+    expect(await readBranch(worktreeChild, '/project-a/.wt/feat')).toBe('feature/switched');
+
+    const otherRepoRootChild = subagentParentNode('/project-b').children[0];
+    expect(await readBranch(otherRepoRootChild, '/project-b')).toBe('develop');
+
+    // Detached HEAD hides the stale stored branch instead of showing it.
+    const detachedDirs = new Map(useGitStore.getState().directories);
+    detachedDirs.set('/project-a/.wt/feat', gitEntry('HEAD'));
+    await act(async () => useGitStore.setState({ directories: detachedDirs }));
+    expect(await readBranch(worktreeChild, '/project-a/.wt/feat')).toBeNull();
+  } finally {
+    await act(async () => {
+      root.render(null);
+      useGitStore.setState(initialGit, true);
+    });
+  }
+});
+
+test('the tooltip under a detailed lead names a nested checkout by its own branch and a detached worktree by none', async () => {
+  const initialGit = useGitStore.getState();
+  useProjectsStore.setState({ projects: [{ id: 'repo', path: '/repo', label: 'repo' }, { id: 'tools', path: '/repo/tools', label: 'tools' }] });
+  const directories = new Map(initialGit.directories);
+  directories.set('/repo', gitEntry('main'));
+  directories.set('/repo/tools', gitEntry('tools-work'));
+  directories.set('/wt/feat', gitEntry('HEAD'));
+  useGitStore.setState({ directories });
+  const wt = { path: '/wt/feat', projectDirectory: '/repo', branch: 'feature/stale', label: 'feature/stale' };
+  const nodeAt = (id: string, directory: string, worktree: SessionNode['worktree'], children: SessionNode[] = []): SessionNode => {
+    const base = subagentParentNode(directory);
+    const source = children.length > 0 ? base.session : base.children[0].session;
+    return { session: { ...source, id, directory }, children, worktree };
+  };
+  const lead = nodeAt('lead', '/repo', null, [nodeAt('tools-worker', '/repo/tools', null), nodeAt('tools-sub-worker', '/repo/tools/src', null), nodeAt('repo-sub-worker', '/repo/src', null)]);
+  const wtLead = nodeAt('wt-lead', '/wt/feat', wt, [nodeAt('wt-worker', '/wt/feat', wt)]);
+  const groupOf = (sessions: SessionNode[], directory: string, branch: string, worktree: SessionNode['worktree']): SessionGroup => ({
+    id: directory, label: branch, branch, description: null, isMain: worktree === null, worktree, directory, folderScopeKey: directory, sessions,
+  });
+  const sections = [{ project: { id: 'repo', normalizedPath: '/repo' }, groups: [groupOf([lead], '/repo', 'main', null), groupOf([wtLead], '/wt/feat', 'feature/stale', wt)] }];
+  const rows = buildSessionSidebarRowModel({
+    mode: 'normal', sections, authoritativeSections: sections, chatGroup: null, foldersMap: {}, sessionRows: true, detailedZoneRows: true,
+    collapsedProjects: new Set(), collapsedGroups: new Set(), collapsedFolders: new Set(), collapsedActivities: new Set(),
+    expandedParents: new Set(['lead', 'wt-lead'].map((id) => sessionExpansionKey('project', false, id))),
+    visibleCountByContainer: new Map(), pinnedSessionIds: new Set(), sessionOrderIndex: new Map(), groupStatusByKey: new Map(), folderAuthorityByOwner: new Map(),
+    sessionOwnerById: createSessionOwnershipIndex(
+      [lead, wtLead].flatMap((root) => [root.session, ...root.children.map((child) => child.session)]),
+      [{ id: 'repo', normalizedPath: '/repo' }, { id: 'tools', normalizedPath: '/repo/tools' }], new Map([['/repo', [wt]]]), false,
+    ).bySessionId,
+    activeProjectId: 'repo', singleProjectMode: false, singleProjectId: null, showOnlyMainWorkspace: false, hideDirectoryControls: false,
+  }).rows;
+  const branches: Record<string, string | null> = {};
+  const Probe = ({ row }: { row: Extract<(typeof rows)[number], { kind: 'session' }> }): null => {
+    const { session } = row.node;
+    const place = useSessionRowPlace({ session, groupDirectory: row.groupDirectory, projectId: row.projectId, ownerProjectId: row.ownerProjectId, selectionScopeKey: undefined, folderOwnerKey: null });
+    branches[session.id] = useSessionRowContext({
+      node: row.node, projectId: row.projectId, secondaryMeta: row.secondaryMeta, renderContext: row.renderContext, archivedBucket: false, isVSCode: true,
+      sessionDirectory: place.sessionDirectory, sessionProjectId: place.sessionProjectId, projectRootDirectory: place.projectRootDirectory,
+    }).tooltipBranchLabel;
+    return null;
+  };
+  try {
+    await act(async () => root.render(<I18nProvider><SyncRuntimeContext.Provider value={runtime}>{rows.flatMap((row) => (row.kind === 'session' ? [<Probe key={row.key} row={row} />] : []))}</SyncRuntimeContext.Provider></I18nProvider>));
+    expect(branches).toMatchObject({ lead: 'main', 'tools-worker': 'tools-work', 'tools-sub-worker': 'tools-work', 'repo-sub-worker': 'main', 'wt-worker': null });
+    const detached = new Map(directories);
+    detached.set('/repo/tools', gitEntry('HEAD'));
+    // The group still names main: its stored branch lags behind Git.
+    detached.set('/repo', gitEntry('HEAD'));
+    await act(async () => useGitStore.setState({ directories: detached }));
+    expect(branches).toMatchObject({ 'tools-worker': null, 'tools-sub-worker': null, 'repo-sub-worker': null });
+    await act(async () => useGitStore.setState({ directories: new Map() }));
+    expect(branches).toMatchObject({ 'tools-sub-worker': null, 'repo-sub-worker': 'main', 'wt-worker': 'feature/stale' });
+  } finally {
+    await act(async () => {
+      root.render(null);
+      useGitStore.setState(initialGit, true);
+    });
+  }
 });

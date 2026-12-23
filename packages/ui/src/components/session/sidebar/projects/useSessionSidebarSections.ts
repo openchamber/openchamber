@@ -5,6 +5,7 @@ import { dedupeSessionsById, normalizePath } from '../utils';
 import type { WorktreeMetadata } from '@/types/worktree';
 import { streamPerfCount } from '@/stores/utils/streamDebug';
 import { getSessionFolderScopes } from '../sessions/sessionFolderIdentity';
+import { buildWorktreeByPathIndex, findPrefixWorktreeEntry } from '../worktreeIndex';
 
 type ProjectItem = {
   id: string;
@@ -30,6 +31,7 @@ type ProjectSectionCacheEntry = {
   availableWorktrees: WorktreeMetadata[];
   rootBranch: string | null;
   worktreeBranchesKey: string;
+  foreignWorktreesKey: string;
   worktreeRanksKey: string;
   isRepo: boolean;
   buildGroupedSessions: Args['buildGroupedSessions'];
@@ -45,6 +47,25 @@ const worktreeBranchesKeyFor = (
     return `${directory}=${gitBranches.get(directory) ?? ''}`;
   })
   .join('\n');
+
+const foreignWorktreesKeyFor = (
+  projectRoot: string,
+  sessions: readonly Session[],
+  allWorktreeByPath: ReadonlyMap<string, { meta: WorktreeMetadata; project: ProjectItem }>,
+): string => {
+  if (allWorktreeByPath.size === 0) return '';
+  let entries: string[] | null = null;
+  for (const session of sessions) {
+    const directory = normalizePath(session.directory ?? null);
+    if (!directory || directory === projectRoot) continue;
+    const hit = findPrefixWorktreeEntry(directory, allWorktreeByPath);
+    if (!hit || hit.project.normalizedPath === projectRoot) continue;
+    const path = normalizePath(hit.meta.path) ?? hit.meta.path;
+    entries ??= [];
+    entries.push(`${session.id}=${path}:${hit.meta.branch ?? ''}`);
+  }
+  return entries ? entries.join('\n') : '';
+};
 
 const worktreeRanksKeyFor = (
   sessions: Session[],
@@ -101,6 +122,7 @@ export const useSessionSidebarSections = (args: Args) => {
       left.length === right.length && left.every((session, index) => session === right[index])
     );
 
+    const allWorktreeByPath = buildWorktreeByPathIndex(availableWorktreesByProject, normalizedProjects);
     const sections = normalizedProjects.map((project) => {
       const activeSessions = getSessionsForProject(project.id);
       const archivedSessions = getArchivedSessionsForProject(project.id);
@@ -112,6 +134,7 @@ export const useSessionSidebarSections = (args: Args) => {
         : lastRepoStatus;
       const rootBranch = projectRootBranches.get(project.id) ?? null;
       const worktreeBranchesKey = worktreeBranchesKeyFor(worktreesForProject, gitBranches);
+      const foreignWorktreesKey = foreignWorktreesKeyFor(project.normalizedPath, groupingSessions, allWorktreeByPath);
       const worktreeRanksKey = worktreeRanksKeyFor(activeSessions, worktreesForProject, sessionOrderRanks);
       const cached = previousCache.get(project.id);
       if (
@@ -123,6 +146,7 @@ export const useSessionSidebarSections = (args: Args) => {
         && cached.availableWorktrees === worktreesForProject
         && cached.rootBranch === rootBranch
         && cached.worktreeBranchesKey === worktreeBranchesKey
+        && cached.foreignWorktreesKey === foreignWorktreesKey
         && cached.worktreeRanksKey === worktreeRanksKey
         && cached.isRepo === isRepo
         && cached.buildGroupedSessions === buildGroupedSessions
@@ -141,6 +165,7 @@ export const useSessionSidebarSections = (args: Args) => {
           : cached.availableWorktrees !== worktreesForProject ? 'worktrees'
           : cached.rootBranch !== rootBranch ? 'branch'
           : cached.worktreeBranchesKey !== worktreeBranchesKey ? 'worktreeBranches'
+          : cached.foreignWorktreesKey !== foreignWorktreesKey ? 'foreignWorktrees'
           : cached.worktreeRanksKey !== worktreeRanksKey ? 'worktreeRanks'
           : cached.isRepo !== isRepo ? 'repo'
           : 'builder';
@@ -162,6 +187,7 @@ export const useSessionSidebarSections = (args: Args) => {
         availableWorktrees: worktreesForProject,
         rootBranch,
         worktreeBranchesKey,
+        foreignWorktreesKey,
         worktreeRanksKey,
         isRepo,
         buildGroupedSessions,
