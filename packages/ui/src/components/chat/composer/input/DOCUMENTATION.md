@@ -100,6 +100,11 @@ preferences are inputs to these owners.
 - Text and attached comments determine which files leave with a send, with
   annotation screenshots included. Deleting a citation omits its file while
   undo can bring it back; names survive reload as unavailable chips.
+- Compatibility warnings follow the files Send would include after draft
+  restoration. Deleting the last citation lets Undo warn once again. Returning
+  to an unchanged draft on the same model stays quiet. The main composer waits
+  for the shown session to match the live selection because the model can
+  switch before the draft. Pinned chats and BTW have their own selections.
 - Mentioned documents and images convert at send or queue time because later
   queue delivery cannot read those sources. Queue capture resolves confirmed
   mentions, snippets and context against what the user saw when typing.
