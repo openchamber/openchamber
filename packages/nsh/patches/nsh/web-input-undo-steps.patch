@@ -1,0 +1,627 @@
+diff --git a/crates/nsh-platform-web/web/inline-input-browser.test.mjs b/crates/nsh-platform-web/web/inline-input-browser.test.mjs
+index 859d8f9..a65b439 100644
+--- a/crates/nsh-platform-web/web/inline-input-browser.test.mjs
++++ b/crates/nsh-platform-web/web/inline-input-browser.test.mjs
+@@ -40,7 +40,9 @@ const chip = (start, end, key, label, extra = {}) => ({
+   pointer: true, ...extra,
+ });
+ 
+-async function fixture() {
++// `historyPause`: 0 leaves Undo to the browser's own steps, which a plain
++// field's can be compared with.
++async function fixture({ historyPause = 500 } = {}) {
+   const source = await readFile(new URL('./nsh.js', import.meta.url), 'utf8');
+   const module = 'data:text/javascript;base64,' + Buffer.from(source + '\nexport { Player, KEYFRAMES };').toString('base64');
+   return `<!doctype html><style>
+@@ -59,6 +61,7 @@ async function fixture() {
+       document.body.append(el);
+       const events = [];
+       const player = Object.create(Player.prototype);
++      player.historyPause = ${historyPause};
+       player.views = new Map([[1, el]]);
+       player.view = (id) => player.views.get(id);
+       player.event = (id, name, payload) => events.push([name, payload]);
+@@ -133,7 +136,8 @@ test('inline chip editing keeps the real value through clipboard, caret movement
+   await withPage(async ({ evaluate, key, mouse, send }) => {
+     const text = () => evaluate('t.field.value');
+     const range = () => evaluate('[t.field.selectionStart, t.field.selectionEnd]');
+-    const select = (a, b = a) => evaluate(`t.field.setSelectionRange(${a}, ${b})`);
++    // As the user's own caret move, which ends the step that typing adds to.
++    const select = (a, b = a) => evaluate(`t.field._inline.group = null; t.field.setSelectionRange(${a}, ${b})`);
+     const insert = (text) => send('Input.insertText', { text });
+     const modifier = process.platform === 'darwin' ? 4 : 2;
+     const command = (name, letter, extra = 0) => key(letter, `Key${letter.toUpperCase()}`, letter.toUpperCase().charCodeAt(0), modifier | extra, [name]);
+@@ -177,15 +181,11 @@ test('inline chip editing keeps the real value through clipboard, caret movement
+     await confirm([file]);
+     assert.equal(await text(), 'hello @file end', 'typing');
+     await command('undo', 'z');
+-    assert.equal(await text(), 'hello @file end');
+-    assert.equal(await evaluate('t.field.querySelector(".nsh-input-chip") !== null'), false);
+-    await command('undo', 'z');
+-    assert.equal(await text(), '');
++    assert.equal(await text(), '', 'drawing the chip is no step of its own');
+     await command('redo', 'z', 8);
+     assert.equal(await text(), 'hello @file end', JSON.stringify(await evaluate(`({
+       platform: navigator.platform, undo: t.field._inline.undo, redo: t.field._inline.redo
+     })`)));
+-    await command('redo', 'z', 8);
+     assert.equal(await evaluate('t.field.querySelector(".nsh-input-chip")?.contentEditable'), 'false');
+ 
+     const ax = await send('Accessibility.getFullAXTree', {});
+@@ -311,7 +311,116 @@ test('menu and keyboard Undo walk the same steps after a pause in typing', { ski
+       while (document.queryCommandEnabled('undo') && out.length < 5) { document.execCommand('undo'); out.push(t.field.value); }
+       return { out, left: t.field._inline.undo.length };
+     })()`);
+-    assert.deepEqual(steps, { out: [''], left: 0 }, 'one native step, one canonical step, nothing out of the menu\'s reach');
++    assert.deepEqual(steps, { out: ['abc', ''], left: 0 }, 'a step before the pause and one after, nothing out of the menu\'s reach');
++  });
++});
++
++// The app answers each change with the ranges of its new text, from inside
++// the event, as the composer does.
++const REDECORATE = `(() => {
++  const event = t.player.event;
++  let seen = '';
++  t.player.event = (id, name, payload) => {
++    event(id, name, payload);
++    if (t.field.value === seen) return;
++    seen = t.field.value;
++    const list = [...seen.matchAll(/\\*\\*[^*\\n]+\\*\\*|\`[^\`\\n]+\`/g)]
++      .flatMap(({ 0: found, index }) => [
++        { start: index, end: index + 1, collapsed: true, atomic: false },
++        { start: index + 1, end: index + found.length, fontWeight: 700 },
++      ]);
++    t.player.op_idc(['idc', 1, list]);
++  };
++})()`;
++
++test('Undo and Redo walk the user\'s steps through text the app decorates', { skip: !chromium, timeout: 60000 }, async () => {
++  await withPage(async ({ evaluate, key, send }) => {
++    const modifier = process.platform === 'darwin' ? 4 : 2;
++    const undo = () => key('z', 'KeyZ', 90, modifier, ['undo']);
++    const redo = () => key('Z', 'KeyZ', 90, modifier | 8, ['redo']);
++    const text = () => evaluate('t.field.value');
++    const type = async (text) => {
++      for (const c of text) {
++        await send('Input.dispatchKeyEvent', { type: 'keyDown', key: c, text: c, unmodifiedText: c });
++        await send('Input.dispatchKeyEvent', { type: 'keyUp', key: c });
++      }
++    };
++    const insert = (text) => evaluate(`t.player.op_cmd(['cmd',1,'insertText',${JSON.stringify(text)}])`);
++    const paste = async (text) => { await evaluate('t.field._inline.pasting = true'); await insert(text); };
++    const compose = async (steps, text) => {
++      for (const step of steps) await send('Input.imeSetComposition', { text: step, selectionStart: step.length, selectionEnd: step.length });
++      await send('Input.insertText', { text });
++    };
++    const pause = () => sleep(700);
++    await evaluate(REDECORATE);
++    await evaluate('t.field.focus()');
++    const long = ' one `two` three `four` five `six` seven';
++    for (const [name, act, states, limit = 500] of [
++      ['typed', () => type('one `two` three'), ['', 'one `two` three']],
++      ['typed after a pause', async () => { await type('abc'); await pause(); await type(' def'); }, ['', 'abc', 'abc def']],
++      ['pasted', () => paste('one **two** three'), ['', 'one **two** three']],
++      ['typed around a paste', async () => { await type('a '); await paste('**b** c'); await pause(); await type(' d'); },
++        ['', 'a ', 'a **b** c', 'a **b** c d']],
++      ['lines', async () => { await type('**one**'); await insert('\n'); await type('two'); }, ['', '**one**', '**one**\ntwo']],
++      ['deleted', async () => { await type('**a** bc'); await pause(); await key('Backspace', 'Backspace', 8); await key('Backspace', 'Backspace', 8); },
++        ['', '**a** bc', '**a** ']],
++      ['composed', async () => { await type('**b** '); await pause(); await compose(['に', 'にほ', 'にほん'], '日本'); },
++        ['', '**b** ', '**b** 日本']],
++      ['caret moved', async () => { await type('**b** ac'); await key('ArrowLeft', 'ArrowLeft', 37); await type('b'); },
++        ['', '**b** ac', '**b** abc']],
++      ['typed past the limit', async () => { await type('abc'); await pause(); await type(long); }, ['', 'abc', `abc${long}`], 20],
++      ['deleted past the limit', async () => {
++        await type('abc'); await pause(); await paste(long); await pause();
++        for (let i = 0; i < 30; i++) await key('Backspace', 'Backspace', 8);
++      }, ['', 'abc', `abc${long}`, `abc${long.slice(0, -30)}`], 20],
++    ]) {
++      await evaluate(`t.player.op_iv(['iv',1,'-',t.field._count]); t.player.op_iv(['iv',1,'',t.field._count]); t.field._inline.historyLimit = ${limit}`);
++      await act();
++      await sleep(60);
++      assert.equal(await text(), states.at(-1), name);
++      for (let round = 0; round < 2; round++) {
++        for (const state of [...states.slice(0, -1).reverse(), '']) {
++          await undo();
++          assert.equal(await text(), state, `${name}: undo, round ${round}`);
++        }
++        for (const state of [...states.slice(1), states.at(-1)]) {
++          await redo();
++          assert.equal(await text(), state, `${name}: redo, round ${round}`);
++          assert.equal(await evaluate('t.field._inline.layout().text'), state, `${name}: what the field shows`);
++        }
++      }
++      // A new edit ends the redo and still has the whole way back.
++      await undo();
++      await type('x');
++      const typed = await text();
++      await redo();
++      assert.equal(await text(), typed, `${name}: nothing to redo after an edit`);
++      for (let i = 0; i < states.length + 1; i++) await undo();
++      assert.equal(await text(), '', `${name}: back to the start`);
++    }
++  });
++});
++
++test('Undo gives back the caret the user had when the app replaced the word before it', { skip: !chromium }, async () => {
++  await withPage(async ({ evaluate, key, send }) => {
++    const modifier = process.platform === 'darwin' ? 4 : 2;
++    const state = () => evaluate('[t.field.value, t.field.selectionStart, t.field.selectionEnd]');
++    await evaluate('t.field.focus()');
++    await send('Input.insertText', { text: 'see @fi' });
++    await sleep(600);
++    await evaluate(`t.field.setSelectionRange(4, 7); t.player.op_cmd(['cmd',1,'insertText','@file '])`);
++    assert.deepEqual(await state(), ['see @file ', 10, 10]);
++    await key('z', 'KeyZ', 90, modifier, ['undo']);
++    assert.deepEqual(await state(), ['see @fi', 7, 7]);
++    await key('Z', 'KeyZ', 90, modifier | 8, ['redo']);
++    assert.deepEqual(await state(), ['see @file ', 10, 10]);
++    await evaluate(`t.field.setSelectionRange(4, 10)`);
++    await sleep(600);
++    await send('Input.insertText', { text: 'it' });
++    await key('z', 'KeyZ', 90, modifier, ['undo']);
++    assert.deepEqual(await state(), ['see @file ', 4, 10], 'a selection of the user');
++    await key('Z', 'KeyZ', 90, modifier | 8, ['redo']);
++    assert.deepEqual(await state(), ['see it', 4, 6]);
+   });
+ });
+ 
+@@ -769,10 +878,11 @@ const refocus = `(() => {
+   other.remove();
+ })()`;
+ 
+-const state = (tab) => tab.evaluate('({ text: t.field.value, selection: [t.field.selectionStart, t.field.selectionEnd] })');
++// The editor reads a user's Undo once the browser has left its command, in the next task.
++const state = (tab) => tab.evaluate('new Promise((done) => setTimeout(() => done({ text: t.field.value, selection: [t.field.selectionStart, t.field.selectionEnd] }), 0))');
+ 
+ test('a caret that leaves and comes back ends the typing step, as in a textarea', { skip: !chromium, timeout: 30000 }, async () => {
+-  await withTabs({ editor: await fixture(), control: TEXTAREA }, async (tabs) => {
++  await withTabs({ editor: await fixture({ historyPause: 0 }), control: TEXTAREA }, async (tabs) => {
+     const a = ACTIONS(process.platform === 'darwin');
+     const steps = [];
+     for (const tab of [tabs.editor, tabs.control]) {
+@@ -928,14 +1038,14 @@ async function sweep(tabs, act, { reset, strict = false } = {}) {
+ // splits a contenteditable's typing at its own text and <br> nodes where a
+ // textarea goes on. They are listed, not failed; text is never lost.
+ test('Chromium: random editing, clipboard and history against a textarea', { skip: !chromium, timeout: 600000 }, async () => {
+-  await withTabs({ editor: await fixture(), control: TEXTAREA }, async (tabs) => {
++  await withTabs({ editor: await fixture({ historyPause: 0 }), control: TEXTAREA }, async (tabs) => {
+     const splits = await sweep(tabs, act);
+     console.log(`Chromium undo/redo steps split differently from the textarea: ${splits.length}`, JSON.stringify(splits));
+   });
+ });
+ 
+ test('Chromium: native Undo and Redo retain text beyond the snapshot limit', { skip: !chromium, timeout: 30000 }, async () => {
+-  await withTabs({ editor: await fixture(), control: TEXTAREA }, async ({ editor, control }) => {
++  await withTabs({ editor: await fixture({ historyPause: 0 }), control: TEXTAREA }, async ({ editor, control }) => {
+     for (const [edits, limit] of [[505, 500], [65, 20], [83, 20], [97, 20]]) {
+       const results = [];
+       for (const [name, tab] of Object.entries({ editor, control })) {
+@@ -981,7 +1091,7 @@ test('Chromium: native Undo and Redo retain text beyond the snapshot limit', { s
+ });
+ 
+ test('Chromium: Undo/Redo around an empty final line matches native contenteditable', { skip: !chromium }, async () => {
+-  await withTabs({ editor: await fixture(), control: CONTENTEDITABLE }, async (tabs) => {
++  await withTabs({ editor: await fixture({ historyPause: 0 }), control: CONTENTEDITABLE }, async (tabs) => {
+     const a = ACTIONS(process.platform === 'darwin');
+     const history = [];
+     for (const tab of [tabs.editor, tabs.control]) {
+@@ -1020,7 +1130,7 @@ test('WebKit: random editing, clipboard and history against a native contentedit
+   try {
+     const context = await browser.newContext();
+     const pages = { editor: await context.newPage(), control: await context.newPage() };
+-    const html = { editor: await fixture(), control: CONTENTEDITABLE };
++    const html = { editor: await fixture({ historyPause: 0 }), control: CONTENTEDITABLE };
+     const tabs = Object.fromEntries(Object.entries(pages).map(([name, page]) => [name, { page, evaluate: (expression) => page.evaluate(expression) }]));
+     const reset = async (seed) => {
+       for (const [name, page] of Object.entries(pages)) {
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+index 426dd97..334c338 100644
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -1518,6 +1518,9 @@ class InlineInput {
+     this.undo = [];
+     this.redo = [];
+     this.historyLimit = 500;
++    // Edits that touch and follow within this many milliseconds are one step
++    // of the user's Undo. With 0 it takes the browser's own steps.
++    this.historyPause = player.historyPause ?? 500;
+     this.paint();
+   }
+ 
+@@ -1616,6 +1619,16 @@ class InlineInput {
+     }
+   }
+ 
++  /** The app often selects what it replaces next. Undo gives back the
++   * selection the user had, not that one. */
++  selectForApp(start, end) {
++    if (!this.userSelection) {
++      this.userSelection = this.selected();
++      setTimeout(() => { this.userSelection = null; }, 0);
++    }
++    this.select(start, end);
++  }
++
+   snapSelection() {
+     const [anchor, focus] = this.selected();
+     let next;
+@@ -1790,7 +1803,8 @@ class InlineInput {
+         if (widgets[i]) this.widgets.set(widgets[i], this.widgets.get(node));
+       });
+     } else if (native) {
+-      if (!this.paintNative(children)) return false;
++      // A native edit here would drop what the user can still redo.
++      if (this.redo.length || !this.paintNative(children)) return false;
+       this.select(...this.selection);
+     } else if (!this.field.isConnected) {
+       this.field.replaceChildren(...children);
+@@ -1834,7 +1848,7 @@ class InlineInput {
+   }
+ 
+   decorations(list) {
+-    if (this.field._composing || this.compositionPaintPending) {
++    if (this.field._composing || this.paintHeld) {
+       this.pending = list;
+       return;
+     }
+@@ -1862,6 +1876,22 @@ class InlineInput {
+       return;
+     }
+     this.decorationDeferred = !this.paint(true);
++    if (this.decorationDeferred && this.redo.length) this.highlightDecorations();
++  }
++
++  /** Paints what arrived meanwhile once the browser has left its command. */
++  paintSoon() {
++    if (this.paintHeld) return;
++    this.paintHeld = true;
++    setTimeout(() => {
++      this.paintHeld = false;
++      if (this.view._field !== this.field || this.field._composing) return;
++      const pending = this.pending;
++      this.pending = null;
++      if (pending) this.decorations(pending);
++      else if (this.decorationDeferred && !this.redo.length
++          && this.field.ownerDocument.activeElement === this.field) this.flushDecorations();
++    }, 0);
+   }
+ 
+   clearDecorationHighlights() {
+@@ -1904,7 +1934,18 @@ class InlineInput {
+     return { text: this.text, list: this.list, selection, lineEndValue: this.lineEndValue };
+   }
+ 
+-  record(before) {
++  /** `joinable`: typing and deleting, which one Undo takes back together
++   * while the edits touch and follow within half a second. Line breaks and
++   * pastes start a step of their own. */
++  record(before, joinable = true, time = Date.now()) {
++    const [start, removed, added] = inlineInputChange(before.text, this.text, before.selection);
++    const group = this.group;
++    before.joins = joinable && !!group && time - group.time < this.historyPause
++      && start <= group.to && start + removed >= group.from;
++    this.group = before.joins
++      ? { from: Math.min(group.from, start), to: Math.max(group.to, start + removed) - removed + added, time: Date.now() }
++      : { from: start, to: start + added, time: Date.now() };
++    if (this.decorationDeferred) this.paintSoon();
+     // Keep each edit so native history can restore the text, decorations
+     // and selection at either end of a browser-grouped transaction.
+     this.remember(this.undo, before);
+@@ -1916,30 +1957,30 @@ class InlineInput {
+     stack.push(state);
+     // Pruning drops decoration snapshots only. Native Undo still owns the
+     // editing transaction and can restore its text through the DOM.
+-    if (stack.length > this.historyLimit) stack.shift();
++    if (stack.length <= this.historyLimit) return;
++    // States inside a group go first. Its two ends stay, so that one Undo or
++    // Redo still knows where to stop.
++    const within = stack.findIndex((state, i) => i > 0 && state.joins && (stack === this.undo || stack[i - 1].joins));
++    stack.splice(Math.max(within, 0), 1);
+   }
+ 
+   historyInput(redo) {
+     if (!this.historyPending) {
+-      this.historyPending = { redo };
+       // WebKit can emit several history inputs for one command. Read its
+-      // final DOM once. Chromium's menu command emits input directly.
+-      if (this.historyBeforeInput) queueMicrotask(() => this.finishHistory());
++      // final DOM once. A script's command emits input directly and moves
++      // by the browser's own steps.
++      const user = this.historyBeforeInput;
++      this.historyPending = { redo, user };
++      // The browser is still inside its command here, where another edit
++      // would join its history without ending the redo.
++      if (user) setTimeout(() => this.finishHistory(true), 0);
+       else this.finishHistory();
+     }
+   }
+ 
+-  finishHistory() {
+-    const pending = this.historyPending;
+-    if (!pending) return;
+-    this.historyPending = null;
+-    this.historyBeforeInput = false;
+-    this.before = null;
+-    if (this.view._field !== this.field) return;
++  /** The text after a history step; `from` is the stack it came from. */
++  historyText(from) {
+     this.mapping = null;
+-    const { redo } = pending;
+-    const from = redo ? this.redo : this.undo;
+-    const to = redo ? this.undo : this.redo;
+     const tail = this.field.lastChild;
+     const raw = this.layout().text;
+     // WebKit may recreate the native filler text node on Redo. Recognize
+@@ -1949,12 +1990,96 @@ class InlineInput {
+       this.lineEndText.add(tail);
+       this.mapping = null;
+     }
+-    const { text, leaves } = this.layout();
+-    const reached = from.findLastIndex((state) => state.text === text);
+-    if (text !== this.text) {
+-      this.remember(to, this.snapshot(this.selection));
+-      if (reached >= 0) from.length = reached;
++    return this.layout().text;
++  }
++
++  /** The browser has made one step of its own: a letter, or only a repaint
++   * of the chips. Goes on to the end of the user's step, and returns how
++   * many edits `from` keeps, or -1 when that is not known. */
++  settleHistory(redo, from) {
++    const doc = this.field.ownerDocument;
++    if (doc.activeElement !== this.field) return -1;
++    const step = (command) => doc.queryCommandEnabled(command) && this.nativeEdit(command);
++    const command = redo ? "redo" : "undo";
++    let goal = from.length - 1;
++    while (goal > 0 && from[redo ? goal - 1 : goal].joins) goal--;
++    const more = () => seen === this.text || (this.historyPause > 0 && left > goal);
++    let left = from.length;
++    let seen = this.text;
++    let steps = 0;
++    let matched = 0;
++    const read = () => {
++      const text = this.historyText(from);
++      // A repaint leaves the text, which an older state may also have.
++      if (text === seen) return;
++      seen = text;
++      const reached = from.slice(0, left).findLastIndex((state) => state.text === text);
++      if (reached < 0) return;
++      left = reached;
++      matched = steps;
++    };
++    read();
++    // Text replaced by the same text is a step as well.
++    if (goal >= 0 && goal === from.length - 1 && seen === this.text && from[goal].text === seen) return goal;
++    const limit = (from.length - goal) * 4 + 8;
++    while (from.length && more() && steps < limit && step(command)) {
++      steps++;
++      read();
++    }
++    if (this.historyPause > 0 && from.length) {
++      // Go back to the last recorded state. With none, that keeps the
++      // browser's single step.
++      while (steps > matched) {
++        steps--;
++        step(redo ? "undo" : "redo");
++      }
++      seen = this.historyText(from);
++      if (left === from.length) return -1;
++    }
++    if (redo) {
++      // The repaint that followed the edit belongs to it.
++      const selection = this.selected();
++      for (let i = 0; i < 8 && step("redo"); i++) {
++        if (this.historyText(from) === seen) continue;
++        step("undo");
++        break;
++      }
++      this.mapping = null;
++      this.select(...selection);
+     }
++    return left < from.length ? left : -1;
++  }
++
++  finishHistory(own = false) {
++    const pending = this.historyPending;
++    if (!pending) return;
++    this.historyPending = null;
++    this.historyBeforeInput = false;
++    this.before = null;
++    if (this.view._field !== this.field) return;
++    if (!own) this.paintSoon();
++    const { redo, user } = pending;
++    const from = redo ? this.redo : this.undo;
++    const to = redo ? this.undo : this.redo;
++    const settled = user ? this.settleHistory(redo, from) : -1;
++    const text = this.historyText(from);
++    const { leaves } = this.layout();
++    const length = this.text.length;
++    let start;
++    if (text !== this.text || settled >= 0) {
++      const reached = settled >= 0 ? settled : from.findLastIndex((state) => state.text === text);
++      let current = this.snapshot(this.selection);
++      if (reached < 0) this.remember(to, { ...current, joins: false });
++      // An edit takes its place in the group along to the other stack.
++      while (reached >= 0 && from.length > reached) {
++        const edit = from.pop();
++        const own = edit.start ?? edit.selection;
++        start = redo ? start ?? own : own;
++        this.remember(to, { ...current, joins: edit.joins, start: own });
++        current = edit;
++      }
++    }
++    this.group = null;
+     this.text = text;
+     this.list = leaves.flatMap(({ widget, child, start, end }) => {
+       if (!widget) return [];
+@@ -1962,15 +2087,41 @@ class InlineInput {
+       return [{ ...widget.d, start, end }];
+     });
+     this.mapping = null;
++    // Undo gives the selection back as it was before the step. Redo leaves
++    // selected what took the place of a selection, as CodeMirror does.
++    if (start && user && this.historyPause > 0) {
++      const [a, b] = [...start].sort((x, y) => x - y);
++      if (!redo) this.select(...start);
++      else if (a !== b) this.select(a, Math.max(a, b + text.length - length));
++    }
+     this.selection = this.selected();
+     this.updateSelectedChips();
+     this.changed();
+   }
+ 
++  /** The browser adds typing to its last step however long the pause was.
++   * Replaying that step closes it. */
++  endTyping() {
++    if (!this.historyPause || !this.undo.length || this.redo.length
++      || (this.group && Date.now() - this.group.time < this.historyPause)) return;
++    const selection = this.selected();
++    if (this.nativeEdit("undo")) this.nativeEdit("redo");
++    this.mapping = null;
++    for (const { child, widget } of this.layout().leaves) if (widget) child.contentEditable = "false";
++    this.select(...selection);
++  }
++
+   nativeEdit(command, text) {
+     this.transaction = true;
++    this.heard = false;
+     try {
+-      return this.field.ownerDocument.execCommand(command, false, text);
++      const done = this.field.ownerDocument.execCommand(command, false, text);
++      // Inside a beforeinput event Chromium reports the step only later.
++      if (done && !this.heard && (command === "undo" || command === "redo")) {
++        this.unheard ??= (setTimeout(() => { this.unheard = null; }, 0), []);
++        this.unheard.push(command === "undo" ? "historyUndo" : "historyRedo");
++      }
++      return done;
+     } finally {
+       this.transaction = false;
+     }
+@@ -2011,11 +2162,14 @@ class InlineInput {
+   }
+ 
+   replace(from, to, insert, type) {
++    this.finishHistory();
+     this.before = null;
+     [from, to] = this.expand(from, to);
+     const kept = this.text.slice(0, from) + this.text.slice(to);
+     if (this.field._maxLength != null) insert = clipChars(insert, this.field._maxLength - charLength(kept));
+     const before = this.snapshot();
++    before.start = type === "command" && this.userSelection || before.selection;
++    this.userSelection = null;
+     const value = this.text.slice(0, from) + insert + this.text.slice(to);
+     if (before.text !== value) {
+       if (this.field.ownerDocument.activeElement !== this.field) return;
+@@ -2045,7 +2199,8 @@ class InlineInput {
+     this.selection = [from + insert.length, from + insert.length];
+     if (before.text !== this.text) {
+       this.moveRanges(from, to, insert.length);
+-      this.record(before);
++      this.record(before, insert !== "\n" && type !== "paste" && !(type === "command" && this.pasting));
++      this.pasting = false;
+     }
+     this.paint();
+     const [a, b] = this.selected();
+@@ -2076,6 +2231,7 @@ class InlineInput {
+     }
+     this.finishHistory();
+     this.historyBeforeInput = false;
++    if (type.startsWith("insert")) this.endTyping();
+     this.before = this.snapshot();
+     this.lineBreak = type === "insertParagraph" || type === "insertLineBreak";
+     if (!e.cancelable) return;
+@@ -2116,7 +2272,12 @@ class InlineInput {
+ 
+   input(e) {
+     this.mapping = null;
++    this.heard = true;
+     if (this.transaction || this.view._field !== this.field) return;
++    if (this.unheard?.[0] === e.inputType) {
++      this.unheard.shift();
++      return;
++    }
+     if (e.inputType === "historyUndo" || e.inputType === "historyRedo") {
+       this.historyInput(e.inputType === "historyRedo");
+       return;
+@@ -2127,14 +2288,16 @@ class InlineInput {
+       const [from, to] = [...before.selection].sort((a, b) => a - b);
+       this.preserveLineEndText(before.text.slice(0, from) + "\n" + before.text.slice(to));
+     }
++    const joinable = !this.lineBreak && !/^insert(Paragraph|LineBreak|From)/.test(e.inputType ?? "");
+     this.lineBreak = false;
++    this.pasting = false;
+     const value = this.layout().text;
+     this.selection = this.selected();
+     if (value !== this.text) {
+       const [start, removed, added] = inlineInputChange(this.text, value, before.selection);
+       this.moveRanges(start, start + removed, added);
+       this.text = value;
+-      if (!this.field._composing) this.record(before);
++      if (!this.field._composing) this.record(before, joinable);
+     } else if (!this.field._composing && e.inputType && before.selection[0] !== before.selection[1]) {
+       // A selection replaced by the same text is still an edit to the
+       // browser: an undo step, and the end of its redo.
+@@ -2147,25 +2310,21 @@ class InlineInput {
+   composition(start) {
+     this.before = null;
+     if (start) {
++      this.finishHistory();
++      this.endTyping();
+       this.compositionStart = this.snapshot();
++      this.compositionTime = Date.now();
+     } else {
+       const before = this.compositionStart;
+       this.compositionStart = null;
+-      if (before && before.text !== this.text) this.record(before);
++      if (before && before.text !== this.text) this.record(before, true, this.compositionTime);
+       if (!this.pending) {
+         this.refreshHover();
+         return;
+       }
+-      this.compositionPaintPending = true;
+       // Wait until the browser has finished recording the committed IME
+       // replacement before creating the native chip conversion.
+-      setTimeout(() => {
+-        this.compositionPaintPending = false;
+-        if (this.view._field !== this.field || this.field._composing) return;
+-        const pending = this.pending;
+-        this.pending = null;
+-        if (pending) this.decorations(pending);
+-      }, 0);
++      this.paintSoon();
+     }
+   }
+ 
+@@ -7921,7 +8080,7 @@ class Player {
+           selectionStart: { get: () => Math.min(...editor.selected()) },
+           selectionEnd: { get: () => Math.max(...editor.selected()) },
+         });
+-        field.setSelectionRange = (start, end) => editor.select(start, end);
++        field.setSelectionRange = (start, end) => editor.selectForApp(start, end);
+         editor.text = value;
+         if (reset?.decorations) {
+           editor.list = reset.decorations;
+@@ -8149,6 +8308,13 @@ class Player {
+   }
+ 
+   wireInlineInput(el, field, editor) {
++    field.addEventListener("keydown", (e) => {
++      // A held Ctrl+Z may come before the last one was read.
++      editor.finishHistory();
++      // Moving the caret ends the step that typing adds to.
++      if (/^(Arrow|Home$|End$|Page)/.test(e.key) || ((e.ctrlKey || e.metaKey) && e.code === "KeyA")) editor.group = null;
++    });
++    field.addEventListener("pointerdown", () => { editor.group = null; });
+     for (const type of ["copy", "cut"]) {
+       field.addEventListener(type, (e) => {
+         if (!e.clipboardData) return;
+@@ -8312,6 +8478,8 @@ class Player {
+       const [start, end] = [...editor.selected()].sort((a, b) => a - b);
+       editor.replace(start, end, e.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n"), "paste");
+     }
++    // The app inserts what it takes of a reported paste (`insertText`).
++    if (editor && el._config?.pasteInserts === false) editor.pasting = true;
+     if (!el._events.has("onPaste")) return;
+     const data = e.clipboardData;
+     const text = data?.getData("text/plain") ?? "";

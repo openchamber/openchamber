@@ -1316,6 +1316,10 @@
       "executable": false,
       "sha256": "1da2745507b980c83a8efd89cb5dd15b0bb8fe7fcb3262339c0540ae4d13bf6d"
     },
+    "loop/scenarios/undo.mjs": {
+      "executable": false,
+      "sha256": "b510c7505960d9dc9fa1d6c74dc3733b73da1c15b75c06a94d55714d8c0b6fe6"
+    },
     "loop/second.py": {
       "executable": false,
       "sha256": "9e6ea238dc4892d365039a39a4a011efdf839f55ef0380109f3e40d0e18dfbb2"
