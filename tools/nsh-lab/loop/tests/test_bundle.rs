@@ -4,7 +4,7 @@
 //!
 //! One JSON line on stdin per entry: {"id", "entry", "kind": "app" | "test_file", "out"}. One line on stdout per
 //! finished entry: {"id", "reply", "watch", "ms"}, where `reply` is the runner's own `Reply` and `watch` lists the
-//! files the bundle was made from. DESCRIPTION is `.nsh/rust-describe/description.json` of the app.
+//! files the bundle was made from. DESCRIPTION is `.nsh/rust/description.json` of the app.
 
 use std::{
     io::{BufRead, Write},

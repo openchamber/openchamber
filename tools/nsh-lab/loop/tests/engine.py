@@ -124,7 +124,9 @@ async def build(event, file, work, dependencies):
         dependencies.add(config)
         entry /= json.loads(config.read_text()).get("entry", "App.tsx") if config.exists() else "App.tsx"
     command = {**event, "entry": str(entry), "id": 1, "out": str(work / event["kind"])}
-    child = await spawn(COMPILER, ".nsh/rust-describe/description.json",
+    # `nsh test` writes this one together with the host. `.nsh/rust-describe` belongs to `nsh check` and `nsh package`
+    # and may describe other Rust than the host has.
+    child = await spawn(COMPILER, ".nsh/rust/description.json",
                         env={**os.environ, "RAYON_NUM_THREADS": "2", "TOKIO_WORKER_THREADS": "2"})
     try:
         output, error = await child.communicate(json.dumps(command).encode() + b"\n")

@@ -339,15 +339,70 @@ def prepare(place):
 
 
 @contextlib.contextmanager
-def compiling(place):
-    """Each overlay has independent Cargo locks and shares the tip's compiled dependencies."""
-    if place.read().get("rust", tip_rust(place)) == rust_of(place):
+def compiling(place, *made):
+    """Whether something has to be compiled first. Without `made` that is the page: it knows the Rust it was compiled from.
+    Each overlay has independent Cargo locks and shares the tip's compiled dependencies."""
+    if made:
+        stale = needs_cargo(place, *made)
+    else:
+        stale = place.read().get("rust", tip_rust(place)) != rust_of(place)
+    if not stale:
         yield False
         return
-    print("Rust or engine patches changed, so this compiles what changed first", flush=True)
-    if build.free_memory() < 7 or shutil.disk_usage(ROOT).free < 46 * 2**30:
-        sys.exit("Too little room for a native edit. Close unused loop places first.")
+    print("Rust or engine patches differ from the tip here, or did before, so Cargo first brings up to date what it made", flush=True)
+    room()
     yield True
+
+
+def room():
+    if build.free_memory() < 7 or shutil.disk_usage(ROOT).free < 46 * 2**30:
+        sys.exit("Too little room to compile Rust. Close loop places you do not need. If you took a Rust edit back in this copy, "
+                 "loop close here helps too: the next command then uses the tip's build and compiles nothing.")
+
+
+# What Cargo leaves in a place, from its `files`.
+TEST_HOST = "target/debug/nsh-app-openchamber-native-test", "repo/packages/nsh/.nsh/rust/description.json"
+DECLARATIONS = "repo/packages/nsh/.nsh/types/openchamber-native.d.ts",
+# What the page's bundler takes our Rust to export. `nsh check` and `nsh package` write it, the tests have their own.
+DESCRIPTION = "repo/packages/nsh/.nsh/rust-describe/description.json"
+
+
+def needs_cargo(place, *made):
+    """What the tip made fits the tip's Rust. Once a place has its own, only Cargo can tell which Rust that came from: the
+    author may have taken the edit back since. Cargo goes by a file's time, and `take` gives each file it brings a new one.
+    A file changed inside `loop sh` that keeps an old time (cp -p, tar x) escapes it."""
+    return rust_of(place) != tip_rust(place) or any(os.path.lexists(place.folder / "files" / path) for path in made)
+
+
+def check(place):
+    """Writes the declarations and the description of the Rust exports. NSH would then check the TypeScript itself and keep
+    nothing for the next time, so its compiler is a program that does nothing."""
+    place.quiet("check", "NSH_TSC=/usr/bin/true ./scripts/nsh check", NSH)
+    remember_description(place)
+
+
+def description(place):
+    """Which Rust the place has, and since when a description of its own, if any."""
+    own = place.folder / "files" / DESCRIPTION
+    return [rust_of(place), own.stat().st_mtime_ns if own.exists() else None]
+
+
+def remember_description(place):
+    place.save(described=description(place))
+
+
+def fit_description(place):
+    """`loop types` may have described Rust that the author took back since."""
+    if description(place) in (place.read().get("described"), [tip_rust(place), None]):
+        return
+    print("The exports of our Rust were described for another version, so that is done again first", flush=True)
+    room()
+    check(place)
+
+
+def old_page(place):
+    if place.read().get("rust", tip_rust(place)) != rust_of(place):
+        print("The page still has the old Rust until `loop show`", flush=True)
 
 
 def tip_rust(place):
@@ -369,6 +424,7 @@ def show(place, pages=True, proof=False):
             (stage / APP).rename(place.folder / "site")
             (place.folder / "template.html").unlink(missing_ok=True)
             place.save(rust=rust_of(place))
+            remember_description(place)
             build.write(place.folder / "site/swarm-build.json", json.dumps({"version": str(time.time_ns())}))
             place.save(shown=place.read()["tree"], fast=False)
             if pages:
@@ -391,6 +447,7 @@ def show(place, pages=True, proof=False):
     changes = json.loads((place.folder / "changes.json").read_text())
     fast = not proof and literals.preview(TIPS / place.read()["tip"] / "template", place.folder / "files/repo/packages/nsh", output, changes)
     if not fast:
+        fit_description(place)
         with build.take_place("bundle", time.time(), lambda: 6, 8):
             place.quiet("bundle", f"{TOOLS}/live_bundle {NSH}/bundle.tsx {NSH}/.nsh/rust-describe/description.json {output}", NSH)
     seconds = time.monotonic() - start
@@ -525,10 +582,10 @@ def test(place, files):
     if not files:
         files = ["--affected"]
     failed = 0
-    with compiling(place) as compiled:
-        nsh = [file for file in files if not file.startswith("packages/ui/")]
+    nsh = [file for file in files if not file.startswith("packages/ui/")]
+    with compiling(place, *TEST_HOST) if nsh else contextlib.nullcontext(False) as compiled:
         if nsh and place.run("test -f tools/nsh-lab/loop/tests/run.py") == 0:
-            failed = runner(place, nsh, place.read()["tip"], rust_of(place) != tip_rust(place))
+            failed = runner(place, nsh, place.read()["tip"], compiled)
             files = [file for file in files if file not in nsh]
         for file in files:
             started = time.time()
@@ -541,17 +598,16 @@ def test(place, files):
                 code = place.run(f"timeout -k 5 1500 ./scripts/nsh test {name} 2>&1 | grep -vE '^warn |^check-imports|is not in shared-modules|reaches |^ +at .*bundle.js' > /tmp/nsh-test.$$; code=${{PIPESTATUS[0]}}; head -c 12000 /tmp/nsh-test.$$; grep '^✗' /tmp/nsh-test.$$; rm /tmp/nsh-test.$$; exit $code", NSH)
             print(f"{'FAILED' if code else 'ok'} {file} {time.time() - started:.1f}s", flush=True)
             failed |= bool(code)
-        if compiled and not failed:
-            print("The page still has the old Rust until `loop show`", flush=True)
+        if not failed:
+            old_page(place)
     return int(failed)
 
 
 def types(place):
     started = time.time()
-    with compiling(place) as changed:
+    with compiling(place, *DECLARATIONS) as changed:
         if changed:
-            # This writes the Rust declarations. NSH would then check the TypeScript itself and keep nothing for the next time; that is done below.
-            place.quiet("check", "NSH_TSC=/usr/bin/true ./scripts/nsh check", NSH)
+            check(place)
         # The app reads packages/ui through its declarations. Both compilers keep their results, so a small edit takes seconds.
         code = place.run("node_modules/.bin/tsc -b packages/ui/tsconfig.build.json && node_modules/.bin/tsc -p packages/nsh/tools/web-api/tsconfig.json"
                          " && cd packages/nsh && ../../node_modules/.bin/tsc --noEmit --incremental --tsBuildInfoFile .nsh/loop.tsbuildinfo -p tsconfig.json")
