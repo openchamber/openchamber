@@ -2439,6 +2439,7 @@ export const settingsDict = {
   'settings.voice.page.field.apiKeyHintUsingConfig': '설정의 키를 사용 중',
   'settings.voice.page.field.apiKeyHintRequired': 'OpenAI TTS에는 API key가 필요합니다',
   'settings.voice.page.enterpriseMode': '엔터프라이즈 모드에서는 읽어주기가 이 컴퓨터 안에서만 동작합니다. 로컬 음성이나 여기서 실행 중인 사용자 지정 서버를 사용하세요.',
+  'settings.voice.page.openaiShutdown': 'OpenAI는 2027년 1월 6일에 이 선택지에서 쓰는 음성 모델을 종료합니다. 로컬과 브라우저는 이 모델을 사용하지 않으며, OpenCode와 사용자 정의에서는 모델을 직접 선택합니다.',
   'settings.voice.page.field.apiKeyHintProvide': 'OpenAI 키를 제공하세요',
   'settings.voice.page.field.apiKeySavedPlaceholder': '서버에 저장됨',
   'settings.voice.page.field.apiKeyRemove': '저장된 키 삭제',

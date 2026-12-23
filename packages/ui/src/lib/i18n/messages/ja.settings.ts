@@ -2472,6 +2472,7 @@ export const settingsDict = {
   'settings.voice.page.field.apiKeyHintUsingConfig': '設定のキーを使用',
   'settings.voice.page.field.apiKeyHintRequired': 'OpenAI TTS には API キーが必要です',
   'settings.voice.page.enterpriseMode': 'エンタープライズモードでは、読み上げはこのマシン上で行われます。ローカルの音声か、ここで動かしているカスタムサーバーを使ってください。',
+  'settings.voice.page.openaiShutdown': 'OpenAI は2027年1月6日に、この選択肢で使う音声モデルを終了します。ローカルとブラウザはこのモデルを使いません。OpenCode とカスタムでは、モデルを自分で選びます。',
   'settings.voice.page.field.apiKeyHintProvide': 'OpenAI キーを入力',
   'settings.voice.page.field.apiKeySavedPlaceholder': 'サーバーに保存済み',
   'settings.voice.page.field.apiKeyRemove': '保存済みのキーを削除',

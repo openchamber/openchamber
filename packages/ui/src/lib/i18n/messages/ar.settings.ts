@@ -2460,6 +2460,7 @@ export const settingsDict = {
   'settings.voice.page.field.apiKeyHintUsingConfig': 'يُستخدم المفتاح من الإعدادات',
   'settings.voice.page.field.apiKeyHintRequired': 'يتطلب OpenAI TTS مفتاح API',
   'settings.voice.page.enterpriseMode': 'في وضع المؤسسات، تبقى القراءة الصوتية على هذا الجهاز: استخدم صوتًا محليًا، أو خادمًا مخصصًا يعمل هنا.',
+  'settings.voice.page.openaiShutdown': 'توقف OpenAI في 6 يناير 2027 نموذج النطق الذي يعتمد عليه هذا الخيار. لا يستخدم «محلي» و«المتصفح» هذا النموذج، وفي OpenCode و«مخصص» أنت من يختار النموذج.',
   'settings.voice.page.field.apiKeyHintProvide': 'أدخل مفتاح OpenAI الخاص بك',
   'settings.voice.page.field.apiKeySavedPlaceholder': 'محفوظ على الخادم',
   'settings.voice.page.field.apiKeyRemove': 'إزالة المفتاح المحفوظ',

@@ -2405,6 +2405,7 @@ export const settingsDict = {
   'settings.voice.page.field.apiKeyHintUsingConfig': 'Verwendeter Schlüssel aus Konfiguration',
   'settings.voice.page.field.apiKeyHintRequired': 'OpenAI TTS benötigt einen API-Schlüssel',
   'settings.voice.page.enterpriseMode': 'Im Enterprise-Modus bleibt das Vorlesen auf diesem Rechner: Nutzen Sie eine lokale Stimme oder einen eigenen Server, der hier läuft.',
+  'settings.voice.page.openaiShutdown': 'OpenAI schaltet das Sprachmodell hinter dieser Auswahl am 6. Januar 2027 ab. Lokal und Browser verwenden dieses Modell nicht, und bei OpenCode und Benutzerdefiniert wählen Sie das Modell selbst.',
   'settings.voice.page.field.apiKeyHintProvide': 'Geben Sie Ihren OpenAI-Schlüssel ein',
   'settings.voice.page.field.apiKeySavedPlaceholder': 'Auf dem Server gespeichert',
   'settings.voice.page.field.apiKeyRemove': 'Gespeicherten Schlüssel entfernen',

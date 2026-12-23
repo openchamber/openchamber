@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import React, { act } from 'react';
 import type { Root } from 'react-dom/client';
 
+import { toast } from '@/components/ui';
 import { I18nProvider } from '@/lib/i18n';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { setTranscriptionPrompt } from '@/stores/useTranscriptionPromptStore';
@@ -128,6 +129,66 @@ describe('VoiceSettings endpoint paths', () => {
     await act(async () => download?.click());
     expect(downloads).toEqual([JSON.stringify({ acceptedLicense: 'OpenRAIL-M-2022-08-18' })]);
   });
+
+  test('says when the speech model of the OpenAI choice shuts down, and only for that choice', async () => {
+    useVoiceTab.getState().setTab('speech');
+    useConfigStore.setState({ voiceProvider: 'openai', showMessageTTSButtons: true });
+    await act(async () => root.render(<I18nProvider><VoiceSettings /></I18nProvider>));
+    const noted = () => host.textContent?.includes('on January 6, 2027') === true;
+    expect(noted()).toBe(true);
+
+    for (const voiceProvider of ['browser', 'local', 'openai-compatible', 'opencode'] as const) {
+      await act(async () => { useConfigStore.setState({ voiceProvider }); });
+      expect(noted()).toBe(false);
+    }
+  });
+
+  for (const voiceProvider of ['openai', 'openai-compatible'] as const) {
+    const openPreview = async (speech: (signal: AbortSignal) => Promise<Response>) => {
+      const signals: AbortSignal[] = [];
+      globalThis.fetch = async (input, init) => {
+        const url = input instanceof Request ? input.url : String(input);
+        if (!url.includes('/api/tts/speak')) return Response.json({ available: true, voices: [] });
+        const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+        if (!signal) throw new Error('Missing abort signal');
+        signals.push(signal);
+        return speech(signal);
+      };
+      useVoiceTab.getState().setTab('speech');
+      useConfigStore.setState({ voiceProvider, openaiCompatibleUrl: 'http://localhost:8880/v1', showMessageTTSButtons: true });
+      await act(async () => root.render(<I18nProvider><VoiceSettings /></I18nProvider>));
+      const click = () => act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Preview"]')?.click(); });
+      return { signals, click };
+    };
+
+    test(`shows the server's text once when a preview of the ${voiceProvider} choice is refused`, async () => {
+      const refusal = 'Failed to generate speech: the model has been shut down';
+      const toastError = spyOn(toast, 'error').mockImplementation(() => '');
+      try {
+        const { signals, click } = await openPreview(async () => Response.json({ error: refusal }, { status: 500 }));
+        await click();
+        expect(signals).toHaveLength(1);
+        expect(toastError.mock.calls.map((call) => call[1]?.description)).toEqual([refusal]);
+      } finally {
+        toastError.mockRestore();
+      }
+    });
+
+    test(`shows nothing when a preview of the ${voiceProvider} choice is stopped before the answer`, async () => {
+      const toastError = spyOn(toast, 'error').mockImplementation(() => '');
+      try {
+        const { signals, click } = await openPreview((signal) => new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(new DOMException('Cancelled', 'AbortError')), { once: true });
+        }));
+        await click();
+        await click();
+        expect(signals.map((signal) => signal.aborted)).toEqual([true]);
+        expect(toastError).not.toHaveBeenCalled();
+      } finally {
+        toastError.mockRestore();
+      }
+    });
+  }
 
   test('plays a Local preview when synthesis finishes after the tap expires', async () => {
     const wav = held();

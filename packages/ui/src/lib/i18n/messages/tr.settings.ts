@@ -2322,6 +2322,7 @@ export const settingsDict = {
   'settings.voice.page.field.apiKeyHintUsingConfig': 'Yapılandırmadaki anahtar kullanılıyor',
   'settings.voice.page.field.apiKeyHintRequired': 'OpenAI TTS bir API anahtarı gerektirir',
   'settings.voice.page.enterpriseMode': 'Kurumsal modda sesli okuma bu makinede kalır: yerel bir ses ya da burada çalışan özel bir sunucu kullanın.',
+  'settings.voice.page.openaiShutdown': 'OpenAI, bu seçeneğin kullandığı konuşma modelini 6 Ocak 2027 tarihinde kapatıyor. Yerel ve Tarayıcı bu modeli kullanmaz; OpenCode ve Özel seçeneklerinde ise modeli siz seçersiniz.',
   'settings.voice.page.field.apiKeyHintProvide': 'OpenAI anahtarınızı girin',
   'settings.voice.page.field.apiKeySavedPlaceholder': 'Sunucuda kayıtlı',
   'settings.voice.page.field.apiKeyRemove': 'Kayıtlı anahtarı kaldır',

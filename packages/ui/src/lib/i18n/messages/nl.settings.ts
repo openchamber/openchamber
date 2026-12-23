@@ -146,6 +146,7 @@ export const settingsDict = {
   'settings.sourceControl.ssh.operationFailed': 'Er ging iets mis met de SSH-sleutels. Probeer het opnieuw.',
   'settings.openchamber.tunnel.enterpriseMode': 'Externe tunnels zijn niet beschikbaar in enterprise-modus, omdat de tunneldienst het verkeer zou kunnen lezen. Koppel andere apparaten via uw netwerk of de relay van uw organisatie om deze server te bereiken.',
   'settings.voice.page.enterpriseMode': 'In enterprise-modus blijft voorlezen op deze computer. Gebruik een lokale stem of een aangepaste server die hier draait.',
+  'settings.voice.page.openaiShutdown': 'OpenAI stopt op 6 januari 2027 met het spraakmodel achter deze keuze. Lokaal en Browser gebruiken dat model niet, en bij OpenCode en Aangepast kies je zelf het model.',
   'settings.themeImport.selectAll': 'Alles selecteren',
   'settings.themeImport.deselectAll': 'Alles deselecteren',
   'settings.themeImport.complete': 'Import voltooid',

@@ -2350,6 +2350,7 @@ export const settingsDict = {
   'settings.voice.page.field.apiKeyHintUsingConfig': 'Utiliser la clé de la configuration',
   'settings.voice.page.field.apiKeyHintRequired': 'OpenAI TTS nécessite une clé API',
   'settings.voice.page.enterpriseMode': 'En mode entreprise, la lecture à voix haute reste sur cette machine : utilisez une voix locale ou un serveur personnalisé qui tourne ici.',
+  'settings.voice.page.openaiShutdown': 'OpenAI arrête le 6 janvier 2027 le modèle vocal utilisé par ce choix. Local et Navigateur n’utilisent pas ce modèle, et avec OpenCode et Personnalisé, c’est vous qui choisissez le modèle.',
   'settings.voice.page.field.apiKeyHintProvide': 'Fournissez votre clé OpenAI',
   'settings.voice.page.field.apiKeySavedPlaceholder': 'Enregistrée sur le serveur',
   'settings.voice.page.field.apiKeyRemove': 'Supprimer la clé enregistrée',

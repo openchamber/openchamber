@@ -2306,6 +2306,7 @@ export const settingsDict = {
   'settings.voice.page.field.apiKeyHintUsingConfig': '使用設定中的金鑰',
   'settings.voice.page.field.apiKeyHintRequired': 'OpenAI TTS 需要 API Key',
   'settings.voice.page.enterpriseMode': '在企業模式下，朗讀只在本機進行：請使用本機語音，或在本機執行的自訂伺服器。',
+  'settings.voice.page.openaiShutdown': 'OpenAI 於2027年1月6日停用此選項使用的語音模型。本機和瀏覽器不使用該模型；使用 OpenCode 和自訂時，模型由你選擇。',
   'settings.voice.page.field.apiKeyHintProvide': '提供你的 OpenAI Key',
   'settings.voice.page.field.apiKeySavedPlaceholder': '已儲存在伺服器上',
   'settings.voice.page.field.apiKeyRemove': '移除已儲存的金鑰',

@@ -12,7 +12,7 @@ La modalità vocale ti permette di dettare i messaggi e farti leggere le rispost
 Scegli come vengono pronunciate le risposte:
 
 - **Browser** usa le voci disponibili nel tuo browser. Sul desktop Linux, installa `speech-dispatcher`, la sua libreria client `libspeechd` e un motore vocale come `espeak-ng`. Abilita il servizio speech-dispatcher se la tua distribuzione non lo avvia da sola, poi riavvia OpenChamber.
-- **OpenAI**: le voci di OpenAI; incolla la tua chiave API e scegli una voce
+- **OpenAI**: le voci di OpenAI; incolla la tua chiave API e scegli una voce. OpenAI disattiva il 6 gennaio 2027 il modello vocale di questa opzione. Locale e Browser non usano quel modello, e con OpenCode e Personalizzato il modello lo scegli tu
 - **Personalizzato**: qualsiasi servizio compatibile con OpenAI; inserisci il suo URL e, se serve, una chiave API. Se il servizio chiama diversamente il suo endpoint vocale, metti quel percorso in **Percorso dell'endpoint**; lasciandolo vuoto resta `/audio/speech`. Se il servizio elenca le sue voci, **Voce** è un menu a tendina che termina con **Personalizzata…** per qualsiasi altro nome di voce; altrimenti scrivi il nome
 - **Say**: il comando integrato `say` di macOS, sui Mac che lo hanno
 

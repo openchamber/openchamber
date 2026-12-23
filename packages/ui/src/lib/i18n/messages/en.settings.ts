@@ -2489,6 +2489,7 @@ export const settingsDict = {
   'settings.voice.page.field.apiKeyHintUsingConfig': 'Using key from configuration',
   'settings.voice.page.field.apiKeyHintRequired': 'OpenAI TTS requires an API key',
   'settings.voice.page.enterpriseMode': 'In enterprise mode, read-aloud stays on this machine: use a local voice, or a custom server running here.',
+  'settings.voice.page.openaiShutdown': 'OpenAI shuts down the speech model behind this choice on January 6, 2027. Local and Browser don\'t use that model, and with OpenCode and Custom you choose the model.',
   'settings.voice.page.field.apiKeyHintProvide': 'Provide your OpenAI key',
   'settings.voice.page.field.apiKeySavedPlaceholder': 'Saved on the server',
   'settings.voice.page.field.apiKeyRemove': 'Remove saved key',

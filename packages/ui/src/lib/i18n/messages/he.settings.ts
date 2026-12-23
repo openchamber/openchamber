@@ -2460,6 +2460,7 @@ export const settingsDict = {
   'settings.voice.page.field.apiKeyHintUsingConfig': 'נעשה שימוש במפתח מהתצורה',
   'settings.voice.page.field.apiKeyHintRequired': 'OpenAI TTS דורש מפתח API',
   'settings.voice.page.enterpriseMode': 'במצב ארגוני, ההקראה נשארת במחשב הזה: יש להשתמש בקול מקומי או בשרת מותאם אישית שרץ כאן.',
+  'settings.voice.page.openaiShutdown': 'OpenAI משביתה ב-6 בינואר 2027 את מודל הדיבור שמאחורי האפשרות הזו. מקומי ודפדפן לא משתמשים במודל הזה, וב-OpenCode ובמותאם אישית המודל הוא לבחירתך.',
   'settings.voice.page.field.apiKeyHintProvide': 'יש להזין את מפתח ה-OpenAI',
   'settings.voice.page.field.apiKeySavedPlaceholder': 'נשמר בשרת',
   'settings.voice.page.field.apiKeyRemove': 'הסר את המפתח השמור',
