@@ -153,7 +153,9 @@ so it survives the sidebar closing and reopening. A folder change remounts the t
 - Zone placement belongs to a whole surface. A rail icon, panel tab, header or
   nested terminal strip moves that surface once on drop. Targets are measured
   at drag start; only hover state changes before release. A gesture outside its
-  source consumes the source action even when it misses a target.
+  source consumes the source action even when it misses a target. Escape,
+  window blur, losing the primary button outside the window, document hiding or
+  host unmount cancels the active drag and clears the drop overlay.
 - A zone renders only its own tabs. During closing it keeps the last visible
   tab, because store reconciliation can already select another surface.
 - Zone frames register body and toolbar hosts and start layout animations
@@ -503,6 +505,20 @@ height directly so sidebar animation does not force layout reads.
 Portalled toolbars sit in the header DOM while their React events follow a
 different ancestry. Native listeners cover the header's empty drag regions
 without taking buttons, fields or strips that already own their gestures.
+
+### Why zone drags use pointer capture and WindowMouseSensor
+
+Releasing a pointer outside the window without capture drops the release event
+and leaves `useZoneDragStore.drag` populated until reload. Header drags and
+drag-out gestures capture the pointer once the overlay opens, check the primary
+button mask on every move, and cancel on Escape, window blur, pointer cancel,
+hidden document or unmount. Both place the surface by the release coordinates,
+because a release can land away from the last move; `pointerup` arrives before
+the `mouseup` or `touchend` on which dnd-kit finishes the gesture. Tab strips
+and the context rail pair `TouchSensor` with `WindowMouseSensor` because
+`@dnd-kit/core`'s stock `MouseSensor` ignores window blur and moves arriving
+with no button held. After a cancelled drag `WindowMouseSensor` swallows only
+the click that follows its `mouseup`; an earlier click came from the keyboard.
 
 ### Why one native no-drag region for the session tabs
 
