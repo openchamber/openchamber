@@ -39,6 +39,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Chat, S
 - **Keep-awake "while working" holds the screen during a permission request**, and lets it sleep while a session waits on a PR, an extension or a background command ([#6913](https://github.com/openchamber/openchamber/pull/6913)).
 - **Long lists in pickers scroll continuously with search**, rendering only visible rows; no page buttons ([#7072](https://github.com/openchamber/openchamber/pull/7072)).
 - **An agent's keyboard action in the desktop browser may take real focus for that one action**, until the browser moves to its own `WebContentsView` ([#7074](https://github.com/openchamber/openchamber/pull/7074)).
+- Notification vibration on Android is controlled by the system channel settings; the app links there and has no switch of its own ([#9332](https://github.com/openchamber/openchamber/pull/9332)).
 
 ## Localization
 
@@ -64,6 +65,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Chat, S
 - **A slash command typed in another capitalization runs the command when exactly one matches**; an exact match wins, an ambiguous or unverifiable one is not run ([#8551](https://github.com/openchamber/openchamber/pull/8551)).
 - **A queued message is retried automatically only when it provably never reached the server**; after an uncertain outcome it waits for the user ([#8537](https://github.com/openchamber/openchamber/pull/8537)).
 - **Audio and video go to models that list them as input**, the rest as a saved path ([#8468](https://github.com/openchamber/openchamber/pull/8468)).
+- Attachments go up to 100 MiB and upload on Send with progress and Cancel ([#9326](https://github.com/openchamber/openchamber/pull/9326)).
 
 ## Chat
 
@@ -78,6 +80,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Chat, S
 - **A saved turn image draws UI blocks as they appear on screen**; only extension frames keep their source ([#6799](https://github.com/openchamber/openchamber/pull/6799), [#6783](https://github.com/openchamber/openchamber/issues/6783)).
 - **Activity stays open while its text is being commented on**, on the phone too ([#7250](https://github.com/openchamber/openchamber/pull/7250)).
 - **No automatic "start Build?" prompt after a Plan turn**: a plan is rarely done in one turn, so the question after every turn is noise ([#6910](https://github.com/openchamber/openchamber/pull/6910)).
+- Video generation gets status and Stop, inline playback, a shared Media gallery and a video model choice in settings ([#9325](https://github.com/openchamber/openchamber/pull/9325)).
 
 ## Sessions and sidebar
 
@@ -125,6 +128,11 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Chat, S
 - **Unsent answers in a question or form card survive a reload**, as long as a retried send can't answer twice ([#7182](https://github.com/openchamber/openchamber/pull/7182)).
 - **Each notification switch means the same for every event**: "Enable notifications" controls only pop-ups in open OpenChamber windows; Web Push and phone delivery follow the push subscription and the per-event toggles, whoever sent the notification, an agent included ([#7381](https://github.com/openchamber/openchamber/pull/7381)).
 - **Sessions in an external worktree that Git links to a repository inside a registered project show under that project** (Projects, In work, search); a separate clone and folders declined in folder trust stay hidden, as do other top-level sessions outside registered projects ([#7343](https://github.com/openchamber/openchamber/pull/7343)).
+- Every manual session delete can be undone for 5 seconds, also after a confirmation ([#9301](https://github.com/openchamber/openchamber/pull/9301)).
+- Moving a session to another machine offers a new worktree there, chosen by default when the existing checkout is busy ([#9230](https://github.com/openchamber/openchamber/pull/9230)).
+- A session the classifier believes waits for the user shows in the sidebar section and in Overview, worded as a guess ("seems to wait for you") ([#9363](https://github.com/openchamber/openchamber/pull/9363)).
+- Questions from agents are answered right on the Overview row; on phones every Overview row puts its details under the title ([#9328](https://github.com/openchamber/openchamber/pull/9328)).
+- Whether open side panels are kept per directory or shared by all chats is one global setting for all panels, per directory by default; no per-panel pin ([#9367](https://github.com/openchamber/openchamber/pull/9367)).
 
 ## Source control and board
 
@@ -137,6 +145,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Chat, S
 - **Every Git network transfer gets its own audit entry** (kind, endpoint fingerprint, transport reference) before it starts, including endpoints found after planning such as nested submodules ([#6011](https://github.com/openchamber/openchamber/pull/6011), `lib/git/network-operations.ts`).
 - **A Walkthrough base an extension opens with becomes the remembered base**, the same as a manual pick ([#7144](https://github.com/openchamber/openchamber/pull/7144)).
 - The Merge button follows every GitHub branch rule: required reviews, checks and the merge queue, also for accounts allowed to bypass them. Bypassing is done on GitHub ([#9254](https://github.com/openchamber/openchamber/pull/9254)).
+- Git blame for the current line in Files is off by default, with a switch in Git settings ([#9346](https://github.com/openchamber/openchamber/pull/9346)).
 
 ## Agent tools
 
@@ -169,6 +178,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Chat, S
 - **Extension wait stop notices are opt-in and explicit.** Notify the opted-in provider once per removed wait after Stop or Stop All in chat or the agent's `wait.stop`. Automatic cleanup stays silent ([#8785](https://github.com/openchamber/openchamber/pull/8785)).
 - **An extension reads the host OpenCode through a fixed list of routes**: writes, config, RPC and future routes are refused on the server, because a single permission must not hide full API access ([#6376](https://github.com/openchamber/openchamber/pull/6376), `guests/opencode-provider`).
 - **Extension folder limits hide the extension's UI in other projects**; its service and agent tools stay global for now ([#7191](https://github.com/openchamber/openchamber/pull/7191)).
+- An approved extension may draw a widget in place of a link in a reply, including one whose click runs the extension's action ([#9338](https://github.com/openchamber/openchamber/pull/9338)), and may color tool call labels with any theme tone ([#9302](https://github.com/openchamber/openchamber/pull/9302)). Without such an extension replies and labels stay as they are.
 
 ## Providers and quotas
 
