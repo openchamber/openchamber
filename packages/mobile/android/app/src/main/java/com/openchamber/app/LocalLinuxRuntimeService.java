@@ -16,10 +16,9 @@ import androidx.core.app.NotificationCompat;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.security.SecureRandom;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /** Owns the foreground lifetime of the local OpenChamber server process. */
 public final class LocalLinuxRuntimeService extends Service {
@@ -39,6 +38,8 @@ public final class LocalLinuxRuntimeService extends Service {
     private static volatile String activeHealthChallenge;
     private static final SecureRandom HEALTH_RANDOM = new SecureRandom();
     private static final AtomicBoolean STARTING = new AtomicBoolean(false);
+    private static final AtomicInteger HEALTH_PROBE_ATTEMPTS = new AtomicInteger(0);
+    private static volatile String latestHealthProbeDiagnostic = "not_attempted";
     private static final Object PROCESS_START_LOCK = new Object();
     private static final AtomicBoolean GROUP_CLEANUP_SCHEDULED = new AtomicBoolean(false);
 
@@ -183,6 +184,8 @@ public final class LocalLinuxRuntimeService extends Service {
             }
             java.util.List<String> dnsServers = UbuntuRuntimeProvisioner.getDnsServers(app);
             healthChallenge = createHealthChallenge();
+            HEALTH_PROBE_ATTEMPTS.set(0);
+            latestHealthProbeDiagnostic = "not_attempted";
             String command = LocalServerCommandBuilder.build(
                 busyboxPath,
                 rootfsPath,
@@ -306,24 +309,14 @@ public final class LocalLinuxRuntimeService extends Service {
 
     static boolean isHealthReady() {
         String expectedChallenge = activeHealthChallenge;
-        if (expectedChallenge == null) return false;
-        HttpURLConnection connection = null;
-        try {
-            connection = (HttpURLConnection) new URL("http://127.0.0.1:" + PORT + "/health").openConnection();
-            connection.setRequestMethod("GET");
-            connection.setConnectTimeout(500);
-            connection.setReadTimeout(500);
-            connection.setUseCaches(false);
-            int status = connection.getResponseCode();
-            if (status < 200 || status >= 300) return false;
-            return expectedChallenge.equals(
-                connection.getHeaderField("X-OpenChamber-Runtime-Challenge")
-            );
-        } catch (Exception ignored) {
+        if (expectedChallenge == null) {
+            latestHealthProbeDiagnostic = "challenge_not_initialized";
             return false;
-        } finally {
-            if (connection != null) connection.disconnect();
         }
+        LocalServerHealthProbe.Result result = LocalServerHealthProbe.check(PORT, expectedChallenge);
+        HEALTH_PROBE_ATTEMPTS.incrementAndGet();
+        latestHealthProbeDiagnostic = result.diagnostic;
+        return result.ready;
     }
 
     private static String createHealthChallenge() {
@@ -536,6 +529,14 @@ public final class LocalLinuxRuntimeService extends Service {
 
     private void fail(String errorCode, int exitCode) {
         String processOutput = readProcessErrorOutput();
+        int healthProbeAttempts = HEALTH_PROBE_ATTEMPTS.get();
+        if (healthProbeAttempts > 0) {
+            String healthProbeSummary = "OPENCHAMBER_ANDROID_HEALTH_PROBE attempts="
+                + healthProbeAttempts + " last=" + latestHealthProbeDiagnostic;
+            processOutput = processOutput.isEmpty()
+                ? healthProbeSummary
+                : processOutput + "\n" + healthProbeSummary;
+        }
         RuntimeDiagnostics.ExportResult diagnostics = RuntimeDiagnostics.exportFailure(
             this, "local_server", errorCode, exitCode, false, processOutput
         );
