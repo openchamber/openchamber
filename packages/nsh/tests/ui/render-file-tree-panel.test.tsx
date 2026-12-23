@@ -1,8 +1,9 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, matchesReactColor } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
 import { fileTreePanelCases, fileTreePanelCurrentDirectory, fileTreePanelResults, fileTreePanelRoot } from "../../src/ui/render-file-tree-panel.states";
+import theme from "../../theme/themes/openchamber.theme.json";
 import reactDark from "../../units/render-file-tree-panel/react.dark.layout.json";
 import reactLight from "../../units/render-file-tree-panel/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
@@ -105,12 +106,13 @@ describe("file tree panel", () => {
     expect(app.accessibility(first)?.role).toBe("button");
     expect(app.accessibility(first)?.name).toBe(initial.relativePath);
     expect(app.accessibility(second)?.name).toBe(next.path);
-    const selectedColor = app.viewStyle(first)?.backgroundColor;
-    expect(selectedColor).toBeTruthy();
-    expect(app.viewStyle(second)?.backgroundColor).not.toBe(selectedColor);
+    // The capture has no result rows. React gives the open file bg-interactive-selection (fileTreeRow.ts).
+    const selectedColor = theme.cssVars.light["interactive-selection"];
+    expectReactBox({ id: first, fill: app.viewStyle(first)?.backgroundColor ?? null }, { id: first, fill: selectedColor });
+    expect(matchesReactColor(app.viewStyle(second)?.backgroundColor, selectedColor)).toBe(false);
     await app.press(second);
     expect(probeCount(app, `${unit}-results-selected:${next.path}`)).toBe(1);
-    expect(app.viewStyle(second)?.backgroundColor).toBe(selectedColor);
+    expectReactBox({ id: second, fill: app.viewStyle(second)?.backgroundColor ?? null }, { id: second, fill: selectedColor });
   });
 
   test("the retry button clears the error after the directory refresh", async () => {

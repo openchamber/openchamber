@@ -1,3 +1,4 @@
+import { matchesReactColor } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { messageSelectionMarkStates } from "../../src/ui/message-selection-mark.states";
@@ -98,7 +99,7 @@ describe("MessageSelectionMark", () => {
       if (interaction.steps.some((step) => "hover" in step || "key" in step && step.key === "Tab")) {
         const node: ReferenceNode | undefined = reference.light.nodes.find((entry: ReferenceNode) => entry.testID === `${state.id}-checkbox`);
         expect(node?.states?.hover?.background).toBeTruthy();
-        await app.waitUntil(() => app.viewStyle(selector)?.backgroundColor === node?.states?.hover?.background);
+        await app.waitUntil(() => matchesReactColor(app.viewStyle(selector)?.backgroundColor, node?.states?.hover?.background));
       }
     });
   }

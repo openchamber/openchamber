@@ -199,7 +199,11 @@ describe("PasskeySettings", () => {
           break;
         case "passkey-settings-focus-delete":
           expect(app.shows(selector(`${desktop}-edit`))).toBe(false);
-          expect(app.viewStyle(selector(`${desktop}-delete`))?.backgroundColor).toBe("#0000000a");
+          // React's keyboard focus lays the same tint over the button as hover does.
+          expectReactBox({ id: `${desktop}-delete`, hover: app.viewStyle(selector(`${desktop}-delete`))?.backgroundColor ?? null }, {
+            id: `${desktop}-delete`,
+            hover: reactLight.nodes.find((node: { testID: string | null }) => node.testID === `${desktop}-delete`)?.states?.hover?.background,
+          });
           break;
         default:
           throw new Error(`Missing behavior assertion for ${scenario.id}`);

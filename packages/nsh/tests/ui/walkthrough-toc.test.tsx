@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, matchesReactColor } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { walkthroughTocStates } from "../../src/ui/walkthrough-toc.states";
@@ -43,10 +43,10 @@ describe("WalkthroughToc", () => {
 
   test("pressing a stop selects it once", async () => {
     const app = await openUnit("walkthrough-toc");
-    const active = app.viewStyle(`id:${RAIL}-stop-s1`)?.backgroundColor;
+    const active = reactLight.nodes.find((node: { testID: string | null }) => node.testID === `${RAIL}-stop-s1`)?.background;
     await app.press(`id:${RAIL}-stop-s4`);
     expect(probeCount(app, `select:${RAIL}:s4`)).toBe(1);
-    await app.waitUntil(() => app.viewStyle(`id:${RAIL}-stop-s4`)?.backgroundColor === active, { timeout: 1000 });
+    await app.waitUntil(() => matchesReactColor(app.viewStyle(`id:${RAIL}-stop-s4`)?.backgroundColor, active), { timeout: 1000 });
   });
 
   for (const key of ["enter", "space"]) {

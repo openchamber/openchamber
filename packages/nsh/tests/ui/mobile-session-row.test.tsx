@@ -94,11 +94,15 @@ describe("MobileSessionRow", () => {
       expect(bounds(app, `${id}-lead`).x).toBeLessThan(bounds(app, `${id}-title`).x);
     }
     const fill = (id: string) => app.spanStyle(`id:${id}-title`).color;
-    expect(fill("current-hidden-child")).toBe(fill("current"));
+    const react = (id: string) => reactLight.nodes.find((node: { testID: string | null }) => node.testID === `${id}-title`)?.color;
+    expect(react("current-hidden-child")).toBeTruthy();
+    expect(fill("current")).toBe(react("current"));
+    expect(fill("current-hidden-child")).toBe(react("current-hidden-child"));
     expect(fill("current-hidden-child")).not.toBe(fill("plain"));
     await app.press("id:plain-content");
     expect(fill("current-hidden-child")).not.toBe(fill("plain"));
-    expect(fill("current-hidden-child")).toBe(fill("lead"));
+    expect(fill("lead")).toBe(react("lead"));
+    expect(fill("current-hidden-child")).toBe(react("lead"));
   });
 
   test("the chevron has its own name and toggles the parent without opening it", async () => {

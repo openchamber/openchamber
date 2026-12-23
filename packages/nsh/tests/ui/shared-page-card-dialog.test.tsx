@@ -83,7 +83,9 @@ describe("SharedPageCardDialog", () => {
       const reopened = id.endsWith("restored-focus");
       if (dismissed) await app.waitFor(`id:${from}`, { state: "gone" });
       if (id.endsWith("close-focused")) {
-        expect(app.viewStyle(`id:${from}-close`)?.backgroundColor).toBe(theme.cssVars.light["interactive-hover"]);
+        expectReactBox({ id: `${from}-close`, hover: app.viewStyle(`id:${from}-close`)?.backgroundColor ?? null }, {
+          id: `${from}-close`, hover: theme.cssVars.light["interactive-hover"],
+        });
       }
       expect(app.count(`id:${from}`)).toBe(dismissed ? 0 : 1);
       expect(probeCount(app, `${from}:close`)).toBe(dismissed || reopened ? 1 : 0);
