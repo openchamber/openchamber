@@ -4,6 +4,10 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from findings import findings
 import test_ownkit
 from baseline import borrow
 from test_replay import loop
@@ -11,8 +15,7 @@ from test_replay import loop
 
 class FindingsTests(unittest.TestCase):
     def test_only_what_failed_is_shown(self):
-        test_ownkit.OwnKit.setUp(self)
-        found = test_ownkit.worker(self.root / "kit").findings("""▶ type-check
+        found = findings("""▶ type-check
 no type errors
 ▶ lint
 ui lint:   ! rule(old): an old warning
@@ -30,8 +33,7 @@ ui lint:   ! rule(old): another warning
 
 
     def test_a_lint_failure_without_a_cross_is_shown_in_its_own_words(self):
-        test_ownkit.OwnKit.setUp(self)
-        found = test_ownkit.worker(self.root / "kit").findings("""▶ lint
+        found = findings("""▶ lint
 web lint:   ! rule(old): an old warning
 web lint:   1 | its code
 web lint: server/a.js: server and CLI code is TypeScript

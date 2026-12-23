@@ -229,8 +229,13 @@ class Queue(unittest.TestCase):
     def test_a_change_that_breaks_the_worker_does_not_sink_the_others(self):
         answers = self.queue({"a": "new", "b": "CRASH", "c": "new", "d": "new"})
         self.assertEqual([code for _, code in answers.values()], [0, 1, 0, 0], answers)
-        self.assertIn("failed four times", answers["b"][0])
+        self.assertIn("failed again and again", answers["b"][0])
         self.assertEqual(sorted(self.landed()), ["fix: a", "fix: c", "fix: d"])
+
+    def test_a_worker_breaker_among_many_is_refused_alone(self):
+        names = "abcdefghijkl"
+        answers = self.queue({name: "CRASH" if name == "b" else "new" for name in names})
+        self.assertEqual({name: code for name, (_, code) in answers.items() if code}, {"b": 1}, answers)
 
     def pairs(self, **rules):
         """From now on every change needs a pair, and its own checks run before it enters the queue. After the landing the pair of
@@ -304,11 +309,11 @@ class Queue(unittest.TestCase):
         self.assertEqual([code for _, code in answers.values()], [0, 0], answers)
         self.assertEqual({note["result"] for note in self.results(2).values()}, {"not played"})
 
-    def test_a_round_plays_no_pair_and_owes_each(self):
+    def test_a_round_takes_everything_and_owes_each_pair(self):
         self.pairs()
-        names = "abcdefgh"
+        names = "abcdefghij"
         answers = self.queue({name: "new" for name in names})
-        self.assertEqual([code for _, code in answers.values()], [0] * 8, answers)
+        self.assertEqual([code for _, code in answers.values()], [0] * 10, answers)
         self.assertEqual(len(self.calls("verify")), 1)
         jobs, tip = self.owed(), self.git("rev-parse", "port/nsh", cwd=self.hub).strip()
         self.assertEqual([job["message"] for job in jobs], [f"fix: {name}" for name in names])

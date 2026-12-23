@@ -939,33 +939,6 @@ def types(place):
     return int(bool(code))
 
 
-def findings(report):
-    """What failed in the output of `check:changed`, without the thousand warnings that were there before."""
-    lines = report.splitlines()
-    failed = next((line for line in reversed(lines) if line.startswith("✗ Failed: ")), "")
-    if not failed:
-        return lines[-40:]
-    shown, section, left, rest = [], "", 0, []
-    for line in lines:
-        if line.startswith("▶ "):
-            section, left = line[2:], 0
-        named = section and section in failed
-        if section.endswith("lint"):  # Also `UI lint`, a part of it.
-            # A warning starts with an exclamation mark, an error with a cross. Its code follows.
-            if mark := re.search(r"(?:^|: ) *([×x!⚠]) ", line):
-                left = 0 if mark[1] in "!⚠" else 14
-                rest = [] if left else rest
-            if left:
-                shown.append(line)
-                left -= 1
-            elif named and line.strip() and not re.search(r": *(?:[0-9]+ \||[|:`,!]|help:|note:)", line):
-                rest = [*rest[-24:], line]
-        elif named and line.strip():
-            shown.append(line)
-    # Lint also has checks of ours, which name what is wrong in words of their own.
-    return [*(shown if any(re.search(r"(?:^|: ) *[×x] ", line) for line in shown) or "lint" not in failed else [*rest, *shown])[-80:], failed]
-
-
 def gate(place):
     """What the landing queue would refuse this change for by itself: its types, and the findings, comments and file sizes it
     adds. The checkout has no Git, so the checks get a folder of their own that borrows the landing's objects."""
@@ -984,9 +957,8 @@ def gate(place):
     if code == KILLED:
         return code
     if code:
-        report = log.read_text(errors="replace")
-        print("\n".join(findings(report)), flush=True)
-        if "✗ Failed: " not in report:
+        subprocess.run([sys.executable, "-B", str(KIT / "findings.py"), str(log)])
+        if "✗ Failed: " not in log.read_text(errors="replace"):
             print("check:changed broke off, which says nothing about the change", flush=True)
             return FOUND if wrong else 1
     print(f"{'FAILED' if code else 'ok'} check:changed {time.time() - started:.1f}s", flush=True)

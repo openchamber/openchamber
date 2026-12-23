@@ -33,34 +33,11 @@ step() {
   "$@" > "$logs/$name.log" 2>&1 < /dev/null 9>&- || rc=$?
   if ((rc)); then
     printf 'FAILED %s (%ss). Full log on the worker: %s\n' "$name" "$((SECONDS - start))" "$logs/$name.log"
+    if [[ $name == check-changed ]]; then python3 -B tools/nsh-lab/loop/findings.py "$logs/$name.log" && return "$rc"; fi
     grep -vE '^warn |Found [0-9]+ warnings and 0 errors|: reaches sync/.*hot path|is not in shared-modules\.json' "$logs/$name.log" | tail -60
     return "$rc"
   fi
   printf 'ok %s %ss\n' "$name" "$((SECONDS - start))"
-}
-
-# Older checkouts have no per-test baseline. Require a complete summary on both sides.
-nsh_failures() {
-  local when=$1 out=$logs/tests.$1 file log failed
-  shift
-  mkdir -p "$out"
-  # A short file first, without a limit: it builds the test runner when Rust changed.
-  (cd packages/nsh && ./scripts/nsh test tests/chat/list-scroll-anchor.test.tsx) > /dev/null 2>&1 || true
-  # One at a time: files that run together overwrite each other's bundles and fail at random.
-  for file in "$@"; do
-    log=$out/${file//\//_}
-    local rc=0
-    (cd packages/nsh && timeout -k 10 90 ./scripts/nsh test "${file#packages/nsh/}") > "$log.log" 2>&1 || rc=$?
-    failed=$(sed -nE 's/.* tests?: [0-9]+ passed, ([0-9]+) failed.*/\1/p' "$log.log" | tail -1)
-    if [[ -z $failed || $rc -gt 1 ]]; then
-      echo "FAILED TEST $file: no complete result on $when"
-      tail -12 "$log.log"
-      return 1
-    fi
-    echo "$failed" > "$log.failed"
-    echo "== $file ($when)"
-    grep -vE '^(warn|src/|tests/.*shared-modules)' "$log.log" || true
-  done
 }
 
 # Keep the per-file landing rule when tests change their assertions or move
@@ -74,122 +51,49 @@ run_files() {
     NSH_TEST_BUNDLER="$loop/tools/test_bundle" NSH_TEST_BASELINES="$loop/test-results" NSH_TEST_REPORTS="$logs/$when" NSH_TEST_POOL="$loop/test-pool" \
     python3 -B tools/nsh-lab/loop/tests/run.py "$@" > "$logs/$when.log" 2>&1 || rc=$?
   tail -12 "$logs/$when.log"
+  ((rc != 3)) || return 75  # The memory ran out.
   ((rc <= 1 || rc == 5)) && grep -Eq '^[0-9]+ files in [0-9.]+s:' "$logs/$when.log"
 }
 
-sealed_tests() {
-  local parent=$1 loop=${L%/*}/nsh-loop file existing=() failed=0
-  local baseline=$loop/test-results/$parent.json.gz
-  shift
-  git diff --no-renames --name-only -z "$parent" "$commit" |
-    python3 -c 'import json, os, sys; json.dump(os.fsdecode(sys.stdin.buffer.read()).split("\0")[:-1], sys.stdout)' > "$logs/changes.json" || return 1
-  run_files reports "$parent" "$@" || return 1
-  if [[ ! -s $baseline ]]; then
-    for file in "$@"; do
-      if git cat-file -e "$parent:$file" 2>/dev/null; then existing+=("$file"); fi
-    done
-    baseline=-
-    if ((${#existing[@]})); then
-      git checkout -q -f --detach "$parent" || return 1
-      git clean -fdq -- 'packages/nsh/units/*/react.*.layout.json' || return 1
-      # On the first landing the parent has neither the driver nor the archived layouts.
-      if [[ ! -f tools/nsh-lab/loop/tests/run.py ]]; then
-        git restore --source="$commit" --worktree -- tools/nsh-lab/loop/tests packages/nsh/tools/test-layouts || failed=1
-        if [[ ! -f packages/nsh/tests/app/screen-providers.ts ]]; then
-          git restore --source="$commit" --worktree -- packages/nsh/tests/app/screen-providers.ts || failed=1
-        fi
-      fi
-      run_files parent "$parent" "${existing[@]}" || failed=1
-      git checkout -q -f --detach "$commit" || return 1
-      ((failed == 0)) || return 1
-      local summaries=("$logs"/parent/*/*/results.json.gz)
-      ((${#summaries[@]} == 1)) || return 1
-      baseline=${summaries[0]}
-    fi
-  fi
-  python3 -B - "$baseline" "$loop/test-results" "$logs/reports" "$parent" "$commit" "$@" <<'PY'
-import gzip, json, subprocess, sys
-from collections import Counter
-from pathlib import Path
-
-sys.path.insert(0, "tools/nsh-lab/loop/tests")
-from baseline import gate_failures, inherit, target
-
-baseline, records, reports, parent, commit, *files = sys.argv[1:]
-report, = Path(reports).glob("*/*/results.json.gz")
-previous = {}
-if baseline != "-":
-    with gzip.open(baseline) as source:
-        previous = json.load(source)
-with gzip.open(report) as source:
-    current = json.load(source)
-if previous and not target(Path(records), parent).exists():
-    inherit(previous, files, Path(records), parent)
-if set(current) != set(files):
-    sys.exit("Missing or unexpected files in the landing report")
-failed = False
-def active(rows):
-    return sum(item["status"] not in ("Skipped", "Todo") for item in rows)
-
-for file in files:
-    results = current[file]["results"]
-    old = previous.get(file, {}).get("results", [])
-    # A previously unbuildable file has no known failures. Require a green run.
-    if any(item["name"] == "[file]" for item in old):
-        old = []
-    missing = Counter(row["name"] for row in old if row["status"] not in ("Skipped", "Todo"))
-    missing.subtract(row["name"] for row in results if row["status"] not in ("Skipped", "Todo"))
-    if +missing:
-        diff = subprocess.check_output(["git", "diff", "-U0", parent, commit, "--", file], text=True)
-        removed = [line for line in diff.splitlines() if line.startswith("-") and not line.startswith("---")]
-        for name in missing.elements():
-            title = name.split(" › ")[-1]
-            if not any(quote + title + quote in line for line in removed for quote in ("'", '"', "`")):
-                print(f"FAILED TEST {file}: missing case {name}")
-                failed = True
-    before = sum(item["status"] == "Failed" for item in old)
-    now = gate_failures(results, previous.get(file, {}) if old else {})
-    if active(results) < active(old):
-        print(f"FAILED TEST {file}: ran {active(results)} cases, {active(old)} on the parent")
-        failed = True
-    if not results or any(item["name"] == "[file]" for item in results) or now > before:
-        print(f"FAILED TEST {file}: {now} failed, {before} on the parent")
-        failed = True
-sys.exit(int(failed))
-PY
+compare_tests() {
+  python3 -B tools/nsh-lab/land/touched_tests.py "$1" "$2" "$logs/before.json.gz" "$logs/reports" "$parent" "$commit" "$logs/unsettled" "${nsh[@]}"
 }
 
-# Tests on the shared harness already fail on the worker, so a file may not fail more than it did
-# on the parent; a new file must pass.
+# Tests on the shared harness already fail on the worker, so a file may not fail more than it did before; a new file must pass.
+# Runs beside the build, so it leaves the checkout alone: `settle_tests` goes to the parent for what stays open here.
 touched_tests() {
-  local file failed=0 now before nsh=() again=()
+  local file failed=0 loop=${L%/*}/nsh-loop
+  : > "$logs/unsettled"
   while IFS= read -r file; do
-    case $file in
-      packages/nsh/*.test.tsx | packages/nsh/*.test.ts) nsh+=("$file") ;;
-      packages/ui/*.test.ts | packages/ui/*.test.tsx) timeout -k 10 90 bun test "./$file" || { echo "FAILED TEST $file"; failed=1; } ;;
+    case $file in packages/ui/*.test.ts | packages/ui/*.test.tsx)
+      timeout --foreground -k 10 90 bun test "./$file" || { echo "FAILED TEST $file"; failed=1; } ;;
     esac
-  done < <(git diff --name-only --diff-filter=AMR "$1" "$commit")
+  done < <(git diff --name-only --diff-filter=AMR "$parent" "$commit")
   ((${#nsh[@]})) || return "$failed"
-  if [[ -f tools/nsh-lab/loop/tests/run.py ]]; then
-    sealed_tests "$1" "${nsh[@]}" || return 1
-    return "$failed"
-  fi
-  nsh_failures now "${nsh[@]}" || return 1
-  for file in "${nsh[@]}"; do
-    now=$(< "$logs/tests.now/${file//\//_}.failed")
-    if ((now)) && git cat-file -e "$1:$file" 2>/dev/null; then again+=("$file"); fi
-  done
-  if ((${#again[@]})); then
-    git checkout -q -f --detach "$1"
-    nsh_failures parent "${again[@]}" || failed=1
-    git checkout -q -f --detach "$commit"
-  fi
-  for file in "${nsh[@]}"; do
-    now=$(< "$logs/tests.now/${file//\//_}.failed")
-    before=$(cat "$logs/tests.parent/${file//\//_}.failed" 2>/dev/null || echo 0)
-    if ((now > before)); then echo "FAILED TEST $file: $now failed, $before on the parent"; failed=1; fi
-  done
+  git diff --no-renames --name-only -z "$parent" "$commit" |
+    python3 -c 'import json, os, sys; json.dump(os.fsdecode(sys.stdin.buffer.read()).split("\0")[:-1], sys.stdout)' > "$logs/changes.json" || return 1
+  run_files reports "$parent" "${nsh[@]}" || return $?
+  python3 -B tools/nsh-lab/land/touched_tests.py known "$L/logs" "$loop/test-results" "$parent" "$logs/before.json.gz" "${nsh[@]}" || return 1
+  compare_tests guess "$logs/before.json.gz" || return 1
   return "$failed"
+}
+
+settle_tests() {
+  local file nsh=() existing=() before=("$logs/none")
+  mapfile -t nsh < "$logs/unsettled"
+  for file in "${nsh[@]}"; do
+    if git cat-file -e "$parent:$file" 2>/dev/null; then existing+=("$file"); fi
+  done
+  if ((${#existing[@]})); then
+    git checkout -q -f --detach "$parent" || return 1
+    git clean -fdq -- 'packages/nsh/units/*/react.*.layout.json' || return 1
+    run_files parent "$parent" "${existing[@]}" || return $?
+    git checkout -q -f --detach "$commit" || return 1
+    before=("$logs"/parent/*/*/results.json.gz)
+    ((${#before[@]} == 1)) || return 1
+  fi
+  compare_tests judge "${before[0]}" || return 1
+  [[ ! -s $logs/unsettled ]]
 }
 
 # The app script and its lazy chunks load through the page iframe only, so they leave the
@@ -215,7 +119,7 @@ PY
 
 clean_up() {
   stop_stand
-  for pid in ${checks:-} ${lane:-}; do kill -TERM -- "-$pid" 2>/dev/null || true; done
+  for pid in ${checks:-} ${lane:-} ${tests:-}; do kill -TERM -- "-$pid" 2>/dev/null || true; done
   rm -rf "$stage"
 }
 
@@ -239,16 +143,9 @@ stand_answers() {
   done
 }
 
-smoke() {
-  local site=$1 stand=$L/stand port='' proxy rc=0
-  mkdir -p "$stand"
-  rm -rf "$stand/tmp"
-  rsync -a --delete --exclude '/tmp/' --exclude '/.git' "$FIXTURE/" "$stand/"
-  mkdir -p "$stand/tmp/ui-shots"
-  cp -a "$FIXTURE/tmp/ui-shots/seed-extra" "$stand/tmp/ui-shots/"
-  python3 "$FIXTURE_REBASE" "$FIXTURE/tmp/ui-shots" "$stand/tmp/ui-shots"
-  (cd "$stand" && PATH="$STAND_PATH" exec setsid node scripts/design/shots.mjs --hold-only --extra --chrome "$CHROME_BINARY") > "$logs/stand.log" 2>&1 &
-  stand_pid=$!
+# Says on which port the stand answers. Its OpenCode needs as long for the first answers as the server to start.
+await_stand() {
+  local port=''
   for _ in {1..120}; do
     port=$(sed -n 's/.*holding: server http:\/\/127\.0\.0\.1:\([0-9]*\).*/\1/p' "$logs/stand.log" | tail -1)
     [[ -z $port ]] || break
@@ -257,6 +154,35 @@ smoke() {
   done
   [[ -n $port ]] || { echo "The fixture server did not start"; return 75; }
   stand_answers "$port" || { echo "The stand's OpenCode does not answer"; return 75; }
+  echo "$port" > "$logs/stand.port"
+}
+
+# The verdict of the tests. The shell gives it only once.
+finish_tests() {
+  if [[ -n $tests ]]; then wait "$tests" || tests_rc=$?; fi
+  tests=''
+  return "$tests_rc"
+}
+
+# The stand is always the same, so it starts while the page is built.
+start_stand() {
+  local stand=$L/stand
+  mkdir -p "$stand"
+  rm -rf "$stand/tmp" "$logs/stand.port"
+  rsync -a --delete --exclude '/tmp/' --exclude '/.git' "$FIXTURE/" "$stand/" || return 75
+  mkdir -p "$stand/tmp/ui-shots"
+  cp -a "$FIXTURE/tmp/ui-shots/seed-extra" "$stand/tmp/ui-shots/" || return 75
+  python3 "$FIXTURE_REBASE" "$FIXTURE/tmp/ui-shots" "$stand/tmp/ui-shots" || return 75
+  (cd "$stand" && PATH="$STAND_PATH" exec setsid node scripts/design/shots.mjs --hold-only --extra --chrome "$CHROME_BINARY") > "$logs/stand.log" 2>&1 < /dev/null 9>&- &
+  stand_pid=$!
+  await_stand > "$logs/stand-ready.log" 2>&1 9>&- &
+  ready_pid=$!
+}
+
+smoke() {
+  local site=$1 stand=$L/stand port proxy rc=0
+  wait "$ready_pid" || { cat "$logs/stand-ready.log"; return 75; }
+  port=$(< "$logs/stand.port")
   proxy=$(PATH="$STAND_PATH" node -e 'const s=require("net").createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
   PATH="$STAND_PATH" setsid node "$PREVIEW_PROXY" "$proxy" "static:$site" "$port" > "$logs/proxy.log" 2>&1 &
   proxy_pid=$!
@@ -269,7 +195,7 @@ smoke() {
 }
 
 verify() {
-  local parent=$1 gate=${2:-$1} build=$L/builds/$commit types site tree failed=0 broken=0 rc tool
+  local parent=$1 gate=${2:-$1} build=$L/builds/$commit types site tree failed=0 broken=0 tests_rc=0 rc tool nsh
   [[ $parent =~ ^[0-9a-f]{40}$ && $gate =~ ^[0-9a-f]{40}$ ]] || { echo "Expected a full parent id" >&2; exit 64; }
   logs=$L/logs/$commit
   stage=$L/builds/.stage
@@ -309,25 +235,34 @@ verify() {
   trap clean_up EXIT
   trap 'exit 130' INT TERM HUP
   mkdir -p "$OPENCHAMBER_NSH_HOME/ghostty/$(sed -n 's/^const COMMIT: &str = "\([0-9a-f]*\)";$/\1/p' packages/nsh/ext/ghostty-term/build.rs)"
+  start_stand || exit 75
   step install bun install --frozen-lockfile --ignore-scripts || exit 1
   step packages bash -c 'bun run --cwd packages/sdk build && bun run --cwd packages/account-core build' || exit 1
-  # Job control gives each lane its own process group, so a failed gate can stop the build with all it started.
+  mapfile -t nsh < <(git diff --name-only --diff-filter=AMR "$parent" "$commit" -- 'packages/nsh/*.test.ts' 'packages/nsh/*.test.tsx')
+  # Job control gives each lane its own process group, so a failed gate can stop the others with all they started.
   set -m
   step check-changed bun run check:changed -- --fast --base "$gate" &
   checks=$!
   (
     cd packages/nsh
     step native-check ./scripts/nsh check || exit 1
+    : > "$logs/native"
     step types ../../node_modules/.bin/tsc --noEmit -p tsconfig.json &
     types=$!
     step package ./scripts/nsh package --target web --out "$stage" || { wait "$types"; exit 1; }
     wait "$types"
   ) &
   lane=$!
+  (
+    # The tests run on what the native check has compiled.
+    until [[ -e $logs/native ]]; do kill -0 -- "-$lane" 2>/dev/null || exit 1; sleep 0.2; done
+    step touched-tests touched_tests
+  ) &
+  tests=$!
   set +m
   if ! wait "$checks"; then
     failed=1
-    if kill -TERM -- "-$lane" 2>/dev/null; then echo "Stopped the build: the gate failed"; fi
+    if kill -TERM -- "-$lane" "-$tests" 2>/dev/null; then echo "Stopped the build: the gate failed"; fi
   fi
   checks=''
   wait "$lane" || failed=1
@@ -339,9 +274,6 @@ verify() {
     step whole-type-check bun run type-check || exit 1
     step whole-lint bun run lint || exit 1
   fi
-  step touched-tests touched_tests "$parent" || exit 1
-  # `nsh` rewrites the committed Cargo.lock with this host's unused patches.
-  git checkout -q -- .
   site=$stage/$app
   [[ -s $site/index.html ]] || { echo "The package has no index.html"; exit 1; }
   stitch_fetch "$site"
@@ -354,10 +286,17 @@ verify() {
     stop_stand
     ((rc == 75)) || broken=$((broken + 1))
     ((broken < 2)) || exit 1
+    # The tests share the machine and can be what made it slow.
+    finish_tests || exit $?
     echo "Trying the smoke again on a fresh stand"
+    start_stand || exit 75
   done
   ((rc == 0)) || { echo "No smoke could finish on this worker"; exit 75; }
   stop_stand
+  finish_tests || exit $?
+  if [[ -s $logs/unsettled ]]; then step settled-tests settle_tests || exit $?; fi
+  # `nsh` rewrites the committed Cargo.lock with this host's unused patches.
+  git checkout -q -- .
   printf '{"commit":"%s","parent":"%s","tree":"%s","manifest":"%s","smoke":"PASS","at":"%s"}\n' "$commit" "$parent" "$tree" \
     "$(sha256sum "$stage/web-files.sha256" | cut -d' ' -f1)" "$(date -u +%FT%TZ)" > "$stage/receipt.json"
   rm -rf "$build"

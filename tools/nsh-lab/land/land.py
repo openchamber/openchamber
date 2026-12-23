@@ -37,8 +37,9 @@ REPLAYS = ROOT / "replays"
 # Programs write these two, so two changes of them can be put together although Git sees a conflict.
 INVENTORY = "tools/nsh-lab/sources.json"
 LAYOUTS = "packages/nsh/tools/test-layouts/react.jsonl.xz"
-# More changes in one batch make a failure likelier and the touched tests longer.
-BATCH = 8
+# A round takes everything that waits: it lasts about as long for thirty changes as for one, and each was checked by itself
+# before it came here. Only after a failure does a change get a smaller limit, until the culprit is alone.
+BATCH = 1000
 # A check takes a round of its own, so changes that can land go before it unless it has waited this long.
 CHECK_YIELDS = 30 * 60
 # After a fault of the machine. A full disk needs minutes, and four quick tries would refuse the change.
@@ -407,10 +408,10 @@ def suspects(batch, report):
 
 
 def split(batch, report):
-    """After a failed batch: whose files the report names is checked alone, behind the others; otherwise halves."""
+    """After a failed batch: those whose files the report names go behind the others, in halves; if it names nobody, all go in halves."""
     named = suspects(batch, report)
     if named and len(named) < len(batch):
-        set_aside(named)
+        set_aside(named, cap=(len(named) + 1) // 2)
     else:
         halve(batch)
 
@@ -673,8 +674,9 @@ def lead(_):
         for ticket in members:
             tries = ticket.state.get("tries", 0) + 1
             ticket.save(tries=tries)
-            if tries == 4:
-                ticket.answer(False, report + "The build worker failed four times, not your change. Nothing was pushed; run the same command again later.")
+            # In a batch any of them can be the one that breaks it. A worker that never works again must end some day too.
+            if tries >= 4 and len(batch) == 1 or tries == 12:
+                ticket.answer(False, report + "The build worker failed again and again, not your change. Nothing was pushed; run the same command again later.")
         if len(batch) > 1 and min(ticket.state["tries"] for ticket in members) > 1:
             # One change that breaks the worker every time must not take the others with it.
             halve(batch)

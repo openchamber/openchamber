@@ -6,8 +6,8 @@
 
 `submit` requires a completed React and NSH comparison of the author's tree. Then `loop gate` checks the change by itself in the author's place: types and `check:changed --fast` against its own base. A finding refuses it before it can cost others a round. If the checks break down, the change goes on and the round makes them. The round makes them in any case, because two changes can pass alone and exceed a limit together. It puts a ticket in `queue/` and waits for its answer. Whoever gets the lock first starts a round as a separate process (`land lead`), so stopping an author's command never stops a round that others wait for. One round:
 
-1. Fetches the branch and takes the first waiting changes, at most eight. Each is merged onto the one before it (three-way, from the commit its author started on) and becomes its own commit with its author's message. A change that conflicts with the branch is refused and the files are named. One that conflicts only with a change of this batch waits for the next round.
-2. Checks the last commit on the worker, in `NSH_LAND_ROOT/repo`: install, `check:changed --fast` against the tip, `nsh check`, `tsc` for `packages/nsh`, the web package, the test files the batch touches, then `web-smoke.mjs` in Chrome against a fresh fixture server.
+1. Fetches the branch and takes everything that waits. Each change is merged onto the one before it (three-way, from the commit its author started on) and becomes its own commit with its author's message. A change that conflicts with the branch is refused and the files are named. One that conflicts only with a change of this batch waits for the next round.
+2. Checks the last commit on the worker, in `NSH_LAND_ROOT/repo`: install, `check:changed --fast` against the tip, `nsh check`, `tsc` for `packages/nsh`, the web package, the test files the batch touches, then `web-smoke.mjs` in Chrome against a fresh fixture server. The code checks, the build and the tests run side by side, and the fixture server starts at the beginning.
 3. Writes `builds/<commit>/receipt.json` (commit, parent, tree, manifest, smoke) as the last step, so a build without a passed smoke has no receipt.
 4. Pushes the commits without force. If GitHub refuses because the branch moved, the changes stay in the queue and the next round stacks them on the new tip.
 5. Publishes the last commit: checks the receipt and every file against the manifest, then swaps the preview's `site` link in one rename.
@@ -16,7 +16,9 @@ A failed gate stops the build at once, and a page has to fail the smoke twice, e
 
 A merge of main is made in a copy with `git merge` and lands alone, as a commit with both parents; only commits of GitHub's main may come in that way. Its lint findings are compared with the same merge made by git alone, where main wins every conflict: compared with the branch, everything in main would count as the author's. `type-check` and `lint` then run over the whole repository.
 
-A failed batch lands nothing. Two changes of the lab's `sources.json` or of React's layouts are no conflict: the queue writes the first anew and merges the second by unit. Changes whose files the report names go behind the others one by one; the rest go again together. When the report names nobody, or everybody, the batch is halved. A change is refused only after it failed alone.
+A failed batch lands nothing. Two changes of the lab's `sources.json` or of React's layouts are no conflict: the queue writes the first anew and merges the second by unit. Changes whose files the report names go behind the others, in halves; the rest go again together. When the report names nobody, or everybody, the batch is halved. A change is refused only after it failed alone.
+
+A touched test file is compared with what it did before. That comes from the reports of earlier landings and from the last record, so it costs no run. Only a file that got worse, or that nobody has run yet, runs once more on the parent ([touched_tests.py](touched_tests.py)).
 
 A warm round takes about a minute and a half whatever the batch touches (TypeScript, `packages/ui`, Rust). A changed engine patch rebuilds the engine crates and takes several minutes more.
 
