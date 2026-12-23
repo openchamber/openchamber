@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import { createLinuxMuslCheck } from '../opencode/bundled-opencode-server.js';
 import { isRecord } from '../shared/object-guards.js';
 import { bunVersionRunsBunPty } from './bun-pty-support.js';
 import type { TerminalPty, TerminalPtyModule, TerminalPtyProvider } from './runtime.js';
@@ -39,10 +40,24 @@ export const windowsPty = (pty: TerminalPty): TerminalPty => {
   };
 };
 
+const isLinuxMusl = createLinuxMuslCheck();
+
+function requireLocalPtyBuild() {
+  const require = createRequire(import.meta.url);
+  for (const mode of ['Release', 'Debug']) {
+    try {
+      require(`node-pty/build/${mode}/pty.node`);
+      return;
+    } catch { continue; }
+  }
+  throw new Error('Terminals on musl Linux need a local build of node-pty. Rebuild node-pty from source on the server and restart OpenChamber.');
+}
+
 async function importTerminalPty(name: TerminalBackend): Promise<TerminalPtyModule> {
   if (name === 'bun-pty') return import('bun-pty');
-  if (process.platform !== 'win32') return import('node-pty');
-  return createRequire(import.meta.url)('./conpty/loader.cjs').loadWindowsPty();
+  if (process.platform === 'win32') return createRequire(import.meta.url)('./conpty/loader.cjs').loadWindowsPty();
+  if (isLinuxMusl()) requireLocalPtyBuild();
+  return import('node-pty');
 }
 
 export async function loadTerminalPtyProvider(
