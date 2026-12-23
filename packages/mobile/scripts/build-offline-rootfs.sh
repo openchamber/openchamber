@@ -28,12 +28,21 @@ fail() { echo "::error::$*" >&2; exit 1; }
 
 [[ "$(uname -m)" == "aarch64" ]] || fail "Offline runtime must be built on a native ARM64 runner"
 [[ "$(dpkg --print-architecture)" == "arm64" ]] || fail "Runner package architecture is not arm64"
-for command in curl sha256sum tar unzip chroot mount umount setpriv; do
+for command in curl sha256sum tar unzip chroot mount umount setpriv bun; do
   command -v "${command}" >/dev/null 2>&1 || fail "Required build command is missing: ${command}"
 done
 
 rm -rf "${WORK_ROOT}" "${ASSET_DIR}"
 mkdir -p "${DOWNLOADS}" "${ROOTFS}" "${ASSET_DIR}"
+
+
+echo "Compiling the current branch health route for the offline server package"
+HEALTH_ROUTE_OVERLAY="${WORK_ROOT}/health-route.js"
+bun build "${REPOSITORY_ROOT}/packages/web/server/lib/server-frame/health-route.ts" \
+  --target=node --format=esm --external zod --outfile="${HEALTH_ROUTE_OVERLAY}"
+[[ -s "${HEALTH_ROUTE_OVERLAY}" ]] || fail "Could not compile the branch health route overlay"
+grep -Fq 'X-OpenChamber-Runtime-Challenge' "${HEALTH_ROUTE_OVERLAY}" \
+  || fail "Compiled health route does not include the local runtime challenge header"
 
 download_verified() {
   local url="$1" output="$2" expected="$3"
@@ -146,6 +155,72 @@ chroot "${ROOTFS}" /usr/bin/setpriv --reuid 10000 --regid 10000 --clear-groups -
   PATH=/opt/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
   /bin/bash -lc "cd /opt/openchamber && npm install --omit=dev --no-audit --no-fund --prefer-offline --foreground-scripts @openchamber/web@${OPENCHAMBER_VERSION}"
 
+
+echo "Overlaying the current branch health route over the pinned npm package"
+HEALTH_ROUTE_TARGET="${ROOTFS}/opt/openchamber/node_modules/@openchamber/web/build/server/lib/server-frame/health-route.js"
+[[ -f "${HEALTH_ROUTE_TARGET}" ]] || fail "Pinned OpenChamber package has no expected server health route"
+cp "${HEALTH_ROUTE_OVERLAY}" "${HEALTH_ROUTE_TARGET}"
+chown 10000:10000 "${HEALTH_ROUTE_TARGET}"
+grep -Fq 'X-OpenChamber-Runtime-Challenge' "${HEALTH_ROUTE_TARGET}" \
+  || fail "Offline server package did not receive the branch health route"
+
+cat > "${ROOTFS}/opt/openchamber/verify-health-route.mjs" <<'VERIFY'
+import { createServer } from 'node:http';
+import { registerHealthRoute } from './node_modules/@openchamber/web/build/server/lib/server-frame/health-route.js';
+
+const challenge = 'a'.repeat(64);
+process.env.OPENCHAMBER_HEALTH_CHALLENGE = challenge;
+let healthHandler;
+registerHealthRoute({
+  app: { get(path, handler) {
+    if (path !== '/health') throw new Error('Unexpected route: ' + path);
+    healthHandler = handler;
+  } },
+  getHealthSnapshot: () => ({}),
+  resolveServerId: async () => null,
+  openchamberVersion: 'offline-build-test',
+  runtimeName: 'mobile',
+  isLocalPeer: () => true,
+});
+if (typeof healthHandler !== 'function') throw new Error('Health route was not registered');
+
+const server = createServer((request, response) => {
+  response.json = (value) => {
+    response.setHeader('Content-Type', 'application/json');
+    response.end(JSON.stringify(value));
+  };
+  void Promise.resolve(healthHandler(request, response)).catch((error) => {
+    response.statusCode = 500;
+    response.end(error instanceof Error ? error.message : String(error));
+  });
+});
+await new Promise((resolve, reject) => {
+  server.once('error', reject);
+  server.listen(0, '127.0.0.1', resolve);
+});
+try {
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('Health test server did not bind a TCP port');
+  const result = await fetch('http://127.0.0.1:' + address.port + '/health', {
+    signal: AbortSignal.timeout(3000),
+  });
+  await result.text();
+  if (result.status !== 200) throw new Error('Health route returned HTTP ' + result.status);
+  if (result.headers.get('X-OpenChamber-Runtime-Challenge') !== challenge) {
+    throw new Error('Health route did not return the per-launch challenge header');
+  }
+  console.log('OPENCHAMBER_HEALTH_CHALLENGE_OK');
+} finally {
+  await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+}
+VERIFY
+chown 10000:10000 "${ROOTFS}/opt/openchamber/verify-health-route.mjs"
+chroot "${ROOTFS}" /usr/bin/setpriv --reuid 10000 --regid 10000 --clear-groups --no-new-privs \
+  /usr/bin/env -i HOME=/home/openchamber USER=openchamber \
+  PATH=/opt/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+  /opt/node/bin/node /opt/openchamber/verify-health-route.mjs
+rm -f "${ROOTFS}/opt/openchamber/verify-health-route.mjs"
+
 echo "Removing build-only toolchain after native modules have been built"
 chroot "${ROOTFS}" /bin/sh -eu -c '
   export DEBIAN_FRONTEND=noninteractive
@@ -207,6 +282,7 @@ cat > "${ROOTFS}/.openchamber-rootfs-ready" <<MARKER
 version=${ROOTFS_VERSION}
 distribution=ubuntu
 sha256=${UBUNTU_SHA256}
+runtime_revision=${RUNTIME_REVISION}
 offline_bundle=1
 MARKER
 cat > "${ROOTFS}/opt/openchamber/.openchamber-runtime-ready" <<MARKER
@@ -244,6 +320,7 @@ node_version=${NODE_VERSION}
 bun_version=${BUN_VERSION}
 openchamber_version=${OPENCHAMBER_VERSION}
 runtime_revision=${RUNTIME_REVISION}
+health_route_overlay=1
 archive_sha256=${archive_sha256}
 archive_size_bytes=${archive_size_bytes}
 expanded_size_bytes=${expanded_size_bytes}
