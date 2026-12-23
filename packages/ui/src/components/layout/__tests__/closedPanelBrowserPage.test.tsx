@@ -63,12 +63,14 @@ const { holdLayoutAnimation } = await import('@/lib/layoutAnimation');
 const DIRECTORY = '/repo';
 const apis = createWebAPIs();
 const sdk = OpenCode.make({ baseUrl: 'http://panel.test', fetch: pending });
+const { layoutAnimations } = useUIStore.getState();
 let cleanup: (() => Promise<void>) | null = null;
 
 afterEach(async () => {
   await cleanup?.();
   cleanup = null;
   setSystemTime();
+  useUIStore.setState({ layoutAnimations });
 });
 
 afterAll(async () => {
@@ -168,7 +170,7 @@ test('a closed zone is skipped for a browser tab that sleeps', async () => {
 test('a zone drops its clip only while it is closed at rest', async () => {
   await mount();
   // The panel's own spring runs instantly; the test holds the layout itself.
-  useUIStore.setState({ layoutAnimations: false });
+  await act(async () => useUIStore.setState({ layoutAnimations: false }));
   const clip = () => {
     const style = document.querySelector<HTMLElement>('[data-context-zone="left"]')?.style;
     return `${style?.clipPath ?? ''}|${style?.overflowClipMargin ?? ''}`;
@@ -180,10 +182,14 @@ test('a zone drops its clip only while it is closed at rest', async () => {
   expect(clip()).toBe('|');
 
   const release = holdLayoutAnimation();
-  await act(async () => useUIStore.getState().closeContextZone(DIRECTORY, 'left'));
-  expect(clip()).toBe('|');
+  try {
+    await act(async () => useUIStore.getState().closeContextZone(DIRECTORY, 'left'));
+    expect(clip()).toBe('|');
 
-  // The layout settles one frame after the last hold.
-  await act(() => new Promise<void>((done) => { release(); requestAnimationFrame(() => done()); }));
-  expect(clip()).toBe('none|0px');
+    // The layout settles one frame after the last hold.
+    await act(() => new Promise<void>((done) => { release(); requestAnimationFrame(() => done()); }));
+    expect(clip()).toBe('none|0px');
+  } finally {
+    release();
+  }
 });
