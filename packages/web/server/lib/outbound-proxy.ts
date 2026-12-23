@@ -76,6 +76,21 @@ export const applyOutboundProxyFromEnv = ({ env = process.env, httpModule = http
   return true;
 };
 
+export const withOutboundProxyFromEnv = async <T>(run: () => Promise<T>) => {
+  const proxyEnv = resolveOutboundProxyEnv(process.env);
+  let restore: (() => void) | undefined;
+  try {
+    restore = proxyEnv ? proxyHttp.setGlobalProxyFromEnv?.({ ...proxyEnv, NO_PROXY: nodeNoProxy(proxyEnv.NO_PROXY) }) : undefined;
+  } catch {
+    console.warn('Could not apply the proxy from HTTP_PROXY/HTTPS_PROXY.');
+  }
+  try {
+    return await run();
+  } finally {
+    restore?.();
+  }
+};
+
 let configuredUrl = '';
 
 export const supportsOutboundProxySetting = () => Boolean(process.versions.bun) || supportsNodeDispatcher();
