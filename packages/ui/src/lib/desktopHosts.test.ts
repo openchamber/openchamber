@@ -533,6 +533,19 @@ describe('desktopHostsPatch', () => {
     ]);
   });
 
+  test('removing the host that opens at start falls back to Local, and an explicit choice wins', async () => {
+    const saved: unknown[] = [];
+    await withDesktopBridge(async (cmd, args) => {
+      if (cmd === 'desktop_hosts_get') return { hosts: [{ id: 'studio', label: 'Studio', url: 'https://studio.example/' }], defaultHostId: 'studio' };
+      if (cmd === 'desktop_hosts_set') saved.push(args.input);
+      return null;
+    }, async () => {
+      await desktopHostsPatch({ remove: ['studio'] });
+      await desktopHostsPatch({ remove: ['studio'], defaultHostId: 'ssh-1' });
+    });
+    expect(saved).toMatchObject([{ hosts: [], defaultHostId: 'local' }, { hosts: [], defaultHostId: 'ssh-1' }]);
+  });
+
   test('answers with the list as saved, so a connection just added carries the machine the save gave it', async () => {
     const connection = { id: 'new', label: 'New', url: 'https://new.example/' };
     let stored: object[] = [];

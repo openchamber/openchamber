@@ -556,7 +556,8 @@ export const desktopHostsPatch = async ({ upsert = [], remove = [], defaultHostI
   const changed = new Map(upsert.map((host) => [host.id, host]));
   const added = upsert.filter((host) => !current.hosts.some((entry) => entry.id === host.id));
   const hosts = [...added, ...current.hosts.filter((host) => !remove.includes(host.id)).map((host) => changed.get(host.id) ?? host)];
-  const next = { ...current, hosts, defaultHostId: defaultHostId === undefined ? current.defaultHostId : defaultHostId, initialHostChoiceCompleted: true };
+  const keptDefault = current.defaultHostId && remove.includes(current.defaultHostId) ? 'local' : current.defaultHostId;
+  const next = { ...current, hosts, defaultHostId: defaultHostId === undefined ? keptDefault : defaultHostId, initialHostChoiceCompleted: true };
   await desktopHostsSet(next);
   return desktopHostsGet();
 };

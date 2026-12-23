@@ -48,16 +48,18 @@ let saved: DesktopHost[];
 let directStatus: HostProbeResult['status'];
 let directOptions: unknown[];
 let relayCalls: number;
+// What the desktop shell stores, shared by every window.
+Object.assign(window, { __OPENCHAMBER_DESKTOP__: { invoke: async (command: string, args: { input: { hosts: DesktopHost[]; defaultHostId: string } }) => {
+  if (command === 'desktop_hosts_get') return { hosts: [host, ...otherHosts], defaultHostId };
+  if (command !== 'desktop_hosts_set') return null;
+  saved = args.input.hosts;
+  otherHosts = saved.filter((entry) => entry.id !== host.id);
+  defaultHostId = args.input.defaultHostId;
+  return null;
+} } });
 const hosts = await import('@/lib/desktopHosts');
 mock.module('@/lib/desktopHosts', () => ({
   ...hosts,
-  desktopHostsGet: async () => ({ hosts: [host, ...otherHosts], defaultHostId }),
-  desktopHostsSet: async (config: { hosts: DesktopHost[] }) => { saved = config.hosts; },
-  desktopHostsPatch: async ({ upsert = [], remove = [], defaultHostId = 'local' }: { upsert?: DesktopHost[]; remove?: string[]; defaultHostId?: string | null }) => {
-    saved = [host, ...otherHosts].filter((entry) => !remove.includes(entry.id)).map((entry) => upsert.find((changed) => changed.id === entry.id) ?? entry);
-    otherHosts = saved.filter((entry) => entry.id !== host.id);
-    return { hosts: saved, defaultHostId };
-  },
   desktopHostProbe: async (_url: string, options: unknown) => {
     directOptions.push(options);
     return { status: directStatus, latencyMs: 1 };
@@ -97,6 +99,9 @@ afterEach(async () => {
 
 const render = async () => {
   await act(async () => root.render(<I18nProvider><RemoteInstancesPage /></I18nProvider>));
+};
+const flushMicrotasks = async () => {
+  for (let step = 0; step < 20; step += 1) await Promise.resolve();
 };
 const button = (text: string) => [...document.querySelectorAll<HTMLButtonElement>('button')]
   .find((element) => element.textContent?.trim() === text)!;
@@ -225,6 +230,130 @@ test("on another computer's server lists each computer once, marks that server, 
   expect(rows()).toEqual(['Workshop', 'Root']);
   expect((await openMenu('Workshop')).at(-1)!.textContent).toBe('Remove from http://192.0.2.10:3000/studio');
 });
+
+const askToRemove = async (editDialog: Element) => {
+  await act(async () => [...editDialog.querySelectorAll('button')].find((entry) => entry.textContent?.trim() === 'Remove')!.click());
+  const confirmDialog = [...document.querySelectorAll('[role="dialog"]')].find((dialog) => dialog.textContent?.includes('Remove this connection?'));
+  if (!confirmDialog) throw new Error('Missing remove confirmation');
+  return confirmDialog;
+};
+const LAST_CONNECTION = 'This is the last way this computer connects to the server. Removing it also unlinks the server from this computer.';
+const OTHERS_STAY = 'Other connections to the same server stay.';
+
+const openAddressEditor = async () => {
+  await openMenu('Workshop');
+  const label = [...document.querySelectorAll<HTMLElement>('[data-slot="dropdown-menu-label"]')]
+    .find((item) => item.textContent?.trim() === 'https://demo-server.example/');
+  if (!label) throw new Error('Missing address connection label');
+  let candidate = label.nextElementSibling;
+  let edit: HTMLElement | null = null;
+  while (candidate && candidate.getAttribute('data-slot') !== 'dropdown-menu-label') {
+    if (candidate instanceof HTMLElement && candidate.getAttribute('role') === 'menuitem' && candidate.textContent?.trim() === 'Edit connection') {
+      edit = candidate;
+      break;
+    }
+    candidate = candidate.nextElementSibling;
+  }
+  if (!edit) throw new Error('Missing edit action for the address connection');
+  await act(async () => edit.click());
+  const dialog = document.querySelector('[role="dialog"]');
+  const addressInput = [...(dialog?.querySelectorAll<HTMLInputElement>('input') ?? [])]
+    .find((input) => input.value === 'https://demo-server.example/');
+  if (!addressInput) throw new Error('Expected the address connection edit form');
+  return dialog!;
+};
+
+for (const scenario of [
+  { name: 'default', initialDefault: 'address-1', pickedMeanwhile: null, expectedDefault: 'local', keepsDefault: false },
+  { name: 'non-default', initialDefault: 'ssh-1', pickedMeanwhile: null, expectedDefault: 'ssh-1', keepsDefault: true },
+  { name: 'formerly default', initialDefault: 'address-1', pickedMeanwhile: 'ssh-1', expectedDefault: 'ssh-1', keepsDefault: true },
+] as const) {
+  test(`removes only the ${scenario.name} address connection when the same machine also has an SSH connection`, async () => {
+    const machineNode = machine('node-1', 'Workshop', 'server-1');
+    Object.assign(globalThis, {
+      fetch: async (input: RequestInfo | URL) => {
+        const path = new URL(input instanceof Request ? input.url : input, 'http://localhost/').pathname;
+        if (path === '/api/openchamber/nodes') return Response.json({ nodes: [machineNode] });
+        return Response.json({}, { status: 404 });
+      },
+    });
+    directStatus = 'ok';
+    host = { id: 'ssh-1', label: 'Workshop', url: 'http://localhost:4321', nodeId: 'node-1', serverId: 'server-1' };
+    otherHosts = [{ id: 'address-1', label: 'Workshop', url: 'https://demo-server.example/', nodeId: 'node-1', serverId: 'server-1' }];
+    defaultHostId = scenario.initialDefault;
+    sshState.instances = [{
+      id: 'ssh-1', sshCommand: 'ssh demo@demo-server.example', connectionTimeoutSec: 60,
+      remoteOpenchamber: { mode: 'managed', keepRunning: true, bindHost: '127.0.0.1', installMethod: 'auto', uploadBundleOverSsh: false },
+      localForward: { bindHost: '127.0.0.1' }, auth: {}, portForwards: [],
+    }];
+    sshState.statusesById = { 'ssh-1': { id: 'ssh-1', phase: 'ready', startedByUs: false, retryAttempt: 0, requiresUserAction: false, updatedAtMs: 0 } };
+
+    await render();
+    expect(document.body.textContent).toContain('Default');
+    const editDialog = await openAddressEditor();
+    const confirmDialog = await askToRemove(editDialog);
+    expect(confirmDialog.textContent).toContain(OTHERS_STAY);
+    expect(confirmDialog.textContent).not.toContain(LAST_CONNECTION);
+    // Another window picks what opens at start while the question is on screen.
+    if (scenario.pickedMeanwhile) defaultHostId = scenario.pickedMeanwhile;
+    const confirmButton = [...(confirmDialog.querySelectorAll('button'))].find((button) => button.textContent?.trim() === 'Remove');
+    if (!confirmButton) throw new Error('Missing remove confirmation button');
+    await act(async () => {
+      confirmButton.click();
+      await flushMicrotasks();
+    });
+
+    expect(defaultHostId).toBe(scenario.expectedDefault);
+    expect(saved.map((entry) => entry.id)).toEqual(['ssh-1']);
+    expect(sshState.instances.map((instance) => instance.id)).toEqual(['ssh-1']);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect((document.body.textContent ?? '').includes('Default')).toBe(scenario.keepsDefault);
+    const remainingItems = (await openMenu('Workshop')).map((item) => item.textContent);
+    expect(remainingItems).toContain('Disconnect');
+    expect(remainingItems.filter((text) => text === 'Edit connection')).toHaveLength(1);
+    expect(remainingItems.join()).not.toContain('https://demo-server.example/');
+  });
+}
+
+for (const url of ['http://192.0.2.10:3000/', 'relay://server-1']) {
+  test(`says that removing ${url}, the last connection to a machine, also unlinks it`, async () => {
+    host = { ...host, url, nodeId: 'node-1', serverId: 'server-1' };
+    otherHosts = [{ id: 'other', label: 'Other machine', url: 'http://192.0.2.20:3000/', nodeId: 'node-2', serverId: 'server-2' }];
+    await render();
+    await act(async () => (await openMenu('Paired server')).find((item) => item.textContent === 'Edit connection')!.click());
+    const confirmDialog = await askToRemove(document.querySelector('[role="dialog"]')!);
+    expect(confirmDialog.textContent).toContain(LAST_CONNECTION);
+    expect(confirmDialog.textContent).not.toContain(OTHERS_STAY);
+    await act(async () => {
+      [...confirmDialog.querySelectorAll('button')].find((entry) => entry.textContent?.trim() === 'Remove')!.click();
+      await flushMicrotasks();
+    });
+    expect(saved.map((entry) => entry.id)).toEqual(['other']);
+  });
+}
+
+for (const choice of ['Remove', 'Cancel'] as const) {
+  test(`asks again when another window leaves only this connection during the question, then ${choice}`, async () => {
+    host = { ...host, url: 'http://192.0.2.10:3000/', nodeId: 'node-1', serverId: 'server-1' };
+    otherHosts = [{ id: 'second', label: 'Paired server', url: 'http://192.0.2.11:3000/', nodeId: 'node-1', serverId: 'server-1' }];
+    await render();
+    await act(async () => (await openMenu('Paired server')).find((item) => item.textContent === 'Edit connection')!.click());
+    const press = async (dialog: Element, text: string) => act(async () => {
+      [...dialog.querySelectorAll('button')].find((entry) => entry.textContent?.trim() === text)!.click();
+      await flushMicrotasks();
+    });
+    const first = await askToRemove(document.querySelector('[role="dialog"]')!);
+    expect(first.textContent).toContain(OTHERS_STAY);
+    otherHosts = [];
+    saved = [host];
+    await press(first, 'Remove');
+    expect(saved).toEqual([host]);
+    const second = [...document.querySelectorAll('[role="dialog"]')].find((dialog) => dialog.textContent?.includes(LAST_CONNECTION));
+    if (!second) throw new Error('Missing the last connection warning');
+    await press(second, choice);
+    expect(saved).toEqual(choice === 'Remove' ? [] : [host]);
+  });
+}
 
 const sshOutcomes: { phase: DesktopSshInstanceStatus['phase']; action: string; failure: string; reported: typeof failures }[] = [
   { phase: 'idle', action: 'Connect', failure: SSH_CONNECT_CANCELLED_ERROR, reported: [] },

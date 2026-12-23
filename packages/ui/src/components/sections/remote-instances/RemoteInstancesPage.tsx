@@ -82,6 +82,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { useSshConfirmation } from './useSshConfirmation';
 import { ConnectedDevicesList } from './ConnectedDevicesList';
 import { desktopWindowControls } from './desktopWindowControls';
+import { DirectHostEditDialog, type HeaderDraft } from './DirectHostEditDialog';
 import { useHostProbes } from './useHostProbes';
 import { MachineAccessField, MachinesSection, ThisComputerSection, type DesktopWindows } from '@/components/sections/machines/MachinesSection';
 import { machineRequestErrorText } from '@/components/sections/machines/machine-error';
@@ -212,6 +213,11 @@ const StatusDot: React.FC<{ className: string; waiting?: boolean }> = ({ classNa
 
 const isRelayOnlyHost = (host: DesktopHost): boolean => Boolean(host.relay) && !normalizeHostUrl(host.url);
 
+const isLastConnection = (hosts: DesktopHost[], id: string): boolean => {
+  const target = hosts.find((host) => host.id === id);
+  return target !== undefined && !hosts.some((host) => host.id !== id && host.nodeId && host.nodeId === target.nodeId);
+};
+
 const buildForwardLabel = (forward: DesktopSshPortForward): string => {
   if (forward.type === 'dynamic') {
     return `${forward.localHost || '127.0.0.1'}:${forward.localPort || 0}`;
@@ -284,12 +290,6 @@ const formatLogLine = (line: string): string => {
   const level = (match[2] || 'INFO').toUpperCase();
   const message = match[3] || '';
   return `[${iso}] [${level}] ${message}`;
-};
-
-type HeaderDraft = {
-  id: string;
-  name: string;
-  value: string;
 };
 
 const createHeaderDraft = (name = '', value = ''): HeaderDraft => ({
@@ -534,7 +534,7 @@ export const RemoteInstancesPage: React.FC = () => {
     setDirectHosts((current) => (JSON.stringify(current) === JSON.stringify(hosts) ? current : hosts));
   }, () => undefined), []);
 
-  const persistDirectHosts = React.useCallback(async (hosts: DesktopHost[], defaultHostId: string | null = directDefaultHostId) => {
+  const persistDirectHosts = React.useCallback(async (hosts: DesktopHost[], defaultHostId?: string) => {
     setDirectSaving(true);
     setDirectError(null);
     try {
@@ -542,7 +542,7 @@ export const RemoteInstancesPage: React.FC = () => {
       const remove = directHosts.filter((host) => !hosts.some((entry) => entry.id === host.id)).map((host) => host.id);
       const saved = await desktopHostsPatch({ upsert, remove, defaultHostId });
       setDirectHosts(saved.hosts);
-      setDirectDefaultHostId(defaultHostId);
+      setDirectDefaultHostId(saved.defaultHostId || 'local');
       return true;
     } catch (err) {
       setDirectError(err instanceof Error ? err.message : String(err));
@@ -550,7 +550,7 @@ export const RemoteInstancesPage: React.FC = () => {
     } finally {
       setDirectSaving(false);
     }
-  }, [directDefaultHostId, directHosts]);
+  }, [directHosts]);
 
   const handleAddDirectHost = React.useCallback(async () => {
     const resolved = resolveDesktopHostUrl(directUrl);
@@ -570,7 +570,7 @@ export const RemoteInstancesPage: React.FC = () => {
       ...(directToken.trim() ? { clientToken: directToken.trim() } : {}),
       ...(buildRequestHeaders(directHeaders) ? { requestHeaders: buildRequestHeaders(directHeaders) } : {}),
     };
-    if (!await persistDirectHosts([host, ...directHosts], directDefaultHostId)) return;
+    if (!await persistDirectHosts([host, ...directHosts])) return;
     setDirectLabel('');
     setDirectUrl('');
     setDirectToken('');
@@ -579,7 +579,7 @@ export const RemoteInstancesPage: React.FC = () => {
     if (resolved.redeemUrl) {
       navigateToUrl(resolved.redeemUrl);
     }
-  }, [directDefaultHostId, directHeaders, directHosts, directLabel, directToken, directUrl, persistDirectHosts, t]);
+  }, [directHeaders, directHosts, directLabel, directToken, directUrl, persistDirectHosts, t]);
 
   const importDirectConnectLink = React.useCallback(async () => {
     setDirectError(null);
@@ -720,23 +720,22 @@ export const RemoteInstancesPage: React.FC = () => {
       const nextHosts = directHosts.map((host) => host.id === existing.id
         ? { ...host, label: payload.label || host.label, ...transportFields }
         : host);
-      if (!await persistDirectHosts(nextHosts, directDefaultHostId)) return;
+      if (!await persistDirectHosts(nextHosts)) return;
     } else {
-      if (!await persistDirectHosts([{ id: makeId(), label: payload.label || redactSensitiveUrl(url), ...transportFields }, ...directHosts], directDefaultHostId)) return;
+      if (!await persistDirectHosts([{ id: makeId(), label: payload.label || redactSensitiveUrl(url), ...transportFields }, ...directHosts])) return;
     }
     setDirectConnectLink('');
     setDirectError(null);
     closeAddMachine();
-  }, [directConnectLink, directDefaultHostId, directHosts, headersConfirm.confirm, persistDirectHosts, t]);
+  }, [directConnectLink, directHosts, headersConfirm.confirm, persistDirectHosts, t]);
 
   const handleRemoveDirectHost = React.useCallback(async (id: string) => {
     const nextHosts = directHosts.filter((host) => host.id !== id);
-    const nextDefault = directDefaultHostId === id ? 'local' : directDefaultHostId;
-    if (!await persistDirectHosts(nextHosts, nextDefault)) return;
+    if (!await persistDirectHosts(nextHosts)) return;
     if (directEditingId === id) {
       setDirectEditingId(null);
     }
-  }, [directDefaultHostId, directEditingId, directHosts, persistDirectHosts]);
+  }, [directEditingId, directHosts, persistDirectHosts]);
 
   const beginEditDirectHost = React.useCallback((host: DesktopHost) => {
     setDirectEditingId(host.id);
@@ -752,7 +751,7 @@ export const RemoteInstancesPage: React.FC = () => {
     if (directEditingHost && directEditingRelayOnly) {
       const label = directEditLabel.trim() || directEditingHost.label;
       const nextHosts = directHosts.map((host) => host.id === directEditingId ? { ...host, label } : host);
-      if (!await persistDirectHosts(nextHosts, directDefaultHostId)) return;
+      if (!await persistDirectHosts(nextHosts)) return;
       setDirectEditingId(null);
       return;
     }
@@ -772,12 +771,12 @@ export const RemoteInstancesPage: React.FC = () => {
         requestHeaders: buildRequestHeaders(directEditHeaders),
       }
       : host);
-    if (!await persistDirectHosts(nextHosts, directDefaultHostId)) return;
+    if (!await persistDirectHosts(nextHosts)) return;
     setDirectEditingId(null);
     if (resolved.redeemUrl) {
       navigateToUrl(resolved.redeemUrl);
     }
-  }, [directDefaultHostId, directEditHeaders, directEditLabel, directEditToken, directEditUrl, directEditingHost, directEditingId, directEditingRelayOnly, directHosts, persistDirectHosts, t]);
+  }, [directEditHeaders, directEditLabel, directEditToken, directEditUrl, directEditingHost, directEditingId, directEditingRelayOnly, directHosts, persistDirectHosts, t]);
 
   const createSshInstanceFromDialog = React.useCallback(async () => {
     const command = sshCommandDraft.trim();
@@ -1541,45 +1540,29 @@ export const RemoteInstancesPage: React.FC = () => {
             )}
         </DesktopMachineConnectionDialog> : null}
 
-        {showInstanceManagement ? <Dialog open={Boolean(directEditingId)} onOpenChange={(open) => { if (!open) setDirectEditingId(null); }}>
-          <DialogContent className="sm:max-w-lg">
-            <DialogHeader>
-              <DialogTitle>{t('desktopHostSwitcher.actions.edit')}</DialogTitle>
-              <DialogDescription>{t('settings.remoteInstances.direct.description')}</DialogDescription>
-            </DialogHeader>
-            <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void saveDirectHostEdit(); }}>
-              <Input className="h-8" value={directEditLabel} onChange={(event) => setDirectEditLabel(event.target.value)} placeholder={t('settings.remoteInstances.direct.field.labelPlaceholder')} disabled={directSaving} autoFocus={directEditingRelayOnly} />
-              {directEditingRelayOnly ? null : <>
-              <Input className="h-8" value={directEditUrl} onChange={(event) => setDirectEditUrl(event.target.value)} placeholder={t('settings.remoteInstances.direct.field.urlPlaceholder')} disabled={directSaving} autoFocus />
-              <Input className="h-8" value={directEditToken} onChange={(event) => setDirectEditToken(event.target.value)} placeholder={t('settings.remoteInstances.direct.field.tokenPlaceholder')} type="password" disabled={directSaving} />
-              <div className="space-y-2">
-                <div className="flex items-center gap-1.5">
-                  <SettingsGroupTitle>{t('settings.remoteInstances.direct.headers.title')}</SettingsGroupTitle>
-                  <SettingsInfoHint>{t('settings.remoteInstances.direct.headers.description')}</SettingsInfoHint>
-                </div>
-                {directEditHeaders.map((header) => (
-                  <div key={header.id} className="flex w-full gap-2">
-                    <Input className="h-8 font-mono text-xs" value={header.name} onChange={(event) => setDirectEditHeaders((headers) => headers.map((item) => item.id === header.id ? { ...item, name: event.target.value } : item))} placeholder={t('settings.remoteInstances.direct.headers.field.namePlaceholder')} disabled={directSaving} />
-                    <Input className="h-8 font-mono text-xs" value={header.value} onChange={(event) => setDirectEditHeaders((headers) => headers.map((item) => item.id === header.id ? { ...item, value: event.target.value } : item))} placeholder={t('settings.remoteInstances.direct.headers.field.valuePlaceholder')} type="password" disabled={directSaving} />
-                    <button type="button" onClick={() => setDirectEditHeaders((headers) => headers.filter((item) => item.id !== header.id))} className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-[var(--status-error-background)] hover:text-[var(--status-error)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--interactive-focus-ring)]" aria-label={t('settings.remoteInstances.direct.headers.removeAria')} disabled={directSaving}>
-                      <Icon name="close" className="h-4 w-4" />
-                    </button>
-                  </div>
-                ))}
-                <Button type="button" variant="ghost" size="xs" className="!font-normal" onClick={() => setDirectEditHeaders((headers) => [...headers, createHeaderDraft()])} disabled={directSaving}>
-                  <Icon name="add" className="h-3.5 w-3.5" />
-                  {t('settings.remoteInstances.direct.headers.actions.add')}
-                </Button>
-              </div>
-              </>}
-              <div className="flex justify-end gap-2">
-                <Button type="button" variant="outline" size="xs" className="!font-normal" onClick={() => setDirectEditingId(null)} disabled={directSaving}>{t('settings.common.actions.cancel')}</Button>
-                <Button type="submit" size="xs" className="!font-normal" disabled={directSaving}>{t('settings.common.actions.saveChanges')}</Button>
-              </div>
-              {directError ? <p role="alert" className="typography-meta text-[var(--status-error)]">{directError}</p> : null}
-            </form>
-          </DialogContent>
-        </Dialog> : null}
+        {showInstanceManagement && directEditingHost ? <DirectHostEditDialog
+          open={Boolean(directEditingId)}
+          relayOnly={directEditingRelayOnly}
+          lastConnection={isLastConnection(directHosts, directEditingHost.id)}
+          readLastConnection={() => desktopHostsGet().then(({ hosts }) => isLastConnection(hosts, directEditingHost.id), (err) => {
+            setDirectError(err instanceof Error ? err.message : String(err));
+            return null;
+          })}
+          label={directEditLabel}
+          url={directEditUrl}
+          token={directEditToken}
+          headers={directEditHeaders}
+          saving={directSaving}
+          error={directError}
+          onLabelChange={setDirectEditLabel}
+          onUrlChange={setDirectEditUrl}
+          onTokenChange={setDirectEditToken}
+          onHeadersChange={setDirectEditHeaders}
+          onAddHeader={() => setDirectEditHeaders((headers) => [...headers, createHeaderDraft()])}
+          onClose={() => setDirectEditingId(null)}
+          onSave={() => void saveDirectHostEdit()}
+          onRemove={() => handleRemoveDirectHost(directEditingHost.id)}
+        /> : null}
 
 
         {pairingDialog?.runtimeKey === runtimeKey && clientAuth && (
