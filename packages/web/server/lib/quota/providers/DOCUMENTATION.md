@@ -98,7 +98,8 @@ Credential readers narrow the fields they use.
 
 ### Why shared readers retain precise window fields
 
-VS Code imports the Console, Mistral and Cursor summary readers directly. The
+VS Code imports the Console, Mistral, Cursor summary and Zhipu team readers
+directly. The
 transformer's string-parser re-export resolves to its TypeScript owner, and the
 formatter preserves its supplied percentage type. A shared reader's window
 contract retains the numeric fields established by its own parsing, without
