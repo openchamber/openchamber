@@ -2169,6 +2169,8 @@ export const settingsDict = {
   'settings.notifications.page.delivery.permissionDenied': '通知權限被拒絕。請在瀏覽器設定中啟用。',
   'settings.notifications.page.delivery.permissionGrantedButDisabled': '權限已授予，但通知處於關閉狀態。',
   'settings.notifications.page.delivery.vscodeHint': '啟用後，通知將透過 VS Code 原生通知送出。',
+  'settings.notifications.androidSettings.label': 'Android 通知設定',
+  'settings.notifications.androidSettings.openFailed': '無法開啟 Android 通知設定',
   'settings.notifications.page.events.title': '通知事件',
   'settings.notifications.workDone.label': '工作似乎已完成',
   'settings.notifications.workDone.info': '10 分鐘內沒有開始新一輪對話時傳送。關閉代理程式完成通知即可略過一般回覆。',

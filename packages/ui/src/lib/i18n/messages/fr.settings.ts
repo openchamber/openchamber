@@ -2210,6 +2210,8 @@ export const settingsDict = {
   'settings.notifications.page.delivery.permissionDenied': 'Autorisation de notification refusée. Activez-la dans les paramètres de votre navigateur.',
   'settings.notifications.page.delivery.permissionGrantedButDisabled': 'Autorisation accordée, mais les notifications sont désactivées.',
   'settings.notifications.page.delivery.vscodeHint': 'Lorsqu\'elles sont activées, les notifications sont envoyées via les notifications natives VS Code.',
+  'settings.notifications.androidSettings.label': 'Paramètres de notification Android',
+  'settings.notifications.androidSettings.openFailed': 'Impossible d\'ouvrir les paramètres de notification Android',
   'settings.notifications.page.events.title': 'Événements de notification',
   'settings.notifications.workDone.label': 'Le travail semble terminé',
   'settings.notifications.workDone.info': 'Arrive après 10 minutes sans reprise de la conversation. Désactive la notification de fin de tour pour ignorer les réponses ordinaires.',

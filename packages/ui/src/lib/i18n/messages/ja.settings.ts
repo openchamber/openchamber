@@ -2335,6 +2335,8 @@ export const settingsDict = {
   'settings.notifications.page.delivery.permissionDenied': '通知の許可が拒否されました。ブラウザ設定で有効にしてください。',
   'settings.notifications.page.delivery.permissionGrantedButDisabled': '許可は付与されていますが、通知が無効になっています。',
   'settings.notifications.page.delivery.vscodeHint': '有効にすると、通知は VS Code のネイティブ通知を通じて配信されます。',
+  'settings.notifications.androidSettings.label': 'Android の通知設定',
+  'settings.notifications.androidSettings.openFailed': 'Android の通知設定を開けませんでした',
   'settings.notifications.page.events.title': '通知イベント',
   'settings.notifications.workDone.label': '作業が完了したようです',
   'settings.notifications.workDone.info': '新しいターンが始まらずに10分経つと届きます。通常の応答を通知しない場合は、エージェントの完了通知をオフにしてください。',

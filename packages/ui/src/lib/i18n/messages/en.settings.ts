@@ -2352,6 +2352,8 @@ export const settingsDict = {
   'settings.notifications.page.delivery.permissionDenied': 'Notification permission denied. Enable it in your browser settings.',
   'settings.notifications.page.delivery.permissionGrantedButDisabled': 'Permission granted, but notifications are disabled.',
   'settings.notifications.page.delivery.vscodeHint': 'When enabled, notifications are delivered through VS Code native notifications.',
+  'settings.notifications.androidSettings.label': 'Android notification settings',
+  'settings.notifications.androidSettings.openFailed': 'Failed to open Android notification settings',
   'settings.notifications.page.events.title': 'Notification events',
   'settings.notifications.workDone.label': 'Work looks done',
   'settings.notifications.workDone.info': 'Sends after 10 minutes without a new turn. Turn off Agent completion to skip routine replies.',

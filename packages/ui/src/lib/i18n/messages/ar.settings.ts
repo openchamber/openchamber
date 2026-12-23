@@ -2323,6 +2323,8 @@ export const settingsDict = {
   'settings.notifications.page.delivery.permissionDenied': 'رُفض إذن الإشعارات. فعّله من إعدادات المتصفح.',
   'settings.notifications.page.delivery.permissionGrantedButDisabled': 'تم منح الإذن، لكن الإشعارات معطّلة.',
   'settings.notifications.page.delivery.vscodeHint': 'عند التفعيل، تصل الإشعارات عبر إشعارات VS Code الأصلية.',
+  'settings.notifications.androidSettings.label': 'إعدادات إشعارات Android',
+  'settings.notifications.androidSettings.openFailed': 'تعذّر فتح إعدادات إشعارات Android',
   'settings.notifications.page.events.title': 'أحداث الإشعارات',
   'settings.notifications.workDone.label': 'يبدو أن العمل قد انتهى',
   'settings.notifications.workDone.info': 'يصل بعد 10 دقائق من دون جولة جديدة. أوقف إشعار اكتمال الوكيل لتجاوز الردود العادية.',

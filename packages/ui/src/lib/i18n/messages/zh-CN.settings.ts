@@ -2302,6 +2302,8 @@ export const settingsDict = {
   'settings.notifications.page.delivery.permissionDenied': '通知权限被拒绝。请在浏览器设置中启用。',
   'settings.notifications.page.delivery.permissionGrantedButDisabled': '权限已授予，但通知处于关闭状态。',
   'settings.notifications.page.delivery.vscodeHint': '启用后，通知将通过 VS Code 原生通知投递。',
+  'settings.notifications.androidSettings.label': 'Android 通知设置',
+  'settings.notifications.androidSettings.openFailed': '无法打开 Android 通知设置',
   'settings.notifications.page.events.title': '通知事件',
   'settings.notifications.workDone.label': '工作似乎已完成',
   'settings.notifications.workDone.info': '10 分钟内没有开启新一轮对话时发送。关闭智能体完成通知即可跳过普通回复。',

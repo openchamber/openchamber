@@ -2292,6 +2292,8 @@ export const settingsDict = {
   "settings.notifications.page.delivery.permissionDenied": "Permiso para notificacións denegado. Actívao na configuración do teu navegador.",
   "settings.notifications.page.delivery.permissionGrantedButDisabled": "Permiso concedido, pero as notificacións están desactivadas.",
   "settings.notifications.page.delivery.vscodeHint": "Cando estea activado, as notificacións entréganse a través das notificacións nativas de VS Code.",
+  "settings.notifications.androidSettings.label": "Axustes de notificacións de Android",
+  "settings.notifications.androidSettings.openFailed": "Non se puideron abrir os axustes de notificacións de Android",
   "settings.notifications.page.events.title": "Eventos de notificacións",
   "settings.notifications.workDone.label": "O traballo parece rematado",
   "settings.notifications.workDone.info": "Envíase despois de 10 minutos sen unha nova quenda. Desactiva o aviso de finalización do axente para omitir as respostas habituais.",

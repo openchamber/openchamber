@@ -2269,6 +2269,8 @@ export const settingsDict = {
   'settings.notifications.page.delivery.permissionDenied': 'Benachrichtigungsberechtigung verweigert. Aktivieren Sie sie in Ihren Browsereinstellungen.',
   'settings.notifications.page.delivery.permissionGrantedButDisabled': 'Berechtigung erteilt, aber Benachrichtigungen sind deaktiviert.',
   'settings.notifications.page.delivery.vscodeHint': 'Wenn aktiviert, werden Benachrichtigungen über VS Codes native Benachrichtigungen zugestellt.',
+  'settings.notifications.androidSettings.label': 'Android-Benachrichtigungseinstellungen',
+  'settings.notifications.androidSettings.openFailed': 'Android-Benachrichtigungseinstellungen konnten nicht geöffnet werden',
   'settings.notifications.page.events.title': 'Benachrichtigungsereignisse',
   'settings.notifications.workDone.label': 'Die Arbeit scheint fertig',
   'settings.notifications.workDone.info': 'Kommt nach 10 Minuten ohne neuen Gesprächsschritt. Deaktiviere „Agentenabschluss“, um gewöhnliche Antworten zu überspringen.',

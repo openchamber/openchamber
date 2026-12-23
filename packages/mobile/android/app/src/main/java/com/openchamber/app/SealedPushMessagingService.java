@@ -36,7 +36,7 @@ import org.json.JSONObject;
  */
 public class SealedPushMessagingService extends MessagingService {
 
-    private static final String CHANNEL_ID = "openchamber_sealed_push";
+    static final String CHANNEL_ID = "openchamber_sealed_push";
     // A notification's tag is its collapse key, which the relay cuts to 64 characters.
     private static final int MAX_TAG_LENGTH = 64;
     static final String NOTIFICATION_ID_EXTRA = "openchamber.nid";
