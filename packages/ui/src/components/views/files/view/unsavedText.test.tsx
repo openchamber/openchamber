@@ -113,8 +113,9 @@ const Harness = () => {
     fileDocument, fileSaving, layout, scope, search: { searchQuery: '', setSearchQuery: noop }, tabs, viewModes,
     isMobile: false, runtime: web.runtime, t, visible: true,
   });
+  const rootRef = React.useRef<HTMLDivElement | null>(null);
   const closing = useFileClosing({
-    canvasState, closeState, draft, fileDocument, fileOpening, fileSaving, layout, scope, tabs,
+    canvasState, closeState, draft, fileDocument, fileOpening, fileSaving, layout, rootRef, scope, tabs,
     isMobile: false, onCloseFile: undefined, visible: true,
   });
   const fileKinds = useFileKinds({ canvasState, draft, fileDocument, scope, tabs, viewModes, files });

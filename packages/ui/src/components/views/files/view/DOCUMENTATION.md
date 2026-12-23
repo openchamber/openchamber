@@ -37,6 +37,11 @@ functions.
 - Markdown preview containers accept programmatic focus without entering the
   tab order, so their scoped find shortcut works after opening or clicking them.
   The find controls mount with the row even when their trigger moves into More.
+- The active file's find shortcut is claimed while focus is in its visible
+  context panel, including the tab and header, as well as in the editor or
+  preview. Editable panel controls and hidden file panels leave it unclaimed,
+  and source search opens only while the source editor is mounted. Pressing it
+  again from the header returns focus to the search field that is already open.
 - Mobile line comments collapse native text selection while the comment bar is
   open because the system copy/paste toolbar would cover it. The line-range
   decoration preserves the selected range; desktop keeps native selection.

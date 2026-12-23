@@ -263,3 +263,19 @@ test('Cmd/Ctrl+F from inside another find surface is left to that surface', asyn
   expect(result).toBe(false);
   expect(find.isOpen).toBe(false);
 });
+
+test('Cmd/Ctrl+F from outside every context panel still opens the visible surface', async () => {
+  host.setAttribute('data-context-panel', 'true');
+  await render([source('a.ts')]);
+  const handler = shortcutRegistry.get('find_in_file');
+  if (!handler) throw new Error('find_in_file is not registered');
+  let result: boolean | void = undefined;
+  const listener = (event: KeyboardEvent) => { result = handler(event); };
+  window.addEventListener('keydown', listener);
+  await act(async () => {
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', metaKey: true, bubbles: true }));
+  });
+  window.removeEventListener('keydown', listener);
+  expect(result).not.toBe(false);
+  expect(find.isOpen).toBe(true);
+});

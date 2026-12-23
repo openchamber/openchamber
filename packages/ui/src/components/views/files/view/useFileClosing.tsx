@@ -19,7 +19,7 @@ export function useFileCloseState() {
   return { confirmDiscardOpen, setConfirmDiscardOpen, pendingSelectFileRef, pendingClosePathRef, skipDirtyOnceRef };
 }
 
-export function useFileClosing({ canvasState, closeState, draft, fileDocument, fileOpening, fileSaving, layout, scope, tabs, isMobile, onCloseFile, visible }: {
+export function useFileClosing({ canvasState, closeState, draft, fileDocument, fileOpening, fileSaving, layout, rootRef, scope, tabs, isMobile, onCloseFile, visible }: {
   canvasState: Pick<ReturnType<typeof useFileCanvasState>, 'canvasDirty' | 'setCanvasDirty' | 'setCanvasRemountNonce'>;
   closeState: Pick<ReturnType<typeof useFileCloseState>, 'pendingClosePathRef' | 'pendingSelectFileRef' | 'setConfirmDiscardOpen' | 'skipDirtyOnceRef'>;
   draft: Pick<ReturnType<typeof useFileDraft>, 'setDraftContent'>;
@@ -27,6 +27,7 @@ export function useFileClosing({ canvasState, closeState, draft, fileDocument, f
   fileOpening: Pick<ReturnType<typeof useFileOpening>, 'getNextOpenFile' | 'handleSelectFile'>;
   fileSaving: Pick<ReturnType<typeof useFileSaving>, 'saveDraft' | 'saveKeptDraft'>;
   layout: Pick<ReturnType<typeof useFileLayout>, 'setShowMobilePageContent'>;
+  rootRef: React.RefObject<HTMLDivElement | null>;
   scope: Pick<ReturnType<typeof useFileScope>, 'root'>;
   tabs: Pick<ReturnType<typeof useFileTabs>, 'openFiles' | 'removeOpenPath' | 'selectedFile' | 'setSelectedPath'>;
   isMobile: boolean;
@@ -170,7 +171,6 @@ export function useFileClosing({ canvasState, closeState, draft, fileDocument, f
     handleCloseFileRef.current = handleCloseFile;
   }, [handleCloseFile]);
   const closeTargetPath = selectedFile?.path ?? null;
-  const rootRef = React.useRef<HTMLDivElement | null>(null);
   React.useEffect(() => {
     if (!visible || !closeTargetPath) return;
     return registerCloseTabTarget(() => handleCloseFileRef.current(closeTargetPath), rootRef);
