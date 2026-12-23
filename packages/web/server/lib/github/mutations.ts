@@ -422,7 +422,7 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
     let answer;
     try {
       const response = await octokit.request('PUT /repos/{owner}/{repo}/pulls/{pull_number}/merge-async', {
-        ...route, merge_method: method, sha: target.headSha, bypass_rules: true,
+        ...route, merge_method: method, sha: target.headSha,
       });
       answer = mergeAsyncAnswer(response?.data);
     } catch (error) {
