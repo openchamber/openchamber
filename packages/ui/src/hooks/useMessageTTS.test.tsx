@@ -4,6 +4,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
 import { toast } from '@/components/ui';
+import { useI18nStore } from '@/lib/i18n';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useMessageTTS, type UseMessageTTSReturn } from './useMessageTTS';
 import { gestureGatedAudio, held } from './gestureAudio.fixture';
@@ -28,7 +29,7 @@ beforeEach(async () => {
     Object.defineProperty(window, 'AudioContext', { configurable: true, value: audio.AudioContext });
     globalThis.fetch = async (input) => {
         const url = input instanceof Request ? input.url : String(input);
-        if (url.endsWith('/api/dictation/tts/speak')) return speech();
+        if (url.endsWith('/api/dictation/tts/speak') || url.endsWith('/api/voice/opencode/speech')) return speech();
         if (url.endsWith('/api/small-model/generate')) return summary();
         return Response.json({});
     };
@@ -82,4 +83,27 @@ test('a manual reading with nothing to read says so, and an automatic one stays 
     expect(tts.isPlaying).toBe(false);
     told.mockRestore();
     failed.mockRestore();
+});
+
+test('an unreadable OpenCode response is explained in the user\'s language, and other failures keep the server text', async () => {
+    const failed = spyOn(toast, 'error');
+    const { ttsChunkedMode, opencodeTtsModel } = useConfigStore.getState();
+    await useI18nStore.getState().setLocale('uk');
+    const read = async (body: { error: string; reasonCode?: string }, chunked: boolean) => {
+        speech = async () => Response.json(body, { status: 502 });
+        await act(async () => useConfigStore.setState({ voiceProvider: 'opencode', opencodeTtsModel: 'openrouter/tts', ttsChunkedMode: chunked, ttsInputMode: 'raw' }));
+        await act(async () => audio.tap(() => void tts.play('The upgrade is done and every check passed. '.repeat(8), { fromUserGesture: true })));
+        return failed.mock.calls.at(-1)?.[1]?.description;
+    };
+    try {
+        const translated = 'OpenCode не зміг прочитати відповідь від openrouter/tts. Спробуйте ще раз або виберіть іншу модель у Налаштування → Голос.';
+        const unreadable = { error: 'server text', reasonCode: 'provider_response_unreadable' };
+        expect(await read(unreadable, false)).toBe(translated);
+        expect(await read(unreadable, true)).toBe(translated);
+        expect(await read({ error: 'openrouter/tts: quota' }, false)).toBe('openrouter/tts: quota');
+    } finally {
+        await act(async () => useConfigStore.setState({ ttsChunkedMode, opencodeTtsModel }));
+        await useI18nStore.getState().setLocale('en');
+        failed.mockRestore();
+    }
 });

@@ -12,6 +12,7 @@ export const openCodeVoiceI18n = {
     'settings.voice.opencode.noTranscriptionModels': "None of your providers has a transcription model. Connect one in Settings → Providers.",
     'settings.voice.opencode.unsupported': "Needs OpenCode 2.6 or newer and a current OpenChamber on this server. Update them, or pick another source.",
     'settings.voice.opencode.enterprise': "Off in enterprise mode: speech and dictation stay on this machine. Pick a local source.",
+    'settings.voice.opencode.unreadableResponse': "OpenCode couldn't read the response from {model}. Try again, or pick another model in Settings → Voice.",
     'chat.messageBody.tts.readFailed': "Couldn't read the text aloud",
   },
   de: {
@@ -26,6 +27,7 @@ export const openCodeVoiceI18n = {
     'settings.voice.opencode.noTranscriptionModels': "Keiner deiner Anbieter hat ein Transkriptionsmodell. Verbinde einen unter Einstellungen → Anbieter.",
     'settings.voice.opencode.unsupported': "Benötigt OpenCode 2.6 oder neuer und ein aktuelles OpenChamber auf diesem Server. Aktualisiere sie oder wähle eine andere Quelle.",
     'settings.voice.opencode.enterprise': "Im Enterprise-Modus aus: Vorlesen und Diktieren bleiben auf diesem Rechner. Wähle eine lokale Quelle.",
+    'settings.voice.opencode.unreadableResponse': "OpenCode konnte die Antwort von {model} nicht lesen. Versuche es erneut oder wähle unter Einstellungen → Sprache ein anderes Modell.",
     'chat.messageBody.tts.readFailed': "Der Text konnte nicht vorgelesen werden",
   },
   fr: {
@@ -40,6 +42,7 @@ export const openCodeVoiceI18n = {
     'settings.voice.opencode.noTranscriptionModels': "Aucun de vos fournisseurs n’a de modèle de transcription. Connectez-en un dans Paramètres → Fournisseurs.",
     'settings.voice.opencode.unsupported': "Nécessite OpenCode 2.6 ou plus récent et un OpenChamber à jour sur ce serveur. Mettez-les à jour ou choisissez une autre source.",
     'settings.voice.opencode.enterprise': "Désactivé en mode entreprise : la lecture et la dictée restent sur cette machine. Choisissez une source locale.",
+    'settings.voice.opencode.unreadableResponse': "OpenCode n’a pas pu lire la réponse de {model}. Réessayez ou choisissez un autre modèle dans Paramètres → Voix.",
     'chat.messageBody.tts.readFailed': "Impossible de lire le texte à voix haute",
   },
   nl: {
@@ -54,6 +57,7 @@ export const openCodeVoiceI18n = {
     'settings.voice.opencode.noTranscriptionModels': "Geen van uw aanbieders heeft een transcriptiemodel. Verbind er een via Instellingen → Providers.",
     'settings.voice.opencode.unsupported': "Vereist OpenCode 2.6 of nieuwer en een actuele OpenChamber op deze server. Werk ze bij of kies een andere bron.",
     'settings.voice.opencode.enterprise': "Uit in enterprisemodus: voorlezen en dicteren blijven op deze computer. Kies een lokale bron.",
+    'settings.voice.opencode.unreadableResponse': "OpenCode kon het antwoord van {model} niet lezen. Probeer het opnieuw of kies een ander model via Instellingen → Spraak.",
     'chat.messageBody.tts.readFailed': "Kon de tekst niet voorlezen",
   },
   es: {
@@ -68,6 +72,7 @@ export const openCodeVoiceI18n = {
     'settings.voice.opencode.noTranscriptionModels': "Ninguno de tus proveedores tiene un modelo de transcripción. Conecta uno en Ajustes → Proveedores.",
     'settings.voice.opencode.unsupported': "Requiere OpenCode 2.6 o posterior y un OpenChamber actualizado en este servidor. Actualízalos o elige otra fuente.",
     'settings.voice.opencode.enterprise': "Desactivado en modo empresarial: la lectura y el dictado se quedan en esta máquina. Elige una fuente local.",
+    'settings.voice.opencode.unreadableResponse': "OpenCode no pudo leer la respuesta de {model}. Inténtalo de nuevo o elige otro modelo en Ajustes → Voz.",
     'chat.messageBody.tts.readFailed': "No se pudo leer el texto en voz alta",
   },
   ja: {
@@ -82,6 +87,7 @@ export const openCodeVoiceI18n = {
     'settings.voice.opencode.noTranscriptionModels': "文字起こしモデルを持つプロバイダーがありません。設定 → プロバイダーで接続してください。",
     'settings.voice.opencode.unsupported': "このサーバーに OpenCode 2.6 以降と最新の OpenChamber が必要です。更新するか、別の方法を選んでください。",
     'settings.voice.opencode.enterprise': "エンタープライズモードではオフです。読み上げと音声入力はこのマシン内で処理されます。ローカルの方法を選んでください。",
+    'settings.voice.opencode.unreadableResponse': "OpenCode は {model} からの応答を読み取れませんでした。もう一度試すか、設定 → 音声で別のモデルを選んでください。",
     'chat.messageBody.tts.readFailed': "テキストを読み上げられませんでした",
   },
   'pt-BR': {
@@ -96,6 +102,7 @@ export const openCodeVoiceI18n = {
     'settings.voice.opencode.noTranscriptionModels': "Nenhum dos seus provedores tem um modelo de transcrição. Conecte um em Configurações → Provedores.",
     'settings.voice.opencode.unsupported': "Requer OpenCode 2.6 ou mais recente e um OpenChamber atualizado neste servidor. Atualize-os ou escolha outra fonte.",
     'settings.voice.opencode.enterprise': "Desativado no modo empresarial: a leitura e o ditado ficam nesta máquina. Escolha uma fonte local.",
+    'settings.voice.opencode.unreadableResponse': "O OpenCode não conseguiu ler a resposta de {model}. Tente de novo ou escolha outro modelo em Configurações → Voz.",
     'chat.messageBody.tts.readFailed': "Não foi possível ler o texto em voz alta",
   },
   uk: {
@@ -110,6 +117,7 @@ export const openCodeVoiceI18n = {
     'settings.voice.opencode.noTranscriptionModels': "У ваших провайдерів немає моделей транскрипції. Підключіть потрібного в Налаштування → Провайдери.",
     'settings.voice.opencode.unsupported': "Потрібен OpenCode 2.6 або новіший і актуальний OpenChamber на цьому сервері. Оновіть їх або виберіть інше джерело.",
     'settings.voice.opencode.enterprise': "Вимкнено в корпоративному режимі: озвучування й диктування лишаються на цій машині. Виберіть локальне джерело.",
+    'settings.voice.opencode.unreadableResponse': "OpenCode не зміг прочитати відповідь від {model}. Спробуйте ще раз або виберіть іншу модель у Налаштування → Голос.",
     'chat.messageBody.tts.readFailed': "Не вдалося прочитати текст уголос",
   },
   ko: {
@@ -124,6 +132,7 @@ export const openCodeVoiceI18n = {
     'settings.voice.opencode.noTranscriptionModels': "전사 모델이 있는 프로바이더가 없습니다. 설정 → 프로바이더에서 연결하세요.",
     'settings.voice.opencode.unsupported': "이 서버에 OpenCode 2.6 이상과 최신 OpenChamber가 필요합니다. 업데이트하거나 다른 방식을 선택하세요.",
     'settings.voice.opencode.enterprise': "엔터프라이즈 모드에서는 꺼져 있습니다. 읽어주기와 받아쓰기는 이 컴퓨터에서만 처리됩니다. 로컬 방식을 선택하세요.",
+    'settings.voice.opencode.unreadableResponse': "OpenCode가 {model}의 응답을 읽지 못했습니다. 다시 시도하거나 설정 → 음성에서 다른 모델을 선택하세요.",
     'chat.messageBody.tts.readFailed': "텍스트를 소리 내어 읽지 못했습니다",
   },
   pl: {
@@ -138,6 +147,7 @@ export const openCodeVoiceI18n = {
     'settings.voice.opencode.noTranscriptionModels': "Żaden z Twoich dostawców nie ma modelu transkrypcji. Połącz odpowiedniego w Ustawienia → Dostawcy.",
     'settings.voice.opencode.unsupported': "Wymaga OpenCode 2.6 lub nowszego i aktualnego OpenChamber na tym serwerze. Zaktualizuj je albo wybierz inne źródło.",
     'settings.voice.opencode.enterprise': "Wyłączone w trybie enterprise: czytanie i dyktowanie pozostają na tej maszynie. Wybierz źródło lokalne.",
+    'settings.voice.opencode.unreadableResponse': "OpenCode nie mógł odczytać odpowiedzi od {model}. Spróbuj ponownie albo wybierz inny model w Ustawienia → Głos.",
     'chat.messageBody.tts.readFailed': "Nie udało się odczytać tekstu na głos",
   },
   'zh-CN': {
@@ -152,6 +162,7 @@ export const openCodeVoiceI18n = {
     'settings.voice.opencode.noTranscriptionModels': "你的提供商都没有转录模型。请在设置 → 提供商中连接一个。",
     'settings.voice.opencode.unsupported': "此服务器需要 OpenCode 2.6 或更高版本以及最新的 OpenChamber。请更新，或选择其他来源。",
     'settings.voice.opencode.enterprise': "企业模式下已关闭：朗读和口述只在本机处理。请选择本地来源。",
+    'settings.voice.opencode.unreadableResponse': "OpenCode 无法读取 {model} 的响应。请重试，或在设置 → 语音中选择其他模型。",
     'chat.messageBody.tts.readFailed': "无法朗读文本",
   },
   'zh-TW': {
@@ -166,6 +177,7 @@ export const openCodeVoiceI18n = {
     'settings.voice.opencode.noTranscriptionModels': "你的供應商都沒有轉錄模型。請在設定 → 供應商中連接一個。",
     'settings.voice.opencode.unsupported': "此伺服器需要 OpenCode 2.6 或更新版本以及最新的 OpenChamber。請更新，或選擇其他來源。",
     'settings.voice.opencode.enterprise': "企業模式下已關閉：朗讀和聽寫只在本機處理。請選擇本機來源。",
+    'settings.voice.opencode.unreadableResponse': "OpenCode 無法讀取 {model} 的回應。請重試，或在設定 → 語音中選擇其他模型。",
     'chat.messageBody.tts.readFailed': "無法朗讀文字",
   },
   tr: {
@@ -180,6 +192,7 @@ export const openCodeVoiceI18n = {
     'settings.voice.opencode.noTranscriptionModels': "Sağlayıcılarının hiçbirinde transkripsiyon modeli yok. Ayarlar → Provider'lar bölümünden birini bağla.",
     'settings.voice.opencode.unsupported': "Bu sunucuda OpenCode 2.6 veya üstü ve güncel bir OpenChamber gerekir. Güncelle veya başka bir kaynak seç.",
     'settings.voice.opencode.enterprise': "Kurumsal modda kapalı: sesli okuma ve dikte bu makinede kalır. Yerel bir kaynak seç.",
+    'settings.voice.opencode.unreadableResponse': "OpenCode, {model} modelinden gelen yanıtı okuyamadı. Yeniden dene veya Ayarlar → Ses bölümünden başka bir model seç.",
     'chat.messageBody.tts.readFailed': "Metin sesli okunamadı",
   },
   ar: {
@@ -194,6 +207,7 @@ export const openCodeVoiceI18n = {
     'settings.voice.opencode.noTranscriptionModels': "لا يملك أي من مزوّديك نموذج تفريغ صوتي. صِل مزوّدًا من الإعدادات ← الموفرون.",
     'settings.voice.opencode.unsupported': "يتطلب OpenCode 2.6 أو أحدث وإصدارًا حديثًا من OpenChamber على هذا الخادم. حدّثهما أو اختر مصدرًا آخر.",
     'settings.voice.opencode.enterprise': "متوقف في وضع المؤسسات: تبقى القراءة والإملاء على هذا الجهاز. اختر مصدرًا محليًا.",
+    'settings.voice.opencode.unreadableResponse': "تعذّر على OpenCode قراءة الرد من {model}. حاول مجددًا أو اختر نموذجًا آخر من الإعدادات ← الصوت.",
     'chat.messageBody.tts.readFailed': "تعذّرت قراءة النص بصوت عالٍ",
   },
   he: {
@@ -208,6 +222,7 @@ export const openCodeVoiceI18n = {
     'settings.voice.opencode.noTranscriptionModels': "לאף אחד מהספקים שלך אין מודל תמלול. אפשר לחבר ספק בהגדרות ← ספקים.",
     'settings.voice.opencode.unsupported': "נדרשים OpenCode 2.6 ומעלה ו-OpenChamber עדכני בשרת הזה. יש לעדכן אותם או לבחור מקור אחר.",
     'settings.voice.opencode.enterprise': "כבוי במצב ארגוני: ההקראה וההכתבה נשארות במחשב הזה. יש לבחור מקור מקומי.",
+    'settings.voice.opencode.unreadableResponse': "OpenCode לא הצליח לקרוא את התשובה מ-{model}. אפשר לנסות שוב או לבחור מודל אחר בהגדרות ← קול.",
     'chat.messageBody.tts.readFailed': "לא ניתן להקריא את הטקסט",
   },
   it: {
@@ -222,6 +237,7 @@ export const openCodeVoiceI18n = {
     'settings.voice.opencode.noTranscriptionModels': "Nessuno dei tuoi provider ha un modello di trascrizione. Collegane uno in Impostazioni → Provider.",
     'settings.voice.opencode.unsupported': "Richiede OpenCode 2.6 o successivo e un OpenChamber aggiornato su questo server. Aggiornali o scegli un'altra sorgente.",
     'settings.voice.opencode.enterprise': "Disattivato in modalità enterprise: lettura e dettatura restano su questo computer. Scegli una sorgente locale.",
+    'settings.voice.opencode.unreadableResponse': "OpenCode non è riuscito a leggere la risposta di {model}. Riprova o scegli un altro modello in Impostazioni → Voce.",
     'chat.messageBody.tts.readFailed': "Impossibile leggere il testo ad alta voce",
   },
   gl: {
@@ -236,6 +252,7 @@ export const openCodeVoiceI18n = {
     'settings.voice.opencode.noTranscriptionModels': "Ningún dos teus provedores ten un modelo de transcrición. Conecta un en Configuración → Provedores.",
     'settings.voice.opencode.unsupported': "Precisa OpenCode 2.6 ou posterior e un OpenChamber actualizado neste servidor. Actualízaos ou escolle outra fonte.",
     'settings.voice.opencode.enterprise': "Desactivado no modo empresa: a lectura e o ditado quedan neste equipo. Escolle unha fonte local.",
+    'settings.voice.opencode.unreadableResponse': "OpenCode non puido ler a resposta de {model}. Téntao de novo ou escolle outro modelo en Configuración → Voz.",
     'chat.messageBody.tts.readFailed': "Non se puido ler o texto en voz alta",
   },
 } as const;

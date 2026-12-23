@@ -205,6 +205,12 @@ refuses MP3 for that reason, the request asks for PCM and wraps the raw
 samples in WAV. Other unknown audio formats fail. The app applies speech
 rate in playback so it works for providers with no synthesis speed setting.
 
+When OpenCode cannot decode a provider's response, speech answers 502 and a
+dictation stream fails, both with `reasonCode: 'provider_response_unreadable'`.
+The UI translates that code and names the model; the English `error` stays for
+older clients. The code says only that the response was unreadable, because
+OpenCode reports a bad frame and an unsupported response format the same way.
+
 ### Why request fields that are the wrong type count as absent
 
 `routes.ts` parses each request body and the transcription headers with a Zod

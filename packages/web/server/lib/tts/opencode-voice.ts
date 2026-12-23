@@ -34,11 +34,13 @@ const tagOf = (cause: unknown) => taggedError.safeParse(cause).data?._tag;
 
 export class OpenCodeVoiceError extends Error {
   status: number;
+  reasonCode?: string;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, reasonCode?: string) {
     super(message);
     this.name = 'OpenCodeVoiceError';
     this.status = status;
+    if (reasonCode) this.reasonCode = reasonCode;
   }
 }
 
@@ -130,6 +132,10 @@ const toVoiceError = async (cause: unknown, model: string, client: VoiceClient) 
   if (tagged?._tag === 'UnsupportedModelError') return new OpenCodeVoiceError(message, 409);
   if (tagged?._tag === 'InvalidRequestError') return new OpenCodeVoiceError(message, 400);
   if (tagged?._tag === 'ServiceUnavailableError') return new OpenCodeVoiceError(message, 503);
+  // external: https://github.com/anomalyco/opencode/blob/v2.6.0/packages/ai/src/route/media-protocol.ts Speech and transcription decoders both end this way when they cannot read a frame; it does not prove the model is unsupported (anomalyco/opencode#74232).
+  if (tagged?._tag === 'ProviderRequestError' && message.endsWith('sent an invalid stream event')) {
+    return new OpenCodeVoiceError(`OpenCode could not read the response from ${model}. Try again, or pick another model in Settings > Voice.`, 502, 'provider_response_unreadable');
+  }
   if (tagged?._tag === 'ProviderRequestError') return new OpenCodeVoiceError(`${model}: ${message}`, 502);
   const version = await client.server.info().then((info) => info.version, () => null);
   if (version !== null && isOpenCodeOlderThan(version, MINIMUM_OPENCODE)) {
