@@ -3,7 +3,7 @@ import { Window } from 'happy-dom';
 import { act } from 'react';
 import type { RemoteClientRecord } from '@/lib/api/types';
 
-test('shows paired computers as servers and revokes only the selected access', async () => {
+test('shows paired computers with the machine icon and revokes only the selected access', async () => {
   const browser = new Window({ url: 'http://localhost/' });
   const globals = {
     window: browser, document: browser.document, navigator: browser.navigator, HTMLElement: browser.HTMLElement, Element: browser.Element,
@@ -28,7 +28,7 @@ test('shows paired computers as servers and revokes only the selected access', a
     const paired = hub({ id: 'paired', authMethod: 'pairing' });
     const account = hub({ id: 'account', authMethod: 'account-grant' });
     await render([paired, account, hub({ id: 'expired', expiresAt: '2026-01-02T00:00:00Z' })]);
-    expect([...host.querySelectorAll('li use')].map((icon) => icon.getAttribute('href'))).toEqual(['#oc-server', '#oc-server']);
+    expect([...host.querySelectorAll('li use')].map((icon) => icon.getAttribute('href'))).toEqual(['#oc-machine', '#oc-machine']);
     expect(host.textContent).toContain('by pairing link');
     expect(host.textContent).toContain('through your account');
     expect(host.textContent).not.toContain('(hub)');
@@ -48,7 +48,7 @@ test('shows paired computers as servers and revokes only the selected access', a
     expect(host.textContent).not.toContain(setting);
     const window = hub({ id: 'window', clientKind: 'desktop', authMethod: 'pairing' });
     await render([window]);
-    expect(host.querySelector('li use')?.getAttribute('href')).toBe('#oc-server');
+    expect(host.querySelector('li use')?.getAttribute('href')).toBe('#oc-machine');
     for (const clients of [[hub({ agentsOff: false })], [window, hub({ issuedBy: 'window', agentsOff: false }), hub({ id: 'hub-2', issuedBy: 'window', agentsOff: false })]]) {
       await render(clients);
       const rows = [...host.querySelectorAll<HTMLElement>('[aria-pressed]')].filter((row) => row.textContent?.includes(setting));

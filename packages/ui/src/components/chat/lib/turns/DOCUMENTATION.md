@@ -119,6 +119,8 @@ height estimates.
   `NestedRow` draws its indent and lines. The turn's fold adds no depth: the
   rows it shows stay at the turn's indent, with no side line. Turn rows keep
   that wrapper at depth 0, so a live call joining a group is not remounted.
+  `lineKeys` names those enclosing folds from outside in, so clicking a line
+  closes the corresponding group or reply.
 - `keepEarlierReplies` folds nothing: replaced turns stay whole, with their
   wake rows.
 - A line is unread when its answer finished after `readVisitBaseline`, the view
@@ -169,6 +171,7 @@ height estimates.
   MessageBody actually renders, including pages shown in place, so
   estimates describe the content the list measures. Only visible user prompts
   supply sticky headers; notice-opened turns have no prompt to pin.
+- A settled answer is cut once per text part. Its offsets are kept in a `WeakMap` keyed by the part object, with the text they were cut from, so a row build parses only the answers it has not cut before, a part that holds another text is cut again, and the entry goes away with its part.
 
 ## Decisions
 
@@ -185,6 +188,12 @@ Summary, activity and changed files are derived on first read because a long
 transcript mounts only a few rows. Hydrated turn inputs stay fixed and changed
 messages produce another record, so cached getters remain valid; patch parsing
 waits for a finished answer because changed-file details appear only there.
+
+### Why answer cuts are kept per part and not in a bounded cache keyed by text
+
+Every row build asks for the cuts of every settled long answer, in transcript order. A 64-entry map keyed by the text dropped its oldest entry when full, so once the chat held 65 long answers each lookup evicted the entry the next one needed, and every build parsed every answer again: 9.1 ms per build at 65 answers in V8 against 1.3 ms at 64.
+
+A `WeakMap` keyed by the part has no count to outgrow and drops an entry with its part: a build at 200 answers takes 1.6 ms in V8. It relies on a live update keeping the objects of the parts it does not touch (`sync/DOCUMENTATION.md`); a part that comes back as a new object, after a reload or a refetch that changed any part of its message, is parsed once more. The length check runs before the lookup, so short texts take no entry, and the check for footnote and link definitions runs only when a text is cut, so a build that hits the cache scans none of the texts.
 
 ### Why file pills open the turn diff and not a tool-only diff
 

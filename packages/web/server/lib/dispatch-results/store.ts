@@ -190,7 +190,7 @@ export function createDispatchResultStore({ filePath, entries, readFile, version
 
   const persist = (ids: string[]) => {
     if (ids.length === 0) return Promise.resolve();
-    const changes = ids.map((id): Change => {
+    const changes = [...new Set(ids)].map((id): Change => {
       const previous = planned.get(id);
       const change = {
         id,
