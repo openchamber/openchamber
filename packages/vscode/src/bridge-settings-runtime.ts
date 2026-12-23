@@ -483,7 +483,7 @@ export const persistSettings = async (changes: Record<string, unknown>, ctx?: Br
 
   if ('sessionGoalDefaultBudget' in restChanges) {
     const budget = restChanges.sessionGoalDefaultBudget;
-    if (typeof budget !== 'number' || !Number.isFinite(budget) || budget <= 0) {
+    if (typeof budget !== 'number' || !Number.isFinite(budget) || budget < 1) {
       delete restChanges.sessionGoalDefaultBudget;
     }
   }

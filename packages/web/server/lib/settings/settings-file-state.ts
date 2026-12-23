@@ -2,6 +2,7 @@ import { createFolderChangeWatch } from '../fs/folder-change-watch.js';
 import { isDeepStrictEqual } from 'node:util';
 import { isBlankSettingsText, isNotifiableSettingsKey, parsePreferencesDocument } from './settings-files.js';
 import { withSettingsRecoveryLock } from './settings-lock.js';
+import { isStoredFractionalGoalBudget } from './settings-session-limits.js';
 import type { PreferenceFields } from './settings-files.js';
 import type { SettingsDocument, createSettingsHelpers } from './settings-helpers.js';
 import type { FolderWatchTimer, FolderWatchTimers } from '../fs/folder-change-watch.js';
@@ -55,6 +56,7 @@ export const createSettingsFileState = ({
   const setAside: string[] = [];
 
   const validateValue = (key: string, value: SettingsDocument[string]) => {
+    if (isStoredFractionalGoalBudget(key, value)) return;
     const sanitized = sanitizeSettingsUpdate({ [key]: value });
     const successor = LEGACY_SETTING_SUCCESSORS.get(key);
     if (!Object.hasOwn(sanitized, key) && !(successor !== undefined && Object.hasOwn(sanitized, successor))) {
