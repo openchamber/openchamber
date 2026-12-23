@@ -44,6 +44,7 @@ import { toggleSessionRead } from '@/components/session/sessionReadActions';
 import { openSessionInSidePanel } from '@/components/session/sessionSidePanel';
 import { useGlobalSessionsStore, resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { useWithoutPendingRemovals } from '@/sync/session-optimistic-edits';
 import { useSessionDraftsStore } from '@/stores/useSessionDraftsStore';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useSessionMarkedUnread, useSessionUnread } from '@/sync/session-unread';
@@ -273,7 +274,7 @@ export const SessionTabsStrip: React.FC<{
 
   const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
   const setCurrentSession = useSessionUIStore((state) => state.setCurrentSession);
-  const activeSessions = useGlobalSessionsStore((state) => state.activeSessions);
+  const activeSessions = useWithoutPendingRemovals(useGlobalSessionsStore((state) => state.activeSessions));
 
   const perWorkspace = useUIStore((state) => state.sessionTabsPerWorkspace);
   const enterScope = useSessionTabsStore((state) => state.enterScope);

@@ -1,11 +1,12 @@
 "use client"
 
 import * as React from "react"
-import { Toaster as Sonner } from "sonner"
+import { Toaster as Sonner, useSonner } from "sonner"
 import type { ToasterProps } from "sonner"
 import { formatMessage, getLocaleDirection, useI18nStore } from "@/lib/i18n"
 import { buttonVariants } from "@/components/ui/button-variants"
 import { Spinner } from "@/components/ui/spinner"
+import { KEEP_TOAST_REACHABLE_CLASS } from "@/components/ui/toast"
 import { useSetAsideSettingsFilesToast } from "@/hooks/useSetAsideSettingsFilesToast"
 
 type ToastPosition = NonNullable<ToasterProps["position"]>
@@ -122,6 +123,7 @@ const Toaster = ({ position = "bottom-right", layout = "corner", ...props }: Toa
   const [container, setContainer] = React.useState<HTMLElement | null>(null)
   usePinnedToastStyles(container, shadow)
   useSetAsideSettingsFilesToast()
+  const spread = useSonner().toasts.some((toast) => toast.className?.split(" ").includes(KEEP_TOAST_REACHABLE_CLASS))
   const layoutClassNames = layout === "banner" ? BANNER_CLASS_NAMES : CORNER_CLASS_NAMES
 
   return (
@@ -130,7 +132,9 @@ const Toaster = ({ position = "bottom-right", layout = "corner", ...props }: Toa
       theme={isDark ? "dark" : "light"}
       dir={direction}
       position={direction === "rtl" ? MIRRORED_POSITION[position] : position}
-      className="toaster group font-sans"
+      className={`toaster group font-sans${spread ? " oc-toaster-spread" : ""}`}
+      expand={spread}
+      visibleToasts={spread ? Infinity : undefined}
       closeButton
       icons={{ loading: <Spinner className="size-5" />, close: <ToastCloseMark large={layout === "banner"} /> }}
       toastOptions={{

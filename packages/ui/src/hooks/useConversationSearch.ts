@@ -8,6 +8,7 @@ import { rankConversationMetadata } from '@/lib/search/conversationSearch';
 import type { MatchRange } from '@/lib/search/matchSegments';
 import type { OmniAuthor, OmniLifecycle, OmniSearchIn } from '@/lib/search/omniQuery';
 import { useUIStore } from '@/stores/useUIStore';
+import { usePendingSessionRemovalStore } from '@/sync/session-optimistic-edits';
 
 export type ConversationResult = { sessionId: string; title: string; titleRanges: ReadonlyArray<MatchRange>; directory: string | null; archived: boolean;   updatedAt: number | null; metadata: MetadataMatch | null; excerpt: { messageId: string; role: MessageSearchRole; snippet: string; createdAt: number } | null; moreMatches: number };
 export type ContentSearchStatus =
@@ -95,6 +96,7 @@ export function useConversationSearch({ enabled, text, lifecycle, searchIn, auth
     return bySession;
   }, [shown.hits]);
 
+  const pendingRemovalIds = usePendingSessionRemovalStore((state) => state.ids);
   const results = React.useMemo(() => {
     if (!enabled) return [];
     const metadataById = new Map(metadata.map((match) => [match.sessionId, match]));
@@ -106,12 +108,12 @@ export function useConversationSearch({ enabled, text, lifecycle, searchIn, auth
     });
     const contentOnly = new Map<string, ConversationContentHit>();
     for (const hit of shown.hits) {
-      if (metadataById.has(hit.sessionId) || contentOnly.has(hit.sessionId) || !isAdmitted(hit.directory, hit.sessionId)) continue;
+      if (metadataById.has(hit.sessionId) || contentOnly.has(hit.sessionId) || pendingRemovalIds.has(hit.sessionId) || !isAdmitted(hit.directory, hit.sessionId)) continue;
       contentOnly.set(hit.sessionId, hit);
     }
     const contentRows = [...contentOnly.values()].map((hit) => ({ sessionId: hit.sessionId, title: hit.sessionTitle, titleRanges: [], directory: hit.directory, archived: hit.archived, updatedAt: hit.createdAt, metadata: null, excerpt: { messageId: hit.messageId, role: hit.role, snippet: hit.snippet, createdAt: hit.createdAt }, moreMatches: Math.max(0, hit.matchCount - 1) }));
     return [...metadataRows, ...contentRows] satisfies ConversationResult[];
-  }, [enabled, shown, contentHitBySession, isAdmitted, metadata, metadataItems]);
+  }, [enabled, shown, contentHitBySession, isAdmitted, metadata, metadataItems, pendingRemovalIds]);
 
   const loadMore = React.useCallback(() => {
     if (content.key !== requestKeyRef.current || content.status.kind !== 'ready' || !content.next) return;

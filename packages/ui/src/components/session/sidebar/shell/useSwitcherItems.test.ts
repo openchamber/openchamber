@@ -5,6 +5,7 @@ import type { Session } from '@/lib/opencode/model';
 import { ensureChatsRootDirectory } from '@/lib/chatDirectories';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
+import { hideSessionsUntilSettled } from '@/sync/session-optimistic-edits';
 
 import {
   buildSwitcherNode,
@@ -108,6 +109,40 @@ describe('session switcher items', () => {
       expect(byId.get('project')?.projectId).toBe('home');
       expect(byId.get('project')?.secondaryMeta?.projectLabel).toBe('Home');
     } finally {
+      await act(async () => root.unmount());
+      useProjectsStore.setState(initialProjects, true);
+      useGlobalSessionsStore.setState(initialSessions, true);
+    }
+  });
+
+  test('a session waiting on its delete cannot be opened until it is kept', async () => {
+    const initialProjects = useProjectsStore.getState();
+    const initialSessions = useGlobalSessionsStore.getState();
+    const stored = (id: string, updated: number, parentID?: string): Session => ({
+      id, parentID, directory: '/home/notes', projectID: 'opencode', title: id,
+      cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      time: { created: updated, updated },
+    });
+    useProjectsStore.setState({ projects: [{ id: 'home', path: '/home', label: 'Home' }] });
+    useGlobalSessionsStore.getState().applySnapshot([stored('waiting', 3), stored('kept', 2), stored('child', 1, 'kept')], []);
+
+    let items: SwitcherItem[] = [];
+    const Probe = () => {
+      items = useSwitcherItems(true, { ignorePins: true });
+      return null;
+    };
+    const shown = () => items.map((item) => [item.node.session.id, ...item.node.children.map((entry) => entry.session.id)]);
+    const root = createRoot(document.createElement('div'));
+    let release = () => {};
+    try {
+      await act(async () => root.render(React.createElement(Probe)));
+      expect(shown()).toEqual([['waiting'], ['kept', 'child']]);
+      await act(async () => { release = hideSessionsUntilSettled(['waiting', 'child']); });
+      expect(shown()).toEqual([['kept']]);
+      await act(async () => release());
+      expect(shown()).toEqual([['waiting'], ['kept', 'child']]);
+    } finally {
+      release();
       await act(async () => root.unmount());
       useProjectsStore.setState(initialProjects, true);
       useGlobalSessionsStore.setState(initialSessions, true);

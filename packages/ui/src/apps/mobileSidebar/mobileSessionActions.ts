@@ -54,7 +54,7 @@ export const runMobileSubtreeAction = async (action: SessionSubtreeAction, sessi
     action,
     session,
     descendantIds,
-    { archiveSession: store.archiveSession, archiveSessions: store.archiveSessions, deleteSession: store.deleteSession, deleteSessions: store.deleteSessions },
+    { archiveSession: store.archiveSession, archiveSessions: store.archiveSessions, deleteSessions: store.deleteSessions },
     t,
   );
 };

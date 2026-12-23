@@ -24,7 +24,7 @@ import { useOpenProjectLabel } from '@/components/session/useOpenProjectLabel';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useGitBranchLabel } from '@/stores/useGitStore';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
-import { archiveUndoToastOptions, collectSessionSubtreeIds } from '@/components/session/sidebar/sessions/sessionSubtreeActions';
+import { archiveUndoToastOptions, collectSessionSubtreeIds, deleteSessionsAfterUndo } from '@/components/session/sidebar/sessions/sessionSubtreeActions';
 import { streamPerfCount } from '@/stores/utils/streamDebug';
 
 import { useDesktopWindowControlsLayout } from '@/hooks/useDesktopWindowControlsLayout';
@@ -401,9 +401,8 @@ export const Header: React.FC = () => {
     const ids = [sessionId, ...collectSessionSubtreeIds(sessionId, [], action === 'delete')];
     const reopenId = useSessionUIStore.getState().currentSessionId === sessionId ? sessionId : null;
     if (action === 'delete') {
-      const { failedIds } = await deleteSessions(ids);
-      if (failedIds.length > 0) toast.error(t('sessions.sidebar.session.delete.error'));
-      else toast.success(t('sessions.sidebar.session.delete.success'));
+      const result = await deleteSessionsAfterUndo({ ids, message: t('sessions.sidebar.session.delete.success'), remove: deleteSessions }, t);
+      if (result && result.failedIds.length > 0) toast.error(t('sessions.sidebar.session.delete.error'));
       return;
     }
     const { archivedIds, failedIds } = await archiveSessions(ids);

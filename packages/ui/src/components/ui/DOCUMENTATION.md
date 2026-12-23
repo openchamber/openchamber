@@ -312,7 +312,7 @@ Repeated-row tooltips keep state in the tooltip leaf so hovering never renders t
 
 ### Why toast observation stays inside the toaster
 
-Observing the whole document would query on every streamed token, so only the toaster section is observed. Style pinning compares serialized values before writing because its observer watches styles and redundant writes can trigger itself; app toast classes use rem and the interface font because Sonner's built-in pixel styling ignores interface sizing, and the countdown ring follows the same duration and hover pause as dismissal. Explicit toast type aliases keep declarations from expanding Sonner types it does not export.
+Observing the whole document would query on every streamed token, so only the toaster section is observed. Style pinning compares serialized values before writing because its observer watches styles and redundant writes can trigger itself; app toast classes use rem and the interface font because Sonner's built-in pixel styling ignores interface sizing, and the countdown ring follows the same duration and hover pause as dismissal. Sonner folds toasts behind the newest one and hides the fourth, so a toast whose action must stay in reach carries `KEEP_TOAST_REACHABLE_CLASS`, and while it is up the toaster keeps every toast spread out. That toast's action has its own fixed deadline, so its ring keeps running under the pointer. Explicit toast type aliases keep declarations from expanding Sonner types it does not export.
 
 ### Why animated text uses one CSS sweep
 

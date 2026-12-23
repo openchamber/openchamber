@@ -54,7 +54,6 @@ export const useSessionActions = (args: Args) => {
   const setSessionSwitcherOpen = useUIStore((state) => state.setSessionSwitcherOpen);
   const setCurrentSession = useSessionUIStore((state) => state.setCurrentSession);
   const updateSessionTitle = useSessionUIStore((state) => state.updateSessionTitle);
-  const deleteSession = useSessionUIStore((state) => state.deleteSession);
   const deleteSessions = useSessionUIStore((state) => state.deleteSessions);
   const archiveSession = useSessionUIStore((state) => state.archiveSession);
   const archiveSessions = useSessionUIStore((state) => state.archiveSessions);
@@ -146,11 +145,11 @@ export const useSessionActions = (args: Args) => {
         shouldHardDelete ? 'delete' : 'archive',
         session,
         effectiveDescendantIds,
-        { archiveSession, archiveSessions, deleteSession, deleteSessions },
+        { archiveSession, archiveSessions, deleteSessions },
         t,
       );
     },
-    [archiveSession, archiveSessions, deleteSession, deleteSessions, descendantIds, t],
+    [archiveSession, archiveSessions, deleteSessions, descendantIds, t],
   );
 
   const handleDeleteSession = React.useCallback(
