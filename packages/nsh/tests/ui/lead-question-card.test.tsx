@@ -9,54 +9,36 @@ import {
   type LeadQuestionCardAction,
   type LeadQuestionCardState,
 } from "../../src/ui/lead-question-card.states";
+import detailsClosedAgainDark from "../../units/lead-question-card-details-closed-again/react.dark.layout.json";
+import detailsClosedAgainLight from "../../units/lead-question-card-details-closed-again/react.light.layout.json";
+import detailsOpenDark from "../../units/lead-question-card-details-open/react.dark.layout.json";
+import detailsOpenLight from "../../units/lead-question-card-details-open/react.light.layout.json";
+import disabledDetailsOpenDark from "../../units/lead-question-card-disabled-details-open/react.dark.layout.json";
+import disabledDetailsOpenLight from "../../units/lead-question-card-disabled-details-open/react.light.layout.json";
+import disabledOptionClickDark from "../../units/lead-question-card-disabled-option-click/react.dark.layout.json";
+import disabledOptionClickLight from "../../units/lead-question-card-disabled-option-click/react.light.layout.json";
+import noteOnlyStagedDark from "../../units/lead-question-card-note-only-staged/react.dark.layout.json";
+import noteOnlyStagedLight from "../../units/lead-question-card-note-only-staged/react.light.layout.json";
+import noteOpenDark from "../../units/lead-question-card-note-open/react.dark.layout.json";
+import noteOpenLight from "../../units/lead-question-card-note-open/react.light.layout.json";
+import noteTypedDark from "../../units/lead-question-card-note-typed/react.dark.layout.json";
+import noteTypedLight from "../../units/lead-question-card-note-typed/react.light.layout.json";
+import pickedChangeDark from "../../units/lead-question-card-picked-change/react.dark.layout.json";
+import pickedChangeLight from "../../units/lead-question-card-picked-change/react.light.layout.json";
+import pickedDark from "../../units/lead-question-card-picked/react.dark.layout.json";
+import pickedLight from "../../units/lead-question-card-picked/react.light.layout.json";
+import pickedWithNoteChangeDark from "../../units/lead-question-card-picked-with-note-change/react.dark.layout.json";
+import pickedWithNoteChangeLight from "../../units/lead-question-card-picked-with-note-change/react.light.layout.json";
+import pickedWithNoteDark from "../../units/lead-question-card-picked-with-note/react.dark.layout.json";
+import pickedWithNoteLight from "../../units/lead-question-card-picked-with-note/react.light.layout.json";
 import reactDark from "../../units/lead-question-card/react.dark.layout.json";
-import closedAgainDark from "../../units/lead-question-card/react.details-closed-again.dark.layout.json";
-import closedAgainLight from "../../units/lead-question-card/react.details-closed-again.light.layout.json";
-import detailsKeyboardDark from "../../units/lead-question-card/react.details-keyboard.dark.layout.json";
-import detailsKeyboardLight from "../../units/lead-question-card/react.details-keyboard.light.layout.json";
-import detailsOpenDark from "../../units/lead-question-card/react.details-open.dark.layout.json";
-import detailsOpenLight from "../../units/lead-question-card/react.details-open.light.layout.json";
-import disabledDetailsDark from "../../units/lead-question-card/react.disabled-details-open.dark.layout.json";
-import disabledDetailsLight from "../../units/lead-question-card/react.disabled-details-open.light.layout.json";
-import disabledClickDark from "../../units/lead-question-card/react.disabled-option-click.dark.layout.json";
-import disabledClickLight from "../../units/lead-question-card/react.disabled-option-click.light.layout.json";
 import reactLight from "../../units/lead-question-card/react.light.layout.json";
-import noteOnlyDark from "../../units/lead-question-card/react.note-only-staged.dark.layout.json";
-import noteOnlyLight from "../../units/lead-question-card/react.note-only-staged.light.layout.json";
-import noteKeyboardDark from "../../units/lead-question-card/react.note-open-keyboard.dark.layout.json";
-import noteKeyboardLight from "../../units/lead-question-card/react.note-open-keyboard.light.layout.json";
-import noteOpenDark from "../../units/lead-question-card/react.note-open.dark.layout.json";
-import noteOpenLight from "../../units/lead-question-card/react.note-open.light.layout.json";
-import noteHoverDark from "../../units/lead-question-card/react.note-toggle-hover.dark.layout.json";
-import noteHoverLight from "../../units/lead-question-card/react.note-toggle-hover.light.layout.json";
-import noteTypedDark from "../../units/lead-question-card/react.note-typed.dark.layout.json";
-import noteTypedLight from "../../units/lead-question-card/react.note-typed.light.layout.json";
-import optionHoverDark from "../../units/lead-question-card/react.option-hover-tooltip.dark.layout.json";
-import optionHoverLight from "../../units/lead-question-card/react.option-hover-tooltip.light.layout.json";
-import longPressReleasedDark from "../../units/lead-question-card/react.option-long-press-released.dark.layout.json";
-import longPressReleasedLight from "../../units/lead-question-card/react.option-long-press-released.light.layout.json";
-import longPressDark from "../../units/lead-question-card/react.option-long-press.dark.layout.json";
-import longPressLight from "../../units/lead-question-card/react.option-long-press.light.layout.json";
-import pickedChangeDark from "../../units/lead-question-card/react.picked-change.dark.layout.json";
-import pickedChangeLight from "../../units/lead-question-card/react.picked-change.light.layout.json";
-import pickedNoteChangeDark from "../../units/lead-question-card/react.picked-with-note-change.dark.layout.json";
-import pickedNoteChangeLight from "../../units/lead-question-card/react.picked-with-note-change.light.layout.json";
-import pickedNoteDark from "../../units/lead-question-card/react.picked-with-note.dark.layout.json";
-import pickedNoteLight from "../../units/lead-question-card/react.picked-with-note.light.layout.json";
-import pickedDark from "../../units/lead-question-card/react.picked.dark.layout.json";
-import pickedLight from "../../units/lead-question-card/react.picked.light.layout.json";
-import plainHoverDark from "../../units/lead-question-card/react.plain-option-hover.dark.layout.json";
-import plainHoverLight from "../../units/lead-question-card/react.plain-option-hover.light.layout.json";
-import focusTooltipDark from "../../units/lead-question-card/react.recommended-focus-tooltip.dark.layout.json";
-import focusTooltipLight from "../../units/lead-question-card/react.recommended-focus-tooltip.light.layout.json";
-import stagedChangeHoverDark from "../../units/lead-question-card/react.staged-change-hover.dark.layout.json";
-import stagedChangeHoverLight from "../../units/lead-question-card/react.staged-change-hover.light.layout.json";
-import stagedChangeDark from "../../units/lead-question-card/react.staged-change.dark.layout.json";
-import stagedChangeLight from "../../units/lead-question-card/react.staged-change.light.layout.json";
-import titleHoverDark from "../../units/lead-question-card/react.title-hover.dark.layout.json";
-import titleHoverLight from "../../units/lead-question-card/react.title-hover.light.layout.json";
+import recommendedFocusTooltipDark from "../../units/lead-question-card-recommended-focus-tooltip/react.dark.layout.json";
+import recommendedFocusTooltipLight from "../../units/lead-question-card-recommended-focus-tooltip/react.light.layout.json";
+import stagedChangeDark from "../../units/lead-question-card-staged-change/react.dark.layout.json";
+import stagedChangeLight from "../../units/lead-question-card-staged-change/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
-import { expectReferenceBoxes, type ReferenceDump } from "../helpers/react-reference";
+import { expectReferenceBoxes, referenceState, type ReferenceDump } from "../helpers/react-reference";
 
 const unit = "lead-question-card";
 const id = (scope: string, name: string) => `id:${part(scope, name)}`;
@@ -65,34 +47,34 @@ const tooltip = `id:${fixture.tooltipId}`;
 
 const references = {
   rest: { light: reactLight, dark: reactDark },
-  "title-hover": { light: titleHoverLight, dark: titleHoverDark },
+  "title-hover": { light: reactLight, dark: reactDark },
   "details-open": { light: detailsOpenLight, dark: detailsOpenDark },
-  "details-keyboard": { light: detailsKeyboardLight, dark: detailsKeyboardDark },
-  "details-closed-again": { light: closedAgainLight, dark: closedAgainDark },
-  "option-hover-tooltip": { light: optionHoverLight, dark: optionHoverDark },
-  "recommended-focus-tooltip": { light: focusTooltipLight, dark: focusTooltipDark },
-  "plain-option-hover": { light: plainHoverLight, dark: plainHoverDark },
-  "option-long-press": { light: longPressLight, dark: longPressDark },
-  "option-long-press-released": { light: longPressReleasedLight, dark: longPressReleasedDark },
-  "note-toggle-hover": { light: noteHoverLight, dark: noteHoverDark },
+  "details-keyboard": { light: detailsOpenLight, dark: detailsOpenDark },
+  "details-closed-again": { light: detailsClosedAgainLight, dark: detailsClosedAgainDark },
+  "option-hover-tooltip": { light: reactLight, dark: reactDark },
+  "recommended-focus-tooltip": { light: recommendedFocusTooltipLight, dark: recommendedFocusTooltipDark },
+  "plain-option-hover": { light: reactLight, dark: reactDark },
+  "note-toggle-hover": { light: reactLight, dark: reactDark },
   "note-open": { light: noteOpenLight, dark: noteOpenDark },
-  "note-open-keyboard": { light: noteKeyboardLight, dark: noteKeyboardDark },
+  "note-open-keyboard": { light: noteOpenLight, dark: noteOpenDark },
   "note-typed": { light: noteTypedLight, dark: noteTypedDark },
-  "note-only-staged": { light: noteOnlyLight, dark: noteOnlyDark },
+  "note-only-staged": { light: noteOnlyStagedLight, dark: noteOnlyStagedDark },
   picked: { light: pickedLight, dark: pickedDark },
-  "picked-with-note": { light: pickedNoteLight, dark: pickedNoteDark },
+  "picked-with-note": { light: pickedWithNoteLight, dark: pickedWithNoteDark },
   "picked-change": { light: pickedChangeLight, dark: pickedChangeDark },
-  "picked-with-note-change": { light: pickedNoteChangeLight, dark: pickedNoteChangeDark },
-  "staged-change-hover": { light: stagedChangeHoverLight, dark: stagedChangeHoverDark },
+  "picked-with-note-change": { light: pickedWithNoteChangeLight, dark: pickedWithNoteChangeDark },
+  "staged-change-hover": { light: reactLight, dark: reactDark },
   "staged-change": { light: stagedChangeLight, dark: stagedChangeDark },
-  "disabled-details-open": { light: disabledDetailsLight, dark: disabledDetailsDark },
-  "disabled-option-click": { light: disabledClickLight, dark: disabledClickDark },
+  "disabled-details-open": { light: disabledDetailsOpenLight, dark: disabledDetailsOpenDark },
+  "disabled-option-click": { light: disabledOptionClickLight, dark: disabledOptionClickDark },
 } satisfies Record<string, Record<"light" | "dark", ReferenceDump>>;
 
 const tabStops = [part("full", "title-toggle"), part("full", "option:keep"), part("full", "option:drop"), part("full", "option:ask"), part("full", "note-toggle")];
 
 const textOf = (reference: { nodes: readonly { testID: string; text?: string | null }[] }, testID: string) =>
   reference.nodes.find((node) => node.testID === testID)?.text ?? null;
+
+const effectOf = (option: string) => items.find((item) => item.scope === "full")?.options.find(({ id: name }) => name === option)?.effect;
 
 const touchState = (state: LeadQuestionCardState) => state.actions.some((action) => action.do === "touch-hold");
 
@@ -122,7 +104,10 @@ async function play(app: App, action: LeadQuestionCardAction) {
 }
 
 async function reach(app: App, state: LeadQuestionCardState) {
-  for (const action of state.actions) await play(app, action);
+  for (const action of state.actions) {
+    if (action.do === "click" && !app.enabled(`id:${action.target}`)) await expect(app.press(`id:${action.target}`)).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+    else await play(app, action);
+  }
   const target = state.waitFor?.match(/data-testid="([^"]+)"/)?.[1];
   if (target) await app.waitFor(`id:${target}`);
   await app.wait(target === fixture.tooltipId ? 300 : 0);
@@ -137,7 +122,12 @@ describe("LeadQuestionCard", () => {
         const reference = new Map(Object.entries(references)).get(state.id)?.[scheme];
         expect(reference).toBeDefined();
         if (!reference) return;
-        expectReferenceBoxes(app, reference);
+        const hovered = state.actions.find((action) => action.do === "hover")?.target;
+        const focused = state.id === "details-keyboard" ? part("full", "title-toggle") : undefined;
+        expectReferenceBoxes(app, reference, [hovered, focused].filter((target) => target !== undefined));
+        if (hovered) expectReferenceBoxes(app, { nodes: reference.nodes.filter((node) => node.testID === hovered).map((node) => ({ ...node, background: referenceState(reference, hovered, "hover") })) });
+        // React's :focus-visible rule fills the focused title with --interactive-hover; no resting page can show it.
+        if (focused) expect(app.viewStyle(`id:${focused}`)?.backgroundColor ?? null).toBe(scheme === "light" ? "#0000000a" : "#ffffff0f");
         for (const node of reference.nodes) expect({ id: node.testID, shown: app.shows(`id:${node.testID}`) }).toEqual({ id: node.testID, shown: true });
       });
     }
@@ -196,7 +186,7 @@ describe("LeadQuestionCard", () => {
     await app.press(full("note-only"));
     expect(probeCount(app, "note-only:full")).toBe(1);
     expect(app.texts()).toContain(fixture.typedNote);
-    expect(app.texts()).toContain(textOf(noteOnlyLight, part("full", "answer-pick")));
+    expect(app.texts()).toContain(textOf(noteOnlyStagedLight, part("full", "answer-pick")));
     expect(app.count(full("note"))).toBe(0);
 
     await app.press(full("change"));
@@ -259,7 +249,7 @@ describe("LeadQuestionCard", () => {
     await app.clock?.runFor(299);
     expect(app.shows(tooltip)).toBe(false);
     await app.clock?.runFor(301);
-    expect(app.texts()).toContain(textOf(optionHoverLight, fixture.tooltipId));
+    expect(app.texts()).toContain(effectOf("drop"));
     const anchor = app.layout(full("option:drop"))!;
     const tip = app.layout(tooltip)!;
     expect(anchor.y - (tip.y + tip.height)).toBe(6);
@@ -273,13 +263,13 @@ describe("LeadQuestionCard", () => {
     const app = await openUnit(unit, { platform: "linux", clock: {} });
     await play(app, { do: "tab-to", target: part("full", "option:keep") });
     await app.clock?.runFor(300);
-    expect(app.texts()).toContain(textOf(focusTooltipLight, fixture.tooltipId));
+    expect(app.texts()).toContain(textOf(recommendedFocusTooltipLight, fixture.tooltipId));
   });
 
   test("a long press shows the effect on a touch screen until 1.6 s after", async () => {
     const app = await openUnit(unit, { platform: "ios", clock: {} });
     await app.longPress(full("option:drop"));
-    expect(app.texts()).toContain(textOf(longPressLight, fixture.tooltipId));
+    expect(app.texts()).toContain(effectOf("drop"));
     expect(probeCount(app, "pick:full")).toBe(0);
     await app.clock?.runFor(1700);
     expect(app.shows(tooltip)).toBe(false);

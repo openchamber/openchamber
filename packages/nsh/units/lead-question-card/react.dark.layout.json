@@ -162,7 +162,7 @@
       "textBounds": {
         "x": 56,
         "y": 50,
-        "width": 108.9375,
+        "width": 111.046875,
         "height": 17
       },
       "font": {
@@ -172,6 +172,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans Medium",
+          "postScriptName": "NotoSans-Medium",
+          "glyphs": 18
+        }
+      ],
       "states": {
         "hover": {
           "background": null,
@@ -263,6 +270,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans",
+          "postScriptName": "NotoSans-Regular",
+          "glyphs": 29
+        }
+      ],
       "states": {
         "hover": {
           "background": null,
@@ -311,6 +325,7 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [],
       "states": {
         "hover": {
           "background": null,
@@ -333,26 +348,23 @@
       "bounds": {
         "x": 56,
         "y": 126,
-        "width": 194.328125,
+        "width": 201.28125,
         "height": 28
       },
-      "background": "#dd85512c",
-      "color": "#e2996fff",
-      "border": {
-        "width": 1,
-        "color": "#dc7d4633"
-      },
+      "background": "#1e1c1bff",
+      "color": "#ebe7dcff",
+      "border": null,
       "opacity": 1,
       "radius": 7,
       "padding": {
         "left": 10,
         "right": 10
       },
-      "text": "Keep until 2.5 Recommended",
+      "text": "Keep until 2.5 (Recommended)",
       "textBounds": {
-        "x": 67,
+        "x": 66,
         "y": 131,
-        "width": 172.328125,
+        "width": 181.28125,
         "height": 17
       },
       "font": {
@@ -361,24 +373,25 @@
         "lineHeight": 18,
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
-      "shadow": "color(srgb 0.921569 0.905882 0.862745 / 0.015) 0px 1px 0px 0px inset, rgba(0, 0, 0, 0.28) 0px 1px 1px 0px, rgba(0, 0, 0, 0.2) 0px 2px 3px -2px",
+      "shadow": "color(srgb 0.921569 0.905882 0.862745 / 0.08) 0px 0.5px 0px 0px inset, color(srgb 0.921569 0.905882 0.862745 / 0.14) 0px 0px 0px 0.5px inset, rgba(0, 0, 0, 0.4) 0px 1px 2px 0px",
+      "fonts": [
+        {
+          "family": "Noto Sans Medium",
+          "postScriptName": "NotoSans-Medium",
+          "glyphs": 15
+        }
+      ],
       "states": {
         "hover": {
-          "background": "#dd82523a",
-          "color": "#e2996fff",
-          "border": {
-            "width": 1,
-            "color": "#dc7d4633"
-          },
+          "background": "#282726ff",
+          "color": "#ebe7dcff",
+          "border": null,
           "opacity": 1
         },
         "active": {
-          "background": "#db7b464d",
-          "color": "#e2996fff",
-          "border": {
-            "width": 1,
-            "color": "#dc7d4633"
-          },
+          "background": "#323030ff",
+          "color": "#ebe7dcff",
+          "border": null,
           "opacity": 1
         }
       }
@@ -388,9 +401,9 @@
       "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
-        "x": 256.328125,
+        "x": 263.28125,
         "y": 126,
-        "width": 88.390625,
+        "width": 89.609375,
         "height": 28
       },
       "background": "#1e1c1bff",
@@ -404,9 +417,9 @@
       },
       "text": "Drop it now",
       "textBounds": {
-        "x": 266.328125,
+        "x": 273.28125,
         "y": 131,
-        "width": 68.390625,
+        "width": 69.609375,
         "height": 17
       },
       "font": {
@@ -416,6 +429,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": "color(srgb 0.921569 0.905882 0.862745 / 0.08) 0px 0.5px 0px 0px inset, color(srgb 0.921569 0.905882 0.862745 / 0.14) 0px 0px 0px 0.5px inset, rgba(0, 0, 0, 0.4) 0px 1px 2px 0px",
+      "fonts": [
+        {
+          "family": "Noto Sans Medium",
+          "postScriptName": "NotoSans-Medium",
+          "glyphs": 11
+        }
+      ],
       "states": {
         "hover": {
           "background": "#282726ff",
@@ -438,7 +458,7 @@
       "bounds": {
         "x": 56,
         "y": 160,
-        "width": 140.390625,
+        "width": 142.9375,
         "height": 28
       },
       "background": "#1e1c1bff",
@@ -454,7 +474,7 @@
       "textBounds": {
         "x": 66,
         "y": 165,
-        "width": 120.390625,
+        "width": 122.9375,
         "height": 17
       },
       "font": {
@@ -464,6 +484,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": "color(srgb 0.921569 0.905882 0.862745 / 0.08) 0px 0.5px 0px 0px inset, color(srgb 0.921569 0.905882 0.862745 / 0.14) 0px 0px 0px 0.5px inset, rgba(0, 0, 0, 0.4) 0px 1px 2px 0px",
+      "fonts": [
+        {
+          "family": "Noto Sans Medium",
+          "postScriptName": "NotoSans-Medium",
+          "glyphs": 19
+        }
+      ],
       "states": {
         "hover": {
           "background": "#282726ff",
@@ -484,7 +511,7 @@
       "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
-        "x": 202.390625,
+        "x": 204.9375,
         "y": 160,
         "width": 28,
         "height": 28
@@ -588,7 +615,7 @@
       "textBounds": {
         "x": 56,
         "y": 216,
-        "width": 113.515625,
+        "width": 115.765625,
         "height": 17
       },
       "font": {
@@ -598,6 +625,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans Medium",
+          "postScriptName": "NotoSans-Medium",
+          "glyphs": 19
+        }
+      ],
       "states": {
         "hover": {
           "background": null,
@@ -646,6 +680,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans",
+          "postScriptName": "NotoSans-Regular",
+          "glyphs": 9
+        }
+      ],
       "states": {
         "hover": {
           "background": null,
@@ -694,6 +735,7 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [],
       "states": {
         "hover": {
           "background": null,
@@ -780,6 +822,7 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [],
       "states": {
         "hover": {
           "background": null,
@@ -802,26 +845,23 @@
       "bounds": {
         "x": 56,
         "y": 370,
-        "width": 188.09375,
+        "width": 195.15625,
         "height": 28
       },
-      "background": "#dd85512c",
-      "color": "#e2996fff",
-      "border": {
-        "width": 1,
-        "color": "#dc7d4633"
-      },
+      "background": "#1e1c1bff",
+      "color": "#ebe7dcff",
+      "border": null,
       "opacity": 1,
       "radius": 7,
       "padding": {
         "left": 10,
         "right": 10
       },
-      "text": "Migrate now Recommended",
+      "text": "Migrate now (Recommended)",
       "textBounds": {
-        "x": 67,
+        "x": 66,
         "y": 375,
-        "width": 166.09375,
+        "width": 175.15625,
         "height": 17
       },
       "font": {
@@ -830,24 +870,25 @@
         "lineHeight": 18,
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
-      "shadow": "color(srgb 0.921569 0.905882 0.862745 / 0.015) 0px 1px 0px 0px inset, rgba(0, 0, 0, 0.28) 0px 1px 1px 0px, rgba(0, 0, 0, 0.2) 0px 2px 3px -2px",
+      "shadow": "color(srgb 0.921569 0.905882 0.862745 / 0.08) 0px 0.5px 0px 0px inset, color(srgb 0.921569 0.905882 0.862745 / 0.14) 0px 0px 0px 0.5px inset, rgba(0, 0, 0, 0.4) 0px 1px 2px 0px",
+      "fonts": [
+        {
+          "family": "Noto Sans Medium",
+          "postScriptName": "NotoSans-Medium",
+          "glyphs": 12
+        }
+      ],
       "states": {
         "hover": {
-          "background": "#dd82523a",
-          "color": "#e2996fff",
-          "border": {
-            "width": 1,
-            "color": "#dc7d4633"
-          },
+          "background": "#282726ff",
+          "color": "#ebe7dcff",
+          "border": null,
           "opacity": 1
         },
         "active": {
-          "background": "#db7b464d",
-          "color": "#e2996fff",
-          "border": {
-            "width": 1,
-            "color": "#dc7d4633"
-          },
+          "background": "#323030ff",
+          "color": "#ebe7dcff",
+          "border": null,
           "opacity": 1
         }
       }
@@ -857,9 +898,9 @@
       "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
-        "x": 250.09375,
+        "x": 257.15625,
         "y": 370,
-        "width": 143.515625,
+        "width": 146.015625,
         "height": 28
       },
       "background": "#1e1c1bff",
@@ -873,9 +914,9 @@
       },
       "text": "Wait for the redesign",
       "textBounds": {
-        "x": 260.09375,
+        "x": 267.15625,
         "y": 375,
-        "width": 123.515625,
+        "width": 126.015625,
         "height": 17
       },
       "font": {
@@ -885,6 +926,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": "color(srgb 0.921569 0.905882 0.862745 / 0.08) 0px 0.5px 0px 0px inset, color(srgb 0.921569 0.905882 0.862745 / 0.14) 0px 0px 0px 0.5px inset, rgba(0, 0, 0, 0.4) 0px 1px 2px 0px",
+      "fonts": [
+        {
+          "family": "Noto Sans Medium",
+          "postScriptName": "NotoSans-Medium",
+          "glyphs": 21
+        }
+      ],
       "states": {
         "hover": {
           "background": "#282726ff",
@@ -907,7 +955,7 @@
       "bounds": {
         "x": 56,
         "y": 404,
-        "width": 173.0625,
+        "width": 176.515625,
         "height": 28
       },
       "background": null,
@@ -923,7 +971,7 @@
       "textBounds": {
         "x": 66,
         "y": 409,
-        "width": 153.0625,
+        "width": 156.515625,
         "height": 17
       },
       "font": {
@@ -933,6 +981,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans Medium",
+          "postScriptName": "NotoSans-Medium",
+          "glyphs": 25
+        }
+      ],
       "states": {
         "hover": {
           "background": null,
@@ -1057,7 +1112,7 @@
       "textBounds": {
         "x": 56,
         "y": 460,
-        "width": 121.953125,
+        "width": 124.21875,
         "height": 17
       },
       "font": {
@@ -1067,6 +1122,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans Medium",
+          "postScriptName": "NotoSans-Medium",
+          "glyphs": 19
+        }
+      ],
       "states": {
         "hover": {
           "background": null,
@@ -1158,6 +1220,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans",
+          "postScriptName": "NotoSans-Regular",
+          "glyphs": 29
+        }
+      ],
       "states": {
         "hover": {
           "background": null,
@@ -1206,6 +1275,7 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [],
       "states": {
         "hover": {
           "background": null,
@@ -1292,6 +1362,7 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [],
       "states": {
         "hover": {
           "background": null,
@@ -1314,26 +1385,23 @@
       "bounds": {
         "x": 56,
         "y": 614,
-        "width": 136.5,
+        "width": 142.25,
         "height": 28
       },
-      "background": "#dd85512c",
-      "color": "#e2996fff",
-      "border": {
-        "width": 1,
-        "color": "#dc7d4633"
-      },
+      "background": "#1e1c1bff",
+      "color": "#ebe7dcff",
+      "border": null,
       "opacity": 0.5,
       "radius": 7,
       "padding": {
         "left": 10,
         "right": 10
       },
-      "text": "CSV Recommended",
+      "text": "CSV (Recommended)",
       "textBounds": {
-        "x": 67,
+        "x": 66,
         "y": 619,
-        "width": 114.5,
+        "width": 122.25,
         "height": 17
       },
       "font": {
@@ -1342,24 +1410,25 @@
         "lineHeight": 18,
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
-      "shadow": "color(srgb 0.921569 0.905882 0.862745 / 0.015) 0px 1px 0px 0px inset, rgba(0, 0, 0, 0.28) 0px 1px 1px 0px, rgba(0, 0, 0, 0.2) 0px 2px 3px -2px",
+      "shadow": "color(srgb 0.921569 0.905882 0.862745 / 0.08) 0px 0.5px 0px 0px inset, color(srgb 0.921569 0.905882 0.862745 / 0.14) 0px 0px 0px 0.5px inset, rgba(0, 0, 0, 0.4) 0px 1px 2px 0px",
+      "fonts": [
+        {
+          "family": "Noto Sans Medium",
+          "postScriptName": "NotoSans-Medium",
+          "glyphs": 4
+        }
+      ],
       "states": {
         "hover": {
-          "background": "#dd82523a",
-          "color": "#e2996fff",
-          "border": {
-            "width": 1,
-            "color": "#dc7d4633"
-          },
+          "background": "#282726ff",
+          "color": "#ebe7dcff",
+          "border": null,
           "opacity": 0.5
         },
         "active": {
-          "background": "#db7b464d",
-          "color": "#e2996fff",
-          "border": {
-            "width": 1,
-            "color": "#dc7d4633"
-          },
+          "background": "#323030ff",
+          "color": "#ebe7dcff",
+          "border": null,
           "opacity": 0.5
         }
       }
@@ -1369,9 +1438,9 @@
       "effectiveOpacity": 0.5,
       "kind": "view",
       "bounds": {
-        "x": 198.5,
+        "x": 204.25,
         "y": 614,
-        "width": 49.546875,
+        "width": 50.015625,
         "height": 28
       },
       "background": "#1e1c1bff",
@@ -1385,9 +1454,9 @@
       },
       "text": "JSON",
       "textBounds": {
-        "x": 208.5,
+        "x": 214.25,
         "y": 619,
-        "width": 29.546875,
+        "width": 30.015625,
         "height": 17
       },
       "font": {
@@ -1397,6 +1466,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": "color(srgb 0.921569 0.905882 0.862745 / 0.08) 0px 0.5px 0px 0px inset, color(srgb 0.921569 0.905882 0.862745 / 0.14) 0px 0px 0px 0.5px inset, rgba(0, 0, 0, 0.4) 0px 1px 2px 0px",
+      "fonts": [
+        {
+          "family": "Noto Sans Medium",
+          "postScriptName": "NotoSans-Medium",
+          "glyphs": 4
+        }
+      ],
       "states": {
         "hover": {
           "background": "#282726ff",
@@ -1417,9 +1493,9 @@
       "effectiveOpacity": 0.5,
       "kind": "view",
       "bounds": {
-        "x": 254.046875,
+        "x": 260.265625,
         "y": 614,
-        "width": 173.0625,
+        "width": 176.515625,
         "height": 28
       },
       "background": null,
@@ -1433,9 +1509,9 @@
       },
       "text": "Answer with the note only",
       "textBounds": {
-        "x": 264.046875,
+        "x": 270.265625,
         "y": 619,
-        "width": 153.0625,
+        "width": 156.515625,
         "height": 17
       },
       "font": {
@@ -1445,6 +1521,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans Medium",
+          "postScriptName": "NotoSans-Medium",
+          "glyphs": 25
+        }
+      ],
       "states": {
         "hover": {
           "background": null,
@@ -1468,7 +1551,7 @@
         "x": 528,
         "y": 24,
         "width": 480,
-        "height": 453
+        "height": 571
       },
       "background": "#1b191985",
       "color": "#ebe7dcff",
@@ -1569,7 +1652,7 @@
       "textBounds": {
         "x": 560,
         "y": 50,
-        "width": 184.15625,
+        "width": 188.296875,
         "height": 17
       },
       "font": {
@@ -1579,6 +1662,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans Medium",
+          "postScriptName": "NotoSans-Medium",
+          "glyphs": 32
+        }
+      ],
       "states": {
         "hover": {
           "background": null,
@@ -1627,6 +1717,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans",
+          "postScriptName": "NotoSans-Regular",
+          "glyphs": 8
+        }
+      ],
       "states": {
         "hover": {
           "background": null,
@@ -1649,7 +1746,7 @@
       "bounds": {
         "x": 560,
         "y": 95,
-        "width": 92.328125,
+        "width": 93.734375,
         "height": 28
       },
       "background": "#1e1c1bff",
@@ -1665,7 +1762,7 @@
       "textBounds": {
         "x": 570,
         "y": 100,
-        "width": 72.328125,
+        "width": 73.734375,
         "height": 17
       },
       "font": {
@@ -1675,6 +1772,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": "color(srgb 0.921569 0.905882 0.862745 / 0.08) 0px 0.5px 0px 0px inset, color(srgb 0.921569 0.905882 0.862745 / 0.14) 0px 0px 0px 0.5px inset, rgba(0, 0, 0, 0.4) 0px 1px 2px 0px",
+      "fonts": [
+        {
+          "family": "Noto Sans Medium",
+          "postScriptName": "NotoSans-Medium",
+          "glyphs": 12
+        }
+      ],
       "states": {
         "hover": {
           "background": "#282726ff",
@@ -1695,9 +1799,9 @@
       "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
-        "x": 658.328125,
+        "x": 659.734375,
         "y": 95,
-        "width": 55.453125,
+        "width": 56.453125,
         "height": 28
       },
       "background": "#1e1c1bff",
@@ -1711,9 +1815,9 @@
       },
       "text": "Skip it",
       "textBounds": {
-        "x": 668.328125,
+        "x": 669.734375,
         "y": 100,
-        "width": 35.453125,
+        "width": 36.453125,
         "height": 17
       },
       "font": {
@@ -1723,6 +1827,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": "color(srgb 0.921569 0.905882 0.862745 / 0.08) 0px 0.5px 0px 0px inset, color(srgb 0.921569 0.905882 0.862745 / 0.14) 0px 0px 0px 0.5px inset, rgba(0, 0, 0, 0.4) 0px 1px 2px 0px",
+      "fonts": [
+        {
+          "family": "Noto Sans Medium",
+          "postScriptName": "NotoSans-Medium",
+          "glyphs": 7
+        }
+      ],
       "states": {
         "hover": {
           "background": "#282726ff",
@@ -1743,7 +1854,7 @@
       "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
-        "x": 719.78125,
+        "x": 722.1875,
         "y": 95,
         "width": 28,
         "height": 28
@@ -1789,7 +1900,7 @@
         "x": 548,
         "y": 141,
         "width": 440,
-        "height": 64
+        "height": 84
       },
       "background": "#dfdfdf08",
       "color": "#ebe7dcff",
@@ -1830,8 +1941,8 @@
       "kind": "view",
       "bounds": {
         "x": 560,
-        "y": 154,
-        "width": 274.53125,
+        "y": 151,
+        "width": 416,
         "height": 18
       },
       "background": null,
@@ -1846,8 +1957,8 @@
       "text": "Cache size limit",
       "textBounds": {
         "x": 560,
-        "y": 154,
-        "width": 90.203125,
+        "y": 151,
+        "width": 92.140625,
         "height": 17
       },
       "font": {
@@ -1857,6 +1968,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans Medium",
+          "postScriptName": "NotoSans-Medium",
+          "glyphs": 16
+        }
+      ],
       "states": {
         "hover": {
           "background": null,
@@ -1877,8 +1995,8 @@
       "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
-        "x": 842.53125,
-        "y": 156,
+        "x": 560,
+        "y": 176,
         "width": 14,
         "height": 14
       },
@@ -1920,9 +2038,9 @@
       "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
-        "x": 864.53125,
-        "y": 154,
-        "width": 44.171875,
+        "x": 582,
+        "y": 174,
+        "width": 326.078125,
         "height": 18
       },
       "background": null,
@@ -1936,9 +2054,9 @@
       },
       "text": "512 MB",
       "textBounds": {
-        "x": 864.53125,
-        "y": 154,
-        "width": 44.171875,
+        "x": 582,
+        "y": 174,
+        "width": 44.390625,
         "height": 17
       },
       "font": {
@@ -1948,6 +2066,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans Medium",
+          "postScriptName": "NotoSans-Medium",
+          "glyphs": 6
+        }
+      ],
       "states": {
         "hover": {
           "background": null,
@@ -1968,9 +2093,9 @@
       "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
-        "x": 916.703125,
-        "y": 151,
-        "width": 59.296875,
+        "x": 916.078125,
+        "y": 171,
+        "width": 59.921875,
         "height": 24
       },
       "background": null,
@@ -1984,9 +2109,9 @@
       },
       "text": "Change",
       "textBounds": {
-        "x": 924.703125,
-        "y": 154.5,
-        "width": 43.296875,
+        "x": 924.078125,
+        "y": 174.5,
+        "width": 43.921875,
         "height": 17
       },
       "font": {
@@ -1996,6 +2121,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans Medium",
+          "postScriptName": "NotoSans-Medium",
+          "glyphs": 6
+        }
+      ],
       "states": {
         "hover": {
           "background": null,
@@ -2017,7 +2149,7 @@
       "kind": "view",
       "bounds": {
         "x": 560,
-        "y": 177,
+        "y": 197,
         "width": 416,
         "height": 18
       },
@@ -2033,7 +2165,7 @@
       "text": "Revisit after the perf series",
       "textBounds": {
         "x": 560,
-        "y": 177,
+        "y": 197,
         "width": 156.875,
         "height": 17
       },
@@ -2044,6 +2176,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans",
+          "postScriptName": "NotoSans-Regular",
+          "glyphs": 29
+        }
+      ],
       "states": {
         "hover": {
           "background": null,
@@ -2065,9 +2204,9 @@
       "kind": "view",
       "bounds": {
         "x": 548,
-        "y": 213,
+        "y": 233,
         "width": 440,
-        "height": 64
+        "height": 84
       },
       "background": "#dfdfdf08",
       "color": "#ebe7dcff",
@@ -2108,8 +2247,8 @@
       "kind": "view",
       "bounds": {
         "x": 560,
-        "y": 226,
-        "width": 290.0625,
+        "y": 243,
+        "width": 416,
         "height": 18
       },
       "background": null,
@@ -2124,8 +2263,8 @@
       "text": "Default theme for new users",
       "textBounds": {
         "x": 560,
-        "y": 226,
-        "width": 167.265625,
+        "y": 243,
+        "width": 170.53125,
         "height": 17
       },
       "font": {
@@ -2135,6 +2274,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans Medium",
+          "postScriptName": "NotoSans-Medium",
+          "glyphs": 27
+        }
+      ],
       "states": {
         "hover": {
           "background": null,
@@ -2155,8 +2301,8 @@
       "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
-        "x": 858.0625,
-        "y": 228,
+        "x": 560,
+        "y": 268,
         "width": 14,
         "height": 14
       },
@@ -2198,9 +2344,9 @@
       "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
-        "x": 880.0625,
-        "y": 226,
-        "width": 28.640625,
+        "x": 582,
+        "y": 266,
+        "width": 326.078125,
         "height": 18
       },
       "background": null,
@@ -2214,9 +2360,9 @@
       },
       "text": "Note",
       "textBounds": {
-        "x": 880.0625,
-        "y": 226,
-        "width": 28.640625,
+        "x": 582,
+        "y": 266,
+        "width": 29.265625,
         "height": 17
       },
       "font": {
@@ -2226,6 +2372,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans Medium",
+          "postScriptName": "NotoSans-Medium",
+          "glyphs": 4
+        }
+      ],
       "states": {
         "hover": {
           "background": null,
@@ -2246,9 +2399,9 @@
       "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
-        "x": 916.703125,
-        "y": 223,
-        "width": 59.296875,
+        "x": 916.078125,
+        "y": 263,
+        "width": 59.921875,
         "height": 24
       },
       "background": null,
@@ -2262,9 +2415,9 @@
       },
       "text": "Change",
       "textBounds": {
-        "x": 924.703125,
-        "y": 226.5,
-        "width": 43.296875,
+        "x": 924.078125,
+        "y": 266.5,
+        "width": 43.921875,
         "height": 17
       },
       "font": {
@@ -2274,6 +2427,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans Medium",
+          "postScriptName": "NotoSans-Medium",
+          "glyphs": 6
+        }
+      ],
       "states": {
         "hover": {
           "background": null,
@@ -2295,7 +2455,7 @@
       "kind": "view",
       "bounds": {
         "x": 560,
-        "y": 249,
+        "y": 289,
         "width": 416,
         "height": 18
       },
@@ -2311,7 +2471,7 @@
       "text": "Follow the system setting",
       "textBounds": {
         "x": 560,
-        "y": 249,
+        "y": 289,
         "width": 148.984375,
         "height": 17
       },
@@ -2322,6 +2482,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans",
+          "postScriptName": "NotoSans-Regular",
+          "glyphs": 25
+        }
+      ],
       "states": {
         "hover": {
           "background": null,
@@ -2343,9 +2510,9 @@
       "kind": "view",
       "bounds": {
         "x": 548,
-        "y": 285,
+        "y": 325,
         "width": 440,
-        "height": 44
+        "height": 82
       },
       "background": "#dfdfdf08",
       "color": "#ebe7dcff",
@@ -2386,9 +2553,9 @@
       "kind": "view",
       "bounds": {
         "x": 560,
-        "y": 298,
-        "width": 110.703125,
-        "height": 18
+        "y": 335,
+        "width": 416,
+        "height": 36
       },
       "background": null,
       "color": "#ebe7dcff",
@@ -2399,12 +2566,12 @@
         "left": 0,
         "right": 0
       },
-      "text": "Retry policy for failed uploads when the server answers with 503",
+      "text": "Retry policy for failed uploads when the server answers with 503 and asks the app to wait",
       "textBounds": {
         "x": 560,
-        "y": 298,
-        "width": 110.703125,
-        "height": 17
+        "y": 335,
+        "width": 411.171875,
+        "height": 35
       },
       "font": {
         "size": 12.5,
@@ -2413,6 +2580,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans Medium",
+          "postScriptName": "NotoSans-Medium",
+          "glyphs": 88
+        }
+      ],
       "states": {
         "hover": {
           "background": null,
@@ -2433,8 +2607,8 @@
       "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
-        "x": 678.703125,
-        "y": 300,
+        "x": 560,
+        "y": 378,
         "width": 14,
         "height": 14
       },
@@ -2476,9 +2650,9 @@
       "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
-        "x": 700.703125,
-        "y": 298,
-        "width": 208,
+        "x": 582,
+        "y": 376,
+        "width": 326.078125,
         "height": 18
       },
       "background": null,
@@ -2492,9 +2666,9 @@
       },
       "text": "Retry three times with exponential backoff",
       "textBounds": {
-        "x": 700.703125,
-        "y": 298,
-        "width": 208,
+        "x": 582,
+        "y": 376,
+        "width": 254.703125,
         "height": 17
       },
       "font": {
@@ -2504,6 +2678,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans Medium",
+          "postScriptName": "NotoSans-Medium",
+          "glyphs": 41
+        }
+      ],
       "states": {
         "hover": {
           "background": null,
@@ -2524,9 +2705,9 @@
       "effectiveOpacity": 0.5,
       "kind": "view",
       "bounds": {
-        "x": 916.703125,
-        "y": 295,
-        "width": 59.296875,
+        "x": 916.078125,
+        "y": 373,
+        "width": 59.921875,
         "height": 24
       },
       "background": null,
@@ -2540,9 +2721,9 @@
       },
       "text": "Change",
       "textBounds": {
-        "x": 924.703125,
-        "y": 298.5,
-        "width": 43.296875,
+        "x": 924.078125,
+        "y": 376.5,
+        "width": 43.921875,
         "height": 17
       },
       "font": {
@@ -2552,6 +2733,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans Medium",
+          "postScriptName": "NotoSans-Medium",
+          "glyphs": 6
+        }
+      ],
       "states": {
         "hover": {
           "background": null,
@@ -2573,9 +2761,9 @@
       "kind": "view",
       "bounds": {
         "x": 548,
-        "y": 337,
+        "y": 415,
         "width": 440,
-        "height": 58
+        "height": 78
       },
       "background": "#dfdfdf08",
       "color": "#ebe7dcff",
@@ -2616,8 +2804,8 @@
       "kind": "view",
       "bounds": {
         "x": 560,
-        "y": 347,
-        "width": 316.53125,
+        "y": 425,
+        "width": 416,
         "height": 18
       },
       "background": null,
@@ -2632,8 +2820,8 @@
       "text": "Icon set for the sidebar",
       "textBounds": {
         "x": 560,
-        "y": 347,
-        "width": 136.203125,
+        "y": 425,
+        "width": 138.828125,
         "height": 17
       },
       "font": {
@@ -2643,6 +2831,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans Medium",
+          "postScriptName": "NotoSans-Medium",
+          "glyphs": 24
+        }
+      ],
       "states": {
         "hover": {
           "background": null,
@@ -2663,8 +2858,8 @@
       "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
-        "x": 884.53125,
-        "y": 349,
+        "x": 560,
+        "y": 447,
         "width": 14,
         "height": 14
       },
@@ -2706,9 +2901,9 @@
       "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
-        "x": 906.53125,
-        "y": 347,
-        "width": 36.359375,
+        "x": 582,
+        "y": 445,
+        "width": 360.890625,
         "height": 18
       },
       "background": null,
@@ -2722,9 +2917,9 @@
       },
       "text": "Remix",
       "textBounds": {
-        "x": 906.53125,
-        "y": 347,
-        "width": 36.359375,
+        "x": 582,
+        "y": 445,
+        "width": 37.125,
         "height": 17
       },
       "font": {
@@ -2734,6 +2929,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans Medium",
+          "postScriptName": "NotoSans-Medium",
+          "glyphs": 5
+        }
+      ],
       "states": {
         "hover": {
           "background": null,
@@ -2755,7 +2957,7 @@
       "kind": "view",
       "bounds": {
         "x": 950.890625,
-        "y": 347.5,
+        "y": 445.5,
         "width": 25.109375,
         "height": 17
       },
@@ -2771,7 +2973,7 @@
       "text": "Sent",
       "textBounds": {
         "x": 950.890625,
-        "y": 347.5,
+        "y": 445.5,
         "width": 25.109375,
         "height": 17
       },
@@ -2782,6 +2984,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans",
+          "postScriptName": "NotoSans-Regular",
+          "glyphs": 4
+        }
+      ],
       "states": {
         "hover": {
           "background": null,
@@ -2803,7 +3012,7 @@
       "kind": "view",
       "bounds": {
         "x": 560,
-        "y": 367,
+        "y": 465,
         "width": 416,
         "height": 18
       },
@@ -2819,7 +3028,7 @@
       "text": "Matches the rest of the app",
       "textBounds": {
         "x": 560,
-        "y": 367,
+        "y": 465,
         "width": 161.171875,
         "height": 17
       },
@@ -2830,6 +3039,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans",
+          "postScriptName": "NotoSans-Regular",
+          "glyphs": 27
+        }
+      ],
       "states": {
         "hover": {
           "background": null,
@@ -2851,9 +3067,9 @@
       "kind": "view",
       "bounds": {
         "x": 548,
-        "y": 403,
+        "y": 501,
         "width": 440,
-        "height": 58
+        "height": 78
       },
       "background": "#dfdfdf08",
       "color": "#ebe7dcff",
@@ -2894,8 +3110,8 @@
       "kind": "view",
       "bounds": {
         "x": 560,
-        "y": 413,
-        "width": 324.25,
+        "y": 511,
+        "width": 416,
         "height": 18
       },
       "background": null,
@@ -2910,8 +3126,8 @@
       "text": "Onboarding checklist",
       "textBounds": {
         "x": 560,
-        "y": 413,
-        "width": 124.640625,
+        "y": 511,
+        "width": 127.21875,
         "height": 17
       },
       "font": {
@@ -2921,6 +3137,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans Medium",
+          "postScriptName": "NotoSans-Medium",
+          "glyphs": 20
+        }
+      ],
       "states": {
         "hover": {
           "background": null,
@@ -2941,8 +3164,8 @@
       "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
-        "x": 892.25,
-        "y": 415,
+        "x": 560,
+        "y": 533,
         "width": 14,
         "height": 14
       },
@@ -2984,9 +3207,9 @@
       "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
-        "x": 914.25,
-        "y": 413,
-        "width": 28.640625,
+        "x": 582,
+        "y": 531,
+        "width": 360.890625,
         "height": 18
       },
       "background": null,
@@ -3000,9 +3223,9 @@
       },
       "text": "Note",
       "textBounds": {
-        "x": 914.25,
-        "y": 413,
-        "width": 28.640625,
+        "x": 582,
+        "y": 531,
+        "width": 29.265625,
         "height": 17
       },
       "font": {
@@ -3012,6 +3235,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans Medium",
+          "postScriptName": "NotoSans-Medium",
+          "glyphs": 4
+        }
+      ],
       "states": {
         "hover": {
           "background": null,
@@ -3033,7 +3263,7 @@
       "kind": "view",
       "bounds": {
         "x": 950.890625,
-        "y": 413.5,
+        "y": 531.5,
         "width": 25.109375,
         "height": 17
       },
@@ -3049,7 +3279,7 @@
       "text": "Sent",
       "textBounds": {
         "x": 950.890625,
-        "y": 413.5,
+        "y": 531.5,
         "width": 25.109375,
         "height": 17
       },
@@ -3060,6 +3290,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans",
+          "postScriptName": "NotoSans-Regular",
+          "glyphs": 4
+        }
+      ],
       "states": {
         "hover": {
           "background": null,
@@ -3081,7 +3318,7 @@
       "kind": "view",
       "bounds": {
         "x": 560,
-        "y": 433,
+        "y": 551,
         "width": 416,
         "height": 18
       },
@@ -3097,7 +3334,7 @@
       "text": "Only for the first project",
       "textBounds": {
         "x": 560,
-        "y": 433,
+        "y": 551,
         "width": 140.546875,
         "height": 17
       },
@@ -3108,6 +3345,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans",
+          "postScriptName": "NotoSans-Regular",
+          "glyphs": 25
+        }
+      ],
       "states": {
         "hover": {
           "background": null,

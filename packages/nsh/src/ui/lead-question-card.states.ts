@@ -44,7 +44,7 @@ export const leadQuestionCardItems: readonly LeadQuestionCardItem[] = [
     sent: false,
     id: "relay",
     title: "Old relay endpoint",
-    about: "Mobile clients before **2.0** still sync through `/relay/v1`.",
+    about: "Phones before **2.0** still sync through `/relay/v1`.",
     question: "Keep it for **one more release**?",
     options: [
       { id: "drop", label: "Drop it now", effect: "Phones on 1.x stop syncing" },
@@ -149,7 +149,7 @@ export const leadQuestionCardItems: readonly LeadQuestionCardItem[] = [
     list: "second",
     sent: false,
     id: "retry",
-    title: "Retry policy for failed uploads when the server answers with 503",
+    title: "Retry policy for failed uploads when the server answers with 503 and asks the app to wait",
     about: "",
     question: "",
     options: [
@@ -243,3 +243,9 @@ export const leadQuestionCardStates: readonly LeadQuestionCardState[] = [
   { id: "disabled-details-open", actions: [{ do: "click", target: disabled("title-toggle") }], waitFor: `[data-testid="${disabled("details")}"]` },
   { id: "disabled-option-click", actions: [{ do: "click", target: disabled("option:json") }] },
 ];
+
+export const leadQuestionCardUnits = leadQuestionCardStates.flatMap(({ id, actions }) =>
+  actions.length > 0 && actions.every((action) => action.do === "click" || action.do === "type" || (action.do === "tab-to" && actions.length === 1))
+    ? [{ id: `${prefix}-${id}`, actions }]
+    : [],
+);

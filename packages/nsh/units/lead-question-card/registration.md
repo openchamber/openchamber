@@ -1,6 +1,6 @@
 # lead-question-card registration
 
-Taken from candidate `a5805575040be53ffb1c6476f1effcba743cde2b`: the unit, its states, both fixtures, the behaviour and snapshot tests and the frozen React references under `units/lead-question-card/`, with their contracts and test ids. Added here: `renderProse` and `renderNoteField` are optional, and without them the card draws React's own parts, `SimpleMarkdownRenderer` (`./markdown-renderer`) and `ShortTextarea` (`./note-field`), with React's props; `interactions.json` plays the candidate's scripted states except the two long-press ones (no touch-hold step).
+Taken from candidate `a5805575040be53ffb1c6476f1effcba743cde2b`: the unit, its states, both fixtures, the behaviour and snapshot tests and the React references, with their contracts and test ids. Added here: `renderProse` and `renderNoteField` are optional, and without them the card draws React's own parts, `SimpleMarkdownRenderer` (`./markdown-renderer`) and `ShortTextarea` (`./note-field`), with React's props; `interactions.json` plays the candidate's scripted states except the two long-press ones (no touch-hold step). `loop recapture` stores only a resting page, so every state reached by a click, typing or Tab is a unit `lead-question-card-<state>` whose React fixture plays the steps; the tests compare hover and Enter states with the nearest of these.
 
 ## packages/nsh/harness/Harness.tsx
 
@@ -16,10 +16,12 @@ import { LeadQuestionCardFixture } from "./fixtures/lead-question-card";
 
 ```ts
 import { LeadQuestionCardFixture } from "./lead-question-card";
+import { leadQuestionCardUnits } from "../../../src/ui/lead-question-card.states";
 ```
 
 ```ts
   ["lead-question-card", LeadQuestionCardFixture],
+  ...leadQuestionCardUnits.map(({ id }) => [id, LeadQuestionCardFixture] as const),
 ```
 
 ## packages/nsh/ui-units.json

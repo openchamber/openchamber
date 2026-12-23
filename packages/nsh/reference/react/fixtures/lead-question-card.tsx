@@ -18,6 +18,8 @@ import {
   leadQuestionCardFixture as fixture,
   leadQuestionCardItems as items,
   leadQuestionCardPart as part,
+  leadQuestionCardUnits as units,
+  type LeadQuestionCardAction,
   type LeadQuestionCardItem,
 } from "../../../src/ui/lead-question-card.states";
 import { LogoProviders } from "./openchamber-logo";
@@ -73,10 +75,11 @@ function tagOpenCard(card: Element, item: LeadQuestionCardItem) {
 
 function tagAnsweredCard(card: Element, item: LeadQuestionCardItem) {
   const id = (name: string) => part(item.scope, name);
-  const row = card.firstElementChild;
-  setId(row?.children.item(0), id("title"));
-  setId(row?.children.item(1), id("check"));
-  setId(row?.children.item(2), id("answer-pick"));
+  const title = card.firstElementChild;
+  const row = title?.nextElementSibling;
+  setId(title, id("title"));
+  setId(row?.children.item(0), id("check"));
+  setId(row?.children.item(1), id("answer-pick"));
   const last = row?.lastElementChild;
   setId(last, id(last?.tagName === "BUTTON" ? "change" : "sent-label"));
   setId(row?.nextElementSibling, id("answer-note"));
@@ -109,6 +112,41 @@ function useCardTags() {
     const observer = new MutationObserver(run);
     run();
     return () => observer.disconnect();
+  }, []);
+}
+
+const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+
+async function play(action: LeadQuestionCardAction) {
+  if (action.do === "type") {
+    const note = document.activeElement;
+    if (!(note instanceof HTMLTextAreaElement)) throw new Error("No note to type in");
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(note, action.text);
+    note.dispatchEvent(new Event("input", { bubbles: true }));
+    return;
+  }
+  if (action.do !== "click" && action.do !== "tab-to") return;
+  const target = document.querySelector<HTMLElement>(`[data-testid="${action.target}"]`);
+  if (!target) throw new Error(`Nothing to press: ${action.target}`);
+  if (action.do === "click") target.click();
+  else target.focus();
+}
+
+function useUnitActions() {
+  useEffect(() => {
+    let live = true;
+    const name = new URLSearchParams(location.search).get("unit");
+    void (async () => {
+      for (const action of units.find(({ id }) => id === name)?.actions ?? []) {
+        await nextFrame();
+        await nextFrame();
+        if (!live) return;
+        await play(action);
+      }
+    })();
+    return () => {
+      live = false;
+    };
   }, []);
 }
 
@@ -162,6 +200,7 @@ function QuestionList({ id, list, drafts, onDrafts }: { id: string; list: LeadQu
 function QuestionLists() {
   const [drafts, setDrafts] = useState<Drafts>(initialDrafts);
   useCardTags();
+  useUnitActions();
   return (
     <div style={{ display: "flex", alignItems: "flex-start", gap: fixture.gap, padding: fixture.padding }}>
       <QuestionList id={fixture.firstListId} list="first" drafts={drafts} onDrafts={setDrafts} />

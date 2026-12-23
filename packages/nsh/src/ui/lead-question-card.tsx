@@ -1,8 +1,9 @@
 import { computed, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 
-import { t } from "../lib/i18n";
+import { direction, getInlineStartSide, t } from "../lib/i18n";
 import { Button } from "./button";
+import { FOCUS_FILL } from "./focus";
 import { Icon } from "./icon";
 import { SimpleMarkdownRenderer } from "./markdown-renderer";
 import { ShortTextarea } from "./note-field";
@@ -41,7 +42,7 @@ export type LeadQuestionCardIDs = {
 const TITLE = "min-w-0 text-[12.5px] leading-[18px] font-medium text-foreground";
 const META = "text-[12.5px] leading-[18px]";
 const CARD = "rounded-xl bg-oc-tile px-3 py-2.5";
-const QUIET = "text-muted-foreground hover:bg-transparent hover:text-foreground";
+const QUIET = `text-muted-foreground hover:bg-transparent hover:text-foreground ${FOCUS_FILL}`;
 const AUTO = { writingDirection: "auto" } as const;
 
 function Prose(props: LeadProseProps) {
@@ -77,12 +78,13 @@ export function AnsweredQuestionCard(props: {
 }) {
   const id = (name: string) => props.ids?.part(name);
   const note = () => props.draft.note.trim();
+  const start = () => ({ ...AUTO, textAlign: getInlineStartSide(direction()) });
   return (
     <View testID={id("card")} class={`flex-col gap-0.5 ${CARD}`}>
+      <Text testID={id("title")} class={TITLE} style={start()}>{props.item.title}</Text>
       <View class="min-w-0 flex-row items-center gap-2">
-        <Text testID={id("title")} class={`${TITLE} flex-1 truncate`} style={AUTO}>{props.item.title}</Text>
         <Icon testID={id("check")} name="checkbox-circle" class="size-3.5 text-status-success" />
-        <Text testID={id("answer-pick")} class={`min-w-0 max-w-[50%] truncate ${META} font-medium text-primary-text`} style={AUTO}>
+        <Text testID={id("answer-pick")} class={`min-w-0 flex-1 ${META} font-medium text-primary-text`} style={start()}>
           {props.draft.pick ?? t("chat.uiBlock.note.label")}
         </Text>
         {props.onChange ? (
@@ -153,14 +155,14 @@ export function LeadQuestionCard(props: {
     <Button
       testID={partOf("option", option)}
       size="sm"
-      variant={option === recommended ? "default" : "outline"}
-      class={`h-auto min-h-7 max-w-full whitespace-normal py-1 ${META}`}
+      variant="outline"
+      class={`h-auto min-h-7 max-w-full whitespace-normal py-1 focus-visible:bg-btn-outline-bg-hover ${META}`}
       disabled={props.disabled}
       onPress={() => props.onPick(option.label)}
     >
-      <Text class="min-w-0" style={AUTO}>
+      <Text class="min-w-0 wrap-anywhere" style={AUTO}>
         {option.label}
-        {option === recommended ? <Text class="font-normal text-btn-default-fg/70">{` ${t("chat.leadDigest.recommended")}`}</Text> : null}
+        {option === recommended ? <Text class="font-normal text-muted-foreground">{` (${t("chat.leadDigest.recommended")})`}</Text> : null}
       </Text>
     </Button>
   );
@@ -173,7 +175,7 @@ export function LeadQuestionCard(props: {
             testID={id("title-toggle")}
             role="button"
             accessibilityState={{ expanded: detailsOpen() }}
-            class="group min-w-0 flex-row items-start gap-1"
+            class="group min-w-0 flex-row items-start gap-1 focus-visible:bg-interactive-hover"
             onPress={() => detailsOpen.set(!detailsOpen())}
           >
             {title}

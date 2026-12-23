@@ -114,7 +114,7 @@ function useEntry(disabled: () => boolean) {
 }
 
 export const DROPDOWN_MENU_POPUP_CLASS =
-  `min-w-[8rem] rounded-xl p-[3.5px] bg-dropdown-popup-bg text-surface-elevated-foreground antialiased backdrop-blur-[22px] dark:backdrop-blur-[26px] ${FLOATING_SHADOW} transition duration-[251ms] ease-[cubic-bezier(0.26,0.2,0.13,1)] motion-reduce:transition-opacity`;
+  `min-w-[8rem] rounded-xl p-1 bg-dropdown-popup-bg text-surface-elevated-foreground antialiased backdrop-blur-[22px] dark:backdrop-blur-[26px] ${FLOATING_SHADOW} transition duration-[251ms] ease-[cubic-bezier(0.26,0.2,0.13,1)] motion-reduce:transition-opacity`;
 
 export const DROPDOWN_MENU_SUB_POPUP_CLASS = `${DROPDOWN_MENU_POPUP_CLASS} origin-top-left rtl:origin-top-right`;
 

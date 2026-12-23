@@ -21,7 +21,8 @@ async function play(app: App, action: LeadQuestionCardAction) {
       await app.hover(`id:${action.target}`);
       return;
     case "click":
-      await app.press(`id:${action.target}`);
+      if (app.enabled(`id:${action.target}`)) await app.press(`id:${action.target}`);
+      else await expect(app.press(`id:${action.target}`)).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
       return;
     case "tab-to":
       for (let stop = 0; stop <= tabStops.indexOf(action.target); stop += 1) await app.keyboard.press("tab");
