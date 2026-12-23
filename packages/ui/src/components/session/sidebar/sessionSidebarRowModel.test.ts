@@ -429,11 +429,10 @@ describe('buildSessionSidebarRowModel', () => {
     const blocks = buildSidebarBlocks({
       sections: hubVisible,
       computers,
-      membership,
-      entriesById,
+      membership, chatGroups: new Map(), entriesById,
       pages: [],
       focusPending: undefined,
-      names: { hub: 'desk', machine: 'unnamed', pinned: 'Pinned', work: 'In work', projects: 'Projects' },
+      names: { hub: 'desk', machine: 'unnamed', chats: 'Chats', pinned: 'Pinned', work: 'In work', projects: 'Projects' },
     });
     const input = args([project([group([node('hub-project')])]), projectFirst, projectSecond]);
     input.blocks = blocks;
@@ -522,6 +521,16 @@ describe('buildSessionSidebarRowModel', () => {
     const model = buildSessionSidebarRowModel(input);
 
     expect(model.folderOwnerKeyBySessionId.get('chat')).toBe('/home/.config/openchamber/chats');
+  });
+
+  test('a machine chat in Chats carries its machine mark', () => {
+    const chat = node('machine-chat');
+    chat.session.directory = '/nodes/abcdef012345/home/studio/.config/openchamber/chats/2026-10-26/session-chat';
+    const input = args([]);
+    input.chatGroup = group([chat], { id: 'managed-chats', draftTarget: 'chat' });
+    input.machineNodes = new Map([['abcdef012345', { reach: 'online', serverId: 'server-studio', name: 'studio' }]]);
+    const row = buildSessionSidebarRowModel(input).rows.find((entry) => entry.kind === 'session');
+    expect(row).toMatchObject({ secondaryMeta: { branchLabel: null, machineName: 'studio', place: 'machine' } });
   });
 
   test('does not give an outside child the managed Chat parent owner', () => {

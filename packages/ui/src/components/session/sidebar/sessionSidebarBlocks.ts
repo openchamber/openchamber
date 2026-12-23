@@ -1,12 +1,12 @@
 import { nodeIdOfLocation } from '@/lib/locations/location';
-import type { SessionNode } from './types';
+import type { SessionGroup, SessionNode } from './types';
 import { collectGroupActivityNodes, collectWorkEntryActivityNodes } from './sessions/collapsedActivityState';
 import type { SessionSidebarRow, SessionSidebarRowModelArgs, SessionSidebarWorkEntry } from './sessionSidebarRowModel';
 
 export type SessionSidebarBlock =
   | SessionSidebarComputer
   | { kind: 'pages'; pages: readonly { id: string; open: boolean }[] }
-  | { kind: 'chats' }
+  | { kind: 'chats'; machine?: { id: string; nodeId: string; name: string; group: SessionGroup } }
   | { kind: 'pinned'; machine?: { id: string; nodeId: string; name: string; entries: readonly SessionSidebarWorkEntry[] } }
   | { kind: 'work' }
   | { kind: 'custom'; id: string; name: string; entries: readonly SessionSidebarWorkEntry[]; hideWhenEmpty: boolean; preview: boolean; pending?: 'loading' | 'failed' }
@@ -23,6 +23,10 @@ export const headedMachineOf = ({ blocks, machineNodes }: Pick<SessionSidebarRow
   if (!serverId) return undefined;
   return blocks?.flatMap((block) => (block.kind === 'computer' && block.nodeId ? [block.nodeId] : [])).find((nodeId) => machineNodes?.get(nodeId)?.serverId === serverId);
 };
+
+export const machineChatGroupsOf = (blocks: readonly SessionSidebarBlock[] | undefined, nodeId?: string | null): SessionGroup[] => (
+  blocks?.flatMap((block) => (block.kind === 'chats' && block.machine && (nodeId === undefined || block.machine.nodeId === nodeId) ? [block.machine.group] : [])) ?? []
+);
 
 type ComputerHeadingArgs = Pick<SessionSidebarRowModelArgs, 'collapsedActivities' | 'sections' | 'chatGroup' | 'blocks' | 'pinnedItems' | 'pinnedWorktrees' | 'workEntries'>;
 
@@ -75,6 +79,7 @@ export const computerHeadingRow = (
   const blocks = args.blocks ?? [];
   const groups = !collapsed ? [] : [
     ...(nodeId === null && args.chatGroup ? [args.chatGroup] : []),
+    ...machineChatGroupsOf(blocks, nodeId),
     ...args.sections.flatMap((section) => (nodeIdOfLocation(section.project.normalizedPath) === nodeId ? section.groups : [])),
   ];
   const nodes = collapsed

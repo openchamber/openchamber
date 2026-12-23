@@ -462,7 +462,7 @@ describe('useSessionGrouping malformed hierarchy fallbacks', () => {
     ];
     const project = { id: 'workspace', normalizedPath: '/workspace' };
     const machineWorks = machineWorksOf(new Map([[island, {
-      id: island, name: 'island', state: 'complete', reach: 'online', route: 'ssh', serverId: null, slots: null, conflicts: 0,
+      id: island, name: 'island', state: 'complete', reach: 'online', route: 'ssh', serverId: null, slots: null, conflicts: 0, chatsRoots: [],
       projects: [
         { directory: machineRoot, path: '/home/me/app', name: 'app', identity: null, hubProjectDirectory: '/closed-clone', hubProjectDirectories: ['/workspace'], worktrees: [machineWorktree, `${machineRoot}/old`], worktreeDetails: [{ directory: machineWorktree, branch: 'fix', title: 'My fix' }], chosenWorktrees: [] },
         { directory: unmatchedCheckout, path: '/home/me/other', name: 'other', identity: null, hubProjectDirectory: null, hubProjectDirectories: [], worktrees: [], chosenWorktrees: [] },

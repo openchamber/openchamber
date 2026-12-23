@@ -37,7 +37,7 @@ const startMachine = (serverId) => new Promise((resolve) => {
     }
     const body = req.url === '/health' ? { serverId }
       : req.url === '/api/openchamber/node/status' ? { v: 1, serverId, name: 'studio', version: '9.9.9', platform: 'linux', capabilities: [], slots: { total: 1, busy: 0, free: 1 } }
-        : req.url === '/api/openchamber/node/projects' ? { projects: machine.projects ?? [], sidebar: machine.sidebar } : { ok: true };
+        : req.url === '/api/openchamber/node/projects' ? { projects: machine.projects ?? [], sidebar: machine.sidebar, chatsRoots: machine.chatsRoots } : { ok: true };
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
   });
   server.listen(0, '127.0.0.1', () => {
@@ -114,12 +114,21 @@ it('reads the project report again when the machine says a worktree or its sideb
       { directory: '/srv/other', worktrees: [] },
     ]));
     machine.sidebar = { sections: [], hiddenSections: ['work'] };
+    machine.chatsRoots = ['/home/me/.config/openchamber/chats'];
     host.rereadProjects(node.id);
     await vi.waitFor(() => expect(host.liveOf(node.id).sidebar).toEqual(machine.sidebar));
+    expect(host.liveOf(node.id).chatsRoots).toEqual(machine.chatsRoots);
     expect(host.liveOf(node.id).projects[0].worktrees).toEqual(lastWorktrees);
     machine.projects = [project([])];
     host.rereadProjects(node.id);
     await vi.waitFor(() => expect(host.liveOf(node.id).projects).toEqual(machine.projects));
+    let changes = 0;
+    const stop = host.onChange(() => { changes += 1; });
+    machine.chatsRoots = ['/srv/chats'];
+    host.rereadProjects(node.id);
+    await vi.waitFor(() => expect(host.liveOf(node.id).chatsRoots).toEqual(['/srv/chats']));
+    expect(changes).toBeGreaterThan(0);
+    stop();
   } finally {
     host.close();
     fs.rmSync(directory, { recursive: true, force: true });

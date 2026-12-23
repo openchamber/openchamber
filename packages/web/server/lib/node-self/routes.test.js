@@ -31,6 +31,7 @@ const createApp = async (agentsOff = async () => false) => {
     readStatus: async () => ({ slots: { total: 2, busy: 0, free: 2 } }),
     readProjects: async () => [],
     readSidebar: async () => ({ sections: [], hiddenSections: [] }),
+    chatsRoots: () => ['/srv/chats', '/home/me/.config/openchamber/chats', '/srv/chats'],
     isActiveClientToken: async () => true,
     hubOf,
     agentsOff,
@@ -53,6 +54,16 @@ it('only lets a paired hub set a known machine icon', async () => {
 const result = (id, hub) => ({
   id, hub, recipient: { kind: 'session', sessionId: 'ses_parent' }, sessionId: 'ses_child', text: 'done', description: 'done',
   metadata: { source: 'openchamber-session', sessionID: 'ses_child', state: 'completed' }, wake: true, at: new Date().toISOString(), acked: false,
+});
+
+describe('what a machine tells a hub about itself', () => {
+  it('names its chats roots with its projects, so the hub window can place its chats', async () => {
+    const { app } = await createApp();
+    const answer = await request(app).get('/api/openchamber/node/projects').set('authorization', 'Bearer <redacted>').expect(200);
+    expect(answer.body.chatsRoots).toContain('/srv/chats');
+    expect(answer.body.chatsRoots).toContain('/home/me/.config/openchamber/chats');
+    expect(new Set(answer.body.chatsRoots).size).toBe(answer.body.chatsRoots.length);
+  });
 });
 
 describe('what a machine answers a hub about the results it holds', () => {

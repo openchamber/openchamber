@@ -2283,6 +2283,8 @@ configured/legacy root as the identity for folders and scopes. Older servers
 without these fields retain exact matching against their original roots; the UI
 never guesses filesystem case sensitivity from the client's operating system.
 
+A machine's chats classify by the roots that machine reports in its mark (`chatsRoots`, keyed under `/nodes/<id>/`), never by the shape of the path: a chats-shaped folder a machine did not report stays a project folder. Those sessions join this window's Chats list with the machine's mark on the row. Creating and deleting chat directories stays with this computer's roots; a machine chat's directory is never deleted from here.
+
 The UI never guesses the chats root from the home either. `getChatsRoot` is
 null until the home API answers, and `useChatsRoot` re-renders its readers
 (the sidebar's chats group, a chat draft's effective directory, the project

@@ -6,6 +6,7 @@ import type { EnrollRequest, HubIdentity } from './enroll.js';
 import { NodeError, failureCode, failureMessage, isRouteRefusal } from './errors.js';
 import { isHubLinked, mergeRoutes } from './registry.js';
 import { absorbWindows } from './windows.js';
+import { projectsSchema, type NodeProjectEntry, type NodeSidebarEntry } from './project-report.js';
 import type { NodeRecord, NodeRegistry, NodeRoute } from './registry.js';
 import { chooseRoute } from './route-choice.js';
 import type { RouteChoice } from './route-choice.js';
@@ -51,25 +52,9 @@ const statusSchema = z.object({
   satellite: z.array(satelliteStatusSchema).optional().catch(undefined),
   agentsOff: z.array(z.string()).optional().catch(undefined),
 });
-const projectSchema = z.object({
-  projectId: z.string().optional(),
-  directory: z.string(),
-  name: z.string(),
-  icon: z.string().optional(),
-  color: z.string().optional(),
-  identity: z.string().nullable(),
-  identityUnread: z.boolean().optional(),
-  prefix: z.string().optional(),
-  worktreesUnread: z.boolean().optional(),
-  defaultBranch: z.string().nullable(),
-  worktrees: z.array(z.object({ directory: z.string(), branch: z.string().nullable(), title: z.string().optional(), pinnedAt: z.number().optional(), pinList: z.string().optional() })),
-});
-const sidebarSchema = z.object({ sections: z.array(z.unknown()), hiddenSections: z.array(z.string()) });
-const projectsSchema = z.object({ projects: z.array(projectSchema), sidebar: sidebarSchema.optional().catch(undefined) });
 
 export type NodeLiveStatus = z.infer<typeof statusSchema>;
-export type NodeProjectEntry = z.infer<typeof projectSchema>;
-export type NodeSidebarEntry = z.infer<typeof sidebarSchema>;
+export type { NodeProjectEntry, NodeSidebarEntry };
 
 interface NodeState {
   reach: NodeReach;
@@ -78,6 +63,7 @@ interface NodeState {
   status: NodeLiveStatus | null;
   projects: NodeProjectEntry[] | null;
   sidebar: NodeSidebarEntry | null;
+  chatsRoots: string[] | null;
   projectsReadAt: number;
   readingProjects: Promise<void> | null;
   error: string | null;
@@ -205,7 +191,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
   const stateOf = (nodeId: string) => {
     let state = states.get(nodeId);
     if (!state) {
-      state = { reach: 'checking', route: null, routeKey: null, status: null, projects: null, sidebar: null, projectsReadAt: -Infinity, readingProjects: null, error: null, errorCode: null, failures: 0, checkedAt: null, timer: null, probing: null, connections: new Map(), controlConnected: false, wantedAt: -Infinity, demandAt: -Infinity, retryAt: -Infinity, demandRelay: false };
+      state = { reach: 'checking', route: null, routeKey: null, status: null, projects: null, sidebar: null, chatsRoots: null, projectsReadAt: -Infinity, readingProjects: null, error: null, errorCode: null, failures: 0, checkedAt: null, timer: null, probing: null, connections: new Map(), controlConnected: false, wantedAt: -Infinity, demandAt: -Infinity, retryAt: -Infinity, demandRelay: false };
       states.set(nodeId, state);
     }
     return state;
@@ -278,7 +264,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
       const last = previous?.find((entry) => entry.directory === project.directory && entry.projectId === project.projectId);
       return { ...project, worktrees: last?.worktrees ?? [] };
     });
-    return { projects, sidebar: report.sidebar };
+    return { projects, sidebar: report.sidebar, chatsRoots: report.chatsRoots ?? null };
   };
 
   const isLive = (nodeId: string, state: NodeState) => !closed && states.get(nodeId) === state;
@@ -334,10 +320,11 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
       if (!state.readingProjects && result.status && token && now() - state.projectsReadAt >= PROJECTS_MAX_AGE_MS) {
         state.readingProjects = readProjects(result.connection, token, state.projects).then((answer) => {
           if (!answer) return;
-          const { projects, sidebar = null } = answer;
-          if (isLive(nodeId, state) && JSON.stringify([state.projects, state.sidebar]) !== JSON.stringify([projects, sidebar])) {
+          const { projects, sidebar = null, chatsRoots = null } = answer;
+          if (isLive(nodeId, state) && JSON.stringify([state.projects, state.sidebar, state.chatsRoots]) !== JSON.stringify([projects, sidebar, chatsRoots])) {
             state.projects = projects;
             state.sidebar = sidebar;
+            state.chatsRoots = chatsRoots;
             changed(nodeId, true);
           }
         }).catch(() => undefined).finally(() => {
@@ -753,7 +740,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
 
   const liveOf = (nodeId: string) => {
     const state = states.get(nodeId);
-    return { reach: state?.reach ?? 'checking', route: state?.route ?? null, status: state?.status ?? null, projects: state?.projects ?? null, sidebar: state?.sidebar ?? null, checkedAt: state?.checkedAt ?? null };
+    return { reach: state?.reach ?? 'checking', route: state?.route ?? null, status: state?.status ?? null, projects: state?.projects ?? null, sidebar: state?.sidebar ?? null, chatsRoots: state?.chatsRoots ?? null, checkedAt: state?.checkedAt ?? null };
   };
 
   const demandRoute = async (nodeId: string, signal: AbortSignal, retry = false) => {

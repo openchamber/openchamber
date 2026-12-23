@@ -1,4 +1,5 @@
 import { ensureChatsRootDirectory } from '@/lib/chatDirectories';
+import { applyNodeMarks, parseNodeMarks } from '@/lib/locations/nodes-store';
 import { opencodeClient } from '@/lib/opencode/client';
 import { describe, expect, test } from 'bun:test';
 import type { Session } from '@/lib/opencode/model';
@@ -227,6 +228,22 @@ describe('projectSidebarCollection', () => {
     expect(projectSidebarCollection(input).map((entry) => entry.id)).toEqual(['worker']);
     expect(buildSidebarSessionProjection({ ...input, pinnedSessionIds: new Set(), sessionOrderRanks: new Map() })
       .childrenMap.get('chat')?.map((entry) => entry.id)).toEqual(['worker']);
+  });
+
+  test('puts a machine chat in Chats and keeps that machine project session a project session', () => {
+    applyNodeMarks(parseNodeMarks([{
+      id: 'abcdef012345', name: 'studio', state: 'complete', reach: 'online', projects: [],
+      chatsRoots: ['/nodes/abcdef012345/home/studio/.config/openchamber/chats'],
+    }]));
+    try {
+      const machineChat = session('machine-chat', '/nodes/abcdef012345/home/studio/.config/openchamber/chats/2026-08-24/session-machine');
+      const machineProject = session('machine-project', '/nodes/abcdef012345/work/app');
+      const partition = partitionSidebarSessions([machineChat, machineProject], false);
+      expect(partition.chatSessions.map((entry) => entry.id)).toEqual(['machine-chat']);
+      expect(partition.projectSessions.map((entry) => entry.id)).toEqual(['machine-project']);
+    } finally {
+      applyNodeMarks([]);
+    }
   });
 
   test('keeps managed Chats out of the VS Code sidebar', () => {

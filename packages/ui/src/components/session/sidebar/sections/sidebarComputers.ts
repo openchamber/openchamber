@@ -2,6 +2,7 @@ import type { SidebarWorkFacts } from '@/lib/sidebarSections';
 import type { MachineSidebar } from '../list/machineProjects';
 import type { SessionSidebarBlock } from '../sessionSidebarBlocks';
 import type { SessionSidebarWorkEntry } from '../sessionSidebarRowModel';
+import type { SessionGroup } from '../types';
 import type { SidebarWorkRef } from '../works/sidebarWorks';
 import { resolveSidebarSectionMembership, resolveVisibleSidebarSections, type VisibleSidebarSection } from './sectionMembership';
 
@@ -29,7 +30,7 @@ export const resolveSidebarComputer = (machine: MachineSidebar, options: {
     hiddenSections: machine.hiddenSections,
     draft: null,
     draftIsNew: false,
-    show: { chats: false, pinned: !machine.hiddenSections.includes('pinned'), work: options.work && !machine.hiddenSections.includes('work') },
+    show: { chats: true, pinned: !machine.hiddenSections.includes('pinned'), work: options.work && !machine.hiddenSections.includes('work') },
     keepWorkInPlace: options.keepWorkInPlace,
     keepPinnedInPlace: options.keepPinnedInPlace,
     customSections: true,
@@ -84,16 +85,26 @@ export const resolveComputersMembership = ({ sections, computers, projectIds, ca
   return { ...hub, custom, projectGroups, claimedKeys, claimedProjectIds: new Set([...hub.claimedProjectIds, ...machineProjectIds]) };
 };
 
+const listsAnything = (block: SessionSidebarBlock): boolean => {
+  switch (block.kind) {
+    case 'chats': return true;
+    case 'pinned': return (block.machine?.entries.length ?? 0) > 0;
+    case 'custom': return block.entries.length > 0;
+    default: return false;
+  }
+};
+
 const NO_ENTRIES: readonly SessionSidebarWorkEntry[] = [];
 
-export const buildSidebarBlocks = ({ sections, computers, membership, entriesById, pages, focusPending, names }: {
+export const buildSidebarBlocks = ({ sections, computers, membership, chatGroups, entriesById, pages, focusPending, names }: {
   sections: readonly VisibleSidebarSection[];
   computers: readonly SidebarComputer[];
   membership: SidebarSectionMembership;
+  chatGroups: ReadonlyMap<string, SessionGroup>;
   entriesById: ReadonlyMap<string, readonly SessionSidebarWorkEntry[]>;
   pages: readonly { id: string; open: boolean }[];
   focusPending: 'loading' | 'failed' | undefined;
-  names: Record<'hub' | 'machine' | 'pinned' | 'work' | 'projects', string>;
+  names: Record<'hub' | 'machine' | 'chats' | 'pinned' | 'work' | 'projects', string>;
 }): readonly SessionSidebarBlock[] => {
   const customBlock = ({ section, preview, focus }: Extract<VisibleSidebarSection, { kind: 'custom' }>): SessionSidebarBlock => (
     section.grouping === 'project'
@@ -109,31 +120,39 @@ export const buildSidebarBlocks = ({ sections, computers, membership, entriesByI
     }
   });
   if (computers.length === 0) return hubBlocks;
+  const computerBlocks = computers.flatMap((computer): SessionSidebarBlock[] => {
+    const blocks = computer.sections.flatMap((section): SessionSidebarBlock[] => {
+      switch (section.kind) {
+        case 'custom': return [customBlock(section)];
+        case 'chats': {
+          const group = chatGroups.get(computer.nodeId);
+          return group ? [{ kind: 'chats', machine: { id: idOn(computer, 'chats'), nodeId: computer.nodeId, name: names.chats, group } }] : [];
+        }
+        case 'pinned':
+        case 'work': {
+          const id = idOn(computer, section.kind);
+          const entries = entriesById.get(id) ?? NO_ENTRIES;
+          return [section.kind === 'pinned'
+            ? { kind: 'pinned', machine: { id, nodeId: computer.nodeId, name: names.pinned, entries } }
+            : { kind: 'custom', id, name: names.work, entries, hideWhenEmpty: true, preview: false }];
+        }
+        case 'projects': {
+          const id = idOn(computer, 'projects');
+          return [{ kind: 'project-group', id, name: names.projects, projectIds: membership.projectGroups.get(id) ?? [], hideWhenEmpty: true, preview: false }];
+        }
+        default: return [];
+      }
+    });
+    return computer.projectIds.size > 0 || blocks.some(listsAnything)
+      ? [{ kind: 'computer', nodeId: computer.nodeId, name: computer.name || names.machine }, ...blocks]
+      : [];
+  });
+  if (computerBlocks.length === 0) return hubBlocks;
   const pagesLead = sections[0]?.kind === 'pages' ? 1 : 0;
   return [
     ...hubBlocks.slice(0, pagesLead),
     { kind: 'computer', nodeId: null, name: names.hub },
     ...hubBlocks.slice(pagesLead),
-    ...computers.flatMap((computer): SessionSidebarBlock[] => [
-      { kind: 'computer', nodeId: computer.nodeId, name: computer.name || names.machine },
-      ...computer.sections.flatMap((section): SessionSidebarBlock[] => {
-        switch (section.kind) {
-          case 'custom': return [customBlock(section)];
-          case 'pinned':
-          case 'work': {
-            const id = idOn(computer, section.kind);
-            const entries = entriesById.get(id) ?? NO_ENTRIES;
-            return [section.kind === 'pinned'
-              ? { kind: 'pinned', machine: { id, nodeId: computer.nodeId, name: names.pinned, entries } }
-              : { kind: 'custom', id, name: names.work, entries, hideWhenEmpty: true, preview: false }];
-          }
-          case 'projects': {
-            const id = idOn(computer, 'projects');
-            return [{ kind: 'project-group', id, name: names.projects, projectIds: membership.projectGroups.get(id) ?? [], hideWhenEmpty: true, preview: false }];
-          }
-          default: return [];
-        }
-      }),
-    ]),
+    ...computerBlocks,
   ];
 };

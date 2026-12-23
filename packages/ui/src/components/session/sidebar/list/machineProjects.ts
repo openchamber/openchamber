@@ -69,7 +69,7 @@ export const machineSidebarsOf = (nodes: ReadonlyMap<string, NodeMark>): Machine
       const key = normalizePath(project.directory);
       if (key) idHere.set(project.projectId ?? createProjectIdFromPath(project.path), createProjectIdFromPath(key));
     }
-    if (idHere.size === 0) return [];
+    if (idHere.size === 0 && node.chatsRoots.length === 0) return [];
     const sections = node.sidebar?.sections ?? DEFAULT_SIDEBAR_SECTIONS;
     const projectIdsHere = (ids: readonly string[]) => ids.map((id) => idHere.get(id) ?? id);
     return [{
