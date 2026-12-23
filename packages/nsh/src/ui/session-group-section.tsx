@@ -279,7 +279,7 @@ export function SessionGroupSection(props: SessionGroupSectionProps) {
   const emptyBody = () => {
     const groupDirectory = directory();
     if (!archived() && !props.bootstrap && groupDirectory && !group().emptyMessage) {
-      return <Button testID={part("start")} variant="link" size="xs" class="w-full justify-start ps-[26px] font-normal text-muted-foreground" label={t("sessions.sidebar.group.empty.startSession")} onPress={() => startDraft(groupDirectory)} />;
+      return <Button testID={part("start")} variant="link" size="xs" class="mt-[1.5px] w-full justify-start ps-[26px] font-normal text-muted-foreground" label={t("sessions.sidebar.group.empty.startSession")} onPress={() => startDraft(groupDirectory)} />;
     }
     return <View class="py-1 ps-[26px] text-muted-foreground">
       {archived() ? <Text class={MICRO}>{t("sessions.sidebar.group.empty.noArchivedSessions")}</Text> : props.bootstrap?.kind === "loading" ? (

@@ -27,7 +27,7 @@ export function SidebarGroup(props: SidebarGroupProps) {
   effect(() => localStorage.setItem(key(), String(expanded())));
 
   return (
-    <View testID={props.testID}>
+    <View testID={props.testID} class={expanded() && props.count === 0 ? "mb-0.5" : ""}>
       <View
         testID={id("trigger")}
         role="button"
@@ -47,7 +47,7 @@ export function SidebarGroup(props: SidebarGroupProps) {
       </View>
       <View
         ref={(node) => { content.set(node); }}
-        class={`mt-0.5 ms-2 gap-0.5 ps-3 border-s-2 border-interactive-border ${expanded() ? "" : "hidden"}`}
+        class={`${props.count > 0 ? "mt-0.5" : ""} ms-2 gap-0.5 ps-3 border-s-2 border-interactive-border ${expanded() ? "" : "hidden"}`}
         accessibilityElementsHidden={!expanded()}
       >
         {props.children}
