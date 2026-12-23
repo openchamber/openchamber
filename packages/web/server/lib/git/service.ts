@@ -1730,7 +1730,7 @@ const findBranchInUse = async (primaryWorktree: string, localBranchName: string)
   }) || null;
 };
 
-const isBranchKeptOnWorktreeRemoval = async (primaryWorktree: string, branchName: string) => {
+export const isBranchKeptOnWorktreeRemoval = async (primaryWorktree: string, branchName: string) => {
   if (await findBranchInUse(primaryWorktree, branchName)) return true;
   const { git } = await createRepositoryGitContext(primaryWorktree);
   return Object.values(await getRemoteDefaultBranches(git)).includes(branchName);
@@ -5872,7 +5872,7 @@ export async function removeWorktree(directory: string, input: WorktreeRemovalIn
   await publishWorktreeTopologyChange(context.primaryWorktree);
 
   if (deleteLocalBranch) {
-    const branchName = String(input?.createdBranch || '').trim() || cleanBranchName(String(matchedEntry.branchRef || matchedEntry.branch || '').trim());
+    const branchName = cleanBranchName(String(matchedEntry.branchRef || matchedEntry.branch || '').trim());
     if (branchName && !(await isBranchKeptOnWorktreeRemoval(context.primaryWorktree, branchName))) {
       await runGitCommandOrThrow(
         context.primaryWorktree,

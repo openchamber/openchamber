@@ -11,7 +11,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { useSessionMovePlan } from '@/hooks/useSessionMovePlan';
 import { useI18n } from '@/lib/i18n';
 import { useNodeMark } from '@/lib/locations/nodes-store';
-import { moveSessionToMachine } from '@/lib/locations/machine-work-api';
+import { moveSessionToMachine, type MoveDestination } from '@/lib/locations/machine-work-api';
 import { MachineRequestError } from '@/lib/locations/nodes-api';
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { useSessionUIStore } from '@/sync/session-ui-store';
@@ -22,10 +22,19 @@ export function MoveSessionToMachineDialog({ sessionId, title, machineId, source
   const { t } = useI18n();
   const node = useNodeMark(machineId);
   const machine = machineId === 'local' ? t('settings.machines.thisComputer') : node?.name;
-  const { plan, checkout, setCheckout, push, setPush, error, setError } = useSessionMovePlan(machineId, sessionId, source);
+  const { plan, checkout, selectCheckout, destination, selectDestination, push, setPush, error, setError } = useSessionMovePlan(machineId, sessionId, source);
   const [busy, setBusy] = React.useState(false);
 
-  const blocked = !plan || !checkout || (plan.needsPush && (!plan.canPush || !push));
+  const selectedCheckout = plan?.checkouts.find((entry) => entry.directory === checkout) ?? null;
+  const holder = selectedCheckout?.holder ?? null;
+  const branchDiverged = selectedCheckout?.branchDiverged === true;
+  const branchClash = selectedCheckout?.branchClash === true;
+  const [revealedForCheckout, setRevealedForCheckout] = React.useState<string | null>(null);
+  const showDestinationChoice = Boolean(plan?.worktreeSupported && selectedCheckout && (holder !== null || branchDiverged || branchClash || revealedForCheckout === checkout));
+  const existingDisabled = Boolean(holder?.diverged || branchDiverged || branchClash || (holder?.dirty && !holder.headMatchesCommit));
+  const effectiveDestination: MoveDestination = showDestinationChoice ? destination : 'existing';
+
+  const blocked = !plan || !checkout || (plan.needsPush && (!plan.canPush || !push)) || (effectiveDestination === 'existing' && existingDisabled);
 
   const move = async () => {
     if (!machine || !checkout || blocked || busy) return;
@@ -33,17 +42,32 @@ export function MoveSessionToMachineDialog({ sessionId, title, machineId, source
     setBusy(true);
     setError(null);
     try {
-      const result = await moveSessionToMachine(machineId, sessionId, source, { projectDirectory: checkout, push });
+      const body = effectiveDestination === 'worktree'
+        ? { projectDirectory: checkout, push, destination: effectiveDestination }
+        : { projectDirectory: checkout, push };
+      const result = await moveSessionToMachine(machineId, sessionId, source, body);
       if (isCurrentRuntime()) {
         onClose();
         await useSessionUIStore.getState().setCurrentSession(result.sessionId, result.key, { confirmedDirectory: true });
       }
     } catch (failure) {
-      if (isCurrentRuntime()) setError(failure);
+      if (isCurrentRuntime()) {
+        if (plan?.worktreeSupported && failure instanceof MachineRequestError && ['checkout_dirty', 'branch_diverged', 'branch_name_conflict'].includes(failure.code ?? '')) {
+          setRevealedForCheckout(checkout);
+        }
+        setError(failure);
+      }
     } finally {
       setBusy(false);
     }
   };
+
+  const destinationNotice = !showDestinationChoice || !plan || !machine ? null
+    : holder?.dirty ? t('machineWork.move.holderDirty', { branch: plan.branch ?? '', directory: holder.directory })
+      : holder?.diverged ? t('machineWork.move.holderDiverged', { branch: plan.branch ?? '', directory: holder.directory })
+        : branchDiverged ? t('machineWork.move.branchDiverged', { branch: plan.branch ?? '', machine })
+          : branchClash ? t('machineWork.move.branchClash', { branch: plan.branch ?? '', machine })
+            : null;
 
   const failureText = error instanceof MachineRequestError && error.code === 'insecure_route'
     ? t('machineWork.move.insecureRoute')
@@ -67,12 +91,44 @@ export function MoveSessionToMachineDialog({ sessionId, title, machineId, source
                 <h3 className="typography-meta text-muted-foreground">{t('machineWork.move.checkout')}</h3>
                 {plan.checkouts.map((entry) => (
                   <label key={entry.directory} className={CHOICE_ROW}>
-                    <Radio checked={checkout === entry.directory} onChange={() => setCheckout(entry.directory)} disabled={busy} />
+                    <Radio checked={checkout === entry.directory} onChange={() => selectCheckout(entry.directory)} disabled={busy} ariaLabel={entry.directory} />
                     <span className="min-w-0 truncate typography-ui-label" dir="ltr" title={entry.directory}>{entry.directory}</span>
                   </label>
                 ))}
               </section>
             ) : null}
+            {showDestinationChoice && (
+              <section className="space-y-1">
+                <h3 className="typography-meta text-muted-foreground">{t('machineWork.move.destination')}</h3>
+                <label className={CHOICE_ROW}>
+                  <Radio
+                    checked={destination === 'existing'}
+                    onChange={() => selectDestination('existing')}
+                    disabled={busy || existingDisabled}
+                    ariaLabel={t('machineWork.move.destinationExisting')}
+                  />
+                  <span
+                    className={existingDisabled ? 'min-w-0 truncate typography-ui-label text-muted-foreground' : 'min-w-0 truncate typography-ui-label'}
+                    title={holder?.directory ?? checkout ?? undefined}
+                  >
+                    {t('machineWork.move.destinationExisting')}
+                  </span>
+                </label>
+                <label className={CHOICE_ROW}>
+                  <Radio
+                    checked={destination === 'worktree'}
+                    onChange={() => selectDestination('worktree')}
+                    disabled={busy}
+                    ariaLabel={t('machineWork.move.destinationWorktree')}
+                  />
+                  <span className="min-w-0 truncate typography-ui-label">{t('machineWork.move.destinationWorktree')}</span>
+                </label>
+                <p className="typography-meta text-muted-foreground">{t('machineWork.move.destinationWorktreeHint')}</p>
+                {destinationNotice && (
+                  <p className="wrap-anywhere typography-meta text-[var(--status-warning-text)]" dir="auto">{destinationNotice}</p>
+                )}
+              </section>
+            )}
             <ul className="space-y-1.5 typography-meta text-muted-foreground">
               <li className="flex items-center gap-2">
                 <Icon name="git-branch" className="size-4 shrink-0" />

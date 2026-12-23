@@ -11,7 +11,7 @@ import type { RelayIdentity } from '../relay/identity.js';
 import type { RequestHandler } from '../shared/http-contracts.js';
 import type { JsonValue } from '../shared/json-values.js';
 import { requestedDirectories } from '../upstreams/forwarder.js';
-import { IntakeError, prepareCheckout, prepareSchema, restoreMoveCheckout } from './intake.js';
+import { inspectMoveCheckout, IntakeError, moveCheckoutHolderSchema, prepareCheckout, prepareSchema, restoreMoveCheckout } from './intake.js';
 import { checkoutStateSchema, exportAnswerSchema, exportedSchema, readCheckoutState } from './move-session.js';
 import { movedSchema, moveOperationId, moveSessionId, type MovedSessions, type MoveParticipant } from './moved-sessions.js';
 import { digestMoveData, MOVE_TRANSCRIPT_BYTES, moveDigestSchema, movePurpose, signMoveEnvelope, verifyMoveEnvelope } from './move-security.js';
@@ -20,7 +20,13 @@ import { originOf } from './send-project.js';
 export const MOVE_PEER_ROUTE = '/api/openchamber/node/session-move/v3';
 const session = { sessionId: moveSessionId };
 const transaction = { ...session, operation: moveOperationId };
-export const moveProjectsSchema = z.array(z.object({ directory: z.string(), name: z.string(), identity: z.string() }));
+const moveProjectEntrySchema = z.object({ directory: z.string(), name: z.string(), identity: z.string() });
+export const moveProjectsSchema = z.array(moveProjectEntrySchema);
+export const moveTargetProjectsSchema = z.array(moveProjectEntrySchema.extend({
+  holder: moveCheckoutHolderSchema.nullable(),
+  branchDiverged: z.boolean(),
+  branchClash: z.boolean().optional().default(false),
+}));
 export const movePlanSourceSchema = z.object({
   identity: z.string(), branch: z.string().nullable(), commit: z.string(), onRemote: z.boolean(),
   uncommitted: z.boolean(), newFiles: z.array(z.string()),
@@ -41,6 +47,7 @@ const moveMetadata = z.object({
 export const movePeerSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('plan'), ...session }),
   z.object({ action: z.literal('projects'), identity: z.string() }),
+  z.object({ action: z.literal('plan-target'), identity: z.string(), branch: z.string().trim().min(1).max(250).nullable(), commit: z.string().regex(/^[0-9a-f]{40}$/) }),
   z.object({ action: z.literal('capture'), ...transaction, push: z.boolean(), hubProof: z.string().max(4096) }),
   z.object({ action: z.literal('prepare'), ...transaction, sealed: z.string() }),
   z.object({ action: z.literal('stage'), ...transaction, sealed: z.string() }),
@@ -205,6 +212,13 @@ export function createMoveParticipant(journal: MovedSessions, { openCode, assert
 
   return async (owner: string, input: MovePeerRequest, hubServerId: string): Promise<JsonValue> => {
     if (input.action === 'projects') return projects(input.identity);
+    if (input.action === 'plan-target') {
+      const matched = await projects(input.identity);
+      return Promise.all(matched.map(async (project) => ({
+        ...project,
+        ...(await inspectMoveCheckout(project.directory, input.branch, input.commit)),
+      })));
+    }
     const { sessionId } = input;
     if (input.action === 'plan') {
       if (journal.isMoving(sessionId)) throw conflict();

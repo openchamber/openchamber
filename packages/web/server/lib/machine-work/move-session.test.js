@@ -6,18 +6,22 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 
+import express from 'express';
+import request from 'supertest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createMachineFileSeal, machineFileKeyProof, openMachineFilePayload } from '../node-self/file-seal.js';
+import { NODE_SESSION_MOVE_WORKTREE_CAPABILITY } from '../node-self/status.js';
 import { loadLocalSqlite } from '../opencode/local-sqlite.js';
 import { exportPublicKeyJwk, generateEcdhKeyPair } from '../relay/e2ee.js';
 import { deriveServerId } from '../relay/signing-key.js';
-import { IntakeError, prepareCheckout } from './intake.js';
+import { IntakeError, prepareCheckout, restoreMoveCheckout } from './intake.js';
 import { createMoveCoordinator } from './move-coordinator.js';
 import { answerMovePeer, createMoveParticipant } from './move-participant.js';
 import { createMovedSessions } from './moved-sessions.js';
 import { digestMoveData, MOVE_WIRE_BYTES, signMoveEnvelope } from './move-security.js';
 import { createOpenCodeMoveAccess } from './opencode-move.js';
+import { createMachineWork } from './server.js';
 
 const NODE = 'a1b2c3d4e5f6';
 const LOCAL = { id: null, name: 'Laptop' };
@@ -61,7 +65,7 @@ async function fixture(seed = async () => {}) {
   git(laptop, ['push', '-q', '-u', 'origin', 'main']);
   git(root, ['clone', '-q', origin, island]);
   const transport = path.join(root, 'fixture-ssh');
-  await fs.writeFile(transport, `#!/bin/sh\nexec git upload-pack '${origin}'\n`, { mode: 0o700 });
+  await fs.writeFile(transport, `#!/bin/sh\ncase "$*" in *receive-pack*) exec git receive-pack '${origin}' ;; *) exec git upload-pack '${origin}' ;; esac\n`, { mode: 0o700 });
   for (const checkout of [laptop, island]) {
     git(checkout, ['remote', 'set-url', 'origin', REMOTE_URL]);
     git(checkout, ['config', 'core.sshCommand', transport]);
@@ -76,6 +80,8 @@ async function fixture(seed = async () => {}) {
   const responses = [];
   const events = [];
   const imports = [];
+  const rereadProjects = [];
+  let capabilities = [NODE_SESSION_MOVE_WORKTREE_CAPABILITY];
   const answer = (status, body) => ({ status, body });
   const [hubIdentity, islandIdentity] = await Promise.all([identity(), identity()]);
 
@@ -163,6 +169,8 @@ async function fixture(seed = async () => {}) {
       logger: { warn: () => {} },
       prepareMachineFileSeal: async () => createMachineFileSeal(islandIdentity.serverId, islandIdentity.hostEncPubJwk),
       nodeServerId: async () => islandIdentity.serverId,
+      targetCapabilities: async () => capabilities,
+      rereadNodeProjects: (nodeId) => { rereadProjects.push(nodeId); },
       getRelayIdentity: async () => hubIdentity,
       openMachineFilePayload: (value, purpose) => openMachineFilePayload(hubIdentity, value, purpose),
       local: async (wire) => {
@@ -196,10 +204,13 @@ async function fixture(seed = async () => {}) {
     coordinators.push(coordinator);
     return { local, coordinator };
   };
-  return { ...reopen(), reopen, remote, failures, intercepted, responses, message, hubIdentity, islandIdentity, events, imports };
+  return {
+    ...reopen(), reopen, remote, failures, intercepted, responses, message, hubIdentity, islandIdentity, events, imports, rereadProjects,
+    setCapabilities: (next) => { capabilities = next; },
+  };
 }
 
-const moveOut = ({ coordinator, remote }) => coordinator.move(LOCAL, REMOTE, ID, remote.directory, false);
+const moveOut = ({ coordinator, remote }, destination) => coordinator.move(LOCAL, REMOTE, ID, remote.directory, false, destination);
 
 describe('session moves', () => {
   it('refuses an empty untracked file on Windows before accessing the destination', async () => {
@@ -515,5 +526,465 @@ describe('session moves', () => {
     expect(restarted.local.journal.get(ID)).toMatchObject({ sessionId: copyId });
     expect(stand.remote.journal.isMoving(copyId)).toBe(false);
     expect(stand.remote.sessions.size).toBe(1);
+  });
+
+  it('moves into a fresh worktree when the target checkout holds the branch with unrelated edits', async () => {
+    const stand = await fixture(async (directory) => {
+      await fs.writeFile(path.join(directory, 'rename-me.txt'), 'moved-body\n');
+    });
+    // Advance source commit and push to origin while leaving target behind with unrelated dirty edits.
+    await fs.writeFile(path.join(stand.local.directory, 'a.txt'), 'committed-on-source\n');
+    git(stand.local.directory, ['commit', '-am', 'source advance']);
+    const origin = path.join(stand.local.directory, '..', 'origin');
+    git(stand.local.directory, ['push', '-q', origin, 'main']);
+    git(stand.local.directory, ['fetch', '-q', 'origin']);
+    const sourceCommit = git(stand.local.directory, ['rev-parse', 'HEAD']).trim();
+
+    // Uncommitted edits on source: tracked edit, staged rename, executable untracked file.
+    await fs.writeFile(path.join(stand.local.directory, 'a.txt'), 'source-dirty\n');
+    git(stand.local.directory, ['mv', 'rename-me.txt', 'renamed.txt']);
+    await fs.writeFile(path.join(stand.local.directory, 'run.sh'), '#!/bin/sh\necho hi\n', { mode: 0o755 });
+
+    // Unrelated dirty edits on target checkout (must remain byte-for-byte untouched).
+    const targetHeadBefore = git(stand.remote.directory, ['rev-parse', 'HEAD']).trim();
+    await fs.writeFile(path.join(stand.remote.directory, 'a.txt'), 'target-unrelated-edit\n');
+    await fs.writeFile(path.join(stand.remote.directory, 'target-only.txt'), 'keep-me\n');
+    const targetStatusBefore = git(stand.remote.directory, ['status', '--porcelain']);
+
+    const plan = await stand.coordinator.plan(LOCAL, REMOTE, ID);
+    expect(plan.worktreeSupported).toBe(true);
+    expect(plan.checkouts).toEqual([expect.objectContaining({
+      directory: stand.remote.directory,
+      holder: { directory: stand.remote.directory.replace(/\\/g, '/'), dirty: true, headMatchesCommit: false, diverged: false },
+      branchDiverged: false,
+    })]);
+
+    // Existing checkout still refuses without touching target or source.
+    await expect(moveOut(stand, 'existing')).rejects.toMatchObject({ code: 'checkout_dirty' });
+    expect(stand.local.sessions.has(ID)).toBe(true);
+    expect(git(stand.remote.directory, ['status', '--porcelain'])).toBe(targetStatusBefore);
+
+    // Fresh worktree succeeds, leaves dirty holder untouched, and triggers a project reread.
+    const out = await moveOut(stand, 'worktree');
+    expect(out.directory).not.toBe(stand.remote.directory);
+    expect(stand.local.sessions.size).toBe(0);
+    expect(stand.rereadProjects).toContain(NODE);
+    expect(git(out.directory, ['rev-parse', 'HEAD']).trim()).toBe(sourceCommit);
+    const createdBranch = git(out.directory, ['symbolic-ref', '--short', 'HEAD']).trim();
+    expect(createdBranch).toBe(`main-moved-${sourceCommit.slice(0, 8)}`);
+    expect(() => git(out.directory, ['config', '--get', `branch.${createdBranch}.remote`])).toThrow();
+    expect(await fs.readFile(path.join(out.directory, 'a.txt'), 'utf8')).toBe('source-dirty\n');
+    expect(await fs.readFile(path.join(out.directory, 'renamed.txt'), 'utf8')).toBe('moved-body\n');
+    expect(await fs.readFile(path.join(out.directory, 'run.sh'), 'utf8')).toBe('#!/bin/sh\necho hi\n');
+    expect((await fs.stat(path.join(out.directory, 'run.sh'))).mode & 0o777).toBe(0o755);
+
+    // Dirty target holder is completely untouched.
+    expect(git(stand.remote.directory, ['rev-parse', 'HEAD']).trim()).toBe(targetHeadBefore);
+    expect(git(stand.remote.directory, ['status', '--porcelain'])).toBe(targetStatusBefore);
+    expect(await fs.readFile(path.join(stand.remote.directory, 'a.txt'), 'utf8')).toBe('target-unrelated-edit\n');
+    expect(await fs.readFile(path.join(stand.remote.directory, 'target-only.txt'), 'utf8')).toBe('keep-me\n');
+  });
+
+  it('isolates a clean source move into a fresh worktree when the target holder is dirty at the same commit', async () => {
+    const stand = await fixture();
+    await fs.writeFile(path.join(stand.remote.directory, 'a.txt'), 'target-dirty-same-commit\n');
+    const plan = await stand.coordinator.plan(LOCAL, REMOTE, ID);
+    expect(plan.checkouts[0].holder).toEqual({
+      directory: stand.remote.directory.replace(/\\/g, '/'),
+      dirty: true,
+      headMatchesCommit: true,
+      diverged: false,
+    });
+    const out = await moveOut(stand, 'worktree');
+    expect(out.directory).not.toBe(stand.remote.directory);
+    expect(git(out.directory, ['status', '--porcelain'])).toBe('');
+    expect(await fs.readFile(path.join(stand.remote.directory, 'a.txt'), 'utf8')).toBe('target-dirty-same-commit\n');
+  });
+
+  it('moves into a fresh worktree when the target branch has diverged without moving that branch', async () => {
+    const stand = await fixture();
+    const origin = path.join(stand.local.directory, '..', 'origin');
+    await fs.writeFile(path.join(stand.local.directory, 'a.txt'), 'source-side\n');
+    git(stand.local.directory, ['commit', '-am', 'source commit']);
+    git(stand.local.directory, ['push', '-q', origin, 'main']);
+    git(stand.local.directory, ['fetch', '-q', 'origin']);
+    const sourceCommit = git(stand.local.directory, ['rev-parse', 'HEAD']).trim();
+
+    // Diverge target's local main and fetch sourceCommit so target can detect divergence during plan.
+    await fs.writeFile(path.join(stand.remote.directory, 'a.txt'), 'remote-side\n');
+    git(stand.remote.directory, ['commit', '-am', 'remote diverged']);
+    const divergedHead = git(stand.remote.directory, ['rev-parse', 'HEAD']).trim();
+    git(stand.remote.directory, ['fetch', '-q', 'origin']);
+
+    const plan = await stand.coordinator.plan(LOCAL, REMOTE, ID);
+    expect(plan.checkouts[0].holder).toMatchObject({ diverged: true, headMatchesCommit: false });
+    await expect(moveOut(stand, 'existing')).rejects.toMatchObject({ code: 'branch_diverged' });
+
+    const out = await moveOut(stand, 'worktree');
+    expect(out.directory).not.toBe(stand.remote.directory);
+    expect(git(out.directory, ['rev-parse', 'HEAD']).trim()).toBe(sourceCommit);
+    expect(git(stand.remote.directory, ['rev-parse', 'HEAD']).trim()).toBe(divergedHead);
+  });
+
+  it('allocates distinct derived branches on repeated moves from the same branch and avoids prefix ref clashes', async () => {
+    const stand = await fixture();
+    const origin = path.join(stand.local.directory, '..', 'origin');
+    git(stand.local.directory, ['switch', '-c', 'feat/login']);
+    git(stand.local.directory, ['push', '-q', origin, 'feat/login']);
+    git(stand.local.directory, ['fetch', '-q', 'origin']);
+    const commit = git(stand.local.directory, ['rev-parse', 'HEAD']).trim();
+
+    // Create a leaf branch named `feat` on target so `feat/login-moved-...` cannot exist under refs/heads/feat.
+    git(stand.remote.directory, ['branch', 'feat']);
+    const clashPlan = await stand.coordinator.plan(LOCAL, REMOTE, ID);
+    expect(clashPlan.checkouts[0]).toMatchObject({ holder: null, branchDiverged: false, branchClash: true });
+    // Also hold `main` on target and switch source back later, first test prefix clash via prepareCheckout.
+    const first = await prepareCheckout({
+      directory: stand.remote.directory,
+      branch: 'feat/login',
+      commit,
+      patch: null,
+      untracked: [],
+      destination: 'worktree',
+    });
+    const firstBranch = git(first.directory, ['symbolic-ref', '--short', 'HEAD']).trim();
+    expect(firstBranch).toBe(`feat-login-moved-${commit.slice(0, 8)}`);
+
+    // Move again on the same commit while target holds `main`: should allocate main-moved-<sha> and then -2.
+    const second = await prepareCheckout({
+      directory: stand.remote.directory,
+      branch: 'main',
+      commit,
+      patch: null,
+      untracked: [],
+      destination: 'worktree',
+    });
+    const third = await prepareCheckout({
+      directory: stand.remote.directory,
+      branch: 'main',
+      commit,
+      patch: null,
+      untracked: [],
+      destination: 'worktree',
+    });
+    expect(git(second.directory, ['symbolic-ref', '--short', 'HEAD']).trim()).toBe(`main-moved-${commit.slice(0, 8)}`);
+    expect(git(third.directory, ['symbolic-ref', '--short', 'HEAD']).trim()).toBe(`main-moved-${commit.slice(0, 8)}-2`);
+
+    // Two detached-HEAD moves on the same commit also get distinct branches.
+    const detachedOne = await prepareCheckout({ directory: stand.remote.directory, branch: null, commit, patch: null, untracked: [] });
+    const detachedTwo = await prepareCheckout({ directory: stand.remote.directory, branch: null, commit, patch: null, untracked: [] });
+    expect(git(detachedOne.directory, ['symbolic-ref', '--short', 'HEAD']).trim()).toBe(`moved-${commit.slice(0, 8)}`);
+    expect(git(detachedTwo.directory, ['symbolic-ref', '--short', 'HEAD']).trim()).toBe(`moved-${commit.slice(0, 8)}-2`);
+
+    // Source branch starting with `heads/` held on target normalizes to the exact branch createWorktree creates and rolls back cleanly.
+    git(stand.remote.directory, ['switch', '-c', 'heads/topic']);
+    let headsRollback;
+    const headsWorktree = await prepareCheckout({
+      directory: stand.remote.directory,
+      branch: 'heads/topic',
+      commit,
+      patch: null,
+      untracked: [],
+      destination: 'worktree',
+    }, (next) => { headsRollback = next; });
+    const headsBranch = git(headsWorktree.directory, ['symbolic-ref', '--short', 'HEAD']).trim();
+    expect(headsBranch).toBe(`topic-moved-${commit.slice(0, 8)}`);
+    expect(headsRollback.createdBranch).toBe(headsBranch);
+    await restoreMoveCheckout(headsRollback);
+    expect(git(stand.remote.directory, ['branch', '--list', headsBranch]).trim()).toBe('');
+  });
+
+  it('rolls back a fresh worktree and its derived branch without touching the dirty holder, including after partial worktree removal', async () => {
+    const stand = await fixture();
+    await fs.writeFile(path.join(stand.local.directory, 'a.txt'), 'source-change\n');
+    await fs.writeFile(path.join(stand.local.directory, 'new.txt'), 'source-new\n');
+    await fs.writeFile(path.join(stand.remote.directory, 'a.txt'), 'target-keep\n');
+    await fs.writeFile(path.join(stand.remote.directory, 'target-only.txt'), 'keep\n');
+    const worktreesBefore = git(stand.remote.directory, ['worktree', 'list', '--porcelain']);
+    const branchesBefore = git(stand.remote.directory, ['branch', '--list']);
+    const statusBefore = git(stand.remote.directory, ['status', '--porcelain']);
+
+    stand.failures.add('import');
+    await expect(moveOut(stand, 'worktree')).rejects.toMatchObject({ code: 'import_failed' });
+    expect(stand.local.sessions.has(ID)).toBe(true);
+    expect(stand.local.journal.isMoving(ID)).toBe(false);
+    expect(git(stand.remote.directory, ['worktree', 'list', '--porcelain'])).toBe(worktreesBefore);
+    expect(git(stand.remote.directory, ['branch', '--list'])).toBe(branchesBefore);
+    expect(git(stand.remote.directory, ['status', '--porcelain'])).toBe(statusBefore);
+    expect(await fs.readFile(path.join(stand.remote.directory, 'a.txt'), 'utf8')).toBe('target-keep\n');
+
+    // Simulate a crash after `git worktree remove` succeeded but before `git branch -D` ran.
+    const commit = git(stand.local.directory, ['rev-parse', 'HEAD']).trim();
+    let savedRollback;
+    const prepared = await prepareCheckout({
+      directory: stand.remote.directory,
+      branch: 'main',
+      commit,
+      patch: null,
+      untracked: [],
+      destination: 'worktree',
+    }, (next) => { savedRollback = next; });
+    expect(savedRollback).toMatchObject({ kind: 'worktree', directory: prepared.directory, createdBranch: `main-moved-${commit.slice(0, 8)}` });
+    git(stand.remote.directory, ['worktree', 'remove', '--force', prepared.directory]);
+    expect(git(stand.remote.directory, ['branch', '--list', savedRollback.createdBranch]).trim()).toBe(savedRollback.createdBranch);
+    await restoreMoveCheckout(savedRollback);
+    expect(git(stand.remote.directory, ['branch', '--list', savedRollback.createdBranch]).trim()).toBe('');
+  });
+
+  it.each([
+    ['advanced', false], ['advanced', true], ['remote default', false], ['remote default', true], ['checked out elsewhere', true],
+  ])('keeps a created branch on rollback when it is %s (worktree already gone: %s)', async (reason, worktreeGone) => {
+    const stand = await fixture();
+    const project = stand.remote.directory;
+    const commit = git(project, ['rev-parse', 'HEAD']).trim();
+    if (reason === 'remote default') {
+      git(project, ['switch', '-q', '-c', 'other']);
+      git(project, ['branch', '-D', 'main']);
+    }
+    let rollback;
+    const prepared = await prepareCheckout({
+      directory: project, branch: 'main', commit, patch: null, untracked: [],
+      destination: reason === 'remote default' ? 'existing' : 'worktree',
+    }, (next) => { rollback = next; });
+    expect(rollback).toMatchObject({ createdTip: commit });
+    if (reason === 'advanced') {
+      await fs.writeFile(path.join(prepared.directory, 'a.txt'), 'committed there\n');
+      git(prepared.directory, ['commit', '-qam', 'work made during the move']);
+    }
+    const tip = git(prepared.directory, ['rev-parse', 'HEAD']).trim();
+    if (worktreeGone) git(project, ['worktree', 'remove', '--force', prepared.directory]);
+    if (reason === 'checked out elsewhere') git(project, ['worktree', 'add', '-q', path.join(project, '..', 'elsewhere'), rollback.createdBranch]);
+    await restoreMoveCheckout(rollback);
+    expect(git(project, ['rev-parse', `refs/heads/${rollback.createdBranch}`]).trim()).toBe(tip);
+    expect(git(project, ['worktree', 'list'])).not.toContain(prepared.directory);
+  });
+
+  it('puts the created branch back when another checkout opens it while rollback deletes it', async () => {
+    const stand = await fixture();
+    const project = stand.remote.directory;
+    const commit = git(project, ['rev-parse', 'HEAD']).trim();
+    let rollback;
+    await prepareCheckout({ directory: project, branch: 'main', commit, patch: null, untracked: [], destination: 'worktree' }, (next) => { rollback = next; });
+    const elsewhere = path.join(project, '..', 'elsewhere');
+    const ref = `refs/heads/${rollback.createdBranch}`;
+    git(project, ['worktree', 'add', '-q', '--detach', elsewhere, commit]);
+    const elsewhereHead = git(elsewhere, ['rev-parse', '--path-format=absolute', '--git-path', 'HEAD']).trim();
+    // Git runs this hook after rollback has checked for holders and before the deletion lands.
+    // Attaching HEAD by hand stands in for a `git switch` there, which cannot run under the hook's ref locks.
+    await fs.writeFile(path.join(project, '.git/hooks/reference-transaction'), `#!/bin/sh
+[ "$1" = prepared ] || exit 0
+grep -q ' 0\\{40\\} ${ref}$' || exit 0
+echo 'ref: ${ref}' > '${elsewhereHead}'
+`, { mode: 0o755 });
+    await restoreMoveCheckout(rollback);
+    expect(git(elsewhere, ['symbolic-ref', 'HEAD']).trim()).toBe(ref);
+    expect(git(elsewhere, ['rev-parse', 'HEAD']).trim()).toBe(commit);
+    expect(git(elsewhere, ['status', '--porcelain'])).toBe('');
+
+    // A crash between the deletion and the second look leaves the checkout without its branch.
+    await fs.rm(path.join(project, '.git/hooks/reference-transaction'));
+    git(project, ['update-ref', '-d', ref]);
+    await restoreMoveCheckout(rollback);
+    expect(git(elsewhere, ['rev-parse', 'HEAD']).trim()).toBe(commit);
+  });
+
+  it('names a branch clash that appears after the move was planned', async () => {
+    const stand = await fixture();
+    git(stand.local.directory, ['switch', '-q', '-c', 'feat/login']);
+    const record = stand.intercepted.push.bind(stand.intercepted);
+    stand.intercepted.push = (entry) => {
+      if (entry.input.action === 'prepare') git(stand.remote.directory, ['branch', 'feat']);
+      return record(entry);
+    };
+    await expect(moveOut(stand, 'existing')).rejects.toMatchObject({ code: 'branch_name_conflict' });
+    expect(stand.local.journal.isMoving(ID)).toBe(false);
+  });
+
+  it.each([
+    ['dirty at another commit', 'checkout_dirty'], ['diverged', 'branch_diverged'], ['blocked by a branch name', 'branch_name_conflict'],
+  ])('refuses an existing checkout that became %s after the plan without pushing', async (change, code) => {
+    const stand = await fixture();
+    const origin = path.join(stand.local.directory, '..', 'origin');
+    if (change === 'blocked by a branch name') git(stand.local.directory, ['switch', '-q', '-c', 'feat/login']);
+    await fs.writeFile(path.join(stand.local.directory, 'a.txt'), 'unpushed\n');
+    git(stand.local.directory, ['commit', '-qam', 'unpushed']);
+    const plan = await stand.coordinator.plan(LOCAL, REMOTE, ID);
+    expect(plan).toMatchObject({ needsPush: true, checkouts: [{ branchDiverged: false, branchClash: false }] });
+
+    await fs.writeFile(path.join(stand.remote.directory, 'a.txt'), 'target\n');
+    if (change === 'diverged') {
+      git(stand.remote.directory, ['commit', '-qam', 'target commit']);
+      git(stand.remote.directory, ['fetch', '-q', stand.local.directory, 'main']);
+    }
+    if (change === 'blocked by a branch name') git(stand.remote.directory, ['branch', 'feat']);
+    const refsBefore = git(origin, ['for-each-ref']);
+    await expect(stand.coordinator.move(LOCAL, REMOTE, ID, stand.remote.directory, true, 'existing')).rejects.toMatchObject({ code });
+    expect(git(origin, ['for-each-ref'])).toBe(refsBefore);
+    expect(await fs.readFile(path.join(stand.remote.directory, 'a.txt'), 'utf8')).toBe('target\n');
+    expect(stand.local.journal.isMoving(ID)).toBe(false);
+  });
+
+  it('moves a session without edits into a dirty existing checkout at the same commit', async () => {
+    const stand = await fixture();
+    await fs.writeFile(path.join(stand.remote.directory, 'a.txt'), 'target\n');
+    const out = await moveOut(stand, 'existing');
+    expect(out.directory).toBe(stand.remote.directory);
+    expect(await fs.readFile(path.join(stand.remote.directory, 'a.txt'), 'utf8')).toBe('target\n');
+  });
+
+  it('keeps a new worktree isolated when the branch is no longer checked out at prepare time', async () => {
+    const stand = await fixture();
+    const branchHead = git(stand.remote.directory, ['rev-parse', 'main']).trim();
+    await fs.writeFile(path.join(stand.local.directory, 'a.txt'), 'ahead\n');
+    git(stand.local.directory, ['commit', '-qam', 'ahead']);
+    const commit = git(stand.local.directory, ['rev-parse', 'HEAD']).trim();
+    const plan = await stand.coordinator.plan(LOCAL, REMOTE, ID);
+    expect(plan.checkouts[0].holder).not.toBeNull();
+    git(stand.remote.directory, ['switch', '-q', '-c', 'other']);
+    const out = await stand.coordinator.move(LOCAL, REMOTE, ID, stand.remote.directory, true, 'worktree');
+    expect(git(out.directory, ['symbolic-ref', '--short', 'HEAD']).trim()).toBe(`main-moved-${commit.slice(0, 8)}`);
+    expect(git(out.directory, ['rev-parse', 'HEAD']).trim()).toBe(commit);
+    expect(git(stand.remote.directory, ['rev-parse', 'main']).trim()).toBe(branchHead);
+  });
+
+  it('keeps prepare idempotent when the hub retries a fresh-worktree prepare with the same operation', async () => {
+    const stand = await fixture();
+    const commit = git(stand.local.directory, ['rev-parse', 'HEAD']).trim();
+    const operation = crypto.randomUUID();
+    const copyId = 'ses_00000000copyretry';
+    const seal = await createMachineFileSeal(stand.islandIdentity.serverId, stand.islandIdentity.hostEncPubJwk);
+    const sealed = await seal({
+      identity: 'example.invalid/team/app',
+      checkout: { directory: stand.remote.directory, branch: 'main', commit, patch: null, untracked: [], destination: 'worktree' },
+    }, `session-move-v2:prepare:${operation}`);
+    const wire = signMoveEnvelope(stand.hubIdentity, stand.islandIdentity.serverId, 'request', {
+      action: 'prepare', operation, sessionId: copyId, ...sealed,
+    });
+    const first = await answerMovePeer(stand.islandIdentity, stand.hubIdentity.serverId, stand.hubIdentity.serverId, wire, stand.remote.participant);
+    const second = await answerMovePeer(stand.islandIdentity, stand.hubIdentity.serverId, stand.hubIdentity.serverId, wire, stand.remote.participant);
+    expect(second.body).toEqual(first.body);
+    expect(git(stand.remote.directory, ['branch', '--list', `main-moved-${commit.slice(0, 8)}*`]).trim().split('\n').filter(Boolean)).toHaveLength(1);
+  });
+
+  it('keeps existing-checkout moves working against an older target and refuses destination=worktree before capture or push', async () => {
+    const stand = await fixture();
+    stand.setCapabilities(['node.hub.v1']);
+    await fs.writeFile(path.join(stand.local.directory, 'a.txt'), 'unpushed-commit\n');
+    git(stand.local.directory, ['commit', '-am', 'unpushed']);
+
+    const plan = await stand.coordinator.plan(LOCAL, REMOTE, ID);
+    expect(plan.worktreeSupported).toBe(false);
+    expect(plan.needsPush).toBe(true);
+    expect(stand.intercepted.map(({ input }) => input.action)).toEqual(['projects']);
+
+    const origin = path.join(stand.local.directory, '..', 'origin');
+    const originBefore = git(origin, ['rev-parse', 'refs/heads/main']).trim();
+    await expect(stand.coordinator.move(LOCAL, REMOTE, ID, stand.remote.directory, true, 'worktree')).rejects.toMatchObject({
+      code: 'needs_update',
+      status: 409,
+    });
+    expect(git(origin, ['rev-parse', 'refs/heads/main']).trim()).toBe(originBefore);
+    expect(stand.intercepted.some(({ input }) => input.action === 'prepare')).toBe(false);
+    expect(stand.local.sessions.has(ID)).toBe(true);
+
+    // Existing checkout still works against the unupgraded target on v3.
+    const moved = await stand.coordinator.move(LOCAL, REMOTE, ID, stand.remote.directory, true, 'existing');
+    expect(moved.directory).toBe(stand.remote.directory.replace(/\\/g, '/'));
+    expect(stand.local.sessions.size).toBe(0);
+  });
+
+  it('reports 502 machine_unreachable instead of downgrading or returning needs_update when target status cannot be confirmed', async () => {
+    const stand = await fixture();
+    stand.setCapabilities(null);
+    await expect(stand.coordinator.plan(LOCAL, REMOTE, ID)).rejects.toMatchObject({ code: 'machine_unreachable', status: 502 });
+    await expect(stand.coordinator.move(LOCAL, REMOTE, ID, stand.remote.directory, false, 'worktree')).rejects.toMatchObject({ code: 'machine_unreachable', status: 502 });
+  });
+
+  it('refuses carried edits on Windows before creating a fresh worktree', async () => {
+    const stand = await fixture();
+    const commit = git(stand.local.directory, ['rev-parse', 'HEAD']).trim();
+    const worktreesBefore = git(stand.remote.directory, ['worktree', 'list', '--porcelain']);
+    await expect(prepareCheckout({
+      directory: stand.remote.directory,
+      branch: 'main',
+      commit,
+      patch: Buffer.from('diff --git a/a.txt b/a.txt\n').toString('base64'),
+      untracked: [],
+      destination: 'worktree',
+    }, undefined, 'win32')).rejects.toThrow('Commit the working changes before moving this session to Windows');
+    expect(git(stand.remote.directory, ['worktree', 'list', '--porcelain'])).toBe(worktreesBefore);
+  });
+
+  it('enforces enterprise policy and validates destination on the hub move HTTP route', async () => {
+    const stand = await fixture();
+    const dataDir = path.join(stand.local.directory, '..', 'hub-route-data');
+    let liveStatus = null;
+    const demandNodeStatus = vi.fn(async () => ({ capabilities: [NODE_SESSION_MOVE_WORKTREE_CAPABILITY] }));
+    const work = createMachineWork({
+      dataDir,
+      requestNode: async (_id, req) => {
+        const wire = JSON.parse(req.body.toString());
+        const reply = await answerMovePeer(stand.islandIdentity, stand.hubIdentity.serverId, stand.hubIdentity.serverId, wire, stand.remote.participant);
+        return { status: 200, headers: {}, body: Readable.from([JSON.stringify(reply)]) };
+      },
+      prepareMachineFileSeal: async () => createMachineFileSeal(stand.islandIdentity.serverId, stand.islandIdentity.hostEncPubJwk),
+      isKnownNode: async (id) => id === NODE,
+      knownNodes: async () => [{ id: NODE, name: 'Island', serverId: stand.islandIdentity.serverId }],
+      liveOfNode: () => ({ reach: 'online', status: liveStatus }),
+      demandNodeStatus,
+      validateDirectory: async (directory) => directory,
+      sessions: {
+        openCode: async (method, route) => {
+          if (route.startsWith('/api/session?parentID=')) return { status: 200, body: { data: [] } };
+          if (route.endsWith('/export')) return { status: 200, body: { data: stand.local.sessions.get(ID) } };
+          return { status: 404, body: null };
+        },
+        assertIdle: async () => undefined,
+        prepareImportDurability: async () => () => undefined,
+        machine: async () => ({ serverId: stand.hubIdentity.serverId, label: 'Laptop' }),
+        readProjects: async () => [{ path: stand.local.directory }],
+        getRelayIdentity: async () => stand.hubIdentity,
+        openMachineFilePayload: (value, purpose) => openMachineFilePayload(stand.hubIdentity, value, purpose),
+      },
+      accountKeys: () => null,
+      accountEmail: () => null,
+      logger: { warn: () => {}, info: () => {} },
+    });
+    const app = express();
+    work.registerRoutes(app, express);
+    try {
+      const route = `/api/openchamber/nodes/${NODE}/sessions/${ID}/move`;
+      // Probe confirmed capability when live status is absent yet.
+      const planned = await request(app).get(route).expect(200);
+      expect(demandNodeStatus).toHaveBeenCalledTimes(1);
+      expect(planned.body.worktreeSupported).toBe(true);
+
+      // Invalid destination value fails validation with 400.
+      await request(app).post(route).send({ projectDirectory: stand.remote.directory, push: false, destination: 'clone' }).expect(400);
+
+      // Enterprise mode refuses both plan and destination=worktree move.
+      vi.stubEnv('OPENCHAMBER_ENTERPRISE_MODE', '1');
+      try {
+        await request(app).get(route).expect(403);
+        const blocked = await request(app).post(route).send({ projectDirectory: stand.remote.directory, push: false, destination: 'worktree' }).expect(403);
+        expect(blocked.body.code).toBe('enterprise_mode');
+      } finally {
+        vi.unstubAllEnvs();
+      }
+      liveStatus = { capabilities: ['node.hub.v1'] };
+      const oldPlanned = await request(app).get(route).expect(200);
+      expect(oldPlanned.body.worktreeSupported).toBe(false);
+
+      // If demandNodeStatus times out while reading projects after probeOnce already populated live status, re-read live status.
+      liveStatus = null;
+      demandNodeStatus.mockImplementationOnce(async () => {
+        liveStatus = { capabilities: [NODE_SESSION_MOVE_WORKTREE_CAPABILITY] };
+        return null;
+      });
+      const lateStatusPlanned = await request(app).get(route).expect(200);
+      expect(lateStatusPlanned.body.worktreeSupported).toBe(true);
+    } finally {
+      work.close();
+    }
   });
 });

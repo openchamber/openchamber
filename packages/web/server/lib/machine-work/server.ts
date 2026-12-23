@@ -12,8 +12,9 @@ import { bindingsOf } from '../nodes/satellites.js';
 import type { Application, ExpressFactory, Request, Response } from '../shared/http-contracts.js';
 import { z } from 'zod';
 
+import { NODE_SESSION_READ_TIMEOUT_MS, type NodesHost } from '../nodes/host.js';
 import type { NodeRecord } from '../nodes/registry.js';
-import { IntakeError } from './intake.js';
+import { IntakeError, moveDestinationSchema } from './intake.js';
 import { callNodeJson, type RequestNode } from './node-call.js';
 import { createProvisionJobs } from './provision-jobs.js';
 import { createProjectSender, listCarryCandidates } from './send-project.js';
@@ -27,6 +28,9 @@ export interface MachineWorkDependencies {
   prepareMachineFileSeal: PrepareMachineFileSeal;
   isKnownNode: (nodeId: string) => Promise<boolean>;
   knownNodes: () => Promise<NodeRecord[]>;
+  liveOfNode?: NodesHost['liveOf'] | undefined;
+  demandNodeStatus?: NodesHost['demandStatus'] | undefined;
+  rereadNodeProjects?: NodesHost['rereadProjects'] | undefined;
   validateDirectory: (directory: string) => Promise<string | null>;
   dataDir: string;
   sessions: MoveSessionAccess;
@@ -44,7 +48,7 @@ const sendSchema = z.object({
   ]),
 });
 
-const moveSchema = z.object({ projectDirectory: z.string().min(1).max(4096), push: z.boolean() });
+const moveSchema = z.object({ projectDirectory: z.string().min(1).max(4096), push: z.boolean(), destination: moveDestinationSchema.optional() });
 const queryTextSchema = z.string().optional().catch(undefined);
 const moveSourceSchema = z.union([z.literal('local'), z.string().regex(NODE_ID)]).optional();
 const sessionIdOf = (value: string | undefined) => {
@@ -62,7 +66,7 @@ const invitationOf = async (keys: AccountKeysRuntime, accountId: string) => {
   return parsed?.type === 'join-account' && parsed.accountId === accountId ? parsed.code : null;
 };
 
-export function createMachineWork({ requestNode, prepareMachineFileSeal, isKnownNode, knownNodes, validateDirectory, dataDir, sessions, accountKeys, accountEmail, logger = console }: MachineWorkDependencies) {
+export function createMachineWork({ requestNode, prepareMachineFileSeal, isKnownNode, knownNodes, liveOfNode, demandNodeStatus, rereadNodeProjects, validateDirectory, dataDir, sessions, accountKeys, accountEmail, logger = console }: MachineWorkDependencies) {
   const projects = createProjectSender({ requestNode, prepareMachineFileSeal });
   const journal = createMovedSessions(dataDir);
   const writes = guardSessionMoves(journal);
@@ -73,8 +77,22 @@ export function createMachineWork({ requestNode, prepareMachineFileSeal, isKnown
       await sessions.assertIdle(id);
     },
   });
+  const targetCapabilities = async (nodeId: string): Promise<readonly string[] | null> => {
+    if (!liveOfNode) return null;
+    const live = liveOfNode(nodeId);
+    if (live.status) return live.status.capabilities;
+    if (live.reach === 'needs_update') return [];
+    if (!demandNodeStatus) return null;
+    const probed = await demandNodeStatus(nodeId, NODE_SESSION_READ_TIMEOUT_MS);
+    if (probed) return probed.capabilities;
+    const after = liveOfNode(nodeId);
+    if (after.status) return after.status.capabilities;
+    return after.reach === 'needs_update' ? [] : null;
+  };
   const mover = createMoveCoordinator({
     journal, requestNode, prepareMachineFileSeal, logger,
+    targetCapabilities,
+    rereadNodeProjects,
     getRelayIdentity: sessions.getRelayIdentity,
     openMachineFilePayload: sessions.openMachineFilePayload,
     nodeServerId: async (id) => (await knownNodes()).find((node) => node.id === id)?.serverId ?? null,
@@ -166,7 +184,7 @@ export function createMachineWork({ requestNode, prepareMachineFileSeal, isKnown
       const parsed = moveSchema.safeParse(req.body);
       if (!parsed.success) throw new IntakeError('invalid_request', 'Name the project folder there', 400);
       const { source, target } = await movePlaces(req);
-      res.json(await mover.move(source, target, sessionIdOf(req.params.sessionId), parsed.data.projectDirectory, parsed.data.push));
+      res.json(await mover.move(source, target, sessionIdOf(req.params.sessionId), parsed.data.projectDirectory, parsed.data.push, parsed.data.destination ?? 'existing'));
     }));
     app.post(MOVE_PEER_ROUTE, async (req, res, next) => {
       if (areRemoteMachinesBlocked()) return res.status(403).json({ error: REMOTE_MACHINES_BLOCKED_ERROR, code: 'enterprise_mode' });
