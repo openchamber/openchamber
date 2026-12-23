@@ -34,7 +34,7 @@ import { extractProxiedPorts, extractTerminalPreviewUrl, isTerminalPreviewUrlAva
 import { reachesDevServersThroughTunnel } from '@/lib/browser/devTunnel';
 import { useI18n } from '@/lib/i18n';
 import { PROJECT_ACTION_ICONS } from '@/lib/projectActions';
-import { applyTerminalModifier, terminalControlCharacter, terminalSequenceForKey, type TerminalModifier as Modifier, type TerminalQuickKey as MobileKey } from '@/lib/terminalInput';
+import { applyTerminalModifier, isTerminalPasteShortcut, terminalControlCharacter, terminalSequenceForKey, type TerminalModifier as Modifier, type TerminalQuickKey as MobileKey } from '@/lib/terminalInput';
 import { formatShortcutForDisplay } from '@/lib/shortcuts';
 import { observeTerminalSessions } from '@/lib/terminalSessionObserver';
 import { ContextPanelHeaderToolbar } from '@/components/layout/contextPanelHeaderSlot';
@@ -1027,7 +1027,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({ visible, directory, 
             return;
         }
 
-        if (activeModifier !== 'ctrl') return;
+        if (activeModifier !== 'ctrl' || isTerminalPasteShortcut(event)) return;
 
         const code = event.code ?? '';
         const upperKey =
