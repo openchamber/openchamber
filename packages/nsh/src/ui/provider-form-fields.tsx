@@ -26,6 +26,7 @@ const stringValue = (raw: FormValue | undefined): string => (Object(raw) instanc
 
 export function ProviderFormFields(props: ProviderFormFieldsProps) {
   const typedFieldKeys = signal<ReadonlySet<string>>(new Set());
+  const wrappedBooleanKeys = signal<ReadonlySet<string>>(new Set());
   const label = (field: FormField) => (props.fieldLabel ?? fieldLabel)(field);
   const shown = computed(() => (props.visibleFields ?? visibleFields)(props.fields, props.values));
   const partID = (field: FormField, part?: string) =>
@@ -38,6 +39,13 @@ export function ProviderFormFields(props: ProviderFormFieldsProps) {
     typedFieldKeys.set(keys);
   };
 
+  const markBooleanWrapped = (key: string) => {
+    const keys = new Set(untracked(wrappedBooleanKeys));
+    if (keys.has(key)) return;
+    keys.add(key);
+    wrappedBooleanKeys.set(keys);
+  };
+
   const openExternal = (url: string) => {
     if (props.onOpenExternalUrl) props.onOpenExternalUrl(url);
     else void openUrl(url).catch(() => undefined);
@@ -45,15 +53,17 @@ export function ProviderFormFields(props: ProviderFormFieldsProps) {
 
   const renderField = (field: () => FormField) => {
     const first = untracked(field);
-    const fieldLabelText = (
-      <Text testID={partID(first, "label")} class="text-[13.5px] leading-[20px] text-foreground">
-        {label(field())}
-      </Text>
+    const fieldLabelText = () => (
+      <View class="min-h-6 pt-[3px]">
+        <Text testID={partID(first, "label")} class="text-[13.5px] leading-[20px] text-foreground">
+          {label(field())}
+        </Text>
+      </View>
     );
     if (first.type === "external") {
       return (
-        <View testID={partID(first)} class="items-start gap-1.5">
-          {fieldLabelText}
+        <View testID={partID(first)} class="flex-row items-baseline">
+          {fieldLabelText()}
           <Button testID={partID(first, "open")} variant="outline" size="xs" class="font-normal" onPress={() => {
             const current = field();
             if (current.type === "external") openExternal(current.url);
@@ -82,11 +92,51 @@ export function ProviderFormFields(props: ProviderFormFieldsProps) {
     const typing = () => acceptsTyped() && typedFieldKeys().has(first.key);
     const other = () => t("settings.providers.page.auth.field.other");
 
+    if (first.type === "boolean" && options().length === 0) {
+      return (
+        <View testID={partID(first)}>
+          <If when={field().description}>
+            <>
+              {fieldLabelText()}
+              <Text testID={partID(first, "description")} class="mb-1.5 text-[12.5px] leading-[18px] text-muted-foreground">
+                {field().description ?? ""}
+              </Text>
+              <View class="h-6 flex-row items-center">
+                <Checkbox testID={partID(first, "checkbox")} checked={raw() === true} onChange={setValue} ariaLabel={label(field())} variant="native" />
+              </View>
+            </>
+          </If>
+          <If when={!field().description}>
+            <If when={wrappedBooleanKeys().has(first.key)}>
+              <View class="min-h-6" style={{ paddingTop: 1, marginBottom: -1 }}>
+                <Text class="text-[13.5px] leading-[24px] text-foreground">
+                  <Text testID={partID(first, "label")}>{label(field())}</Text>
+                  <Checkbox testID={partID(first, "checkbox")} checked={raw() === true} onChange={setValue} ariaLabel={label(field())} variant="native" />
+                </Text>
+              </View>
+            </If>
+            <If when={!wrappedBooleanKeys().has(first.key)}>
+              <View class="min-h-6 flex-row items-center" onLayout={(event) => {
+                if (event.bounds.size.height > 24) markBooleanWrapped(first.key);
+              }}>
+                <View class="min-w-0 shrink" style={{ paddingTop: 1, marginBottom: -1 }}>
+                  <Text class="text-[13.5px] leading-[24px] text-foreground">
+                    <Text testID={partID(first, "label")}>{label(field())}</Text>
+                  </Text>
+                </View>
+                <Checkbox testID={partID(first, "checkbox")} checked={raw() === true} onChange={setValue} ariaLabel={label(field())} variant="native" />
+              </View>
+            </If>
+          </If>
+        </View>
+      );
+    }
+
     return (
-      <View testID={partID(first)} class="gap-1.5">
-        {fieldLabelText}
+      <View testID={partID(first)}>
+        {fieldLabelText()}
         <If when={field().description}>
-          <Text testID={partID(first, "description")} class="text-[12.5px] leading-[18px] text-muted-foreground">
+          <Text testID={partID(first, "description")} class="mb-1.5 text-[12.5px] leading-[18px] text-muted-foreground">
             {field().description ?? ""}
           </Text>
         </If>
@@ -117,20 +167,19 @@ export function ProviderFormFields(props: ProviderFormFieldsProps) {
             }}
           />
           <If when={typing()}>
-            <Input
-              testID={partID(first, "other")}
-              value={value()}
-              onChange={setValue}
-              placeholder={placeholder() ?? t("settings.providers.page.auth.field.otherPlaceholder")}
-              label={label(field())}
-              class="max-w-[384px]"
-              inputClass="text-xs"
-              autoFocus
-            />
+            <View class="mt-1.5">
+              <Input
+                testID={partID(first, "other")}
+                value={value()}
+                onChange={setValue}
+                placeholder={placeholder() ?? t("settings.providers.page.auth.field.otherPlaceholder")}
+                label={label(field())}
+                class="max-w-[384px]"
+                inputClass="text-xs"
+                autoFocus
+              />
+            </View>
           </If>
-        </If>
-        <If when={options().length === 0 && first.type === "boolean"}>
-          <Checkbox testID={partID(first, "checkbox")} checked={raw() === true} onChange={setValue} ariaLabel={label(field())} class="self-start" />
         </If>
         <If when={options().length === 0 && first.type !== "boolean"}>
           <Input
