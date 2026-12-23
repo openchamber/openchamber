@@ -7,6 +7,9 @@ on:
   push:
     branches:
       - feat/android-ubuntu-chroot-runtime
+      # Maintenance branches need the same build/unit/APK gates as the feature
+      # branch; only the trigger set widens here, no job or check is added or removed.
+      - 'fix/**'
     paths:
       - '.github/workflows/mobile-ci.yml'
       - 'package.json'
