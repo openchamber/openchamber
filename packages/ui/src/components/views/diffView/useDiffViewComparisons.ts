@@ -7,7 +7,7 @@ import { useGitBaseBranchStore } from '@/stores/useGitBaseBranchStore';
 import { useBranchComparisonBase } from '@/hooks/useBranchComparisonBase';
 import { useBranchPullRequestRequest } from '@/hooks/useBranchPullRequestRequest';
 import {
-    branchPathRevisions, coerceDiffScope, isBranchScopeAvailable, isBranchScopeDefinitelyUnavailable, useRangeKeyedCache,
+    branchPathRevisions, canChooseBranchBase, coerceDiffScope, isBranchScopeAvailable, isBranchScopeDefinitelyUnavailable, useRangeKeyedCache,
     useBoundedDirectoryRetry,
 } from '../branchDiffScope';
 import { statusToGitCode } from '../turnSnapshotDiff';
@@ -167,12 +167,8 @@ export function useDiffViewComparisons({
     );
     const asksBranchPullRequest = visible && !isVSCodeRuntime() && isGitRepo !== false;
     useBranchPullRequestRequest(asksBranchPullRequest ? effectiveDirectory ?? null : null, asksBranchPullRequest ? currentBranch : null, binding);
-    const remotePrefix = primaryRemote ? `remotes/${primaryRemote}/` : null;
-    const canChooseBase = diffScope === 'branch' && qualifiedBranchBase === null && currentBranch !== null && currentBranch !== 'HEAD'
-        && (branches?.all.some((name) => {
-            if (!name.startsWith('remotes/')) return name !== currentBranch;
-            return remotePrefix !== null && name.startsWith(remotePrefix) && name.slice(remotePrefix.length) !== currentBranch;
-        }) ?? false);
+    const canChooseBase = diffScope === 'branch' && qualifiedBranchBase === null
+        && canChooseBranchBase(currentBranch, branches?.all ?? [], primaryRemote);
     const showBranchOption = !isVSCodeRuntime() && (isBranchScopeAvailable(currentBranch, qualifiedBranchBase) || canChooseBase);
     React.useEffect(() => {
         if (diffScope === null && showBranchOption) setActiveDiffScope('branch');

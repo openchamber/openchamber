@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { describe, expect, test } from 'bun:test';
 
 import {
+    canChooseBranchBase,
     coerceDiffScope,
     isBranchScopeAvailable,
     isBranchScopeDefinitelyUnavailable,
@@ -51,6 +52,26 @@ describe('isBranchScopeAvailable', () => {
     test('unavailable without a current branch', () => {
         expect(isBranchScopeAvailable(null, 'origin/main')).toBe(false);
         expect(isBranchScopeAvailable(null, null)).toBe(false);
+    });
+});
+
+describe('canChooseBranchBase', () => {
+    test('counts the current branch\'s own remote-tracking copy as a base to choose', () => {
+        expect(canChooseBranchBase('feature', ['feature', 'remotes/origin/feature'], 'origin')).toBe(true);
+        expect(canChooseBranchBase('feature', ['feature', 'remotes/origin/feature', 'remotes/origin/main'], 'origin')).toBe(true);
+    });
+
+    test('counts another local branch or another branch on the bound remote', () => {
+        expect(canChooseBranchBase('feature', ['feature', 'main'], 'origin')).toBe(true);
+        expect(canChooseBranchBase('feature', ['feature', 'remotes/origin/main'], 'origin')).toBe(true);
+    });
+
+    test('ignores the current branch itself, other remotes and a detached HEAD', () => {
+        expect(canChooseBranchBase('feature', ['feature'], 'origin')).toBe(false);
+        expect(canChooseBranchBase('feature', ['feature', 'remotes/upstream/main'], 'origin')).toBe(false);
+        expect(canChooseBranchBase('feature', ['feature', 'remotes/origin/main'], null)).toBe(false);
+        expect(canChooseBranchBase('HEAD', ['HEAD', 'remotes/origin/main'], 'origin')).toBe(false);
+        expect(canChooseBranchBase(null, ['main', 'remotes/origin/main'], 'origin')).toBe(false);
     });
 });
 

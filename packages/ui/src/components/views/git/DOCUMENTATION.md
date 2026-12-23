@@ -13,8 +13,10 @@ operation contracts belong to the runtime APIs and source-control modules.
 
 ### Comparison references
 
-- A comparison base must resolve to an existing ref and must differ from both
-  the current branch and its remote copy. A guessed `main` cannot make a
+- A comparison base must resolve to an existing ref and must never be the
+  current branch itself. Automatic detection also skips the current branch's
+  remote-tracking copy; an explicit choice may name that copy, which compares
+  the local branch with what was pushed. A guessed `main` cannot make a
   comparison available by itself.
 - Remote branch matching compares the whole branch name after the remote
   prefix. A suffix match would mistake `origin/feature/main` for `main`.
@@ -478,6 +480,13 @@ The range API uses refs literally, so a bare base resolves to the bound remote's
 copy before a local branch. Explicit `refs/heads/` choices stay local, and refs
 on other remotes are rejected because matching names can belong to different
 projects. The shared base-selection precedence remains documented in the parent.
+
+### Why an explicit choice of the branch's own remote copy and not hiding it
+
+The picker lists every branch except the local branch itself, and comparing a
+branch with what was pushed is a real comparison. Automatic detection still
+skips the copy so a fresh tab never defaults to comparing a branch with itself,
+while a person choosing it asks for the unpushed range.
 
 ### Why a create form after closure and not a read-only preview
 

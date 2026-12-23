@@ -323,9 +323,12 @@ A Changes tab opened without a scope (the context rail, multirun) stores
 `diffScope: null`, and `DiffView` opens it on Branch whenever the Branch scope
 is offered, else on the working tree. The Branch scope is offered whenever the
 checked-out branch has a comparison base (chosen, the open pull request's, the
-one it was created from, or the default branch; never the branch itself), so a
-repository without a remote gets it from the reflog and the default branch
-does not get it at all. The default follows the branch until the person picks a scope,
+one it was created from, or the default branch; automatic bases are never the
+branch itself or its own remote-tracking copy, while an explicit choice may
+name that copy), so a repository without a remote gets it from the reflog and
+the default branch does not get it at all. A tab whose stored scope is Branch
+also offers it while another ref can be chosen by hand, including the branch's
+own remote-tracking copy. The default follows the branch until the person picks a scope,
 which is persisted on the tab; coercing a default Branch view back to the
 working tree is not persisted either. Such a tab starts on Branch and shows
 the base being resolved until the base is known; it moves to the working tree
@@ -336,7 +339,10 @@ view take the same base for a new pull request, for updates and for the
 target Re-integrate commits starts on (`useBranchPullRequestBase`): a base
 chosen for the branch, its open pull request's target, or the parent the
 server recorded or detected (a lower layer of a stack, the branch a restack
-landed on), and the worktree's own guess only when none of those answers. The Git view,
+landed on), and the worktree's own guess only when none of those answers. A
+chosen base naming the branch itself, such as its own remote-tracking copy,
+is skipped when choosing a pull request target, so the open pull request's
+target or detected parent still wins. The Git view,
 Changes, mobile Changes and Walkthrough each ask for the branch's pull request
 themselves (`hooks/useBranchPullRequestRequest.ts`) while shown: the base
 prefers its target, and the Git header's pull request chip reads the same

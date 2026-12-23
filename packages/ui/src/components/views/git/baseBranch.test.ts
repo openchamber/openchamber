@@ -183,10 +183,33 @@ describe('resolveBranchComparisonBase', () => {
       .toEqual({ ref: 'origin/main', source: 'default' });
   });
 
-  test('never compares a branch with itself or its own remote copy', () => {
+  test('honors an explicit choice of the branch\'s own remote-tracking copy', () => {
+    expect(resolveBranchComparisonBase({ ...none, chosen: 'refs/remotes/origin/feature' }, repository))
+      .toEqual({ ref: 'origin/feature', source: 'chosen' });
+    expect(resolveBranchComparisonBase({ ...none, chosen: 'origin/feature', defaultBranch: 'main' }, repository))
+      .toEqual({ ref: 'origin/feature', source: 'chosen' });
+  });
+
+  test('can skip the branch\'s own remote-tracking copy when the base is a pull request target', () => {
+    expect(resolveBranchComparisonBase({ ...none, chosen: 'refs/remotes/origin/feature', pullRequest: 'parent' }, { ...repository, allowChosenHeadRemoteCopy: false }))
+      .toEqual({ ref: 'origin/parent', source: 'pull-request' });
+    expect(resolveBranchComparisonBase({ ...none, chosen: 'origin/feature' }, { ...repository, allowChosenHeadRemoteCopy: false }))
+      .toBeNull();
+  });
+
+  test('never compares a branch with itself, even when chosen', () => {
+    expect(resolveBranchComparisonBase({ ...none, chosen: 'refs/heads/feature', defaultBranch: 'main' }, repository))
+      .toEqual({ ref: 'origin/main', source: 'default' });
+    expect(resolveBranchComparisonBase({ ...none, chosen: 'refs/heads/feature' }, repository)).toBeNull();
+  });
+
+  test('automatic candidates never compare a branch with itself or its own remote copy', () => {
+    expect(resolveBranchComparisonBase({ ...none, pullRequest: 'feature', defaultBranch: 'main' }, repository))
+      .toEqual({ ref: 'origin/main', source: 'default' });
     expect(resolveBranchComparisonBase({ ...none, createdFrom: 'feature', defaultBranch: 'main' }, repository))
       .toEqual({ ref: 'origin/main', source: 'default' });
     expect(resolveBranchComparisonBase({ ...none, createdFrom: 'origin/feature' }, repository)).toBeNull();
+    expect(resolveBranchComparisonBase({ ...none, defaultBranch: 'feature' }, repository)).toBeNull();
   });
 });
 
