@@ -41,6 +41,7 @@ export interface ComposerDraftControls {
     persistNow: (identity: ChatDraftIdentity | null, draft: string) => void;
     handoffDraft: (identity: ChatDraftIdentity | null, draft: string | null) => void;
     restoreDraft: (identity: ChatDraftIdentity | null, draft: string, confirmedMentions: Set<string>) => void;
+    updateAwayDraft: (target: ChatDraftIdentity, update: (text: string) => string) => void;
     migrateDraft: (from: ChatDraftIdentity | null, to: ChatDraftIdentity | null) => void;
     clearDraft: (identity: ChatDraftIdentity | null, sentText: string) => void;
 }
@@ -278,6 +279,15 @@ export function useComposerDraft(options: ComposerDraftOptions): ComposerDraftCo
         }
     }, [confirmedMentionsRef, setMessage, text]);
 
+    const updateAwayDraft = React.useCallback((target: ChatDraftIdentity, update: (text: string) => string) => {
+        const key = getChatDraftIdentityKey(target);
+        const { text: saved, confirmedMentions } = draftMemoryRef.current.get(key) ?? readChatDraft(target);
+        const next = update(saved);
+        draftMemoryRef.current.set(key, { text: next, confirmedMentions });
+        writeChatDraft(target, next, confirmedMentions);
+        lastPersistedRef.current.set(key, draftSignature(next, confirmedMentions));
+    }, []);
+
     const handoffDraft = React.useCallback((target: ChatDraftIdentity | null, draft: string | null) => {
         const targetKey = target ? getChatDraftIdentityKey(target) : null;
         if (targetKey && draft !== null) draftMemoryRef.current.set(targetKey, { text: draft, confirmedMentions: new Set() });
@@ -337,5 +347,5 @@ export function useComposerDraft(options: ComposerDraftOptions): ComposerDraftCo
         lastPersistedRef.current.set(key, draftSignature('', []));
     }, [confirmedMentionsRef, persistNow, setMessage, text]);
 
-    return { persistNow, handoffDraft, restoreDraft, migrateDraft, clearDraft };
+    return { persistNow, handoffDraft, restoreDraft, updateAwayDraft, migrateDraft, clearDraft };
 }

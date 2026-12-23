@@ -194,6 +194,13 @@ const withComposer = async (run: (container: HTMLElement) => Promise<void>, pinn
   }
 };
 
+const composerView = (container: HTMLElement) => {
+  const content = container.querySelector<HTMLElement>('.cm-content');
+  const view = content ? EditorView.findFromDOM(content) : null;
+  if (!view) throw new Error('Missing composer');
+  return view;
+};
+
 afterAll(() => browser.close());
 
 test('picker confirmation keeps its source draft when context resolves after A to B', async () => {
@@ -213,6 +220,56 @@ test('picker confirmation keeps its source draft when context resolves after A t
     // The item stands in its own draft's text as its link's chip, wherever the composer is now.
     expect(readChatDraft(identity('session-a')).text).toContain(issue.url);
     expect(readChatDraft(identity('session-b')).text).not.toContain(issue.url);
+
+    await act(async () => selectSession('session-a'));
+    await act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)); });
+    const view = composerView(container);
+    // A reopened draft comes back selected; End puts the caret after its text.
+    await act(async () => view.dispatch({ selection: { anchor: view.state.doc.length } }));
+    await act(async () => view.dispatch(view.state.replaceSelection('please review')));
+    expect(view.state.doc.toString()).toBe(`${issue.url} please review`);
+  });
+});
+
+const linkEndCases = [
+  ['whitespace', 'see | next', `see ${issue.url} next`, `see ${issue.url} please next`],
+  ['a line break', 'see |\nnext', `see ${issue.url}\nnext`, `see ${issue.url} please\nnext`],
+  ['a word', 'see |next', `see ${issue.url} next`, `see ${issue.url} please next`],
+  ['punctuation', 'see |, then', `see ${issue.url}, then`, `see ${issue.url} please, then`],
+  ['a closing bracket', 'see (|)', `see (${issue.url})`, `see (${issue.url} please)`],
+  ['whitespace, starting with a dot,', 'see | next', `see ${issue.url} next`, `see ${issue.url} .NET fails next`, '.NET fails'],
+  ['a line break, starting with a dot,', 'see |\nnext', `see ${issue.url}\nnext`, `see ${issue.url} .NET\nnext`, '.NET'],
+  ['whitespace, as a new clause,', 'see | next', `see ${issue.url} next`, `see ${issue.url}, and next`, ', and'],
+  ['whitespace, inside quotes,', 'see "| next', `see " ${issue.url} next`, `see " ${issue.url}." next`, '."'],
+] as const;
+for (const [name, draft, inserted, typed, input = 'please'] of linkEndCases) {
+  test(`typing after an issue inserted before ${name} stays outside its link`, async () => {
+    await withComposer(async (container) => {
+      const view = composerView(container);
+      const caret = draft.indexOf('|');
+      await act(async () => view.dispatch({
+        changes: { from: 0, to: view.state.doc.length, insert: draft.replace('|', '') }, selection: { anchor: caret }, userEvent: 'input.type',
+      }));
+      await act(async () => usePendingComposerReferences.getState().push([{
+        kind: 'repository-issue', provider: 'github', number: 7, title: issue.title, url: issue.url, contextText: 'Context',
+      }], { kind: 'session', sessionId: 'session-a' }));
+      expect(view.state.doc.toString()).toBe(inserted);
+      for (const letter of input) {
+        await act(async () => view.dispatch(view.state.replaceSelection(letter), { userEvent: 'input.type' }));
+      }
+      expect(view.state.doc.toString()).toBe(typed);
+      expect(container.textContent).toContain(issue.title);
+    });
+  });
+}
+
+test('a shared page attached at the end of a draft gets no space after its link', async () => {
+  await withComposer(async (container) => {
+    const link = 'https://pages.example.test/p/abc';
+    await act(async () => useLinkedReferenceDrafts.getState().set([{
+      kind: 'shared-page', shareKey: 'pages.example.test/abc', receivedId: null, host: 'pages.example.test', title: 'Notes', opened: false, contextText: '', link,
+    }], identity('session-a')));
+    expect(composerView(container).state.doc.toString()).toBe(link);
   });
 });
 

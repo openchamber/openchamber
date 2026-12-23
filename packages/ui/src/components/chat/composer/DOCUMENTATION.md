@@ -2208,6 +2208,12 @@ its submodules' links already read through it.
   and its link goes in at the caret when it arrives, or into the saved text of
   a draft no longer on screen (a picker that finished reading after a session
   switch). Picking an item again with its link already there writes nothing.
+  Text typed right after an inserted issue or PR link stays outside its URL: at
+  the end of a draft the link brings a space, and before other text the editor
+  adds one with the first typed character (`editor/linkEnd.ts`), so punctuation
+  keeps its spacing when nothing is typed. Typed punctuation stays against the
+  link until a word follows it directly, as in `.NET`; the space then goes
+  before the punctuation.
   A click on the chip opens the item in the Tracker; an extension's item goes
   back to its extension. A shared page opens its preview when ready and
   shows its PIN or current status at the chip otherwise. An attached page's

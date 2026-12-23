@@ -126,12 +126,12 @@ export const referencesLinkedIn = (text: string, references: readonly ComposerRe
 
 export const withMissingReferenceLinks = (text: string, references: readonly ComposerReference[]): string => {
     const links = new Set(findWebLinks(text, sharedPageLinks(references)).map(({ link }) => link));
-    const missing = Array.from(new Set(references
-        .filter((reference) => !referenceTextLinks(reference).some((link) => links.has(link)))
-        .map(referenceTextLink)));
+    const missing = references.filter((reference) => !referenceTextLinks(reference).some((link) => links.has(link)));
     if (missing.length === 0) return text;
     const head = text.replace(/\s+$/, '');
-    return head ? `${head} ${missing.join(' ')}` : missing.join(' ');
+    const appended = Array.from(new Set(missing.map(referenceTextLink))).join(' ');
+    const separator = missing.at(-1)?.kind === 'shared-page' ? '' : ' ';
+    return `${head ? `${head} ` : ''}${appended}${separator}`;
 };
 
 export const markSharedPages = (references: readonly ComposerReference[]): ComposerReference[] =>

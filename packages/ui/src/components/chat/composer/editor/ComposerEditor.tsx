@@ -24,6 +24,7 @@ import { handleComposerHostMouseDown } from './hostMouseDown';
 import { scriptAwareWordGestures } from './wordBoundaries';
 import { getComposerHeightLimit, getPinnedComposerHeightLimit, isComposerContentCapped } from './heightLimit';
 import { imeNewlineCleanup } from './imeNewline';
+import { linkEndSeparator, markLinkEnd } from './linkEnd';
 import { restoreDeferredEnterModifiers } from '../keyboardPolicy';
 import { timerCaretBlink } from '@/lib/codemirror/caretBlink';
 import { onNextFrame } from '@/lib/timing/onNextFrame';
@@ -55,7 +56,7 @@ export interface ComposerEditorHandle {
     getSelection(): ComposerSelection;
     setSelection(start: number, end?: number): void;
     selectAll(): void;
-    insertText(text: string, options?: { paste?: boolean }): void;
+    insertText(text: string, options?: { paste?: boolean; linkEnd?: number }): void;
     replaceRange(from: number, to: number, text: string, selectionStart?: number, selectionEnd?: number): void;
     caretCoords(position?: number): { top: number; bottom: number; left: number } | null;
     getScrollDOM(): HTMLElement | null;
@@ -320,6 +321,7 @@ export const ComposerEditor = React.memo(React.forwardRef<ComposerEditorHandle, 
                         ]),
                         composerLanguage(handlersRef.current.languageContext),
                         composerBidi,
+                        linkEndSeparator,
                         editableCompartment.of(
                             EditorView.editable.of(handlersRef.current.editable ?? true),
                         ),
@@ -601,8 +603,10 @@ export const ComposerEditor = React.memo(React.forwardRef<ComposerEditorHandle, 
                 const view = viewRef.current;
                 if (!view || !text) return;
                 const { from, to } = view.state.selection.main;
+                const linkEnd = options?.linkEnd === undefined ? undefined : from + options.linkEnd;
                 view.dispatch({
-                    ...replaceWithCaret(view.state, from, to, text),
+                    ...replaceWithCaret(view.state, from, to, text, linkEnd === undefined ? undefined : { anchor: linkEnd, head: linkEnd }),
+                    effects: linkEnd === undefined ? undefined : markLinkEnd.of(linkEnd),
                     userEvent: options?.paste ? 'input.paste' : 'input.type',
                 });
             },

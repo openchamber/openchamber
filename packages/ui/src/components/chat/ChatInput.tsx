@@ -121,7 +121,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         draftText, editorState, sessionScope, inlineContext, queueState, sessionLifecycle,
     });
     const referencePicker = useComposerReferencePicker({
-        mobilePanels, referencePickerState, language, sessionScope, referenceDrafts,
+        mobilePanels, referencePickerState, language, sessionScope, referenceDrafts, draftHistory,
     });
     const sending = useComposerSending({
         inlineContext, attachmentWork, largePasteState, i18n, draftText, editorState, sendAvailability,

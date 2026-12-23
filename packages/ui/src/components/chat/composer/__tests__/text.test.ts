@@ -86,6 +86,15 @@ describe('withInlineInsertionBoundaries', () => {
         expect(withInlineInsertionBoundaries('mid', '', '')).toBe('mid');
     });
 
+    test('leaves room to type after an attached reference at the end of a draft', () => {
+        const link = 'https://github.com/acme/app/issues/7';
+        const options = { spaceAtEnd: true };
+
+        expect(withInlineInsertionBoundaries(link, '', '', options) + 'please review').toBe(`${link} please review`);
+        expect(withInlineInsertionBoundaries(link, 'see ', ' next', options)).toBe(link);
+        expect(withInlineInsertionBoundaries(`${link} `, '', '', options)).toBe(`${link} `);
+    });
+
     test('respects whitespace already present', () => {
         expect(withInlineInsertionBoundaries('mid', 'left ', ' right')).toBe('mid');
     });
