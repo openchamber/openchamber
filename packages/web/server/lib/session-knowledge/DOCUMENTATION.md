@@ -148,7 +148,11 @@ already has. When the session's pins or the project's notes and plans cannot be
 read, the pinned entry is left out, so the session keeps the one it holds: an
 empty block would remove the user's pinned context over a read that failed. A
 session with nothing pinned clears the entry without reading the project, so an
-unpin still takes effect while the project cannot be read. A pinned plan whose
+unpin still takes effect while the project cannot be read. The tool entries stay as the session
+holds them too while its metadata cannot be read: only the metadata says
+whether it is a lead or a Squad worker, and guessing "ordinary" would swap in
+rules that contradict its own and append both versions to its history. Entries
+the agent has no tool for are still removed. A pinned plan whose
 markdown cannot be read stays in the block marked `(plan content unavailable)`
 rather than disappearing, so one broken attachment does not shrink the context
 silently. The summary fails when the session's pins or its pinned notes and

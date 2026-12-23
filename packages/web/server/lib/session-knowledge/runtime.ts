@@ -463,8 +463,8 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
               key !== KNOWLEDGE_ENTRY_KEYS.memoryRules && key !== KNOWLEDGE_ENTRY_KEYS.actions) entries[key] = '';
         }
         entries[KNOWLEDGE_ENTRY_KEYS.guidance] = workerGuidance;
-      } else if (toolHost === null) {
-        for (const key of TOOL_ENTRY_KEYS) delete entries[key];
+      } else if (toolHost === null || (readSessionMetadata && !session)) {
+        for (const key of TOOL_ENTRY_KEYS) if (toolHost === null || entries[key]) delete entries[key];
       }
       const current = await instructionEntries.list?.(sessionId, directory).catch(() => undefined);
       const held = current && new Map(current.map(({ key, value }) => [key, value]));
