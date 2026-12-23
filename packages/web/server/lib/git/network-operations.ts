@@ -1,6 +1,6 @@
 import { cloneSubmoduleCheckout } from './submodule-checkout-clone.js';
 import { resolveHydrationSource } from './hydration-source.js';
-import { NETWORK_OPERATION_TIMEOUT_MS, awaitMutation, awaitPhase, operationError, phaseError } from './network-phase.js';
+import { NETWORK_OPERATION_TIMEOUT_MS, awaitMutation, awaitPhase, operationError, phaseError, transferDeadline } from './network-phase.js';
 import { createCheckoutObjectTransfer, isCheckoutObjectsPlan, type CheckoutObjectsInput } from './checkout-objects.js';
 import { isGitString as isString } from './input-guards.js';
 import fs from 'node:fs/promises';
@@ -18,7 +18,7 @@ import { createGitlinksStream, SUBMODULE_DISCOVERY_LIMITS } from './submodule-di
 import { scanLfsPublication } from './lfs-publication-scan.js';
 import { createAuxiliaryTransfers, type AuxiliaryPlan } from './auxiliary-transfer.js';
 import { createLfsFileScanner, discoverLfs, resolveLfsPushConfig, LFS_CLIENT_MISSING_ERROR, LFS_DISCOVERY_LIMITS, SAFE_FILTERS } from './lfs-discovery.js';
-import { checkoutAuxiliaryOf, hydrationError, hydrationFailure, parseHydrationSubmodules, resolveHydrationSubmodule, withDerivedFromRemote } from './hydration-results.js';
+import { checkoutAuxiliaryOf, hydrationError, hydrationFailure, parseHydrationSubmodules, resolveHydrationSubmodule, withDerivedFromRemote, withHydrationCleanup } from './hydration-results.js';
 import { fingerprintRemoteUrl, redactRemoteUrl } from '../source-control/url-redaction.js';
 import { birthtimeHoldsStill } from './directory-birthtime.js';
 import { normalizeGitOutputPath } from './output-path.js';
@@ -1251,7 +1251,7 @@ export function createNetworkOperations({
     return Object.freeze({ headSha, requirements, transfers, sourceRequired });
   };
 
-  const hydrateCheckout = async (hydrationPlan: HydrationPlan, controls: ExecutionControls, deadline: number): Promise<CheckoutHydration> => {
+  const hydrateCheckout = async (hydrationPlan: HydrationPlan, controls: ExecutionControls, deadline: number): Promise<{ hydration: CheckoutHydration; deadline: number }> => {
     const submodules: HydrationPart[] = [];
     const lfs: HydrationPart[] = [];
     const diagnostics: HydrationPart[] = [];
@@ -1305,14 +1305,14 @@ export function createNetworkOperations({
       if (depth > SUBMODULE_DISCOVERY_LIMITS.maxRecursionDepth) {
         throw Object.assign(new Error('Submodule recursion exceeds its depth limit'), { code: 'SUBMODULE_DISCOVERY_LIMIT_EXCEEDED' });
       }
-      const configOutput = await localGit(directory, [
+      deadline = transferDeadline(deadline, timeoutMs); const configOutput = await localGit(directory, [
         'config', '--blob', 'HEAD:.gitmodules', '--null', '--get-regexp', '^submodule\\..*\\.(path|url|update)$',
       ], controls, deadline, { allowedCodes: [0, 1, 128] });
       const gitlinks = createGitlinksStream();
       await localGit(directory, ['ls-tree', '-rz', '--full-tree', 'HEAD'], controls, deadline, { onStdout: (chunk) => gitlinks.write(chunk) });
       const manifest = parseHydrationSubmodules({ gitmodulesConfig: configOutput, gitlinks: gitlinks.complete(), recursionDepth: depth }, prefix);
       for (const module of hydrationPlan.hydrateSubmodules === false ? [] : manifest.modules) {
-        if (phaseError(controls, deadline)) throw phaseError(controls, deadline);
+        if (phaseError(controls, deadline = transferDeadline(deadline, timeoutMs))) throw phaseError(controls, deadline);
         moduleCount += 1;
         if (moduleCount > SUBMODULE_DISCOVERY_LIMITS.maxPublicRecords) {
           throw Object.assign(new Error('Submodule result limit exceeded'), { code: 'SUBMODULE_DISCOVERY_LIMIT_EXCEEDED' });
@@ -1372,7 +1372,7 @@ export function createNetworkOperations({
         }
       }
 
-      const scanner = createLfsFileScanner((args, input) => localGit(directory, args, controls, deadline,
+      deadline = transferDeadline(deadline, timeoutMs); const scanner = createLfsFileScanner((args, input) => localGit(directory, args, controls, deadline,
         { input, maxOutputBytes: LFS_DISCOVERY_LIMITS.maxBatchBytes, rawOutput: true }), manifest.modules.map((module) => module.path));
       const files = createIndexFilesStream(scanner);
       await localGit(directory, ['ls-files', '-z', '--stage'], controls, deadline, { onStdout: (chunk) => files.write(chunk) });
@@ -1411,10 +1411,10 @@ export function createNetworkOperations({
           lfs.push({ path: lfsPath, status: 'client-missing', endpoint: isSafeDisplayEndpoint(endpoint.displayUrl) ? endpoint : undefined, error: LFS_CLIENT_MISSING_ERROR });
           return;
         }
-        try {
+        try { deadline = transferDeadline(deadline, timeoutMs);
           const transfer = await auxiliaryTransport(childPlan(directory), 'lfs', rawEndpoint, controls, deadline, foundAfterPlanning, source === 'git-remote' ? parentEndpoint : undefined);
           if (transfer.authority.transportMode === 'managed') await controls.markStepCompleted('authenticated');
-          try {
+          await withHydrationCleanup(async () => {
             const sshRemote = transfer.authority.transportMode === 'system' && source === 'git-remote' ? parentEndpoint : undefined;
             const context = { ...transfer.context, env: { ...transfer.context.env, GIT_LFS_SKIP_SMUDGE: '1' } };
             await fetchLfsObjects({ transfer, hydrationPlan, controls, remoteName: parentRemoteName, sshRemote, context, deadline });
@@ -1422,15 +1422,11 @@ export function createNetworkOperations({
             await commandResult(transfer.auxiliaryPlan, controls, [
               '-c', `lfs.url=${rawEndpoint}`, ...(discovery.cleanFilter ? ['-c', `filter.lfs.clean=${discovery.cleanFilter}`] : []), 'lfs', 'checkout',
             ], context, deadline);
-          } finally {
-            if (await safeRevoke(transfer.context, hydrationPlan.operationId)) {
-              rethrow(operationError('UNKNOWN', 'Git LFS credential cleanup failed', 500));
-            }
-          }
+          }, async () => {
+            if (await safeRevoke(transfer.context, hydrationPlan.operationId)) throw operationError('UNKNOWN', 'Git LFS credential cleanup failed', 500);
+          });
           lfs.push({ path: lfsPath, status: 'succeeded', endpoint });
-        } catch (error) {
-          lfs.push({ path: lfsPath, ...hydrationError(error), endpoint });
-        }
+        } catch (error) { const failure = hydrationError(error); lfs.push({ path: lfsPath, ...failure, endpoint }); if (failure.status === 'cancelled') throw error; }
       }
     };
     let visitError: unknown;
@@ -1448,7 +1444,7 @@ export function createNetworkOperations({
         lfs.push(...failure.lfs);
       }
     }
-    return Object.freeze({ status: expectedHydrationStatus([...submodules, ...lfs]), submodules, lfs });
+    return { hydration: Object.freeze({ status: expectedHydrationStatus([...submodules, ...lfs]), submodules, lfs }), deadline };
   };
 
   const cancellationResult = (plan: { target: { operation: string } }, controls: ExecutionControls, cause: unknown) => {
@@ -1698,7 +1694,7 @@ export function createNetworkOperations({
             await controls.markStepCompleted('updated-local-repository');
             result = { state: 'succeeded' };
             if (plan.transportMode !== 'system') {
-              const hydrated = await hydrateIntegration(plan, controls, deadline);
+              const { completion: hydrated } = await hydrateIntegration(plan, controls, deadline);
               result = hydrated.state === 'succeeded' ? hydrated : { ...hydrated, state: hydrated.state === 'cancelled' ? 'cancelled' : 'partial' };
             }
           }
@@ -1824,8 +1820,9 @@ export function createNetworkOperations({
       await commandResult(fetchPlan, controls, pullRebaseArgs(fetchedSha, fetchedTrackingRef), integrationContext, deadline);
       mergeStarted = false;
       await controls.markStepCompleted('updated-local-repository');
-      const hydrated = await hydrateIntegration(fetchPlan, controls, deadline);
+      const { completion: hydrated, deadline: hydrationDeadline } = await hydrateIntegration(fetchPlan, controls, deadline);
       hydration = hydrated.hydration;
+      if (hydration?.lfs.some((part) => part.status === 'succeeded')) deadline = hydrationDeadline;
       if (hydrated.state !== 'succeeded') {
         step('pull', hydrated.state === 'cancelled' ? 'cancelled' : 'failed', hydrated.error);
         return completion(hydrated.state === 'cancelled' ? 'cancelled' : 'partial', hydrated.error);
@@ -2070,7 +2067,7 @@ export function createNetworkOperations({
             }
             context = undefined;
             await localGit(plan.temporaryDirectory, ['checkout', '--force'], controls, deadline, { disableLfsFilters: true });
-            const hydration = await hydrateCheckout({
+            const { hydration } = await hydrateCheckout({
               ...plan,
               directory: plan.temporaryDirectory,
               parentEndpoint: plan.rawEndpoint,
@@ -2084,7 +2081,7 @@ export function createNetworkOperations({
               result = { state: 'cancelled', error: failure, hydration };
               throw Object.assign(new Error(failure.message), { hydrationHandled: true });
             }
-            await awaitMutation(() => fsImpl.mkdir(plan.destination), controls, deadline, async () => {
+            await awaitMutation(() => fsImpl.mkdir(plan.destination), controls, deadline = transferDeadline(deadline, timeoutMs), async () => {
               destinationIdentity = directoryIdentity(await fsImpl.stat(plan.destination), birthtimeHolds);
             });
             if (directoryIdentity(await awaitPhase(() => fsImpl.stat(plan.temporaryDirectory), controls, deadline), birthtimeHolds) !== temporaryIdentity) {
@@ -2169,7 +2166,7 @@ export function createNetworkOperations({
     return result ?? terminal('failed', 'UNKNOWN', 'Clone failed');
   };
 
-  const executeHydration = async (plan: HydrationPlan, controls: ExecutionControls, deadline = Date.now() + timeoutMs): Promise<Completion> => {
+  const executeHydration = async (plan: HydrationPlan, controls: ExecutionControls, deadline = Date.now() + timeoutMs, phase?: { deadline: number }): Promise<Completion> => {
     const plannedHydration = Array.isArray(plan.plannedTransfers);
     if (plan.preparedHydrationFailure) {
       const hydration = plan.preparedHydrationFailure;
@@ -2205,7 +2202,7 @@ export function createNetworkOperations({
           : terminal('conflicted', code, 'Checkout hydration authority changed; plan again');
       }
     }
-    const hydration = await hydrateCheckout(plan, controls, deadline);
+    const { hydration, deadline: extendedDeadline } = await hydrateCheckout(plan, controls, deadline); if (phase) phase.deadline = extendedDeadline;
     if (['succeeded', 'not-needed'].includes(hydration.status)) {
       if (plan.target.operation === 'checkout-hydration') {
         await controls.markStepCompleted('checked-out');
@@ -2236,7 +2233,7 @@ export function createNetworkOperations({
     return { state: 'failed', error: unsupported?.error ?? publicError('TRANSPORT_FAILED', 'Checkout hydration failed'), hydration };
   };
 
-  const hydrateIntegration = (plan: ExistingPlan, controls: ExecutionControls, deadline: number) => executeHydration({
+  const hydrateIntegration = async (plan: ExistingPlan, controls: ExecutionControls, deadline: number) => { const phase = { deadline }; const completion = await executeHydration({
     operationId: plan.operationId,
     directory: plan.directory,
     target: plan.target,
@@ -2249,7 +2246,7 @@ export function createNetworkOperations({
       bindingRevision: plan.target.bindingRevision,
       configRevision: plan.target.configRevision,
     },
-  }, { ...controls, updateTransportMetadata: () => {} }, deadline);
+  }, { ...controls, updateTransportMetadata: () => {} }, deadline, phase); return { completion, deadline: phase.deadline }; };
 
   const executeContributorFetch = async (plan: ContributorPlan, controls: ExecutionControls, deadline = Date.now() + timeoutMs) => {
     let context;
