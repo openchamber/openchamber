@@ -191,3 +191,28 @@ describe("Stop", () => {
     expect(calls(app, "stage-revert:")).toEqual([]);
   });
 });
+
+describe("what the chat waits on", () => {
+  test("stands above the composer in React's order, and an open list stays open when a message is queued", async () => {
+    const { app } = await openComposer({ waits: "1" });
+    const strips = ["composer-auto-review", "composer-pr-watch", "composer-extension-wait"];
+    for (const id of strips) await app.waitFor(`id:${id}`);
+    const tops = strips.map((id) => app.layout(`id:${id}`)?.y ?? Number.NaN);
+    expect(tops).toEqual([...tops].sort((a, b) => a - b));
+    expect(tops[2]).toBeLessThan(app.layout(INPUT)?.y ?? Number.NaN);
+    expect(shows(app, "Waiting on pull request #7")).toBe(true);
+    await app.press("id:composer-extension-wait-toggle");
+    await app.waitFor("id:composer-extension-wait-list");
+    await submit(app, "Then the tests");
+    await app.waitFor(await rowOf(app, 0, "text"));
+    expect(shows(app, "Waiting on Smoke test")).toBe(true);
+  });
+
+  test("a message sent during a code review loop waits in the queue, even in an idle chat that steers", async () => {
+    const { app, sent } = await openComposer({ waits: "1", idle: "1", followUp: "steer" });
+    await app.waitFor("id:composer-auto-review");
+    await submit(app, "Then the tests");
+    await app.waitFor(await rowOf(app, 0, "text"));
+    expect(sent).toEqual([]);
+  });
+});

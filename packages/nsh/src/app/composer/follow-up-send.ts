@@ -15,6 +15,7 @@ type FollowUpHost = Omit<SessionPromptHost, "giveBack"> & {
   isShown: (key: string) => boolean;
   isShell: () => boolean;
   working: () => boolean;
+  reviewing: () => boolean;
   pageWaiting: () => boolean;
   asking: () => boolean;
   waiting: () => { permissions: readonly PermissionRequest[]; forms: readonly FormRequest[] };
@@ -35,7 +36,7 @@ export function createFollowUpSend(host: FollowUpHost) {
   };
   const send = (id: string, message: ComposerMessage | null, options: PromptOptions) => sender().prompt(id, message, options);
 
-  const followsAs = ({ direct, shell }: How) => (!direct && !shell && !host.pageWaiting() && host.working() ? queue.followUp() : null);
+  const followsAs = ({ direct, shell }: How) => (host.reviewing() && !shell ? "queue" : !direct && !shell && !host.pageWaiting() && host.working() ? queue.followUp() : null);
 
   const deliver = (id: string, message: ComposerMessage, how: How, { dismissed, deferred }: Answered): boolean => {
     if (how.shell) {
@@ -75,8 +76,9 @@ export function createFollowUpSend(host: FollowUpHost) {
       dismissThenDeliver(id, message, how);
       return true;
     }),
-    sendRest: (id: string) => untracked(() => send(id, null, { queued: queue.rest() })),
+    sendRest: (id: string) => untracked(() => { if (!host.reviewing()) send(id, null, { queued: queue.rest() }); }),
     sendQueued: (id: string, messageId: string) => untracked(() => {
+      if (host.reviewing()) return;
       const queued = queue.one(messageId);
       if (queued) send(id, null, { queued, delivery: host.working() ? "steer" : undefined });
     }),

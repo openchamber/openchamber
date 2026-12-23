@@ -12,9 +12,9 @@ export function ExtensionWaitStripFixture() {
   useExtensionWaitsStore.setState({ bySession: fixtureWaits(Date.now()) });
   void showLocale(extensionWaitStripLocale);
 
-  const stop = async (sessionId: string) => {
+  const stop = async (sessionId: string, waitId?: string) => {
     probe(`stop:${sessionId}`)();
-    const previous = takeExtensionWaits(sessionId);
+    const previous = takeExtensionWaits(sessionId, waitId);
     if (sessionId !== "extension") return;
     if (previous) restoreExtensionWaits(previous);
     throw new Error("Fixture stop failed");

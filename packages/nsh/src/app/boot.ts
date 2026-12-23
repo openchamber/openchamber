@@ -4,10 +4,16 @@ import { startAppearanceAutoSave } from "@/lib/appearanceAutoSave";
 import { startModelPrefsAutoSave } from "@/lib/modelPrefsAutoSave";
 import { initializeAppearancePreferences } from "@/lib/persistence";
 import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointChanged } from "@/lib/runtime-switch";
+import { subscribeAutoReviewSync } from "@/sync/auto-review-sync";
+import { resetExtensionWaitsForRuntimeSwitch } from "@/sync/extension-waits";
+import { subscribeExtensionWaitsSync } from "@/sync/extension-waits-sync";
 import { subscribeMessageQueueSync } from "@/sync/message-queue-sync";
+import { resetPrWatchesForRuntimeSwitch } from "@/sync/pr-watch";
+import { subscribePrWatchSync } from "@/sync/pr-watch-sync";
 import { subscribeSessionDraftsSync } from "@/sync/session-drafts-sync";
 import { startTypographyWatcher } from "@/lib/typographyWatcher";
 import { getFallbackProjectDirectory } from "@/stores/config/projectDefaults";
+import { isAutoReviewAvailable, useAutoReviewStore } from "@/stores/useAutoReviewStore";
 import { useConfigStore } from "@/stores/useConfigStore";
 import { useEnterprisePolicyStore } from "@/stores/useEnterprisePolicyStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
@@ -51,6 +57,19 @@ function activateColdProjectCatalog(): void {
   });
 }
 
+function subscribeServerState(): () => void {
+  const runtimeKey = getRuntimeKey();
+  const stops = [
+    subscribeSessionDraftsSync(runtimeKey),
+    subscribeMessageQueueSync(runtimeKey),
+    subscribeAutoReviewSync(runtimeKey),
+    subscribePrWatchSync(runtimeKey),
+    subscribeExtensionWaitsSync(runtimeKey),
+  ];
+  if (isAutoReviewAvailable()) void useAutoReviewStore.getState().hydrate().catch(() => undefined);
+  return () => stops.forEach((stop) => stop());
+}
+
 // What React's main.tsx and App.tsx start once the app has its server: appearance preferences
 // with their autosaves, model preferences, the typography watcher, and the config store
 // (providers, agents, defaults), retried with backoff as App.tsx does, and the enterprise policy,
@@ -63,19 +82,18 @@ export function bootLikeReact(): void {
   if (booted) return;
   booted = true;
   void useEnterprisePolicyStore.getState().load();
-  // React keeps the saved session drafts in a store fed by this subscription (sync-context); without it
-  // NSH knows no drafts at all, so the sidebar cannot list them and the composer shows no "N drafts" chip.
-  let stopSessionDrafts = subscribeSessionDraftsSync(getRuntimeKey());
-  let stopMessageQueue = subscribeMessageQueueSync(getRuntimeKey());
+  let stopServerState = subscribeServerState();
   subscribeRuntimeEndpointChanged(() => {
     void initializeWithRetries();
     const policy = useEnterprisePolicyStore.getState();
     policy.resetForRuntime();
     void policy.load();
-    stopSessionDrafts();
-    stopSessionDrafts = subscribeSessionDraftsSync(getRuntimeKey());
-    stopMessageQueue();
-    stopMessageQueue = subscribeMessageQueueSync(getRuntimeKey());
+    stopServerState();
+    // Revisions count per server. Kept from the last one, they make these stores refuse the new server's data.
+    useAutoReviewStore.getState().resetForRuntimeSwitch();
+    resetPrWatchesForRuntimeSwitch();
+    resetExtensionWaitsForRuntimeSwitch();
+    stopServerState = subscribeServerState();
   });
   void initializeAppearancePreferences()
     .then(() => {

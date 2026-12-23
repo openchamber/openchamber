@@ -3,6 +3,7 @@ import "../../src/host/install";
 import { mount, signal, Text, View } from "nsh";
 
 import { useEnterprisePolicyStore } from "@/stores/useEnterprisePolicyStore";
+import { usePrWatchStore } from "@/sync/pr-watch";
 
 import { bootLikeReact } from "../../src/app/boot";
 
@@ -11,11 +12,20 @@ const requests = signal<string[]>([]);
 globalThis.fetch = async (input, init) => {
   const path = new URL(input instanceof Request ? input.url : String(input), "http://test.invalid").pathname;
   requests.update((list) => [...list, `${init?.method ?? "GET"} ${path}`]);
+  // The second server's count of changes starts over, so its revision is lower than the first one's.
+  const watch = (number: number) => ({ sessionID: "ses_1", directory: "/work/app", url: `https://github.com/acme/app/pull/${number}`, number, title: "", status: "pending", startedAt: number });
+  if (path === "/api/pr-watch") {
+    return new Response(JSON.stringify(switched ? { revision: 1, watches: [watch(2)] } : { revision: 9, watches: [watch(1)] }), { status: 200, headers: { "Content-Type": "application/json" } });
+  }
   const body = path === "/api/openchamber/enterprise-policy" ? { enterpriseMode: true, source: "policy-file", organization: "Acme", policyError: null, remoteMachines: false } : {};
   return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
 };
 
+let switched = false;
+
 function App() {
+  const watched = signal("none");
+  usePrWatchStore.subscribe((state) => watched.set((state.bySession.get("ses_1") ?? []).map(({ number }) => number).join() || "none"));
   const policy = signal("unknown");
   useEnterprisePolicyStore.subscribe((state) => policy.set(`${state.status}:${String(state.remoteMachines)}`));
   bootLikeReact();
@@ -23,6 +33,14 @@ function App() {
     <View class="h-[200px] w-[390px]">
       <Text>{`policy:${policy()}`}</Text>
       <Text>{`policy-requests:${requests().filter((entry) => entry.endsWith("/api/openchamber/enterprise-policy")).length}`}</Text>
+      <Text>{`watched:${watched()}`}</Text>
+      <View testID="switch-server" class="h-6 w-20" onPress={() => {
+        switched = true;
+        window.dispatchEvent(new CustomEvent("openchamber:runtime-endpoint-changed", { detail: { apiBaseUrl: "http://two.invalid", previousApiBaseUrl: "http://test.invalid", runtimeKey: "two", previousRuntimeKey: "one" } }));
+      }} />
+      <Text>{`waits-requested:${requests().includes("GET /api/extension-waits")}`}</Text>
+      <Text>{`pr-watches-requested:${requests().includes("GET /api/pr-watch")}`}</Text>
+      <Text>{`auto-reviews-requested:${requests().includes("GET /api/auto-review")}`}</Text>
     </View>
   );
 }

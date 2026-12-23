@@ -3,10 +3,14 @@ import "../../src/host/install";
 import { host, mount, Text, View } from "nsh";
 
 import { opencodeClient } from "@/lib/opencode/client";
+import { getRuntimeKey } from "@/lib/runtime-switch";
 import { useConfigStore } from "@/stores/useConfigStore";
+import { useAutoReviewStore } from "@/stores/useAutoReviewStore";
 import { useDirectoryStore } from "@/stores/useDirectoryStore";
 import { useInlineCommentDraftStore } from "@/stores/useInlineCommentDraftStore";
 import { useMessageQueueStore, type QueuedMessage } from "@/stores/messageQueueStore";
+import { applyExtensionWaits } from "@/sync/extension-waits";
+import { applyPrWatches } from "@/sync/pr-watch";
 
 import { probe } from "../../harness/probe";
 import { ComposerHost } from "../../src/app/composer/ComposerHost";
@@ -34,6 +38,16 @@ useDirectoryStore.getState().setDirectory(DIRECTORY, { showOverlay: false });
 activateLiveCatalog();
 useMessageQueueStore.setState({ followUpBehavior: host.params.followUp === "steer" ? "steer" : "queue" });
 setStreamingSession(SESSION, host.params.idle !== "1");
+
+if (host.params.waits === "1") {
+  const startedAt = Date.now();
+  const wait = { sessionID: SESSION, directory: null, extension: "Deploy Kit", label: null, startedAt, status: "waiting" as const };
+  applyExtensionWaits(1, SESSION, [{ ...wait, waitId: "w1", source: "kit/deploy", title: "Deploy check" }, { ...wait, waitId: "w2", source: "kit/smoke", title: "Smoke test" }]);
+  applyPrWatches(1, SESSION, [{ sessionID: SESSION, directory: DIRECTORY, url: "https://github.com/acme/app/pull/7", number: 7, title: "Retry fix", status: "pending", startedAt }]);
+  useAutoReviewStore.getState().applyUpdate({ revision: 1, originalSessionID: SESSION, directory: DIRECTORY, run: {
+    originalSessionID: SESSION, reviewSessionID: "ses_review", directory: DIRECTORY, status: "running", step: "review", round: 1, maxRounds: 3, startedAt, updatedAt: startedAt,
+  } }, getRuntimeKey());
+}
 
 opencodeClient.getLocationAvailability = async () => "available";
 opencodeClient.addSessionNote = async (note) => { probe(`note:${note.text.includes("Rename this") ? "comment" : "other"}`)(); };

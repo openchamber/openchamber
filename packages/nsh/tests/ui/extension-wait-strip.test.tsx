@@ -9,6 +9,8 @@ import { headless, openUnit, probeCount } from "../helpers/open-unit";
 
 const unit = "extension-wait-strip";
 const stopLabel = "Arrêter d'attendre";
+const stopAllLabel = "Tout arrêter";
+const several = "id:extension-wait-strip-multiple";
 const firstStrip = "id:extension-wait-strip-timer";
 
 describe("ExtensionWaitStrip", () => {
@@ -74,21 +76,21 @@ describe("ExtensionWaitStrip", () => {
     for (const { id, waits } of extensionWaitStripStates) {
       const selector = `id:${id}-stop`;
       if (waits.length) {
-        expect(app.accessibility(selector)).toMatchObject({ role: "button", name: stopLabel, disabled: false });
+        expect(app.accessibility(selector)).toMatchObject({ role: "button", name: waits.length > 1 ? stopAllLabel : stopLabel, disabled: false });
       } else {
         expect(app.shows(selector)).toBe(false);
       }
     }
   });
 
-  test("hovering lists every wait in order, even while the strip shows the waking wait", async () => {
+  test("hovering the text names the wait it shows, and only that one", async () => {
     const app = await openUnit(unit, { clock: {} });
     if (!headless(app)) return;
     await app.waitFor(firstStrip);
-    await app.hover("id:extension-wait-strip-waking");
+    await app.hover("text:En attente de Minuteur · 20 min · encore 14 min");
     await app.clock?.runFor(350);
-    expect(app.texts()).toContain("Minuteur · 20 min\nVérification du déploiement · Deploy Kit");
-    expect(probeCount(app, "stop:waking")).toBe(0);
+    expect(app.texts()).toContain("Minuteur · 20 min");
+    expect(probeCount(app, "stop:timer")).toBe(0);
   });
 
   for (const { id, from, steps } of interactions) {
@@ -112,4 +114,41 @@ describe("ExtensionWaitStrip", () => {
       expect(app.shows("id:extension-wait-strip-script")).toBe(true);
     });
   }
+});
+
+const openSeveral = async () => {
+  const app = await openUnit(unit, { height: 1600 });
+  await app.waitFor(several);
+  return app;
+};
+
+describe("ExtensionWaitStrip with several waits", () => {
+  test("opens a list where one wait stops and the others go on", async () => {
+    const app = await openSeveral();
+    expect(app.count(`${several}-list`)).toBe(0);
+    await app.press(`${several}-toggle`);
+    for (const index of [0, 1, 2]) expect(app.count(`${several}-stop-multiple-${index}`)).toBe(1);
+    await app.press(`${several}-stop-multiple-1`);
+    await app.waitFor(`${several}-stop-multiple-1`, { state: "gone" });
+    expect(probeCount(app, "stop:multiple")).toBe(1);
+    expect(app.count(`${several}-stop-multiple-0`)).toBe(1);
+    expect(app.count(`${several}-stop-multiple-2`)).toBe(1);
+  });
+
+  test("keeps the rows in place under the pointer after a stop", async () => {
+    const app = await openSeveral();
+    await app.press(`${several}-toggle`);
+    await app.hover(`${several}-stop-multiple-0`);
+    const before = app.layout(`${several}-stop-multiple-2`)?.y;
+    await app.press(`${several}-stop-multiple-0`);
+    await app.waitFor(`${several}-stop-multiple-0`, { state: "gone" });
+    expect(app.layout(`${several}-stop-multiple-2`)?.y).toBe(before);
+  });
+
+  test("Stop all ends every wait", async () => {
+    const app = await openSeveral();
+    expect(app.accessibility(`${several}-stop`)?.name).toBe("Tout arrêter");
+    await app.press(`${several}-stop`);
+    await app.waitFor(several, { state: "gone" });
+  });
 });

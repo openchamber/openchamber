@@ -82,6 +82,7 @@ import { composerFooterClasses } from "../../ui/composer-footer.states";
 import { IconButton } from "../../ui/icon-button";
 import { ComposerContextRows } from "../../ui/composer-context-rows";
 import { ComposerStatusStrip } from "../../ui/composer-status-strip";
+import { reviewLoopRunning, SessionWaitStrips } from "./session-wait-strips";
 import { SessionGoalRow } from "../../ui/session-goal-row";
 import { localStorageState, pendingStorageWrites, recoverStorage, subscribeStorageState } from "../../state/storage";
 import { toast } from "../../ui/toast";
@@ -730,8 +731,9 @@ export function ComposerHost(props: ComposerHostProps) {
   const pageWaiting = useHook(() => useIsPageWaiting(props.sessionId ?? null));
   const held = requests.held;
   const working = () => busy() && !held();
+  const reviewing = reviewLoopRunning(props);
   const followUp = createFollowUpSend({
-    ...targets, drafts, choices, sessionKey, queue, working, pageWaiting, asking: requests.asking, directory: () => props.directory,
+    ...targets, drafts, choices, sessionKey, queue, working, reviewing, pageWaiting, asking: requests.asking, directory: () => props.directory,
     key, isShell: () => composerMode() === "shell", isShown: (from) => mounted && key() === from,
     waiting: requests.waitingOnSend,
     recordHistory: promptHistory.record,
@@ -1526,6 +1528,7 @@ export function ComposerHost(props: ComposerHostProps) {
     get canAbort() {
       return canStop();
     },
+    get autoReviewRunning() { return reviewing(); },
     get sessionBusy() {
       return working();
     },
@@ -1592,28 +1595,24 @@ export function ComposerHost(props: ComposerHostProps) {
     get largeTextPasteOffer() { return largePasteOffer() ?? undefined; },
     get composerTopRows() {
       if (props.draft) return starting() ? <ComposerStatusStrip icon="loader-4" spin text={t("chat.draft.creatingSession")} /> : undefined;
-      const goalRow = !btwActive() && goalEnabled() && goal() ? (
-        <SessionGoalRow
-          sessionId={goalSession()}
-          directory={props.directory || undefined}
-          goal={goal()}
-          objectiveContent={objectiveContent()}
-          sessionStatus={busy() ? { type: "busy" } : { type: "idle" }}
-          setSessionGoalStatus={setSessionGoalStatus}
-        />
-      ) : undefined;
-      const status = agentStatusText();
-      const folderRow = btwActive() ? null : sessionFolder.row(props.sessionId, busy());
-      const revertRow = btwActive() ? null : props.revertRow?.();
-      const queued = queue.messages().length > 0;
-      if (!goalRow && !status && !folderRow && !revertRow && !queued) return undefined;
+      if (btwActive()) return undefined;
       return (
         <>
-          {folderRow}
-          {goalRow}
-          {revertRow}
-          {queued ? <QueuedMessagesHost queue={queue} agentName={agentPromptName()} offline={chatActionUnavailable()} onSend={sendQueued} focus={focusEditor} /> : null}
-          {status ? <ComposerStatusStrip testID="composer-agent-status" text={status} /> : null}
+          {sessionFolder.row(props.sessionId, busy())}
+          {goalEnabled() && goal() ? (
+            <SessionGoalRow
+              sessionId={goalSession()}
+              directory={props.directory || undefined}
+              goal={goal()}
+              objectiveContent={objectiveContent()}
+              sessionStatus={busy() ? { type: "busy" } : { type: "idle" }}
+              setSessionGoalStatus={setSessionGoalStatus}
+            />
+          ) : null}
+          {props.sessionId ? <SessionWaitStrips sessionId={props.sessionId} directory={props.directory || undefined} /> : null}
+          {props.revertRow?.()}
+          {queue.messages().length > 0 ? <QueuedMessagesHost queue={queue} agentName={agentPromptName()} offline={chatActionUnavailable()} onSend={sendQueued} focus={focusEditor} /> : null}
+          {agentStatusText() ? <ComposerStatusStrip testID="composer-agent-status" text={agentStatusText() ?? ""} /> : null}
         </>
       );
     },
