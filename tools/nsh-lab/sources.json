@@ -6,7 +6,7 @@
     },
     "DOCUMENTATION.md": {
       "executable": false,
-      "sha256": "f74311e7c73524f041fd8d5a86f2d70ce5f473ae3138038ecc81a47c56e0ee55"
+      "sha256": "22d8796158490d095d82912ede36a3f905ba8dddff57e168044dd1fa623c48cc"
     },
     "README.md": {
       "executable": false,
@@ -1226,7 +1226,7 @@
     },
     "loop/README.md": {
       "executable": false,
-      "sha256": "2bf8307c58f3bed4e7c7ab2f04664acde327104b2ab6744204b00fa872c83bb9"
+      "sha256": "a83dc099d7c3362432f6fd40e4ef14e7b4a91be2c38a2a9b3660b5642e8a927d"
     },
     "loop/basic-fonts.conf": {
       "executable": false,
@@ -1242,7 +1242,7 @@
     },
     "loop/literals.py": {
       "executable": false,
-      "sha256": "ba08fa2e88fec2250ccb5fc5e314e4ac948a5a9d58ff1588d046cae0ed7fe7be"
+      "sha256": "c3d7706a59fdbab84d5f3714c921e56c22ca82d1d7aa5416874652bf56110012"
     },
     "loop/load.py": {
       "executable": false,
@@ -1314,7 +1314,7 @@
     },
     "loop/tests/README.md": {
       "executable": false,
-      "sha256": "b4c725056fa0676631c63f21953f42472a5e418559ba7c86b46fe9a0d228ecbe"
+      "sha256": "3c65b11195620ed847d7c235ec2ab46bf6f3b9423d244e9929dab963dd275451"
     },
     "loop/tests/baseline.py": {
       "executable": false,
@@ -1380,6 +1380,10 @@
       "executable": false,
       "sha256": "f4d72d13c03d0469e10c6d03238084de034e434bfe49a7105015834b4d2e80d5"
     },
+    "loop/tests/test_tips.py": {
+      "executable": false,
+      "sha256": "c80815907df060e72eeb6aa40d790c524ce8354c0b17b56088ad79506b282938"
+    },
     "loop/tests/test_visual_backlog.py": {
       "executable": false,
       "sha256": "170c34cf13430eb8e1c79368951c0f831021434c4bf23bdce4ad3c3a8e0b619a"
@@ -1390,7 +1394,7 @@
     },
     "loop/worker.py": {
       "executable": false,
-      "sha256": "1535d1339232f1d7916f9afdacd971f4f2740dfbbfb2b39e90d4297563aefd7e"
+      "sha256": "4795b0f8ad11a5f850b1929339ec848348a4f8fcbc9e9fce287f533f8ae492dc"
     },
     "native/DOCUMENTATION.md": {
       "executable": false,

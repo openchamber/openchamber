@@ -6,6 +6,7 @@ remembers. An author's place is an overlay over it, so it starts in a second and
 
 import contextlib
 import fcntl
+import filecmp
 import hashlib
 from importlib.machinery import SourceFileLoader
 import json
@@ -16,6 +17,7 @@ import shlex
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tarfile
@@ -77,12 +79,14 @@ def wait_for(ready, what, limit, log=None):
     sys.exit(f"{what} did not start in {limit}s" + (f"\n{log.read_text()[-3000:]}" if log and log.exists() else ""))
 
 
+def bind(path, mode):
+    return f"mount --bind {shlex.quote(str(path))} {shlex.quote(str(path))} && mount -o remount,bind,{mode} {shlex.quote(str(path))} &&"
+
+
 def guard(folder):
     """Shell lines that leave an unlanded kit its own folder, its test reports, the pool of test processes
     and the queue for build places. What other people's work is made of and with is read-only. That includes the landing's
     cache and tools: their folders are named by a hash or a version, but nobody compares the contents with it again."""
-    def bind(path, mode):
-        return f"mount --bind {shlex.quote(str(path))} {shlex.quote(str(path))} && mount -o remount,bind,{mode} {shlex.quote(str(path))} &&"
     shared = [ROOT, LAND, LAND.parent / "nsh-proof", LAND.parents[1] / "swarm", *(build.SLOTS / name for name in ("layers", "keys", "runs", "declarations", "base"))]
     own = [folder, ROOT / "test-reports" / folder.name, ROOT / "test-pool"]
     return "\n".join([*(bind(path, "ro") for path in shared), *(bind(path, "rw") for path in own)])
@@ -118,10 +122,21 @@ class Place:
                 return pid
         return None
 
+    def guarded(self):
+        """Whether what runs here sees the tips read-only. A place mounted by an older kit does not."""
+        try:
+            return bool(os.statvfs(f"/proc/{self.holder()}/root{TIPS}").f_flag & os.ST_RDONLY)
+        except OSError:
+            return False
+
     def mount(self):
+        sealing = self.folder.parent == TIPS
         if self.holder():
-            (self.folder / "used").touch()
-            return
+            if sealing or self.guarded():
+                (self.folder / "used").touch()
+                return
+            print("This place could still write into the shared tips, so it is mounted again. Open pages stop: loop show starts them", file=sys.stderr, flush=True)
+            self.stop()
         stop_unit(self.unit)
         (self.folder / "holder").unlink(missing_ok=True)
         for part in ("files", "work"):
@@ -135,13 +150,15 @@ class Place:
             for shared in (ROOT / "test-reports" / self.name, ROOT / "test-pool"):
                 shared.mkdir(parents=True, exist_ok=True)
             script = script.replace("exec ", f"{guard(self.folder)}\nexec ")
+        elif not sealing:
+            script = script.replace("exec ", f"{bind(TIPS, 'ro')}\nexec ")
         unit(self.unit, *output, "sudo", "-n", "unshare", "-m", "--propagation", "private", "bash", "-c", script, "_", lower, str(self.folder),
              str(MOUNT), str(os.getuid()), str(os.getgid()), sys.executable, "-B", str(KIT / "worker.py"), "--hold", str(self.folder), self.name)
         wait_for(self.holder, "The mounted checkout", 20, log)
 
     def hold(self):
         """Keeps the mount, and with it the layers, until nobody used it for two hours."""
-        locks = [(layer / "lock").open("r" if self.own_kit else "a") for layer in self.layers()]
+        locks = [(layer / "lock").open("r") for layer in self.layers()]
         for lock in locks:
             fcntl.flock(lock, fcntl.LOCK_SH)
         build.write(self.folder / "holder", str(os.getpid()))
@@ -434,7 +451,8 @@ def show(place, pages=True, proof=False):
     site = place.folder / "site"
     if not site.exists():
         # A hard link cannot leave a read-only mount, and an unlanded kit must not hold the tip's own files.
-        subprocess.run(["cp", *(("-a", "--reflink=auto") if OWN else ("-al",)), str(TIPS / place.read()["tip"] / "site"), str(site)], check=True)
+        # Linux lets only root link the files of root, which is what keeps everybody here from writing into them.
+        subprocess.run([*(("cp", "-a", "--reflink=auto") if OWN else ("sudo", "-n", "cp", "-al")), str(TIPS / place.read()["tip"] / "site"), str(site)], check=True)
         if OWN:
             size = sum(path.stat().st_size for path in site.rglob("*") if path.is_file())
             print(f"This place holds its own copy of the site, {size / 2**20:.0f} MiB, until loop close or {OWN_KIT_IDLE // 3600} idle hours", flush=True)
@@ -653,6 +671,56 @@ def reuse(git, commit, stage):
             subprocess.run(["cp", "-a", str(TIPS / last / "files/repo" / folder), str(stage / "files/repo" / folder)], check=True)
 
 
+def lock_shared(stage):
+    """Places and their archives hold hard links to these files, outside the read-only tips. Root owns the files, so that
+    nobody writes through such a link; the folders stay ours, so a place can still replace a file of its site."""
+    subprocess.run(["sudo", "-n", "find", str(stage / "site"), str(stage / "template"), "-type", "f", "-exec", "chown", "root:root", "{}", "+"], check=True)
+
+
+def unguarded():
+    """Mounted places that can write into any tip. The next command in each of them mounts it again."""
+    places = [Place(state.parent, state.parent.name) for state in [*WORK.glob("*/state.json"), *ROOT.glob("saved/*/*/state.json")]]
+    return [place.name for place in places if place.holder() and not place.guarded()]
+
+
+def share(last, stage):
+    """Tips differ by a few megabytes of 900, so a file equal to the last tip's becomes a hard link to it.
+
+    Nothing may write into the stage after this: it would write into the older tips as well. Runs as root, for the files of root.
+    A linked file gets the last tip's time, which is never the newer one. For a source that is right: what was made of it
+    is still younger. An output can now look older than an input that changed without changing it. Cargo and `tsc -b` go by such
+    times and would do that work again in every new place, so Cargo's output and the type checker's records keep their own files."""
+    saved = 0
+    for folder, folders, names in os.walk(stage):
+        inside = Path(folder).relative_to(stage)
+        if inside == Path("files"):
+            folders[:] = [name for name in folders if name not in ("build", "target")]
+        if inside == Path() or not (last / inside).is_dir():
+            continue
+        times, linked = os.stat(folder), Path(folder, ".linked")
+        for name in names:
+            if name.endswith(".tsbuildinfo"):
+                continue
+            new, old = Path(folder, name), last / inside / name
+            # A file that cannot be read or linked keeps its own copy.
+            with contextlib.suppress(OSError):
+                here, there = new.lstat(), old.lstat()
+                same = all(getattr(here, part) == getattr(there, part) for part in ("st_size", "st_mode", "st_uid", "st_gid"))
+                if not (same and here.st_size and stat.S_ISREG(here.st_mode) and here.st_ino != there.st_ino
+                        and there.st_mtime_ns <= here.st_mtime_ns and filecmp.cmp(new, old, shallow=False)):
+                    continue
+                linked.unlink(missing_ok=True)
+                os.link(old, linked)
+                linked.replace(new)
+                saved += here.st_blocks * 512
+        linked.unlink(missing_ok=True)
+        # Cargo's build scripts can watch a whole folder.
+        with contextlib.suppress(OSError):
+            os.utime(folder, ns=(times.st_atime_ns, times.st_mtime_ns))
+    filecmp.clear_cache()
+    return saved
+
+
 def seal(commit):
     """Makes the branch tip ready for everybody who opens a place from now on."""
     TIPS.mkdir(parents=True, exist_ok=True)
@@ -697,6 +765,15 @@ def seal(commit):
             for left in ("out", "work", "logs"):
                 subprocess.run(["sudo", "-n", "rm", "-rf", str(stage / left)], check=True)
             (stage / "lock").touch()
+            # An interrupted seal goes on in its stage and writes there. Without this mark it starts from nothing.
+            (stage / "built").unlink()
+            lock_shared(stage)
+            if not (TIPS / "current").exists():
+                print("There is no last tip to share files with", flush=True)
+            elif open_places := unguarded():
+                print(f"Shared nothing with the last tip: older mounts can still write into it: {' '.join(open_places)}", flush=True)
+            else:
+                subprocess.run(["sudo", "-n", sys.executable, "-B", str(KIT / "worker.py"), "--share", str(TIPS / current_tip()), str(stage)], check=True)
         publish_tip(commit, stage)
     print(f"sealed {commit}", flush=True)
 
@@ -921,6 +998,10 @@ def main():
     if arguments[0] == "--hold":
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
         Place(Path(arguments[1]), arguments[2]).hold()
+        return 0
+    if arguments[0] == "--share":
+        started = time.time()
+        print(f"Shared {share(*map(Path, arguments[1:])) / 2**20:.0f} MiB with the last tip in {time.time() - started:.0f}s", flush=True)
         return 0
     if arguments[0] == "--rust":
         print(hashlib.sha256(json.dumps(build.rust_files(REPO), sort_keys=True).encode()).hexdigest())

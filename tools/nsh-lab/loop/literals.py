@@ -74,12 +74,13 @@ def preview(template, root, output, changes):
             for chunk, pos in locations:
                 edits.setdefault(chunk, []).append((pos, text.encode(), replacements.get(start) if name == path else None))
     output.mkdir()
-    for file in template.iterdir():
-        if file.name == "bundle.json" or file.suffix == ".js":
-            try:
-                (output / file.name).hardlink_to(file)
-            except OSError:  # Another mount, as under loop --own-kit.
-                shutil.copy(file, output / file.name)
+    chunks = [file for file in template.iterdir() if file.name == "bundle.json" or file.suffix == ".js"]
+    # Files of root, which only root can link. Under loop --own-kit they are on another mount.
+    if subprocess.run(["sudo", "-n", "cp", "-l", "-t", str(output), *map(str, chunks)], stderr=subprocess.DEVNULL, check=False).returncode:
+        shutil.rmtree(output)
+        output.mkdir()
+        for file in chunks:
+            shutil.copy(file, output / file.name)
     for chunk, entries in edits.items():
         if not any(entry[2] for entry in entries):
             continue

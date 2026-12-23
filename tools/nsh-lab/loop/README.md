@@ -41,7 +41,7 @@ Edits of the client itself run from your copy: `python3 tools/nsh-lab/loop/loop 
 
 This opens a second place, `work/COPY_ownkit`, and runs the kit of your checkout from `work/COPY_ownkit/kit`. The units on BB are called `nsh-loop-COPY_ownkit*`. The installed worker sets the limits, so an edit of your kit or client cannot lift them:
 
-- Read-only there: everything under `nsh-loop`, with tips, saved copies, baselines, the installed kit and all other places; `nsh-land`, with the landing's repository, build script and cache; `nsh-proof`, with the compilers and NSH itself; `~/swarm`, with Chrome; and the compiled layers, keys, runs and declarations of `nsh-slots`.
+- Read-only there: everything under `nsh-loop`, with tips (read-only in ordinary places too), saved copies, baselines, the installed kit and all other places; `nsh-land`, with the landing's repository, build script and cache; `nsh-proof`, with the compilers and NSH itself; `~/swarm`, with Chrome; and the compiled layers, keys, runs and declarations of `nsh-slots`.
 - Writable: its own folder and checkout, its test reports, the pool of test processes, and the rest of `nsh-slots`, where builds queue. A broken kit can still hold up the last two for everybody. The rest of the account's home folder is not protected.
 - `pair` hands out no verdict file, so it can never become a landing receipt. `recapture` works only with `--check` and hands out no measurements.
 
