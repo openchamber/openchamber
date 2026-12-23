@@ -1047,7 +1047,7 @@ describe('lead', () => {
     expect(rulesFor({ brief: null }, false)).toBe(general);
   });
 
-  test('changing model approval only removes or restores the spending section on the next lead turn', async () => {
+  test('changing model approval only removes or restores its own rules on the next lead turn', async () => {
     let enabled = true;
     const instructionEntries = createEntriesStub();
     const runtime = createRuntime({
@@ -1059,12 +1059,22 @@ describe('lead', () => {
     });
     await runtime.sync('ses_a', DIRECTORY);
     const original = instructionEntries.held.get(KNOWLEDGE_ENTRY_KEYS.lead);
-    expect(original).toContain('Agree the models with the user once');
+    const autonomyRule = ' It does not count as agreeing models the user has not yet agreed.';
+    for (const rule of [
+      'before the first agent starts, a subagent included',
+      'an explicit model request counts as approval for the work it covers',
+      'No agent starts before the answer, even when the dispatch omits model',
+      'Approving the plan, answering "execute", urgency, autonomy, a default model or asking you to delegate does not approve a model.',
+      'A narrower approval, one model for one piece, does not widen to the rest.',
+      'A workflow run, its approval and automatic approval use agreed models only and approve none.',
+      autonomyRule,
+    ]) expect(original).toContain(rule);
     enabled = false;
     await runtime.sync('ses_a', DIRECTORY);
     expect(instructionEntries.held.get(KNOWLEDGE_ENTRY_KEYS.lead)).toBe(
-      original.replace(/## Models and spend[\s\S]*?(?=## Supervise the organization)/, ''),
+      original.replace(/## Models and spend[\s\S]*?(?=## Supervise the organization)/, '').replace(autonomyRule, ''),
     );
+    expect(instructionEntries.held.get(KNOWLEDGE_ENTRY_KEYS.lead)).toContain('a limit the user set on models');
     expect(instructionEntries.held.get(KNOWLEDGE_ENTRY_KEYS.leadBrief)).toContain('Ship it');
     enabled = true;
     await runtime.sync('ses_a', DIRECTORY);

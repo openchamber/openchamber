@@ -631,8 +631,10 @@ countermand that.
 ### Why leads ask about models by default
 
 When `leadModelApprovalEnabled` is false, the next context sync omits the
-whole "Models and spend" section. Users with their own delegation rules can
-then rely on those rules without a second policy. The brief stays intact.
+whole "Models and spend" section and the authority rule that autonomy agrees
+no models. Users with their own delegation rules can then rely on those rules
+without a second policy. Limits the user set on models bind in either mode.
+The brief stays intact.
 
 A lead left to pick "a strong one" and "a cheaper one" chose differently from
 one child to the next, a cheap model where the user wanted their strong one,
@@ -646,8 +648,11 @@ the design itself, go on without it, so a user with a small duty is not
 asked to choose models for work that uses none; models the user already
 named need no card. In live trials a lead that was only told to agree on
 models dispatched immediately, so the rule says no agent starts before the
-answer. Nothing here is enforced in code: a Squad checks its roles against a
-list the lead itself writes.
+answer. A plan approval such as "execute", autonomy, urgency, a default
+model, a request to delegate, a workflow approval or a dispatch with
+`model` omitted is not an answer to the card, and a subagent is an agent
+for this rule. Nothing here is enforced in code: a Squad checks its roles
+against a list the lead itself writes.
 
 ### Why authority comes first and constraints carry their scope
 
