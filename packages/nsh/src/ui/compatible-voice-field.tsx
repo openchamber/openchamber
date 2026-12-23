@@ -15,7 +15,7 @@ import { Select } from "./select";
 import { SETTINGS_SELECT_ROW_TRIGGER_CLASS, SettingsStackedField } from "./settings-section";
 
 export const VOICE_TEXT_INPUT_CLASS =
-  "w-full min-w-0 h-8 rounded-md bg-surface-elevated px-3 shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)]";
+  "w-full min-w-0 h-8 rounded-md bg-field-bg px-3 shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)]";
 
 export type CompatibleVoiceList = ReturnType<typeof useCustomServerVoices>["list"];
 
