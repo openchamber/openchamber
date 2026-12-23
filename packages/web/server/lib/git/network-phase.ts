@@ -2,6 +2,8 @@ import type { PhaseControls } from './network-execution-contracts.js';
 
 export const NETWORK_OPERATION_TIMEOUT_MS = 5 * 60 * 1000;
 
+export const transferDeadline = (deadline: number, timeoutMs: number) => Math.max(deadline, Date.now() + timeoutMs);
+
 export const operationError = <Details extends object, Status = number>(code: string, message: string, status: Status | number = 500, details: Details | Record<never, never> = {}) => Object.assign(new Error(message), details, { code, status });
 
 export const phaseError = (controls: PhaseControls | undefined, deadline: number) => {

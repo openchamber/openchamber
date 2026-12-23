@@ -3,6 +3,7 @@ import type fs from 'node:fs/promises';
 import type path from 'node:path';
 import { normalizeGitRemoteEndpoint } from './credential-resolver.js';
 import { birthtimeHoldsStill } from './directory-birthtime.js';
+import { withHydrationCleanup } from './hydration-results.js';
 import type {
   AuxiliaryAuthority, ExecutionControls, LeasedTransportContext, LocalGitOptions, PhaseControls, RunResult, TransportContext,
 } from './network-execution-contracts.js';
@@ -53,7 +54,7 @@ export async function cloneSubmoduleCheckout<Transfer extends { authority: Auxil
   let leasedContext: LeasedTransportContext | undefined = transfer.context;
   let clonedGitIdentity: string | undefined;
   let clonedGitBirthtimeHolds = false;
-  try {
+  await withHydrationCleanup(async () => {
     if (!childExists) {
       await ensureParentDirectories();
       await awaitMutation(() => fsImpl.mkdir(childDirectory), controls, deadline, async () => {
@@ -154,7 +155,8 @@ export async function cloneSubmoduleCheckout<Transfer extends { authority: Auxil
             ), controls, deadline, recordClonedGit);
             return true;
           } finally {
-            if (staging) await fsImpl.rm(staging, { recursive: true, force: true });
+            if (staging) await fsImpl.rm(staging, { recursive: true, force: true })
+              .catch((cause) => { throw phaseError(controls, deadline) ?? cause; });
           }
         })();
       }
@@ -182,7 +184,7 @@ export async function cloneSubmoduleCheckout<Transfer extends { authority: Auxil
       throw Object.assign(new Error('Submodule checkout does not match its gitlink'), { code: 'INVALID_SUBMODULE_GITLINK' });
     }
     keepChild = true;
-  } finally {
+  }, async () => {
     const cleanupFailed = await safeRevoke(leasedContext, operationId);
     if (!keepChild && childIdentity) {
       const cleanup = await quarantineAndClean(childDirectory, operationId, async (moved) => {
@@ -199,5 +201,5 @@ export async function cloneSubmoduleCheckout<Transfer extends { authority: Auxil
       if (!cleanup.removed) rethrow(operationError('UNKNOWN', 'Submodule checkout cleanup failed', 500));
     }
     if (cleanupFailed) rethrow(operationError('UNKNOWN', 'Submodule credential cleanup failed', 500));
-  }
+  });
 }
