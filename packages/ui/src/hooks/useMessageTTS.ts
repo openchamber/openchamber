@@ -21,7 +21,7 @@ const TTS_SUMMARIZE_MIN_CHARS = 600;
 
 const SUMMARIZE_SYSTEM_PROMPT = 'Summarize the assistant reply for text-to-speech listening. Reply with 2-4 sentences of plain spoken prose in the same language as the reply. No markdown, no lists, no code — mention code changes briefly in words instead.';
 
-const reportReadingFailed = (description: string) => {
+export const reportReadingFailed = (description: string) => {
     toast.error(formatMessage(useI18nStore.getState().dictionary, 'chat.messageBody.tts.readFailed'), { description });
 };
 
@@ -136,6 +136,15 @@ export function usePlayMessageTTS() {
         ownTokenRef.current = token;
         onStart?.(token);
 
+        let started = false;
+        const markStarted = () => { started = true; };
+        const fail = (error: string) => {
+            if (!isCurrentReading(token)) return;
+            finish();
+            if (!started && options?.canStart?.() === false) return;
+            reportReadingFailed(error);
+        };
+
         try {
             if (voiceProvider === 'local' && options?.fromUserGesture) unlockLocalAudio();
             let sourceText = text;
@@ -171,11 +180,9 @@ export function usePlayMessageTTS() {
                     pitch: speechPitch,
                     volume: speechVolume,
                     beforePlayback,
+                    onStart: markStarted,
                     onEnd: finish,
-                    onError: (error) => {
-                        finish();
-                        reportReadingFailed(error);
-                    },
+                    onError: fail,
                 });
             } else if (isServerProvider && isServerTTSAvailable) {
                 const voice = voiceProvider === 'openai-compatible' ? openaiCompatibleVoice : openaiVoice;
@@ -194,8 +201,9 @@ export function usePlayMessageTTS() {
                     beforePlayback,
                     endpointPath,
                     keyProvider,
+                    onStart: markStarted,
                     onEnd: finish,
-                    onError: finish,
+                    onError: fail,
                 });
             } else if (voiceProvider === 'local') {
                 await speakLocalTTS(sanitizedText, {

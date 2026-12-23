@@ -2442,6 +2442,7 @@ export const settingsDict = {
   "settings.voice.page.field.apiKeyHintUsingConfig": "Використання ключа з конфігурації",
   "settings.voice.page.field.apiKeyHintRequired": "OpenAI TTS вимагає ключа API",
   "settings.voice.page.enterpriseMode": "У режимі enterprise озвучення лишається на цьому комп’ютері: використовуй локальний голос або власний сервер, що працює тут.",
+  "settings.voice.page.openaiShutdown": "OpenAI вимикає 6 січня 2027 р. модель озвучення, на якій працює цей варіант. «Локальний» і «Браузер» не використовують цю модель, а в OpenCode і «Власний» модель обираєте ви.",
   "settings.voice.page.field.apiKeyHintProvide": "Надайте свій ключ OpenAI",
   "settings.voice.page.field.apiKeySavedPlaceholder": "Збережено на сервері",
   "settings.voice.page.field.apiKeyRemove": "Видалити збережений ключ",

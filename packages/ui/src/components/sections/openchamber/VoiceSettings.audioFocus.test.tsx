@@ -35,6 +35,8 @@ mock.module('@/lib/device', () => ({ useDeviceInfo: () => ({ isMobile: false }) 
 mock.module('@/lib/i18n', () => ({
     useI18n: () => ({ t: (key: string, params?: { model?: string }) => (params?.model ? `${key} ${params.model}` : key) }),
     isRightToLeft: () => false,
+    formatMessage: () => '',
+    useI18nStore: { getState: () => ({ dictionary: {} }) },
 }));
 mock.module('@/lib/voice/browserVoiceService', () => ({ browserVoiceService: { waitForVoices: async () => [] } }));
 mock.module('@/stores/useSmallModelStore', () => ({ useSmallModelStore: () => ({}), selectSmallModelAvailability: () => false }));

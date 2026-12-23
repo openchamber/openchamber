@@ -28,12 +28,14 @@ import { runtimeFetch } from '@/lib/runtime-fetch';
 import { useI18n } from '@/lib/i18n';
 import { useCustomServerAddress } from '@/hooks/useCustomServerAddress';
 import { localSpeechControls, useLocalTTS } from '@/hooks/useLocalTTS';
+import { reportReadingFailed } from '@/hooks/useMessageTTS';
 import { disposePreviewAudio } from './voicePreviewAudio';
 import { TranscriptionPromptField } from './TranscriptionPromptField';
 import { TranscriptCorrectionRow } from './TranscriptCorrectionRow';
 import { CompatibleVoiceField, VOICE_TEXT_INPUT_CLASS } from './CompatibleVoiceField';
 import { CompatibleKeyProviderField, SttKeyProviderField } from './KeyProviderField';
 import { VoiceApiKeyField } from './VoiceApiKeyField';
+import { OpenAIPlaybackFields } from './OpenAIPlaybackFields';
 import { LocalSttFields } from './LocalSttFields';
 import { useLocalSttModels } from '@/hooks/useLocalSttModels';
 import { OpenCodeModelField, OpenCodeVoiceField } from './OpenCodeVoiceFields';
@@ -391,7 +393,7 @@ export const VoiceSettings: React.FC = () => {
             text: t('settings.voice.page.preview.voiceLine', { voiceName: openaiVoice }),
             voice: openaiVoice,
             speed: speechRate,
-        }, setIsOpenAIPreviewPlaying);
+        }, setIsOpenAIPreviewPlaying, reportReadingFailed);
     }, [isOpenAIPreviewPlaying, playAudioPreview, openaiVoice, speechRate, t]);
 
     const previewCompatibleVoice = useCallback(() => {
@@ -409,7 +411,7 @@ export const VoiceSettings: React.FC = () => {
             baseURL: openaiCompatibleUrl,
             endpointPath: openaiCompatibleTtsEndpointPath || undefined,
             keyProvider: openaiCompatibleKeyProvider,
-        }, setIsCompatiblePreviewPlaying);
+        }, setIsCompatiblePreviewPlaying, reportReadingFailed);
     }, [isCompatiblePreviewPlaying, playAudioPreview, openaiCompatibleUrl, openaiCompatibleVoice, openaiCompatibleTtsModel, openaiCompatibleTtsEndpointPath, openaiCompatibleKeyProvider, approveAddress, speechRate, t]);
 
     const previewIcon = (playing: boolean) => (playing ? <Icon name="stop" className="w-3.5 h-3.5" /> : <Icon name="play" className="w-3.5 h-3.5" />);
@@ -771,22 +773,7 @@ export const VoiceSettings: React.FC = () => {
                         <p className={SETTINGS_HELPER_CLASS}>{t('settings.voice.page.enterpriseMode')}</p>
                     )}
 
-                    {voiceProvider === 'openai' && (
-                        <SettingsStackedField
-                            label={(
-                                <span className={cn(!isOpenAIAvailable && 'text-[var(--status-error)]')}>
-                                    {t('settings.voice.page.field.apiKey')}
-                                </span>
-                            )}
-                            description={isOpenAIAvailable && !hasOpenaiApiKey
-                                ? t('settings.voice.page.field.apiKeyHintUsingConfig')
-                                : !isOpenAIAvailable
-                                    ? t('settings.voice.page.field.apiKeyHintRequired')
-                                    : t('settings.voice.page.field.apiKeyHintProvide')}
-                        >
-                            <VoiceApiKeyField kind="openai" />
-                        </SettingsStackedField>
-                    )}
+                    {voiceProvider === 'openai' && <OpenAIPlaybackFields isAvailable={isOpenAIAvailable} hasKey={hasOpenaiApiKey} />}
 
                     {voiceProvider === 'openai-compatible' && (
                         <div className="space-y-3">

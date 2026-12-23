@@ -2432,6 +2432,7 @@ export const settingsDict = {
   "settings.voice.page.field.apiKeyHintUsingConfig": "Usando a chave da configuración",
   "settings.voice.page.field.apiKeyHintRequired": "OpenAI TTS require unha chave de API",
   "settings.voice.page.enterpriseMode": "No modo empresa, a lectura en voz alta queda nesta máquina: usa unha voz local ou un servidor personalizado que se execute aquí.",
+  "settings.voice.page.openaiShutdown": "OpenAI retira o 6 de xaneiro de 2027 o modelo de voz que usa esta opción. Local e Navegador non usan ese modelo, e con OpenCode e Personalizado ti escolles o modelo.",
   "settings.voice.page.field.apiKeyHintProvide": "Proporciona a túa chave de OpenAI",
   "settings.voice.page.field.apiKeySavedPlaceholder": "Gardada no servidor",
   "settings.voice.page.field.apiKeyRemove": "Quitar a chave gardada",

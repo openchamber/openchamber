@@ -2766,6 +2766,7 @@ export const settingsDict = {
   'settings.voice.page.toast.apiKeySaveFailed': 'Nie udało się zapisać klucza',
   'settings.voice.page.field.apiKeyHintRequired': 'OpenAI TTS wymaga klucza API',
   'settings.voice.page.enterpriseMode': 'W trybie enterprise czytanie na głos zostaje na tym komputerze: użyj lokalnego głosu albo własnego serwera działającego tutaj.',
+  'settings.voice.page.openaiShutdown': 'OpenAI wyłącza 6 stycznia 2027 model mowy używany przez tę opcję. „Lokalny” i „Przeglądarka” nie korzystają z tego modelu, a w opcjach OpenCode i „Własny” model wybierasz samodzielnie.',
   'settings.voice.page.field.apiKeyHintUsingConfig': 'Użyto klucza z konfiguracji',
   'settings.voice.page.field.auto': 'Auto',
   'settings.voice.page.field.configuredAbove': 'Skonfigurowano powyżej',
