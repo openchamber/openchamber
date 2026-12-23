@@ -22,6 +22,13 @@ describe('getUpdateCheckErrorMessage', () => {
     expect(getUpdateCheckErrorMessage(ipc('Cannot parse feed'))).toBe(t('updateDialog.error.checkFailed', { detail: 'Cannot parse feed' }));
   });
 
+  test('a registry failure on the server names its cause and is not blamed on GitHub', () => {
+    for (const detail of ['HTTP 503', 'ENOTFOUND']) {
+      expect(getUpdateCheckErrorMessage(new Error(`Unable to read the latest version from the npm registry (${detail})`)))
+        .toBe(t('updateDialog.error.checkRegistry', { detail }));
+    }
+  });
+
   test('other errors keep their text without the IPC prefix', () => {
     expect(getUpdateCheckErrorMessage(new Error("Error invoking remote method 'openchamber:invoke': Error: Desktop update only works on Local instance")))
       .toBe('Desktop update only works on Local instance');

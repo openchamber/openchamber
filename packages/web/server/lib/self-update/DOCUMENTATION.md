@@ -57,7 +57,11 @@ proof of a restart and does not count.
       `latest` dist-tag even though it is older, which is the way back. Both
       read npm, since the website API serves only the release; it still gets
       the check-in. The install route and `openchamber update` read the same
-      channel through `checkForUpdates`. The desktop app keeps its own
+      channel through `checkForUpdates`. A registry that cannot be read makes
+      the check fail with the cause in `error`, also when the website API
+      offers a release, since npm must confirm it before an install. The
+      cause is the HTTP status, the network error code or the error's name,
+      never its message: Node's fetch quotes an invalid `Authorization` value. The desktop app keeps its own
       `desktopUpdateChannel`. The Android app ships only as Canary until it
       has a store release: every Android build, an APK from an earlier release
       included, is offered the newest APK of the `canary` GitHub pre-release, downloaded from the R2 mirror (`downloads.openchamber.dev/desktop/canary/`) once canary.yml put it there. Other app types stay on releases.

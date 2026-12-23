@@ -4,6 +4,7 @@ import { Icon } from '@/components/icon/Icon';
 import { UpdateDialog } from '@/components/ui/UpdateDialog';
 import type { UpdateInfo } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
+import { getUpdateCheckErrorMessage } from '@/lib/updateCheckError';
 import { checkConnectedServerForUpdates } from '@/stores/useUpdateStore';
 
 type UpdateOffer =
@@ -24,7 +25,7 @@ export function OutdatedServerNotice({ version }: { version: string }) {
         ? { kind: 'available', info }
         : { kind: 'manual', info, error: null });
     } catch (error) {
-      setOffer({ kind: 'manual', info: null, error: error instanceof Error ? error.message : null });
+      setOffer({ kind: 'manual', info: null, error: error instanceof Error ? getUpdateCheckErrorMessage(error) : null });
     }
   };
 

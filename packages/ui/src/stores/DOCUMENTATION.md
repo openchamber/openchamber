@@ -329,6 +329,19 @@ locked until its promise settles. Completion can mark only the version that
 download started for as ready. Electron owns the installer record and its
 process-wide download lock.
 
+In the web runtime a failed server check sets `error`: the server's `error`,
+also in a 200 answer, the HTTP status, or a message that the answer held no
+valid result. Only the newest web check publishes; an older one that answers
+later resolves with the newest, because callers read the store afterwards. A
+failure also drops the last offer, because
+the server's install reads the saved channel again and a channel switch whose
+check failed would install a release the dialog does not show.
+`checkConnectedServerForUpdates` throws on the same failures, and the UI passes
+them through `getUpdateCheckErrorMessage`. About and the desktop instance menu
+then show the failure instead of Up to date.
+The desktop, VS Code and mobile store checks take only the poll interval or an
+app offer from that answer and still read a failure as no result.
+
 ### Why update checks keep the download lock
 
 A check can offer B while A is still downloading. Keeping the lock until A
