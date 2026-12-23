@@ -4,6 +4,7 @@ import { observeTerminalViewport } from './hiddenBitmap';
 import { CapturedTerminalKeys, isTerminalAltGraphText } from './keyboardOwnership';
 import { sendTerminalKeyTap } from './keyTap';
 import { sendMouseReports } from './mouseReports';
+import { isMacPlatform, isTerminalPasteShortcut } from '../terminalInput';
 import {
   GhosttyTerminalCore,
   type GhosttyScrollbar,
@@ -26,7 +27,6 @@ const MAX_TERMINAL_FONT_SIZE = 32;
 const SELECTION_MULTI_CLICK_INTERVAL_MS = 500;
 const TOUCH_MOUSE_COMPAT_WINDOW_MS = 1000;
 
-const isMacPlatform = (platform: string): boolean => /mac|iphone|ipad|ipod/i.test(platform);
 const TERMINAL_GLYPH_FALLBACKS =
   '"Symbols Nerd Font Mono", "Symbols Nerd Font", "JetBrainsMono Nerd Font", ' +
   '"JetBrainsMono NF", "FiraCode Nerd Font", "Hack Nerd Font", "MesloLGS NF", ' +
@@ -313,18 +313,6 @@ function applyTerminalCopyEvent(
   }
   clipboardData.setData('text/plain', selection);
   return { preventDefault: true, claimWriteFallback: true };
-}
-
-export function isTerminalPasteShortcut(
-  event: Pick<KeyboardEvent, 'ctrlKey' | 'key' | 'metaKey' | 'shiftKey'>,
-  platform = navigator.platform,
-) {
-  const key = event.key.toLowerCase();
-  if (key === 'insert' && !isMacPlatform(platform)) {
-    return event.shiftKey && !event.ctrlKey && !event.metaKey;
-  }
-  if (key !== 'v') return false;
-  return isMacPlatform(platform) ? event.metaKey : event.ctrlKey && event.shiftKey;
 }
 
 export function isTerminalMacAppShortcut(

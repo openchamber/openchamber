@@ -23,6 +23,20 @@ export const terminalControlCharacter = (value: string): string | null => {
 
 export const applyTerminalModifier = (value: string, modifier: TerminalModifier): string => {
   if (!value) return value;
-  if (modifier === 'ctrl') return terminalControlCharacter(value) ?? value;
+  if (modifier === 'ctrl') return value.length === 1 ? (terminalControlCharacter(value) ?? value) : value;
   return value.length === 1 && value !== '\u001b' ? `\u001b${value}` : value;
 };
+
+export const isMacPlatform = (platform: string): boolean => /mac|iphone|ipad|ipod/i.test(platform);
+
+export function isTerminalPasteShortcut(
+  event: Pick<KeyboardEvent, 'ctrlKey' | 'key' | 'metaKey' | 'shiftKey'>,
+  platform = navigator.platform,
+) {
+  const key = event.key.toLowerCase();
+  if (key === 'insert' && !isMacPlatform(platform)) {
+    return event.shiftKey && !event.ctrlKey && !event.metaKey;
+  }
+  if (key !== 'v') return false;
+  return isMacPlatform(platform) ? event.metaKey : event.ctrlKey && event.shiftKey;
+}
