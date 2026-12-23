@@ -26,7 +26,7 @@ import { GuestIcon } from "./guest-rail-icon";
 import MessageBody from "./message-body";
 import { MessageSelectionMark } from "./message-selection-mark";
 import { SteerWaitOutline } from "./steer-wait-outline";
-import { toast } from "./toast";
+import { plainToast as toast } from "./toast";
 import ToolOutputDialog from "./tool-output-dialog";
 
 type Entry = ComponentProps<typeof ReactChatMessage>["message"];
@@ -212,9 +212,9 @@ export function ChatMessage(props: ChatMessageProps) {
     const earlier = isUser ? undefined : group?.earlierAssistantText;
     const mention = isUser ? parts.find((part) => part.type === "agent") : undefined;
     const agentMention = props.agentMention ?? (mention?.type === "agent" && mention.name ? { name: mention.name, token: `@${mention.name}` } : undefined);
-    const agent = assistant?.agent.trim() || (props.isInActiveTurn ? props.currentContextAgent || props.savedSessionAgent : undefined);
-    const provider = assistant?.providerID.trim() || props.fallbackModel?.providerId || null;
-    const model = assistant?.modelID.trim() || props.fallbackModel?.modelId || null;
+    const agent = assistant?.agent?.trim() || (props.isInActiveTurn ? props.currentContextAgent || props.savedSessionAgent : undefined);
+    const provider = assistant?.providerID?.trim() || props.fallbackModel?.providerId || null;
+    const model = assistant?.modelID?.trim() || props.fallbackModel?.modelId || null;
     const footerModel = turnFooterModel(providers(), provider, model, assistant?.variant?.trim() || group?.assistantVariant);
     if (agent) stickyAgent = agent;
     if (provider) stickyProvider = provider;

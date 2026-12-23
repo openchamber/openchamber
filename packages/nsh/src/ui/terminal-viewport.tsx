@@ -14,7 +14,7 @@ import type { TerminalChunk } from "@/stores/useTerminalStore";
 import { t } from "../lib/i18n";
 import { terminalTrace, terminalTraceBytes, traceTerminalWrite, traceInputAllowed } from "../testbuild/terminal-trace";
 import { ContextMenu, ContextMenuItem } from "./context-menu";
-import { toast } from "./toast";
+import { plainToast as toast } from "./toast";
 
 type TerminalSize = { cols: number; rows: number };
 type TerminalFont = { family: string; size: number };

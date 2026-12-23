@@ -14,7 +14,7 @@ import { useUIStore } from "@/stores/useUIStore";
 import { t } from "../../lib/i18n";
 import { translateUi } from "../../lib/i18n/ui-translate";
 import { captureRuntimeInstance, getRuntimeKey } from "../../state/runtime-switch";
-import { toast } from "../../ui/toast";
+import { plainToast, toast } from "../../ui/toast";
 import { splitModel } from "../btw/btw-actions";
 import type { ComposerPicks } from "./composer-choices";
 
@@ -62,8 +62,8 @@ async function undo(options: SessionCommandOptions) {
   }, { order: "desc", isCurrent: captureRuntimeInstance() }, directory);
   if (!target || !options.isCurrent()) return;
   const { filesUnchanged, text } = await revertToPrompt(sessionId, target.id, directory, true, options.working, options.isCurrent);
-  if (filesUnchanged) toast.warning(t("chat.revert.toast.filesUnchanged"));
-  else toast.success(t("chat.revert.toast.undo", { preview: text ? text.slice(0, 50) + (text.length > 50 ? "..." : "") : "[No text]" }));
+  if (filesUnchanged) plainToast.warning(t("chat.revert.toast.filesUnchanged"));
+  else plainToast.success(t("chat.revert.toast.undo", { preview: text ? text.slice(0, 50) + (text.length > 50 ? "..." : "") : "[No text]" }));
 }
 
 async function redo(options: SessionCommandOptions) {
@@ -74,7 +74,7 @@ async function redo(options: SessionCommandOptions) {
   const next = prompts[1];
   if (!next || !options.isCurrent()) return;
   await revertToPrompt(sessionId, next.id, directory, true, options.working, options.isCurrent, boundary);
-  toast.success(t("chat.revert.toast.redo"));
+  plainToast.success(t("chat.revert.toast.redo"));
 }
 
 async function fork(argument: string, options: SessionCommandOptions) {
@@ -119,7 +119,7 @@ export async function runSessionCommand(command: ParsedSlashCommand, options: Se
     } else if (command.name === "compact") {
       toast.error(submitFailure(error, t("chat.chatInput.toast.compactFailed")));
     } else {
-      toast.error(t("chat.revert.toast.failed"));
+      plainToast.error(t("chat.revert.toast.failed"));
     }
     return false;
   }

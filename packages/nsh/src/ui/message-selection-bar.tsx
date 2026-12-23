@@ -6,7 +6,7 @@ import { Button } from "./button";
 import { cx } from "./class-names";
 import { DictationStatusControls } from "./dictation-status-controls";
 import { Icon } from "./icon";
-import { toast } from "./toast";
+import { plainToast as toast } from "./toast";
 import { Tooltip } from "./tooltip";
 
 export type MessageSelectionExportKind = "image" | "markdown";

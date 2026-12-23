@@ -9,7 +9,7 @@ import { hasUnsupportedThemeLook } from "../state/theme-look";
 import { Button } from "./button";
 import { useConfirmDialog } from "./confirm-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./dialog/dialog";
-import { toast } from "./toast";
+import { plainToast as toast } from "./toast";
 
 type PackageInput = ThemePackageSource["package"];
 type PendingLink = { url: string };

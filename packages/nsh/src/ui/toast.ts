@@ -179,3 +179,17 @@ export const toast = Object.assign((title: string, options?: ToastOptions) => sh
   message: (title: string, options?: ToastOptions) => show("default", title, options),
   dismiss: dismissToast,
 });
+
+export type PlainToastOptions = ToastOptions & { timed?: boolean };
+
+const plain = (kind: ToastKind) => (title: string, options?: PlainToastOptions) => show(kind, title, options, options?.timed);
+
+export const plainToast = Object.assign(plain("default"), {
+  success: plain("success"),
+  info: plain("info"),
+  error: plain("error"),
+  warning: plain("warning"),
+  loading: plain("loading"),
+  message: plain("default"),
+  dismiss: dismissToast,
+});

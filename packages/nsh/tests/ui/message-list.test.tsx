@@ -48,7 +48,11 @@ describe("MessageList", () => {
   test("a retry notice for this session becomes an assistant row after the last prompt", async () => {
     const app = await open("message-list-retry");
     expect(app.count("id:message-list-retry-message-synthetic_retry_notice_message-list-session")).toBe(1);
-    expect(app.texts().some((text) => text.includes(messageListRetryText))).toBe(true);
+    // The notice's record names no agent, provider or model: under the prompt and its time stands the reason alone.
+    const texts = app.texts();
+    const after = texts.slice(texts.indexOf("Add the migration steps.") + 2);
+    expect(after).toHaveLength(1);
+    expect(after[0]).toContain(messageListRetryText);
   });
 
   test("the list registers itself and reports its data once mounted", async () => {

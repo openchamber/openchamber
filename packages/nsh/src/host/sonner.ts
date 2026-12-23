@@ -1,5 +1,7 @@
-import { dismissToast, toast as nativeToast, toasterOf } from "../ui/toast";
-import type { ToastButton, ToastOptions } from "../ui/toast";
+import { dismissToast, plainToast as nativeToast, toasterOf } from "../ui/toast";
+import type { PlainToastOptions, ToastButton } from "../ui/toast";
+
+const APP_TOAST_TIMED_CLASS = "oc-toast-timed";
 
 type ToastElement = { readonly props?: { readonly children?: ToastNode } };
 type ToastNode = string | number | boolean | null | undefined | ToastElement | ToastNode[];
@@ -46,7 +48,7 @@ function button(value: ToastAction | ToastNode): ToastButton | undefined {
   return { label: textOf(label), onClick: () => onClick?.({ preventDefault() {}, stopPropagation() {} }) };
 }
 
-function options(data: ExternalToast | undefined): ToastOptions {
+function options(data: ExternalToast | undefined): PlainToastOptions {
   if (!data) return {};
   const description = data.description instanceof Function ? data.description() : data.description;
   const id = data.id === undefined ? undefined : String(data.id);
@@ -58,6 +60,7 @@ function options(data: ExternalToast | undefined): ToastOptions {
     cancel: button(data.cancel),
     duration: data.duration,
     toasterId: data.toasterId,
+    timed: data.className?.split(" ").includes(APP_TOAST_TIMED_CLASS),
     onDismiss: data.onDismiss || data.onAutoClose
       ? () => {
           const toastId = { id: id ?? "" };
@@ -69,7 +72,7 @@ function options(data: ExternalToast | undefined): ToastOptions {
 }
 
 type Show = (message: ToastNode, data?: ExternalToast) => string;
-const kind = (show: (title: string, options?: ToastOptions) => string): Show => (message, data) => show(textOf(message), options(data));
+const kind = (show: (title: string, options?: PlainToastOptions) => string): Show => (message, data) => show(textOf(message), options(data));
 
 type PromiseData<T> = ExternalToast & {
   loading?: ToastNode;

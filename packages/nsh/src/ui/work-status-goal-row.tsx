@@ -4,7 +4,7 @@ import type { SessionGoalPayload, SessionGoalStatus } from "@/lib/sessionGoalMet
 
 import { Icon } from "./icon";
 import { SessionGoalDialog, type SessionGoalDialogProps } from "./session-goal-dialog";
-import { toast } from "./toast";
+import { plainToast as toast } from "./toast";
 import { WorkStatusRow, WorkStatusRowAction } from "./work-status-primitives";
 import { t } from "../lib/i18n";
 

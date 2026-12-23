@@ -10,7 +10,7 @@ import { cx } from "./class-names";
 import { McpIcon } from "./mcp-icon";
 import { McpOAuthSignIn } from "./mcp-o-auth-sign-in";
 import { Switch } from "./switch";
-import { toast } from "./toast";
+import { plainToast as toast } from "./toast";
 import { WorkStatusCollapsibleSection, WorkStatusRow, WorkStatusRowAction } from "./work-status-primitives";
 
 const FRESHNESS_MS = 60_000;

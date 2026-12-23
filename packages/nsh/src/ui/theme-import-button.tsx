@@ -10,7 +10,7 @@ import { cx } from "./class-names";
 import { Icon } from "./icon";
 import { settingsAnchor } from "./settings-anchors";
 import { ThemeCatalogDialog, type ThemeCatalogDialogProps } from "./theme-catalog-dialog";
-import { toast } from "./toast";
+import { plainToast as toast } from "./toast";
 
 export type ThemeFile = { name: string; size: number; text: () => Promise<string> };
 

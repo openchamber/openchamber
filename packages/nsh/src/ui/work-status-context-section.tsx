@@ -14,7 +14,7 @@ import { trackerPresentation } from "@/lib/trackers/presentation";
 import { t, translate } from "../lib/i18n";
 import { cx } from "./class-names";
 import { icons } from "./icons";
-import { toast } from "./toast";
+import { plainToast as toast } from "./toast";
 import { TooltipContent } from "./tooltip";
 import { WorkStatusCollapsibleSection, WorkStatusRow, WorkStatusValue } from "./work-status-primitives";
 

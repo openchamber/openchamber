@@ -22,6 +22,11 @@ export function SonnerFixture() {
     );
   }
   const duration = Number(host.params.duration);
+  if (host.params.longTitle) {
+    const title = String(host.params.longTitle);
+    toast.info(title, { id: "long", toasterId: "bottom-right", duration: TOAST_DURATION_MS });
+    toast.info(title, { id: "long-action", toasterId: "bottom-left", duration: TOAST_DURATION_MS, action: { label: "Reveal", onClick: probe("reveal-long") } });
+  }
   for (const state of toastStates) {
     const options = {
       id: host.params.sharedId === true ? "same-id" : state.id,
@@ -41,6 +46,7 @@ export function SonnerFixture() {
         <Toaster
           id={position}
           position={position}
+          rtl={host.params.rtl === true}
           testIDs={host.params.sharedId === true ? { "same-id": toastStates.find((state) => state.position === position)!.id } : undefined}
         />
       ))}

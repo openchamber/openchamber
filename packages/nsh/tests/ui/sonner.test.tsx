@@ -35,6 +35,24 @@ describe("Toaster", () => {
     expect(probeCount(app, "reveal-replacement")).toBe(1);
   });
 
+  for (const [where, width, rtl] of [["in a wide window", 1280, false], ["in the narrowest mini chat", 360, false], ["right to left", 1280, true]] as const) {
+    test(`a title of several lines stays beside its icon, with or without a button, ${where}`, async () => {
+      const app = await open("../../harness/Harness.tsx", {
+        platform: "macos", width, height: 800, clock: {},
+        host: { params: { unit: "sonner", rtl, longTitle: "This rewind affects subagents. OpenCode cannot safely rewind several conversations together." } },
+      });
+      for (const id of ["long", "long-action"]) {
+        const icon = app.layout(`id:${id}-icon`);
+        const title = app.layout(`id:${id}-title`);
+        if (!icon || !title) throw new Error(`${id} is not laid out`);
+        expect(title.height).toBeGreaterThan(40);
+        if (rtl) expect(title.x + title.width).toBeLessThanOrEqual(icon.x);
+        else expect(title.x).toBeGreaterThanOrEqual(icon.x + icon.width);
+        expect(title.y).toBeLessThan(icon.y + icon.height);
+      }
+    });
+  }
+
   test("each toast shows its title and description; a loading toast has a spinner and no close button", async () => {
     const app = await openUnit("sonner");
     for (const text of ["Session saved", "3 files changed", "An update is ready", "Couldn't reach the server", "Saving images", "Message archived"]) {

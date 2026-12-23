@@ -2,6 +2,8 @@ import "../../src/host/install";
 
 import { expect, test } from "nsh/test";
 
+import { toast as appToast } from "@/components/ui";
+
 import { toast } from "../../src/host/sonner";
 import { toasterOf } from "../../src/ui/toast";
 
@@ -45,12 +47,24 @@ test("toast.promise shows loading, then the success text under the same id", asy
   toast.dismiss(id);
 });
 
-test("an error toast carries the native Copy action, and the Toaster component draws nothing", async () => {
+test("an error toast has only the buttons it was given, as sonner draws it, and the Toaster component draws nothing", async () => {
   const id = toast.error("Push failed", { id: "sonner-shim.error" });
-  expect(contents()[id].action?.label).toBe("Copy");
+  expect(contents()[id].action).toBeUndefined();
+  expect(contents()[id].timed).toBe(false);
   const { Toaster } = await import("../../src/host/sonner");
   expect(Toaster()).toBe(null);
   toast.dismiss(id);
+});
+
+test("a toast from React's shared modules keeps its countdown ring, and an error its Copy", () => {
+  const error = String(appToast.error("Push failed", { id: "sonner-shim.app-error" }));
+  expect(contents()[error]).toMatchObject({ timed: true, action: { label: "Copy" } });
+  const saved = String(appToast.success("Saved", { id: "sonner-shim.app-saved" }));
+  expect(contents()[saved].timed).toBe(true);
+  expect(contents()[saved].action).toBeUndefined();
+  const held = String(appToast.info("Waiting", { id: "sonner-shim.app-held", duration: Infinity }));
+  expect(contents()[held].timed).toBe(false);
+  for (const id of [error, saved, held]) toast.dismiss(id);
 });
 
 test("getToasts lists the toasts on the native toaster by id, so packages/ui can dismiss a settled one", () => {

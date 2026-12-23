@@ -6,7 +6,7 @@ import type { LayoutDirection } from "../lib/i18n";
 import { FOCUS_FILL } from "./focus";
 import { Icon } from "./icon";
 import type { IconName } from "./icon";
-import { toast } from "./toast";
+import { plainToast as toast } from "./toast";
 
 export const ROW_ACTION_SLOT_WIDTH = 48;
 export const ROW_ACTIONS_WIDTH = 4 * ROW_ACTION_SLOT_WIDTH;

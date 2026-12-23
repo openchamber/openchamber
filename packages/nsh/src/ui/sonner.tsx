@@ -108,6 +108,13 @@ function ToastItem(props: {
   const content = () => props.content;
   const banner = () => props.layout === "banner";
   const buttons = () => Boolean(content().action || content().cancel);
+  const hasIcon = () => Boolean(content().icon) || content().kind !== "default";
+  const textWidth = () => {
+    if (banner()) return "flex-1";
+    const iconPlace = hasIcon() ? "ps-[30px]" : "";
+    if (hasIcon() && !buttons()) return `flex-1 ${iconPlace}`;
+    return `max-w-full ${content().cancel ? "w-full" : "shrink"} ${iconPlace}`;
+  };
   const close = () => {
     dismissToast(props.entry.id, props.toasterId);
   };
@@ -119,11 +126,11 @@ function ToastItem(props: {
     return <Image src={ICONS[kind].src} class={`size-5 tint-current ${ICONS[kind].class}`} />;
   };
   const icon = (): JSX.Element => {
-    if (!content().icon && content().kind === "default") return null;
+    if (!hasIcon()) return null;
     return (
       <View
         testID={id ? `${id}-icon` : undefined}
-        class={`relative me-0.5 w-5 shrink-0 items-center justify-center text-muted-foreground ${banner() ? "h-9" : "h-6"}`}
+        class={`w-5 shrink-0 items-center justify-center text-muted-foreground ${banner() ? "relative me-0.5 h-9" : "absolute start-3.5 top-3 h-6"}`}
       >
         {iconGlyph()}
       </View>
@@ -147,7 +154,7 @@ function ToastItem(props: {
       <Edge radius={12} class="border-[1px] border-black/4 dark:border-white/8" />
       <View class="pointer-events-none absolute -inset-px rounded-[13px] border border-black/10 dark:border-black/36" />
       {icon()}
-      <View class={`min-w-0 flex-col ${banner() ? "flex-1" : buttons() && content().cancel ? "w-full" : "shrink"}`}>
+      <View class={`min-w-0 flex-col ${textWidth()}`}>
         <View testID={id ? `${id}-title` : undefined} class={banner() ? "py-2" : "py-0.5"}>
           <Text class="self-start text-[13.5px] leading-[20px] font-medium text-foreground">{content().title}</Text>
         </View>

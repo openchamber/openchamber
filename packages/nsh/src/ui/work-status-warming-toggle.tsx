@@ -4,7 +4,7 @@ import { t } from "../lib/i18n";
 import { NumberFormat } from "../lib/i18n/intl";
 import { clockStep } from "./clock";
 import { Icon } from "./icon";
-import { toast } from "./toast";
+import { plainToast as toast } from "./toast";
 import { TooltipContent } from "./tooltip";
 
 export type WorkStatusWarmingToggleProps = {

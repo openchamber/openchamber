@@ -9,7 +9,7 @@ import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { t } from "../lib/i18n";
 import { select } from "../state/bind";
 import { Icon } from "./icon";
-import { toast } from "./toast";
+import { plainToast as toast } from "./toast";
 import { Tooltip } from "./tooltip";
 import { WorkStatusRow, WorkStatusSection } from "./work-status-primitives";
 

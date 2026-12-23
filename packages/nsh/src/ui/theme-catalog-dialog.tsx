@@ -17,7 +17,7 @@ import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel"
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { SettingsInfoHint } from "./settings-info-hint";
 import { ThemeSchematic } from "./theme-schematic";
-import { toast } from "./toast";
+import { plainToast as toast } from "./toast";
 
 export type ThemeVariants = Awaited<ReturnType<typeof readThemePackage>>;
 type Variant = ThemeVariants[number];

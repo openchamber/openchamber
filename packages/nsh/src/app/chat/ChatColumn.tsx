@@ -70,7 +70,7 @@ import { resolveSessionPlaceholder } from "../../ui/session-placeholder";
 import { SaveProjectPlanDialog } from "../../ui/save-project-plan-dialog";
 import { SnippetQuickCreateDialog } from "../../ui/snippet-quick-create-dialog";
 import { TimelineDialog } from "../../ui/timeline-dialog";
-import { toast } from "../../ui/toast";
+import { plainToast, toast } from "../../ui/toast";
 import { openParallelComposer } from "../composer/parallel-run";
 import { answerRunActions } from "../multirun/real-modules";
 import { answerForkProject, resolveParentSession, resolvePromptSession } from "./chat-data";
@@ -508,10 +508,10 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     reverting.set(true);
     try {
       const result = await revert(scope.sessionId, messageId, scope.directory, files, working(), scope.isCurrent);
-      if (scope.isCurrent() && result.filesUnchanged) toast.warning(t("chat.revert.toast.filesUnchanged"));
+      if (scope.isCurrent() && result.filesUnchanged) plainToast.warning(t("chat.revert.toast.filesUnchanged"));
       return true;
     } catch (error) {
-      if (scope.isCurrent()) toast.error(t(error instanceof ConversationRevertRefused ? REVERT_REFUSALS[error.reason] : "chat.revert.toast.failed"));
+      if (scope.isCurrent()) plainToast.error(t(error instanceof ConversationRevertRefused ? REVERT_REFUSALS[error.reason] : "chat.revert.toast.failed"));
       return false;
     } finally {
       reverting.set(false);
@@ -650,7 +650,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
         await scope.actions.setPin(scope.sessionId, scope.directory,
           { id: messageId, createdAt: created, role: kind === "user" ? "user" : "assistant" }, !pinned());
       } catch {
-        if (scope.isCurrent()) toast.error(t("chat.messageBody.actions.contextPinFailed"));
+        if (scope.isCurrent()) plainToast.error(t("chat.messageBody.actions.contextPinFailed"));
       }
     };
     const onFork = async () => {
@@ -661,7 +661,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
         const fork = await scope.actions.fork(scope.sessionId, row().messageId, scope.directory, !prompt, scope.isCurrent);
         if (fork && scope.isCurrent()) props.openSession(fork.id, fork.directory || scope.directory);
       } catch {
-        if (scope.isCurrent()) toast.error(t("chat.chatInput.toast.forkFailed"));
+        if (scope.isCurrent()) plainToast.error(t("chat.chatInput.toast.forkFailed"));
       } finally {
         forkPending = false;
       }
@@ -683,7 +683,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
           const result = await Clipboard.writeText(text);
           if (!scope.isCurrent()) return false;
           if (result === "failed") throw new Error("Clipboard write failed");
-          if (!inline) toast.success(t("chat.messageBody.toast.copied"));
+          if (!inline) (prompt ? plainToast : toast).success(t("chat.messageBody.toast.copied"));
           return true;
         } catch {
           if (scope.isCurrent()) toast.error(t("chat.messageSelection.toast.copyFailed"));

@@ -23,7 +23,7 @@ import { SettingsCardSearch } from "./settings-cards";
 import { SETTINGS_RAISED_CLASS, SettingsChipGroup, SettingsSection } from "./settings-section";
 import { ThemeImportButton, type ThemeFile, type ThemeImportResult } from "./theme-import-button";
 import { ThemeSchematic, type ThemeSchematicLayout } from "./theme-schematic";
-import { toast } from "./toast";
+import { plainToast as toast } from "./toast";
 import { useThemePackageInstaller } from "./use-theme-package-installer";
 
 declare module "nsh/types" {
