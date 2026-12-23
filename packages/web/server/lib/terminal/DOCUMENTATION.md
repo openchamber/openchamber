@@ -147,8 +147,10 @@ A 512 KiB history is a 450 to 620 KiB JSON frame and gzips to 45 to 155 KiB in a
 The Linux prebuild in node-pty 1.2.0-beta.19 targets glibc. On Alpine with
 gcompat, importing it can succeed and spawning a shell can crash the server.
 Before importing node-pty on musl, load a local Release or Debug binding in
-the same order as node-pty. A file check alone would let a broken build fall
-through to the prebuild. A failed check returns a terminal creation error.
+the same order as node-pty. Resolve the package first: a bare subpath can
+find a working binding in an ancestor's copy while the nearer package still
+uses its prebuild. A file check alone would let a broken build fall through
+to the prebuild. A failed check returns a terminal creation error.
 
 ### Why older Bun uses node-pty
 
