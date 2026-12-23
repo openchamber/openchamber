@@ -85,7 +85,11 @@ sidebar's one repository-thread path (`getLinkedSidebarChanges`,
   with nothing left to say keeps its old text, invisible also to screen readers,
   so its height stays. A row that now has a question but had no second line
   gets its text when the area closes. A row that left the list stays as drawn,
-  its actions invisible (not removed, so nothing resizes). New rows go last. The session that holds the area keeps a
+  its actions invisible (not removed, so nothing resizes). Once another section
+  draws a row for its session (Running, Looks done, or an open In work group),
+  or the session is marked done, it keeps only its place, empty; behind a closed
+  group it stays as drawn. New
+  rows go last. The session that holds the area keeps a
   live row also once nothing of it waits, and that row draws the area's form.
   The held rows are React state, so an abandoned render leaves nothing behind,
   and a page that is not ready holds nothing.
@@ -97,7 +101,12 @@ sidebar's one repository-thread path (`getLinkedSidebarChanges`,
   clean-up row the project name does not give way: it is whole up to 5rem, and
   the reason is cut first.
 - The count at the top is the rows listed under Needs you, rows held for an open
-  area included.
+  area included; a row left empty is not counted. The row holding the area is
+  never left empty, so a session that starts running after its form was answered
+  elsewhere is in Needs you and in Running until the area closes.
+- A section header keeps one height with or without its button, so "Mark all
+  done" coming or going does not move an open area. A touch-sized button reaches
+  past the header.
 - While the page shows, the chat's permission shortcuts do nothing. The page
   marks its root with `data-overview-page`, because the phone and iPad shell
   shows it without setting `isOverviewOpen`.
@@ -133,8 +142,8 @@ sidebar's one repository-thread path (`getLinkedSidebarChanges`,
   place of Open, since both leave the label no room and a tap on the row opens
   the session. While the session holds the open answer area its row stays the
   question's, and neither Mark done nor Mark all done covers it until the area
-  is closed. Marked done while another row's area is open, it stays in place as
-  drawn with its actions invisible, like any row that left the list.
+  is closed. Marked done while another row's area is open, it keeps only its
+  place, empty.
 - Done signals rank: a merged PR (branch or linked) while no PR of the session
   is open or of unknown state, then every linked issue closed (none open or
   unknown: "issue closed" when any was completed, "issue dropped" when every
