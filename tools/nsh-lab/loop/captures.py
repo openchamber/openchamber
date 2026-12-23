@@ -5,6 +5,7 @@ import json
 import lzma
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -205,6 +206,8 @@ def forget():
         with lzma.open(ARCHIVE, "rt", encoding="utf-8") as archive:
             for line in archive:
                 sample = json.loads(line)
+                if not re.fullmatch(r"[a-z0-9-]+", sample["unit"]):
+                    raise ValueError(f"no name of a unit: {sample['unit']}")
                 path = layout(sample["unit"], sample["scheme"])
                 if path.is_file() and not path.is_symlink() and path.read_bytes() == line.encode():
                     path.unlink()

@@ -57,7 +57,7 @@ Write `$home/config.json`: `ssh` (the command with its options, as a list), `hos
 - `LAB_STORES`: the lab's `integration` folder, for `--delta`
 - `CHROME_BINARY`: a Chrome wrapper that passes `--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2`. Without it headless Chrome reports no mouse and NSH draws its larger touch sizes.
 
-The worker keeps the last five builds and published generations, and three days of logs. Each run first clears its own browser profiles and test bundles. It drops its native debug cache when that passes 24 GiB, its whole Cargo cache when under 18 GiB is free and the cache holds at least 5 GiB (the next build takes about seven minutes), and under 15 GiB it refuses to build.
+The worker keeps the last five builds and published generations, and three days of logs. Each run first clears its own browser profiles and test bundles. It drops its native debug cache when that passes 16 GiB (the next native check takes about two minutes longer), its whole Cargo cache when under 18 GiB is free and the cache holds at least 5 GiB (the next build takes about seven minutes), and under 15 GiB it refuses to build.
 
 ### Disk
 

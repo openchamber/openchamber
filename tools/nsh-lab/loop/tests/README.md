@@ -48,6 +48,16 @@ A tip that was skipped never gets a record, and a copy can stay on it. `loop tes
 
 The command ends with 4 and asks for `loop update` when there is no earlier record, and without files also when something landed that every test depends on, such as `bun.lock`, the engine patches, the shared fixtures or the translations: the whole suite would run without a verdict. Named files still run then.
 
+## A test in an archived place
+
+An archive has its edits. It usually lacks the unpacked layouts, which the runner restores, and Cargo's output, which stays only if a shell ran in the place. The shared folders lie elsewhere seen from there, so name the bundler and the pool of test processes that all copies share, and let the run build the test host first:
+
+```sh
+~/.openchamber-nsh/loop inspect ID 'NSH_TEST_NATIVE=1 NSH_TEST_BUNDLER=$LOOP_WORK/../../../tools/test_bundle NSH_TEST_POOL=$LOOP_WORK/../../../test-pool NSH_TEST_REPORTS=$LOOP_WORK/reports python3 -B tools/nsh-lab/loop/tests/run.py FILE'
+```
+
+Without `NSH_TEST_NATIVE=1` a place with a Rust edit would run on the tip's test host. The run compares with nothing, so every failure counts.
+
 ## Worker setup
 
 Use the same NSH 0.9.0 workspace, Rust toolchain, cached crates and build slice as the live bundler. On BB, with Cargo on PATH:

@@ -287,9 +287,9 @@ verify() {
   if (($(free_gib) < 55)) && [[ -s $L/disk_sweep.args ]]; then
     python3 "$L/disk_sweep.py" "@$L/disk_sweep.args" || true
   fi
-  # A small cache frees nothing worth the minutes it takes to compile it again.
-  if (($(size_gib "$CARGO_TARGET_DIR/debug" "$CARGO_BUILD_BUILD_DIR/debug") >= 24)); then
-    echo "Dropping this worker's native debug cache: over 24 GiB"
+  # Full after one compile it holds 8 GiB, and every new engine patch adds to that. Compiling it again takes two minutes.
+  if (($(size_gib "$CARGO_TARGET_DIR/debug" "$CARGO_BUILD_BUILD_DIR/debug") >= 16)); then
+    echo "Dropping this worker's native debug cache: over 16 GiB"
     rm -rf "$CARGO_TARGET_DIR/debug" "$CARGO_BUILD_BUILD_DIR/debug"
   fi
   if (($(free_gib) < 18 && $(size_gib "$CARGO_TARGET_DIR" "$CARGO_BUILD_BUILD_DIR") >= 5)); then

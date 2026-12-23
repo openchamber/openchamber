@@ -10,6 +10,7 @@ import filecmp
 import hashlib
 from importlib.machinery import SourceFileLoader
 import json
+import lzma
 import os
 from pathlib import Path
 import re
@@ -37,6 +38,8 @@ IDLE = 2 * 3600
 SAVED_AGE = 24 * 3600
 SAVED_SYNCED_AGE = 3 * 3600
 OWN_KIT = "_ownkit"
+# In the root of a place, beside whatever agents write to $LOOP_WORK.
+ASIDE = ".cargo-aside-"
 OWN_KIT_IDLE = 3 * 3600
 OWN_KIT_VERBS = ("start", "show", "bundle", "test", "types", "pair", "ports", "sh", "recapture", "inspect", "close", "pictures", "recaptured")
 ARCHIVE = "packages/nsh/tools/test-layouts/react.jsonl.xz"
@@ -171,6 +174,11 @@ class Place:
         return ["sudo", "-n", "nsenter", f"--mount=/proc/{self.holder()}/ns/mnt", "setpriv", "--reuid", str(os.getuid()), "--regid", str(os.getgid()),
                 "--init-groups", "env", "-i", *(f"{key}={value}" for key, value in self.env().items()), *command]
 
+    def rest(self):
+        """The idle time counts from the end of a command, however long it ran."""
+        with contextlib.suppress(FileNotFoundError):  # Closed meanwhile.
+            (self.folder / "used").touch()
+
     def env(self):
         # The folders at MOUNT exist in every tip, so the names alone are enough here.
         # Checkouts from before SHOTS_BUNDLED_OPENCODE run the stock OPENCODE_BINARY.
@@ -182,7 +190,10 @@ class Place:
         task = f"{self.unit}_command"
         scope = ["systemd-run", "--user", "--wait", "--pipe", "--expand-environment=no", "--quiet", "--collect", f"--unit={task}", f"--slice={slice_for(self.unit)}",
                  "-p", "TimeoutStopSec=4", "-p", f"RuntimeMaxSec={longest}", *limits]
-        return subprocess.run([*scope, *self.inside("bash", "-c", f"cd {cwd} && {command}")], env=user_env(), stdin=subprocess.DEVNULL, **how).returncode
+        try:
+            return subprocess.run([*scope, *self.inside("bash", "-c", f"cd {cwd} && {command}")], env=user_env(), stdin=subprocess.DEVNULL, **how).returncode
+        finally:
+            self.rest()
 
     def quiet(self, name, command, cwd=REPO):
         started, log = time.time(), self.folder / "logs" / f"{name}.log"
@@ -206,13 +217,80 @@ class Place:
         self.stop()
         subprocess.run(["sudo", "-n", "rm", "-rf", "--one-file-system", str(self.folder)], check=True)
 
+    def set_aside(self):
+        """Takes what Cargo made here out of the checkout: gigabytes after an engine patch. The tip's own output shows through
+        again, and `take` gave the sources newer times than that has, so the next build that needs Rust compiles the difference
+        once more. Only renames, so an interruption leaves no half of a build. `discard` deletes it. Whether anything was there."""
+        if self.read().get("shell"):
+            return False  # A shell may have written files of its own there, and nobody else has those.
+        made = [path for name in ("build", "target") if (path := self.folder / "files" / name).exists()]
+        aside = self.folder / f"{ASIDE}{time.time_ns()}"
+        if made:
+            aside.mkdir()
+        for path in made:
+            path.rename(aside / path.name)
+        return bool(made)
+
+    def discard(self):
+        """Deletes what `set_aside` left here, now or in a run that was cut short. A failure costs only room."""
+        for aside in self.folder.glob(f"{ASIDE}*"):
+            if not re.fullmatch(r"\d+", aside.name[len(ASIDE):]):
+                continue
+            done = subprocess.run(["sudo", "-n", "rm", "-rf", "--one-file-system", str(aside)], stderr=subprocess.PIPE, check=False)
+            if done.returncode:
+                print(f"Could not delete {aside}: {done.stderr.decode(errors='replace').strip()[-300:]}", file=sys.stderr, flush=True)
+
+    def drop_layouts(self):
+        """The React layouts that the place unpacked from the versioned archive; the next test there unpacks them again. If
+        one was measured again all stay, because unpacking refuses to go on beside a layout that differs."""
+        nsh = self.folder / "files/repo/packages/nsh"
+        packed = next((path for layer in [self.folder, *self.layers()] if (path := layer / "files/repo" / ARCHIVE).is_file()), None)
+        if not packed or not (nsh / "units").is_dir():
+            return
+        found = []
+        with lzma.open(packed, "rt", encoding="utf-8") as lines:
+            for line in lines:
+                sample = json.loads(line)
+                if not isinstance(sample, dict):
+                    raise ValueError("a line of the archive is no layout")
+                if not re.fullmatch(r"[a-z0-9-]+", sample["unit"]) or sample["scheme"] not in ("dark", "light"):
+                    raise ValueError("a line of the archive names no layout")  # The rule of unpack.py. It must not lead out of units.
+                path = nsh / "units" / sample["unit"] / f"react.{sample['scheme']}.layout.json"
+                if path.is_symlink() or path.exists() and path.read_bytes() != line.encode():
+                    return
+                if path.exists():
+                    found.append(path)
+        # First, so that a half-finished deletion is unpacked again too.
+        (nsh / ".nsh/react-layouts.digest").unlink(missing_ok=True)
+        for path in found:
+            path.unlink()
+
     def archive(self, saved):
+        """Only renames, because the caller holds the lock that every other copy waits for. `slim` makes it small."""
         self.stop()
+        try:
+            self.set_aside()
+        except OSError as error:
+            print(f"Kept Cargo's output in the archive too: {error!r}", file=sys.stderr, flush=True)
         saved.mkdir(parents=True, exist_ok=True)
         key = f"{self.read()['tip'][:10]}-{time.time_ns()}"
         self.folder.rename(saved / key)
-        hours = (expires(saved / key) - time.time()) / 3600
-        print(f"Kept the whole previous place for about {hours:.0f} h, or until this copy lands or is dropped. Read it with loop inspect {key} 'COMMAND'")
+        return Place(saved / key, f"saved_{saved.name}")
+
+    def slim(self):
+        """Deletes from a new archive what can be made again, and says what was kept."""
+        self.discard()
+        try:
+            self.drop_layouts()
+        except (EOFError, ValueError, KeyError, TypeError, OSError, lzma.LZMAError) as error:
+            print(f"Kept the unpacked React layouts in the archive too: {error!r}", file=sys.stderr, flush=True)
+        hours = (expires(self.folder) - time.time()) / 3600
+        if self.read().get("shell"):
+            what = "the previous place with Cargo's output, because a shell ran there,"
+        else:
+            whole = any((self.folder / "files" / name).exists() for name in ("build", "target")) or any(self.folder.glob(f"{ASIDE}*"))
+            what = "the previous place" if whole else "the previous place without Cargo's output"
+        print(f"Kept {what} for about {hours:.0f} h, or until this copy lands or is dropped. Read it with loop inspect {self.folder.name} 'COMMAND'")
 
 
 def archives(name="*"):
@@ -828,26 +906,39 @@ def seal(commit):
 
 
 def sweep():
+    """Its lines go to stderr: it also runs inside `start` and `ports`, whose output the client parses."""
+    def say(text):
+        print(text, file=sys.stderr, flush=True)
+
     for state in WORK.glob("*/state.json"):
         place = Place(state.parent, state.parent.name)
         with build.locked(WORK / f".{place.name}.lock", fcntl.LOCK_EX | fcntl.LOCK_NB) as free:
             if not free or not state.exists():
                 continue
-            used = place.folder / "used"
-            idle = time.time() - used.stat().st_mtime if used.exists() else 0
-            if place.own_kit and idle > OWN_KIT_IDLE:
-                place.close()
-            elif idle > IDLE:
-                place.stop()
+            # The records and the next seal come below. One bad place or archive must not hold up everybody.
+            try:
+                used = place.folder / "used"
+                idle = time.time() - used.stat().st_mtime if used.exists() else 0
+                if place.own_kit and idle > OWN_KIT_IDLE:
+                    place.close()
+                    continue
+                if idle > IDLE:
+                    place.stop()
+                    if place.set_aside():
+                        say(f"Dropped the Cargo output of {place.name}, idle for {idle / 3600:.1f} h")
+                place.discard()
+            except (Exception, SystemExit) as error:
+                say(f"Could not clean up the place {place.name}: {error!r}")
     for folder in archives():
         with build.locked(WORK / f".{folder.parent.name}.lock", fcntl.LOCK_EX | fcntl.LOCK_NB) as free:
             try:
                 if free and expires(folder) < time.time():
                     delete_archive(folder)
-                    print(f"Deleted the archive {folder}", flush=True)
+                    say(f"Deleted the archive {folder}")
+                elif free:
+                    Place(folder, f"saved_{folder.parent.name}").discard()
             except (Exception, SystemExit) as error:
-                # The next tip is sealed below. One bad archive must not hold up everybody.
-                print(f"Could not delete the archive {folder}: {error!r}", flush=True)
+                say(f"Could not delete the archive {folder}: {error!r}")
     # After the archives: they kept their tips.
     with build.locked(ROOT / "publish.lock"):
         if (TIPS / "current").exists():
@@ -983,9 +1074,12 @@ def own_kit(place, verb, rest):
     print(f"UNLANDED KIT from tree {place.read()['tree'][:10]}: what follows is for developing the loop and proves nothing about the app.", file=sys.stderr, flush=True)
     # A unit like all other work, so that close can end it and the builds' memory limit counts it.
     name = f"{place.unit}_kit"
-    return subprocess.run(["systemd-run", "--user", "--wait", "--pipe", "--expand-environment=no", "--quiet", "--collect", f"--unit={name}", f"--slice={slice_for(name)}",
-                           "-p", "TimeoutStopSec=4", "-p", "RuntimeMaxSec=2h", *place.inside(sys.executable, "-B", str(kit / "worker.py"), place.name, verb, *rest)],
-                          env=user_env(), stdin=subprocess.DEVNULL, check=False).returncode
+    try:
+        return subprocess.run(["systemd-run", "--user", "--wait", "--pipe", "--expand-environment=no", "--quiet", "--collect", f"--unit={name}", f"--slice={slice_for(name)}",
+                               "-p", "TimeoutStopSec=4", "-p", "RuntimeMaxSec=2h", *place.inside(sys.executable, "-B", str(kit / "worker.py"), place.name, verb, *rest)],
+                              env=user_env(), stdin=subprocess.DEVNULL, check=False).returncode
+    finally:
+        place.rest()
 
 
 def close_own_kit(name):
@@ -1113,16 +1207,20 @@ def main():
                 if len(rest) == 2:
                     place.stop()
         if verb == "advance":
+            kept = None
             with build.locked(ROOT / "publish.lock"):
                 if rest not in ([current_tip()], [current_tip(), "--archive"]):
                     sys.exit("The new base is still being prepared. Your files are intact. Repeat loop update after sealing.")
                 if place.state.exists() and (place.read()["tip"] != current_tip() or place.read().get("copying") or "--archive" in rest):
-                    place.archive(saved)
+                    kept = place.archive(saved)
+            if kept:
+                kept.slim()
             close_own_kit(name)
             return 0
         if verb == "preserve" and name.startswith("pair_") and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,70}", rest[0]):
             with build.locked(ROOT / "publish.lock"):
-                place.archive(ROOT / "saved" / rest[0])
+                kept = place.archive(ROOT / "saved" / rest[0])
+            kept.slim()
             return 0
         if verb == "close":
             if place.folder.exists():

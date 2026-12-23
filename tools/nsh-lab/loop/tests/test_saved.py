@@ -1,11 +1,19 @@
+import contextlib
 import fcntl
+import hashlib
+import io
 import json
+import lzma
 import os
+from pathlib import Path
+import shutil
 import subprocess
+import sys
 import time
 import unittest
 from unittest.mock import patch
 
+import run
 import test_ownkit
 
 
@@ -81,6 +89,143 @@ class SavedTests(unittest.TestCase):
         with patch.object(self.w.subprocess, "run", lambda *_, **__: subprocess.CompletedProcess([], 1, b"")), patch("builtins.print") as said:
             self.assertEqual(self.w.saved_places("a", []), 0)
         self.assertIn("size unknown", said.call_args[0][0])
+
+    def filled(self, name, idle, remeasured=False, shell=False):
+        """A place with Cargo output and unpacked layouts over a tip that holds the versioned archive."""
+        tip, nsh = self.w.TIPS / ("0" * 40), "files/repo/packages/nsh"
+        lines = {scheme: json.dumps(dict(unit="button", scheme=scheme, source="react", nodes=[1])) + "\n" for scheme in ("dark", "light")}
+        packed = tip / "files/repo" / self.w.ARCHIVE
+        packed.parent.mkdir(parents=True, exist_ok=True)
+        packed.write_bytes(lzma.compress("".join(lines.values()).encode()))
+        (tip / "layers.json").write_text("[]")
+        folder = self.w.WORK / name
+        for path, text in (("files/build/debug/a.o", "x"), ("files/target/unit.json", "x"), (f"{nsh}/units/button/react.dark.layout.json", lines["dark"]),
+                           (f"{nsh}/units/button/react.light.layout.json", '{"nodes":[2]}' if remeasured else lines["light"]),
+                           (f"{nsh}/.nsh/react-layouts.digest", hashlib.sha256(packed.read_bytes()).hexdigest()),
+                           ("files/repo/edited.ts", "x"), ("state.json", json.dumps({"tip": "0" * 40, "shell": shell})), ("used", "")):
+            (folder / path).parent.mkdir(parents=True, exist_ok=True)
+            (folder / path).write_text(text)
+        at = time.time() - idle * 3600
+        os.utime(folder / "used", (at, at))
+        return folder
+
+    def left(self, folder):
+        return sorted(str(path.relative_to(folder / "files")) for path in (folder / "files").rglob("*") if path.is_file())
+
+    def saved(self, folder):
+        place = self.w.Place(folder, folder.name).archive(self.root / "saved" / folder.name)
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            place.slim()
+        return place.folder, said.getvalue()
+
+    def test_the_sweep_drops_cargos_output_of_idle_places_only(self):
+        idle, used, shell, busy = self.filled("idle", 2.1), self.filled("used", 1.9), self.filled("shell", 9, shell=True), self.filled("busy", 9)
+        before = self.left(used)
+        with (self.w.WORK / ".busy.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.w.sweep()
+        self.assertEqual(self.left(idle), [path for path in before if not path.startswith(("build/", "target/"))])
+        self.assertEqual([self.left(folder) for folder in (used, shell, busy)], [before] * 3)
+        self.assertEqual(list(self.w.WORK.glob("*/.cargo-aside-*")), [])
+
+    def test_a_deletion_that_failed_stops_nothing_and_is_done_by_the_next_sweep(self):
+        idle, saved, run = self.filled("idle", 3), self.make("a", 1), self.w.subprocess.run
+        (saved / ".cargo-aside-1").mkdir()
+        fail = lambda command, **how: subprocess.CompletedProcess(command, 1, b"", b"refused") if "rm" in command else run(command, **how)
+        with patch.object(self.w.subprocess, "run", fail), contextlib.redirect_stderr(io.StringIO()) as said:
+            self.w.sweep()
+        self.assertEqual((self.cleaned, len(list(idle.glob(".cargo-aside-*"))), said.getvalue().count("refused")), ([1], 1, 2))
+        self.assertFalse((idle / "files/build").exists())
+        self.w.sweep()
+        self.assertEqual([*idle.glob(".cargo-aside-*"), *saved.glob(".cargo-aside-*")], [])
+        with patch.object(self.w.Place, "stop", side_effect=SystemExit("stuck")):
+            self.w.sweep()
+        self.assertEqual(self.cleaned, [1] * 3)
+
+    def test_files_that_agents_keep_beside_the_checkout_stay(self):
+        idle, saved = self.filled("idle", 3), self.make("a", 1)
+        names = ("dropped-frames.json", "dropped-1", ".cargo-aside-notes")
+        for folder in (idle, saved):
+            for name in names:
+                (folder / name).write_text("mine")
+        self.w.sweep()
+        self.assertFalse((idle / "files/build").exists())
+        folder, _ = self.saved(self.filled("chat", 0))
+        self.assertEqual([(place / name).exists() for place in (idle, saved) for name in names], [True] * 6)
+
+    def test_the_message_says_when_cargos_output_could_not_go(self):
+        with patch.object(self.w.Place, "set_aside", side_effect=OSError("busy")):
+            _, said = self.saved(self.filled("chat", 0))
+        self.assertIn("Kept the previous place for about", said)
+
+    def test_a_layout_archive_cannot_name_files_outside_the_units(self):
+        folder = self.filled("chat", 0)
+        line = json.dumps(dict(unit="../outside", scheme="dark")) + "\n"
+        (self.w.TIPS / ("0" * 40) / "files/repo" / self.w.ARCHIVE).write_bytes(lzma.compress(line.encode()))
+        outside = folder / "files/repo/packages/nsh/outside/react.dark.layout.json"
+        outside.parent.mkdir()
+        outside.write_text(line)
+        saved, _ = self.saved(folder)
+        self.assertIn("repo/packages/nsh/outside/react.dark.layout.json", self.left(saved))
+
+    def test_the_sweep_leaves_stdout_to_the_command_it_runs_in(self):
+        self.filled("idle", 3)
+        self.make("a", 50)
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as said:
+            self.w.sweep()
+        self.assertEqual((out.getvalue(), said.getvalue().count("\n")), ("", 2))
+
+    def test_the_idle_time_starts_when_a_command_ends(self):
+        folder = self.filled("chat", 3)
+        with patch.object(self.w.Place, "inside", lambda *_: []), patch.object(self.w.subprocess, "run", lambda *_, **__: subprocess.CompletedProcess([], 0)):
+            self.w.Place(folder, "chat").run("true")
+        self.assertLess(time.time() - (folder / "used").stat().st_mtime, 60)
+
+    def test_an_archive_leaves_out_what_can_be_made_again(self):
+        folder, said = self.saved(self.filled("chat", 0))
+        self.assertEqual(self.left(folder), ["repo/edited.ts"])
+        self.assertIn("without Cargo's output", said)
+        self.assertEqual(list(folder.glob(".cargo-aside-*")), [])
+
+    def test_an_archive_of_a_place_with_a_shell_keeps_cargos_folders(self):
+        folder, said = self.saved(self.filled("chat", 0, shell=True))
+        self.assertEqual(self.left(folder), ["build/debug/a.o", "repo/edited.ts", "target/unit.json"])
+        self.assertIn("with Cargo's output, because a shell ran there", said)
+
+    def test_a_test_in_an_archive_finds_its_layouts(self):
+        for remeasured in (False, True):
+            folder, _ = self.saved(self.filled(f"chat-{remeasured}".lower(), 0, remeasured))
+            # What the overlay shows there: the archive's own files over the tip's.
+            merged = self.root / f"merged-{remeasured}"
+            shutil.copytree(self.w.TIPS / ("0" * 40) / "files/repo", merged)
+            shutil.copytree(folder / "files/repo", merged, dirs_exist_ok=True)
+            nsh = merged / "packages/nsh"
+            shutil.copy(Path(__file__).resolve().parents[4] / "packages/nsh/tools/test-layouts/unpack.py", nsh / "tools/test-layouts")
+            (nsh / ".nsh").mkdir(exist_ok=True)
+            with patch.object(run, "NSH", nsh):
+                run.restore_layouts([])
+            layouts = {path.name: json.loads(path.read_text())["nodes"] for path in (nsh / "units/button").iterdir()}
+            self.assertEqual(layouts, {"react.dark.layout.json": [1], "react.light.layout.json": [2] if remeasured else [1]})
+
+    def test_a_broken_layout_archive_does_not_stop_the_update(self):
+        for number, content in enumerate((b"broken", lzma.compress(b'["no layout"]\n'), lzma.compress(b'{"unit":1,"scheme":"dark"}\n'))):
+            place = self.filled(f"chat-{number}", 0)
+            (self.w.TIPS / ("0" * 40) / "files/repo" / self.w.ARCHIVE).write_bytes(content)
+            folder, said = self.saved(place)
+            self.assertEqual(len(self.left(folder)), 4)
+            self.assertIn("Kept the previous place", said)
+
+    def test_the_update_deletes_outside_the_lock_of_all_copies(self):
+        self.filled("chat", 0)
+        (self.w.TIPS / "current").write_text("1" * 40)
+        free = []
+
+        def discard(place):
+            with self.w.build.locked(self.root / "publish.lock", fcntl.LOCK_EX | fcntl.LOCK_NB) as taken:
+                free.append(bool(taken))
+        with patch.object(self.w.Place, "discard", discard), patch.object(sys, "argv", ["worker.py", "chat", "advance", "1" * 40]):
+            self.assertEqual(self.w.main(), 0)
+        self.assertEqual(free, [True])
 
 
 class SkippedRecordTests(unittest.TestCase):
