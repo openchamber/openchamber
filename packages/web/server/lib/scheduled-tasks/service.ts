@@ -31,6 +31,7 @@ export interface ScheduledTaskServiceDependencies {
 }
 
 export type ScheduledTaskSaveHint = { origin?: 'user'; basedOn?: ScheduledTask; fromHub?: boolean; recheck?: () => Promise<void> };
+export type ScheduledTaskRunHint = ScheduledTaskSaveHint & { restoreArchived?: boolean };
 
 const savedSettings = (task: ScheduledTask) => ({ ...task, state: undefined, loopApproval: undefined });
 
@@ -319,7 +320,7 @@ export const createScheduledTaskService = (dependencies: ScheduledTaskServiceDep
     return projectConfigRuntime.listScheduledTasks(id);
   };
 
-  const run = async (projectID: string | null, taskID: string | null, hint?: ScheduledTaskSaveHint) => {
+  const run = async (projectID: string | null, taskID: string | null, hint?: ScheduledTaskRunHint) => {
     const { id } = await findProjectByID(projectID);
     const normalizedTaskID = asNonEmptyString(taskID);
     if (!normalizedTaskID) throw new OpenChamberControlError('taskId is required', 400);
@@ -342,7 +343,7 @@ export const createScheduledTaskService = (dependencies: ScheduledTaskServiceDep
     };
     if (hint?.recheck) await mayStart();
     assertNotRefused();
-    const result = await scheduledTasksRuntime.runNow(id, normalizedTaskID, ...hint?.recheck ? [mayStart] : []);
+    const result = await scheduledTasksRuntime.runNow(id, normalizedTaskID, hint?.recheck ? mayStart : undefined, hint?.restoreArchived === true);
     assertNotRefused();
     if (result.running || result.queued) {
       throw new OpenChamberControlError(result.error || 'Task already running', 409, { busy: result.queued ? 'queued' : 'running' });

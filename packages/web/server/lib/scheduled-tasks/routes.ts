@@ -193,7 +193,7 @@ export const registerScheduledTaskRoutes = (app: Application, dependencies: Sche
     }
 
     try {
-      return res.json({ ok: true, ...await scheduledTaskService.run(projectID, taskID) });
+      return res.json({ ok: true, ...await scheduledTaskService.run(projectID, taskID, { restoreArchived: true }) });
     } catch (error) {
       const fields = controlErrorFields(error);
       if (isStatusCode(fields?.statusCode)) {

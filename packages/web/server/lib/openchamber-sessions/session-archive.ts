@@ -152,6 +152,16 @@ export const createSessionArchive = ({ store, openCode, announce = () => {} }: S
     }
   };
 
+  const unarchiveIf = (id: string, mayRestore: () => Promise<boolean>) => runForSession(id, async () => {
+    if (!await mayRestore()) return 'refused';
+    try {
+      return await apply(id, null) ? 'restored' : 'failed';
+    } catch (error) {
+      console.warn(`[openchamber-sessions] could not unarchive ${id}:`, (hasMessage(error) ? error.message : undefined) ?? error);
+      return 'failed';
+    }
+  });
+
   const deleteIfArchivedBefore = (id: string, cutoff: number, directory: string | undefined) => runForSession(id, async () => {
     const overlay = await store.getAll({ requireComplete: true });
     const entry = Object.hasOwn(overlay, id) ? overlay[id] : undefined;
@@ -186,6 +196,7 @@ export const createSessionArchive = ({ store, openCode, announce = () => {} }: S
       const { applied, failedIds } = await applyBatch(ids, null);
       return { restored: applied.map((id) => ({ id, archivedAt: null })), failedIds };
     },
+    unarchiveIf,
     archivedAt,
     deleteIfArchivedBefore,
     runForSession,

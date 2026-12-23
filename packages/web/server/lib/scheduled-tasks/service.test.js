@@ -400,8 +400,14 @@ describe('scheduled-task service chats scope', () => {
       sessionId: 'ses_chat',
       directory: '/chat/dir',
     });
-    expect(scheduledTasksRuntime.runNow).toHaveBeenCalledWith(chatsScope.id, 'task-1');
+    expect(scheduledTasksRuntime.runNow).toHaveBeenCalledWith(chatsScope.id, 'task-1', undefined, false);
     expect(chatsScope.id).not.toContain(':');
+
+    const handlers = new Map();
+    const app = Object.fromEntries(['get', 'put', 'delete', 'patch', 'post'].map((method) => [method, (route, handler) => handlers.set(`${method}:${route}`, handler)]));
+    registerScheduledTaskRoutes(app, { scheduledTaskService: service });
+    await handlers.get('post:/api/projects/:projectId/scheduled-tasks/:taskId/run')({ params: { projectId: CHATS_SCOPE_PUBLIC_ID, taskId: 'task-1' } }, { json: () => {} });
+    expect(scheduledTasksRuntime.runNow).toHaveBeenLastCalledWith(chatsScope.id, 'task-1', undefined, true);
   });
 
   it('reads the catalog at the chats root for a chats task', async () => {

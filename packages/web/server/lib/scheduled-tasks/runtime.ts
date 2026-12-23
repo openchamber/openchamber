@@ -9,6 +9,7 @@ import { buildTaskKey, createTaskTimers } from './task-timers.js';
 import { readProjectLoops } from './loops.js';
 import { assertOpenCodeApiResponse } from '../opencode/prompt-response.js';
 import { createExistingSessionTasks } from './existing-session.js';
+import { createRunNow } from './run-now.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { stat } from 'node:fs/promises';
 import { readProcessInstance as readProcessInstanceDefault } from './process-instance.js';
@@ -188,7 +189,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
     isGitRepository = null,
     messageQueueRuntime,
     resolvePrimaryWorktreeRoot,
-    isSessionArchived,
+    sessionArchive,
     runCheckCommand = null,
     logger = console,
     maxGlobalConcurrency = DEFAULT_GLOBAL_CONCURRENCY,
@@ -225,7 +226,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
       createClient: createScopedClient, listProjects, chatsScope, isTrustedDirectory: deps.isTrustedDirectory,
     };
     if (resolvePrimaryWorktreeRoot !== undefined) existingDependencies.resolvePrimaryWorktreeRoot = resolvePrimaryWorktreeRoot;
-    if (isSessionArchived !== undefined) existingDependencies.isSessionArchived = isSessionArchived;
+    if (sessionArchive !== undefined) existingDependencies.sessionArchive = sessionArchive;
     if (waitForOpenCodeReady !== undefined) existingDependencies.waitForOpenCodeReady = waitForOpenCodeReady;
     if (emitTaskRunEvent !== undefined) existingDependencies.emitTaskRunEvent = emitTaskRunEvent;
     existingDependencies.runCheckCommand = runCheckCommand;
@@ -757,22 +758,22 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
     return { ok: false, error: waited.task.state.lastError, statusCode: 503, task: waited.task };
   };
 
-  const runTask = async (projectID: string, taskID: string, reason: RunReason, scheduledFor?: number, mayStart?: MayStart, armedTask?: ScheduledTask): Promise<ScheduledTaskRunResult> => {
+  const runTask = async (projectID: string, taskID: string, reason: RunReason, scheduledFor?: number, mayStart?: MayStart, armedTask?: ScheduledTask, restoreArchived = false): Promise<ScheduledTaskRunResult> => {
     const task = tasksByProject.get(projectID)?.get(taskID);
     if (armedTask && task && (!sameSchedule(armedTask, task) || onceDelivery.pendingFor(task) !== null)) {
       if (!timers.has(buildTaskKey(projectID, taskID))) followEdit(projectID, task, scheduledFor);
       return { ok: false, skipped: true };
     }
-    if (!task || runningTaskKeys.has(buildTaskKey(projectID, taskID))) return dispatchTask(projectID, taskID, reason, scheduledFor, mayStart);
+    if (!task || runningTaskKeys.has(buildTaskKey(projectID, taskID))) return dispatchTask(projectID, taskID, reason, scheduledFor, mayStart, restoreArchived);
     const pending = folderWait.pendingFor(task) ?? onceDelivery.pendingFor(task);
-    if (reason === 'manual' && pending === null) return dispatchTask(projectID, taskID, reason, undefined, mayStart);
+    if (reason === 'manual' && pending === null) return dispatchTask(projectID, taskID, reason, undefined, mayStart, restoreArchived);
     const due = pending ?? scheduledFor;
     if (task.schedule.kind === 'once' && isFiniteNumber(due) && await folderWait.offlineFolder(projectID)) {
       return waitForFolder(projectID, task, due);
     }
     const current = tasksByProject.get(projectID)?.get(taskID);
     if (task.schedule.kind === 'once' && (!current || !sameSchedule(current, task))) return { ok: false, skipped: true };
-    return dispatchTask(projectID, taskID, 'scheduled', due);
+    return dispatchTask(projectID, taskID, 'scheduled', due, undefined, restoreArchived);
   };
 
   const rescheduleAfterSlowAdmission = async (projectID: string, task: ScheduledTask) => {
@@ -808,7 +809,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
     scheduleTask(projectID, stored.id, schedulePatch(stored, sharedTime, Date.now()).nextRunAt, stored);
   };
 
-  const dispatchTask = async (projectID: string, taskID: string, reason: RunReason, scheduledFor?: number, mayStart?: MayStart): Promise<ScheduledTaskRunResult> => {
+  const dispatchTask = async (projectID: string, taskID: string, reason: RunReason, scheduledFor?: number, mayStart?: MayStart, restoreArchived = false): Promise<ScheduledTaskRunResult> => {
     const task = tasksByProject.get(projectID)?.get(taskID);
     if (!task || (reason !== 'manual' && !task.enabled)) {
       return { ok: false, skipped: true };
@@ -823,7 +824,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
       if (!sessionTasks) return { ok: false, error: 'Existing-session scheduling is unavailable', statusCode: 503 };
       const changed = (stored: ScheduledTask) => !stored.enabled || !sameSchedule(stored, task) || stored.targetSessionId !== task.targetSessionId;
       const admit = async (claimed: AdmissionClaim): Promise<ScheduledTaskRunResult> => {
-        const result = await sessionTasks.run(projectID, task, reason, scheduledFor, claimed, mayStart);
+        const result = await sessionTasks.run(projectID, task, reason, scheduledFor, claimed, mayStart, restoreArchived);
         if (reason === 'scheduled' && result.task && changed(result.task)) {
           followEdit(projectID, result.task, scheduledFor);
         }
@@ -1240,25 +1241,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
     }
   };
 
-  const runNow = async (projectID: string, taskID: string, mayStart?: MayStart): Promise<ScheduledTaskRunResult> => {
-    const taskKey = buildTaskKey(projectID, taskID);
-    if (runningTaskKeys.has(taskKey)) {
-      return {
-        ok: false,
-        running: true,
-        error: 'task is already running',
-      };
-    }
-    if (queuedTaskKeys.has(taskKey)) {
-      return {
-        ok: false,
-        queued: true,
-        error: 'task is already queued',
-      };
-    }
-
-    return runTask(projectID, taskID, 'manual', undefined, mayStart);
-  };
+  const runNow = createRunNow({ runningTaskKeys, queuedTaskKeys, runTask });
 
   const start = async () => {
     if (started) {

@@ -1861,7 +1861,7 @@ const scheduledTasksRuntime = createScheduledTasksRuntime({
   readSessionMetadata: readStoredSessionMetadata,
   messageQueueRuntime,
   resolvePrimaryWorktreeRoot,
-  isSessionArchived: (sessionID) => openChamberSessionService.sessionArchive.isArchived(sessionID),
+  sessionArchive: { isArchived: (id) => openChamberSessionService.sessionArchive.isArchived(id), archiveState: (id) => openChamberSessionService.sessionArchive.archiveState(id), unarchiveIf: (id, mayRestore) => openChamberSessionService.sessionArchive.unarchiveIf(id, mayRestore) },
   createTaskWorktree: (input) => {
     const create = scheduledWorktreeBridge.create;
     if (!create) return Promise.reject(new Error('worktree creation is unavailable'));
