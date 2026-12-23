@@ -30,7 +30,7 @@ const TONE_CLASS = {
 const isPrimitive = (node: JSX.Element): node is string | number => Object(node) instanceof String || Object(node) instanceof Number;
 
 const PILL_TEXT = "text-[10px] leading-[15px] font-medium";
-const CHIP_TEXT = "text-[10px] leading-[17px] font-medium";
+const CHIP_TEXT = "text-[10px] font-medium";
 
 export type SettingsCardPillProps = {
   tone: SettingsCardTone;
@@ -48,12 +48,13 @@ export function SettingsCardPill(props: SettingsCardPillProps) {
 
 export type SettingsCardChipProps = {
   children: JSX.Element;
+  class?: `leading-${string}`;
   testID?: string;
 };
 
 export function SettingsCardChip(props: SettingsCardChipProps) {
   return () => (
-    <View testID={props.testID} class="shrink-0 flex-row rounded-full bg-tile-inset px-2 py-px">
+    <View testID={props.testID} class={cx("shrink-0 flex-row rounded-full bg-tile-inset px-2 py-px", props.class ?? "leading-[17px]")}>
       {isPrimitive(props.children) ? <Text class={CHIP_TEXT}>{props.children}</Text> : props.children}
     </View>
   );

@@ -26,7 +26,7 @@ export function ProjectScopeChip(props: ProjectScopeChipProps) {
         {t("settings.projects.scope.team")}
       </SettingsCardPill>
     ) : (
-      <SettingsCardChip testID={props.testID}>{t("settings.projects.scope.personal")}</SettingsCardChip>
+      <SettingsCardChip testID={props.testID} class="leading-[15px]">{t("settings.projects.scope.personal")}</SettingsCardChip>
     );
 }
 
