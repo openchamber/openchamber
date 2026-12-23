@@ -177,20 +177,19 @@ jobs:
       - name: Compile Android instrumentation tests
         run: ./packages/mobile/android/gradlew -p packages/mobile/android assembleDebugAndroidTest
 
-      - name: Verify KVM acceleration is available
-        run: |
-          test -e /dev/kvm || { echo "::error::/dev/kvm is unavailable; the x86_64 emulator cannot start with hardware acceleration"; exit 1; }
-          ls -l /dev/kvm
-
       # Smoke subset: the remaining androidTest classes are compiled above but not run on the emulator.
       - name: Run Android instrumentation tests
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        env:
+          # ubuntu-24.04 runners expose /dev/kvm, but API 35 failed to boot with
+          # hardware acceleration (run #131, 300s timeout). Software emulation is slower but reliable.
+          ANDROID_I_WANT_MY_TCG: 'yes'
         with:
           api-level: 35
           arch: x86_64
           profile: pixel_2
-          disable-linux-hw-accel: false
-          emulator-boot-timeout: 300
+          disable-linux-hw-accel: true
+          emulator-boot-timeout: 600
           disable-animations: true
           script: ./packages/mobile/android/gradlew -p packages/mobile/android connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.openchamber.app.NetworkSecurityConfigTest,com.openchamber.app.RuntimeBackupRulesTest,com.openchamber.app.OfflineRuntimeAssetTest
 
