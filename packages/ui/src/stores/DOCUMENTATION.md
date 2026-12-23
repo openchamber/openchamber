@@ -925,11 +925,11 @@ of the session, one switch at a time. The composer shows the agent's model as
 soon as the agent changes, so what is sent matches what is shown; a person who
 wants another model on that agent picks it after choosing the agent. Picker
 changes make no session API writes,
-except while the session's turn waits for an automatic retry: the composer then
-switches the session to the unsent model pick at once
-(`sync/session-actions.ts` `applyModelPickToRetry`, driven by
-`hooks/useRetryModelPick.ts`), because OpenCode reloads the session's model
-before every attempt.
+except while the session's turn waits for an automatic retry or when resuming a
+goal (`sync/session-actions.ts` `applyModelPickToRetry`, driven by
+`hooks/useRetryModelPick.ts` and `lib/sessionGoalActions.ts`), because OpenCode
+reloads the session's model before every attempt and goal continuations keep
+the stored session model.
 
 ### Why only a pick moves an open session to another model
 
