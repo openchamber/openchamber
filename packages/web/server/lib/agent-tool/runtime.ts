@@ -474,7 +474,7 @@ const createToolEntry = ({ name, description, definitions, parameters, codeMode,
         // "url is required" error for a call that plainly carried a url. Both
         // shapes are accepted; an explicit parameters object wins on a conflict.
         const { action: requestedAction, parameters, ...flattened } = input ?? {}
-        const args = { ...flattened, ...(parameters ?? {}), action: requestedAction }
+        const args = { ...flattened, ...(parameters ?? {}), action: typeof requestedAction === "string" ? requestedAction.trim() : requestedAction }
         // Revive JSON-stringified links only; prompts and titles stay text.
         if (typeof args.link === 'string') {
           try {
@@ -574,7 +574,7 @@ export const buildAgentToolEntries = ({ includeControl, includeSchedule, include
     definitions: OPENCHAMBER_SECRET_ACTION_DEFINITIONS,
     parameters: SECRET_PARAMETER_PROPERTIES,
     codeMode: false,
-    answers: { waitsWhen: 'args.action !== "secret.forget" || args.saved === true', closedInChatNote: SECRET_REQUEST_CLOSED_IN_CHAT_NOTE, connectionLostNote: SECRET_CONNECTION_LOST_NOTE },
+    answers: { waitsWhen: 'args.action !== "secret.list" && (args.action !== "secret.forget" || args.saved === true)', closedInChatNote: SECRET_REQUEST_CLOSED_IN_CHAT_NOTE, connectionLostNote: SECRET_CONNECTION_LOST_NOTE },
     secretRun: true,
   }) : '',
   image: includeImage ? createToolEntry({ name: 'openchamber_image', description: IMAGE_TOOL_DESCRIPTION, definitions: OPENCHAMBER_IMAGE_ACTION_DEFINITIONS, parameters: IMAGE_PARAMETER_PROPERTIES, codeMode: false }) : '',
@@ -788,7 +788,7 @@ export const createAgentToolRuntime = (dependencies: AgentToolDependencies) => {
     if (!executeAction) {
       return createResult({ ok: false, action, error: { message: 'OpenChamber control service is unavailable', kind: 'runtime' } });
     }
-    const sessionBound = OPENCHAMBER_KNOWLEDGE_ACTIONS.includes(action) || action === 'workflow.advance' || 'roundPlan' in input;
+    const sessionBound = OPENCHAMBER_KNOWLEDGE_ACTIONS.includes(action) || action.startsWith('secret.') || action === 'workflow.advance' || 'roundPlan' in input;
     let contextDirectory = sessionBound ? undefined : asNonEmptyString(payload.contextDirectory) ?? undefined;
     const sessionID = asNonEmptyString(payload.sessionID);
     if (!contextDirectory && sessionID && resolveSessionDirectory) {

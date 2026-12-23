@@ -1,4 +1,5 @@
 import { isRecord, isString } from '../shared/guards.js';
+import { MAX_SECRET_VALUE_LENGTH, isSecretName } from '../environment/variables.js';
 import { runCommand } from '../spaces/run-command.js';
 import { OpenChamberControlError, controlErrorFields } from './error.js';
 import type { PageWaitOptions, createPageAnswers } from './render-page.js';
@@ -118,10 +119,8 @@ export const SECRET_RUN_MAX_PLACEHOLDER_LENGTH = 80;
 export const SECRET_RUN_DEFAULT_TIMEOUT_MS = 120_000;
 export const SECRET_RUN_MAX_TIMEOUT_MS = 600_000;
 export const SECRET_LEASE_MS = 10 * 60_000;
-const SECRET_MAX_VALUE_LENGTH = 16_000;
 const CAPTURE_BYTES = 1024 * 1024;
 const OUTPUT_LIMIT = 32_000;
-const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 
 const RAN_NOTE = "The command ran once, with the secrets in its environment. In stdout and stderr every secret value is replaced by [secret:NAME]. Fix a failing command and call secret.run again; the env names in remembered are reused without asking the user while they last. The ones in saved are kept for this project or for all projects: a later secret.run shows them on the card, and the user confirms them with one click.";
 const DECLINED_NOTE = "The user declined to give the secrets, so the command did not run. Continue without it or say what it blocks; ask again only if they want to.";
@@ -176,7 +175,7 @@ const normalizeSecretRun = (input: SecretRunInput = {}) => {
     const env = readText(entry?.env);
     const label = readText(entry?.label);
     const placeholder = readText(entry?.placeholder);
-    if (!ENV_NAME.test(env)) throw refuse(`inputs[${index}].env must be an environment variable name such as API_TOKEN`);
+    if (!isSecretName(env)) throw refuse(`inputs[${index}].env must be an environment variable name such as API_TOKEN`);
     if (seen.has(env)) throw refuse(`inputs[${index}].env ${env} appears twice`);
     seen.add(env);
     if (!label) throw refuse(`inputs[${index}].label is required: what the secret is, shown above its field`);
@@ -504,7 +503,7 @@ export const createSecretRuns = ({ waits, hasUnreadChat, leases = createSecretLe
     for (const env of slot.fields) {
       const value = raw[env];
       if (!isText(value) || !value.trim()) throw new OpenChamberControlError(`A value for ${env} is required`, 400);
-      if (value.length > SECRET_MAX_VALUE_LENGTH) throw new OpenChamberControlError(`The value for ${env} is ${value.length} characters; the limit is ${SECRET_MAX_VALUE_LENGTH}`, 413);
+      if (value.length > MAX_SECRET_VALUE_LENGTH) throw new OpenChamberControlError(`The value for ${env} is ${value.length} characters; the limit is ${MAX_SECRET_VALUE_LENGTH}`, 413);
       if (value.includes(NUL)) throw new OpenChamberControlError(`The value for ${env} contains a NUL character`, 400);
       values[env] = value;
     }
@@ -512,7 +511,7 @@ export const createSecretRuns = ({ waits, hasUnreadChat, leases = createSecretLe
       const value = ownValue(raw, env);
       if (value === undefined) continue;
       if (!isText(value) || !value.trim()) throw new OpenChamberControlError(`A value for ${env} is required`, 400);
-      if (value.length > SECRET_MAX_VALUE_LENGTH) throw new OpenChamberControlError(`The value for ${env} is ${value.length} characters; the limit is ${SECRET_MAX_VALUE_LENGTH}`, 413);
+      if (value.length > MAX_SECRET_VALUE_LENGTH) throw new OpenChamberControlError(`The value for ${env} is ${value.length} characters; the limit is ${MAX_SECRET_VALUE_LENGTH}`, 413);
       if (value.includes(NUL)) throw new OpenChamberControlError(`The value for ${env} contains a NUL character`, 400);
       values[env] = value;
     }

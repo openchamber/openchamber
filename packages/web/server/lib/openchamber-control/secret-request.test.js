@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { createSecretFiles, createSecretRequests, SECRET_FILE_LIFETIME_MS } from './secret-request.js';
+import { createEnvironmentStore } from '../environment/store.js';
+import { createSavedSecrets, createSecretFiles, createSecretRequests, SECRET_FILE_LIFETIME_MS } from './secret-request.js';
 
 const temporaryDirectories = [];
 
@@ -102,6 +103,57 @@ describe('secret.request', () => {
   it('refuses while the tool is turned off', async () => {
     const { requests } = await createHarness({ enabled: false });
     await expect(requests.request(ask, call)).rejects.toMatchObject({ statusCode: 403 });
+  });
+});
+
+describe('secret.list', () => {
+  const createListing = async ({ enabled = true, space = false } = {}) => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-secret-list-'));
+    temporaryDirectories.push(root);
+    const store = createEnvironmentStore({ filePath: path.join(root, 'environment.json') });
+    const projects = { '/repo': 'path_repo', '/other': 'path_other' };
+    const saved = space ? null : createSavedSecrets({ store, projectIdFor: async (directory) => projects[directory] ?? null });
+    const requests = createSecretRequests({ isEnabled: async () => enabled, files: createSecretFiles({ directory: path.join(root, 'secrets') }), saved });
+    return { store, requests };
+  };
+
+  it('names the secrets saved for the calling session\'s project and for all projects, never a value', async () => {
+    const { store, requests } = await createListing();
+    await store.updateUser({ secrets: { NPM_TOKEN: 'fake-global-value', AWS_KEY: 'fake-global-value-2' } });
+    await store.updateProject('path_repo', { secrets: { DEPLOY_TOKEN: 'fake-project-value' } });
+    await store.updateProject('path_other', { secrets: { OTHER_TOKEN: 'fake-other-value' } });
+
+    const listed = await requests.execute('secret.list', {}, { sessionId: 'ses_1', callId: 'call_1', directory: '/repo' });
+
+    expect(listed).toMatchObject({ project: ['DEPLOY_TOKEN'], global: ['AWS_KEY', 'NPM_TOKEN'] });
+    expect(listed.note).toContain('exact name');
+    expect(JSON.stringify(listed)).not.toContain('fake-');
+    // A session outside every project sees only the ones saved for all projects.
+    await expect(requests.execute('secret.list', {}, { directory: '/elsewhere' })).resolves.toMatchObject({ project: [], global: ['AWS_KEY', 'NPM_TOKEN'] });
+  });
+
+  it('leaves out a name saved before the card had limits, which secret.run would refuse as an env', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-secret-list-legacy-'));
+    temporaryDirectories.push(root);
+    const longName = `A${'B'.repeat(64)}`;
+    const filePath = path.join(root, 'environment.json');
+    await fs.writeFile(filePath, JSON.stringify({ version: 1, user: { secrets: { [longName]: 'fake-legacy-value', NPM_TOKEN: 'fake-value' } } }), { mode: 0o600 });
+    const store = createEnvironmentStore({ filePath });
+    const saved = createSavedSecrets({ store, projectIdFor: async () => null });
+    const requests = createSecretRequests({ isEnabled: async () => true, files: createSecretFiles({ directory: path.join(root, 'secrets') }), saved });
+    await expect(requests.execute('secret.list', {}, { directory: '/repo' })).resolves.toMatchObject({ global: ['NPM_TOKEN'] });
+  });
+
+  it('says an isolated space keeps no saved secrets, so every value is asked on the card', async () => {
+    const { requests } = await createListing({ space: true });
+    const listed = await requests.execute('secret.list', {}, { directory: '/repo' });
+    expect(listed).toMatchObject({ project: [], global: [] });
+    expect(listed.note).toContain('isolated space');
+  });
+
+  it('refuses while the tool is turned off', async () => {
+    const { requests } = await createListing({ enabled: false });
+    await expect(requests.execute('secret.list', {}, { directory: '/repo' })).rejects.toMatchObject({ statusCode: 403 });
   });
 });
 

@@ -16,6 +16,8 @@ Pour donner vos propres variables à OpenCode, à Git, au terminal et aux [actio
 - Git, le terminal et les actions de projet les reçoivent à leur prochaine exécution.
 - Les variables qu’OpenChamber définit pour OpenCode lui-même, comme son mot de passe et sa configuration, l’emportent sur les vôtres.
 
+En dessous, **Secrets enregistrés** liste les valeurs que vous avez enregistrées depuis la carte de secrets d'un agent, par leur nom seulement, et l'**Environnement** d'un projet a sa propre liste. Vous pouvez y en ajouter un, remplacer sa valeur ou le supprimer. Seules les commandes que vous confirmez sur la carte d'un agent les reçoivent, jamais OpenCode, Git ni le terminal. Les paramètres n'enregistrent une valeur que si la fenêtre accède à OpenChamber en HTTPS, via le relais ou sur l'ordinateur où il s'exécute. En HTTP non chiffré depuis un autre ordinateur, une note remplace les champs de valeur, et la suppression fonctionne toujours.
+
 Un projet peut ajouter ses propres variables, ou une commande qui les affiche comme `direnv export json`, dans **Paramètres → Projets**. Voir [Projets](/fr/projects/#environnement-du-projet).
 
 Ces variables n’atteignent pas un serveur OpenCode que vous avez lancé vous-même, et l’extension VS Code n’a pas ce réglage. Tout ce qui suit est lu par OpenChamber lui-même au démarrage.
@@ -52,7 +54,7 @@ Origines autorisées à afficher OpenChamber dans un cadre sur leur propre page,
 
 ### `OPENCHAMBER_TRUSTED_PROXIES`
 
-Adresses des reverse proxies qui tournent sur une autre machine ou dans un autre conteneur, séparées par des virgules, par exemple `192.168.1.10` ou `172.18.0.0/16`. OpenChamber limite les tentatives de connexion échouées par client et ne lit l'adresse du client dans `X-Forwarded-For` que si la requête vient de cette machine ou d'une adresse de cette liste. Un proxy absent de la liste compte comme un seul client : les échecs d'une personne peuvent alors empêcher tous ceux qui passent par lui de se connecter pendant un moment.
+Adresses des reverse proxies qui tournent sur une autre machine ou dans un autre conteneur, séparées par des virgules, par exemple `192.168.1.10` ou `172.18.0.0/16`. OpenChamber limite les tentatives de connexion échouées par client et ne lit l'adresse du client dans `X-Forwarded-For` que si la requête vient de cette machine ou d'une adresse de cette liste. Un proxy absent de la liste compte comme un seul client : les échecs d'une personne peuvent alors empêcher tous ceux qui passent par lui de se connecter pendant un moment. OpenChamber ne retient aussi `X-Forwarded-Proto` et `Forwarded`, qui indiquent si le navigateur a utilisé HTTPS, que s'ils viennent de ces adresses. Derrière un proxy absent de la liste, une fenêtre ouverte en HTTPS compte comme du HTTP non chiffré : les paramètres n'y ajoutent ni n'y remplacent aucun secret enregistré, et un secret saisi sur la carte d'une session d'une autre machine est refusé.
 
 ### `OPENCHAMBER_DATA_DIR`
 

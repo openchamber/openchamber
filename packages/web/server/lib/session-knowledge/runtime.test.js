@@ -587,6 +587,8 @@ describe('when to ask for a secret', () => {
   test('is told only in a session whose agent has the secret tool', async () => {
     const withTool = await entriesFor(createRuntime({ ...bare, isSecretRequestAvailable: async () => true }), NO_PINS);
     expect(withTool[SECRETS]).toBe(SECRET_REQUEST_GUIDANCE);
+    // A saved secret is reused only by its exact name, so the agent looks before it asks for a new one.
+    expect(withTool[SECRETS]).toMatch(/secret\.list.*before/i);
     expect(withTool[CARDS]).toBe(directToolsGuidance(['openchamber_secret']));
 
     const without = await entriesFor(createRuntime({ ...bare, isSecretRequestAvailable: async () => { throw new Error('settings unreadable'); } }), NO_PINS);

@@ -142,6 +142,12 @@ transcript appears or leaves (`components/chat/lib/scroll/DOCUMENTATION.md`).
 - The session named in the URL is retained until directory and message bootstrap catch up. A route that startup would drop is not acknowledged.
 - An empty route supersedes pending startup and closes Settings.
 
+### Settings answers
+
+- `useAnswerOrder(section)` decides which of a Settings section's answers the section shows (General and a project's Environment). No request waits for another: reads, saves and command runs go out when they are made, and the server may handle overlapping ones in either order. An answer shows only when, since its request went out, the section showed no other answer and no save or run of it was answered. A successful save or run whose answer cannot show sends one read at once, whatever else is still out, so a request that never answers keeps no later change off the screen; when it does answer, the section reads again. What the section shows therefore always includes every save it got an answer for, and it never goes back to an older state. A save or run that fails sends that read only when another answer came in between or the connection changed.
+- An answer over an earlier connection, as `captureSecretRoute` in `environmentApi.ts` tells it, never shows. A write answered over one reads again on the current connection, since the server may have handled it after that connection's first read. `fail` runs only for a read whose answer could have shown, and learns whether the list on screen came over the current connection: the section then keeps that list and what is typed into it and reports the failure, and shows its load error only when it has no list from this connection. `refresh` reads again and drops the answers still on their way.
+- `save` also reports the Settings save status: saving when it starts, error when it fails, and saved only once no save of that section on that connection is in flight. A module-level count of pending saves per section and connection makes a section opened while an earlier instance's saves on the current connection are pending read again as each of them settles; its first read still shows at once. A save left pending on an earlier connection holds up neither. Once the section unmounts, `isOpen` is false and the section starts no read and no command run; a save or run the user started still runs and reports how it ended.
+
 ### Model routing settings
 
 - `useFallbackPrefill` fills an empty fallback with the default model once, from the first loaded routing config. It returns the fallback picker's handler, which saves the pick (an empty pick as no fallback). A config that loads with a fallback, or any pick through that handler, uses the prefill up, so a fallback the user unsets stays unset after the save replaces the config (#7399). The prefill is per mount: reopening Routing with a concrete default model and no stored fallback fills it again.
@@ -242,6 +248,10 @@ The permission and form indicators take priority so the user can answer a blocki
 ### Why the queue falls back to the trailing assistant message
 
 A missed busy event leaves no status entry while a turn still streams. The trailing in-flight assistant message is live evidence of that turn, so the queue treats it as busy and drains when the message completes or an idle status lands.
+
+### Why Settings drops an outdated answer and does not queue its requests
+
+A Settings section's requests can reach the server in either order, so the answer that arrives last can be older than what the server stores. Sending them one at a time would order them, but then a request that never answers holds every later save, read and command run, and a run queued behind a save starts after the user switched projects or closed Settings. Waiting for the section to go quiet before reading has the same flaw on screen: one request that hangs hides every later save until Settings is opened again. Reading right after a save whose own answer may be outdated costs one more read per overlapped save.
 
 ### Why Settings reads a project without activating it
 

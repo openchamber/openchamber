@@ -36,11 +36,16 @@ type StoredProject = z.infer<typeof projectEntrySchema>;
 type StoredUser = NonNullable<EnvironmentDocument['user']>;
 
 const variablesPatchSchema = z.record(variableName, z.union([variableValue, z.null()]));
-const userPatchSchema = z.object({ variables: variablesPatchSchema.optional(), secrets: variablesPatchSchema.optional() }).strict();
+const userPatchSchema = z.object({
+  variables: variablesPatchSchema.optional(),
+  secrets: variablesPatchSchema.optional(),
+  onlyNewSecrets: z.boolean().optional(),
+}).strict();
 const projectPatchSchema = z.object({
   variables: variablesPatchSchema.optional(),
   command: z.union([z.literal(''), z.null(), commandSchema]).optional(),
   secrets: variablesPatchSchema.optional(),
+  onlyNewSecrets: z.boolean().optional(),
   agents: z.boolean().optional(),
 }).strict();
 
@@ -54,13 +59,16 @@ export class EnvironmentPatchError extends Error {}
 
 export class EnvironmentConflictError extends Error {}
 
+export class SecretExistsError extends Error {}
+
 const SPACE_SECRETS_MESSAGE = 'Saved secrets are kept on the host; an isolated space cannot save them';
 
 const ownValue = (record: EnvironmentVariables | undefined, key: string) => (record && Object.hasOwn(record, key) ? record[key] : undefined);
 
 const parsePatch = <T extends z.ZodType>(schema: T) => z.unknown().transform((body): z.output<T> => {
   const result = schema.safeParse(body);
-  if (!result.success) throw new EnvironmentPatchError('Invalid environment update');
+  const namesProto = ['variables', 'secrets'].some((field) => Object.hasOwn(Object(Object(body)[field]), '__proto__'));
+  if (!result.success || namesProto) throw new EnvironmentPatchError('Invalid environment update');
   return result.data;
 }).parse;
 
@@ -75,6 +83,14 @@ const applyVariablesPatch = (current: EnvironmentVariables | undefined, patch: z
   }
   if (Object.keys(next).length > MAX_VARIABLES) throw new EnvironmentPatchError(`At most ${MAX_VARIABLES} variables`);
   return next;
+};
+
+const applySecretsPatch = (current: EnvironmentVariables | undefined, patch: Pick<UserPatch, 'secrets' | 'onlyNewSecrets'>) => {
+  if (patch.onlyNewSecrets) {
+    const saved = Object.entries(patch.secrets ?? {}).filter(([name, value]) => value !== null && ownValue(current, name) !== undefined).map(([name]) => name);
+    if (saved.length > 0) throw new SecretExistsError(`${saved.join(', ')} is already saved. Replace its value instead of adding it.`);
+  }
+  return applyVariablesPatch(current, patch.secrets);
 };
 
 const describeVariables = (variables: EnvironmentVariables | undefined) => Object.keys(variables ?? {}).sort();
@@ -179,7 +195,7 @@ export const createEnvironmentStore = ({ filePath, savesSecrets = true, storageI
 
   const patchUser = (document: EnvironmentDocument, patch: UserPatch): EnvironmentDocument => {
     const variables = applyVariablesPatch(document.user?.variables, patch.variables);
-    const secrets = applyVariablesPatch(document.user?.secrets, patch.secrets);
+    const secrets = applySecretsPatch(document.user?.secrets, patch);
     const user: StoredUser = {};
     if (Object.keys(variables).length > 0) user.variables = variables;
     if (Object.keys(secrets).length > 0) user.secrets = secrets;
@@ -191,7 +207,7 @@ export const createEnvironmentStore = ({ filePath, savesSecrets = true, storageI
     const current = storedEntry(document, identity) ?? {};
     const variables = applyVariablesPatch(current.variables, patch.variables);
     const command = patch.command === undefined ? current.command : (patch.command || undefined);
-    const secrets = applyVariablesPatch(current.secrets, patch.secrets);
+    const secrets = applySecretsPatch(current.secrets, patch);
     const entry: StoredProject = {};
     if (Object.keys(variables).length > 0) entry.variables = variables;
     if (command) entry.command = command;
@@ -295,6 +311,6 @@ export const createEnvironmentStore = ({ filePath, savesSecrets = true, storageI
     changes.add(notify);
     return () => { changes.delete(notify); };
   };
-  return { userVariables, userSecrets, projectEntry, projectSecrets, hasProjectEntries, describeUser, describeProject, updateUser,
+  return { savesSecrets, userVariables, userSecrets, projectEntry, projectSecrets, hasProjectEntries, describeUser, describeProject, updateUser,
     updateProject, removeSecrets, adoptProject, readSyncEntries, importVariable, subscribeChanges };
 };

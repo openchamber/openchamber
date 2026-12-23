@@ -351,6 +351,16 @@ describe('createParsedStatus', () => {
             expect(statusWhile(['call_1'])).toBe(english({ key: 'chat.agentStatus.waitingAnswer' }));
             expect(statusWhile([])).toBe('running a command with secrets');
         });
+
+        test('listing saved secret names reads as a lookup, not a request for a secret', () => {
+            for (const action of ['secret.list', 'list', ' list ']) {
+                const list: Part = {
+                    id: '1', sessionID: 'ses_1', messageID: 'msg_1', type: 'tool', callID: 'call_1', tool: 'openchamber_secret',
+                    state: { status: 'running', input: { action }, time: { start: 1 } },
+                };
+                expect(english(createParsedStatus([list], 'ses_1:msg_1', [], new Set()).status)).toBe('checking saved secrets');
+            }
+        });
     });
 });
 

@@ -97,6 +97,7 @@ export const ACTION_PARAMETER_NAMES = new Map(Object.entries({
   'secret.run': SECRET_RUN_FIELDS,
   'secret.request': ['label', 'reason', 'placeholder'],
   'secret.forget': ['saved'],
+  'secret.list': [],
   'usage.read': ['providerId', 'target'],
   'terminal.list': ['directory'],
   'terminal.read': ['sessionId', 'maxBytes'],

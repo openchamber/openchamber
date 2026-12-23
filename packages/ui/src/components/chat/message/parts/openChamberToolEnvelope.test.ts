@@ -44,6 +44,10 @@ describe('openChamberVerbKey', () => {
     expect(openChamberVerbKey(shell, { action: 'lead.brief', parameters: { strands: [{ id: 'ci', close: true }] } })).toBe('chat.toolPart.openchamber.action.leadBriefSave');
     expect(openChamberVerbKey(shell, { code: 'await tools.openchamber(...)' })).toBe('chat.toolPart.openchamber.action.leadBrief');
   });
+
+  test('names a listing of saved secrets', () => {
+    expect(openChamberVerbKey({ action: 'secret.list', data: { project: ['API_TOKEN'], global: [] } }, { action: 'list' })).toBe('chat.toolPart.openchamber.action.secretList');
+  });
 });
 
 describe('hasOpenChamberView', () => {

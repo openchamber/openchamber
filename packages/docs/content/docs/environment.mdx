@@ -16,6 +16,8 @@ To give OpenCode, Git, the terminal and [project actions](/project-actions/) var
 - Git, the terminal and project actions get them on their next run.
 - Variables OpenChamber sets for OpenCode itself, like its password and config, win over yours.
 
+Below them, **Saved secrets** lists the values you saved from an agent's secret card, by name only, and a project's **Environment** has its own list. Add one, replace its value or remove it there. They reach only the commands you confirm on an agent's card, never OpenCode, Git or the terminal. Settings saves a value only when the window reaches OpenChamber over HTTPS, through the relay, or on the computer it runs on. Over plain HTTP from another computer, a note takes the place of the value fields, and removing still works.
+
 A project can add its own variables, or a command such as `direnv export json` that prints them, in **Settings → Projects**. See [Projects](/projects/#project-environment).
 
 The variables don't reach an OpenCode server you started yourself, and the VS Code extension has no such setting. Everything below is read by OpenChamber itself at startup.
@@ -52,7 +54,7 @@ Origins allowed to show OpenChamber inside a frame on their own page, separated 
 
 ### `OPENCHAMBER_TRUSTED_PROXIES`
 
-Addresses of reverse proxies that run on another machine or in another container, separated by commas, such as `192.168.1.10` or `172.18.0.0/16`. OpenChamber limits failed sign-in attempts per client and reads the client's address from `X-Forwarded-For` only when the request comes from this machine or from an address listed here. A proxy that isn't listed counts as one client, so one person's failed attempts can keep everyone behind it from signing in for a while.
+Addresses of reverse proxies that run on another machine or in another container, separated by commas, such as `192.168.1.10` or `172.18.0.0/16`. OpenChamber limits failed sign-in attempts per client and reads the client's address from `X-Forwarded-For` only when the request comes from this machine or from an address listed here. A proxy that isn't listed counts as one client, so one person's failed attempts can keep everyone behind it from signing in for a while. OpenChamber also believes `X-Forwarded-Proto` and `Forwarded`, which say whether the browser used HTTPS, only from these addresses. Behind a proxy that isn't listed, a window opened over HTTPS counts as plain HTTP: Settings won't add or replace a saved secret from it, and a secret typed on the card of a session on another machine is refused.
 
 ### `OPENCHAMBER_DATA_DIR`
 

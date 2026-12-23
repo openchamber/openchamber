@@ -76,13 +76,54 @@ export const isLoopbackHostHeader = (value: string | undefined) => {
   return net.isIPv4(hostname) && hostname.startsWith('127.');
 };
 
+// external: https://www.rfc-editor.org/rfc/rfc7239#section-4 — quoted values may hold , ; = and escaped quotes
+const splitOutsideQuotes = (value: string, separator: string) => {
+  const parts: string[] = [];
+  let part = '';
+  let quoted = false;
+  for (let index = 0; index < value.length; index += 1) {
+    const char = value.charAt(index);
+    if (quoted && char === '\\') {
+      part += value.slice(index, index + 2);
+      index += 1;
+    } else if (!quoted && char === separator) {
+      parts.push(part);
+      part = '';
+    } else {
+      if (char === '"') quoted = !quoted;
+      part += char;
+    }
+  }
+  parts.push(part);
+  return quoted ? null : parts;
+};
+
+const unquote = (value: string) => /^"(.*)"$/s.exec(value)?.[1]?.replace(/\\(.)/gs, '$1') ?? value;
+
+const standardProtocols = (header: string) => (splitOutsideQuotes(header, ',') ?? ['']).map((hop) => {
+  const protocols = (splitOutsideQuotes(hop, ';') ?? [])
+    .filter((pair) => /^\s*proto\s*=/i.test(pair))
+    .map((pair) => unquote(pair.slice(pair.indexOf('=') + 1).trim()));
+  return protocols.length === 1 ? protocols[0] ?? '' : '';
+});
+
+const forwardedProtocols = (headers: IncomingHttpHeaders | undefined) => {
+  const legacy = firstHeader(headers?.['x-forwarded-proto']);
+  const standard = firstHeader(headers?.forwarded);
+  const protocols = [
+    ...(legacy ? legacy.split(',') : []),
+    ...(standard ? standardProtocols(standard) : []),
+  ];
+  return protocols.length > 0 ? protocols : [''];
+};
+
 export const isSecureOrLocalConnection = (req: AddressRequest & { socket?: { encrypted?: boolean } | undefined }) => {
   if (req.socket?.encrypted === true) return true;
   const peer = normalizeAddress(req.socket?.remoteAddress);
   if (isLoopbackAddress(peer) && hasRelayProvenance(req)) return true;
   if (!isTrustedProxy(peer)) return false;
   if (!isForwarded(req.headers)) return isLoopbackAddress(peer) && isLoopbackHostHeader(req.headers?.host);
-  return firstHeader(req.headers?.['x-forwarded-proto']).split(',').every((proto) => proto.trim().toLowerCase() === 'https');
+  return forwardedProtocols(req.headers).every((proto) => proto.trim().toLowerCase() === 'https');
 };
 
 export const rateLimitKey = (req: AddressRequest, noIpFallback: string) => {

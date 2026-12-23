@@ -16,6 +16,8 @@ Aby przekazać OpenCode, Gitowi, terminalowi i [akcjom projektu](/pl/project-act
 - Git, terminal i akcje projektu dostają je przy następnym uruchomieniu.
 - Zmienne, które OpenChamber ustawia dla samego OpenCode, jak jego hasło i konfiguracja, mają pierwszeństwo przed Twoimi.
 
+Poniżej **Zapisane sekrety** pokazuje wartości zapisane z karty sekretów agenta, tylko z nazwy, a **Środowisko** projektu ma własną listę. Tam możesz dodać sekret, zastąpić jego wartość albo go usunąć. Dostają je tylko polecenia potwierdzone na karcie agenta, nigdy OpenCode, Git ani terminal. Ustawienia zapisują wartość tylko wtedy, gdy okno łączy się z OpenChamber przez HTTPS, przez relay albo na komputerze, na którym działa. Przy nieszyfrowanym HTTP z innego komputera zamiast pól wartości pojawia się uwaga, a usuwanie nadal działa.
+
 Projekt może dodać własne zmienne albo polecenie, które je wypisuje, na przykład `direnv export json`, w **Ustawienia → Projekty**. Zobacz [Projekty](/pl/projects/#środowisko-projektu).
 
 Te zmienne nie trafiają do serwera OpenCode, który uruchamiasz samodzielnie, a rozszerzenie VS Code nie ma takiego ustawienia. Wszystko poniżej OpenChamber odczytuje sam przy starcie.
@@ -52,7 +54,7 @@ Originy, które mogą pokazywać OpenChamber w ramce na własnej stronie, rozdzi
 
 ### `OPENCHAMBER_TRUSTED_PROXIES`
 
-Adresy reverse proxy działających na innej maszynie lub w innym kontenerze, rozdzielone przecinkami, na przykład `192.168.1.10` albo `172.18.0.0/16`. OpenChamber ogranicza nieudane próby logowania dla każdego klienta i odczytuje adres klienta z `X-Forwarded-For` tylko wtedy, gdy żądanie przychodzi z tej maszyny albo z adresu z tej listy. Proxy spoza listy liczy się jako jeden klient, więc nieudane próby jednej osoby mogą na jakiś czas zablokować logowanie wszystkim za nim.
+Adresy reverse proxy działających na innej maszynie lub w innym kontenerze, rozdzielone przecinkami, na przykład `192.168.1.10` albo `172.18.0.0/16`. OpenChamber ogranicza nieudane próby logowania dla każdego klienta i odczytuje adres klienta z `X-Forwarded-For` tylko wtedy, gdy żądanie przychodzi z tej maszyny albo z adresu z tej listy. Proxy spoza listy liczy się jako jeden klient, więc nieudane próby jednej osoby mogą na jakiś czas zablokować logowanie wszystkim za nim. Nagłówki `X-Forwarded-Proto` i `Forwarded`, które mówią, czy przeglądarka użyła HTTPS, OpenChamber też przyjmuje tylko z tych adresów. Za proxy spoza listy okno otwarte przez HTTPS liczy się jako nieszyfrowane HTTP: Ustawienia nie dodadzą z niego ani nie zastąpią zapisanego sekretu, a sekret wpisany na karcie sesji na innej maszynie zostanie odrzucony.
 
 ### `OPENCHAMBER_DATA_DIR`
 

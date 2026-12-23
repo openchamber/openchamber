@@ -56,12 +56,24 @@ worktree setup commands and `/api/fs/exec`. There are two layers:
   throws `EnvironmentStoreError`; it never reads as empty, because a write
   on top would erase every stored value. Patches: a string sets, `null`
   removes, an absent name stays. `secrets` are the values the user saved on
-  an agent's `secret.run` card (`../openchamber-control/secret-run.ts`), per
-  project or, under `user`, for all projects: `projectSecrets` and
+  an agent's `secret.run` card (`../openchamber-control/secret-run.ts`) or in
+  Settings, per project or, under `user`, for all projects: `projectSecrets` and
   `userSecrets` read them for that command, `projectEntry` and
   `userVariables` leave them out, so no spawn gets them, and Settings
-  (Projects → Environment, and General) lists their names and offers only
-  removal. `removeSecrets` is the card's Forget: it removes names from both
+  (Projects → Environment, and General) lists their names, never a value, and
+  adds, replaces and removes them. A value typed in Settings follows the card's
+  rules (`isSecretName` and `isSecretValue` in `variables.ts`: a name of at
+  most 64 characters; a value not blank, without NUL, at most
+  `MAX_SECRET_VALUE_LENGTH`), checked by the two PUT routes, so it runs like one
+  saved on a card. The store itself keeps the older, wider limits, so a secret
+  saved before those rules still syncs, lists in Settings and removes;
+  `secret.list` leaves out a name `secret.run` would refuse as an env. A
+  `__proto__` name is refused rather than dropped, so no write answers
+  success for a change it did not save. `onlyNewSecrets: true` in a patch is
+  Settings' Add: under the write queue, a name that already has a saved value
+  at that level throws `SecretExistsError` (the route's `409`
+  `secret_exists`) and nothing of the patch is saved, so adding never
+  overwrites a value; Replace and the card write without it. `removeSecrets` is the card's Forget: it removes names from both
   places in one write, only while each holds the value the card showed, and
   throws `EnvironmentConflictError` otherwise without removing anything.
   Inside an isolated space the store is created with `savesSecrets: false`
@@ -73,7 +85,9 @@ worktree setup commands and `/api/fs/exec`. There are two layers:
   `forDirectory(dir)` finds the project (a configured project containing the
   directory, or for a linked worktree the project at the same place in the
   primary checkout, read from the `.git` file because Git itself asks this
-  runtime for its environment) and layers user variables, command output,
+  runtime for its environment, and only while that worktree's git dir names
+  the checkout back in its `gitdir` file, so a hand-written `.git` file, or a
+  symlink to another worktree's, cannot claim another repository's variables or saved secrets) and layers user variables, command output,
   then project variables. The lookup runs only when the store holds a
   project's variables or command, so the Git polling of a user who
   configured nothing, saved secrets aside, pays nothing. `forOpenCode()` answers `opencode service set env` variables under
@@ -123,6 +137,31 @@ worktree setup commands and `/api/fs/exec`. There are two layers:
   project save drops the command output the runtime kept only when it
   changes `variables` or `command`; removing a saved secret keeps it, since
   background spawns read that cache without running the command.
+  A `secrets` patch that carries a value is refused with `403`
+  `insecure_connection` unless the request is encrypted or stays on this
+  computer (`isSecureOrLocalConnection`: TLS here, HTTPS through a trusted
+  proxy by `X-Forwarded-Proto` or RFC 7239 `Forwarded`, the relay, or
+  loopback), so a value typed in Settings never crosses
+  the network in the clear. A value outside the card's rules is refused with
+  `400` and the reason. Both checks read the update's `secrets` before the
+  rest of the update is parsed and count every entry whatever its type, so a
+  value over plain HTTP is always the `403`, also next to an entry of the wrong
+  type, and a secret too long even for a variable, or a value that is no
+  string, gets the card's reason, not a generic invalid update. `null` removes from anywhere, since it carries no value, and
+  `variables` are unchanged. Every answer carries `canSaveSecrets`, the same
+  check for the request it answers, `false` inside an isolated space, and Settings shows its note in place of
+  the value fields when it is `false`, instead of guessing from its own URL,
+  which a proxy in front of the server would get wrong. Settings writes the
+  store of the server its window is connected to: a hub's project list holds
+  only folders on the hub (registering a session's project validates the
+  directory there, so a `/nodes/…` path never lands in it), and a machine's
+  saved secrets are edited on that machine. `/api/environment` is in both
+  `HOST_ONLY_ROUTES` lists (`../nodes/policy.ts`, `../spaces/dispatcher.ts`),
+  so a request naming a machine or space directory is refused instead of
+  forwarded. The machine end refuses too: `marksHubRoute` marks every
+  `/api/environment` request carrying a hub's client token, and each route
+  answers a hub 403 `host_only_route`, so a hub that calls the machine directly
+  reads and writes nothing there either.
   Saving or removing the user-level `CLAUDE_CONFIG_DIR` announces
   `openchamber:quota-credentials-changed` without any environment values, only
   when the effective home `forClaudeQuota()` resolves differs after the save.

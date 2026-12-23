@@ -5,12 +5,20 @@ type EnvironmentOutputJson = null | boolean | number | string | EnvironmentOutpu
 type EnvironmentOutputRecord = { [name: string]: EnvironmentOutputJson };
 export const MAX_VARIABLES = 200;
 const MAX_VARIABLE_NAME_LENGTH = 256;
+const MAX_SECRET_NAME_LENGTH = 64;
 export const MAX_VARIABLE_VALUE_LENGTH = 32_000;
+export const MAX_SECRET_VALUE_LENGTH = 16_000;
 export const MAX_COMMAND_LENGTH = 4000;
 
 export const isVariableName = (name: string) => name.length <= MAX_VARIABLE_NAME_LENGTH
   && VARIABLE_NAME_PATTERN.test(name)
   && name !== '__proto__';
+
+export const isSecretName = (name: string) => name.length <= MAX_SECRET_NAME_LENGTH && isVariableName(name);
+
+export const isSecretValue = (value: string) => value.length <= MAX_SECRET_VALUE_LENGTH
+  && value.trim() !== ''
+  && !value.includes('\u0000');
 
 const hasOwn = (record: ProcessEnvironment, key: string) => Object.prototype.hasOwnProperty.call(record, key);
 
