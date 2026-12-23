@@ -51,6 +51,7 @@ export type CustomProviderFormFixtureState = {
   busy?: boolean;
   directory?: string;
   discovery?: "ok" | "error";
+  openCodeVersion?: string;
 };
 
 export const customProviderDiscoveredModels = [
@@ -101,6 +102,20 @@ export const customProviderFormStates: readonly CustomProviderFormFixtureState[]
   {
     id: "custom-provider-form-create-remote", direction: "ltr", mode: "create", catalog: customProviderCatalog,
     directory: "/nodes/0123456789ab/workspace",
+  },
+  { id: "custom-provider-form-create-model-list", direction: "ltr", mode: "create", catalog: customProviderCatalog, openCodeVersion: "2.6.0" },
+  { id: "custom-provider-form-create-old-opencode", direction: "ltr", mode: "create", catalog: customProviderCatalog, openCodeVersion: "2.5.9" },
+  {
+    id: "custom-provider-form-edit-automatic", direction: "ltr", mode: "edit", catalog: customProviderCatalog, allowExistingAuth: true, openCodeVersion: "2.6.0",
+    initialValues: () => ({ ...editValues(), discovery: { format: "litellm", path: "/v1/list" }, models: [] }),
+  },
+  {
+    id: "custom-provider-form-edit-automatic-busy", direction: "ltr", mode: "edit", catalog: customProviderCatalog, allowExistingAuth: true, openCodeVersion: "2.6.0", busy: true,
+    initialValues: () => ({ ...editValues(), discovery: { format: "openrouter" }, models: [] }),
+  },
+  {
+    id: "custom-provider-form-edit-automatic-old-opencode", direction: "ltr", mode: "edit", catalog: customProviderCatalog, allowExistingAuth: true, openCodeVersion: "2.5.9",
+    initialValues: () => ({ ...editValues(), discovery: { format: "openrouter" }, models: [] }),
   },
   { id: "custom-provider-form-rtl", direction: "rtl", mode: "create", catalog: customProviderCatalog, withCancel: true },
 ];

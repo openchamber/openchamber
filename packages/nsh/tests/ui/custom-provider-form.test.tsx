@@ -149,6 +149,108 @@ describe("CustomProviderForm", () => {
     expect(probeCount(app, "models:acme-large,acme-small,vision-pro,tiny")).toBe(1);
   });
 
+  const chosen = (app: Awaited<ReturnType<typeof open>>, group: "mode" | "format") =>
+    (group === "mode" ? ["automatic", "manual"] : ["openai", "openrouter", "litellm"]).filter((value) => app.accessibility(part(`list-${group}-chip-${value}`))?.pressed === "true");
+  const openList = async (state: string) => {
+    const app = await open(state);
+    await app.waitUntil(() => app.count(part("list-mode")) === 1);
+    return app;
+  };
+  const typeInto = (app: Awaited<ReturnType<typeof open>>, name: string, label: Parameters<typeof t>[0], value: string) => app.type(field(name, t(label)), value);
+  const describeProvider = async (app: Awaited<ReturnType<typeof open>>) => {
+    await typeInto(app, "provider-id", "settings.providers.page.custom.field.providerID.label", "acme");
+    await typeInto(app, "name", "settings.providers.page.custom.field.name.label", "Acme");
+    await typeInto(app, "base-url", "settings.providers.page.custom.field.baseURL.label", "https://llm.acme.test/v1");
+    await typeInto(app, "api-key", "settings.providers.page.custom.field.apiKey.label", "sk-acme");
+  };
+
+  test("a new provider keeps its model list automatically in the OpenAI format and saves without a model", async () => {
+    const app = await openList("create-model-list");
+    expect(chosen(app, "mode")).toEqual(["automatic"]);
+    expect(chosen(app, "format")).toEqual(["openai"]);
+    expect(app.accessibility(part("list-mode"))?.label).toBe(t("settings.providers.page.custom.discovery.mode"));
+    expect(app.accessibility(part("list-format"))?.label).toBe(t("settings.providers.page.custom.discovery.format"));
+    expect(app.count(part("discover"))).toBe(0);
+    expect(app.count(part("model-0"))).toBe(0);
+    await describeProvider(app);
+    await app.press(part("list-format-chip-openrouter"));
+    await app.press(part("submit"));
+    expect(probeCount(app, 'list:{"format":"openrouter"}')).toBe(1);
+    expect(probeCount(app, "models:")).toBe(1);
+  });
+
+  test("Manual brings back the blank model and Find models, sends no list settings, and Automatic remembers the format", async () => {
+    const app = await openList("create-model-list");
+    await app.press(part("list-format-chip-litellm"));
+    await app.press(part("list-mode-chip-manual"));
+    expect(app.count(part("list-format"))).toBe(0);
+    expect(app.count(part("discover"))).toBe(1);
+    expect(app.accessibility(part("model-0-toggle"))?.expanded).toBe(true);
+    await describeProvider(app);
+    await app.press(part("submit"));
+    expect(app.texts()).toContain(t("settings.providers.page.custom.error.required"));
+    expect(probeCount(app, "submit:acme:Acme")).toBe(0);
+    await app.press(part("list-mode-chip-automatic"));
+    expect(chosen(app, "format")).toEqual(["litellm"]);
+    expect(app.texts()).not.toContain(t("settings.providers.page.custom.error.required"));
+    await app.press(part("submit"));
+    expect(probeCount(app, 'list:{"format":"litellm"}')).toBe(1);
+  });
+
+  test("a model added by hand replaces the hidden blank one and can be removed again", async () => {
+    const app = await openList("create-model-list");
+    await app.press(part("add-model"));
+    expect(app.count(part("model-0"))).toBe(1);
+    expect(app.count(part("model-1"))).toBe(0);
+    expect(app.count(part("model-0-remove"))).toBe(1);
+    await app.press(part("model-0-remove"));
+    expect(app.count(part("model-0"))).toBe(0);
+  });
+
+  test("a gateway plugin's ID and an OpenCode older than 2.6 leave only the manual list", async () => {
+    const app = await openList("create-model-list");
+    await typeInto(app, "provider-id", "settings.providers.page.custom.field.providerID.label", "litellm");
+    await app.waitUntil(() => app.count(part("list-mode")) === 0);
+    expect(app.count(part("discover"))).toBe(1);
+    expect(app.count(part("model-0"))).toBe(1);
+    const old = await open("create-old-opencode");
+    await old.waitUntil(() => probeCount(old, "version-read") === 1);
+    expect(old.count(part("list-mode"))).toBe(0);
+    expect(old.count(part("discover"))).toBe(1);
+  });
+
+  test("editing shows the saved format, keeps its saved path, and Manual clears the list settings", async () => {
+    const app = await openList("edit-automatic");
+    expect(chosen(app, "format")).toEqual(["litellm"]);
+    expect(app.count(part("model-0"))).toBe(0);
+    await app.press(part("list-format-chip-openai"));
+    await app.press(part("submit"));
+    expect(probeCount(app, 'list:{"format":"openai","path":"/v1/list"}')).toBe(1);
+    await app.press(part("list-mode-chip-manual"));
+    expect(app.accessibility(part("model-0-toggle"))?.expanded).toBe(true);
+    await app.type(`${part("model-0")} >> label:${t("settings.providers.page.custom.models.idLabel")}`, "acme-1");
+    await app.type(`${part("model-0")} >> label:${t("settings.providers.page.custom.models.nameLabel")}`, "Acme One");
+    await app.press(part("submit"));
+    expect(probeCount(app, "list:null")).toBe(1);
+    expect(probeCount(app, "models:acme-1")).toBe(1);
+  });
+
+  test("an older OpenCode hides the choices of a saved automatic list and keeps its settings", async () => {
+    const app = await open("edit-automatic-old-opencode");
+    await app.waitUntil(() => probeCount(app, "version-read") === 1);
+    expect(app.count(part("list-mode"))).toBe(0);
+    expect(app.count(part("discover"))).toBe(0);
+    await app.press(part("submit"));
+    expect(probeCount(app, 'list:{"format":"openrouter"}')).toBe(1);
+  });
+
+  test("while busy, the list choices are disabled", async () => {
+    const app = await openList("edit-automatic-busy");
+    for (const chip of ["mode-chip-automatic", "mode-chip-manual", "format-chip-openai", "format-chip-openrouter", "format-chip-litellm"]) {
+      expect(app.accessibility(part(`list-${chip}`))?.disabled).toBe(true);
+    }
+  });
+
   test("a failed catalog says the canonical list is unavailable", async () => {
     const app = await open("catalog-failed");
     expect(app.texts()).toContain(t("settings.providers.page.custom.field.canonical.unavailable"));

@@ -293,4 +293,16 @@ describe("keyboard", () => {
     await app.keyboard.press("return");
     expect(probeCount(app, "kb-chips:compact")).toBe(1);
   });
+
+  test("a chip picked from the keyboard keeps the focus, so Tab goes on to the next chip", async () => {
+    const app = await openUnit(unit, {}, { interactive: "keyboard" });
+    for (let index = 0; index < 5; index++) await app.keyboard.press("tab");
+    await app.keyboard.press("space");
+    expect(app.accessibility("id:kb-chips-chip-compact")?.pressed).toBe("true");
+    await app.keyboard.press("space");
+    expect(probeCount(app, "kb-chips:compact")).toBe(2);
+    await app.keyboard.press("tab");
+    await app.keyboard.press("space");
+    expect(probeCount(app, "kb-chips:auto")).toBe(1);
+  });
 });

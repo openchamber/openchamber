@@ -598,49 +598,49 @@ function ChipTooltip(props: { disabled?: boolean; content: JSX.Element; children
     );
 }
 
-export function SettingsChipGroup<T extends string>(props: SettingsChipGroupProps<T>) {
+function ChipContent(props: { icon?: IconName; label: JSX.Element }) {
   return () => (
+    <>
+      {props.icon ? <Icon name={props.icon} class="size-3.5" /> : null}
+      {isText(props.label) ? <Text>{String(props.label)}</Text> : props.label}
+    </>
+  );
+}
+
+export function SettingsChipGroup<T extends string>(props: SettingsChipGroupProps<T>) {
+  return (
     <View
       testID={props.testID}
       role="group"
       accessibilityLabel={props.accessibilityLabel}
       class={cx("flex flex-row max-w-full flex-wrap items-center self-start gap-0.5 rounded-lg bg-foreground/4 p-0.5", props.class)}
     >
-      {props.options.map((option) => {
-        const selected = props.value === option.value;
-        const chipID = option.testID ?? part(props.testID, `chip-${option.value}`);
-        const chip = !option.icon && isText(option.label) ? (
+      <Each of={props.options} key={(option) => option.value}>{(option) => {
+        const selected = () => props.value === option().value;
+        const chipID = () => option().testID ?? part(props.testID, `chip-${option().value}`);
+        const plain = () => !option().icon && isText(option().label);
+        const chip = () => (
           <Button
-            testID={chipID}
+            testID={chipID()}
             variant="ghost"
             size="sm"
-            disabled={option.disabled}
-            pressed={selected}
-            class={settingsChipClassName(selected, option.selectedClass)}
-            onPress={() => props.onChange(option.value)}
-            label={String(option.label)}
-          />
-        ) : (
-          <Button
-            testID={chipID}
-            variant="ghost"
-            size="sm"
-            disabled={option.disabled}
-            pressed={selected}
-            class={settingsChipClassName(selected, option.selectedClass)}
-            onPress={() => props.onChange(option.value)}
+            disabled={option().disabled}
+            pressed={selected()}
+            class={settingsChipClassName(selected(), option().selectedClass)}
+            onPress={() => props.onChange(option().value)}
+            label={plain() ? String(option().label) : undefined}
           >
-            {option.icon ? <Icon name={option.icon} class="size-3.5" /> : null}
-            {isText(option.label) ? <Text>{String(option.label)}</Text> : option.label}
+            {plain() ? undefined : <ChipContent icon={option().icon} label={option().label} />}
           </Button>
         );
-        if (!option.tooltip) return chip;
         return (
-          <ChipTooltip disabled={option.disabled} content={option.tooltip} testID={part(chipID, "trigger")}>
-            {chip}
-          </ChipTooltip>
+          <If when={option().tooltip} else={chip()}>
+            <ChipTooltip disabled={option().disabled} content={option().tooltip} testID={part(chipID(), "trigger")}>
+              {chip()}
+            </ChipTooltip>
+          </If>
         );
-      })}
+      }}</Each>
       {props.children}
     </View>
   );

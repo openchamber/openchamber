@@ -6,7 +6,6 @@ import {
   EMPTY_CLIENT_CERTIFICATE,
   createEmptyCustomProviderForm,
   createHeaderRow,
-  createModelRow,
   modelDiscoveryErrorSchema,
   modelDiscoveryResponseSchema,
   modelRowFromDiscovery,
@@ -35,11 +34,13 @@ import { CanonicalProviderPicker } from "./canonical-provider-picker";
 import type { ConnectableProvider } from "./canonical-provider-picker";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./collapsible";
 import { CustomProviderModelDiscovery } from "./custom-provider-model-discovery";
+import { createProviderModelList } from "./custom-provider-model-list";
 import { CustomProviderModelRow } from "./custom-provider-model-row";
 import type { ModelTextField } from "./custom-provider-model-row";
 import { Icon } from "./icon";
 import type { IconName } from "./icons";
 import { Input } from "./input/input";
+import { ProviderDiscoveryMode } from "./provider-discovery-mode";
 import { ProviderLogoImageControl } from "./provider-logo-image-control";
 import { Select } from "./select";
 import { SettingsInfoHint } from "./settings-info-hint";
@@ -147,6 +148,10 @@ export function CustomProviderForm(props: CustomProviderFormProps) {
   const remote = () => props.remote ?? Boolean(nodeIdOfLocation(props.directory));
   const initial = untracked(() => props.initialValues);
   const form = signal<CustomProviderFormState>(initial ?? createEmptyCustomProviderForm());
+  const { supportsDiscovery, discovery, hiddenBlankRow, setDiscovery, addRow, submittedForm } = createProviderModelList(props, form, (blankRow) => {
+    if (blankRow) expandedRows.set(new Set([blankRow]));
+    modelErrors.set([]);
+  });
   const err = signal<FieldErrors>({});
   const modelErrors = signal<ModelFieldErrors[]>([]);
   const headerErrors = signal<HeaderFieldErrors[]>([]);
@@ -310,7 +315,7 @@ export function CustomProviderForm(props: CustomProviderFormProps) {
     const current = untracked(form);
     const editing = isEdit() || (remote() && props.directory && pending(current.providerID.trim()));
     const output = validateCustomProvider({
-      form: current,
+      form: submittedForm(),
       t: translate,
       existingProviderIDs: props.existingProviderIDs,
       disabledProviders: props.disabledProviders ?? [],
@@ -521,6 +526,9 @@ export function CustomProviderForm(props: CustomProviderFormProps) {
 
   const modelsSection = () => (
     <SettingsSection testID={partID("models")} title={t("settings.providers.page.custom.models.title")} contentClass={SETTINGS_FIELDS_STACK_CLASS}>
+      <If when={supportsDiscovery()}>
+        <ProviderDiscoveryMode testID={partID("list")} discovery={discovery()} disabled={busy()} onChange={setDiscovery} />
+      </If>
       {!remote() ? (
         <SettingsStackedField
           label={t("settings.providers.page.custom.field.canonical.label")}
@@ -539,73 +547,77 @@ export function CustomProviderForm(props: CustomProviderFormProps) {
         </SettingsStackedField>
       ) : null}
 
-      <View class={`${SETTINGS_CONTROL_CLUSTER_CLASS} gap-2`}>
-        <View class="flex-row items-center gap-1.5">
-          <Button
-            testID={partID("discover")}
-            variant="outline"
-            size="xs"
-            class="font-normal"
-            onPress={() => void discoverModels()}
-            disabled={busy() || discovering() || unsupportedReference() || !form().baseURL.trim()}
-          >
-            <Icon name="search" class="size-3.5" />
-            <Text>{discovering() ? t("settings.providers.page.custom.discovery.fetching") : t("settings.providers.page.custom.discovery.fetch")}</Text>
-          </Button>
-          <SettingsInfoHint>{t("settings.providers.page.custom.discovery.info")}</SettingsInfoHint>
+      <If when={!discovery()}>
+        <View class={`${SETTINGS_CONTROL_CLUSTER_CLASS} gap-2`}>
+          <View class="flex-row items-center gap-1.5">
+            <Button
+              testID={partID("discover")}
+              variant="outline"
+              size="xs"
+              class="font-normal"
+              onPress={() => void discoverModels()}
+              disabled={busy() || discovering() || unsupportedReference() || !form().baseURL.trim()}
+            >
+              <Icon name="search" class="size-3.5" />
+              <Text>{discovering() ? t("settings.providers.page.custom.discovery.fetching") : t("settings.providers.page.custom.discovery.fetch")}</Text>
+            </Button>
+            <SettingsInfoHint>{t("settings.providers.page.custom.discovery.info")}</SettingsInfoHint>
+          </View>
+          {discoveryError() ? (
+            <Text testID={partID("discovery-error")} role="alert" class="text-[12.5px] leading-[18px] text-status-error">
+              {discoveryError() ?? ""}
+            </Text>
+          ) : null}
+          {discoveredModels() ? (
+            <CustomProviderModelDiscovery
+              testID={partID("discovery")}
+              models={discoveredModels() ?? []}
+              existingIds={new Set(form().models.map((model) => model.id.trim()).filter(Boolean))}
+              onAdd={addDiscoveredModels}
+              onCancel={() => discoveredModels.set(null)}
+            />
+          ) : null}
         </View>
-        {discoveryError() ? (
-          <Text testID={partID("discovery-error")} role="alert" class="text-[12.5px] leading-[18px] text-status-error">
-            {discoveryError() ?? ""}
-          </Text>
-        ) : null}
-        {discoveredModels() ? (
-          <CustomProviderModelDiscovery
-            testID={partID("discovery")}
-            models={discoveredModels() ?? []}
-            existingIds={new Set(form().models.map((model) => model.id.trim()).filter(Boolean))}
-            onAdd={addDiscoveredModels}
-            onCancel={() => discoveredModels.set(null)}
-          />
-        ) : null}
-      </View>
+      </If>
 
-      <View class={SETTINGS_CONTROL_CLUSTER_CLASS}>
-        <Each of={form().models} key={(model) => model.row}>{(model, index) => (
-          <CustomProviderModelRow
-            testID={partID(`model-${index()}`)}
-            model={model()}
-            errors={modelErrors()[index()]}
-            expanded={expandedRows().has(model().row)}
-            onToggle={() => toggleRow(model().row)}
-            onChange={(key: ModelTextField, value: string) => setModel(index(), key, value)}
-            onToggleCapability={(target: ModelCapabilityList, capability: string) => toggleCapability(index(), target, capability)}
-            onToolsChange={(tools: boolean) =>
-              update((previous) => ({
-                ...previous,
-                models: previous.models.map((entry, rowIndex) =>
-                  rowIndex === index() ? { ...entry, tools, capabilitiesKnown: { ...entry.capabilitiesKnown, tools: true }, metadataSource: "manual" } : entry,
-                ),
-              }))
-            }
-            onImageGenerationChange={(imageGeneration: boolean) =>
-              update((previous) => ({
-                ...previous,
-                models: previous.models.map((entry, rowIndex) => (rowIndex === index() ? { ...entry, type: imageGeneration ? "image" : "chat" } : entry)),
-              }))
-            }
-            onRemove={
-              form().models.length > 1
-                ? () => {
-                    const at = index();
-                    update((previous) => ({ ...previous, models: previous.models.filter((_, rowIndex) => rowIndex !== at) }));
-                    modelErrors.set(untracked(modelErrors).filter((_, rowIndex) => rowIndex !== at));
-                  }
-                : undefined
-            }
-          />
-        )}</Each>
-      </View>
+      <If when={!hiddenBlankRow() && form().models.length > 0}>
+        <View class={SETTINGS_CONTROL_CLUSTER_CLASS}>
+          <Each of={form().models} key={(model) => model.row}>{(model, index) => (
+            <CustomProviderModelRow
+              testID={partID(`model-${index()}`)}
+              model={model()}
+              errors={modelErrors()[index()]}
+              expanded={expandedRows().has(model().row)}
+              onToggle={() => toggleRow(model().row)}
+              onChange={(key: ModelTextField, value: string) => setModel(index(), key, value)}
+              onToggleCapability={(target: ModelCapabilityList, capability: string) => toggleCapability(index(), target, capability)}
+              onToolsChange={(tools: boolean) =>
+                update((previous) => ({
+                  ...previous,
+                  models: previous.models.map((entry, rowIndex) =>
+                    rowIndex === index() ? { ...entry, tools, capabilitiesKnown: { ...entry.capabilitiesKnown, tools: true }, metadataSource: "manual" } : entry,
+                  ),
+                }))
+              }
+              onImageGenerationChange={(imageGeneration: boolean) =>
+                update((previous) => ({
+                  ...previous,
+                  models: previous.models.map((entry, rowIndex) => (rowIndex === index() ? { ...entry, type: imageGeneration ? "image" : "chat" } : entry)),
+                }))
+              }
+              onRemove={
+                discovery() || form().models.length > 1
+                  ? () => {
+                      const at = index();
+                      update((previous) => ({ ...previous, models: previous.models.filter((_, rowIndex) => rowIndex !== at) }));
+                      modelErrors.set(untracked(modelErrors).filter((_, rowIndex) => rowIndex !== at));
+                    }
+                  : undefined
+              }
+            />
+          )}</Each>
+        </View>
+      </If>
       <Button
         testID={partID("add-model")}
         variant="outline"
@@ -613,8 +625,7 @@ export function CustomProviderForm(props: CustomProviderFormProps) {
         class="self-start font-normal"
         label={t("settings.providers.page.custom.models.add")}
         onPress={() => {
-          const row = createModelRow();
-          update((previous) => ({ ...previous, models: [...previous.models, row] }));
+          const row = addRow();
           modelErrors.set([...untracked(modelErrors), {}]);
           expandedRows.set(new Set([...untracked(expandedRows), row.row]));
         }}

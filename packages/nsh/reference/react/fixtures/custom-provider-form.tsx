@@ -59,6 +59,7 @@ export function CustomProviderFormFixture() {
     const fetch = window.fetch;
     window.fetch = (request, init) => {
       const url = new URL(request instanceof Request ? request.url : request, location.href);
+      if (state.openCodeVersion && url.pathname === "/api/info") return Promise.resolve(Response.json({ version: state.openCodeVersion }));
       if (url.pathname === "/api/provider/discover-models" || url.pathname === "/api/provider/discover-models/machine") {
         if ((params.get("discovery") ?? state.discovery) === "ok") {
           return Promise.resolve(Response.json({ models: customProviderDiscoveredModels }));
