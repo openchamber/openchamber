@@ -2843,6 +2843,7 @@ export const dict: LocaleDictionary = {
   "chat.messageBody.tts.stopSpeaking": "Deixar de falar",
   "chat.messageBody.tts.readAloud": "Ler en voz alta",
   "chat.messageBody.tts.readAloudWithProvider": "Ler en voz alta (voz de {provider})",
+  "chat.messageBody.tts.nothingToRead": "Non hai nada que ler en voz alta. Omítense os bloques de código e as ligazóns.",
   "planView.tts.readAloud": "Ler o plan en voz alta",
   "planView.tts.stopSpeaking": "Deter a lectura",
   "filesView.tts.readAloud": "Ler o ficheiro en voz alta",

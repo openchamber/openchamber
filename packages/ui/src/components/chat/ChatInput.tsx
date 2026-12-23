@@ -88,7 +88,6 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const mentionPaths = useComposerMentionPaths();
     const permissionSettings = useComposerPermissionSettings(sessionScope.currentSessionId);
     const attachmentPreview = useComposerAttachmentPreview();
-    useComposerAttachmentCompatibility({ selection, sessionScope, i18n });
     useComposerGitStatus(sessionScope.currentDirectory, runtime.runtimeGit);
     const reviewFlow = useComposerReviewFlow({ sessionScope });
     const language = useComposerLanguage({
@@ -110,6 +109,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         dictationState, sessionScope, inlineContext, historySearchState, draftText, editorState, column,
         autocompleteState,
     });
+    useComposerAttachmentCompatibility({ selection, sessionScope, column, inlineContext, draftText, i18n });
     const sessionLifecycle = useComposerSessionLifecycle({
         sessionScope, draftHistory, column, editorState, mobilePanels, draftText, preferences,
         selection,

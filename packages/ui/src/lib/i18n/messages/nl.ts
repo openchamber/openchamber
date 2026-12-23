@@ -2867,6 +2867,7 @@ export const dict: LocaleDictionary = {
   'chat.messageBody.tts.stopSpeaking': 'Stop met voorlezen',
   'chat.messageBody.tts.readAloud': 'Voorlezen',
   'chat.messageBody.tts.readAloudWithProvider': 'Voorlezen ({provider}-stem)',
+  'chat.messageBody.tts.nothingToRead': 'Niets om voor te lezen. Codeblokken en links worden overgeslagen.',
   'planView.tts.readAloud': 'Plan voorlezen',
   'planView.tts.stopSpeaking': 'Stop met voorlezen',
   'filesView.tts.readAloud': 'Bestand voorlezen',

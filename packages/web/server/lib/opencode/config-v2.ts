@@ -556,15 +556,12 @@ function toProviderModelEntity<Raw>(raw: Raw): ProviderModelEntity {
 
 export function toProviderEntity<Raw>(raw: Raw): ProviderEntity {
   const source = recordOrEmpty(raw);
-  const legacyOptions = isRecord(source.options) ? { ...source.options } : {};
-  const { headers: legacyHeaders, body: legacyBody, ...legacySettings } = legacyOptions;
-  const settings = { ...legacySettings };
-  if (isRecord(source.settings)) Object.assign(settings, source.settings);
+  const { headers: legacyHeaders, body: legacyBody, ...legacySettings } = recordOrEmpty(source.options);
+  const { setCacheKey, ...settings } = { ...legacySettings, ...recordOrEmpty(source.settings) };
   const baseURL = trimmedString(readConfigField(source.settings, 'baseURL')) ?? trimmedString(legacySettings.baseURL) ?? trimmedString(source.api);
   if (baseURL) settings.baseURL = baseURL;
-  const models = isRecord(source.models)
-    ? Object.fromEntries(Object.entries(source.models).map(([id, model]) => [id, toProviderModelEntity(model)]))
-    : undefined;
+  const compatibility = { ...recordOrEmpty(source.compatibility) };
+  if (isBoolean(setCacheKey) && compatibility.supportsPromptCacheKey === undefined) compatibility.supportsPromptCacheKey = setCacheKey;
   const body = source.body ?? legacyBody;
   return pickDefined({
     discovery: providerDiscoverySchema.safeParse(source.discovery).data,
@@ -572,10 +569,13 @@ export function toProviderEntity<Raw>(raw: Raw): ProviderEntity {
     name: trimmedString(source.name),
     package: toProviderPackage(source.package ?? source.npm),
     env: isList(source.env) ? source.env.filter((entry): entry is string => isString(entry) && Boolean(entry.trim())).map((entry) => entry.trim()) : undefined,
+    compatibility: Object.keys(compatibility).length ? compatibility : undefined,
     settings: Object.keys(settings).length ? settings : undefined,
     headers: cleanStringMap(source.headers ?? legacyHeaders),
     body: isRecord(body) ? { ...body } : undefined,
-    models,
+    models: isRecord(source.models)
+      ? Object.fromEntries(Object.entries(source.models).map(([id, model]) => [id, toProviderModelEntity(model)]))
+      : undefined,
   });
 }
 

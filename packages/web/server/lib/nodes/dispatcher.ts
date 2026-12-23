@@ -6,6 +6,8 @@ import type { RequestHandler } from '../shared/http-contracts.js';
 import type { UpstreamFailure, UpstreamPolicy, UpstreamRequester } from '../upstreams/contracts.js';
 import { answerFailure, createUpstreamForwarder, refuseRepeatedDirectoryHeader, requestedDirectories, stripCredentialQuery } from '../upstreams/forwarder.js';
 import { NodeError, failureCode, shortText } from './errors.js';
+import { adaptWaitSnapshot } from './extension-waits.js';
+import { upstreamKeyOfNode, type NodeSessions } from './sessions.js';
 import { bodyRouteOf, machinePathFor, translateBody, translateQuery } from './path-fields.js';
 import { createAnswerRewriter, createLineRewriter } from './answer-rewriter.js';
 import type { AnswerPath } from './answer-rewriter.js';
@@ -42,6 +44,7 @@ export interface NodeDispatcherNodes {
 }
 
 export interface NodeDispatcherSessions {
+  index: NodeSessions['index'];
   holderOf(sessionId: string): string | null;
   confirmHolder(sessionId: string): Promise<string | null>;
   findHolder?(sessionId: string): Promise<string | null>;
@@ -102,6 +105,7 @@ export const nodeRouteOf = (req: DirectoryRequest, url: URL, sessions: NodeDispa
 const REWRITTEN_ANSWERS: readonly { pattern: RegExp; paths: readonly AnswerPath[]; lines?: true }[] = Object.freeze([
   { pattern: /^\/api\/message-queue(?:\/|$)/, paths: [['session', 'directory'], ['sessions', '*', 'directory']] },
   { pattern: /^\/api\/git\/status\/batch$/, paths: [['directory']], lines: true },
+  { pattern: /^\/api\/fs\/git-dirs$/, paths: [['path'], ['repositories', '*', 'path']] },
   { pattern: /^\/api\/git\/(?:projects|project-worktrees)$/, paths: [['projects', '*', 'directory'], ['projects', '*', 'root'], ['projects', '*', 'worktrees', '*', 'path']] },
   { pattern: /^\/api\/git\/worktrees\/archives$/, paths: [['path'], ['archives', '*', 'path']] },
   { pattern: /^\/api\/dev-servers$/, paths: [['servers', '*', 'directory']] },
@@ -125,7 +129,9 @@ export const adaptSessionAnswer = (nodeId: string, project: (record: JsonValue) 
 };
 
 const LATER_PAGES_SNAPSHOT = /^\/api\/openchamber\/render\/later\/?$/i;
-const LATER_PAGES_TIMEOUT_MS = 15_000;
+const WAITS_SNAPSHOT = /^\/api\/extension-waits\/?$/i;
+const WAIT_STOP = /^\/api\/extension-waits\/sessions\/([^/]+)\/?$/i;
+const CONTROL_REQUEST_TIMEOUT_MS = 15_000;
 const STATUS_SNAPSHOT = /^\/api\/sessions\/status\/?$/i;
 const nameMachine = (nodeId: string) => (payload: JsonValue): JsonValue => (isJsonObject(payload) ? { ...payload, machine: nodeId } : payload);
 
@@ -360,14 +366,21 @@ export function createNodeDispatcher({ nodes, sessions, project = (_, record) =>
       }
       const pathname = updatePath ?? (method === 'GET' && url.pathname === '/api/openchamber/node/version' ? '/api/version' : machineReadPath(method, url.pathname));
       if (pathname === null) return answerFailure(res, 400, 'invalid_path', 'Invalid machine request path.');
+      const waitSnapshot = method === 'GET' && WAITS_SNAPSHOT.test(url.pathname);
+      const stopSession = method === 'DELETE' ? WAIT_STOP.exec(url.pathname)?.[1] : undefined;
+      if (stopSession && sessions.index.sessionDropCode(upstreamKeyOfNode(nodeId), decodeURIComponent(stopSession)) !== null) {
+        return answerFailure(res, 409, 'session_id_conflict', 'This session belongs to another server.');
+      }
+      const bounded = waitSnapshot || stopSession || (method === 'GET' && LATER_PAGES_SNAPSHOT.test(url.pathname));
       const adaptJson = metadataSessionId ? adaptMetadata
         : adaptsAnswer(method, url.pathname) ? adaptSessionAnswer(nodeId, projectRecord)
-          : method === 'GET' && STATUS_SNAPSHOT.test(url.pathname) ? nameMachine(nodeId) : null;
+          : method === 'GET' && STATUS_SNAPSHOT.test(url.pathname) ? nameMachine(nodeId)
+            : waitSnapshot ? adaptWaitSnapshot(nodeId, sessions.index) : null;
       await forwarder.forward(req, res, nodeId, pathname, url.search, {
         body,
         adaptJson,
         rewriteAnswer: answerRewriter(nodeId, url.pathname, logger),
-        timeoutMs: method === 'GET' && LATER_PAGES_SNAPSHOT.test(url.pathname) ? LATER_PAGES_TIMEOUT_MS : undefined,
+        timeoutMs: bounded ? CONTROL_REQUEST_TIMEOUT_MS : undefined,
       });
     })().catch((error) => {
       const failure = describeNodeFailure(error);

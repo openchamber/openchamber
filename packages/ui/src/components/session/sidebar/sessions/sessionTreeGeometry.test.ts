@@ -20,8 +20,13 @@ describe('computeSessionTreeGuides', () => {
     expect(draw([0, 1, 1, 2])).toEqual(['', '1│', '1└', '2└']);
   });
 
-  test('a row outside the tree closes every line', () => {
-    // a session, Show more, then the next worktree's session
+  test('a depth-bearing inline row keeps the frame running instead of closing it', () => {
+    // worktree, session with three rows (last one Show more), next session
+    expect(draw([0, 1, 2, 2, 2, 1])).toEqual(['', '1│', '1│ 2│', '1│ 2│', '1│ 2└', '1└']);
+  });
+
+  test('a header outside the tree closes every line', () => {
+    // a session, a date header, then the next session
     expect(draw([0, 1, null, 0, 1])).toEqual(['', '1└', '', '', '1└']);
   });
 

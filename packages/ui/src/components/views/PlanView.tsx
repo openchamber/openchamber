@@ -41,7 +41,6 @@ import { useProjectContextStore } from '@/stores/useProjectContextStore';
 import { createWorktreeSessionForNewBranch } from '@/lib/worktreeSessionCreator';
 import { TodoSendDialog } from '@/components/session/TodoSendDialog';
 import { resolveExecutionForDirectory, type TodoSendExecution } from '@/components/session/todoSendExecution';
-import { useMessageTTS } from '@/hooks/useMessageTTS';
 import { toast } from '@/components/ui';
 import { loadMagicPrompts, type MagicPromptSnapshot } from '@/lib/magicPrompts';
 import { openPlanInParallelComposer, renderPlanSendPrompt, type PlanSendAction } from './planSendPrompt';
@@ -50,6 +49,7 @@ import { ContextPanelHeaderToolbar } from '@/components/layout/contextPanelHeade
 import { useInContextPanelHeader } from '@/components/layout/contextPanelHeaderSlotContext';
 import { cn } from '@/lib/utils';
 import { useMarkdownLocalAssets } from './files/previews/useMarkdownLocalAssets';
+import { useFileReadAloud } from './files/view/useFileReadAloud';
 import { watchFileOnScreen } from '@/lib/watchedFiles';
 
 const WATCHED_PLAN_POLL_MS = 30_000;
@@ -198,8 +198,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
   const [loadedProjectPlanPath, setLoadedProjectPlanPath] = React.useState<string | null>(null);
   const hasDocument = Boolean(loadedProjectPlanId);
   const [content, setContent] = React.useState<string>('');
-  const { isPlaying: isTTSPlaying, play: playTTS, stop: stopTTS } = useMessageTTS();
-  const showMessageTTSButtons = useConfigStore((state) => state.showMessageTTSButtons);
+  const { isTTSPlaying, showMessageTTSButtons, toggleTTS } = useFileReadAloud({ fileDocument: { fileContent: content } });
   const [saveError, setSaveError] = React.useState<string | null>(null);
   const [loadError, setLoadError] = React.useState<string | null>(null);
   const planFileLabel = t('planView.file.defaultName');
@@ -826,13 +825,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
               label: isTTSPlaying ? t('planView.tts.stopSpeaking') : t('planView.tts.readAloud'),
               icon: 'volume-up',
               iconClassName: isTTSPlaying ? 'text-[var(--primary-text)]' : undefined,
-              onSelect: () => {
-                if (isTTSPlaying) {
-                  stopTTS();
-                } else if (content.trim()) {
-                  void playTTS(content);
-                }
-              },
+              onSelect: toggleTTS,
             },
             {
               id: 'copy-contents',
