@@ -10,10 +10,9 @@ import { ScrollableOverlay } from "./scrollable-overlay";
 import resizeGlyph from "./textarea-resize.svg";
 
 const TEXTAREA_MIN_HEIGHT = 82;
-const ROWS_FIELD_LINE_HEIGHT = 26;
+const ROWS_FIELD_LINE_HEIGHT = 21;
 const ROWS_FIELD_TOP_PADDING = 10;
 const ROWS_FIELD_MIN_HEIGHT = 40;
-const ROWS_CARD_CHROME = 30;
 
 export type TextareaProps = {
   value?: string;
@@ -63,15 +62,15 @@ export function Textarea(props: TextareaProps) {
     const count = rows();
     return count === undefined ? undefined : count * 21 + padding;
   };
-  const rowsCardHeight = () => {
+  const rowsFieldHeight = () => {
     const count = rows();
-    return count === undefined ? undefined : Math.max(count * ROWS_FIELD_LINE_HEIGHT + ROWS_FIELD_TOP_PADDING, ROWS_FIELD_MIN_HEIGHT) + ROWS_CARD_CHROME;
+    return count === undefined ? undefined : Math.max(count * ROWS_FIELD_LINE_HEIGHT + ROWS_FIELD_TOP_PADDING, ROWS_FIELD_MIN_HEIGHT);
   };
   const fieldMinHeight = () => props.fieldMinHeight ?? TEXTAREA_MIN_HEIGHT;
   const minHeight = () => fieldMinHeight() + Math.max(0, frame().wrapper - frame().field);
   const height = () => {
     const h = stored();
-    return h === null ? rowsCardHeight() : Math.max(h, minHeight());
+    return h === null ? undefined : Math.max(h, minHeight());
   };
   let start = 0;
 
@@ -117,7 +116,7 @@ export function Textarea(props: TextareaProps) {
       onLayout={({ bounds }) => frame.set({ ...frame(), wrapper: bounds.size.height })}
       disabled={props.disabled}
       accessibilityElementsHidden={false}
-      class={`group relative w-full flex-col rounded-xl dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)] disabled:opacity-50 ${props.hasError || rows() !== undefined ? "inset-ring-[1px]" : "inset-ring-[0.5px]"} ${props.hasError ? "inset-ring-status-error" : "inset-ring-foreground/16 dark:inset-ring-foreground/14 group-focus-within:inset-ring-[1px] group-focus-within:inset-ring-foreground/26"} ${rows() === undefined ? "bg-field-bg pb-2.5 hover:bg-field-bg-hover focus-within:bg-field-bg" : "bg-surface-elevated pb-2.5 hover:bg-field-bg-hover focus-within:hover:bg-surface-elevated"} ${props.outerClass ?? ""}`}
+      class={`group relative w-full flex-col rounded-xl dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)] disabled:opacity-50 ${props.hasError || rows() !== undefined ? "inset-ring-[1px]" : "inset-ring-[0.5px]"} ${props.hasError ? "inset-ring-status-error" : "inset-ring-foreground/16 dark:inset-ring-foreground/14 group-focus-within:inset-ring-[1px] group-focus-within:inset-ring-foreground/26"} bg-field-bg pb-2.5 hover:bg-field-bg-hover focus-within:hover:bg-field-bg ${props.outerClass ?? ""}`}
       style={height() === undefined ? undefined : { height: height() }}
     >
       <View class="min-h-0 flex-1 flex-col gap-2">
@@ -136,8 +135,8 @@ export function Textarea(props: TextareaProps) {
           autoCorrect={false}
           autoCapitalize="none"
           onLayout={({ bounds }) => frame.set({ ...frame(), field: bounds.size.height })}
-          style={props.fieldMinHeight === undefined ? undefined : { minHeight: fieldMinHeight() }}
-          class={`w-full flex-1 bg-transparent ps-3 pt-2.5 text-[14px] ${rows() === undefined ? "leading-[21px] min-h-[82px] pe-2.5" : "leading-[26px] min-h-0 pe-2.5"} ${
+          style={{ height: rowsFieldHeight(), minHeight: props.fieldMinHeight }}
+          class={`w-full flex-1 bg-transparent ps-3 pt-2.5 text-[14px] leading-[21px] pe-2.5 ${rows() === undefined ? "h-0 min-h-[82px]" : "min-h-0"} ${
             props.disabled
               ? "text-field-text-disabled placeholder:text-field-text-disabled"
               : "text-foreground placeholder:text-muted-foreground group-hover:placeholder:text-foreground/80 focus:placeholder:text-foreground/80"
