@@ -16,7 +16,7 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
     if (!react || !native) throw new Error("Expected the settings popup in both fixtures");
     expectReactBox({ id: react?.testID, height: native.height }, { id: react?.testID, height: react.bounds.height });
     expect(native.width).toBe(react.bounds.width);
-    expect(app.viewStyle(`id:${unit}`)?.backgroundColor ?? null).toBe(react.background);
+    expectReactBox({ id: unit, fill: app.viewStyle(`id:${unit}`)?.backgroundColor ?? null }, { id: unit, fill: react.background });
     expect(app.accessibility(dialog)).toMatchObject({ role: "dialog", description: "OpenChamber settings window." });
   });
 }

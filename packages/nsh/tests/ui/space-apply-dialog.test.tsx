@@ -6,6 +6,7 @@ import interactions from "../../units/space-apply-dialog/interactions.json";
 import reactDark from "../../units/space-apply-dialog/react.dark.layout.json";
 import reactLight from "../../units/space-apply-dialog/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 import type { ReferenceNode } from "../helpers/reference-a";
 
@@ -59,7 +60,9 @@ describe("SpaceApplyDialog", () => {
       await play(app, hover.steps);
       const expected = ref[scheme].nodes.find((node: ReferenceNode) => node.testID === `${base}-apply`);
       expect(expected?.states?.hover?.background).toBeDefined();
-      expect(app.viewStyle(selector(base, "apply"))?.backgroundColor).toBe(expected?.states?.hover?.background);
+      expectReactBox({ id: `${base}-apply`, hover: app.viewStyle(selector(base, "apply"))?.backgroundColor ?? null }, {
+        id: `${base}-apply`, hover: expected?.states?.hover?.background,
+      });
     });
   }
 

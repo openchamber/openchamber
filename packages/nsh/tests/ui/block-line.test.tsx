@@ -27,7 +27,7 @@ describe("BlockLine and BlockBody", () => {
         const at = selector(id);
         expect(app.count(at)).toBe(1);
         expectReactBox({ id: node?.testID, height: app.layout(at)?.height }, { id: node?.testID, height: node.bounds.height });
-        expect(app.viewStyle(at)?.backgroundColor ?? null).toBe(node.background);
+        expectReactBox({ id, fill: app.viewStyle(at)?.backgroundColor ?? null }, { id, fill: node.background });
       };
 
       for (const state of blockLineStates) {

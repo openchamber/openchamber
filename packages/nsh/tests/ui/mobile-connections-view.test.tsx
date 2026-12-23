@@ -17,7 +17,7 @@ for (const [colorScheme, reference] of [["light", light], ["dark", dark]] as con
       const node = reference.nodes.find((candidate: ReferenceNode) => candidate.testID === id);
       if (!node) throw new Error(`React did not render ${id}`);
       expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: node.bounds.height });
-      expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(node.background);
+      expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: node.background });
     }
   });
 }

@@ -15,7 +15,9 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
     if (!react || !native) throw new Error("Expected the actual workflow card in both fixtures");
     expectReactBox({ id: react?.testID, height: native.height }, { id: react?.testID, height: react.bounds.height });
     expect(native.width).toBe(react.bounds.width);
-    expect(app.viewStyle("id:workflow")?.backgroundColor ?? null).toBe(react.background);
+    expectReactBox({ id: "workflow", fill: app.viewStyle("id:workflow")?.backgroundColor ?? null }, {
+      id: "workflow", fill: react.background,
+    });
   });
 }
 

@@ -17,7 +17,7 @@ describe("SubagentsPanel", () => {
         const native = app.layout(`id:${id}`);
         if (!native) throw new Error(`Missing native node ${id}`);
         expectReactBox({ id: react?.testID, height: native.height }, { id: react?.testID, height: react.bounds.height });
-        expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(react.background);
+        expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: react.background });
       }
       expect(app.texts()).toContain("1/2 finished");
       expect(app.texts()).toContain("$0.125");

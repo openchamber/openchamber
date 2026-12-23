@@ -45,7 +45,7 @@ describe("DeviceFlowCode", () => {
           const actual = app.layout(`id:${part}`);
           if (!actual) throw new Error(`DeviceFlowCode did not render ${part}`);
           expectReactBox({ id: expected?.testID, height: actual.height }, { id: expected?.testID, height: expected.bounds.height });
-          expect(app.viewStyle(`id:${part}`)?.backgroundColor ?? null).toBe(expected.background);
+          expectReactBox({ id: part, fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null }, { id: part, fill: expected.background });
         }
       }
     });

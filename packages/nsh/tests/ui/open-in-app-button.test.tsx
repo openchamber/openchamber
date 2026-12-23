@@ -52,7 +52,9 @@ describe("OpenInAppButton", () => {
         expect(layout).not.toBeNull();
         expectReactBox({ id: expected?.testID, height: layout?.height }, { id: expected?.testID, height: expected?.bounds.height });
         expect(layout?.width).toBe(expected?.bounds.width);
-        expect(app.viewStyle(selector(state))?.backgroundColor ?? null).toBe(expected?.background);
+        expectReactBox({ id: state, fill: app.viewStyle(selector(state))?.backgroundColor ?? null }, {
+          id: state, fill: expected?.background,
+        });
       }
       for (const node of react.nodes) if (node.text) expect(app.texts()).toContain(node.text);
     });

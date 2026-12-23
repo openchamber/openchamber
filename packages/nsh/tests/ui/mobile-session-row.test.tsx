@@ -24,7 +24,7 @@ describe("MobileSessionRow", () => {
         if (!expected) throw new Error(`Missing React row ${id}`);
         expect(app.count(`id:${id}`)).toBe(1);
         expectReactBox({ id: expected?.testID, height: bounds(app, id).height }, { id: expected?.testID, height: expected.bounds.height });
-        expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(expected.background);
+        expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: expected.background });
         if (swipe !== "renaming") {
           const title = reference.nodes.find((node: { testID: string | null }) => node.testID === `${id}-title`);
           if (!title?.text) throw new Error(`Missing React title for ${id}`);

@@ -94,7 +94,7 @@ describe("SessionMachineMoveItems", () => {
       expect(fill(app, offline)).toBe(null);
       await play(app, "hover-an-available-machine");
       const expected = referenceNodes(scheme).find((node) => node.testID === id(workshop));
-      expect(fill(app, workshop)).toBe(expected?.states.hover.background);
+      expectReactBox({ id: workshop, hover: fill(app, workshop) }, { id: workshop, hover: expected?.states.hover.background });
       expect(expected?.states.active.background).toBe(expected?.states.hover.background);
     });
   }
@@ -144,13 +144,13 @@ describe("SessionMachineMoveItems", () => {
     const app = await openUnit(unit);
     await play(app, "keyboard-highlight");
     const highlight = referenceNodes("light").find((node) => node.testID === id(workshop))?.states.hover.background;
-    expect(fill(app, workshop)).toBe(highlight);
+    expectReactBox({ id: workshop, hover: fill(app, workshop) }, { id: workshop, hover: highlight });
     expect(fill(app, first)).toBe(null);
     await app.keyboard.press("escape");
     await app.waitUntil(() => !app.shows(selector("local-heading")));
     await app.keyboard.press("enter");
     await app.waitFor(selector(first));
-    expect(fill(app, first)).toBe(highlight);
+    expectReactBox({ id: first, hover: fill(app, first) }, { id: first, hover: highlight });
     expect(probeCount(app, "move-session")).toBe(0);
     expect(probeCount(app, "use-project")).toBe(0);
   });

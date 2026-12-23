@@ -5,6 +5,7 @@ import interactions from "../../units/git-empty-state/interactions.json";
 import reactDark from "../../units/git-empty-state/react.dark.layout.json";
 import reactLight from "../../units/git-empty-state/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 
 const base = "git-empty-state-base";
@@ -38,7 +39,9 @@ describe("GitEmptyState", () => {
         expect(probeCount(app, `${from}:onOpenStashes`)).toBe(activated ? 1 : 0);
         expect(probeCount(app, "git-empty-state-rtl:onOpenStashes")).toBe(0);
         if (!activated) {
-          expect(app.viewStyle(`id:${stashes}`)?.backgroundColor).toBe(button?.states?.hover?.background);
+          expectReactBox({ id: stashes, hover: app.viewStyle(`id:${stashes}`)?.backgroundColor ?? null }, {
+            id: stashes, hover: button?.states?.hover?.background,
+          });
         }
       });
     }

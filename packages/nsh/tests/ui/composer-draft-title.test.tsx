@@ -25,7 +25,7 @@ describe("renderDraftTitle", () => {
         expect(expected).toBeDefined();
         expect(app.count(`id:${id}`)).toBe(1);
         expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: expected?.bounds.height });
-        expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(expected?.background);
+        expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: expected?.background });
       }
       const texts = app.texts().map((text) => text.trim());
       const expectedTexts = reference.nodes.flatMap((node: ReferenceNode) => node.text ? [node.text.trim()] : []);

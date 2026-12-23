@@ -1,6 +1,7 @@
 import { describe, expect, test } from "nsh/test";
 
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectReferenceBoxes, referenceState } from "../helpers/react-reference";
 import reactDark from "../../units/radio/react.dark.layout.json";
 import reactLight from "../../units/radio/react.light.layout.json";
@@ -55,7 +56,9 @@ describe("Radio", () => {
     test(`hovered, it takes the React hover fill (${scheme})`, async () => {
       const app = await openUnit("radio", { colorScheme: scheme });
       await app.hover("id:radio-off");
-      expect(app.viewStyle("id:radio-off")?.backgroundColor).toBe(referenceState(reference[scheme], "radio-off", "hover"));
+      expectReactBox({ id: "radio-off", hover: app.viewStyle("id:radio-off")?.backgroundColor }, {
+        id: "radio-off", hover: referenceState(reference[scheme], "radio-off", "hover"),
+      });
     });
   }
 });

@@ -44,7 +44,7 @@ describe("Button", () => {
         const layout = app.layout(`id:${node.testID}`);
         expectReactBox({ id: node.testID, height: layout?.height }, { id: node.testID, height: node.bounds.height });
         const style = app.viewStyle(`id:${node.testID}`);
-        expect({ id: node.testID, fill: style?.backgroundColor ?? null }).toEqual({ id: node.testID, fill: node.background });
+        expectReactBox({ id: node.testID, fill: style?.backgroundColor ?? null }, { id: node.testID, fill: node.background });
       }
     });
   }

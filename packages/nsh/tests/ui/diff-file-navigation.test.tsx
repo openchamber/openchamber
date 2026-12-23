@@ -28,7 +28,9 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
       expect(expected).toBeDefined();
       expect(app.count(`id:${state.id}`)).toBe(1);
       expectReactBox({ id: state.id, height: app.layout(`id:${state.id}`)?.height }, { id: state.id, height: expected?.bounds.height });
-      expect(app.viewStyle(`id:${state.id}`)?.backgroundColor ?? null).toBe(expected?.background);
+      expectReactBox({ id: state.id, fill: app.viewStyle(`id:${state.id}`)?.backgroundColor ?? null }, {
+        id: state.id, fill: expected?.background,
+      });
     }
     expect(app.texts()).toContain("deep/assets");
     expect(app.texts()).toContain("קובץ בדיקה.ts");

@@ -13,7 +13,9 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
     if (!react || !native) throw new Error("Expected the workspace layout in both fixtures");
     expect(native.width).toBe(react.bounds.width);
     expectReactBox({ id: react?.testID, height: native.height }, { id: react?.testID, height: react.bounds.height });
-    expect(app.viewStyle("id:main-layout")?.backgroundColor ?? null).toBe(react.background);
+    expectReactBox({ id: "main-layout", fill: app.viewStyle("id:main-layout")?.backgroundColor ?? null }, {
+      id: "main-layout", fill: react.background,
+    });
   });
 }
 

@@ -89,7 +89,9 @@ describe("ProviderLogoImageControl", () => {
       if (scenario.id.endsWith("-uploaded")) expect(app.count(`id:${BASE}-preview`)).toBe(1);
       const hover = scenario.steps.find((step) => "hover" in step);
       if (hover) {
-        expect(app.viewStyle(`id:${hover.hover}`)?.backgroundColor ?? null).toBe(referenceState(reactLight, hover.hover, "hover"));
+        expectReactBox({ id: hover.hover, hover: app.viewStyle(`id:${hover.hover}`)?.backgroundColor ?? null }, {
+          id: hover.hover, hover: referenceState(reactLight, hover.hover, "hover"),
+        });
       }
       if (scenario.id.endsWith("-focused")) {
         await app.keyboard.press("space");

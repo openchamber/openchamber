@@ -146,7 +146,7 @@ describe("RepositoryConfigurationDialog", () => {
         const nodes: LayoutNode[] = reactLight.nodes;
         const hover = nodes.find((node) => node.testID === `${scenario.from}-${part}`)?.states?.hover?.background;
         expect(hover).toBeDefined();
-        expect(app.viewStyle(selector)?.backgroundColor).toBe(hover);
+        expectReactBox({ id: selector, hover: app.viewStyle(selector)?.backgroundColor ?? null }, { id: selector, hover });
         expect(hover).not.toBe(restFill);
       }
     });

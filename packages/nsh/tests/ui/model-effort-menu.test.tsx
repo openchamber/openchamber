@@ -47,7 +47,7 @@ const outcomes = {
     expect(app.accessibility(`id:${id}`)?.expanded ?? false).toBe(false);
     const trigger = reactLight.nodes.find((node: { testID: string | null }) => node.testID === id);
     if (!trigger?.states?.hover?.background) throw new Error(`Missing React trigger hover fill for ${id}`);
-    expect(app.viewStyle(`id:${id}`)?.backgroundColor).toBe(trigger.states.hover.background);
+    expectReactBox({ id, hover: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, hover: trigger.states.hover.background });
   },
   "model-effort-menu-keyboard-pick": (app, id) => picked(app, id, "low", "low"),
   "model-effort-menu-control-navigation": (app, id) => picked(app, id, "low", "low"),

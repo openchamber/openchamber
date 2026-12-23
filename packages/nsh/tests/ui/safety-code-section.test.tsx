@@ -33,7 +33,7 @@ describe("SafetyCodeSection", () => {
           const layout = app.layout(selector);
           if (!layout) throw new Error(`NSH layout is missing ${testID}`);
           expectReactBox({ id: expected?.testID, height: layout.height }, { id: expected?.testID, height: expected.bounds.height });
-          expect(app.viewStyle(selector)?.backgroundColor ?? null).toBe(expected.background);
+          expectReactBox({ id: testID, fill: app.viewStyle(selector)?.backgroundColor ?? null }, { id: testID, fill: expected.background });
         }
       }
     });

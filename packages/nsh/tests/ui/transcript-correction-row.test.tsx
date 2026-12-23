@@ -33,7 +33,7 @@ describe("TranscriptCorrectionRow", () => {
         expect(expected).toBeDefined();
         expect(app.count(selector(id))).toBe(1);
         expectReactBox({ id, height: app.layout(selector(id))?.height }, { id, height: expected?.bounds.height });
-        expect(app.viewStyle(selector(id))?.backgroundColor ?? null).toBe(expected?.background);
+        expectReactBox({ id, fill: app.viewStyle(selector(id))?.backgroundColor ?? null }, { id, fill: expected?.background });
       }
       const textNodes = nodes.flatMap((node) => node.text ? [node.text] : []);
       expect(textNodes).toContain(LABEL);

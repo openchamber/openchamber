@@ -36,7 +36,7 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
       if (!node.testID.endsWith("-suffix")) expect(layout?.x).toBe(node.bounds.x);
       if (!node.text) expect(layout?.width).toBe(node.bounds.width);
       const style = app.viewStyle(selector);
-      expect(style?.backgroundColor ?? null).toBe(node.background);
+      expectReactBox({ id: node.testID, fill: style?.backgroundColor ?? null }, { id: node.testID, fill: node.background });
       expect(Math.abs((style?.effectiveOpacity ?? NaN) - node.effectiveOpacity)).toBeLessThan(0.000001);
       if (node.text) {
         const span = app.spanStyle(`text:${node.text}`);

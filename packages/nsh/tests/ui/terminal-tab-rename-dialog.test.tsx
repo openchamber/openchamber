@@ -59,7 +59,9 @@ describe("TerminalTabRenameDialog", () => {
       const expected = nodes.find((node) => node.testID === `${base}-save`);
       if (!expected) throw new Error("React reference is missing the Rename button");
       await app.hover(save(base));
-      expect(app.viewStyle(save(base))?.backgroundColor).toBe(expected.states.hover.background);
+      expectReactBox({ id: `${base}-save`, hover: app.viewStyle(save(base))?.backgroundColor ?? null }, {
+        id: `${base}-save`, hover: expected.states.hover.background,
+      });
     });
   }
 

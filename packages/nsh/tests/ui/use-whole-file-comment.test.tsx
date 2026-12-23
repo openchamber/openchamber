@@ -22,7 +22,7 @@ describe("whole-file comments", () => {
         const row: ReferenceRow | undefined = reference.nodes.find((node: ReferenceRow) => node.testID === id);
         expect(row).toBeDefined();
         expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: row?.bounds.height });
-        expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(row?.background);
+        expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: row?.background });
       }
       const unavailable = t("review.threadsUnavailable");
       expect(app.texts()).toContain(unavailable);

@@ -60,7 +60,9 @@ describe("NewFolderDialog", () => {
       await app.hover(select("create"));
       const expected = allNodes.find((node) => node.testID === newFolderDialogId(base, "create"));
       expect(expected?.states?.hover).toBeDefined();
-      expect(app.viewStyle(select("create"))?.backgroundColor).toBe(expected?.states?.hover.background);
+      expectReactBox({ id: select("create"), hover: app.viewStyle(select("create"))?.backgroundColor ?? null }, {
+        id: select("create"), hover: expected?.states?.hover.background,
+      });
     });
   }
 

@@ -16,6 +16,7 @@ import interactions from "../../units/context-panel-chat-actions/interactions.js
 import reactDark from "../../units/context-panel-chat-actions/react.dark.layout.json";
 import reactLight from "../../units/context-panel-chat-actions/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { referenceState } from "../helpers/react-reference";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 
@@ -77,7 +78,9 @@ describe("Context panel chat actions", () => {
       } else if (interaction.id.endsWith("-hover") || interaction.id.endsWith("-focus")) {
         expect(app.texts()).toContain(label);
         expect(app.layout(tooltip)?.y).toBe((app.layout(toolbar)?.y ?? 0) + 34);
-        expect(app.viewStyle(toolbar)?.backgroundColor ?? null).toBe(referenceState(reactLight, base, "hover"));
+        expectReactBox({ id: toolbar, hover: app.viewStyle(toolbar)?.backgroundColor ?? null }, {
+          id: toolbar, hover: referenceState(reactLight, base, "hover"),
+        });
       } else if (interaction.id.endsWith("-open")) {
         expect(app.accessibility(menuItem)).toMatchObject({ role: "menuitem", name: label });
         expect(app.shows(`id:${menuItemID}-separator`)).toBe(true);

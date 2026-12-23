@@ -94,7 +94,7 @@ for (const [unit, scheme, reference] of [
       const selector = `id:${node.testID}`;
       const box = app.layout(selector);
       expectReactBox({ id: node.testID, width: box?.width, height: box?.height }, { id: node.testID, width: node.bounds.width, height: node.bounds.height });
-      expect(app.viewStyle(selector)?.backgroundColor ?? null).toBe(node.background);
+      expectReactBox({ id: selector, fill: app.viewStyle(selector)?.backgroundColor ?? null }, { id: selector, fill: node.background });
     }
   });
 }

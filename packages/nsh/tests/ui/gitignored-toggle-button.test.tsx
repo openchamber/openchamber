@@ -29,7 +29,7 @@ describe("GitignoredToggleButton", () => {
         if (props.showGitignored) {
           expect(fill).not.toBe(expected.background);
         } else {
-          expect({ id, fill }).toEqual({ id, fill: expected.background });
+          expectReactBox({ id, fill }, { id, fill: expected.background });
         }
       }
     });

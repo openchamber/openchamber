@@ -43,7 +43,9 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
       if (!expectedFrame) throw new Error(`Reference is missing ${state.id}`);
       expect(app.count(`id:${state.id}`)).toBe(1);
       expectReactBox({ id: state.id, height: app.layout(`id:${state.id}`)?.height }, { id: state.id, height: expectedFrame.bounds.height });
-      expect(app.viewStyle(`id:${state.id}`)?.backgroundColor ?? null).toBe(expectedFrame.background);
+      expectReactBox({ id: state.id, fill: app.viewStyle(`id:${state.id}`)?.backgroundColor ?? null }, {
+        id: state.id, fill: expectedFrame.background,
+      });
 
       for (const row of state.rows) {
         const id = `${state.id}-${row}`;

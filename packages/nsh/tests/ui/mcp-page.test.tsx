@@ -19,7 +19,9 @@ describe("McpPage", () => {
       expect(expected).toBeDefined();
       if (!expected) return;
       expectReactBox({ id: id("base"), height: app.layout(`id:${id("base")}`)?.height }, { id: id("base"), height: expected.bounds.height });
-      expect(app.viewStyle(`id:${id("base")}`)?.backgroundColor ?? null).toBe(expected.background);
+      expectReactBox({ id: id("base"), fill: app.viewStyle(`id:${id("base")}`)?.backgroundColor ?? null }, {
+        id: id("base"), fill: expected.background,
+      });
       for (const node of react.nodes) if (node.text) expect(app.texts()).toContain(node.text);
     });
   }

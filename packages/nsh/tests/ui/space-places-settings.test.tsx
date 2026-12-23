@@ -24,7 +24,7 @@ for (const [scheme, fixture] of [["light", reactLight], ["dark", reactDark]] as 
       const actual = app.layout(`id:${id}`);
       expect(actual).not.toBeNull();
       expectReactBox({ id: expected?.testID, height: actual?.height }, { id: expected?.testID, height: expected.bounds.height });
-      expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(expected.background);
+      expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: expected.background });
     }
     expect(app.texts()).toContain("The space image is downloaded.");
     expect(app.texts()).toContain("Docker 29.0 is running in Colima.");

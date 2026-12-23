@@ -43,7 +43,7 @@ describe("SessionErrorNotice", () => {
         const bounds = app.layout(`id:${id}`);
         expect(bounds).not.toBeNull();
         expectReactBox({ id: expected?.testID, height: bounds?.height }, { id: expected?.testID, height: expected.bounds.height });
-        expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(expected.background);
+        expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: expected.background });
       }
     });
   }

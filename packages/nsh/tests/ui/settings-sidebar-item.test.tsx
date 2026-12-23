@@ -47,10 +47,12 @@ describe("SettingsSidebarItem", () => {
       const hover = react.nodes.find((node: { testID: string }) => node.testID === base)?.states.hover.background;
       const app = await openSidebar(scheme);
       await play(app, "hovered");
-      expect(app.viewStyle(id(base))?.backgroundColor).toBe(hover);
+      expectReactBox({ id: base, hover: app.viewStyle(id(base))?.backgroundColor ?? null }, { id: base, hover });
       await app.hover(id("fixture"));
       await play(app, "focused");
-      expect(app.viewStyle(id(`${base}-select`))?.backgroundColor).toBe(hover);
+      expectReactBox({ id: `${base}-select`, hover: app.viewStyle(id(`${base}-select`))?.backgroundColor ?? null }, {
+        id: `${base}-select`, hover,
+      });
       expect(probeCount(app, `${base}:select`)).toBe(0);
     });
   }
@@ -67,7 +69,7 @@ describe("SettingsSidebarItem", () => {
       const expected = reactLight.nodes.find((node: { testID: string }) => node.testID === "settings-sidebar-item-selected");
       await play(app, state);
       expect(probeCount(app, `${base}:select`)).toBe(1);
-      expect(app.viewStyle(id(base))?.backgroundColor).toBe(expected?.background);
+      expectReactBox({ id: base, fill: app.viewStyle(id(base))?.backgroundColor ?? null }, { id: base, fill: expected?.background });
     });
   }
 

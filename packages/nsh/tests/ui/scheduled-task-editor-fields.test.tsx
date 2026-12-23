@@ -6,6 +6,7 @@ import interactions from "../../units/scheduled-task-editor-fields/interactions.
 import reactDark from "../../units/scheduled-task-editor-fields/react.dark.layout.json";
 import reactLight from "../../units/scheduled-task-editor-fields/react.light.layout.json";
 import { headless, openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectReferenceBoxes, referenceState } from "../helpers/react-reference";
 import type { ReferenceDump } from "../helpers/react-reference";
 
@@ -46,7 +47,9 @@ describe("Scheduled task editor fields", () => {
             await app.hover(`id:${step.hover}`);
             const hoveredFill = referenceState(reference[scheme], step.hover, "hover");
             expect(hoveredFill).not.toBeNull();
-            expect(app.viewStyle(`id:${step.hover}`)?.backgroundColor).toBe(hoveredFill);
+            expectReactBox({ id: step.hover, hover: app.viewStyle(`id:${step.hover}`)?.backgroundColor ?? null }, {
+              id: step.hover, hover: hoveredFill,
+            });
           } else if ("type" in step) {
             await app.type(`id:${step.type}`, step.text);
             expect(app.value(field)).toBe(step.text);

@@ -15,6 +15,7 @@ import wideDimLight from "../../units/hydration-skeleton/react.wide-waiting-dim.
 import wideOffDark from "../../units/hydration-skeleton/react.wide-waiting-off.dark.layout.json";
 import wideOffLight from "../../units/hydration-skeleton/react.wide-waiting-off.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 
 const unit = "hydration-skeleton";
 const toggle = "id:hydration-skeleton-waiting";
@@ -27,7 +28,7 @@ function expectLayout(app: App, reference: typeof wideBrightLight) {
   const fixture = app.layout("id:fixture");
   expect(fixture?.width).toBe(reference.root.width);
   expect(fixture?.height).toBe(reference.root.height);
-  expect(app.viewStyle("id:fixture")?.backgroundColor).toBe(reference.root.background);
+  expectReactBox({ id: "fixture", fill: app.viewStyle("id:fixture")?.backgroundColor ?? null }, { id: "fixture", fill: reference.root.background });
 
   for (const { testID, bounds, background, effectiveOpacity } of reference.nodes) {
     const selector = `id:${testID}`;
@@ -43,7 +44,7 @@ function expectLayout(app: App, reference: typeof wideBrightLight) {
       }).toEqual({ testID, axis, matches: true });
     }
     const style = app.viewStyle(selector);
-    expect({ testID, fill: style?.backgroundColor ?? null }).toEqual({ testID, fill: background });
+    expectReactBox({ testID, fill: style?.backgroundColor ?? null }, { testID, fill: background });
     expect({ testID, opacity: Number(style?.effectiveOpacity?.toFixed(3)) }).toEqual({ testID, opacity: effectiveOpacity });
   }
 }

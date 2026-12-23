@@ -21,7 +21,7 @@ describe("Workflows panel", () => {
         const expected: ReferenceRow | undefined = reference.nodes.find((row: ReferenceRow) => row.testID === id);
         expect(expected).toBeDefined();
         expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: expected?.bounds.height });
-        expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(expected?.background);
+        expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: expected?.background });
       }
       const title = workflowsPanelSaved.name;
       expect(app.texts()).toContain(title);

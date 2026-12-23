@@ -19,7 +19,9 @@ describe("Application startup", () => {
         const expected: ReferenceRow | undefined = reference.nodes.find((node: ReferenceRow) => node.testID === `app-${part}`);
         expect(expected).toBeDefined();
         expectReactBox({ id: expected?.testID, height: app.layout(target(part))?.height }, { id: expected?.testID, height: expected?.bounds.height });
-        expect(app.viewStyle(target(part))?.backgroundColor ?? null).toBe(expected?.background);
+        expectReactBox({ id: `app-${part}`, fill: app.viewStyle(target(part))?.backgroundColor ?? null }, {
+          id: `app-${part}`, fill: expected?.background,
+        });
       }
       const title = t("startup.initRecovery.title");
       expect(app.texts()).toContain(title);

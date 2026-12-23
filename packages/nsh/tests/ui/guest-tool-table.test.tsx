@@ -28,7 +28,9 @@ describe("GuestToolTable", () => {
           const expected = react.nodes.find((node: ReferenceNode) => node.testID === part);
           expect(expected).toBeDefined();
           expectReactBox({ id: part, height: app.layout(`id:${part}`)?.height }, { id: part, height: expected?.bounds.height });
-          expect(app.viewStyle(`id:${part}`)?.backgroundColor ?? null).toBe(expected?.background);
+          expectReactBox({ id: part, fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null }, {
+            id: part, fill: expected?.background,
+          });
         }
       }
     });

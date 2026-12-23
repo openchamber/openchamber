@@ -66,7 +66,9 @@ describe("MobileWorkspaceTabsSettings", () => {
           expect(expected).toBeDefined();
           expect(app.count(`id:${part}`)).toBe(1);
           expectReactBox({ id: part, height: app.layout(`id:${part}`)?.height }, { id: part, height: expected?.bounds.height });
-          expect(app.viewStyle(`id:${part}`)?.backgroundColor ?? null).toBe(expected?.background);
+          expectReactBox({ id: part, fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null }, {
+            id: part, fill: expected?.background,
+          });
           if (expected?.text) expect(texts).toContain(expected.text);
         }
       }

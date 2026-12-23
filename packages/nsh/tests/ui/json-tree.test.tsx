@@ -130,7 +130,7 @@ for (const scheme of ["light", "dark"] as const) {
       expectReactBox({ id: node.testID, height: layout?.height }, { id: node.testID, height: node.bounds.height });
       if (node.text !== null) continue;
       const style = app.viewStyle(`id:${node.testID}`);
-      expect({ id: node.testID, fill: style?.backgroundColor ?? null }).toEqual({ id: node.testID, fill: node.background });
+      expectReactBox({ id: node.testID, fill: style?.backgroundColor ?? null }, { id: node.testID, fill: node.background });
     }
   });
 
@@ -139,7 +139,7 @@ for (const scheme of ["light", "dark"] as const) {
     for (const id of ["json-sample-expand", "json-sample-toggle-6"]) {
       await app.hover(`id:${id}`);
       const node = reference[scheme].nodes.find((entry) => entry.testID === id);
-      expect({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({ id, fill: node?.states.hover.background ?? null });
+      expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: node?.states.hover.background ?? null });
     }
   });
 }

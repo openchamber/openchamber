@@ -6,6 +6,7 @@ import interactions from "../../units/source-board-votes/interactions.json";
 import reactDark from "../../units/source-board-votes/react.dark.layout.json";
 import reactLight from "../../units/source-board-votes/react.light.layout.json";
 import { headless, openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectReferenceBoxes, referenceState } from "../helpers/react-reference";
 import type { ReferenceDump } from "../helpers/react-reference";
 
@@ -52,10 +53,13 @@ describe("SourceBoardVotes", () => {
       for (const node of reference.nodes) if (node.text) expect(texts).toContain(node.text);
       await app.hover(selector(positive));
       await app.waitFor(selector(`${positive}-tooltip`));
-      expect(app.viewStyle(selector(positive))?.backgroundColor ?? null).toBe(referenceState(reference, positive, "hover"));
+      expectReactBox({ id: positive, hover: app.viewStyle(selector(positive))?.backgroundColor ?? null }, {
+        id: positive, hover: referenceState(reference, positive, "hover"),
+      });
       await app.hover(selector(`${base}-row-1-vote-1`));
-      expect(app.viewStyle(selector(`${base}-row-1-vote-1`))?.backgroundColor ?? null)
-        .toBe(referenceState(reference, `${base}-row-1-vote-1`, "hover"));
+      expectReactBox({ id: `${base}-row-1-vote-1`, hover: app.viewStyle(selector(`${base}-row-1-vote-1`))?.backgroundColor ?? null }, {
+        id: `${base}-row-1-vote-1`, hover: referenceState(reference, `${base}-row-1-vote-1`, "hover"),
+      });
     });
   }
 

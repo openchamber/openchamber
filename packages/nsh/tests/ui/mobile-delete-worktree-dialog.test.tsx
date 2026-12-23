@@ -7,6 +7,7 @@ import reactDark from "../../units/mobile-delete-worktree-dialog/react.dark.layo
 import reactLight from "../../units/mobile-delete-worktree-dialog/react.light.layout.json";
 import interactions from "../../units/mobile-delete-worktree-dialog/interactions.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectReferenceBoxes, referenceState } from "../helpers/react-reference";
 
 const reference = { light: reactLight, dark: reactDark };
@@ -106,7 +107,9 @@ describe("MobileDeleteWorktreeDialog", () => {
         expectChecked(app, `${from}-local`, true);
         expectChecked(app, `${from}-remote`, true);
       } else if (id === `${unit}-cancel-hovered`) {
-        expect(app.viewStyle(selector(`${from}-cancel`))?.backgroundColor ?? null).toBe(referenceState(reactLight, `${from}-cancel`, "hover"));
+        expectReactBox({ id: `${from}-cancel`, hover: app.viewStyle(selector(`${from}-cancel`))?.backgroundColor ?? null }, {
+          id: `${from}-cancel`, hover: referenceState(reactLight, `${from}-cancel`, "hover"),
+        });
       } else {
         expect(probeCount(app, `${from}:onClose`)).toBe(1);
         expect(app.shows(selector(from))).toBe(false);

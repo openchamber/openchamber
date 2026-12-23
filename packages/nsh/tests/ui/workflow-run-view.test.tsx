@@ -15,7 +15,9 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
     const node = reference.nodes.find((entry: { testID: string | null }) => entry.testID === "run-view");
     expect(node).toBeDefined();
     expectReactBox({ id: node?.testID, height: app.layout("id:run-view")?.height }, { id: node?.testID, height: node?.bounds.height });
-    expect(app.viewStyle("id:run-view")?.backgroundColor ?? null).toBe(node?.background);
+    expectReactBox({ id: "run-view", fill: app.viewStyle("id:run-view")?.backgroundColor ?? null }, {
+      id: "run-view", fill: node?.background,
+    });
   });
 }
 

@@ -19,7 +19,7 @@ describe("PlanView", () => {
         const native = app.layout(`id:${id}`);
         if (!native) throw new Error(`Missing native node ${id}`);
         expectReactBox({ id: expected?.testID, height: native.height }, { id: expected?.testID, height: expected.bounds.height });
-        expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(expected.background);
+        expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: expected.background });
       }
       expect(app.texts()).toContain("Original");
     });

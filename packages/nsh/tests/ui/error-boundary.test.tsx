@@ -70,7 +70,9 @@ describe("ErrorBoundary", () => {
       const app = await openUnit("error-boundary", { colorScheme: scheme });
       await app.hover("id:error-summary");
       const node = reference["error-boundary"][scheme].nodes.find((entry) => entry.testID === "error-summary");
-      expect(app.viewStyle("id:error-summary")?.backgroundColor).toBe(node?.states.hover.background);
+      expectReactBox({ id: "error-summary", hover: app.viewStyle("id:error-summary")?.backgroundColor ?? null }, {
+        id: "error-summary", hover: node?.states.hover.background,
+      });
     }
   });
 
@@ -87,7 +89,7 @@ describe("ErrorBoundary", () => {
             width: sized ? node.bounds.width : null,
           });
           const style = app.viewStyle(`id:${node.testID}`);
-          expect({ id: node.testID, fill: style?.backgroundColor ?? null }).toEqual({ id: node.testID, fill: node.background });
+          expectReactBox({ id: node.testID, fill: style?.backgroundColor ?? null }, { id: node.testID, fill: node.background });
         }
       });
     }

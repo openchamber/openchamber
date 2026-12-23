@@ -57,7 +57,7 @@ describe("Input", () => {
           width: node.bounds.width,
         });
         const style = app.viewStyle(`id:${node.testID}`);
-        expect({ id: node.testID, fill: style?.backgroundColor ?? null }).toEqual({ id: node.testID, fill: node.background });
+        expectReactBox({ id: node.testID, fill: style?.backgroundColor ?? null }, { id: node.testID, fill: node.background });
       }
     });
 
@@ -65,7 +65,9 @@ describe("Input", () => {
       const app = await openUnit("input", { colorScheme: scheme });
       await app.hover("id:input-placeholder");
       const node = reference[scheme].nodes.find((entry) => entry.testID === "input-placeholder");
-      expect(app.viewStyle("id:input-placeholder")?.backgroundColor).toBe(node?.states.hover.background);
+      expectReactBox({ id: "input-placeholder", hover: app.viewStyle("id:input-placeholder")?.backgroundColor ?? null }, {
+        id: "input-placeholder", hover: node?.states.hover.background,
+      });
     });
   }
 });

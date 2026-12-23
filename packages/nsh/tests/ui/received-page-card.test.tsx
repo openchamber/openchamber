@@ -38,7 +38,7 @@ describe("ReceivedPageCard", () => {
         const actual = app.layout(selector);
         expect({ id: node.testID, count: app.count(selector) }).toEqual({ id: node.testID, count: 1 });
         expectReactBox({ id: node?.testID, height: actual?.height }, { id: node?.testID, height: node.bounds.height });
-        expect(app.viewStyle(selector)?.backgroundColor ?? null).toBe(node.background);
+        expectReactBox({ id: selector, fill: app.viewStyle(selector)?.backgroundColor ?? null }, { id: selector, fill: node.background });
         if (node.text) expect(texts).toContain(node.text);
       }
     });
@@ -50,12 +50,12 @@ describe("ReceivedPageCard", () => {
 
       const pointer = await openCardFixture(scheme);
       await pointer.hover(waitingOpen);
-      expect(pointer.viewStyle(waitingOpen)?.backgroundColor).toBe(hoverFill);
+      expectReactBox({ id: waitingOpen, hover: pointer.viewStyle(waitingOpen)?.backgroundColor ?? null }, { id: waitingOpen, hover: hoverFill });
       expect(probeCount(pointer, waitingCall)).toBe(0);
 
       const keyboard = await openCardFixture(scheme);
       await keyboard.keyboard.press("tab");
-      expect(keyboard.viewStyle(waitingOpen)?.backgroundColor).toBe(hoverFill);
+      expectReactBox({ id: waitingOpen, hover: keyboard.viewStyle(waitingOpen)?.backgroundColor ?? null }, { id: waitingOpen, hover: hoverFill });
       expect(probeCount(keyboard, waitingCall)).toBe(0);
     });
   }

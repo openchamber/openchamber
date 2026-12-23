@@ -27,7 +27,9 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
       expect(expected).toBeDefined();
       expect(app.count(action(state.id))).toBe(1);
       expectReactBox({ id: expected?.testID, height: app.layout(action(state.id))?.height }, { id: expected?.testID, height: expected?.bounds.height });
-      expect(app.viewStyle(action(state.id))?.backgroundColor ?? null).toBe(expected?.background);
+      expectReactBox({ id: `${base}-action`, fill: app.viewStyle(action(state.id))?.backgroundColor ?? null }, {
+        id: `${base}-action`, fill: expected?.background,
+      });
     }
     expect(app.texts()).toContain("Move session");
     expect(app.texts()).toContain("Move to the main checkout");

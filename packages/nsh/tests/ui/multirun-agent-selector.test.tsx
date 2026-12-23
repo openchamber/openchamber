@@ -10,6 +10,7 @@ import interactions from "../../units/multirun-agent-selector/interactions.json"
 import reactDark from "../../units/multirun-agent-selector/react.dark.layout.json";
 import reactLight from "../../units/multirun-agent-selector/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectReferenceBoxes, referenceState } from "../helpers/react-reference";
 import type { ReferenceDump } from "../helpers/react-reference";
 
@@ -129,7 +130,9 @@ describe("AgentSelector", () => {
       await play(app, interaction);
       switch (scenario) {
         case "trigger-hover":
-          expect(app.viewStyle(source)?.backgroundColor ?? null).toBe(referenceState(reference.light, base, "hover"));
+          expectReactBox({ id: source, hover: app.viewStyle(source)?.backgroundColor ?? null }, {
+            id: source, hover: referenceState(reference.light, base, "hover"),
+          });
           break;
         case "trigger-focus":
           await app.keyboard.press("enter");

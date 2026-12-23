@@ -15,7 +15,9 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
       expect(expected).toBeDefined();
       expect(app.count(`id:${testID}`)).toBe(1);
       expectReactBox({ id: testID, height: app.layout(`id:${testID}`)?.height }, { id: testID, height: expected?.bounds.height });
-      expect(app.viewStyle(`id:${testID}`)?.backgroundColor ?? null).toBe(expected?.background);
+      expectReactBox({ id: testID, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, {
+        id: testID, fill: expected?.background,
+      });
     }
     expect(app.texts()).toContain("Client state");
     expect(app.texts()).toContain("Server state");

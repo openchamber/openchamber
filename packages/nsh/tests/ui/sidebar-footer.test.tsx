@@ -6,6 +6,7 @@ import interactions from "../../units/sidebar-footer/interactions.json";
 import reactDark from "../../units/sidebar-footer/react.dark.layout.json";
 import reactLight from "../../units/sidebar-footer/react.light.layout.json";
 import { headless, openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectReferenceBoxes, referenceState } from "../helpers/react-reference";
 import type { ReferenceDump } from "../helpers/react-reference";
 
@@ -70,7 +71,7 @@ describe("SidebarFooter", () => {
         expect(app.shows(popup(id))).toBe(false);
         await play(app, `${part}-hover`);
         expect(app.texts()).toContain(label);
-        expect(app.viewStyle(selector(id))?.backgroundColor).toBe(referenceState(reference, id, "hover"));
+        expectReactBox({ id, hover: app.viewStyle(selector(id))?.backgroundColor }, { id, hover: referenceState(reference, id, "hover") });
         const trigger = app.layout(selector(id));
         const tip = app.layout(popup(id));
         expect(trigger).not.toBeNull();

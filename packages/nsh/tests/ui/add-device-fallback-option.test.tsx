@@ -5,6 +5,7 @@ import interactions from "../../units/add-device-fallback-option/interactions.js
 import reactDark from "../../units/add-device-fallback-option/react.dark.layout.json";
 import reactLight from "../../units/add-device-fallback-option/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectHeightsAndFills, expectHoverFill } from "../helpers/reference-a";
 
 const unit = "add-device-fallback-option";
@@ -71,7 +72,7 @@ describe("AddDeviceFallbackOption", () => {
             expect(probeCount(app, `${from}:focus`)).toBe(1);
             const hoverFill = reactLight.nodes.find((node: { testID: string }) => node.testID === `${from}-checkbox`)?.states?.hover?.background;
             expect(hoverFill).toBeTruthy();
-            expect(app.viewStyle(box)?.backgroundColor).toBe(hoverFill);
+            expectReactBox({ id: box, hover: app.viewStyle(box)?.backgroundColor ?? null }, { id: box, hover: hoverFill });
           }
           if (step.key === "Enter") {
             expect(app.accessibility(box)?.checked).toBe(before);

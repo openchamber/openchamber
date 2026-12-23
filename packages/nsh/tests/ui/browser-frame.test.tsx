@@ -30,7 +30,7 @@ describe("BrowserFrame", () => {
 
           expectReactBox({ testID, height }, { testID, height: expected.bounds.height });
           const style = app.viewStyle(selector);
-          expect({ testID, fill: style?.backgroundColor ?? null }).toEqual({ testID, fill: expected.background });
+          expectReactBox({ testID, fill: style?.backgroundColor ?? null }, { testID, fill: expected.background });
           expect({ testID, opacity: Number(style?.effectiveOpacity?.toFixed(3)) })
             .toEqual({ testID, opacity: expected.effectiveOpacity });
         }

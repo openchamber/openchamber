@@ -19,7 +19,9 @@ describe("VoiceSettings", () => {
         const state = reference.testID ?? "voice-settings-off";
         const app = await openUnit("voice-settings", { colorScheme }, { state });
         expectReactBox({ id: state, height: app.layout(`id:${state}`)?.height }, { id: state, height: reference.bounds.height });
-        expect(app.viewStyle(`id:${state}`)?.backgroundColor ?? null).toBe(reference.background);
+        expectReactBox({ id: state, fill: app.viewStyle(`id:${state}`)?.backgroundColor ?? null }, {
+          id: state, fill: reference.background,
+        });
       }
     });
   }

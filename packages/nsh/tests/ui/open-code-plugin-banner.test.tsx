@@ -100,7 +100,9 @@ describe("OpenCodePluginBanner", () => {
         expect(probeCount(app, refresh)).toBe(0);
         if (id.endsWith("-hover")) {
           const expected = reactLight.nodes.find((node: { testID: string | null }) => node.testID === `${from}-add`);
-          expect(app.viewStyle(selector)?.backgroundColor ?? null).toBe(expected?.states?.hover?.background ?? null);
+          expectReactBox({ id: `${from}-add`, hover: app.viewStyle(selector)?.backgroundColor ?? null }, {
+            id: `${from}-add`, hover: expected?.states?.hover?.background ?? null,
+          });
           expect(probeCount(app, write)).toBe(0);
         } else if (id.endsWith("-focus")) {
           expect(probeCount(app, write)).toBe(0);

@@ -15,7 +15,9 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
       expect(expected).toBeDefined();
       expect(app.count(id(name))).toBe(1);
       expectReactBox({ id: expected?.testID, height: app.layout(id(name))?.height }, { id: expected?.testID, height: expected?.bounds.height });
-      expect(app.viewStyle(id(name))?.backgroundColor ?? null).toBe(expected?.background);
+      expectReactBox({ id: `branch-pull-${name}`, fill: app.viewStyle(id(name))?.backgroundColor ?? null }, {
+        id: `branch-pull-${name}`, fill: expected?.background,
+      });
     }
     expect(app.texts()).toContain("Keep the preview in sync");
     expect(app.texts()).toContain("Complete description from the review host.");

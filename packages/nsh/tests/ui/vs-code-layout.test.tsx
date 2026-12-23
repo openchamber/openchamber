@@ -37,7 +37,9 @@ describe("VSCodeLayout", () => {
       if (!expected || !actual) return;
       expect(actual.width).toBe(expected.bounds.width);
       expectReactBox({ id: expected?.testID, height: actual.height }, { id: expected?.testID, height: expected.bounds.height });
-      expect(app.viewStyle(`id:${id("base")}`)?.backgroundColor ?? null).toBe(expected.background);
+      expectReactBox({ id: id("base"), fill: app.viewStyle(`id:${id("base")}`)?.backgroundColor ?? null }, {
+        id: id("base"), fill: expected.background,
+      });
       expect(app.texts()).toContain(first.title);
     });
   }

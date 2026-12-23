@@ -6,6 +6,7 @@ import interactions from "../../units/nested-repo-resolution-states/interactions
 import reactDark from "../../units/nested-repo-resolution-states/react.dark.layout.json";
 import reactLight from "../../units/nested-repo-resolution-states/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 import type { ReferenceNode } from "../helpers/reference-a";
 
@@ -112,7 +113,9 @@ describe("NestedRepoResolutionStates", () => {
         if (id.endsWith("-hover") || id.endsWith("-focus")) {
           const expected = reference.nodes.find((node: ReferenceNode) => node.testID === `${from}-retry`);
           expect(expected?.states?.hover?.background).toBeTruthy();
-          expect(app.viewStyle(button)?.backgroundColor).toBe(expected?.states?.hover?.background);
+          expectReactBox({ id: `${from}-retry`, hover: app.viewStyle(button)?.backgroundColor ?? null }, {
+            id: `${from}-retry`, hover: expected?.states?.hover?.background,
+          });
           expect(probeCount(app, `${from}:retry`)).toBe(0);
           return;
         }

@@ -6,6 +6,7 @@ import interactions from "../../units/mobile-account-keys-sheet/interactions.jso
 import reactDark from "../../units/mobile-account-keys-sheet/react.dark.layout.json";
 import reactLight from "../../units/mobile-account-keys-sheet/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 import type { ReferenceDump } from "../helpers/reference-a";
 
@@ -79,7 +80,7 @@ describe("MobileAccountKeysSheet", () => {
           await app.hover(`id:${step.hover}`);
           const fill = referenceFor("light").nodes.find((node) => node.testID === step.hover)?.states?.hover?.background;
           expect(fill).toBeTruthy();
-          expect(app.viewStyle(close)?.backgroundColor).toBe(fill);
+          expectReactBox({ id: close, hover: app.viewStyle(close)?.backgroundColor ?? null }, { id: close, hover: fill });
           hovered = true;
         }
         if ("key" in step && step.key) {

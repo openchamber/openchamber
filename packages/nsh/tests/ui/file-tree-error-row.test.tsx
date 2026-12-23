@@ -6,6 +6,7 @@ import interactions from "../../units/file-tree-error-row/interactions.json";
 import reactDark from "../../units/file-tree-error-row/react.dark.layout.json";
 import reactLight from "../../units/file-tree-error-row/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectReferenceBoxes, referenceState } from "../helpers/react-reference";
 import type { ReferenceDump } from "../helpers/react-reference";
 
@@ -67,7 +68,9 @@ describe("FileTreeErrorRow", () => {
       await play(app, "hover");
       await app.wait(300);
       expect(app.texts()).toContain(retryHint);
-      expect(app.viewStyle(retry)?.backgroundColor ?? null).toBe(referenceState(reference, `${base}-retry`, "hover"));
+      expectReactBox({ id: retry, hover: app.viewStyle(retry)?.backgroundColor ?? null }, {
+        id: retry, hover: referenceState(reference, `${base}-retry`, "hover"),
+      });
       expect(app.layout(retry)?.y).toBe((app.layout(tooltip)?.y ?? 0) + (app.layout(tooltip)?.height ?? 0) + 6);
       expect(probeCount(app, baseRefresh)).toBe(0);
 
@@ -94,7 +97,9 @@ describe("FileTreeErrorRow", () => {
     const app = await openFixture();
     await play(app, "keyboard-focus");
     expect(app.texts()).toContain(retryHint);
-    expect(app.viewStyle(retry)?.backgroundColor ?? null).toBe(referenceState(reactLight, `${base}-retry`, "hover"));
+    expectReactBox({ id: retry, hover: app.viewStyle(retry)?.backgroundColor ?? null }, {
+      id: retry, hover: referenceState(reactLight, `${base}-retry`, "hover"),
+    });
     expect(probeCount(app, baseRefresh)).toBe(0);
 
     const next = await openFixture();

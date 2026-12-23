@@ -24,7 +24,7 @@ describe("MCP settings grid", () => {
         const row: ReferenceRow | undefined = reference.nodes.find((candidate: ReferenceRow) => candidate.testID === id);
         expect(row).toBeDefined();
         expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: row?.bounds.height });
-        expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(row?.background);
+        expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: row?.background });
       }
       const empty = t("settings.mcp.grid.empty");
       expect(app.texts()).toContain(empty);

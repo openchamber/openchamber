@@ -20,7 +20,7 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
         const node = reference.nodes.find((entry: { testID: string }) => entry.testID === testID);
         expect({ testID, found: node !== undefined }).toEqual({ testID, found: true });
         expectReactBox({ testID, height: app.layout(`id:${testID}`)?.height }, { testID, height: node?.bounds.height });
-        expect({ testID, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }).toEqual({ testID, fill: node?.background ?? null });
+        expectReactBox({ testID, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, { testID, fill: node?.background ?? null });
       }
     }
     const texts = app.texts();

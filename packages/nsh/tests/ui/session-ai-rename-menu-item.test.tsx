@@ -40,7 +40,7 @@ describe("SessionAiRenameMenuItem", () => {
         expect(expected?.bounds.height ?? 0).toBeGreaterThan(0);
         expect(app.count(target(id))).toBe(1);
         expectReactBox({ id: expected?.testID, height: app.layout(target(id))?.height }, { id: expected?.testID, height: expected?.bounds.height });
-        expect(fill(app, id)).toBe(expected?.background);
+        expectReactBox({ id, fill: fill(app, id) }, { id, fill: expected?.background });
       }
       const texts = nodes.flatMap((node) => node.text ? [node.text] : []);
       expect(texts).toContain(german[fixture.actionLabel]);
@@ -80,7 +80,9 @@ describe("SessionAiRenameMenuItem", () => {
           await app.waitFor(hint, { timeout: 1000 });
           expect(app.shows(hint)).toBe(true);
           const node: LayoutNode | undefined = reactLight.nodes.find((entry: LayoutNode) => entry.testID === source.id);
-          expect(fill(app, source.id)).toBe(source.disabled ? null : node?.states?.hover?.background);
+          expectReactBox({ id: source.id, hover: fill(app, source.id) }, {
+            id: source.id, hover: source.disabled ? null : node?.states?.hover?.background,
+          });
           await app.hover(target(fixture.trigger));
           await app.waitUntil(() => !app.shows(hint), { timeout: 1000 });
         } else {
@@ -94,7 +96,7 @@ describe("SessionAiRenameMenuItem", () => {
             const highlighted = step.key === "ArrowUp" ? `${unit}-ready` : `${unit}-error`;
             const node: LayoutNode | undefined = reactLight.nodes.find((entry: LayoutNode) => entry.testID === highlighted);
             expect(node?.states?.hover?.background).toBeTruthy();
-            expect(fill(app, highlighted)).toBe(node?.states?.hover?.background);
+            expectReactBox({ id: highlighted, hover: fill(app, highlighted) }, { id: highlighted, hover: node?.states?.hover?.background });
             await app.clock?.runFor(550);
             expect(app.shows(`text:${german[source.hint]}`)).toBe(false);
           }

@@ -19,7 +19,9 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
     expect(actual).not.toBeNull();
     expectReactBox({ id: node?.testID, height: actual?.height }, { id: node?.testID, height: node?.bounds.height });
     expect(actual?.width).toBe(node?.bounds.width);
-    expect(app.viewStyle("id:review-scope")?.backgroundColor ?? null).toBe(node?.background);
+    expectReactBox({ id: "review-scope", fill: app.viewStyle("id:review-scope")?.backgroundColor ?? null }, {
+      id: "review-scope", fill: node?.background,
+    });
   });
 }
 

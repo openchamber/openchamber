@@ -29,7 +29,7 @@ describe("file tree panel", () => {
           expectReactBox({ id: key, height: app.layout(`id:${key}`)?.height }, { id: key, height: row?.bounds.height });
         }
         const row: ReferenceRow | undefined = reference.nodes.find((node: ReferenceRow) => node.testID === id);
-        expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(row?.background);
+        expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: row?.background });
       }
       for (const part of ["searching-searching", "no-results-empty", "loading-loading"]) {
         const row: ReferenceRow | undefined = reference.nodes.find((node: ReferenceRow) => `id:${node.testID}` === target(part));

@@ -23,7 +23,7 @@ describe("data file artifact", () => {
         const expected: ReferenceRow | undefined = reference.nodes.find((node: ReferenceRow) => node.testID === id);
         expect(expected).toBeDefined();
         expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: expected?.bounds.height });
-        expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(expected?.background);
+        expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: expected?.background });
       }
       const unreadable = t("filesView.artifact.data.unreadable");
       expect(app.texts()).toContain(unreadable);

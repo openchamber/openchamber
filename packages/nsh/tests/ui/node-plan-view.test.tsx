@@ -30,7 +30,9 @@ describe("NodePlanView", () => {
         const pre = referenceNode(react.nodes, `${id}-content`);
         for (const node of [referenceNode(react.nodes, `${id}-frame`), viewport, pre]) {
           expect(app.count(`id:${node.testID}`)).toBe(1);
-          expect(app.viewStyle(`id:${node.testID}`)?.backgroundColor ?? null).toBe(node.background);
+          expectReactBox({ id: node.testID, fill: app.viewStyle(`id:${node.testID}`)?.backgroundColor ?? null }, {
+            id: node.testID, fill: node.background,
+          });
         }
 
         expect(viewport.bounds.height).toBe(height);

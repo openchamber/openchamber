@@ -18,7 +18,7 @@ describe("OpenChamberPage", () => {
       expect(node).toBeDefined();
       if (!node) return;
       expectReactBox({ id: root, height: app.layout(`id:${root}`)?.height }, { id: root, height: node.bounds.height });
-      expect(app.viewStyle(`id:${root}`)?.backgroundColor ?? null).toBe(node.background);
+      expectReactBox({ id: root, fill: app.viewStyle(`id:${root}`)?.backgroundColor ?? null }, { id: root, fill: node.background });
       for (const item of react.nodes) if (item.text && item.text !== t("settings.page.git.title")) expect(app.texts()).toContain(item.text);
     });
   }

@@ -8,6 +8,7 @@ import { PROBE_KEY } from "../../harness/probe";
 import reactDark from "../../units/inline-dictation-button/react.dark.layout.json";
 import reactLight from "../../units/inline-dictation-button/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectReferenceBoxes, referenceState } from "../helpers/react-reference";
 
 const unit = inlineDictationUnit;
@@ -103,7 +104,9 @@ describe("InlineDictationButton", () => {
           expect(app.texts()).toContain(startLabel);
           expect(app.layout(tooltip)!.y + app.layout(tooltip)!.height + 6).toBe(app.layout(byID(id))?.y);
           if (id === base && interaction.id.endsWith("-hover")) {
-            expect(app.viewStyle(byID(id))?.backgroundColor ?? null).toBe(referenceState(react, id, "hover"));
+            expectReactBox({ id, hover: app.viewStyle(byID(id))?.backgroundColor ?? null }, {
+              id, hover: referenceState(react, id, "hover"),
+            });
           }
           if (interaction.id.endsWith("-focused")) {
             expect(app.viewStyle(byID(id))?.backgroundColor ?? null).not.toBe(restFill);

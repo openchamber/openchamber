@@ -10,6 +10,7 @@ import interactions from "../../units/account-export-section/interactions.json";
 import reactDark from "../../units/account-export-section/react.dark.layout.json";
 import reactLight from "../../units/account-export-section/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectHeightsAndFills, expectHoverFill } from "../helpers/reference-a";
 import type { ReferenceDump } from "../helpers/reference-a";
 
@@ -103,7 +104,9 @@ describe("AccountExportSection", () => {
       if (id === `${unit}-export-hover` || id === `${unit}-export-focus`) {
         const node = lightReference.nodes.find((entry) => entry.testID === `${base}-action`);
         expect(node?.states?.hover?.background).toBeTruthy();
-        expect(app.viewStyle(action)?.backgroundColor).toBe(node?.states?.hover?.background);
+        expectReactBox({ id: `${base}-action`, hover: app.viewStyle(action)?.backgroundColor ?? null }, {
+          id: `${base}-action`, hover: node?.states?.hover?.background,
+        });
         expect(probeCount(app, `${from}:export:false`)).toBe(0);
         return;
       }

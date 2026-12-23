@@ -5,6 +5,7 @@ import interactions from "../../units/binary-artifact/interactions.json";
 import reactDark from "../../units/binary-artifact/react.dark.layout.json";
 import reactLight from "../../units/binary-artifact/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 import type { ReferenceNode } from "../helpers/reference-a";
 
@@ -105,7 +106,7 @@ describe("BinaryArtifact", () => {
       if (!activation) {
         const expected = referenceFor("light").nodes.find((node) => node.testID === target)?.states?.hover?.background;
         expect(expected).toBeTruthy();
-        expect(app.viewStyle(`id:${target}`)?.backgroundColor).toBe(expected);
+        expectReactBox({ id: target, hover: app.viewStyle(`id:${target}`)?.backgroundColor ?? null }, { id: target, hover: expected });
       }
     });
   }

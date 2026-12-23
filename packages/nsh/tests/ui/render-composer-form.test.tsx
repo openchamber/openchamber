@@ -29,7 +29,9 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
     expect(actual).not.toBeNull();
     expectReactBox({ id: node?.testID, height: actual?.height }, { id: node?.testID, height: node?.bounds.height });
     expect(actual?.width).toBe(node?.bounds.width);
-    expect(app.viewStyle("id:composer-form-surface")?.backgroundColor).toBe(node?.background);
+    expectReactBox({ id: "composer-form-surface", fill: app.viewStyle("id:composer-form-surface")?.backgroundColor ?? null }, {
+      id: "composer-form-surface", fill: node?.background,
+    });
   });
 }
 

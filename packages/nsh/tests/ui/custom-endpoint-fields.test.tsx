@@ -86,9 +86,13 @@ describe("CustomEndpointFields", () => {
       expect(input?.states?.hover).toBeDefined();
       const app = await openUnit(unit, { platform: "linux", colorScheme: scheme, height: 1000 });
       await play(app, "hover-field");
-      expect(app.viewStyle(selector)?.backgroundColor).toBe(input?.states?.hover?.background);
+      expectReactBox({ id: `${unit}-empty-url`, hover: app.viewStyle(selector)?.backgroundColor ?? null }, {
+        id: `${unit}-empty-url`, hover: input?.states?.hover?.background,
+      });
       await play(app, "focus-field");
-      expect(app.viewStyle(selector)?.backgroundColor).toBe(input?.background);
+      expectReactBox({ id: `${unit}-empty-url`, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
+        id: `${unit}-empty-url`, fill: input?.background,
+      });
       await app.keyboard.press("a");
       expect(app.value(selector)).toBe("a");
     });

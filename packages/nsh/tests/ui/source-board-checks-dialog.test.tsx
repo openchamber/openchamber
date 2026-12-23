@@ -20,7 +20,9 @@ describe("SourceBoardChecksDialog", () => {
       expect(node).toBeDefined();
       if (!node) return;
       expectReactBox({ id: selected, height: app.layout(`id:${selected}`)?.height }, { id: selected, height: node.bounds.height });
-      expect(app.viewStyle(`id:${selected}`)?.backgroundColor ?? null).toBe(node.background);
+      expectReactBox({ id: selected, fill: app.viewStyle(`id:${selected}`)?.backgroundColor ?? null }, {
+        id: selected, fill: node.background,
+      });
       for (const item of react.nodes) if (item.text) expect(app.texts()).toContain(item.text);
     });
   }

@@ -28,7 +28,7 @@ describe("InlineCommentCard", () => {
         const box = app.layout(selector(id));
         expect(box).not.toBeNull();
         expectReactBox({ id: expected?.testID, height: box?.height }, { id: expected?.testID, height: expected.bounds.height });
-        expect(app.viewStyle(selector(id))?.backgroundColor ?? null).toBe(expected.background);
+        expectReactBox({ id, fill: app.viewStyle(selector(id))?.backgroundColor ?? null }, { id, fill: expected.background });
       }
     });
   }

@@ -8,6 +8,7 @@ import interactions from "../../units/transcription-prompt-field/interactions.js
 import reactDark from "../../units/transcription-prompt-field/react.dark.layout.json";
 import reactLight from "../../units/transcription-prompt-field/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectReferenceBoxes, referenceState } from "../helpers/react-reference";
 import type { ReferenceDump } from "../helpers/react-reference";
 
@@ -107,7 +108,9 @@ describe("TranscriptionPromptField", () => {
     const app = await openUnit(unit, { colorScheme: "light" });
     const before = app.layout(field);
     await play(app, "field-hover");
-    expect(app.viewStyle(`id:${base}`)?.backgroundColor).toBe(referenceState(reactLight, base, "hover"));
+    expectReactBox({ id: base, hover: app.viewStyle(`id:${base}`)?.backgroundColor }, {
+      id: base, hover: referenceState(reactLight, base, "hover"),
+    });
 
     const keyboardApp = await openUnit(unit);
     await play(keyboardApp, "field-focus");

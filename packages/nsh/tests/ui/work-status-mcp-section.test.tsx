@@ -14,7 +14,9 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
     const section = reference.nodes.find((node: { testID: string | null }) => node.testID === "mcp-section");
     expect(section).toBeDefined();
     expectReactBox({ id: section?.testID, height: app.layout("id:mcp-section")?.height }, { id: section?.testID, height: section?.bounds.height });
-    expect(app.viewStyle("id:mcp-section")?.backgroundColor ?? null).toBe(section?.background);
+    expectReactBox({ id: "mcp-section", fill: app.viewStyle("id:mcp-section")?.backgroundColor ?? null }, {
+      id: "mcp-section", fill: section?.background,
+    });
   });
 }
 

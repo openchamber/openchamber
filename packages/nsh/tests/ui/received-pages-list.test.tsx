@@ -83,7 +83,7 @@ describe("ReceivedPagesList", () => {
         expect(expected).toBeDefined();
         expect(app.count(selector(id))).toBe(1);
         expectReactBox({ id: expected?.testID, height: app.layout(selector(id))?.height }, { id: expected?.testID, height: expected?.bounds.height });
-        expect(app.viewStyle(selector(id))?.backgroundColor ?? null).toBe(expected?.background);
+        expectReactBox({ id, fill: app.viewStyle(selector(id))?.backgroundColor ?? null }, { id, fill: expected?.background });
       }
 
       const joined = app.texts().join("");
@@ -102,7 +102,9 @@ describe("ReceivedPagesList", () => {
         const expected = reference.nodes.find((node: LayoutNode) => node.testID === target);
         expect(expected?.states.hover.background).toBeTruthy();
         await play(app, scenario);
-        expect(app.viewStyle(selector(target))?.backgroundColor).toBe(expected?.states.hover.background);
+        expectReactBox({ id: target, hover: app.viewStyle(selector(target))?.backgroundColor ?? null }, {
+          id: target, hover: expected?.states.hover.background,
+        });
         expect(app.storage()[PROBE_KEY] ?? "").toBe("");
       });
     }

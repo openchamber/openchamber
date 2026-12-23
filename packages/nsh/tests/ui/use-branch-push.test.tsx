@@ -28,7 +28,7 @@ describe("useBranchPush", () => {
         expect(expected).toBeDefined();
         expect(app.count(`id:${id}`)).toBe(1);
         expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: expected?.bounds.height });
-        expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(expected?.background);
+        expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: expected?.background });
         if (id.endsWith("-push") || id.endsWith("-review") || id.endsWith("-language-en")) {
           expect(expected?.text).toBeTruthy();
           expect(app.accessibility(`id:${id}`)?.name).toBe(expected?.text);
@@ -42,7 +42,9 @@ describe("useBranchPush", () => {
         const expected = react.nodes.find((node: ReferenceNode) => node.testID === id);
         expect(expected?.states?.hover).toBeDefined();
         await app.hover(`id:${id}`);
-        expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(expected?.states?.hover?.background);
+        expectReactBox({ id, hover: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
+          id, hover: expected?.states?.hover?.background,
+        });
       }
     });
   }

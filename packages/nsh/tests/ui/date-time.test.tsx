@@ -211,7 +211,7 @@ for (const unit of ["date-time", "date-time-open"] as const) {
         const layout = app.layout(`id:${node.testID}`);
         expectReactBox({ id: node.testID, height: layout?.height }, { id: node.testID, height: node.bounds.height });
         const style = app.viewStyle(`id:${node.testID}`);
-        expect({ id: node.testID, fill: style?.backgroundColor ?? null }).toEqual({ id: node.testID, fill: node.background });
+        expectReactBox({ id: node.testID, fill: style?.backgroundColor ?? null }, { id: node.testID, fill: node.background });
       }
     });
   }
@@ -222,15 +222,19 @@ for (const scheme of ["light", "dark"] as const) {
     const closed = reference["date-time"][scheme].nodes;
     const app = await open("date-time", { colorScheme: scheme });
     await app.hover("id:date-value");
-    expect(app.viewStyle("id:date-value")?.backgroundColor).toBe(closed.find((node) => node.testID === "date-value")?.states.hover.background);
+    expectReactBox({ id: "date-value", hover: app.viewStyle("id:date-value")?.backgroundColor ?? null }, {
+      id: "date-value", hover: closed.find((node) => node.testID === "date-value")?.states.hover.background,
+    });
     await app.hover("id:time-12h-period");
-    expect(app.viewStyle("id:time-12h-period")?.backgroundColor).toBe(closed.find((node) => node.testID === "time-12h-period")?.states.hover.background);
+    expectReactBox({ id: "time-12h-period", hover: app.viewStyle("id:time-12h-period")?.backgroundColor ?? null }, {
+      id: "time-12h-period", hover: closed.find((node) => node.testID === "time-12h-period")?.states.hover.background,
+    });
 
     const opened = reference["date-time-open"][scheme].nodes;
     const popup = await open("date-time-open", { colorScheme: scheme });
     for (const id of ["date-open-day-2026-03-25", "date-open-day-2026-04-02", "date-open-next"]) {
       await popup.hover(`id:${id}`);
-      expect({ id, fill: popup.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+      expectReactBox({ id, fill: popup.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
         id,
         fill: opened.find((node) => node.testID === id)?.states.hover.background ?? null,
       });

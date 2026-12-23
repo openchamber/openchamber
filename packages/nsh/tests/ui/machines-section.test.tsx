@@ -18,7 +18,9 @@ describe("MachinesSection", () => {
       expect(expected).toBeDefined();
       if (!expected) return;
       expectReactBox({ id: expected?.testID, height: app.layout("id:machines-section-base")?.height }, { id: expected?.testID, height: expected.bounds.height });
-      expect(app.viewStyle("id:machines-section-base")?.backgroundColor ?? null).toBe(expected.background);
+      expectReactBox({ id: "machines-section-base", fill: app.viewStyle("id:machines-section-base")?.backgroundColor ?? null }, {
+        id: "machines-section-base", fill: expected.background,
+      });
       for (const node of react.nodes) if (node.text) expect(app.texts()).toContain(node.text);
     });
   }

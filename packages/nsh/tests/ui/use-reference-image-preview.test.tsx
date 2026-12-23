@@ -64,7 +64,9 @@ describe("useReferenceImagePreview", () => {
         if (!expected) throw new Error(`React did not draw ${testID}`);
         expect(app.count(`id:${testID}`)).toBe(1);
         expectReactBox({ id: testID, height: app.layout(`id:${testID}`)?.height }, { id: testID, height: expected.bounds.height });
-        expect(app.viewStyle(`id:${testID}`)?.backgroundColor ?? null).toBe(expected.background);
+        expectReactBox({ id: testID, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, {
+          id: testID, fill: expected.background,
+        });
       }
       const texts = app.texts();
       for (const node of react.nodes) if (node.text) expect(texts).toContain(node.text);

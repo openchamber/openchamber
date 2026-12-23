@@ -56,7 +56,9 @@ describe("PhoneDeviceRequests", () => {
           expect(expected).toBeDefined();
           expect(app.count(`id:${target}`)).toBe(1);
           expectReactBox({ id: target, height: app.layout(`id:${target}`)?.height }, { id: target, height: expected?.bounds.height });
-          expect(app.viewStyle(`id:${target}`)?.backgroundColor ?? null).toBe(expected?.background);
+          expectReactBox({ id: target, fill: app.viewStyle(`id:${target}`)?.backgroundColor ?? null }, {
+            id: target, fill: expected?.background,
+          });
         }
       }
     });

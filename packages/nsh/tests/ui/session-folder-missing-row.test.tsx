@@ -16,7 +16,9 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
       expect(row).toBeDefined();
       expect(app.count(id(state.id))).toBe(1);
       expectReactBox({ id: row?.testID, height: app.layout(id(state.id))?.height }, { id: row?.testID, height: row?.bounds.height });
-      expect(app.viewStyle(id(state.id))?.backgroundColor ?? null).toBe(row?.background);
+      expectReactBox({ id: `folder-missing-${state.id}`, fill: app.viewStyle(id(state.id))?.backgroundColor ?? null }, {
+        id: `folder-missing-${state.id}`, fill: row?.background,
+      });
     }
     expect(app.texts()).toContain("Folder lost-worktree no longer exists");
     expect(app.texts()).toContain("Folder lost-worktree no longer exists on Fixture runner");

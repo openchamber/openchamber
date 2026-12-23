@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, matchesReactColor } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -15,7 +15,7 @@ const closed = (app: App) => app.waitUntil(() => !isOpen(app), { timeout: 1000 }
 const fill = (app: App, id: string) => app.viewStyle(`id:${id}`)?.backgroundColor ?? null;
 const lit = (app: App, id: string, color: string | null | undefined) =>
   app
-    .waitUntil(() => fill(app, id) === color, { timeout: 1000 })
+    .waitUntil(() => matchesReactColor(fill(app, id), color), { timeout: 1000 })
     .then(
       () => fill(app, id),
       () => `${id}: ${fill(app, id)}`,
@@ -83,18 +83,20 @@ describe("DropdownMenu", () => {
     const app = await openUnit("dropdown-menu");
     const on = highlight("light");
     await app.keyboard.press("ctrl+n");
-    expect(fill(app, "menu-item")).toBe(on);
+    expectReactBox({ id: "menu-item", hover: fill(app, "menu-item") }, { id: "menu-item", hover: on });
     await app.keyboard.press("ctrl+n");
-    expect(fill(app, "menu-item-inset")).toBe(on);
+    expectReactBox({ id: "menu-item-inset", hover: fill(app, "menu-item-inset") }, { id: "menu-item-inset", hover: on });
     expect(fill(app, "menu-item")).toBe(null);
     await app.keyboard.press("ctrl+n");
-    expect(fill(app, "menu-checkbox")).toBe(on);
+    expectReactBox({ id: "menu-checkbox", hover: fill(app, "menu-checkbox") }, { id: "menu-checkbox", hover: on });
     expect(fill(app, "menu-item-disabled")).toBe(null);
     await app.keyboard.press("ctrl+p");
-    expect(fill(app, "menu-item-inset")).toBe(on);
+    expectReactBox({ id: "menu-item-inset", hover: fill(app, "menu-item-inset") }, { id: "menu-item-inset", hover: on });
     await app.keyboard.press("ctrl+p");
     await app.keyboard.press("ctrl+p");
-    expect(fill(app, "menu-item-destructive")).toBe(reference.light.nodes.find((node) => node.testID === "menu-item-destructive")?.states.hover.background);
+    expectReactBox({ id: "menu-item-destructive", hover: fill(app, "menu-item-destructive") }, {
+      id: "menu-item-destructive", hover: reference.light.nodes.find((node) => node.testID === "menu-item-destructive")?.states.hover.background,
+    });
     expect(isOpen(app)).toBe(true);
   });
 
@@ -102,9 +104,9 @@ describe("DropdownMenu", () => {
     const app = await openUnit("dropdown-menu");
     await app.keyboard.press("down");
     await app.keyboard.press("down");
-    expect(fill(app, "menu-item-inset")).toBe(highlight("light"));
+    expectReactBox({ id: "menu-item-inset", hover: fill(app, "menu-item-inset") }, { id: "menu-item-inset", hover: highlight("light") });
     await app.keyboard.press("ctrl+n");
-    expect(fill(app, "menu-checkbox")).toBe(highlight("light"));
+    expectReactBox({ id: "menu-checkbox", hover: fill(app, "menu-checkbox") }, { id: "menu-checkbox", hover: highlight("light") });
   });
 
   for (const unit of ["dropdown-menu-keyboard", "dropdown-menu"]) {
@@ -112,19 +114,19 @@ describe("DropdownMenu", () => {
       const app = await openUnit(unit);
       const on = highlight("light");
       for (let step = 0; step < 7; step++) await app.keyboard.press("ctrl+n");
-      expect(await lit(app, "menu-sub-trigger", on)).toBe(on);
+      expectReactBox({ id: "menu-sub-trigger", hover: await lit(app, "menu-sub-trigger", on) }, { id: "menu-sub-trigger", hover: on });
       await app.keyboard.press("right");
-      expect(await lit(app, "menu-sub-item", on)).toBe(on);
+      expectReactBox({ id: "menu-sub-item", hover: await lit(app, "menu-sub-item", on) }, { id: "menu-sub-item", hover: on });
       await app.keyboard.press("ctrl+n");
-      expect(await lit(app, "menu-sub-item-2", on)).toBe(on);
+      expectReactBox({ id: "menu-sub-item-2", hover: await lit(app, "menu-sub-item-2", on) }, { id: "menu-sub-item-2", hover: on });
       await app.keyboard.press("ctrl+n");
-      expect(await lit(app, "menu-sub-item", on)).toBe(on);
+      expectReactBox({ id: "menu-sub-item", hover: await lit(app, "menu-sub-item", on) }, { id: "menu-sub-item", hover: on });
       await app.keyboard.press("left");
-      expect(await lit(app, "menu-sub-trigger", on)).toBe(on);
+      expectReactBox({ id: "menu-sub-trigger", hover: await lit(app, "menu-sub-trigger", on) }, { id: "menu-sub-trigger", hover: on });
       await app.keyboard.press("ctrl+n");
-      expect(await lit(app, "menu-item-destructive", reference.light.nodes.find((node) => node.testID === "menu-item-destructive")?.states.hover.background)).toBe(reference.light.nodes.find((node) => node.testID === "menu-item-destructive")?.states.hover.background);
+      expectReactBox({ id: "menu-item-destructive", hover: await lit(app, "menu-item-destructive", reference.light.nodes.find((node) => node.testID === "menu-item-destructive")?.states.hover.background) }, { id: "menu-item-destructive", hover: reference.light.nodes.find((node) => node.testID === "menu-item-destructive")?.states.hover.background });
       await app.keyboard.press("ctrl+p");
-      expect(await lit(app, "menu-sub-trigger", on)).toBe(on);
+      expectReactBox({ id: "menu-sub-trigger", hover: await lit(app, "menu-sub-trigger", on) }, { id: "menu-sub-trigger", hover: on });
     });
   }
 
@@ -155,7 +157,7 @@ describe("DropdownMenu", () => {
     await app.keyboard.press("tab");
     await app.keyboard.press("enter");
     expect(isOpen(app)).toBe(true);
-    expect(fill(app, "menu-item")).toBe(highlight("light"));
+    expectReactBox({ id: "menu-item", hover: fill(app, "menu-item") }, { id: "menu-item", hover: highlight("light") });
     await app.hover("id:fixture");
     await app.wait(300);
     expect(isOpen(app)).toBe(true);
@@ -198,7 +200,7 @@ describe("DropdownMenu", () => {
         const layout = app.layout(`id:${node.testID}`);
         expectReactBox({ id: node.testID, height: layout?.height }, { id: node.testID, height: node.bounds.height });
         if (!SUBMENU_ITEMS.has(node.testID)) expect({ id: node.testID, y: layout?.y }).toEqual({ id: node.testID, y: node.bounds.y });
-        expect({ id: node.testID, fill: fill(app, node.testID) }).toEqual({ id: node.testID, fill: node.background });
+        expectReactBox({ id: node.testID, fill: fill(app, node.testID) }, { id: node.testID, fill: node.background });
       }
     });
 
@@ -207,7 +209,7 @@ describe("DropdownMenu", () => {
       for (const id of ["menu-item", "menu-checkbox", "menu-radio-date", "menu-sub-trigger", "menu-item-destructive"]) {
         await app.hover(`id:${id}`);
         const node = reference[scheme].nodes.find((entry) => entry.testID === id);
-        expect({ id, fill: fill(app, id) }).toEqual({ id, fill: node?.states.hover.background });
+        expectReactBox({ id, fill: fill(app, id) }, { id, fill: node?.states.hover.background });
       }
     });
   }

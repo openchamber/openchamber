@@ -59,7 +59,9 @@ describe("PasskeySettings", () => {
         const node = reference[scheme].nodes.find((entry: { testID: string | null }) => entry.testID === target);
         expect(node).toBeDefined();
         await play(app, scenario);
-        expect(app.viewStyle(selector(target))?.backgroundColor).toBe(node.states.hover.background);
+        expectReactBox({ id: target, hover: app.viewStyle(selector(target))?.backgroundColor ?? null }, {
+          id: target, hover: node.states.hover.background,
+        });
       }
     });
   }

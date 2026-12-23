@@ -57,7 +57,7 @@ describe("PullRequestFilterButton", () => {
         expect(expected).toBeDefined();
         expect(app.count(id(frame))).toBe(1);
         expectReactBox({ id: expected?.testID, height: app.layout(id(frame))?.height }, { id: expected?.testID, height: expected?.bounds.height });
-        expect(app.viewStyle(id(frame))?.backgroundColor ?? null).toBe(expected?.background);
+        expectReactBox({ id: frame, fill: app.viewStyle(id(frame))?.backgroundColor ?? null }, { id: frame, fill: expected?.background });
       }
     });
   }
@@ -98,7 +98,9 @@ describe("PullRequestFilterButton", () => {
           expect(app.shows(id(`${base}-clear-all`))).toBe(false);
           break;
         case "hover-trigger":
-          expect(app.viewStyle(id(base))?.backgroundColor).toBe(lightNodes.find((entry) => entry.testID === base)?.states.hover.background);
+          expectReactBox({ id: base, hover: app.viewStyle(id(base))?.backgroundColor ?? null }, {
+            id: base, hover: lightNodes.find((entry) => entry.testID === base)?.states.hover.background,
+          });
           expect(probeCount(app, base)).toBe(0);
           break;
         case "escape-returns-focus":

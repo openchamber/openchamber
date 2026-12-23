@@ -21,7 +21,9 @@ describe("chat viewport", () => {
         const expected: ReferenceRow | undefined = reference.nodes.find((node: ReferenceRow) => `id:${node.testID}` === target(part));
         expect(expected).toBeDefined();
         expectReactBox({ id: expected?.testID, height: app.layout(target(part))?.height }, { id: expected?.testID, height: expected?.bounds.height });
-        expect(app.viewStyle(target(part))?.backgroundColor ?? null).toBe(expected?.background);
+        expectReactBox({ id: target(part), fill: app.viewStyle(target(part))?.backgroundColor ?? null }, {
+          id: target(part), fill: expected?.background,
+        });
       }
       const prompt = "Review release notes 1";
       expect(app.texts()).toContain(prompt);

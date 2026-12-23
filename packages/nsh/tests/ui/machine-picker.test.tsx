@@ -5,6 +5,7 @@ import interactions from "../../units/machine-picker/interactions.json";
 import reactDark from "../../units/machine-picker/react.dark.layout.json";
 import reactLight from "../../units/machine-picker/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectReferenceBoxes, referenceState } from "../helpers/react-reference";
 
 const unit = "machine-picker";
@@ -42,7 +43,7 @@ describe("MachinePicker", () => {
           const row = `${from}-${build}`;
           const fill = referenceState(react, row, "hover");
           expect(fill).not.toBeNull();
-          expect(app.viewStyle(`id:${row}`)?.backgroundColor).toBe(fill);
+          expectReactBox({ id: row, fill: app.viewStyle(`id:${row}`)?.backgroundColor ?? null }, { id: row, fill });
           expect(app.shows(`id:${from}-picked`)).toBe(false);
         }
       });

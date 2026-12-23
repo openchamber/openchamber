@@ -56,7 +56,9 @@ describe("SettingsSidebarSearch", () => {
         switch (scenario.id) {
           case `${UNIT}-hovered`: {
             const expected = react.nodes.find((node: { testID: string | null }) => node.testID === EMPTY);
-            expect(app.viewStyle(locator(EMPTY))?.backgroundColor).toBe(expected?.states.hover.background);
+            expectReactBox({ id: EMPTY, hover: app.viewStyle(locator(EMPTY))?.backgroundColor ?? null }, {
+              id: EMPTY, hover: expected?.states.hover.background,
+            });
             expect(changes(EMPTY)).toBe(0);
             break;
           }

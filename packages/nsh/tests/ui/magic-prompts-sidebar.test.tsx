@@ -42,7 +42,7 @@ async function openSidebar(colorScheme: Theme = "light", state?: string) {
 function expectSelection(app: App, frame: string, id: string, scheme: Theme) {
   const selectedFill = reference(scheme, row(frame, defaultMagicPromptId)).background;
   expect(selectedFill).not.toBeNull();
-  expect(fill(app, row(frame, id))).toBe(selectedFill);
+  expectReactBox({ id: row(frame, id), fill: fill(app, row(frame, id)) }, { id: row(frame, id), fill: selectedFill });
   if (id !== defaultMagicPromptId) expect(fill(app, row(frame, defaultMagicPromptId))).toBeNull();
 }
 
@@ -73,7 +73,7 @@ describe("MagicPromptsSidebar", () => {
           const actual = app.layout(selector(nodeId));
           expect({ id: nodeId, shown: actual !== null }).toEqual({ id: nodeId, shown: true });
           expectReactBox({ id: expected?.testID, height: actual?.height }, { id: expected?.testID, height: expected.bounds.height });
-          expect({ id: nodeId, fill: fill(app, nodeId) }).toEqual({ id: nodeId, fill: expected.background });
+          expectReactBox({ id: nodeId, fill: fill(app, nodeId) }, { id: nodeId, fill: expected.background });
           if (expected.text) expect(app.texts()).toContain(expected.text);
         }
         expectSelection(app, id, defaultMagicPromptId, scheme);
@@ -90,7 +90,7 @@ describe("MagicPromptsSidebar", () => {
           if ("hover" in step) {
             await app.hover(selector(step.hover));
             const expected = reference(scheme, step.hover).states;
-            expect(fill(app, step.hover)).toBe(expected.hover.background);
+            expectReactBox({ id: step.hover, hover: fill(app, step.hover) }, { id: step.hover, hover: expected.hover.background });
             expect(expected.active.background).toBe(expected.hover.background);
           } else if ("press" in step) {
             await app.press(selector(step.press));

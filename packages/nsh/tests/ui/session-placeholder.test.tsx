@@ -18,7 +18,9 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
       const frame = reference.nodes.find((node: { testID: string | null }) => node.testID === frameId);
       expect(frame).toBeDefined();
       expectReactBox({ id: frameId, height: app.layout(`id:${frameId}`)?.height }, { id: frameId, height: frame?.bounds.height });
-      expect(app.viewStyle(`id:${frameId}`)?.backgroundColor ?? null).toBe(frame?.background);
+      expectReactBox({ id: frameId, fill: app.viewStyle(`id:${frameId}`)?.backgroundColor ?? null }, {
+        id: frameId, fill: frame?.background,
+      });
       if (branch === "none") {
         expect(reference.nodes.some((node: { testID: string | null }) => node.testID === unitId)).toBe(false);
         continue;
@@ -27,7 +29,9 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
       expect(expected).toBeDefined();
       expect(app.count(`id:${unitId}`)).toBe(1);
       expectReactBox({ id: unitId, height: app.layout(`id:${unitId}`)?.height }, { id: unitId, height: expected?.bounds.height });
-      expect(app.viewStyle(`id:${unitId}`)?.backgroundColor ?? null).toBe(expected?.background);
+      expectReactBox({ id: unitId, fill: app.viewStyle(`id:${unitId}`)?.backgroundColor ?? null }, {
+        id: unitId, fill: expected?.background,
+      });
     }
     expect(app.texts()).toContain("Session could not be loaded");
     expect(app.texts()).toContain("תוקף ההתחברות פג, ולכן השרת דחה את הבקשה. אחרי התחברות השיחה תיטען.");

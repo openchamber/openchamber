@@ -18,7 +18,7 @@ describe("ReadyStorage", () => {
         expect(node).toBeDefined();
         if (!node) continue;
         expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: node.bounds.height });
-        expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(node.background);
+        expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: node.background });
       }
       for (const node of react.nodes) if (node.text) expect(app.texts()).toContain(node.text);
     });

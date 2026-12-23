@@ -6,6 +6,7 @@ import interactions from "../../units/knowledge-search-bar/interactions.json";
 import reactDark from "../../units/knowledge-search-bar/react.dark.layout.json";
 import reactLight from "../../units/knowledge-search-bar/react.light.layout.json";
 import { headless, openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectReferenceBoxes, referenceState } from "../helpers/react-reference";
 import type { ReferenceDump } from "../helpers/react-reference";
 
@@ -79,7 +80,9 @@ describe("KnowledgeSearchBar", () => {
         case "keyboard-tooltip": {
           expect(app.texts()).toContain("Close search");
           expect(app.layout(tooltip)?.y).toBe((app.layout(close)?.y ?? 0) + 30);
-          expect(app.viewStyle(close)?.backgroundColor).toBe(referenceState(reference.light, `${base}-close`, "hover"));
+          expectReactBox({ id: close, hover: app.viewStyle(close)?.backgroundColor }, {
+            id: close, hover: referenceState(reference.light, `${base}-close`, "hover"),
+          });
           expect(probeCount(app, `${base}:close`)).toBe(0);
           if (id === "hover-tooltip") {
             await app.hover(field);

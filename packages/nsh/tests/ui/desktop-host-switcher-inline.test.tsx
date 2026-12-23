@@ -10,6 +10,7 @@ import interactions from "../../units/desktop-host-switcher-inline/interactions.
 import reactDark from "../../units/desktop-host-switcher-inline/react.dark.layout.json";
 import reactLight from "../../units/desktop-host-switcher-inline/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 
 const UNIT = "desktop-host-switcher-inline";
@@ -76,7 +77,7 @@ describe("DesktopHostSwitcherInline", () => {
           const fill = expected?.states?.hover?.background;
           expect(fill).toBeTruthy();
           expect(fill).not.toBe(fillsAtRest);
-          expect(app.viewStyle(trigger)?.backgroundColor).toBe(fill);
+          expectReactBox({ id: trigger, hover: app.viewStyle(trigger)?.backgroundColor ?? null }, { id: trigger, hover: fill });
           expect(app.count(popup)).toBe(0);
         }
         expect(probeCount(app, `${interaction.from}:true`)).toBe(opens);

@@ -20,7 +20,7 @@ describe("SkillsCatalogPage", () => {
         expect(node).toBeDefined();
         if (!node) continue;
         expectReactBox({ id: testID, height: app.layout(`id:${testID}`)?.height }, { id: testID, height: node.bounds.height });
-        expect(app.viewStyle(`id:${testID}`)?.backgroundColor ?? null).toBe(node.background);
+        expectReactBox({ id: testID, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, { id: testID, fill: node.background });
       }
       for (const node of react.nodes) if (node.text) expect(app.texts()).toContain(node.text);
     });

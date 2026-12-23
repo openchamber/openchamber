@@ -29,7 +29,7 @@ describe("SharedPageCardDialog", () => {
         const node = react.nodes.find((entry: { testID: string | null }) => entry.testID === id);
         expect(node).toBeDefined();
         expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: node?.bounds.height });
-        expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(node?.background);
+        expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: node?.background });
         if (node?.text && id === `${base}-open`) expect(app.texts()).toContain(node.text);
       }
     });

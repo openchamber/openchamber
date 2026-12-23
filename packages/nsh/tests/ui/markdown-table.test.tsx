@@ -47,7 +47,9 @@ describe("MarkdownTable", () => {
           const layout = app.layout(selector(node.testID));
           expect({ id: node.testID, measured: layout !== null }).toEqual({ id: node.testID, measured: true });
           expectReactBox({ id: node?.testID, height: layout?.height }, { id: node?.testID, height: node.bounds.height });
-          expect(app.viewStyle(selector(node.testID))?.backgroundColor ?? null).toBe(node.background);
+          expectReactBox({ id: node.testID, fill: app.viewStyle(selector(node.testID))?.backgroundColor ?? null }, {
+            id: node.testID, fill: node.background,
+          });
         }
         if (node.text) expect(texts).toContain(node.text);
       }

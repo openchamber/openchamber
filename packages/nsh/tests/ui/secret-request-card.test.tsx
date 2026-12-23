@@ -21,7 +21,7 @@ for (const [colorScheme, react] of [["light", reactLight], ["dark", reactDark]] 
     if (!expected) throw new Error(`React fixture did not draw ${id}`);
     expect(app.count(`id:${id}`)).toBe(1);
     expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: expected.bounds.height });
-    expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(expected.background);
+    expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: expected.background });
     for (const node of react.nodes) if (node.text) expect(app.texts()).toContain(node.text);
   });
 }

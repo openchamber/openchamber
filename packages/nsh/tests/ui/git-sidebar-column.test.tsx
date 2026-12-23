@@ -6,6 +6,7 @@ import interactions from "../../units/git-sidebar-column/interactions.json";
 import reactDark from "../../units/git-sidebar-column/react.dark.layout.json";
 import reactLight from "../../units/git-sidebar-column/react.light.layout.json";
 import { headless, openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectReferenceBoxes, referenceState } from "../helpers/react-reference";
 
 const BASE = "git-sidebar-column-base";
@@ -59,7 +60,9 @@ describe("GitSidebarColumn", () => {
 
       switch (interaction.id) {
         case "git-sidebar-column-hover":
-          expect(app.viewStyle(grip)?.backgroundColor).toBe(referenceState(reactLight, `${interaction.from}-grip`, "hover"));
+          expectReactBox({ id: grip, hover: app.viewStyle(grip)?.backgroundColor }, {
+            id: grip, hover: referenceState(reactLight, `${interaction.from}-grip`, "hover"),
+          });
           expectWidths(app, []);
           break;
         case "git-sidebar-column-focus":
@@ -124,6 +127,8 @@ describe("GitSidebarColumn", () => {
     expectWidths(app, [480]);
     await app.hover(BASE_GRIP);
     expect(app.layout(`id:${BASE}`)?.width).toBe(480);
-    expect(app.viewStyle(BASE_GRIP)?.backgroundColor).toBe(referenceState(reactLight, `${BASE}-grip`, "hover"));
+    expectReactBox({ id: BASE_GRIP, hover: app.viewStyle(BASE_GRIP)?.backgroundColor }, {
+      id: BASE_GRIP, hover: referenceState(reactLight, `${BASE}-grip`, "hover"),
+    });
   });
 });

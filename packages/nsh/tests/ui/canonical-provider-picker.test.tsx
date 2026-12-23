@@ -49,7 +49,7 @@ describe("CanonicalProviderPicker", () => {
       const app = await openUnit("canonical-provider-picker", { colorScheme: scheme });
       const expected = react.nodes.find((node: { testID: string | null }) => node.testID === NONE)?.states.hover.background;
       await app.hover(`id:${NONE}`);
-      expect(app.viewStyle(`id:${NONE}`)?.backgroundColor).toBe(expected);
+      expectReactBox({ id: NONE, hover: app.viewStyle(`id:${NONE}`)?.backgroundColor ?? null }, { id: NONE, hover: expected });
     });
   }
 

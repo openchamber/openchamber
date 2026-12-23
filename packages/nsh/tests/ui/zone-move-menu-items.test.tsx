@@ -6,6 +6,7 @@ import interactions from "../../units/zone-move-menu-items/interactions.json";
 import reactDark from "../../units/zone-move-menu-items/react.dark.layout.json";
 import reactLight from "../../units/zone-move-menu-items/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 
 const unit = "zone-move-menu-items";
@@ -68,7 +69,7 @@ describe("ZoneMoveMenuItems", () => {
       await play(app, scenario.steps);
       if (scenario.id.endsWith("-hover-left")) {
         const fill = reactLight.nodes.find((node: { testID: string }) => node.testID === `${unit}-left`)?.states.hover.background;
-        expect(app.viewStyle(`id:${unit}-left`)?.backgroundColor).toBe(fill);
+        expectReactBox({ id: `${unit}-left`, hover: app.viewStyle(`id:${unit}-left`)?.backgroundColor ?? null }, { id: `${unit}-left`, hover: fill });
       } else if (scenario.id.endsWith("-open")) {
         expect(app.shows(`id:${scenario.from}-bottom`)).toBe(true);
       } else {

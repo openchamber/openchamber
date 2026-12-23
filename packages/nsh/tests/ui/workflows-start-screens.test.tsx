@@ -89,7 +89,9 @@ describe("Workflow start screens", () => {
       const row = reference[scheme].nodes.find((node: LayoutNode) => node.testID === `${empty}-review`);
       const hoverFill = row?.states?.hover?.background;
       if (!hoverFill) throw new Error("Missing React review hover fill");
-      expect(app.viewStyle(`id:${empty}-review`)?.backgroundColor).toBe(hoverFill);
+      expectReactBox({ id: `${empty}-review`, hover: app.viewStyle(`id:${empty}-review`)?.backgroundColor ?? null }, {
+        id: `${empty}-review`, hover: hoverFill,
+      });
     });
   }
 

@@ -21,7 +21,9 @@ describe("Offline mobile pages", () => {
         const expected: ReferenceRow | undefined = reference.nodes.find((row: ReferenceRow) => row.testID === `${unit}-${part}`);
         expect(expected).toBeDefined();
         expectReactBox({ id: expected?.testID, height: app.layout(target(part))?.height }, { id: expected?.testID, height: expected?.bounds.height });
-        expect(app.viewStyle(target(part))?.backgroundColor ?? null).toBe(expected?.background);
+        expectReactBox({ id: `${unit}-${part}`, fill: app.viewStyle(target(part))?.backgroundColor ?? null }, {
+          id: `${unit}-${part}`, fill: expected?.background,
+        });
       }
       expect(reference.nodes.some((row: ReferenceRow) => row.text === offlineDocument.title)).toBe(true);
       expect(app.texts()).toContain(offlineDocument.title);

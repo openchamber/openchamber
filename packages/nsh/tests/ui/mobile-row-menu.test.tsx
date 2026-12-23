@@ -6,6 +6,7 @@ import interactions from "../../units/mobile-row-menu/interactions.json";
 import reactDark from "../../units/mobile-row-menu/react.dark.layout.json";
 import reactLight from "../../units/mobile-row-menu/react.light.layout.json";
 import { headless, openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 import type { ReferenceNode } from "../helpers/reference-a";
 
@@ -89,7 +90,9 @@ describe("MobileRowMenu", () => {
       expect(probeCount(app, `${disabled}-row`)).toBe(Number(interaction.id === `${unit}-disabled-keyboard`));
       if (interaction.id === `${unit}-hover-archive`) {
         const archive = reactLight.nodes.find((node: ReferenceNode) => node.testID === `${opened}-archive`);
-        expect(app.viewStyle(selector(`${base}-archive`))?.backgroundColor).toBe(archive?.states?.hover?.background);
+        expectReactBox({ id: `${base}-archive`, hover: app.viewStyle(selector(`${base}-archive`))?.backgroundColor ?? null }, {
+          id: `${base}-archive`, hover: archive?.states?.hover?.background,
+        });
       }
     });
   }

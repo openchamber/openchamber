@@ -6,6 +6,7 @@ import interactions from "../../units/use-file-tree-upload/interactions.json";
 import reactDark from "../../units/use-file-tree-upload/react.dark.layout.json";
 import reactLight from "../../units/use-file-tree-upload/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectReferenceBoxes, referenceState } from "../helpers/react-reference";
 
 const reference = { light: reactLight, dark: reactDark };
@@ -72,7 +73,9 @@ describe("useFileTreeUpload", () => {
         for (const name of uploadNames) expect(callsFor(app, name, false)).toBe(1);
       } else if (interaction.id.endsWith("-hover")) {
         const hovered = interaction.steps.flatMap((step) => "hover" in step && step.hover ? [step.hover] : [])[0];
-        expect(app.viewStyle(`id:${hovered}`)?.backgroundColor ?? null).toBe(referenceState(reference.light, hovered, "hover"));
+        expectReactBox({ id: hovered, hover: app.viewStyle(`id:${hovered}`)?.backgroundColor ?? null }, {
+          id: hovered, hover: referenceState(reference.light, hovered, "hover"),
+        });
       } else if (interaction.id.endsWith("-disabled-pressed")) {
         expect(app.shows(popup)).toBe(true);
         for (const action of ["cancel", "replace"]) {

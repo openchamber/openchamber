@@ -15,7 +15,9 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
     const menu = reference.nodes.find((entry: { testID: string | null }) => entry.testID === "header-session-menu");
     expect(menu).toBeDefined();
     expectReactBox({ id: menu?.testID, height: app.layout("id:header-session-menu")?.height }, { id: menu?.testID, height: menu?.bounds.height });
-    expect(app.viewStyle("id:header-session-menu")?.backgroundColor ?? null).toBe(menu?.background);
+    expectReactBox({ id: "header-session-menu", fill: app.viewStyle("id:header-session-menu")?.backgroundColor ?? null }, {
+      id: "header-session-menu", fill: menu?.background,
+    });
   });
 }
 

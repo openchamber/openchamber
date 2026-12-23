@@ -6,6 +6,7 @@ import interactions from "../../units/chat-error-boundary/interactions.json";
 import reactDark from "../../units/chat-error-boundary/react.dark.layout.json";
 import reactLight from "../../units/chat-error-boundary/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 import type { ReferenceNode } from "../helpers/reference-a";
 
@@ -56,7 +57,9 @@ describe("ChatErrorBoundary", () => {
       const app = await openUnit(unit, { colorScheme: scheme });
       await play(app, "summary-hover");
       const expected = react.nodes.find((node) => node.testID === `${baseId}-details-summary`);
-      expect(app.viewStyle(summary)?.backgroundColor).toBe(expected?.states?.hover?.background);
+      expectReactBox({ id: `${baseId}-details-summary`, hover: app.viewStyle(summary)?.backgroundColor ?? null }, {
+        id: `${baseId}-details-summary`, hover: expected?.states?.hover?.background,
+      });
     });
   }
 

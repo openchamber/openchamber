@@ -34,7 +34,7 @@ describe("MobileGuestMarks", () => {
           expect(expected?.testID).toBe(id);
           expect(app.count(`id:${id}`)).toBe(1);
           expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: expected?.bounds.height });
-          expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(expected?.background);
+          expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: expected?.background });
         }
       }
       expect(app.texts()).toEqual([]);

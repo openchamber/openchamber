@@ -50,12 +50,16 @@ describe("renderFileDiscardDialog", () => {
           && !renderFileDiscardDialogStates.some((other) => other.id.length > state.id.length
             && (testID === other.id || testID.startsWith(`${other.id}-`))));
         if (open) {
-          expect(app.viewStyle(selector(state.id))?.backgroundColor).toBe(nodes.find((node) => node.testID === initial.id)?.background);
+          expectReactBox({ id: selector(state.id), fill: app.viewStyle(selector(state.id))?.backgroundColor ?? null }, {
+            id: selector(state.id), fill: nodes.find((node) => node.testID === initial.id)?.background,
+          });
           for (const action of ["save", "discard"]) {
             const reference = nodes.find((node) => node.testID === `${initial.id}-${action}`);
             const target = selector(state.id, action);
             expectReactBox({ id: reference?.testID, height: app.layout(target)?.height }, { id: reference?.testID, height: reference?.bounds.height });
-            expect(app.viewStyle(target)?.backgroundColor).toBe(reference?.background);
+            expectReactBox({ id: target, fill: app.viewStyle(target)?.backgroundColor ?? null }, {
+              id: target, fill: reference?.background,
+            });
           }
         } else {
           expect(app.layout(selector(state.id))).toBeNull();
@@ -164,7 +168,9 @@ describe("renderFileDiscardDialog", () => {
         const part = scenario === "hover-save" ? "save" : "discard";
         const expected = capture("light").nodes.find((node) => node.testID === `${id}-${part}`)?.states?.hover;
         expect(expected).toBeDefined();
-        expect(app.viewStyle(selector(id, part))?.backgroundColor).toBe(expected?.background);
+        expectReactBox({ id: selector(id, part), hover: app.viewStyle(selector(id, part))?.backgroundColor ?? null }, {
+          id: selector(id, part), hover: expected?.background,
+        });
       }
       if (scenario === "hover-file") {
         expect(app.accessibility(selector(id, "path-1"))?.description).toBe("/workspace/notes/draft.md");

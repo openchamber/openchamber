@@ -55,7 +55,9 @@ describe("WorkflowQuestionBlock", () => {
       const app = await openUnit("workflow-question-block", { colorScheme: scheme });
       await play(app, "hovered");
       const node = react.nodes.find((entry: { testID: string | null }) => entry.testID === `${release}-choice-0`);
-      expect(app.viewStyle(`id:${release}-choice-0`)?.backgroundColor).toBe(node?.states.hover.background);
+      expectReactBox({ id: `${release}-choice-0`, hover: app.viewStyle(`id:${release}-choice-0`)?.backgroundColor ?? null }, {
+        id: `${release}-choice-0`, hover: node?.states.hover.background,
+      });
     });
   }
 

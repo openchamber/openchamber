@@ -4,6 +4,7 @@ import { plainDiffFallbackStates } from "../../src/ui/plain-diff-fallback.states
 import reactDark from "../../units/plain-diff-fallback/react.dark.layout.json";
 import reactLight from "../../units/plain-diff-fallback/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 
 test("replaces a mounted patch and exposes exactly the retained text through the cap", async () => {
   const app = await openUnit("plain-diff-fallback", {}, { case: "interactive" });
@@ -59,7 +60,7 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
           lineHeight: node.font.lineHeight,
         });
       } else {
-        expect(app.viewStyle(selector)?.backgroundColor ?? null).toBe(node.background);
+        expectReactBox({ id: selector, fill: app.viewStyle(selector)?.backgroundColor ?? null }, { id: selector, fill: node.background });
       }
     }
     expect(texts).not.toContain("+item-1998");

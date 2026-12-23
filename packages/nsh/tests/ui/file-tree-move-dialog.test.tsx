@@ -6,6 +6,7 @@ import interactions from "../../units/file-tree-move-dialog/interactions.json";
 import reactDark from "../../units/file-tree-move-dialog/react.dark.layout.json";
 import reactLight from "../../units/file-tree-move-dialog/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 
 const unit = "file-tree-move-dialog";
@@ -61,7 +62,9 @@ describe("FileTreeMoveDialog", () => {
       const hovered = steps.find((step) => "hover" in step)?.hover;
       if (hovered) {
         const expected = reactLight.nodes.find((node: { testID: string }) => node.testID === hovered);
-        expect(app.viewStyle(selector(hovered))?.backgroundColor ?? null).toBe(expected?.states?.hover?.background ?? null);
+        expectReactBox({ id: hovered, hover: app.viewStyle(selector(hovered))?.backgroundColor ?? null }, {
+          id: hovered, hover: expected?.states?.hover?.background ?? null,
+        });
       }
     });
   }

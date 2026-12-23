@@ -50,7 +50,7 @@ describe("MachineProviderDiscovery", () => {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === testID);
           if (!expected) throw new Error(`React fixture did not render ${testID}`);
           expect(app.count(selector)).toBe(1);
-          expect({ testID, fill: app.viewStyle(selector)?.backgroundColor ?? null }).toEqual({ testID, fill: expected.background });
+          expectReactBox({ testID, fill: app.viewStyle(selector)?.backgroundColor ?? null }, { testID, fill: expected.background });
           expectReactBox({ id: expected?.testID, height: app.layout(selector)!.height }, { id: expected?.testID, height: expected.bounds.height });
           if (expected.text) expect(app.texts()).toContain(expected.text);
         }
@@ -114,13 +114,13 @@ describe("MachineProviderDiscovery", () => {
         case "hover-submit": {
           const hover = reactLight.nodes.find((node: { testID: string | null }) => node.testID === `${ready}-submit`)!.states.hover.background;
           expect(app.viewStyle(button)?.backgroundColor).not.toBe(restFill);
-          expect(app.viewStyle(button)?.backgroundColor).toBe(hover);
+          expectReactBox({ id: button, hover: app.viewStyle(button)?.backgroundColor ?? null }, { id: button, hover });
           break;
         }
         case "hover-url": {
           const field = `${source}-url`;
           const hover = reactLight.nodes.find((node: { testID: string | null }) => node.testID === field)!.states.hover.background;
-          expect(app.viewStyle(`id:${field}`)?.backgroundColor).toBe(hover);
+          expectReactBox({ id: field, hover: app.viewStyle(`id:${field}`)?.backgroundColor ?? null }, { id: field, hover });
           break;
         }
         case "pending-discovery":

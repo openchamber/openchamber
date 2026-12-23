@@ -5,6 +5,7 @@ import interactions from "../../units/about-update-banners/interactions.json";
 import reactDark from "../../units/about-update-banners/react.dark.layout.json";
 import reactLight from "../../units/about-update-banners/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectReferenceBoxes, referenceState } from "../helpers/react-reference";
 
 const baseAction = "about-update-banners-base-main-action";
@@ -25,7 +26,9 @@ describe("AboutUpdateBanners", () => {
     test(`the update action uses React's hover fill, ${scheme}`, async () => {
       const app = await openUnit("about-update-banners", { colorScheme: scheme });
       await app.hover(`id:${baseAction}`);
-      expect(app.viewStyle(`id:${baseAction}`)?.backgroundColor).toBe(referenceState(react, baseAction, "hover"));
+      expectReactBox({ id: baseAction, hover: app.viewStyle(`id:${baseAction}`)?.backgroundColor }, {
+        id: baseAction, hover: referenceState(react, baseAction, "hover"),
+      });
     });
   }
 

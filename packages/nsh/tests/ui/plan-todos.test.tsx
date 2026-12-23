@@ -77,7 +77,7 @@ describe("PlanTodos", () => {
           if (part !== id && !part.startsWith(`${id}-`)) continue;
           const selector = `id:${part}`;
           expectReactBox({ id: node?.testID, height: app.layout(selector)?.height }, { id: node?.testID, height: node.bounds.height });
-          expect(app.viewStyle(selector)?.backgroundColor ?? null).toBe(node.background);
+          expectReactBox({ id: selector, fill: app.viewStyle(selector)?.backgroundColor ?? null }, { id: selector, fill: node.background });
           if (!node.text) continue;
           if (part.endsWith("-lock")) expect(app.accessibility(selector)?.name).toBe(node.text);
           else expect(texts).toContain(node.text);
@@ -199,7 +199,7 @@ describe("PlanTodos", () => {
           const dump: Reference = references.light;
           const expected = dump.nodes.find((node) => node.testID === `${REVIEW}-check`);
           const fill = app.viewStyle(`id:${REVIEW}-check`)?.backgroundColor ?? null;
-          expect(fill).toBe(expected?.states?.hover?.background);
+          expectReactBox({ id: `${REVIEW}-check`, hover: fill }, { id: `${REVIEW}-check`, hover: expected?.states?.hover?.background });
           expect(fill).not.toBe(checkboxFill);
           break;
         }

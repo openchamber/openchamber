@@ -5,6 +5,7 @@ import interactions from "../../units/sync-item-lists/interactions.json";
 import reactDark from "../../units/sync-item-lists/react.dark.layout.json";
 import reactLight from "../../units/sync-item-lists/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 
 const mixed = "sync-item-lists-mixed";
@@ -44,7 +45,9 @@ describe("SyncItemLists", () => {
       const app = await openUnit("sync-item-lists", { colorScheme: scheme });
       const expected = react.nodes.find((node: { testID: string | null }) => node.testID === `${mixed}-trigger`);
       await app.hover(trigger);
-      expect(app.viewStyle(trigger)?.backgroundColor ?? null).toBe(expected?.states.hover.background ?? null);
+      expectReactBox({ id: `${mixed}-trigger`, hover: app.viewStyle(trigger)?.backgroundColor ?? null }, {
+        id: `${mixed}-trigger`, hover: expected?.states.hover.background ?? null,
+      });
       expect(app.spanStyle(`${trigger} >> text:${summary}`).color).toBe(expected?.states.hover.color);
     });
   }

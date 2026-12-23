@@ -19,7 +19,7 @@ describe("AboutSettings", () => {
       expect(expected).toBeDefined();
       if (!expected) return;
       expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: expected.bounds.height });
-      expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(expected.background);
+      expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: expected.background });
       for (const node of react.nodes) if (node.text) expect(app.texts()).toContain(node.text);
     });
   }

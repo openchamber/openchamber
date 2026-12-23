@@ -44,7 +44,9 @@ describe("WorkingPlaceholder", () => {
         expect(app.count(`${selector}-logo`)).toBe(logo ? 1 : 0);
         if (expectedLogo) {
           expectReactBox({ id: expectedLogo?.testID, height: app.layout(`${selector}-logo`)?.height }, { id: expectedLogo?.testID, height: expectedLogo.bounds.height });
-          expect(app.viewStyle(`${selector}-logo`)?.backgroundColor ?? null).toBe(expectedLogo.background);
+          expectReactBox({ id: `${id}-logo`, fill: app.viewStyle(`${selector}-logo`)?.backgroundColor ?? null }, {
+            id: `${id}-logo`, fill: expectedLogo.background,
+          });
         }
       }
 

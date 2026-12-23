@@ -29,7 +29,7 @@ describe("DesktopConnectionRecovery", () => {
           }
           expectReactBox({ testID, height: app.layout(`id:${testID}`)?.height }, { testID, height: expected.bounds.height });
           if (suffix !== "-address") {
-            expect({ testID, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }).toEqual({ testID, fill: expected.background });
+            expectReactBox({ testID, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, { testID, fill: expected.background });
           }
         }
       }

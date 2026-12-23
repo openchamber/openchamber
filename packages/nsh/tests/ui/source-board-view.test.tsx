@@ -23,7 +23,9 @@ describe("SourceBoardView", () => {
       expect(actual).toBeDefined();
       expectReactBox({ id: expected?.testID, height: actual?.height }, { id: expected?.testID, height: expected.bounds.height });
       expect(actual?.width).toBe(expected.bounds.width);
-      expect(app.viewStyle(`id:${target}`)?.backgroundColor ?? null).toBe(expected.background);
+      expectReactBox({ id: target, fill: app.viewStyle(`id:${target}`)?.backgroundColor ?? null }, {
+        id: target, fill: expected.background,
+      });
       expect(app.texts()).toContain(t("sourceBoard.empty.noProjects"));
     });
   }

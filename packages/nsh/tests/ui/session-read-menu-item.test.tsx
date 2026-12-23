@@ -98,7 +98,7 @@ describe("SessionReadMenuItem", () => {
       const nodes: ReferenceNode[] = reactLight.nodes;
       const hover = nodes.find((node) => node.testID === read)?.states?.hover?.background;
       expect(hover).toBeTruthy();
-      expect(app.viewStyle(`id:${read}`)?.backgroundColor).toBe(hover);
+      expectReactBox({ id: read, hover: app.viewStyle(`id:${read}`)?.backgroundColor ?? null }, { id: read, hover });
       await app.clock?.runFor(600);
       expect(app.texts()).not.toContain("Show it as unread so you remember to come back. The mark clears the next time you open the session.");
       await app.keyboard.press(key);

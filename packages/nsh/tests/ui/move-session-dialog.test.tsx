@@ -18,7 +18,7 @@ describe("MoveSessionDialog", () => {
         const native = app.layout(`id:${id}`);
         if (!native) throw new Error(`Missing native node ${id}`);
         expectReactBox({ id: react?.testID, height: native.height }, { id: react?.testID, height: react.bounds.height });
-        expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(react.background);
+        expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: react.background });
       }
       expect(app.texts()).toContain("Move session");
       expect(app.texts()).toContain("The session continues in the chosen folder. Files stay where they are.");

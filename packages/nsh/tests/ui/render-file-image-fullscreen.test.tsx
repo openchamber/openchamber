@@ -16,7 +16,9 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
     expect(node).toBeDefined();
     expect(app.layout(dialog)?.width).toBe(node?.bounds.width);
     expectReactBox({ id: node?.testID, height: app.layout(dialog)?.height }, { id: node?.testID, height: node?.bounds.height });
-    expect(app.viewStyle(dialog)?.backgroundColor ?? null).toBe(node?.background);
+    expectReactBox({ id: "image-fullscreen", fill: app.viewStyle(dialog)?.backgroundColor ?? null }, {
+      id: "image-fullscreen", fill: node?.background,
+    });
   });
 }
 

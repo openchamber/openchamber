@@ -53,7 +53,9 @@ describe("ExtensionRemovals", () => {
           const actual = app.layout(`id:${testID}`);
           expect({ testID, reference: Boolean(expected), native: Boolean(actual) }).toEqual({ testID, reference: true, native: true });
           expectReactBox({ id: expected?.testID, height: actual?.height }, { id: expected?.testID, height: expected.bounds.height });
-          expect(app.viewStyle(`id:${testID}`)?.backgroundColor ?? null).toBe(expected.background);
+          expectReactBox({ id: testID, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, {
+            id: testID, fill: expected.background,
+          });
         }
       }
     });
@@ -65,7 +67,9 @@ describe("ExtensionRemovals", () => {
         const expected = react.nodes.find((node: { testID: string }) => node.testID === testID);
         expect(expected?.states.hover.background).toBeTruthy();
         await app.hover(`id:${testID}`);
-        expect(app.viewStyle(`id:${testID}`)?.backgroundColor).toBe(expected.states.hover.background);
+        expectReactBox({ id: testID, hover: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, {
+          id: testID, hover: expected.states.hover.background,
+        });
       }
     });
   }

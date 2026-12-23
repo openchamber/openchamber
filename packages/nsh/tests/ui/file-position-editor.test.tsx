@@ -42,7 +42,7 @@ describe("FilePositionEditor", () => {
         expect(expected?.bounds.height).toBeGreaterThan(0);
         expect(app.count(selector(id))).toBe(1);
         expectReactBox({ id: expected?.testID, height: app.layout(selector(id))?.height }, { id: expected?.testID, height: expected?.bounds.height });
-        expect(app.viewStyle(selector(id))?.backgroundColor ?? null).toBe(expected?.background);
+        expectReactBox({ id, fill: app.viewStyle(selector(id))?.backgroundColor ?? null }, { id, fill: expected?.background });
         expect(app.shows(selector(state.id))).toBe(!state.detached);
       }
     });

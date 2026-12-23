@@ -11,6 +11,7 @@ import interactions from "../../units/mobile-connection-debug-panel/interactions
 import reactDark from "../../units/mobile-connection-debug-panel/react.dark.layout.json";
 import reactLight from "../../units/mobile-connection-debug-panel/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 import type { ReferenceNode } from "../helpers/reference-a";
 
@@ -50,7 +51,9 @@ describe("MobileConnectionDebugPanel", () => {
         if (!interaction) throw new Error(`Missing ${action} hover interaction`);
         await play(app, interaction.steps);
         const button = react.nodes.find((node: ReferenceNode) => node.testID === `${base}-${action}`);
-        expect(app.viewStyle(`id:${base}-${action}`)?.backgroundColor).toBe(button?.states?.hover?.background ?? undefined);
+        expectReactBox({ id: `${base}-${action}`, hover: app.viewStyle(`id:${base}-${action}`)?.backgroundColor ?? null }, {
+          id: `${base}-${action}`, hover: button?.states?.hover?.background ?? undefined,
+        });
       });
     }
 
@@ -61,7 +64,9 @@ describe("MobileConnectionDebugPanel", () => {
       if (!interaction) throw new Error("Missing copy focus interaction");
       await play(app, interaction.steps);
       const button = react.nodes.find((node: ReferenceNode) => node.testID === `${base}-copy`);
-      expect(app.viewStyle(panelCopy(base))?.backgroundColor).toBe(button?.states?.hover?.background);
+      expectReactBox({ id: `${base}-copy`, hover: app.viewStyle(panelCopy(base))?.backgroundColor ?? null }, {
+        id: `${base}-copy`, hover: button?.states?.hover?.background,
+      });
     });
   }
 

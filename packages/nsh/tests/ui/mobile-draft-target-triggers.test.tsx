@@ -26,7 +26,7 @@ describe("mobile draft target triggers", () => {
           const row: ReferenceRow | undefined = reference.nodes.find((node: ReferenceRow) => node.testID === part);
           expect(row).toBeDefined();
           expectReactBox({ id: part, height: app.layout(`id:${part}`)?.height }, { id: part, height: row?.bounds.height });
-          expect(app.viewStyle(`id:${part}`)?.backgroundColor ?? null).toBe(row?.background);
+          expectReactBox({ id: part, fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null }, { id: part, fill: row?.background });
         }
       }
       const kind = t("chat.draftKind.lead");

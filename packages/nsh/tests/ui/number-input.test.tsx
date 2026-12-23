@@ -121,7 +121,7 @@ describe("NumberInput", () => {
             width: node.bounds.width,
           });
           const style = app.viewStyle(`id:${node.testID}`);
-          expect({ id: node.testID, fill: style?.backgroundColor ?? null, opacity: style?.opacity }).toEqual({
+          expectReactBox({ id: node.testID, fill: style?.backgroundColor ?? null, opacity: style?.opacity }, {
             id: node.testID,
             fill: node.background,
             opacity: node.opacity,
@@ -138,7 +138,9 @@ for (const scheme of ["light", "dark"] as const) {
     const app = await openUnit("number-input", { colorScheme: scheme });
     const node = reference["number-input"][scheme].nodes.find((entry) => entry.testID === "number-value-increase");
     await app.hover("id:number-value-increase");
-    expect(app.viewStyle("id:number-value-increase")?.backgroundColor ?? null).toBe(node?.states.hover.background ?? null);
+    expectReactBox({ id: "number-value-increase", hover: app.viewStyle("id:number-value-increase")?.backgroundColor ?? null }, {
+      id: "number-value-increase", hover: node?.states.hover.background ?? null,
+    });
   });
 }
 

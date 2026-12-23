@@ -17,7 +17,9 @@ for (const [theme, reference] of [["light", reactLight], ["dark", reactDark]] as
       expect(node).toBeDefined();
       expect(app.count(id(name))).toBe(1);
       expectReactBox({ id: node?.testID, height: app.layout(id(name))?.height }, { id: node?.testID, height: node?.bounds.height });
-      expect(app.viewStyle(id(name))?.backgroundColor ?? null).toBe(node?.background);
+      expectReactBox({ id: `plugins-page-${name}`, fill: app.viewStyle(id(name))?.backgroundColor ?? null }, {
+        id: `plugins-page-${name}`, fill: node?.background,
+      });
     }
     expect(app.value(id("options-field"))).toBe(JSON.stringify(fixturePluginEntry.options, null, 2));
   });

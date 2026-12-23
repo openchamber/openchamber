@@ -5,6 +5,7 @@ import interactions from "../../units/use-ssh-confirmation/interactions.json";
 import reactDark from "../../units/use-ssh-confirmation/react.dark.layout.json";
 import reactLight from "../../units/use-ssh-confirmation/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectHeightsAndFills, type ReferenceDump } from "../helpers/reference-a";
 
 const unit = "use-ssh-confirmation";
@@ -55,7 +56,9 @@ describe("useSshConfirmation", () => {
         if (scenario.from.endsWith("-closed")) expect(probeCount(app, "trigger")).toBe(1);
         if (scenario.id.endsWith("-hover")) {
           const expected = (reference.light satisfies TextReference).nodes.find((node: TextReference["nodes"][number]) => node.testID === `${unit}-action`);
-          expect(app.viewStyle(`id:${unit}-action`)?.backgroundColor ?? null).toBe(expected?.states?.hover?.background);
+          expectReactBox({ id: `${unit}-action`, hover: app.viewStyle(`id:${unit}-action`)?.backgroundColor ?? null }, {
+            id: `${unit}-action`, hover: expected?.states?.hover?.background,
+          });
         }
       }
     });

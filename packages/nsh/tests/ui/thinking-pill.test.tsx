@@ -97,7 +97,7 @@ describe("ThinkingPill", () => {
       await replay(app, "hover");
       const expected = referenceNode(react.nodes, defaultId);
       if (!expected) throw new Error(`React did not render ${defaultId}`);
-      expect(fill(app, defaultId)).toBe(expected.states.hover.background);
+      expectReactBox({ id: defaultId, hover: fill(app, defaultId) }, { id: defaultId, hover: expected.states.hover.background });
       await expectClosed(app, defaultId);
     });
   }

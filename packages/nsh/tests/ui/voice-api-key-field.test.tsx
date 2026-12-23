@@ -11,6 +11,7 @@ import {
 import reactDark from "../../units/voice-api-key-field/react.dark.layout.json";
 import reactLight from "../../units/voice-api-key-field/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 import type { ReferenceNode } from "../helpers/reference-a";
 
@@ -65,7 +66,9 @@ describe("VoiceApiKeyField", () => {
       for (const node of nodes) if (node.text) expect(app.texts()).toContain(node.text);
       await play(app, "hover-remove");
       const expected = nodes.find(({ testID }) => testID === `${unit}-rtl-remove`);
-      expect(app.viewStyle(remove("rtl"))?.backgroundColor ?? null).toBe(expected?.states?.hover?.background);
+      expectReactBox({ id: `${unit}-rtl-remove`, hover: app.viewStyle(remove("rtl"))?.backgroundColor ?? null }, {
+        id: `${unit}-rtl-remove`, hover: expected?.states?.hover?.background,
+      });
       expect(calls(app, "rtl", "remove")).toBe(0);
     });
   }

@@ -110,7 +110,7 @@ describe("SourceBoardAcrossNote", () => {
         case "source-board-across-note-tab-focused": {
           const target = id("single");
           const reference = reactLight.nodes.find((node: { testID: string }) => node.testID === target);
-          expect(fill(app, target)).toBe(reference?.states.hover.background);
+          expectReactBox({ id: target, hover: fill(app, target) }, { id: target, hover: reference?.states.hover.background });
           expect(probeCount(app, `${target}:open`)).toBe(0);
           if (interaction.id === id("tab-focused")) {
             await app.keyboard.press("enter");

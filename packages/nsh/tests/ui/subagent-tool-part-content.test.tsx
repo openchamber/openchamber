@@ -17,7 +17,7 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
       const native = app.layout(`id:${part}`);
       if (!react || !native) throw new Error(`Missing ${part} in one of the fixtures`);
       expectReactBox({ id: react?.testID, height: native.height }, { id: react?.testID, height: react.bounds.height });
-      expect(app.viewStyle(`id:${part}`)?.backgroundColor ?? null).toBe(react.background);
+      expectReactBox({ id: part, fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null }, { id: part, fill: react.background });
     }
   });
 }

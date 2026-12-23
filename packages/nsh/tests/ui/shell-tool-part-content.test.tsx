@@ -19,7 +19,9 @@ describe("Shell tool content", () => {
         const expected: ReferenceRow | undefined = reference.nodes.find((node: ReferenceRow) => node.testID === `${unit}-${name}`);
         expect(expected).toBeDefined();
         expectReactBox({ id: expected?.testID, height: app.layout(target(name))?.height }, { id: expected?.testID, height: expected?.bounds.height });
-        expect(app.viewStyle(target(name))?.backgroundColor ?? null).toBe(expected?.background);
+        expectReactBox({ id: `${unit}-${name}`, fill: app.viewStyle(target(name))?.backgroundColor ?? null }, {
+          id: `${unit}-${name}`, fill: expected?.background,
+        });
       }
       expect(reference.nodes.some((node: ReferenceRow) => node.text?.includes(shellFixtureOutput))).toBe(true);
       expect(app.texts().join(" ")).toContain(shellFixtureOutput);

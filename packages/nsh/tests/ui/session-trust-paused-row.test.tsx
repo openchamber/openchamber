@@ -5,6 +5,7 @@ import interactions from "../../units/session-trust-paused-row/interactions.json
 import reactDark from "../../units/session-trust-paused-row/react.dark.layout.json";
 import reactLight from "../../units/session-trust-paused-row/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 
 const unit = "session-trust-paused-row";
@@ -51,7 +52,9 @@ describe("SessionTrustPausedRow", () => {
       if (id.endsWith("-hovered")) {
         const expected = reactLight.nodes.find((node: { testID: string }) => node.testID === `${base.id}-action`);
         if (!expected?.text) throw new Error("Missing review action text in the React reference");
-        expect(app.viewStyle(action)?.backgroundColor ?? null).toBe(expected.states.hover.background);
+        expectReactBox({ id: `${base.id}-action`, hover: app.viewStyle(action)?.backgroundColor ?? null }, {
+          id: `${base.id}-action`, hover: expected.states.hover.background,
+        });
         expect(app.spanStyle(`${action} >> text:${expected.text}`).color).toBe(expected.states.hover.color);
       }
     });

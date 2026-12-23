@@ -27,7 +27,9 @@ describe("ToolRowBody", () => {
           const node = react.nodes.find((candidate: { testID: string | null }) => candidate.testID === testID);
           expect(node?.testID).toBe(testID);
           expectReactBox({ id: testID, height: app.layout(`id:${testID}`)?.height }, { id: testID, height: node?.bounds.height });
-          expect(app.viewStyle(`id:${testID}`)?.backgroundColor ?? null).toBe(node?.background);
+          expectReactBox({ id: testID, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, {
+            id: testID, fill: node?.background,
+          });
         }
       }
       const expectedText = react.nodes.map((node: { text: string | null }) => node.text ?? "").join("");

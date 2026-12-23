@@ -44,7 +44,7 @@ describe("TakeOverWorktreeItem", () => {
         expect(expected).toBeDefined();
         expect(app.count(`id:${id}`)).toBe(1);
         expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: expected?.bounds.height });
-        expect(fill(app, id)).toBe(expected?.background);
+        expectReactBox({ id, fill: fill(app, id) }, { id, fill: expected?.background });
         expect(app.texts()).toContain(label(count));
         expect(app.accessibility(`id:${id}`)).toMatchObject({ role: "menuitem", name: label(count) });
         expect(Boolean(app.accessibility(`id:${id}`)?.disabled)).toBe(Boolean(disabled));
@@ -65,7 +65,7 @@ describe("TakeOverWorktreeItem", () => {
           const target = row(id.endsWith("-hover") ? "many" : "narrow");
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === target);
           expect(expected).toBeDefined();
-          expect(fill(app, target)).toBe(expected?.states.hover.background);
+          expectReactBox({ id: target, hover: fill(app, target) }, { id: target, hover: expected?.states.hover.background });
           expect(fill(app, row("disabled"))).toBeNull();
         } else {
           await closed(app);

@@ -61,7 +61,7 @@ describe("SpaceApplyButton", () => {
         expect(app.count(byId(id))).toBe(expected ? 1 : 0);
         if (!expected) continue;
         expectReactBox({ id: expected?.testID, height: app.layout(byId(id))?.height }, { id: expected?.testID, height: expected.bounds.height });
-        expect(app.viewStyle(byId(id))?.backgroundColor ?? null).toBe(expected.background);
+        expectReactBox({ id, fill: app.viewStyle(byId(id))?.backgroundColor ?? null }, { id, fill: expected.background });
       }
       expect(app.texts()).toContain(applyButtonLabel);
       for (const node of nodes) if (node.text) expect(app.texts()).toContain(node.text);
@@ -75,7 +75,7 @@ describe("SpaceApplyButton", () => {
         const hover = nodes.find((node) => node.testID === base)?.states?.hover;
         expect(hover?.background).toBeDefined();
         await play(app, action);
-        expect(app.viewStyle(byId(base))?.backgroundColor).toBe(hover?.background);
+        expectReactBox({ id: base, hover: app.viewStyle(byId(base))?.backgroundColor ?? null }, { id: base, hover: hover?.background });
         expectRequest(app, base, 0);
       });
     }

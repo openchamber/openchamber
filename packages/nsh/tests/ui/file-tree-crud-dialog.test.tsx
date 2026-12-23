@@ -52,7 +52,9 @@ describe("FileTreeCrudDialog", () => {
         if (state === BASE) {
           const cancel = react.nodes.find((node: { testID: string | null }) => node.testID === `${BASE}-cancel`);
           await app.hover(id(BASE, "cancel"));
-          expect(app.viewStyle(id(BASE, "cancel"))?.backgroundColor).toBe(cancel?.states.hover.background);
+          expectReactBox({ id: `${BASE}-cancel`, hover: app.viewStyle(id(BASE, "cancel"))?.backgroundColor ?? null }, {
+            id: `${BASE}-cancel`, hover: cancel?.states.hover.background,
+          });
         }
       }
     });

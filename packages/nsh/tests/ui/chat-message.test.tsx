@@ -18,7 +18,9 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
     expect(actual).not.toBeNull();
     expectReactBox({ id: node?.testID, height: actual?.height }, { id: node?.testID, height: node?.bounds.height });
     expect(actual?.width).toBe(node?.bounds.width);
-    expect(app.viewStyle("id:chat-message-bubble")?.backgroundColor).toBe(node?.background);
+    expectReactBox({ id: "chat-message-bubble", fill: app.viewStyle("id:chat-message-bubble")?.backgroundColor ?? null }, {
+      id: "chat-message-bubble", fill: node?.background,
+    });
   });
 }
 

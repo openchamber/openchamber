@@ -5,6 +5,7 @@ import interactions from "../../units/machine-target-items/interactions.json";
 import reactDark from "../../units/machine-target-items/react.dark.layout.json";
 import reactLight from "../../units/machine-target-items/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 
 const base = "machine-target-items-base";
@@ -50,7 +51,7 @@ describe("WorktreeCreateActions", () => {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === highlighted);
           const fill = expected?.states?.hover?.background;
           expect(fill).toBeTruthy();
-          expect(app.viewStyle(`id:${highlighted}`)?.backgroundColor).toBe(fill);
+          expectReactBox({ id: highlighted, hover: app.viewStyle(`id:${highlighted}`)?.backgroundColor ?? null }, { id: highlighted, hover: fill });
         }
       });
     }

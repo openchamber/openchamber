@@ -16,7 +16,9 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
     expect(node).toBeDefined();
     expect(app.layout(id("dialog"))?.width).toBe(node?.bounds.width);
     expectReactBox({ id: node?.testID, height: app.layout(id("dialog"))?.height }, { id: node?.testID, height: node?.bounds.height });
-    expect(app.viewStyle(id("dialog"))?.backgroundColor ?? null).toBe(node?.background);
+    expectReactBox({ id: "unavailable-dialog", fill: app.viewStyle(id("dialog"))?.backgroundColor ?? null }, {
+      id: "unavailable-dialog", fill: node?.background,
+    });
   });
 }
 

@@ -20,7 +20,9 @@ describe("Pull request view", () => {
         const expected: ReferenceRow | undefined = reference.nodes.find((node: ReferenceRow) => node.testID === `${unit}-${part}`);
         expect(expected).toBeDefined();
         expectReactBox({ id: expected?.testID, height: app.layout(target(part))?.height }, { id: expected?.testID, height: expected?.bounds.height });
-        expect(app.viewStyle(target(part))?.backgroundColor ?? null).toBe(expected?.background);
+        expectReactBox({ id: `${unit}-${part}`, fill: app.viewStyle(target(part))?.backgroundColor ?? null }, {
+          id: `${unit}-${part}`, fill: expected?.background,
+        });
       }
       for (const text of [t("gitView.pullRequest.title"), t("gitView.pullRequest.createHint")]) {
         expect(app.texts()).toContain(text);

@@ -5,6 +5,7 @@ import interactions from "../../units/machine-provider-logo-control/interactions
 import reactDark from "../../units/machine-provider-logo-control/react.dark.layout.json";
 import reactLight from "../../units/machine-provider-logo-control/react.light.layout.json";
 import { headless, openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectReferenceBoxes, referenceState } from "../helpers/react-reference";
 
 const unit = "machine-provider-logo-control";
@@ -58,7 +59,7 @@ describe("MachineProviderLogoControl", () => {
           if (interaction.id.endsWith(`-${part}-hover`) || interaction.id.endsWith(`-${part}-keyboard-focus`)) {
             const hovered = referenceState(react, target, "hover");
             expect(hovered).not.toBeNull();
-            expect(app.viewStyle(`id:${target}`)?.backgroundColor).toBe(hovered);
+            expectReactBox({ id: target, hover: app.viewStyle(`id:${target}`)?.backgroundColor ?? null }, { id: target, hover: hovered });
           }
         }
       });

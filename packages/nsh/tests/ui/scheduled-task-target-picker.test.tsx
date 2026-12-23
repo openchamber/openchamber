@@ -36,7 +36,9 @@ describe("ScheduledTaskTargetPicker", () => {
       }
       const trigger = react.nodes.find((node: { testID: string | null }) => node.testID === "target-empty");
       await app.keyboard.press("tab");
-      expect(app.viewStyle(target("empty"))?.backgroundColor ?? null).toBe(trigger?.background);
+      expectReactBox({ id: "target-empty", fill: app.viewStyle(target("empty"))?.backgroundColor ?? null }, {
+        id: "target-empty", fill: trigger?.background,
+      });
       await app.hover(target("empty"));
       expect(app.viewStyle(target("empty"))?.backgroundColor).not.toBe(trigger?.background);
     });

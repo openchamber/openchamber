@@ -64,7 +64,9 @@ const after = new Map<string, (app: App, from: string) => void>([
   }],
   ["enrolment-request-scan-hover", (app, from) => {
     const scan = reactLight.nodes.find((node: { testID: string | null }) => node.testID === `${from}-scan`);
-    expect(app.viewStyle(byId(`${from}-scan`))?.backgroundColor).toBe(scan?.states.hover.background);
+    expectReactBox({ id: `${from}-scan`, hover: app.viewStyle(byId(`${from}-scan`))?.backgroundColor ?? null }, {
+      id: `${from}-scan`, hover: scan?.states.hover.background,
+    });
     expect(probeCount(app, `scan:${from}`)).toBe(0);
   }],
   ["enrolment-request-scan-pressed", (app, from) => {

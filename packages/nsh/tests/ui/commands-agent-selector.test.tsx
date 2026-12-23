@@ -57,7 +57,7 @@ describe("Commands AgentSelector", () => {
       switch (interaction.id) {
         case `${unit}-trigger-hover`: {
           const trigger = reactLight.nodes.find((node: { testID: string | null }) => node.testID === base);
-          expect(fill(app, base)).toBe(trigger?.states.hover.background);
+          expectReactBox({ id: base, hover: fill(app, base) }, { id: base, hover: trigger?.states.hover.background });
           expect(app.shows(row(base, ""))).toBe(false);
           break;
         }

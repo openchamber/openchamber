@@ -18,7 +18,9 @@ describe("RowsSnapshot", () => {
         const layout = app.layout(`id:${frameID}`);
         expectReactBox({ id: expected?.testID, height: layout?.height }, { id: expected?.testID, height: expected.bounds.height });
         expect(layout?.width).toBe(expected.bounds.width);
-        expect(app.viewStyle(`id:${frameID}`)?.backgroundColor ?? null).toBe(expected.background);
+        expectReactBox({ id: frameID, fill: app.viewStyle(`id:${frameID}`)?.backgroundColor ?? null }, {
+          id: frameID, fill: expected.background,
+        });
         expect(app.count(`id:${id}`)).toBe(0);
       }
       expect(app.texts()).toEqual(react.nodes.flatMap((node: { text?: string | null }) => node.text ? [node.text] : []));

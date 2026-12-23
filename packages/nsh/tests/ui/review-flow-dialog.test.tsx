@@ -43,7 +43,7 @@ describe("ReviewFlowDialog", () => {
         expect(expected?.bounds.height ?? 0).toBeGreaterThan(0);
         expect(app.count(`id:${id}`)).toBe(1);
         expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: expected?.bounds.height });
-        expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(expected?.background);
+        expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: expected?.background });
         if (expected?.text) expect(texts).toContain(expected.text);
       }
       await expectHoverFill(app, react, `${BASE}-start`);

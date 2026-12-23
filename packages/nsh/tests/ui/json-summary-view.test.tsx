@@ -28,7 +28,7 @@ describe("JsonSummaryView", () => {
         expect(expected).toBeDefined();
         expect(app.count(selector(id))).toBe(1);
         expectReactBox({ id: expected?.testID, height: app.layout(selector(id))?.height }, { id: expected?.testID, height: expected?.bounds.height });
-        expect(app.viewStyle(selector(id))?.backgroundColor ?? null).toBe(expected?.background);
+        expectReactBox({ id, fill: app.viewStyle(selector(id))?.backgroundColor ?? null }, { id, fill: expected?.background });
       }
       const texts = app.texts();
       expect(texts).toContain("OPE-266 · Refresh git status");

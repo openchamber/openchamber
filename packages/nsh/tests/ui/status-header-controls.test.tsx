@@ -19,6 +19,7 @@ import inlineTip from "../../units/status-header-controls/react.desktop-inline-h
 import belowTip from "../../units/status-header-controls/react.desktop-below-hover-refresh.light.layout.json";
 import touchInlineTip from "../../units/status-header-controls/react.touch-inline-long-press.light.layout.json";
 import touchBelowTip from "../../units/status-header-controls/react.touch-below-long-press.light.layout.json";
+import { expectReactBox } from "../helpers/react-box";
 import type { ReferenceDump } from "../helpers/react-reference";
 import { headless, openUnit } from "../helpers/open-unit";
 
@@ -91,12 +92,12 @@ for (const state of statusHeaderControlsStates) {
       const app = await openUnit(unit, { colorScheme: scheme, width: 360, height: 280 }, { case: state.id });
       const ref = references[state.id][scheme];
       expect(app.layout("id:fixture")).toMatchObject({ width: ref.root.width, height: ref.root.height });
-      expect(app.viewStyle("id:fixture")?.backgroundColor).toBe(ref.root.background);
+      expectReactBox({ id: "fixture", fill: app.viewStyle("id:fixture")?.backgroundColor ?? null }, { id: "fixture", fill: ref.root.background });
       for (const node of ref.nodes) {
         const target = `id:${node.testID}`;
         expectBounds(app, state, node);
         expect(app.viewStyle(target)?.effectiveOpacity).toBe(node.effectiveOpacity);
-        expect(app.viewStyle(target)?.backgroundColor ?? null).toBe(node.background);
+        expectReactBox({ id: target, fill: app.viewStyle(target)?.backgroundColor ?? null }, { id: target, fill: node.background });
       }
       for (const control of state.controls) {
         const target = `id:${state.id}-${control.id}`;

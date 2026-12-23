@@ -44,7 +44,9 @@ describe("ReceivedPageFrame", () => {
           const layout = app.layout(`id:${testID}`);
           expect(layout).not.toBeNull();
           expectReactBox({ id: expected?.testID, height: layout?.height }, { id: expected?.testID, height: expected.bounds.height });
-          expect(app.viewStyle(`id:${testID}`)?.backgroundColor ?? null).toBe(expected.background);
+          expectReactBox({ id: testID, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, {
+            id: testID, fill: expected.background,
+          });
           if (expected.text && (part === "draft-label" || part === "send" || part === "edit")) expect(app.texts()).toContain(expected.text);
         }
       }

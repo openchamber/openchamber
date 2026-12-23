@@ -57,7 +57,7 @@ describe("MobileRowDisplayItems", () => {
           if (id === base) {
             const expected = reference(row);
             expectReactBox({ id: expected?.testID, height: height }, { id: expected?.testID, height: expected.bounds.height });
-            expect(fill(app, item)).toBe(expected.background);
+            expectReactBox({ id: item, fill: fill(app, item) }, { id: item, fill: expected.background });
           } else {
             expect(height).toBeGreaterThanOrEqual(40);
           }
@@ -70,7 +70,9 @@ describe("MobileRowDisplayItems", () => {
       const hovered = interactions.find(({ id }) => id === `${unit}-hovered`);
       if (!hovered) throw new Error("Missing hover interaction");
       await play(app, hovered.steps);
-      expect(fill(app, `${base}-branch-names`)).toBe(reference("branch-names").states.hover.background);
+      expectReactBox({ id: `${base}-branch-names`, hover: fill(app, `${base}-branch-names`) }, {
+        id: `${base}-branch-names`, hover: reference("branch-names").states.hover.background,
+      });
     });
   }
 

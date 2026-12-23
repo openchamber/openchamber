@@ -5,6 +5,7 @@ import interactions from "../../units/remote-connection-form/interactions.json";
 import reactDark from "../../units/remote-connection-form/react.dark.layout.json";
 import reactLight from "../../units/remote-connection-form/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectHeightsAndFills, type ReferenceDump } from "../helpers/reference-a";
 
 const selector = (id: string) => `id:${id}`;
@@ -63,7 +64,9 @@ describe("RemoteConnectionForm", () => {
         case "hover-test": {
           const dump: ReferenceDump = reference.light;
           const expected = dump.nodes.find(({ testID }) => testID === `${scenario.from}-test`);
-          expect(app.viewStyle(control(name, "test"))?.backgroundColor).toBe(expected?.states?.hover?.background);
+          expectReactBox({ id: `${scenario.from}-test`, hover: app.viewStyle(control(name, "test"))?.backgroundColor ?? null }, {
+            id: `${scenario.from}-test`, hover: expected?.states?.hover?.background,
+          });
           break;
         }
         case "connect-save":

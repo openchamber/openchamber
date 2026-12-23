@@ -24,7 +24,7 @@ for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as co
         const layout = app.layout(`id:${id}`);
         expect(layout).not.toBeNull();
         expectReactBox({ id: expected?.testID, height: layout?.height }, { id: expected?.testID, height: expected.bounds.height });
-        expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(expected.background);
+        expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: expected.background });
       }
     }
   });

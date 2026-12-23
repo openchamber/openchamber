@@ -151,7 +151,9 @@ describe("SaveProjectPlanDialog", () => {
           const name = result === "cancel-hovered" ? "cancel" : "save";
           const fill = app.viewStyle(part(id, name))?.backgroundColor;
           expect(fill).not.toBe(fills[name]);
-          expect(fill).toBe(lightReference.nodes.find((node) => node.testID === `${id}-${name}`)?.states.hover.background);
+          expectReactBox({ id: `${id}-${name}`, hover: fill ?? null }, {
+            id: `${id}-${name}`, hover: lightReference.nodes.find((node) => node.testID === `${id}-${name}`)?.states.hover.background,
+          });
           break;
         }
         case "cancel-focused":

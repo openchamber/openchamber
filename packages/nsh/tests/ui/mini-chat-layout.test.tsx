@@ -18,7 +18,9 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
     const node = reference.nodes.find((item: { testID: string | null }) => item.testID === "mini-chat-layout");
     expect(!!node).toBe(true);
     expectReactBox({ id: node?.testID, height: app.layout("id:mini-chat-layout")?.height }, { id: node?.testID, height: node?.bounds.height });
-    expect(app.viewStyle("id:mini-chat-layout")?.backgroundColor ?? null).toBe(node?.background ?? null);
+    expectReactBox({ id: "mini-chat-layout", fill: app.viewStyle("id:mini-chat-layout")?.backgroundColor ?? null }, {
+      id: "mini-chat-layout", fill: node?.background ?? null,
+    });
     const label = t("miniChat.unavailable.title");
     expect(reference.nodes.some((item: { text?: string }) => item.text === label)).toBe(true);
     expect(app.texts()).toContain(label);

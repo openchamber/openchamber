@@ -22,7 +22,9 @@ describe("QuickSessionAction", () => {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === part);
           expect(expected).toBeDefined();
           expectReactBox({ id: expected?.testID, height: app.layout(selector(part))?.height }, { id: expected?.testID, height: expected?.bounds.height });
-          expect(app.viewStyle(selector(part))?.backgroundColor ?? null).toBe(expected?.background ?? null);
+          expectReactBox({ id: part, fill: app.viewStyle(selector(part))?.backgroundColor ?? null }, {
+            id: part, fill: expected?.background ?? null,
+          });
         }
         expect(app.accessibility(selector(id))).toMatchObject({
           role: "button", label: locale === "ar" ? "أرشفة" : "Archive",

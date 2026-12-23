@@ -6,6 +6,7 @@ import interactions from "../../units/provider-page-actions/interactions.json";
 import reactDark from "../../units/provider-page-actions/react.dark.layout.json";
 import reactLight from "../../units/provider-page-actions/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 
 const unit = "provider-page-actions";
@@ -36,7 +37,9 @@ describe("ProviderPageActions", () => {
       expectHeightsAndFills(app, react);
       await play(app, "edit-hover");
       const button = react.nodes.find((node: { testID: string }) => node.testID === `${unit}-base-edit`);
-      expect(app.viewStyle(id("base-edit"))?.backgroundColor ?? null).toBe(button?.states?.hover?.background ?? null);
+      expectReactBox({ id: `${unit}-base-edit`, hover: app.viewStyle(id("base-edit"))?.backgroundColor ?? null }, {
+        id: `${unit}-base-edit`, hover: button?.states?.hover?.background ?? null,
+      });
     });
   }
 

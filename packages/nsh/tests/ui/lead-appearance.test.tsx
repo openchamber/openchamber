@@ -35,7 +35,7 @@ describe("LeadAppearanceHost", () => {
         const actual = app.layout(`id:${id}`);
         if (!expected || !actual) throw new Error(`Missing ${id} from ${expected ? "NSH" : "React"}`);
         expectReactBox({ id: expected?.testID, height: actual.height }, { id: expected?.testID, height: expected.bounds.height });
-        expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(expected.background);
+        expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: expected.background });
       }
       const actual = app.texts();
       for (const key of ["sessions.leadAppearance.color", "sessions.leadAppearance.symbol", "sessions.leadAppearance.shuffle"] as const) {

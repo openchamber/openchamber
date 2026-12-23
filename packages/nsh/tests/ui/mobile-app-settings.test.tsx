@@ -6,6 +6,7 @@ import interactions from "../../units/mobile-app-settings/interactions.json";
 import reactDark from "../../units/mobile-app-settings/react.dark.layout.json";
 import reactLight from "../../units/mobile-app-settings/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectReferenceBoxes, referenceState, type ReferenceDump } from "../helpers/react-reference";
 
 const OPTIONS = { off: "Off", working: "While working", always: "Always" } as const;
@@ -47,7 +48,9 @@ describe("MobileAppSettings", () => {
 
       await play(app, "hover-chip");
       const working = `${mobileAppSettingsUnit}-working`;
-      expect(app.viewStyle(`id:${working}`)?.backgroundColor ?? null).toBe(referenceState(reference, working, "hover"));
+      expectReactBox({ id: working, hover: app.viewStyle(`id:${working}`)?.backgroundColor ?? null }, {
+        id: working, hover: referenceState(reference, working, "hover"),
+      });
       expectSelection(app, "off");
       expect(pressCount(app, "working")).toBe(0);
     });

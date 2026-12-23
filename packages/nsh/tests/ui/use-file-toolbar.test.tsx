@@ -27,7 +27,7 @@ describe("files view toolbar", () => {
         }
         expect(row).toBeDefined();
         expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: row?.bounds.height });
-        expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(row?.background);
+        expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: row?.background });
       }
       const saving = t("filesView.editor.saving");
       expect(app.texts()).toContain(saving);

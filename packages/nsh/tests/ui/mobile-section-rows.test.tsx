@@ -23,7 +23,7 @@ describe("mobile sidebar section rows", () => {
         const actual = app.layout(`id:${id}`);
         expect(row).toBeDefined();
         expectReactBox({ id: row?.testID, height: actual?.height }, { id: row?.testID, height: row?.bounds.height });
-        expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(row?.background);
+        expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: row?.background });
         if (row?.text) expect(app.texts().join(" ")).toContain(row.text.trim());
       }
     });

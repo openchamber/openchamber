@@ -95,7 +95,7 @@ describe("MobileSidebarFocusChip", () => {
       if (action === "hover") {
         const node = reactLight.nodes.find((entry: { testID: string | null }) => entry.testID === base);
         expect(node?.states.hover.background).toBeDefined();
-        expect(app.viewStyle(selector)?.backgroundColor).toBe(node?.states.hover.background);
+        expectReactBox({ id: base, hover: app.viewStyle(selector)?.backgroundColor ?? null }, { id: base, hover: node?.states.hover.background });
       }
     });
   }

@@ -66,7 +66,9 @@ describe("MachineModelFields", () => {
       const reference: ReferenceNode | undefined = react.nodes.find((node: ReferenceNode) => node.testID === target);
       expect(reference?.states?.hover?.background).toBeDefined();
       await app.hover(`id:${target}`);
-      expect(app.viewStyle(`id:${target}`)?.backgroundColor).toBe(reference?.states?.hover?.background);
+      expectReactBox({ id: target, hover: app.viewStyle(`id:${target}`)?.backgroundColor ?? null }, {
+        id: target, hover: reference?.states?.hover?.background,
+      });
       expect(probeCount(app, `${BASE}:onChange`)).toBe(0);
     });
   }

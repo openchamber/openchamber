@@ -6,6 +6,7 @@ import interactions from "../../units/model-key-source/interactions.json";
 import reactDark from "../../units/model-key-source/react.dark.layout.json";
 import reactLight from "../../units/model-key-source/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectReferenceBoxes, referenceState } from "../helpers/react-reference";
 import type { ReferenceDump } from "../helpers/react-reference";
 
@@ -101,7 +102,9 @@ describe("ModelKeySource", () => {
 
       switch (interaction.id) {
         case "model-key-source-trigger-hovered":
-          expect(app.viewStyle(ENV_SELECT)?.backgroundColor ?? null).toBe(referenceState(reference.light, `${ENV}-select`, "hover"));
+          expectReactBox({ id: ENV_SELECT, hover: app.viewStyle(ENV_SELECT)?.backgroundColor ?? null }, {
+            id: ENV_SELECT, hover: referenceState(reference.light, `${ENV}-select`, "hover"),
+          });
           expect(app.accessibility(ENV_SELECT)?.expanded).toBe(false);
           break;
         case "model-key-source-options-hovered":

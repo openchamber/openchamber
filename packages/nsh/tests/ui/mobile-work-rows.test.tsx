@@ -21,7 +21,9 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
       expect(app.count(`id:${id}`)).toBe(1);
       expect(app.count(`id:${frame}`)).toBe(1);
       expectReactBox({ id: frame, height: app.layout(`id:${frame}`)?.height }, { id: frame, height: expected.bounds.height });
-      expect(app.viewStyle(`id:${frame}`)?.backgroundColor ?? null).toBe(expected.background ?? null);
+      expectReactBox({ id: frame, fill: app.viewStyle(`id:${frame}`)?.backgroundColor ?? null }, {
+        id: frame, fill: expected.background ?? null,
+      });
     }
   });
 }

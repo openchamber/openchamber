@@ -39,11 +39,13 @@ describe("TableArtifact", () => {
         expect(expected).toBeDefined();
         expect(app.count(target)).toBe(1);
         expectReactBox({ id: expected?.testID, height: app.layout(target)?.height }, { id: expected?.testID, height: expected?.bounds.height });
-        expect(app.viewStyle(target)?.backgroundColor ?? null).toBe(expected?.background);
+        expectReactBox({ id, fill: app.viewStyle(target)?.backgroundColor ?? null }, { id, fill: expected?.background });
         const meta = reference.nodes.find((node: { testID: string | null }) => node.testID === `${id}-meta`);
         expect(meta).toBeDefined();
         expectReactBox({ id: meta?.testID, height: app.layout(`${target}-meta`)?.height }, { id: meta?.testID, height: meta?.bounds.height });
-        expect(app.viewStyle(`${target}-meta`)?.backgroundColor ?? null).toBe(meta?.background);
+        expectReactBox({ id: `${id}-meta`, fill: app.viewStyle(`${target}-meta`)?.backgroundColor ?? null }, {
+          id: `${id}-meta`, fill: meta?.background,
+        });
       }
       const texts = reference.nodes.flatMap((node: { text?: string }) => node.text ? [node.text] : []);
       expect(texts.length).toBeGreaterThan(0);

@@ -18,7 +18,9 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
       const node = reference.nodes.find((entry: { testID: string }) => entry.testID === testID);
       expect({ testID, found: !!node }).toEqual({ testID, found: true });
       expectReactBox({ id: testID, height: app.layout(`id:${testID}`)?.height }, { id: testID, height: node?.bounds.height });
-      expect(app.viewStyle(`id:${testID}`)?.backgroundColor ?? null).toBe(node?.background ?? null);
+      expectReactBox({ id: testID, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, {
+        id: testID, fill: node?.background ?? null,
+      });
     }
     expect(reference.nodes.some((node: { text?: string }) => node.text === "memory")).toBe(true);
     expect(app.texts()).toContain("memory");

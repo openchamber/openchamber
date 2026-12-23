@@ -116,7 +116,7 @@ describe("MemoryDebugPanel", () => {
           const widthOff = sized ? Math.abs((layout?.width ?? 0) - node.bounds.width) > 1 : false;
           expectReactBox({ id: node.testID, height: layout?.height, widthOff }, { id: node.testID, height: node.bounds.height, widthOff: false });
           const style = app.viewStyle(`id:${node.testID}`);
-          expect({ id: node.testID, fill: style?.backgroundColor ?? null }).toEqual({ id: node.testID, fill: node.background });
+          expectReactBox({ id: node.testID, fill: style?.backgroundColor ?? null }, { id: node.testID, fill: node.background });
         }
       });
 
@@ -124,7 +124,7 @@ describe("MemoryDebugPanel", () => {
         const app = await openUnit(unit, { ...FRAME, colorScheme: scheme });
         for (const node of reference[unit][scheme].nodes.filter((entry) => entry.testID.startsWith("debug-tab-"))) {
           await app.hover(`id:${node.testID}`);
-          expect({ id: node.testID, fill: app.viewStyle(`id:${node.testID}`)?.backgroundColor ?? null }).toEqual({
+          expectReactBox({ id: node.testID, fill: app.viewStyle(`id:${node.testID}`)?.backgroundColor ?? null }, {
             id: node.testID,
             fill: node.states.hover.background,
           });

@@ -6,6 +6,7 @@ import interactionCases from "../../units/scheduled-task-runner/interactions.jso
 import reactDark from "../../units/scheduled-task-runner/react.dark.layout.json";
 import reactLight from "../../units/scheduled-task-runner/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 import type { ReferenceNode } from "../helpers/reference-a";
 
@@ -68,7 +69,9 @@ describe("ScheduledTaskRunnerLine and RunHereButton", () => {
         if (hovered) {
           const node = react.nodes.find((entry: ReferenceNode) => entry.testID === hovered);
           expect(node?.states?.hover?.background).toBeTruthy();
-          expect(app.viewStyle(`id:${hovered}`)?.backgroundColor).toBe(node?.states?.hover?.background);
+          expectReactBox({ id: hovered, hover: app.viewStyle(`id:${hovered}`)?.backgroundColor ?? null }, {
+            id: hovered, hover: node?.states?.hover?.background,
+          });
         }
 
         const activated = interaction.steps.find((step) => step.waitFor)?.waitFor?.replace(/-ran$/, "-button");

@@ -137,6 +137,8 @@ describe("MobileHeader", () => {
     const app = await openUnit("mobile-header");
     const sessions = reactLight.nodes.find((node: { testID: string | null }) => node.testID === `${named}-sessions`);
     await app.hover(`id:${named}-sessions`);
-    expect(app.viewStyle(`id:${named}-sessions`)?.backgroundColor).toBe(sessions?.states?.hover?.background);
+    expectReactBox({ id: `${named}-sessions`, hover: app.viewStyle(`id:${named}-sessions`)?.backgroundColor ?? null }, {
+      id: `${named}-sessions`, hover: sessions?.states?.hover?.background,
+    });
   });
 });

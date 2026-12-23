@@ -34,7 +34,9 @@ describe("BackgroundWorkButton", () => {
 
       const expected = react.nodes.find((node: { testID: string | null }) => node.testID === base);
       await app.hover(selector(base));
-      expect(app.viewStyle(selector(base))?.backgroundColor).toBe(expected?.states.hover.background);
+      expectReactBox({ id: base, hover: app.viewStyle(selector(base))?.backgroundColor ?? null }, {
+        id: base, hover: expected?.states.hover.background,
+      });
     });
   }
 

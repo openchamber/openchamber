@@ -4,6 +4,7 @@ import { toolBlockLineStates } from "../../src/ui/tool-block-line.states";
 import reactDark from "../../units/tool-block-line/react.dark.layout.json";
 import reactLight from "../../units/tool-block-line/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 
 const reference = { light: reactLight, dark: reactDark };
 
@@ -21,7 +22,7 @@ describe("Tool block line", () => {
         if (node.testID.endsWith("-label")) continue;
         const selector = `id:${node.testID}`;
         expect(app.layout(selector)).toMatchObject(node.bounds);
-        expect(app.viewStyle(selector)?.backgroundColor ?? null).toBe(node.background);
+        expectReactBox({ id: selector, fill: app.viewStyle(selector)?.backgroundColor ?? null }, { id: selector, fill: node.background });
       }
 
       const visibleText = toolBlockLineStates.flatMap((state) => {

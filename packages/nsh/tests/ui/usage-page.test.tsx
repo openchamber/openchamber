@@ -18,7 +18,9 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
     const node = reference.nodes.find((item: { testID: string | null }) => item.testID === "usage-page-frame");
     expect(!!node).toBe(true);
     expectReactBox({ id: node?.testID, height: app.layout("id:usage-page-frame")?.height }, { id: node?.testID, height: node?.bounds.height });
-    expect(app.viewStyle("id:usage-page-frame")?.backgroundColor ?? null).toBe(node?.background ?? null);
+    expectReactBox({ id: "usage-page-frame", fill: app.viewStyle("id:usage-page-frame")?.backgroundColor ?? null }, {
+      id: "usage-page-frame", fill: node?.background ?? null,
+    });
     for (const label of ["Personal Go key", "Acme Console"]) {
       expect(reference.nodes.some((item: { text?: string }) => item.text?.includes(label))).toBe(true);
       expect(app.texts().some((text) => text.includes(label))).toBe(true);

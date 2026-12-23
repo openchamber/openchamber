@@ -16,7 +16,9 @@ for (const [theme, reference] of [["light", reactLight], ["dark", reactDark]] as
       expect(expected).toBeDefined();
       expect(app.count(id(name))).toBe(1);
       expectReactBox({ id: expected?.testID, height: app.layout(id(name))?.height }, { id: expected?.testID, height: expected?.bounds.height });
-      expect(app.viewStyle(id(name))?.backgroundColor ?? null).toBe(expected?.background);
+      expectReactBox({ id: `mobile-workspace-${name}`, fill: app.viewStyle(id(name))?.backgroundColor ?? null }, {
+        id: `mobile-workspace-${name}`, fill: expected?.background,
+      });
     }
   });
 }

@@ -81,7 +81,9 @@ describe("plain text line direction", () => {
           expect(expected).toBeDefined();
           expect(app.count(`id:${testID}`)).toBe(1);
           expectReactBox({ id: testID, height: app.layout(`id:${testID}`)?.height }, { id: testID, height: expected?.bounds.height });
-          expect(app.viewStyle(`id:${testID}`)?.backgroundColor ?? null).toBe(expected?.background);
+          expectReactBox({ id: testID, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, {
+            id: testID, fill: expected?.background,
+          });
           if (expected?.text) expect(texts).toContain(expected.text);
         }
       }

@@ -53,7 +53,7 @@ describe("MobileFullscreenSurface", () => {
       const { height } = reactLight.root;
       const surface = reactLight.nodes.find((node: { testID: string | null }) => node.testID === fullscreen);
       expect(app.layout(`id:${state.id}`)?.height).toBe(state.variant === "dialog" ? Math.min(height * 0.88, 860) : height);
-      expect(app.viewStyle(`id:${state.id}`)?.backgroundColor).toBe(surface?.background);
+      expectReactBox({ id: state.id, fill: app.viewStyle(`id:${state.id}`)?.backgroundColor ?? null }, { id: state.id, fill: surface?.background });
       expect(app.count(`id:${state.id}-backdrop`)).toBe(state.variant === "dialog" ? 1 : 0);
       expect(app.count(`id:${state.id}-close`)).toBe(state.headerless ? 0 : 1);
       if (state.empty) {

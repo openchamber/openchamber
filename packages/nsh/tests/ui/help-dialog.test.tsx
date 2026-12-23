@@ -67,7 +67,7 @@ describe("HelpDialog", () => {
           width: sized ? node.bounds.width : null,
         });
         const style = app.viewStyle(`id:${node.testID}`);
-        expect({ id: node.testID, fill: style?.backgroundColor ?? null }).toEqual({ id: node.testID, fill: node.background });
+        expectReactBox({ id: node.testID, fill: style?.backgroundColor ?? null }, { id: node.testID, fill: node.background });
       }
     });
   }

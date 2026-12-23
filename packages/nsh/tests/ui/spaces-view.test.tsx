@@ -18,7 +18,9 @@ describe("SpacesView", () => {
       expect(node).toBeDefined();
       if (!node) return;
       expectReactBox({ id: id("base"), height: app.layout(`id:${id("base")}`)?.height }, { id: id("base"), height: node.bounds.height });
-      expect(app.viewStyle(`id:${id("base")}`)?.backgroundColor ?? null).toBe(node.background);
+      expectReactBox({ id: id("base"), fill: app.viewStyle(`id:${id("base")}`)?.backgroundColor ?? null }, {
+        id: id("base"), fill: node.background,
+      });
       for (const item of react.nodes) if (item.text) expect(app.texts()).toContain(item.text);
     });
   }

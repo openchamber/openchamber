@@ -41,7 +41,7 @@ describe("AddPluginDialog", () => {
       const expected = react.nodes.find((node: { testID: string | null }) => node.testID === unit);
       expect(expected).toBeDefined();
       expectReactBox({ id: expected?.testID, height: app.layout(popup)?.height }, { id: expected?.testID, height: expected?.bounds.height });
-      expect(app.viewStyle(popup)?.backgroundColor ?? null).toBe(expected?.background);
+      expectReactBox({ id: unit, fill: app.viewStyle(popup)?.backgroundColor ?? null }, { id: unit, fill: expected?.background });
       for (const node of react.nodes) if (node.text) expect(app.texts()).toContain(node.text);
     });
   }

@@ -74,7 +74,7 @@ describe("RelayConflictNotice", () => {
       for (const scene of [scenes.hover, scenes.focus]) {
         const app = await openNotice({ colorScheme: scheme });
         await play(app, scene);
-        expect(app.viewStyle(`id:${button}`)?.backgroundColor).toBe(expected);
+        expectReactBox({ id: button, hover: app.viewStyle(`id:${button}`)?.backgroundColor ?? null }, { id: button, hover: expected });
       }
     });
   }

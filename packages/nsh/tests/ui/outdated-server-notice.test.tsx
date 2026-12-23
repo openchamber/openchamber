@@ -74,7 +74,9 @@ describe("OutdatedServerNotice", () => {
       const expected = nodes.find((node) => node.testID === noticeID("base-check"))?.states?.hover?.background;
       expect(expected).toBeTruthy();
       await play(app, "hover");
-      expect(app.viewStyle(target("base-check"))?.backgroundColor).toBe(expected);
+      expectReactBox({ id: target("base-check"), hover: app.viewStyle(target("base-check"))?.backgroundColor ?? null }, {
+        id: target("base-check"), hover: expected,
+      });
       expect(probeCount(app, noticeID("base-check"))).toBe(0);
     });
   }

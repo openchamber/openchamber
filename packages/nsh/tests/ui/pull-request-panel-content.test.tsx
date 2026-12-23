@@ -21,7 +21,7 @@ describe("PullRequestPanelContent", () => {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit("pull-request-panel-content", { colorScheme: scheme });
       await app.waitFor("id:fixture");
-      expect(app.viewStyle("id:fixture")?.backgroundColor).toBe(react.root.background);
+      expectReactBox({ id: "fixture", fill: app.viewStyle("id:fixture")?.backgroundColor ?? null }, { id: "fixture", fill: react.root.background });
       for (const { id } of pullRequestPanelContentStates) {
         const expected = react.nodes.find((node: ReferenceFrame) => node.testID === id);
         if (!expected) throw new Error(`Missing reference frame: ${id}`);

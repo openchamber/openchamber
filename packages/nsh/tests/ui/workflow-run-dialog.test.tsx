@@ -94,7 +94,7 @@ describe("WorkflowRunDialog", () => {
           const node = reference.nodes.find((entry) => entry.testID === testID);
           if (!node) throw new Error(`React did not capture ${testID} in ${scheme}`);
           expectReactBox({ testID, height: app.layout(`id:${testID}`)?.height }, { testID, height: node.bounds.height });
-          expect({ testID, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }).toEqual({ testID, fill: node.background });
+          expectReactBox({ testID, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, { testID, fill: node.background });
           if (part === "title" || part === "cancel" || part === "confirm" || part.startsWith("note-")) {
             expect(node.text).toBeTruthy();
             expect(texts).toContain(node.text);
@@ -332,7 +332,7 @@ describe("WorkflowRunDialog", () => {
     const app = await play("confirm-hover");
     const fill = referenceState(reactLight, `${ID}-confirm`, "hover");
     expect(fill).not.toBeNull();
-    expect(app.viewStyle(`id:${ID}-confirm`)?.backgroundColor).toBe(fill);
+    expectReactBox({ id: `${ID}-confirm`, hover: app.viewStyle(`id:${ID}-confirm`)?.backgroundColor ?? null }, { id: `${ID}-confirm`, hover: fill });
     expect(runs(app, ID)).toEqual([]);
   });
 });

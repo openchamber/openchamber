@@ -6,6 +6,7 @@ import interactions from "../../units/file-operation-dialogs/interactions.json";
 import reactDark from "../../units/file-operation-dialogs/react.dark.layout.json";
 import reactLight from "../../units/file-operation-dialogs/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 
 const unit = "file-operation-dialogs";
@@ -53,7 +54,9 @@ describe("File operation dialogs", () => {
         expect(interaction).toBeDefined();
         if (!expected || !interaction) continue;
         await replay(app, interaction.steps);
-        expect(app.viewStyle(selector(id, part))?.backgroundColor).toBe(expected.states.hover.background);
+        expectReactBox({ id: `${id}-${part}`, hover: app.viewStyle(selector(id, part))?.backgroundColor ?? null }, {
+          id: `${id}-${part}`, hover: expected.states.hover.background,
+        });
       }
     });
   }

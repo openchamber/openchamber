@@ -100,7 +100,9 @@ describe("ClassifierTestButton", () => {
         case "classifier-test-button-hovered":
         case "classifier-test-button-keyboard-focus": {
           const expected = referenceNode(reactLight.nodes, `${base}-button`);
-          expect(app.viewStyle(button(base))?.backgroundColor).toBe(expected.states.hover.background);
+          expectReactBox({ id: button(base), hover: app.viewStyle(button(base))?.backgroundColor ?? null }, {
+            id: button(base), hover: expected.states.hover.background,
+          });
           expect(probeCount(app, `${base}:test`)).toBe(0);
           break;
         }

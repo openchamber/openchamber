@@ -16,7 +16,9 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
     const node = reference.nodes.find((item: { testID: string | null }) => item.testID === "main-layout");
     expect(!!node).toBe(true);
     expectReactBox({ id: node?.testID, height: app.layout("id:main-layout")?.height }, { id: node?.testID, height: node?.bounds.height });
-    expect(app.viewStyle("id:main-layout")?.backgroundColor).toBe(node?.background);
+    expectReactBox({ id: "main-layout", fill: app.viewStyle("id:main-layout")?.backgroundColor ?? null }, {
+      id: "main-layout", fill: node?.background,
+    });
     expect(reference.nodes.some((item: { text?: string }) => item.text === "Select session")).toBe(true);
     expect(app.texts()).toContain("Select session");
     expect(app.count("id:main-layout-main")).toBe(1);
