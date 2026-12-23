@@ -30,6 +30,7 @@ import {
   redactSensitiveUrl,
   resolveDesktopHostUrl,
   type DesktopHost,
+  type WindowChoice,
   type HostProbeResult,
 } from '@/lib/desktopHosts';
 import {
@@ -59,7 +60,6 @@ import { MachineUpdateAction } from '@/components/sections/machines/MachineUpdat
 import {
   desktopSshConnect,
   desktopSshDisconnect,
-  desktopSshInstancesGet,
   desktopSshStatus,
   SSH_CONNECT_CANCELLED_ERROR,
   type DesktopSshInstanceStatus,
@@ -71,6 +71,8 @@ import {
 } from './desktopSshConnection';
 import { sshPhaseLabelKey, sshPhaseToHostStatus } from './desktopSshPhase';
 import { DesktopHostMenuHeader } from './DesktopHostMenuHeader';
+import { DesktopWindowChoices } from './DesktopWindowChoices';
+import { getSshStatusById, loadDesktopChoices } from './loadDesktopChoices';
 import { useHostMachines } from './useHostMachines';
 import { finishSshWindowConnect, finishWindowOpen, hasPendingSshWindowConnect, isWindowOpenPending, startWindowOpen, usePendingWindowOpens } from './desktopWindowOpens';
 
@@ -148,15 +150,6 @@ const statusLabelKey = (status: HostDisplayStatus):
   return 'desktopHostSwitcher.status.unknown';
 };
 
-const getSshStatusById = async (): Promise<Record<string, DesktopSshInstanceStatus>> => {
-  const statuses = await desktopSshStatus().catch(() => []);
-  const next: Record<string, DesktopSshInstanceStatus> = {};
-  for (const status of statuses) {
-    next[status.id] = status;
-  }
-  return next;
-};
-
 type DesktopHostSwitcherDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -177,6 +170,7 @@ export function DesktopHostSwitcherDialog({
   const isRuntimeConnected = useConfigStore((state) => state.isConnected);
 
   const [configHosts, setConfigHosts] = React.useState<DesktopHost[]>([]);
+  const [choices, setChoices] = React.useState<WindowChoice[]>([]);
   const [defaultHostId, setDefaultHostId] = React.useState<string | null>(null);
   const statusSnapshot = React.useSyncExternalStore(subscribeDesktopHostStatuses, getDesktopHostStatusSnapshot, getDesktopHostStatusSnapshot);
   const statusById = statusSnapshot.byHostId;
@@ -263,22 +257,16 @@ export function DesktopHostSwitcherDialog({
 
   const refresh = React.useCallback(async () => {
     if (!isDesktopShell()) return;
+    selectionTokenRef.current += 1;
     setIsLoading(true);
     setError('');
     try {
-      const [cfg, sshCfg, sshStatusMap] = await Promise.all([
-        desktopHostsGet(),
-        desktopSshInstancesGet().catch(() => ({ instances: [] })),
-        getSshStatusById(),
-      ]);
+      const { cfg, sshHostIds: nextSshHostIds, sshStatusMap } = await loadDesktopChoices();
       if (cfg.localOrigin) {
         setLocalOrigin(cfg.localOrigin);
       }
-      const nextSshHostIds: Record<string, true> = {};
-      for (const instance of sshCfg.instances) {
-        nextSshHostIds[instance.id] = true;
-      }
       setConfigHosts(cfg.remoteMachinesBlocked ? [] : cfg.hosts || []);
+      setChoices(cfg.remoteMachinesBlocked ? [] : cfg.unpairedWindows ?? []);
       setRemoteBlocked(cfg.remoteMachinesBlocked === true);
       pruneDesktopHostStatuses((cfg.hosts || []).map((host) => host.id));
       setDefaultHostId(cfg.defaultHostId ?? null);
@@ -287,6 +275,7 @@ export function DesktopHostSwitcherDialog({
     } catch (err) {
       setError(err instanceof Error ? err.message : t('desktopHostSwitcher.error.failedToLoad'));
       setConfigHosts([]);
+      setChoices([]);
       setDefaultHostId(null);
       setSshHostIds({});
       setSshStatusesById({});
@@ -746,7 +735,7 @@ export function DesktopHostSwitcherDialog({
           unlistedHost={current.id === 'custom' ? redactSensitiveUrl(current.label) : null}
           probing={isProbing}
           disabled={!desktopAvailable || isLoading}
-          onRefresh={() => void probeAll(allHosts)}
+          onRefresh={() => void refresh()}
         />
       ) : (
         <DialogHeader className="flex-shrink-0">
@@ -777,7 +766,7 @@ export function DesktopHostSwitcherDialog({
               type="button"
               size="sm"
               variant="ghost"
-              onClick={() => void probeAll(allHosts)}
+              onClick={() => void refresh()}
               disabled={!desktopAvailable || isLoading || isProbing}
             >
               <Icon name="refresh" className={cn('h-4 w-4', isProbing && 'animate-spin')} />
@@ -963,6 +952,12 @@ export function DesktopHostSwitcherDialog({
                   </div>
                 );
               })
+            )}
+            {open && !isLoading && choices.length > 0 && (
+              <DesktopWindowChoices choices={choices} local={current.id === LOCAL_HOST_ID} selectionToken={selectionTokenRef} onReady={(host, newWindow) => {
+                void refresh();
+                void (newWindow ? openInNewWindow(host) : handleSwitch(host));
+              }} />
             )}
           </div>
         </ScrollableOverlay>

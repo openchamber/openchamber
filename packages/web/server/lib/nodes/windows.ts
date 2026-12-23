@@ -59,9 +59,15 @@ const hostOf = (node: NodeRecord, window: MachineWindow, secrets: WindowSecrets 
   return host;
 };
 
+const needsWindow = (node: NodeRecord) => isHubLinked(node) && node.removal !== 'pending' && !node.windows?.length;
+
 export const desktopWindowsOf = (state: RegistryState) => {
   const windows = state.nodes.flatMap((node) => (node.windows ?? []).map((window) => ({ node, window, secrets: state.credentials[node.id]?.windows?.[window.hostId] })));
   return {
+    unpairedWindows: state.nodes.filter(needsWindow).map(({ id, name, serverId, routes }) => ({
+      id, name, serverId,
+      addresses: routes.flatMap((route) => route.kind === 'direct' && !route.headers ? [route.url] : []),
+    })),
     hosts: windows.map(({ node, window, secrets }) => hostOf(node, window, secrets)),
     sshInstances: windows.flatMap(({ window, secrets }): SshInstanceEntry[] => (window.ssh ? [{ ...window.ssh, id: window.hostId, auth: secrets?.sshAuth ?? {} }] : [])),
   };
@@ -201,6 +207,15 @@ export function createDesktopWindows({ directory, now = () => new Date().toISOSt
     return { state: apply(state, removed) ?? state, result: removed };
   });
 
+  const attachWindow = (host: DesktopHostEntry) => change((state) => {
+    const node = state.nodes.find((entry) => entry.id === host.nodeId && entry.serverId === host.serverId);
+    if (!node || !needsWindow(node) || recordOfWindow(state, host.id) || !host.clientToken
+      || (host.relay && parseRelayRoute(host.relay)?.serverId !== node.serverId)) {
+      throw new Error('The machine or its desktop connection changed during sign-in');
+    }
+    upsertHost(state, { ...host, label: node.name }, now());
+  });
+
   const writeHosts = (hosts: DesktopHostEntry[]) => change((state, removed) => {
     const wanted = new Set(hosts.map((host) => host.id));
     for (const node of [...state.nodes]) {
@@ -240,5 +255,5 @@ export function createDesktopWindows({ directory, now = () => new Date().toISOSt
     return next;
   });
 
-  return { writeHosts, setSshInstances, updateSshHostRuntime, persistSshLocalPort, importDesktopSettings };
+  return { attachWindow, writeHosts, setSshInstances, updateSshHostRuntime, persistSshLocalPort, importDesktopSettings };
 }

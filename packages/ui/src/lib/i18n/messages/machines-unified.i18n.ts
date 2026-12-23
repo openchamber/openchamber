@@ -1,6 +1,7 @@
 /** One list of machines: what a row offers for this window, and the add dialog's guidance per method. */
 export const machinesUnifiedI18n = {
   en: {
+    "settings.machines.window.linkHelp": "On {name}, open Settings › Machines › Connect a device › Phone (QR code). Create the code and paste its link here to allow desktop access.",
     "settings.machines.devices.connectComputer": "Use this computer from a phone or another computer",
     "settings.machines.devices.connectShort": "Connect a device",
     "sessions.sidebar.group.empty.machineFolderFailed": "Can't open this folder on {machine}. It may have been removed there.",
@@ -81,6 +82,7 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "Connects over SSH and starts OpenChamber there if needed.",
   },
   ar: {
+    "settings.machines.window.linkHelp": "على {name}، افتح الإعدادات › الأجهزة › ربط جهاز › هاتف (رمز QR). أنشئ الرمز والصق رابطه هنا للسماح بالوصول من تطبيق سطح المكتب.",
     "settings.machines.devices.connectComputer": "استخدام هذا الحاسوب من هاتف أو حاسوب آخر",
     "settings.machines.devices.connectShort": "ربط جهاز",
     "sessions.sidebar.group.empty.machineFolderFailed": "تعذّر فتح هذا المجلد على {machine}. ربما أُزيل من هناك.",
@@ -161,6 +163,7 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "يتصل عبر SSH ويشغّل OpenChamber هناك عند الحاجة.",
   },
   de: {
+    "settings.machines.window.linkHelp": "Öffne auf {name} Einstellungen › Maschinen › Gerät verbinden › Telefon (QR-Code). Erstelle den Code und füge den Link hier ein, um der Desktop-App Zugriff zu geben.",
     "settings.machines.devices.connectComputer": "Diesen Computer vom Handy oder einem anderen Computer aus nutzen",
     "settings.machines.devices.connectShort": "Gerät verbinden",
     "sessions.sidebar.group.empty.machineFolderFailed": "Dieser Ordner lässt sich auf {machine} nicht öffnen. Vielleicht wurde er dort entfernt.",
@@ -241,6 +244,7 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "Verbindet sich per SSH und startet OpenChamber dort bei Bedarf.",
   },
   es: {
+    "settings.machines.window.linkHelp": "En {name}, abre Ajustes › Máquinas › Conectar un dispositivo › Teléfono (código QR). Genera el código y pega aquí su enlace para permitir el acceso desde la aplicación de escritorio.",
     "settings.machines.devices.connectComputer": "Usar este equipo desde un teléfono u otro equipo",
     "settings.machines.devices.connectShort": "Conectar un dispositivo",
     "sessions.sidebar.group.empty.machineFolderFailed": "No se puede abrir esta carpeta en {machine}. Puede que se haya eliminado allí.",
@@ -321,6 +325,7 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "Se conecta por SSH e inicia OpenChamber allí si hace falta.",
   },
   fr: {
+    "settings.machines.window.linkHelp": "Sur {name}, ouvrez Paramètres › Machines › Connecter un appareil › Téléphone (code QR). Créez le code et collez son lien ici pour autoriser l’accès depuis l’application de bureau.",
     "settings.machines.devices.connectComputer": "Utiliser cet ordinateur depuis un téléphone ou un autre ordinateur",
     "settings.machines.devices.connectShort": "Connecter un appareil",
     "sessions.sidebar.group.empty.machineFolderFailed": "Impossible d'ouvrir ce dossier sur {machine}. Il a peut-être été supprimé là-bas.",
@@ -401,6 +406,7 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "Se connecte en SSH et y lance OpenChamber si besoin.",
   },
   he: {
+    "settings.machines.window.linkHelp": "במחשב {name} יש לפתוח את הגדרות › מחשבים › חיבור מכשיר › טלפון (קוד QR). יש ליצור קוד ולהדביק כאן את הקישור שלו כדי לאפשר גישה מיישום שולחן העבודה.",
     "settings.machines.devices.connectComputer": "שימוש במחשב הזה מטלפון או ממחשב אחר",
     "settings.machines.devices.connectShort": "חיבור מכשיר",
     "sessions.sidebar.group.empty.machineFolderFailed": "לא ניתן לפתוח את התיקייה הזו ב-{machine}. ייתכן שהיא הוסרה שם.",
@@ -481,6 +487,7 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "מתחבר ב-SSH ומפעיל שם את OpenChamber לפי הצורך.",
   },
   ja: {
+    "settings.machines.window.linkHelp": "{name} で「設定 › マシン › デバイスを接続 › スマートフォン（QR コード）」を開き、コードを作成してください。リンクをここに貼り付けるとデスクトップアプリからのアクセスを許可できます。",
     "settings.machines.devices.connectComputer": "スマートフォンや別のコンピューターからこのコンピューターを使う",
     "settings.machines.devices.connectShort": "デバイスを接続",
     "sessions.sidebar.group.empty.machineFolderFailed": "{machine} でこのフォルダーを開けません。そこで削除された可能性があります。",
@@ -561,6 +568,7 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "SSH で接続し、必要なら OpenChamber を起動します。",
   },
   ko: {
+    "settings.machines.window.linkHelp": "{name}에서 설정 › 머신 › 기기 연결 › 휴대폰(QR 코드)을 여세요. 코드를 만들고 여기에 링크를 붙여넣어 데스크톱 앱의 접근을 허용하세요.",
     "settings.machines.devices.connectComputer": "휴대전화 또는 다른 컴퓨터에서 이 컴퓨터 사용",
     "settings.machines.devices.connectShort": "기기 연결",
     "sessions.sidebar.group.empty.machineFolderFailed": "{machine}에서 이 폴더를 열 수 없습니다. 그곳에서 삭제되었을 수 있습니다.",
@@ -641,6 +649,7 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "SSH로 연결하고 필요하면 그곳에서 OpenChamber를 시작합니다.",
   },
   nl: {
+    "settings.machines.window.linkHelp": "Open op {name} Instellingen › Machines › Apparaat verbinden › Telefoon (QR-code). Maak de code en plak de link hier om de desktopapp toegang te geven.",
     "settings.machines.devices.connectComputer": "Deze computer gebruiken vanaf een telefoon of andere computer",
     "settings.machines.devices.connectShort": "Apparaat verbinden",
     "sessions.sidebar.group.empty.machineFolderFailed": "Deze map kan niet worden geopend op {machine}. Misschien is hij daar verwijderd.",
@@ -721,6 +730,7 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "Verbindt via SSH en start daar OpenChamber als dat nodig is.",
   },
   pl: {
+    "settings.machines.window.linkHelp": "Na komputerze {name} otwórz Ustawienia › Maszyny › Połącz urządzenie › Telefon (kod QR). Utwórz kod i wklej tutaj link, aby zezwolić na dostęp z aplikacji komputerowej.",
     "settings.machines.devices.connectComputer": "Używaj tego komputera z telefonu lub innego komputera",
     "settings.machines.devices.connectShort": "Połącz urządzenie",
     "sessions.sidebar.group.empty.machineFolderFailed": "Nie można otworzyć tego folderu na {machine}. Mógł zostać tam usunięty.",
@@ -801,6 +811,7 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "Łączy się przez SSH i w razie potrzeby uruchamia tam OpenChamber.",
   },
   "pt-BR": {
+    "settings.machines.window.linkHelp": "Em {name}, abra Configurações › Máquinas › Conectar um dispositivo › Celular (código QR). Crie o código e cole o link aqui para permitir o acesso pelo aplicativo de desktop.",
     "settings.machines.devices.connectComputer": "Usar este computador de um celular ou de outro computador",
     "settings.machines.devices.connectShort": "Conectar um dispositivo",
     "sessions.sidebar.group.empty.machineFolderFailed": "Não foi possível abrir esta pasta em {machine}. Ela pode ter sido removida lá.",
@@ -881,6 +892,7 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "Conecta por SSH e inicia o OpenChamber lá se precisar.",
   },
   tr: {
+    "settings.machines.window.linkHelp": "{name} üzerinde Ayarlar › Makineler › Cihaz bağla › Telefon (QR kodu) yolunu açın. Kodu oluşturup bağlantısını buraya yapıştırarak masaüstü uygulamasına erişim izni verin.",
     "settings.machines.devices.connectComputer": "Bu bilgisayarı telefondan veya başka bir bilgisayardan kullan",
     "settings.machines.devices.connectShort": "Cihaz bağla",
     "sessions.sidebar.group.empty.machineFolderFailed": "Bu klasör {machine} üzerinde açılamıyor. Orada kaldırılmış olabilir.",
@@ -961,6 +973,7 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "SSH ile bağlanır ve gerekirse OpenChamber'ı orada başlatır.",
   },
   uk: {
+    "settings.machines.window.linkHelp": "На {name} відкрий «Налаштування › Машини › Підключити пристрій › Телефон (QR-код)». Створи код і встав сюди посилання з-під нього, щоб надати доступ десктопній апці.",
     "settings.machines.devices.connectComputer": "Користуватися цим комп'ютером із телефона чи іншого комп'ютера",
     "settings.machines.devices.connectShort": "Підключити пристрій",
     "sessions.sidebar.group.empty.machineFolderFailed": "Не вдається відкрити цю папку на {machine}. Можливо, її там видалили.",
@@ -1041,6 +1054,7 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "Підключається через SSH і за потреби запускає там OpenChamber.",
   },
   "zh-CN": {
+    "settings.machines.window.linkHelp": "在 {name} 上打开「设置 › 机器 › 连接设备 › 手机（二维码）」。生成二维码后，将链接粘贴到此处，允许桌面应用访问。",
     "settings.machines.devices.connectComputer": "从手机或其他电脑使用这台电脑",
     "settings.machines.devices.connectShort": "连接设备",
     "sessions.sidebar.group.empty.machineFolderFailed": "无法在 {machine} 上打开此文件夹。它可能已在那里被删除。",
@@ -1121,6 +1135,7 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "通过 SSH 连接，并在需要时在那里启动 OpenChamber。",
   },
   "zh-TW": {
+    "settings.machines.window.linkHelp": "在 {name} 上開啟「設定 › 機器 › 連接裝置 › 手機（QR 碼）」。產生 QR 碼後，將連結貼到這裡，允許桌面應用程式存取。",
     "settings.machines.devices.connectComputer": "從手機或其他電腦使用這台電腦",
     "settings.machines.devices.connectShort": "連線裝置",
     "sessions.sidebar.group.empty.machineFolderFailed": "無法在 {machine} 上開啟此資料夾。它可能已在那裡被刪除。",
@@ -1201,6 +1216,7 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "透過 SSH 連線，並在需要時於該處啟動 OpenChamber。",
   },
   it: {
+    "settings.machines.window.linkHelp": "Su {name}, apri Impostazioni › Macchine › Connetti un dispositivo › Telefono (codice QR). Crea il codice e incolla qui il link per consentire l’accesso dall’app desktop.",
     'settings.machines.devices.connectComputer': "Usa questo computer da un telefono o da un altro computer",
     'settings.machines.devices.connectShort': "Connetti un dispositivo",
     'sessions.sidebar.group.empty.machineFolderFailed': "Impossibile aprire questa cartella su {machine}. Potrebbe essere stata rimossa lì.",
@@ -1281,6 +1297,7 @@ export const machinesUnifiedI18n = {
     'settings.machines.add.desktop.ssh': "Si connette tramite SSH e avvia OpenChamber lì se necessario.",
   },
   gl: {
+    "settings.machines.window.linkHelp": "En {name}, abre Axustes › Máquinas › Conectar un dispositivo › Teléfono (código QR). Crea o código e pega aquí a ligazón para permitir o acceso desde a aplicación de escritorio.",
     "settings.machines.devices.connectComputer": "Usar este equipo dende un teléfono ou outro equipo",
     "settings.machines.devices.connectShort": "Conectar un dispositivo",
     "sessions.sidebar.group.empty.machineFolderFailed": "Non se pode abrir este cartafol en {machine}. Pode que se eliminase alí.",
