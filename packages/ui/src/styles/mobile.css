@@ -56,9 +56,9 @@
      image) has no row-level tap to fall back on. The inline choice controls
      keep their own size; a radio that can be unselected carries no radio
      role, so it is named by its class. */
-  :root.mobile-pointer:not(.desktop-runtime) button:not([role="radio"]):not([role="checkbox"]):not([role="switch"]):not(.oc-row-icon-button):not(.oc-choice-radio),
+  :root.mobile-pointer:not(.desktop-runtime) button:not([role="radio"]):not([role="checkbox"]):not([role="switch"]):not(.oc-row-icon-button):not(.oc-choice-radio):not(.oc-inline-widget-button),
   :root.mobile-pointer:not(.desktop-runtime) .btn,
-  :root.mobile-pointer:not(.desktop-runtime) [role="button"],
+  :root.mobile-pointer:not(.desktop-runtime) [role="button"]:not(.oc-inline-widget-main),
   /* Static chat tool rows: not interactive as a whole, but they must share
      the 36px rhythm of the [role="button"] expandable/reasoning rows. */
   :root.mobile-pointer:not(.desktop-runtime) .oc-static-tool-row {
@@ -82,6 +82,22 @@
     right: 0;
     top: calc(50% - 18px);
     height: 36px;
+  }
+
+  /* A button inside an extension's inline widget sits in a line of text. The
+     36px minimum width left an empty lane after its icon, so it keeps its own
+     size and the hit area reaches past it instead. The hit area is 28px tall,
+     not 36px, so it does not cover the lines above and below. */
+  :root.mobile-pointer:not(.desktop-runtime) .oc-inline-widget-button {
+    position: relative;
+  }
+  :root.mobile-pointer:not(.desktop-runtime) .oc-inline-widget-button::after {
+    content: '';
+    position: absolute;
+    left: -4px;
+    right: -4px;
+    top: calc(50% - 14px);
+    height: 28px;
   }
 
   /* A detailed sidebar row's chevron stands in a 12px place on the row's

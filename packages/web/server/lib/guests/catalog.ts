@@ -15,7 +15,7 @@ import { pinLegacyInstallations } from './installation-owners.js';
 import { buildPublicSocketBindings } from './sockets.js';
 import { isReservedBuiltInId, readBuiltInRegistry } from './builtins.js';
 import { resolveOpenCodePluginFolder } from './opencode-plugin.js';
-import { toPublicLinks } from './links.js';
+import { toPublicInlineWidgets, toPublicLinks } from './links.js';
 import type { GuestCapability, OpenCodePluginOptionField } from '@openchamber/sdk';
 import type { GuestPackage, GuestRecord } from './contracts.js';
 import { hasErrorCode, hasErrorMessage } from './input-guards.js';
@@ -319,6 +319,9 @@ export const inspectGuestPackage = async (packageRoot: string, { openchamberVers
   if (parsed.manifest.contributes.links) {
     guest.links = parsed.manifest.contributes.links;
   }
+  if (parsed.manifest.contributes.inlineWidgets) {
+    guest.inlineWidgets = parsed.manifest.contributes.inlineWidgets;
+  }
   if (parsed.manifest.contributes.skills) {
     if (!await isGuestPackageFolder(packageRoot, parsed.manifest.contributes.skills)) {
       return { ok: false, code: 'invalid-manifest' };
@@ -362,7 +365,7 @@ export const setGuestConfigurationNote = (guestId: string, message: string | nul
   return true;
 };
 
-export type PublicGuest = Omit<GuestRecord, 'source' | 'packageRoot' | 'service' | 'sourceControl' | 'sessionEvents' | 'waits' | 'notifications' | 'tracker' | 'quota' | 'integration' | 'links' | 'skills' | 'opencodePlugin' | 'capabilities' | 'sessionControl' | 'mentions' | 'providerAccounts'> & {
+export type PublicGuest = Omit<GuestRecord, 'source' | 'packageRoot' | 'service' | 'sourceControl' | 'sessionEvents' | 'waits' | 'notifications' | 'tracker' | 'quota' | 'integration' | 'links' | 'inlineWidgets' | 'skills' | 'opencodePlugin' | 'capabilities' | 'sessionControl' | 'mentions' | 'providerAccounts'> & {
   source: string | undefined;
   path: string | null;
   enabled: boolean;
@@ -376,6 +379,7 @@ export type PublicGuest = Omit<GuestRecord, 'source' | 'packageRoot' | 'service'
   quota?: ReturnType<typeof toPublicQuota>;
   integration?: ReturnType<typeof toPublicIntegration>;
   links?: ReturnType<typeof toPublicLinks>;
+  inlineWidgets?: ReturnType<typeof toPublicInlineWidgets>;
   capabilities?: { requested: GuestCapability[]; granted: GuestCapability[] };
   skills?: true;
   opencodePlugin?: true;
@@ -555,6 +559,13 @@ export const toPublicGuest = (guest: GuestRecord, toolLinkSettings: Record<strin
       row.links = toPublicLinks(guest.links);
     } catch (error) {
       console.warn(`[guests] links of ${guest.id} left out: ${hasErrorMessage(error) ? error.message ?? error : error}`);
+    }
+  }
+  if (guest.inlineWidgets) {
+    try {
+      row.inlineWidgets = toPublicInlineWidgets(guest.inlineWidgets);
+    } catch (error) {
+      console.warn(`[guests] inline widgets of ${guest.id} left out: ${hasErrorMessage(error) ? error.message ?? error : error}`);
     }
   }
   const configurationNote = configurationNotes.get(guest.id);

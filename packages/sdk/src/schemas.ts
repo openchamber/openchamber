@@ -13,6 +13,7 @@ export type { ManifestDocument } from './parse.ts';
 export { guestSettingsSectionsSchema } from './settings-schemas.ts';
 export { guestProviderLogosSchema, guestIconPackSchema, guestIconPacksSchema, ICON_PNG_HEADER_BYTES, isIconPngHeader } from './icon-schemas.ts';
 export { guestBlockArgNamesSchema } from './block-contribution-schema.ts';
+export { guestInlineWidgetContributionSchema, guestInlineWidgetSchema, guestInlineWidgetTemplateSchema } from './inline-widget-schemas.ts';
 export { guestToolAccentsSchema, guestToolCardSchema, guestToolInputCodeSchema, guestToolsSchema } from './tool-presentation-schemas.ts';
 export { guestStorageRequestSchema, guestStorageResultSchema, guestWorkspaceSnapshotSchema, guestProjectIconSchema } from './workspace-schemas.ts';
 export { guestStatusControlsSchema, guestStatusControlEventSchema } from './status-control-schemas.ts';

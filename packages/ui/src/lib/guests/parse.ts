@@ -13,6 +13,8 @@ import {
   GUEST_LINK_ACTIONS,
   GUEST_LINK_KEY,
   GUEST_LINK_KEYS_MAX,
+  GUEST_INLINE_WIDGET_ARGS_MAX,
+  GUEST_INLINE_WIDGETS_MAX,
   GUEST_OPENCODE_PLUGIN_OPTIONS_MAX,
   GUEST_SERVICE_PROVIDES,
   GUEST_SESSION_EVENT_TYPES,
@@ -37,7 +39,7 @@ import {
   isOpenCodeProviderId,
   linkOriginValidator,
 } from '@openchamber/sdk';
-import { guestBlockArgNamesSchema, guestIconPacksSchema, guestSettingsSectionsSchema, guestToolAccentsSchema, guestToolCardSchema, guestToolInputCodeSchema, openCodePluginOptionFieldSchema } from '@openchamber/sdk/schemas';
+import { guestBlockArgNamesSchema, guestIconPacksSchema, guestInlineWidgetTemplateSchema, guestSettingsSectionsSchema, guestToolAccentsSchema, guestToolCardSchema, guestToolInputCodeSchema, openCodePluginOptionFieldSchema } from '@openchamber/sdk/schemas';
 import { z } from 'zod';
 
 import type { GuestCatalog, InstalledGuest } from './types.ts';
@@ -182,19 +184,34 @@ export const guestUpdateSchema = z.object({
   version: z.string().trim().min(1).max(64),
 });
 
+const publicLinkOriginSchema = z.string().refine(linkOriginValidator((value) => URL.canParse(value) && new URL(value).protocol === 'https:' && new URL(value).origin === value));
+const publicLinkPatternsSchema = z.array(z.object({
+  path: z.string().min(1),
+  query: z.object({ name: z.string().min(1) }).optional(),
+})).min(1).max(TRACKER_URL_TEMPLATES_MAX);
+
 const publicLinksSchema = z.object({
   action: z.enum(GUEST_LINK_ACTIONS),
   keys: z.array(z.string().regex(GUEST_LINK_KEY)).max(GUEST_LINK_KEYS_MAX),
   urls: z.object({
-    origin: z.string().refine(linkOriginValidator((value) => URL.canParse(value) && new URL(value).protocol === 'https:' && new URL(value).origin === value)),
+    origin: publicLinkOriginSchema,
     identifierPattern: z.string().min(1),
-    patterns: z.array(z.object({
-      path: z.string().min(1),
-      query: z.object({ name: z.string().min(1) }).optional(),
-    })).min(1).max(TRACKER_URL_TEMPLATES_MAX),
+    patterns: publicLinkPatternsSchema,
     itemTemplate: z.string().refine(isBuildableLinkTemplate).nullable(),
   }).nullable(),
 }).refine((links) => links.keys.length > 0 || links.urls !== null);
+
+const publicInlineWidgetSchema = z.object({
+  name: z.string().regex(GUEST_BLOCK_NAME),
+  args: z.array(z.string().regex(GUEST_BLOCK_ARG_NAME)).max(GUEST_INLINE_WIDGET_ARGS_MAX),
+  urls: z.object({
+    origin: publicLinkOriginSchema,
+    identifierPattern: z.string().min(1),
+    patterns: publicLinkPatternsSchema,
+  }).nullable(),
+  widget: guestInlineWidgetTemplateSchema.nullable(),
+  content: z.boolean(),
+}).refine((widget) => widget.widget !== null || widget.content);
 
 const installedGuestSchema = z.object({
   id: z.string().regex(PANEL_ID),
@@ -245,6 +262,7 @@ const installedGuestSchema = z.object({
   opencodePluginOptions: z.array(openCodePluginOptionFieldSchema).max(GUEST_OPENCODE_PLUGIN_OPTIONS_MAX).optional().catch(undefined),
   mentions: z.object({ label: z.string().trim().min(1) }).optional().catch(undefined),
   links: publicLinksSchema.optional().catch(undefined),
+  inlineWidgets: z.array(publicInlineWidgetSchema).min(1).max(GUEST_INLINE_WIDGETS_MAX).optional().catch(undefined),
   needsConfiguration: z.string().trim().min(1).optional().catch(undefined),
   blocks: z.array(guestBlockSchema).max(GUEST_BLOCKS_MAX).optional(),
   actions: z.array(guestActionSchema).max(GUEST_ACTIONS_MAX).optional(),

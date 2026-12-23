@@ -119,6 +119,26 @@ describe('connectHost', () => {
     expect(frame.posted.filter((message) => message.type === 'popover-anchor')).toHaveLength(2);
   });
 
+  test('Escape in a block opened in a host popover asks the host to close it, and in a chat block does nothing', () => {
+    const escape = () => {
+      const event = new Event('keydown', { cancelable: true });
+      for (const [name, value] of [['key', 'Escape'], ['metaKey', false], ['ctrlKey', false]] as const) Object.defineProperty(event, name, { value });
+      return event;
+    };
+    const closes = (placement: 'popover' | undefined) => {
+      const frame = createFrame();
+      const host = connectHost({ target: frame, acceptSource: () => true });
+      const block = { name: 'PrCard', args: { url: 'https://github.com/o/r/pull/4' }, answered: null, ...(placement ? { placement } : {}) };
+      frame.dispatch(new MessageEvent('message', { data: { ...ready, payload: { ...ready.payload, surface: 'block', block } } }));
+      frame.dispatch(escape());
+      const posted = frame.posted.filter((message) => message.type === 'popover-close').map((message) => message.type === 'popover-close' ? message.payload : null);
+      host.dispose();
+      return posted;
+    };
+    expect(closes('popover')).toEqual([{ id: 'PrCard', reason: 'escape' }]);
+    expect(closes(undefined)).toEqual([]);
+  });
+
   test('refuses popovers before the host advertises support without posting', async () => {
     const frame = createFrame();
     const host = connectHost({ target: frame, acceptSource: () => true });

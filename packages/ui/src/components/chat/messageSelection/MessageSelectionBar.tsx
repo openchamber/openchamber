@@ -10,6 +10,7 @@ import { useOptionalThemeSystem } from '@/contexts/useThemeSystem';
 import { useMessageSelectionEscape } from '@/hooks/useMessageSelectionLifetime';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useOwnSlotComposerRecording } from '@/lib/dictation/composerRecording';
+import { useGuestInlineWidgetRules } from '@/lib/guests/inline-widgets';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { useMessageSelectionKeys, useMessageSelectionStore } from '@/stores/useMessageSelectionStore';
@@ -42,6 +43,7 @@ export const MessageSelectionBar: React.FC<MessageSelectionBarProps> = ({ sessio
     const vscode = useRuntimeAPIs().vscode;
     const theme = useOptionalThemeSystem()?.currentTheme;
     const imageExportTarget = useImageExportTarget();
+    const inlineWidgets = useGuestInlineWidgetRules();
     const readLoadedRecords = useLoadedSessionMessageRecords();
     const loadCompleteRecords = useSessionMessageRecordsForExport();
     const [busy, setBusy] = React.useState<ExportKind | null>(null);
@@ -87,6 +89,7 @@ export const MessageSelectionBar: React.FC<MessageSelectionBarProps> = ({ sessio
                     width: exportWidthOf(column),
                     syntaxStyle: column?.closest('.chat-scroll')?.querySelector('[data-markdown-content]')?.getAttribute('style') ?? null,
                     theme,
+                    inlineWidgets,
                     vscode,
                     target: imageExportTarget,
                 });
@@ -101,7 +104,7 @@ export const MessageSelectionBar: React.FC<MessageSelectionBarProps> = ({ sessio
         } finally {
             setBusy(null);
         }
-    }, [busy, imageExportTarget, keys.size, resolveUnits, t, theme, vscode]);
+    }, [busy, imageExportTarget, inlineWidgets, keys.size, resolveUnits, t, theme, vscode]);
 
     const nothingSelected = keys.size === 0;
     const buttonSize = isMobile ? 'lg' : 'default';

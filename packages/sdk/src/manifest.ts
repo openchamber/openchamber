@@ -1,5 +1,6 @@
 import type { OpenChamberManifestApiVersion } from './api-version.ts';
 import type { DeclaredGuestCapability } from './capabilities.ts';
+import type { GuestInlineWidgetContribution } from './inline-widgets.ts';
 import type { SourceControlCapabilities } from './source-control-capabilities.ts';
 import type { TrackerCapabilities } from './tracker-capabilities.ts';
 export type { TrackerCapabilities } from './tracker-capabilities.ts';
@@ -604,6 +605,7 @@ export type OpenChamberContributes = {
   mentions?: MentionsContribution;
   blocks?: GuestBlockContribution[];
   links?: LinksContribution;
+  inlineWidgets?: GuestInlineWidgetContribution[];
 };
 
 export const toPublicSessionEvents = (contribution: SessionEventsContribution): PublicSessionEvents => ({

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { rebuildPublicLinks, toPublicLinks } from './links.js';
+import { rebuildPublicInlineWidget, rebuildPublicLinks, toPublicInlineWidgets, toPublicLinks } from './links.js';
 
 describe('toPublicLinks', () => {
   test('serves literal keys and compiled link patterns, never a template it cannot fill', () => {
@@ -52,5 +52,33 @@ describe('rebuildPublicLinks', () => {
     { identifierPattern: '^\\d{1,16}$', patterns: [] },
   ])('takes no expression the compiler would not write: $identifierPattern $patterns', (urls) => {
     expect(rebuildPublicLinks({ action: 'open', keys: ['DEMO'], urls: { origin: 'https://tasks.example.com', ...urls } })).toBeNull();
+  });
+});
+
+describe('inline widgets', () => {
+  const urls = { origin: 'https://github.com', identifier: 'number', item: ['/{segment}/{segment}/pull/{id}'] };
+  const widget = { name: 'PrStatus', description: 'A pull request', args: ['url'], triggers: { urls }, widget: { parts: [{ icon: 'github' }, { text: '#{id}' }] }, content: { path: '/widgets/pr' } };
+
+  test('serve compiled link patterns, the template, and whether a service answers, never the service path', () => {
+    expect(toPublicInlineWidgets([widget])).toEqual([{
+      name: 'PrStatus',
+      description: 'A pull request',
+      args: ['url'],
+      urls: { origin: 'https://github.com', identifierPattern: '^\\d{1,16}$', patterns: [{ path: '^/[^/]{1,256}/[^/]{1,256}/pull/(\\d{1,16})(?:/|$)' }] },
+      widget: widget.widget,
+      content: true,
+    }]);
+    expect(toPublicInlineWidgets([{ ...widget, triggers: undefined, args: ['name'], widget: undefined }])[0]).toMatchObject({ urls: null, widget: null, content: true });
+  });
+
+  test('another computer\'s widget comes back as it was, and one no manifest could declare does not', () => {
+    const [row] = toPublicInlineWidgets([widget]);
+    expect(rebuildPublicInlineWidget(JSON.parse(JSON.stringify(row)))).toEqual(row);
+    const [plain] = toPublicInlineWidgets([{ ...widget, content: undefined }]);
+    expect(rebuildPublicInlineWidget(JSON.parse(JSON.stringify(plain)))).toEqual(plain);
+    expect(rebuildPublicInlineWidget({ ...row, urls: null })).toBeNull();
+    expect(rebuildPublicInlineWidget({ ...row, urls: { ...row.urls, patterns: [{ path: '^/((a+)+)+$' }] } })).toBeNull();
+    expect(rebuildPublicInlineWidget({ ...row, name: 'not a name' })).toBeNull();
+    expect(rebuildPublicInlineWidget({ ...row, widget: { parts: [{ text: '<script>', onclick: 'x' }] } })).toBeNull();
   });
 });

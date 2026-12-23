@@ -28,6 +28,7 @@ import { useProgramCheck } from './uiBlocks/useUiBlockComponent';
 import type { EmojiShortcodes } from '@/lib/emoji/shortcodes';
 import type { RepositoryLinkContext } from '@/lib/source-control/repositoryLinks';
 import { guestLinksVersion, type GuestLinkRule } from '@/lib/guests/links';
+import type { GuestInlineWidgetRule } from '@/lib/guests/inline-widgets';
 import { remarkGuestLinks } from './markdown/remarkGuestLinks';
 import { MarkdownMediaProvider, type MarkdownDocumentAssets } from './markdown/MarkdownMediaContext';
 import {
@@ -63,6 +64,7 @@ export interface MarkdownRendererProps {
   onShowPopup?: (content: ToolPopupContent) => void;
   enableFileReferences?: boolean;
   guestLinks?: readonly GuestLinkRule[] | null;
+  inlineWidgets?: readonly GuestInlineWidgetRule[] | null;
 }
 
 const linkSafety = { enabled: false };
@@ -129,6 +131,7 @@ export interface MarkdownContentProps {
   svgFences?: boolean;
   literalText?: boolean;
   guestLinks?: readonly GuestLinkRule[] | null;
+  inlineWidgets?: readonly GuestInlineWidgetRule[] | null;
 }
 
 export function MarkdownContent({
@@ -163,6 +166,7 @@ export function MarkdownContent({
   svgFences = false,
   literalText = false,
   guestLinks = null,
+  inlineWidgets = null,
 }: MarkdownContentProps) {
   const themeSystem = useOptionalThemeSystem();
   const theme = exportTheme ?? themeSystem?.currentTheme ?? getDefaultTheme(
@@ -190,6 +194,7 @@ export function MarkdownContent({
   }, [isVSCode, purpose, preparedHighlights, fileReferences, directory, confirmFile]);
   const plugins = React.useMemo(() => ({ code, math: markdownMath, cjk: getMarkdownCjk(singleTilde), renderers: markdownLanguageRenderers }), [code, singleTilde]);
   const activeGuestLinks = guestLinks && guestLinks.length > 0 && !purpose ? guestLinks : null;
+  const activeInlineWidgets = inlineWidgets && inlineWidgets.length > 0 && purpose !== 'copy' ? inlineWidgets : null;
   const processing = React.useMemo(() => {
     const base = getMarkdownProcessingOptions(allowRawHtml, isVSCode, singleTilde);
     const extra: Pluggable[] = [];
@@ -212,6 +217,7 @@ export function MarkdownContent({
     settledReply: uiBlocks && !purpose && settled && sessionId && messageId ? { sessionId, messageId } : null,
     disableLinkSafety,
     guestLinks: activeGuestLinks,
+    inlineWidgets: activeInlineWidgets,
     tableWidthScope,
     chatTableExpansion: chatTableExpansion && variant === 'assistant' && !purpose,
     theme,
@@ -222,7 +228,7 @@ export function MarkdownContent({
     confirmFile,
     code,
   }), [
-    directory, fileReferences, fileNavigation, loopbackPreview, settled, purpose, uiBlocks, svgFences, sessionId, messageId, disableLinkSafety, activeGuestLinks, tableWidthScope, chatTableExpansion, variant, theme,
+    directory, fileReferences, fileNavigation, loopbackPreview, settled, purpose, uiBlocks, svgFences, sessionId, messageId, disableLinkSafety, activeGuestLinks, activeInlineWidgets, tableWidthScope, chatTableExpansion, variant, theme,
     mermaidControls, onShowPopup, onExportCode, preparedHighlights, confirmFile, code,
   ]);
 
@@ -316,6 +322,7 @@ export const MarkdownRenderer = React.memo(function MarkdownRenderer({
   onShowPopup,
   enableFileReferences = true,
   guestLinks = null,
+  inlineWidgets = null,
 }: MarkdownRendererProps) {
   const directory = useEffectiveDirectory() ?? '';
   const settledPart = part && (part.type === 'text' || part.type === 'reasoning') && part.time?.end !== undefined
@@ -349,6 +356,7 @@ export const MarkdownRenderer = React.memo(function MarkdownRenderer({
       loopbackPreview
       uiBlocks={variant === 'assistant'}
       guestLinks={guestLinks}
+      inlineWidgets={inlineWidgets}
     />
   );
 
