@@ -25,6 +25,7 @@ import {
   OPENCHAMBER_REPORT_ACTION_DEFINITIONS,
   REPORT_TOOL,
   CONTROL_ONLY_PARAMETER_PROPERTIES,
+  bareActionAliases,
 } from '../openchamber-control/actions.js';
 import { WORKFLOW_PARAMETER_PROPERTIES } from './workflow-guide.js';
 import { toolNamespaces, cardTool } from './card-tools.js';
@@ -429,15 +430,21 @@ const dependsOnRevivalBlock = (parameters: Record<string, ParameterSchema>) => {
 `;
 };
 
-const multiActionSchema = (definitions: readonly ActionDefinition[]) => ({
-  property: {
-    type: 'string',
-    enum: definitions.map((entry) => entry.action),
-    description: `OpenChamber action to perform (${definitions.map((entry) => `${entry.action}: ${entry.description}`).join('; ')})`,
-  },
-  required: ['action'],
-  normalize: '',
-});
+const multiActionSchema = (definitions: readonly ActionDefinition[]) => {
+  const actions = definitions.map((entry) => entry.action);
+  const aliases = bareActionAliases(actions);
+  return {
+    property: {
+      type: 'string',
+      enum: [...actions, ...Object.keys(aliases)],
+      description: `OpenChamber action to perform (${definitions.map((entry) => `${entry.action}: ${entry.description}`).join('; ')})`,
+    },
+    required: ['action'],
+    normalize: String.raw`        const actionAliases = ${JSON.stringify(aliases)}
+        if (Object.hasOwn(actionAliases, args.action)) args.action = actionAliases[args.action]
+`,
+  };
+};
 
 const singleActionSchema = (definition: ActionDefinition) => ({
   property: { type: 'string', description: `${definition.action}: ${definition.description}` },
@@ -485,7 +492,6 @@ const createToolEntry = ({ name, description, definitions, parameters, codeMode,
   const reviveDependsOn = dependsOnRevivalBlock(parameters);
   const [definition] = definitions;
   const actionSchema = definitions.length === 1 && definition ? singleActionSchema(definition) : multiActionSchema(definitions);
-  const secretRunNormalize = secretRun ? '        if (args.action === "run") args.action = "secret.run"\n' : '';
   return String.raw`    tools.add({
       name: ${JSON.stringify(name)},
       description: ${JSON.stringify(description)},
@@ -516,7 +522,7 @@ const createToolEntry = ({ name, description, definitions, parameters, codeMode,
             if (revived !== null && typeof revived === 'object' && !Array.isArray(revived)) args.link = revived
           } catch {}
         }
-${reviveDependsOn}${actionSchema.normalize}${shareFoldBlock(shareFields)}${secretRunNormalize}${normalizeBooleans}        const actionTitles = ${JSON.stringify(AGENT_TOOL_ACTION_TITLES)}
+${reviveDependsOn}${actionSchema.normalize}${shareFoldBlock(shareFields)}${normalizeBooleans}        const actionTitles = ${JSON.stringify(AGENT_TOOL_ACTION_TITLES)}
         const title = Object.hasOwn(actionTitles, args.action) ? actionTitles[args.action] : args.action
         const progress = (extra) => context.progress({
           ${name}: {
@@ -608,7 +614,7 @@ export const buildAgentToolEntries = ({ includeControl, includeSchedule, include
     definitions: OPENCHAMBER_SECRET_ACTION_DEFINITIONS,
     parameters: SECRET_PARAMETER_PROPERTIES,
     codeMode: false,
-    answers: { waitsWhen: '(args.action !== "secret.forget" && args.action !== "forget") || args.saved === true', closedInChatNote: SECRET_REQUEST_CLOSED_IN_CHAT_NOTE, connectionLostNote: SECRET_CONNECTION_LOST_NOTE },
+    answers: { waitsWhen: 'args.action !== "secret.forget" || args.saved === true', closedInChatNote: SECRET_REQUEST_CLOSED_IN_CHAT_NOTE, connectionLostNote: SECRET_CONNECTION_LOST_NOTE },
     secretRun: true,
   }) : '',
   image: includeImage ? createToolEntry({ name: 'openchamber_image', description: IMAGE_TOOL_DESCRIPTION, definitions: OPENCHAMBER_IMAGE_ACTION_DEFINITIONS, parameters: IMAGE_PARAMETER_PROPERTIES, codeMode: false }) : '',

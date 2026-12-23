@@ -364,7 +364,7 @@ describe('managed agent tool runtime', () => {
     const knowledge = tools.openchamber_knowledge;
     expect(knowledge.description).toContain('Project knowledge panel');
     const actions = knowledge.input.properties.action.enum;
-    expect(actions).toEqual(['knowledge.list', 'knowledge.save', 'knowledge.delete', 'knowledge.show']);
+    expect(actions).toEqual(['knowledge.list', 'knowledge.save', 'knowledge.delete', 'knowledge.show', 'list', 'save', 'delete', 'show']);
     const parameters = knowledge.input.properties.parameters.properties;
     expect(Object.keys(parameters).sort()).toEqual(['body', 'completed', 'dependsOn', 'directory', 'expected', 'id', 'kind', 'planId', 'projectId', 'ready', 'sessionId']);
     expect(parameters.kind.enum).toEqual(['note', 'todo', 'plan']);
@@ -483,9 +483,14 @@ describe('managed agent tool runtime', () => {
     expect(preparedEnv.OPENCHAMBER_AGENT_TOOL_TOKEN).toMatch(/^[A-Za-z0-9_-]+$/);
     const tool = await loadTools(dataDir, 'schema');
     expect(tool.openchamber).not.toHaveProperty('title');
-    expect(tool.openchamber.input.properties.action.enum).toEqual(
-      OPENCHAMBER_AGENT_TOOL_ACTION_DEFINITIONS.map(({ action }) => action),
-    );
+    const controlActions = OPENCHAMBER_AGENT_TOOL_ACTION_DEFINITIONS.map(({ action }) => action);
+    const controlEnum = tool.openchamber.input.properties.action.enum;
+    expect(controlEnum.slice(0, controlActions.length)).toEqual(controlActions);
+    // A bare name is listed only when one action of the tool answers to it.
+    const bareCount = (bare) => controlActions.filter((action) => action.endsWith(`.${bare}`)).length;
+    expect(controlEnum.slice(controlActions.length).every((bare) => bareCount(bare) === 1)).toBe(true);
+    expect(bareCount('create')).toBeGreaterThan(1);
+    expect(controlEnum).not.toContain('create');
     expect(tool.openchamber.input.properties.action.enum).not.toContain('schedule.status');
     expect(tool.openchamber.description).toContain('A dispatch returns at once');
     expect(tool.openchamber.description).toContain('returnResult brings its final answer back here');
@@ -611,6 +616,7 @@ describe('managed agent tool runtime', () => {
 
     expect(tools.openchamber_workflow.input.properties.action.enum).toEqual([
       'workflow.check', 'workflow.run', 'workflow.advance', 'workflow.status', 'workflow.result', 'workflow.stop', 'workflow.resume', 'workflow.save', 'workflow.list',
+      'check', 'run', 'advance', 'status', 'result', 'stop', 'resume', 'save', 'list',
     ]);
     const parameters = tools.openchamber_workflow.input.properties.parameters.properties;
     expect(parameters.script.description).toContain('agent(prompt, { id, forkFrom, label, phase, agent, model, schema, target })');
@@ -1492,7 +1498,7 @@ describe('managed agent tool runtime', () => {
 
     expect(Object.keys(tools)).toEqual(['openchamber', 'openchamber_report', 'openchamber_schedule']);
     const scheduleActions = tools.openchamber_schedule.input.properties.action.enum;
-    expect(scheduleActions).toEqual(['schedule.list', 'schedule.create', 'schedule.update', 'schedule.run', 'schedule.delete', 'schedule.toggle']);
+    expect(scheduleActions).toEqual(['schedule.list', 'schedule.create', 'schedule.update', 'schedule.run', 'schedule.delete', 'schedule.toggle', 'list', 'create', 'update', 'run', 'delete', 'toggle']);
     expect(tools.openchamber.input.properties.action.enum.filter((action) => action.startsWith('schedule.'))).toEqual([]);
     const scheduleParameters = tools.openchamber_schedule.input.properties.parameters.properties;
     expect(Object.keys(scheduleParameters)).toEqual(expect.arrayContaining(['taskId', 'daily', 'cron', 'prompt', 'model', 'projectId']));
@@ -1822,6 +1828,26 @@ describe('managed agent tool runtime', () => {
       failed = true;
     }
     expect(failed).toBe(true);
+  });
+
+  it('lists bare action names in the schema and runs them under their full name', async () => {
+    const { runtime, dataDir } = await createRuntime();
+    await prepareManagedEnv(runtime, { includeMemory: true });
+    const { openchamber_memory: memory } = await loadTools(dataDir, 'bare-action');
+    expect(memory.input.properties.action.enum).toEqual(expect.arrayContaining(['memory.list', 'list']));
+
+    vi.stubEnv('OPENCHAMBER_AGENT_TOOL_URL', 'http://127.0.0.1:1/agent-tool');
+    vi.stubEnv('OPENCHAMBER_AGENT_TOOL_TOKEN', 'token');
+    const fetch = vi.fn(async () => Response.json({ schemaVersion: 1, ok: true, action: 'memory.list' }));
+    vi.stubGlobal('fetch', fetch);
+    try {
+      const answer = await memory.execute({ action: 'list' }, { sessionID: 'ses_1', messageID: 'msg_1', id: 'call_1', progress: async () => {} });
+      expect(JSON.parse(fetch.mock.calls[0][1].body).input).toEqual({ action: 'memory.list' });
+      expect(answer.metadata.openchamber).toMatchObject({ action: 'memory.list', ok: true });
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
   });
 
   it('accepts the bare action a tool name already qualifies', async () => {
