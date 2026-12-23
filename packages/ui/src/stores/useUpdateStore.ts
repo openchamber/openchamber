@@ -167,8 +167,9 @@ export function parseUpdateCheckResponse(data: {
   requiredOpenCodeVersion?: string;
   openCodeVersion?: string;
 }): UpdateInfo {
-  const openCodeTooOld = data.installBlocked === 'opencode-version'
-    && Boolean(data.requiredOpenCodeVersion && data.openCodeVersion);
+  const hasOpenCodeVersions = Boolean(data.requiredOpenCodeVersion && data.openCodeVersion);
+  const openCodeTooOld = data.installBlocked === 'opencode-version' && hasOpenCodeVersions;
+  const showsOpenCodeVersions = openCodeTooOld || (data.installBlocked === 'container' && hasOpenCodeVersions);
   return {
     available: data.available ?? false,
     version: data.version,
@@ -183,12 +184,13 @@ export function parseUpdateCheckResponse(data: {
     packageManager: data.packageManager,
     updateCommand: data.updateCommand,
     installBlocked: openCodeTooOld ? 'opencode-version' : data.installBlocked === 'service-manager'
+      || data.installBlocked === 'container'
       || data.installBlocked === 'manual-install'
       || data.installBlocked === 'desktop-host'
       ? data.installBlocked
       : undefined,
-    requiredOpenCodeVersion: openCodeTooOld ? data.requiredOpenCodeVersion : undefined,
-    openCodeVersion: openCodeTooOld ? data.openCodeVersion : undefined,
+    requiredOpenCodeVersion: showsOpenCodeVersions ? data.requiredOpenCodeVersion : undefined,
+    openCodeVersion: showsOpenCodeVersions ? data.openCodeVersion : undefined,
   };
 }
 

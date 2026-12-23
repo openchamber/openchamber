@@ -3666,6 +3666,7 @@ export const dict: Record<I18nKey, string> = {
   'updateDialog.fallback.runAsRoot': '서버에서 root로 실행:',
   'updateDialog.error.npmPermissionDenied': '{directory}에 쓸 수 없습니다.',
   'updateDialog.desktopHostInstall': 'OpenChamber {version}을(를) 사용할 수 있습니다. 실행 중인 컴퓨터에서 업데이트하세요.',
+  'updateDialog.containerInstall': 'OpenChamber {version}을(를) 사용할 수 있습니다. 이 서버는 컨테이너에서 실행되며, 업데이트 후 다시 시작되는지 OpenChamber가 확인할 수 없습니다. 컨테이너를 실행하는 컴퓨터에서 업데이트하세요. 새 버전의 이미지를 가져오거나 빌드한 뒤 컨테이너를 다시 만드세요. 컨테이너 안에 패키지 관리자로 OpenChamber를 설치했다면 docker exec로 같은 패키지 관리자를 사용해 새 버전을 설치한 다음 docker restart를 실행하세요.',
   'updateDialog.openCodeTooOld': 'OpenChamber {version}에는 OpenCode {required}이(가) 필요합니다. 이 서버는 {current}입니다. 먼저 OpenCode를 업데이트하세요.',
   'updateDialog.actions.copyCommand': '명령어 복사',
   'updateDialog.actions.copied': '복사 완료!',

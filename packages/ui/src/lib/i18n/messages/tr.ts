@@ -3478,6 +3478,7 @@ export const dict = {
   'updateDialog.fallback.runAsRoot': 'Sunucuda root olarak çalıştırın:',
   'updateDialog.error.npmPermissionDenied': '{directory} dizinine yazılamıyor.',
   'updateDialog.desktopHostInstall': 'OpenChamber {version} kullanılabilir. Çalıştığı bilgisayarda güncelleyin.',
+  'updateDialog.containerInstall': 'OpenChamber {version} kullanılabilir. Bu sunucu bir konteynerde çalışıyor ve OpenChamber, güncellemeden sonra yeniden başlayacağını doğrulayamıyor. Konteyneri çalıştıran bilgisayardan güncelleyin: yeni sürümü içeren bir imaj indirin veya oluşturun ve konteyneri yeniden oluşturun. OpenChamber konteynerin içine bir paket yöneticisiyle kurulduysa, yeni sürümü docker exec üzerinden aynı paket yöneticisiyle kurun, ardından docker restart çalıştırın.',
   'updateDialog.openCodeTooOld': 'OpenChamber {version}, OpenCode {required} gerektirir. Bu sunucuda {current} var. Önce OpenCode’u güncelleyin.',
   'updateDialog.actions.copyCommand': 'Komutu kopyala',
   'updateDialog.actions.copied': 'Kopyalandı!',

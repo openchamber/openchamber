@@ -3330,6 +3330,7 @@ export const dict: LocaleDictionary = {
   'updateDialog.fallback.runAsRoot': 'Exécuter sur le serveur en tant que root :',
   'updateDialog.error.npmPermissionDenied': 'Écriture impossible dans {directory}.',
   'updateDialog.desktopHostInstall': 'OpenChamber {version} est disponible. Mettez-le à jour sur l’ordinateur où il s’exécute.',
+  'updateDialog.containerInstall': 'OpenChamber {version} est disponible. Ce serveur s’exécute dans un conteneur et OpenChamber ne peut pas confirmer qu’il redémarrera après une mise à jour. Mettez-le à jour depuis l’ordinateur qui exécute le conteneur : téléchargez ou construisez une image avec la nouvelle version, puis recréez le conteneur. Si OpenChamber a été installé dans le conteneur avec un gestionnaire de paquets, installez la nouvelle version avec ce gestionnaire via docker exec, puis exécutez docker restart.',
   'updateDialog.openCodeTooOld': 'OpenChamber {version} nécessite OpenCode {required}. Ce serveur a la version {current}. Mettez d’abord OpenCode à jour.',
   'updateDialog.actions.copyCommand': 'Commande Copier',
   'updateDialog.actions.copied': 'Copié!',

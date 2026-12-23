@@ -10,9 +10,8 @@ This module owns OpenChamber's own update routes: the update check, release note
   scripts (POSIX and Windows) run the restart command after the install
   whatever its result, so a failure brings back the version still installed.
   A failure also leaves `<data dir>/update-install.failed`; the systemd job
-  and the in-place container install on Linux leave it too, with their server
-  still running. A Windows container gets no mark: Node quotes the one-line
-  `cmd.exe /c` argument so the quoted mark path would break. Starting an install deletes the file, and while it exists
+  and the Supervisor install leave it too, with their server still running.
+  Starting an install deletes the file, and while it exists
   completion polls (`updateStatus=true`) get 503 `UPDATE_INSTALL_FAILED` with
   the running `currentVersion`, so the update dialog says the update failed
   and which version still runs. `openchamber update` likewise starts the
@@ -49,6 +48,9 @@ proof of a restart and does not count.
 
 - `registerOpenChamberRoutes(app, dependencies)`: registers OpenChamber endpoints:
   - `GET /api/openchamber/update-check`
+    - Web server checks compare against the running process's startup
+      `openchamberVersion`, so files replaced on disk while an update is still
+      installing cannot report the new version before the server restarts.
     - A server installed from npm follows the update channel picked in
       Settings → About (`serverUpdateChannel` in `settings.json`; without a
       pick, Canary for a Canary build and Stable otherwise). On Canary the
@@ -79,7 +81,9 @@ proof of a restart and does not count.
     - A release that needs a newer OpenCode than this server runs answers 409
       `OPENCODE_TOO_OLD` before any command runs, and the update check marks
       it `installBlocked: 'opencode-version'` with `requiredOpenCodeVersion`
-      and `openCodeVersion`, ahead of the other blocks; clients keep the Update
+      and `openCodeVersion`, ahead of the other blocks except `container`,
+      whose answer carries both versions so clients add the warning to the host
+      steps; clients keep the Update
       button disabled with the reason under it. The new build would refuse to
       start against that OpenCode, and an external one cannot be updated from
       the app. The requirement is `engines.opencode` (`>=2.2.4`) in the
@@ -126,6 +130,28 @@ proof of a restart and does not count.
       `~/Library/LaunchAgents/dev.openchamber.web.plist`. The server counts as the
       LaunchAgent only when the plist exists and launchd set `XPC_SERVICE_NAME` to
       its label, so a manual `serve --foreground` keeps the 409.
+    - Foreground servers running under Supervisor update only when
+      `supervisorctl pid <group>:<program>` answers with this server's own pid.
+      That proves both that supervisord owns the process and that this account
+      may control it; `SUPERVISOR_ENABLED` alone is inherited by every child, a
+      terminal included. The route then runs the install and
+      `supervisorctl restart` in one detached shell while the server stays
+      online. A failed install or a refused restart writes
+      `update-install.failed` and leaves the server running. A second request
+      during the install answers with the version being installed. An unconfirmed
+      Supervisor server is refused like any other foreground server, and its
+      inherited systemd `INVOCATION_ID` is ignored, because that names
+      supervisord's unit.
+    - In a container (`/.dockerenv`, `CONTAINER`, `container=docker`) an update is
+      offered only when Supervisor is confirmed as above, or when the systemd
+      unit can queue the job and `systemctl show` gives this server as its
+      `MainPID`: the default unit name is a guess, and restarting another unit
+      would leave this server on replaced files. Everything else, a CLI daemon and the published image
+      included, reports `installBlocked: 'container'`, and the install route
+      answers 409 `CONTAINER_UPDATE_MANUAL` before any file is replaced. Both
+      read `resolveInstallBlock`, so the button and the refusal agree. Clients
+      show how to update from the host. They never name `openchamber update`:
+      it stops the server, which ends a container whose PID 1 is that server.
     - On Windows the install-and-restart script is written to
       `<data dir>/update-install.cmd` before the response and run with
       `cmd.exe /c <file>`. A newline ends a `cmd.exe /c` command line, so the
@@ -173,3 +199,14 @@ say it. The npm server installs that release from the registry, so
 `bun publish`, with no change to the website API, the R2 mirror or the release
 workflows. npm (even with `engine-strict`) and bun install a package whose
 `engines` names OpenCode.
+
+### Why Supervisor updates restart through `supervisorctl`
+
+Exiting after the install and counting on `autorestart` was rejected: with
+`autorestart=false`, or with the exit code listed in `exitcodes`, the server
+stays down, and Supervisor reports neither `autorestart` to its children nor
+through its API. `supervisorctl restart` stops and starts the program whatever
+its policy, and needs the same control access the pid check has just proved.
+The install runs before the restart so supervisord never starts a half-replaced
+package. Leaving the old process running after an in-place install was rejected
+too: its lazy imports ask for chunks npm has already removed (#8862).

@@ -320,7 +320,7 @@ The JSON tree keeps a small arrow with an expanded invisible hit area because th
 
 ### Why update actions follow installation ownership
 
-Web fallback commands apply only to package-manager installations because they cannot update a manually installed copy. Linux desktop-host installations request their password on the host's own screen, every Canary build links to the shared `canary` prerelease, and long Canary groups fold so a night with hundreds of commits does not fill the dialog before the reader chooses to expand it.
+Web fallback commands apply only to package-manager installations because they cannot update a manually installed copy. Web servers blocked by `manual-install`, `service-manager` or `container` show their manual update guidance in the dialog without an `Update Now` action, matching Settings > About. A container gets steps for its host and no `openchamber update` command, also when only the install route refuses. Linux desktop-host installations request their password on the host's own screen, every Canary build links to the shared `canary` prerelease, and long Canary groups fold so a night with hundreds of commits does not fill the dialog before the reader chooses to expand it.
 
 ### Why a hidden row keeps its size and not the 0 it measures
 

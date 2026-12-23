@@ -22,7 +22,7 @@ export type UpdateInfo = {
   nextSuggestedCheckInSec?: number;
   packageManager?: string;
   updateCommand?: string;
-  installBlocked?: 'service-manager' | 'manual-install' | 'desktop-host' | 'opencode-version';
+  installBlocked?: 'service-manager' | 'container' | 'manual-install' | 'desktop-host' | 'opencode-version';
   requiredOpenCodeVersion?: string;
   openCodeVersion?: string;
 };

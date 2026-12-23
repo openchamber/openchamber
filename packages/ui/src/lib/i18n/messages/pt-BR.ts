@@ -3622,6 +3622,7 @@ export const dict: Record<I18nKey, string> = {
   "updateDialog.fallback.runAsRoot": "Execute no servidor como root:",
   "updateDialog.error.npmPermissionDenied": "Não é possível gravar em {directory}.",
   "updateDialog.desktopHostInstall": "OpenChamber {version} está disponível. Atualize no computador em que ele roda.",
+  "updateDialog.containerInstall": "OpenChamber {version} está disponível. Este servidor roda em um contêiner, e o OpenChamber não consegue confirmar que ele voltará a iniciar após uma atualização. Atualize-o no computador que executa o contêiner: baixe ou crie uma imagem com a nova versão e recrie o contêiner. Se o OpenChamber foi instalado dentro do contêiner com um gerenciador de pacotes, instale a nova versão com esse gerenciador usando docker exec e depois execute docker restart.",
   "updateDialog.openCodeTooOld": "O OpenChamber {version} precisa do OpenCode {required}. Este servidor tem a {current}. Atualize o OpenCode primeiro.",
   "updateDialog.actions.copyCommand": "Copiar comando",
   "updateDialog.actions.copied": "Copiado!",
