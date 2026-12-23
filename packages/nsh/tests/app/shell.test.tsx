@@ -63,6 +63,15 @@ describe("AppShell", () => {
     expect(calls(app)).toContain(`open:${DIRECTORY}:git`);
   });
 
+  test("the rail's place is held until it loads, so the chat keeps its width", async () => {
+    const app = await openShell({ waiting: "true" });
+    expect(app.count("id:shell-rail")).toBe(0);
+    const before = app.layout("id:shell-row")?.width;
+    await app.press("id:chrome-ready");
+    await app.waitFor("id:shell-rail");
+    expect(app.layout("id:shell-row")?.width).toBe(before);
+  });
+
   test("clearing the selection hides the rail", async () => {
     const app = await openShell();
     expect(app.count("id:shell-rail")).toBe(1);

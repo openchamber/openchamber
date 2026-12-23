@@ -29,6 +29,7 @@ import { withLocalReveal } from "../../sources/server-locality";
 import { memo, select, snapshot, track } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { ContextPanel } from "../../ui/context-panel";
+import { expandedChatSizeOf } from "../../ui/context-panel-size";
 import { DiffViewIcon } from "../../ui/diff-icon";
 import { FileTypeIcon } from "../../ui/file-type-icon";
 import { GuestModePane } from "../../ui/guest-mode-pane";
@@ -306,7 +307,7 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
       expanded={zoneView().expanded}
       size={zoneSize()}
       availableSize={props.availableSize}
-      expandedChatSize={Math.max(zone() === "bottom" ? 200 : 320, expandedChatManual() ?? (zone() === "bottom" ? 200 : sidebarWidth()))}
+      expandedChatSize={expandedChatSizeOf(zone(), expandedChatManual(), sidebarWidth())}
       workStatus={workStatus()}
       chatCovered={chatCovered()}
       leftZoneShown={zone() === "bottom" && isZoneShown(panelState(), placement(), "left")}

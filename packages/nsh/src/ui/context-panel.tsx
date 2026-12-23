@@ -4,7 +4,6 @@ import type { JSX, Point, ViewRef } from "nsh";
 import { getRelativePathLabel } from "@/components/layout/contextPanelPaths";
 import { isPluginContextPanelMode } from "@/lib/surfaces/modes";
 import { CONTEXT_SURFACES } from "@/lib/surfaces/registry";
-import { CONTEXT_ZONE_DEFAULT_WIDTH } from "@/lib/workspace/zones";
 import type { ContextZone } from "@/lib/workspace/zones";
 import type { ContextPanelTab } from "@/stores/ui/types";
 import { clampContextEditorTreeWidth } from "@/stores/useUIStore";
@@ -19,6 +18,7 @@ import { ContextPanelOpenChatButton, ContextPanelOpenChatMenuItem } from "./cont
 import { ContextPanelHeaderSlotProvider, createContextPanelHeaderSlot, useInContextPanelHeader } from "./context-panel-header-slot";
 import { ContextPanelRevealMenuItem } from "./context-panel-reveal-menu-item";
 import type { ContextPanelRevealMenuItemProps } from "./context-panel-reveal-menu-item";
+import { clampContextZoneSize, contextZoneSize } from "./context-panel-size";
 import { ContextPanelContent } from "./context-sidebar-tab";
 import { ContextZoneWindowButtons } from "./context-zone-window-buttons";
 import { Edge } from "./edge";
@@ -158,28 +158,24 @@ export function ContextPanel(props: ContextPanelProps) {
   const expanded = () => open() && props.expanded === true && !treeOnly() && !props.variant;
   const workStatusWidth = () => zone() === "right" && !props.chatCovered ? props.workStatus?.columnWidth ?? 0 : 0;
   const beside = () => workStatusWidth() > 0 && props.workStatus?.beside === true && !expanded();
-  const minimum = () => vertical() ? 160 : 320;
-  const chatMinimum = () => vertical() ? 200 : 320;
-  const clamp = (value: number, available = props.availableSize) => {
-    const maximum = available === undefined ? Infinity : Math.max(minimum(), available - chatMinimum());
-    return Math.min(maximum, Math.max(minimum(), Math.round(value)));
-  };
   const panelOffset = () => beside() ? workStatusWidth() : 0;
   const clampDrag = (value: number) => {
     const available = props.availableSize;
     if (treeOnly()) return Math.min(clampContextEditorTreeWidth(value), available ?? Infinity);
-    return clamp(value, available === undefined ? undefined : available - panelOffset());
+    return clampContextZoneSize(value, vertical(), available === undefined ? undefined : available - panelOffset());
   };
   const liveSize = signal<number | null>(null);
   const size = () => {
     const live = liveSize();
     if (live !== null) return clampDrag(live);
-    if (treeOnly() && props.fileVisibility) return props.fileVisibility.treeWidth;
-    if (expanded() && props.availableSize !== undefined) {
-      return Math.max(minimum(), props.availableSize - Math.max(chatMinimum(), props.expandedChatSize ?? chatMinimum()));
-    }
-    const suggested = props.size ?? (vertical() ? 320 : CONTEXT_ZONE_DEFAULT_WIDTH);
-    return clamp(Number.isFinite(suggested) ? suggested : vertical() ? 320 : CONTEXT_ZONE_DEFAULT_WIDTH);
+    return contextZoneSize({
+      vertical: vertical(),
+      treeWidth: treeOnly() ? props.fileVisibility?.treeWidth ?? null : null,
+      expanded: expanded(),
+      size: props.size,
+      available: props.availableSize,
+      expandedChatSize: props.expandedChatSize,
+    });
   };
   const id = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
   const bodyWidth = () => vertical() ? undefined : Math.max(0, size() - 14);

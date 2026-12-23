@@ -3,6 +3,7 @@ import { Data } from "openchamber-native";
 import { z } from "zod";
 
 import { ChatScreen } from "../app/chat/ChatScreen";
+import { deferredContextPanels } from "../app/deferred-context-panels";
 import { bootLikeReact } from "../app/boot";
 import { followOwnerOpenchamberControlStream } from "@/lib/ownerControlStream";
 import { loadSurface } from "../app/load-surface";
@@ -69,7 +70,6 @@ export function AppRoot(props: { onShowWired: () => void }) {
   const chromeReady = signal(!hasWebSessionRoute());
   const settingsOpen = select(useUIStore, (state) => state.isSettingsDialogOpen);
   const settings = loadSurface(settingsOpen, () => import("./settings-surface"), () => useUIStore.getState().setSettingsDialogOpen(false));
-  const panels = loadSurface(chromeReady, () => import("./panel-surfaces"));
   const dialogs = loadSurface(chromeReady, () => import("./dialog-surfaces"));
   const multirun = loadSurface(chromeReady, () => import("../app/multirun/MultirunScreen"));
   effect(() => {
@@ -295,6 +295,25 @@ export function AppRoot(props: { onShowWired: () => void }) {
       />
     ));
 
+  const contextPanels = deferredContextPanels(chromeReady, () => import("./panel-surfaces"), (surfaces, panel) => {
+    const { ContextPanelScreen, DiffScreen, WalkthroughScreen, GitScreen, FilesScreen, TerminalScreen, terminalScreenWiring } = surfaces;
+    return (
+      <ContextPanelScreen
+        testID={panel.variant ? `context-window-panel-${panel.zone}` : panel.zone === "right" ? "context-panel" : `context-panel-${panel.zone}`}
+        zone={panel.zone}
+        variant={panel.variant}
+        availableSize={panel.availableSize}
+        detached={panel.detached}
+        onDetach={panel.onDetach}
+        git={<GitScreen directory={() => (panelPage ? panelDirectory() : directory()) || null} />}
+        terminal={<TerminalScreen {...terminalScreenWiring} directory={terminalTarget() ?? ((panelPage ? panelDirectory() : directory()) || null)} />}
+        files={<FilesScreen directory={panelDirectory() || null} inContextWindow={Boolean(panel.variant)} />}
+        diff={(pane) => <DiffScreen testID="context-diff" tab={pane.tab} visible={pane.visible} />}
+        walkthrough={(pane) => <WalkthroughScreen testID="context-walkthrough" directory={pane.directory} visible={pane.visible} />}
+      />
+    );
+  });
+
   return (
     <FireworksProvider>
     <CommentsProvider>
@@ -316,26 +335,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
           return MultirunScreen ? <MultirunScreen testID="multirun" /> : null;
         }}</>}
         restoreContextPanelOwner={() => { void restoreLastActiveSession({ refresh: false }); }}
-        contextPanels={(panel) => <>{() => {
-          const surfaces = panels();
-          if (!surfaces) return null;
-          const { ContextPanelScreen, DiffScreen, WalkthroughScreen, GitScreen, FilesScreen, TerminalScreen, terminalScreenWiring } = surfaces;
-          return (
-            <ContextPanelScreen
-              testID={panel.variant ? `context-window-panel-${panel.zone}` : panel.zone === "right" ? "context-panel" : `context-panel-${panel.zone}`}
-              zone={panel.zone}
-              variant={panel.variant}
-              availableSize={panel.availableSize}
-              detached={panel.detached}
-              onDetach={panel.onDetach}
-              git={<GitScreen directory={() => (panelPage ? panelDirectory() : directory()) || null} />}
-              terminal={<TerminalScreen {...terminalScreenWiring} directory={terminalTarget() ?? ((panelPage ? panelDirectory() : directory()) || null)} />}
-              files={<FilesScreen directory={panelDirectory() || null} inContextWindow={Boolean(panel.variant)} />}
-              diff={(pane) => <DiffScreen testID="context-diff" tab={pane.tab} visible={pane.visible} />}
-              walkthrough={(pane) => <WalkthroughScreen testID="context-walkthrough" directory={pane.directory} visible={pane.visible} />}
-            />
-          );
-        }}</>}
+        contextPanels={contextPanels}
       />
       {() => {
         const hosts = dialogs();

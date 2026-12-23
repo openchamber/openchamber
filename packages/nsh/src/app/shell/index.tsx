@@ -380,6 +380,7 @@ export function AppShell(props: AppShellProps) {
     if (sessionSelected || draftOpened) closeSurfaces();
   }));
 
+  const publishChatArea = ({ bounds }: { bounds: { size: { width: number } } }) => chatAreaWidth.set(bounds.size.width);
   const mainView = signal<ViewRef | null>(null);
   const center = () => (
     <View testID={part(props.testID, "main")} ref={mainView.set} role="region" class="relative min-h-0 min-w-0 flex-1 overflow-hidden">
@@ -502,22 +503,29 @@ export function AppShell(props: AppShellProps) {
               onLayout={({ bounds }) => {
                 contextAreaHeight.set(Math.round(bounds.size.height) || undefined);
                 const width = Math.round(bounds.size.width);
-                chatAreaWidth.set(bounds.size.width);
                 contextAreaWidth.set(width || undefined);
               }}
             >
               {props.contextPanels ? (
                 <>
                   {props.contextPanels({ zone: "left", get availableSize() { return contextAreaWidth(); }, get detached() { return detached(); }, get onDetach() { return detachPanel(); } })}
-                  <View class="min-h-0 min-w-0 flex-1 flex-col">
-                    {center()}
-                    {props.contextPanels({ zone: "bottom", get availableSize() { return contextAreaHeight(); }, get detached() { return detached(); }, get onDetach() { return detachPanel(); } })}
+                  <View testID={part(props.testID, "chat-area")} class="min-h-0 min-w-0 flex-1 flex-row overflow-hidden" onLayout={publishChatArea}>
+                    <View class="min-h-0 min-w-0 flex-1 flex-col">
+                      {center()}
+                      {props.contextPanels({ zone: "bottom", get availableSize() { return contextAreaHeight(); }, get detached() { return detached(); }, get onDetach() { return detachPanel(); } })}
+                    </View>
+                    {props.contextPanels({ zone: "right", get availableSize() { return contextAreaWidth(); }, get detached() { return detached(); }, get onDetach() { return detachPanel(); } })}
                   </View>
-                  {props.contextPanels({ zone: "right", get availableSize() { return contextAreaWidth(); }, get detached() { return detached(); }, get onDetach() { return detachPanel(); } })}
                 </>
-              ) : <>{center()}{props.renderContextPanel ? props.renderContextPanel(contextAreaWidth) : props.contextPanel ?? null}</>}
+              ) : (
+                <View testID={part(props.testID, "chat-area")} class="min-h-0 min-w-0 flex-1 flex-row overflow-hidden" onLayout={publishChatArea}>
+                  {center()}{props.renderContextPanel ? props.renderContextPanel(contextAreaWidth) : props.contextPanel ?? null}
+                </View>
+              )}
             </View>
-            {props.chromeReady?.() === false ? null : detached() && panelWindow ? (
+            {props.chromeReady?.() === false ? (
+              directoryKey() ? <View testID={part(props.testID, "rail-space")} class={`shrink-0 ${railAtBottom() ? "h-11 w-full" : "h-full w-11"}`} /> : null
+            ) : detached() && panelWindow ? (
               <DetachedPanelRail
                 testID={part(props.testID, "detached-rail")}
                 horizontal={railAtBottom()}

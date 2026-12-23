@@ -105,7 +105,12 @@ export function createWorkStatusCard(input: WorkStatusCardInput): WorkStatusCard
   });
   effect(() => {
     const current = host();
-    if (!current || !mountable()) return;
+    if (!current) {
+      const { reserved, besidePanel } = placement();
+      untracked(() => setWorkStatusColumn(reserved, besidePanel));
+      return () => setWorkStatusColumn(false, false);
+    }
+    if (!mountable()) return;
     return untracked(() => current.mount(() => (
       <WorkStatusPanel
         testID={part("work-status")}

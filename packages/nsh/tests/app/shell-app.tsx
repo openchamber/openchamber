@@ -1,6 +1,6 @@
 import "../../src/host/install";
 
-import { host, mount, Storage, Text, View } from "nsh";
+import { host, mount, signal, Storage, Text, View } from "nsh";
 
 import { ensureSharedSetupTrusted } from "@/lib/sharedTrustConfirmation";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
@@ -52,6 +52,8 @@ useUIStore.setState({
   openContextSurface: (directory: string, mode: Parameters<typeof ui.openContextSurface>[1]) => { call(`open:${directory}:${mode}`); ui.openContextSurface(directory, mode); },
 });
 
+const chromeReady = signal(host.params.waiting !== "true");
+
 function Button(props: { id: string; onPress: () => void }) {
   return <View testID={props.id} role="button" accessibilityLabel={props.id} onPress={props.onPress}><Text>{props.id}</Text></View>;
 }
@@ -61,6 +63,7 @@ mount(() => (
   <View class="h-[800px] w-[1280px] flex-col bg-background">
     <View class="flex-row gap-2">
       <Button id="close-sidebar" onPress={() => useUIStore.getState().setSidebarOpen(false)} />
+      <Button id="chrome-ready" onPress={() => chromeReady.set(true)} />
       <Button id="select-b" onPress={() => useSessionUIStore.setState({ currentSessionId: SESSION_B })} />
       <Button id="clear-session" onPress={() => useSessionUIStore.setState({ currentSessionId: null, currentSessionDirectory: null })} />
       <Button id="request-shared-trust" onPress={() => {
@@ -78,6 +81,7 @@ mount(() => (
     <View class="flex-1">
       <AppShell
         testID="shell"
+        chromeReady={chromeReady}
         sidebar={<Text testID="slot-sidebar">Sidebar slot</Text>}
         center={<Text testID="slot-center">Center slot</Text>}
         contextPanel={<Text testID="slot-panel">Panel slot</Text>}
