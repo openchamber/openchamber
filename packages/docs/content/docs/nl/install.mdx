@@ -16,6 +16,32 @@ Kies de app die past bij hoe u werkt:
 
 Download de nieuwste versie van de [downloadpagina](https://openchamber.dev/download/) of van [GitHub Releases](https://github.com/openchamber/openchamber/releases/latest) en open die. Voor Linux zijn er `.deb`, `.rpm` en AppImage.
 
+Installeer op Debian het `.deb`-pakket en op Fedora het `.rpm`-pakket. Beide werken zonder FUSE.
+
+Geeft de AppImage de fout `error loading libfuse.so.2` of is FUSE niet beschikbaar? U kunt de AppImage zonder FUSE uitpakken. Zet het bestand in een nieuwe map in uw thuismap, bijvoorbeeld `~/Apps/OpenChamber`. Voer deze commando's uit in die map en vervang `OpenChamber.AppImage` door de naam van uw bestand:
+
+```bash
+chmod +x "./OpenChamber.AppImage"
+"./OpenChamber.AppImage" --appimage-extract
+"./squashfs-root/AppRun"
+```
+
+Bewaar de volledige map `squashfs-root`. Start `AppRun` uit die map telkens wanneer u OpenChamber opent. Uitpakken hoeft maar één keer per versie.
+
+De uitgepakte app voegt niets toe aan het app-menu. Sla daarvoor het volgende op als `openchamber.desktop` in `~/.local/share/applications/` (of in `$XDG_DATA_HOME/applications/` als u die variabele hebt ingesteld). Maak de map aan als die nog niet bestaat. Vervang `/home/you/Apps/OpenChamber` door het volledige pad naar uw map. Verwijder andere menu-items die het AppImage-bestand nog openen.
+
+```ini
+[Desktop Entry]
+Type=Application
+Name=OpenChamber
+Exec="/home/you/Apps/OpenChamber/squashfs-root/AppRun"
+Icon=/home/you/Apps/OpenChamber/squashfs-root/usr/share/icons/hicolor/512x512/apps/openchamber.png
+StartupWMClass=openchamber
+Terminal=false
+```
+
+Updates vanuit de uitgepakte app zijn niet beschikbaar. Kies vóór het bijwerken **Stoppen en server stoppen** als die optie beschikbaar is. Sluit anders OpenChamber af. Pak de nieuwe AppImage uit in een nieuwe map en open `AppRun` uit die map. Hebt u een menu-item toegevoegd? Pas `Exec` en `Icon` dan aan zodat ze naar de nieuwe map verwijzen. Als u overstapt op `.deb` of `.rpm`, verwijder dan het eigen menu-item zodat dat van het pakket verschijnt.
+
 Op macOS kunt u het installeren met Homebrew, op Windows met winget:
 
 ```bash
@@ -29,14 +55,14 @@ De desktopapp heeft een eigen exemplaar van [OpenCode](https://opencode.ai) aan 
 
 ### Na het stoppen
 
-Op macOS, Windows en de Linux-builds `.deb` en `.rpm` draait de server als eigen proces. Als u de app stopt, blijft hij werken: agents, planningen, terminals en externe toegang gaan door, en de app opent de volgende keer meteen.
+Op macOS, Windows en de Linux-builds `.deb` en `.rpm` draait de server als eigen proces. Dat geldt ook als u `AppRun` vanuit een uitgepakte map start. Als u de app stopt, blijft de server werken: agents, planningen, terminals en externe toegang gaan door, en de app opent de volgende keer meteen.
 
 - Wilt u dat de server telkens met de app stopt, zet dan **Instellingen → Algemeen → Blijven werken na het stoppen** uit. Ernaast staat **Server opnieuw starten**.
 - Om hem één keer te stoppen kiest u **Stoppen en server stoppen** in het app-menu of het systeemvakmenu.
 - Staat **OpenChamber starten bij aanmelden** ook aan, dan start bij het aanmelden alleen de server, zonder venster en zonder pictogram in het systeemvak. macOS toont hem als achtergrondonderdeel bij de inloguitvoering in Systeeminstellingen.
 - In Activiteitenweergave of Taakbeheer staat hij als **OpenChamber Server**, naast **OpenCode** en **OpenChamber Git**.
 
-De AppImage stopt de server wanneer de app stopt. Een beheerder kan de achtergrondserver voor iedereen uitzetten, zie [Beveiliging](/nl/security/#de-desktopserver-niet-op-de-achtergrond-laten-draaien).
+Als u het `.AppImage`-bestand rechtstreeks start, stopt de server wanneer u de app stopt. Een beheerder kan de achtergrondserver voor iedereen uitzetten, zie [Beveiliging](/nl/security/#de-desktopserver-niet-op-de-achtergrond-laten-draaien).
 
 ## Web en PWA
 

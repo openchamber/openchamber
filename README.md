@@ -113,7 +113,7 @@ chmod +x OpenChamber-*.AppImage
 ./OpenChamber-*.AppImage
 ```
 
-Linux AppImages require FUSE (`libfuse.so.2`). Without FUSE, run with `APPIMAGE_EXTRACT_AND_RUN=1`.
+Running the OpenChamber `.AppImage` directly requires FUSE (`libfuse.so.2`). Without FUSE, use the `.deb` or `.rpm`, or [extract the AppImage and run `AppRun`](packages/docs/content/docs/install.mdx#desktop).
 
 ### VS Code
 

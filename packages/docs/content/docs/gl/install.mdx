@@ -16,6 +16,32 @@ Escolle a aplicación que mellor encaixa coa túa forma de traballar:
 
 Descarga a última versión dende a [páxina de descargas](https://openchamber.dev/download/) ou dende [GitHub Releases](https://github.com/openchamber/openchamber/releases/latest) e ábrea. As versións para Linux veñen en `.deb`, `.rpm` e AppImage.
 
+En Debian, instala o paquete `.deb`. En Fedora, instala o paquete `.rpm`. Ambos funcionan sen FUSE.
+
+Se o AppImage amosa `error loading libfuse.so.2` ou FUSE non está dispoñible, podes extraer o seu contido sen FUSE. Pon o ficheiro nun cartafol novo no teu directorio persoal, como `~/Apps/OpenChamber`. Executa estes comandos nese cartafol e substitúe `OpenChamber.AppImage` polo nome do teu ficheiro:
+
+```bash
+chmod +x "./OpenChamber.AppImage"
+"./OpenChamber.AppImage" --appimage-extract
+"./squashfs-root/AppRun"
+```
+
+Conserva o cartafol `squashfs-root` enteiro. Executa o seu ficheiro `AppRun` cada vez que abras OpenChamber. Só tes que extraer o contido unha vez por versión.
+
+A aplicación extraída non engade unha entrada ao menú. Para engadila, garda o seguinte como `openchamber.desktop` en `~/.local/share/applications/` (ou en `$XDG_DATA_HOME/applications/` se configuraches esa variable). Crea o directorio se non existe. Substitúe `/home/you/Apps/OpenChamber` pola ruta completa do teu cartafol. Elimina calquera outra entrada do menú que aínda inicie o ficheiro AppImage.
+
+```ini
+[Desktop Entry]
+Type=Application
+Name=OpenChamber
+Exec="/home/you/Apps/OpenChamber/squashfs-root/AppRun"
+Icon=/home/you/Apps/OpenChamber/squashfs-root/usr/share/icons/hicolor/512x512/apps/openchamber.png
+StartupWMClass=openchamber
+Terminal=false
+```
+
+Non podes actualizar dende a aplicación extraída. Para actualizar, escolle **Saír e deter o servidor** se a opción está dispoñible. Se non, sae de OpenChamber. Extrae o novo AppImage nun cartafol novo e abre o seu ficheiro `AppRun`. Se creaches unha entrada no menú, cambia `Exec` e `Icon` para que apunten ao novo cartafol. Se pasas a usar `.deb` ou `.rpm`, elimina a entrada que creaches para que apareza a do paquete.
+
 En macOS podes instalala con Homebrew, e en Windows con winget:
 
 ```bash
@@ -29,14 +55,14 @@ A aplicación de escritorio trae a súa propia copia de [OpenCode](https://openc
 
 ### Cando saes
 
-En macOS, Windows e nas versións `.deb` e `.rpm` de Linux, o servidor funciona como un proceso propio. Cando saes da aplicación, segue traballando: os axentes, as programacións, os terminais e o acceso remoto continúan, e a aplicación ábrese ao momento a seguinte vez.
+En macOS, Windows e nas versións `.deb` e `.rpm` de Linux, o servidor funciona como un proceso propio. Tamén o fai cando executas `AppRun` dende un cartafol extraído. Cando saes da aplicación, o servidor segue traballando: os axentes, as programacións, os terminais e o acceso remoto continúan, e a aplicación ábrese ao momento a seguinte vez.
 
 - Para deter o servidor cada vez que saes da aplicación, desactiva **Axustes → Xeral → Seguir traballando ao saír**. **Reiniciar o servidor** está ao lado.
 - Para detelo unha vez, escolle **Saír e deter o servidor** no menú da aplicación ou no menú da bandexa.
 - Se ademais tes activado **Iniciar OpenChamber ao iniciar sesión**, ao iniciar sesión só arranca o servidor, sen xanela nin icona na bandexa. macOS lístao como elemento en segundo plano en Ítems de inicio, en Axustes do Sistema.
 - No Monitor de Actividade ou no Administrador de tarefas aparece como **OpenChamber Server**, xunto a **OpenCode** e **OpenChamber Git**.
 
-A AppImage detén o servidor cando saes da aplicación. Un administrador pode desactivar o servidor en segundo plano para todo o mundo; consulta [Seguridade](/gl/security/#evita-que-o-servidor-de-escritorio-funcione-en-segundo-plano).
+Se executas o ficheiro `.AppImage` directamente, o servidor detense cando saes da aplicación. Un administrador pode desactivar o servidor en segundo plano para todo o mundo; consulta [Seguridade](/gl/security/#evita-que-o-servidor-de-escritorio-funcione-en-segundo-plano).
 
 ## Web + PWA
 
