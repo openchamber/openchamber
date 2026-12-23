@@ -256,6 +256,10 @@
         "var(--surface-elevated)"
       ]
     },
+    "session-search-field-bg": {
+      "light": "transparent",
+      "dark": "color-mix(in srgb, var(--surface-background) 50%, transparent)"
+    },
     "match-mark": "color-mix(in oklab, var(--primary) 25%, transparent)",
     "dropdown-trigger-bg": {
       "light": "var(--surface-background)",

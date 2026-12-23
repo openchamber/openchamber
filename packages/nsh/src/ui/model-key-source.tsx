@@ -74,7 +74,7 @@ export function ModelKeySource(props: ModelKeySourceProps) {
       <View
         testID={props.testID}
         class={props.choice.source === "login" && !props.provider.storedLogin && props.login?.expires !== null
-          ? "gap-1.5 pb-1.5"
+          ? "gap-1.5 mb-1.5"
           : "gap-1.5"}
       >
         <View class="items-start">

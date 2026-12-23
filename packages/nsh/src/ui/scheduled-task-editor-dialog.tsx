@@ -1,4 +1,4 @@
-import { effect, signal, Text, View } from "nsh";
+import { effect, signal, Text, View, windowSize } from "nsh";
 import type { JSX } from "nsh";
 
 import { isPrimaryMode } from "@/components/chat/mobileControlsUtils";
@@ -898,7 +898,7 @@ export function ScheduledTaskEditorDialog(props: ScheduledTaskEditorDialogProps)
         <DialogContent
           testID={props.testID}
           accessibilityDescription={description}
-          class="max-w-[720px] w-[90%] h-[680px] max-h-[85%] gap-0 p-0 overflow-hidden"
+          class={`max-w-[720px] w-[90%] h-[680px] max-h-[${Math.round(windowSize().height * 0.85)}px] gap-0 p-0 overflow-hidden`}
         >
           <View class="shrink-0 px-4 pt-5 pb-3 sm:px-6">
             <View class="mx-auto w-full max-w-2xl">

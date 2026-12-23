@@ -106,7 +106,7 @@ export function SessionSearchInput(props: SessionSearchInputProps) {
         mobile() ? "border-b border-oc-edge-muted py-1 ps-8" : cx(
           "h-8 pe-1",
           quiet() ? "ps-7" : "ps-8",
-          atRest() ? QUIET_REST_CLASS : cx(FIELD_CLASS, !focusWithin() && !focused() && "hover:bg-interactive-hover"),
+          atRest() ? QUIET_REST_CLASS : cx(FIELD_CLASS, !focusWithin() && !focused() && "hover:bg-interactive-hover dark:hover:bg-interactive-hover"),
         ),
         props.class,
       )}
