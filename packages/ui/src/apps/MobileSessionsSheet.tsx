@@ -50,6 +50,7 @@ import { useConfigStore } from '@/stores/useConfigStore';
 import { refreshGlobalSessionsWhenShown, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { GLOBAL_SESSIONS_FULL_REFRESH_INTERVAL_MS } from '@/hooks/useGlobalSessionsPolling';
 import { useProjectsStore } from '@/stores/useProjectsStore';
+import { useSessionMultiSelectStore } from '@/stores/useSessionMultiSelectStore';
 import { resolveSidebarGrouping, useSessionDisplayStore, type ProjectSortOrder } from '@/stores/useSessionDisplayStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
@@ -186,6 +187,8 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
   const setKeepWorkInPlace = useSessionDisplayStore((state) => state.setKeepWorkInPlace);
   const keepPinnedInPlace = useSessionDisplayStore((state) => state.keepPinnedInPlace);
   const setKeepPinnedInPlace = useSessionDisplayStore((state) => state.setKeepPinnedInPlace);
+  const selectionModeEnabled = useSessionMultiSelectStore((state) => state.enabled);
+  const toggleSelectionMode = useSessionMultiSelectStore((state) => state.toggleMode);
   const sessionWorkEnabled = useUIStore((state) => state.sessionWorkEnabled);
   const savedSections = useSessionDisplayStore((state) => state.sections);
   const customSections = React.useMemo(() => savedSections.filter((entry) => entry.kind === 'custom'), [savedSections]);
@@ -227,12 +230,17 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
       setEditingOrder(false);
       setEditingProjectId(null);
       useMobileSidebarRowsStore.getState().reset();
+      useSessionMultiSelectStore.getState().disable();
       return;
     }
     setOpenId((id) => id + 1);
     void refreshGlobalSessionsWhenShown(GLOBAL_SESSIONS_FULL_REFRESH_INTERVAL_MS, liveSessions).then(() => seedGlobalSessionStatusFromHost());
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [listActive]);
+
+  React.useEffect(() => () => {
+    useSessionMultiSelectStore.getState().disable();
+  }, []);
 
   const connectionPhase = useConfigStore((state) => state.connectionPhase);
   const previousConnectionPhaseRef = React.useRef(connectionPhase);
@@ -321,6 +329,14 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-64">
+        <DropdownMenuItem onClick={() => { if (!selectionModeEnabled) useMobileSidebarRowsStore.getState().reset(); toggleSelectionMode(); }} className={MOBILE_MENU_ITEM_CLASS}>
+          <span className="flex items-center gap-2">
+            <Icon name="checkbox-multiple" className="size-4" />
+            {selectionModeEnabled ? t('sessions.sidebar.header.actions.exitSelection') : t('sessions.sidebar.header.actions.selectSessions')}
+          </span>
+          {selectionModeEnabled ? <Icon name="check" className="size-4 text-primary" /> : null}
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
         <DropdownMenuLabel>{t('sessions.sidebar.header.listGrouping.label')}</DropdownMenuLabel>
         {GROUPING_OPTIONS.map(([option, labelKey]) => renderMenuChoice(option, labelKey, grouping === option, () => handleGroupingChange(option)))}
         {grouping === 'project' ? (

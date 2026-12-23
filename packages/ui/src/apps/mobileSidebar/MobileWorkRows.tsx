@@ -28,6 +28,7 @@ import { refTintStyle } from '@/lib/source-control/prVisualState';
 import { cn } from '@/lib/utils';
 import { useGitBranchLabel } from '@/stores/useGitStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
+import { useSessionMultiSelectStore } from '@/stores/useSessionMultiSelectStore';
 import { MobileProjectIcon } from '../MobileProjectIcon';
 import { MobileRunProviderLogos } from '../MobileRunProviderLogos';
 import { MobileSessionRenameForm } from '../MobileSessionRenameForm';
@@ -53,10 +54,12 @@ export const MobileWorktreeRow: React.FC<{
   const { t } = useI18n();
   const actions = useMobileSidebarActions();
   const { revealed, renaming } = useMobileRowSwipe(row.key);
+  const selectionModeEnabled = useSessionMultiSelectStore((state) => state.enabled);
+  const swipeRevealed = selectionModeEnabled ? false : revealed;
   const work = useWorktreeWork({ group: row.group, projectId: row.projectId, collapsed: row.collapsed, onNavigate: actions.close });
   const { worktree, space, spaceName, machineLocation, project, refs, label, secondName, branch, title, inWork, selected, finishing, worktreeRemoving, activityState } = work;
   const guestMarks = useWorkRowGuestMarks({ space: Boolean(space) || Boolean(row.group.machine), projectId: project?.id ?? row.projectId ?? null, projectPath: project?.path ?? null, directory: work.directory, branch });
-  const marks = <MobileGuestMarks marks={guestMarks} onOpenRow={() => work.open()} />;
+  const marks = <MobileGuestMarks marks={selectionModeEnabled ? [] : guestMarks} onOpenRow={() => work.open()} />;
   const projectNamed = useZoneProjectNames();
   const mixedProject = useMixedRowProject(row.projectId, row.mixed && row.detailed);
   const expandable = !row.empty;
@@ -68,6 +71,10 @@ export const MobileWorktreeRow: React.FC<{
     action();
   };
   const select = () => {
+    if (selectionModeEnabled) {
+      if (revealed) setRevealed(false);
+      return;
+    }
     if (revealed) {
       setRevealed(false);
       return;
@@ -252,10 +259,10 @@ export const MobileWorktreeRow: React.FC<{
   );
 
   return (
-    <MobileRowMenu disabled={revealed || renaming || worktreeRemoving} menu={menu}>
+    <MobileRowMenu disabled={revealed || renaming || worktreeRemoving || selectionModeEnabled} menu={menu}>
     <MobileSwipeActionsRow
-      actionsWidth={work.unavailable ? 0 : slots * ROW_ACTION_SLOT_WIDTH}
-      revealed={revealed}
+      actionsWidth={work.unavailable || selectionModeEnabled ? 0 : slots * ROW_ACTION_SLOT_WIDTH}
+      revealed={swipeRevealed}
       onRevealedChange={setRevealed}
       dataActiveSession={selected}
       contentClassName={cn('relative flex w-full items-center bg-background transition-colors', selected && MOBILE_ACTIVE_ROW_CLASS, worktreeRemoving && 'opacity-60')}
@@ -265,7 +272,7 @@ export const MobileWorktreeRow: React.FC<{
             icon={inWork ? 'check' : 'eye'}
             tone={inWork ? 'success' : 'default'}
             label={inWork ? t('sessions.sidebar.session.work.markDone') : t('sessions.sidebar.session.work.track')}
-            revealed={revealed}
+            revealed={swipeRevealed}
             disabled={finishing || worktreeRemoving}
             onClick={after(work.toggleWork)}
           />
@@ -274,7 +281,7 @@ export const MobileWorktreeRow: React.FC<{
           <MobileSwipeAction
             icon="edit"
             label={t('sessions.sidebar.work.menu.rename')}
-            revealed={revealed}
+            revealed={swipeRevealed}
             onClick={() => useMobileSidebarRowsStore.getState().startRename(row.key)}
           />
         ) : null}
@@ -282,7 +289,7 @@ export const MobileWorktreeRow: React.FC<{
           <MobileSwipeAction
             icon="more"
             label={t('spaces.actions.menuAria', { label })}
-            revealed={revealed}
+            revealed={swipeRevealed}
             onClick={after(() => useSpacesStore.getState().openActionsSheet(space.id))}
           />
         ) : null}
@@ -290,7 +297,7 @@ export const MobileWorktreeRow: React.FC<{
           <MobileSwipeAction
             icon={work.pinned ? 'unpin' : 'pushpin'}
             label={work.pinned ? t('sessions.sidebar.work.menu.unpin') : t('sessions.sidebar.work.menu.pin')}
-            revealed={revealed}
+            revealed={swipeRevealed}
             onClick={after(pinWork)}
           />
         ) : null}
@@ -298,7 +305,7 @@ export const MobileWorktreeRow: React.FC<{
           <MobileSwipeAction
             icon="archive"
             label={t('sessions.sidebar.work.menu.archive')}
-            revealed={revealed}
+            revealed={swipeRevealed}
             disabled={finishing}
             onClick={after(() => { void work.finish(true); })}
           />
@@ -308,7 +315,7 @@ export const MobileWorktreeRow: React.FC<{
             icon="delete-bin"
             tone="destructive"
             label={t('sessions.sidebar.group.actions.deleteWorktree')}
-            revealed={revealed}
+            revealed={swipeRevealed}
             onClick={after(() => {
               if (project) actions.requestWorktreeDelete({ id: project.id, path: worktree.projectDirectory }, worktree);
             })}
@@ -331,6 +338,8 @@ export const MobileRunRow: React.FC<{
   const actions = useMobileSidebarActions();
   const { run } = row;
   const { revealed, renaming } = useMobileRowSwipe(row.key);
+  const selectionModeEnabled = useSessionMultiSelectStore((state) => state.enabled);
+  const swipeRevealed = selectionModeEnabled ? false : revealed;
   const work = useRunWork(run, row.laneNodes, actions.close);
   const activityNodes = React.useMemo(() => [...row.laneNodes], [row.laneNodes]);
   const activityState = useCollapsedSessionActivityState({ nodes: activityNodes, blockingSessionIds: row.blockingSessionIds });
@@ -346,6 +355,10 @@ export const MobileRunRow: React.FC<{
     action();
   };
   const select = () => {
+    if (selectionModeEnabled) {
+      if (revealed) setRevealed(false);
+      return;
+    }
     if (revealed) {
       setRevealed(false);
       return;
@@ -420,8 +433,8 @@ export const MobileRunRow: React.FC<{
 
   return (
     <MobileSwipeActionsRow
-      actionsWidth={(work.sessionWorkEnabled ? 4 : 3) * ROW_ACTION_SLOT_WIDTH}
-      revealed={revealed}
+      actionsWidth={selectionModeEnabled ? 0 : (work.sessionWorkEnabled ? 4 : 3) * ROW_ACTION_SLOT_WIDTH}
+      revealed={swipeRevealed}
       onRevealedChange={setRevealed}
       dataActiveSession={work.isActive}
       contentClassName={cn('relative flex w-full items-center bg-background transition-colors', work.isActive && MOBILE_ACTIVE_ROW_CLASS)}
@@ -431,14 +444,14 @@ export const MobileRunRow: React.FC<{
             icon={work.inWork ? 'check' : 'eye'}
             tone={work.inWork ? 'success' : 'default'}
             label={work.inWork ? t('sessions.sidebar.session.work.markDone') : t('sessions.sidebar.session.work.track')}
-            revealed={revealed}
+            revealed={swipeRevealed}
             disabled={work.busy}
             onClick={after(() => { void work.toggleWork(); })}
           />
         ) : null}
-        <MobileSwipeAction icon="git-merge" glyph={<ArrowsMerge className="size-[18px]" aria-hidden="true" />} label={t('sessions.sidebar.run.menu.openOverview')} revealed={revealed} onClick={after(work.openOverview)} />
-        <MobileSwipeAction icon="edit" label={t('multirun.overview.rename.aria')} revealed={revealed} onClick={() => useMobileSidebarRowsStore.getState().startRename(row.key)} />
-        <MobileSwipeAction icon="archive" label={t('multirun.overview.archive.action')} revealed={revealed} disabled={work.busy} onClick={after(() => { void work.archive(); })} />
+        <MobileSwipeAction icon="git-merge" glyph={<ArrowsMerge className="size-[18px]" aria-hidden="true" />} label={t('sessions.sidebar.run.menu.openOverview')} revealed={swipeRevealed} onClick={after(work.openOverview)} />
+        <MobileSwipeAction icon="edit" label={t('multirun.overview.rename.aria')} revealed={swipeRevealed} onClick={() => useMobileSidebarRowsStore.getState().startRename(row.key)} />
+        <MobileSwipeAction icon="archive" label={t('multirun.overview.archive.action')} revealed={swipeRevealed} disabled={work.busy} onClick={after(() => { void work.archive(); })} />
       </>}
     >
       {content}
@@ -454,12 +467,18 @@ export const MobileDraftRow: React.FC<{
   const actions = useMobileSidebarActions();
   const { draft } = row;
   const { revealed } = useMobileRowSwipe(row.key);
+  const selectionModeEnabled = useSessionMultiSelectStore((state) => state.enabled);
+  const swipeRevealed = selectionModeEnabled ? false : revealed;
   const { selected, firstLine, attachmentCount, label, open, discard } = useSessionDraftRow(draft, actions.close);
   const projectNamed = useZoneProjectNames();
   const mixedProject = useMixedRowProject(draft.projectId ?? null, row.detailed && row.mixed);
   const branch = useGitBranchLabel(row.detailed ? draft.directory : null);
   const setRevealed = (next: boolean) => useMobileSidebarRowsStore.getState().setRevealed(row.key, next);
   const select = () => {
+    if (selectionModeEnabled) {
+      if (revealed) setRevealed(false);
+      return;
+    }
     if (revealed) {
       setRevealed(false);
       return;
@@ -478,8 +497,8 @@ export const MobileDraftRow: React.FC<{
 
   return (
     <MobileSwipeActionsRow
-      actionsWidth={ROW_ACTION_SLOT_WIDTH}
-      revealed={revealed}
+      actionsWidth={selectionModeEnabled ? 0 : ROW_ACTION_SLOT_WIDTH}
+      revealed={swipeRevealed}
       onRevealedChange={setRevealed}
       dataActiveSession={selected}
       contentClassName={cn('relative flex w-full items-center bg-background transition-colors', selected && MOBILE_ACTIVE_ROW_CLASS)}
@@ -488,7 +507,7 @@ export const MobileDraftRow: React.FC<{
           icon="close"
           tone="destructive"
           label={t('sessions.sidebar.draft.discard')}
-          revealed={revealed}
+          revealed={swipeRevealed}
           onClick={() => {
             setRevealed(false);
             discard();

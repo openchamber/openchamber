@@ -21,6 +21,7 @@ import { MOBILE_TREE_GEOMETRY } from './mobileSidebarGeometry';
 import { MobileSidebarActionsProvider, type MobileSidebarActions } from './mobileSidebarState';
 import { ThemeSystemContext } from '@/contexts/theme-system-context';
 import { useProjectsStore } from '@/stores/useProjectsStore';
+import { useSessionMultiSelectStore } from '@/stores/useSessionMultiSelectStore';
 
 const session = (id: string, parentID?: string): Session => {
   const base: Session = {
@@ -265,6 +266,47 @@ test('a detailed row draws the badge over its second line, outside the row butto
   await tap(badge);
   expect(opened).toEqual([['ses_subagent', '/project']]);
   expect(isWaitingPageRevealPending('ses_subagent')).toBe(true);
+});
+
+test('in selection mode a tap toggles the session in the shared selection store instead of opening it', async () => {
+  await act(async () => {
+    useSessionMultiSelectStore.getState().disable();
+    useSessionMultiSelectStore.getState().enable();
+  });
+  try {
+    await render(row());
+    const rowButton = host.querySelector<HTMLElement>('button.h-9');
+    await tap(rowButton);
+    expect(useSessionMultiSelectStore.getState().selectedIds.has('ses_parent')).toBe(true);
+    expect(opened).toEqual([]);
+    expect(drawerCloses).toBe(0);
+    expect(rowButton?.getAttribute('aria-pressed')).toBe('true');
+
+    await tap(rowButton);
+    expect(useSessionMultiSelectStore.getState().selectedIds.has('ses_parent')).toBe(false);
+    expect(opened).toEqual([]);
+    expect(drawerCloses).toBe(0);
+  } finally {
+    await act(async () => useSessionMultiSelectStore.getState().disable());
+  }
+});
+
+test('in selection mode a detailed row tap toggles selection without opening the session', async () => {
+  await act(async () => {
+    useSessionMultiSelectStore.getState().disable();
+    useSessionMultiSelectStore.getState().enable();
+  });
+  try {
+    await render({ ...row(), detailed: true });
+    const rowButton = [...host.querySelectorAll<HTMLElement>('button')].find((button) => button.textContent.includes('ses_parent'));
+    await tap(rowButton ?? null);
+    expect(useSessionMultiSelectStore.getState().selectedIds.has('ses_parent')).toBe(true);
+    expect(rowButton?.getAttribute('aria-pressed')).toBe('true');
+    expect(opened).toEqual([]);
+    expect(drawerCloses).toBe(0);
+  } finally {
+    await act(async () => useSessionMultiSelectStore.getState().disable());
+  }
 });
 
 test('a tap on the row away from the badge still opens the parent', async () => {

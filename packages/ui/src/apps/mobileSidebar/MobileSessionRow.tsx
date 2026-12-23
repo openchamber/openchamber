@@ -12,7 +12,7 @@ import { guestSessionActions, type GuestActionEntry } from '@/lib/guests/actions
 import { runGuestSessionAction } from '@/lib/guests/session-action';
 import { useSessionMessageRecordsForExport } from '@/sync/use-sync';
 import { useSessionAiRenameAction } from '@/components/session/useSessionAiRenameAction';
-import { resolveTooltipBranchLabel, selectBlockingBadgeSessions } from '@/components/session/sidebar/sessions/sessionNodeItemUtils';
+import { collectNodeDescendantIds, resolveTooltipBranchLabel, selectBlockingBadgeSessions } from '@/components/session/sidebar/sessions/sessionNodeItemUtils';
 import { useShowsOpenHiddenSession } from '@/components/session/sidebar/sessions/useShowsOpenHiddenSession';
 import { TimelineProjectName } from '@/components/session/sidebar/sessions/SessionTimelineRowBody';
 import { useZoneProjectNames } from '@/components/session/sidebar/sessions/useZoneProjectNames';
@@ -43,6 +43,7 @@ import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { useSessionPinnedStore } from '@/stores/useSessionPinnedStore';
+import { useSessionMultiSelectStore } from '@/stores/useSessionMultiSelectStore';
 import { isChatCoveredByPage, useUIStore } from '@/stores/useUIStore';
 import { useSessionTurnActivity } from '@/sync/global-session-status';
 import { findBlockingRequestTarget, openBlockingRequestTarget } from '@/sync/sync-context';
@@ -99,6 +100,11 @@ export const MobileSessionRow: React.FC<{
   const { revealed, armed, renaming } = useMobileRowSwipe(row.key);
   const title = session.title?.trim() || t('mobile.sessions.untitled');
   const aiRename = useSessionAiRenameAction(session.id, session.directory, revealed || renaming);
+  const selectionModeEnabled = useSessionMultiSelectStore((state) => state.enabled);
+  const isRowSelected = useSessionMultiSelectStore(
+    React.useCallback((state) => state.selectedIds.has(session.id), [session.id]),
+  );
+  const toggleSelected = useSessionMultiSelectStore((state) => state.toggleSelected);
   const isCurrent = useSessionUIStore((state) => state.currentSessionId === session.id);
   const chatCovered = useUIStore(isChatCoveredByPage);
   const active = isCurrent && !chatCovered;
@@ -175,13 +181,20 @@ export const MobileSessionRow: React.FC<{
     inProjectTree: row.renderContext === 'project' && !row.archived,
     metaBranch: place ? null : row.secondaryMeta?.branchLabel ?? null,
   });
-  const marks = <MobileGuestMarks marks={guestMarks} onOpenRow={() => selectMobileSession(session, row.projectId, actions.close)} />;
+  const toggleSessionSelection = () => toggleSelected(session.id, row.selectionScopeKey, collectNodeDescendantIds(node), row.key);
+  const marks = <MobileGuestMarks marks={selectionModeEnabled ? [] : guestMarks} onOpenRow={() => selectMobileSession(session, row.projectId, actions.close)} />;
   const toggle = hasChildren
     ? () => toggleParent(sessionExpansionKey(row.renderContext, row.archived, session.id))
     : undefined;
 
+  const swipeRevealed = selectionModeEnabled ? false : revealed;
   const setRevealed = (next: boolean) => useMobileSidebarRowsStore.getState().setRevealed(row.key, next);
   const select = () => {
+    if (selectionModeEnabled) {
+      if (revealed) setRevealed(false);
+      toggleSessionSelection();
+      return;
+    }
     if (revealed) {
       setRevealed(false);
       return;
@@ -211,7 +224,7 @@ export const MobileSessionRow: React.FC<{
     const target = findBlockingRequestTarget(selectBlockingBadgeSessions(node, expanded, badgeDirectory, showSubagentSessions), kind);
     if (target) openBlockingRequestTarget(target, (sessionId, targetDirectory) => openMobileSession(sessionId, targetDirectory, row.projectId, actions.close));
   };
-  const pendingBadgeButtons = waitingOnUser && !renaming
+  const pendingBadgeButtons = waitingOnUser && !renaming && !selectionModeEnabled
     ? <MobileSessionPendingBadgeButtons {...pendingRequests} onOpen={openPendingRequest} />
     : null;
   const liveOutcome = useGlobalSessionsStore(React.useCallback(
@@ -238,7 +251,7 @@ export const MobileSessionRow: React.FC<{
     ? <Icon name="check" className="size-3.5 shrink-0 text-muted-foreground" aria-label={t('sessions.sidebar.session.work.doneSuggested')} />
     : null;
   const titleText = (
-    <span dir="auto" className={cn('block min-w-0 flex-1 truncate oc-ui-start-align typography-ui-label', mobileSessionTitleClass({ active: highlighted, repeat: row.repeat, unread: showUnread, running: isStreaming, pending: pendingRequests }))}>
+    <span dir="auto" className={cn('block min-w-0 flex-1 truncate oc-ui-start-align typography-ui-label', mobileSessionTitleClass({ active: highlighted || (selectionModeEnabled && isRowSelected), repeat: row.repeat, unread: showUnread, running: isStreaming, pending: pendingRequests }))}>
       {title}
     </span>
   );
@@ -267,6 +280,7 @@ export const MobileSessionRow: React.FC<{
       <MobileTwoLineLayout
         indent={geometry.detailedLeft(depth)}
         onSelect={renaming ? undefined : select}
+        ariaPressed={selectionModeEnabled ? isRowSelected : undefined}
         chevron={toggle ? <MobileRowChevron expanded={expanded} label={title} kind="session" onToggle={toggle} /> : null}
         firstLine={renaming
           ? renameForm(0, 'h-[1lh] pe-0 typography-ui-label [&_button]:size-6 [&_button>svg]:size-3.5')
@@ -320,6 +334,7 @@ export const MobileSessionRow: React.FC<{
           type="button"
           className={cn('flex h-9 min-w-0 flex-1 items-center gap-2.5 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring', pendingBadgeButtons ? 'pe-2.5' : 'pe-3.5')}
           style={{ paddingInlineStart: geometry.textLeft(depth), touchAction: 'manipulation' }}
+          aria-pressed={selectionModeEnabled ? isRowSelected : undefined}
           onClick={select}
         >
           {toggle ? leadingMarks : marksAfterSlot}
@@ -401,20 +416,20 @@ export const MobileSessionRow: React.FC<{
   );
 
   return (
-    <MobileRowMenu disabled={renaming || revealed} menu={menu}>
+    <MobileRowMenu disabled={renaming || revealed || selectionModeEnabled} menu={menu}>
     <MobileSwipeActionsRow
-      actionsWidth={unavailable ? 0 : ROW_ACTIONS_WIDTH + (work ? ROW_ACTION_SLOT_WIDTH : 0) + (pin ? ROW_ACTION_SLOT_WIDTH : 0)}
-      revealed={revealed}
+      actionsWidth={unavailable || selectionModeEnabled ? 0 : ROW_ACTIONS_WIDTH + (work ? ROW_ACTION_SLOT_WIDTH : 0) + (pin ? ROW_ACTION_SLOT_WIDTH : 0)}
+      revealed={swipeRevealed}
       onRevealedChange={setRevealed}
       dataActiveSession={highlighted}
       sessionId={session.id}
       sessionActivity={waitingOnUser ? 'waiting' : isStreaming ? 'busy' : isFailed ? 'failed' : 'idle'}
-      contentClassName={cn('relative flex w-full items-center bg-background transition-colors', highlighted && !row.repeat && MOBILE_ACTIVE_ROW_CLASS)}
+      contentClassName={cn('relative flex w-full items-center bg-background transition-colors', ((highlighted && !row.repeat) || (selectionModeEnabled && isRowSelected)) && MOBILE_ACTIVE_ROW_CLASS, selectionModeEnabled && isRowSelected && 'ring-1 ring-inset ring-border')}
       actions={(
         <MobileSessionRowActions
           sessionId={session.id}
           title={title}
-          revealed={revealed}
+          revealed={swipeRevealed}
           confirmingDelete={armed}
           onArchive={() => { setRevealed(false); void runMobileSubtreeAction('archive', session, t); }}
           onRequestDelete={() => useMobileSidebarRowsStore.getState().arm(row.key)}
