@@ -3,8 +3,8 @@ import { OpenCode } from "@opencode/client";
 
 import { HeaderSessionActionsMenuItems } from "@/components/layout/HeaderSessionActionsMenuItems";
 import { dropdownSessionMenuSlots } from "@/components/session/sidebar/sessions/sessionMenuSlots";
-import { Toaster } from "@/components/ui";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useSessionDisplayStore } from "@/stores/useSessionDisplayStore";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
@@ -17,7 +17,7 @@ import { LogoProviders } from "./openchamber-logo";
 import { PortalsInFixture } from "./portals";
 import { Tagger } from "./tag";
 
-const sdk = OpenCode.make({ baseUrl: "http://session-menu.test", fetch: async () => new Response(null, { status: 503 }) });
+const sdk = OpenCode.make({ baseUrl: "http://session-menu.test", fetch: () => new Promise<Response>(() => undefined) });
 const noop = () => undefined;
 const names = { Export: "export-markdown", Archive: "archive", Restore: "restore", Delete: "delete", Rename: "rename", "Mark done": "work", Track: "work" };
 

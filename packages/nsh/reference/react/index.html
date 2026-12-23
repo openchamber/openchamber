@@ -6,7 +6,8 @@
     <style>
       html, body { margin: 0; background: var(--background); }
       /* Computed colors must be the end state of a forced :hover or :active. */
-      *, *::before, *::after { transition: none !important; animation: none !important; }
+      /* The id is never there. It outranks the app's own !important on .animate-spin, or a spinner is read mid-turn. */
+      :is(#_, *), :is(#_, *)::before, :is(#_, *)::after { transition: none !important; animation: none !important; }
       #fixture { display: inline-block; background: var(--background); color: var(--foreground); }
     </style>
   </head>

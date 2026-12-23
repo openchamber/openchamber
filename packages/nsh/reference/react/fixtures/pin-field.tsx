@@ -1,7 +1,8 @@
 import { useState } from "react";
 
 import { PinField } from "@/components/chat/sharePages/received/PinField";
-import { formatMessage, LOCALES } from "@/lib/i18n";
+import { formatMessage } from "@/lib/i18n";
+import { LOCALES } from "@/lib/i18n/runtime";
 import { dict } from "@/lib/i18n/messages/ar";
 import { I18nContext } from "@/lib/i18n/react-context";
 import { LOCALE_LABEL_KEYS } from "@/lib/i18n/runtime";

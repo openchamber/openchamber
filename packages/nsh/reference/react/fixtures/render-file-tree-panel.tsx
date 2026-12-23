@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 
+import "@/lib/persistence";
 import { renderFileTreePanel } from "@/components/views/files/view/renderFileTreePanel";
 import { setFilesViewShowGitignored } from "@/lib/filesViewShowGitignored";
 import { I18nProvider, useI18n } from "@/lib/i18n";

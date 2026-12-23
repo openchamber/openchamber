@@ -104,6 +104,17 @@ It serves the fixtures of your copy with Vite on BB and reads each in light and 
 
 A unit is found in `fixtures/index.ts` or in the React section of its `units/UNIT/registration.md`. A fixture that no longer renders is reported with the page's own error, for example a provider React now needs, and then nothing is stored. A fixture that draws but throws, logs an error or misses a file is refused too. Requests to a server do not count, since fixtures have none. If the error is part of what the fixture shows, `--allow-page-errors` stores the reading and still prints the error.
 
+To check many units, for example after React changed, use the sweep. It compares and stores nothing:
+
+```sh
+loop inspect 'python3 -B tools/nsh-lab/loop/sweep.py'            # all 939 archived units; name units to read only those, --again forgets their earlier results
+loop inspect 'python3 -B tools/nsh-lab/loop/sweep.py --report'   # what differs and what does not render
+```
+
+It does not stand in the queue for memory. Instead it gives way: it starts reading only while everything on BB holds under 18 GiB without file cache, stops at 24, and runs one reader instead of two beside a full record. After 80 minutes it exits with 75; the same command goes on from there. Your copy's worker is busy meanwhile. `loop update` and `loop close` take the results away. Units kept in Git as files are not in the sweep.
+
+The page holds still what would differ from one reading to the next: animations are off, spinners stand upright, and `Math.random` starts from one seed. The page's own address is stored with port 5173, whatever port the reader got. The rest is up to the fixture. One with waiting dots or a running duration wraps them in `<PauseClock paused>`, and one that shows the time left fixes `Date.now`, as `tunnel-settings` does. `git-view` empties the lines it shows on holidays. `render-file-tree-panel` must import `@/lib/persistence` first, as the app does, because that module and the panel's setting import each other. References read before 23 December 2026 can hold a spinner mid-turn, and their next reading then shows a `DIFF` in its box.
+
 Text widths depend on fonts. Most units were read before BB got the medium and semibold Noto faces. `recapture` hides those faces ([basic-fonts.conf](basic-fonts.conf)) unless the stored reading used them, so old and new widths compare. A new unit is read with all faces. If a fixture has a new or reworded text in a weight its old fonts lack, `recapture` refuses it. `--all-fonts` reads every unit named in that run with all faces, so give it only the units that need it. Chrome's glyph count of a shortened line varies between runs. A reading that differs only there, by at most two glyphs, keeps the stored bytes.
 
 ## Motion and hover

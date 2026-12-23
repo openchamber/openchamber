@@ -28,6 +28,8 @@ The printed `Report:` directory on BB contains `results.json.gz` with dependenci
 
 React captures are versioned in `packages/nsh/tools/test-layouts/react.jsonl.xz`. The runner unpacks them on first use, when the archive digest changes or a `.layout.json` path changes. It restores missing files and refuses to overwrite conflicting data. An old copy can still hold stale layouts. Preserve any local work, retry in a fresh landing copy and investigate conflicting captures before recording a baseline.
 
+`test_sweep.py` checks the sweep that reads many of them again, and `node --test tools/nsh-lab/loop/tests/test_registrations.mjs` that every registration leads to a fixture that exists.
+
 Compare reference boxes with `expectReactBox` from `tests/helpers/react-box.ts`. Chromium's `getBoundingClientRect()` returns fractional CSS pixels. NSH's layout engine rounds the absolute top and bottom before subtracting, so a height difference strictly below 1 px is within rounding error. A difference of 1 px fails. Widths and positions compare exactly. `expectReferenceBoxes` compares effective opacity at the native float32 precision. A box React reports as 0 px high may have no frame in NSH; any other missing frame fails. React's colors are read off a canvas, which keeps them premultiplied in 8 bits, so `fill`, `background`, `backgroundColor` and `hover` compare in that form: a translucent `#2625210a` equals `#1a1a1a0a`, while alpha and opaque colors match exactly. Letter case and a written-out `ff` alpha don't matter. Other keys, such as `active` and `dot`, compare as text. `visual_backlog.py` follows the same rules.
 
 ## Backlogs

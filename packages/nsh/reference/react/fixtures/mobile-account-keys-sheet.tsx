@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
 import { MobileAccountKeysSheet } from "@/apps/MobileAccountKeysSheet";
+import { PauseClock } from "@/components/ui/pause-clock";
 import { useAccountKeysPromptStore } from "@/lib/account/accountKeysPrompt";
 import { I18nProvider, useI18nStore } from "@/lib/i18n";
 import { dict as arabic } from "@/lib/i18n/messages/ar";
@@ -75,7 +76,7 @@ export function MobileAccountKeysSheetFixture() {
     <I18nProvider>
       <div data-testid={state.id} dir={state.direction} style={{ width: "100vw", maxWidth: state.width, height: "100vh" }}>
         <div id="mobile-overlay-root" ref={root} />
-        {activeState === state ? <MobileAccountKeysSheet /> : null}
+        <PauseClock paused>{activeState === state ? <MobileAccountKeysSheet /> : null}</PauseClock>
       </div>
     </I18nProvider>
   );

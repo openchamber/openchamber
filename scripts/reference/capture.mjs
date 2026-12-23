@@ -7,7 +7,7 @@
 import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { LOCALE, TIMEZONE, clockScript, fixedNow, settlePage, steadyCssScript, trackDataRequests } from "../lib/steady-page.mjs"
+import { LOCALE, TIMEZONE, clockScript, fixedNow, seededRandomScript, settlePage, steadyCssScript, trackDataRequests } from "../lib/steady-page.mjs"
 import { DEFAULT_MODEL } from "../verify/stand.mjs"
 import { runStep } from "../verify/steps.mjs"
 import { readPage, watchScripts } from "./collect.mjs"
@@ -141,6 +141,7 @@ export const captureUnit = async ({ key, revision, revisionNow, browser, fixture
     const requests = trackDataRequests(page.client)
     const scriptUrls = await watchScripts(page.client)
     await page.client.send("Page.addScriptToEvaluateOnNewDocument", { source: steadyCssScript() })
+    await page.client.send("Page.addScriptToEvaluateOnNewDocument", { source: seededRandomScript() })
     await page.client.send("Emulation.setDeviceMetricsOverride", { width: key.width, height: key.height, deviceScaleFactor: DPR, mobile: false })
     await page.client.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: key.theme }, { name: "prefers-reduced-motion", value: "reduce" }] })
     await hideScrollbars(page)

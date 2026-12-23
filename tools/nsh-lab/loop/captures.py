@@ -95,9 +95,13 @@ def faces(node):
     return [font["postScriptName"] for font in node.get("fonts") or []]
 
 
+# Read with every weight, but none of their texts in such a weight says which font drew it.
+UNSAID = {"provider-connect-picker", "use-file-toolbar"}
+
+
 def all_fonts(sample):
     """Whether a stored layout was read after the worker got every weight of Noto. Widths depend on it."""
-    return any(face.startswith("Noto") and "-" in face and face.split("-")[1] not in BASIC_FACES for node in sample["nodes"] for face in faces(node))
+    return sample.get("unit") in UNSAID or any(face.startswith("Noto") and "-" in face and face.split("-")[1] not in BASIC_FACES for node in sample["nodes"] for face in faces(node))
 
 
 def weight(node):

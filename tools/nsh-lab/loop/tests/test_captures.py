@@ -101,6 +101,7 @@ class CapturesTests(unittest.TestCase):
     def test_fonts_follow_the_stored_reading(self):
         self.assertFalse(captures.all_fonts(sample("a", "dark", face="NotoSans-Bold")))
         self.assertTrue(captures.all_fonts(sample("a", "dark", face="NotoSans-SemiBold")))
+        self.assertTrue(captures.all_fonts(sample("use-file-toolbar", "dark", face="NotoSans-Regular")))
 
     def test_forget_removes_only_what_the_archive_unpacked(self):
         unpacked, own = captures.layout("menu", "dark"), captures.layout("dialog", "dark")

@@ -28,12 +28,8 @@ export const STEADY_CSS = "*, *::before, *::after { caret-color: transparent !im
 /** Adds `STEADY_CSS` to every document the page loads; for `Page.addScriptToEvaluateOnNewDocument`. */
 export const steadyCssScript = () => `addEventListener("DOMContentLoaded", () => { const style = document.createElement("style"); style.textContent = ${JSON.stringify(STEADY_CSS)}; document.head.append(style) })`
 
-/**
- * Runs before the app: the page clock starts at `now` and moves on in real
- * time, and Math.random is a seeded generator, so choices the app makes at
- * random (the draft screen's greeting) come out the same on every run.
- */
-export const clockScript = (now) => `(() => {
+/** `Math.random` as a seeded generator, so choices the app makes at random come out the same on every run. */
+export const seededRandomScript = () => `(() => {
   let seed = 0x5eed
   Math.random = () => {
     seed = (seed + 0x6d2b79f5) | 0
@@ -41,6 +37,15 @@ export const clockScript = (now) => `(() => {
     value = (value + Math.imul(value ^ (value >>> 7), 61 | value)) ^ value
     return ((value ^ (value >>> 14)) >>> 0) / 4294967296
   }
+})()`
+
+/**
+ * Runs before the app: the page clock starts at `now` and moves on in real
+ * time, and Math.random is a seeded generator, so choices the app makes at
+ * random (the draft screen's greeting) come out the same on every run.
+ */
+export const clockScript = (now) => `${seededRandomScript()}
+;(() => {
   const RealDate = Date
   const offset = ${now} - RealDate.now()
   class FixedDate extends RealDate {

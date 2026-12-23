@@ -9,6 +9,8 @@ import { fixtureTunnelHost, tunnelFixtureGate, tunnelFixtureId, tunnelSettingsSt
 
 const route = "/api/openchamber/tunnel/";
 
+const now = Date.UTC(2026, 11, 23, 12);
+Date.now = () => now;
 
 function Frames() {
   const { t } = useI18n();

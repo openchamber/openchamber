@@ -2,10 +2,11 @@
 //   node recapture.mjs OUT [--allow-page-errors] UNIT...
 // The page and its reader are the reference stand's (scripts/reference). Vite serves the fixtures from source,
 // so nothing is built and only the units asked for are compiled.
-import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs"
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, join, resolve } from "node:path"
 import process from "node:process"
+import { registry } from "./registrations.mjs"
 
 const [out, ...rest] = process.argv.slice(2)
 const allowed = rest.includes("--allow-page-errors"), units = rest.filter((unit) => unit !== "--allow-page-errors")
@@ -16,30 +17,13 @@ const { captureUnit } = await import(join(REPO, "scripts/reference/capture.mjs")
 const { buildKey } = await import(join(REPO, "scripts/reference/key.mjs"))
 
 const NSH = join(REPO, "packages/nsh"), FIXTURES = join(NSH, "reference/react/fixtures")
-const INDEX = join(FIXTURES, "index.ts"), indexed = readFileSync(INDEX, "utf8")
+const INDEX = join(FIXTURES, "index.ts")
 
 // No server stands behind the fixtures, so a store that asks for one gets the page itself. Every such unit says this.
 const NO_SERVER = "the runtime returned a web page instead of an API response"
 const SERVER = /^\/(api|auth|health)(\/|$)|^\/favicon\.ico$/
 
-const IMPORT = /^import [\s\S]*?from "[^"]+";?/gm
-
-/** The code that registers one unit's fixture. Most units have it only in their registration.md, and a state of
- * a unit in the one of its parent. An index of just this unit loads fast and no other fixture can break it. */
-const registry = (unit) => {
-  const listed = new RegExp(`^\\s*\\["${unit}", (\\w+)\\],`, "m").exec(indexed)
-  if (listed) return module(indexed.match(IMPORT).filter((line) => new RegExp(`\\b${listed[1]}\\b`).test(line)), listed[0])
-  let name = unit
-  while (name && !existsSync(join(NSH, "units", name, "registration.md"))) name = name.slice(0, Math.max(0, name.lastIndexOf("-")))
-  if (!name) throw new Error(`${unit} is neither in reference/react/fixtures/index.ts nor in a registration.md under units/`)
-  const sections = readFileSync(join(NSH, "units", name, "registration.md"), "utf8").split(/^#+ /m).filter((section) => section.split("\n")[0].includes("reference/react/fixtures/index.ts"))
-  const code = sections.flatMap((section) => [...section.matchAll(/^```\w*\n([\s\S]*?)^```/gm)].map((block) => block[1])).join("\n")
-  const imports = code.match(IMPORT)
-  if (!imports) throw new Error(`units/${name}/registration.md does not say how to register its React fixture`)
-  return module(imports, imports.reduce((rest, line) => rest.replace(line, ""), code))
-}
-const module = (imports, entries) => `import type { ComponentType } from "react";\n${imports.join("\n")}\nexport const fixtures = new Map<string, ComponentType>([${entries}]);`
-const registries = new Map(units.map((unit) => [unit, registry(unit)]))
+const registries = new Map(units.map((unit) => [unit, registry(NSH, unit)]))
 const PART = /__loop_([a-z0-9-]+)\.ts$/
 const registrations = {
   name: "loop-registrations",
@@ -92,6 +76,10 @@ const read = async (unit, theme) => {
   }
 }
 
+/** Some fixtures show the page's own address. A reader beside another one gets the next port, so all of them say the first.
+ * The digits are equally wide. */
+const usualPort = (layout) => layout.replace(new RegExp(`(127\\.0\\.0\\.1|localhost):${new URL(server.resolvedUrls.local[0]).port}(?!\\d)`, "g"), "$1:5173")
+
 /** What the page itself says when a fixture shows nothing. */
 const complaints = async (unit) => {
   const page = await browser.newPage()
@@ -126,7 +114,7 @@ try {
         // A fixture can draw and still have thrown in an effect, which leaves half of what it should show.
         if (errors && !allowed) throw new Error(`${theme} drew ${meta.unitNodes} elements, but the page reported errors. --allow-page-errors stores it all the same.${errors}`)
         if (errors) console.log(`errors on the page of ${unit} ${theme}, allowed:${errors}`)
-        copyFileSync(join(dir, "unit-layout.json"), join(out, `${unit}.${theme}.json`))
+        writeFileSync(join(out, `${unit}.${theme}.json`), usualPort(readFileSync(join(dir, "unit-layout.json"), "utf8")))
         copyFileSync(join(dir, "shot.png"), join(out, `${unit}.${theme}.png`))
         console.log(`read  ${unit} ${theme}: ${meta.unitNodes} elements in ${(meta.timings.total / 1000).toFixed(1)}s${meta.settled ? "" : ", still loading or moving after 15 s"}`)
       }

@@ -5,6 +5,7 @@ import { ChatColumnSessionContext } from "@/components/chat/chatColumnSession";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { GitView } from "@/components/views/GitView";
 import { RuntimeAPIContext } from "@/contexts/runtimeAPIContext";
+import { copy as easterEggs } from "@/lib/easter-eggs/copy/en";
 import { I18nProvider, useI18n } from "@/lib/i18n";
 import { clearWorktreeBootstrapState, markWorktreeBootstrapPending } from "@/lib/worktrees/worktreeBootstrap";
 import { useGitStore } from "@/stores/useGitStore";
@@ -16,6 +17,7 @@ import { Tagger } from "./tag";
 
 const sdk = OpenCode.make({ baseUrl: "http://git-view.test", fetch: () => new Promise<Response>(() => {}) });
 const api = createWebAPIs();
+Object.assign(easterEggs.gitClean, { halloween: [], newYearsEve: [], newYearsDay: [] });
 
 function GitViewFrames() {
   const { t } = useI18n();
