@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { EventEmitter, once } from 'node:events';
 import express from 'express';
-import { EventEmitter } from 'node:events';
 import realFs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,9 +23,21 @@ vi.mock('../package-manager.js', () => ({
 }));
 
 const childProcess = await import('child_process');
-const { spawnSync: runShell } = await vi.importActual('child_process');
+const { spawn, spawnSync: runShell } = await vi.importActual('child_process');
 const packageManager = await import('../package-manager.js');
 const { registerOpenChamberRoutes } = await import('./openchamber-routes.js');
+const { readUpdateShells } = await import('./shells.js');
+
+function systemdJob() {
+  const job = Object.assign(new EventEmitter(), { stderr: new EventEmitter() });
+  childProcess.spawn.mockImplementationOnce(() => {
+    queueMicrotask(() => job.stderr.emit('data', 'Running as unit: job.service\n'));
+    return job;
+  });
+  return job;
+}
+
+let installRoot;
 
 // The pid `supervisorctl pid` or `systemctl show` prints, or null when it fails.
 const answerManagerPid = (stdout) => {
@@ -91,6 +103,8 @@ const createApp = ({
       close: vi.fn(),
     },
     openchamberDataDir,
+    openchamberVersion: '1.17.0',
+    readUpdateShells: vi.fn(async () => 'idle'),
     gracefulShutdown: vi.fn(async () => {}),
     cliEntry: '/opt/openchamber/bin/cli.js',
     modelsDevApiUrl: 'https://models.example.test',
@@ -126,8 +140,11 @@ beforeEach(() => {
     available: true,
     version: '1.17.1',
   });
+  installRoot = realFs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-install-'));
+  realFs.mkdirSync(path.join(installRoot, 'web'));
   packageManager.detectPackageManagerDetails.mockReturnValue({
     packageManager: 'npm',
+    packagePath: path.join(installRoot, 'web'),
   });
   packageManager.getUpdateCommand.mockReturnValue('npm install -g @openchamber/web@latest');
   packageManager.getNpmUpdatePermissionError.mockReturnValue(null);
@@ -137,10 +154,71 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  realFs.rmSync(installRoot, { recursive: true, force: true });
   vi.clearAllTimers();
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.clearAllMocks();
+});
+
+describe('managed shells during a web update', () => {
+  it.skipIf(process.platform !== 'linux')('protects daemon commands that outlive their loaded location', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      return Response.json(url.pathname === '/api/info' ? { pid: process.pid } : []);
+    });
+    const source = {
+      state: { openCodeProcess: { pid: process.pid }, isOpenCodeReady: true },
+      buildOpenCodeUrl: () => 'http://opencode.test/', getOpenCodeAuthHeaders: () => ({}),
+    };
+    const daemon = spawn(process.execPath, ['-e', `
+      process.title = 'opencode-pty';
+      const command = require('node:child_process').spawn('cat', { stdio: ['pipe', 'ignore', 'ignore'] });
+      process.stdin.pipe(command.stdin);
+      command.once('spawn', () => process.stdout.write('ready'));
+    `]);
+    const closed = once(daemon, 'close');
+    try {
+      await once(daemon.stdout, 'data');
+      expect(await readUpdateShells(source)).toBe('busy');
+      source.state.openCodeProcess = { pid: process.ppid };
+      expect(await readUpdateShells(source)).toBe('busy');
+      source.state.openCodeProcess = { pid: daemon.pid };
+      expect(await readUpdateShells(source)).toBe('unknown');
+      source.state.openCodeProcess = { pid: process.pid };
+    } finally {
+      daemon.stdin.end();
+      await closed;
+    }
+    expect(await readUpdateShells(source)).toBe('idle');
+  });
+
+  it('finds a shell in a second loaded location without an active session or job', async () => {
+    const state = { openCodeProcess: { pid: process.pid }, isOpenCodeReady: true };
+    const source = { state, buildOpenCodeUrl: () => 'http://opencode.test/', getOpenCodeAuthHeaders: () => ({}) };
+    const locations = [{ directory: '/empty' }, { directory: '/also open' }];
+    const seen = [];
+    let second = Response.json({ data: [{ status: 'running' }] });
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      if (url.pathname === '/api/debug/location') return Response.json(locations);
+      if (url.pathname === '/api/info') return Response.json({ pid: process.pid });
+      if (url.pathname !== '/api/shell') return new Response(null, { status: 404 });
+      const directory = url.searchParams.get('location[directory]');
+      seen.push(directory);
+      return directory === '/also open' ? second : Response.json({ data: [] });
+    });
+    expect(await readUpdateShells(source)).toBe('busy');
+    expect(seen).toEqual(['/empty', '/also open']);
+    second = new Response(null, { status: 503 });
+    expect(await readUpdateShells(source)).toBe('unknown');
+    second = Response.json({ data: [] });
+    expect(await readUpdateShells(source)).toBe('idle');
+    fetch.mockClear();
+    state.isExternalOpenCode = true;
+    expect(await readUpdateShells(source)).toBe('idle');
+    expect(fetch).not.toHaveBeenCalled();
+  });
 });
 
 describe('OpenChamber update requested by a paired hub', () => {
@@ -478,9 +556,39 @@ describe('OpenChamber foreground update route', () => {
     expect(childProcess.spawnSync).not.toHaveBeenCalled();
   });
 
+  for (const state of ['busy', 'unknown']) {
+    it(`refuses to install when the managed shell state is ${state}`, async () => {
+      const { app, dependencies } = createApp({ environment: { INVOCATION_ID: 'unit', MANAGERPID: '1' } });
+      dependencies.readUpdateShells.mockResolvedValue(state);
+      const result = await request(app).post('/api/openchamber/update-install').expect(409);
+      expect(result.body.code).toBe(state === 'busy' ? 'UPDATE_SHELL_BUSY' : 'UPDATE_SHELL_UNKNOWN');
+      expect(dependencies.fs.rmSync).not.toHaveBeenCalled();
+      expect(childProcess.spawn).not.toHaveBeenCalled();
+    });
+  }
+
+  it('reports the running version through a held restart and retries against it', async () => {
+    const job = systemdJob();
+    const { app, dependencies } = createApp({ environment: { INVOCATION_ID: 'unit', MANAGERPID: '1' } });
+    const status = '/api/openchamber/update-check?appType=web&updateStatus=true';
+    await request(app).post('/api/openchamber/update-install').expect(200);
+    await request(app).get(status).expect(200, { available: true, currentVersion: '1.17.0' });
+    await request(app).post('/api/openchamber/update-install').expect(409, { error: 'An update is already running.' });
+    dependencies.readUpdateShells.mockResolvedValue('busy');
+    realFs.mkdirSync(path.join(installRoot, '.web.openchamber-next-1.17.1'));
+    job.emit('close', 0);
+    const held = await vi.waitFor(() => request(app).get(status).expect(503));
+    expect(held.body.code).toBe('UPDATE_RESTART_FAILED');
+    dependencies.readUpdateShells.mockResolvedValue('idle');
+    systemdJob();
+    await request(app).post('/api/openchamber/update-install').expect(200);
+    expect(packageManager.checkForUpdates).toHaveBeenLastCalledWith({ currentVersion: '1.17.0' });
+    await request(app).get(status).expect(200, { available: true, currentVersion: '1.17.0' });
+  });
+
   it('queues the install in a transient systemd unit and returns its job identifier', async () => {
+    systemdJob();
     vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
-    childProcess.spawnSync.mockReturnValue({ status: 0, stdout: '', stderr: '' });
     const { app } = createApp({
       environment: {
         INVOCATION_ID: 'systemd-invocation',
@@ -503,23 +611,18 @@ describe('OpenChamber foreground update route', () => {
         logPath: 'journalctl --user-unit openchamber-update-1700000000000.service',
       });
 
-    expect(childProcess.spawnSync).toHaveBeenCalledWith('systemd-run', [
+    expect(childProcess.spawn).toHaveBeenCalledWith('systemd-run', [
       '--user',
       '--unit=openchamber-update-1700000000000',
       '--collect',
       '--service-type=exec',
       '--setenv=PATH=/home/syu/.npm-global/bin:/usr/bin:/bin',
-      '/bin/sh',
-      '-c',
-      "set -eu\nnpm install -g @openchamber/web@latest || { : > '/tmp/openchamber/update-install.failed'; exit 1; }\nsystemctl --user restart 'openchamber@wsl.service'",
-    ], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 5000,
-    });
+      '--wait', '/bin/sh', '-c', expect.stringContaining('npm install -g @openchamber/web@latest'),
+    ], expect.any(Object));
   });
 
   it('queues the install with the system manager for a root system unit, which has no MANAGERPID, into the unit\'s install target', async () => {
+    systemdJob();
     vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
     childProcess.spawnSync.mockReturnValue({ status: 0, stdout: '', stderr: '' });
     const { app } = createApp({
@@ -535,16 +638,14 @@ describe('OpenChamber foreground update route', () => {
     const response = await request(app).post('/api/openchamber/update-install').expect(200);
 
     expect(response.body.logPath).toBe('journalctl -u openchamber-update-1700000000000.service');
-    expect(childProcess.spawnSync).toHaveBeenCalledWith('systemd-run', [
+    expect(childProcess.spawn).toHaveBeenCalledWith('systemd-run', [
       '--unit=openchamber-update-1700000000000',
       '--collect',
       '--service-type=exec',
       '--setenv=PATH=/usr/bin:/bin',
       '--setenv=HOME=/root',
       '--setenv=NPM_CONFIG_PREFIX=/opt/openchamber',
-      '/bin/sh',
-      '-c',
-      "set -eu\nnpm install -g @openchamber/web@latest || { : > '/tmp/openchamber/update-install.failed'; exit 1; }\nsystemctl restart 'openchamber.service'",
+      '--wait', '/bin/sh', '-c', expect.stringContaining('npm install -g @openchamber/web@latest'),
     ], expect.any(Object));
   });
 
@@ -814,9 +915,14 @@ describe('OpenChamber foreground update route', () => {
     });
   });
 
+  it.each([[{}, 'openchamber.service'], [{ SUPERVISOR_ENABLED: '1' }, null]])('names the unit that owns the server to the CLI with %o', async (supervisor, unit) => {
+    const { app } = createApp({ environment: { INVOCATION_ID: 'systemd-invocation', ...supervisor } });
+    await request(app).get('/api/openchamber/update-shells').expect(200, { pid: 4242, unit, state: 'idle' });
+  });
+
   it('updates a systemd server in a container once systemd names this process as the unit', async () => {
     answerManagerPid('4242\n');
-    childProcess.spawnSync.mockReturnValue({ status: 0, stdout: '', stderr: '' });
+    systemdJob();
     const { app } = createApp({
       dockerenvExists: true,
       uid: 0,
@@ -949,19 +1055,26 @@ describe('OpenChamber update that fails to install', () => {
   });
 
   it('marks the failure from the systemd job, whose server keeps running', async () => {
-    childProcess.spawnSync.mockReturnValue({ status: 0, stdout: '', stderr: '' });
+    const job = systemdJob();
+    answerManagerPid('inactive\n');
     packageManager.getUpdateCommand.mockReturnValue('false');
-    const { app } = createApp({
+    const { app, dependencies } = createApp({
       openchamberDataDir: dataDir,
       environment: { INVOCATION_ID: 'systemd-invocation', MANAGERPID: '1234' },
     });
+    dependencies.fs.writeFileSync.mockImplementation((...args) => realFs.writeFileSync(...args));
+    dependencies.fs.existsSync.mockImplementation((target) => target !== '/.dockerenv' && realFs.existsSync(target));
 
     await request(app).post('/api/openchamber/update-install').expect(200);
-    const args = childProcess.spawnSync.mock.calls[0][1];
+    const args = childProcess.spawn.mock.calls[0][1];
     const result = runShell(args.at(-3), args.slice(-2), { encoding: 'utf8' });
-
     expect(result.status).not.toBe(0);
-    expect(realFs.existsSync(failureMark())).toBe(true);
+    job.emit('close', result.status);
+
+    await vi.waitFor(() => expect(realFs.existsSync(failureMark())).toBe(true));
+    const status = await request(app).get('/api/openchamber/update-check?appType=web&reportUsage=false&updateStatus=true').expect(503);
+    expect(status.body).toMatchObject({ code: 'UPDATE_INSTALL_FAILED', currentVersion: '1.17.0' });
+    expect(dependencies.gracefulShutdown).not.toHaveBeenCalled();
   });
 
   it.each([

@@ -95,7 +95,7 @@ export async function waitForUpdateApplied(
       } else {
         const parsed = errorResponse.safeParse(await response.json().catch(() => null));
         if (wentDownWhen({ code: parsed.success ? parsed.data.code : undefined })) wentDown = true;
-        if (parsed.success && parsed.data.code === 'DESKTOP_UPDATE_RESTART_FAILED') {
+        if (parsed.success && (parsed.data.code === 'DESKTOP_UPDATE_RESTART_FAILED' || parsed.data.code === 'UPDATE_RESTART_FAILED')) {
           return { status: 'failed', error: parsed.data.error };
         }
         if (parsed.success && parsed.data.code === 'UPDATE_INSTALL_FAILED') {

@@ -777,6 +777,7 @@ export {
   parseSystemdMainPid,
   parseLaunchdJobPid,
   parseWindowsTaskProcesses,
+  getStartupServicePid,
   findStartupServiceInstance,
   startWindowsTaskAfterExit,
   restartWindowsStartupTask,

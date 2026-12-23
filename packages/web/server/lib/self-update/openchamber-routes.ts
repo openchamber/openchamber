@@ -9,15 +9,19 @@ import type { UpdateCheckOptions, UpdateCheckResult } from '../package-manager.j
 import type { DesktopUpdater } from '../../index.js';
 import type { createNotificationTemplateRuntime } from '../notifications/template-runtime.js';
 import { isString } from '../shared/object-guards.js';
+import { shellUpdateError, type UpdateShellState } from './shells.js';
+import { openRetainedRelease } from './retained-release.js';
+import { createSystemdUpdate } from './systemd-install.js';
 
 export interface OpenChamberRouteDependencies {
   fs: typeof import('node:fs');
   os?: Pick<typeof import('node:os'), 'homedir'>;
   path: typeof import('node:path');
-  process: Pick<NodeJS.Process, 'env' | 'platform' | 'execPath' | 'exit'> & Partial<Pick<NodeJS.Process, 'getuid' | 'pid'>>;
+  process: Pick<NodeJS.Process, 'env' | 'platform' | 'execPath' | 'exit' | 'pid'> & Partial<Pick<NodeJS.Process, 'getuid'>>;
+  openchamberVersion: string;
+  readUpdateShells: () => Promise<UpdateShellState>;
   server: Pick<import('node:http').Server, 'address' | 'close'>;
   cliEntry?: string;
-  openchamberVersion?: string;
   openchamberDataDir: string;
   modelsDevApiUrl: string;
   modelsMetadataCacheTtl: number;
@@ -53,8 +57,10 @@ const hasErrorName = (value: unknown): value is { name?: unknown } => value !== 
 
 const SYSTEMD_SERVICE_UNIT_PATTERN = /^[A-Za-z0-9:_.@-]+\.service$/;
 
+const hasSupervisorEnvironment = (environment: NodeJS.ProcessEnv) => environment.SUPERVISOR_ENABLED?.trim() === '1';
+
 function resolveSystemdServiceUnit(environment: NodeJS.ProcessEnv) {
-  if (!environment.INVOCATION_ID) {
+  if (!environment.INVOCATION_ID || hasSupervisorEnvironment(environment)) {
     return null;
   }
 
@@ -64,8 +70,6 @@ function resolveSystemdServiceUnit(environment: NodeJS.ProcessEnv) {
   const unit = configuredUnit || 'openchamber.service';
   return SYSTEMD_SERVICE_UNIT_PATTERN.test(unit) ? unit : null;
 }
-
-const hasSupervisorEnvironment = (environment: NodeJS.ProcessEnv) => environment.SUPERVISOR_ENABLED?.trim() === '1';
 
 function resolveSupervisorControl(environment: NodeJS.ProcessEnv) {
   const name = environment.SUPERVISOR_PROCESS_NAME;
@@ -136,6 +140,7 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
     getOpenCodeCompatibility,
     gracefulShutdown,
     isHubCaller,
+    readUpdateShells,
   } = dependencies;
 
   const refuseHubInEnterprise = async (req: Request, res: Response) => {
@@ -153,6 +158,7 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
     fs.existsSync('/.dockerenv') ||
     Boolean(process.env.CONTAINER) ||
     process.env.container === 'docker';
+  const systemdUpdate = createSystemdUpdate(readUpdateShells, () => fs.writeFileSync(failedMarkPath, ''));
 
   const readOpenCodeShortfall = async (version: UpdateCheckResult['version']) => {
     const { fetchRequiredOpenCodeVersion } = await import('../package-manager.js');
@@ -212,7 +218,7 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
     const isForegroundService = launchMode === 'foreground';
     const isDarwin = process.platform === 'darwin';
     const supervisorRestartCommand = isForegroundService ? await confirmSupervisorRestart() : null;
-    const configuredSystemdUnit = isForegroundService && !isDarwin && !hasSupervisorEnvironment(process.env) ? resolveSystemdServiceUnit(process.env) : null;
+    const configuredSystemdUnit = isForegroundService && !isDarwin ? resolveSystemdServiceUnit(process.env) : null;
     const systemdServiceUnit = isContainerEnvironment() ? await confirmContainerSystemdUnit(configuredSystemdUnit) : configuredSystemdUnit;
     const osModule = os || (await import('os'));
     const launchdPlistPath = isDarwin ? resolveLaunchdPlistPath(path, osModule) : null;
@@ -244,6 +250,12 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
       doNotTrack: isDoNotTrackSet(),
       skipOnboarding: skip === '1' || (development && skip !== '0'),
     });
+  });
+
+  app.get('/api/openchamber/update-shells', async (req, res) => {
+    if ((await refuseHubInEnterprise(req, res)).refused) return;
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ pid: process.pid, unit: resolveSystemdServiceUnit(process.env), state: await readUpdateShells() });
   });
 
   app.get('/api/openchamber/update-check', async (req, res) => {
@@ -298,15 +310,22 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
           updateOwner: 'electron-updater',
         };
       } else {
+        const systemdRestartError = systemdUpdate.getRestartError();
+        if (req.query.updateStatus === 'true' && systemdRestartError) {
+          return res.status(503).json({ code: 'UPDATE_RESTART_FAILED', error: systemdRestartError });
+        }
+        if (req.query.updateStatus === 'true' && systemdUpdate.isPending()) {
+          return res.json({ available: true, currentVersion: openchamberVersion });
+        }
         if (req.query.updateStatus === 'true' && fs.existsSync(failedMarkPath)) {
-          const { getCurrentVersion } = await import('../package-manager.js');
           return res.status(503).json({
             code: 'UPDATE_INSTALL_FAILED',
             error: 'Update failed',
-            currentVersion: openchamberVersion || getCurrentVersion(),
+            currentVersion: openchamberVersion,
           });
         }
         const { checkForUpdates, isUnmanagedInstall } = await import('../package-manager.js');
+        if (systemdRestartError || systemdUpdate.isPending()) updateRequest.currentVersion = openchamberVersion;
         updateInfo = await checkForUpdates(updateRequest);
         if (updateInfo?.available && updateRequest.appType === 'web') {
           const openCodeShortfall = await readOpenCodeShortfall(updateInfo.version);
@@ -395,7 +414,7 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
       });
       if (supervisorUpdate) return answerSupervisorUpdate(supervisorUpdate);
 
-      const { spawn: spawnChild, spawnSync } = await import('child_process');
+      const { spawn: spawnChild } = await import('child_process');
       const {
         checkForUpdates,
         getUpdateCommand,
@@ -406,7 +425,7 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
 
       const checkOptions: UpdateCheckOptions = {};
       if (caller.hub) checkOptions.reportUsage = false;
-      if (openchamberVersion) checkOptions.currentVersion = openchamberVersion;
+      checkOptions.currentVersion = openchamberVersion;
       const updateInfo = await checkForUpdates(checkOptions);
       if (!updateInfo.available) {
         return res.status(400).json({ error: 'No update available' });
@@ -478,38 +497,27 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
               error: `OpenChamber runs as a system service (${systemdServiceUnit}) under a non-root user, so it can't update itself. Update the copy this service runs with the package manager and account that installed it, then run systemctl restart ${systemdServiceUnit}.`,
             });
           }
-          fs.rmSync(failedMarkPath, { force: true });
+          const blocked = shellUpdateError(await readUpdateShells());
+          if (blocked) return res.status(409).json(blocked);
+          if (systemdUpdate.isPending()) return res.status(409).json({ error: 'An update is already running.' });
           const userManagerFlags = startedByUserManager ? ['--user'] : [];
-          const updateJobName = `openchamber-update-${Date.now()}`;
-          const updateLogPath = startedByUserManager
-            ? `journalctl --user-unit ${updateJobName}.service`
-            : `journalctl -u ${updateJobName}.service`;
-          const updateScript = [
-            'set -eu',
-            `${updateCmd} || { : > ${quotePosixShell(failedMarkPath)}; exit 1; }`,
-            ['systemctl', ...userManagerFlags, 'restart', quotePosixShell(systemdServiceUnit)].join(' '),
-          ].join('\n');
-          const systemdRun = spawnSync('systemd-run', [
-            ...userManagerFlags,
-            `--unit=${updateJobName}`,
-            '--collect',
-            '--service-type=exec',
-            `--setenv=PATH=${process.env.PATH || ''}`,
-            ...INSTALL_TARGET_ENV.filter((name) => process.env[name]).map((name) => `--setenv=${name}=${process.env[name]}`),
-            '/bin/sh',
-            '-c',
-            updateScript,
-          ], {
-            encoding: 'utf8',
-            stdio: ['ignore', 'pipe', 'pipe'],
-            timeout: 5000,
-          });
-
-          if (systemdRun.status !== 0) {
-            const detail = (systemdRun.stderr || systemdRun.stdout || '').trim();
-            return res.status(409).json({
-              error: detail || `Could not queue update job for ${systemdServiceUnit}`,
+          fs.rmSync(failedMarkPath, { force: true });
+          let updateJobName: string;
+          try {
+            updateJobName = await systemdUpdate.start({
+              managerFlags: userManagerFlags,
+              serviceUnit: systemdServiceUnit,
+              serverPid: process.pid,
+              release: openRetainedRelease(pmDetails.packagePath ?? webPackagePaths.root, pm),
+              version: String(updateInfo.version),
+              command: updateCmd,
+              environment: [
+                `--setenv=PATH=${process.env.PATH || ''}`,
+                ...INSTALL_TARGET_ENV.filter((name) => process.env[name]).map((name) => `--setenv=${name}=${process.env[name]}`),
+              ],
             });
+          } catch (error) {
+            return res.status(409).json({ error: error instanceof Error ? error.message : 'Could not queue the update.' });
           }
 
           return res.json({
@@ -520,7 +528,9 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
             autoRestart: true,
             restartManager: 'systemd',
             jobId: updateJobName,
-            logPath: updateLogPath,
+            logPath: startedByUserManager
+              ? `journalctl --user-unit ${updateJobName}.service`
+              : `journalctl -u ${updateJobName}.service`,
           });
         }
 

@@ -58,6 +58,15 @@ describe('browser host updates', () => {
     expect(result).toEqual({ status: 'failed', error: 'Signature rejected' });
   });
 
+  test('ends the wait when a command prevents the service restart', async () => {
+    const error = 'Update installed. The server did not restart.';
+    const result = await waitForUpdateApplied({ owner: 'package-manager' }, '1.22.2', {
+      maxWaitMs: 100, intervalMs: 1,
+      fetchUpdate: async () => Response.json({ code: 'UPDATE_RESTART_FAILED', error }, { status: 503 }),
+    });
+    expect(result).toEqual({ status: 'failed', error });
+  });
+
   test('reports a failed package install with the version the restarted server still runs', async () => {
     let requests = 0;
     const result = await waitForUpdateApplied({ owner: 'package-manager' }, '1.22.2', {
