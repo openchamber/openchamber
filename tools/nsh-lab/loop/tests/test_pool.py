@@ -6,6 +6,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -170,7 +171,7 @@ class LostTests(unittest.TestCase):
                 nearest, before = dict(NSH_TEST_NEAREST=folder + "/nearest.json"), {"b" * 40: before, tip: {}}
             with patch.dict(os.environ, NSH_TEST_POOL=folder + "/pool", NSH_TEST_REPORTS=folder, NSH_TEST_TIP=tip, NSH_TEST_CHANGES=folder + "/changes.json", **nearest), \
                     patch.multiple(run, TOOLS=run.TOOLS if landed is None else Path(folder) / "tools", run=once, read=lambda _, commit: before.get(commit, before), discover=lambda: ["packages/nsh/a.test.ts"],
-                                   restore_layouts=lambda _: None, kills=lambda: 0), patch.object(sys, "argv", ["run.py", *arguments]):
+                                   restore_layouts=lambda _: None, kills=lambda: 0, idle=lambda: True, queued=lambda: False), patch.object(sys, "argv", ["run.py", *arguments]):
                 return run.main(), out.getvalue()
 
     def test_a_lost_file_is_never_an_ordinary_failure(self):
@@ -361,17 +362,19 @@ class RaceTests(unittest.TestCase):
     def row(self, text=None):
         return dict(results=[dict(name="press", status="Failed" if text else "Passed", failure=dict(message=text) if text else None)], deps=["dep"])
 
-    def settle(self, complete, report, baseline, *rounds, queued=False):
+    def settle(self, complete, report, baseline, *rounds, queued=False, idle=True):
         """`rounds` give the message of each repeat, None for a pass."""
         left = list(rounds)
 
         async def suite(files, *_):
             text = left.pop(0)
             self.runs += len(files)
+            if text == "lost":
+                return {file: dict(results=[dict(name="[file]", status="Failed", failure=dict(message="x"), lost=True)], deps=[]) for file in files}
             return {file: self.row(text) for file in files}
 
         complete = {**complete, **report}
-        with patch.multiple(run, suite=suite, queued=lambda: queued), contextlib.redirect_stdout(io.StringIO()):
+        with patch.multiple(run, suite=suite, queued=lambda: queued, idle=lambda: idle), contextlib.redirect_stdout(io.StringIO()):
             run.settle(complete, report, baseline, self.args, self.folder, self.folder / "reports")
         self.assertEqual(left, [])
         return complete
@@ -390,6 +393,133 @@ class RaceTests(unittest.TestCase):
         self.assertNotIn("flaky", new["race"])
         self.assertEqual(sum(times for times, _ in new["race"]["seen"]), 5)
 
+    def test_a_busy_machine_repeats_only_what_may_be_broken(self):
+        old = self.settle({"race": self.row()}, {}, {"race": self.row()}, "late", "late", None, None)
+        old["other"] = self.row()
+        self.runs = 0
+        # Known to race and with changed inputs: no repeat if it came out as before, and its flaky failure keeps its name.
+        rows = self.settle(old, {"race": self.row()}, old, idle=False)
+        self.assertEqual(self.runs, 0)
+        self.assertEqual(gate_failures(self.row("late")["results"], rows["race"]), 0)
+        # A flaky failure in the first run never becomes the result, or the gate would allow another one in its place.
+        for queued, repeats in ((True, [None]), (False, [None] * 4)):
+            rows = self.settle(old, {"race": self.row("late")}, old, *repeats, queued=queued, idle=False)
+            self.assertEqual(rows["race"]["results"][0]["status"], "Passed")
+        # Two red runs hide it, but the evidence stays for the next record.
+        rows = self.settle(old, {"race": self.row("late")}, old, "late", queued=True)
+        rows = self.settle(rows, {"race": self.row()}, rows, None, queued=True)
+        self.assertEqual(gate_failures(self.row("late")["results"], rows["race"]), 0)
+        # A file that came out differently repeats whatever the machine does. One that never raced needs one repeat, one that did all of them.
+        self.runs = 0
+        rows = self.settle(old, {"race": self.row("new"), "other": self.row("new")}, old, *["new"] * 4, idle=False)
+        self.assertEqual([rows[file]["results"][0]["status"] for file in ("race", "other")], ["Failed", "Failed"])
+        self.assertEqual(self.runs, 5)
+        # So does a new file that fails.
+        rows = self.settle(old, {"fresh": self.row("once")}, old, None, None, None, None, idle=False)
+        self.assertEqual(rows["fresh"]["results"][0]["status"], "Passed")
+        # With the machine idle again it has its repeats, and only they count.
+        rows = self.settle(rows, {"race": self.row()}, old, None, None, None, None)
+        self.assertNotIn("flaky", rows["race"])
+
+    def test_flakes_of_other_code_count_until_the_file_has_five_runs_of_its_own(self):
+        old = self.settle({"race": self.row()}, {}, {"race": self.row()}, "late", "late", None, None)
+        rows = self.settle(old, {"race": self.row()}, old, idle=False)
+        self.assertEqual(gate_failures(self.row("late")["results"], rows["race"]), 0)
+        rows = self.settle(rows, {}, rows, None, None, None, None)
+        self.assertEqual((gate_failures(self.row("late")["results"], rows["race"]), rows["race"].keys() & {"earlier", "moved"}), (1, set()))
+        # Repeats that were lost are no runs.
+        rows = self.settle(old, {"race": self.row("late")}, old, *["lost"] * 4, idle=False)
+        self.assertIn("earlier", rows["race"])
+
+    def test_repeats_stop_when_the_machine_gets_busy(self):
+        rows, answers = {f"race{number:03}": self.row() for number in range(run.BATCH * 2)}, [True, False]
+        self.state(sorted(rows))
+        with patch.object(run, "idle", lambda: answers.pop(0)):
+            async def suite(files, *_):
+                self.runs += len(files)
+                return {file: self.row() for file in files}
+            with patch.multiple(run, suite=suite, queued=lambda: False), contextlib.redirect_stdout(io.StringIO()) as out:
+                run.settle(rows, {}, dict(rows), self.args, self.folder, self.folder / "reports")
+        self.assertEqual((self.runs, answers), (run.BATCH, []))
+        self.assertIn("The machine is busy", out.getvalue())
+
+    def test_a_record_names_what_broke_and_whose_change_can_have_done_it(self):
+        baseline = {"a": self.row(), "b": self.row("old"), "c": self.row(), "d": self.row()}
+        baseline["a"]["deps"] = ["read.ts"]
+        report = {"a": dict(self.row("new"), deps=["read.ts"]), "b": self.row("old"), "c": self.row(), "new": dict(self.row("new"), deps=["fresh.ts"]),
+                  "d": dict(results=[dict(name="[file]", status="Failed", failure=dict(message="x"), lost=True)], deps=[])}
+        (self.folder / "landed.json").write_text(json.dumps([["1", ["read.ts"]], ["2", ["else.ts"]], ["3", ["fresh.ts", "new"]]]))
+        args = SimpleNamespace(record="f" * 40, changes=str(self.folder / "changes.json"))
+        Path(args.changes).write_text("[]")
+        with patch.dict(os.environ, NSH_TEST_TIP="e" * 40), contextlib.redirect_stdout(io.StringIO()):
+            run.tell(self.folder, args, report, report, baseline, set(report))
+        told = json.loads((self.folder / f"{args.record}.new.json").read_text())
+        self.assertEqual((told["commit"], told["previous"]), ("f" * 40, "e" * 40))
+        self.assertEqual(told["failures"], [dict(file="a", name="press", cause="new", runs=1, commits=["1"]), dict(file="new", name="press", cause="new", runs=1, commits=["3"])])
+        with patch.dict(os.environ, NSH_TEST_TIP="e" * 40), contextlib.redirect_stdout(io.StringIO()):
+            run.tell(self.folder, args, baseline, baseline, baseline, set(baseline))
+        self.assertEqual(json.loads((self.folder / f"{args.record}.new.json").read_text())["failures"], [])
+
+    def test_blame_for_a_runner_and_for_the_archive_of_captures(self):
+        baseline = {file: self.row() for file in ("a", "b")}
+        baseline["a"]["deps"], baseline["b"]["deps"] = ["read.ts"], ["b.layout.json"]
+        report = {file: dict(baseline[file], results=self.row("new")["results"]) for file in baseline}
+        args = SimpleNamespace(record="f" * 40, changes=str(self.folder / "changes.json"))
+        def blamed(landed, changes, report=report):
+            (self.folder / "landed.json").write_text(json.dumps(landed))
+            Path(args.changes).write_text(json.dumps(changes))
+            with contextlib.redirect_stdout(io.StringIO()):
+                run.tell(self.folder, args, report, report, baseline, set(baseline))
+            return [item["commits"] for item in json.loads((self.folder / f"{args.record}.new.json").read_text())["failures"]]
+        landed = [["1", ["read.ts"]], ["2", [self.RUNNER]]]
+        self.assertEqual(blamed(landed, []), [["1", "2"], ["2"]])
+        self.assertEqual(blamed(landed, [], {"a": report["a"]}), [["1"]])
+        self.assertEqual(blamed([["1", [run.ARCHIVE]]], ["b.layout.json"]), [[], ["1"]])
+
+    def test_an_edit_of_the_runner_notes_no_races(self):
+        directory = self.folder / "reports/copy/1"
+        directory.mkdir(parents=True)
+        run.note_races({"a": [self.row("late")["results"]]}, {"a"}, {"a": self.row()}, {self.RUNNER}, directory)
+        self.assertFalse((directory / "racy.json").exists())
+
+    def record(self, ending):
+        """A whole record of 200 files after a landing that changed the runner."""
+        files = {f"packages/nsh/f{number:03}.test.ts" for number in range(200)}
+        baseline, played = {file: self.row() for file in files}, []
+        async def once(path, _):
+            played.append(path.name)
+            return self.row(ending)["results"], ["dep", f"packages/nsh/.nsh/tmp{len(played)}/{path.name}.run.js"]
+        (self.folder / "changes.json").write_text(json.dumps([self.RUNNER]))
+        (self.folder / "landed.json").write_text(json.dumps([["1", [self.RUNNER]]]))
+        with patch.dict(os.environ, NSH_TEST_POOL=str(self.folder / "pool"), NSH_TEST_REPORTS=str(self.folder / "reports"), NSH_TEST_TIP="a" * 40,
+                        NSH_TEST_BASELINES=str(self.folder), NSH_TEST_CHANGES=str(self.folder / "changes.json")), \
+                patch.multiple(run, run=once, read=lambda *_: baseline, discover=lambda: files, restore_layouts=lambda _: None, kills=lambda: 0, idle=lambda: True, queued=lambda: False), \
+                patch.object(sys, "argv", ["run.py", "--record", "f" * 40]), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(run.main(), 0)
+        self.assertFalse(unsettled(self.folder, "f" * 40).exists())
+        return played, read(self.folder, "f" * 40), json.loads((self.folder / f"{'f' * 40}.new.json").read_text())["failures"]
+
+    def test_a_whole_record_after_a_new_runner(self):
+        played, stored, failures = self.record(None)
+        self.assertEqual((len(played) < 60, len(stored), failures), (True, 200, []))
+        played, stored, failures = self.record("worse")
+        self.assertEqual((len(set(played)), len(stored), len(failures)), (200, 200, 200))
+        self.assertEqual({tuple(item["commits"]) for item in failures}, {("1",)})
+
+    def test_a_new_runner_runs_everything_only_if_its_sample_differs_twice(self):
+        files = {f"f{number:03}" for number in range(200)}
+        baseline = {file: self.row() for file in files}
+        chosen = affected(files, baseline, {self.RUNNER})
+        self.assertLess(len(chosen), 60)
+        for odd, again, rest in ((None, None, 0), ("x", None, 0), ("x", "x", len(files - chosen))):
+            report = {file: self.row() for file in chosen}
+            report[min(chosen)] = self.row(odd)
+
+            async def suite(names, *_):
+                return {file: self.row(again) for file in names}
+            with patch.multiple(run, suite=suite), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(len(run.sampled(report, baseline, {self.RUNNER}, files, self.args, set())), rest)
+
     RUNNER = "tools/nsh-lab/loop/tests/run.py"
 
     def remember(self, report, old, *changes):
@@ -404,12 +534,12 @@ class RaceTests(unittest.TestCase):
         # Changed code starts afresh, whether or not the runner changed with it.
         for changes in (["dep"], ["dep", self.RUNNER], ["bun.lock", self.RUNNER]):
             self.assertNotIn("flaky", self.remember({"race": self.row()}, old, *changes))
-        # Another tip waits, so there is only one more run, and the next runner change finds the evidence too.
+        # Another tip waits, so nothing repeats, and the next runner change finds the evidence too.
         report = {"race": self.row()}
         self.remember(report, old, self.RUNNER)
-        rows = self.settle({}, report, old, None, queued=True)
-        self.assertEqual(names(rows["race"]), [("late", 2, 7)])
-        self.assertEqual(names(self.remember({"race": self.row()}, rows, self.RUNNER)), [("late", 2, 8)])
+        rows = self.settle({}, report, old, queued=True)
+        self.assertEqual(names(rows["race"]), [("late", 2, 6)])
+        self.assertEqual(names(self.remember({"race": self.row()}, rows, self.RUNNER)), [("late", 2, 7)])
         # One sighting before and one after are two.
         old = self.settle({"race": self.row()}, {}, {"race": self.row()}, "late", None, None, None)
         self.assertEqual(names(self.remember({"race": self.row("late")}, old, self.RUNNER), "ways"), [])
@@ -502,6 +632,7 @@ class RaceTests(unittest.TestCase):
         note = self.folder / "reports/copy/1/racy.json"
         note.parent.mkdir(parents=True)
         note.write_text('["race"]')
+        os.utime(note, (time.time() + 1,) * 2)  # The clock of a file can lag behind the other one.
         self.assertIn("race", racy(self.folder, self.folder / "reports")[0])
         os.utime(note, (1, 1))
         self.assertNotIn("race", racy(self.folder, self.folder / "reports")[0])

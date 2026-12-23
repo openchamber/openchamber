@@ -13,7 +13,7 @@ import time
 import subprocess
 from collections import Counter, defaultdict
 
-from baseline import RUNNER, affected, borrow, category, cause, check_coverage, classify, clean_rate, disagree, fixed, incomplete, judge, lost, observe, outcome, pack, publish, racy, read, recall, recorded_ways, save, unpack, unsettled, write
+from baseline import RUNNER, affected, borrow, category, cause, check_coverage, classify, clean_rate, closest, disagree, fixed, incomplete, judge, lost, observe, outcome, pack, publish, racy, read, recall, recorded_ways, save, unpack, unsettled, write
 from engine import NSH, ROOT, TOOLS, run
 from pool import LANDING, RECORD, Pool
 
@@ -25,6 +25,9 @@ ROUNDS, RARE_ROUNDS = 4, 12
 ENOUGH = 30
 # Above this the edit broke something general, and repeats would only take the pool from others.
 REPEATED = 40
+ARCHIVE = "packages/nsh/tools/test-layouts/react.jsonl.xz"
+# The part of the processors that must be free before a record repeats what can wait, and how many files it repeats between two looks.
+SPARE, BATCH = 0.6, 32
 
 
 def discover():
@@ -168,7 +171,7 @@ def remember(report, baseline, changes, files):
         if incomplete(row) or incomplete(old) or not old.keys() & {"flaky", "ways", "seen", "earlier"}:
             continue
         # The newest last, so that they are the ones that stay when there are enough.
-        report[file] = recall(row, [row], [*unpack(old, "earlier"), *unpack(old)][-ENOUGH:])[0]
+        report[file] = dict(recall(row, [row], [*unpack(old, "earlier"), *unpack(old)][-ENOUGH:])[0], **({"moved": True} if old.get("moved") else {}))
         kept += 1
     print(f"Only the runner changed for {len(alone)} files, and {kept} of them keep what earlier runs showed", flush=True)
 
@@ -178,41 +181,93 @@ def queued():
     return len(list((TOOLS.parent / "tips").glob("*/record.json"))) > 1
 
 
+def idle(seconds=5):
+    """Whether most of this machine's processors have nothing to do. Asked only while nothing of this run runs."""
+    def times():
+        found = [int(part) for part in Path("/proc/stat").read_text().split("\n", 1)[0].split()[1:9]]
+        return sum(found), found[3] + found[4]
+    total, free = times()
+    time.sleep(seconds)
+    later, still = times()
+    return still - free >= SPARE * (later - total)
+
+
+def spare(what):
+    """Says why repeats that can wait stop here."""
+    why = "Another tip waits for its record" if queued() else "" if idle() else "The machine is busy"
+    if why:
+        print(f"{why}, so {what} are left to later records", flush=True)
+    return not why
+
+
 def settle(complete, report, baseline, args, folder, reports):
     """Repeats files of a clean commit to find the tests that only sometimes fail.
 
-    `report` holds the files this record ran. Their inputs changed, so what earlier commits showed doesn't count: they repeat if they
-    came out differently than before or are known to race. Of the others only the known races repeat, until they have ENOUGH clean
-    runs, and only while no other tip waits. Those add to the runs of earlier commits, which had the same inputs."""
+    `report` holds the files this record ran. One that came out differently than before repeats at once: that decides whether the
+    landing broke it. The files known to race repeat only while the machine is idle and no other tip waits, until they have ENOUGH
+    clean runs. If their inputs are the same, the runs add to those of earlier commits. If not, the earlier ones still name the
+    flaky failures until the file has had its repeats."""
     start, (races, calm) = time.monotonic(), racy(folder, reports)
     before = {file: row for file, row in baseline.items() if not incomplete(row)}
-    observed = {file: [row] for file, row in report.items() if not incomplete(row) and (
-        file in races or file in before and (before[file].get("flaky") or before[file].get("ways") or outcome(before[file]) != outcome(row)))}
-    always = {file for file in observed if file in races or before.get(file, {}).get("flaky") or before.get(file, {}).get("ways")}
+    evidence = {file for file, row in before.items() if row.keys() & {"flaky", "ways", "earlier"}}
+    known = races | evidence
+    # A file without an earlier result repeats too if it fails: one failure proves nothing against its author.
+    differs = {file for file, row in report.items() if not incomplete(row)
+               and (outcome(before[file]) != outcome(row) if file in before else baseline and unlabelled(row, {}))}
+    observed = {file: [row] for file, row in report.items() if not incomplete(row) and (file in known or file in differs)}
+    later = observed.keys() - differs
+    borrowed = {file for file in observed.keys() & evidence if not complete[file].get("earlier")}
+    for file in borrowed:
+        old = before[file]
+        complete[file] = dict(recall(complete[file], observed[file], [*unpack(old, "earlier"), *unpack(old)][-ENOUGH:])[0], moved=True)
     carried = {file: unpack(row) for file, row in complete.items() if (file in races or row.get("flaky")) and file not in report and not incomplete(row)}
-    carried = {file: rows for file, rows in carried.items() if len(rows) < ENOUGH} if not queued() else {}
+    carried = {file: rows for file, rows in carried.items() if len(rows) < ENOUGH}
     observed.update(carried)
-    left = sorted(observed)
+    repeated = Counter()
+
+    def again(files, what):
+        print(f"Running {len(files)} files again: {what}", flush=True)
+        for file, row in asyncio.run(suite(sorted(files), args.jobs, args.timeout)).items():
+            repeated[file] += 1
+            if not incomplete(row):
+                observed[file].append(row)
+
+    left = differs
     for number in range(RARE_ROUNDS):
         if not left:
             break
-        print(f"Running {len(left)} files again: {len(carried.keys() & set(left))} known races with the same inputs, {len(set(left) - carried.keys())} that this record ran", flush=True)
-        for file, row in asyncio.run(suite(left, args.jobs, args.timeout)).items():
-            if not incomplete(row):
-                observed[file].append(row)
+        again(left, "they came out differently than before")
         if queued():
-            print("Another tip waits for its record, so the other repeats are left to later records", flush=True)
             break
-        if number + 1 >= ROUNDS:
-            left = [file for file in left if file not in carried and observe(observed[file])[2]]
+        if number + 1 < ROUNDS:
+            # A change that repeats is real. A file that disagrees with itself or did before needs more runs, and so does one whose repeat was lost.
+            left = {file for file in left if file in known or len(observed[file]) == 1 or disagree(observed[file])}
         else:
-            # A change that repeats is real. Only files that disagree with themselves need more runs.
-            left = [file for file in left if (len(observed[file]) < ENOUGH if file in carried else file in always or disagree(observed[file]))]
+            left = {file for file in left if observe(observed[file])[2]}
+    waiting = later | carried.keys()
+    for number in range(RARE_ROUNDS):
+        if number < ROUNDS:
+            left = {file for file in waiting if file in later or len(observed[file]) < ENOUGH}
+        else:
+            left = {file for file in later & repeated.keys() if observe(observed[file])[2]}
+        ordered = sorted(left)
+        for first in range(0, len(ordered), BATCH):
+            if not spare(f"repeats of {len(ordered) - first} files that are known to race"):
+                break
+            again(ordered[first:first + BATCH], "known to race")
+        else:
+            continue
+        break
     found = Counter()
-    for file, rows in observed.items():
-        earlier = unpack(complete[file], "earlier") if len(rows) < ENOUGH else []
+    for file in repeated:
+        rows = observed[file]
+        # Runs of other code count only until the file has had its own.
+        earlier = unpack(complete[file], "earlier") if len(rows) < (ROUNDS + 1 if complete[file].get("moved") else ENOUGH) else []
+        if not earlier:
+            complete[file].pop("moved", None)
         complete[file], extra, _ = recall(complete[file], rows, earlier)
         found.update({key: len(items) for key, items in extra.items()})
+    for file, rows in observed.items():
         if disagree(rows):
             races.add(file)
             calm.pop(file, None)
@@ -220,12 +275,63 @@ def settle(complete, report, baseline, args, folder, reports):
             races.discard(file)
             calm[file] = time.time()
     write(folder / "racy.json", dict(files=sorted(races & complete.keys()), calm=calm))
-    print(f"{len(observed)} files repeated in {time.monotonic() - start:.0f}s, {len(carried)} of them with the same inputs as before: {found['flaky']} flaky failures, "
+    print(f"{len(repeated)} files repeated in {time.monotonic() - start:.0f}s, {len(carried.keys() & repeated.keys())} of them with the same inputs as before: {found['flaky']} flaky failures, "
           f"{found['ways']} more ways that failing tests fail. {len(races & complete.keys())} files are known to race.", flush=True)
+
+
+def unlabelled(row, before):
+    """The failures that the clean commit before didn't show."""
+    return [item for item, label in classify(row["results"], before) if not label and not item.get("lost")]
+
+
+def same(row, before):
+    """Whether a runner did with this file what the runner before it did."""
+    # Each run bundles its entry file from a temporary folder with a name of its own.
+    sources = lambda found: {path for path in found["deps"] if "/.nsh/tmp" not in path}
+    return not incomplete(row) and outcome(row) == outcome(before) and sources(row) == sources(before)
+
+
+def sampled(report, baseline, changes, files, args, races):
+    """For a landing that changed the runner: the files its sample left out, if a file of the sample came out differently twice."""
+    alone = affected(files, baseline, changes) - affected(files, baseline, changes - RUNNER)
+    odd = sorted(file for file in alone - races if file in baseline and not incomplete(baseline[file]) and not same(report[file], baseline[file]))
+    if odd:
+        print(f"The runner changed, and {len(odd)} of {len(alone)} files from its sample came out differently: running them again", flush=True)
+        rows = asyncio.run(suite(odd, args.jobs, args.timeout))
+        odd = [file for file in odd if not lost(rows[file]) and not same(rows[file], baseline[file])]
+    return files - report.keys() if odd else set()
+
+
+def tell(folder, args, complete, report, baseline, files):
+    """Writes what this record found broken, for whoever tells the authors. A test that also passed on this commit is not in it."""
+    landed = Path(args.changes).with_name("landed.json") if args.changes else None
+    commits = json.loads(landed.read_text()) if landed and landed.exists() else []
+    changes = json.loads(Path(args.changes).read_text()) if commits else []
+    reached = []
+    for commit, paths in commits:
+        paths = set(paths)
+        if ARCHIVE in paths and ARCHIVE not in changes:
+            # The worker found out which captures of the archive changed.
+            paths = paths - {ARCHIVE} | {path for path in changes if path.endswith(".layout.json")}
+        reached.append((commit, affected(files, baseline, paths - RUNNER), paths))
+    failures = []
+    for file in sorted(report):
+        row, before = complete[file], baseline.get(file, {})
+        if lost(row) or before and lost(before):
+            continue
+        blamed = [commit for commit, tests, paths in reached if file in tests and (file in baseline or file in paths) or paths & set(row["deps"])]
+        if not blamed or len(report) == len(files):
+            blamed = [commit for commit, _, paths in reached if commit in blamed or paths & RUNNER]
+        seen = sum(times for times, _ in row.get("seen", [[1, None]]))
+        failures += [dict(file=file, name=item["name"], cause=cause(item), runs=seen, commits=blamed) for item in unlabelled(row, before)]
+    write(folder / f"{args.record}.new.json", dict(commit=args.record, previous=os.environ.get("NSH_TEST_TIP"), failures=failures))
+    print(f"{len(failures)} tests fail that did not fail in the record before", flush=True)
 
 
 def note_races(runs, files, baseline, changes, directory):
     """Files that this edit doesn't reach and that still came out differently than on the clean commit. The next record repeats them."""
+    if changes & RUNNER:
+        return  # It reaches every file, and `affected` names only a sample of them.
     found = [file for file in runs.keys() & baseline.keys() - affected(files, baseline, changes)
              if disagree([baseline[file], *(row for row in (dict(results=results) for results in runs[file]) if not incomplete(row))])]
     if found:
@@ -242,6 +348,15 @@ def progress(tip):
     return f"Its record has finished {sum(1 for _ in journals[-1].open())} of {total[-1]} files"
 
 
+def finish(folder, args, complete, report, baseline, files):
+    """The second stage of a record: with the repeats, and with what it found broken."""
+    # First, so that a record that is done always has it.
+    if baseline:
+        tell(folder, args, complete, report, baseline, files)
+    publish(folder, args.record, complete)
+    unsettled(folder, args.record).unlink()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("files", nargs="*")
@@ -249,6 +364,7 @@ def main():
     mode.add_argument("--all", action="store_true")
     mode.add_argument("--affected", action="store_true")
     mode.add_argument("--record")
+    parser.add_argument("--wide", action="store_true", help="with --affected: every affected file, not only the closest")
     parser.add_argument("--changes", default=os.environ.get("NSH_TEST_CHANGES"))
     parser.add_argument("--jobs", type=int, default=10)
     parser.add_argument("--timeout", type=int, default=360)
@@ -316,9 +432,12 @@ def main():
         report = {file: row for file, row in complete.items() if row != baseline.get(file)}
         print(f"Resuming the repeats of {args.record[:10]}", flush=True)
         settle(complete, report, baseline, args, folder, reports)
-        publish(folder, args.record, complete)
-        unsettled(folder, args.record).unlink()
+        finish(folder, args, complete, report, baseline, files)
         return 0
+    if args.affected and not args.wide and len(near := closest(selected, recorded or baseline, changes)) < len(selected):
+        print(f"Your edit reaches {len(selected)} files. This runs the {len(near)} closest; the record after your landing runs the others once. "
+              "To run them all now: loop test --wide", flush=True)
+        selected = near
     print(f"Running {len(selected)} of {len(files)} files", flush=True)
     # Start the longest files first so one chat test doesn't hold up the rest at the end.
     order = sorted(selected, key=lambda f: (-(recorded or baseline).get(f, {}).get("seconds", 0), "/tests/app/" not in f, f))
@@ -329,6 +448,11 @@ def main():
     partial = directory / "results.partial.jsonl"
     with partial.open("w") as journal:
         report = asyncio.run(suite(order, args.jobs, args.timeout, journal))
+        if args.record and changes & RUNNER and baseline and (rest := sampled(report, baseline, changes, files, args, racy(folder, reports)[0])):
+            print(f"Running {len(files)} of {len(files)} files after all, because the new runner changes results", flush=True)
+            report.update(asyncio.run(suite(sorted(rest), args.jobs, args.timeout, journal)))
+            selected = files
+            order += sorted(rest)
     for file, row in report.items():
         if file in baseline:
             check_coverage(row["results"], baseline[file]["results"], file in changes)
@@ -399,8 +523,7 @@ def main():
         unsettled(folder, args.record).touch()
         publish(folder, args.record, complete)
         settle(complete, report, baseline, args, folder, reports)
-        publish(folder, args.record, complete)
-        unsettled(folder, args.record).unlink()
+        finish(folder, args, complete, report, baseline, files)
         return 0
     if counts["NEW"] + counts["FAILED"] + counts["UNKNOWN"]:
         return 1

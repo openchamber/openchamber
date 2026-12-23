@@ -8,7 +8,7 @@
   loop saved [--delete ID|--all]  list or delete places preserved by update
   loop pin NAME                 remember this version for pair --before NAME
   loop bisect GOOD BAD SCENARIO find the first change that differs from React
-  loop test [--affected|--all|FILE...]  run affected tests by default
+  loop test [--wide|--all|FILE...]  run the 40 affected test files closest to the edit; --wide runs every affected one
   loop types                    type-check
   loop pair SCENARIO [...]      play a scenario in React and NSH, print what is the same and what differs
   loop pair SCENARIO --held     the same on a held clock, for movements a busy server spoils; no landing receipt

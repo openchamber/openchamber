@@ -86,11 +86,44 @@ def native_importers(baseline):
 # What runs the tests. It decides neither the code under a test nor what the test asks for.
 RUNNER = {f"tools/nsh-lab/loop/tests/{name}" for name in ("baseline.py", "engine.py", "run.py", "pool.py", "install.sh", "test_bundle.rs")}
 
+# How many files a change of the runner alone runs. If one of them comes out differently, the record runs them all.
+SAMPLE = 48
+# How many files `loop test` runs by itself. In 22 of 27 landings that broke a test, one of these 40 showed it.
+CLOSEST = 40
+
+
+def spread(files, number):
+    """This many files, evenly from the whole list."""
+    ordered = sorted(files)
+    number = min(number, len(ordered))
+    return [ordered[index * len(ordered) // number] for index in range(number)]
+
+
+def closest(files, baseline, changes, number=CLOSEST):
+    """The files most likely to show what these changes broke. Every changed path takes turns, the one with the fewest tests
+    first: its own test, the one of the same name, then those that read most of the edit and little else."""
+    deps = {file: set(baseline.get(file, {}).get("deps", ())) for file in files}
+    readers = {path: [file for file in files if file == path or path in deps[file]] for path in changes}
+    readers = {path: found for path, found in readers.items() if found}
+    weight = Counter()
+    for found in readers.values():
+        for file in found:
+            weight[file] += 1 / len(found)
+    stem = lambda path: Path(path).name.split(".")[0]
+    turns = [sorted(found, key=lambda file: (file != path, stem(file) != stem(path), -round(weight[file], 6), len(deps[file]), file))
+             for path, found in sorted(readers.items(), key=lambda item: (len(item[1]), item[0]))]
+    order = dict.fromkeys(row[place] for place in range(max(map(len, turns), default=0)) for row in turns if place < len(row))
+    # Some changes, such as our Rust, reach tests that don't name them.
+    order.update(dict.fromkeys(spread(files - order.keys(), number)))
+    return set(list(order)[:number])
+
 
 def affected(files, baseline, changes):
     if not baseline:
         return files
     paths = set(changes)
+    if paths & RUNNER:
+        return affected(files, baseline, paths - RUNNER) | set(spread(files, SAMPLE))
     called = {path for path in paths if CALLED_NATIVE.fullmatch(path)}
     if called:
         importers = native_importers(baseline)
@@ -106,7 +139,7 @@ def affected(files, baseline, changes):
     global_inputs = ("packages/nsh/ext/", "packages/nsh/patches/", "packages/nsh/tools/",
                      "packages/ui/src/lib/i18n/")
     execution_inputs = {
-        "bun.lock", "package.json", "packages/nsh/scripts/nsh-patches.sh", *RUNNER,
+        "bun.lock", "package.json", "packages/nsh/scripts/nsh-patches.sh",
     }
     if any(p.startswith(global_inputs) or p.endswith(("/package.json", "/nsh-rust.lock", "/nsh.json", "/scripts/nsh"))
            or p in execution_inputs for p in paths):
@@ -119,6 +152,7 @@ def affected(files, baseline, changes):
 def borrow(files, recorded, landed, changes):
     """For a tip without a record, from the nearest recorded commit: the results that still hold on the tip, the tests that
     `changes` can reach, and the tests nothing is known about because what landed since changed something they read."""
+    landed = landed - RUNNER
     rows = {file: recorded[file] for file in files - affected(files, recorded, landed)}
     # Rust and the lab import no TypeScript, so what they changed cannot have led an edit to more tests.
     imports = {path for path in landed if not path.startswith(("packages/nsh/ext/", "tools/nsh-lab/"))}

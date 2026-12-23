@@ -6,7 +6,7 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
-from baseline import affected, check_coverage, classify, fixed, gate_failures, inherit, judge, observe, outcome, publish, read, recorded_ways, save, target
+from baseline import affected, check_coverage, classify, closest, fixed, gate_failures, inherit, judge, observe, outcome, publish, read, recorded_ways, save, target
 
 
 def failure(text, name="press"):
@@ -18,6 +18,20 @@ class BaselineTests(unittest.TestCase):
         now = [dict(name="press", status="Skipped", failure=None)]
         check_coverage(now, [failure("broken")], changed=True)
         self.assertEqual(now[-1]["failure"]["message"], "Test did not run: press")
+
+    def test_the_closest_tests_come_first_and_every_changed_file_gets_some(self):
+        rows = {f"tests/app/wide{number}.test.tsx": dict(results=[], deps=["src/button.tsx", "src/chat.tsx", *map(str, range(50))]) for number in range(100)}
+        rows["tests/ui/button.test.tsx"] = dict(results=[], deps=["src/button.tsx"])
+        rows["tests/ui/chat.test.tsx"] = dict(results=[], deps=["src/chat.tsx", "1"])
+        found = closest(set(rows), rows, {"src/button.tsx", "src/chat.tsx", "tests/ui/edited.test.tsx"}, 4)
+        self.assertLessEqual({"tests/ui/button.test.tsx", "tests/ui/chat.test.tsx"}, found)
+        self.assertEqual(len(found), 4)
+        # An edited test itself is always in, also one without a record.
+        files = {*rows, "tests/ui/edited.test.tsx"}
+        self.assertIn("tests/ui/edited.test.tsx", closest(files, rows, {"src/button.tsx", "tests/ui/edited.test.tsx"}, 2))
+        # Nothing names our Rust, so the choice is spread over the whole suite.
+        self.assertEqual(len(closest(set(rows), rows, {"packages/nsh/ext/a.rs"}, 40)), 40)
+        self.assertEqual(closest(set(rows), rows, {"src/button.tsx"}, 500), set(rows))
 
     def test_failures_are_per_case_and_cause_with_multiplicity(self):
         previous = [failure("clicked"), failure("error", "[file]")]
@@ -179,18 +193,19 @@ class VerdictTests(unittest.TestCase):
         before = dict(results=[failed("a", stack=stack.format(36, 22))])
         self.assertEqual([next(classify([failed("a", stack=stack.format(*at))], before))[1] for at in ((99, 22), (36, 23))], ["KNOWN", None])
 
+    @unittest.skipIf(sys.version_info < (3, 10), "the gate runs on the Python of the server")
     def test_the_landing_gate_forgives_only_the_recorded_flake(self):
-        script = (Path(__file__).resolve().parents[2] / "land/worker.sh").read_text()
-        script = script[script.index("import gzip, json, subprocess, sys\nfrom collections"):].split("\nPY\n")[0]
+        script = Path(__file__).resolve().parents[2] / "land/touched_tests.py"
         results, extra, _ = observe([dict(results=[item]) for item in (failed("late"), passed(), failed("late"))])
-        for now, code in ((failed("late"), 0), (failed("broken"), 1), (passed(), 0)):
+        for now, left in ((failed("late"), ""), (failed("broken"), "a.test.ts\n"), (passed(), "")):
             with tempfile.TemporaryDirectory() as folder:
-                for path, row in (("before.gz", dict(results=results, **extra)), ("reports/copy/1/results.json.gz", dict(results=[now]))):
+                row = dict(results=results, **extra)
+                for path, row in (("before.gz", dict(results=results)), ("known.gz", row), ("reports/copy/1/results.json.gz", dict(results=[now]))):
                     save(Path(folder) / path, {"a.test.ts": row})
-                save(target(Path(folder), "a" * 40), {"a.test.ts": row})
-                done = subprocess.run([sys.executable, "-B", "-", folder + "/before.gz", folder, folder + "/reports", "a" * 40, "c", "a.test.ts"], input=script.encode(),
-                                      cwd=Path(__file__).resolve().parents[4], stdout=subprocess.PIPE)
-            self.assertEqual(done.returncode, code, done.stdout)
+                done = subprocess.run([sys.executable, "-B", script, "judge", folder + "/before.gz", folder + "/known.gz", folder + "/reports", "HEAD", "HEAD", folder + "/open", "a.test.ts"],
+                                      cwd=script.parents[3], stdout=subprocess.PIPE)
+                self.assertEqual(done.returncode, 0)
+                self.assertEqual((Path(folder) / "open").read_text(), left, done.stdout)
 
     def test_a_landing_on_a_skipped_parent_knows_the_flakes_of_the_last_record(self):
         results, extra, _ = observe([dict(results=[item]) for item in (failed("late"), passed(), failed("late"))])

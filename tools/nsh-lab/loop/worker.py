@@ -899,8 +899,8 @@ def runner(place, args, tip, native):
 
 
 def test(place, files):
-    if not files:
-        files = ["--affected"]
+    if not files or files == ["--wide"]:
+        files = ["--affected", *files]
     failed = 0
     nsh = [file for file in files if not file.startswith("packages/ui/")]
     with compiling(place, *TEST_HOST) if nsh else contextlib.nullcontext(False) as compiled:
@@ -1258,6 +1258,13 @@ def schedule_record():
         return
 
 
+def changes_by_commit(previous, commit):
+    """Each commit after `previous` with the paths it changed. The record names those that can have broken a test."""
+    git = lambda *arguments: os.fsdecode(subprocess.check_output(["git", "-C", LAND / "repo", *arguments]))
+    commits = git("rev-list", "--reverse", "--first-parent", f"{previous}..{commit}").split()
+    return [[each, git("diff", "--no-renames", "--name-only", "-z", f"{each}^", each).split("\0")[:-1]] for each in commits]
+
+
 def record(commit):
     task = TIPS / commit / "record.json"
     name = f"record_{commit}"
@@ -1279,6 +1286,7 @@ def record(commit):
             place = open_place(name, commit)
             changes = subprocess.check_output(["git", "-C", LAND / "repo", "diff", "--no-renames", "--name-only", "-z", previous, commit])
             build.write(place.folder / "changes.json", json.dumps(os.fsdecode(changes).split("\0")[:-1]))
+            build.write(place.folder / "landed.json", json.dumps(changes_by_commit(previous, commit)))
             if runner(place, ["--record", commit, "--changes", str(place.folder / "changes.json")], previous, False) or not recorded(commit):
                 sys.exit(f"No complete baseline for {commit}. See the report above.")
         finally:
