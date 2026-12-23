@@ -9,7 +9,7 @@ import { touchStreamingSession } from "./streaming"
 import { countSyncPerformance } from "./performance-diagnostics"
 import { runBackgroundNetworkTask } from "@/lib/background-network"
 import { recordDirectoryRecoveryEvent } from "./directory-recovery-snapshots"
-import { applyRecoverableQuestionEvents } from "./recoverable-questions"
+import { applyRecoverableQuestionEvents, isRepostedQuestion } from "./recoverable-questions"
 import { adoptSessionMove } from "./session-actions"
 import { applySessionEventToGlobalSessions } from "./session-event-router"
 import { shouldConsumeBulkArchiveEcho } from "./bulk-archive-echo"
@@ -189,6 +189,8 @@ export function handleEvent(
     ? resolveCachedSessionDirectory(payload.properties.sessionID)
     : null
 
+  const reposted = payload.type === "form.created" && isRepostedQuestion(payload.properties.form)
+
   if (!globalEffectsAlreadyApplied && expectedRuntimeKey === getRuntimeKey()) noteSessionChildEvent(payload)
 
   if (!globalEffectsAlreadyApplied) {
@@ -327,7 +329,7 @@ export function handleEvent(
   if (payload.type === "form.created") {
     const { form } = payload.properties
     const pending = getDirectoryEventState(store, batch).form[form.sessionID]?.some((item) => item.id === form.id)
-    if (!pending) dropFormDraftsForRequest(expectedRuntimeKey, form.sessionID, form.id)
+    if (!pending && !reposted) dropFormDraftsForRequest(expectedRuntimeKey, form.sessionID, form.id)
     notifyFormCreated(form, resolvedDirectory)
   }
 

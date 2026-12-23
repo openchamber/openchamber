@@ -79,7 +79,9 @@ import { captureRuntimeInstance, getRuntimeKey } from "@/lib/runtime-switch"
 import { isCachedTranscriptRecord, openSessionMessages } from "./transcript-cache-sync"
 import { markDefiniteTransportFailure } from "@/lib/relay/transport-error"
 import { getErrorStatus, isAmbiguousSendFailure } from "./send-failure-classification"
-import { isFormAlreadySettledError, isFormRequestNotFoundError } from "./form-request-error"
+import { isFormGoneError, isPermissionRequestNotFoundError, isRequestSettledError } from "./form-request-error"
+import { formReplacedError, watchFormReplacement } from "./form-replacement"
+import { settleBlockingRequest, useGlobalBlockingRequestsStore } from "./global-blocking-requests"
 import { ConnectionLostError } from "./connection-lost-error"
 import { watchLiveReconnection } from "./live-reconnection"
 import { noteSessionMoveEvent, requestSessionMove } from "./session-move-confirmation"
@@ -696,7 +698,7 @@ function resolveDirectoryForBlockingRequest(
     }
   }
 
-  return null
+  return useGlobalBlockingRequestsStore.getState().bySession.get(sessionId)?.directory ?? null
 }
 
 function recoverStaleBlockingRequest(sessionId: string): void {
@@ -776,22 +778,6 @@ function restorePermissionRequest(store: DirectoryStoreApi, sessionId: string, p
     next.splice(result.index, 0, permission)
     return { permission: { ...state.permission, [sessionId]: next } }
   })
-}
-
-function isPermissionRequestNotFoundError(error: unknown): boolean {
-  if (error && typeof error === "object") {
-    const status = (error as { status?: unknown }).status
-    if (status === 404) return true
-  }
-
-  let message = ""
-  if (error instanceof Error) {
-    message = error.message
-  } else if (typeof error === "string") {
-    message = error
-  }
-
-  return /Permission(?:\.)?NotFoundError|Permission request not found/i.test(message)
 }
 
 function removePermissionRequestFromChildStores(sessionId: string, requestId: string): boolean {
@@ -1854,6 +1840,7 @@ export async function respondToPermission(
     if (isPermissionRequestNotFoundError(error)) {
       removePermissionRequestFromChildStores(sessionId, requestId)
     }
+    if (error instanceof Error && isRequestSettledError(error)) settleBlockingRequest("permissions", sessionId, requestId)
     throw error
   }
 }
@@ -1872,6 +1859,7 @@ export async function dismissPermission(sessionId: string, requestId: string): P
     if (isPermissionRequestNotFoundError(error)) {
       removePermissionRequestFromChildStores(sessionId, requestId)
     }
+    if (error instanceof Error && isRequestSettledError(error)) settleBlockingRequest("permissions", sessionId, requestId)
     throw error
   }
 }
@@ -2024,6 +2012,7 @@ export async function replyToForm(
   answer: FormAnswer,
 ): Promise<void> {
   const isCurrentRuntime = captureRuntimeInstance()
+  const isReplaced = watchFormReplacement(_childStores, sessionId, formId)
   const runtimeKey = getRuntimeKey()
   const assertRuntimeCurrent = () => {
     if (!isCurrentRuntime()) throw new Error("Form reply was cancelled because the runtime changed.")
@@ -2037,16 +2026,20 @@ export async function replyToForm(
     )
     const settleSelection = await applyFormSelection(record, sessionId, replyDirectory, runtimeKey)
     assertRuntimeCurrent()
+    if (isReplaced()) throw formReplacedError()
     if (await opencodeClient.replyToForm(sessionId, formId, answer, replyDirectory) !== true) {
       throw new Error("Form reply failed")
     }
     if (!isCurrentRuntime()) return
     settleSelection()
+    if (isReplaced()) return
     removeFormRequestFromChildStores(sessionId, formId)
+    settleBlockingRequest("forms", sessionId, formId)
     noteLocalFormReplied(sessionId, formId)
   } catch (error) {
-    if (isCurrentRuntime() && isFormRequestNotFoundError(error)) {
+    if (isCurrentRuntime() && error instanceof Error && isFormGoneError(error) && !isReplaced()) {
       removeFormRequestFromChildStores(sessionId, formId)
+      if (isRequestSettledError(error)) settleBlockingRequest("forms", sessionId, formId)
       recoverStaleBlockingRequest(sessionId)
     }
     throw error
@@ -2054,17 +2047,22 @@ export async function replyToForm(
 }
 
 export async function cancelForm(sessionId: string, formId: string, message?: string): Promise<void> {
+  const isReplaced = watchFormReplacement(_childStores, sessionId, formId)
   await waitForConnectionOrThrow()
   const { directory } = await resolveBlockingRequestTarget(sessionId, getRequestReplyDirectory("form", sessionId, formId))
   try {
+    if (isReplaced()) throw formReplacedError()
     if (await opencodeClient.cancelForm(sessionId, formId, directory, message) !== true) {
       throw new Error("Form cancellation failed")
     }
+    if (isReplaced()) return
     removeFormRequestFromChildStores(sessionId, formId)
+    settleBlockingRequest("forms", sessionId, formId)
     noteLocalFormCancelled(sessionId, formId, message)
   } catch (error) {
-    if (isFormRequestNotFoundError(error)) {
+    if (error instanceof Error && isFormGoneError(error) && !isReplaced()) {
       removeFormRequestFromChildStores(sessionId, formId)
+      if (isRequestSettledError(error)) settleBlockingRequest("forms", sessionId, formId)
       recoverStaleBlockingRequest(sessionId)
     }
     throw error
@@ -2233,7 +2231,7 @@ export async function dismissOpenFormsForSession(
       try {
         await cancelForm(scopedSessionId, form.id)
       } catch (error) {
-        if (isFormRequestNotFoundError(error)) return
+        if (error instanceof Error && isFormGoneError(error)) return
         console.error("[session-actions] Failed to cancel open form on send:", error)
         for (const copy of copies) restoreFormRequest(copy.store, copy.sessionId, copy.request)
       }
@@ -2248,12 +2246,7 @@ export async function deferQuestionsAfterSend(forms: readonly FormRequest[], sen
     try {
       await cancelForm(form.sessionID, form.id, DEFERRED_QUESTION_NOTE)
     } catch (error) {
-      if (error instanceof Error && isFormAlreadySettledError(error)) {
-        removeFormRequestFromChildStores(form.sessionID, form.id)
-        recoverStaleBlockingRequest(form.sessionID)
-      } else if (!isFormRequestNotFoundError(error)) {
-        console.error("[session-actions] Could not defer an open question after a send:", error)
-      }
+      if (!(error instanceof Error && isFormGoneError(error))) console.error("[session-actions] Could not defer an open question after a send:", error)
     }
   }))
 }

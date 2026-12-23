@@ -2,7 +2,7 @@ import type { StoreApi } from "zustand"
 import { isVSCodeRuntime } from "@/lib/desktop"
 import { ChildStoreManager, type DirectoryStore } from "./child-store"
 import { watchDirectoryFormSnapshot, watchDirectoryPermissionSnapshot } from "./directory-recovery-snapshots"
-import { applyGlobalBlockingRequestEvents, indexedBlockingRequestSessionIds, settleAbsentBlockingRequests, useGlobalBlockingRequestsStore } from "./global-blocking-requests"
+import { applyGlobalBlockingRequestEvents, indexedBlockingRequestSessionIds, settleAbsentBlockingRequests, useGlobalBlockingRequestsStore, watchListedForms } from "./global-blocking-requests"
 import { noteQuestionFormSnapshot, readLiveForms } from "./recoverable-questions"
 import { blockingRequestKey } from "./scoped-blocking-requests"
 import { opencodeClient } from "@/lib/opencode/client"
@@ -96,6 +96,7 @@ async function resyncListedRequests(
 
   const forms = watchDirectoryFormSnapshot(store)
   try {
+    const reviveListedForms = watchListedForms(listing)
     const applied = await readLiveForms(() => opencodeClient.listPendingForms({ directories: [listing] }), (liveForms, isRemoved) => {
       if (!isCurrentRuntime()) return false
       noteQuestionFormSnapshot(listing, liveForms)
@@ -120,8 +121,9 @@ async function resyncListedRequests(
 
       store.setState((state: DirectoryStore) => ({ form: mergeCandidateGroups(state.form, grouped, candidates) }))
       settleAbsentBlockingRequests(listing, "forms", candidates, indexedBefore, grouped)
+      reviveListedForms(liveForms)
       if (listing !== directory) {
-        applyGlobalBlockingRequestEvents(listing, Object.values(grouped).flat().map((form) => ({ type: "form.created", properties: { form } })))
+        reviveListedForms(Object.values(grouped).flat(), true)
       }
       return true
     })

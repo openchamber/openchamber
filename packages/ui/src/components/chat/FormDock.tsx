@@ -26,7 +26,7 @@ import { FormFieldControl } from './FormFieldControl';
 import { WebSearchConsentDock } from './WebSearchConsent';
 import { FormMarkdown } from './FormMarkdown';
 import { serializeFormAnswerAsMarkdown, serializeFormAsJson, serializeFormAsMarkdown } from './formSerializers';
-import { formDraftScope, loadFormDraft, saveFormDraft, dropFormDraft } from './formDrafts';
+import { formDraftScope, formSignatureOf, loadFormDraft, saveFormDraft, dropFormDraft, subscribeFormDraft } from './formDrafts';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { noteLocalFormCancelled } from '@/sync/recoverable-questions';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
@@ -156,7 +156,7 @@ const FormDockPanel: React.FC<{
     const bodyRef = React.useRef<HTMLDivElement | null>(null);
 
     const fields = form.fields;
-    const fieldsSignature = fields.map((field) => `${field.key}:${field.type}`).join('|');
+    const fieldsSignature = formSignatureOf(form);
     const draftScope = React.useMemo(
         () => formDraftScope({ id: form.id, sessionID: form.sessionID }, recovered?.directory ?? directory, runtimeKey),
         [directory, form.id, form.sessionID, recovered?.directory, runtimeKey],
@@ -194,8 +194,10 @@ const FormDockPanel: React.FC<{
     React.useEffect(() => {
         if (appliedSignatureRef.current === fieldsSignature) return;
         appliedSignatureRef.current = fieldsSignature;
-        setValues(initialFormValues(fields));
-        setStep(0);
+        const stored = loadFormDraft(draftScope);
+        const draft = stored?.fieldsSignature === fieldsSignature ? stored : null;
+        setValues(draft?.values ?? initialFormValues(fields));
+        setStep(draft?.step ?? 0);
         setShowErrors(false);
         // oxlint-disable-next-line react-hooks/exhaustive-deps
     }, [fieldsSignature]);
@@ -203,6 +205,10 @@ const FormDockPanel: React.FC<{
     React.useEffect(() => {
         if (appliedSignatureRef.current !== fieldsSignature) return;
         saveFormDraft(draftScope, { fieldsSignature, values, step });
+        return subscribeFormDraft(draftScope, () => {
+            const draft = loadFormDraft(draftScope);
+            if (draft?.fieldsSignature === fieldsSignature) setValues(draft.values);
+        });
     }, [draftScope, fieldsSignature, step, values]);
 
     const isFromSubagent = useIsRequestFromSubagent(form.sessionID);
@@ -258,10 +264,10 @@ const FormDockPanel: React.FC<{
             } else {
                 await sessionActions.replyToForm(form.sessionID, form.id, answer);
             }
-            dropFormDraft(draftScope);
+            dropFormDraft(draftScope, fieldsSignature);
         } catch (error) {
             if (!recovered && isFormRequestNotFoundError(error)) {
-                dropFormDraft(draftScope);
+                dropFormDraft(draftScope, fieldsSignature);
                 return;
             }
             const unavailableAgent = agentUnavailableFrom(error instanceof Error ? error : null);
@@ -279,7 +285,7 @@ const FormDockPanel: React.FC<{
             respondingRef.current = false;
             setIsResponding(false);
         }
-    }, [canSubmit, draftScope, fields, form, missing, recovered, shown, t, values]);
+    }, [canSubmit, draftScope, fields, fieldsSignature, form, missing, recovered, shown, t, values]);
 
     const handleDismiss = React.useCallback(async () => {
         if (respondingRef.current || (!recovered && isChatActionUnavailable())) return;
@@ -291,10 +297,10 @@ const FormDockPanel: React.FC<{
             } else {
                 await sessionActions.cancelForm(form.sessionID, form.id);
             }
-            dropFormDraft(draftScope);
+            dropFormDraft(draftScope, fieldsSignature);
         } catch (error) {
             if (!recovered && isFormRequestNotFoundError(error)) {
-                dropFormDraft(draftScope);
+                dropFormDraft(draftScope, fieldsSignature);
                 return;
             }
             const connectionLost = connectionLostMessage(error instanceof Error ? error : null, t);
@@ -307,7 +313,7 @@ const FormDockPanel: React.FC<{
             respondingRef.current = false;
             setIsResponding(false);
         }
-    }, [draftScope, form.id, form.sessionID, recovered, t]);
+    }, [draftScope, fieldsSignature, form.id, form.sessionID, recovered, t]);
 
     const goNext = React.useCallback(() => {
         setStep(Math.min(currentStep + 1, lastStep));

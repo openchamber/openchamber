@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 
-import { dropFormDraft, formDraftScope, loadFormDraft, resetFormDrafts, saveFormDraft, type FormDraftScope } from './formDrafts';
+import { dropFormDraft, formDraftScope, loadFormDraft, resetFormDrafts, saveFormDraft, subscribeFormDraft, type FormDraftScope } from './formDrafts';
 
 const scope = (overrides: Partial<FormDraftScope> = {}): FormDraftScope => ({
   runtimeKey: 'runtime-a',
@@ -39,7 +39,9 @@ describe('form drafts', () => {
   test('dropping a draft removes it from its scope', () => {
     saveFormDraft(scope(), draft);
     expect(loadFormDraft(scope())).toEqual(draft);
-    dropFormDraft(scope());
+    dropFormDraft(scope(), 'another form');
+    expect(loadFormDraft(scope())).toEqual(draft);
+    dropFormDraft(scope(), draft.fieldsSignature);
     expect(loadFormDraft(scope())).toBeNull();
   });
 
@@ -64,4 +66,17 @@ describe('form drafts', () => {
     expect(built.formID).toBe('frm_1');
     expect(built.runtimeKey.length).toBeGreaterThan(0);
   });
+});
+
+test('a subscriber hears changed answers of its own scope only, not a step change or the same answers again', () => {
+  let heard = 0;
+  const stop = subscribeFormDraft(scope(), () => { heard += 1; });
+  saveFormDraft(scope(), draft);
+  saveFormDraft(scope(), { ...draft, values: { ...draft.values }, step: 0 });
+  saveFormDraft(scope({ formID: 'frm_2' }), draft);
+  expect(heard).toBe(1);
+  saveFormDraft(scope(), { ...draft, values: { q0: { ...draft.values.q0, text: 'filled' } } });
+  stop();
+  saveFormDraft(scope(), draft);
+  expect(heard).toBe(2);
 });

@@ -1,4 +1,5 @@
 import { z } from "zod"
+import type { FormField, FormRequest } from "./model"
 
 export const activeSessionSnapshotSchema = z.record(z.string().min(1), z.object({ type: z.literal("running") }))
 
@@ -8,13 +9,53 @@ const hostPermissionRequestSchema = z.object({
   action: z.string(),
   resources: z.array(z.string()),
   save: z.array(z.string()).optional(),
+  message: z.string().optional().catch(undefined),
 })
-const hostFormRequestSchema = z.object({
+const formOptionSchema = z.object({ value: z.string(), label: z.string(), description: z.string().optional() })
+const shownField = {
+  key: z.string(),
+  title: z.string().optional(),
+  description: z.string().optional(),
+  required: z.boolean().optional(),
+  hidden: z.literal(false).optional(),
+  when: z.array(z.never()).optional(),
+}
+const formFieldSchema: z.ZodType<FormField> = z.discriminatedUnion("type", [
+  z.object({
+    ...shownField,
+    type: z.literal("string"),
+    format: z.enum(["email", "uri", "date", "date-time"]).optional(),
+    minLength: z.number().optional(),
+    maxLength: z.number().optional(),
+    pattern: z.string().optional(),
+    placeholder: z.string().optional(),
+    default: z.string().optional(),
+    options: z.array(formOptionSchema).optional(),
+    custom: z.boolean().optional(),
+  }),
+  z.object({
+    ...shownField,
+    type: z.literal("multiselect"),
+    options: z.array(formOptionSchema),
+    minItems: z.number().optional(),
+    maxItems: z.number().optional(),
+    custom: z.boolean().optional(),
+    default: z.array(z.string()).optional(),
+  }),
+  z.object({ ...shownField, type: z.literal("boolean"), default: z.boolean().optional() }),
+])
+const formMetadataSchema: z.ZodType<NonNullable<FormRequest["metadata"]>> = z.object({ kind: z.string() })
+const formAnswerableProperties = {
+  fields: z.array(formFieldSchema).min(1).optional().catch(undefined),
+  metadata: formMetadataSchema.optional().catch(undefined),
+}
+export const formAnswerableSchema = z.object(formAnswerableProperties)
+const hostPageRequestSchema = z.object({
   id: z.string().min(1),
   sessionID: z.string().min(1),
   title: z.string(),
 })
-const hostPageRequestSchema = hostFormRequestSchema
+const hostFormRequestSchema = hostPageRequestSchema.extend(formAnswerableProperties)
 
 export const hostSessionStatusSnapshotSchema = z.object({
   sessions: z.record(z.string().min(1), z.object({

@@ -260,6 +260,7 @@ mock.module("@/lib/opencode/client", () => ({
     }),
     cancelForm: mock(async (sessionId: string, formId: string, directory?: string | null, message?: string) => {
       replyCalls.push({ method: "form.cancel", params: { sessionID: sessionId, formID: formId, directory, message } })
+      formReplyGate?.()
       if (formCancelError) throw formCancelError
       return true
     }),
@@ -6000,6 +6001,57 @@ describe("form dismissal clears pending state without the SSE echo (issues #2911
     expect(store.getState().form["session-a"]).toBe(undefined)
   })
 
+  for (const action of ["reply", "cancel"] as const) {
+    test(`a late ${action} leaves a form that took the same id, and one replaced before the request is not sent to`, async () => {
+      const next: FormRequest = { ...buildForm("q-1", "session-a"), title: "Another question" }
+      sessionRecords.set("session-a", sessionFixture("session-a"))
+      const { resetGlobalBlockingRequests, useGlobalBlockingRequestsStore } = await import("./global-blocking-requests")
+      const { setActionRefs, cancelForm, replyToForm } = await import("./session-actions")
+      const run = () => action === "reply" ? replyToForm("session-a", "q-1", { choice: true }) : cancelForm("session-a", "q-1")
+      const seed = () => {
+        const form = buildForm("q-1", "session-a")
+        const store = createStore({}, { session: [sessionFixture("session-a")], form: { "session-a": [form] } })
+        setActionRefs(createChildStores([["/test/project", store]]), () => "/test/project")
+        const index = (value: FormRequest) => useGlobalBlockingRequestsStore.setState({
+          bySession: new Map([["session-a", { directory: "/test/project", permissions: [], forms: [value], pages: [] }]]),
+        })
+        index(form)
+        const replace = () => {
+          store.setState({ form: { "session-a": [next] } })
+          index(next)
+        }
+        const kept = () => [store.getState().form["session-a"], useGlobalBlockingRequestsStore.getState().bySession.get("session-a")?.forms.map(({ title }) => title)]
+        return { replace, kept }
+      }
+      const outcome = (promise: Promise<void>) => promise.then(() => "done", (error: Error) => error.message)
+      try {
+        for (const refusal of [null, Object.assign(new Error("settled"), { tag: "FormAlreadySettledError" })]) {
+          formReplyError = formCancelError = refusal
+          const { replace, kept } = seed()
+          formReplyGate = replace
+          expect(await outcome(run())).toBe(refusal ? "settled" : "done")
+          expect(kept()).toEqual([[next], ["Another question"]])
+        }
+        formReplyGate = null
+        formReplyError = formCancelError = null
+        replyCalls.length = 0
+        const { replace, kept } = seed()
+        setConfigConnected(false)
+        const waiting = outcome(run())
+        replace()
+        setConfigConnected(true)
+        expect(await waiting).toContain("Form request not found")
+        expect(replyCalls.filter(({ method }) => method.startsWith("form."))).toEqual([])
+        expect(kept()).toEqual([[next], ["Another question"]])
+      } finally {
+        formReplyGate = null
+        formReplyError = formCancelError = null
+        setConfigConnected(true)
+        resetGlobalBlockingRequests()
+      }
+    })
+  }
+
   test("dismissOpenFormsForSession leaves the store cleared when the reject succeeds", async () => {
     const form = buildForm("q-root", "session-a")
     const store = createStore({}, {
@@ -7507,4 +7559,146 @@ describe("a session created with a title", () => {
     const created = replyCalls.find((call) => call.method === "session.create")
     expect(created?.params.metadata).toBeUndefined()
   })
+})
+
+describe("replies and the cross-directory request index", () => {
+  const taggedError = (tag: string, status?: number) => Object.assign(new Error(tag), { tag, status })
+  const waiting = (id: string) => ({ id, sessionID: "session-a", title: "Questions" })
+  const asking = (id: string) => ({ id, sessionID: "session-a", action: "bash", resources: ["ls"] })
+  const hostRead = (sessionID: string, pending: { forms?: ReturnType<typeof waiting>[]; permissions?: ReturnType<typeof asking>[] }) =>
+    async () => ({ sessions: {}, pending: { [sessionID]: { forms: [], permissions: [], pages: [], ...pending } }, serverTime: 0 })
+  const seed = async (sessionID: string, pending: Parameters<typeof hostRead>[1], directory = "/test/project") => {
+    const { readHostBlockingRequestsSnapshot } = await import("./global-blocking-requests")
+    await readHostBlockingRequestsSnapshot(hostRead(sessionID, pending), () => directory)
+  }
+  const indexed = async (kind: "forms" | "permissions") => {
+    const { useGlobalBlockingRequestsStore } = await import("./global-blocking-requests")
+    return (useGlobalBlockingRequestsStore.getState().bySession.get("session-a")?.[kind] ?? []).map((request) => request.id)
+  }
+  const rejectionOf = (sent: Promise<void>) => sent.then(() => null, (caught: Error) => caught)
+  const actions = async () => {
+    const module = await import("./session-actions")
+    module.setActionRefs(createChildStores([]), () => "/test/project")
+    return module
+  }
+
+  beforeEach(async () => {
+    const { resetGlobalBlockingRequests } = await import("./global-blocking-requests")
+    resetGlobalBlockingRequests()
+    replyCalls.length = 0
+    formReplyError = null
+    formCancelError = null
+    permissionReplyError = null
+    sessionRecords.clear()
+    fetchedSessionRecords.clear()
+    sessionRecords.set("session-a", sessionFixture("session-a"))
+  })
+  afterEach(async () => {
+    const { resetGlobalBlockingRequests } = await import("./global-blocking-requests")
+    resetGlobalBlockingRequests()
+    formReplyError = null
+    formCancelError = null
+    permissionReplyError = null
+    sessionRecords.clear()
+    fetchedSessionRecords.clear()
+  })
+
+  for (const [outcome, error] of [
+    ["succeeded", null],
+    ["found the form already settled", taggedError("FormAlreadySettledError", 409)],
+    ["found the form gone", taggedError("FormNotFoundError", 404)],
+  ] as const) {
+    for (const action of ["replyToForm", "cancelForm"] as const) {
+      test(`${action} that ${outcome} settles the form for good`, async () => {
+        const module = await actions()
+        const { readHostBlockingRequestsSnapshot } = await import("./global-blocking-requests")
+        await seed("session-a", { forms: [waiting("q-1")] })
+        formReplyError = error
+        formCancelError = error
+
+        // The host read starts before the reply and answers after it.
+        await readHostBlockingRequestsSnapshot(async () => {
+          const sent = action === "replyToForm" ? module.replyToForm("session-a", "q-1", { choice: true }) : module.cancelForm("session-a", "q-1")
+          expect(await rejectionOf(sent)).toBe(error)
+          expect(await indexed("forms")).toEqual([])
+          return hostRead("session-a", { forms: [waiting("q-1")] })()
+        }, () => "/test/project")
+        expect(await indexed("forms")).toEqual([])
+
+        await seed("session-a", { forms: [waiting("q-1"), waiting("q-2")] })
+        expect(await indexed("forms")).toEqual(["q-2"])
+      })
+    }
+  }
+
+  for (const [failure, error] of [
+    ["a missing location", taggedError("LocationNotFoundError")],
+    ["a lost connection", new Error("transport failure")],
+    ["a 404 that names no request", Object.assign(new Error("unexpected status"), { status: 404 })],
+  ] as const) {
+    test(`${failure} settles nothing`, async () => {
+      const module = await actions()
+      await seed("session-a", { forms: [waiting("q-1")], permissions: [asking("p-1")] })
+      formReplyError = error
+      formCancelError = error
+      permissionReplyError = error
+
+      expect(await rejectionOf(module.replyToForm("session-a", "q-1", { choice: true }))).toBe(error)
+      expect(await rejectionOf(module.cancelForm("session-a", "q-1"))).toBe(error)
+      expect(await rejectionOf(module.respondToPermission("session-a", "p-1", "once"))).toBe(error)
+      expect(await rejectionOf(module.dismissPermission("session-a", "p-1"))).toBe(error)
+
+      expect(await indexed("forms")).toEqual(["q-1"])
+      expect(await indexed("permissions")).toEqual(["p-1"])
+    })
+  }
+
+  for (const action of ["respondToPermission", "dismissPermission"] as const) {
+    test(`${action} on a permission that is gone settles it for good`, async () => {
+      const module = await actions()
+      await seed("session-a", { permissions: [asking("p-1")] })
+      permissionReplyError = taggedError("PermissionNotFoundError", 404)
+
+      const sent = action === "respondToPermission" ? module.respondToPermission("session-a", "p-1", "once") : module.dismissPermission("session-a", "p-1")
+      expect(await rejectionOf(sent)).toBe(permissionReplyError)
+      await seed("session-a", { permissions: [asking("p-1"), asking("p-2")] })
+
+      expect(await indexed("permissions")).toEqual(["p-2"])
+    })
+  }
+
+  test("a send leaves an already settled form removed", async () => {
+    const store = createStore({}, { session: [sessionFixture("session-a")], form: { "session-a": [buildForm("q-1", "session-a")] } })
+    const { setActionRefs, dismissOpenFormsForSession } = await import("./session-actions")
+    setActionRefs(createChildStores([["/test/project", store]]), () => "/test/project")
+    formCancelError = taggedError("FormAlreadySettledError", 409)
+
+    await dismissOpenFormsForSession("session-a")
+
+    expect(replyCalls.filter((call) => call.method === "form.cancel")).toHaveLength(1)
+    expect(store.getState().form["session-a"]).toBe(undefined)
+  })
+
+  // SAFETY: the reply reads only the record's id and directory fields.
+  for (const [where, record, expected] of [
+    ["the folder the index names", { id: "session-far" } as Session, "/other/project"],
+    ["its record's own folder", { id: "session-far", directory: "/other/project/wt" } as Session, "/other/project/wt"],
+  ] as const) {
+    test(`a reply to a session the client does not know goes to ${where}`, async () => {
+      const module = await actions()
+      await seed("session-far", {
+        forms: [{ id: "q-far", sessionID: "session-far", title: "Questions" }],
+        permissions: [{ id: "p-far", sessionID: "session-far", action: "bash", resources: ["ls"] }],
+      }, "/other/project")
+      fetchedSessionRecords.set("session-far", record)
+
+      await module.replyToForm("session-far", "q-far", { choice: true })
+      await module.respondToPermission("session-far", "p-far", "once")
+
+      const directoriesOf = (method: string) => replyCalls.filter((call) => call.method === method).map((call) => call.params.directory)
+      expect(directoriesOf("session.get")).toEqual(["/other/project", "/other/project"])
+      expect(directoriesOf("form.reply")).toEqual([expected])
+      expect(directoriesOf("permission.reply")).toEqual([expected])
+    })
+  }
 })

@@ -201,7 +201,7 @@ return (
                                     )}
                                     <span
                                         className={cn(
-                                            'typography-meta min-w-0 break-all',
+                                            'typography-meta min-w-0 [overflow-wrap:anywhere]',
                                             selected ? 'text-foreground font-medium' : 'text-foreground/80',
                                         )}
                                     >

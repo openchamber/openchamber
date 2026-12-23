@@ -68,7 +68,7 @@ test('the page sums up, lists what waits first, and asks before marking everythi
     session('quiet', 'Not in work', { idle: NOW - HOUR, viewed: 0 }),
   ], [], 'ready');
   useGlobalBlockingRequestsStore.setState({
-    bySession: new Map([['asking', { directory: '/repo', permissions: [], forms: [{ id: 'f', sessionID: 'asking', title: 'Which branch?' }], pages: [] }]]),
+    bySession: new Map([['asking', { directory: '/repo', permissions: [], forms: [{ id: 'f', sessionID: 'asking', title: 'Which branch?', fields: [{ key: 'branch', type: 'string' }] }], pages: [] }]]),
   });
   const waitingPage = {
     receivedId: 'ra_plan', shareId: 'share', host: 'share.openchamber.dev', title: 'Migration plan',

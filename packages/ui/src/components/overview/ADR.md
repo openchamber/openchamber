@@ -34,8 +34,9 @@ Sections, top to bottom (`lib/overview/overviewModel.ts` decides membership):
   count is zero.
 - **Needs you.** A permission or question request from any session, shown on
   the top-level session the user opens (a subagent's request is answered in its
-  parent), with the question named under the title and an Answer action. An
-  unread end with an error. A failed scheduled run. An own PR with failed
+  parent), with what is asked named under the title. A question form has an
+  Answer action that opens under the row; anything else has Open. An unread
+  end with an error. A failed scheduled run. An own PR with failed
   checks or a conflict, with an Open PR action. An unread finished session with
   its recap. At the end, one folded line "PRs asking for your review: N" that
   opens into the list.
@@ -65,6 +66,23 @@ nobody reopened would wait forever. Subagents never count on their own.
 
 An unread session stays in Waiting even when it looks done: the user reads it
 first, then it moves to Looks done.
+
+### Questions are answered on the row, permissions are not (2026-12-22)
+
+The owner wants to answer a waiting question without leaving the page, mostly
+from the phone (#7022). Question forms carry everything needed to draw them.
+A permission does not: the index has no diff, working folder or tool input, and
+OpenCode's list of commands leaves out folder changes and how commands are
+joined. So a permission says what is asked and keeps "Open". An area that opens
+on "Answer" was chosen over choices on the resting row, so a tap meant for
+something else never sends and the resting page keeps its height.
+
+A live run on 2026-12-22 changed three things. An area that closed by itself
+when its form was answered elsewhere let a late tap on Submit open whatever row
+moved there, so it now stays until closed. Holding a changed row as drawn hid a
+new question, so only order and whether a row has a second line are held. And on
+a phone the label, project and time left the title no room, so the title has its
+own line there.
 
 ### What "looks done" means
 
