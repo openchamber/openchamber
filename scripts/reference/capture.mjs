@@ -34,6 +34,12 @@ const saveSettings = async (apiUrl, values) => {
 }
 
 /**
+ * Every read shows the app as the design shots, `loop pair` and a Mac with overlay scrollbars do. With a visible bar the diff
+ * library gives up its bottom inset, and a whole-page shot then hides the bar before the page is measured: heights no app has.
+ */
+const hideScrollbars = (page) => page.client.send("Emulation.setScrollbarsHidden", { hidden: true })
+
+/**
  * Reads `key` in `namespace` into `dir`, written whole or not at all.
  * Returns the read's meta.
  */
@@ -64,6 +70,7 @@ export const capture = async ({ key, revision, namespace, browser, vocabulary, d
     await page.client.send("Emulation.setLocaleOverride", { locale: LOCALE })
     await page.client.send("Emulation.setDeviceMetricsOverride", { width: key.width, height: key.height, deviceScaleFactor: DPR, mobile: false })
     await page.client.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: colorSchemeFor(key.theme) }, { name: "prefers-reduced-motion", value: "reduce" }] })
+    await hideScrollbars(page)
     await page.client.send("Browser.grantPermissions", { permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"], origin: stand.uiUrl, browserContextId: page.browserContextId }).catch(() => undefined)
     await page.allowDownloads(ctx.downloadDir)
     const tabReady = Date.now()
@@ -136,6 +143,7 @@ export const captureUnit = async ({ key, revision, revisionNow, browser, fixture
     await page.client.send("Page.addScriptToEvaluateOnNewDocument", { source: steadyCssScript() })
     await page.client.send("Emulation.setDeviceMetricsOverride", { width: key.width, height: key.height, deviceScaleFactor: DPR, mobile: false })
     await page.client.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: key.theme }, { name: "prefers-reduced-motion", value: "reduce" }] })
+    await hideScrollbars(page)
     await page.navigate(`${fixtureUrl}?unit=${encodeURIComponent(key.unit)}&scheme=${key.theme}`)
     if (!await page.poll(`!!document.querySelector("#fixture [data-testid]")`, 60_000)) {
       const shown = await page.evaluate(`document.getElementById("fixture")?.innerText ?? ""`).catch(() => "")

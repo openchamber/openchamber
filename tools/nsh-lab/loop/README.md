@@ -83,6 +83,8 @@ loop test                                # only the tests that import this unit
 loop pair SCENARIO                       # again before land submit: storing changed the tree
 ```
 
+Until 23 December 2026 references were read with visible scrollbars, and a stored one does not say how it was read. If a unit scrolls or shows a diff, a `DIFF` in heights or widths of up to 15 px can come from that and not from a change in React. Check the value in `loop pair` before you call it one.
+
 It serves the fixtures of your copy with Vite on BB and reads each in light and dark with the reader of `ref.mjs unit`. Nothing is built, and only the named units are compiled. `same` means the stored bytes came out again. `DIFF` names each changed value. Exit 1 with `--check` is a difference, 2 a refused or unreadable fixture, 3 a failure of the command itself. Only units that differ change, so commit the reference with the fixture.
 
 114 units, such as `button` and `dialog`, keep their reference in Git as `units/UNIT/react.{dark,light}.layout.json` most with a picture beside it. For them `recapture` writes those files. Most were read elsewhere, with other fonts, so a first reading on BB moves nearly every text by a fraction of a pixel (`button`: 414 values). `recapture` then stores nothing until you add `--replace-fonts`.

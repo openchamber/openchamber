@@ -36,6 +36,8 @@ Targets:
 - `unit:<name>`: a unit's fixture page of packages/nsh (`packages/nsh/reference/react`), light or dark, 1280×800 by default, with no steps. Its read also holds `unit-layout.json`, the unit dump packages/nsh's tests and theme writer read, and `window.png`; `shot.png` and `tree.json` are cut to the fixture. `ref.mjs unit <name>` writes both schemes into `packages/nsh/units/<name>/` as `react.{light,dark}.png` and `.layout.json` (`--out` elsewhere). The stand serves the fixture page of the checkout that asks, with one Vite per checkout started on its first unit read and stopped after `--idle` minutes, so a writer's worktree reads its own fixtures; the cache key is the content of that page (packages/ui, packages/sdk, packages/nsh/src and the page) and of this tool's reader.
 - `--steps <file.json>`: steps played after the target, in the net's step language (`scripts/verify/DOCUMENTATION.md`, *Steps*), for a state no screen or scenario reaches.
 
+No read shows scrollbars or leaves room for them, as in the design shots, `loop pair` and on a Mac with overlay scrollbars.
+
 `--theme` is `dark` (default), `light`, or a theme id such as `openchamber-low-contrast-light`; `--lang` is a locale code the app knows (`en` default, `uk`, `ar` and so on); `--width` and `--height` set the window in CSS pixels (1440×900 default).
 
 Crop selectors pick in the read's tree, so a crop of a cached read needs no stand: `owner=<component or file>` (a file matches by its end: `ChatInput.tsx`, `chat/ChatInput.tsx`), `ax=<role>[<name>]` (either part may be left out), `text=<text>`, `testid=<id>`; names and texts take `/regex/flags`. `--index n` picks the n-th match in tree order; the result says how many matched.

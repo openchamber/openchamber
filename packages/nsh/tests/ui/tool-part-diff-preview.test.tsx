@@ -77,6 +77,5 @@ test("ignores an obsolete rich result and shows the replacement patch when it ar
   expect(app.shows(`${id}-fallback`)).toBe(false);
   expect(app.texts()).not.toContain("Unexpected patch output for options.txt");
   expect(app.texts()).toContain("color = blue");
-  // React: 8 px top + 4 rows x 27 px line height + 0 px bottom with the captured 8 px scrollbar gutter.
-  expect(app.layout(`${id}-renderer`)?.height).toBe(116);
+  expect(app.layout(`${id}-renderer`)?.height).toBe(124);
 });
