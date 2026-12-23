@@ -67,10 +67,12 @@ export const GitHubComAccountSection: React.FC = () => {
     };
   }, [stopFlow]);
 
+  const readOnOpenRef = React.useRef(false);
   React.useEffect(() => {
     (async () => {
       try {
-        if (!hasChecked && sourceControl) {
+        if (sourceControl && (!hasChecked || !readOnOpenRef.current)) {
+          readOnOpenRef.current = true;
           await refreshStatus(sourceControl, GITHUB_SOURCE_CONTROL_IDENTITY);
         }
       } catch (error) {

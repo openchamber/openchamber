@@ -580,6 +580,7 @@ describe('source-control OAuth polling', () => {
     const completion = deferred<CompletionResult>();
     completeAuth = () => completion.promise;
     let tree = await renderSettled(GitHubSettingsHarness);
+    refreshStatusCalls = 0;
 
     await click(tree, 'settings.github.page.actions.connect');
     tree = await renderSettled(GitHubSettingsHarness);
@@ -606,6 +607,7 @@ describe('source-control OAuth polling', () => {
     const statusRead = deferred<SourceControlAuthStatus | null>();
     refreshAuthStatus = () => statusRead.promise;
     let tree = await renderSettled(GitHubSettingsHarness);
+    refreshStatusCalls = 0;
 
     await click(tree, 'settings.github.page.actions.connect');
     await renderSettled(GitHubSettingsHarness);
