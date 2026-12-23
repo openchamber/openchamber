@@ -83,12 +83,12 @@ export const MobileSessionList: React.FC<SessionProjectListProps> = ({ model, vi
           onToggle={() => actions.toggleProject(project.id)}
           onNewSession={() => {
             actions.setActiveProjectIdOnly(project.id);
-            actions.openNewSessionDraft({ selectedProjectId: project.id, directoryOverride: project.normalizedPath });
+            actions.openNewSessionDraft({ selectedProjectId: project.id, directoryOverride: project.normalizedPath, preferLastUsedMachine: true });
             phone.close();
           }}
           onNewLead={() => {
             actions.setActiveProjectIdOnly(project.id);
-            actions.openNewSessionDraft({ selectedProjectId: project.id, directoryOverride: project.normalizedPath, lead: true });
+            actions.openNewSessionDraft({ selectedProjectId: project.id, directoryOverride: project.normalizedPath, lead: true, preferLastUsedMachine: true });
             phone.close();
           }}
           onRemove={traitsOf(project.normalizedPath).foreignDisk ? undefined : () => actions.removeProject(project.id)}

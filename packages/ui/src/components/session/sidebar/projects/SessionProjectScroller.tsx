@@ -132,7 +132,7 @@ export type SessionProjectScrollerActions = {
   toggleProject: (id: string) => void;
   setActiveProjectIdOnly: (id: string) => void;
   setSessionSwitcherOpen: (open: boolean) => void;
-  openNewSessionDraft: (options?: { selectedProjectId?: string | null; directoryOverride?: string | null; preserveDirectoryOverride?: boolean; targetFolderId?: string; target?: 'chat' | 'project'; lead?: boolean }) => void;
+  openNewSessionDraft: (options?: { selectedProjectId?: string | null; directoryOverride?: string | null; preserveDirectoryOverride?: boolean; targetFolderId?: string; target?: 'chat' | 'project'; lead?: boolean; preferLastUsedMachine?: boolean }) => void;
   openNewWorktreeDialog: (project: { id: string; path: string }) => void;
   openWorktreesPage: (id: string) => void;
   openProjectEditDialog: (id: string) => void;
@@ -420,7 +420,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
             setActiveProjectIdOnly: actions.setActiveProjectIdOnly,
             setSessionSwitcherOpen: actions.setSessionSwitcherOpen,
           });
-          actions.openNewSessionDraft({ selectedProjectId: project.id, directoryOverride: project.normalizedPath });
+          actions.openNewSessionDraft({ selectedProjectId: project.id, directoryOverride: project.normalizedPath, preferLastUsedMachine: true });
         }}
         onNewLead={isVSCodeRuntime() ? undefined : () => {
           prepareSessionProjectAction({
@@ -430,7 +430,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
             setActiveProjectIdOnly: actions.setActiveProjectIdOnly,
             setSessionSwitcherOpen: actions.setSessionSwitcherOpen,
           });
-          actions.openNewSessionDraft({ selectedProjectId: project.id, directoryOverride: project.normalizedPath, lead: true });
+          actions.openNewSessionDraft({ selectedProjectId: project.id, directoryOverride: project.normalizedPath, lead: true, preferLastUsedMachine: true });
         }}
         onNewWorktreeSession={() => {
           prepareSessionProjectAction({

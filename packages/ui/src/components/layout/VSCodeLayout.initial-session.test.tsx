@@ -53,7 +53,7 @@ const projects = create(() => ({ projects: [], activeProjectId: null }));
 const display = create(() => ({ showArchivedSessions: false, toggleArchivedSessions: noOp }));
 const runtime = { vscode: { executeCommand: async () => {} } };
 mock.module('@/stores/useProjectsStore', () => ({ useProjectsStore: projects }));
-mock.module('@/stores/useSessionDisplayStore', () => ({ useSessionDisplayStore: display }));
+mock.module('@/stores/useSessionDisplayStore', () => ({ useSessionDisplayStore: display, isSplitByComputer: () => false }));
 mock.module('@/stores/useUIStore', () => ({ useUIStore: ui }));
 const { useConfigStore } = await import('@/stores/useConfigStore');
 useConfigStore.setState({ isInitialized: true });
