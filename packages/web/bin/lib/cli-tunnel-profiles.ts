@@ -345,7 +345,7 @@ function makeUniqueProfileName(provider: string, desiredName: string, existingPr
   }
 }
 
-function ensureTunnelProfilesMigrated(options: { shouldWarn?: boolean } = {}) {
+function ensureTunnelProfilesMigrated(options: { shouldWarn?: boolean; dryRun?: boolean } = {}) {
   const current = readTunnelProfilesFromDisk(options);
   if (current.profiles.length > 0) {
     return current;
@@ -363,6 +363,7 @@ function ensureTunnelProfilesMigrated(options: { shouldWarn?: boolean } = {}) {
   }
 
   const migrated = sanitizeTunnelProfilesData({ version: TUNNEL_PROFILES_VERSION, profiles: migratedProfiles });
+  if (options.dryRun) return migrated;
   writeTunnelProfilesToDisk(migrated);
   writeManagedRemotePairsToDiskFromProfiles(migrated);
   return migrated;

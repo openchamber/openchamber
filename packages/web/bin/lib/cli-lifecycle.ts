@@ -25,6 +25,7 @@ import { DEFAULT_TUNNEL_PROVIDER_CAPABILITIES } from './cli-tunnel-capabilities.
 type SystemInfo = NonNullable<Awaited<ReturnType<typeof fetchSystemInfoFromPort>>>;
 type LifecycleOptions = Pick<Partial<CliOptions>, 'port' | 'explicitPort'> & { host?: JsonValue | undefined };
 type DiscoveryOptions = ProcessStateOptions & Pick<LifecycleOptions, 'host'> & {
+  readOnly?: boolean | undefined;
   fetchImpl?: typeof fetch;
   getOpenchamberProcessState?: (pid: number) => ReturnType<typeof getOpenchamberProcessState>;
 };
@@ -48,13 +49,14 @@ function isFiniteNumber(value: unknown): value is number {
   return Number.isFinite(value);
 }
 
-function createLivePortInstance(port: number, info: SystemInfo | null, host: JsonValue | undefined): LifecycleInstance | null {
+function createLivePortInstance(port: number, info: SystemInfo | null, { host, readOnly = false }: DiscoveryOptions): LifecycleInstance | null {
   if (!hasOpenchamberRuntimeInfo(info)) return null;
+  const runDir = getRunDir({ readOnly });
   return {
     port,
     pid: isFiniteNumber(info.pid) ? info.pid : null,
-    pidFilePath: path.join(getRunDir(), `openchamber-${port}.pid`),
-    instanceFilePath: path.join(getRunDir(), `openchamber-${port}.json`),
+    pidFilePath: path.join(runDir, `openchamber-${port}.pid`),
+    instanceFilePath: path.join(runDir, `openchamber-${port}.json`),
     mtime: 0,
     startedAt: 0,
     launchMode: 'daemon',
@@ -118,8 +120,8 @@ async function fetchSystemInfoFromPortCandidates(port: number, fetchImpl: typeof
   return { info: null, host: null };
 }
 
-async function resolveDoctorPortStatuses(options: LifecycleOptions = {}) {
-  const runningEntries = await discoverRunningInstances();
+async function resolveDoctorPortStatuses(options: LifecycleOptions = {}, discovery: Pick<DiscoveryOptions, 'readOnly'> = {}) {
+  const runningEntries = await discoverRunningInstances(discovery);
   const desktopEntry = await discoverDesktopInstance();
   const statuses = [];
 
@@ -193,7 +195,13 @@ async function resolveDoctorPortStatuses(options: LifecycleOptions = {}) {
 
 async function discoverRunningInstances(options: DiscoveryOptions = {}): Promise<LifecycleInstance[]> {
   const instances: LifecycleInstance[] = [];
-  const runDir = getRunDir();
+  const readOnly = options.readOnly === true;
+  const runDir = getRunDir({ readOnly });
+  const removeRecords = (pidFilePath: string, instanceFilePath: string) => {
+    if (readOnly) return;
+    removePidFile(pidFilePath);
+    removeInstanceFile(instanceFilePath);
+  };
   const fetchImpl = isDiscoveryCallback(options.fetchImpl) ? options.fetchImpl : globalThis.fetch;
   const getProcessState = isDiscoveryCallback(options.getOpenchamberProcessState)
     ? options.getOpenchamberProcessState
@@ -207,8 +215,7 @@ async function discoverRunningInstances(options: DiscoveryOptions = {}): Promise
       const pidFilePath = path.join(runDir, file);
       const pid = readPidFile(pidFilePath);
       if (!pid) {
-        removePidFile(pidFilePath);
-        removeInstanceFile(path.join(runDir, `openchamber-${port}.json`));
+        removeRecords(pidFilePath, path.join(runDir, `openchamber-${port}.json`));
         continue;
       }
 
@@ -217,8 +224,7 @@ async function discoverRunningInstances(options: DiscoveryOptions = {}): Promise
       const storedOptions = hasInstanceFields(storedInput) ? storedInput : null;
       const processState = getProcessState(pid);
       if (processState === 'dead') {
-        removePidFile(pidFilePath);
-        removeInstanceFile(instanceFilePath);
+        removeRecords(pidFilePath, instanceFilePath);
         continue;
       }
 
@@ -232,15 +238,13 @@ async function discoverRunningInstances(options: DiscoveryOptions = {}): Promise
       const livePid = isFiniteNumber(reportedPid) ? reportedPid : null;
       if (!hasOpenchamberRuntimeInfo(liveInfo)) {
         if (processState === 'mismatched') {
-          removePidFile(pidFilePath);
-          removeInstanceFile(instanceFilePath);
+          removeRecords(pidFilePath, instanceFilePath);
         }
         continue;
       }
 
       if (liveInfo.runtime === 'desktop') {
-        removePidFile(pidFilePath);
-        removeInstanceFile(instanceFilePath);
+        removeRecords(pidFilePath, instanceFilePath);
         continue;
       }
 
@@ -294,7 +298,7 @@ async function discoverOpenChamberInstanceOnPort(port: number | undefined, optio
   if (info?.runtime === 'desktop' && !isDesktopRuntimeForPort(info, port)) {
     return null;
   }
-  return createLivePortInstance(port, info, options.host);
+  return createLivePortInstance(port, info, options);
 }
 
 async function discoverLifecycleInstances(options: LifecycleOptions = {}, deps: DiscoveryOptions = {}) {
