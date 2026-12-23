@@ -532,6 +532,20 @@ test('live archive content search debounces without Enter and renders the next c
   expect([...document.querySelectorAll('[data-conversation-title]')].map((title) => title.textContent)).toEqual(['Conversation ses_content', 'Conversation ses_second']);
 });
 
+test('a matching title shows 100 ms after typing, before the message request at 250 ms', async () => {
+  const advance = searchClock();
+  await renderSearch();
+  await typeSearch('ordinary');
+  await advance(99);
+  expect(resultIds()).toEqual([]);
+  await advance(1);
+  expect(resultIds()).toEqual(['ses_content']);
+  await advance(149);
+  expect(messageSearchRequests).toHaveLength(0);
+  await advance(1);
+  expect(messageSearchRequests).toHaveLength(1);
+});
+
 test('excerpt and expanded message activation focus their message and leave without restoring', async () => {
   const advance = searchClock();
   const open = spyOn(navigation, 'openSessionLink').mockResolvedValue(undefined);
