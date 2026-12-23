@@ -122,6 +122,8 @@ export const createScheduledTaskSync = <Snapshot extends TaskSnapshot>(deps: Dep
   });
   const ownsScheduledTask = (task: ScheduledTask) => !task.runsOn || localDevices.has(task.runsOn)
     || (!task.loopFile && (task.enabled || task.takenOver === true));
+  const mayBeSynced = (task: Pick<ScheduledTask, 'runsOn' | 'syncEnabled' | 'takenOver'>) => localDevices.size > 0
+    || Boolean(task.runsOn) || task.syncEnabled !== undefined || task.takenOver === true;
   const isForeignLoopBinding = (task: ScheduledTask) => Boolean(device && task.loopFile && !ownsScheduledTask(task));
-  return { assignOwnership, notifyTasks, isForeignLoopBinding, methods: { configureTaskSyncDevice, ownsScheduledTask, listSyncTasks, importScheduledTask, subscribeTasks } };
+  return { assignOwnership, notifyTasks, isForeignLoopBinding, mayBeSynced, methods: { configureTaskSyncDevice, ownsScheduledTask, listSyncTasks, importScheduledTask, subscribeTasks } };
 };

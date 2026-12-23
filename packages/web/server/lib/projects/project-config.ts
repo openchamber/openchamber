@@ -19,6 +19,7 @@ import { normalizeExecution } from './scheduled-task-execution.js';
 import { normalizeSchedule } from './scheduled-task-schedule.js';
 import { adoptLoopDefinition, holdUnapprovedLoops, loopAdoptionGuard } from './loop-task-adoption.js';
 import { createScheduledTaskSync } from './scheduled-task-sync.js';
+import { createDeletedTaskRecords } from './deleted-task-records.js';
 import {
   EMPTY_SHARED_PROJECT_CONFIG,
   NOTES_TODOS_RELATIVE_PATH,
@@ -346,6 +347,8 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
     readCheckoutDocument: readRawProjectConfigFromDisk,
     writeCheckoutDocument: writeRawProjectConfigToDisk,
   });
+  const deletedTasks = createDeletedTaskRecords(path.join(projectsDirPath, '.account-sync', 'deleted-tasks.json'), { read: readJsonDocumentIfPresent, write: writeJsonDocumentAtomic, lock: withFileWriteLock, storageIdOf, lockProject: (projectID, mutate) => withProjectWriteLock(projectID, mutate), mayBeSynced: (task) => taskSync.mayBeSynced(task),
+    readTasks: async (projectID) => isJsonArray((await readRawProjectConfigFromDisk(projectID, true)).scheduledTasks) ? (await readProjectConfigFromDisk(projectID, true)).scheduledTasks : null });
   const readRawSetup = async (projectID: string | undefined) => {
     const setup: SharedProjectDocument = (await readSetup(projectID)).document;
     if ((await readRawProjectConfigFromDisk(projectID)).notesTodosInRepository === true) setup.notesTodosInRepository = true;
@@ -398,14 +401,11 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
         version: PROJECT_CONFIG_VERSION,
         scheduledTasks: toStoredTasks(current, nextTasks, { replacedIDs: new Set([normalizedTask.id]) }),
       };
-      await writeProjectConfigToDisk(projectID, nextConfig);
+      const write = () => writeProjectConfigToDisk(projectID, nextConfig);
+      await (normalizedTask.loopFile ? write() : deletedTasks.saveTask(projectID, normalizedTask.id, write));
       if (!normalizedTask.loopFile && !options?.localRunState) taskSync.notifyTasks(options?.origin ? { origin: options.origin } : undefined);
 
-      return {
-        task: normalizedTask,
-        tasks: nextTasks,
-        created,
-      };
+      return { task: normalizedTask, tasks: nextTasks, created };
     });
   };
 
@@ -420,17 +420,14 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
       const deleted = nextTasks.length !== current.scheduledTasks.length;
 
       if (deleted) {
-        await writeProjectConfigToDisk(projectID, {
+        await deletedTasks.recordTasks(projectID, current.scheduledTasks.filter((task) => task.id === normalizedTaskID), () => writeProjectConfigToDisk(projectID, {
           version: PROJECT_CONFIG_VERSION,
           scheduledTasks: toStoredTasks(current, nextTasks),
-        });
+        }));
         if (current.scheduledTasks.some((task) => task.id === normalizedTaskID && !task.loopFile)) taskSync.notifyTasks(options?.origin ? { origin: options.origin } : undefined);
       }
 
-      return {
-        deleted,
-        tasks: nextTasks,
-      };
+      return { deleted, tasks: nextTasks };
     });
   };
 
@@ -516,7 +513,7 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
 
       const canAdopt = loopAdoptionGuard(tasks, taskSync.methods.ownsScheduledTask);
       const consumedLoopPaths = new Set();
-      const nextTasks = [];
+      const nextTasks: ScheduledTask[] = [];
       const replacedIDs = new Set<string>();
       for (const task of tasks) {
         const foreign = taskSync.isForeignLoopBinding(task);
@@ -583,10 +580,10 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
         }
       }
 
-      await writeProjectConfigToDisk(projectID, {
+      await deletedTasks.recordTasks(projectID, tasks.filter((task) => !nextTasks.some((next) => next.id === task.id && !next.loopFile)), () => writeProjectConfigToDisk(projectID, {
         version: PROJECT_CONFIG_VERSION,
         scheduledTasks: toStoredTasks(current, nextTasks, { replacedIDs }),
-      });
+      }));
 
       return nextTasks.map((task) => {
         const loopApproval = task.loopFile ? heldBack.get(task.loopFile) : undefined;
@@ -869,6 +866,6 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
     reconcileLoopTasks, setLoopApproval, isLoopCheckApproved: async (projectID: string, loopFile: string, check: string) => (
       isLoopCheckApproved(loopFile, check, readLoopApprovals(await readRawProjectConfigFromDisk(projectID)))
     ),
-    resolveProjectConfigPath, resolveSetupPath, adoptPersonalSetup,
+    resolveProjectConfigPath, resolveSetupPath, adoptPersonalSetup, deletedTasks,
   };
 };

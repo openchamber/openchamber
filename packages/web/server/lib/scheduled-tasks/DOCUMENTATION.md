@@ -842,6 +842,7 @@ retain the journal when absence cannot be confirmed.
   - Discovery of `.agents/loops/*.md` (project scope, ancestors up to the worktree root) and `~/.agents/loops/*.md` (user scope)
   - Frontmatter parsing into scheduled-task definitions
   - `syncProject` reconciles discovered loops with the persisted task list on every project sync (startup, task list load, task save/delete)
+  - A loop that takes over a plain task records that task's deletion for account sync before the write, as deleting it through the API does. Account sync never infers a task delete from a task missing on disk (`../account-sync/DOCUMENTATION.md`, *tasks*)
 
 - `packages/web/server/lib/scheduled-tasks/routes.ts`
   - Scheduled task CRUD endpoints
