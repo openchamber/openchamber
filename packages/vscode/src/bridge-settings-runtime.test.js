@@ -203,6 +203,18 @@ test.skipIf(!settingsHome)('a VS Code read resets the old Changes view default o
   }
 });
 
+test.skipIf(!settingsHome)('a VS Code save ignores a goal budget below 1 and stores a budget of 1', async () => {
+  try {
+    await persistSettings({ sessionGoalDefaultBudget: 50_000 });
+    await persistSettings({ sessionGoalDefaultBudget: 0.5 });
+    expect(readSettings().sessionGoalDefaultBudget).toBe(50_000);
+    await persistSettings({ sessionGoalDefaultBudget: 1 });
+    expect(readSettings().sessionGoalDefaultBudget).toBe(1);
+  } finally {
+    await rm(path.join(settingsHome, '.config'), { recursive: true, force: true });
+  }
+});
+
 const createCtx = (workingDirectory) => ({
   manager: {
     getApiUrl: () => 'http://opencode.test',
