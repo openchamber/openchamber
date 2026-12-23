@@ -2,7 +2,6 @@ import React from 'react';
 import {
   DndContext,
   DragOverlay,
-  MouseSensor,
   TouchSensor,
   closestCenter,
   useSensor,
@@ -24,6 +23,7 @@ import { cn } from '@/lib/utils';
 import { cancelWhenLayoutSettled, isLayoutAnimating, runWhenLayoutSettled } from '@/lib/layoutAnimation';
 import { useUIStore } from '@/stores/useUIStore';
 import { useDeviceInfo } from '@/lib/device';
+import { WindowMouseSensor } from '@/lib/windowMouseSensor';
 import { Icon } from "@/components/icon/Icon";
 import { TooltipLabelWithShortcut } from '@/components/ui/action-toolbar';
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '@/components/ui/context-menu';
@@ -191,7 +191,7 @@ export const SortableTabsStrip: React.FC<SortableTabsStripProps> = ({
   }, [activeId, isRtl, items, pressedId, usesIndicator]);
 
   const sensors = useSensors(
-    useSensor(MouseSensor, { activationConstraint: { distance: 8 } }),
+    useSensor(WindowMouseSensor, { activationConstraint: { distance: 8 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 6 } }),
   );
 

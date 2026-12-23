@@ -1,5 +1,6 @@
 import React from 'react';
 import { useStableCallback } from '@/hooks/useStableCallback';
+import { WindowMouseSensor } from '@/lib/windowMouseSensor';
 import { ScrollShadow, ScrollShadowBands } from '@/components/ui/ScrollShadow';
 import { useSharedPagesSurfaceShown } from '@/components/chat/sharePages/sharedPagesShown';
 import { countWaitingReceivedPages, useReceivedPagesStore } from '@/components/chat/sharePages/received/receivedPagesStore';
@@ -7,7 +8,6 @@ import { WaitingReceivedPagesBadge } from '@/components/chat/sharePages/received
 import { TooltipLabelWithShortcut } from '@/components/ui/action-toolbar';
 import {
   DndContext,
-  MouseSensor,
   TouchSensor,
   closestCenter,
   useSensor,
@@ -343,7 +343,7 @@ export const ContextPanelRail: React.FC = () => {
   }, [surfaceSwitchPrefix]);
 
   const sensors = useSensors(
-    useSensor(MouseSensor, { activationConstraint: { distance: 8 } }),
+    useSensor(WindowMouseSensor, { activationConstraint: { distance: 8 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 6 } }),
   );
 
