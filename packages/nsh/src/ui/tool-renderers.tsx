@@ -227,7 +227,7 @@ export const renderGrepOutput = (output: string, isMobile: boolean, options?: To
   }
   return (
     <View testID={options?.testID} class={cx("gap-2", frameClass(options, "p-3"))}>
-      <Text testID={id(options, "summary")} class="mb-2 text-[12.5px] leading-[18px] text-muted-foreground">
+      <Text testID={id(options, "summary")} class="text-[12.5px] leading-[18px] text-muted-foreground">
         {`Found ${lines.length} match${lines.length !== 1 ? "es" : ""}`}
       </Text>
       {[...fileGroups].map(([filepath, matches], fileIndex) => (
@@ -271,7 +271,7 @@ export const renderGlobOutput = (output: string, isMobile: boolean, options?: To
   const sortedDirs = [...groups.keys()].sort();
   return (
     <View testID={options?.testID} class={cx("gap-2", frameClass(options, "p-3"))}>
-      <Text testID={id(options, "summary")} class="mb-2 text-[12.5px] leading-[18px] text-muted-foreground">
+      <Text testID={id(options, "summary")} class="text-[12.5px] leading-[18px] text-muted-foreground">
         {`Found ${paths.length} file${paths.length !== 1 ? "s" : ""}`}
       </Text>
       {sortedDirs.map((dir, dirIndex) => (
