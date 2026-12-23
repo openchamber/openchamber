@@ -156,7 +156,7 @@ export function ChangeRow(props: ChangeRowProps) {
         </View>
       </View>
     ) : (
-      <View class={`relative shrink-0 flex-row items-center justify-end ${showRevert() ? "min-w-12" : "min-w-5"}`}>
+      <View class={`relative min-h-6 shrink-0 flex-row items-center justify-end ${showRevert() ? "min-w-12" : "min-w-5"}`}>
         <View class={props.isReverting ? "opacity-0" : "group-hover:opacity-0 group-focus-within:opacity-0"}>{statsLabel()}</View>
         <View
           testID={part("buttons")}
