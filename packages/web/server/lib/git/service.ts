@@ -5956,9 +5956,9 @@ export async function listWorktreeArchives(directory: string) {
 
 const submoduleArchive = createSubmoduleArchive({
   runGit: runGitCommand,
-  readStateTree: worktreeSnapshots.readState,
-  commitState: worktreeSnapshots.commit,
-  stageAgain: worktreeSnapshots.stageAgainWhatNeitherIndexNorFilesHold,
+  getGitBinary,
+  gitEnv: buildGitEnv,
+  snapshots: worktreeSnapshots,
   commitEnv: snapshotCommitEnv,
   canonicalPath,
 });

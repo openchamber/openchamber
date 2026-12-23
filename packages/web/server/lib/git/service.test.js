@@ -7323,9 +7323,34 @@ describe('worktree archives', () => {
       runGit(library, ['commit', '-m', 'library']);
       return library;
     };
+    const addSparseArchiveWorktree = (repo, linked) => {
+      runGit(repo, ['worktree', 'add', '--no-checkout', linked, 'feature/task']);
+      runGit(linked, ['sparse-checkout', 'set', '--sparse-index', 'vendor']);
+      runGit(linked, ['reset', '--hard', 'HEAD']);
+    };
+    const createLargeArchiveBranch = (repo) => {
+      const mktree = (records) => execFileSync('git', ['mktree'], {
+        cwd: repo, input: records.join('\n') + '\n', encoding: 'utf8',
+      }).trim();
+      const blob = runGit(repo, ['rev-parse', 'HEAD:.gitmodules']).trim();
+      // Reuse one subtree so the listing is large without checking out 125,000 files.
+      const leaf = mktree(Array.from({ length: 1000 }, (_, i) => (
+        `100644 blob ${blob}\tfile-${String(i).padStart(4, '0')}-${'x'.repeat(110)}`
+      )));
+      const directoryCount = 125;
+      const bulk = mktree(Array.from({ length: directoryCount }, (_, i) => (
+        `040000 tree ${leaf}\tdir-${String(i).padStart(3, '0')}`
+      )));
+      const tree = mktree([runGit(repo, ['ls-tree', 'HEAD']).trimEnd(), `040000 tree ${bulk}\tbulk`]);
+      const head = runGit(repo, ['commit-tree', tree, '-p', 'HEAD', '-m', 'Add repeated subtrees']).trim();
+      runGit(repo, ['branch', 'feature/task', head]);
+      const sample = runGit(repo, ['ls-tree', '-r', '-z', head, '--', 'bulk/dir-000']);
+      expect(Buffer.byteLength(sample) * directoryCount).toBeGreaterThan(20 * 1024 * 1024);
+      return bulk;
+    };
     // A worktree whose vendor/lib holds an unpushed commit on its own branch,
     // an edit and a new file: the work the issue lost.
-    const createWorktreeWithSubmoduleWork = () => {
+    const createWorktreeWithSubmoduleWork = ({ largeTree = false } = {}) => {
       const library = createLibrary('lib');
       const repo = createTempDir();
       runGit(repo, ['init', '-b', 'main']);
@@ -7333,7 +7358,9 @@ describe('worktree archives', () => {
       gitFile(repo, ['submodule', 'add', library, 'vendor/lib']);
       runGit(repo, ['commit', '-m', 'Add lib']);
       const linked = path.join(createTempDir(), 'linked');
-      runGit(repo, ['worktree', 'add', '-b', 'feature/task', linked]);
+      const bulk = largeTree ? createLargeArchiveBranch(repo) : null;
+      if (bulk) addSparseArchiveWorktree(repo, linked);
+      else runGit(repo, ['worktree', 'add', '-b', 'feature/task', linked]);
       gitFile(linked, ['submodule', 'update', '--init']);
       const sub = path.join(linked, 'vendor/lib');
       identify(sub);
@@ -7343,8 +7370,144 @@ describe('worktree archives', () => {
       const unpushed = runGit(sub, ['rev-parse', 'HEAD']).trim();
       fs.writeFileSync(path.join(sub, 'parser.js'), 'parse, trim and quote\n');
       fs.writeFileSync(path.join(sub, 'quotes.test.js'), 'test quotes\n');
-      return { library, repo, linked, sub, unpushed };
+      return { library, repo, linked, sub, unpushed, bulk };
     };
+
+    it('archives and restores dirty work and a gitlink past a large sparse tree listing', async () => {
+      if (!canRunGit()) return;
+      const { repo, linked, sub, unpushed, bulk } = createWorktreeWithSubmoduleWork({ largeTree: true });
+      const id = 'large-tree';
+      fs.writeFileSync(path.join(linked, 'notes.txt'), 'dirty parent work\n');
+      expect(fs.existsSync(path.join(linked, 'bulk'))).toBe(false);
+
+      const archive = await archiveWorktree(repo, { directory: linked, id }).catch((error) => {
+        const message = error instanceof Error ? error.message : String(error);
+        throw new Error(`Archive failed: ${message.slice(-200).replaceAll('\0', ' ')}`);
+      });
+      expect(fs.existsSync(linked)).toBe(false);
+      expect(runGit(repo, ['rev-parse', `${archive.commit}:bulk`]).trim()).toBe(bulk);
+      expect(runGit(repo, ['rev-parse', `${archive.commit}:vendor/lib`]).trim()).toBe(unpushed);
+
+      addSparseArchiveWorktree(repo, linked);
+      await expect(restoreWorktreeArchive(linked, { id })).resolves.toEqual({ id, conflicts: false });
+      expect(fs.readFileSync(path.join(linked, 'notes.txt'), 'utf8')).toBe('dirty parent work\n');
+      expect(runGit(sub, ['rev-parse', 'HEAD']).trim()).toBe(unpushed);
+      expect(fs.readFileSync(path.join(sub, 'parser.js'), 'utf8')).toBe('parse, trim and quote\n');
+      expect(fs.readFileSync(path.join(sub, 'quotes.test.js'), 'utf8')).toBe('test quotes\n');
+    }, 30_000);
+
+    it('keeps the worktree when git fails after listing some gitlinks', async () => {
+      if (process.platform === 'win32' || !canRunGit()) return;
+      const { repo, linked, sub } = createWorktreeWithSubmoduleWork();
+      const id = 'incomplete-tree';
+      const wrapper = path.join(createTempDir(), 'git-tree-fails');
+      const diagnostic = 'fatal: tree listing stopped';
+      fs.writeFileSync(wrapper, [
+        '#!/bin/sh',
+        'case " $* " in',
+        '  *" ls-tree "*)',
+        '    git "$@" || exit $?',
+        `    printf '%s\\n' '${diagnostic}' >&2`,
+        "    printf '%65536s' '' | tr ' ' x >&2",
+        '    exit 128 ;;',
+        'esac',
+        'exec git "$@"',
+        '',
+      ].join('\n'), { mode: 0o755 });
+
+      let message;
+      vi.stubEnv('OPENCHAMBER_GIT_BINARY', wrapper);
+      try {
+        message = await archiveWorktree(repo, { directory: linked, id }).then(
+          () => null,
+          (error) => error instanceof Error ? error.message : String(error),
+        );
+      } finally {
+        vi.unstubAllEnvs();
+      }
+      expect(fs.readFileSync(path.join(sub, 'quotes.test.js'), 'utf8')).toBe('test quotes\n');
+      expect(await listWorktreeArchives(repo)).toEqual([]);
+      expect(fs.existsSync(archiveStore(repo, id))).toBe(false);
+      expect(message !== null && message.includes(diagnostic)).toBe(true);
+      expect(message?.includes('160000 commit')).toBe(false);
+      expect(Buffer.byteLength(message ?? '')).toBeLessThanOrEqual(4096);
+    });
+
+    it.each([
+      {
+        name: 'cannot tell whether a clean submodule has unpushed commits',
+        id: 'unread-commits',
+        match: 'rev-list -n1 --all',
+        script: "echo 'fatal: commits could not be read' >&2; exit 128",
+        error: { code: 'WORKTREE_ARCHIVE_SUBMODULE', message: expect.stringContaining('fatal: commits could not be read') },
+      },
+      {
+        name: 'lists a submodule path that is not valid UTF-8',
+        id: 'invalid-path',
+        match: 'ls-tree -r -z',
+        script: "printf '160000 commit %040d\\tvendor/\\377\\000' 0; exit 0",
+        error: { message: 'git ls-tree listed a submodule path that is not valid UTF-8' },
+      },
+    ])('keeps a clean submodule and its unpushed branch when git $name', async ({ id, match, script, error }) => {
+      if (process.platform === 'win32' || !canRunGit()) return;
+      const { repo, linked, sub, unpushed } = createWorktreeWithSubmoduleWork();
+      runGit(sub, ['reset', '--hard']);
+      runGit(sub, ['clean', '-fd']);
+      const recorded = runGit(linked, ['rev-parse', 'HEAD:vendor/lib']).trim();
+      runGit(sub, ['checkout', '--detach', recorded]);
+      expect(runGit(linked, ['status', '--porcelain'])).toBe('');
+      const wrapper = path.join(createTempDir(), 'git-read-fails');
+      fs.writeFileSync(wrapper, [
+        '#!/bin/sh',
+        'case " $* " in',
+        `  *" ${match} "*) ${script} ;;`,
+        'esac',
+        'exec git "$@"',
+        '',
+      ].join('\n'), { mode: 0o755 });
+
+      vi.stubEnv('OPENCHAMBER_GIT_BINARY', wrapper);
+      try {
+        await expect(archiveWorktree(repo, { directory: linked, id })).rejects.toMatchObject(error);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+      expect(runGit(sub, ['rev-parse', 'HEAD']).trim()).toBe(recorded);
+      expect(runGit(sub, ['rev-parse', 'csv-trim']).trim()).toBe(unpushed);
+      expect(await listWorktreeArchives(repo)).toEqual([]);
+      expect(fs.existsSync(archiveStore(repo, id))).toBe(false);
+    });
+
+    it('keeps dirty submodule work when git cannot inspect its checkout', async () => {
+      if (process.platform === 'win32' || !canRunGit()) return;
+      const { repo, linked, sub, unpushed } = createWorktreeWithSubmoduleWork();
+      const id = 'unreadable-submodule';
+      const wrapper = path.join(createTempDir(), 'git-submodule-unreadable');
+      const diagnostic = 'fatal: submodule checkout could not be inspected';
+      fs.writeFileSync(wrapper, [
+        '#!/bin/sh',
+        'if [ "$1" = -C ]; then cd "$2" || exit 128; shift 2; fi',
+        'case " $* " in',
+        '  *" rev-parse --show-toplevel "*)',
+        `    if [ "$(pwd -P)" = "$ARCHIVE_TEST_SUBMODULE" ]; then echo '${diagnostic}' >&2; exit 128; fi ;;`,
+        'esac',
+        'exec git "$@"',
+        '',
+      ].join('\n'), { mode: 0o755 });
+
+      vi.stubEnv('OPENCHAMBER_GIT_BINARY', wrapper);
+      vi.stubEnv('ARCHIVE_TEST_SUBMODULE', fs.realpathSync(sub));
+      try {
+        await expect(archiveWorktree(repo, { directory: linked, id })).rejects.toThrow(diagnostic);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+      expect(runGit(sub, ['rev-parse', 'HEAD']).trim()).toBe(unpushed);
+      expect(fs.readFileSync(path.join(sub, 'parser.js'), 'utf8')).toBe('parse, trim and quote\n');
+      expect(fs.readFileSync(path.join(sub, 'quotes.test.js'), 'utf8')).toBe('test quotes\n');
+      expect(await listWorktreeArchives(repo)).toEqual([]);
+      expect(fs.existsSync(archiveStore(repo, id))).toBe(false);
+    });
 
     it('restores the submodule\'s unpushed commit, branch, staged and unstaged edits and new file into a checkout that fetched it again', async () => {
       if (!canRunGit()) return;
