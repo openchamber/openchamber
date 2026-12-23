@@ -50,7 +50,7 @@ import { waitForWorktreeBootstrap } from "@/lib/worktrees/worktreeBootstrap"
 import { getWorktreeSetupWaitEnabled } from "@/lib/openchamberConfig"
 import { resolveCreatedWorktreeStartDirectory, resolveStartDirectory, resolveWorktreeStartDirectory } from "@/lib/worktrees/worktreeStartDirectory"
 import { resolveProjectForSessionDirectory } from "@/lib/projectResolution"
-import { resolveDraftProjectForDirectory } from "./draft-project"
+import { resolveDraftProjectForDirectory, resolveLastUsedMachine } from "./draft-project"
 import { isCheckoutRoot } from "@/lib/worktrees/integrateCheckouts"
 import type { ReadOnlySessionAssociation } from "@/lib/worktrees/readOnlySessionAssociation"
 import { admitSession, confirmNestedSessionTrust, isMachineWorktreeOfProject, isSessionAdmitted, nestedLineageProject, resolveAdmittedSessionProject, resolveProjectRefForWorktreeDirectory, withAdmittedLineage } from "./session-admission"
@@ -337,7 +337,7 @@ export type SessionUIState = {
   clearMaterializedDraftSession: (sessionId: string) => void
   prepareForRuntimeSwitch: (apiBaseUrl?: string | null) => void
   restoreForRuntimeSwitch: (apiBaseUrl?: string | null, previousRuntimeKey?: string | null) => void
-  openNewSessionDraft: (options?: Partial<NewSessionDraftState> & { automatic?: boolean }) => void
+  openNewSessionDraft: (options?: Partial<NewSessionDraftState> & { automatic?: boolean; preferLastUsedMachine?: boolean }) => void
   prepareChatDraftDirectory: () => Promise<string | null>
   closeNewSessionDraft: () => void
   setNewSessionDraftTarget: (target: { projectId?: string | null; selectedProjectId?: string | null; directoryOverride?: string | null }, options?: { force?: boolean }) => void
@@ -1392,19 +1392,19 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
     })()
 
     const keepsDraft = (dir: string): boolean => !isScratchDirectory(dir) && !isSpaceDirectoryClosedToNewSessions(dir)
+    const openSession = get().currentSessionId ? { directory: get().currentSessionDirectory, project: resolveAdmittedSessionProject(get().currentSessionId, get().currentSessionDirectory ?? "", projects, availableWorktreesByProject) } : null
+    const lastUsedMachine = options?.preferLastUsedMachine === true ? resolveLastUsedMachine({ project: explicitProject, directoryOverride: explicitDirectory, lastTarget: persistedTarget, openSession, keepsDraft }) : null
     const directory = target === "chat" ? null : (() => {
-      if (explicitDirectory !== null) return explicitDirectory
+      if (explicitDirectory !== null) return lastUsedMachine?.kind === "machine" ? lastUsedMachine.directory : explicitDirectory
       if (explicitProject) return normalizePath(explicitProject.path ?? null)
       if (currentDirectory && keepsDraft(currentDirectory)) return currentDirectory
       if (persistedTarget?.directory && keepsDraft(persistedTarget.directory)) return persistedTarget.directory
       return normalizePath(selectedProject?.path ?? null)
     })()
 
-    if (target === "chat") {
-      warmChatsRootDirectory()
-    }
+    if (target === "chat") warmChatsRootDirectory()
 
-    if (!(target === "chat" && isImplicitExternalChatFallback)) {
+    if (!(target === "chat" && isImplicitExternalChatFallback) && lastUsedMachine?.kind !== "unread") {
       persistDraftTarget({ projectId: selectedProject?.id ?? null, directory, target })
     }
 

@@ -2343,6 +2343,33 @@ filter would otherwise drop every machine session before ownership sees it.
 A machine that is offline uses the existing read-only session behavior. VS Code
 shows no machine sessions or groups.
 
+### Why the project header's "+" follows the last-used machine
+
+Outside Separate by machine, a registered project with a matching machine
+checkout has one header for both copies, and its "+" named the local root, so
+a new session always started on this computer even when the project's last
+draft was on the machine. The new-session shortcut follows the folder in
+view, and the remembered last draft when no session folder is in view. The
+header (desktop and phone, New lead included) now asks the draft store to
+prefer the last-used machine (`preferLastUsedMachine` in
+`sync/session-ui-store.ts`). An open session of this project says where the
+project is in use, as it does for the shortcut; otherwise the remembered last
+draft does. While that folder resolves to a listed machine checkout of this project, the draft opens at that checkout's
+root, so a remembered machine worktree or sub-folder does not carry over. A
+last draft in another project, a checkout the machine no longer lists, a
+machine known to be unreachable or hidden (Show other machines off, or the
+policy's `remoteMachines` off), or a local folder leaves the draft at the
+local root, and every other caller that names a folder keeps naming it.
+Until the machines report, a missing checkout proves nothing: such a click
+opens at the local root but keeps the remembered machine, so the next click
+can still follow it.
+Separate by machine gives each computer its own header, so the store ignores
+the preference there: this computer's "+" stays here and the machine's header
+names its own checkout. The headers always ask and `sync/draft-project.ts`
+alone holds these rules. The header still passes the local root, which VS Code's session
+tabs use to pick the workspace; VS Code shows no machines, so nothing
+changes there.
+
 ### Separate by machine
 
 The display menu's Separate by machine (`splitByComputer`,

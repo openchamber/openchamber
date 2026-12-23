@@ -159,7 +159,7 @@ type SessionProjectCollectionProps = {
     alwaysShowActions: boolean;
     setActiveProjectIdOnly: (id: string) => void;
     setSessionSwitcherOpen: (open: boolean) => void;
-    openNewSessionDraft: (options?: { selectedProjectId?: string | null; directoryOverride?: string | null; preserveDirectoryOverride?: boolean }) => void;
+    openNewSessionDraft: (options?: { selectedProjectId?: string | null; directoryOverride?: string | null; preserveDirectoryOverride?: boolean; preferLastUsedMachine?: boolean }) => void;
     openNewWorktreeDialog: (project: { id: string; path: string }) => void;
     openWorktreesPage: (id: string) => void;
     openProjectEditDialog: (id: string) => void;
