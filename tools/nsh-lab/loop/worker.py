@@ -280,7 +280,10 @@ def show(place, pages=True, proof=False):
         if compile_first or (proof and rust_of(place) != tip_rust(place)):
             stage = place.folder / "stage"
             shutil.rmtree(stage, ignore_errors=True)
-            seconds = place.quiet("package", f"./scripts/nsh package --target web --out {stage}", NSH)
+            seconds = place.quiet("package", f"python3 -B {KIT}/native.py {stage} {shlex.quote(APP)} {TIPS / place.read()['tip'] / 'site'}", NSH)
+            for line in (place.folder / "logs/package.log").read_text(errors="replace").splitlines():
+                if line.startswith("NSH made the whole package"):
+                    print(f"{line}. Slower, but the page is right. If you see this every time, tell the lab's owner.", flush=True)
             print(f"Compiled in {seconds:.0f}s", flush=True)
             if (place.folder / "site").exists():
                 shutil.rmtree(place.folder / "site")
@@ -464,7 +467,8 @@ def types(place):
     started = time.time()
     with compiling(place) as changed:
         if changed:
-            place.quiet("check", "./scripts/nsh check", NSH)
+            # This writes the Rust declarations. NSH would then check the TypeScript itself and keep nothing for the next time; that is done below.
+            place.quiet("check", "NSH_TSC=/usr/bin/true ./scripts/nsh check", NSH)
         # The app reads packages/ui through its declarations. Both compilers keep their results, so a small edit takes seconds.
         code = place.run("node_modules/.bin/tsc -b packages/ui/tsconfig.build.json && node_modules/.bin/tsc -p packages/nsh/tools/web-api/tsconfig.json"
                          " && cd packages/nsh && ../../node_modules/.bin/tsc --noEmit --incremental --tsBuildInfoFile .nsh/loop.tsbuildinfo -p tsconfig.json")
