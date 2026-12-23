@@ -1,4 +1,4 @@
-import { effect, keymap, Text, View } from "nsh";
+import { computed, effect, keymap, Text, View } from "nsh";
 import type { JSX } from "nsh";
 
 import { t } from "../lib/i18n";
@@ -56,9 +56,16 @@ const HEADER_BUTTON = "size-7 rounded-lg text-muted-foreground hover:text-foregr
 
 export function BtwPanel(props: BtwPanelProps) {
   const id = (suffix: string) => props.testID ? `${props.testID}-${suffix}` : undefined;
+  const forkId = computed(() => props.panel.btwSessionId);
+  const forkDirectory = computed(() => props.panel.btwDirectory);
+  const boundary = computed(() => props.panel.boundaryMessageID);
+  const isCollapsed = computed(() => props.panel.collapsed);
+  const isHidden = computed(() => props.hidden);
   const session = (): SessionRef | null => {
-    const { btwSessionId, btwDirectory } = props.panel;
-    return btwSessionId && btwDirectory ? { parentSessionId: props.parentSessionId, btwSessionId, directory: btwDirectory } : null;
+    const btwSessionId = forkId();
+    const directory = forkDirectory();
+    boundary();
+    return btwSessionId && directory ? { parentSessionId: props.parentSessionId, btwSessionId, directory } : null;
   };
   effect(() => {
     const { collapsed, pending, creating, btwSessionId } = props.panel;
@@ -81,7 +88,7 @@ export function BtwPanel(props: BtwPanelProps) {
     </View>
   );
   const frame = (actions: JSX.Element, body?: JSX.Element, toggle?: () => void, draftHint?: string) => {
-    const collapsed = props.panel.collapsed;
+    const collapsed = isCollapsed();
     const label = t(collapsed ? "chat.btw.expandAria" : "chat.btw.collapseAria");
     return (
       <ComposerFloatingPanel
@@ -149,7 +156,7 @@ export function BtwPanel(props: BtwPanelProps) {
       </View>
     );
     const transcript = props.transcript;
-    const body = props.panel.collapsed ? undefined : props.renderLiveBody ? props.renderLiveBody(ref) : !transcript?.messages.length ? loading() : (
+    const body = isCollapsed() ? undefined : props.renderLiveBody ? props.renderLiveBody(ref) : !transcript?.messages.length ? loading() : (
       <View testID={id("body")} class="relative min-h-0 w-full overflow-hidden" style={{ maxHeight: Math.min(520, props.bodyMaxHeight ?? 520) }}>
         <MessageList
           key={ref.btwSessionId}
@@ -162,10 +169,10 @@ export function BtwPanel(props: BtwPanelProps) {
         />
       </View>
     );
-    return frame(actions, body, () => props.onSetCollapsed?.(ref.parentSessionId, !props.panel.collapsed));
+    return frame(actions, body, () => props.onSetCollapsed?.(ref.parentSessionId, !isCollapsed()));
   };
   const stage = () => {
-    if (props.hidden) return null;
+    if (isHidden()) return null;
     const ref = session();
     if (ref) return sheet(ref);
     if (props.panel.creating) return frame(null, loading());

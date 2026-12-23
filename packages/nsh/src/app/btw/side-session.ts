@@ -9,6 +9,10 @@ const sideRevision = await Data.sideForms();
 type Claim = { sessionId: string };
 const claims = signal<readonly Claim[]>([]);
 
+const closeUnclaimed = () => {
+  if (untracked(claims).length === 0) Data.closeSide();
+};
+
 export function claimSideSession(sessionId: string): () => boolean {
   const claim: Claim = { sessionId };
   claims.update((held) => [...held, claim]);
@@ -19,7 +23,7 @@ export function claimSideSession(sessionId: string): () => boolean {
     if (held.at(-1) === claim) {
       const next = rest.at(-1);
       if (next) Data.followSide(next.sessionId);
-      else Data.closeSide();
+      else queueMicrotask(closeUnclaimed);
     }
     claims.set(rest);
   });
@@ -36,14 +40,17 @@ export function createSideTranscript(sessionId: string, boundaryMessageID: strin
       return shell;
     },
   });
-  let opened = false;
+  let openedAt: number | null = null;
+  const attempt = computed(() => {
+    const revision = sideRevision();
+    return openedAt ?? revision;
+  });
   effect(() => {
-    sideRevision();
-    if (opened) return;
+    const revision = attempt();
     untracked(() => {
       try {
         store.load();
-        opened = true;
+        openedAt = revision;
       } catch (error) {
         console.warn("[side-session] the transcript did not open", error);
       }
