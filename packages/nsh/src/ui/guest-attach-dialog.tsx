@@ -1,4 +1,4 @@
-import { platform, View } from "nsh";
+import { platform, View, windowSize } from "nsh";
 import { isGuestAttachItem, isGuestLinkItem, isGuestToolItem } from "@openchamber/sdk";
 import type { AttachIssueRequest, GuestItem } from "@openchamber/sdk";
 import { useGuestsStore } from "@/lib/guests/store";
@@ -66,9 +66,11 @@ export function GuestAttachDialog(props: GuestAttachDialogProps) {
     );
   }
 
+  const height = () => windowSize().height * 0.7;
+
   return (
     <Dialog open={open()} onOpenChange={props.onOpenChange}>
-      <DialogContent testID={props.testID} class="h-[70vh] max-h-[70vh] max-w-2xl overflow-hidden">
+      <DialogContent testID={props.testID} class={`h-[${height()}px] max-w-2xl overflow-hidden`}>
         <DialogHeader class="shrink-0">
           <DialogTitle>{name()}</DialogTitle>
           <DialogDescription>{description()}</DialogDescription>

@@ -36,7 +36,7 @@ function Trigger(props: { name: string; glyph: JSX.Element; warning?: boolean; o
       role="button"
       accessibilityLabel={props.name}
       onPress={props.onPress}
-      class="h-7 min-h-9 min-w-9 shrink-0 flex-row items-center gap-0.5 rounded-lg px-1.5 text-foreground/80 hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring"
+      class="h-7 pointer-coarse:min-h-9 pointer-coarse:min-w-9 shrink-0 flex-row items-center gap-0.5 rounded-lg px-1.5 text-foreground/80 hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring"
     >
       {props.glyph}
       {props.warning ? <View class="size-1.5 shrink-0 rounded-full bg-status-warning" accessibilityElementsHidden /> : null}

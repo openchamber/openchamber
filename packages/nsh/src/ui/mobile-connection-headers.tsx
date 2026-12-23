@@ -16,9 +16,8 @@ export type MobileConnectionHeadersProps = {
   testID?: string;
 };
 
-const FIELD =
-  "group relative h-10 w-full rounded-lg bg-field-bg shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)]";
-const FIELD_INPUT = "h-full w-full bg-transparent px-3 text-[16px] text-foreground placeholder:text-muted-foreground";
+const FIELD_INPUT =
+  "h-full w-full rounded-lg bg-field-bg px-3 text-[16px] text-foreground placeholder:text-muted-foreground shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)]";
 
 function HeaderField(props: {
   testID?: string;
@@ -29,8 +28,7 @@ function HeaderField(props: {
   onChange: (value: string) => void;
 }) {
   return (
-    <View class={FIELD} style={{ direction: "ltr" }}>
-      <FieldEdges radius={8} />
+    <View class="group relative h-10 w-full rounded-lg" style={{ direction: "ltr" }}>
       <Input
         testID={props.testID}
         value={props.value}
@@ -46,6 +44,7 @@ function HeaderField(props: {
         onChange={({ value }) => props.onChange(value)}
         class={FIELD_INPUT}
       />
+      <FieldEdges radius={9} />
     </View>
   );
 }
@@ -62,10 +61,10 @@ export function MobileConnectionHeaders(props: MobileConnectionHeadersProps) {
       accessibilityState={{ disabled: props.disabled === true }}
       class="min-w-0 gap-2"
     >
-      <Text testID={id("title")} class="px-1 typography-ui-label text-foreground">
+      <Text testID={id("title")} class="px-1 text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-foreground">
         {t("settings.remoteInstances.direct.headers.title")}
       </Text>
-      <Text testID={id("hint")} class="px-1 typography-micro text-muted-foreground">
+      <Text testID={id("hint")} class="px-1 text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-muted-foreground">
         {t("mobile.connect.headers.hint")}
       </Text>
       <Each of={props.value} key={(header) => header.id}>

@@ -1,4 +1,4 @@
-import { cleanup, effect, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
 import type { ViewRef } from "nsh";
 import { isListedAccountMachine, phoneMachineRows } from "@/apps/mobileHubMachine";
 import type { PhoneConnectTarget, PhoneMachineRow } from "@/apps/mobileHubMachine";
@@ -18,7 +18,7 @@ import { Icon } from "./icon";
 import { MobileFullscreenSurface } from "./mobile-fullscreen-surface";
 import { MobileSheetSection } from "./mobile-sheet-list/mobile-sheet-list";
 import { PhoneDeviceRequests } from "./phone-device-requests";
-import { t, translate } from "../lib/i18n";
+import { direction, getInlineStartSide, t, translate } from "../lib/i18n";
 import { captureRuntimeInstance } from "../state/runtime-switch";
 
 type SignIn = {
@@ -63,6 +63,7 @@ const rowHint = (row: PhoneMachineRow, own: MachineConnectState) => {
 function MachineRow(props: {
   title: string;
   hint: string;
+  titleDirection?: "auto";
   icon: RowIcon;
   disabled?: boolean;
   busy?: boolean;
@@ -74,13 +75,13 @@ function MachineRow(props: {
   return (
     <View testID={props.testID} role="button" focusable accessibilityLabel={`${props.title} ${props.hint}`}
       disabled={props.disabled} onPress={props.onPress}
-      class="min-h-[31px] min-w-0 flex-row items-center gap-2.5 rounded-md px-2 text-[12.5px] leading-[18px] font-medium pointer-coarse:min-h-11 active:bg-interactive-hover disabled:opacity-50">
+      class="min-h-[31px] min-w-0 flex-row items-center gap-2.5 rounded-[7px] px-2 text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] font-medium pointer-coarse:min-h-11 active:bg-interactive-hover disabled:opacity-50">
       <Icon name={props.icon} class="size-4 text-muted-foreground" />
       <View class="min-w-0 flex-1 py-1.5">
-        <Text class="min-w-0 truncate text-start">{props.title}</Text>
-        <Text class={`typography-micro font-normal ${props.warning ? "text-status-warning" : "text-muted-foreground"} ${props.wrapHint ? "whitespace-normal" : "truncate"}`}>{props.hint}</Text>
+        <Text class="min-w-0 truncate text-start" style={props.titleDirection ? { writingDirection: props.titleDirection, textAlign: getInlineStartSide(direction()) } : undefined}>{props.title}</Text>
+        <Text class={`text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] font-normal ${props.warning ? "text-status-warning" : "text-muted-foreground"} ${props.wrapHint ? "whitespace-normal" : "truncate"}`}>{props.hint}</Text>
       </View>
-      {props.busy ? <Icon name="loader-4" class="size-4 animate-spin" /> : null}
+      {props.busy ? <Icon name="loader-4" class="size-4 animate-spin text-muted-foreground" /> : null}
     </View>
   );
 }
@@ -145,6 +146,7 @@ export function MobileMachines(props: MobileMachinesProps) {
   const id = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
   const status = () => props.accountStatus?.available ? props.accountStatus : null;
   const accounts = () => status()?.accounts ?? [];
+  const signedOut = computed(() => status() !== null && accounts().length === 0);
   const lists = () => (props.accountLists ?? []).filter(({ accountId }) => accounts().some(({ id }) => id === accountId));
   const connectState = () => props.accountConnect?.state ?? null;
   const loaded = () => lists().flatMap(({ accountId, state }) =>
@@ -175,7 +177,7 @@ export function MobileMachines(props: MobileMachinesProps) {
           const warning = row.connect?.via !== "hub" && (own?.phase === "failed" || (!own && row.account?.machine.routeCheck === "refused"));
           return (
             <MachineRow testID={id(row.key)} icon={row.account?.machine.surface === "desktop" ? "macbook" : "server"}
-              title={row.name} hint={rowHint(row, own)} disabled={props.disabled || state?.phase === "connecting"}
+              title={row.name} titleDirection="auto" hint={rowHint(row, own)} disabled={props.disabled || state?.phase === "connecting"}
               warning={warning} wrapHint={warning} busy={own?.phase === "connecting"}
               onPress={row.connect ? () => openRow(row) : undefined} />
           );
@@ -183,7 +185,7 @@ export function MobileMachines(props: MobileMachinesProps) {
         {summaries.map(({ accountId, state }) => {
           const account = accounts().find((entry) => entry.id === accountId);
           return account ? (
-            <MachineRow testID={id(`account-${accountId}`)} icon="user" title={account.email} wrapHint
+            <MachineRow testID={id(`account-${accountId}`)} icon="user" title={account.email} titleDirection="auto" wrapHint
               hint={t(state.status === "failed" ? "settings.account.machines.loadFailed" : "mobile.connect.account.noMachines")}
               onPress={() => accountOpen.set(true)} />
           ) : null;
@@ -199,8 +201,10 @@ export function MobileMachines(props: MobileMachinesProps) {
           <AccountPage />
         </MobileFullscreenSurface>
       ) : null}
-      {status() && accounts().length === 0 ? <MobileAccountSignIn signIn={props.signIn} waiting={status()?.signIn?.state === "waiting" ? status()?.signIn : null} testID={id("sign-in")} /> : null}
-      {props.welcome && accounts().length > 0 && props.hasPhoneDeviceRequests ? <View class="px-2 pb-2"><PhoneDeviceRequests /></View> : null}
+      {signedOut() ? <MobileAccountSignIn signIn={props.signIn} waiting={status()?.signIn?.state === "waiting" ? status()?.signIn : null} testID={id("sign-in")} /> : null}
+      {props.welcome && accounts().length > 0 ? (
+        <View class={props.hasPhoneDeviceRequests ? "px-2 pb-2" : "hidden"}>{props.hasPhoneDeviceRequests ? <PhoneDeviceRequests /> : null}</View>
+      ) : null}
       {displayRows()}
     </View>
   );
