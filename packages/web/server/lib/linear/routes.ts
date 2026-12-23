@@ -1,6 +1,7 @@
 import express from 'express';
 import { disconnectCurrentLinearWorkspace, readLinearAuthStatus, storeLinearAuthorization } from './auth-status.js';
 import { readTrimmedString } from './parse.js';
+import { resolveEffectiveSessionOrigin, type ActiveTunnelReader, type PublicSessionOriginResolver } from '../trackers/session-origin.js';
 import type { Application, Request } from '../shared/http-contracts.js';
 import type { linearLibraries } from './index.js';
 
@@ -86,7 +87,10 @@ ${desktopReturn ? `<a class="return" href="openchamber://focus/linear-auth">Retu
 </html>`;
 }
 
-export function registerLinearRoutes(app: Application) {
+export function registerLinearRoutes(
+  app: Application,
+  { resolvePublicSessionOrigin, getActiveTunnel }: { resolvePublicSessionOrigin?: PublicSessionOriginResolver | undefined; getActiveTunnel?: ActiveTunnelReader | undefined } = {},
+) {
   let loadedLibraries: typeof linearLibraries | null = null;
   const getLinearLibraries = async () => {
     if (!loadedLibraries) {
@@ -295,11 +299,15 @@ export function registerLinearRoutes(app: Application) {
     try {
       const { postLinearSessionStatus, LinearSessionStatusError } = await getLinearLibraries();
       try {
+        const kind = readTrimmedString(req.body?.kind);
+        const sessionOrigin = kind === 'started'
+          ? await resolveEffectiveSessionOrigin(readTrimmedString(req.body?.sessionOrigin), resolvePublicSessionOrigin, getActiveTunnel)
+          : req.body?.sessionOrigin;
         const result = await postLinearSessionStatus({
           kind: req.body?.kind,
           sessionId: req.body?.sessionId,
           issueIdentifier: req.body?.issueIdentifier,
-          sessionOrigin: req.body?.sessionOrigin,
+          sessionOrigin,
         });
         return res.json(result);
       } catch (error) {

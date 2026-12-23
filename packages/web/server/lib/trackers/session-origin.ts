@@ -1,3 +1,4 @@
+import { TUNNEL_MODE_SERVE, TUNNEL_PROVIDER_TAILSCALE } from '../tunnels/types.js';
 
 const isSessionText = (value: unknown): value is string => typeof value === 'string';
 const readTrimmedString = (value: Parameters<typeof isSessionText>[0]) => (isSessionText(value) ? value.trim() : '');
@@ -73,4 +74,63 @@ export function buildSessionStatusComment({ kind, sessionUrl }: { kind: string; 
   const label = `OpenChamber session ${statusWord(kind)}`;
   if (!url) return label;
   return `[${label}](${url})`;
+}
+
+export type PublicSessionOriginResolver = () => string | null | undefined | Promise<string | null | undefined>;
+
+export type ActiveTunnelReader = () => { url: string | null; provider: string | null; mode: string | null } | null;
+
+function readTailnetOnlyOrigin(getActiveTunnel: ActiveTunnelReader | undefined) {
+  const tunnel = getActiveTunnel?.();
+  if (tunnel?.provider !== TUNNEL_PROVIDER_TAILSCALE || tunnel.mode !== TUNNEL_MODE_SERVE) return '';
+  return readSessionOrigin(tunnel.url);
+}
+
+function firstPublicSessionOrigin(candidates: Array<string | null | undefined>, tailnetOnlyOrigin: string) {
+  for (const candidate of candidates) {
+    const origin = readSessionOrigin(candidate);
+    if (origin && origin !== tailnetOnlyOrigin && isPublicSessionOrigin(origin)) return origin;
+  }
+  return '';
+}
+
+export async function resolveEffectiveSessionOrigin(
+  clientOrigin: string,
+  resolveServerPublicOrigin?: PublicSessionOriginResolver,
+  getActiveTunnel?: ActiveTunnelReader,
+) {
+  const tailnetOnlyOrigin = readTailnetOnlyOrigin(getActiveTunnel);
+  const direct = firstPublicSessionOrigin([clientOrigin], tailnetOnlyOrigin);
+  if (direct) return direct;
+  const safeClientOrigin = tailnetOnlyOrigin && readSessionOrigin(clientOrigin) === tailnetOnlyOrigin ? '' : clientOrigin;
+  if (!resolveServerPublicOrigin) return safeClientOrigin;
+  try {
+    return firstPublicSessionOrigin([await resolveServerPublicOrigin()], tailnetOnlyOrigin) || safeClientOrigin;
+  } catch {
+    return safeClientOrigin;
+  }
+}
+
+export function createServerPublicOriginResolver({
+  env = process.env,
+  getActiveTunnel,
+  readSettings,
+}: {
+  env?: NodeJS.ProcessEnv | undefined;
+  getActiveTunnel?: ActiveTunnelReader | undefined;
+  readSettings?: (() => Promise<{ publicOrigin?: unknown } | null | undefined>) | undefined;
+}): PublicSessionOriginResolver {
+  return async () => {
+    const tailnetOnlyOrigin = readTailnetOnlyOrigin(getActiveTunnel);
+    const direct = firstPublicSessionOrigin([env.OPENCHAMBER_PUBLIC_ORIGIN, getActiveTunnel?.()?.url], tailnetOnlyOrigin);
+    if (direct) return direct;
+    if (!readSettings) return null;
+    try {
+      const settings = await readSettings();
+      const stored = settings && isSessionText(settings.publicOrigin) ? settings.publicOrigin : '';
+      return firstPublicSessionOrigin([stored], tailnetOnlyOrigin) || null;
+    } catch {
+      return null;
+    }
+  };
 }
