@@ -2,6 +2,7 @@ import { createMessageId } from '../dispatch-results/runtime.js';
 import { isNumber, isString } from '../shared/object-guards.js';
 import type { JsonValue } from '../shared/json-values.js';
 import { eventFields, extractSessionStatusUpdate, isEventObject, isFiniteNumber, readRequestId, type EventFields } from './session-events.js';
+import { formatSyntheticConflictWarning, sendSyntheticWithConflictRecovery } from './synthetic-conflict.js';
 const hasResumeErrorFields = (value: unknown): value is { status?: unknown; message?: unknown } => value != null;
 const resumeErrorFields = <Value>(value: Value) => hasResumeErrorFields(value) ? value : undefined;
 
@@ -49,6 +50,7 @@ type ActivityPhase = 'busy' | 'idle' | 'cooldown';
 interface Resume {
   id: string;
   attempted: boolean;
+  rotated?: boolean;
 }
 interface ResumeCheck {
   timer: ReturnType<typeof setTimeout> | null;
@@ -553,15 +555,21 @@ export const createSessionRuntime = <Client>({
     void (async () => {
       check.resume.attempted = true;
       try {
-        await postRestartContinuation(sessionId, check.resume.id);
-        if (restartResumeTimers.get(sessionId) !== check) return;
-        restartResumeTimers.delete(sessionId);
+        const outcome = await sendSyntheticWithConflictRecovery(check.resume.id, {
+          isCurrent: () => restartResumeTimers.get(sessionId) === check,
+          send: (id) => postRestartContinuation(sessionId, id),
+          rotateId: check.resume.rotated ? undefined : async () => {
+            if (restartResumeTimers.get(sessionId) !== check) return null;
+            check.resume.rotated = true;
+            check.resume.id = createMessageId(Date.now());
+            return check.resume.id;
+          },
+          onConflict: (event) => console.warn(formatSyntheticConflictWarning('session-runtime', { sessionID: sessionId }, event)),
+        });
+        if (outcome !== 'aborted' && restartResumeTimers.get(sessionId) === check) restartResumeTimers.delete(sessionId);
       } catch (error) {
         if (restartResumeTimers.get(sessionId) !== check) return;
-        if (resumeErrorFields(error)?.status === 404 || resumeErrorFields(error)?.status === 409) {
-          restartResumeTimers.delete(sessionId);
-          return;
-        }
+        if (resumeErrorFields(error)?.status === 404) { restartResumeTimers.delete(sessionId); return; }
         check.attempt += 1;
         if (check.attempt >= RESTART_RESUME_ATTEMPTS) {
           restartResumeTimers.delete(sessionId);

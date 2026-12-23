@@ -80,7 +80,6 @@ it('retries a frozen batch across restart without consuming the next results or 
   runtime.stop();
   runtime = start(async (batch) => {
     sent.push(batch);
-    if (batch.id === sent[0].id) throw Object.assign(new Error(), { status: 409 });
   });
   await runtime.reports.accept(owner, 'm2', report('done'), true);
   await runtime.reconcile();
@@ -102,7 +101,7 @@ it('keeps remote waiting notes out of the session and passes interventions throu
     watchReports: runtime.reports, buildOpenCodeUrl: (route) => route, getOpenCodeAuthHeaders: () => ({}),
     isSessionArchived: () => false, fetchImpl: async (_, request) => {
       sent.push(JSON.parse(request.body));
-      return new Response(null, { status: 409 });
+      return new Response('{}', { status: 200 });
     },
   });
   for (const [id, status] of ['waiting', 'needs-decision', 'failed', 'waiting'].entries()) {
@@ -276,4 +275,42 @@ it('reads stored overview and intervention watches as batch, and an unreadable o
   await drained();
   expect(sent.at(-1)).toMatchObject({ sessionID: 'ses_intervention', metadata: { count: 1, kind: 'batch' } });
   await expect(runtime.execute(owner, 'watch.start', { mode: 'overview', minutes: 5 })).rejects.toMatchObject({ statusCode: 400 });
+});
+
+it('reconciles a transient 409 and rotates a frozen batch ID once on a genuine 409 conflict', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  await runtime.execute(owner, 'watch.start', { mode: 'batch', minutes: 1 });
+  await runtime.reports.accept(owner, 'm1', report('done', 'first'), true);
+  runtime.stop();
+  let conflictingId = null;
+  runtime = start(async (batch) => {
+    sent.push(batch);
+    conflictingId ??= batch.id;
+    if (batch.id === conflictingId) throw Object.assign(new Error('conflict'), { _tag: 'ConflictError' });
+  });
+  now += 90_000;
+  await runtime.reconcile();
+
+  expect(sent).toHaveLength(3);
+  expect(sent[0].id).toBe(conflictingId);
+  expect(sent[1].id).toBe(conflictingId);
+  expect(sent[2].id).not.toBe(conflictingId);
+  expect(sent[2].metadata.batchId).toBe(sent[2].id);
+  expect(runtime.read(owner, {}).events[0].batchId).toBe(sent[2].id);
+  expect(warn).toHaveBeenCalled();
+
+  await runtime.reports.accept(owner, 'm2', report('done', 'second'), true);
+  runtime.stop();
+  const stuckSent = [];
+  runtime = start(async (batch) => {
+    stuckSent.push(batch.id);
+    throw Object.assign(new Error('conflict'), { status: 409 });
+  });
+  now += 90_000;
+  await runtime.reconcile();
+  expect(new Set(stuckSent).size).toBe(2);
+  const db = openOrchestrator(directory);
+  expect(db.all('SELECT id FROM watch_deliveries')).toHaveLength(1);
+  db.close();
+  warn.mockRestore();
 });

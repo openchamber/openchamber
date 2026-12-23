@@ -153,7 +153,6 @@ it('replays the same delivery ID after a lost acknowledgement and drains later m
     machines: () => null, postSynthetic: async (_session, note) => {
       ids.push(note.id);
       if (ids.length === 1) throw new Error('Connection lost after delivery');
-      if (ids.length === 2) throw Object.assign(new Error('Already received'), { status: 409 });
     },
   });
   access = recover();
@@ -173,6 +172,35 @@ it('replays the same delivery ID after a lost acknowledgement and drains later m
   const first = call(ui, 'squad.messages', { limit: 1 });
   expect(first.hasMore).toBe(true);
   expect(call(ui, 'squad.messages', { after: first.after })).toMatchObject({ messages: [{ text: 'Second message' }], hasMore: false });
+});
+
+it('reconciles a transient promotion-race 409 on worker notice delivery and leaves a persistent 409 pending', async () => {
+  vi.useFakeTimers();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const ids = [];
+  let failAlways = false;
+  access.shutdown();
+  access = createWorkerAccess({
+    store, wake: () => access.flush(read()), enabled: async () => true, changed: () => {},
+    machines: () => null, postSynthetic: async (_session, note) => {
+      ids.push(note.id);
+      if (failAlways || ids.length === 1) throw Object.assign(new Error('conflict'), { status: 409 });
+    },
+  });
+  call(api, 'squad.message', { to: { task: 'ui' }, text: 'Transient race' });
+  await vi.advanceTimersByTimeAsync(1);
+  expect(ids).toHaveLength(2);
+  expect(ids[1]).toBe(ids[0]);
+  expect(read().messages[0].pending).toEqual([]);
+
+  failAlways = true;
+  call(api, 'squad.message', { to: { task: 'ui' }, text: 'Persistent conflict' });
+  await vi.advanceTimersByTimeAsync(1);
+  expect(ids).toHaveLength(4);
+  expect(ids[3]).toBe(ids[2]);
+  expect(read().messages[1].pending).toEqual(['ui']);
+  expect(warn).toHaveBeenCalled();
+  warn.mockRestore();
 });
 
 it('keeps every input key and pages complete evidence for a 16-report audit', () => {

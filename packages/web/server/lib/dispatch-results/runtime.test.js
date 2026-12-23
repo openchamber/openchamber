@@ -55,7 +55,7 @@ const createOpenCode = () => {
     records: { ses_child: [] },
     synthetic: [],
     syntheticStatus: [],
-    seenIds: new Set(),
+    seenIds: new Map(),
     // A session another agent runs reports done in every turn, unless a test
     // names it here or gives it a report of its own.
     unreported: new Set(),
@@ -96,13 +96,20 @@ const createOpenCode = () => {
       const status = state.syntheticStatus.shift();
       if (status) return json({ error: 'nope' }, status);
       const body = JSON.parse(init.body);
-      if (state.seenIds.has(body.id)) return json({ error: 'conflict' }, 409);
-      state.seenIds.add(body.id);
-      state.synthetic.push({ sessionID: decodeURIComponent(synthetic[1]), ...body });
+      const sessionID = decodeURIComponent(synthetic[1]);
+      const existing = state.seenIds.get(body.id);
+      if (existing) {
+        if (existing.sessionID !== sessionID || existing.type !== 'synthetic') {
+          return json({ _tag: 'ConflictError', message: `Synthetic input ID conflicts with an existing durable record: ${body.id}`, resource: body.id }, 409);
+        }
+        return json({ data: { id: body.id, sessionID, type: 'synthetic' } });
+      }
+      state.seenIds.set(body.id, { sessionID, type: 'synthetic' });
+      state.synthetic.push({ sessionID, ...body });
       const afterSynthetic = state.afterSynthetic;
       state.afterSynthetic = undefined;
       afterSynthetic?.();
-      return json({ data: { id: body.id } });
+      return json({ data: { id: body.id, sessionID, type: 'synthetic' } });
     }
     const messages = pathname.match(/^\/api\/session\/([^/]+)\/message$/);
     if (messages) {
@@ -196,7 +203,7 @@ const seedUnreported = async (entry = {}) => {
   return dataDir;
 };
 
-/** Every result POST, landed or refused: the fake answers a repeated id with 409, so `synthetic` alone hides a duplicate. */
+/** Every result POST, landed or reconciled: the fake returns 200 without duplicating on a repeated same-session synthetic id, so `synthetic` alone hides a duplicate POST. */
 const syntheticPosts = (openCode) => openCode.fetchImpl.mock.calls
   .filter(([url, init]) => String(url).endsWith('/synthetic') && init?.method === 'POST')
   .map(([, init]) => JSON.parse(init.body));
@@ -742,7 +749,7 @@ describe('dispatch results runtime', () => {
       follow: true, messageId: 'msg_000000000001AAAAAAAAAAAAAA', targetIdleId: 'msg_i13',
     }] }));
     const openCode = createOpenCode();
-    openCode.state.seenIds.add('msg_000000000001AAAAAAAAAAAAAA');
+    openCode.state.seenIds.set('msg_000000000001AAAAAAAAAAAAAA', { sessionID: 'ses_parent', type: 'synthetic' });
     openCode.state.sessions.ses_child.metadata = { openchamber: { kind: 'operator-child', parentID: 'ses_parent' } };
     openCode.state.records.ses_child.push(idle('succeeded', 5), assistant('Turn A', 12), idle('succeeded', 13), assistant('Turn B', 20), idle('succeeded', 21));
     const { runtime } = await createRuntime({ dataDir, openCode });
@@ -2423,7 +2430,7 @@ describe('dispatch results runtime', () => {
         openCode.state.sessions.ses_child.metadata = { openchamber: { kind: 'operator-child', parentID: 'ses_parent', report: { ...waitingOnVerify, at: 900 } } };
         openCode.state.jobs = [job];
         openCode.state.records.ses_child.push(assistant('Started verify', 12), idle('succeeded', 13));
-        if (landed) openCode.state.seenIds.add(checkIn.messageId);
+        if (landed) openCode.state.seenIds.set(checkIn.messageId, { sessionID: 'ses_child', type: 'synthetic' });
         const dataDir = await seedUnreported({ unreported: undefined, afterIdleId: 'msg_i13', reportAt: 900, waiting, checkIn });
         const { runtime } = await createRuntime({ openCode, dataDir, now: () => 1_000, waitCheckMs: 10 });
         runtime.start();
@@ -2592,7 +2599,7 @@ describe('dispatch results runtime', () => {
     }));
     const openCode = createOpenCode();
     // The first run's result landed, but its response was lost before the entry was dropped.
-    openCode.state.seenIds.add(landed);
+    openCode.state.seenIds.set(landed, { sessionID: 'ses_parent', type: 'synthetic' });
     openCode.state.records.ses_child.push(user(11), assistant('First', 12), idle('succeeded', 13), user(21), assistant('Second', 22), idle('succeeded', 23));
     const { runtime, replayAfterDelivery } = await createRuntime({ dataDir, openCode });
     runtime.start();
@@ -2741,5 +2748,233 @@ describe('dispatch results runtime', () => {
     for (let tick = 0; tick < 10; tick += 1) await new Promise((resolve) => setImmediate(resolve));
     // Reconnect must not immediately re-tick the held session whose 60s holdMs timer is active.
     expect(holdOpenCode.fetchImpl.mock.calls.length).toBe(callsBeforeReconnect);
+  });
+
+  it('recovers from a genuine 409 ID conflict on parent result delivery by rotating and persisting a fresh message ID once', async () => {
+    const dataDir = await makeDataDir();
+    const conflictingId = 'msg_000000000001dispatchconf01';
+    await fs.writeFile(path.join(dataDir, 'dispatch-results.json'), JSON.stringify({
+      version: 1,
+      entries: [{
+        id: 'dispatch-conflict',
+        parentSessionId: 'ses_parent',
+        sessionId: 'ses_child',
+        dispatchedAt: 10,
+        afterIdleId: null,
+        messageId: conflictingId,
+      }],
+    }));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const openCode = createOpenCode();
+    openCode.state.seenIds.set(conflictingId, { sessionID: 'ses_other', type: 'user' });
+    openCode.state.records.ses_child.push(user(11), assistant('Done after conflict', 12), idle('succeeded', 13));
+    const { runtime } = await createRuntime({ dataDir, openCode });
+    runtime.start();
+
+    await vi.waitFor(() => {
+      expect(openCode.state.synthetic).toHaveLength(1);
+      expect(runtime.pending()).toEqual([]);
+    });
+    const postedIds = syntheticPosts(openCode).map((post) => post.id);
+    expect(postedIds).toHaveLength(3);
+    expect(postedIds.slice(0, 2)).toEqual([conflictingId, conflictingId]);
+    expect(postedIds[2]).not.toBe(conflictingId);
+    expect(openCode.state.synthetic[0].id).toBe(postedIds[2]);
+    expect(openCode.state.synthetic[0].text).toContain('Done after conflict');
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('recovers from a genuine 409 ID conflict on a saved check-in by rotating the check-in message ID once', async () => {
+    const conflictingId = 'msg_000000000002checkinconf001';
+    const checkIn = { messageId: conflictingId, reason: 'overdue', text: 'You reported waiting for: bun run verify' };
+    const waiting = { since: 900, at: 1_000, minutes: 20, waitingFor: 'bun run verify', summary: 'Verify is running', checkIns: 1 };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const openCode = createOpenCode();
+    openCode.state.sessions.ses_child.metadata = { openchamber: { kind: 'operator-child', parentID: 'ses_parent', report: { state: 'waiting', summary: 'Verify is running', waitingFor: 'bun run verify', minutes: 20, at: 900 } } };
+    openCode.state.records.ses_child.push(assistant('Started verify', 12), idle('succeeded', 13));
+    openCode.state.seenIds.set(conflictingId, { sessionID: 'ses_other', type: 'user' });
+    const dataDir = await seedUnreported({ unreported: undefined, afterIdleId: 'msg_i13', reportAt: 900, waiting, checkIn });
+    const { runtime } = await createRuntime({ openCode, dataDir, now: () => 1_000, waitCheckMs: 10 });
+    runtime.start();
+
+    await vi.waitFor(() => expect(runtime.pending()).toEqual([expect.not.objectContaining({ checkIn: expect.anything() })]));
+    const postedIds = syntheticPosts(openCode).map((post) => post.id);
+    expect(postedIds).toHaveLength(3);
+    expect(postedIds.slice(0, 2)).toEqual([conflictingId, conflictingId]);
+    expect(postedIds[2]).not.toBe(conflictingId);
+    expect(openCode.state.synthetic).toHaveLength(1);
+    expect(openCode.state.synthetic[0].id).toBe(postedIds[2]);
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('still delivers to another live parent when one parent is deleted mid-409 conflict', async () => {
+    const dataDir = await makeDataDir();
+    const conflictingId = 'msg_000000000001parentdel00001';
+    const secondId = 'msg_000000000002parentlive0001';
+    await fs.writeFile(path.join(dataDir, 'dispatch-results.json'), JSON.stringify({
+      version: 1,
+      entries: [
+        { id: 'dispatch-gone', parentSessionId: 'ses_parent_gone', sessionId: 'ses_child', dispatchedAt: 10, afterIdleId: null, messageId: conflictingId },
+        { id: 'dispatch-live', parentSessionId: 'ses_parent_live', sessionId: 'ses_child', dispatchedAt: 10, afterIdleId: null, messageId: secondId },
+      ],
+    }));
+    const openCode = createOpenCode();
+    openCode.state.sessions.ses_parent_gone = { title: 'Gone' };
+    openCode.state.sessions.ses_parent_live = { title: 'Live' };
+    openCode.state.records.ses_child.push(user(11), assistant('Shared result', 12), idle('succeeded', 13));
+    const baseFetch = openCode.fetchImpl;
+    let runtime;
+    openCode.fetchImpl = vi.fn(async (url, init) => {
+      if (String(url).includes('/ses_parent_gone/synthetic')) {
+        runtime.processPayload({ type: 'session.deleted', properties: { sessionID: 'ses_parent_gone' } });
+        return json({ _tag: 'ConflictError', message: 'conflict' }, 409);
+      }
+      return baseFetch(url, init);
+    });
+    const harness = await createRuntime({ dataDir, openCode });
+    runtime = harness.runtime;
+    runtime.start();
+
+    await vi.waitFor(() => {
+      expect(openCode.state.synthetic).toEqual([expect.objectContaining({ sessionID: 'ses_parent_live', id: secondId })]);
+      expect(runtime.pending()).toEqual([]);
+    });
+    const gonePosts = openCode.fetchImpl.mock.calls.filter(([url]) => String(url).includes('/ses_parent_gone/synthetic'));
+    expect(gonePosts).toHaveLength(1);
+  });
+
+  it('aborts check-in conflict recovery without posting an unpersisted wake when the parent is deleted mid-409', async () => {
+    const conflictingId = 'msg_000000000003checkindel0001';
+    const checkIn = { messageId: conflictingId, reason: 'overdue', text: 'You reported waiting for: bun run verify' };
+    const waiting = { since: 900, at: 1_000, minutes: 20, waitingFor: 'bun run verify', summary: 'Verify is running', checkIns: 1 };
+    const openCode = createOpenCode();
+    openCode.state.sessions.ses_child.metadata = { openchamber: { kind: 'operator-child', parentID: 'ses_parent', report: { state: 'waiting', summary: 'Verify is running', waitingFor: 'bun run verify', minutes: 20, at: 900 } } };
+    openCode.state.records.ses_child.push(assistant('Started verify', 12), idle('succeeded', 13));
+    const baseFetch = openCode.fetchImpl;
+    let runtime;
+    openCode.fetchImpl = vi.fn(async (url, init) => {
+      if (String(url).includes('/ses_child/synthetic')) {
+        runtime.processPayload({ type: 'session.deleted', properties: { sessionID: 'ses_parent' } });
+        return json({ _tag: 'ConflictError', message: 'conflict' }, 409);
+      }
+      return baseFetch(url, init);
+    });
+    const dataDir = await seedUnreported({ unreported: undefined, afterIdleId: 'msg_i13', reportAt: 900, waiting, checkIn });
+    const harness = await createRuntime({ openCode, dataDir, now: () => 1_000, waitCheckMs: 10 });
+    runtime = harness.runtime;
+    runtime.start();
+    await runtime.load();
+
+    await vi.waitFor(() => expect(openCode.fetchImpl.mock.calls.filter(([url]) => String(url).includes('/ses_child/synthetic'))).toHaveLength(1));
+    await vi.waitFor(() => expect(runtime.pending()).toEqual([]));
+    await runtime.flush();
+    const childPosts = openCode.fetchImpl.mock.calls.filter(([url]) => String(url).includes('/ses_child/synthetic'));
+    expect(childPosts).toHaveLength(1);
+    expect(openCode.state.synthetic).toEqual([]);
+  });
+
+  it('keeps one watch report and one admission when the server restarts after a rotated delivery got a 503', async () => {
+    const dataDir = await makeDataDir();
+    const conflictingId = 'msg_000000000004watchrot000001';
+    const file = path.join(dataDir, 'dispatch-results.json');
+    await fs.writeFile(file, JSON.stringify({
+      version: 1,
+      entries: [{ id: 'dispatch-watch-rot', parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 10, afterIdleId: null, messageId: conflictingId }],
+    }));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const startWatch = () => {
+      const watch = createWatchRuntime({
+        dataDir, now: () => 1_000, lead: { known: () => false, check: async () => false }, send: async () => {},
+        archiveState: async () => 'active', recordReport: () => {}, readUsage: async () => undefined,
+      });
+      runtimes.push({ stop: watch.stop, flush: async () => {} });
+      return watch;
+    };
+    const openCode = createOpenCode();
+    openCode.state.seenIds.set(conflictingId, { sessionID: 'ses_other', type: 'user' });
+    openCode.state.records.ses_child.push(user(11), assistant('Urgent answer', 12), idle('succeeded', 13));
+    const baseFetch = openCode.fetchImpl;
+    let down = true;
+    openCode.fetchImpl = vi.fn(async (url, init) => {
+      if (down && init?.method === 'POST' && String(url).endsWith('/synthetic') && JSON.parse(init.body).id !== conflictingId) return json({ error: 'temporary' }, 503);
+      return baseFetch(url, init);
+    });
+
+    const firstWatch = startWatch();
+    await firstWatch.execute('ses_parent', 'watch.start', { mode: 'immediate' });
+    const first = await createRuntime({ dataDir, openCode, watchReports: firstWatch.reports, retryDelayMs: () => 60_000 });
+    first.runtime.start();
+    await vi.waitFor(() => expect(syntheticPosts(openCode)).toHaveLength(3));
+    const replacementId = syntheticPosts(openCode)[2].id;
+    first.runtime.stop();
+    await first.runtime.flush();
+    firstWatch.stop();
+    expect(JSON.parse(await fs.readFile(file, 'utf8')).entries).toMatchObject([{ messageId: replacementId, reportId: conflictingId }]);
+
+    down = false;
+    const secondWatch = startWatch();
+    const second = await createRuntime({ dataDir, openCode, watchReports: secondWatch.reports });
+    await second.runtime.load();
+    second.runtime.start();
+    await second.replayAfterDelivery();
+    expect(openCode.state.synthetic.map(({ id }) => id)).toEqual([replacementId]);
+    expect(secondWatch.read('ses_parent', {}).events.map(({ id }) => id)).toEqual([conflictingId]);
+    warn.mockRestore();
+  });
+
+  it('delivers to a healthy parent and retries only the entries of a parent that keeps answering 409', async () => {
+    const dataDir = await makeDataDir();
+    const entry = (id, parentSessionId, messageId) => ({ id, parentSessionId, sessionId: 'ses_child', dispatchedAt: 10, afterIdleId: null, messageId });
+    await fs.writeFile(path.join(dataDir, 'dispatch-results.json'), JSON.stringify({ version: 1, entries: [
+      entry('dispatch-stuck-a', 'ses_stuck', 'msg_000000000005stuckparent01'),
+      entry('dispatch-stuck-b', 'ses_stuck', 'msg_000000000005stuckparent01'),
+      entry('dispatch-healthy', 'ses_healthy', 'msg_000000000006healthyone001'),
+    ] }));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const openCode = createOpenCode();
+    openCode.state.records.ses_child.push(user(11), assistant('Shared result', 12), idle('succeeded', 13));
+    const baseFetch = openCode.fetchImpl;
+    let refuse = true;
+    openCode.fetchImpl = vi.fn(async (url, init) => (refuse && String(url).includes('/ses_stuck/synthetic')
+      ? json({ _tag: 'ConflictError', message: 'conflict' }, 409) : baseFetch(url, init)));
+    const { runtime, replayAfterDelivery } = await createRuntime({ dataDir, openCode });
+    runtime.start();
+
+    const stuckPosts = () => openCode.fetchImpl.mock.calls.filter(([url]) => String(url).includes('/ses_stuck/synthetic'));
+    // Three posts in the first tick, two in the next: the refused entries retry on their own.
+    await vi.waitFor(() => expect(stuckPosts().length).toBeGreaterThanOrEqual(5));
+    expect(openCode.state.synthetic).toEqual([expect.objectContaining({ sessionID: 'ses_healthy' })]);
+    expect(runtime.pending().map(({ id }) => id)).toEqual(['dispatch-stuck-a', 'dispatch-stuck-b']);
+
+    refuse = false;
+    await replayAfterDelivery();
+    expect(openCode.state.synthetic.map(({ sessionID }) => sessionID)).toEqual(['ses_healthy', 'ses_stuck']);
+    warn.mockRestore();
+  });
+
+  it('keeps the held answer of a session the user took over while its parent answers 409', async () => {
+    const openCode = createOpenCode();
+    openCode.state.records.ses_child.push(assistant('Held', 12), idle('succeeded', 13));
+    const baseFetch = openCode.fetchImpl;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let refuse = true;
+    let refused = 0;
+    openCode.fetchImpl = vi.fn(async (url, init) => {
+      if (!refuse || !String(url).includes('/ses_parent/synthetic')) return baseFetch(url, init);
+      refused += 1;
+      return json({ _tag: 'ConflictError', message: 'conflict' }, 409);
+    });
+    const dataDir = await seedUnreported({ afterIdleId: 'msg_i13', held: { since: 900, bodies: ['Held answer'] } });
+    const { runtime, replayAfterDelivery } = await createRuntime({ dataDir, openCode, now: () => 1_000 });
+    runtime.start();
+    await vi.waitFor(() => expect(refused).toBeGreaterThanOrEqual(5));
+    expect(runtime.pending()).toMatchObject([{ id: 'dispatch-seeded', held: { bodies: ['Held answer'] } }]);
+
+    refuse = false;
+    await replayAfterDelivery();
+    expect(openCode.state.synthetic).toEqual([expect.objectContaining({ sessionID: 'ses_parent', text: expect.stringContaining('Held answer') })]);
+    warn.mockRestore();
   });
 });

@@ -645,7 +645,9 @@ delivery-id header of a `generic` sender.
 - A script is at most 100 000 characters and its `args` at most 50 000 as JSON;
   a run without `args` reads `{}`.
 - A report is minted with its message id before the first delivery attempt
-  and saved, so a retry never delivers twice (409 counts as delivered).
+  and saved, so an idempotent retry receives HTTP 200 from OpenCode without
+  delivering twice; HTTP 409 reconciles once on the same id and persists at most
+  one fresh id on a confirmed conflict (`../opencode/synthetic-conflict.ts`).
 - `save()` captures an isolated snapshot at call time and rejects its own caller
   on failure. Later queued writes still run in order. A failed first write never
   publishes a run; a failed replacement retains the previous working object.
@@ -669,7 +671,7 @@ delivery-id header of a `generic` sender.
   failure. Restart reads
   the last successful disk snapshot and never reruns agents automatically.
 - A failed delivered-marker save retains the delivered flag and the same report
-  ID in memory. Restart reconciles that ID through OpenCode's 409 response; it
+  ID in memory. Restart reconciles that ID through OpenCode's idempotent 200 response; it
   neither rolls back the posted report nor reruns its agents. Recovery failure of
   one stale run withholds that report without blocking other runs.
 - A run that was `running` when the server stopped continues on the next
@@ -752,8 +754,9 @@ delivery-id header of a `generic` sender.
   Deleting also cancels the run's throttled broadcast, which would otherwise
   put the run back on screen.
 - Report delivery re-checks the report object at every attempt. A resume that
-  replaced the report is never delivered or marked by an older attempt, and
-  both a 409 and a 404 mark the report delivered.
+  replaced the report is never delivered or marked by an older attempt. HTTP 404
+  marks the report delivered; HTTP 409 reconciles once and rotates at most one
+  fresh id before failing into normal retries when unresolved.
 - An agent's session id is saved and announced immediately, before the agent
   works: the chat leaves workflow agents out of its subagent rows by that id,
   and a restart needs it to attach to the agent. The idle record before each

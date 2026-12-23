@@ -185,8 +185,17 @@ export const openWatchStore = (directory: string, now: () => number) => {
     db.run('DELETE FROM watch_deliveries WHERE owner=?', [owner]);
     db.run('UPDATE watch_events SET pending=0 WHERE owner=? AND pending=1', [owner]);
   });
+  const rotateDeliveryId = (previousId: string, nextId: string) => db.transaction(() => {
+    const row = db.get('SELECT owner,payload FROM watch_deliveries WHERE id=?', [previousId]);
+    if (!row) return null;
+    const batch = batchSchema.parse(JSON.parse(z.string().parse(row.payload)));
+    const next: Batch = { ...batch, id: nextId, metadata: { ...batch.metadata, batchId: nextId } };
+    db.run('UPDATE watch_deliveries SET id=?,payload=? WHERE id=?', [nextId, JSON.stringify(next), previousId]);
+    db.run('UPDATE watch_events SET batch=? WHERE owner=? AND batch=?', [nextId, String(row.owner), previousId]);
+    return next;
+  });
   return {
-    subscriptions, read, readQuota, replace, advance, accept, flush, due, forget, archive,
+    subscriptions, read, readQuota, replace, advance, accept, flush, due, forget, archive, rotateDeliveryId,
     hasDelivery: (id: string) => Boolean(db.get('SELECT 1 FROM watch_deliveries WHERE id=?', [id])),
     matches: (owner: string, child: string) => Boolean(find(owner, child)),
     pendingChildren: (owner: string) => db.all('SELECT DISTINCT child FROM watch_events WHERE owner=? AND pending=1', [owner]).map((r) => String(r.child)),

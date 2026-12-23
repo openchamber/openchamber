@@ -58,8 +58,10 @@ workflow triggers or squad notifications.
 - An event's owner and original message ID determine replay behavior. A remote
   outbox acknowledgement or local cursor advance follows a committed admission.
   The scheduler freezes a batch with its message ID and clears the due time in
-  one transaction. Retries send the same reports. Success or an ID conflict
-  acknowledges it. New arrivals stay outside that batch.
+  one transaction. Retries send the same reports and settle on OpenCode's
+  idempotent HTTP 200. HTTP 409 reconciles once on the same ID and rotates the
+  stored delivery ID at most once on a confirmed conflict (`../opencode/synthetic-conflict.ts`);
+  an unresolved 409 stays unacknowledged and retries. New arrivals stay outside that batch.
 - Startup and reconnect drain outstanding sends and check overdue subscriptions
   once. A stale asynchronous check cannot advance a changed subscription. Usage
   reads require the usage tool setting and only read the requested provider.
@@ -108,4 +110,4 @@ The line used to be fixed when the batch was released, and the lead read that
 everyone had stopped after it had already given one of them new work. It says
 how things stand now, so it is read when the message leaves. A retry may word
 it differently under the same ID: if the first attempt landed, OpenCode
-answers with an ID conflict and keeps what it has.
+answers HTTP 200 with what it already holds and keeps the original text.

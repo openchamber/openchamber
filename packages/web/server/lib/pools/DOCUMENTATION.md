@@ -146,7 +146,10 @@ machine and session's activity time in memory. Repeated busy status and
 other tasks do not. No model call or new status request checks a deadline.
 The runtime saves observed progress on shutdown. The silence marker and
 outbox note commit together under the attempt fence, so recovery retries
-the same message ID. New progress allows a later alert and cancels stale
+the same message ID. After a confirmed 409 the note gets one new ID
+(`../opencode/synthetic-conflict.ts`), and both IDs stay reserved until that
+attempt ends, so a wake meanwhile starts no second post. New progress allows
+a later alert and cancels stale
 delivery. A crash can lose events since the last durable progress record.
 
 ### Why a transaction per transition

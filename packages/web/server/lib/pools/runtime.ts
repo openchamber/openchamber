@@ -1,5 +1,7 @@
 import { z } from 'zod';
+import { createMessageId } from '../dispatch-results/runtime.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
+import { formatSyntheticConflictWarning, sendSyntheticWithConflictRecovery } from '../opencode/synthetic-conflict.js';
 import type { JsonValue } from '../shared/json-values.js';
 import { WORKFLOW_PARKED } from '../workflows/agent-session.js';
 import type { DeliveredTurn, SyntheticMessage, WorkflowAgentSessions } from '../workflows/contracts.js';
@@ -44,6 +46,7 @@ export function createPoolRuntime(options: Options) {
   const agents = createWorkflowAgentRouter(options);
   const live = new Map<string, AbortController>();
   const delivering = new Set<string>();
+  const rotatedNotes = new Set<string>();
   let closed = false;
   let retry: ReturnType<typeof setTimeout> | undefined;
   const list = store.owned;
@@ -69,25 +72,49 @@ export function createPoolRuntime(options: Options) {
   const supervision = createSupervision({ update, wake, events: options.events });
 
   async function deliver(pool: Pool, note: Pool['outbox'][number]) {
-    if (delivering.has(note.id)) return;
-    delivering.add(note.id);
+    let currentId = note.id;
+    if (delivering.has(currentId)) return;
+    const reserved = [currentId];
+    delivering.add(currentId);
     try {
       try {
-        await options.postSynthetic(pool.owner, {
-          id: note.id, description: 'Squad', text: shownNote(note.text), delivery: 'steer', resume: true,
-          metadata: { source: 'openchamber-pool', poolId: pool.poolId, kind: note.kind },
+        const outcome = await sendSyntheticWithConflictRecovery(currentId, {
+          isCurrent: () => !closed && Boolean(store.get(pool.poolId)?.outbox.some(n => n.id === currentId)),
+          send: (id) => options.postSynthetic(pool.owner, {
+            id, description: 'Squad', text: shownNote(note.text), delivery: 'steer', resume: true,
+            metadata: { source: 'openchamber-pool', poolId: pool.poolId, kind: note.kind },
+          }),
+          rotateId: rotatedNotes.has(currentId) ? undefined : async (conflictingId) => {
+            const nextId = createMessageId(Date.now());
+            reserved.push(nextId);
+            delivering.add(nextId);
+            const rotated = update(pool.poolId, current => {
+              const target = current.outbox.find(n => n.id === conflictingId);
+              if (!target) return false;
+              target.id = nextId;
+              return true;
+            });
+            if (!rotated) return null;
+            rotatedNotes.delete(conflictingId);
+            rotatedNotes.add(nextId);
+            currentId = nextId;
+            return nextId;
+          },
+          onConflict: (event) => console.warn(formatSyntheticConflictWarning('pools', { sessionID: pool.owner, entityId: pool.poolId }, event)),
         });
+        if (outcome === 'aborted') return;
       } catch (error) {
-        if (!z.object({ status: z.union([z.literal(409), z.literal(404)]) }).safeParse(error).success) throw error;
+        if (!z.object({ status: z.literal(404) }).safeParse(error).success) throw error;
       }
+      rotatedNotes.delete(currentId);
       update(pool.poolId, current => {
-        current.outbox = current.outbox.filter(n => n.id !== note.id);
+        current.outbox = current.outbox.filter(n => n.id !== currentId);
         return true;
       });
     } catch {
       later();
     } finally {
-      delivering.delete(note.id);
+      for (const id of reserved) delivering.delete(id);
     }
   }
 
@@ -375,6 +402,7 @@ export function createPoolRuntime(options: Options) {
 
   function shutdown() {
     closed = true;
+    rotatedNotes.clear();
     access.shutdown();
     clearTimeout(retry);
     for (const controller of live.values()) controller.abort(WORKFLOW_PARKED);

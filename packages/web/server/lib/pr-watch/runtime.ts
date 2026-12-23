@@ -3,14 +3,18 @@ import path from 'path';
 import { z } from 'zod';
 import { assertOpenCodeApiResponse } from '../opencode/prompt-response.js';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
-import { createMessageId, escapeAttribute } from '../dispatch-results/runtime.js';
+import { formatSyntheticConflictWarning, sendSyntheticWithConflictRecovery } from '../opencode/synthetic-conflict.js';
+import { createMessageId } from '../dispatch-results/runtime.js';
 import { createHubSubscription } from '../event-stream/hub-subscription.js';
 import { isTrackedItemInput, parseTrackedItem, threadInstance, trackedItemKey } from '../tracked-items/items.js';
 import type { createTrackedItemReaders } from '../tracked-items/readers.js';
 import type { SettingsDocument } from '../settings/settings-helpers.js';
 import { armQueueRemoval, cleanQueueRemovalReason, latestQueueRemovalSchema, observeQueueRemoval, queueRemovalStateSchema } from './queue-removal.js';
 import { CLEANUP_GRACE_MS, cleanupMayArchive, type ReadProviderRemote } from './worktree.js';
-import { createReadClock, UNREADABLE_EVENT_TEXT, UNREADABLE_LIMIT_MINUTES, UNREADABLE_NEXT } from './unreadable.js';
+import { createReadClock, UNREADABLE_LIMIT_MINUTES } from './unreadable.js';
+import { buildWakeMessage as formatWakeMessage, EVENTS, PR_WATCH_SOURCE, type PrWatchEvent } from './wake-message.js';
+
+export { PR_WATCH_SOURCE, type PrWatchEvent };
 
 const FILE_NAME = 'pr-watch.json';
 const FILE_VERSION = 1;
@@ -21,21 +25,6 @@ const RETRY_BASE_DELAY_MS = 2_000;
 const RETRY_MAX_DELAY_MS = 60_000;
 const MAX_DELIVERY_FAILURES = 8;
 const FETCH_TIMEOUT_MS = 15_000;
-export const PR_WATCH_SOURCE = 'openchamber-pr-watch';
-
-const EVENT_TEXT = {
-  merged: 'it was merged',
-  closed: 'it was closed without merging',
-  'checks-failed': 'a check failed',
-  'checks-passed': 'every check passed',
-  conflict: 'it conflicts with its base branch',
-  behind: 'its branch is behind the base branch',
-  'queue-removed': 'it was removed from the merge queue',
-  activity: 'someone commented or reviewed',
-  unreadable: UNREADABLE_EVENT_TEXT,
-};
-export type PrWatchEvent = keyof typeof EVENT_TEXT;
-const EVENTS: PrWatchEvent[] = ['merged', 'closed', 'checks-failed', 'checks-passed', 'conflict', 'behind', 'queue-removed', 'activity', 'unreadable'];
 
 const sessionIdSchema = z.string().regex(/^[A-Za-z0-9_-]{4,128}$/);
 const snapshotSchema = z.object({
@@ -253,45 +242,7 @@ export const changesBetween = (previous: PrWatchSnapshot | null, next: PrWatchSn
 
 const numberOf = (watch: Watch) => z.object({ number: z.number().int().positive() }).safeParse(watch.item).data?.number ?? 0;
 
-const MAX_NAMES = 8;
-
-const cleanNames = (names: string[]) => Array.from(new Set(names.map((name) => name.replace(/[<>\s]+/g, ' ').trim().slice(0, 80)).filter(Boolean)));
-
-const nameList = (names: string[]) => {
-  const clean = cleanNames(names);
-  if (clean.length === 0) return '';
-  const shown = clean.slice(0, MAX_NAMES).join(', ');
-  return clean.length > MAX_NAMES ? `${shown} and ${clean.length - MAX_NAMES} more` : shown;
-};
-
-const describeEvent = (event: PrWatchEvent, wake: Wake) => {
-  if (event === 'queue-removed' && wake.queueRemovalReason) return `${EVENT_TEXT[event]} (${wake.queueRemovalReason})`;
-  const names = event === 'checks-failed' ? nameList(wake.failedChecks) : event === 'activity' ? nameList(wake.authors) : '';
-  return names ? `${EVENT_TEXT[event]} (${names})` : EVENT_TEXT[event];
-};
-
-const buildWakeMessage = (watch: WakingWatch) => {
-  const number = numberOf(watch);
-  const changes = watch.wake.events.map((event) => describeEvent(event, watch.wake));
-  const finished = watch.wake.events.some((event) => event === 'merged' || event === 'closed');
-  const next = finished
-    ? 'There is nothing more to wait for.'
-    : watch.wake.events.includes('unreadable')
-      ? UNREADABLE_NEXT
-      : 'You are no longer watching it. Read what changed and act on it; call wait.start with source "pr" again when you need to wait for it once more.';
-  return {
-    text: `<openchamber-pull-request url="${escapeAttribute(watch.url)}" number="${number}">\nPull request #${number}: ${changes.join('; ')}.\n${next}\n</openchamber-pull-request>`,
-    description: `Pull request #${number}: ${changes.join(', ')}`,
-    metadata: {
-      source: PR_WATCH_SOURCE,
-      url: watch.url,
-      events: watch.wake.events,
-      failedChecks: cleanNames(watch.wake.failedChecks),
-      authors: cleanNames(watch.wake.authors),
-      queueRemovalReason: watch.wake.queueRemovalReason,
-    },
-  };
-};
+const buildWakeMessage = (watch: WakingWatch) => formatWakeMessage(watch, numberOf(watch));
 
 const statusOf = (watch: Watch): PublicPrWatch['status'] => {
   if (watch.wake) return 'waking';
@@ -366,6 +317,7 @@ export function createPrWatchRuntime({
   const delivering = new Set<string>();
   const deferred = new Set<string>();
   const failures = new Map<string, number>();
+  const rotatedConflicts = new WeakSet<Watch>();
   const enriching = new Set<Watch>();
   const appliedReadAt = new WeakMap<Watch, number>();
   const readClock = createReadClock<Watch>(now);
@@ -544,29 +496,42 @@ export function createPrWatchRuntime({
     }
   }
 
+  const saveWakeId = async (watch: WakingWatch, expected: string | null) => {
+    if (!isCurrent(watch) || watch.wake.messageID !== expected) return null;
+    const next = createMessageId(now());
+    watch.wake.messageID = next;
+    try { await persist(); } catch (error) { if (watch.wake.messageID === next) watch.wake.messageID = expected; throw error; }
+    return isCurrent(watch) && watch.wake.messageID === next ? next : null;
+  };
+
   async function attemptWake(watch: WakingWatch) {
     const { sessionID } = watch;
     const archive = await readArchiveState(sessionID).catch(() => 'unknown');
     if (!isCurrent(watch)) return undefined;
     if (archive !== 'active') return archive === 'archived' ? drop(...watchesOf(sessionID)) : retry(watch, 'could not read whether the session is archived');
+    const wakeMessage = buildWakeMessage(watch);
     try {
-      if (await routeWake(sessionID, buildWakeMessage(watch), `${keyOf(watch)}@${watch.startedAt}`)) return drop(watch);
+      if (await routeWake(sessionID, wakeMessage, `${keyOf(watch)}@${watch.startedAt}`)) return drop(watch);
     } catch (error) {
       return retry(watch, failureMessage(error) ?? String(error));
     }
-    if (!watch.wake.messageID) {
-      watch.wake.messageID = createMessageId(now());
-      await persist();
-      if (!isCurrent(watch)) return undefined;
-    }
+    const messageId = watch.wake.messageID ?? await saveWakeId(watch, null);
+    if (!messageId) return undefined;
     try {
-      await openCodeRequest(`/api/session/${encodeURIComponent(sessionID)}/synthetic`, {
-        method: 'POST',
-        body: { id: watch.wake.messageID, ...buildWakeMessage(watch), delivery: 'steer', resume: true },
+      const outcome = await sendSyntheticWithConflictRecovery(messageId, {
+        now,
+        isCurrent: () => isCurrent(watch),
+        send: (id) => openCodeRequest(`/api/session/${encodeURIComponent(sessionID)}/synthetic`, { method: 'POST', body: { id, ...wakeMessage, delivery: 'steer', resume: true } }).then(() => undefined),
+        rotateId: rotatedConflicts.has(watch) ? undefined : async (id) => {
+          const next = await saveWakeId(watch, id);
+          if (next) rotatedConflicts.add(watch);
+          return next;
+        },
+        onConflict: (event) => console.warn(formatSyntheticConflictWarning('pr-watch', { sessionID, entityId: trackedItemKey(watch.item) }, event)),
       });
+      if (outcome === 'aborted') return undefined;
     } catch (error) {
-      const status = hasHttpStatus(error) ? error.status : undefined;
-      if (status !== 409 && status !== 404) return retry(watch, failureMessage(error) ?? String(error));
+      if ((hasHttpStatus(error) ? error.status : undefined) !== 404) return retry(watch, failureMessage(error) ?? String(error));
     }
     return drop(watch);
   }

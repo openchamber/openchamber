@@ -55,7 +55,7 @@ const createOpenCode = () => {
     replies: { [ORIGINAL]: [], [REVIEW]: [] },
     prompts: [],
     synthetic: [],
-    seenIds: new Set(),
+    seenIds: new Map(),
     failPrompts: 0,
     // Revert boundaries staged per session; a commit deletes from there on.
     reverts: {},
@@ -131,8 +131,15 @@ const createOpenCode = () => {
       state.failPrompts -= 1;
       return json({ error: 'boom' }, 500);
     }
-    if (state.seenIds.has(body.id)) return json({ error: 'conflict' }, 409);
-    state.seenIds.add(body.id);
+    const expectedType = match[2] === 'synthetic' ? 'synthetic' : 'user';
+    const existing = state.seenIds.get(body.id);
+    if (existing) {
+      if (existing.sessionID !== sessionID || existing.type !== expectedType) {
+        return json({ _tag: 'ConflictError', message: `Synthetic input ID conflicts with an existing durable record: ${body.id}`, resource: body.id }, 409);
+      }
+      return json({ data: { id: body.id, sessionID, type: expectedType } });
+    }
+    state.seenIds.set(body.id, { sessionID, type: expectedType });
     if (match[2] === 'synthetic') {
       state.synthetic.push({ sessionID, ...body });
       state.records[sessionID].push({ type: 'synthetic', id: body.id, text: body.text });
@@ -705,5 +712,53 @@ describe('createAutoReviewRuntime', () => {
     // Second connect clears retry backoff timer and delivers immediately.
     statusHandler({ type: 'connect' });
     await vi.waitFor(() => expect(openCode.state.prompts).toHaveLength(1));
+  });
+
+  it('recovers from a genuine 409 ID conflict on synthetic context by rotating and persisting a fresh context ID', async () => {
+    const dataDir = await makeDataDir();
+    const conflictingId = 'msg_000000000001autorevconf001';
+    const promptId = 'msg_000000000002autorevprompt1';
+    await fs.writeFile(path.join(dataDir, 'auto-review.json'), JSON.stringify({
+      version: 1,
+      revision: 1,
+      runs: [{
+        originalSessionID: ORIGINAL,
+        reviewSessionID: REVIEW,
+        directory: DIRECTORY,
+        status: 'running',
+        step: 'review',
+        round: 1,
+        prompts,
+        send: {
+          sessionID: REVIEW,
+          text: 'Review this.',
+          context: ['Review rules.'],
+          contextIDs: [conflictingId],
+          messageID: promptId,
+          afterIdleID: null,
+        },
+        awaiting: null,
+        startedAt: 1,
+        updatedAt: 1,
+      }],
+    }));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const openCode = createOpenCode();
+    openCode.state.seenIds.set(conflictingId, { sessionID: 'ses_other', type: 'user' });
+    const { runtime } = await createRuntime({ dataDir, openCode });
+    runtime.start();
+    await vi.waitFor(() => expect(openCode.state.prompts).toHaveLength(1));
+
+    const syntheticIds = openCode.fetchImpl.mock.calls
+      .filter(([url]) => String(url).endsWith('/synthetic'))
+      .map(([, init]) => JSON.parse(init.body).id);
+    expect(syntheticIds).toHaveLength(3);
+    expect(syntheticIds.slice(0, 2)).toEqual([conflictingId, conflictingId]);
+    expect(syntheticIds[2]).not.toBe(conflictingId);
+    expect(openCode.state.synthetic).toHaveLength(1);
+    expect(openCode.state.synthetic[0].id).toBe(syntheticIds[2]);
+    expect(openCode.state.prompts[0].id).toBe(promptId);
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
 });

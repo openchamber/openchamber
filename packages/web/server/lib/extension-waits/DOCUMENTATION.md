@@ -122,10 +122,17 @@ request, and each wait request carries that same idle stop.
   envelope that names the extension and says the words are its own; `<` and
   `>` are removed from the summary, the label and the title, and the SDK caps
   the summary at `WAIT_SUMMARY_MAX`.
-- Delivery follows `../pr-watch`: a wake is sent as soon as it fires, into a
+- Delivery follows `../pr-watch` (implemented in `wake-delivery.ts`): a wake is sent as soon as it fires, into a
   running turn too (see pr-watch's decision), one wake at a time per session,
-  the message id minted and persisted before the first attempt, OpenCode's 409
-  counts as delivered, 404 ends the wait, eight failed attempts give up. A
+  the message id minted and persisted before the first attempt. A valid retry
+  under the same id receives HTTP 200 from OpenCode's `SessionInbox.reconcile`
+  without duplicating the message. An HTTP 409 is never treated as delivered:
+  `../opencode/synthetic-conflict.ts` retries the same id once to reconcile
+  OpenCode's concurrent promotion race (which then answers 200), and if 409
+  persists, atomically persists at most one fresh message id and retries with
+  metadata-only conflict warnings. A 404 logs a metadata-only drop warning and
+  ends the wait; eight failed attempts (including unresolved 409s) log a
+  metadata-only failure warning and give up. A
   wake that comes due while an attempt is in flight is tried at that
   attempt's end. A failed wake keeps its own retry delay: another wake of the
   session or an idle event goes ahead without bringing that retry forward. An unknown archive state counts as
@@ -291,6 +298,10 @@ purpose ended without an event. Waking the session would spend a turn on
 invite a restart. The service chooses completion itself; a wait the service can
 no longer follow still wakes, as above. A completed wait disappears as a stop
 does, so `wait.list` and the composer row show it gone at once.
+
+### Why HTTP 409 reconciles and rotates instead of counting as delivered
+
+OpenCode 2.x (`SessionInbox.reconcile`) answers HTTP 200 with the stored item on a valid idempotent retry of the same `sessionID` and `synthetic` type, and reserves HTTP 409 `ConflictError` for an incompatible durable record (another session or record type) or a narrow concurrent inbox-to-message promotion race. Counting 409 as delivered silently dropped wakes whenever an ID collided with another record. Re-sending the same ID once settles the promotion race authoritatively with 200, and rotating to one freshly persisted ID on a second consecutive 409 recovers from genuine ID collisions without duplicating an admitted wake.
 
 ### Why the delivery is a copy of pr-watch's for now
 
