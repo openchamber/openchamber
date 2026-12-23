@@ -9,7 +9,13 @@ which primitive to reach for.
 On desktop, a saved window keeps its usual switch action. Its row can also
 reconnect through the account: the account grant replaces the saved window
 credential and switches the current window to the machine. Retrying the hub
-connection renews a separate credential.
+connection renews a separate credential. An address connection's edit dialog
+can remove that connection alone; other connections to the same machine keep
+their settings and credentials. Removing the last one also removes the hub's
+link to the machine, so the confirmation says so. Another window may change the
+saved list while the question is open, so the list is read again on
+confirmation: if this connection has become the last one, the question is asked
+again with that warning, and what opens at start comes from the same saved list.
 
 ### A window on another computer's server
 

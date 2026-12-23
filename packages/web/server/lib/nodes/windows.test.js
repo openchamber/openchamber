@@ -119,6 +119,30 @@ describe('machines as the desktop list', () => {
     expect(read.sshInstances).toEqual([sshInstance]);
   });
 
+  it('removes only the address window of a machine that also has an SSH window, keeping the SSH credentials and hub half', async () => {
+    const { directory, windows, registry } = setup();
+    await windows.importDesktopSettings({ hosts: [directHost, sshHost], sshInstances: [sshInstance] });
+    const [direct, ssh] = await registry.machines();
+    await registry.add(enrollment(), { recordId: direct.id });
+    await registry.add(enrollment({ routes: [{ kind: 'forward', hostId: 'ssh-1' }] }), { recordId: ssh.id });
+    const [machine] = await registry.machines();
+    expect(machine.windows.map((window) => window.hostId)).toEqual(['host-direct', 'ssh-1']);
+
+    const keptHosts = readDesktopWindowsSync(directory).hosts.filter((host) => host.id !== 'host-direct');
+    expect(await windows.writeHosts(keptHosts)).toEqual([]);
+
+    const read = readDesktopWindowsSync(directory);
+    expect(read.hosts.map((host) => host.id)).toEqual(['ssh-1']);
+    expect(read.hosts[0]).toMatchObject({ nodeId: machine.id, serverId: 'srv-studio', clientToken: 'oc_client_ssh' });
+    expect(read.sshInstances).toEqual([sshInstance]);
+    expect(await registry.machines()).toHaveLength(1);
+    const [remaining] = await registry.machines();
+    expect(remaining).toMatchObject({ id: machine.id, serverId: 'srv-studio' });
+    expect(remaining.removal).toBeUndefined();
+    expect(remaining.windows.map((window) => window.hostId)).toEqual(['ssh-1']);
+    expect(await registry.tokenOf(machine.id)).toBe('oc_client_hub');
+  });
+
   it('keeps an SSH machine when the address list it is saved with does not know it yet', async () => {
     const { directory, windows } = setup();
     await windows.setSshInstances([sshInstance]);
