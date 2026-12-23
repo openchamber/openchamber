@@ -1,15 +1,37 @@
 import { expect } from "nsh/test";
 
-type Box = { height?: number | null };
+type Color = string | null | undefined;
 
+type Box = { height?: number | null; fill?: Color; background?: Color; backgroundColor?: Color; hover?: Color };
+
+const COLORS = ["fill", "background", "backgroundColor", "hover"] as const;
+
+/** A view without a size has no frame here, while React reports it as 0 px high. */
 export function matchesReactHeight(actual: Box["height"], expected: Box["height"]) {
-  return actual != null && expected != null && Math.abs(actual - expected) < 1;
+  if (actual == null) return expected === 0;
+  return expected != null && Math.abs(actual - expected) < 1;
 }
 
+// The React capture reads colors off a canvas, which stores them premultiplied in 8 bits: `#2625210a` comes back as `#1a1a1a0a`.
+function stored(color: Color): string | null {
+  const match = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(color ?? "");
+  if (!match?.[1]) return null;
+  const rgb = Number.parseInt(match[1], 16);
+  const alpha = Number.parseInt(match[2] ?? "ff", 16);
+  return [rgb >> 16, (rgb >> 8) & 255, rgb & 255].map((channel) => Math.round((channel * alpha) / 255)).concat(alpha).join();
+}
+
+export function matchesReactColor(actual: Color, expected: Color) {
+  const color = stored(actual);
+  return color !== null && color === stored(expected);
+}
+
+/** Equal objects, where a height within a pixel and a color the canvas stores alike count as React's. */
 export function expectReactBox<A extends Box, E extends Box>(actual: A, expected: E) {
-  if (matchesReactHeight(actual.height, expected.height)) {
-    expect({ ...actual, height: expected.height }).toEqual(expected);
-  } else {
-    expect(actual).toEqual(expected);
+  const same: Box = {};
+  if ("height" in actual && matchesReactHeight(actual.height, expected.height)) same.height = expected.height;
+  for (const key of COLORS) {
+    if (matchesReactColor(actual[key], expected[key])) same[key] = expected[key];
   }
+  expect({ ...actual, ...same }).toEqual(expected);
 }

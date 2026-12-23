@@ -1,5 +1,4 @@
 import { expectReactBox } from "./react-box";
-import { expect } from "nsh/test";
 import type { App } from "nsh/test";
 
 export type ReferenceNode = {
@@ -19,14 +18,14 @@ export function expectHeightsAndFills(app: App, reference: ReferenceDump, ids?: 
     const layout = app.layout(`id:${node.testID}`);
     expectReactBox({ id: node.testID, height: layout?.height }, { id: node.testID, height: node.bounds.height });
     const style = app.viewStyle(`id:${node.testID}`);
-    expect({ id: node.testID, fill: style?.backgroundColor ?? null }).toEqual({ id: node.testID, fill: node.background });
+    expectReactBox({ id: node.testID, fill: style?.backgroundColor ?? null }, { id: node.testID, fill: node.background });
   }
 }
 
 export async function expectHoverFill(app: App, reference: ReferenceDump, id: string) {
   const node = reference.nodes.find((candidate) => candidate.testID === id);
   await app.hover(`id:${id}`);
-  expect({ id, hover: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+  expectReactBox({ id, hover: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
     id,
     hover: node?.states?.hover?.background ?? null,
   });

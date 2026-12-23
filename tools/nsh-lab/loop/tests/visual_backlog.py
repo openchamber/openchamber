@@ -24,7 +24,9 @@ AREAS = (
 VISUAL = {"height", "width", "fill", "background", "backgroundColor", "hover", "active", "opacity",
           "effectiveOpacity", "color", "border", "radius", "padding", "x", "y", "left", "right", "top", "bottom",
           "font", "family", "size", "lineHeight", "fontSize", "fontWeight"}
-MISSING = {"missing": True}
+COLORS = {"fill", "background", "backgroundColor", "hover"}
+MISSING = {"missing": True}  # printed as undefined
+ABSENT = {"absent": True}  # not printed at all
 
 
 def area(component):
@@ -37,15 +39,41 @@ def decode(value):
                              lambda m: m[1] or '{"missing":true}', value))
 
 
+def stored(color):
+    """As the canvas that React's colors are read from keeps them: premultiplied, 8 bits a channel."""
+    if not isinstance(color, str) or not re.fullmatch(r"#(?:[\da-fA-F]{6}|[\da-fA-F]{8})", color):
+        return None
+    red, green, blue, alpha = bytes.fromhex(color[1:].ljust(8, "f"))
+    return *((channel * alpha * 2 + 255) // 510 for channel in (red, green, blue)), alpha
+
+
+def alike(key, left, right):
+    """The rules of react-box.ts."""
+    if key == "height":
+        if left == MISSING or left is None:
+            return right == 0
+        return all(type(v) in (int, float) for v in (left, right)) and abs(left - right) < 1
+    return key in COLORS and stored(left) is not None and stored(left) == stored(right)
+
+
+def equal(left, right):
+    # Python counts True as 1, at any depth.
+    return json.dumps(left, sort_keys=True) == json.dumps(right, sort_keys=True) or (
+        type(left) in (int, float) and type(right) in (int, float) and left == right)
+
+
+def pairs(actual, expected, gone=MISSING):
+    return [(key, actual.get(key, gone), expected.get(key, gone)) for key in sorted(actual.keys() | expected.keys())]
+
+
 def differences(actual, expected, prefix=""):
-    for key in sorted(actual.keys() | expected.keys()):
-        left, right = actual.get(key, MISSING), expected.get(key, MISSING)
-        if left == right and isinstance(left, bool) == isinstance(right, bool):
+    for key, left, right in pairs(actual, expected):
+        if equal(left, right):
             continue
         if key in ("bounds", "textBounds", "style") and isinstance(left, dict) and isinstance(right, dict):
             yield from differences(left, right, prefix + key + ".")
         elif key in VISUAL:
-            if key == "height" and all(type(v) in (int, float) for v in (left, right)) and abs(left - right) < 1:
+            if key in actual and alike(key, left, right):
                 continue
             yield prefix + key, left, right
 
@@ -71,6 +99,9 @@ def build(report):
                     actual, expected = map(decode, match.groups())
                 except ValueError:
                     actual, expected = {}, {}
+                if actual and all(equal(left, right) or alike(key, left, right)
+                                  for key, left, right in pairs(actual, expected, ABSENT)):
+                    continue
                 state = next((expected.get(k) for k in ("testID", "id", "part", "target", "state")
                               if isinstance(expected.get(k), str)), None)
                 props = list(differences(actual, expected))

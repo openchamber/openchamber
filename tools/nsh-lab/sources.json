@@ -1294,7 +1294,7 @@
     },
     "loop/tests/README.md": {
       "executable": false,
-      "sha256": "ce62565b6c44f353488799048e457cd275c3d91844684366db06f3b11f97185c"
+      "sha256": "5ca346834374970b3c4a922cd02066db1e5b6ecce40b128b03e104fcc2fca779"
     },
     "loop/tests/baseline.py": {
       "executable": false,
@@ -1322,11 +1322,11 @@
     },
     "loop/tests/test_visual_backlog.py": {
       "executable": false,
-      "sha256": "8f981a43f4f2c9781cf281e77c0eee29cbe0964b65f7882af1b80cb86d90e999"
+      "sha256": "170c34cf13430eb8e1c79368951c0f831021434c4bf23bdce4ad3c3a8e0b619a"
     },
     "loop/tests/visual_backlog.py": {
       "executable": false,
-      "sha256": "317b1d263bb5c1ad6953e7b51b14d1deb736c7041306c301e320d5d64525e451"
+      "sha256": "cdec3b15e4072cfa75ec24a786504e51317225dd73c6463a8ce4d7cc7eb632ca"
     },
     "loop/worker.py": {
       "executable": false,

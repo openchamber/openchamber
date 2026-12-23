@@ -5,6 +5,7 @@ import interactions from "../../units/shared-trust-confirm-dialog/interactions.j
 import reactDark from "../../units/shared-trust-confirm-dialog/react.dark.layout.json";
 import reactLight from "../../units/shared-trust-confirm-dialog/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectHoverFill } from "../helpers/reference-a";
 import type { ReferenceNode } from "../helpers/reference-a";
 
@@ -48,7 +49,7 @@ describe("SharedTrustConfirmDialog", () => {
           expect({ id: node.testID, sameHeight: Math.abs((height ?? Infinity) - node.bounds.height) < 1 }).toEqual({
             id: node.testID, sameHeight: true,
           });
-          expect({ id: node.testID, fill: app.viewStyle(selector)?.backgroundColor ?? null }).toEqual({
+          expectReactBox({ id: node.testID, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
             id: node.testID, fill: node.background,
           });
           if (node.text && node.testID !== state.id) expect(texts).toContain(node.text);
