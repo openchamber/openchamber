@@ -17,6 +17,7 @@ import { startFakeSyncServer } from './fake-sync-server.js';
 import { createTestKeys, newSharedKeyring } from './test-keys.js';
 
 export const projectScope = gitIdentityIdOf('github.com/example/knowledge', '');
+export const otherScope = gitIdentityIdOf('github.com/example/other', '');
 export const globalMemory = { scope: 'global' } as const;
 export const taskInput = {
   name: 'Report',
@@ -35,9 +36,11 @@ const makeMachine = (root: string, name: string) => {
   let localOnly = false;
   const projectIdentityRuntime = createProjectIdentityRuntime({
     fsPromises, path, projectsDirPath, registryFilePath: path.join(homeDir, 'project-identities.json'),
-    probe: async () => ({
+    probe: async (directory) => ({
       status: 'resolved', gitConfig: null,
-      identity: localOnly ? { kind: 'path', id: project } : { kind: 'git', id: projectScope, remote: { name: 'origin', url: 'github.com/example/knowledge' }, subpath: '' },
+      identity: localOnly ? { kind: 'path', id: project }
+        : path.basename(directory).startsWith('other-') ? { kind: 'git', id: otherScope, remote: { name: 'origin', url: 'github.com/example/other' }, subpath: '' }
+          : { kind: 'git', id: projectScope, remote: { name: 'origin', url: 'github.com/example/knowledge' }, subpath: '' },
     }),
     adopters: [], storageStemOf: projectConfigFileStemOf, statGitConfig: async () => null,
   });
@@ -75,23 +78,25 @@ export const knowledgePair = async (factory: (machine: KnowledgeMachine) => Sync
     const adapters = factory(machine);
     const token = server.addDevice(machine.deviceId);
     const beforeApply = new Map<string, () => Promise<void>>();
-    const engine = createSyncEngine({
+    const startEngine = (baseUrl: string) => createSyncEngine({
       dataDir: machine.dataDir, keys: createTestKeys(machine.deviceId, shared), adapters, now,
-      transport: createHttpSyncTransport({ baseUrl: server.url, token: async () => token }),
+      transport: createHttpSyncTransport({ baseUrl, token: async () => token }),
       compression: nodeCompression, policy: () => ({ accountSync: true, accountSyncSecrets: false }), kindEnabled: () => true,
       checkpoint: async (point, namespace) => {
-        if (point !== 'apply-journaled') return;
-        const action = beforeApply.get(namespace);
-        beforeApply.delete(namespace);
+        const hook = point === 'apply-journaled' ? namespace : point;
+        const action = beforeApply.get(hook);
+        beforeApply.delete(hook);
         await action?.();
       },
     });
+    const engine = startEngine(server.url);
     const adapter = (namespace: string) => {
       const found = adapters.find((entry) => entry.namespace === namespace);
       if (!found) throw new Error(`Unknown adapter ${namespace}`);
       return found;
     };
-    return { ...machine, adapter, engine, beforeApply };
+    const restart = (offline = false) => startEngine(offline ? 'http://127.0.0.1:9' : server.url);
+    return { ...machine, adapter, engine, beforeApply, restart };
   };
   const stop = async () => {
     await server.close();

@@ -40,6 +40,11 @@ export type RoundMode = 'full' | 'pull-only';
 
 type ApplyPlan = { remote: RemoteObject; item: ItemBody | null; then: 'synced' | 'dirty' };
 
+const pendingDelete = (state: NamespaceState, key: string) => {
+  const item = state.items[key];
+  return !!item && item.localHash === null && !!item.remote && !item.remote.deleted;
+};
+
 const blankItem = (oid: string, scope: string): ItemState => ({
   oid, scope, remote: null, pendingRemote: null, baseHash: null, localHash: null, fingerprint: null, revision: null,
   status: 'synced', reason: null, conflictLocalHash: null, localT: 0,
@@ -126,17 +131,33 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
     const fullRead = journal !== null || rounds % FULL_READ_EVERY === 0;
     board.set(namespace, { state: 'syncing' });
 
+    if (state.pausedDeletes === undefined) {
+      const unsent = Object.keys(state.items).filter((key) => pendingDelete(state, key) && (state.items[key]?.status === 'dirty' || state.items[key]?.status === 'deferred'));
+      const live = Object.values(state.items).filter((item) => item.remote && !item.remote.deleted).length;
+      state.pausedDeletes = tripsDeleteGuard(unsent.length, live) && state.confirmedDeletes !== deleteSetToken(unsent) ? unsent : [];
+      for (const key of unsent) {
+        const item = state.items[key];
+        if (!item || item.baseHash === null || !adapter.recordedDeletes?.matches(key)) continue;
+        item.localHash = item.baseHash;
+        if (item.status === 'dirty') item.status = 'synced';
+      }
+      await saveNamespace(adapter, state);
+    }
     const listing = await adapter.list();
     localSkips.set(namespace, listing.skipped ?? []);
     const scopeComplete = new Map(listing.scopes.map((scope) => [scope.id, scope.complete]));
     const incompleteKeys = new Set(listing.incompleteKeys);
+    const deletedKeys = new Set(listing.deletedKeys);
     const listedKeys = new Set(listing.items.map((entry) => entry.key));
     const replicas = adapter.replicas;
     const matchesReplica = (key: string) => replicas?.matches(key) === true;
-    const complete = (key: string, scope: string) => !incompleteKeys.has(key) && scopeComplete.get(scope) === true;
+    const complete = (key: string, scope: string) => adapter.recordedDeletes?.matches(key)
+      ? deletedKeys.has(key)
+      : !incompleteKeys.has(key) && scopeComplete.get(scope) === true;
     const isHeld = (key: string) => {
       const item = state.items[key];
-      return !matchesReplica(key) && !listedKeys.has(key) && !!item && (item.localHash !== null || item.baseHash !== null) && !complete(key, item.scope);
+      const pendingRecorded = adapter.recordedDeletes?.matches(key) === true && pendingDelete(state, key);
+      return !matchesReplica(key) && !listedKeys.has(key) && !!item && (item.localHash !== null || item.baseHash !== null || pendingRecorded) && !complete(key, item.scope);
     };
     const locals = new Map<string, LocalView>();
     const reads = new Map<string, { item: ItemBody; revision: string }>();
@@ -256,8 +277,10 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
       state.items[key] = created;
       return created;
     };
+    const imports = new Map(journal?.imports);
     const decide = async (key: string): Promise<Decision> => {
       const remote = pulled.objects.get(key) ?? null;
+      if (deletedKeys.has(key) && !locals.get(key)?.hash && remote?.item && imports.get(key) === hashItem(engine.hashKey, remote.item)) return { type: 'upload' };
       const local = locals.get(key) ?? null;
       const stateItem = state.items[key];
       return reconcileItem({
@@ -341,9 +364,22 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
         }
       }
       if (ops.length === 0) break;
-      await store.writeJournal(namespace, { round: newCommitId(), phase: 'apply', keys: ops.map((op) => op.key), startedAt: now() });
+      for (const op of ops) {
+        const imported = plans.get(op.key)?.remote.item;
+        if (imported && op.expectedRevision === null && !deletedKeys.has(op.key)) imports.set(op.key, hashItem(engine.hashKey, imported));
+      }
+      await store.writeJournal(namespace, { round: newCommitId(), phase: 'apply', keys: ops.map((op) => op.key), startedAt: now(), imports: [...imports] });
       await checkpoint('apply-journaled', namespace);
       const results = await adapter.apply(ops);
+      const reimported = results.flatMap(({ key, result }): [string, string][] => {
+        const item = plans.get(key)?.remote.item;
+        const hash = item && result === 'applied' && imports.has(key) ? hashItem(engine.hashKey, item) : null;
+        return hash && imports.get(key) !== hash ? [[key, hash]] : [];
+      });
+      if (reimported.length) {
+        for (const [key, hash] of reimported) imports.set(key, hash);
+        await store.writeJournal(namespace, { round: newCommitId(), phase: 'apply', keys: ops.map((op) => op.key), startedAt: now(), imports: [...imports] });
+      }
       await checkpoint('applied', namespace);
       if (takeAccountOverDefaults && results.some(({ result }) => result === 'changed')) {
         defaultsRetried.add(namespace);
@@ -421,6 +457,10 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
     await saveNamespace(adapter, state);
     for (const oid of pendingRemovals) await store.removePending(namespace, oid);
     await store.clearJournal(namespace);
+    await adapter.recordedDeletes?.forget([...deletedKeys].filter((key) => {
+      const item = state.items[key];
+      return !item?.remote || item.remote.deleted || (item.localHash === null && item.baseHash === null && item.status !== 'dirty');
+    }));
     restoredReplicas.add(namespace);
     await checkpoint('pull-saved', namespace);
 
@@ -453,11 +493,16 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
     }
     const deletes = candidates.filter((candidate) => candidate.item === null).map((candidate) => candidate.key);
     const live = Object.values(state.items).filter((item) => item.remote && !item.remote.deleted).length;
-    if (tripsDeleteGuard(deletes.length, live) && state.confirmedDeletes !== deleteSetToken(deletes)) {
+    const token = deleteSetToken(deletes);
+    const pausedBefore = (state.pausedDeletes ?? []).filter((key) => pendingDelete(state, key));
+    const paused = deletes.some((key) => pausedBefore.includes(key));
+    if ((paused || tripsDeleteGuard(deletes.length, live)) && state.confirmedDeletes !== token) {
+      state.pausedDeletes = [...new Set([...pausedBefore, ...deletes])];
       await saveNamespace(adapter, state);
-      board.set(namespace, { state: 'needs-confirmation', pendingDeletes: { token: deleteSetToken(deletes), keys: deletes } });
+      board.set(namespace, { state: 'needs-confirmation', pendingDeletes: { token, keys: deletes } });
       return 'done';
     }
+    state.pausedDeletes = pausedBefore;
     if (candidates.length === 0) {
       await saveNamespace(adapter, state);
       board.set(namespace, summarize(namespace, state));
