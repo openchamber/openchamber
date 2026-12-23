@@ -1,3 +1,6 @@
+// First, so that happy-dom loads through it.
+import './happyDomTimers';
+
 // happy-dom implements Element.getAnimations(), so Base UI waits for open and
 // close animations through MutationObserver and animation frames, which most
 // suites do not install. Nothing animates in happy-dom; this flag is Base UI's

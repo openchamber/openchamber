@@ -227,7 +227,7 @@ The command palette (`components/ui/CommandPalette.tsx`) lists `where: "session"
 
 Add a type when the host grows that hole, not before. Any new `connectHost` method ships with a `PluginPane` / `answerGuestMessage` branch in the same change.
 
-Rebuild every example bundle after an SDK change (`bunx openchamber-guest-bundle` per entry, see `examples/README.md`); the built files are checked in. An exported constant is a literal (`3_600_000`, not `60 * 60_000`): Bun keeps an expression even when nothing imports it, so it lands in every bundle. A Bun upgrade needs the same rebuild: the minifier names identifiers differently between releases, so a panel bundle built by the previous Bun no longer matches and `examples.test.ts` fails for every PR until the bundles are regenerated. Service bundles are not minified and keep matching.
+Rebuild every example bundle after an SDK change (`bunx openchamber-guest-bundle` per entry, see `examples/README.md`); the built files are checked in. An exported constant is a literal (`3_600_000`, not `60 * 60_000`): Bun keeps an expression even when nothing imports it, so it lands in every bundle. A Bun upgrade needs the same rebuild: the bundler's output differs between releases (identifier names, number literals, annotations), so a bundle built by the previous Bun no longer matches and `examples.test.ts` fails for every PR until the bundles are regenerated. This includes `--node` bundles, although they are not minified.
 
 ### Why a file crosses whole and not as a stream or in chunks
 

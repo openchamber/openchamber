@@ -1,5 +1,4 @@
 import { afterAll, afterEach, beforeEach, expect, jest, test } from 'bun:test';
-import { setTimeout as nodeSetTimeout } from 'node:timers';
 import React, { act } from 'react';
 import type { Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
@@ -42,13 +41,8 @@ afterAll(async () => {
 
 const DELAY_MS = 350;
 
-const windowSetTimeout = browser.setTimeout;
-const windowClearTimeout = browser.clearTimeout;
-
 beforeEach(() => {
   jest.useFakeTimers();
-  browser.setTimeout = nodeSetTimeout;
-  browser.clearTimeout = (id) => clearTimeout(id);
 });
 
 const wait = (ms: number) => act(async () => {
@@ -72,8 +66,6 @@ afterEach(async () => {
   root = null;
   host = null;
   list = null;
-  browser.setTimeout = windowSetTimeout;
-  browser.clearTimeout = windowClearTimeout;
   jest.useRealTimers();
 });
 

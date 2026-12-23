@@ -11,9 +11,12 @@ Object.assign(globalThis, {
   HTMLElement: dom.HTMLElement,
   IS_REACT_ACT_ENVIRONMENT: true,
   matchMedia: () => ({ matches: false }),
+});
+const installFrames = () => Object.assign(globalThis, {
   requestAnimationFrame: (callback: FrameRequestCallback) => frames.push(callback),
   cancelAnimationFrame: () => { frames.length = 0; },
 });
+installFrames();
 
 const { beginLayoutAnimation, LAYOUT_ANIMATION_MS } = await import('@/lib/layoutAnimation');
 const { useOpenUntilSettled, useOpenWhenSettled } = await import('./useOpenUntilSettled');
@@ -50,6 +53,8 @@ const settle = async () => {
 
 beforeEach(() => {
   jest.useFakeTimers();
+  // Fake timers bring their own animation frames; these tests run frames by hand.
+  installFrames();
   values = [];
   frames.length = 0;
   root = createRoot(document.createElement('div'));

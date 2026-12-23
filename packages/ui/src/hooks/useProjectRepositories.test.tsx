@@ -766,14 +766,15 @@ test('a runtime switch shows nothing the previous runtime answered, and shows th
 
 // Puts the clock in the test's hands once the first reads are over. Time passes
 // only here (a millisecond more for each turn below); each turn lets a status batch start on its zero timer and lets its
-// answer arrive.
+// answer arrive. A batch that follows another is set from that timer, and fake
+// time reaches it only when the clock moves.
 const takeClock = () => {
   jest.useFakeTimers();
   const passTime = async (milliseconds: number) => {
     jest.advanceTimersByTime(milliseconds);
     for (let turn = 0; turn < 20; turn += 1) {
       await new Promise<void>((resolve) => setImmediate(resolve));
-      jest.advanceTimersByTime(0);
+      jest.advanceTimersByTime(1);
     }
   };
   cleanups.push(async () => {
