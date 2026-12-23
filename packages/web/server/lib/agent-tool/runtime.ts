@@ -25,10 +25,10 @@ import {
   OPENCHAMBER_REPORT_ACTION_DEFINITIONS,
   REPORT_TOOL,
   CONTROL_ONLY_PARAMETER_PROPERTIES,
-  bareActionAliases,
 } from '../openchamber-control/actions.js';
 import { WORKFLOW_PARAMETER_PROPERTIES } from './workflow-guide.js';
 import { toolNamespaces, cardTool } from './card-tools.js';
+import { multiActionSchema, singleActionSchema, type ActionDefinition } from './action-schema.js';
 import { FETCH_WHEN_SERVER_ANSWERS, INTERIM_NOTE_ENTRY, MODEL_REQUEST_HOOKS, SQUAD_CLAIM, REPORT_PARAMETER_PROPERTIES, REPORT_SUBAGENT_HOOK, REPORT_TOOL_DESCRIPTION, WORKFLOW_ANSWER_PARAMETER_PROPERTIES, WORKFLOW_ANSWER_TOOL_DESCRIPTION } from './gated-tools.js';
 import { workerReport } from '../pools/contracts.js';
 import { SCHEDULE_ONLY_PARAMETER_NAMES, SCHEDULE_PARAMETER_NAMES, SCHEDULE_PARAMETER_OVERRIDES, SCHEDULE_FIELD_PROPERTIES } from './schedule-parameters.js';
@@ -70,11 +70,6 @@ import type { ControlOptions, createOpenChamberControlService } from '../opencha
 import { callContext, type AgentToolPayload } from './call-context.js';
 export type { AgentToolPayload } from './call-context.js';
 import type { Application, ExpressFactory, Request } from '../shared/http-contracts.js';
-
-interface ActionDefinition {
-  action: string;
-  description: string;
-}
 
 export interface AgentToolInput extends ControlInput {
   action?: unknown;
@@ -429,41 +424,6 @@ const dependsOnRevivalBlock = (parameters: Record<string, ParameterSchema>) => {
         }
 `;
 };
-
-const multiActionSchema = (definitions: readonly ActionDefinition[]) => {
-  const actions = definitions.map((entry) => entry.action);
-  const aliases = bareActionAliases(actions);
-  return {
-    property: {
-      type: 'string',
-      enum: [...actions, ...Object.keys(aliases)],
-      description: `OpenChamber action to perform (${definitions.map((entry) => `${entry.action}: ${entry.description}`).join('; ')})`,
-    },
-    required: ['action'],
-    normalize: String.raw`        const actionAliases = ${JSON.stringify(aliases)}
-        if (Object.hasOwn(actionAliases, args.action)) args.action = actionAliases[args.action]
-`,
-  };
-};
-
-const singleActionSchema = (definition: ActionDefinition) => ({
-  property: { type: 'string', description: `${definition.action}: ${definition.description}` },
-  required: [],
-  normalize: String.raw`        if (typeof args.action === "string" && args.action.trim().startsWith("{")) {
-          try {
-            const revived = JSON.parse(args.action)
-            if (revived !== null && typeof revived === "object" && !Array.isArray(revived)) {
-              const { action: _revivedAction, parameters: revivedParameters, ...revivedFields } = revived
-              const nested = revivedParameters !== null && typeof revivedParameters === "object" && !Array.isArray(revivedParameters) ? revivedParameters : {}
-              for (const [field, value] of Object.entries({ ...revivedFields, ...nested })) {
-                if (!Object.hasOwn(args, field)) args[field] = value
-              }
-            }
-          } catch {}
-        }
-        args.action = ${JSON.stringify(definition.action)}
-`,
-});
 
 const SECRET_RUN_PERMISSION = String.raw`        if (args.action === "secret.run") {
           const fieldError = (${unknownParameterError.toString()})(args, ${JSON.stringify(SECRET_RUN_FIELDS)}, ${JSON.stringify({ inputs: SECRET_PARAMETER_PROPERTIES.inputs })}, args.action, { isRecord: ${isRecord.toString()}, isString: ${isString.toString()} }, ${JSON.stringify(SHARED_PARAMETER_NAMES.get('openchamber_secret'))})
