@@ -526,8 +526,7 @@ describe('chat quote capsules', () => {
         expect('number' in pageMarks[0]!).toBe(false);
     });
 
-    test('hovering a capsule keeps the delayed hover behavior and opens its popover', async () => {
-        rangeRects.set('quoted text', testRect(140, 110, 80, 20));
+    const captureHoverTimers = () => {
         Object.defineProperty(dom, 'setTimeout', {
             configurable: true,
             writable: true,
@@ -541,6 +540,39 @@ describe('chat quote capsules', () => {
             writable: true,
             value: (id: number) => { pendingTimeouts.delete(id); },
         });
+    };
+
+    test('crossing another quote on the way to Edit keeps the original comment open', async () => {
+        captureHoverTimers();
+        rangeRects.set('quoted text', testRect(140, 110, 100, 20));
+        rangeRects.set('bold words', testRect(140, 170, 100, 20));
+        await mount();
+        await publish([
+            mark({ id: 'upper', comment: 'Upper note' }),
+            mark({
+                id: 'lower', number: 2, comment: 'Lower note', updateComment: () => true,
+                anchor: { text: 'bold words', prefix: '', suffix: '', start: 0 },
+            }),
+        ]);
+        await act(async () => { capsule('lower')!.click(); });
+        const edit = document.querySelector<HTMLButtonElement>('button[aria-label="Edit comment"]')!;
+        const move = (target: HTMLElement, clientY: number) => target.dispatchEvent(new PointerEvent('pointermove', {
+            bubbles: true, pointerType: 'mouse', buttons: 0, clientX: 200, clientY,
+        }));
+        await act(async () => { move(scrollNode, 128); });
+        expect([...pendingTimeouts.values()].some(timer => timer.delay === 400)).toBe(true);
+        await act(async () => { move(edit, 115); });
+        await act(async () => {
+            for (const timer of [...pendingTimeouts.values()]) timer.callback();
+        });
+        expect(document.body.textContent).toContain('Lower note');
+        await act(async () => { edit.click(); });
+        expect(document.querySelector('textarea')?.value).toBe('Lower note');
+    });
+
+    test('hovering a capsule keeps the delayed hover behavior and opens its popover', async () => {
+        rangeRects.set('quoted text', testRect(140, 110, 80, 20));
+        captureHoverTimers();
         await mount();
         await publish([mark({ id: 'draft-a', number: 1, readOnly: false, comment: 'Hover note' })]);
 
