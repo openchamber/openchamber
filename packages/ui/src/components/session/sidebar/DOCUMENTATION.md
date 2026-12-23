@@ -1758,9 +1758,11 @@ rest it is as quiet as the button was.
   turns toward the last child in a rounded corner (`sessions/SessionTreeGuides.tsx`).
   The row model works out each row's lines (`treeGuides`, from
   `computeSessionTreeGuides` over the rows' tree levels); a line runs through
-  a child's own subtree only while a later sibling follows. Headers of
-  projects and zones, Show more and status lines, and detailed zone rows are outside
-  the tree and break every line. The lines draw over the row, so they show on
+  a child's own subtree only while a later sibling follows. Project, zone and
+  date headers and section captions have no depth and are outside the tree, so
+  they break every line. Show more, status and empty rows inside a group carry
+  its depth: they stay in the frame, receive its guides, and keep the lines of
+  rows around them running. The lines draw over the row, so they show on
   its hover and selection fills, inside a box that contains the row's margins
   so neighbouring rows' lines meet.
   Worktree and folder labels are medium weight a step below full strength
@@ -2150,7 +2152,11 @@ The Files trees draw one straight guide per ancestor level down every row.
 The session tree frames a group instead: the line starts under the open row
 and stops at its last child with a corner, so where a worktree's or a
 session's children end reads at a glance, and a long tree is not striped by
-lines that run through rows they do not belong to.
+lines that run through rows they do not belong to. A group's Show more, status
+and empty rows sit at its child depth and count as its last children, so the
+frame continues through them rather than breaking a gap above them. Rows with
+no depth (project, zone and date headers, section captions) remain outside the
+tree and close every line.
 
 ### Why a dragged project or section folds the list, and not a drop line
 
