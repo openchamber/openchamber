@@ -4,7 +4,7 @@
   "description": "OpenChamber monorepo workspace for web, ui, and desktop runtimes",
   "private": true,
   "type": "module",
-  "packageManager": "bun@1.4.5",
+  "packageManager": "bun@1.5.0",
   "workspaces": [
     "packages/*",
     "packages/sdk/examples/*"

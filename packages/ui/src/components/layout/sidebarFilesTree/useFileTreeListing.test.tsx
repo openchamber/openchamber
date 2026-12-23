@@ -116,9 +116,10 @@ test('reopening the tree lists only what changed while it was closed, and re-lis
     const { notifyFileTreeChanged } = await import('@/lib/fileTreeChanges');
     const { RESUME_RELIST_AFTER_MS } = await import('./useFileTreeListing');
     let now = 1_000;
+    // Before the stub: fake timers bring their own performance.now.
+    jest.useFakeTimers();
     const originalNow = performance.now;
     performance.now = () => now;
-    jest.useFakeTimers();
     try {
       run.listed.length = 0;
       await act(async () => run.setVisible(false));
@@ -135,8 +136,8 @@ test('reopening the tree lists only what changed while it was closed, and re-lis
       await act(async () => run.setVisible(true));
       expect(run.listed.sort()).toEqual(['/repo', '/repo/a', '/repo/b']);
     } finally {
-      jest.useRealTimers();
       performance.now = originalNow;
+      jest.useRealTimers();
     }
   });
 });

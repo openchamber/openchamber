@@ -185,6 +185,8 @@ describe('runtime endpoint switching', () => {
       const scheduledMint = new Promise<void>((resolve) => { onMint = resolve; });
       jest.advanceTimersByTime(45_000);
       await scheduledMint;
+      // Let the response land before the clock passes the mint's own deadline.
+      for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
       jest.advanceTimersByTime(16_000);
       const scheduledToken = await refreshRuntimeUrlAuthToken();
 
