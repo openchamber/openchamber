@@ -204,6 +204,28 @@ describe('createNodeEventSources', () => {
     await expectReconnectAfter(2_000);
   });
 
+  it('forwards only wait lists owned by the machine, including the last removal', async () => {
+    const { events, streams, ui, sessions } = start();
+    await events.follow();
+    await ui.next((event) => event.type === 'openchamber:node-queue-stream');
+    sessions.index.observeHostId('ses_local');
+    const type = 'openchamber:extension-waits.updated';
+    const wait = { waitId: 'wait_12345678', sessionID: 'ses_remote', directory: '/home/me/repo', source: 'timer', extension: 'OpenChamber', title: 'Timer', label: null, args: { minutes: 5 }, startedAt: 1, status: 'waiting' };
+    const update = (revision, sessionID, waits) => send(streams.control, { type, properties: { revision, sessionID, waits } });
+    update(1, 'ses_local', []);
+    update(2, 'ses_remote', [{ ...wait, sessionID: 'ses_local' }]);
+    update(3, 'ses_remote', [{ ...wait, directory: KEY }]);
+    update(4, 'ses_remote', [wait]);
+    update(5, 'ses_remote', []);
+    send(streams.control, { type: 'openchamber:guests-changed', properties: {} });
+    await ui.next((event) => event.type === 'openchamber:node-guests-changed');
+    expect(ui.seen.filter((event) => event.type === type)).toEqual([]);
+    expect(ui.seen.filter((event) => event.type === 'openchamber:node-extension-waits.updated').map((event) => event.properties)).toEqual([
+      { nodeId: NODE, revision: 4, sessionID: 'ses_remote', waits: [{ ...wait, directory: KEY }] },
+      { nodeId: NODE, revision: 5, sessionID: 'ses_remote', waits: [] },
+    ]);
+  });
+
   it('passes the accepted control events with keyed directories and takes the machine\'s status', async () => {
     const { events, streams, ui, statuses, control } = start();
     await events.follow();

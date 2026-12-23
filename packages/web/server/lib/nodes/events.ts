@@ -11,6 +11,7 @@ import { createUpstreamEventSources } from '../upstreams/event-sources.js';
 import { createNoticePacer } from '../upstreams/notice-pacer.js';
 import type { UpstreamPending } from '../upstreams/event-sources.js';
 import { failureCode } from './errors.js';
+import { nodeWaitUpdate, WAITS_UPDATED } from './extension-waits.js';
 import { changesNodeSidebar } from '../node-self/sidebar.js';
 import { GUEST_ID } from './guests.js';
 import type { NodeReach } from './host.js';
@@ -226,7 +227,10 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
         const type = typeOf(payload);
         if (type === QUEUE_UPDATED) forwardQueueUpdate(nodeId, payload);
         else if (type === AUTO_REVIEW_UPDATED) forwardAutoReviewUpdate(nodeId, payload);
-        else if (type === TERMINAL_SESSIONS_CHANGED) terminalNotices.note(nodeId);
+        else if (type === WAITS_UPDATED) {
+          const update = nodeWaitUpdate(nodeId, index, payload);
+          if (update) broadcastUiEvent(update);
+        } else if (type === TERMINAL_SESSIONS_CHANGED) terminalNotices.note(nodeId);
         else if (type === NODE_STATUS_EVENT) {
           const parsed = statusEventSchema.safeParse(payload);
           if (parsed.success) host.acceptStatus(nodeId, parsed.data.properties);
