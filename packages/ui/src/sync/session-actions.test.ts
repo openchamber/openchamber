@@ -278,13 +278,19 @@ type ComposerSelectionState = {
   currentAgentName?: string
 }
 let configState: ComposerSelectionState = { currentProviderId: "", currentModelId: "" }
+let configConnected = true
+const configSubscribers = new Set<(state: { isConnected: boolean }) => void>()
+const setConfigConnected = (connected: boolean) => {
+  configConnected = connected
+  for (const listener of [...configSubscribers]) listener({ isConnected: connected })
+}
 // Agents listed in the folder catalog for the current test; empty by default
 // (nothing listed) so the unchanged-agent-not-in-catalog case passes through.
 let listedAgents: string[] = []
 mock.module("@/stores/useConfigStore", () => ({
   useConfigStore: {
     getState: () => ({
-      isConnected: true,
+      isConnected: configConnected,
       hasEverConnected: true,
       currentProviderId: configState.currentProviderId,
       currentModelId: configState.currentModelId,
@@ -292,6 +298,12 @@ mock.module("@/stores/useConfigStore", () => ({
       currentVariantSelection: { override: configState.variantOverride },
       currentAgentName: configState.currentAgentName,
     }),
+    subscribe: (listener: (state: { isConnected: boolean }) => void) => {
+      configSubscribers.add(listener)
+      return () => {
+        configSubscribers.delete(listener)
+      }
+    },
   },
   selectConfigAgentsForDirectory: () => listedAgents.map((id) => ({ id })),
   selectProvidersForDirectory: () => [],
@@ -568,6 +580,8 @@ mock.module("./global-session-status", () => ({
       statusById: new Map<string, { type: string }>(),
     }),
   },
+  applyGlobalSessionStatusSnapshot: () => {},
+  getDirectoryOwnedSessionIds: () => [],
 }))
 
 mock.module("./session-message-loader", () => ({
@@ -589,8 +603,12 @@ mock.module("../lib/runtime-switch", () => ({
     return () => captured === runtimeKey && generation === runtimeGeneration
   },
   switchRuntimeEndpoint: ({ runtimeKey: nextRuntimeKey }: { runtimeKey: string }) => {
+    const previousRuntimeKey = runtimeKey
     if (nextRuntimeKey !== runtimeKey) runtimeGeneration += 1
     runtimeKey = nextRuntimeKey
+    if (previousRuntimeKey !== nextRuntimeKey) {
+      globalThis.window?.dispatchEvent?.(new Event("openchamber:runtime-endpoint-changed"))
+    }
   },
   subscribeRuntimeEndpointWillChange: () => () => {},
   subscribeRuntimeEndpointChanged: () => () => {},
@@ -2930,6 +2948,405 @@ describe("optimisticSend target directory", () => {
       message: "throttled",
       next: 3000,
     })
+  })
+})
+
+describe("optimisticSend backgrounded ambiguous confirmation", () => {
+  const originalWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, "window")
+  const originalDocumentDescriptor = Object.getOwnPropertyDescriptor(globalThis, "document")
+  let fakeWindow: EventTarget
+  let fakeDocument: EventTarget & { visibilityState: "visible" | "hidden" }
+
+  const setVisibility = (state: "visible" | "hidden") => {
+    fakeDocument.visibilityState = state
+    fakeDocument.dispatchEvent(new Event("visibilitychange"))
+  }
+
+  const flushMicrotasks = async () => {
+    for (let i = 0; i < 8; i += 1) await Promise.resolve()
+  }
+
+  beforeEach(() => {
+    replyCalls.length = 0
+    commitRevertError = null
+    cursorMessagePages = null
+    afterMessagePageRead = null
+    messageReadGate = null
+    sessionMessageRead = null
+    sessionMessageRecords.clear()
+    setConfigConnected(true)
+    switchRuntimeEndpoint({ apiBaseUrl: "http://session-actions.test", runtimeKey: "default-runtime" })
+    fakeWindow = new EventTarget()
+    fakeDocument = Object.assign(new EventTarget(), { visibilityState: "visible" as const })
+    Object.defineProperty(globalThis, "window", { configurable: true, writable: true, value: fakeWindow })
+    Object.defineProperty(globalThis, "document", { configurable: true, writable: true, value: fakeDocument })
+  })
+
+  afterEach(() => {
+    cursorMessagePages = null
+    afterMessagePageRead = null
+    messageReadGate = null
+    sessionMessageRead = null
+    sessionMessageRecords.clear()
+    setConfigConnected(true)
+    switchRuntimeEndpoint({ apiBaseUrl: "http://session-actions.test", runtimeKey: "default-runtime" })
+    if (originalWindowDescriptor) Object.defineProperty(globalThis, "window", originalWindowDescriptor)
+    else Reflect.deleteProperty(globalThis, "window")
+    if (originalDocumentDescriptor) Object.defineProperty(globalThis, "document", originalDocumentDescriptor)
+    else Reflect.deleteProperty(globalThis, "document")
+  })
+
+  test("waits for foreground visibilitychange and stream reconnect before confirming an admitted message", async () => {
+    const targetStore = createStore({})
+    const childStores = createChildStores([["/target/project", targetStore]])
+    const removed: OptimisticRemoveCall[] = []
+    const confirmed: OptimisticRemoveCall[] = []
+    let sentMessageID = ""
+
+    const { markAmbiguousTransportFailure } = await import("@/lib/relay/transport-error")
+    const { optimisticSend, setActionRefs, setOptimisticRefs } = await import("./session-actions")
+    setActionRefs(childStores, () => "/target/project")
+    setOptimisticRefs(
+      () => {},
+      (input) => { removed.push(input) },
+      (input) => { confirmed.push(input) },
+    )
+
+    let settled = false
+    const sending = optimisticSend({
+      sessionId: "session-bg-admitted",
+      directory: "/target/project",
+      content: "hello from ios",
+      send: async (messageID) => {
+        sentMessageID = messageID
+        setVisibility("hidden")
+        throw markAmbiguousTransportFailure(new DOMException("The operation was aborted", "AbortError"))
+      },
+    }).finally(() => { settled = true })
+
+    await flushMicrotasks()
+    expect(settled).toBe(false)
+    expect(removed).toHaveLength(0)
+    expect(replyCalls.filter((call) => call.method === "session.messages")).toHaveLength(0)
+
+    sessionMessageRecords.set("session-bg-admitted", [{
+      info: { id: sentMessageID, role: "user", sessionID: "session-bg-admitted", time: { created: 1 } },
+      parts: [{ id: "part-admitted", sessionID: "session-bg-admitted", messageID: sentMessageID, type: "text", text: "hello from ios" }],
+    }])
+
+    setConfigConnected(false)
+    setVisibility("visible")
+    await flushMicrotasks()
+    expect(settled).toBe(false)
+    expect(replyCalls.filter((call) => call.method === "session.messages")).toHaveLength(0)
+
+    setConfigConnected(true)
+    await sending
+
+    expect(removed).toHaveLength(0)
+    expect(confirmed[0]?.messageID).toBe(sentMessageID)
+    expect(targetStore.getState().message["session-bg-admitted"]?.[0]?.id).toBe(sentMessageID)
+    expect(targetStore.getState().part[sentMessageID]?.[0]?.id).toBe("part-admitted")
+    expect(replyCalls.filter((call) => call.method === "session.messages")).toHaveLength(1)
+  })
+
+  test("resumes backgrounded confirmation on openchamber:system-resume even if visibilityState lags as hidden", async () => {
+    const targetStore = createStore({})
+    const childStores = createChildStores([["/target/project", targetStore]])
+    const removed: OptimisticRemoveCall[] = []
+    const confirmed: OptimisticRemoveCall[] = []
+    let sentMessageID = ""
+
+    const { markAmbiguousTransportFailure } = await import("@/lib/relay/transport-error")
+    const { optimisticSend, setActionRefs, setOptimisticRefs } = await import("./session-actions")
+    setActionRefs(childStores, () => "/target/project")
+    setOptimisticRefs(
+      () => {},
+      (input) => { removed.push(input) },
+      (input) => { confirmed.push(input) },
+    )
+
+    const sending = optimisticSend({
+      sessionId: "session-bg-system-resume",
+      directory: "/target/project",
+      content: "hello native resume",
+      send: async (messageID) => {
+        sentMessageID = messageID
+        setVisibility("hidden")
+        setConfigConnected(false)
+        throw markAmbiguousTransportFailure(new TypeError("Load failed"))
+      },
+    })
+
+    await flushMicrotasks()
+    expect(replyCalls.filter((call) => call.method === "session.messages")).toHaveLength(0)
+
+    sessionMessageRecords.set("session-bg-system-resume", [{
+      info: { id: sentMessageID, role: "user", sessionID: "session-bg-system-resume", time: { created: 1 } },
+      parts: [{ id: "part-resume", sessionID: "session-bg-system-resume", messageID: sentMessageID, type: "text", text: "hello native resume" }],
+    }])
+
+    fakeWindow.dispatchEvent(new Event("openchamber:system-resume"))
+    setConfigConnected(true)
+    await sending
+
+    expect(removed).toHaveLength(0)
+    expect(confirmed[0]?.messageID).toBe(sentMessageID)
+    expect(targetStore.getState().message["session-bg-system-resume"]?.[0]?.id).toBe(sentMessageID)
+  })
+
+  test("settles a finished turn when the app left and returned before the request failed", async () => {
+    const store = createStore({})
+    const { markAmbiguousTransportFailure } = await import("@/lib/relay/transport-error")
+    const { optimisticSend, setActionRefs, setOptimisticRefs } = await import("./session-actions")
+    setActionRefs(createChildStores([["/target/project", store]]), () => "/target/project")
+    setOptimisticRefs(() => {}, () => {}, () => {})
+    activeStatusSnapshot = {}
+
+    await optimisticSend({
+      sessionId: "session-bg-returned",
+      directory: "/target/project",
+      content: "answered while away",
+      send: async (messageID) => {
+        setVisibility("hidden")
+        setVisibility("visible")
+        sessionMessageRecords.set("session-bg-returned", [{
+          info: { id: messageID, role: "user", sessionID: "session-bg-returned", time: { created: 1 } },
+          parts: [],
+        }])
+        throw markAmbiguousTransportFailure(new TypeError("Load failed"))
+      },
+    })
+    await flushMicrotasks()
+
+    expect(store.getState().session_status["session-bg-returned"]?.type).toBe("idle")
+  })
+
+  test("rolls back and rethrows after foreground return when the backgrounded prompt never reached the server", async () => {
+    const targetStore = createStore({})
+    const childStores = createChildStores([["/target/project", targetStore]])
+    const removed: OptimisticRemoveCall[] = []
+    const confirmed: OptimisticRemoveCall[] = []
+    let sentMessageID = ""
+
+    const { markAmbiguousTransportFailure, isAmbiguousTransportFailure } = await import("@/lib/relay/transport-error")
+    const { optimisticSend, setActionRefs, setOptimisticRefs } = await import("./session-actions")
+    setActionRefs(childStores, () => "/target/project")
+    setOptimisticRefs(
+      () => {},
+      (input) => { removed.push(input) },
+      (input) => { confirmed.push(input) },
+    )
+
+    let settled = false
+    const sending = optimisticSend({
+      sessionId: "session-bg-missing",
+      directory: "/target/project",
+      content: "never delivered",
+      send: async (messageID) => {
+        sentMessageID = messageID
+        setVisibility("hidden")
+        throw markAmbiguousTransportFailure(new DOMException("The operation was aborted", "AbortError"))
+      },
+    }).then(() => null, (error: Error) => {
+      settled = true
+      return error
+    })
+
+    await flushMicrotasks()
+    expect(settled).toBe(false)
+    expect(removed).toHaveLength(0)
+    expect(replyCalls.filter((call) => call.method === "session.messages")).toHaveLength(0)
+
+    setVisibility("visible")
+    const caught = await sending
+
+    expect(caught).toBeInstanceOf(Error)
+    expect(isAmbiguousTransportFailure(caught)).toBe(true)
+    expect(removed[0]?.messageID).toBe(sentMessageID)
+    expect(confirmed).toHaveLength(0)
+    expect(targetStore.getState().session_status["session-bg-missing"]?.type).toBe("idle")
+    expect(replyCalls.filter((call) => call.method === "session.messages")).toHaveLength(3)
+  })
+
+  test("cancels backgrounded confirmation immediately when the runtime changes", async () => {
+    const targetStore = createStore({})
+    const childStores = createChildStores([["/target/project", targetStore]])
+    const removed: OptimisticRemoveCall[] = []
+
+    const { markAmbiguousTransportFailure } = await import("@/lib/relay/transport-error")
+    const { optimisticSend, setActionRefs, setOptimisticRefs } = await import("./session-actions")
+    setActionRefs(childStores, () => "/target/project")
+    setOptimisticRefs(
+      () => {},
+      (input) => { removed.push(input) },
+    )
+
+    switchRuntimeEndpoint({ apiBaseUrl: "http://runtime-a.test", runtimeKey: "runtime-a" })
+    const sending = optimisticSend({
+      runtimeKey: "runtime-a",
+      sessionId: "session-bg-runtime-switch",
+      directory: "/target/project",
+      content: "switch while away",
+      send: async () => {
+        setVisibility("hidden")
+        setConfigConnected(false)
+        throw markAmbiguousTransportFailure(new DOMException("aborted", "AbortError"))
+      },
+    }).then(() => null, (error: Error) => error)
+
+    await flushMicrotasks()
+    switchRuntimeEndpoint({ apiBaseUrl: "http://runtime-b.test", runtimeKey: "runtime-b" })
+    const caught = await sending
+
+    expect(caught).toBeInstanceOf(Error)
+    expect(removed[0]?.sessionID).toBe("session-bg-runtime-switch")
+    expect(replyCalls.filter((call) => call.method === "session.messages")).toHaveLength(0)
+  })
+
+  test("drops stale optimistic shadow, refreshes tail, and reconciles idle status when an admitted prompt is older than the 30-record tail", async () => {
+    const targetStore = createStore({})
+    const childStores = createChildStores([["/target/project", targetStore]])
+    const removed: OptimisticRemoveCall[] = []
+    const confirmed: OptimisticRemoveCall[] = []
+    let sentMessageID = ""
+    refreshStarted = false
+    activeStatusSnapshot = {}
+
+    const { markAmbiguousTransportFailure } = await import("@/lib/relay/transport-error")
+    const { optimisticSend, setActionRefs, setOptimisticRefs } = await import("./session-actions")
+    setActionRefs(childStores, () => "/target/project")
+    setOptimisticRefs(
+      (input) => {
+        createOptimisticItem(input.message, input.parts)
+        const current = targetStore.getState().message[input.sessionID] ?? []
+        targetStore.setState({ message: { ...targetStore.getState().message, [input.sessionID]: [...current, input.message] } })
+      },
+      (input) => {
+        removed.push(input)
+        const current = targetStore.getState().message[input.sessionID] ?? []
+        targetStore.setState({
+          message: {
+            ...targetStore.getState().message,
+            [input.sessionID]: current.filter((row) => row.id !== input.messageID),
+          },
+        })
+      },
+      (input) => { confirmed.push(input) },
+    )
+
+    const sending = optimisticSend({
+      sessionId: "session-bg-older-tail",
+      directory: "/target/project",
+      content: "older than tail",
+      send: async (messageID) => {
+        sentMessageID = messageID
+        setVisibility("hidden")
+        setConfigConnected(false)
+        throw markAmbiguousTransportFailure(new DOMException("aborted", "AbortError"))
+      },
+    })
+
+    await flushMicrotasks()
+    const newerRecords = Array.from({ length: 30 }, (_, index) => ({
+      info: {
+        id: `msg_newer_${index}`,
+        role: "assistant" as const,
+        sessionID: "session-bg-older-tail",
+        time: { created: 100 + index },
+        agent: "build",
+        providerID: "test",
+        modelID: "test",
+      },
+      parts: [],
+    }))
+    // Simulate a reconnect tail replace that placed newer records ahead of the trailing optimistic shadow.
+    targetStore.setState({
+      message: {
+        ...targetStore.getState().message,
+        "session-bg-older-tail": [
+          ...newerRecords.map((record) => record.info),
+          ...(targetStore.getState().message["session-bg-older-tail"] ?? []),
+        ],
+      },
+    })
+    sessionMessageRecords.set("session-bg-older-tail", newerRecords)
+    sessionMessageRead = (_sessionID, messageID) => ({
+      info: { id: messageID, role: "user", sessionID: "session-bg-older-tail", time: { created: 1 } },
+      parts: [{ id: "part-older", sessionID: "session-bg-older-tail", messageID, type: "text", text: "older than tail" }],
+    })
+
+    setVisibility("visible")
+    setConfigConnected(true)
+    await sending
+    await flushMicrotasks()
+
+    expect(confirmed).toHaveLength(0)
+    expect(removed[0]?.messageID).toBe(sentMessageID)
+    expect(refreshStarted).toBe(true)
+    expect(targetStore.getState().message["session-bg-older-tail"]?.some((row) => row.id === sentMessageID)).toBe(false)
+    expect(targetStore.getState().session_status["session-bg-older-tail"]?.type).toBe("idle")
+  })
+
+  test("keeps prompt and context rows the stream already echoed when the sent prompt is older than the tail and the refresh fails", async () => {
+    const sessionID = "session-bg-echoed"
+    const directory = "/target/echoed"
+    const store = createStore({})
+    const removed: string[] = []
+    const confirmed: string[] = []
+    const { markAmbiguousTransportFailure } = await import("@/lib/relay/transport-error")
+    const { optimisticSend, setActionRefs, setOptimisticRefs } = await import("./session-actions")
+    setActionRefs(createChildStores([[directory, store]]), () => directory)
+    setOptimisticRefs(
+      ({ message, parts }) => {
+        createOptimisticItem(message, parts)
+        const state = store.getState()
+        store.setState({
+          message: { ...state.message, [sessionID]: [...(state.message[sessionID] ?? []), message] },
+          part: { ...state.part, [message.id]: parts },
+        })
+      },
+      ({ messageID }) => {
+        removed.push(messageID)
+        const state = store.getState()
+        store.setState({ message: { ...state.message, [sessionID]: (state.message[sessionID] ?? []).filter((row) => row.id !== messageID) } })
+      },
+      ({ messageID }) => { confirmed.push(messageID) },
+    )
+    sessionMessageRecords.set(sessionID, Array.from({ length: 30 }, (_, index) => ({
+      info: { id: `msg_later_${index}`, role: "user" as const, sessionID, time: { created: 100 + index } },
+      parts: [],
+    })))
+    sessionMessageRead = (_sessionID, messageID) => ({
+      info: { id: messageID, role: "user", sessionID, time: { created: 1 } },
+      parts: [],
+    })
+    // The loader reports a failed refresh through its snapshot, so the transcript gets nothing back.
+    refreshStarted = false
+    let sentID = ""
+
+    await optimisticSend({
+      sessionId: sessionID,
+      directory,
+      content: "echoed prompt",
+      context: [{ id: "msg_context_echoed", text: "echoed" }, { id: "msg_context_local", text: "local" }],
+      send: async (messageID) => {
+        sentID = messageID
+        const state = store.getState()
+        const echoed = new Set([messageID, "msg_context_echoed"])
+        store.setState({ message: {
+          ...state.message,
+          [sessionID]: (state.message[sessionID] ?? []).map((row) => echoed.has(row.id) ? { ...row } : row),
+        } })
+        throw markAmbiguousTransportFailure(new TypeError("Load failed"))
+      },
+    })
+
+    expect(refreshStarted).toBe(true)
+    expect(removed).toEqual(["msg_context_local"])
+    expect(confirmed).toEqual(["msg_context_echoed", sentID])
+    expect(store.getState().message[sessionID]?.map((row) => row.id)).toEqual(["msg_context_echoed", sentID])
+    expect(store.getState().part[sentID]?.[0]).toMatchObject({ type: "text", text: "echoed prompt" })
   })
 })
 

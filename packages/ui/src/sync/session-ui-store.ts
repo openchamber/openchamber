@@ -1875,9 +1875,9 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
           const sessionCreated = await sessionCreatedOutcome
           releaseGate()
           const liveDirectory = getSyncSessionDirectory(sessionId) ?? sessionDirectory
-          if (sessionCreated) {
+          if (sessionCreated && isCurrentRuntimeInstance()) {
             markSessionStatus(sessionId, liveDirectory, "idle")
-          } else {
+          } else if (!sessionCreated) {
             await deletePreparedChatDirectory(sessionDirectory, chatDirectoryCleanup)
             reopenDraftAfterFailedCreation(draft, sessionId, sessionDirectory, capturedRuntimeKey)
           }
