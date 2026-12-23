@@ -19,6 +19,7 @@ export type AutocompleteScope = 'user' | 'project' | 'opencode' | 'openchamber';
 
 /** React's `typography-ui-label` on a phone: the root 16px with a 23px line (`round(1.45em)`), so a 6px-padded row is 35px tall. Elsewhere 13.5/20, a 32px row. */
 export const autocompleteRowText = (mobile: boolean) => (mobile ? "text-[16px] leading-[23px]" : "text-[13.5px] leading-[20px]");
+export const autocompleteRowLineHeight = (mobile: boolean) => (mobile ? "h-[23px]" : "h-5");
 export const autocompleteRowHeight = (mobile: boolean) => (mobile ? 35 : 32);
 
 const SCOPE_TONE = {
@@ -41,7 +42,7 @@ export function AutocompleteLoadingRow(props: AutocompleteLoadingRowProps) {
         testID={props.testID}
         class={`flex items-center px-2 py-1.5 ${autocompleteRowText(props.mobile === true)} text-muted-foreground`}
       >
-        <View class="flex h-[1lh] items-center">
+        <View class={`flex ${autocompleteRowLineHeight(props.mobile === true)} items-center`}>
           <Spinner class="size-3.5" accessibilityLabel={t('common.loading')} />
         </View>
       </View>
