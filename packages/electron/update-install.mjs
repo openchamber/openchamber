@@ -1,8 +1,10 @@
 const UPDATE_INSTALL_GRACE_MS = 15_000;
 const UPDATE_SHUTDOWN_TIMEOUT_MS = 40_000;
+const OS_SHUTDOWN_POLL_MS = 250;
 
 export const installDownloadedDesktopUpdate = ({
   state,
+  systemShutdown,
   autoUpdater,
   log,
   shutdownBackgroundServices,
@@ -52,7 +54,17 @@ export const installDownloadedDesktopUpdate = ({
           }, UPDATE_SHUTDOWN_TIMEOUT_MS);
         }),
       ]);
+      if (!settled && systemShutdown.isActive()) log.info('[electron] OS shutdown requested; holding the update install');
+      while (!settled && state.updateInstallPending && systemShutdown.isActive()) {
+        await new Promise((resume) => setTimeout(resume, OS_SHUTDOWN_POLL_MS));
+      }
       if (settled) return;
+      if (!state.updateInstallPending) {
+        settled = true;
+        autoUpdater.off('error', fail);
+        resolve(null);
+        return;
+      }
       if (isLinuxPackageInstall()) {
         log.info('[electron] installing the downloaded package');
         autoUpdater.off('error', fail);
