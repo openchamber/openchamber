@@ -28,6 +28,30 @@ test("a standalone search shows its pattern and can open its results without a W
   expect(view(new Set(["x:search"]))[0]).toMatchObject({ target: "withRetry", expandable: true, open: true });
 });
 
+type ChangeState = { input: Record<string, string>; metadata?: { files: { file: string; additions: number; deletions: number }[] } };
+
+test("a file row counts lines as its own tool reports them", () => {
+  const counts = (tool: string, status: string, state: ChangeState) => {
+    const assistant: MessageShell = {
+      id: "step", role: "assistant", created: 1, completed: 2, finish: "tool-calls",
+      providerId: null, modelId: null, variant: null, agent: null, error: null,
+      parts: [{ id: "change", messageId: "step", kind: "tool", tool, status, additions: 60, deletions: 0, hasDiff: false, size: 0, live: false }],
+    };
+    const row = turnRows({ id: "turn", user: null, assistant: [assistant] }, { open: new Set(["fold:turn"]) }, false, () => JSON.stringify(state))
+      .find((row) => row.kind === "tool");
+    return row?.counts;
+  };
+  const files = (...changes: [number, number][]) => ({ metadata: { files: changes.map(([additions, deletions], i) => ({ file: `src/${i}.ts`, additions, deletions })) } });
+
+  expect(counts("write", "error", { input: { path: "src/a.ts", content: "a\nb\nc" } })).toEqual({ added: 3, removed: null });
+  expect(counts("write", "completed", { input: { path: "src/a.ts", content: "a\nb" }, ...files([9, 4]) })).toEqual({ added: 2, removed: null });
+  expect(counts("write", "completed", { input: { path: "src/a.ts", content: "" } })).toBeNull();
+  expect(counts("edit", "completed", { input: { path: "src/a.ts" }, ...files([5, 0]) })).toEqual({ added: 5, removed: 0 });
+  expect(counts("edit", "error", { input: { path: "src/a.ts" } })).toBeNull();
+  expect(counts("patch", "completed", { input: {}, ...files([0, 6]) })).toEqual({ added: 0, removed: 6 });
+  expect(counts("read", "completed", { input: { path: "src/a.ts" } })).toBeNull();
+});
+
 test("a Script row keeps its command preview and shows truncation only for an open completed result", () => {
   const code = "const count = 6000;\nreturn count;";
   const script = (open: boolean, status: string, metadata: Record<string, unknown>) => {
@@ -64,6 +88,33 @@ async function scrollToPrompt(app: App, prompt: string) {
   }
   await app.waitFor(selector);
 }
+
+test("the counts of a changed file stand right after its name", async () => {
+  const app = await openChat();
+  await app.waitFor("text:Edit File >> nth=0");
+  const counts = app.layout("id:tool-counts-call_main_2_2_1");
+  const name = app.layout("id:tool-detail-call_main_2_2_1");
+  expect(counts).not.toBeNull();
+  const gap = (counts?.x ?? 0) - ((name?.x ?? 0) + (name?.width ?? 0));
+  expect(gap).toBeGreaterThanOrEqual(0);
+  expect(gap).toBeLessThan(12);
+});
+
+test("patch rows on a remote machine name their files as the edit row beside them does", async () => {
+  const app = await open("../../App.tsx", { platform: "macos", width: 1280, height: 800, host: { params: { fixtures: "tests/fixtures/transcript-patches" } } });
+  await app.waitUntil(() => app.texts().includes("Patched."), { timeout: 5000 });
+  if (!app.shows("id:tool-detail-patch_one")) await app.press("text:Worked · >> nth=0");
+  await app.waitFor("id:tool-detail-patch_one");
+  const texts = app.texts();
+  expect(texts.slice(texts.indexOf("Apply Patch"), texts.indexOf("Patched."))).toEqual([
+    "Apply Patch", "src/api", "/", "retry.ts", "+3 −1",
+    "Apply Patch", "a.ts", "+2 −0", "b.ts", "+0 −4",
+    "Edit File", "src/api", "/", "retry.ts", "+5 −2",
+  ]);
+  expect(app.count("role:button[Open file]")).toBe(2);
+  await app.hover("text:b.ts");
+  await app.waitUntil(() => app.texts().includes("src/deep/b.ts"), { timeout: 3000 });
+});
 
 test("folding a finished turn hides its work and keeps the answer and footer", async () => {
   const app = await openChat();
@@ -106,8 +157,7 @@ test("a long prompt collapses to two lines with Show more and toggles; a short o
 test("the last turns open fully: groups, edits with their diffs, reasoning", async () => {
   const app = await openChat();
   await app.waitUntil(() => app.texts().includes("Edit File"), { timeout: 5000 });
-  expect(app.texts()).toContain("+9");
-  expect(app.texts()).toContain("−1");
+  expect(app.texts()).toContain("+9 −1");
   expect(app.texts()).toContain("Thinking");
   // A path reads as its dimmed folder and its name.
   expect(app.texts().join("")).toContain("src/api/retry.ts");

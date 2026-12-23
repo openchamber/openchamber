@@ -6,23 +6,25 @@ import { assistantErrorNotice } from "@/lib/messages/assistantError";
 
 import { readBackgroundShellIDFromMetadata } from "@/lib/opencode/background-shell";
 import { hasMcpAppViews, mcpAppViews, type McpAppView } from "@/lib/opencode/mcp-apps";
-import type { ToolPart, ToolState } from "@/lib/opencode/model";
+import type { Metadata, ToolPart, ToolState } from "@/lib/opencode/model";
 import type { PromptOrigin } from "@/lib/opencode/prompt-origin";
 import {
-  executeOutputTruncation, isExecuteTool, isExplorationTool, isFileChangeTool, isNavigationTool, isQuestionTool, isShellTool,
+  carriesFileDiffs, executeOutputTruncation, isExecuteTool, isExplorationTool, isFileChangeTool, isNavigationTool, isQuestionTool, isShellTool,
   isShownInPlace, isSubagentTool, isTodoWriteTool, isWebTool, isWriteTool, openChamberToolCall, renderedPage, toolDescription,
 } from "@/lib/opencode/tools";
 import { isInvisibleText } from "@/lib/invisibleText";
 import { readToolState, summarizeActivity, summarizeChanges, type ActivityCounts, type ToolStates } from "./activity-summary";
 import { readShownPage } from "./page-tool";
 import { formatSettledToolDuration } from "../lib/timeFormat";
-import { parseWriteLineCount } from "@/components/chat/message/parts/toolRow/toolChangeSummary";
+import { parseDiffStats, parseWriteLineCount } from "@/components/chat/message/parts/toolRow/toolChangeSummary";
 import { subagentOutcome, type SubagentOutcome, type SubagentsAround } from "./subagent-outcome";
 import { finalMessage, timelineMessage, type Turn } from "./turns";
 
 export { carryingTurn, splitTurns, type Turn } from "./turns";
 
 export type ToolPhase = "explore" | "edit" | "run" | "other";
+
+export type LineCounts = { added: number; removed: number | null };
 
 export type Row =
   | { kind: "user"; key: string; turnId: string; messageId: string; partIds: string[]; origin?: PromptOrigin; blank: boolean; files: PartShell[]; created: number; steering: boolean }
@@ -43,8 +45,7 @@ export type Row =
       duration: string | null;
       runningSince?: number;
       target: string | null;
-      additions: number;
-      deletions: number;
+      counts: LineCounts | null;
       hasDiff: boolean;
       subagent?: SubagentOutcome;
       expandable: boolean;
@@ -444,6 +445,14 @@ function foldedRows(
   return [fold, ...shown.flatMap((block) => block.rows)];
 }
 
+function lineCounts(tool: string, input: ToolState["input"] | undefined, metadata: Metadata | undefined): LineCounts | null {
+  if (isWriteTool(tool)) {
+    const added = parseWriteLineCount(input);
+    return added === null ? null : { added, removed: null };
+  }
+  return isExecuteTool(tool) || carriesFileDiffs(tool) ? parseDiffStats(metadata) : null;
+}
+
 function toolRow(turnId: string, part: PartShell, depth: number, expansion: Expansion, states: ToolStates, around: Around): Row {
   const tool = part.tool ?? "tool";
   const key = `x:${part.id}`;
@@ -452,11 +461,11 @@ function toolRow(turnId: string, part: PartShell, depth: number, expansion: Expa
   let script: Extract<Row, { kind: "tool" }>["script"];
   let questionCount: number | undefined;
   let target = part.target ?? null;
-  let additions = part.additions;
+  let counts: LineCounts | null = null;
   {
     const { input, metadata } = readToolState(states, part.id);
     const description = toolDescription(tool, input, metadata);
-    if (isWriteTool(tool) && part.status === "error") additions = parseWriteLineCount(input) ?? 0;
+    counts = lineCounts(tool, input, metadata);
     if (isExecuteTool(tool)) {
       script = { truncation: open && part.status === "completed" ? executeOutputTruncation(metadata) : null };
     } else if (description?.kind === "questions") {
@@ -484,8 +493,7 @@ function toolRow(turnId: string, part: PartShell, depth: number, expansion: Expa
       : null,
     runningSince: timed && status === "running" ? part.started ?? undefined : undefined,
     target,
-    additions,
-    deletions: part.deletions,
+    counts,
     hasDiff: part.hasDiff,
     expandable,
     open,

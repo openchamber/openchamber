@@ -54,17 +54,17 @@ function FetchLink(props: { url: string }) {
   );
 }
 
-export function ToolDetail(props: { detail: ToolRowDetail; showFileIcons: boolean; quiet: boolean; onOpenSkill: (name: string) => void }) {
+export function ToolDetail(props: { detail: ToolRowDetail; showFileIcons: boolean; quiet: boolean; compact?: boolean; testID?: string; onOpenSkill: (name: string) => void }) {
   return () => {
     const { kind, text, issue, running } = props.detail;
-    if (kind === "path") return <View class={`min-w-0 flex-1 flex-row items-center ${props.quiet ? "hover:opacity-90" : ""}`}>{renderAnimatedPathWithIcon(text, false, false, props.showFileIcons, ROW_TEXT)}</View>;
+    if (kind === "path") return <View testID={props.testID} class={`min-w-0 ${props.compact ? "shrink" : "flex-1"} flex-row items-center ${props.quiet ? "hover:opacity-90" : ""}`}>{renderAnimatedPathWithIcon(text, false, false, props.showFileIcons, ROW_TEXT)}</View>;
     const tooltip = rowTooltip(<Text>{text}</Text>);
     if (kind === "link") return <FetchLink url={text} />;
     if (kind === "skill") return (
       <Text role="button" onPress={() => props.onOpenSkill(text)}
         class={`${ROW_TEXT} min-w-0 flex-1 truncate whitespace-nowrap text-tools-title hover:opacity-90`}>{text}</Text>
     );
-    const width = issue || running ? "shrink" : "flex-1";
+    const width = props.compact || issue || running ? "shrink" : "flex-1";
     const described = kind === "command" ? (
       <Text class={`${ROW_TEXT} min-w-0 ${width} truncate whitespace-nowrap text-tools-title`} style={{ writingDirection: "ltr" }} tooltip={tooltip}>
         {tokenizeShellCommand(text).map((token) => <Text class={TOKEN_CLASS[token.kind]}>{token.text}</Text>)}
@@ -74,7 +74,7 @@ export function ToolDetail(props: { detail: ToolRowDetail; showFileIcons: boolea
     ) : null;
     if (!issue && !running) return described;
     return (
-      <View class="min-w-0 flex-1 flex-row items-center gap-1">
+      <View class={`min-w-0 ${props.compact ? "shrink" : "flex-1"} flex-row items-center gap-1`}>
         {described}
         {running ? <Text class={`${ROW_TEXT} shrink-0 text-status-info`}>{`${t("gitView.operation.state.running")} ×${running}`}</Text> : null}
         {issue ? <>

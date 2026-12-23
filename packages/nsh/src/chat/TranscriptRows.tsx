@@ -1,9 +1,10 @@
 import { computed, effect, signal, Text, untracked, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
-import { ToolOutput, Transcript as NativeTranscript } from "openchamber-native";
+import { Transcript as NativeTranscript } from "openchamber-native";
 
 import { formatShellCommandPreview } from "@/components/chat/message/parts/toolRow/shellCommandPreview";
 import { getLastOutputLine } from "@/components/chat/message/parts/toolOutput";
+import { getPrimaryToolPath } from "@/components/chat/message/parts/toolDiffUtils";
 import { scriptPresentation } from "@/components/chat/message/parts/toolRow/scriptPresentation";
 import { openSkillSettings } from "@/components/sections/skills/openSkillSettings";
 import { contextPartClipsWhenCollapsed, contextPartsPastCollapse } from "@/components/chat/message/partUtils";
@@ -28,7 +29,7 @@ import { GeneratedJsonResultCard } from "../ui/generated-json-result-card";
 import { ErrorContent } from "../ui/assistant-message-body";
 import { AssistantTurnFooterFacts } from "../ui/assistant-turn-footer";
 import { Checkbox } from "../ui/checkbox";
-import { CopyToolOutputButton } from "../ui/copy-tool-output-button";
+import { DiffCount } from "../ui/diff-count/diff-count";
 import { OpenSubtaskButton } from "../ui/open-subtask-button";
 import { rowTooltip } from "../ui/row-tooltip";
 import { useMobileAppActions } from "../ui/mobile-app-scope";
@@ -54,9 +55,11 @@ import { activityLabels, foldTitle, readToolState } from "./activity-summary";
 import { ROW_TEXT, SEARCH_TOOLS, FETCH_TOOLS, shortDescription, ToolDetail, inputText, useBusyTitle, type ToolRowDetail } from "./tool-row-detail";
 import { toolPart } from "./rows";
 import type { Row, Summary } from "./rows";
+import { ExpandedShell } from "./ExpandedShell";
 import { FooterChangedFiles } from "./FooterChangedFiles";
 import { McpAppRow } from "./McpAppRows";
 import { TranscriptToolDetails } from "./TranscriptToolDetails";
+import { patchedFiles, PatchedFilesLine, patchedPath } from "./patched-files";
 import { useToolDiffMode, ToolDiffActions, ApplyPatchBody, ToolDiffBody } from "./tool-diff-rows";
 import { Disclosure } from "../ui/motion/disclosure";
 import { prefersReducedMotion } from "../ui/motion/height-motion";
@@ -413,32 +416,6 @@ export function GroupRow(props: { row: () => Of<"group">; onToggle: () => void; 
   );
 }
 
-
-function ExpandedShell(props: { row: () => Of<"tool"> }) {
-  const partId = () => props.row().partId;
-  const command = () => NativeTranscript.shellCommand(partId())?.trim();
-  const canCopy = () => props.row().status === "completed" && NativeTranscript.hasCopyableToolOutput(partId());
-  const copyOutput = () => NativeTranscript.copyableToolOutput(partId());
-  return (
-    <View class="ms-2 min-w-0 gap-1 border-s border-tools-border pb-1 ps-[11px]">
-      <If when={command()}>
-        {(value) => <ToolScrollableSection maxHeightClass="max-h-60"><Text class="py-1 select-text whitespace-pre-wrap break-words font-mono text-[12px] leading-[18px] text-muted-foreground">{value()}</Text></ToolScrollableSection>}
-      </If>
-      <View class="relative min-h-7 min-w-0 ps-1.5 pe-8">
-        <If when={props.row().status === "completed" && !NativeTranscript.hasCopyableToolOutput(partId())}
-          else={<ToolOutput partId={partId()} language="bash" plainSurface />}>
-          <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{t("chat.toolPart.noOutputProduced")}</Text>
-        </If>
-        <If when={canCopy()}>
-          <View class="absolute inset-e-2 top-1 z-10">
-            <CopyToolOutputButton output={copyOutput} />
-          </View>
-        </If>
-      </View>
-    </View>
-  );
-}
-
 export function ToolRow(props: {
   row: () => Of<"tool">;
   sessionID?: () => string;
@@ -466,6 +443,7 @@ export function ToolRow(props: {
   const fileTarget = computed(() => {
     if (!isFileChangeTool(row().tool)) return null;
     const { input, metadata } = state();
+    if (isPatchTool(row().tool)) return getPrimaryToolPath(row().tool, input, metadata);
     const file = input?.filePath || input?.file_path || input?.path || metadata?.filePath || metadata?.file_path || metadata?.path;
     return typeof file === "string" && file.trim() ? file : null;
   });
@@ -566,6 +544,8 @@ export function ToolRow(props: {
     if (!isShellTool(current.tool) && !isPatchTool(current.tool) && !isFileChangeTool(current.tool) && reason) {
       return { kind: "reason", text: reason };
     }
+    const patched = patchedPath(current.tool, input, metadata, props.directory());
+    if (patched) return { kind: "path", text: patched };
     const target = shownTarget();
     if (target) return { kind: current.tool === "read" || (fileTarget() !== null && !isPatchTool(current.tool)) ? "path" : "text", text: target };
     const described = description();
@@ -593,6 +573,18 @@ export function ToolRow(props: {
       {() => <ExpandedShell row={row} />}
     </If>
   );
+  const patchEntries = computed(() => patchedFiles(row().tool, state().metadata, props.directory()));
+  // SAFETY: without a guest presentation resolveToolIcon returns only its own IconName names.
+  const toolIcon = () => resolveToolIcon(script()?.tool ?? row().tool).icon as IconName;
+  const glyph = () => (
+    <RowGlyph icon={toolIcon()} iconClass={TOOL_ICON_CLASS} open={row().open}
+      expandable={row().expandable} error={row().status === "error"} class="h-5 text-foreground" />
+  );
+  const title = () => (
+    <Text class={`${ROW_TEXT} shrink-0 font-normal transition-opacity duration-200 ${row().status === "error" ? "text-status-error" : "text-tools-description"} ${busy() ? "opacity-70" : ""}`}>
+      {toolTitle()}
+    </Text>
+  );
   return (
     <View style={indent(row().depth)}>
       <Guides depth={() => row().depth} />
@@ -607,11 +599,9 @@ export function ToolRow(props: {
         accessibilityState={row().expandable ? { expanded: row().open } : undefined}
         class={`min-w-0 flex-1 flex-row items-center gap-1.5 rounded-xl py-1.5 ps-px sm:py-1 ${headerDiffActions() ? "" : "pe-2"} ${ROW_TEXT}`}
       >
-        <RowGlyph icon={resolveToolIcon(script()?.tool ?? row().tool).icon as IconName} iconClass={TOOL_ICON_CLASS} open={row().open}
-          expandable={row().expandable} error={row().status === "error"} class="h-5 text-foreground" />
-        <Text class={`${ROW_TEXT} shrink-0 font-normal transition-opacity duration-200 ${row().status === "error" ? "text-status-error" : "text-tools-description"} ${busy() ? "opacity-70" : ""}`}>
-          {toolTitle()}
-        </Text>
+        <If when={patchEntries()} else={<>
+        {glyph()}
+        {title()}
         <If when={fileTarget() && props.directory()}>
           <View role="button" accessibilityLabel={t("chat.toolPart.openFile")}
             onPress={openChangedFile} tooltip={rowTooltip(t("chat.toolPart.openFile"))}
@@ -635,9 +625,16 @@ export function ToolRow(props: {
         <If when={row().questionCount !== undefined}>
           <Text class={`${ROW_TEXT} min-w-0 shrink truncate text-tools-title`}>{t("chat.toolPart.questionsAsked", { count: row().questionCount ?? 0 })}</Text>
         </If>
-        <If when={detail()}>{(shown) => <ToolDetail detail={shown()} showFileIcons={useUIStore((ui) => ui.showToolFileIcons)}
-          quiet={!row().expandable} onOpenSkill={(name) => openSkillSettings(name, props.directory())} />}</If>
-        <Counts additions={() => row().additions} deletions={() => row().deletions} />
+        <If when={detail() || row().counts}><View class="min-w-0 flex-1 flex-row items-center gap-1">
+          <If when={detail()}>{(shown) => <ToolDetail testID={`tool-detail-${row().partId}`} detail={shown()} showFileIcons={useUIStore((ui) => ui.showToolFileIcons)} compact={row().counts !== null}
+            quiet={!row().expandable} onOpenSkill={(name) => openSkillSettings(name, props.directory())} />}</If>
+          <If when={row().counts}>
+            {(counts) => <DiffCount class={META} testID={`tool-counts-${row().partId}`} added={counts().added} removed={counts().removed ?? 0} hideZero={counts().removed === null} />}
+          </If>
+        </View></If>
+        </>}>
+          {(entries) => <PatchedFilesLine lead={<>{glyph()}{title()}</>} entries={entries()} metadata={state().metadata} testID={`tool-files-${row().partId}`} />}
+        </If>
       </View>
       <If when={headerDiffActions()}>
         <View class="shrink-0 flex-row items-center gap-1 opacity-0 transition-opacity group-hover/tool:opacity-100 group-focus-within/tool:opacity-100 pointer-coarse:opacity-100">
