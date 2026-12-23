@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { Session } from '@/lib/opencode/model';
 import { movedToOf } from '@/lib/locations/machine-work-api';
 import { getCurrentSessionAssist } from '@/lib/sessionAssistMetadata';
-import { isDoneSuggested, isSessionInWork } from '@/lib/sessionWorkMetadata';
+import { isDoneSuggested, isSessionInWork, isWaitingOnYou } from '@/lib/sessionWorkMetadata';
 import type { PrVisualSummary } from '@/stores/useGitHubPrStatusStore';
 import { isSessionUnread } from '@/sync/session-unread';
 import type { WorktreeMetadata } from '@/types/worktree';
@@ -25,7 +25,7 @@ export type OverviewSessionFacts = {
   worktreeDirty: boolean | null;
 };
 
-export type OverviewWaitingReason = 'permission' | 'question' | 'error' | 'checks' | 'conflict' | 'finished';
+export type OverviewWaitingReason = 'permission' | 'question' | 'error' | 'checks' | 'conflict' | 'waitingOnYou' | 'finished';
 export type OverviewDoneSignal = 'merged' | 'issueClosed' | 'issueDropped' | 'hint';
 export type OverviewVeto = 'failed' | 'suggestion' | 'uncommitted';
 
@@ -84,6 +84,7 @@ export function classifyOverviewSession(
   if (!followed) return null;
   const blocked = blockedReason(facts.prs);
   if (blocked) return { section: 'waiting', session, reason: blocked.reason, pr: blocked.pr };
+  if (isWaitingOnYou(session)) return { section: 'waiting', session, reason: 'waitingOnYou', pr: null };
   if (unread) return { section: 'waiting', session, reason: 'finished', pr: null };
   if (!inWork) return null;
 
@@ -99,7 +100,8 @@ const WAITING_ORDER = {
   error: 2,
   conflict: 3,
   checks: 4,
-  finished: 5,
+  waitingOnYou: 5,
+  finished: 6,
 } satisfies Record<OverviewWaitingReason, number>;
 
 const updatedAt = (session: Session): number => session.time.updated;

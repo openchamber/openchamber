@@ -3,6 +3,8 @@ import { mergeMetadataPatch } from '../openchamber-sessions/session-metadata-sto
 import { decideAssist, decideWrapUp } from './questions.js';
 import { createSessionWorkRuntime } from './runtime.js';
 import { createSessionLineage } from '../session-lineage.js';
+import { createQuietCompaction } from '../event-stream/quiet-compaction.js';
+import { translateWireEvent } from '../event-stream/translate-v2.js';
 
 const ENDPOINT = { url: 'https://jev.test', model: 'jev', headers: {} };
 const OPEN_RETRY_DELAYS_MS = [5, 5];
@@ -44,6 +46,7 @@ const makeRuntime = ({
   isWorktreePinned = async () => false,
   doneHintDelayMs = DONE_HINT_DELAY_MS,
   activityProbe = null,
+  globalEventHub = null,
 } = {}) => {
   const records = new Map([['ses_1', metadata]]);
   const written = Promise.withResolvers();
@@ -78,6 +81,7 @@ const makeRuntime = ({
     openRetryDelaysMs: OPEN_RETRY_DELAYS_MS,
     doneHintDelayMs,
     activityProbe,
+    globalEventHub,
   });
   return { runtime, jev, readMetadata, updateMetadata, records, written: written.promise };
 };
@@ -439,9 +443,10 @@ describe('session work runtime: a turn ended', () => {
     expect(onVerdict).toHaveBeenCalledWith(expect.objectContaining({ kind: 'waitingOnYou', messageId: 'msg_a2' }));
     const [verdict] = onVerdict.mock.calls[0];
     expect(verdict.isCurrent()).toBe(true);
+    expect(records.get('ses_1').openchamber.turnSigns).toMatchObject({ forMessageID: 'msg_a2', waits_reader: true });
     runtime.processPayload(busy);
     expect(verdict.isCurrent()).toBe(false);
-    expect(records.get('ses_1')).toEqual({});
+    expect(records.get('ses_1')).toEqual({ openchamber: { turnSigns: { forMessageID: 'msg_a2', at: expect.any(Number), waits_reader: true } } });
   });
 
   it('never sends the next reply as the answer to an older turn check', async () => {
@@ -673,5 +678,365 @@ describe('session work runtime: a turn ended', () => {
     expect(await runtime.evaluateTurnEnd({ sessionId: 'ses_1', directory: '/repo', assist: { recap: false, suggestion: false } })).toBeNull();
     expect(jev.ask).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('session work runtime: a reply that waits for the reader', () => {
+  const waits = { waits_reader: { noul: 0.9 }, agent_continues: { noul: 0.1 }, recap: { noul: 0.9 } };
+  const nextStepOnly = { recap: false, suggestion: true };
+  // In work off, no review offer, no notification: only the next-step suggestion asks.
+  const quiet = { enabled: false, doneHint: false, reviewOffer: false };
+  const turnEnd = (runtime, assist = nextStepOnly) => runtime.evaluateTurnEnd({ sessionId: 'ses_1', directory: '/repo', assist });
+  const signs = (records) => records.get('ses_1').openchamber?.turnSigns;
+
+  it('keeps a yes with the id of the reply, beside what else the session records, with no extra classifier call', async () => {
+    stubOpenCode();
+    const other = { work: { state: 'open', openedAt: 1 }, assist: { recap: 'r' }, pinned: { at: 1 }, goal: { id: 'g' } };
+    const { runtime, jev, records } = makeRuntime({ metadata: { openchamber: other }, settings: quiet, answers: waits });
+
+    await turnEnd(runtime);
+
+    expect(records.get('ses_1')).toEqual({ openchamber: { ...other, turnSigns: { forMessageID: 'msg_a2', at: expect.any(Number), waits_reader: true } } });
+    expect(jev.ask).toHaveBeenCalledTimes(1);
+    expect(Object.keys(jev.ask.mock.calls[0][0].questions).sort()).toEqual(['agent_continues', 'waits_reader']);
+  });
+
+  it('writes nothing for a no, no answer, a failed check or an agent waiting on its own background work', async () => {
+    stubOpenCode();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const busyWork = {
+      fetchRunningBackgroundJobs: vi.fn(async () => [{ kind: 'subagent', sessionID: 'ses_child', startedAt: 1 }]),
+      fetchActiveSessionStatuses: vi.fn(async () => ({})),
+      hasWorkingChildren: vi.fn(async () => false),
+    };
+    for (const options of [
+      { answers: { ...waits, waits_reader: { noul: 0.2 } } },
+      { answers: {} },
+      { askError: new Error('Jev timed out') },
+      { answers: waits, activityProbe: busyWork },
+    ]) {
+      const { runtime, updateMetadata } = makeRuntime({ settings: quiet, ...options });
+      await turnEnd(runtime);
+      expect(updateMetadata).not.toHaveBeenCalled();
+    }
+  });
+
+  it('writes nothing for an answer that arrives after the next turn started', async () => {
+    stubOpenCode();
+    const { runtime, jev, records } = makeRuntime({ settings: quiet });
+    jev.ask.mockImplementation(async () => {
+      runtime.processPayload(busy);
+      return { answers: waits, ms: 5 };
+    });
+
+    await turnEnd(runtime);
+
+    expect(signs(records)).toBeUndefined();
+  });
+
+  it('writes nothing when Done was pressed while the classifier answered, however slow the clock that stamped it', async () => {
+    stubOpenCode();
+    // The reply completed at 4.
+    for (const doneAt of [3, 4, 50]) {
+      const { runtime, jev, records } = makeRuntime({ settings: quiet });
+      jev.ask.mockImplementation(async () => {
+        records.set('ses_1', { openchamber: { work: { state: 'done', doneAt } } });
+        return { answers: waits, ms: 5 };
+      });
+      await turnEnd(runtime);
+      expect(signs(records)).toBeUndefined();
+    }
+  });
+
+  it('writes nothing when Done and then Track were pressed while the classifier answered, and still does after Track alone', async () => {
+    for (const [work, written] of [[{ state: 'open', openedAt: 1 }, false], [{ state: 'done', doneAt: 3 }, true], [undefined, true]]) {
+      const metadata = work ? { openchamber: { work } } : {};
+      stubOpenCode({ session: { metadata } });
+      const { runtime, jev, records } = makeRuntime({ metadata, settings: quiet });
+      jev.ask.mockImplementation(async () => {
+        records.set('ses_1', { openchamber: { work: { state: 'open', openedAt: 60, openedBy: 'user' } } });
+        return { answers: waits, ms: 5 };
+      });
+      await turnEnd(runtime);
+      expect(Boolean(signs(records))).toBe(written);
+    }
+  });
+
+  it('keeps the sign of a reply that came after the work was done, and none for a reply Done already covered', async () => {
+    for (const [doneAt, written] of [[3, true], [4, false]]) {
+      const metadata = { openchamber: { work: { state: 'done', doneAt } } };
+      stubOpenCode({ session: { metadata } });
+      const { runtime, records } = makeRuntime({ metadata, settings: quiet, answers: waits });
+      await turnEnd(runtime);
+      expect(Boolean(signs(records))).toBe(written);
+    }
+  });
+
+  it('writes nothing when the next turn starts while the write waits in the queue', async () => {
+    stubOpenCode();
+    const { runtime, records, updateMetadata } = makeRuntime({ settings: quiet, answers: waits });
+    updateMetadata.mockImplementation(async (id, decide) => {
+      runtime.processPayload(busy);
+      const patch = decide(records.get(id));
+      if (patch) records.set(id, mergeMetadataPatch(records.get(id), patch));
+      return { changed: Boolean(patch) };
+    });
+    await turnEnd(runtime);
+    expect(updateMetadata).toHaveBeenCalledTimes(1);
+    expect(signs(records)).toBeUndefined();
+  });
+});
+
+describe('session work runtime: the sign after a compaction or a committed revert', () => {
+  const idle = (id, outcome = 'succeeded') => ({ id, type: 'idle', outcome });
+  const compaction = (id) => ({ id, type: 'compaction', status: 'completed' });
+  // Newest first: the compaction turn's records on top of the answered turn.
+  const compacted = [idle('msg_idle2'), compaction('msg_c1'), ...answeredTurn];
+  const sign = { forMessageID: 'msg_a2', at: 10, waits_reader: true };
+  const signed = (openchamber = {}) => ({ openchamber: { turnSigns: sign, ...openchamber } });
+  const signs = (records) => records.get('ses_1').openchamber?.turnSigns;
+  const renewed = { forMessageID: 'msg_a2', at: expect.any(Number), waits_reader: true };
+
+  const wire = (type) => ({ id: `evt_${type}`, type, created: 500, data: { sessionID: 'ses_1', reason: 'manual' }, location: { directory: '/repo' } });
+  const COMPACTION_TURN = ['session.execution.started', 'session.compaction.started', 'session.compaction.ended', 'session.execution.succeeded'];
+
+  /** A turn as the server sees it: through the quiet filter, then raw and translated. */
+  const compact = async (runtime, { quietly, turn = COMPACTION_TURN }) => {
+    let settled = null;
+    const quiet = createQuietCompaction({
+      client: () => ({ session: { get: async () => ({ time: { idle: 4 } }), view: async () => {} } }),
+      onSettled: (sessionID) => { settled = runtime.renewWaitingSign(sessionID); },
+      warn: () => {},
+    });
+    if (quietly) await quiet.mark('ses_1');
+    for (const type of turn) {
+      for (const admitted of quiet.admit(wire(type))) {
+        runtime.processWirePayload(admitted, '/repo');
+        for (const payload of translateWireEvent(admitted)) runtime.processPayload(payload, '/repo');
+      }
+    }
+    await settled;
+    await new Promise((resolve) => setImmediate(resolve));
+    return settled !== null;
+  };
+
+  const messageReads = (fetchMock) => fetchMock.mock.calls.filter(([input]) => new URL(String(input)).pathname.endsWith('/message')).length;
+
+  it.each([['a compaction the hub shows', false], ['a quiet compaction', true]])('renews the sign of the same reply after %s, in a process that did not write it', async (_name, quietly) => {
+    stubOpenCode({ records: compacted });
+    const { runtime, jev, records } = makeRuntime({ metadata: signed({ work: { state: 'done', doneAt: 9 } }) });
+
+    expect(await compact(runtime, { quietly })).toBe(quietly);
+    await settle(() => signs(records).at !== sign.at);
+
+    expect(signs(records)).toEqual(renewed);
+    expect(signs(records).at).toBeGreaterThan(sign.at);
+    expect(jev.ask).not.toHaveBeenCalled();
+  });
+
+  const switched = { id: 'msg_model', type: 'model-switched' };
+  it.each([
+    ['failed', 'compaction.failed', 'succeeded', [idle('msg_idle2'), compaction('msg_c1')]],
+    ['was interrupted by the user', 'compaction.failed', 'interrupted', [idle('msg_idle2', 'interrupted'), switched, compaction('msg_c1')]],
+    ['ended its turn with an error', 'compaction.failed', 'failed', [idle('msg_idle2', 'failed'), compaction('msg_c1')]],
+    ['completed in a turn that then failed', 'compaction.ended', 'failed', [idle('msg_idle2', 'failed'), compaction('msg_c1')]],
+    ['succeeded after an interrupted one', 'compaction.ended', 'succeeded', [idle('msg_idle3'), compaction('msg_c2'), idle('msg_idle2', 'interrupted'), compaction('msg_c1')]],
+  ])('renews the sign after a compaction that %s, visible or quiet', async (_name, end, outcome, records) => {
+    stubOpenCode({ records: [...records, ...answeredTurn] });
+    const turn = ['session.execution.started', 'session.compaction.started', `session.${end}`, `session.execution.${outcome}`];
+    for (const quietly of [false, true]) {
+      const { runtime, records: stored } = makeRuntime({ metadata: signed() });
+      await compact(runtime, { quietly, turn });
+      await settle(() => signs(stored).at !== sign.at);
+      expect(signs(stored)).toEqual(renewed);
+      expect(signs(stored).at).toBeGreaterThan(sign.at);
+    }
+  });
+
+  it.each([
+    ['a newer user message exists', [idle('msg_idle3'), compaction('msg_c1'), { id: 'msg_u3', type: 'user', text: 'and now?' }, ...answeredTurn], {}],
+    ['a newer reply exists', [idle('msg_idle3'), compaction('msg_c1'), { id: 'msg_a3', type: 'assistant', content: [] }, ...answeredTurn], {}],
+    ['a later turn failed', [idle('msg_idle3'), compaction('msg_c1'), idle('msg_failed', 'failed'), ...answeredTurn], {}],
+    ['a turn failed before a compaction that failed too', [idle('msg_idle3', 'failed'), compaction('msg_c1'), idle('msg_failed', 'failed'), ...answeredTurn], {}],
+    ['the user closed the work after the sign', compacted, { work: { state: 'done', doneAt: 10 } }],
+  ])('leaves the sign as it was when %s', async (_name, history, openchamber) => {
+    const fetchMock = stubOpenCode({ records: history });
+    for (const quietly of [false, true]) {
+      const { runtime, records } = makeRuntime({ metadata: signed(openchamber) });
+      await compact(runtime, { quietly });
+      await settle(() => signs(records).at !== sign.at);
+      expect(signs(records)).toEqual(sign);
+    }
+    expect(messageReads(fetchMock)).toBe(2);
+  });
+
+  it('reads no message without a sign, and nothing at all after a turn that did not compact', async () => {
+    const fetchMock = stubOpenCode({ records: compacted });
+    const unsigned = makeRuntime();
+    await compact(unsigned.runtime, { quietly: false });
+    await compact(unsigned.runtime, { quietly: true });
+    expect(unsigned.readMetadata).toHaveBeenCalledTimes(2);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const plain = makeRuntime({ metadata: signed() });
+    for (const type of ['session.execution.started', 'session.execution.succeeded']) {
+      for (const payload of translateWireEvent(wire(type))) plain.runtime.processPayload(payload, '/repo');
+    }
+    expect(plain.readMetadata).not.toHaveBeenCalled();
+
+    // A turn that ends with an error takes the mark with it.
+    const failed = makeRuntime();
+    for (const type of ['session.compaction.ended', 'session.execution.failed', 'session.execution.succeeded']) {
+      for (const payload of translateWireEvent(wire(type))) failed.runtime.processPayload(payload, '/repo');
+    }
+    expect(failed.readMetadata).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps no compaction mark for a child session', async () => {
+    const lineage = { remember: () => {}, isChild: vi.fn(() => true) };
+    const { runtime, readMetadata } = makeRuntime({ metadata: signed(), lineage });
+    const event = (type) => ({ type, properties: { sessionID: 'ses_1' } });
+
+    runtime.processPayload(event('session.compacted'), '/repo');
+    runtime.processPayload(event('session.idle'));
+    lineage.isChild.mockReturnValue(false);
+    runtime.processPayload(event('session.idle'));
+
+    expect(readMetadata).not.toHaveBeenCalled();
+  });
+
+  it('writes nothing when the next turn starts while the history is read', async () => {
+    stubOpenCode({ records: compacted });
+    const { runtime, records, readMetadata, updateMetadata } = makeRuntime({ metadata: signed() });
+    readMetadata.mockImplementation(async () => {
+      queueMicrotask(() => runtime.processPayload(busy));
+      return records.get('ses_1');
+    });
+
+    await compact(runtime, { quietly: false });
+    await settle(() => updateMetadata.mock.calls.length > 0);
+
+    expect(updateMetadata).toHaveBeenCalledTimes(1);
+    expect(signs(records)).toEqual(sign);
+  });
+
+  const committed = { id: 'evt_revert', type: 'session.revert.committed', data: { sessionID: 'ses_1', to: 'msg_u3' } };
+
+  it.each([
+    ['the reply is gone', answeredTurn.filter((record) => record.id !== 'msg_a2'), false],
+    ['the reply is answered', [{ id: 'msg_u3', type: 'user', text: 'yes' }, ...answeredTurn], false],
+    ['the answer was taken back', answeredTurn, true],
+    ['only a compaction turn is newer', compacted, true],
+  ])('after a committed revert, when %s', async (_name, history, kept) => {
+    stubOpenCode({ records: history });
+    const { runtime, records } = makeRuntime({ metadata: signed({ pinned: { at: 1 } }) });
+
+    await runtime.processWirePayload(committed, '/repo');
+
+    expect(records.get('ses_1').openchamber).toEqual(kept ? { turnSigns: sign, pinned: { at: 1 } } : { pinned: { at: 1 } });
+  });
+
+  const turnEnd = (runtime) => runtime.evaluateTurnEnd({ sessionId: 'ses_1', directory: '/repo', assist: { recap: false, suggestion: true } });
+  const waits = { waits_reader: { noul: 0.9 }, agent_continues: { noul: 0.1 } };
+
+  it('writes nothing for an answer that arrives after a standalone revert', async () => {
+    stubOpenCode();
+    const { runtime, jev, records } = makeRuntime();
+    jev.ask.mockImplementation(async () => {
+      await runtime.processWirePayload(committed, '/repo');
+      return { answers: waits, ms: 5 };
+    });
+    await turnEnd(runtime);
+    expect(jev.ask).toHaveBeenCalledTimes(1);
+    expect(signs(records)).toBeUndefined();
+  });
+
+  it('takes back a sign whose write was already under way when the revert removed its reply', async () => {
+    stubOpenCode();
+    const { runtime, records, updateMetadata } = makeRuntime({ answers: waits });
+    const store = updateMetadata.getMockImplementation();
+    updateMetadata.mockImplementationOnce(async (id, decide) => {
+      const before = records.get(id);
+      const result = await store(id, decide);
+      const after = records.get(id);
+      // OpenCode has not stored the write yet when the revert reads the record.
+      records.set(id, before);
+      stubOpenCode({ records: settledPair });
+      await runtime.processWirePayload(committed, '/repo');
+      records.set(id, after);
+      return result;
+    });
+    await turnEnd(runtime);
+    await settle(() => updateMetadata.mock.calls.length > 1 && !signs(records));
+    expect(updateMetadata).toHaveBeenCalledTimes(2);
+    expect(signs(records)).toBeUndefined();
+  });
+
+  it.each([
+    ['the revert dropped it', undefined],
+    ['another reply wrote its own', { ...sign, forMessageID: 'msg_a4' }],
+    ['it was written again', { ...sign, at: 20 }],
+  ])('a delayed renewal leaves the sign alone once %s', async (_name, stored) => {
+    stubOpenCode({ records: compacted });
+    const { runtime, records, updateMetadata } = makeRuntime({ metadata: signed() });
+    const store = updateMetadata.getMockImplementation();
+    updateMetadata.mockImplementationOnce(async (id, decide) => {
+      records.set(id, { openchamber: stored ? { turnSigns: stored } : {} });
+      return store(id, decide);
+    });
+    await compact(runtime, { quietly: false });
+    await settle(() => updateMetadata.mock.calls.length > 0);
+    expect(updateMetadata).toHaveBeenCalledTimes(1);
+    expect(signs(records)).toEqual(stored);
+  });
+
+  it('forgets a compaction whose end was missed at the next turn, on removal, and past its limit', async () => {
+    stubOpenCode({ records: compacted });
+    const event = (type, sessionID = 'ses_1') => ({ type, properties: { sessionID } });
+    for (const retire of [busy, event('session.archived'), event('session.deleted')]) {
+      const { runtime, readMetadata } = makeRuntime({ metadata: signed() });
+      runtime.processPayload(event('session.compacted'), '/repo');
+      runtime.processPayload(retire);
+      runtime.processPayload(event('session.idle'));
+      expect(readMetadata).not.toHaveBeenCalled();
+    }
+
+    const { runtime, readMetadata } = makeRuntime();
+    for (let i = 0; i <= 500; i += 1) runtime.processPayload(event('session.compacted', `ses_many_${i}`), '/repo');
+    runtime.processPayload(event('session.idle', 'ses_many_0'));
+    expect(readMetadata).not.toHaveBeenCalled();
+    runtime.processPayload(event('session.idle', 'ses_many_500'));
+    expect(readMetadata).toHaveBeenCalledTimes(1);
+  });
+
+  it('hears a committed revert from the hub until it stops', async () => {
+    stubOpenCode({ records: [{ id: 'msg_u3', type: 'user', text: 'yes' }] });
+    const unsubscribe = vi.fn();
+    const globalEventHub = { subscribeEvent: vi.fn(() => unsubscribe) };
+    const { runtime, records } = makeRuntime({ metadata: signed(), globalEventHub });
+
+    globalEventHub.subscribeEvent.mock.calls[0][0]({ payload: committed, directory: '/repo' });
+    await settle(() => !signs(records));
+    runtime.stop();
+
+    expect(signs(records)).toBeUndefined();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads no message after a committed revert without a sign, and keeps a sign for another reply written meanwhile', async () => {
+    const fetchMock = stubOpenCode({ records: [{ id: 'msg_u3', type: 'user', text: 'yes' }] });
+    const unsigned = makeRuntime();
+    await unsigned.runtime.processWirePayload(committed, '/repo');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(unsigned.updateMetadata).not.toHaveBeenCalled();
+
+    const newer = { ...sign, forMessageID: 'msg_a4' };
+    const { runtime, records, readMetadata } = makeRuntime({ metadata: signed() });
+    readMetadata.mockImplementation(async () => {
+      records.set('ses_1', { openchamber: { turnSigns: newer } });
+      return signed();
+    });
+    await runtime.processWirePayload(committed, '/repo');
+    expect(signs(records)).toEqual(newer);
   });
 });

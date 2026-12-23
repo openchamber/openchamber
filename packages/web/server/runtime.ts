@@ -1130,7 +1130,7 @@ const openCodeSessionClient = (directory?: string) => createOpenCodeClient({
   baseUrl: buildOpenCodeUrl('/', '').replace(/\/$/, ''), headers: getOpenCodeAuthHeaders(), directory, beforeRequest: assertSessionMoveWriteAllowed,
 });
 configureIntegrateSessions({ client: () => openCodeSessionClient(), listProjects: readProjectPaths(() => readSettingsFromDiskMigrated()) });
-const quietCompaction = createQuietCompaction({ client: () => openCodeSessionClient(), unreadSince: () => unreadBaseline.get(), onSettled: (sessionID) => messageQueueRuntime.release(sessionID) });
+const quietCompaction = createQuietCompaction({ client: () => openCodeSessionClient(), unreadSince: () => unreadBaseline.get(), onSettled: (sessionID) => { messageQueueRuntime.release(sessionID); void sessionWorkRuntime.renewWaitingSign(sessionID); } });
 
 const { guestInstructions, guestAgentContext, sessionLead, sessionKnowledgeRuntime, contextObligatoryRuntime, sessionWarmingRuntime, observeTeam } = createSessionContext({
   hide: (id) => hiddenSessions.add(id),
@@ -1206,7 +1206,7 @@ const sessionWorkRuntime = createSessionWorkRuntime({
   isSessionArchived: (sessionID) => openChamberSessionService.sessionArchive.isArchived(sessionID),
   isWorktreePinned: isWorktreeDirectoryPinned,
   chatRoots: [path.join(OPENCHAMBER_USER_CONFIG_ROOT, 'chats'), OPENCHAMBER_CHATS_DIR],
-  lineage: sessionLineage,
+  lineage: sessionLineage, globalEventHub: globalMessageStreamHub,
   activityProbe: createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders, timeoutMs: 2_000 }),
 });
 

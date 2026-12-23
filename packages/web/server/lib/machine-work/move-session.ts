@@ -5,6 +5,7 @@ import path from 'node:path';
 import { z } from 'zod';
 
 import { runGitCommand } from '../git/service.js';
+import { readWaitingSign } from '../session-work/state.js';
 import { IntakeError, MAX_CARRIED_FILE_BYTES, MAX_CARRIED_TOTAL_BYTES } from './intake.js';
 
 export const exportedSchema = z.object({
@@ -14,6 +15,7 @@ export const exportedSchema = z.object({
 export const exportAnswerSchema = z.object({ data: exportedSchema });
 const fileUriSourceSchema = z.object({ source: z.object({ type: z.literal('uri'), uri: z.string() }) });
 const ownMetadataSchema = z.object({ openchamber: z.record(z.string(), z.json()) }).catchall(z.json());
+const turnTimesSchema = z.object({ idle: z.number().optional().catch(undefined), busy: z.number().optional().catch(undefined) });
 
 const ID_CHARS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 let lastTimestamp = 0;
@@ -120,6 +122,9 @@ export const readCheckoutState = async (directory: string): Promise<z.infer<type
 export function rewriteExport(exported: z.infer<typeof exportedSchema>, moves: readonly [string, string][], movedId: string, movedFrom: Json) {
   const { metadata: storedMetadata = {}, ...rest } = exported.info;
   const { movedTo: _earlier, ...openchamber } = ownMetadataSchema.safeParse(storedMetadata).data?.openchamber ?? {};
+  const times = turnTimesSchema.safeParse(rest.time).data;
+  const sign = readWaitingSign(storedMetadata);
+  if (sign && sign.at < Math.max(times?.idle ?? 0, times?.busy ?? 0)) delete openchamber.turnSigns;
   const info = rewriteSessionPaths(z.json().parse({ ...rest, id: movedId, metadata: { ...storedMetadata, openchamber } }), moves);
   if (!isJsonObject(info)) throw new IntakeError('export_failed', 'The session could not be read whole', 500);
   const metadata = isJsonObject(info.metadata) ? info.metadata : {};

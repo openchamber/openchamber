@@ -138,6 +138,42 @@ describe('classifyOverviewSession', () => {
   });
 });
 
+describe('a reply that waits for the reader', () => {
+  const turnSigns = { forMessageID: 'msg_a', at: NOW, waits_reader: true };
+  const read = { idle: NOW - HOUR, viewed: NOW - HOUR };
+  const unread = { idle: NOW - HOUR, viewed: 0 };
+  const waits = (time = read, extra: Partial<Session> = {}) => session('a', time, { metadata: inWork({ turnSigns }), ...extra });
+
+  test('needs the user, read or unread, and is never among what looks done', () => {
+    for (const time of [read, unread]) {
+      const sections = buildOverviewSessionSections([facts(waits(time), { prs: [pr('merged', 'merged')] })], on);
+      expect(sections.waiting.map((row) => row.reason)).toEqual(['waitingOnYou']);
+      expect(sections.done).toEqual([]);
+    }
+  });
+
+  test('a failed turn and a blocked PR keep their own label, and running work comes first', () => {
+    expect(classifyOverviewSession(facts(waits(unread, { outcome: 'failed' })), on)).toMatchObject({ reason: 'error' });
+    expect(classifyOverviewSession(facts(waits(), { prs: [pr('open', 'blocked', 'dirty')] }), on)).toMatchObject({ reason: 'conflict' });
+    expect(classifyOverviewSession(facts(waits(), { activity: 'shell' }), on)).toMatchObject({ section: 'running' });
+  });
+
+  test('has no row outside In work, and counts for any recent session with In work off', () => {
+    const outside = session('a', read, { metadata: { openchamber: { turnSigns } } });
+    expect(classifyOverviewSession(facts(outside), on)).toBeNull();
+    expect(classifyOverviewSession(facts(outside), off)).toMatchObject({ section: 'waiting', reason: 'waitingOnYou' });
+  });
+
+  test('sorts after blocked PRs and before finished, unread', () => {
+    const sections = buildOverviewSessionSections([
+      facts(session('finished', unread, { metadata: inWork() })),
+      facts(waits()),
+      facts(session('blocked', read, { metadata: inWork() }), { prs: [pr('open', 'blocked', 'dirty')] }),
+    ], on);
+    expect(sections.waiting.map((row) => row.session.id)).toEqual(['blocked', 'a', 'finished']);
+  });
+});
+
 describe('buildOverviewSessionSections', () => {
   test('waiting rows sort by urgency, then newest first; left out lists vetoed done signals', () => {
     const sections = buildOverviewSessionSections([

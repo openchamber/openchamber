@@ -4,13 +4,14 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import type { SyncEvent } from '@/lib/opencode/events';
 import type { Session } from '@/lib/opencode/model';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { backgroundImageRevision, replaceImageJobs, resetBackgroundImages } from '@/sync/background-images';
 import { applyBackgroundShellEvents, resetBackgroundShells } from '@/sync/background-shells';
 import { replaceGlobalSessionStatusById, setSessionParentResolver } from '@/sync/global-session-status';
 import { applyPrWatches, resetPrWatchesForRuntimeSwitch } from '@/sync/pr-watch';
 import { setWorkflowRunningSessions } from '@/sync/workflow-activity';
 import { installHookTestDom } from '../test-utils/testDom';
 import { readSidebarClock, useSidebarLiveFacts } from './useSidebarLiveFacts';
-import type { SidebarLiveFacts } from './workFacts';
+import { buildSidebarWorkFacts, type SidebarLiveFacts } from './workFacts';
 
 // `time.idle` is stamped however much work the turn left running.
 const finished = (id: string, parentID?: string): Session => ({
@@ -28,6 +29,7 @@ const shellEnded: SyncEvent = { type: 'shell.ended', properties: { shellID: 'sh_
 const reset = () => {
   useGlobalSessionsStore.getState().resetForRuntimeSwitch();
   replaceGlobalSessionStatusById(new Map());
+  resetBackgroundImages();
   resetBackgroundShells();
   resetPrWatchesForRuntimeSwitch();
   setWorkflowRunningSessions([]);
@@ -73,6 +75,27 @@ test('a session idling on a background command is running until it ends, then un
   await act(async () => applyBackgroundShellEvents('/repo', [shellEnded]));
   expect(facts.unreadIds.has('waiting')).toBe(true);
   expect(facts.activeIds.has('waiting')).toBe(false);
+});
+
+test('a session leaves the waits-for-you section only while its video is running', async () => {
+  const session = {
+    ...finished('waiting'),
+    metadata: { openchamber: { turnSigns: { forMessageID: 'msg_a', at: 2, waits_reader: true } } },
+  };
+  const sectionFacts = () => buildSidebarWorkFacts(
+    { kind: 'session', key: 'session:waiting', projectId: 'p', rootSessionId: session.id },
+    {
+      sessionById: new Map([[session.id, session]]), childrenMap: new Map(), runKeyBySessionId: new Map(),
+      live: facts, planSessionIds: new Set(), folderByMember: new Map(), doneHintEnabled: true,
+    },
+  );
+  expect(sectionFacts()).toMatchObject({ waitingOnYou: true, running: false });
+  await act(async () => replaceImageJobs([{
+    kind: 'video', id: 'video_1', sessionID: session.id, path: 'clip.mp4', startedAt: Date.now(),
+  }], backgroundImageRevision()));
+  expect(sectionFacts()).toMatchObject({ waitingOnYou: false, running: true });
+  await act(async () => replaceImageJobs([], backgroundImageRevision()));
+  expect(sectionFacts()).toMatchObject({ waitingOnYou: true, running: false });
 });
 
 test('a session idling on a background subagent is running until it ends, then unread', async () => {

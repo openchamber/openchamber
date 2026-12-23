@@ -276,6 +276,14 @@ describe('settings helpers', () => {
     const emptyLists = { states: [], work: [], pins: [], kinds: [], links: [], projectIds: [], folders: [] };
     expect(clean.sidebarSections[0].filter).toEqual({ ...emptyLists, exclude: emptyLists });
   });
+  it('keeps the sidebar section state for a reply that waits for the reader, included and excluded', () => {
+    const helpers = createTestHelpers();
+    const filter = { states: ['waiting-on-you'], exclude: { states: ['waiting-on-you'] } };
+    const saved = helpers.mergePersistedSettings({}, helpers.sanitizeSettingsUpdate({ sidebarSections: [{ kind: 'custom', id: 'w', name: 'W', filter }] }));
+    const reloaded = helpers.formatSettingsResponse(JSON.parse(JSON.stringify(saved)));
+    expect(reloaded.sidebarSections[0].filter).toEqual(filter);
+  });
+
   it('round-trips telemetry opt-in with the hidden list and preserves it across unrelated writes', () => {
     const helpers = createTestHelpers();
     const legacy = helpers.sanitizeSettingsUpdate({ workStatusHiddenSections: [] });

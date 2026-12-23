@@ -10,6 +10,7 @@ import type { MonoFontOption } from '@/lib/fontOptions';
 import type { TerminalTheme } from '@/lib/terminalTheme';
 import { toGhosttyTheme } from '@/lib/terminalTheme';
 import { openExternalUrl } from '@/lib/url';
+import { messageBoxKeepsFocus } from '@/components/layout/zoneInteractiveContext';
 import { useI18n } from '@/lib/i18n';
 import type { TerminalChunk } from '@/stores/useTerminalStore';
 
@@ -311,7 +312,9 @@ const TerminalViewport = React.forwardRef<TerminalController, Props>(({
 
   React.useEffect(() => {
     if (!autoFocus || !isVisible) return;
-    const frame = requestAnimationFrame(() => surfaceRef.current?.focus());
+    const frame = requestAnimationFrame(() => {
+      if (!messageBoxKeepsFocus()) surfaceRef.current?.focus();
+    });
     return () => cancelAnimationFrame(frame);
   }, [autoFocus, isVisible, ready, sessionKey]);
 

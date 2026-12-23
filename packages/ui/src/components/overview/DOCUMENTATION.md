@@ -20,6 +20,8 @@ left to build are in `ADR.md` beside this file.
   component file may export only components).
 - `OverviewAnswer.tsx` draws the Answer button and the area that answers a
   question form under its row.
+- `overviewReasons.ts` names why a row is listed and picks the guessed waits
+  that Mark done covers.
 - `useWorktreeChangeRequests.ts` reads each worktree branch's change request.
 - `overviewActions.ts` runs Done and Clean up.
 - `OverviewView.tsx` draws the page.
@@ -123,6 +125,16 @@ sidebar's one repository-thread path (`getLinkedSidebarChanges`,
   GitHub reports it cannot merge.
 - An unread session waits on the user even when it looks done: it reaches
   Looks done once it is read.
+- A followed session whose last reply seems to wait for the user
+  (`isWaitingOnYou`) stays in Needs you, read or not. A failed turn or a blocked
+  PR keeps its own label. Its row shows the recap and Open, and offers Mark done
+  while In work is on and the session is in work; with In work off nothing
+  dismisses a wrong guess but the next message. On the phone Mark done takes the
+  place of Open, since both leave the label no room and a tap on the row opens
+  the session. While the session holds the open answer area its row stays the
+  question's, and neither Mark done nor Mark all done covers it until the area
+  is closed. Marked done while another row's area is open, it stays in place as
+  drawn with its actions invisible, like any row that left the list.
 - Done signals rank: a merged PR (branch or linked) while no PR of the session
   is open or of unknown state, then every linked issue closed (none open or
   unknown: "issue closed" when any was completed, "issue dropped" when every
@@ -178,8 +190,10 @@ sidebar's one repository-thread path (`getLinkedSidebarChanges`,
 - Marking sessions done isolates failures per session so the remaining sessions
   still proceed; failed sessions are returned to the caller.
 - Bulk actions: Mark all done covers Looks done, including rows that rest on
-  Jev alone, since Done comes back with the next message. Clean up all covers
-  only worktrees where nothing is lost. Each confirmation lists what it touches
+  Jev alone, since Done comes back with the next message, and the sessions in
+  work that only seem to wait for the user. The button sits in Looks
+  done, and in Needs you while Looks done is empty. Clean up all covers only
+  worktrees where nothing is lost. Each confirmation lists what it touches
   and, folded, what it leaves out and why.
 - Bulk Clean up marks every selected row pending before the removal loop starts,
   including rows waiting for their turn, so a second click cannot race the loop.

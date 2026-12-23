@@ -11,6 +11,8 @@ Action factories receive the same store's `set`, `get`, and API. Calls between
 groups go through `get()` so they use the current state and actions.
 `contextTabs.ts` normalizes tab identities and targets. `contextPanelState.ts`
 owns directory-panel transformations and saved-panel sanitization.
+`sharedPanels.ts` owns the panels that are open in every chat while folders do
+not remember their own, and the way back to the remembered ones.
 Neighbouring stores still own terminal state and the files view's open paths.
 
 ## Invariants
@@ -44,6 +46,31 @@ Neighbouring stores still own terminal state and the files view's open paths.
 Each group needs current values from other groups, and callers subscribe to
 the existing combined state. Separate Zustand stores would change subscription
 and persistence behavior, so these modules only compose the original store.
+
+### Why sharing panels keeps a copy of every folder's panels
+
+While panels are shared, each folder's entry in `contextPanelByDirectory` is
+rewritten as it comes on screen, and entries past the limit of 20 are evicted.
+`sharedContextPanels.remembered` therefore holds the entries as they were when
+the setting was turned off, with the placement they were shown under. Turning
+it back on reopens those panels over the current tabs, bringing back the exact
+tab (a preview file as a pinned one, beside the newer preview); a folder first visited
+in between keeps what it shows. A list of open modes per folder was rejected,
+because it could not bring back the tabs of an evicted folder. Restored
+entries are touched, so they are not the first to be evicted afterwards.
+
+`sharedContextPanels.open` keeps the last opened panel at the end, one per
+zone; a panel moved by hand counts as opened, since it is the one on screen in
+its new zone. `showSharedContextPanels` changes one zone per store update,
+because the fit watcher makes room for one opening side at a time and would
+otherwise close both.
+
+`sharedPanelsFollowedChat` tells a panel the move to a chat brought from one
+the user opened. A panel normally takes the cursor when it opens, and the
+terminal again once its shell connects. After a move, `messageBoxKeepsFocus`
+makes both leave a cursor that is in the message box there. Checking the
+cursor alone was rejected: opening the terminal by shortcut from the message
+box must still move the cursor into it.
 
 ### Why the zone return stack is transient and opt-in on close
 

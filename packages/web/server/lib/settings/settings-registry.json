@@ -1178,6 +1178,10 @@
       "scope": "device",
       "local": true
     },
+    "sharedContextPanels": {
+      "scope": "device",
+      "local": true
+    },
     "contextEditorTreeVisible": {
       "scope": "device",
       "local": true

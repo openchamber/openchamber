@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { parseMetadata } from '@/lib/metadataParse';
 import type { Session } from '@/lib/opencode/model';
 import type { GlobalSessionStructure } from '@/stores/globalSessionStructure';
-import { isDoneSuggested, isReviewSuggested } from '@/lib/sessionWorkMetadata';
+import { isDoneSuggested, isReviewSuggested, isWaitingOnYou } from '@/lib/sessionWorkMetadata';
 
 const ROW_ONLY_FIELDS: ReadonlySet<string> = new Set(['tokens', 'cost', 'outcome', 'model', 'agent']);
 
@@ -17,7 +17,7 @@ const structuralMetadata = (metadata: Session['metadata']): Session['metadata'] 
       next[field] = value;
       continue;
     }
-    const { turn: _turn, ...rest } = openchamber;
+    const { turn: _turn, turnSigns: _turnSigns, ...rest } = openchamber;
     if (Object.keys(rest).length > 0) next.openchamber = rest;
   }
   return Object.keys(next).length > 0 ? next : undefined;
@@ -38,6 +38,7 @@ const buildKey = (session: Session, withActivityTime: boolean): string => {
   }
   projected.doneSuggested = isDoneSuggested(session);
   projected.reviewSuggested = isReviewSuggested(session);
+  projected.waitingOnYou = isWaitingOnYou(session);
   return JSON.stringify(projected);
 };
 

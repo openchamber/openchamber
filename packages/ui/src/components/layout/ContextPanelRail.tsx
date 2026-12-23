@@ -86,6 +86,7 @@ import { PROVIDER_FALLBACK_ICON, providerIconSrc, providerSpriteName } from '@/c
 import { useRepositoryHostProvider } from '@/components/references/referenceSources';
 import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUIStore';
 import { useGuestSurfaces } from '@/hooks/useGuestSurfaces';
+import { useSharedContextPanels } from '@/hooks/useSharedContextPanels';
 import { useGuestBadgeStore } from '@/lib/guests/badge-store';
 import { useGuestListeningStore } from '@/lib/guests/microphone';
 import { isPluginContextPanelMode, pluginIdFromMode } from '@/lib/surfaces/modes';
@@ -380,6 +381,7 @@ export const ContextPanelRail: React.FC = () => {
       return surface.id === 'pr' ? { ...surface, ...trackerRailIcon(repositoryProvider === 'none' ? null : trackerDescriptor) } : surface;
     });
   }, [contextRailHiddenSurfaces, contextRailOrder, guestSurfaces, lead, receivedPagesShown, repositoryProvider, screenWidth, sourceControlConnected, subagentsShown, tabs, trackerDescriptor, workflowsShown]);
+  useSharedContextPanels(directoryKey, surfaces);
   const showsGitBadge = !workStatusPanelVisible && surfaces.some((surface) => surface.id === 'git');
   const repositories = useProjectRepositories(gitRoot, { visible: showsGitBadge, background: true });
   const changedFilesCount = showsGitBadge ? countChangedFiles(repositories) : 0;
@@ -404,7 +406,7 @@ export const ContextPanelRail: React.FC = () => {
     if (!directoryKey || !defaultInstanceAuthChecked || sourceControlConnected || hasTrackerItems || !shownModes.has('pr')) {
       return;
     }
-    closeContextZone(directoryKey, zoneOfMode(contextSurfaceZones, 'pr'));
+    closeContextZone(directoryKey, zoneOfMode(contextSurfaceZones, 'pr'), { onlyHere: true });
   }, [closeContextZone, contextSurfaceZones, directoryKey, defaultInstanceAuthChecked, hasTrackerItems, shownModes, sourceControlConnected]);
 
   const [isSurfacesDialogOpen, setIsSurfacesDialogOpen] = React.useState(false);

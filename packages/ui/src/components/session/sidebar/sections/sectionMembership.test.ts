@@ -10,7 +10,7 @@ const ref = (id: string, projectId = 'p1'): SidebarWorkRef => ({ kind: 'session'
 
 const facts = (overrides: Partial<SidebarWorkFacts> = {}): SidebarWorkFacts => ({
   kind: 'session', inWorktree: false, projectId: 'p1', folderId: null, pins: [], inWork: false, done: false, running: false, needsAnswer: false,
-  unread: false, failed: false, looksDone: false, hasPr: false, hasIssue: false, hasTrackerItem: false, hasPlan: false, planKnown: true, hasGoal: false, lastActivityAt: 0, texts: [], lead: false, scheduled: false, ...overrides,
+  unread: false, failed: false, looksDone: false, waitingOnYou: false, hasPr: false, hasIssue: false, hasTrackerItem: false, hasPlan: false, planKnown: true, hasGoal: false, lastActivityAt: 0, texts: [], lead: false, scheduled: false, ...overrides,
 });
 
 const section = (id: string, overrides: Partial<CustomSidebarSection> = {}): CustomSidebarSection => ({

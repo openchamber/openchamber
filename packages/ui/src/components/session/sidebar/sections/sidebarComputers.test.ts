@@ -11,7 +11,7 @@ const here = (path: string) => createProjectIdFromPath(`/nodes/${ID}${path}`);
 const ref = (id: string, projectId: string): SidebarWorkRef => ({ kind: 'session', key: `session:${id}`, projectId, rootSessionId: id });
 const factsOf = (work: SidebarWorkRef): SidebarWorkFacts => ({
   kind: 'session', inWorktree: false, projectId: work.projectId, folderId: null, pins: [], inWork: false, done: false, running: true, needsAnswer: false,
-  unread: false, failed: false, looksDone: false, hasPr: false, hasIssue: false, hasTrackerItem: false, hasPlan: false, planKnown: false, hasGoal: false, lastActivityAt: 0, texts: [], lead: false, scheduled: false,
+  unread: false, failed: false, looksDone: false, waitingOnYou: false, hasPr: false, hasIssue: false, hasTrackerItem: false, hasPlan: false, planKnown: false, hasGoal: false, lastActivityAt: 0, texts: [], lead: false, scheduled: false,
 });
 const ownSection = (id: string, projectIds: string[]) => ({
   kind: 'custom', id, name: id, grouping: 'project', filter: { ...EMPTY_SIDEBAR_SECTION_FILTER, projectIds }, claims: true, hideWhenEmpty: false,

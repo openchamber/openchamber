@@ -40,7 +40,7 @@ import { observeTerminalSessions } from '@/lib/terminalSessionObserver';
 import { ContextPanelHeaderToolbar } from '@/components/layout/contextPanelHeaderSlot';
 import { useInContextPanelHeader } from '@/components/layout/contextPanelHeaderSlotContext';
 import { useZoneSurfaceDragOut } from '@/components/layout/zoneSurfaceDragContext';
-import { useZoneInteractive } from '@/components/layout/zoneInteractiveContext';
+import { useZoneInteractive, messageBoxKeepsFocus } from '@/components/layout/zoneInteractiveContext';
 import { ZoneMoveMenuItems } from '@/components/layout/ZoneMoveMenuItems';
 import { registerCloseTabTarget } from '@/lib/closeTabTarget';
 import { useTerminalSelectionForChat } from '@/hooks/useTerminalSelectionForChat';
@@ -230,7 +230,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({ visible, directory, 
         if (useTouchTerminalInput) {
             return;
         }
-        if (typeof document !== 'undefined' && !document.hasFocus()) {
+        if (typeof document !== 'undefined' && (!document.hasFocus() || messageBoxKeepsFocus())) {
             return;
         }
         terminalControllerRef.current?.focus();
