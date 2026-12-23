@@ -41,7 +41,7 @@ class BaselineTests(unittest.TestCase):
         for name in ("README.md", "visual_backlog.py", "test_visual_backlog.py", "test_baseline.py"):
             self.assertEqual(affected(files, report, [folder + name]), set(), name)
             self.assertEqual(affected(files, report, [folder + name, "button.tsx"]), {"button"}, name)
-        for name in ("baseline.py", "engine.py", "run.py", "install.sh", "test_bundle.rs"):
+        for name in ("baseline.py", "engine.py", "run.py", "pool.py", "install.sh", "test_bundle.rs"):
             self.assertEqual(affected(files, report, [folder + name]), files, name)
         self.assertEqual(affected(files, report, ["packages/nsh/scripts/nsh-patches.sh"]), files)
 

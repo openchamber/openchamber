@@ -71,7 +71,7 @@ run_files() {
   # git clean removes generated unit layouts but leaves the ignored digest.
   rm -f packages/nsh/.nsh/react-layouts.digest || return 1
   NSH_TEST_TIP="$tip" NSH_TEST_NATIVE=1 NSH_TEST_CHANGES="$logs/changes.json" \
-    NSH_TEST_BUNDLER="$loop/tools/test_bundle" NSH_TEST_BASELINES="$loop/test-results" NSH_TEST_REPORTS="$logs/$when" \
+    NSH_TEST_BUNDLER="$loop/tools/test_bundle" NSH_TEST_BASELINES="$loop/test-results" NSH_TEST_REPORTS="$logs/$when" NSH_TEST_POOL="$loop/test-pool" \
     python3 -B tools/nsh-lab/loop/tests/run.py "$@" > "$logs/$when.log" 2>&1 || rc=$?
   tail -12 "$logs/$when.log"
   ((rc <= 1)) && grep -Eq '^[0-9]+ files in [0-9.]+s:' "$logs/$when.log"

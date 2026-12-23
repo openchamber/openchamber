@@ -131,11 +131,11 @@ class Place:
         return {**build.environment(MOUNT, make=False), "LOOP_REPO": str(REPO), "LOOP_WORK": str(self.folder), "OPENCODE_BINARY": str(TOOLS / "opencode"),
                 "SHOTS_BUNDLED_OPENCODE": str(REPO / "packages/web/build/opencode-server")}
 
-    def run(self, command, cwd=REPO, **how):
+    def run(self, command, cwd=REPO, limits=(), longest="90min", **how):
         """One command in the checkout, under the limit all agent builds share."""
         task = f"{self.unit}_command"
         scope = ["systemd-run", "--user", "--wait", "--pipe", "--expand-environment=no", "--quiet", "--collect", f"--unit={task}", f"--slice={slice_for(self.unit)}",
-                 "-p", "TimeoutStopSec=4", "-p", "RuntimeMaxSec=90min"]
+                 "-p", "TimeoutStopSec=4", "-p", f"RuntimeMaxSec={longest}", *limits]
         return subprocess.run([*scope, *self.inside("bash", "-c", f"cd {cwd} && {command}")], env=user_env(), stdin=subprocess.DEVNULL, **how).returncode
 
     def quiet(self, name, command, cwd=REPO):
@@ -403,7 +403,16 @@ def runner(place, args, tip, native):
             args[args.index("--changes") + 1] = str(selection)
         else:
             args += ["--changes", str(selection)]
-    return place.run(shlex.join([*env, "python3", "-B", "tools/nsh-lab/loop/tests/run.py", *args]))
+    started = time.time()
+    # Without OOMPolicy systemd stops the whole run when the kernel kills one test, and the report just ends.
+    code = place.run(shlex.join([*env, "python3", "-B", "tools/nsh-lab/loop/tests/run.py", *args]), limits=("-p", "OOMPolicy=continue"),
+                     # A record that stops halfway starts over, and until it is done nobody has a baseline.
+                     longest="6h" if "--record" in args else "90min")
+    cut = [path for path in (ROOT / "test-reports" / place.name).glob("*/results.partial.jsonl") if path.stat().st_mtime >= started]
+    if code and cut:
+        print(f"INFRASTRUCTURE FAILURE: the test run was stopped before it finished. This says nothing about your edit. Run it again.\n"
+              f"Files finished until then: {cut[-1]}", flush=True)
+    return code
 
 
 def test(place, files):

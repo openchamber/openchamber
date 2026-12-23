@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import tempfile
 
 ROOT = Path.cwd()
@@ -96,6 +97,17 @@ async def spawn(*args, **kwargs):
                                                 limit=16 << 20, **kwargs)
 
 
+class Lost(Exception):
+    """A process of the test went away for a reason outside the test."""
+
+
+def check_killed(child, name):
+    if child.returncode == -signal.SIGKILL:
+        raise Lost(f"the {name} was killed (SIGKILL), most likely because the worker ran out of memory")
+    if child.returncode == -signal.SIGTERM:
+        raise Lost(f"the {name} was told to stop (SIGTERM) by systemd or a person")
+
+
 async def stop(child):
     if child.returncode is None:
         child.kill()
@@ -116,6 +128,7 @@ async def build(event, file, work, dependencies):
                         env={**os.environ, "RAYON_NUM_THREADS": "2", "TOKIO_WORKER_THREADS": "2"})
     try:
         output, error = await child.communicate(json.dumps(command).encode() + b"\n")
+        check_killed(child, "bundler")
     finally:
         await stop(child)
     if child.returncode or not output:
@@ -142,8 +155,15 @@ async def execute(file, work, results, dependencies, logs):
             kind = event["nsh_test"]
             if kind == "build":
                 reply = await build(event, file, work, dependencies)
-                host.stdin.write(json.dumps(reply).encode() + b"\n")
-                await host.stdin.drain()
+                try:
+                    host.stdin.write(json.dumps(reply).encode() + b"\n")
+                    await host.stdin.drain()
+                except ConnectionError:
+                    await host.wait()
+                    check_killed(host, "test host")
+                    if host.returncode < 0:
+                        raise RuntimeError(f"native runner exited {host.returncode}") from None
+                    raise Lost("the test host gave up waiting for its bundle, most likely because the worker was overloaded") from None
             elif kind == "result":
                 result = event["result"]
                 if result["failure"] and logs:
@@ -154,7 +174,9 @@ async def execute(file, work, results, dependencies, logs):
                 raise RuntimeError(event["message"])
             elif kind == "log":
                 logs.append(event["message"])
-        if await host.wait():
+        await host.wait()
+        check_killed(host, "test host")
+        if host.returncode:
             raise RuntimeError(f"native runner exited {host.returncode}")
         if not results:
             raise RuntimeError("no tests registered")
@@ -169,8 +191,9 @@ async def run(file, timeout):
             async with asyncio.timeout(timeout):
                 await execute(file, Path(scratch), results, dependencies, logs)
         except Exception as error:
-            message = f"file exceeded {timeout}s" if isinstance(error, TimeoutError) else str(error) or repr(error)
+            lost = isinstance(error, Lost)
+            message = f"INFRASTRUCTURE: {error}" if lost else f"file exceeded {timeout}s" if isinstance(error, TimeoutError) else str(error) or repr(error)
             if logs:
                 message += "\n" + "\n".join(logs)
-            results.append(dict(name="[file]", status="Failed", failure={"message": message}, logs=logs))
+            results.append(dict(name="[file]", status="Failed", failure={"message": message}, logs=logs, **({"lost": True} if lost else {})))
     return results, sorted(str(path.relative_to(ROOT)) for path in dependencies if path.is_relative_to(ROOT))

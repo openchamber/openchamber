@@ -46,7 +46,7 @@ def affected(files, baseline, changes):
     execution_inputs = {
         "bun.lock", "package.json", "packages/nsh/scripts/nsh-patches.sh",
         "tools/nsh-lab/loop/tests/baseline.py", "tools/nsh-lab/loop/tests/engine.py",
-        "tools/nsh-lab/loop/tests/run.py", "tools/nsh-lab/loop/tests/install.sh",
+        "tools/nsh-lab/loop/tests/run.py", "tools/nsh-lab/loop/tests/pool.py", "tools/nsh-lab/loop/tests/install.sh",
         "tools/nsh-lab/loop/tests/test_bundle.rs",
     }
     if any(p.startswith(global_inputs) or p.endswith(("/package.json", "/nsh-rust.lock", "/nsh.json", "/scripts/nsh"))
@@ -61,8 +61,15 @@ def incomplete(row):
     return not row["results"] or any(item["name"] == "[file]" for item in row["results"])
 
 
+def lost(row):
+    """The worker killed this file's process, so nothing is known about its tests."""
+    return any(item.get("lost") for item in row["results"])
+
+
 def publish(folder, revision, report):
-    if not report or any(incomplete(row) for row in report.values()):
+    # Tests that finished before the kill would pass for a complete list.
+    report = {file: {**row, "results": [item for item in row["results"] if item.get("lost")]} if lost(row) else row for file, row in report.items()}
+    if not report or any(incomplete(row) and not lost(row) for row in report.values()):
         raise ValueError("Incomplete run: no baseline published. See the report directory for failed files.")
     save(target(folder, revision), report)
 

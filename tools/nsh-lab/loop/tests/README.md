@@ -1,6 +1,10 @@
 # NSH headless tests on BB
 
-From a landing copy, run `loop test` for affected tests, `loop test tests/ui/button.test.tsx` for one file or `loop test --all` for a full run. Paths may also start with `packages/nsh/`. The test process exits unsuccessfully for new failures. A `KNOWN` line includes the failure from the sealed commit; a change to the test name, message or stack counts as a new failure. With no baseline all failures count.
+From a landing copy, run `loop test` for affected tests, `loop test tests/ui/button.test.tsx` for one file or `loop test --all` for a full run. Paths may also start with `packages/nsh/`. The test process exits unsuccessfully for new failures. A `KNOWN` line includes the failure from the sealed commit; a change to the test name, message or stack counts as a new failure. While the tip has no baseline yet, `loop test` asks for file names and prints how far its record is; all failures count then.
+
+All copies share a pool of 16 test files, because a file takes about 1.35 GiB while it is bundled and builds have 28 GiB together. A run alone uses 10 (`--jobs`, up to 16); several runs get equal parts, except that 8 are kept for the record of a new tip. The landing gate counts too. While nothing of your run runs, it prints `Queued for ...` with its number in the line every 30 s and starts by itself. Checkouts from before the pool don't count in it.
+
+`LOST` marks a file whose process was killed or starved by the worker, and the run ends with `INFRASTRUCTURE FAILURE`, the files to run again and exit code 3. It says nothing about your edit. A record runs its lost files once more and is then published; a file lost twice is stored in it as not run. Until a later record finishes that file, its failures print `UNKNOWN` instead of `NEW` or `KNOWN` and the run exits unsuccessfully.
 
 The printed `Report:` directory on BB contains `results.json.gz` with dependencies, timings and logs for failed tests. During an incomplete run, `results.partial.jsonl` contains one line per completed file. These live outside the overlay in `nsh-loop/test-reports/COPY/RUN/`, so a tip change or `loop close` leaves them intact.
 
@@ -35,4 +39,4 @@ Reinstall after changing `test_bundle.rs`. This builds a helper against NSH's ex
 
 Only the seal should run `python3 -B tools/nsh-lab/loop/tests/run.py --record SHA --changes PATH`. It carries forward unaffected files from the previous tip, drops removed files and atomically publishes the complete report under `nsh-loop/test-results/SHA.json.gz`. Omit `--changes` for a full recomputation. Use `NSH_TEST_BASELINES` for isolated experiments. A failed assertion in a seal is available for comparison; a host failure always stays red.
 
-Run `python3 -B tools/nsh-lab/loop/tests/test_baseline.py` to check selection and comparisons locally.
+Run `python3 -B tools/nsh-lab/loop/tests/test_baseline.py` to check selection and comparisons locally, and `test_pool.py` for the pool and lost processes.

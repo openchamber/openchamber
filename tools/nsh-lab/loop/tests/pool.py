@@ -1,0 +1,103 @@
+"""One pool of test processes for every copy on the worker.
+
+A test file takes about 1.35 GiB while it is bundled, and all builds share 28 GiB. Each run keeps a locked ticket
+that says how many files it runs now. The lock goes with the process, so a run that dies gives its share back."""
+
+import contextlib
+import fcntl
+import json
+import os
+from pathlib import Path
+import time
+
+SIZE = 16
+# Everybody waits for a baseline, and until it exists their runs are the longest.
+RECORDER = 8
+
+
+def shares(wants, size=SIZE, reserved=None):
+    """How many files each run may have at once: equal parts, and what one doesn't need goes to the others."""
+    given = [min(want, first) for want, first in zip(wants, reserved or [0] * len(wants))]
+    size -= sum(given)
+    while size and any(have < want for have, want in zip(given, wants)):
+        for index, want in enumerate(wants):
+            if size and given[index] < want:
+                given[index] += 1
+                size -= 1
+    return given
+
+
+class Pool:
+    def __init__(self, folder, copy, want, size=SIZE):
+        self.folder, self.size = Path(folder), size
+        self.state = {"copy": copy, "want": want, "held": 0}
+        self.idle_since, self.told = time.monotonic(), None
+
+    def __enter__(self):
+        self.folder.mkdir(parents=True, exist_ok=True)
+        with self.locked():
+            self.path = self.folder / f"{time.time_ns():020d}-{os.getpid()}.json"
+            self.ticket = self.path.open("w+")
+            fcntl.flock(self.ticket, fcntl.LOCK_EX)
+            self.write()
+        return self
+
+    def __exit__(self, *_):
+        self.path.unlink(missing_ok=True)
+        self.ticket.close()
+
+    @contextlib.contextmanager
+    def locked(self):
+        with (self.folder / "lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield
+
+    def write(self):
+        self.ticket.seek(0)
+        self.ticket.truncate()
+        json.dump(self.state, self.ticket)
+        self.ticket.flush()
+
+    def runs(self):
+        """Every live run, the oldest first."""
+        found = []
+        for path in sorted(self.folder.glob("*.json")):
+            if path == self.path:
+                found.append(self.state)
+                continue
+            with contextlib.suppress(FileNotFoundError), path.open() as other:
+                try:
+                    fcntl.flock(other, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    found.append(json.load(other))
+                else:
+                    path.unlink(missing_ok=True)
+        return found
+
+    def take(self):
+        """None when this run may start one more file, otherwise why it waits."""
+        with self.locked():
+            runs = self.runs()
+            mine = next(index for index, run in enumerate(runs) if run is self.state)
+            free = self.size - sum(run["held"] for run in runs)
+            reserved = [min(RECORDER, self.size // 2) if run["copy"].startswith("record_") else 0 for run in runs]
+            short = [max(0, min(first, run["want"]) - run["held"]) for run, first in zip(runs, reserved)]
+            waiting = [index for index, run in enumerate(runs) if not run["held"] and run["want"] and not reserved[index]]
+            others = free - sum(short) + short[mine]
+            # The recorder takes its part first. A run that has nothing yet goes before one that wants more.
+            allowed = free > 0 if short[mine] else waiting.index(mine) < others if mine in waiting else (
+                others > len(waiting) and self.state["held"] < shares([run["want"] for run in runs], self.size, reserved)[mine])
+            if allowed:
+                self.state["held"] += 1
+                self.write()
+                return None
+            busy = ", ".join(f"{run['copy']} ({run['held']})" for run in runs if run["held"] and run is not self.state)
+            return dict(position=waiting.index(mine) + 1 if mine in waiting else 0, waiting=len(waiting), busy=busy)
+
+    def give(self, want):
+        with self.locked():
+            self.state["held"] -= 1
+            self.state["want"] = want
+            if not self.state["held"]:
+                self.idle_since, self.told = time.monotonic(), None
+            self.write()
