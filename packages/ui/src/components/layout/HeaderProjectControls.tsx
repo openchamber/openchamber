@@ -86,7 +86,7 @@ const HeaderProjectActionComponent: React.FC<{ buttonClassName: string }> = ({ b
             </div>
           </TooltipContent>
         </Tooltip>
-        <ContextMenuContent className="w-60 max-h-[70vh] overflow-y-auto">
+        <ContextMenuContent className="w-60 max-h-[min(70vh,var(--available-height))] overflow-y-auto">
           <ContextMenuItem className="flex items-center gap-2" onClick={runner.openSettings}>
             <Icon name="add" className="h-4 w-4" />
             <span className="typography-ui-label text-foreground">{t('projectActions.actions.addNewAction')}</span>

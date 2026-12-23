@@ -143,7 +143,7 @@ export const SyncActions: React.FC<SyncActionsProps> = ({
             </button>
           </DropdownMenuTrigger>
         </ButtonTooltip>
-        <DropdownMenuContent align="end" className="w-[min(360px,calc(100vw-2rem))] max-h-[320px] overflow-y-auto">
+        <DropdownMenuContent align="end" className="w-[min(360px,calc(100vw-2rem))] max-h-[min(320px,var(--available-height))] overflow-y-auto">
           <DropdownMenuItem disabled={isPushDisabled} onSelect={onPublish}>
             <Icon name="arrow-up" className="size-4 text-muted-foreground" />
             {hasTracking ? t('gitView.sync.push') : publishLabel}

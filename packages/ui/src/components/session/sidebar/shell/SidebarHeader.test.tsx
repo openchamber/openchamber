@@ -21,6 +21,7 @@ for (const [key, value] of Object.entries({
   InputEvent: browser.InputEvent,
   KeyboardEvent: browser.KeyboardEvent,
   ResizeObserver: browser.ResizeObserver,
+  MutationObserver: browser.MutationObserver,
   getComputedStyle: browser.getComputedStyle.bind(browser),
   requestAnimationFrame: browser.requestAnimationFrame.bind(browser),
   cancelAnimationFrame: browser.cancelAnimationFrame.bind(browser),

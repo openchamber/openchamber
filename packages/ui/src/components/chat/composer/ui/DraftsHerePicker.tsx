@@ -98,7 +98,7 @@ const DraftsHerePickerView: React.FC = () => {
                 </TooltipTrigger>
                 <TooltipContent side="top" sideOffset={8}>{t('chat.draftTarget.drafts.heading')}</TooltipContent>
             </Tooltip>
-            <DropdownMenuContent align="end" constrainToMain className="max-h-80 w-80 max-w-[calc(100vw-2rem)] overflow-y-auto">
+            <DropdownMenuContent align="end" constrainToMain className="max-h-[min(20rem,var(--available-height))] w-80 max-w-[calc(100vw-2rem)] overflow-y-auto">
                 <DropdownMenuLabel>{t('chat.draftTarget.drafts.heading')}</DropdownMenuLabel>
                 {drafts.map((draft) => <DraftMenuItem key={draft.id} draft={draft} />)}
             </DropdownMenuContent>

@@ -191,6 +191,7 @@ describe('TerminalViewport integration', () => {
       KeyboardEvent: windowInstance.KeyboardEvent,
       DOMRect: windowInstance.DOMRect,
       getComputedStyle: windowInstance.getComputedStyle.bind(windowInstance),
+      MutationObserver: windowInstance.MutationObserver,
       requestAnimationFrame: (callback: FrameRequestCallback) => {
         callback(0);
         return 1;

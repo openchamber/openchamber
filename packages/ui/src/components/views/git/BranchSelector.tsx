@@ -250,7 +250,7 @@ export const BranchSelector: React.FC<BranchSelectorProps> = ({
         </TooltipContent>
       </Tooltip>
 
-      <DropdownMenuContent align="start" className="w-72 p-0 max-h-[60vh] flex flex-col">
+      <DropdownMenuContent align="start" className="w-72 p-0 max-h-[min(60vh,var(--available-height))] flex flex-col">
         {/* external: https://github.com/dip/cmdk#command-commandmenu Disable cmdk filtering to preserve rankByQuery's ordering. */}
         {isOpen || menuMounted ? (
         <Command className="h-full min-h-0" shouldFilter={false}>

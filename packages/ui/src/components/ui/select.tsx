@@ -9,6 +9,7 @@ import { GlassRedrawGuard } from "./glass-redraw-guard"
 import { dropdownTriggerVariants } from "@/components/ui/dropdown-trigger"
 import { ScrollableOverlay } from "@/components/ui/ScrollableOverlay";
 import { Icon } from "@/components/icon/Icon";
+import { useSafeAreaCollisionPadding } from "@/hooks/useSafeAreaCollisionPadding";
 import { shortcutRegistry } from "@/lib/shortcuts";
 import { handleDropdownNavigationKey } from "./dropdown-navigation";
 
@@ -213,35 +214,7 @@ function SelectContent({
   const portalContext = React.useContext(SelectPortalContext);
   const alignItemWithTrigger = position === "item-aligned";
   const portalContainer = portalContext?.portalContainer ?? null;
-  const [collisionPadding, setCollisionPadding] = React.useState({ top: 8, right: 8, bottom: 8, left: 8 });
-
-  React.useLayoutEffect(() => {
-    if (!portalContext?.isOpen) return;
-    let frame = 0;
-    const measure = () => {
-      const styles = getComputedStyle(document.documentElement);
-      const inset = (side: string) => Math.max(0, Number.parseFloat(styles.getPropertyValue(`--oc-safe-area-${side}`)) || 0) + 8;
-      const next = { top: inset('top'), right: inset('right'), bottom: inset('bottom'), left: inset('left') };
-      setCollisionPadding((previous) => previous.top === next.top && previous.right === next.right
-        && previous.bottom === next.bottom && previous.left === next.left ? previous : next);
-    };
-    const scheduleMeasure = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(measure);
-    };
-    measure();
-    const observer = new MutationObserver(scheduleMeasure);
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'class'] });
-    window.addEventListener('resize', scheduleMeasure);
-    const viewport = window.visualViewport;
-    viewport?.addEventListener('resize', scheduleMeasure);
-    return () => {
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-      window.removeEventListener('resize', scheduleMeasure);
-      viewport?.removeEventListener('resize', scheduleMeasure);
-    };
-  }, [portalContext?.isOpen]);
+  const collisionPadding = useSafeAreaCollisionPadding(Boolean(portalContext?.isOpen), 8);
 
   const handleKeyDown: NonNullable<React.ComponentProps<typeof BaseSelect.Popup>['onKeyDown']> = (event) => {
     onKeyDown?.(event);

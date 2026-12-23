@@ -215,7 +215,7 @@ export function ActionToolbar({
             <ToolbarButton label={action.label} icon={action.icon} disabled={action.disabled} {...action.buttonAttributes} />
           </DropdownMenuTrigger>
         </ButtonTooltip>
-        <DropdownMenuContent align="end" className="w-56 max-h-[70vh] overflow-y-auto">
+        <DropdownMenuContent align="end" className="w-56 max-h-[min(70vh,var(--available-height))] overflow-y-auto">
           {action.menu}
         </DropdownMenuContent>
       </DropdownMenu>
@@ -232,7 +232,7 @@ export function ActionToolbar({
         <Icon name={action.icon} className="size-4" />
         <span className="min-w-0 truncate typography-ui-label text-foreground">{action.label}</span>
       </DropdownMenuSubTrigger>
-      <DropdownMenuSubContent className="w-56 max-h-[70vh] overflow-y-auto">
+      <DropdownMenuSubContent className="w-56 max-h-[min(70vh,var(--available-height))] overflow-y-auto">
         {action.menu}
       </DropdownMenuSubContent>
     </DropdownMenuSub>
