@@ -11,6 +11,7 @@ import { isVSCodeRuntime } from '@/lib/desktop';
 import { lazyWithChunkRecovery } from '@/lib/chunkLoadRecovery';
 import { useI18n } from '@/lib/i18n';
 import { pictureDisplayName } from '@/lib/pictureActions';
+import { opaqueSurface } from '@/lib/theme/transparency';
 import { cn } from '@/lib/utils';
 import { useUIStore } from '@/stores/useUIStore';
 import type { ToolPart } from '@/lib/opencode/model';
@@ -448,6 +449,7 @@ interface HtmlRenderFrameProps {
 
 function HtmlRenderFrame({ part, html, title, ask, onShowPopup }: HtmlRenderFrameProps) {
     const { t } = useI18n();
+    const chatSurfaceMode = useChatSurfaceMode();
     const partId = part.id;
     const messageId = part.messageID;
     const theme = useHtmlRenderTheme();
@@ -643,6 +645,7 @@ function HtmlRenderFrame({ part, html, title, ask, onShowPopup }: HtmlRenderFram
                     html={loadedHtml}
                     title={title}
                     className="block size-full border-0 bg-transparent"
+                    style={chatSurfaceMode === 'peek' ? { backgroundColor: opaqueSurface(theme.variables['--background']) } : undefined}
                     answerState={answerState}
                     onSubmit={handleSubmit}
                     onDecline={handleDecline}
