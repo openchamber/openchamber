@@ -322,6 +322,21 @@
       "proof": "A tab with the file's name, the editor shows its content, a Markdown file shows rendered.",
       "scenarios": [
         {
+          "id": "caret-phone",
+          "kind": "path",
+          "title": "The phone file editor marks the caret's line",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Phone file caret"},
+            {"do": "open", "session": "s", "phone": true},
+            {"do": "click", "on": "phone.workspace"},
+            {"do": "click", "on": "phone.workspaceTab", "label": "Files"},
+            {"do": "click", "on": "phone.fileRow", "text": "src", "exact": true},
+            {"do": "click", "on": "phone.fileRow", "text": "api", "exact": true},
+            {"do": "click", "on": "phone.fileRow", "text": "client.ts"},
+            {"do": "see", "on": "phone.activeFileLine", "inView": true}
+          ]
+        },
+        {
           "id": "from-tree",
           "kind": "path",
           "title": "A click in the tree opens the file in a tab; Markdown opens rendered",
@@ -661,7 +676,34 @@
             {"do": "see", "on": "files.searchResult", "text": "client.ts", "count": 0, "timeout": 1},
             {"do": "click", "on": "files.searchResult", "text": "long.ts"},
             {"do": "see", "on": "files.tab", "text": "long.ts"},
-            {"do": "see", "on": "files.line", "text": "export const deepNeedle", "inView": true}
+            {"do": "see", "on": "files.activeLine", "text": "export const deepNeedle", "inView": true},
+            {"do": "screenshot", "name": "caret"},
+            {"do": "press", "key": "ArrowUp"},
+            {"do": "see", "on": "files.activeLine", "text": "// filler"},
+            {"do": "remember", "on": "files.activeLine", "property": "box-shadow", "as": "caretMarker"},
+            {"do": "drag", "on": "files.lineNumber", "text": "150", "to": {"on": "files.lineNumber", "text": "151"}},
+            {"do": "see", "on": "files.activeSelectedLine", "text": "// filler"},
+            {"do": "see", "on": "files.selectedLine", "text": "export const deepNeedle"},
+            {"do": "remember", "on": "files.selectedLine", "property": "background-color", "as": "selectionColor"},
+            {"do": "style", "on": "files.activeSelectedLine", "property": "background-color", "equals": "{selectionColor}"},
+            {"do": "style", "on": "files.activeSelectedLine", "property": "box-shadow", "equals": "{caretMarker}"},
+            {"do": "screenshot", "name": "selection-dark"},
+            {"do": "click", "on": "sidebar.settings"},
+            {"do": "click", "on": "settings.search", "timeout": 60},
+            {"do": "type", "text": "color mode"},
+            {"do": "click", "on": "settings.searchResult", "text": "Color mode", "exact": true},
+            {"do": "click", "on": "settings.colorMode", "text": "Light", "exact": true},
+            {"do": "see", "on": "app.colorMode", "mode": "light"},
+            {"do": "click", "on": "settings.close"},
+            {"do": "click", "on": "files.searchResult", "text": "long.ts"},
+            {"do": "see", "on": "files.activeLine", "text": "export const deepNeedle", "inView": true},
+            {"do": "screenshot", "name": "caret-light"},
+            {"do": "press", "key": "ArrowUp"},
+            {"do": "drag", "on": "files.lineNumber", "text": "150", "to": {"on": "files.lineNumber", "text": "151"}},
+            {"do": "see", "on": "files.activeSelectedLine", "text": "// filler"},
+            {"do": "remember", "on": "files.selectedLine", "property": "background-color", "as": "selectionColorLight"},
+            {"do": "style", "on": "files.activeSelectedLine", "property": "background-color", "equals": "{selectionColorLight}"},
+            {"do": "screenshot", "name": "selection-light"}
           ]
         },
         {
