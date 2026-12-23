@@ -47,6 +47,20 @@ public class UbuntuRootfsInstallerTest {
     }
 
     @Test
+    public void installScriptPreservesPersistentOpenChamberDataWhenReplacingAnOlderRootfs() {
+        String script = UbuntuRootfsInstaller.buildInstallScript(
+            "/data/adb/ksu/bin/busybox",
+            "/data/user/0/com.openchamber.app/cache/ubuntu-base.tar.gz",
+            "/data/user/0/com.openchamber.app/files/local-linux/ubuntu-24.04.5/chroot/rootfs"
+        );
+
+        assertTrue(script.contains("BACKUP_ROOTFS/home/openchamber/.openchamber"));
+        assertTrue(script.contains("TEMP_ROOTFS/home/openchamber/.openchamber"));
+        assertTrue(script.contains("exit 83"));
+        assertTrue(script.contains("exit 84"));
+    }
+
+    @Test
     public void quotesArchivePathsAndDoesNotInterpolateTheirShellContents() {
         String script = UbuntuRootfsInstaller.buildInstallScript(
             "/data/adb/busybox",

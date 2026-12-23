@@ -367,11 +367,22 @@ final class UbuntuRootfsInstaller {
             "printf '%s\\n' 'version=" + VERSION + "' 'distribution=ubuntu' 'sha256=" + SHA256 + "' 'runtime_revision=" + OFFLINE_RUNTIME_REVISION + "' 'offline_bundle=1' > \"$TEMP_ROOTFS/" + READY_MARKER + "\"",
             "\"$BB\" chmod 0644 \"$TEMP_ROOTFS/" + READY_MARKER + "\"",
             "if [ -e \"$ROOTFS\" ]; then \"$BB\" mv \"$ROOTFS\" \"$BACKUP_ROOTFS\"; fi",
+            // Preserve the user's OpenChamber data directory when replacing an older runtime image.
+            "if [ -d \"$BACKUP_ROOTFS/home/openchamber/.openchamber\" ]; then",
+            "  if ! \"$BB\" mkdir -p \"$TEMP_ROOTFS/home/openchamber\" || ! \"$BB\" rm -rf \"$TEMP_ROOTFS/home/openchamber/.openchamber\" || ! \"$BB\" mv \"$BACKUP_ROOTFS/home/openchamber/.openchamber\" \"$TEMP_ROOTFS/home/openchamber/.openchamber\"; then",
+            "    \"$BB\" mv \"$BACKUP_ROOTFS\" \"$ROOTFS\" || true",
+            "    exit 83",
+            "  fi",
+            "fi",
             "if \"$BB\" mv \"$TEMP_ROOTFS\" \"$ROOTFS\"; then",
             "  \"$BB\" rm -rf \"$BACKUP_ROOTFS\"",
             "else",
             "  \"$BB\" rm -rf \"$ROOTFS\"",
-            "  if [ -e \"$BACKUP_ROOTFS\" ]; then \"$BB\" mv \"$BACKUP_ROOTFS\" \"$ROOTFS\"; fi",
+            "  if [ -d \"$TEMP_ROOTFS/home/openchamber/.openchamber\" ] && [ -d \"$BACKUP_ROOTFS\" ]; then",
+            "    \"$BB\" mkdir -p \"$BACKUP_ROOTFS/home/openchamber\" || exit 84",
+            "    \"$BB\" mv \"$TEMP_ROOTFS/home/openchamber/.openchamber\" \"$BACKUP_ROOTFS/home/openchamber/.openchamber\" || exit 84",
+            "  fi",
+            "  if [ -e \"$BACKUP_ROOTFS\" ]; then \"$BB\" mv \"$BACKUP_ROOTFS\" \"$ROOTFS\" || exit 85; fi",
             "  exit 82",
             "fi"
         );
