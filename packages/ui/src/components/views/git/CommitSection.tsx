@@ -8,14 +8,14 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { Icon } from "@/components/icon/Icon";
 import { useI18n } from '@/lib/i18n';
 import { useGitPanelInSpace } from '@/lib/spaces/useGitPanelInSpace';
+import { useCommitDraft } from './useCommitBox';
 
 type CommitAction = 'commit' | 'commitAndPush' | null;
 
 interface CommitSectionProps {
+  directory: string | null | undefined;
   stagedCount: number;
-  commitMessage: string;
   onCommitMessageChange: (value: string) => void;
-  generatedHighlights: string[];
   onInsertHighlights: (highlights: string[]) => void;
   onGenerateMessage: () => void;
   isGeneratingMessage: boolean;
@@ -31,10 +31,9 @@ interface CommitSectionProps {
 }
 
 export const CommitSection: React.FC<CommitSectionProps> = ({
+  directory,
   stagedCount,
-  commitMessage,
   onCommitMessageChange,
-  generatedHighlights,
   onInsertHighlights,
   onGenerateMessage,
   isGeneratingMessage,
@@ -49,6 +48,7 @@ export const CommitSection: React.FC<CommitSectionProps> = ({
   repositoryName = null,
 }) => {
   const { t } = useI18n();
+  const { commitMessage, generatedHighlights } = useCommitDraft(directory);
   const title = repositoryName ? t('gitView.commit.titleInRepository', { name: repositoryName }) : t('gitView.commit.title');
   const hasStagedFiles = stagedCount > 0;
   const canCommit = commitMessage.trim() && hasStagedFiles && commitAction === null && !hasPendingIndexMutation;

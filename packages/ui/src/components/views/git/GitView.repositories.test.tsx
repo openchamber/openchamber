@@ -1,3 +1,4 @@
+import { startCountingRenders, stopCountingRenders } from '@/test/componentRenders';
 import React, { act } from 'react';
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import { plugin } from 'bun';
@@ -43,9 +44,20 @@ const mountGitView = async (options: {
   hold?: string[];
   routes?: Route;
   view?: 'git' | 'pull-request';
+  wide?: boolean;
 }) => {
   const { root, nested = [], complete } = options;
   const dom = new Window({ url: 'http://localhost' });
+  // happy-dom lays nothing out; a panel this wide shows the changes tree beside the diff.
+  // Every window shares happy-dom's element classes, so the width goes back after the test.
+  if (options.wide) {
+    const clientWidth = Object.getOwnPropertyDescriptor(dom.HTMLElement.prototype, 'clientWidth');
+    Object.defineProperty(dom.HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 1200 });
+    cleanups.push(() => {
+      if (clientWidth) Object.defineProperty(dom.HTMLElement.prototype, 'clientWidth', clientWidth);
+      else Reflect.deleteProperty(dom.HTMLElement.prototype, 'clientWidth');
+    });
+  }
   const globals = {
     window: dom, document: dom.document, navigator: dom.navigator, location: dom.location, localStorage: dom.localStorage,
     sessionStorage: dom.sessionStorage, customElements: dom.customElements, CSSStyleSheet: dom.CSSStyleSheet,
@@ -719,6 +731,36 @@ test('commit and sync pushes and refreshes the repository it was pressed in, whi
   await view.until(() => view.messageField()?.disabled !== true);
   expect(view.draft()).toBe('');
 }, 90_000);
+
+test('typing a commit message renders neither the Git view nor the rows of its changed files', async () => {
+  const root = '/project-commit-typing';
+  const paths = Array.from({ length: 30 }, (_, index) => `src/area-${index % 3}/file-${index}.ts`);
+  const counted = ['GitViewBody', 'ChangesTreeFileRow', 'ChangesTreeDirectoryRow'];
+  startCountingRenders();
+  cleanups.push(() => { stopCountingRenders(); });
+  // The diffs stay unanswered, so only the typing renders while renders are counted.
+  const view = await mountGitView({
+    root, wide: true, hold: ['/api/git/diff', '/api/git/file-diff'],
+    statuses: [[root, status('main', paths.map((path, index) => (index % 10 === 0 ? staged(path) : changed(path))))]],
+  });
+  const fileRows = () => view.container.querySelectorAll('button.oc-file-tree-row:not([aria-expanded])').length;
+  await view.until(() => fileRows() === paths.length && Boolean(view.messageField()) && view.held('/api/git/diff') > 0 && view.held('/api/git/file-diff') > 0);
+  const mounted = stopCountingRenders();
+  // Each counted name rendered while the view mounted, so a zero below is not a renamed component.
+  expect(counted.filter((name) => !mounted.has(name))).toEqual([]);
+
+  const message = 'fix: typo';
+  startCountingRenders();
+  for (let length = 1; length <= message.length; length += 1) await view.writeDraft(message.slice(0, length));
+  const renders = stopCountingRenders();
+
+  expect(view.draft()).toBe(message);
+  // The commit box renders on each key, so the counter saw the typing and the zeros below are real.
+  expect(renders.size).toBeGreaterThan(0);
+  expect(counted.map((name) => [name, renders.get(name) ?? 0])).toEqual([
+    ['GitViewBody', 0], ['ChangesTreeFileRow', 0], ['ChangesTreeDirectoryRow', 0],
+  ]);
+}, 60_000);
 
 const sharedPathProject = (root: string): Array<[string, GitStatus]> => [
   [root, status('main', [changed('README.md'), changed('src/index.ts')])],
