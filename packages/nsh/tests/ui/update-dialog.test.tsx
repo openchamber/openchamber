@@ -1,6 +1,8 @@
 import { expect, open, test } from "nsh/test";
 
+import reactLight from "../../units/update-dialog/react.light.layout.json";
 import { probeCount } from "../helpers/open-unit";
+import { matchesReactHeight } from "../helpers/react-box";
 
 const openDialog = (scenario?: string) => open("../../harness/Harness.tsx", {
   platform: "macos",
@@ -39,6 +41,24 @@ test("the dialog panel is centered and the surrounding backdrop dismisses it", a
   expect(probeCount(app, "open:false")).toBe(1);
 });
 
+test("the dialog and its actions are as tall as React's", async () => {
+  const app = await openDialog();
+  for (const { testID, bounds } of reactLight.nodes) {
+    const height = app.layout(`id:${testID}`)?.height;
+    expect({ testID, height, same: matchesReactHeight(height, bounds.height) }).toEqual({ testID, height, same: true });
+  }
+});
+
+test("a low window keeps the update button inside the dialog", async () => {
+  const app = await open("../../harness/Harness.tsx", {
+    platform: "macos", width: 800, height: 220, host: { params: { unit: "update-dialog" } },
+  });
+  const panel = app.layout("id:update-dialog");
+  expect(panel?.height).toBeLessThanOrEqual(188);
+  await app.press("id:update-download");
+  expect(probeCount(app, "download")).toBe(1);
+});
+
 test("the queued countdown says one second and can be cancelled", async () => {
   const app = await openDialog("waiting");
   expect(app.texts()).toContain("Installing in 1 second");
@@ -67,7 +87,7 @@ test("web permissions error shows the exact directory and offers the elevated co
   expect(app.texts()).toContain("Can't write to /usr/local/lib.");
   await app.press("id:update-copy");
   expect(probeCount(app, "copy:sudo openchamber update")).toBe(1);
-  expect(app.texts()).toContain("Copied!");
+  expect(app.accessibility("id:update-copy")?.name).toBe("Copied!");
 });
 
 test("an unsupported OpenCode version disables the web update", async () => {

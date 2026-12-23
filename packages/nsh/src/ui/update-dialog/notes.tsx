@@ -64,6 +64,8 @@ type NotesProps = {
   onLink?: (url: string) => void;
 };
 
+const GROUP_HEADING = "text-xs font-medium tracking-wide text-muted-foreground uppercase";
+
 function groupLabel(heading: string, t: UpdateMessage) {
   const key = GROUP_LABELS.get(heading);
   return key ? t(key) : heading;
@@ -71,7 +73,7 @@ function groupLabel(heading: string, t: UpdateMessage) {
 
 function Markdown(props: { text: string; onLink?: NotesProps["onLink"] }) {
   const formatted = () => props.text.replace(/(^|[^a-zA-Z0-9])@([a-zA-Z0-9-]+)/g, "$1[@$2](https://github.com/$2)");
-  return <TextView class="text-foreground" markdown={formatted()} onLinkPress={({ url }) => props.onLink?.(url)} />;
+  return <TextView class="text-[14px] leading-[23px] text-foreground pointer-coarse:text-[16px] pointer-coarse:leading-[26px]" markdown={formatted()} onLinkPress={({ url }) => props.onLink?.(url)} />;
 }
 
 function NotesButton(props: { label: string; expanded?: boolean; onPress: () => void }) {
@@ -88,7 +90,7 @@ function NotesGroup(props: { group: Group; canary: boolean; t: UpdateMessage; on
   const hidden = () => props.group.bullets.length - limit();
   return (
     <View class="gap-1.5">
-      <Text role="header" class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+      <Text role="header" class={GROUP_HEADING}>
         {props.canary ? props.group.heading : groupLabel(props.group.heading, props.t)}
       </Text>
       {props.group.bullets.length
@@ -130,7 +132,7 @@ function NotesSection(props: Omit<NotesProps, "body"> & { section: Section; sect
   return (
     <View class={`gap-3 p-4 ${props.last ? "" : "border-b border-border"}`}>
       <View class="flex-row flex-wrap items-center gap-3">
-        <Text class="rounded bg-primary-base/10 px-1.5 py-0.5 font-mono text-[13.5px] text-primary-base">
+        <Text class="rounded bg-primary-base/10 px-1.5 py-0.5 font-mono text-[13.5px] leading-[20px] text-primary-base">
           {canary() && notes() ? props.t("updateDialog.canary.night", { date: dateLabel() }) : `v${props.section.version}`}
         </Text>
         <Text class="text-sm font-medium text-muted-foreground">{canary() && notes() ? changeCount() : dateLabel()}</Text>
@@ -156,6 +158,34 @@ function NotesSection(props: Omit<NotesProps, "body"> & { section: Section; sect
   );
 }
 
+function rawNotes(body: string) {
+  const parts: { heading?: string; text: string[] }[] = [];
+  let fenced = false;
+  for (const line of body.trim().split(/\r?\n/)) {
+    if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
+    const heading = fenced ? undefined : /^### (.+)$/.exec(line)?.[1].replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/[`*]/g, "");
+    if (heading) parts.push({ heading, text: [] });
+    else if (parts.length) parts[parts.length - 1].text.push(line);
+    else parts.push({ text: [line] });
+  }
+  return parts.map(({ heading, text }) => ({ heading, text: text.join("\n").trim() }));
+}
+
+function RawNotes(props: { body: string; onLink?: NotesProps["onLink"] }) {
+  return (
+    <View class="gap-4 p-4">
+      <Each of={rawNotes(props.body)}>
+        {(part) => (
+          <View class="gap-2.5">
+            {part().heading ? <Text role="header" class={GROUP_HEADING}>{part().heading}</Text> : null}
+            {part().text ? <Markdown text={part().text} onLink={props.onLink} /> : null}
+          </View>
+        )}
+      </Each>
+    </View>
+  );
+}
+
 export function UpdateNotes(props: NotesProps) {
   const sections = computed(() => sectionsOf(props.body));
   return (
@@ -165,7 +195,7 @@ export function UpdateNotes(props: NotesProps) {
           {(section, index) => <NotesSection section={section()} sections={sections()} last={index() === sections().length - 1}
             t={props.t} locale={props.locale} onLink={props.onLink} />}
         </Each>
-      ) : <View class="p-4"><Markdown text={props.body} onLink={props.onLink} /></View>}
+      ) : <RawNotes body={props.body} onLink={props.onLink} />}
     </Scroll>
   );
 }

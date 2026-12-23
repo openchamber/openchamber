@@ -1,4 +1,4 @@
-import { effect, signal, Text, View } from "nsh";
+import { effect, Scroll, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Dialog } from "nsh/base";
 
@@ -6,7 +6,9 @@ import { formatCanaryBuild, parseCanaryVersion } from "@/lib/updateChannel";
 import { Button } from "../button";
 import { DIALOG_BACKDROP, dialogRoot, NESTED_DIALOG_BACKDROP } from "../dialog/dialog";
 import { FLOATING_CAST_SHADOW, SurfaceEdges } from "../elevation";
+import { FOCUS_FILL } from "../focus";
 import { Icon } from "../icon";
+import type { IconName } from "../icon";
 import { Spinner } from "../spinner";
 import { updateProgressPercent } from "../update-progress";
 import type { UpdateProgress } from "../update-progress";
@@ -136,14 +138,15 @@ export function UpdateDialog(props: UpdateDialogProps) {
       dismissible={!updating()}
       onOpenChange={props.onOpenChange}
     >
-      <SurfaceEdges radius={WINDOW_RADIUS} />
-      <View class="flex-row flex-wrap items-center gap-2.5 pe-8">
-        <Icon name="cloud" class="size-5 text-primary-base" />
-        <Text role="header" class="text-lg font-semibold">{title()}</Text>
-        <View class="min-w-0 flex-row flex-wrap items-center gap-2 ps-1">
+      <View testID="update-header" class="mb-1 flex-row flex-wrap items-center pe-8">
+        <View class="flex-row items-center gap-2.5">
+          <Icon name="download-cloud" class="size-5 text-primary-base" />
+          <Text role="header" class="text-lg font-semibold">{title()}</Text>
+        </View>
+        <View class="ms-3 min-w-0 flex-row flex-wrap items-center gap-2">
           {bothCanary() ? <Text class="font-mono text-sm text-muted-foreground">{t("canary.pair")}</Text> : null}
           {props.info?.currentVersion ? <Text class="font-mono text-sm text-muted-foreground">{versionLabel(props.info.currentVersion, props.info.version)}</Text> : null}
-          {props.info?.currentVersion && props.info.version ? <Text class="text-muted-foreground/50">{"→"}</Text> : null}
+          {props.info?.currentVersion && props.info.version ? <Text class="font-mono text-sm text-muted-foreground/50">{"→"}</Text> : null}
           {props.info?.version ? <Text class="font-mono text-sm font-medium text-primary-base">{versionLabel(props.info.version, props.info.currentVersion)}</Text> : null}
         </View>
       </View>
@@ -153,83 +156,139 @@ export function UpdateDialog(props: UpdateDialogProps) {
         accessibilityLabel={closeLabel()}
         disabled={updating()}
         onPress={() => props.onOpenChange(false)}
-        class="absolute top-2.5 end-2.5 size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-interactive-hover"
+        class={`absolute top-2.5 end-2.5 size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground ${FOCUS_FILL}`}
       >
         <Icon name="close" />
       </View>
-      {updating() ? (
-        <View class="gap-2 rounded-lg border border-border bg-surface-elevated/30 p-5">
-          <View class="flex-row items-center gap-3">
-            <Spinner class="size-5 text-primary-base" />
-            <Text>{t(props.webState === "restarting" ? "status.serverRestarting" : props.webState === "reconnecting" ? "status.waitingForServer" : "status.installingUpdate")}</Text>
+      <View testID="update-body">
+        {updating() ? (
+          <View class="gap-2 rounded-lg border border-border bg-surface-elevated/30 p-5">
+            <View class="flex-row items-center gap-3">
+              <Spinner class="size-5 text-primary-base" />
+              <Text class={LABEL}>{t(props.webState === "restarting" ? "status.serverRestarting" : props.webState === "reconnecting" ? "status.waitingForServer" : "status.installingUpdate")}</Text>
+            </View>
+            <Text class="text-xs text-muted-foreground">{t("status.autoReloadHint")}</Text>
           </View>
-          <Text class="text-xs text-muted-foreground">{t("status.autoReloadHint")}</Text>
-        </View>
-      ) : props.info?.body?.trim() ? (
-        <UpdateNotes body={props.info.body} t={props.t} locale={props.locale} onLink={props.onOpenExternal} />
-      ) : null}
-      {usesDownload() && props.downloading ? (
-        <View class="gap-2" role="progressbar" accessibilityLabel={t("status.downloadingPayload")} accessibilityValue={{ min: 0, max: 100, now: percentage() }}>
-          <View class="flex-row justify-between">
-            <Text class="text-sm text-muted-foreground">{t("status.downloadingPayload")}</Text>
-            <Text class="font-mono text-sm">{`${percentage()}%`}</Text>
+        ) : props.info?.body?.trim() ? (
+          <UpdateNotes body={props.info.body} t={props.t} locale={props.locale} onLink={props.onOpenExternal} />
+        ) : null}
+        {showCommand() ? (
+          <View class="mt-4 gap-2">
+            <View class="flex-row items-center gap-2 text-muted-foreground">
+              <Icon name="terminal" />
+              <Text class={`${META} min-w-0 shrink`}>{t(props.unwritableDirectory ? "fallback.runAsRoot" : "fallback.updateViaTerminal")}</Text>
+            </View>
+            <View testID="update-command" class="flex-row items-center gap-2 rounded-md border border-border bg-surface-elevated/50 p-1 ps-3">
+              <Scroll horizontal class="min-w-0 flex-1">
+                <Text class="whitespace-nowrap font-mono text-sm">{command()}</Text>
+              </Scroll>
+              <View
+                testID="update-copy"
+                role="button"
+                accessibilityLabel={t(copied() ? "actions.copied" : "actions.copyCommand")}
+                tooltip={t(copied() ? "actions.copied" : "actions.copyCommand")}
+                onPress={() => void copy()}
+                class={`size-8 shrink-0 items-center justify-center rounded transition-colors hover:bg-interactive-hover ${FOCUS_FILL} ${copied() ? "text-status-success" : "text-muted-foreground hover:text-foreground"}`}
+              >
+                <Icon name={copied() ? "check" : "clipboard"} />
+              </View>
+            </View>
           </View>
-          <View class="h-1.5 overflow-hidden rounded-full bg-surface-subtle">
-            <View testID="update-progress-fill" class="h-full bg-primary-base" style={{ width: `${percentage()}%` }} />
+        ) : null}
+        {usesDownload() && props.downloading ? (
+          <View class="mt-4 gap-2" role="progressbar" accessibilityLabel={t("status.downloadingPayload")} accessibilityValue={{ min: 0, max: 100, now: percentage() }}>
+            <View class="flex-row justify-between">
+              <Text class="text-sm text-muted-foreground">{t("status.downloadingPayload")}</Text>
+              <Text class="font-mono text-sm">{`${percentage()}%`}</Text>
+            </View>
+            <View class="h-1.5 overflow-hidden rounded-full bg-surface-subtle">
+              <View testID="update-progress-fill" class="h-full bg-primary-base" style={{ width: `${percentage()}%` }} />
+            </View>
           </View>
-        </View>
-      ) : null}
-      {blocked() === "desktop-host" ? <Text class="text-[12.5px] text-muted-foreground">{t("desktopHostInstall", { version: props.info?.version ?? "" })}</Text> : null}
-      {blocked() === "opencode-version" ? (
-        <Text class="text-[12.5px] text-status-warning">{t("openCodeTooOld", {
-          version: props.info?.version ?? "",
-          required: props.info?.requiredOpenCodeVersion ?? "",
-          current: props.info?.openCodeVersion ?? "",
-        })}</Text>
-      ) : null}
-      {showCommand() ? (
-        <View class="gap-2">
-          <Text class="text-[12.5px] text-muted-foreground">{t(props.unwritableDirectory ? "fallback.runAsRoot" : "fallback.updateViaTerminal")}</Text>
-          <View class="flex-row items-center gap-2 rounded-md border border-border bg-surface-elevated/50 ps-3 p-1">
-            <Text class="min-w-0 flex-1 font-mono text-sm">{command()}</Text>
-            <Button testID="update-copy" variant="ghost" size="sm" onPress={() => void copy()} label={t(copied() ? "actions.copied" : "actions.copyCommand")} />
-          </View>
-        </View>
-      ) : null}
-      {error() ? <Text role="alert" class="rounded-lg border border-status-error-border bg-status-error-background p-3 text-sm text-status-error">{error()}</Text> : null}
-      <View class="flex-row flex-wrap items-center justify-between gap-4">
+        ) : null}
+        {blocked() === "desktop-host" ? <Text class={`mt-4 ${META} text-muted-foreground`}>{t("desktopHostInstall", { version: props.info?.version ?? "" })}</Text> : null}
+        {blocked() === "opencode-version" ? (
+          <Text class={`mt-4 ${META} text-status-warning`}>{t("openCodeTooOld", {
+            version: versionLabel(props.info?.version ?? "", props.info?.currentVersion),
+            required: props.info?.requiredOpenCodeVersion ?? "",
+            current: props.info?.openCodeVersion ?? "",
+          })}</Text>
+        ) : null}
+        {error() ? <Text role="alert" class="mt-4 rounded-lg border border-status-error-border bg-status-error-background p-3 text-sm text-status-error">{error()}</Text> : null}
+      </View>
+      <View testID="update-footer" class="mt-4 flex-row items-center justify-between gap-4">
         <View testID="update-github" role="link" onPress={() => props.onOpenExternal?.(releaseUrl())}
-          class="shrink-0 flex-row items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
-          <Icon name="external-link" class="size-4" />
+          class={`shrink-0 flex-row items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground ${FOCUS_FILL}`}>
+          <Icon name="external-link" />
           <Text>GitHub</Text>
         </View>
-        <View class="min-w-0 flex-row flex-wrap items-center justify-end gap-2">
-          {usesDownload() && !props.downloaded && !props.downloading && !idleQueued() ? <Button testID="update-download" label={t("actions.downloadUpdate")} onPress={props.onDownload} class={PRIMARY_ACTION} /> : null}
-          {usesDownload() && props.downloading ? <BusyUpdate label={t("status.downloading")} /> : null}
-          {usesDownload() && props.downloaded && props.installing ? <BusyUpdate label={t("status.restarting")} /> : null}
+        <View class="min-w-0 flex-1 flex-row flex-wrap items-center justify-end gap-2">
+          {usesDownload() && !props.downloaded && !props.downloading && !idleQueued() ? <UpdateAction testID="update-download" tone="primary" icon="download" label={t("actions.downloadUpdate")} onPress={props.onDownload} /> : null}
+          {usesDownload() && props.downloading ? <UpdateAction tone="primary" busy label={t("status.downloading")} /> : null}
+          {usesDownload() && props.downloaded && props.installing ? <UpdateAction tone="success" busy label={t("status.restarting")} /> : null}
           {idleQueued() && !props.installing ? (
-            <>
-              <Text class="text-sm text-muted-foreground">{idleStatus()}</Text>
-              <Button testID="update-cancel-idle" variant="outline" label={t("actions.cancelIdleInstall")} onPress={props.onCancelIdleInstall} />
-            </>
+            <View class="min-w-0 flex-row items-center justify-end gap-3">
+              <Text class="min-w-0 shrink text-end text-sm text-muted-foreground">{idleStatus()}</Text>
+              <UpdateAction testID="update-cancel-idle" tone="plain" label={t("actions.cancelIdleInstall")} onPress={props.onCancelIdleInstall} />
+            </View>
           ) : null}
           {isDesktop() && props.downloaded && !props.installing && !idleQueued() && props.onInstallWhenIdle ? (
-            <Button testID="update-install-idle" variant="outline" label={t("actions.installWhenIdle")} disabled={pendingIdle()} onPress={() => void queueIdle()} />
+            <UpdateAction testID="update-install-idle" tone="plain" label={t("actions.installWhenIdle")} disabled={pendingIdle()} onPress={() => void queueIdle()} />
           ) : null}
-          {usesDownload() && props.downloaded && !props.installing && !idleQueued() ? <Button testID="update-restart" label={t("actions.restartToUpdate")} onPress={props.onRestart} class={PRIMARY_ACTION} /> : null}
-          {isMobile() ? <Button testID="update-mobile" label={t("actions.openMobileUpdate")} onPress={() => props.onOpenExternal?.(props.info?.downloadUrl || releaseUrl())} class={PRIMARY_ACTION} /> : null}
-          {isWeb() && props.webState === "failed" ? <Button variant="outline" label={closeLabel()} onPress={() => props.onOpenChange(false)} /> : null}
+          {usesDownload() && props.downloaded && !props.installing && !idleQueued() ? <UpdateAction testID="update-restart" tone="success" icon="restart" label={t("actions.restartToUpdate")} onPress={props.onRestart} /> : null}
+          {isMobile() ? (
+            <Button testID="update-mobile" accessibilityLabel={t("actions.openMobileUpdate")} onPress={() => props.onOpenExternal?.(props.info?.downloadUrl || releaseUrl())}>
+              <><Icon name="external-link" /><Text>{t("actions.openMobileUpdate")}</Text></>
+            </Button>
+          ) : null}
+          {isWeb() && props.webState === "failed" ? <UpdateAction tone="plain" label={closeLabel()} onPress={() => props.onOpenChange(false)} /> : null}
           {isWeb() && !updating() && props.webState !== "failed" && blocked() !== "desktop-host" ? (
-            <Button testID="update-now" disabled={blocked() === "opencode-version"} label={t("actions.updateNow")} onPress={props.onWebUpdate} class={PRIMARY_ACTION} />
+            <UpdateAction testID="update-now" tone="primary" icon="download" disabled={blocked() === "opencode-version"} label={t("actions.updateNow")} onPress={props.onWebUpdate} />
           ) : null}
-          {updating() ? <BusyUpdate label={t("status.updating")} /> : null}
+          {updating() ? <UpdateAction tone="primary" busy label={t("status.updating")} /> : null}
         </View>
       </View>
     </UpdatePanel>
   );
 }
 
-const PRIMARY_ACTION = "h-9 px-5 border-transparent bg-primary-base text-primary-foreground hover:bg-primary-base/90";
+const META = "text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
+const LABEL = "text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
+
+const ACTION = {
+  primary: "bg-primary-base text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50",
+  success: "bg-status-success text-white transition-opacity hover:opacity-90",
+  plain: "border border-border text-foreground transition-colors hover:bg-interactive-hover",
+};
+const BUSY = {
+  primary: "bg-primary-base/50 text-primary-foreground",
+  success: "bg-status-success/50 text-white",
+  plain: "",
+};
+
+function UpdateAction(props: {
+  tone: keyof typeof ACTION;
+  label: string;
+  icon?: IconName;
+  busy?: boolean;
+  disabled?: boolean;
+  onPress?: () => void;
+  testID?: string;
+}) {
+  return (
+    <View
+      testID={props.testID}
+      role="button"
+      accessibilityLabel={props.label}
+      disabled={props.busy || props.disabled}
+      onPress={props.onPress}
+      class={`min-h-9 min-w-0 shrink flex-row items-center justify-center gap-2 rounded-md px-5 py-2 text-sm font-medium ${FOCUS_FILL} ${props.busy ? BUSY[props.tone] : ACTION[props.tone]}`}
+    >
+      {props.busy ? <Spinner /> : props.icon ? <Icon name={props.icon} /> : null}
+      <Text class="min-w-0 shrink text-center">{props.label}</Text>
+    </View>
+  );
+}
 
 function UpdatePanel(props: {
   open: boolean;
@@ -255,18 +314,13 @@ function UpdatePanel(props: {
     >
       <View
         testID="update-dialog"
-        class={`relative max-h-full w-full max-w-[896px] ${WINDOW_CORNERS} bg-background text-foreground gap-4 p-5 antialiased ${FLOATING_CAST_SHADOW}`}
+        class={`relative max-h-full w-full max-w-[896px] ${WINDOW_CORNERS} bg-background text-foreground antialiased ${FLOATING_CAST_SHADOW}`}
       >
-        {props.children}
+        <SurfaceEdges radius={WINDOW_RADIUS} />
+        <Scroll testID="update-scroll" class="min-h-0 shrink" contentClass="gap-4 p-5">
+          {props.children}
+        </Scroll>
       </View>
     </Dialog>
-  );
-}
-
-function BusyUpdate(props: { label: string }) {
-  return (
-    <Button disabled accessibilityLabel={props.label} class={PRIMARY_ACTION}>
-      <><Spinner /><Text>{props.label}</Text></>
-    </Button>
   );
 }
