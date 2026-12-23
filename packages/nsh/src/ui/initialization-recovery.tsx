@@ -50,7 +50,7 @@ export function InitializationRecovery(props: {
                   <View class="w-full min-w-0" accessibilityLiveRegion="polite">
                     <Text class={`${META} text-muted-foreground`}>{t("startup.initRecovery.lastError")}</Text>
                     <Scroll class="max-h-56 rounded-md bg-surface-muted" contentClass="px-3 py-2">
-                      <Text class={`font-mono ${META}`}>{issue}</Text>
+                      <Text class={`font-mono ${META} text-muted-foreground`}>{issue}</Text>
                     </Scroll>
                   </View>
                 ) : null}
@@ -65,7 +65,9 @@ export function InitializationRecovery(props: {
                     {diagnostics.error ? (
                       <View>
                         <Text class={`${META} text-muted-foreground`}>{t("startup.initRecovery.error")}</Text>
-                        <Text class={`font-mono ${META} text-status-error`}>{diagnostics.error}</Text>
+                        <Scroll class="max-h-56">
+                          <Text class={`font-mono ${META} text-status-error`}>{diagnostics.error}</Text>
+                        </Scroll>
                       </View>
                     ) : null}
                   </View>
