@@ -23,6 +23,12 @@ available width across its columns.
 
 The retry transcript's regression fixture uses 718 points of available width
 and body max-content widths of 276.765625, 266.484375 and 199.21875. The final
-tracks are 259, 259 and 200, with a two-line, 67-point HTTP 503 row
+tracks are 259, 259 and 201 (the last holds the frame's end rule), with a two-line, 67-point HTTP 503 row
 both before and after settling. The fixture also checks that a long
 unbroken cell wraps at the no-share cap without reaching the next cell.
+
+The grid is always as wide as its columns plus the 2 points the fit reserves
+for the frame. The horizontal scroll view lays the grid out again at the width
+it first asked for. When that width was a point short, the widest column lost
+the point on the second pass and its text wrapped, while the scroll view kept
+the one-line height: the next paragraph was drawn over the last row.

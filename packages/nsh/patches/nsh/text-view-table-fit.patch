@@ -151,7 +151,7 @@ index bf45123..7fc284d 100644
                  input.parent_size.width = None;
              }
              if !reads.height {
-@@ -1718,6 +1729,137 @@ where
+@@ -1718,6 +1729,151 @@ where
          input
      }
  
@@ -229,8 +229,16 @@ index bf45123..7fc284d 100644
 +                natural[col] = natural[col].max(body_width);
 +            }
 +        }
-+        let available = room.map(|room| (room.round() - 2.0).max(0.0));
-+        let widths = match fit {
++        // Settled columns are whole points and never pass the room. Pending
++        // ones keep their fractions, which rounding the room would take.
++        let available = room.map(|room| {
++            let room = match fit {
++                TableFit::Pending => room,
++                TableFit::Settled { .. } => (room + TABLE_SLACK).floor(),
++            };
++            (room - TABLE_FRAME).max(0.0)
++        });
++        let mut widths = match fit {
 +            TableFit::Pending => {
 +                // Auto table layout interpolates between the minimum and
 +                // natural widths. Preserve the grid's existing word floors.
@@ -266,6 +274,12 @@ index bf45123..7fc284d 100644
 +            }
 +        };
 +        let border = original.border.resolve_or_zero(room, |_, _| 0.0);
++        // The last column draws the frame's end rule. The grid is as wide as
++        // the frame its columns leave room for, so a second pass at the
++        // grid's own width fits the same columns and keeps their lines.
++        if let Some(last) = widths.last_mut() {
++            *last += (TABLE_FRAME - border.horizontal_axis_sum()).max(0.0);
++        }
 +        let padding = original.padding.resolve_or_zero(room, |_, _| 0.0);
 +        let width = widths.iter().sum::<f32>()
 +            + border.horizontal_axis_sum()
@@ -289,7 +303,7 @@ index bf45123..7fc284d 100644
      /// What both `compute_child_layout` and `compute_block_child_layout`
      /// run (`TaffyView::compute_child_layout`).
      fn compute_child_layout(
-@@ -1748,7 +1890,10 @@ where
+@@ -1748,7 +1904,10 @@ where
                  (Display::Block, true) => compute_block_layout(view, node, inputs, block),
                  (Display::FlowRoot, true) => compute_block_layout(view, node, inputs, None),
                  (Display::Flex, true) => compute_flex_layout(view, node, inputs),
@@ -301,16 +315,20 @@ index bf45123..7fc284d 100644
                  (_, false) => view.measure_leaf(node, inputs, false),
              };
              // The out-of-flow nodes this one is the containing block of, in
-@@ -1765,6 +1910,62 @@ where
+@@ -1765,6 +1924,66 @@ where
      }
  }
  
++/// The frame's rules on both sides, outside the fitted columns.
++const TABLE_FRAME: f32 = 2.0;
++/// What float sums of the columns may be off by.
++const TABLE_SLACK: f32 = 0.01;
 +const TABLE_MIN_COLUMN: f32 = 120.0;
 +const TABLE_WIDE_COLUMN: f32 = 280.0;
 +
 +fn fit_pending_columns(natural: Vec<f32>, minimums: &[f32], available: Option<f32>) -> Vec<f32> {
 +    let full = natural.iter().sum::<f32>();
-+    let Some(available) = available.filter(|&width| width < full) else {
++    let Some(available) = available.filter(|&width| width + TABLE_SLACK < full) else {
 +        return natural;
 +    };
 +    let min = minimums.iter().sum::<f32>();
@@ -364,7 +382,7 @@ index bf45123..7fc284d 100644
  impl<C, M> terminal_layout::Tree for View<'_, C, M>
  where
      M: FnMut(LayoutInput, NodeId, Option<&mut C>, &Style, Aligned) -> LayoutOutput,
-@@ -2363,7 +2564,127 @@ mod tests {
+@@ -2363,7 +2582,148 @@ mod tests {
          LengthPercentage, LengthPercentageAuto, Line, Rect, Size, Style,
      };
  
@@ -425,16 +443,20 @@ index bf45123..7fc284d 100644
 +                    width: Dimension::percent(1.0),
 +                    height: auto(),
 +                },
++                border: Rect {
++                    left: LengthPercentage::length(1.0),
++                    ..Rect::length(0.0)
++                },
 +                grid_template_columns: vec![auto(); 3],
 +                ..Style::DEFAULT
 +            },
 +            &children,
 +        );
-+        let layout = |tree: &mut LayoutTree<_>| {
++        let layout_in = |tree: &mut LayoutTree<_>, room: f32| {
 +            tree.compute_layout_with_measure(
 +                grid,
 +                Size {
-+                    width: AvailableSpace::Definite(720.0),
++                    width: AvailableSpace::Definite(room),
 +                    height: AvailableSpace::MaxContent,
 +                },
 +                |input, _, widths, style, _| {
@@ -466,17 +488,34 @@ index bf45123..7fc284d 100644
 +                .map(|&id| tree.unrounded_layout(id).size.width)
 +                .collect::<Vec<_>>()
 +        };
++        let layout = |tree: &mut LayoutTree<_>| layout_in(tree, 720.0);
 +        tree.set_table_fit(grid, Some(TableFit::Pending));
 +        let pending = layout(&mut tree);
-+        for (actual, expected) in pending.into_iter().zip([266.734375, 257.109375, 194.15625]) {
++        for (actual, expected) in pending.into_iter().zip([266.734375, 257.109375, 195.15625]) {
 +            assert!((actual - expected).abs() <= 1.0);
 +        }
 +        assert_eq!(tree.unrounded_layout(retry_row[1]).size.height, 67.0);
++        let roomy = layout_in(&mut tree, 1_000.0);
++        let own = tree.unrounded_layout(grid).size.width;
++        assert!(own.fract() > 0.0 && own.fract() < 0.5);
++        assert_eq!(layout_in(&mut tree, own), roomy);
 +        tree.set_table_fit(grid, Some(TableFit::Settled { wrap: true }));
 +        let settled = layout(&mut tree);
-+        assert_eq!(settled, [259.0, 259.0, 200.0]);
++        assert_eq!(settled, [259.0, 259.0, 201.0]);
++        assert_eq!(tree.unrounded_layout(grid).size.width, 720.0);
 +        assert_eq!(layout(&mut tree), settled);
 +        assert_eq!(tree.unrounded_layout(retry_row[1]).size.height, 67.0);
++
++        // With room to spare, fitting again at the grid's own width changes nothing.
++        let roomy = layout_in(&mut tree, 1_000.0);
++        assert_eq!(tree.unrounded_layout(retry_row[1]).size.height, 44.0);
++        let own = tree.unrounded_layout(grid).size.width;
++        assert_eq!(layout_in(&mut tree, own), roomy);
++        assert_eq!(tree.unrounded_layout(retry_row[1]).size.height, 44.0);
++
++        // A fractional room is never exceeded.
++        layout_in(&mut tree, 720.6);
++        assert_eq!(tree.unrounded_layout(grid).size.width, 720.0);
 +
 +        let long = cell(&mut tree, 4.into(), 1, (1_500.0, 1_500.0));
 +        let following = cell(&mut tree, 4.into(), 2, (90.0, 90.0));
