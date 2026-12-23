@@ -28,6 +28,8 @@ import type { CliNotice } from './cli-process.js';
 import { captureLaunchEnv } from './cli-launch-env.js';
 import { isString } from '../../server/lib/shared/object-guards.js';
 
+export type ServeMessage = { level: string; code: string | undefined; message: string };
+
 export interface ServeOptions extends Partial<Omit<CliOptions, 'port' | 'host' | 'uiPassword' | 'apiOnly'>> {
   port?: unknown;
   host?: unknown;
@@ -37,6 +39,7 @@ export interface ServeOptions extends Partial<Omit<CliOptions, 'port' | 'host' |
   suppressUiPasswordWarning?: boolean;
   suppressStartupSummary?: boolean;
   suppressQuietOutput?: boolean;
+  jsonMessages?: ServeMessage[];
 }
 
 interface GeneratedPasswordResult {
@@ -87,7 +90,7 @@ function createServeCommand({
 }: ServeDependencies) {
 async function serveCommand(options: ServeOptions) {
     const showOutput = shouldRenderHumanOutput(options);
-    const jsonMessages: { level: string; code: string | undefined; message: string }[] = [];
+    const jsonMessages = options.jsonMessages ?? [];
     const emitNotice = (notice: CliNotice) => {
       if (!isCliNotice(notice)) return;
       const level = notice.level === 'error' ? 'error' : (notice.level === 'warning' ? 'warning' : 'info');
@@ -125,7 +128,7 @@ async function serveCommand(options: ServeOptions) {
     }
 
     if (targetPort !== 0) {
-      const existingInstance = await discoverOpenChamberInstanceOnPort(targetPort, { host: effectiveHost });
+      const existingInstance = await discoverOpenChamberInstanceOnPort(targetPort, { host: effectiveHost, readOnly: options.dryRun });
       if (existingInstance?.runtime === 'desktop') {
         throw new Error(
           `Port ${targetPort} is used by OpenChamber Desktop app. Choose another port or stop the desktop app.`
@@ -166,6 +169,7 @@ async function serveCommand(options: ServeOptions) {
     if (!hasUiPasswordFile) {
       assertAuthenticatedNetworkExposure({ host: effectiveHost, uiPassword: effectiveUiPassword });
     }
+    if (options.dryRun) return targetPort;
 
     ensureLogsDir();
     const initialLogPort = targetPort === 0 ? 'auto' : String(targetPort);
@@ -431,6 +435,7 @@ async function serveCommand(options: ServeOptions) {
     }
 
     if (isJsonMode(options)) {
+      if (options.jsonMessages) return resolvedPort;
       const output = {
         ...serveResult,
         messages: jsonMessages,

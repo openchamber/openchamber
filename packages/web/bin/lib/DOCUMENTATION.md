@@ -39,12 +39,15 @@ Command modules implement user-facing commands and preserve output contracts acr
   - In `--quiet`, a generated password is result data: it is part of the one-line output as `<port> pass:<password>`, the same token form `status --quiet` uses. A configured password is never echoed. In foreground `--quiet` mode the server's stdout/stderr go to the log file so runtime output cannot pollute that line, and CLI output writes through a saved reference to the real stream. Human mode leaves stdout/stderr inherited and closes the log fd.
   - For passwordless LAN, the foreground terminal shows the listener's warning. The daemon writes it to its log and reports the exposure in its readiness message, so the CLI can emit `UI_PASSWORD_MISSING` using the child's resolved authentication. Quiet terminal output suppresses the notice. Passwordless loopback keeps its CLI hint.
   - A server started from another OpenChamber's shell does not record `OPENCODE_BINARY` as injected, so a startup service enabled from that terminal keeps the same OpenCode binary.
+  - With `dryRun`, which a `tunnel start` dry run sets, `serve()` runs its checks on the port, the desktop app, the OpenCode CLI and network exposure, then returns the port before it writes a log or registry file or starts a server. Its instance lookup is read-only.
+  - A caller that prints its own JSON result passes `jsonMessages`. `serve()` adds its notices there and prints no JSON, so the command's stdout stays one document. `tunnel start` puts them in `messages` of its plan or result.
 
 - `commands-lifecycle.ts`
   - Implements `openchamber stop` and `openchamber restart`.
   - Owns lifecycle stop/restart semantics, desktop-managed port rejection, unmanaged instance shutdown attempts, PID/instance cleanup, and restart reuse of stored instance options.
   - A daemon's instance file keeps the launch settings it started with (`launchEnv`, `cli-launch-env.ts`): a fixed list of the binaries, folders and external OpenCode address and skip-start switch the server reads at start (`OPENCHAMBER_NODE_BINARY`, `OPENCODE_BINARY`, `OPENCHAMBER_DATA_DIR`, `OPENCODE_HOST`, `OPENCODE_SKIP_START` and the rest in that file). `OPENCODE_HOST` is saved as the scheme, host and port the server itself reads from it (`resolveOpenCodeEnvConfig`), so no user name or password reaches the file; every other setting is saved as it was. Inline config, `NODE_OPTIONS`, policy switches such as enterprise mode, and anything that can carry a secret stay out, since the file sits on disk. `restart` and `update` start each instance with exactly its saved set and give the shell its own values back afterwards, so `OPENCHAMBER_NODE_BINARY` survives a restart from a shell that lacks it, one the shell adds does not slip in, and one instance's settings never reach the next. On Windows the names match in any case, as Windows does. An instance file from an older release has no `launchEnv` and restarts with the shell's environment, as before.
-  - `restart` of a foreground instance stops it and records success. A process manager (systemd, Docker) starts it again; calling `serve()` here would race the manager with a second copy.
+  - `stopCommand` returns `false` when a stop it attempted failed, and the CLI entry turns that into exit code 1. A port with no instance, a desktop-managed port and a shutdown request that left the port occupied are not failures. `restart` reuses `stopCommand`, so the exit code stays out of it: a daemon restart that starts its new server succeeds.
+  - `restart` of a foreground instance only stops it, and fails when that stop fails. A process manager (systemd, Docker) starts it again; calling `serve()` here would race the manager with a second copy.
   - The account API and pages relay survive a daemon restart together. The saved relay is its HTTPS origin. A nonempty invalid relay stays disabled without saving the rejected URL.
 
 - `commands-status.ts`
@@ -110,6 +113,8 @@ Command modules implement user-facing commands and preserve output contracts acr
   - Owns tunnel-specific command flow, interactive prompt decisions, managed-local/managed-remote startup, QR display rules, tunnel start/stop API calls, and tunnel profile command handling.
   - A public tunnel refuses an instance without a UI password, so an instance this command starts gets a generated one and shows it once. `--ui-password` cannot change a server that is already running, so an existing passwordless instance is a loud error carrying the stop/retry command.
   - When `OPENCHAMBER_UI_PASSWORD_FILE` is set, tunnel auto-start stops before launching a server. A generated password would lose to the file and could not authenticate the tunnel request. Serve first, then start the tunnel from a signed-in UI session.
+  - The parser accepts `--dry-run` on every tunnel subcommand. A dry run of `start`, `stop`, `profile add` or `profile remove` prints its plan without making the change and refuses what the real command's CLI checks refuse. With `--dry-run` every instance lookup, the ones inside `serve()` included, is read-only. A `start` dry run runs the real target lookup and an auto-start through `serve()` in dry-run mode, since a copy of those checks here would drift; a refusal the server gives to the start request shows only in the real run.
+  - `stop`, `status` and `ready` exit 1 when the request to any instance fails, and their JSON reports status `error`.
   - The spinner is cleared rather than completed before the structured success output, so a started tunnel produces one `Tunnel started` report.
   - Receives `serveCommand` and `stopCommand` by dependency injection. Do not reach back into `cli.js` command globals from this module.
 
@@ -162,6 +167,7 @@ These modules hold reusable, non-presentational logic for commands.
 - `cli-lifecycle.ts`
   - Instance discovery, live health probing, attachability checks, provider discovery, and status aggregation used by lifecycle/status/tunnel commands.
   - A live pid file is only the right instance when the recorded port also answers as OpenChamber. Command-line identity alone can match a recycled pid from another OpenChamber process on a different port. Probe all plausible hosts; when identity is matched or unknown but the port still cannot be confirmed, keep the registry files and report the instance as not running.
+  - Discovery removes stale records and creates the run folder. With `readOnly`, which dry runs pass, it finds the same instances and leaves the data folder as it was.
 
 - `cli-http.ts`
   - HTTP helpers for health checks, shutdown requests, JSON API calls, tunnel provider fetches, and system info fetches.

@@ -58,6 +58,15 @@ describe('serve passwordless LAN output', () => {
     expect(stderr).not.toHaveBeenCalled();
   });
 
+  it('hands its notices to a caller that prints its own JSON', async () => {
+    daemonStartup(true);
+    const jsonMessages = [];
+    expect(await serve({ ...lanOptions, json: true, jsonMessages })).toBe(daemonPort);
+    expect(jsonMessages).toMatchObject([{ level: 'warning', code: 'UI_PASSWORD_MISSING' }]);
+    expect(stdout).not.toHaveBeenCalled();
+    expect(stderr).not.toHaveBeenCalled();
+  });
+
   it('omits the LAN notice when the daemon authenticated with the legacy password', async () => {
     vi.stubEnv('OPENCHAMBER_UI_PASSWORD', undefined);
     vi.stubEnv('OPENCODE_UI_PASSWORD', 'test-password');

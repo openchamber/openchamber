@@ -130,9 +130,9 @@ function writeLastManagedLocalConfigPath(configPath: string | null | undefined) 
 }
 
 
-function getRunDir() {
+function getRunDir({ readOnly = false } = {}) {
   const dir = path.join(getDataDir(), 'run');
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (!readOnly) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   return dir;
 }
 

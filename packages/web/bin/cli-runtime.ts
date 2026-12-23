@@ -104,7 +104,7 @@ function shouldWarnForTunnelProfileFile() {
 }
 
 function ensureTunnelProfilesMigrated() {
-  return ensureTunnelProfilesMigratedBase({ shouldWarn: shouldWarnForTunnelProfileFile() });
+  return ensureTunnelProfilesMigratedBase({ shouldWarn: shouldWarnForTunnelProfileFile(), dryRun: activeCommandOptions?.dryRun === true });
 }
 
 const HAS_PLAIN_FLAG = process.argv.includes('--plain');
@@ -362,6 +362,11 @@ async function main() {
       throw new TunnelCliError(`Unknown control command '${controlAction}'.`, EXIT_CODE.USAGE_ERROR);
     }
     showControlHelp();
+    return;
+  }
+
+  if (command === 'stop') {
+    if (!(await commands.stop(options))) process.exitCode = EXIT_CODE.GENERAL_ERROR;
     return;
   }
 
