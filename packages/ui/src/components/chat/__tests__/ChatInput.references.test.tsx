@@ -266,10 +266,14 @@ for (const [name, draft, inserted, typed, input = 'please'] of linkEndCases) {
 test('a shared page attached at the end of a draft gets no space after its link', async () => {
   await withComposer(async (container) => {
     const link = 'https://pages.example.test/p/abc';
+    const view = composerView(container);
+    await act(async () => view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: 'Read this' }, selection: { anchor: 0, head: 9 }, userEvent: 'input.type',
+    }));
     await act(async () => useLinkedReferenceDrafts.getState().set([{
       kind: 'shared-page', shareKey: 'pages.example.test/abc', receivedId: null, host: 'pages.example.test', title: 'Notes', opened: false, contextText: '', link,
     }], identity('session-a')));
-    expect(composerView(container).state.doc.toString()).toBe(link);
+    expect(view.state.doc.toString()).toBe(`Read this ${link}`);
   });
 });
 

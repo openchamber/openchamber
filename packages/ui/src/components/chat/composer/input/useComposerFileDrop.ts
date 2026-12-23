@@ -139,13 +139,13 @@ export function useComposerFileDrop({
             const textarea = composerRef.current;
             const currentMessage = composerText.get();
             if (textarea) {
-                const { start: pos, end } = textarea.getSelection();
+                const { end: pos } = textarea.getSelection();
                 const before = currentMessage.slice(0, pos);
-                const after = currentMessage.slice(end);
+                const after = currentMessage.slice(pos);
                 const needSpaceBefore = before.length > 0 && !/\s$/.test(before);
                 const needSpaceAfter = after.length > 0 && !/^\s/.test(after);
                 const insert = `${needSpaceBefore ? ' ' : ''}${mention}${needSpaceAfter ? ' ' : ''}`;
-                textarea.replaceRange(pos, end, insert);
+                textarea.replaceRange(pos, pos, insert);
                 cursorPosRef.current = pos + insert.length;
                 textarea.focus();
             } else {

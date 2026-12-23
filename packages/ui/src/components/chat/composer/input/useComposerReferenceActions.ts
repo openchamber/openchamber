@@ -205,11 +205,6 @@ export function useComposerReferenceActions({
         if (fresh.length === 0) return;
         const text = composerRef.current?.getValue() ?? composerText.get();
         const missing = fresh.filter((reference) => referencesLinkedIn(text, [reference]).length === 0);
-        const editor = composerRef.current;
-        if (editor && missing.some((reference) => reference.kind === 'shared-page' && !reference.link)) {
-            const { start, end } = editor.getSelection();
-            if (start !== end) editor.setSelection(end);
-        }
         if (missing.length > 0) {
             insertCitationAtSelection(missing.map(referenceTextLink).join(' '), '', { spaceAtEnd: missing.at(-1)?.kind !== 'shared-page' });
         }
