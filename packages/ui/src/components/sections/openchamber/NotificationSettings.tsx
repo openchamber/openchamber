@@ -8,7 +8,8 @@ import { pushDeliveryLocalOnlyHintKey, usePushDeliveryLocalOnly } from '@/hooks/
 import { cn } from '@/lib/utils';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
-import { getClientPlatform } from '@/lib/platform';
+import { isAndroidApp, getClientPlatform } from '@/lib/platform';
+import { openNativeNotificationSettings } from '@/lib/nativeNotificationSettings';
 import { useI18n } from '@/lib/i18n';
 import { JevAccessNote } from '@/components/sections/classification/JevAccessNote';
 import { useJevBlockedByEnterprise } from '@/stores/useEnterprisePolicyStore';
@@ -177,6 +178,15 @@ export const NotificationSettings: React.FC = () => {
   const pushLocalOnly = usePushDeliveryLocalOnly(isNativeApp);
   const localOnlyDevice = pushLocalOnly === 'device';
   const pushLocalOnlyHintKey = pushDeliveryLocalOnlyHintKey(pushLocalOnly);
+
+  const handleOpenAndroidSettings = async () => {
+    try {
+      await openNativeNotificationSettings();
+    } catch (error) {
+      console.error('Failed to open Android notification settings:', error);
+      toast.error(t('settings.notifications.androidSettings.openFailed'));
+    }
+  };
 
   const canShowNotifications = isDesktop || isVSCode || (isNativeApp && !localOnlyDevice) || (isBrowser && typeof Notification !== 'undefined' && Notification.permission === 'granted');
   const popupsOn = nativeNotificationsEnabled && canShowNotifications;
@@ -523,6 +533,20 @@ export const NotificationSettings: React.FC = () => {
                 info={t('settings.notifications.desktopActive.info')}
                 settingsItem="notifications.desktop-active"
               />
+            )}
+
+            {isAndroidApp() && (
+              <div className="flex flex-wrap items-center gap-1.5 py-2" data-settings-item="notifications.androidSettings">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void handleOpenAndroidSettings()}
+                >
+                  {t('settings.notifications.androidSettings.label')}
+                </Button>
+                <SettingsNewBadge items={['notifications.androidSettings']} />
+              </div>
             )}
 
             {nativeNotificationsEnabled && canShowNotifications && !isNativeApp && (

@@ -2327,6 +2327,8 @@ export const settingsDict = {
   'settings.notifications.page.delivery.permissionDenied': 'Toestemming voor meldingen geweigerd. Zet deze aan in de browserinstellingen.',
   'settings.notifications.page.delivery.permissionGrantedButDisabled': 'Toestemming verleend, maar meldingen staan uit.',
   'settings.notifications.page.delivery.vscodeHint': 'Indien ingeschakeld worden meldingen bezorgd via de eigen meldingen van VS Code.',
+  'settings.notifications.androidSettings.label': 'Android-meldingsinstellingen',
+  'settings.notifications.androidSettings.openFailed': 'Kan de Android-meldingsinstellingen niet openen',
   'settings.notifications.page.events.title': 'Meldingsgebeurtenissen',
   'settings.notifications.workDone.label': 'Het werk lijkt klaar',
   'settings.notifications.workDone.info': 'Komt na 10 minuten zonder een nieuwe beurt. Schakel de melding bij voltooiing uit om gewone antwoorden over te slaan.',

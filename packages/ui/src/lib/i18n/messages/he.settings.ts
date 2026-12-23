@@ -2323,6 +2323,8 @@ export const settingsDict = {
   'settings.notifications.page.delivery.permissionDenied': 'הרשאת ההתראות נדחתה. אפשר להפעיל אותה בהגדרות הדפדפן.',
   'settings.notifications.page.delivery.permissionGrantedButDisabled': 'ההרשאה ניתנה, אבל ההתראות מושבתות.',
   'settings.notifications.page.delivery.vscodeHint': 'כשאפשרות זו פעילה, ההתראות מוצגות כהתראות מובנות של VS Code.',
+  'settings.notifications.androidSettings.label': 'הגדרות ההתראות של Android',
+  'settings.notifications.androidSettings.openFailed': 'לא ניתן היה לפתוח את הגדרות ההתראות של Android',
   'settings.notifications.page.events.title': 'אירועי התראה',
   'settings.notifications.workDone.label': 'נראה שהעבודה הסתיימה',
   'settings.notifications.workDone.info': 'נשלחת אחרי 10 דקות בלי תור חדש. אפשר לכבות את ההתראה על סיום תור כדי לדלג על תשובות שגרתיות.',

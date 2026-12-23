@@ -2302,6 +2302,8 @@ export const settingsDict = {
   "settings.notifications.page.delivery.permissionDenied": "У дозволі на сповіщення відмовлено. Увімкніть його в налаштуваннях браузера.",
   "settings.notifications.page.delivery.permissionGrantedButDisabled": "Дозвіл надано, але сповіщення вимкнено.",
   "settings.notifications.page.delivery.vscodeHint": "Якщо ввімкнено, сповіщення доставляються через рідні сповіщення VS Code.",
+  "settings.notifications.androidSettings.label": "Налаштування сповіщень Android",
+  "settings.notifications.androidSettings.openFailed": "Не вдалося відкрити налаштування сповіщень Android",
   "settings.notifications.page.events.title": "Події сповіщень",
   "settings.notifications.workDone.label": "Робота, схоже, завершена",
   "settings.notifications.workDone.info": "Приходить після 10 хвилин без продовження розмови. Вимкни сповіщення про завершення ходу, щоб пропускати звичайні відповіді.",

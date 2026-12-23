@@ -2185,6 +2185,8 @@ export const settingsDict = {
   'settings.notifications.page.delivery.permissionDenied': 'Bildirim izni reddedildi. Tarayıcı ayarlarınızdan etkinleştirin.',
   'settings.notifications.page.delivery.permissionGrantedButDisabled': 'İzin verildi, ancak bildirimler devre dışı.',
   'settings.notifications.page.delivery.vscodeHint': 'Etkinleştirildiğinde bildirimler VS Code yerel bildirimleri aracılığıyla teslim edilir.',
+  'settings.notifications.androidSettings.label': 'Android bildirim ayarları',
+  'settings.notifications.androidSettings.openFailed': 'Android bildirim ayarları açılamadı',
   'settings.notifications.page.events.title': 'Bildirim Olayları',
   'settings.notifications.workDone.label': 'İş tamamlanmış görünüyor',
   'settings.notifications.workDone.info': '10 dakika boyunca yeni bir tur başlamazsa bildirim gelir. Rutin yanıtlar için ajan tamamlama bildirimini kapat.',

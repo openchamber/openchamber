@@ -154,6 +154,12 @@ When another device asks to join the account, the account backend itself sends a
 
 It has the same protection as the v1 key next to it. On iOS the notification service extension runs in its own process and reads the App Group, as it already does for v1. On Android, ECDH with a Keystore key needs API 31 and the app's minimum is 24, so the key stays in app-private preferences like v1's. The device-id list is not secret; it sits beside the key so the extension and the messaging service can read it without the app running.
 
+# Android notification settings
+
+`SealedPushMessagingService` creates one channel, `openchamber_sealed_push`, on the first push it shows. Vibration, sound, importance and blocking then belong to the user in Android settings. `PushSettingsPlugin` only opens that page from Settings → Notifications; it never creates or changes a channel. Before the first push the channel does not exist and Android closes its page at once, so the app's notification page opens instead; Android 7 has no channels and gets the app details page.
+
+An in-app vibration switch was rejected: an app cannot change a channel's vibration after creating it, so a switch needs replacement channels, which lose the user's block, sound and importance.
+
 # Checking push handling without a device
 
 What the shells do with a push (sealed text, clearing handled notifications, see the server's `packages/web/server/lib/notifications/DOCUMENTATION.md`) can be checked locally, within limits:

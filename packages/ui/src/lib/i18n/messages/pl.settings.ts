@@ -834,6 +834,8 @@ export const settingsDict = {
   'settings.notifications.desktopActive.info': 'Wstrzymuje powiadomienia push na telefonie, gdy używasz komputera z uruchomioną aplikacją OpenChamber. Banery na komputerze nadal się pojawiają.',
   'settings.notifications.page.delivery.title': 'Dostarczanie powiadomień',
   'settings.notifications.page.delivery.vscodeHint': 'Jeśli jest włączone, powiadomienia są dostarczane za pomocą natywnych powiadomień VS Code.',
+  'settings.notifications.androidSettings.label': 'Ustawienia powiadomień Androida',
+  'settings.notifications.androidSettings.openFailed': 'Nie udało się otworzyć ustawień powiadomień Androida',
   'settings.notifications.page.events.completionAria': 'Zakończenie pracy agenta',
   'settings.notifications.page.events.completionLabel': 'Zakończenie pracy agenta',
   'settings.notifications.page.events.errorAria': 'Błędy agenta',
