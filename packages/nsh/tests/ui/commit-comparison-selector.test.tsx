@@ -58,18 +58,21 @@ describe("CommitComparisonSelector", () => {
       expect(options).toContain("aaaaaaaa");
       const firstRow = row(picker, first.hash);
       const secondRow = row(picker, second.hash);
-      const highlight = app.viewStyle(firstRow)?.backgroundColor;
+      const highlight = reactLight.nodes.find((node) => node.testID === `${unit}-results-commits-${first.hash}`)?.background;
       expect(highlight).toBeTruthy();
+      const expectHighlight = (id: string) =>
+        expectReactBox({ id, fill: app.viewStyle(id)?.backgroundColor ?? null }, { id, fill: highlight });
+      expectHighlight(firstRow);
       await app.keyboard.press("down");
-      expect(app.viewStyle(secondRow)?.backgroundColor).toBe(highlight);
+      expectHighlight(secondRow);
       await app.keyboard.press("ctrl+p");
-      expect(app.viewStyle(firstRow)?.backgroundColor).toBe(highlight);
+      expectHighlight(firstRow);
       await app.keyboard.press("ctrl+n");
-      expect(app.viewStyle(secondRow)?.backgroundColor).toBe(highlight);
+      expectHighlight(secondRow);
       await app.keyboard.press("ctrl+k");
-      expect(app.viewStyle(firstRow)?.backgroundColor).toBe(highlight);
+      expectHighlight(firstRow);
       await app.keyboard.press("ctrl+j");
-      expect(app.viewStyle(secondRow)?.backgroundColor).toBe(highlight);
+      expectHighlight(secondRow);
       await app.keyboard.press("return");
       await app.waitFor(search, { state: "gone" });
       expect(app.accessibility(trigger(other))?.expanded).toBe(false);

@@ -164,7 +164,7 @@ describe("ChangeScopeSelector", () => {
         }
       } else if (name === "pointer-highlight") {
         const hover = referenceNodes("light").find((node) => node.testID === base)?.states.hover.background;
-        expect(fill(app, `${trigger}-branch`)).toBe(hover);
+        expectReactBox({ id: `${trigger}-branch`, hover: fill(app, `${trigger}-branch`) }, { id: `${trigger}-branch`, hover });
       } else if (name === "hover-press") {
         expect(expanded(app, trigger)).toBe(true);
         await app.waitUntil(() => !app.shows(id(`${trigger}-tooltip`)));
@@ -195,7 +195,7 @@ describe("ChangeScopeSelector", () => {
         expect(expanded(app, trigger)).toBe(false);
         expect(app.texts()).toContain("Choose which changes to show");
         const hover = referenceNodes("light").find((node) => node.testID === base)?.states.hover.background;
-        expect(fill(app, trigger)).toBe(hover);
+        expectReactBox({ id: trigger, hover: fill(app, trigger) }, { id: trigger, hover });
       } else {
         await app.waitUntil(() => !expanded(app, trigger));
         if (name === "keyboard-dismiss") {

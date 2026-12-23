@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -73,8 +74,9 @@ describe("RoutingPage", () => {
         expect(texts).toContain(text);
       }
       await play(app, "routing-wide-category-hover");
-      expect(app.viewStyle(part("category-0-toggle"))?.backgroundColor ?? null)
-        .toBe(referenceState(reference, `${page}-category-0-toggle`, "hover"));
+      expectReactBox({ id: `${page}-category-0-toggle`, hover: app.viewStyle(part("category-0-toggle"))?.backgroundColor ?? null }, {
+        id: `${page}-category-0-toggle`, hover: referenceState(reference, `${page}-category-0-toggle`, "hover"),
+      });
     });
   }
 

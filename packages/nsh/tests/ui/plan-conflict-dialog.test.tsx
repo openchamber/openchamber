@@ -179,7 +179,10 @@ describe("PlanConflictDialog", () => {
           break;
         case `${unit}-both-selected`:
           expect(app.enabled(id("resolve", state))).toBe(true);
-          expect(app.viewStyle(id("both", state))?.backgroundColor).toBe(app.viewStyle(id("resolve", state))?.backgroundColor);
+          // React gives the chosen button the same variant as Resolve.
+          expectReactBox({ id: id("both", state), fill: app.viewStyle(id("both", state))?.backgroundColor ?? null }, {
+            id: id("both", state), fill: reactLight.nodes.find((node) => node.testID === `${unit}-resolve`)?.background,
+          });
           break;
         case `${unit}-next-part`:
           expect(part(app)).toBe("Part 2 of 2");

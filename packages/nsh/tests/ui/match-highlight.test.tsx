@@ -7,6 +7,8 @@ import reactDark from "../../units/match-highlight/react.dark.layout.json";
 import reactLight from "../../units/match-highlight/react.light.layout.json";
 
 const reference = { light: reactLight, dark: reactDark };
+
+// React's bg-primary/25. Written out, because the theme's match-mark is what NSH itself paints.
 const REACT_MARK_FILL = { light: "#b3501840", dark: "#db7c4840" };
 
 describe("matchSegments", () => {
@@ -35,7 +37,9 @@ describe("MatchHighlight", () => {
       const node = reference[scheme].nodes.find((entry) => entry.testID === "match-many");
       const label = reference[scheme].nodes.find((entry) => entry.testID === "match-start");
       const matched = app.spanStyle("text:pac");
-      expect(matched.backgroundColor).toBe(REACT_MARK_FILL[scheme]);
+      expectReactBox({ id: "match-many", fill: matched.backgroundColor ?? null }, {
+        id: "match-many", fill: REACT_MARK_FILL[scheme],
+      });
       expect(matched.color).toBe(label?.color);
       const plain = app.spanStyle("text:kages/ui/");
       expect(plain.backgroundColor ?? null).toBe(null);

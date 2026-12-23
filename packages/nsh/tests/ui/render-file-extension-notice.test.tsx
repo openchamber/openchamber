@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { fileExtensionNoticeStates } from "../../src/ui/render-file-extension-notice.states";
@@ -73,7 +74,9 @@ describe("renderFileExtensionNotice", () => {
         const buttonBox = app.layout(selector(action));
         const tooltipBox = app.layout(selector(tooltip));
         expect(tooltipBox?.y).toBe((buttonBox?.y ?? 0) + (buttonBox?.height ?? 0) + 6);
-        expect(app.viewStyle(selector(action))?.backgroundColor).toBe(referenceState(referenceFor("light"), action, "hover"));
+        expectReactBox({ id: action, hover: app.viewStyle(selector(action))?.backgroundColor }, {
+          id: action, hover: referenceState(referenceFor("light"), action, "hover"),
+        });
       }
       if (id.endsWith("-dismiss")) {
         await app.keyboard.press("enter");

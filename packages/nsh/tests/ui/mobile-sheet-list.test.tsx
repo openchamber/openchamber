@@ -78,7 +78,7 @@ describe("MobileSheetList", () => {
           id: expected.testID,
           height: expected.bounds.height,
         });
-        expect({ id: expected.testID, fill: app.viewStyle(`id:${expected.testID}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id: expected.testID, fill: app.viewStyle(`id:${expected.testID}`)?.backgroundColor ?? null }, {
           id: expected.testID,
           fill: expected.background,
         });

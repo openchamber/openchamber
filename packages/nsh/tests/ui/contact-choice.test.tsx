@@ -45,7 +45,7 @@ describe("ContactChoice", () => {
           if (!expected) throw new Error(`Missing reference for ${part}`);
           const actual = app.layout(`id:${part}`);
           expectReactBox({ id: expected?.testID, height: actual?.height }, { id: expected?.testID, height: expected.bounds.height });
-          expect({ id: part, fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null }).toEqual({
+          expectReactBox({ id: part, fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null }, {
             id: part, fill: expected.background,
           });
         }
@@ -103,15 +103,20 @@ describe("ContactChoice", () => {
   test("hover and keyboard focus use the same fill", async () => {
     const app = await openUnit("contact-choice");
     await app.waitFor(button(noAccount));
-    const fill = () => app.viewStyle(button(noAccount))?.backgroundColor;
-    const rest = fill();
+    const react = reactLight.nodes.find((node: ReferenceNode) => node.testID === `${noAccount}-use-link`);
+    const rest = react?.background;
+    // React's keyboard focus lays the same tint over the button as hover does.
+    const highlighted = react?.states?.hover?.background;
+    expect(highlighted).not.toBe(rest);
+    const expectFill = (fill: string | null | undefined) =>
+      expectReactBox({ id: noAccount, fill: app.viewStyle(button(noAccount))?.backgroundColor ?? null }, { id: noAccount, fill });
+    expectFill(rest);
     await app.keyboard.press("tab");
-    const focused = fill();
-    expect(focused).not.toBe(rest);
+    expectFill(highlighted);
     await app.keyboard.press("tab");
-    expect(fill()).toBe(rest);
+    expectFill(rest);
     await app.hover(button(noAccount));
-    expect(fill()).toBe(focused);
+    expectFill(highlighted);
     expect(convertCount(app, noAccount)).toBe(0);
   });
 

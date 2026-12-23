@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { commandScore, filterAndSort } from "../../src/ui/command-score";
@@ -68,9 +69,9 @@ describe("Command", () => {
   });
   test("the first item is highlighted at the start", async () => {
     const app = await openUnit("command");
-    expect(app.viewStyle("id:palette-new-session")?.backgroundColor).toBe(
-      reactLight.nodes.find((node) => node.testID === "palette-new-session")?.background,
-    );
+    expectReactBox({ id: "palette-new-session", fill: app.viewStyle("id:palette-new-session")?.backgroundColor ?? null }, {
+      id: "palette-new-session", fill: reactLight.nodes.find((node) => node.testID === "palette-new-session")?.background,
+    });
   });
 
   test("typing filters by the fuzzy match, keywords included", async () => {
@@ -134,7 +135,9 @@ describe("Command", () => {
       const app = await openUnit("command", { colorScheme: scheme });
       const selected = reference[scheme].nodes.find((node) => node.testID === "palette-new-session")?.background;
       await app.hover("id:palette-open-project");
-      expect(app.viewStyle("id:palette-open-project")?.backgroundColor).toBe(selected);
+      expectReactBox({ id: "palette-open-project", fill: app.viewStyle("id:palette-open-project")?.backgroundColor ?? null }, {
+        id: "palette-open-project", fill: selected,
+      });
       expect(app.viewStyle("id:palette-new-session")?.backgroundColor ?? null).toBe(null);
     });
   }

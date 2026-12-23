@@ -63,10 +63,10 @@ describe("ContextPanelRevealMenuItem", () => {
         react.nodes.find((node: ReferenceNode) => node.testID === `${unit}-${part}`)?.states?.hover?.background;
       const hovered = await openMenu(scheme);
       await play(hovered, "hovered");
-      expect(hovered.viewStyle(item("base"))?.backgroundColor).toBe(referenceHover("base"));
+      expectReactBox({ id: "base", hover: hovered.viewStyle(item("base"))?.backgroundColor ?? null }, { id: "base", hover: referenceHover("base") });
       const highlighted = await openMenu(scheme);
       await play(highlighted, "keyboard-highlighted");
-      expect(highlighted.viewStyle(item("narrow"))?.backgroundColor).toBe(referenceHover("narrow"));
+      expectReactBox({ id: "narrow", hover: highlighted.viewStyle(item("narrow"))?.backgroundColor ?? null }, { id: "narrow", hover: referenceHover("narrow") });
       expect(revealCount(highlighted, "narrow")).toBe(0);
     });
   }

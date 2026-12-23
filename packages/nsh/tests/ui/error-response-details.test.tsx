@@ -2,7 +2,6 @@ import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { errorResponseDetailsStates } from "../../src/ui/error-response-details.states";
-import theme from "../../theme/themes/openchamber.theme.json";
 import reactDark from "../../units/error-response-details/react.dark.layout.json";
 import reactLight from "../../units/error-response-details/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
@@ -99,12 +98,11 @@ describe("ErrorResponseDetails", () => {
   for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`matches the response heights and applies the muted fill at 30% (${scheme})`, async () => {
       const app = await openUnit(unit, { colorScheme: scheme });
-      const mutedFill = `${theme.cssVars[scheme].muted.slice(0, 7)}4d`;
       for (const node of reference.nodes.filter(({ testID }) => testID.endsWith("-frame") || testID.endsWith("-body"))) {
         const id = `id:${node.testID}`;
         expectReactBox({ id: node?.testID, height: app.layout(id)?.height }, { id: node?.testID, height: node.bounds.height });
         expect(app.layout(id)?.width).toBe(node.bounds.width);
-        expect(app.viewStyle(id)?.backgroundColor ?? null).toBe(node.testID.endsWith("-frame") ? mutedFill : null);
+        expectReactBox({ id: node.testID, fill: app.viewStyle(id)?.backgroundColor ?? null }, { id: node.testID, fill: node.background });
       }
     });
   }

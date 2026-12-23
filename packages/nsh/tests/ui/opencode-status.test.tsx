@@ -117,7 +117,7 @@ for (const unit of ["heap-snapshot", "status-dialog", "status-dialog-empty"] as 
           width: sized ? node.bounds.width : null,
         });
         const style = app.viewStyle(`id:${node.testID}`);
-        expect({ id: node.testID, fill: style?.backgroundColor ?? null, opacity: style?.effectiveOpacity }).toEqual({
+        expectReactBox({ id: node.testID, fill: style?.backgroundColor ?? null, opacity: style?.effectiveOpacity }, {
           id: node.testID,
           fill: node.background,
           opacity: node.effectiveOpacity,

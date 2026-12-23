@@ -37,7 +37,7 @@ describe("DraftAttachmentNotes", () => {
         } else {
           expectReactBox({ id, height }, { id, height: expected.bounds.height });
         }
-        expect({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, fill: expected.background,
         });
       }

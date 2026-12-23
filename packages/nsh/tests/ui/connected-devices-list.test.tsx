@@ -104,9 +104,12 @@ describe("ConnectedDevicesList", () => {
       }
       if (id.endsWith("-hover") || id.endsWith("-focus")) {
         const highlighted = id.includes("cancel") ? PHONE : PAIRED;
-        expect(app.viewStyle(`id:${highlighted}`)?.backgroundColor).toBe(reactLight.nodes.find(
+        const react = reactLight.nodes.find(
           (node: ReferenceNode & { states?: { hover?: { background: string | null } } }) => node.testID === highlighted,
-        )?.states?.hover?.background);
+        );
+        expectReactBox({ id: highlighted, hover: app.viewStyle(`id:${highlighted}`)?.backgroundColor ?? null }, {
+          id: highlighted, hover: react?.states?.hover?.background,
+        });
       }
     });
   }

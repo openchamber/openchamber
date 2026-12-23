@@ -18,8 +18,7 @@ describe("MarkdownBlockquote", () => {
           const selector = `id:${part}`;
           const layout = app.layout(selector);
           if (!layout) throw new Error(`NSH layout is missing ${part}`);
-          expect({ id: part, count: app.count(selector), fill: app.viewStyle(selector)?.backgroundColor ?? null })
-            .toEqual({ id: part, count: 1, fill: expected.background });
+          expectReactBox({ id: part, count: app.count(selector), fill: app.viewStyle(selector)?.backgroundColor ?? null }, { id: part, count: 1, fill: expected.background });
           expectReactBox({ id: expected?.testID, height: layout.height }, { id: expected?.testID, height: expected.bounds.height });
           if (expected.text) {
             expect(app.spanStyle(`${selector} >> text:${expected.text}`)).toMatchObject({

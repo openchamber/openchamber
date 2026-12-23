@@ -83,7 +83,9 @@ describe("ContextRailSurfacesDialog", () => {
         const popup = app.layout(`id:${state.id}`);
         expect((popup?.height ?? 0) > 0).toBe(true);
         expect(popup?.width).toBe(state.phone ? state.width : Math.min(448, state.width - 32));
-        expect(app.viewStyle(`id:${state.id}`)?.backgroundColor).toBe(nodes.find((node) => node.testID === unit)?.background);
+        expectReactBox({ id: state.id, fill: app.viewStyle(`id:${state.id}`)?.backgroundColor ?? null }, {
+          id: state.id, fill: nodes.find((node) => node.testID === unit)?.background,
+        });
         const shown = defaultRailOrder.filter((id) => state.workflowsAvailable || id !== "workflows");
         if (!state.phone) {
           expect(app.count(`id:${state.id}-footer`)).toBe(state.hidden.length > 0 ? 1 : 0);

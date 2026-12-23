@@ -8,7 +8,6 @@ import { openUnit, probeCount } from "../helpers/open-unit";
 import { expectReferenceBoxes } from "../helpers/react-reference";
 
 const unit = "instance-service-urls";
-const base = `${unit}-base`;
 const application = { key: "application", url: "http://localhost:3210/", title: "Application" };
 const tunnel = { key: "tunnel", url: "https://tunnel.example/", title: "Tunnel" };
 const services = [application, tunnel];
@@ -69,7 +68,8 @@ describe("InstanceServiceUrls", () => {
       const service = scenario.id.startsWith(`${unit}-application-`) ? application : tunnel;
       const target = `id:${scenario.from}-${service.key}`;
       const other = service === application ? tunnel : application;
-      const rests = app.viewStyle(target)?.backgroundColor ?? null;
+      const rests = reactLight.nodes.find((node: { testID: string | null }) => `id:${node.testID}` === target)?.background;
+      expect(app.viewStyle(target)?.backgroundColor ?? null).toBe(rests);
       const span = `${target}-url >> text:${service.url}`;
       const color = app.spanStyle(span).color;
       for (const step of scenario.steps) {

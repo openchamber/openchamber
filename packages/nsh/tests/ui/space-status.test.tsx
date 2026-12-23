@@ -101,7 +101,9 @@ describe("Space status", () => {
       expect(probeCount(app, `${interaction.from}:onAction`)).toBe(activated ? 1 : 0);
       expect(probeCount(app, `${interaction.from}:parent`)).toBe(0);
       if (interaction.id === "start-hover" || interaction.id === "start-keyboard-focus") {
-        expect(app.viewStyle(`id:${start}`)?.backgroundColor).toBe(node(reactLight, start).states.hover.background);
+        expectReactBox({ id: start, hover: app.viewStyle(`id:${start}`)?.backgroundColor }, {
+          id: start, hover: node(reactLight, start).states.hover.background,
+        });
       } else if (interaction.id.startsWith("start-")) {
         expect(probeCount(app, `${stopped}:run:start`)).toBe(1);
         expect(app.texts()).toContain("Starting…");

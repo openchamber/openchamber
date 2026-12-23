@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -56,7 +57,7 @@ describe("UsageGiftResetButton", () => {
       await play(app, "hovered");
       const expectedHover = referenceState(react, `${unit}-base`, "hover");
       expect(expectedHover).not.toBeNull();
-      expect(app.viewStyle(id("base"))?.backgroundColor).toBe(expectedHover);
+      expectReactBox({ id: `${unit}-base`, hover: app.viewStyle(id("base"))?.backgroundColor ?? null }, { id: `${unit}-base`, hover: expectedHover });
     });
   }
 

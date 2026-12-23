@@ -33,7 +33,7 @@ describe("AppLinkConfirmDialog", () => {
         expect(app.count(`id:${node.testID}`)).toBe(1);
         expect(layout).not.toBeNull();
         expectReactBox({ id: node?.testID, height: layout?.height }, { id: node?.testID, height: node.bounds.height });
-        expect({ id: node.testID, fill: app.viewStyle(`id:${node.testID}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id: node.testID, fill: app.viewStyle(`id:${node.testID}`)?.backgroundColor ?? null }, {
           id: node.testID, fill: node.background,
         });
       }

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -33,7 +34,7 @@ function expectHighlight(app: App, item: "confirm" | "cancel") {
   const other = item === "cancel" ? "confirm" : "cancel";
   const expected = referenceState(reactLight, `${narrow}-${item}`, "hover");
   expect(expected).not.toBeNull();
-  expect(fill(app, `${base}-${item}`)).toBe(expected);
+  expectReactBox({ id: `${base}-${item}`, hover: fill(app, `${base}-${item}`) }, { id: `${base}-${item}`, hover: expected });
   expect(fill(app, `${base}-${other}`)).toBeNull();
 }
 

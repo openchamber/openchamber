@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, matchesReactColor } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import { expectReactText } from "../helpers/react-text";
 
@@ -51,16 +51,17 @@ describe("ProjectActionsDialog", () => {
   test("opens on the shown action, and the arrow keys wrap around the list", async () => {
     const app = await openUnit("project-actions-dialog");
     await app.waitFor(row("lint"));
-    const selected = reactLight.nodes.find((node: { testID: string | null }) => node.testID === `${ID}-command-lint`)?.background ?? null;
-    expect(app.viewStyle(row("lint"))?.backgroundColor ?? null).toBe(selected);
-    expect(app.viewStyle(row("dev"))?.backgroundColor ?? null).not.toBe(selected);
+    const selected = reactLight.nodes.find((node: { testID: string | null }) => node.testID === `${ID}-command-lint`)?.background;
+    expect(selected).toBeTruthy();
+    expectReactBox({ id: "lint", fill: app.viewStyle(row("lint"))?.backgroundColor ?? null }, { id: "lint", fill: selected });
+    expect(matchesReactColor(app.viewStyle(row("dev"))?.backgroundColor, selected)).toBe(false);
     await app.keyboard.press("down");
     await app.keyboard.press("down");
-    expect(app.viewStyle(row("__configure_project_actions__"))?.backgroundColor ?? null).toBe(selected);
+    expectReactBox({ id: "__configure_project_actions__", fill: app.viewStyle(row("__configure_project_actions__"))?.backgroundColor ?? null }, { id: "__configure_project_actions__", fill: selected });
     await app.keyboard.press("down");
-    expect(app.viewStyle(row("dev"))?.backgroundColor ?? null).toBe(selected);
+    expectReactBox({ id: "dev", fill: app.viewStyle(row("dev"))?.backgroundColor ?? null }, { id: "dev", fill: selected });
     await app.keyboard.press("up");
-    expect(app.viewStyle(row("__configure_project_actions__"))?.backgroundColor ?? null).toBe(selected);
+    expectReactBox({ id: "__configure_project_actions__", fill: app.viewStyle(row("__configure_project_actions__"))?.backgroundColor ?? null }, { id: "__configure_project_actions__", fill: selected });
   });
 
   test("without a project it says what to do and lists nothing", async () => {

@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, matchesReactColor } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -23,7 +23,7 @@ const hoverFill = (testID: string) => {
 };
 
 async function lit(app: App, testID: string, color: string | null | undefined) {
-  await app.waitUntil(() => fill(app, testID) === color, { timeout: 1000 });
+  await app.waitUntil(() => matchesReactColor(fill(app, testID), color), { timeout: 1000 });
   return fill(app, testID);
 }
 
@@ -125,13 +125,13 @@ describe("HandToLeadMenu", () => {
     const app = await openBehavior();
     const on = hoverFill(CLOSED);
     await app.keyboard.press("ctrl+n");
-    expect(await lit(app, BEHAVIOR, on)).toBe(on);
+    expectReactBox({ id: BEHAVIOR, hover: await lit(app, BEHAVIOR, on) }, { id: BEHAVIOR, hover: on });
     await app.keyboard.press("right");
-    expect(await lit(app, `${BEHAVIOR}-lead-ses-lead-1`, hoverFill(`${OPEN}-lead-ses-lead-1`))).toBe(hoverFill(`${OPEN}-lead-ses-lead-1`));
+    expectReactBox({ id: `${BEHAVIOR}-lead-ses-lead-1`, hover: await lit(app, `${BEHAVIOR}-lead-ses-lead-1`, hoverFill(`${OPEN}-lead-ses-lead-1`)) }, { id: `${BEHAVIOR}-lead-ses-lead-1`, hover: hoverFill(`${OPEN}-lead-ses-lead-1`) });
     await app.keyboard.press("down");
-    expect(await lit(app, `${BEHAVIOR}-lead-ses-lead-2`, hoverFill(`${OPEN}-lead-ses-lead-2`))).toBe(hoverFill(`${OPEN}-lead-ses-lead-2`));
+    expectReactBox({ id: `${BEHAVIOR}-lead-ses-lead-2`, hover: await lit(app, `${BEHAVIOR}-lead-ses-lead-2`, hoverFill(`${OPEN}-lead-ses-lead-2`)) }, { id: `${BEHAVIOR}-lead-ses-lead-2`, hover: hoverFill(`${OPEN}-lead-ses-lead-2`) });
     await app.keyboard.press("up");
-    expect(await lit(app, `${BEHAVIOR}-lead-ses-lead-1`, hoverFill(`${OPEN}-lead-ses-lead-1`))).toBe(hoverFill(`${OPEN}-lead-ses-lead-1`));
+    expectReactBox({ id: `${BEHAVIOR}-lead-ses-lead-1`, hover: await lit(app, `${BEHAVIOR}-lead-ses-lead-1`, hoverFill(`${OPEN}-lead-ses-lead-1`)) }, { id: `${BEHAVIOR}-lead-ses-lead-1`, hover: hoverFill(`${OPEN}-lead-ses-lead-1`) });
     await app.keyboard.press("escape");
     await app.waitUntil(() => app.count(id(`${BEHAVIOR}-lead-ses-lead-1`)) === 0, { timeout: 1000 });
     expect(app.shows(id(BEHAVIOR))).toBe(true);

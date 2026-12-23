@@ -27,7 +27,7 @@ describe("FrontmatterProperties", () => {
       }
       for (const { testID, background } of nodes) {
         if (testID?.includes("-item-")) {
-          expect({ id: testID, fill: app.viewStyle(`id:${testID}`)?.backgroundColor }).toEqual({
+          expectReactBox({ id: testID, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, {
             id: testID, fill: background,
           });
         }

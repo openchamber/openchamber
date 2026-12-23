@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import {
@@ -65,8 +66,9 @@ describe("ContextPagesHeader", () => {
           expect(probeCount(app, backProbe)).toBe(0);
           expect(app.shows(`id:${from}-back`)).toBe(true);
           if (id.endsWith("-hover") || id.endsWith("-focus")) {
-            expect(app.viewStyle(`id:${from}-back`)?.backgroundColor ?? null)
-              .toBe(referenceState(reference[scheme], pageBack, "hover"));
+            expectReactBox({ id: `${from}-back`, hover: app.viewStyle(`id:${from}-back`)?.backgroundColor ?? null }, {
+              id: `${from}-back`, hover: referenceState(reference[scheme], pageBack, "hover"),
+            });
           }
         }
       });

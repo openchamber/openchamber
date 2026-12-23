@@ -96,12 +96,15 @@ describe("SidebarConversationRow", () => {
   test("selection is hidden while a page covers the current conversation", async () => {
     const app = await openUnit("sidebar-conversation-row");
     const selector = `id:${id("selected")}-result`;
-    const selected = app.viewStyle(selector)?.backgroundColor;
-    if (!selected) throw new Error("Missing selected conversation fill");
+    const selected = reactLight.nodes.find((node: { testID: string | null }) => node.testID === `${id("selected")}-result`)?.background;
+    if (!selected) throw new Error("Missing React's selected conversation fill");
+    const expectSelected = () =>
+      expectReactBox({ id: selector, fill: app.viewStyle(selector)?.backgroundColor ?? null }, { id: selector, fill: selected });
+    expectSelected();
     await app.press(`id:${id("control-cover")}`);
     expect(app.viewStyle(selector)?.backgroundColor ?? null).toBeNull();
     await app.press(`id:${id("control-cover")}`);
-    expect(app.viewStyle(selector)?.backgroundColor).toBe(selected);
+    expectSelected();
   });
 
   test("expanded results are scoped by session and author, omit the excerpt, and page to an older message", async () => {

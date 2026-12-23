@@ -44,7 +44,7 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
         id: node.testID,
         height: node.bounds.height,
       });
-      expect({ id: node.testID, fill: app.viewStyle(selector)?.backgroundColor ?? null }).toEqual({
+      expectReactBox({ id: node.testID, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
         id: node.testID,
         fill: node.background,
       });
