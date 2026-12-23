@@ -662,6 +662,8 @@ button:enabled:hover > .oc-action-disc:not([data-idle]) {
   --oc-sidebar-gap: 0px;
 }
 
+/* A zone closed at rest drops this inline (`ContextPanel`): a clip path also
+   clips the fixed stage on which a browser page is captured. */
 .oc-sidebar-resize + div :is([data-context-zone="left"], [data-context-zone="bottom"]) {
   overflow-clip-margin: 16px;
   clip-path: inset(0 0 0 -16px);
