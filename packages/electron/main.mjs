@@ -88,7 +88,7 @@ import {
   startupStartedAt,
   takeDeferredAppEvents,
   takeEarlyWindow,
-  buildWindowChromeOptions,
+  buildWindowChromeOptions, linuxWindowBlur, takeOverQuitSignal,
   wasEarlyWindowClosed,
 } from './early-startup.mjs';
 import { sanitizeRuntimeRequestHeaders } from './runtime-request-headers.mjs';
@@ -542,7 +542,7 @@ const performConfirmedQuit = async ({ relaunch = false, installOnQuit = true, ca
 };
 
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
-  process.on(signal, () => {
+  takeOverQuitSignal(signal, () => {
     log.info('[electron] quit signal received', { pid: process.pid, signal });
     void performConfirmedQuit({ installOnQuit: false });
   });
@@ -2210,7 +2210,7 @@ const createAllowedBrowserWindow = ({ label, restoreGeometry, url, runtimeConfig
   browserWindow.on('blur', () => {
     state.focusedWindowIds.delete(browserWindow.id);
   });
-  attachWindowEvents(browserWindow, emitToWindow, process.platform, { app, isLocalSender, log, readSettingsRoot, mutateSettingsRoot });
+  attachWindowEvents(browserWindow, emitToWindow, process.platform, { app, isLocalSender, log, readSettingsRoot, mutateSettingsRoot, windowBlur: linuxWindowBlur() });
 
   attachMacTrafficLightRefreshers(browserWindow, { restore: true });
 

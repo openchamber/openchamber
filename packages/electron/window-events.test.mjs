@@ -1,6 +1,11 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { linuxTransparencyPreference } from './linux-window-blur.mjs';
+import { startWindowBlur } from './linux-window-blur-start.mjs';
 import { attachWindowEvents, isNativeWindowVisible, setWindowTheme } from './window-events.mjs';
 
 test('opening a light Mac instance leaves a system-following window on the OS scheme', () => {
@@ -91,4 +96,63 @@ test('fullscreen layout refreshes remain macOS-only', () => {
   window.emit('leave-full-screen');
 
   assert.deepEqual(reported, []);
+});
+
+test('Linux saves transparency for the next launch when this one has no blur', async () => {
+  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-window-transparency-'));
+  const sent = [];
+  let handle;
+  const mainFrame = {};
+  const window = Object.assign(new EventEmitter(), {
+    isDestroyed: () => false,
+    setBackgroundColor: () => assert.fail('an opaque window was cleared'),
+    webContents: {
+      mainFrame,
+      ipc: { handle: (channel, handler) => { if (channel === 'openchamber:window-transparency') handle = handler; } },
+      send: (_channel, value) => sent.push(value),
+    },
+  });
+  attachWindowEvents(window, () => {}, 'linux', {
+    app: { isPackaged: false, getPath: () => userData },
+    isLocalSender: () => true,
+    readSettingsRoot: () => assert.fail('settings.json may not be the right one at launch'),
+    mutateSettingsRoot: () => assert.fail('settings.json may not be the right one at launch'),
+    windowBlur: { supported: true, active: false },
+  });
+  const event = { senderFrame: mainFrame };
+  assert.equal(await handle(event), false);
+  assert.equal(await handle(event, true), 'after-restart');
+  assert.equal(linuxTransparencyPreference(userData).read(), true);
+  assert.equal(await handle(event), 'after-restart');
+  assert.equal(await handle(event, false), false);
+  assert.deepEqual(sent, ['after-restart', false]);
+  window.emit('closed');
+  fs.rmSync(userData, { recursive: true, force: true });
+});
+
+test('Linux tells only the local page, once, that the last start failed', async () => {
+  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-window-transparency-'));
+  await linuxTransparencyPreference(userData).write(true);
+  fs.writeFileSync(path.join(userData, 'window-transparency-start'), 'starting');
+  await startWindowBlur({ userData, connect: async () => ({ supported: true, active: false }) });
+
+  const handlers = new Map();
+  const mainFrame = {};
+  let local = true;
+  const window = Object.assign(new EventEmitter(), {
+    webContents: { mainFrame, ipc: { handle: (channel, handler) => handlers.set(channel, handler) } },
+  });
+  attachWindowEvents(window, () => {}, 'linux', {
+    app: { isPackaged: false, getPath: () => userData },
+    isLocalSender: () => local,
+    windowBlur: { supported: true, active: false },
+  });
+  const ask = (senderFrame = mainFrame) => handlers.get('openchamber:take-window-transparency-failure')({ senderFrame });
+  assert.throws(() => ask({}), /Local main frame required/);
+  local = false;
+  assert.throws(() => ask(), /Local main frame required/);
+  local = true;
+  assert.deepEqual([ask(), ask()], [true, false]);
+  window.emit('closed');
+  fs.rmSync(userData, { recursive: true, force: true });
 });

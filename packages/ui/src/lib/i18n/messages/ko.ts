@@ -30,6 +30,7 @@ import { partLoadFailedI18n } from './part-load-failed.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
 import { folderGoneI18n } from './folder-gone.i18n';
+import { windowTransparencyFailureI18n } from './window-transparency-failure.i18n';
 import { questionsInChatI18n } from './questions-in-chat.i18n';
 import { sessionNoticesI18n } from './session-notices.i18n';
 import { settingsHintsI18n } from './settings-hints.i18n';
@@ -275,6 +276,7 @@ export const dict: Record<I18nKey, string> = {
   ...updateCheckErrorsI18n.ko,
   ...secretRequestI18n.ko,
   ...folderGoneI18n.ko,
+  ...windowTransparencyFailureI18n.ko,
   ...questionsInChatI18n.ko,
   ...sessionNoticesI18n.ko,
   ...settingsHintsI18n.ko,

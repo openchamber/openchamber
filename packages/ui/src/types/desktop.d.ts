@@ -14,7 +14,9 @@ declare global {
       transparentWindow?: boolean;
       acrylic?: boolean;
       windowTransparency?: () => boolean;
-      setWindowTransparency?: (enabled: boolean) => Promise<boolean>;
+      windowTransparencyAfterRestart?: () => boolean;
+      setWindowTransparency?: (enabled: boolean) => Promise<boolean | 'after-restart'>;
+      takeWindowTransparencyFailure?: () => Promise<boolean>;
     };
     __OPENCHAMBER_PLATFORM__?: string;
     __OPENCHAMBER_DESKTOP_BOOT_OUTCOME__?: DesktopBootOutcome;

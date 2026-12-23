@@ -31,7 +31,8 @@ Electron owns native windows, privileged IPC, desktop host credentials, browser-
 Windows 11 22H2 (build 22621) introduced the system backdrop material.
 Only windows created with that material get the preload capability to clear
 their workspace. DWM owns the effect; Electron's `transparent` option and
-the Linux theme alpha path must stay off on Windows.
+the Linux theme alpha path must stay off on Windows. Linux windows with a blur
+helper reuse this styling (*Why Linux glass needs a helper and a restart*).
 
 Each window keeps its own Acrylic material and toggles it only when the
 device's window transparency setting changes. Restore the transparent
@@ -209,6 +210,56 @@ layout events cannot restart the backdrop.
 The renderer uses the solid web theme, including any custom window tint.
 
 AppKit's sidebar material blurs what is behind a main window. The renderer lets it show only through the workspace tint. Both the early window and later windows use the same options. Linux's opt-in alpha channel is a separate feature that lets the theme control individual surfaces.
+
+### Why Linux glass needs a helper and a restart
+
+Compositors with `ext-background-effect-v1` (COSMIC) blur only windows that ask,
+and Electron cannot ask. `native/window-blur` adds the request on the way to the
+compositor. The connection and the window's alpha channel are fixed at launch,
+so turning the setting on takes a restart; it reads
+`after-restart` until then. While the helper runs, the setting switches live:
+the window stays transparent and the page paints its background solid or clear.
+`entry.mjs` waits for the helper before `ready`, because Chromium connects to
+the display right after.
+
+On Linux the setting is a file in `userData`, not `desktopWindowTransparency` in
+`settings.json`. It is read before `ready`, when an `OPENCHAMBER_DATA_DIR` set in
+a shell startup file is not known yet, so `settings.json` could be the wrong one.
+
+The setting defaults to off on Linux, unlike macOS and Windows, because the app
+depends on the helper process while it is on: if the helper dies, the app does
+too. Where the compositor cannot blur, on X11, with the system title bar or
+without the helper binary, windows stay solid and the setting is not offered.
+The check runs at every launch; a helper that does not answer within two seconds
+counts as no support.
+
+A failing helper must not keep the app from opening, because the switch is
+inside the app:
+
+- `connectWindowBlur` (`linux-window-blur.mjs`) asks the compositor through the
+  helper before Chromium gets its display. A helper that answered and then died,
+  froze or drops connections leaves this start with solid windows and the
+  setting as it was.
+- Chromium can still fail on something that question does not exercise.
+  `window-transparency-start` in `userData` says `starting` until the first
+  window paints, then `shown`, and goes away on every exit that runs our code.
+  A start that finds `starting` turns the setting off, stays on the compositor's
+  own display and has the page say why once. A leftover `shown` is a kill, a
+  crash or a dead helper after a working start, so it is only logged. Counting
+  such exits would turn the setting off for people whose machine lost power.
+  SIGINT, SIGTERM and SIGHUP exit through `quitDuringStart` until `main.mjs`
+  takes them over, so logging out during a start leaves no record. Chromium
+  puts its own handlers over them while it starts; `reclaimQuitSignals` takes
+  the signals back before the main module loads, and Electron's `quit` event
+  clears the record in between. `takeOverQuitSignal` adds the listener of
+  `main.mjs` before it removes ours: the other way round Node drops a signal
+  that arrived while the module was loading, and the app ignores it.
+  If the record cannot be written, this start goes without the helper.
+- `main.log` gets every launch failure and the helper's death. The helper writes
+  its own errors and its death there through stderr, since the app closes too
+  fast to do it. Lines from before the main module are held until the log opens.
+  The helper keeps the file it was given, so after a log rotation its lines go
+  to `main.old.log`.
 
 ### Why keep-awake follows the local server
 

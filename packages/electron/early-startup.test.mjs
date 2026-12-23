@@ -1,4 +1,5 @@
-import { afterAll, afterEach, beforeAll, expect, mock, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,8 +11,8 @@ const overlap = (a, b) => Math.max(0, Math.min(a.x + a.width, b.x + b.width) - M
   * Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
 
 mock.module('electron', () => ({
-  app: { isPackaged: false, getAppPath: () => '' },
-  BrowserWindow: class {},
+  app: { once: () => {}, isPackaged: false, getAppPath: () => '', getPath: () => dataDir, commandLine: { getSwitchValue: () => '' }, whenReady: async () => {} },
+  BrowserWindow: class extends EventEmitter { show() {} focus() {} maximize() {} isDestroyed() { return false; } async loadURL() {} },
   nativeTheme: {},
   protocol: {},
   screen: {
@@ -21,8 +22,10 @@ mock.module('electron', () => ({
     getPrimaryDisplay: () => displays[0],
   },
 }));
-const { buildMainWindowOptions, buildRendererAdditionalArguments, buildWindowChromeOptions, resolveSplashBackgroundColor, resolveMainWindowBounds, resolveRestoredWindowBounds } = await import('./early-startup.mjs');
+const { createEarlyWindow, takeEarlyWindow, buildMainWindowOptions, buildRendererAdditionalArguments, buildWindowChromeOptions, resolveSplashBackgroundColor, resolveMainWindowBounds, resolveRestoredWindowBounds, startLinuxWindowBlur } = await import('./early-startup.mjs');
 const { readContextWindowState } = await import('./context-window.mjs');
+const { linuxTransparencyPreference } = await import('./linux-window-blur.mjs');
+const { installWindowBlurLog, takeWindowTransparencyFailure } = await import('./linux-window-blur-start.mjs');
 
 const originalPlatform = process.platform;
 const originalDataDir = process.env.OPENCHAMBER_DATA_DIR;
@@ -117,6 +120,120 @@ test.each([
   } finally {
     version.mockRestore();
   }
+});
+
+test.each([
+  ['behind the blur helper', true, { supported: true, active: true }, '1'],
+  ['turned off since launch', false, { supported: true, active: true }, '0'],
+  ['turned on since launch', true, { supported: true, active: false }, '0'],
+  ['without blur support', true, { supported: false, active: false }, null],
+])('Linux window %s', async (_name, enabled, blur, transparency) => {
+  setPlatform('linux');
+  await linuxTransparencyPreference(dataDir).write(enabled);
+  await startLinuxWindowBlur(async () => ({ ...blur, restore: () => {} }));
+  try {
+    const options = mainWindowOptions();
+    const args = options.webPreferences.additionalArguments;
+    expect(options.transparent).toBe(blur.active);
+    expect(options.backgroundColor).toBe(transparency === '1' ? '#00000000' : '#000000');
+    expect(args.includes('--openchamber-acrylic=1')).toBe(blur.active);
+    expect(args.find((arg) => arg.startsWith('--openchamber-window-transparency='))?.split('=')[1] ?? null).toBe(transparency);
+    // Mini Chat is opaque and keeps its shadow.
+    expect(buildWindowChromeOptions().transparent).toBe(false);
+  } finally {
+    await linuxTransparencyPreference(dataDir).write(false);
+    await startLinuxWindowBlur(async () => ({ supported: false, active: false, restore: () => {} }));
+  }
+});
+
+describe('a start with Linux window transparency on', () => {
+  const lines = [];
+  const attempts = [];
+  let exitListener;
+  let once;
+  const preference = () => linuxTransparencyPreference(dataDir);
+  const start = () => startLinuxWindowBlur(async ({ enabled }) => {
+    attempts.push(enabled);
+    return { supported: true, active: enabled, restore: () => {} };
+  });
+  const messages = () => lines.splice(0).map((line) => line[1]);
+
+  beforeEach(async () => {
+    setPlatform('linux');
+    attempts.length = 0;
+    const log = (level) => (...line) => lines.push([level, ...line]);
+    installWindowBlurLog({ warn: log('warn'), error: log('error') });
+    once = spyOn(process, 'once').mockImplementation((event, listener) => {
+      if (event === 'exit') exitListener = listener;
+      return process;
+    });
+    await preference().write(true);
+  });
+  afterEach(async () => {
+    exitListener?.();
+    once.mockRestore();
+    setPlatform('linux');
+    await preference().write(false);
+    await start();
+    takeEarlyWindow();
+    lines.length = 0;
+  });
+
+  test('that never showed a window turns the setting off next time and says so once', async () => {
+    await start();
+    await start();
+    expect(attempts).toEqual([true, false]);
+    expect(preference().read()).toBe(false);
+    expect(messages()).toEqual(['[window-blur] the last start with window transparency on never showed a window; turning it off']);
+    expect([takeWindowTransparencyFailure(), takeWindowTransparencyFailure()]).toEqual([true, false]);
+
+    await start();
+    expect(messages()).toEqual([]);
+    expect(takeWindowTransparencyFailure()).toBe(false);
+  });
+
+  test('that showed its window keeps the setting, even when the app is killed', async () => {
+    await start();
+    createEarlyWindow().browserWindow.emit('ready-to-show');
+    await start();
+    expect(attempts).toEqual([true, true]);
+    expect(preference().read()).toBe(true);
+    expect(takeWindowTransparencyFailure()).toBe(false);
+    expect(messages()).toEqual(['[window-blur] the app did not quit normally last time, with window transparency on']);
+  });
+
+  test('that is quit before its window shows keeps the setting', async () => {
+    await start();
+    exitListener();
+    await start();
+    expect(attempts).toEqual([true, true]);
+    expect(takeWindowTransparencyFailure()).toBe(false);
+    expect(messages()).toEqual([]);
+  });
+
+  test('that opens no window in the background keeps the setting', async () => {
+    process.argv.push('--background');
+    try {
+      await start();
+      await Promise.resolve();
+    } finally {
+      process.argv.pop();
+    }
+    await start();
+    expect(attempts).toEqual([true, true]);
+  });
+
+  test('goes without the helper when it cannot be recorded', async () => {
+    const write = spyOn(fs, 'writeFileSync').mockImplementation(() => { throw new Error('read-only'); });
+    try {
+      await start();
+    } finally {
+      write.mockRestore();
+    }
+    expect(attempts).toEqual([false]);
+    expect(preference().read()).toBe(true);
+    expect(messages()).toEqual(['[window-blur] could not record the start']);
+  });
 });
 
 test('macOS keeps the hidden title bar with its traffic lights', () => {
