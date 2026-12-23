@@ -97,7 +97,7 @@ Where the check runs:
   routes, such as a form's reply and cancel, run in the folder the request
   names, so only that folder is checked. A lookup of `global` answers 400, which would refuse
   every reply to such a form.
-- The trust store keeps the latest 20 fingerprints per repository. Sharing
+- The trust store keeps the latest 100 fingerprints per repository. Sharing
   by source identity requires a verified checkout. For linked worktrees,
   the `.git` pointer must resolve under the repository's canonical
   `.git/worktrees` directory, and `commondir` and the `gitdir` backlink must

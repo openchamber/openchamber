@@ -7,6 +7,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'fs/p
 
 import { assessOpenCodeConfig } from './assessment.js';
 import { createOpenCodeTrust, OPENCODE_TRUST_REQUIRED } from './index.js';
+import { createOpenCodeTrustStore } from './store.js';
 import { updateMcpConfig } from '../opencode/mcp.js';
 
 const sha256 = (text) => createHash('sha256').update(text).digest('hex');
@@ -1083,6 +1084,21 @@ describe('createOpenCodeTrust', () => {
     await write('.opencode/plugins/probe.js', 'export default { changed: true }');
     trust.followLocations(true);
     expect(await trust.isTrusted(repo)).toBe(false);
+  });
+
+  it('keeps the most recent 100 approvals across folders in a repository', async () => {
+    const filePath = path.join(root, 'data', 'opencode-trust.json');
+    const store = createOpenCodeTrustStore({ filePath });
+    const key = path.join(repo, '.git');
+    const fingerprints = Array.from({ length: 101 }, (_, i) => sha256(`folder-${i}`));
+    await store.seed(fingerprints.slice(0, 21).map((value) => [key, value]));
+    expect(await store.has(key, fingerprints[0])).toBe(true);
+    for (const value of fingerprints.slice(21, 100)) await store.add(key, value);
+    expect(await store.has(key, fingerprints[0])).toBe(true);
+    expect(await store.has(key, fingerprints[100])).toBe(false);
+    await store.add(key, fingerprints[100]);
+    const saved = JSON.parse(await readFile(filePath, 'utf8'));
+    expect(saved.repositories[key].fingerprints).toEqual(fingerprints.slice(1).reverse());
   });
 
   it('trusts nothing from a store it cannot read', async () => {
