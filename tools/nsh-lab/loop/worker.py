@@ -13,6 +13,7 @@ import json
 import lzma
 import os
 from pathlib import Path
+import random
 import re
 import shlex
 import shutil
@@ -490,6 +491,8 @@ def take(place):
     place.save(reference=reference)
     build.write(place.folder / "changes.json", json.dumps(request["changes"]))
     if (incoming / "scenario").exists():
+        # Pictures of the last comparison don't belong to these files, and `pair` may fail before it takes new ones.
+        build.write(place.folder / "compared", "")
         shutil.rmtree(place.folder / "scenario", ignore_errors=True)
         (incoming / "scenario").rename(place.folder / "scenario")
     if request["before"] == request["after"]:
@@ -810,6 +813,21 @@ def pages_run(place):
     return state.returncode == 0 and (place.folder / "stand.json").exists()
 
 
+def free_ports(*names):
+    """Not a port the system picks: it takes those from 32768 up, and gives them to any outgoing connection too, also in the
+    seconds until the pages listen."""
+    ports = {}
+    with contextlib.ExitStack() as held:
+        for port in random.sample(range(20000, 32000), 1000):
+            free = held.enter_context(socket.socket())
+            with contextlib.suppress(OSError):
+                free.bind(("127.0.0.1", port))
+                ports[names[len(ports)]] = port
+                if len(ports) == len(names):
+                    return ports
+    sys.exit("No free port for the pages")
+
+
 def start_pages(place, kind="pages"):
     """The tip's own server, with made-up sessions, behind one address per app."""
     if pages_run(place):
@@ -818,12 +836,7 @@ def start_pages(place, kind="pages"):
     started = time.time()
     stop_unit(f"{place.unit}-pages")
     (place.folder / "stand.json").unlink(missing_ok=True)
-    ports = {}
-    with contextlib.ExitStack() as held:
-        for side in ("nsh", "react", "tip", "before"):
-            free = held.enter_context(socket.socket())
-            free.bind(("127.0.0.1", 0))
-            ports[side] = free.getsockname()[1]
+    ports = free_ports("nsh", "react", "tip", "before")
     build.write(place.folder / "ports.json", json.dumps(ports))
     tip_site = TIPS / place.read()["tip"] / "site"
     log = place.folder / "pages.log"
@@ -993,6 +1006,7 @@ def pair(place, arguments):
                     raise
                 return UNBUILT
         start_pages(place, "pair")
+        build.write(place.folder / "compared", place.read()["tree"])
         code = place.run(f"node {KIT}/play.mjs {place.folder}/scenario/{shlex.join(arguments)}")
         if code not in (0, KILLED) and not pages_run(place):
             # The apps lost their server on the way, so every difference may come from that.
@@ -1345,7 +1359,9 @@ def close_own_kit(name):
 
 def pictures(place, scenario):
     """An unlanded kit's verdict stays here: without pair.json no client, however edited, can make a landing receipt of it."""
-    build.write(place.folder / "complete", place.read()["tree"])
+    # Another command of the same copy can bring newer files before the client asks for these.
+    compared = place.folder / "compared"
+    build.write(place.folder / "complete", compared.read_text() if compared.exists() else place.read()["tree"])
     without = ["--exclude=pair.json"] if place.own_kit else []
     subprocess.run(["tar", "c", *without, "-C", str(place.folder / "out" / scenario), ".", "-C", str(place.folder), "scenario", "complete"], check=True)
 

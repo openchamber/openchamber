@@ -83,6 +83,10 @@ def native_importers(baseline):
     return found
 
 
+# What runs the tests. It decides neither the code under a test nor what the test asks for.
+RUNNER = {f"tools/nsh-lab/loop/tests/{name}" for name in ("baseline.py", "engine.py", "run.py", "pool.py", "install.sh", "test_bundle.rs")}
+
+
 def affected(files, baseline, changes):
     if not baseline:
         return files
@@ -102,10 +106,7 @@ def affected(files, baseline, changes):
     global_inputs = ("packages/nsh/ext/", "packages/nsh/patches/", "packages/nsh/tools/",
                      "packages/ui/src/lib/i18n/")
     execution_inputs = {
-        "bun.lock", "package.json", "packages/nsh/scripts/nsh-patches.sh",
-        "tools/nsh-lab/loop/tests/baseline.py", "tools/nsh-lab/loop/tests/engine.py",
-        "tools/nsh-lab/loop/tests/run.py", "tools/nsh-lab/loop/tests/pool.py", "tools/nsh-lab/loop/tests/install.sh",
-        "tools/nsh-lab/loop/tests/test_bundle.rs",
+        "bun.lock", "package.json", "packages/nsh/scripts/nsh-patches.sh", *RUNNER,
     }
     if any(p.startswith(global_inputs) or p.endswith(("/package.json", "/nsh-rust.lock", "/nsh.json", "/scripts/nsh"))
            or p in execution_inputs for p in paths):
@@ -311,18 +312,20 @@ def outcome(row):
     return Counter((item["name"], item["status"], signature(item)[1] if item["failure"] else "") for item in row["results"])
 
 
-def observe(runs):
+def observe(runs, earlier=()):
     """The clean result of one file from several runs of the same commit.
 
     A test that both passed and failed counts as passing, and its failures go to `flaky`. A test that never passed keeps its most
     frequent failure, and the others go to `ways`. Both need two runs that showed the failure, so one timeout on a busy worker
-    never excuses a later one. `short` says that a test that never passed showed a failure only once so far."""
+    never excuses a later one. `short` says that a test that never passed showed a failure only once so far.
+    `earlier` are runs of the same code under an older runner. They only add failures to `flaky` and `ways`. If a test never passed
+    in them and passes now, the runner was at fault and is repaired: then only a failure that the new runs show too counts."""
     def groups(results):
         found = {}
         for item in results:
             found.setdefault(item["name"], []).append(item)
         return found
-    runs = [groups(row["results"]) for row in runs]
+    runs, earlier = ([groups(row["results"]) for row in rows] for rows in (runs, earlier))
     results, extra, short = [], dict(flaky=[], ways=[]), False
     for name in runs[0]:
         seen = [run[name] for run in runs if name in run]
@@ -336,6 +339,12 @@ def observe(runs):
             chosen = green[0]
         results += chosen
         kept = {signature(item) for item in chosen if item["failure"]}
+        now = {signature(item) for group in red for item in group if item["failure"]}
+        before = [run[name] for run in earlier if name in run]
+        if green and all(any(item["failure"] for item in group) for group in before):
+            before = [group for group in before if now & {signature(item) for item in group if item["failure"]}]
+        seen = before + seen
+        red = [group for group in seen if any(item["failure"] for item in group)]
         ways = [Counter(signature(item) for item in group if item["failure"]) for group in red]
         for key in dict.fromkeys(key for way in ways for key in way):
             times = sum(key in way for way in ways)
@@ -356,9 +365,18 @@ def pack(rows):
     return list(found.values())
 
 
-def unpack(row):
-    """Every clean run behind this row. A record that carries the file on keeps them, because its inputs are the same."""
-    return [dict(results=results) for times, results in row.get("seen", [[1, row["results"]]]) for _ in range(times)]
+def unpack(row, key="seen"):
+    """Every clean run behind this row. A record that carries the file on keeps them, because its inputs are the same.
+    With `earlier`: those under an older runner."""
+    return [dict(results=results) for times, results in row.get(key, [] if key == "earlier" else [[1, row["results"]]]) for _ in range(times)]
+
+
+def recall(row, runs, earlier):
+    """The row of a file with what these runs showed, and whether more runs could tell more."""
+    results, extra, short = observe(runs, earlier)
+    row = {key: value for key, value in row.items() if key not in ("flaky", "ways", "earlier")}
+    more = {**extra, "earlier": pack(earlier)}
+    return dict(row, results=results, seen=pack(runs), **{key: items for key, items in more.items() if items}), extra, short
 
 
 def disagree(rows):
@@ -392,7 +410,8 @@ def racy(folder, reports):
 def inherit(previous, files, folder, parent, root="."):
     """Adds the recorded flaky failures of the nearest ancestor that has a baseline, when `parent` was skipped and has none.
 
-    They count for a file only if nothing it depends on changed up to the parent. A record carries them on by the same rule."""
+    They count for a file only if nothing it depends on changed up to the parent, apart from the runner. A record carries them
+    on by the same rule."""
     def git(*arguments):
         return os.fsdecode(subprocess.check_output(["git", *arguments], cwd=root))
     ancestor = next((commit for commit in git("rev-list", "--first-parent", "-n", "300", parent).split() if target(folder, commit).exists()), None)
@@ -400,7 +419,7 @@ def inherit(previous, files, folder, parent, root="."):
         return
     recorded = read(folder, ancestor)
     changes = set(git("diff", "--no-renames", "--name-only", "-z", ancestor, parent).split("\0")[:-1])
-    for file in set(files) & previous.keys() & recorded.keys() - affected(set(recorded), recorded, changes):
+    for file in set(files) & previous.keys() & recorded.keys() - affected(set(recorded), recorded, changes - RUNNER):
         for key in ("flaky", "ways"):
             if recorded[file].get(key):
                 previous[file][key] = recorded[file][key]

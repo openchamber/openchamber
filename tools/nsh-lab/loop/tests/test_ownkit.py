@@ -4,11 +4,13 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import sys
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 
 LOOP = Path(__file__).resolve().parents[1]
 
@@ -37,6 +39,16 @@ class OwnKit(unittest.TestCase):
             kit.mkdir(parents=True)
             for name in ("worker.py", "literals.py"):
                 shutil.copy(LOOP / name, kit / name)
+
+    def test_the_pages_get_ports_the_system_gives_to_nobody_else(self):
+        w = worker(self.root / "kit")
+        with socket.socket() as taken:
+            taken.bind(("127.0.0.1", 0))
+            busy = taken.getsockname()[1]
+            with mock.patch.object(w.random, "sample", lambda *_: [busy, *range(20000, 21000)]):
+                ports = w.free_ports("nsh", "react")
+        self.assertEqual((list(ports), len(set(ports.values())), busy in ports.values()), (["nsh", "react"], 2, False))
+        self.assertTrue(all(20000 <= port < 32000 for port in w.free_ports("a", "b", "c", "d").values()))
 
     def test_both_kits_use_the_same_shared_folders(self):
         installed, own = worker(self.root / "kit"), worker(self.place / "kit")
@@ -81,6 +93,16 @@ class OwnKit(unittest.TestCase):
         expected = {"a.png", "scenario/look.mjs", "complete"}
         self.assertEqual(self.names("some-copy", "--own-kit", "pictures", "look"), expected)
         self.assertEqual(self.names("some-copy", "pictures", "look"), expected | {"pair.json"})
+
+    def test_the_pictures_belong_to_the_files_that_were_compared(self):
+        """Another command of the copy may have brought newer files since."""
+        place = self.root / "work/some-copy"
+        self.finished_pair(place)
+        for compared, label in ((None, "abc"), ("older", "older")):
+            if compared:
+                (place / "compared").write_text(compared)
+            with tarfile.open(fileobj=io.BytesIO(self.ask("some-copy", "pictures", "look").stdout)) as tar:
+                self.assertEqual(tar.extractfile("complete").read().decode(), label)
 
     def test_the_worker_hands_out_no_measurements_of_an_own_kit(self):
         reading = "packages/nsh/units/button/react.dark.layout.json"

@@ -1,6 +1,7 @@
 """One pool of test processes for every copy on the worker.
 
-A test file takes about 1.35 GiB while it is bundled, and all builds share 28 GiB. Each run keeps a locked ticket
+A test file takes about 0.3 GiB and up to 1.2 while it is bundled, and everything on the worker shares 34. More places
+would only slow everybody down, because the processors are busy too. Each run keeps a locked ticket
 that says how many files it runs now. The lock goes with the process, so a run that dies gives its share back."""
 
 import contextlib
@@ -15,6 +16,8 @@ SIZE = 16
 RECORDER = 4
 # Its name in the pool. Checkouts from before this rule look for `record_` and would leave it 8 places, also unused ones.
 RECORD = "the record of "
+# Everybody waits for a landing. With an equal part the 36 test files of one took eight minutes.
+LANDER, LANDING = 8, "a landing"
 
 
 def shares(wants, size=SIZE, reserved=None):
@@ -83,11 +86,11 @@ class Pool:
             runs = self.runs()
             mine = next(index for index, run in enumerate(runs) if run is self.state)
             free = self.size - sum(run["held"] for run in runs)
-            reserved = [min(RECORDER, self.size // 2) if run["copy"].startswith(RECORD) else 0 for run in runs]
+            reserved = [min(LANDER if run["copy"] == LANDING else RECORDER, self.size // 2) if run["copy"].startswith((RECORD, LANDING)) else 0 for run in runs]
             short = [max(0, min(first, run["want"]) - run["held"]) for run, first in zip(runs, reserved)]
             waiting = [index for index, run in enumerate(runs) if not run["held"] and run["want"] and not reserved[index]]
             others = free - sum(short) + short[mine]
-            # The recorder takes its part first. A run that has nothing yet goes before one that wants more.
+            # A landing and the recorder take their part first. A run that has nothing yet goes before one that wants more.
             allowed = free > 0 if short[mine] else waiting.index(mine) < others if mine in waiting else (
                 others > len(waiting) and self.state["held"] < shares([run["want"] for run in runs], self.size, reserved)[mine])
             if allowed:

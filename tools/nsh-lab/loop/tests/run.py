@@ -13,9 +13,9 @@ import time
 import subprocess
 from collections import Counter, defaultdict
 
-from baseline import affected, borrow, category, cause, check_coverage, classify, clean_rate, disagree, fixed, incomplete, judge, lost, observe, outcome, pack, publish, racy, read, recorded_ways, save, unpack, unsettled, write
+from baseline import RUNNER, affected, borrow, category, cause, check_coverage, classify, clean_rate, disagree, fixed, incomplete, judge, lost, observe, outcome, pack, publish, racy, read, recall, recorded_ways, save, unpack, unsettled, write
 from engine import NSH, ROOT, TOOLS, run
-from pool import RECORD, Pool
+from pool import LANDING, RECORD, Pool
 
 
 # A test that never passes can fail in a second way so rarely that five runs show it once. More runs cost only its own file.
@@ -43,6 +43,10 @@ def restore_layouts(changes):
         return
     subprocess.run(["python3", "-B", str(folder / "unpack.py")], check=True)
     stamp.write_text(digest)
+
+
+# Seconds between the lines that say how far a run is.
+TOLD_EVERY = 60
 
 
 def unread(output):
@@ -75,7 +79,8 @@ async def turn(pool):
 async def suite(files, jobs, timeout, journal=None):
     report = {}
     left = list(files)
-    copy = Path(os.environ.get("LOOP_WORK", ROOT)).name
+    # Only a landing runs outside the loop's places.
+    copy = Path(os.environ["LOOP_WORK"]).name if "LOOP_WORK" in os.environ else LANDING
     if copy.startswith("record_"):
         copy = RECORD + copy[len("record_"):][:10]
 
@@ -99,9 +104,19 @@ async def suite(files, jobs, timeout, journal=None):
             journal.write(json.dumps([file, report[file]], ensure_ascii=False) + "\n")
             journal.flush()
 
+    async def progress():
+        """Says how far a long run is. A line that nobody confirms also shows a connection that broke without a word: the
+        system then closes it after about 15 minutes, and `turn` stops the run."""
+        while True:
+            await asyncio.sleep(TOLD_EVERY)
+            print(f"{len(report)} of {len(files)} files done", flush=True)
+
     with Pool(os.environ.get("NSH_TEST_POOL", TOOLS.parent / "test-pool"), copy, min(jobs, len(left))) as pool:
-        gate = asyncio.Lock()
-        await asyncio.gather(*(worker(pool, gate) for _ in range(min(jobs, len(left)))))
+        gate, telling = asyncio.Lock(), asyncio.ensure_future(progress())
+        try:
+            await asyncio.gather(*(worker(pool, gate) for _ in range(min(jobs, len(left)))))
+        finally:
+            telling.cancel()
     return report
 
 
@@ -142,6 +157,22 @@ def repeat(report, baseline, args):
     return runs, gone
 
 
+def remember(report, baseline, changes, files):
+    """Gives the files that this record ran only because the runner changed what earlier runs of the same code showed."""
+    if not changes & RUNNER:
+        return
+    alone = report.keys() & baseline.keys() - affected(files, baseline, changes - RUNNER)
+    kept = 0
+    for file in alone:
+        old, row = baseline[file], report[file]
+        if incomplete(row) or incomplete(old) or not old.keys() & {"flaky", "ways", "seen", "earlier"}:
+            continue
+        # The newest last, so that they are the ones that stay when there are enough.
+        report[file] = recall(row, [row], [*unpack(old, "earlier"), *unpack(old)][-ENOUGH:])[0]
+        kept += 1
+    print(f"Only the runner changed for {len(alone)} files, and {kept} of them keep what earlier runs showed", flush=True)
+
+
 def queued():
     """Another tip waits for its record."""
     return len(list((TOOLS.parent / "tips").glob("*/record.json"))) > 1
@@ -158,7 +189,7 @@ def settle(complete, report, baseline, args, folder, reports):
     observed = {file: [row] for file, row in report.items() if not incomplete(row) and (
         file in races or file in before and (before[file].get("flaky") or before[file].get("ways") or outcome(before[file]) != outcome(row)))}
     always = {file for file in observed if file in races or before.get(file, {}).get("flaky") or before.get(file, {}).get("ways")}
-    carried = {file: unpack(row) for file, row in complete.items() if file in races and file not in report and not incomplete(row)}
+    carried = {file: unpack(row) for file, row in complete.items() if (file in races or row.get("flaky")) and file not in report and not incomplete(row)}
     carried = {file: rows for file, rows in carried.items() if len(rows) < ENOUGH} if not queued() else {}
     observed.update(carried)
     left = sorted(observed)
@@ -179,9 +210,8 @@ def settle(complete, report, baseline, args, folder, reports):
             left = [file for file in left if (len(observed[file]) < ENOUGH if file in carried else file in always or disagree(observed[file]))]
     found = Counter()
     for file, rows in observed.items():
-        results, extra, _ = observe(rows)
-        row = {key: value for key, value in complete[file].items() if key not in ("flaky", "ways")}
-        complete[file] = dict(row, results=results, seen=pack(rows), **{key: items for key, items in extra.items() if items})
+        earlier = unpack(complete[file], "earlier") if len(rows) < ENOUGH else []
+        complete[file], extra, _ = recall(complete[file], rows, earlier)
         found.update({key: len(items) for key, items in extra.items()})
         if disagree(rows):
             races.add(file)
@@ -362,6 +392,7 @@ def main():
             return 3
     if args.record:
         complete = {file: baseline[file] for file in files - selected}
+        remember(report, baseline, changes, files)
         complete.update(report)
         # Others compare with the first pass meanwhile.
         folder.mkdir(parents=True, exist_ok=True)

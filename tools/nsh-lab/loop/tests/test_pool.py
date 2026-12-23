@@ -12,9 +12,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import run
-from baseline import affected, publish, racy, read, unsettled
+from baseline import affected, classify, gate_failures, publish, racy, read, unsettled
 from engine import Lost, check_killed
-from pool import RECORD, Pool, shares
+from pool import LANDING, RECORD, Pool, shares
 
 HOLD = """
 import sys, time
@@ -88,6 +88,20 @@ class PoolTests(unittest.TestCase):
                 self.assertIsNotNone(record.take())
                 self.assertIsNone(b.take())
 
+    def test_a_landing_gets_half_of_the_places_first(self):
+        with tempfile.TemporaryDirectory() as folder, Pool(folder, "a", 16, 16) as a:
+            while a.take() is None:
+                pass
+            self.assertEqual(a.state["held"], 16)
+            with Pool(folder, "b", 16, 16) as b, Pool(folder, LANDING, 16, 16) as landing, Pool(folder, RECORD + "x", 16, 16) as record:
+                for run in [landing] * 8 + [record] * 4:
+                    a.give(16)
+                    self.assertIsNotNone(b.take())
+                    self.assertIsNone(run.take())
+                a.give(16)
+                self.assertIsNone(b.take())
+                self.assertEqual((landing.state["held"], record.state["held"]), (8, 4))
+
 
 class UnreadTests(unittest.TestCase):
     def test_only_a_reader_that_left_counts(self):
@@ -111,6 +125,18 @@ class UnreadTests(unittest.TestCase):
             run.asyncio.run(run.suite(["a", "b", "c", "d"], 1, 1))
         self.assertEqual(len(started), 2)
         self.assertEqual(list(Path(folder).glob("*.json")), [])
+
+    def test_a_long_run_says_how_far_it_is(self):
+        async def once(*_):
+            await run.asyncio.sleep(0.05)
+            return [], []
+
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, NSH_TEST_POOL=folder), \
+                patch.multiple(run, run=once, TOLD_EVERY=0.02), contextlib.redirect_stdout(io.StringIO()) as said:
+            report = run.asyncio.run(run.suite(["a", "b", "c"], 1, 1))
+        self.assertEqual(len(report), 3)
+        self.assertIn("0 of 3 files done", said.getvalue())
+        self.assertIn("2 of 3 files done", said.getvalue())
 
 
 class LostTests(unittest.TestCase):
@@ -363,6 +389,71 @@ class RaceTests(unittest.TestCase):
         new = self.settle(old, {"race": self.row()}, old, "late", None, None, None)
         self.assertNotIn("flaky", new["race"])
         self.assertEqual(sum(times for times, _ in new["race"]["seen"]), 5)
+
+    RUNNER = "tools/nsh-lab/loop/tests/run.py"
+
+    def remember(self, report, old, *changes):
+        with contextlib.redirect_stdout(io.StringIO()):
+            run.remember(report, old, set(changes), set(report))
+        return report["race"]
+
+    def test_a_new_runner_keeps_what_the_same_code_was_seen_to_do(self):
+        old = self.settle({"race": self.row()}, {}, {"race": self.row()}, "late", "late", None, None)
+        names = lambda row, key="flaky": [(item["failure"]["message"], item["times"], item["runs"]) for item in row.get(key, [])]
+        self.assertEqual(names(self.remember({"race": self.row()}, old, self.RUNNER)), [("late", 2, 6)])
+        # Changed code starts afresh, whether or not the runner changed with it.
+        for changes in (["dep"], ["dep", self.RUNNER], ["bun.lock", self.RUNNER]):
+            self.assertNotIn("flaky", self.remember({"race": self.row()}, old, *changes))
+        # Another tip waits, so there is only one more run, and the next runner change finds the evidence too.
+        report = {"race": self.row()}
+        self.remember(report, old, self.RUNNER)
+        rows = self.settle({}, report, old, None, queued=True)
+        self.assertEqual(names(rows["race"]), [("late", 2, 7)])
+        self.assertEqual(names(self.remember({"race": self.row()}, rows, self.RUNNER)), [("late", 2, 8)])
+        # One sighting before and one after are two.
+        old = self.settle({"race": self.row()}, {}, {"race": self.row()}, "late", None, None, None)
+        self.assertEqual(names(self.remember({"race": self.row("late")}, old, self.RUNNER), "ways"), [])
+        report = {"race": self.row("late")}
+        self.remember(report, old, self.RUNNER)
+        self.assertEqual(names(self.settle({}, report, old, None, None, None, None)["race"]), [("late", 2, 10)])
+
+    def test_what_the_new_runner_shows_decides_the_result(self):
+        old = self.settle({"race": self.row()}, {}, {"race": self.row()}, None, None, None, None)
+        report = {"race": self.row("always")}
+        self.remember(report, old, self.RUNNER)
+        row = self.settle({}, report, old, "always", "always", "always", "always")["race"]
+        self.assertEqual((row["results"][0]["status"], row.get("flaky"), row.get("ways")), ("Failed", None, None))
+        self.assertEqual([label for _, label in classify(self.row("always")["results"], row)], ["KNOWN"])
+
+    def test_a_failure_that_was_the_usual_one_stays_known_when_another_shows_up(self):
+        old = self.settle({"race": self.row("usual")}, {}, {"race": self.row()}, "usual", "usual", "other", "other")
+        row = self.remember({"race": self.row("other")}, old, self.RUNNER)
+        self.assertEqual([label for _, label in classify(self.row("usual")["results"], row)], ["KNOWN"])
+
+    def test_what_a_new_runner_repairs_is_no_flaky_failure(self):
+        """It failed always and passes now. If it comes back, a landing did that."""
+        old = self.settle({"race": self.row("broken")}, {}, {"race": self.row()}, "broken", "broken", "broken", "broken")
+        report = {"race": self.row()}
+        self.remember(report, old, self.RUNNER)
+        rows = self.settle({}, report, old, None, None, None, None)
+        self.assertNotIn("flaky", rows["race"])
+        self.assertEqual(gate_failures(self.row("broken")["results"], rows["race"]), 1)
+        # Seen again under the new runner, it only sometimes fails.
+        report = {"race": self.row()}
+        self.remember(report, old, self.RUNNER)
+        rows = self.settle({}, report, old, "broken", None, None, None)
+        self.assertEqual(gate_failures(self.row("broken")["results"], rows["race"]), 0)
+
+    def test_enough_runs_of_the_new_runner_replace_the_earlier_ones(self):
+        rows = self.settle({"race": self.row()}, {}, {"race": self.row()}, "late", "late", None, None)
+        report = {"race": self.row()}
+        self.remember(report, rows, self.RUNNER)
+        rows = self.settle({}, report, rows, *[None] * 4)
+        for repeats in [4] * 6 + [1]:
+            self.assertEqual(len(rows["race"]["flaky"]), 1)
+            rows = self.settle(rows, {}, rows, *[None] * repeats)
+        self.assertEqual(rows["race"].keys() & {"flaky", "earlier"}, set())
+        self.assertEqual(rows["race"]["seen"][0][0], run.ENOUGH)
 
     def test_repeats_end_with_enough_runs_and_wait_for_other_tips(self):
         rows = {"race": self.row()}

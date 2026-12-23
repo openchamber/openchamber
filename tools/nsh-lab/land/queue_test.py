@@ -1,10 +1,13 @@
 """The landing queue against a local stand-in for GitHub and the worker: `python3 -B queue_test.py`."""
 
+import hashlib
 import json
+import lzma
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -33,6 +36,9 @@ def say(*words):
 if sys.argv[2] == "close":
     sys.exit(say("closed", sys.argv[3]))
 proof = json.load(sys.stdin)
+played = os.environ["NSH_LAND_HOME"] + "/played"
+if proof["once"] and not (os.path.exists(played) and "starts " + proof["name"] in open(played).read()):
+    proof["code"] = 1
 say("starts", proof["name"], sys.argv[3])
 time.sleep(1.5)
 say("ends", proof["name"])
@@ -220,7 +226,7 @@ class Queue(unittest.TestCase):
         self.assertIn("failed four times", answers["b"][0])
         self.assertEqual(sorted(self.landed()), ["fix: a", "fix: c", "fix: d"])
 
-    def pairs(self, differs=()):
+    def pairs(self, differs=(), once=()):
         """From now on every change needs a pair. A stand-in plays it again: the pair of a change in `differs` fails."""
         seed = self.top / "seed"
         client = seed / "tools/nsh-lab/loop/loop"
@@ -242,7 +248,7 @@ class Queue(unittest.TestCase):
             tree = self.git("write-tree", cwd=copy).strip()
             self.git("reset", "-q", "--hard", cwd=copy)
             (self.home / "pairs" / f"{tree}.json").write_text(json.dumps(dict(
-                tree=tree, tip="0" * 40, scenarios=["a"], sides=["react", "nsh"], arguments=["a.mjs"], name=name, code=int(name in differs))))
+                tree=tree, tip="0" * 40, scenarios=["a"], sides=["react", "nsh"], arguments=["a.mjs"], name=name, code=int(name in differs), once=name in once)))
             subprocess.run([str(self.home / "land"), "drop", name], env=self.env, check=True, stdout=subprocess.DEVNULL)
             return real(name, text, file)
         self.submit = submit
@@ -264,9 +270,35 @@ class Queue(unittest.TestCase):
         self.assertEqual([code for _, code in answers.values()], [0, 1, 0, 0], answers)
         self.assertIn("b differs", answers["b"][0])
         self.assertEqual(sorted(self.landed()), ["fix: a", "fix: c", "fix: d", "seed"])
-        # All four, then the three without it, then that one alone.
-        self.assertEqual(len([word for word, *_ in self.played() if word == "starts"]), 8)
+        # All four, then the three without it, then that one alone. It plays twice in each of its rounds.
+        self.assertEqual(len([word for word, *_ in self.played() if word == "starts"]), 10)
+        self.assertEqual(len(self.calls("verify")), 3)
+
+    def test_a_pair_that_differs_once_plays_again_and_lands(self):
+        self.pairs(once="b")
+        answers = self.queue({name: "new" for name in "abc"})
+        self.assertEqual([code for _, code in answers.values()], [0] * 3, answers)
+        self.assertIn("Once more, alone, the pair of: fix: b", answers["b"][0])
+        self.assertEqual([line[1] for line in self.played() if line[0] == "starts"].count("b"), 2)
         self.assertEqual(len(self.calls("verify")), 1)
+
+    def test_one_round_finds_what_the_pairs_and_the_build_find(self):
+        self.pairs(differs="b")
+        answers = self.queue({"a": "new", "b": "new", "c": "new BAD", "d": "new"})
+        self.assertEqual([code for _, code in answers.values()], [0, 1, 1, 0], answers)
+        self.assertEqual(sorted(self.landed())[:2], ["fix: a", "fix: d"])
+        # All four, then the two good ones, then each bad one alone.
+        self.assertEqual(len(self.calls("verify")), 4)
+
+    def test_the_build_does_not_wait_for_the_pairs(self):
+        self.pairs()
+        (self.worker / "delay").write_text("3")
+        answers = self.queue({"a": "new", "b": "new BAD"})
+        self.assertEqual([code for _, code in answers.values()], [0, 1], answers)
+        self.assertEqual(self.landed()[0], "fix: a")
+        last, = [json.loads(line) for line in (self.home / "rounds.jsonl").read_text().splitlines() if json.loads(line)["outcome"] == "landed"]
+        self.assertLess(last["ended"] - last["started"], 20)
+        self.assertGreater(last["ended"] - last["paired"], 0)
 
     def test_pairs_share_places_and_one_compiles_for_all(self):
         self.pairs()
@@ -282,7 +314,7 @@ class Queue(unittest.TestCase):
     def test_a_page_that_does_not_build_is_tried_once_a_round(self):
         self.pairs()
         client = self.top / "seed/tools/nsh-lab/loop/loop"
-        client.write_text(REPLAY.replace('proof["code"]', '13 * (proof["name"] == "f")'))
+        client.write_text(REPLAY.replace('say("starts"', 'proof["code"] = 13 * (proof["name"] == "f")\nsay("starts"'))
         self.git("commit", "-qam", "client", cwd=self.top / "seed")
         self.git("push", "-q", str(self.hub), "port/nsh", cwd=self.top / "seed")
         answers = self.queue({"f": ("new", "../ext/view"), "g": "new", "h": "new"})
@@ -290,12 +322,81 @@ class Queue(unittest.TestCase):
         first = [line[1] for line in self.played() if line[0] in ("starts", "closed")][:2]
         self.assertEqual((first[0], first[1].startswith("replay_")), ("f", True))
 
-    def test_several_differing_pairs_blame_nobody_yet(self):
+    def test_changes_whose_pairs_passed_go_on_without_those_that_differ(self):
         self.pairs(differs="ab")
         answers = self.queue({name: "new" for name in "abcd"})
         self.assertEqual([code for _, code in answers.values()], [1, 1, 0, 0], answers)
-        # All four, then a with b, then each of these alone; the other two in between.
         self.assertEqual(sorted(self.landed())[:2], ["fix: c", "fix: d"])
+        # All four, then the two that passed, then each of the others alone. A pair that differs plays twice.
+        self.assertEqual(len([word for word, *_ in self.played() if word == "starts"]), 12)
+        self.assertEqual(len(self.calls("verify")), 4)
+
+    def merge_by_hand(self, seed, edits):
+        """Commits `seed` files, then one copy per edit, and gives the answers of the queue."""
+        root = self.top / "seed"
+        for path, data in seed.items():
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / path).write_bytes(data)
+        self.git("add", "-A", cwd=root)
+        self.git("commit", "-qm", "seed", cwd=root)
+        self.git("push", "-q", str(self.hub), "port/nsh", cwd=root)
+        answers, land = [], str(self.home / "land")
+        for name in edits:
+            subprocess.run([land, "copy", name], env=self.env, check=True, stdout=subprocess.DEVNULL)
+        for name, files in edits.items():
+            for path, data in files.items():
+                (self.home / "copies" / name / path).write_bytes(data)
+            done = subprocess.run([land, "submit", "-m", f"fix: {name}"], cwd=self.home / "copies" / name, env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            answers.append((done.returncode, done.stdout))
+        return answers
+
+    def shown(self, path):
+        return subprocess.run(["git", "show", f"port/nsh:{path}"], cwd=self.hub, stdout=subprocess.PIPE, check=True).stdout
+
+    def test_two_changes_of_the_lab_share_its_inventory(self):
+        index, one, two = "tools/nsh-lab/sources.json", "tools/nsh-lab/one.md", "tools/nsh-lab/two.md"
+        listed = lambda first, second: json.dumps({"a": first, "b": second}, indent=2).encode()
+        answers = self.merge_by_hand({index: listed("0", "0"), one: b"0", two: b"0"},
+                                     {"a": {index: listed("1", "0"), one: b"1"}, "b": {index: listed("0", "1"), two: b"1"}, "c": {index: listed("0", "2"), two: b"2"}})
+        self.assertEqual([code for code, _ in answers], [0, 0, 1], answers)
+        self.assertIn(two, answers[2][1])
+        files = json.loads(self.shown(index))["files"]
+        self.assertEqual({name: files[name]["sha256"] for name in ("one.md", "two.md")}, dict.fromkeys(("one.md", "two.md"), hashlib.sha256(b"1").hexdigest()))
+        self.assertNotIn("sources.json", files)
+        # The same bytes as from the lab's own command, so the next author sees no change of theirs in it.
+        lab = self.top / "lab"
+        subprocess.run(["git", "clone", "-q", "-b", "port/nsh", str(self.hub), str(lab)], check=True)
+        made = subprocess.run([sys.executable, "-c", f"import sys, json; sys.path.insert(0, {str(HERE.parent)!r}); from pathlib import Path; import deploy; "
+                               "print(json.dumps({'schema': 1, 'files': deploy.inventory(Path(sys.argv[1]))}, indent=2, sort_keys=True))", str(lab / "tools/nsh-lab")],
+                              stdout=subprocess.PIPE, check=True).stdout
+        self.assertEqual(self.shown(index), made)
+
+    def test_a_conflict_without_a_file_is_still_one(self):
+        """Git only tells it in words: which half of the folder does the new file belong to?"""
+        old = {f"packages/nsh/src/old/{name}.ts": f"text of {name}\n".encode() * 9 for name in "pqrs"}
+        self.merge_by_hand(old, {"b": {"packages/nsh/src/a.ts": b"b"}})
+        copy = self.home / "copies/late"
+        subprocess.run([str(self.home / "land"), "copy", "late"], env=self.env, check=True, stdout=subprocess.DEVNULL)
+        (copy / "packages/nsh/src/old/new.ts").write_text("new\n")
+        root = self.top / "seed"
+        self.git("pull", "-q", str(self.hub), "port/nsh", cwd=root)
+        for name, folder in zip("pqrs", ("one", "one", "two", "two")):
+            (root / "packages/nsh/src" / folder).mkdir(exist_ok=True)
+            self.git("mv", f"packages/nsh/src/old/{name}.ts", f"packages/nsh/src/{folder}/{name}.ts", cwd=root)
+        self.git("commit", "-qm", "split", cwd=root)
+        self.git("push", "-q", str(self.hub), "HEAD:port/nsh", cwd=root)
+        done = subprocess.run([str(self.home / "land"), "submit", "-m", "fix: late"], cwd=copy, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.assertEqual(done.returncode, 1, done.stdout)
+
+    def test_react_layouts_are_merged_by_line(self):
+        path = "packages/nsh/tools/test-layouts/react.jsonl.xz"
+        def archive(**units):
+            lines = [json.dumps({"unit": unit, "scheme": "dark", "height": height}) + "\n" for unit, height in sorted(units.items())]
+            return lzma.compress("".join(lines).encode(), preset=6)
+        answers = self.merge_by_hand({path: archive(a=1, b=1, c=1, d=1)}, {
+            "a": {path: archive(a=2, b=1, c=1, d=1)}, "b": {path: archive(a=1, b=2, c=1, e=1)}, "c": {path: archive(a=3, b=1, c=1, d=1)}, "d": {path: archive(a=2, b=1, c=3, d=1)}})
+        self.assertEqual([code for code, _ in answers], [0, 0, 1, 0], answers)
+        self.assertEqual(self.shown(path), archive(a=2, b=2, c=3, e=1))
 
     def merging(self, conflict="", resolve=True):
         """A copy that merges main, which added main.ts and rewrote c.ts."""

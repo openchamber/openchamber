@@ -6,7 +6,10 @@ import base64
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import fcntl
+import hashlib
+import io
 import json
+import lzma
 import os
 from pathlib import Path
 import queue
@@ -17,6 +20,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -30,6 +34,9 @@ MAIN = "refs/remotes/origin/main"
 SOURCE = os.environ.get("NSH_LAND_SOURCE", TIP)
 WORKER = "tools/nsh-lab/land/worker.sh"
 QUEUE = ROOT / "queue"
+# Programs write these two, so two changes of them can be put together although Git sees a conflict.
+INVENTORY = "tools/nsh-lab/sources.json"
+LAYOUTS = "packages/nsh/tools/test-layouts/react.jsonl.xz"
 # More changes in one batch make a failure likelier and the touched tests longer.
 BATCH = 8
 # A check takes a round of its own, so changes that can land go before it unless it has waited this long.
@@ -101,7 +108,8 @@ def snapshot(copy):
     """The copy's files as a tree, without touching its index."""
     with tempfile.TemporaryDirectory() as folder:
         index = {"GIT_INDEX_FILE": str(Path(folder) / "index")}
-        shutil.copyfile(git("rev-parse", "--path-format=absolute", "--git-path", "index", cwd=copy), index["GIT_INDEX_FILE"])
+        # With its time: Git looks into a file as old as the index, which an edit within the same second needs.
+        shutil.copy2(git("rev-parse", "--path-format=absolute", "--git-path", "index", cwd=copy), index["GIT_INDEX_FILE"])
         git("add", "-A", cwd=copy, env=index)
         return git("write-tree", cwd=copy, env=index)
 
@@ -178,10 +186,69 @@ def gate_base(commit, parent):
     return commit_tree(tree, parents[1], "what git merges by itself")
 
 
+def content(commit, path):
+    return subprocess.run(["git", "cat-file", "blob", f"{commit}:{path}"], cwd=REPO, stdout=subprocess.PIPE, check=True).stdout
+
+
+def merged_layouts(base, change, tip):
+    """The archive of React's layouts with the lines of both sides, or None if both changed the same one. Git sees one binary file."""
+    def read(commit):
+        found = {}
+        for line in lzma.decompress(content(commit, LAYOUTS)).decode().split("\n")[:-1]:
+            sample = json.loads(line)
+            found[sample["unit"], sample["scheme"]] = line + "\n"
+        return found
+
+    before, mine, theirs = read(base), read(change), read(tip)
+    for key in before.keys() | mine.keys():
+        if mine.get(key) == before.get(key):
+            continue
+        if theirs.get(key) not in (before.get(key), mine.get(key)):
+            return None
+        theirs.pop(key, None)
+        if key in mine:
+            theirs[key] = mine[key]
+    # Order and settings are those of `write` in the loop's captures.py: the same layouts give the same bytes.
+    ordered = sorted(theirs.items(), key=lambda item: "/".join(item[0]))
+    return lzma.compress("".join(line for _, line in ordered).encode(), preset=6)
+
+
+def inventory(tree):
+    """What `deploy.py inventory` writes for the lab in this tree."""
+    lab, found = str(Path(INVENTORY).parent) + "/", {}
+    packed = subprocess.run(["git", "archive", tree, lab], cwd=REPO, stdout=subprocess.PIPE, check=True).stdout
+    with tarfile.open(fileobj=io.BytesIO(packed)) as tar:
+        for entry in tar:
+            if entry.isfile() and entry.name != INVENTORY:
+                found[entry.name[len(lab):]] = {"sha256": hashlib.sha256(tar.extractfile(entry).read()).hexdigest(), "executable": bool(entry.mode & 0o100)}
+    return (json.dumps({"schema": 1, "files": found}, indent=2, sort_keys=True) + "\n").encode()
+
+
+def settle(tree, conflicts, base, change, tip):
+    """The tree without its conflicts in files that a program writes, or None if others remain."""
+    # Some conflicts, such as a folder that was split in two, name no file. Only the messages have them all.
+    told = git("merge-tree", "--write-tree", "--name-only", "--messages", f"--merge-base={base}", tip, change, check=False).stdout.decode()
+    if {line for line in told.splitlines() if line.startswith("CONFLICT")} != {f"CONFLICT (content): Merge conflict in {path}" for path in conflicts} \
+            or not conflicts or set(conflicts) - {INVENTORY, LAYOUTS}:
+        return None
+    try:
+        if LAYOUTS in conflicts:
+            layouts = merged_layouts(base, change, tip)
+            if layouts is None:
+                return None
+            tree = tree_with(tree, {LAYOUTS: ["f", layouts]})
+        # Last, because it depends on everything else in the lab.
+        return tree_with(tree, {INVENTORY: ["f", inventory(tree)]}) if INVENTORY in conflicts else tree
+    except (subprocess.CalledProcessError, lzma.LZMAError, ValueError, KeyError):
+        return None  # One side deleted it or wrote something else there.
+
+
 def rebase(base, change, tip):
     result = git("merge-tree", "--write-tree", "--name-only", "--no-messages", f"--merge-base={base}", tip, change, check=False)
     lines = result.stdout.decode().splitlines()
     if result.returncode == 1:
+        if settled := settle(lines[0], lines[1:], base, change, tip):
+            return settled
         raise Refused("These files changed on the branch in the same places:\n  " + "\n  ".join(lines[1:]) +
                       "\nMake a fresh copy (`land copy NAME`), redo the edit there and land that copy.")
     if result.returncode:
@@ -320,27 +387,33 @@ def halve(batch):
         ticket.save(cap=(len(batch) + 1) // 2)
 
 
-def set_aside(tickets):
-    """These are checked alone, behind the others."""
+def set_aside(tickets, cap=1):
+    """These are checked behind the others, by default each alone."""
     for ticket in tickets:
-        ticket.save(cap=1, turn=time.time())
+        ticket.save(cap=cap, turn=time.time())
 
 
-def split(batch, report):
-    """After a failed batch: whose files the report names is checked alone, behind the others; otherwise halves."""
+def suspects(batch, report):
+    """The changes whose files the report names."""
     def named(paths):
         return any(re.search(rf"(?<![\w./-]){re.escape(name)}(?![\w-])", report)
                    for path in paths for name in {path, re.sub(r"^packages/[^/]+/", "", path)})
 
-    suspects = [ticket for ticket, _, paths in batch if named(paths)]
-    if suspects and len(suspects) < len(batch):
-        set_aside(suspects)
+    return [ticket for ticket, _, paths in batch if named(paths)]
+
+
+def split(batch, report):
+    """After a failed batch: whose files the report names is checked alone, behind the others; otherwise halves."""
+    named = suspects(batch, report)
+    if named and len(named) < len(batch):
+        set_aside(named)
     else:
         halve(batch)
 
 
-def replay(batch, tip, output):
-    """Compares the whole batch once with the pair of each change in it: (code, the changes whose pair failed)."""
+def replay(batch, tip, output, quiet):
+    """Compares the whole batch with the pair of each change in it: (code, the changes whose pair failed). `quiet` returns
+    when the server has finished building."""
     tree = git("rev-parse", f"{batch[-1][1]}^{{tree}}")
     tickets = [ticket for ticket, _, _ in batch if ticket.proof and (ticket.proof["tree"] != tree or ticket.proof["tip"] != tip)]
     if not tickets:
@@ -374,24 +447,44 @@ def replay(batch, tip, output):
             said.seek(0)
             return code, said.read()
 
-    codes = []
+    codes = {}
+
+    def note(title, ticket, code, said):
+        codes[ticket.name] = code
+        output.write(f"\n{title}: {ticket.message.splitlines()[0]}\n".encode() + said)
+        output.flush()
+        if not code:
+            with (ROOT / "paired.tsv").open("a") as log:
+                log.write(f"{time.time()}\t{tree}\treplayed {ticket.proof['tree']}\n")
+
     try:
         with ThreadPoolExecutor(len(names)) as pool:
             for ticket, (code, said) in zip(tickets, pool.map(play, tickets)):
-                codes.append(code)
-                output.write(f"\nThe pair of: {ticket.message.splitlines()[0]}\n".encode() + said)
-                output.flush()
-                if not code:
-                    with (ROOT / "paired.tsv").open("a") as log:
-                        log.write(f"{time.time()}\t{tree}\treplayed {ticket.proof['tree']}\n")
+                note("The pair of", ticket, code, said)
+        # A busy server can make a row late, or React's own page can fail to start. Both sides are compared again from the
+        # start, one pair at a time. A change that does this often still fails, and the log shows both.
+        again = [ticket for ticket in tickets if codes[ticket.name] == 1]
+        if again:
+            quiet()
+        for ticket in again:
+            note("Once more, alone, the pair of", ticket, *play(ticket))
     finally:
         for name in names:
             subprocess.run([sys.executable, "-c", client, "_replay", "close", name], cwd=REPO, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT)
-    if UNBUILT in codes:
+    if UNBUILT in codes.values():
         return UNBUILT, []
-    failed = [ticket for ticket, code in zip(tickets, codes) if code not in (0, 75, 255)]
+    failed = [ticket for ticket in tickets if codes[ticket.name] not in (0, 75, 255)]
     # A difference counts even if the machine failed for another pair.
-    return 1 if failed else next(filter(None, codes), 0), failed
+    return 1 if failed else next(filter(None, codes.values()), 0), failed
+
+
+def build(head, tip, said):
+    """`verify`, when the server may be out of reach: that is no fault of the changes, and the round goes on."""
+    try:
+        return verify(head, tip, said)
+    except Refused as error:
+        said.write(f"{error}\n".encode())
+        return 255
 
 
 def lead(_):
@@ -413,10 +506,17 @@ def lead(_):
     log = QUEUE / "rounds" / f"{head}.log"
     log.parent.mkdir(exist_ok=True)
     with log.open("wb") as output:
-        code, differing = replay(batch, tip, output)
-        paired = time.time()
-        if not code:
-            code = verify(head, tip, output)
+        # Together, because each takes minutes. The server builds and tests in a checkout of its own.
+        with ThreadPoolExecutor(1) as pool, tempfile.TemporaryFile() as said:
+            verified = pool.submit(build, head, tip, said)
+            code, differing = replay(batch, tip, output, verified.result)
+            paired = time.time()
+            passed = verified.result()
+            code = code or passed
+            said.seek(0)
+            gate = said.read()
+            output.write(gate)
+            gate = gate.decode(errors="replace")
     report = log.read_text(errors="replace")
     outcome = "failed"
     if code in (75, 255):
@@ -431,8 +531,13 @@ def lead(_):
             # One change that breaks the worker every time must not take the others with it.
             halve(batch)
     elif code and len(batch) > 1:
-        if len(differing) == 1:
-            set_aside(differing)  # Several at once can also come from one other change, which only halves find.
+        if 0 < len(differing) < len(batch):
+            # Those that passed go on together. Several at once can come from one of them, so the others stay together too, in halves.
+            set_aside(differing, cap=(len(differing) + 1) // 2)
+            if passed not in (0, 75, 255):
+                # The build failed too. If it names files, their changes would only stop the next round.
+                named = suspects([entry for entry in batch if entry[0] not in differing], gate)
+                set_aside(named)
         else:
             split(batch, report)
     elif code:
@@ -457,7 +562,9 @@ def lead(_):
         else:
             outcome = "moved"
     for ticket in members:
-        if not ticket.result_path.exists():
+        if not ticket.path.exists():
+            ticket.remove()  # Its author left during the round.
+        elif not ticket.result_path.exists():
             ticket.save(running=0, commit=None)
     with (ROOT / "rounds.jsonl").open("a") as history:
         history.write(json.dumps({"started": started, "paired": paired, "ended": time.time(), "outcome": outcome, "commit": head,
