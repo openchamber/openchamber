@@ -1,0 +1,15 @@
+// Inject a resilient Maven Central mirror into subproject buildscript repositories.
+// Some Capacitor plugins declare their own buildscript.repositories { mavenCentral() },
+// which bypasses repositories configured by the root Android build.gradle.
+gradle.projectsLoaded {
+    def root = rootProject
+    root.allprojects { project ->
+        if (project != root) {
+            project.buildscript.repositories.maven {
+                name = 'GoogleMavenCentralMirror'
+                url = 'https://maven-central.storage-download.googleapis.com/maven2/'
+            }
+            println "[ci-gradle-mirror] enabled for ${project.path} buildscript repositories"
+        }
+    }
+}

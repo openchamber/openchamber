@@ -77,7 +77,24 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-          cache: gradle
+
+      - name: Configure Gradle Maven Central mirror for subproject build scripts
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          install -m 0644 \
+            packages/mobile/android/gradle/ci-maven-central-mirror.init.gradle \
+            "$HOME/.gradle/init.d/00-ci-maven-central-mirror.init.gradle"
+          test -s "$HOME/.gradle/init.d/00-ci-maven-central-mirror.init.gradle"
+
+      - name: Restore Gradle dependency cache
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper/dists
+          key: gradle-${{ runner.os }}-${{ hashFiles('packages/mobile/android/**/*.gradle*', 'packages/mobile/android/gradle/wrapper/gradle-wrapper.properties', 'packages/mobile/android/gradle.properties', 'bun.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -117,6 +134,7 @@ jobs:
         run: bun run --cwd packages/mobile android:test:unit
 
       - name: Build Android debug APK
+        id: build_android_apk
         run: bun run --cwd packages/mobile android:build:debug:prepared
 
       - name: Verify full APK-embedded offline runtime archive
@@ -153,13 +171,22 @@ jobs:
           retention-days: 3
 
       - name: Upload Android debug APK
-        if: always()
+        if: always() && steps.build_android_apk.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: openchamber-android-debug-apk
           path: packages/mobile/android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 7
+
+      - name: Save Gradle dependency cache even after a failed build
+        if: always()
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper/dists
+          key: gradle-${{ runner.os }}-${{ hashFiles('packages/mobile/android/**/*.gradle*', 'packages/mobile/android/gradle/wrapper/gradle-wrapper.properties', 'packages/mobile/android/gradle.properties', 'bun.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   ios-simulator:
     if: github.event_name == 'workflow_dispatch' && inputs.run_ios_simulator
