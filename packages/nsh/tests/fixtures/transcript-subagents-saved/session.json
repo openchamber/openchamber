@@ -1,0 +1,475 @@
+{
+ "session": {
+  "id": "ses_parent",
+  "title": "Subagents",
+  "directory": "/project"
+ },
+ "messages": [
+  {
+   "info": {
+    "id": "msg_01",
+    "sessionID": "ses_parent",
+    "role": "user",
+    "time": {
+     "created": 1796858577000
+    }
+   },
+   "parts": [
+    {
+     "id": "msg_01:text:0",
+     "sessionID": "ses_parent",
+     "messageID": "msg_01",
+     "type": "text",
+     "text": "Look around.",
+     "time": {
+      "start": 1796858576000,
+      "end": 1796858576000
+     }
+    }
+   ]
+  },
+  {
+   "info": {
+    "id": "msg_02",
+    "sessionID": "ses_parent",
+    "role": "assistant",
+    "time": {
+     "created": 1796858578000,
+     "firstToken": 1796858578000,
+     "streamed": 1796858578050,
+     "completed": 1796858578060
+    },
+    "agent": "build",
+    "providerID": "perf",
+    "modelID": "m",
+    "variant": "default",
+    "finish": "tool-calls",
+    "cost": 0,
+    "tokens": {
+     "input": 1,
+     "output": 1,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   },
+   "parts": [
+    {
+     "id": "task_done",
+     "sessionID": "ses_parent",
+     "messageID": "msg_02",
+     "type": "tool",
+     "callID": "task_done",
+     "tool": "subagent",
+     "state": {
+      "status": "completed",
+      "input": {
+       "description": "Find the cause",
+       "agent": "explore",
+       "prompt": "Prompt of Find the cause",
+       "background": true
+      },
+      "metadata": {
+       "status": "running",
+       "sessionID": "ses_done"
+      },
+      "time": {
+       "start": 1796858578000,
+       "end": 1796858578010
+      },
+      "output": "The subagent is running in the background."
+     },
+     "executed": false
+    },
+    {
+     "id": "task_failed",
+     "sessionID": "ses_parent",
+     "messageID": "msg_02",
+     "type": "tool",
+     "callID": "task_failed",
+     "tool": "subagent",
+     "state": {
+      "status": "completed",
+      "input": {
+       "description": "Run the tests",
+       "agent": "explore",
+       "prompt": "Prompt of Run the tests",
+       "background": true
+      },
+      "metadata": {
+       "status": "running",
+       "sessionID": "ses_failed"
+      },
+      "time": {
+       "start": 1796858578000,
+       "end": 1796858578010
+      },
+      "output": "The subagent is running in the background."
+     },
+     "executed": false
+    },
+    {
+     "id": "task_stopped",
+     "sessionID": "ses_parent",
+     "messageID": "msg_02",
+     "type": "tool",
+     "callID": "task_stopped",
+     "tool": "subagent",
+     "state": {
+      "status": "completed",
+      "input": {
+       "description": "Read the logs",
+       "agent": "explore",
+       "prompt": "Prompt of Read the logs",
+       "background": true
+      },
+      "metadata": {
+       "status": "running",
+       "sessionID": "ses_stopped"
+      },
+      "time": {
+       "start": 1796858578000,
+       "end": 1796858578010
+      },
+      "output": "The subagent is running in the background."
+     },
+     "executed": false
+    },
+    {
+     "id": "ask",
+     "sessionID": "ses_parent",
+     "messageID": "msg_02",
+     "type": "tool",
+     "callID": "ask",
+     "tool": "question",
+     "state": {
+      "status": "completed",
+      "input": {
+       "questions": [
+        {
+         "question": "Which branch?",
+         "header": "Branch",
+         "options": [
+          {
+           "label": "main"
+          },
+          {
+           "label": "dev"
+          }
+         ]
+        }
+       ]
+      },
+      "metadata": {
+       "answers": [
+        [
+         "dev"
+        ]
+       ]
+      },
+      "time": {
+       "start": 1796858578000,
+       "end": 1796858578010
+      },
+      "output": ""
+     },
+     "executed": false
+    },
+    {
+     "id": "write_failed",
+     "sessionID": "ses_parent",
+     "messageID": "msg_02",
+     "type": "tool",
+     "callID": "write_failed",
+     "tool": "write",
+     "state": {
+      "status": "error",
+      "input": {
+       "path": "src/long.ts",
+       "content": "line 0\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\nline 12\nline 13\nline 14\nline 15\nline 16\nline 17\nline 18\nline 19\nline 20\nline 21\nline 22\nline 23\nline 24\nline 25\nline 26\nline 27\nline 28\nline 29\nline 30\nline 31\nline 32\nline 33\nline 34\nline 35\nline 36\nline 37\nline 38\nline 39\nline 40\nline 41\nline 42\nline 43\nline 44\nline 45\nline 46\nline 47\nline 48\nline 49\nline 50\nline 51\nline 52\nline 53\nline 54\nline 55\nline 56\nline 57\nline 58\nline 59\nline 60\nline 61\nline 62\nline 63\nline 64\nline 65\nline 66\nline 67\nline 68\nline 69\nline 70\nline 71\nline 72\nline 73\nline 74\nline 75\nline 76\nline 77\nline 78\nline 79"
+      },
+      "metadata": {},
+      "time": {
+       "start": 1796858578000,
+       "end": 1796858578010
+      },
+      "error": "Permission denied"
+     },
+     "executed": false
+    },
+    {
+     "id": "quiet",
+     "sessionID": "ses_parent",
+     "messageID": "msg_02",
+     "type": "tool",
+     "callID": "quiet",
+     "tool": "custom_report",
+     "state": {
+      "status": "completed",
+      "input": {
+       "topic": "sales"
+      },
+      "metadata": {},
+      "time": {
+       "start": 1796858578000,
+       "end": 1796858578010
+      },
+      "output": ""
+     },
+     "executed": false
+    }
+   ]
+  },
+  {
+   "info": {
+    "id": "msg_03",
+    "sessionID": "ses_parent",
+    "role": "synthetic",
+    "time": {
+     "created": 0
+    },
+    "text": "",
+    "description": "Find the cause",
+    "metadata": {
+     "source": "subagent",
+     "childID": "ses_done",
+     "agent": "explore",
+     "state": "completed"
+    }
+   },
+   "parts": []
+  },
+  {
+   "info": {
+    "id": "msg_04",
+    "sessionID": "ses_parent",
+    "role": "synthetic",
+    "time": {
+     "created": 0
+    },
+    "text": "",
+    "description": "Run the tests",
+    "metadata": {
+     "source": "subagent",
+     "childID": "ses_failed",
+     "agent": "explore",
+     "state": "error"
+    }
+   },
+   "parts": []
+  },
+  {
+   "info": {
+    "id": "msg_05",
+    "sessionID": "ses_parent",
+    "role": "synthetic",
+    "time": {
+     "created": 0
+    },
+    "text": "",
+    "description": "Read the logs",
+    "metadata": {
+     "source": "subagent",
+     "childID": "ses_stopped",
+     "agent": "explore",
+     "state": "cancelled"
+    }
+   },
+   "parts": []
+  },
+  {
+   "info": {
+    "id": "msg_06",
+    "sessionID": "ses_parent",
+    "role": "assistant",
+    "time": {
+     "created": 1796858594000,
+     "firstToken": 1796858594000,
+     "streamed": 1796858594050,
+     "completed": 1796858594060
+    },
+    "agent": "build",
+    "providerID": "perf",
+    "modelID": "m",
+    "variant": "default",
+    "finish": "stop",
+    "cost": 0,
+    "tokens": {
+     "input": 1,
+     "output": 1,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   },
+   "parts": [
+    {
+     "id": "msg_06:text:0",
+     "sessionID": "ses_parent",
+     "messageID": "msg_06",
+     "type": "text",
+     "text": "All three are back.",
+     "time": {
+      "start": 1796858593000,
+      "end": 1796858593000
+     }
+    }
+   ]
+  },
+  {
+   "info": {
+    "id": "msg_07",
+    "sessionID": "ses_parent",
+    "role": "user",
+    "time": {
+     "created": 1796858595000
+    }
+   },
+   "parts": [
+    {
+     "id": "msg_07:text:0",
+     "sessionID": "ses_parent",
+     "messageID": "msg_07",
+     "type": "text",
+     "text": "Look deeper.",
+     "time": {
+      "start": 1796858594000,
+      "end": 1796858594000
+     }
+    }
+   ]
+  },
+  {
+   "info": {
+    "id": "msg_08",
+    "sessionID": "ses_parent",
+    "role": "assistant",
+    "time": {
+     "created": 1796858596000,
+     "firstToken": 1796858596000,
+     "streamed": 1796858596050,
+     "completed": 1796858596060
+    },
+    "agent": "build",
+    "providerID": "perf",
+    "modelID": "m",
+    "variant": "default",
+    "finish": "stop",
+    "cost": 0,
+    "tokens": {
+     "input": 1,
+     "output": 1,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   },
+   "parts": [
+    {
+     "id": "task_late",
+     "sessionID": "ses_parent",
+     "messageID": "msg_08",
+     "type": "tool",
+     "callID": "task_late",
+     "tool": "subagent",
+     "state": {
+      "status": "completed",
+      "input": {
+       "description": "Look deeper",
+       "agent": "explore",
+       "prompt": "Prompt of Look deeper",
+       "background": true
+      },
+      "metadata": {
+       "status": "running",
+       "sessionID": "ses_late"
+      },
+      "time": {
+       "start": 1796858596000,
+       "end": 1796858596010
+      },
+      "output": "The subagent is running in the background."
+     },
+     "executed": false
+    },
+    {
+     "id": "msg_08:text:1",
+     "sessionID": "ses_parent",
+     "messageID": "msg_08",
+     "type": "text",
+     "text": "Started it.",
+     "time": {
+      "start": 1796858595000,
+      "end": 1796858595000
+     }
+    }
+   ]
+  },
+  {
+   "info": {
+    "id": "msg_09",
+    "sessionID": "ses_parent",
+    "role": "synthetic",
+    "time": {
+     "created": 0
+    },
+    "text": "",
+    "description": "Look deeper",
+    "metadata": {
+     "source": "subagent",
+     "childID": "ses_late",
+     "agent": "explore",
+     "state": "completed"
+    }
+   },
+   "parts": []
+  },
+  {
+   "info": {
+    "id": "msg_10",
+    "sessionID": "ses_parent",
+    "role": "assistant",
+    "time": {
+     "created": 1796858602000,
+     "firstToken": 1796858602000,
+     "streamed": 1796858602050,
+     "completed": 1796858602060
+    },
+    "agent": "build",
+    "providerID": "perf",
+    "modelID": "m",
+    "variant": "default",
+    "finish": "stop",
+    "cost": 0,
+    "tokens": {
+     "input": 1,
+     "output": 1,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   },
+   "parts": [
+    {
+     "id": "msg_10:text:0",
+     "sessionID": "ses_parent",
+     "messageID": "msg_10",
+     "type": "text",
+     "text": "It found nothing.",
+     "time": {
+      "start": 1796858601000,
+      "end": 1796858601000
+     }
+    }
+   ]
+  }
+ ]
+}

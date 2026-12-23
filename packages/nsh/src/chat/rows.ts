@@ -10,13 +10,15 @@ import type { ToolPart, ToolState } from "@/lib/opencode/model";
 import type { PromptOrigin } from "@/lib/opencode/prompt-origin";
 import {
   executeOutputTruncation, isExecuteTool, isExplorationTool, isFileChangeTool, isNavigationTool, isQuestionTool, isShellTool,
-  isShownInPlace, isSubagentTool, isTodoWriteTool, isWebTool, openChamberToolCall, renderedPage, toolDescription,
+  isShownInPlace, isSubagentTool, isTodoWriteTool, isWebTool, isWriteTool, openChamberToolCall, renderedPage, toolDescription,
 } from "@/lib/opencode/tools";
 import { isInvisibleText } from "@/lib/invisibleText";
 import { readToolState, summarizeActivity, summarizeChanges, type ActivityCounts, type ToolStates } from "./activity-summary";
 import { readShownPage } from "./page-tool";
 import { formatSettledToolDuration } from "../lib/timeFormat";
-import { finalMessage, type Turn } from "./turns";
+import { parseWriteLineCount } from "@/components/chat/message/parts/toolRow/toolChangeSummary";
+import { subagentOutcome, type SubagentOutcome, type SubagentsAround } from "./subagent-outcome";
+import { finalMessage, timelineMessage, type Turn } from "./turns";
 
 export { carryingTurn, splitTurns, type Turn } from "./turns";
 
@@ -44,6 +46,7 @@ export type Row =
       additions: number;
       deletions: number;
       hasDiff: boolean;
+      subagent?: SubagentOutcome;
       expandable: boolean;
       open: boolean;
       script?: { truncation: ReturnType<typeof executeOutputTruncation> };
@@ -202,6 +205,10 @@ export type Expansion = {
   all?: ReadonlySet<string>;
 };
 
+export type Around = SubagentsAround & {
+  footerMovesOn?: boolean;
+};
+
 const LIVE_ITEMS = 6;
 const LIVE_GROUP_ROWS = 7;
 
@@ -245,11 +252,11 @@ function noticeRow(turnId: string, notice: MessageShell, depth = 0): Row {
  */
 export function turnRows(
   turn: Turn, expansion: Expansion, live: boolean, states: ToolStates = () => null, isLastTurn = live,
-  reasoning: ReasoningSettings = DEFAULT_REASONING, inWorkView = live,
+  reasoning: ReasoningSettings = DEFAULT_REASONING, inWorkView = live, around: Around = {},
 ): Row[] {
   const rows: Row[] = [];
   const turnId = turn.id;
-  if (turn.shell) return turn.shell.parts.filter((part) => part.kind === "tool").map((part) => ({ ...toolRow(turnId, part, 0, expansion, states), shellMessage: true as const }));
+  if (turn.shell) return turn.shell.parts.filter((part) => part.kind === "tool").map((part) => ({ ...toolRow(turnId, part, 0, expansion, states, around), shellMessage: true as const }));
   if (turn.opening) rows.push(noticeRow(turnId, turn.opening));
   if (turn.user && !turn.hiddenPrompt) {
     const texts = turn.user.parts.filter((part) => part.kind === "text" && hasText(part));
@@ -310,7 +317,7 @@ export function turnRows(
       const open = inline || (expansion.closed?.has(key) !== true && (expansion.open.has(key) || (part.live && reasoning.expandWhileStreaming)));
       return { kind: "reasoning", key, turnId, depth, partId: part.id, open, inline, live: part.live, preview: part.preview ?? "" };
     }
-    return toolRow(turnId, part, depth, expansion, states);
+    return toolRow(turnId, part, depth, expansion, states, around);
   };
   runs.forEach((run, index) => {
     const running = index === growing;
@@ -333,7 +340,7 @@ export function turnRows(
   });
   rows.push(...foldedRows(turn, blocks, expansion, { live: live && isLastTurn, inWorkView, final, reasoning, items, states }));
   const last = turn.assistant.at(-1);
-  if (last && !live && (last.finish === "stop" || last.error != null)) {
+  if (last && !live && !around.footerMovesOn && (last.finish === "stop" || last.error != null)) {
     rows.push({
       kind: "footer",
       key: `f:${last.id}`,
@@ -355,9 +362,9 @@ export function turnRows(
 }
 
 function turnDurationMs(turn: Turn, last: MessageShell): number | null {
-  const userCreated = turn.user?.created;
-  if (last.finish !== "stop" || userCreated == null || last.completed == null || last.completed <= userCreated) return null;
-  return last.completed - userCreated;
+  const started = turn.user?.created ?? (turn.opening && timelineMessage(turn.opening).time.created);
+  if (last.finish !== "stop" || started == null || last.completed == null || last.completed <= started) return null;
+  return last.completed - started;
 }
 
 const isSettledAsk = (part: ToolPart): boolean => part.state.status !== "running" && part.state.status !== "pending"
@@ -437,7 +444,7 @@ function foldedRows(
   return [fold, ...shown.flatMap((block) => block.rows)];
 }
 
-function toolRow(turnId: string, part: PartShell, depth: number, expansion: Expansion, states: ToolStates): Row {
+function toolRow(turnId: string, part: PartShell, depth: number, expansion: Expansion, states: ToolStates, around: Around): Row {
   const tool = part.tool ?? "tool";
   const key = `x:${part.id}`;
   const expandable = isExpandableTool(tool);
@@ -445,9 +452,11 @@ function toolRow(turnId: string, part: PartShell, depth: number, expansion: Expa
   let script: Extract<Row, { kind: "tool" }>["script"];
   let questionCount: number | undefined;
   let target = part.target ?? null;
+  let additions = part.additions;
   {
     const { input, metadata } = readToolState(states, part.id);
     const description = toolDescription(tool, input, metadata);
+    if (isWriteTool(tool) && part.status === "error") additions = parseWriteLineCount(input) ?? 0;
     if (isExecuteTool(tool)) {
       script = { truncation: open && part.status === "completed" ? executeOutputTruncation(metadata) : null };
     } else if (description?.kind === "questions") {
@@ -457,7 +466,10 @@ function toolRow(turnId: string, part: PartShell, depth: number, expansion: Expa
     }
   }
   const timed = isShellTool(tool) || isExecuteTool(tool) || tool === "openchamber_image"
-    || (isSubagentTool(tool) && readToolState(states, part.id).metadata?.status !== "running");
+    || isSubagentTool(tool);
+  const subagent = isSubagentTool(tool) ? subagentOutcome(toolPart(part, states), around) : undefined;
+  const status = subagent?.status ?? part.status ?? "pending";
+  const ended = subagent ? subagent.ended : part.ended;
   const apps = part.kind === "tool" && part.status === "completed" && !isFileChangeTool(tool) && !isNavigationTool(tool) ? mcpAppViews(toolPart(part, states)) : [];
   return {
     kind: "tool",
@@ -466,19 +478,20 @@ function toolRow(turnId: string, part: PartShell, depth: number, expansion: Expa
     depth,
     partId: part.id,
     tool,
-    status: part.status ?? "pending",
-    duration: timed && part.started != null && part.ended != null
-      ? formatSettledToolDuration(part.started, part.ended)
+    status,
+    duration: timed && part.started != null && ended != null
+      ? formatSettledToolDuration(part.started, ended)
       : null,
-    runningSince: timed && part.status === "running" ? part.started ?? undefined : undefined,
+    runningSince: timed && status === "running" ? part.started ?? undefined : undefined,
     target,
-    additions: part.additions,
+    additions,
     deletions: part.deletions,
     hasDiff: part.hasDiff,
     expandable,
     open,
     script,
     questionCount,
+    subagent,
     mcpApps: apps.length > 0 ? apps : undefined,
   };
 }

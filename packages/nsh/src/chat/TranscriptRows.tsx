@@ -384,7 +384,7 @@ export function FoldRow(props: { row: () => Of<"fold">; onToggle: () => void }) 
         </Text>
       }>
         <Text class={`${ROW_TEXT} text-tools-title`}>{`${t("chat.exchange.worked")} ·`}</Text>
-        <If when={!props.row().open}><ActivityDescription summary={() => props.row().summary} /></If>
+        <ActivityDescription summary={() => props.row().summary} />
       </If>
       <If when={props.row().hidden > 0}>
         <Text class={`${ROW_TEXT} text-tools-description opacity-70`}>{`· ${t("chat.exchange.hiddenSteps", { count: props.row().hidden })}`}</Text>
@@ -422,10 +422,13 @@ function ExpandedShell(props: { row: () => Of<"tool"> }) {
   return (
     <View class="ms-2 min-w-0 gap-1 border-s border-tools-border pb-1 ps-[11px]">
       <If when={command()}>
-        {(value) => <Text class="py-1 select-text whitespace-pre-wrap break-words font-mono text-[12px] leading-[18px] text-muted-foreground">{value()}</Text>}
+        {(value) => <ToolScrollableSection maxHeightClass="max-h-60"><Text class="py-1 select-text whitespace-pre-wrap break-words font-mono text-[12px] leading-[18px] text-muted-foreground">{value()}</Text></ToolScrollableSection>}
       </If>
       <View class="relative min-h-7 min-w-0 ps-1.5 pe-8">
-        <ToolOutput partId={partId()} language="bash" plainSurface />
+        <If when={props.row().status === "completed" && !NativeTranscript.hasCopyableToolOutput(partId())}
+          else={<ToolOutput partId={partId()} language="bash" plainSurface />}>
+          <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{t("chat.toolPart.noOutputProduced")}</Text>
+        </If>
         <If when={canCopy()}>
           <View class="absolute inset-e-2 top-1 z-10">
             <CopyToolOutputButton output={copyOutput} />
@@ -625,6 +628,9 @@ export function ToolRow(props: {
         </If>
         <If when={row().runningSince}>
           {(start) => <ToolDuration start={start()} />}
+        </If>
+        <If when={row().subagent?.label}>
+          {(label) => <Text class={`${ROW_TEXT} shrink-0 text-muted-foreground`}>{t(label() === "stopped" ? "chat.toolPart.background.stoppedLabel" : "chat.toolPart.background.label")}</Text>}
         </If>
         <If when={row().questionCount !== undefined}>
           <Text class={`${ROW_TEXT} min-w-0 shrink truncate text-tools-title`}>{t("chat.toolPart.questionsAsked", { count: row().questionCount ?? 0 })}</Text>

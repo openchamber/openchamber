@@ -84,8 +84,18 @@ On entry, once the history has arrived and the transcript has a viewport, `ChatC
   - Tasks: `useLoadSessionTodos` and `useSessionTodos`.
   `ChatData.workStatus` replaces the message, session, knowledge and git sources in tests.
   The wiring is `work-status-card.tsx` (`createWorkStatusCard`): the placement, the sections' data, the two UI store flags, the mount into the host and the overlay panel, made once per session scope, so another surface with a session scope (the draft) makes the same card. It also publishes `workStatusContextUsage`, the reading the header's usage ring shows while the card is not docked: the latest context fill of the session's messages (`findLatestContextFill`) against the card's context limit (`DEFAULT_CONTEXT_LIMIT` where none resolves), and the session's own cost. The card reads the fill and the limit where React's `useCurrentContextReading` and `useSubagentCostRollup` do, from the session's messages and cost tree; here both come from the records the sections already read, so nothing is fetched twice and the ring follows the card's rule of refreshing when the session goes idle.
-  Not wired in the sections: the subagents' share of the cost (React's `useSubagentCostRollup` reads the live session tree of the sync layer), the per-account usage view (its toggle is hidden), nested git repositories (`useNestedGitDirectory`), the pull request row, space and machine marks, linked issues and plans in Context sources, the subagents, workflows, MCP and pinned sections' own data.
+  Not wired in the sections: the per-account usage view (its toggle is hidden), nested git repositories (`useNestedGitDirectory`), the pull request row, space and machine marks, linked issues and plans in Context sources, the subagents, workflows, MCP and pinned sections' own data.
   Not wired: the sidebar's pending width during its animation (React's `sidebarPendingWidth`) and the overlay's outside-press dismiss (Escape closes it).
+
+## Subagents in the transcript
+
+A background subagent's call ends as soon as it starts one, so `src/chat/subagent-outcome.ts` gives its task row the state, time and text of the subagent's last report, as React's `SubagentToolPartContent` does. Until a report comes, the row says the subagent runs in the background while the server lists it as active, and otherwise shows no time. A subagent the user stopped reads as stopped, with a notice in place of its error. A report drawn from the saved copy has neither time nor text until the server answers, so its row shows no time and, opened, only the prompt.
+
+`keepShownReports` (`src/chat/turns.ts`, React's `useColumnHistory`) leaves out a report its task row already tells and draws one that woke the session after its answer as "Subagent finished". It needs the time the subagent started. `src/state/session-records.ts` reads it from the directory's store, where a subagent's record loads with its parent's children, and then from the global store, which can hear of it earlier. The transcript is rebuilt when that record or the open session's own arrives.
+
+`footerMovesOn` is React's rule (`lib/turns/timelineEntries.ts`): when the same agent and model answer again after a wake, one footer stands under the newer answer. It applies only once the open session's own record says whose prompts it holds.
+
+The Session card hides the cost while a subagent's own cost is unknown. The session's own cost, read apart, stands in only while no store holds the session. Native session rows carry no token counts, so `sync-bridge.ts` takes them from the global store.
 
 ## Selecting an answer's text
 

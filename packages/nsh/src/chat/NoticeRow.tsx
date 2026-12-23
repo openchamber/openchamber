@@ -62,6 +62,11 @@ function readReport(message: Message, pairedMachines: boolean): Report | undefin
     const labels = { expand: t("chat.workflow.report.show"), collapse: t("chat.workflow.report.hide") };
     return { ...base, ...labels, text: workflow.output, icon: WORKFLOW_REPORT_ICONS[workflow.state] };
   }
+  const run = readSubagentRun(message);
+  if (run) {
+    const title = run.state === "running" ? t("chat.exchange.subagentFinished", { title: NAME_SLOT }) : wake.title;
+    return { ...base, ...answer, title, text: run.output, session: run.childSessionID };
+  }
   const share = readShareAnswer(message);
   if (share) {
     const summary = share.summary?.replace(/\s+/g, " ") ?? share.title.trim();
@@ -136,7 +141,7 @@ export function NoticeRow(props: {
     if (notice) return <SessionNoticeBlock notice={notice} blockId={shown.id} line={sessionNoticeLine(notice, translate, undefined)} openExternal={(url) => void openUrl(url)} testID={testID} />;
     if (shown.role === "compaction") return <CompactionNotice message={shown} testID={testID} />;
     const finished = run();
-    if (finished && shown.role === "synthetic") {
+    if (finished && !finished.called && shown.role === "synthetic") {
       const part = toSubagentToolPart(shown, finished, childStart() ?? shown.time.created);
       return (
         <View testID={testID}>

@@ -1,5 +1,8 @@
 import { effect, Text, untracked, View } from "nsh";
+import { formatTelemetryTokens } from "@/components/chat/work-status/telemetry";
+import { subagentElapsedMs, subagentRowLook } from "@/components/chat/work-status/useSubagentRows";
 import type { SubagentRow } from "@/components/chat/work-status/useSubagentRows";
+import { sessionReadDirectory } from "@/sync/session-read-directory";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { Button } from "./button";
@@ -83,6 +86,10 @@ export function WorkStatusSubagentsSection(props: WorkStatusSubagentsSectionProp
                 <SubagentStatusRow
                   row={row}
                   directory={directory}
+                  subagentRowLook={subagentRowLook(row)}
+                  subagentElapsedMs={subagentElapsedMs(row.child)}
+                  sessionReadDirectory={sessionReadDirectory(row.child.id, row.child.directory)}
+                  formattedTelemetryTokens={formatTelemetryTokens(row.tokens)}
                   onClick={directory ? () => props.openChildSession?.(row.child.id, label, row.child.directory) : undefined}
                   ariaLabel={t("chat.workStatus.action.openSubagent", { name: label })}
                 />

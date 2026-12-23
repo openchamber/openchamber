@@ -4,6 +4,7 @@ import type { MessageShell, PartShell, SessionShell, TranscriptChange } from "op
 import { opencodeClient } from "@/lib/opencode/client";
 import type { SyntheticMessage } from "@/lib/opencode/model";
 import { notifyStreamGap } from "@/sync/stream-gap";
+import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import type { Row } from "../../src/chat/rows";
 import { createTranscriptStore } from "../../src/stores/transcript";
 import type { TranscriptMessage, TranscriptSource } from "../../src/sources/transcript-source";
@@ -357,6 +358,10 @@ test("a notice that came while a step ran is drawn in that step", () => {
 });
 
 test("a subagent's report after the answer opens a turn of its own, and the reply joins it", () => {
+  useGlobalSessionsStore.getState().upsertSessions([{
+    id: "c", projectID: "p", directory: "/p", parentID: "s", title: "Look", cost: 0, time: { created: 5, updated: 9 },
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+  }]);
   const live = source([user("u"), step("run", "stop", [part("run:text", "run")])]);
   const store = createTranscriptStore(live);
   store.load();
@@ -364,6 +369,20 @@ test("a subagent's report after the answer opens a turn of its own, and the repl
   expect(turnsOf(store.rows())).toEqual(["u", "done"]);
   live.emit([{ kind: "message", message: step("reply", "stop", [part("reply:text", "reply")]) }]);
   expect(store.rows().filter((row) => row.turnId === "done").map((row) => row.kind)).toEqual(["notice", "text", "footer"]);
+});
+
+test("the earlier footer comes back once the open session's own record says its prompts are an agent's own", () => {
+  const delegated = { ...user("next"), promptOriginSessionId: "lead" };
+  const store = createTranscriptStore(source([user("u"), step("run", "stop", [part("run:text", "run")]), delegated, step("reply", "stop", [part("reply:text", "reply")])]));
+  store.load();
+  const footers = () => store.rows().filter((row) => row.kind === "footer").map((row) => row.turnId);
+  expect(footers()).toEqual(["next"]);
+  useGlobalSessionsStore.getState().upsertSessions([{
+    id: "s", projectID: "p", directory: "/p", title: "Own", cost: 0, time: { created: 1, updated: 9 },
+    metadata: { openchamber: { kind: "operator-child", parentID: "lead" } },
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+  }]);
+  expect(footers()).toEqual(["u", "next"]);
 });
 
 test("a command run from the composer keeps its own row and never takes the working turn", () => {

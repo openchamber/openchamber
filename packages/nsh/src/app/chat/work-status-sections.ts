@@ -7,6 +7,8 @@ import { selectLoadedSkills } from "@/components/chat/work-status/loadedSkills";
 import type { CompletedTurnStats } from "@/components/chat/work-status/telemetry";
 import { formatTelemetryDuration, formatTelemetryTokens, formatThroughputRate, getLatestCompletedTurnStats, getPreviousCompletedTurnStats } from "@/components/chat/work-status/telemetry";
 import { useLoadSessionTodos } from "@/components/chat/work-status/useLoadSessionTodos";
+import { useSubagentCostRollup } from "@/components/chat/work-status/useSubagentCostRollup";
+import type { SubagentCostRollup } from "@/components/chat/work-status/useSubagentCostRollup";
 import { useSubagentRows } from "@/components/chat/work-status/useSubagentRows";
 import { useSessionProjectLabel } from "@/components/session/useSessionProjectLabel";
 import { usageRows, useUsageProviderGroups } from "@/components/usage/usageGroups";
@@ -26,6 +28,7 @@ import { useConfigStore } from "@/stores/useConfigStore";
 import { useEnterpriseMode } from "@/stores/useEnterprisePolicyStore";
 import { useGitStore } from "@/stores/useGitStore";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
+import { useSession } from "@/sync/sync-context";
 import { useMcpStore } from "@/stores/useMcpStore";
 import { useQuotaAutoRefresh, useQuotaDropdownProviderIds, useQuotaProviders, useQuotaScope, useQuotaStore } from "@/stores/useQuotaStore";
 import type { QuotaMachine } from "@/stores/useQuotaStore";
@@ -87,6 +90,10 @@ const openProviderAccounts = (integrationId: string | undefined, machine: QuotaM
 };
 
 const byCreated = (left: SessionRecord, right: SessionRecord) => (left.info.time?.created ?? 0) - (right.info.time?.created ?? 0);
+
+export function shownCost(rollup: SubagentCostRollup, sessionHeld: boolean, ownCost: number | null): Omit<SubagentCostRollup, "perChildCost"> {
+  return sessionHeld ? rollup : { totalCost: ownCost, ownCost: ownCost ?? 0, subagentCost: 0, subagentCount: 0 };
+}
 
 export function createWorkStatusSections(scope: WorkStatusSectionScope, sources: WorkStatusSources = NATIVE_WORK_STATUS_SOURCES): Accessor<WorkStatusSectionInputs> {
   const records = signal<readonly SessionRecord[]>([]);
@@ -152,6 +159,12 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
   });
 
   const projectLabel = useHook(() => useSessionProjectLabel(scope.sessionId(), scope.directory()));
+  const costRollup = useHook(() => useSubagentCostRollup(scope.sessionId()));
+  const sessionHeld = useHook(() => {
+    const id = scope.sessionId() ?? "";
+    const inDirectory = Boolean(useSession(id));
+    return useGlobalSessionsStore((state) => state.entityById.has(id)) || inDirectory;
+  });
   const subagentRows = useHook(() => useSubagentRows(scope.sessionId(), scope.directory()));
   const opensHere = ChildOpensHere();
   const openChildSession = (childId: string, label: string, childDirectory?: string) => {
@@ -265,7 +278,7 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
           fallbackLimit: currentModelLimit(),
           providers: providers(),
         }).context,
-        costRollup: { totalCost: ownCost, ownCost: ownCost ?? 0, subagentCost: 0, subagentCount: 0 },
+        costRollup: shownCost(costRollup(), sessionHeld(), ownCost),
         costSettings: costSettings(),
       },
       usage: { usage: usage() },

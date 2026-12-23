@@ -4,6 +4,7 @@ import { useContext } from "react";
 
 import type { Session, SessionStatus } from "@/lib/opencode/model";
 import { opencodeClient } from "@/lib/opencode/client";
+import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { ChildStoreManager, type DirectoryStore } from "@/sync/child-store";
 import { SessionMessageLoader } from "@/sync/session-message-loader";
 import { SyncContext, SyncRuntimeContext, type SyncRuntime, type SyncSystem } from "@/sync/sync-runtime-context";
@@ -13,6 +14,7 @@ import { provide, provideToEveryHook, useHook } from "./hooks/use-hook";
 import { streamReconnects } from "./connection-bridge";
 import { getRuntimeKey } from "./runtime-switch";
 import { sessionOutcomeOf } from "./session-outcome";
+import { setSessionRecordStores } from "./session-records";
 
 export type SyncSource = {
   sessions: Accessor<SessionsByDirectory>;
@@ -45,6 +47,8 @@ export const setStreamingSession = (sessionId: string | null, working: boolean):
   streamingNow.set(next);
 };
 
+const NO_TOKENS: Session["tokens"] = { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } };
+
 type Mirrored = { row: SessionRow; session: Session };
 
 const sameRow = (left: SessionRow, right: SessionRow) =>
@@ -73,7 +77,7 @@ function toSession(row: SessionRow, directory: string): Session {
     directory: row.directory || directory,
     title: row.title,
     cost: row.cost,
-    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    tokens: useGlobalSessionsStore.getState().entityById.get(row.id)?.tokens ?? NO_TOKENS,
     time,
   };
   if (row.parentId) session.parentID = row.parentId;
@@ -179,10 +183,30 @@ function followStagedReverts(childStores: ChildStoreManager): void {
   });
 }
 
+const sameTokens = (left: Session["tokens"], right: Session["tokens"]) => left === right || JSON.stringify(left) === JSON.stringify(right);
+
+function followTokens(childStores: ChildStoreManager): void {
+  useGlobalSessionsStore.subscribe(({ entityById }, previous) => {
+    if (entityById === previous.entityById) return;
+    for (const store of childStores.children.values()) {
+      let changed = false;
+      const session = store.getState().session.map((item) => {
+        const tokens = entityById.get(item.id)?.tokens;
+        if (!tokens || sameTokens(item.tokens, tokens)) return item;
+        changed = true;
+        return { ...item, tokens };
+      });
+      if (changed) store.setState({ session });
+    }
+  });
+}
+
 export function bridgeSync(source: SyncSource): SyncRuntime {
   const childStores = new ChildStoreManager();
   childStores.configure({ onBootstrap: ({ directory }) => source.load(directory) });
   followStagedReverts(childStores);
+  followTokens(childStores);
+  setSessionRecordStores(childStores);
   const listeners = new Set<() => void>();
   const runtime: SyncRuntime = {
     childStores,

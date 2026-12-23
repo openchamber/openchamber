@@ -57,6 +57,13 @@ describe("WorkStatusSubagentsSection", () => {
     expect(top("failed")).toBeLessThan(top("done"));
   });
 
+  test("a finished subagent shows the time it took and the tokens it used", async () => {
+    const app = await openUnit(UNIT, {}, { worked: "yes" });
+    const texts = app.texts();
+    expect(texts.some((text) => text.includes("21s"))).toBe(true);
+    expect(texts.some((text) => text.includes("1.5K"))).toBe(true);
+  });
+
   test("an untitled subagent is named Subagent", async () => {
     const app = await openUnit(UNIT);
     expect(app.texts()).toContain("Subagent");

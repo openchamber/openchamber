@@ -5,8 +5,12 @@ import { createRunTracker, reportFoldOf } from "@/components/chat/lib/runningSte
 import { createNoticeTurnSplitter, isBackgroundReportEntry, isSkippedTimelineRole, isTurnOpeningNotice } from "@/components/chat/lib/timelineRoles";
 import { isInvisibleText } from "@/lib/invisibleText";
 import { readContextPart } from "@/lib/messages/contextParts";
-import type { Message } from "@/lib/opencode/model";
+import { isLeadBoundary } from "@/lib/leadConversation";
+import type { Message, ToolPart } from "@/lib/opencode/model";
 import { readSessionNotice } from "@/lib/opencode/session-notices";
+import { keepCommandSubagentReports, readSubagentRun } from "@/lib/opencode/subagent-run";
+import type { SubagentReport } from "./subagent-outcome";
+import { isSubagentTool } from "@/lib/opencode/tools";
 export type StepNotice = { messageId: string; at: "before" | "after"; notice: MessageShell };
 
 export type Turn = {
@@ -36,10 +40,12 @@ const recordSchema = z.object({
 
 const messages = new WeakMap<MessageShell, Message>();
 
+const UNKNOWN_TIME = Number.MAX_SAFE_INTEGER;
+
 function noticeMessage(shell: MessageShell): Message {
   const base = { id: shell.id, sessionID: "" };
   const record = shell.notice ? recordSchema.safeParse(JSON.parse(shell.notice)).data : undefined;
-  const time = { created: record?.created ?? record?.time?.created ?? (shell.created || Number.MAX_SAFE_INTEGER) };
+  const time = { created: (record?.created ?? record?.time?.created ?? shell.created) || UNKNOWN_TIME };
   if (record?.role === "compaction") {
     return { ...base, role: "compaction", time, reason: record.reason, status: record.status, summary: record.summary, error: record.error };
   }
@@ -164,6 +170,46 @@ export function splitTurns(shells: readonly MessageShell[]): Turn[] {
   wait();
   return turns;
 }
+
+export function subagentReports(shells: readonly MessageShell[]): ReadonlyMap<string, SubagentReport> {
+  const reports = new Map<string, SubagentReport>();
+  for (const shell of shells) {
+    if (shell.role !== "notice") continue;
+    const run = readSubagentRun(timelineMessage(shell));
+    if (run) reports.set(run.childSessionID, run.reportedAt === UNKNOWN_TIME ? { ...run, incomplete: true } : run);
+  }
+  return reports;
+}
+
+export function keepShownReports(
+  shells: readonly MessageShell[], toolPartOf: (part: PartShell) => ToolPart, childStartedAt: (childSessionId: string) => number | undefined,
+): readonly MessageShell[] {
+  const records = shells.map((shell) => ({
+    shell,
+    info: timelineMessage(shell),
+    parts: shell.role === "assistant" ? shell.parts.filter((part) => part.kind === "tool" && isSubagentTool(part.tool ?? "")).map(toolPartOf) : [],
+  }));
+  const kept = keepCommandSubagentReports(records, childStartedAt);
+  return kept === records ? shells : kept.map(({ shell }) => shell);
+}
+
+const replierOf = (shell: MessageShell | undefined): string | undefined =>
+  shell && [shell.agent ?? "", shell.providerId ?? "", shell.modelId ?? "", shell.variant?.trim() ?? ""].join("\u0000");
+
+export function footerMovesOn(turn: Turn, next: Turn | undefined, promptsAreOwn: boolean): boolean {
+  if (!next || next.shell || turn.shell) return false;
+  if (next.user && (promptsAreOwn || !next.user.promptOriginSessionId)) return false;
+  if (next.opening) {
+    const opening = timelineMessage(next.opening);
+    const notice = readSessionNotice(opening);
+    const answered = notice?.kind === "lead-answer" || (notice?.kind === "page-answer" && notice.outcome !== "ui-not-drawn");
+    if (opening.role === "compaction" || isLeadBoundary(opening) || answered) return false;
+  }
+  if (!finalMessage(next) && next.assistant.at(-1)?.error == null) return false;
+  const last = turn.assistant.at(-1);
+  return last?.finish === "stop" && replierOf(last) === replierOf(next.assistant[0]);
+}
+
 const isWaitingTurn = (turn: Turn): boolean => turn.assistant.length === 0 && Boolean(turn.user?.waiting);
 
 const hasStepInFlight = (turn: Turn): boolean => {

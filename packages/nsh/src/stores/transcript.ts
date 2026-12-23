@@ -6,12 +6,19 @@ import { dropPendingPrompt, dropUnreadInboxPrompts, notePendingPromptDrawn, note
 import { setStagedRevert } from "../chat/staged-reverts";
 import { findUnreadReply, type RowAnchor } from "../chat/open-position";
 import { promptPreviewsOf, samePromptPreviews, type PromptPreview } from "../chat/prompt-previews";
-import { carryingTurn, reuseRows, splitTurns, turnRows, type Row, type Turn } from "../chat/rows";
-import { finalMessage, isHiddenPrompt, lastTurn, movesTurnBounds } from "../chat/turns";
+import { carryingTurn, reuseRows, splitTurns, toolPart, turnRows, type Around, type Row, type Turn } from "../chat/rows";
+import { finalMessage, footerMovesOn, isHiddenPrompt, keepShownReports, lastTurn, movesTurnBounds, subagentReports, timelineMessage } from "../chat/turns";
+import type { SubagentReport } from "../chat/subagent-outcome";
 import type { TranscriptMessage, TranscriptSource } from "../sources/transcript-source";
+import { sessionStartedAt, subscribeSessionRecords } from "../state/session-records";
 import { createTranscriptSearch } from "./transcript-search";
 import { opencodeClient } from "@/lib/opencode/client";
+import type { Message } from "@/lib/opencode/model";
+import { findSubagentCancellation } from "@/lib/opencode/subagent-run";
+import { isOperatorChildSession } from "@/lib/sessionOperatorChild";
+import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useUIStore } from "@/stores/useUIStore";
+import { useGlobalSessionStatusStore } from "@/sync/global-session-status";
 import { subscribeStreamGap } from "@/sync/stream-gap";
 
 export type TranscriptStore = ReturnType<typeof createTranscriptStore>;
@@ -88,6 +95,11 @@ export function createTranscriptStore(source: TranscriptSource) {
   const cache = new Map<string, Row[]>();
   let awaitingPrompt = false;
   let carrying: string | undefined;
+  let reports: ReadonlyMap<string, SubagentReport> = new Map();
+  let notices: Message[] = [];
+  let promptsWereOwn = false;
+  let unknownChildren: string[] = [];
+  let movedFooters = new Set<string>();
   // Built on first use and then kept in step with each change, never rebuilt per change: a new row
   // asks for its part's owner as it mounts, and a long session holds thousands of parts.
   let partOwners: Map<string, string> | null = null;
@@ -122,7 +134,10 @@ export function createTranscriptStore(source: TranscriptSource) {
   };
 
   const indexTurns = () => {
-    turns = splitTurns(messages);
+    reports = subagentReports(messages);
+    notices = messages.filter((message) => message.role === "notice").map(timelineMessage);
+    unknownChildren = [...reports.keys()].filter((id) => sessionStartedAt(id) === undefined);
+    turns = splitTurns(reports.size === 0 ? messages : keepShownReports(messages, (part) => toolPart(part, toolStates), sessionStartedAt));
     turnAt = new Map(turns.map((turn, at) => [turn.id, at]));
     turnOf = new Map();
     for (const turn of turns) {
@@ -133,6 +148,15 @@ export function createTranscriptStore(source: TranscriptSource) {
       }
     }
   };
+
+  const around = (turn: Turn): Around => ({
+    footerMovesOn: movedFooters.has(turn.id),
+    runs: reports,
+    active: useGlobalSessionStatusStore.getState().activeSessionIds,
+    cancelled: (id) => findSubagentCancellation(notices, id),
+  });
+
+  const promptsAreOwn = () => isOperatorChildSession(useGlobalSessionsStore.getState().entityById.get(untracked(session)?.id ?? ""));
 
   const reasoningSettings = () => {
     const state = useUIStore.getState();
@@ -146,7 +170,7 @@ export function createTranscriptStore(source: TranscriptSource) {
     const inWorkView = turn.id === last || turn.id === carrying;
     const live = working && inWorkView && !finalMessage(turn);
     const expansion = { open: open(), closed: closed(), all: groupAll() };
-    const fresh = reuseRows(cached ?? [], turnRows(turn, expansion, live, toolStates, live && turn.id === last, reasoningSettings(), inWorkView));
+    const fresh = reuseRows(cached ?? [], turnRows(turn, expansion, live, toolStates, live && turn.id === last, reasoningSettings(), inWorkView, around(turn)));
     cache.set(turn.id, fresh);
     return fresh;
   };
@@ -201,6 +225,8 @@ export function createTranscriptStore(source: TranscriptSource) {
     indexTurns();
     for (const id of cache.keys()) if (!turnAt.has(id)) cache.delete(id);
     carrying = carryingTurn(turns, running());
+    const own = promptsWereOwn = promptsAreOwn();
+    movedFooters = new Set(turns.filter((turn, at) => footerMovesOn(turn, turns[at + 1], own)).map((turn) => turn.id));
     const last = lastTurn(turns)?.id;
     const next: Row[] = [];
     starts = [];
@@ -219,7 +245,24 @@ export function createTranscriptStore(source: TranscriptSource) {
     untracked(() => { cache.clear(); rebuildAll(true); });
   });
 
-  const refresh = (dirty: ReadonlySet<string>) => {
+  const withMovedFooters = (dirty: ReadonlySet<string>): ReadonlySet<string> => {
+    const own = promptsAreOwn();
+    const all = new Set(dirty);
+    for (const id of dirty) {
+      const at = turnAt.get(id);
+      if (at === undefined) continue;
+      for (const index of [at - 1, at]) {
+        const turn = turns[index];
+        if (!turn || footerMovesOn(turn, turns[index + 1], own) === movedFooters.has(turn.id)) continue;
+        if (!movedFooters.delete(turn.id)) movedFooters.add(turn.id);
+        all.add(turn.id);
+      }
+    }
+    return all;
+  };
+
+  const refresh = (changed: ReadonlySet<string>) => {
+    const dirty = withMovedFooters(changed);
     let from = Infinity;
     for (const id of dirty) {
       const at = turnAt.get(id);
@@ -345,7 +388,7 @@ export function createTranscriptStore(source: TranscriptSource) {
         touch(placeMessage(message));
         if (fresh && !message.waiting && untracked(serverActive) === false) askServerActive();
         if (previousLast !== lastTurn(turns)?.id) touch(previousLast);
-        whole ||= affectsBoundary;
+        whole ||= affectsBoundary || (reports.size > 0 && previous?.finish !== message.finish);
         if (fresh && change.message.role === "user" && awaitingPrompt) {
           awaitingPrompt = false;
           sent = change.message.id;
@@ -439,7 +482,16 @@ export function createTranscriptStore(source: TranscriptSource) {
         || next.keepStepNotes !== previous.keepStepNotes) rebuildAll();
     });
     const unsubscribeGap = subscribeStreamGap(readServerActive);
-    stop = () => { unsubscribe(); unsubscribeSettings(); unsubscribeGap(); };
+    const unsubscribeRecords = subscribeSessionRecords(() => {
+      if (promptsAreOwn() !== promptsWereOwn || unknownChildren.some((id) => sessionStartedAt(id) !== undefined)) rebuildAll();
+    });
+    const unsubscribeActive = useGlobalSessionStatusStore.subscribe((next, previous) => {
+      if (next.activeSessionIds === previous.activeSessionIds) return;
+      const moved = rows().filter((row) => row.kind === "tool" && row.subagent !== undefined
+        && next.activeSessionIds.has(row.subagent.childId) !== previous.activeSessionIds.has(row.subagent.childId));
+      if (moved.length > 0) refresh(new Set(moved.map((row) => row.turnId)));
+    });
+    stop = () => { unsubscribe(); unsubscribeSettings(); unsubscribeGap(); unsubscribeRecords(); unsubscribeActive(); };
   };
 
   return {
