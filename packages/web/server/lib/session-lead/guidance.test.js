@@ -1,0 +1,21 @@
+import { describe, expect, it } from 'vitest';
+import { leadGuidance } from './guidance.js';
+
+describe('lead guidance on background turns', () => {
+  // The lead rules are sent once and never repeated, and a wake message only
+  // carries its envelope, so the rule has to name the turn itself (issue #9209).
+  it('names the message that starts a background turn', () => {
+    const guidance = leadGuidance();
+    expect(guidance).toContain('<background-result>');
+    expect(guidance).toContain('<background-result kind="subagent">');
+    expect(guidance).toContain('<subagent>');
+    expect(guidance).toContain('schedule');
+    expect(guidance).toContain('another session');
+  });
+
+  it('ties child reports and watch batches to lead.publish', () => {
+    const rule = leadGuidance().split('\n\n').find((paragraph) => paragraph.startsWith('You are on a background turn when'));
+    expect(rule).toContain("so is an OpenChamber wake notice carrying another session's result (a child's report, a watch batch, an escalated child status report). Your reply to a background turn stays in Activity.");
+    expect(rule).toContain('unless you call lead.publish');
+  });
+});
