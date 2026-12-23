@@ -696,6 +696,11 @@ def baseline(commit):
     return ROOT / "test-results" / f"{commit}.json.gz"
 
 
+def recorded(commit):
+    """Published with its repeats. Between the two stages run.py leaves a marker beside the baseline."""
+    return baseline(commit).exists() and not baseline(commit).with_name(f"{commit}.unsettled").exists()
+
+
 def has_runner(commit):
     return subprocess.run(["git", "-C", LAND / "repo", "cat-file", "-e", f"{commit}:tools/nsh-lab/loop/tests/run.py"],
                           stderr=subprocess.DEVNULL).returncode == 0
@@ -705,10 +710,11 @@ def schedule_record():
     """Called under publish.lock. Only the head can run, even after a reboot."""
     for task in sorted(TIPS.glob("*/record.json"), key=lambda path: json.loads(path.read_text())["queued"]):
         commit = task.parent.name
-        if baseline(commit).exists():
+        job = json.loads(task.read_text())
+        # Repeats that keep failing must not hold up the records of later tips. The first pass stays usable.
+        if recorded(commit) or baseline(commit).exists() and job["attempts"] >= 3 and time.time() >= job.get("retry", 0):
             task.unlink()
             continue
-        job = json.loads(task.read_text())
         if time.time() < job.get("retry", 0) or shutil.disk_usage(ROOT).free < 46 * 2**30:
             return
         name = f"nsh-record-{commit}"
@@ -725,7 +731,7 @@ def record(commit):
     name = f"record_{commit}"
     with build.locked(ROOT / "record.lock"), build.locked(WORK / f".{name}.lock"):
         with build.locked(ROOT / "publish.lock"):
-            if not task.exists() or baseline(commit).exists():
+            if not task.exists() or recorded(commit):
                 return 0
             job = json.loads(task.read_text())
             previous = job["previous"]
@@ -735,13 +741,13 @@ def record(commit):
         place = Place(WORK / name, name)
         if place.folder.exists():
             place.close()
-        if baseline(commit).exists():
+        if recorded(commit):
             return 0
         try:
             place = open_place(name, commit)
             changes = subprocess.check_output(["git", "-C", LAND / "repo", "diff", "--no-renames", "--name-only", "-z", previous, commit])
             build.write(place.folder / "changes.json", json.dumps(os.fsdecode(changes).split("\0")[:-1]))
-            if runner(place, ["--record", commit, "--changes", str(place.folder / "changes.json")], previous, False) or not baseline(commit).exists():
+            if runner(place, ["--record", commit, "--changes", str(place.folder / "changes.json")], previous, False) or not recorded(commit):
                 sys.exit(f"No complete baseline for {commit}. See the report above.")
         finally:
             place.close()

@@ -1,5 +1,6 @@
 """Results of clean commits, indexed by the inputs the NSH bundler actually read."""
 
+import functools
 import gzip
 import json
 import os
@@ -37,10 +38,43 @@ def save(path, report):
             Path(tmp.name).unlink(missing_ok=True)
 
 
+# Sync and transcripts do nothing until TypeScript calls them. The rest of the crate also changes the engine under every
+# test: lib.rs registers it all, collation orders text and highlight colors it.
+CALLED_NATIVE = re.compile(r"packages/nsh/ext/openchamber-native/src/(?:sync|transcript)/.+\.rs")
+SCRIPTS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts")
+NATIVE_IMPORT = re.compile(rb"""["'`]openchamber-native["'`/]""")
+NATIVE_ALIAS = re.compile(rb""":\s*"openchamber-native["/]""")  # Another name for it in nsh.json. The dependency is a key there.
+
+
+def native_importers(baseline):
+    """The TypeScript files that import our Rust, of all that any test's bundle was made of. None if they may
+    import it under another name."""
+    found = set()
+    for path in set().union(*(row["deps"] for row in baseline.values())):
+        config = path.endswith("nsh.json")  # Every test reads it, and it names the module as a dependency.
+        if not config and not path.endswith(SCRIPTS):
+            continue
+        try:
+            text = Path(path).read_bytes()
+        except (FileNotFoundError, IsADirectoryError):  # A deleted file is a change of its own.
+            continue
+        if config and NATIVE_ALIAS.search(text):
+            return None
+        if not config and NATIVE_IMPORT.search(text):
+            found.add(path)
+    return found
+
+
 def affected(files, baseline, changes):
     if not baseline:
         return files
     paths = set(changes)
+    called = {path for path in paths if CALLED_NATIVE.fullmatch(path)}
+    if called:
+        importers = native_importers(baseline)
+        if not importers:
+            return files
+        paths = (paths - called) | importers
     global_inputs = ("packages/nsh/ext/", "packages/nsh/patches/", "packages/nsh/tools/",
                      "packages/nsh/tests/fixtures/", "packages/ui/src/lib/i18n/")
     execution_inputs = {
@@ -72,6 +106,11 @@ def publish(folder, revision, report):
     if not report or any(incomplete(row) and not lost(row) for row in report.values()):
         raise ValueError("Incomplete run: no baseline published. See the report directory for failed files.")
     save(target(folder, revision), report)
+
+
+def unsettled(folder, revision):
+    """Exists while a published record still misses its repeats, so `flaky` and `ways` may be incomplete."""
+    return target(folder, revision).with_name(f"{revision}.unsettled")
 
 
 def cause(item):
@@ -107,6 +146,58 @@ def category(item):
     return "assertion or interaction differs"
 
 
+VOLATILE = [(re.compile(pattern), token) for pattern, token in (
+    (r"\b[A-Z][a-z]{2} \d{1,2}(?=, \d{1,2}:[0-5]\d)", "<date>"),
+    (r"(?<![\d:.])\d{1,2}:[0-5]\d(?::[0-5]\d)?(?: ?[AP]M\b)?(?![\d:])", "<time>"),
+    (r"\b\d+d \d{1,2}h\b|\b\d+h \d{1,2}m\b|\b\d+m \d{1,2}s\b", "<duration>"),
+)]
+UI = Path(__file__).resolve().parents[4] / "packages/ui/src/lib"
+
+
+@functools.cache
+def relative_times():
+    """The app's own wordings of a time from now. A lone `5m` or `12.3s` counts only as a whole text or between dots: sizes look alike."""
+    path = UI / "i18n/messages/en.ts"
+    texts = re.findall(r"^  '[\w.]*(?:\.relative(?:Time)?|common\.duration)\.\w+': '([^']+)'", path.read_text(), re.M) if path.exists() else []
+    part = r"\d+(?:\.\d+)?[smhd]"
+    lone, worded = {part}, set()
+    for text in {*texts, "in {duration}", "{duration} ago"}:
+        pattern = re.escape(text).replace(r"\{duration\}", rf"{part}(?: \d{{1,2}}[smh])?")
+        pattern = re.sub(r"\\\{\w+\\\}", r"\\d+", pattern)
+        (lone if re.fullmatch(r"\{\w+\}[a-z]+", text) else worded).add(pattern)
+    worded = {text for text in worded if re.search("[a-z]{2}", text.replace(r"\d", ""))}
+    longest = lambda patterns: "|".join(sorted(patterns, key=lambda text: (-len(text), text)))
+    return [(re.compile(rf"(?<![\w.])(?:{longest(worded)})(?!\w)"), "<relative time>"),
+            (re.compile(rf'(?:(?<=")|(?<=· ))(?:{longest(lone)})(?="| ·)'), "<short time>")]
+
+
+@functools.cache
+def phrases():
+    """The lines the app picks at random, such as the composer's greeting, by the list they come from."""
+    lists = {}
+    for path in sorted((UI / "easter-eggs/copy").glob("*.ts")):
+        section = None
+        for line in path.read_text().splitlines():
+            if start := re.match(r"  (\w+): [{\[]", line):
+                section = start[1]
+            for single, double in re.findall(r"'((?:[^'\\]|\\.)+)'|\"((?:[^\"\\]|\\.)+)\"", line):
+                text = re.sub(r"\\(.)", r"\1", single or double)
+                if section and " " in text:
+                    lists.setdefault(section, set()).add(re.sub(r"\\\{\w+\\\}", '([^"]{1,80})', re.escape(text)))
+    def token(section):
+        # Chance picks the phrase. What the app put into it is a result.
+        return lambda found: '"<' + ": ".join([section, *filter(None, found.groups())]) + '>"'
+    return [(re.compile('"(?:' + "|".join(sorted(texts)) + ')"'), token(section)) for section, texts in lists.items()]
+
+
+@functools.cache
+def settled(message):
+    """The message without what the clock or chance decides. Sizes, counts, colors and the rest of a list stay."""
+    for pattern, token in (*phrases(), *relative_times(), *VOLATILE):
+        message = pattern.sub(token, message)
+    return message
+
+
 def signature(item):
     failure = item["failure"]
     # Overlay and temporary paths vary by run. App bundles move when unrelated modules change.
@@ -114,18 +205,112 @@ def signature(item):
         text = re.sub(r"/home/[^/]+/oc-workers/nsh-slots/\d+/repo/", "", text)
         text = re.sub(r"\.nsh/tmp[\w-]+/", ".nsh/tmp/", text)
         return re.sub(r"\(bundle\.js:\d+:\d+\)", "(bundle.js)", text)
-    return item["name"], stable(cause(item)), stable(failure.get("stack") or "")
+    # A line added to a shared helper moves the frames of every test that uses it.
+    stack = re.sub(r"(?<!\.test\.ts)(?<!\.test\.tsx):\d+:\d+(?=\)?$)", "", stable(failure.get("stack") or ""), flags=re.M)
+    return item["name"], settled(stable(cause(item))), stack
 
 
-def classify(results, previous):
-    known = Counter(signature(item) for item in previous if item["failure"])
+def classify(results, row):
+    """Each failure with KNOWN when the clean commit fails this way too, KNOWN-FLAKY when it sometimes does, else None."""
+    known = Counter(signature(item) for item in row.get("results", []) if item["failure"])
+    known.update({signature(item): item["most"] for item in row.get("ways", [])})
+    flaky = Counter({signature(item): item["most"] for item in row.get("flaky", [])})
     for item in results:
         if not item["failure"]:
             continue
-        key = signature(item)
-        old = known[key] > 0 and item["name"] != "[file]"
-        known[key] -= 1
-        yield item, old
+        key, label = signature(item), None
+        if item["name"] != "[file]":
+            for name, left in (("KNOWN", known), ("KNOWN-FLAKY", flaky)):
+                if left[key] > 0:
+                    left[key] -= 1
+                    label = name
+                    break
+        yield item, label
+
+
+def judge(runs, row):
+    """What the runs of one file say against its clean results: (item, label, runs that showed it).
+
+    Repeats only name a failure. One that the clean commit didn't show is NEW or UNSTABLE, never nothing.
+    For KNOWN-FLAKY the number counts the runs in which the test failed in any way."""
+    shown, unexplained, first = Counter(), {}, []
+    red = Counter(name for results in runs for name in {item["name"] for item in results if item["failure"]})
+    for number, results in enumerate(runs):
+        found = list(classify(results, row))
+        shown.update({signature(item) for item, label in found if not label})
+        for item, label in found:
+            if number == 0:
+                first.append((item, label))
+            elif not label:
+                unexplained.setdefault(signature(item), item)
+    for item, _ in first:
+        unexplained.pop(signature(item), None)
+    for item, label in [*first, *((item, None) for item in unexplained.values())]:
+        times = shown[signature(item)]
+        yield item, label or ("NEW" if times == len(runs) else "UNSTABLE"), red[item["name"]] if label == "KNOWN-FLAKY" else times
+
+
+def clean_rate(name, row):
+    """How often a flaky test failed on the clean commit, and in how many runs."""
+    return next((item["failed"], item["runs"]) for item in row["flaky"] if item["name"] == name)
+
+
+def gate_failures(results, row):
+    """How many failures a landing has to answer for: all but those the clean commit is recorded to show now and then."""
+    return sum(label != "KNOWN-FLAKY" for _, label in classify(results, row))
+
+
+def recorded_ways(name, row):
+    """In how many ways this test fails on the clean commit."""
+    return len({signature(item) for item in (*row.get("results", []), *row.get("ways", [])) if item["failure"] and item["name"] == name})
+
+
+def fixed(results, row):
+    """Tests that fail on the clean commit and passed here."""
+    red = {item["name"] for item in row.get("results", []) if item["failure"]}
+    failed = {item["name"] for item in results if item["failure"]}
+    return sorted({item["name"] for item in results if item["status"] == "Passed"} & red - failed)
+
+
+def outcome(row):
+    """What a file's tests did, without the stacks: those move when a shared helper gains a line."""
+    return Counter((item["name"], item["status"], signature(item)[1] if item["failure"] else "") for item in row["results"])
+
+
+def observe(runs):
+    """The clean result of one file from several runs of the same commit.
+
+    A test that both passed and failed counts as passing, and its failures go to `flaky`. A test that never passed keeps its most
+    frequent failure, and the others go to `ways`. Both need two runs that showed the failure, so one timeout on a busy worker
+    never excuses a later one. `short` says that a test that never passed showed a failure only once so far."""
+    def groups(results):
+        found = {}
+        for item in results:
+            found.setdefault(item["name"], []).append(item)
+        return found
+    runs = [groups(row["results"]) for row in runs]
+    results, extra, short = [], dict(flaky=[], ways=[]), False
+    for name in runs[0]:
+        seen = [run[name] for run in runs if name in run]
+        red = [group for group in seen if any(item["failure"] for item in group)]
+        green = [group for group in seen if group not in red]
+        if not red or not green:
+            # Always failing: keep the way it failed most often.
+            whole = [tuple(sorted(signature(item) for item in group if item["failure"])) for group in seen]
+            chosen = seen[whole.index(Counter(whole).most_common(1)[0][0])]
+        else:
+            chosen = green[0]
+        results += chosen
+        kept = {signature(item) for item in chosen if item["failure"]}
+        ways = [Counter(signature(item) for item in group if item["failure"]) for group in red]
+        for key in dict.fromkeys(key for way in ways for key in way):
+            times = sum(key in way for way in ways)
+            short |= times == 1 and not green and len(seen) > 1
+            if times >= 2 and key not in kept:
+                item = next(item for group in red for item in group if item["failure"] and signature(item) == key)
+                extra["flaky" if green else "ways"].append(dict(
+                    name=name, status="Failed", failure=dict(message=cause(item), stack=item["failure"].get("stack")), times=times, failed=len(red), runs=len(seen), most=max(way[key] for way in ways)))
+    return results, extra, short
 
 
 def check_coverage(results, previous, changed=False):

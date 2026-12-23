@@ -74,7 +74,7 @@ run_files() {
     NSH_TEST_BUNDLER="$loop/tools/test_bundle" NSH_TEST_BASELINES="$loop/test-results" NSH_TEST_REPORTS="$logs/$when" NSH_TEST_POOL="$loop/test-pool" \
     python3 -B tools/nsh-lab/loop/tests/run.py "$@" > "$logs/$when.log" 2>&1 || rc=$?
   tail -12 "$logs/$when.log"
-  ((rc <= 1)) && grep -Eq '^[0-9]+ files in [0-9.]+s:' "$logs/$when.log"
+  ((rc <= 1 || rc == 5)) && grep -Eq '^[0-9]+ files in [0-9.]+s:' "$logs/$when.log"
 }
 
 sealed_tests() {
@@ -107,10 +107,13 @@ sealed_tests() {
       baseline=${summaries[0]}
     fi
   fi
-  python3 - "$baseline" "$logs/reports" "$parent" "$commit" "$@" <<'PY'
+  python3 -B - "$baseline" "$logs/reports" "$parent" "$commit" "$@" <<'PY'
 import gzip, json, subprocess, sys
 from collections import Counter
 from pathlib import Path
+
+sys.path.insert(0, "tools/nsh-lab/loop/tests")
+from baseline import gate_failures
 
 baseline, reports, parent, commit, *files = sys.argv[1:]
 report, = Path(reports).glob("*/*/results.json.gz")
@@ -143,7 +146,7 @@ for file in files:
                 print(f"FAILED TEST {file}: missing case {name}")
                 failed = True
     before = sum(item["status"] == "Failed" for item in old)
-    now = sum(item["status"] == "Failed" for item in results)
+    now = gate_failures(results, previous.get(file, {}) if old else {})
     if active(results) < active(old):
         print(f"FAILED TEST {file}: ran {active(results)} cases, {active(old)} on the parent")
         failed = True

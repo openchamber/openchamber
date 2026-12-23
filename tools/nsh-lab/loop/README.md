@@ -6,7 +6,7 @@ Run `~/.openchamber-nsh/loop` in a [landing copy](../START.md). It sends the cha
 |---|---|---|
 | `loop show` | your edits are on a page of your own, with a made-up project and chats behind it | 8 s; the first time 19 s |
 | `loop bundle` | update the page files without starting a server | 30 simultaneous string edits: 1.90 s median on BB at `28a0b2fa1` |
-| `loop test FILE...` | these test files pass | 5 s for logic, 38 s for a file that opens the whole chat |
+| `loop test FILE...` | these test files have no failure that the base lacks | 5 s for logic, 38 s for a file that opens the whole chat |
 | `loop types` | the app type-checks | 3 s |
 | `loop pair SCENARIO` | React and NSH do the same, and move the same | 16 s for a look, 60 s for six recorded movements |
 | `loop recapture UNIT...` | what React measures for these units now, stored for the tests | 45 s for one unit in light and dark, about 10 s for each further one |

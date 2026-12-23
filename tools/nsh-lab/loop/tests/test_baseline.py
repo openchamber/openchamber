@@ -1,8 +1,11 @@
+import subprocess
+import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
-from baseline import affected, check_coverage, classify, publish, read, save, target
+from baseline import affected, check_coverage, classify, fixed, judge, observe, outcome, publish, read, recorded_ways, save, target
 
 
 def failure(text, name="press"):
@@ -18,14 +21,14 @@ class BaselineTests(unittest.TestCase):
     def test_failures_are_per_case_and_cause_with_multiplicity(self):
         previous = [failure("clicked"), failure("error", "[file]")]
         now = previous + [failure("clicked"), failure("different"), failure("clicked", "another")]
-        self.assertEqual([old for _, old in classify(now, previous)], [True, False, False, False, False])
+        self.assertEqual([label for _, label in classify(now, dict(results=previous))], ["KNOWN", None, None, None, None])
 
     def test_startup_exception_survives_disposal(self):
         a = failure('Uninitialized"uninitialized"')
         b = a.copy()
         a["logs"] = ["NSH mount: Error: missing provider"]
         b["logs"] = ["NSH mount: Error: broken button"]
-        self.assertEqual(list(classify([b], [a])), [(b, False)])
+        self.assertEqual(list(classify([b], dict(results=[a]))), [(b, None)])
 
     def test_affected_includes_deletions_and_new_tests(self):
         files = {"button", "composer", "new"}
@@ -45,6 +48,45 @@ class BaselineTests(unittest.TestCase):
             self.assertEqual(affected(files, report, [folder + name]), files, name)
         self.assertEqual(affected(files, report, ["packages/nsh/scripts/nsh-patches.sh"]), files)
 
+    def test_sync_and_transcript_edits_select_what_imports_the_crate(self):
+        native = "packages/nsh/ext/openchamber-native/src/"
+        with tempfile.TemporaryDirectory() as folder:
+            bridge, button, comment = (str(Path(folder) / name) for name in ("bridge.ts", "button.tsx", "comment.ts"))
+            config = str(Path(folder) / "nsh.json")
+            Path(config).write_text('{"dependencies": {"openchamber-native": {}}}')
+            Path(bridge).write_text('import { Data } from "openchamber-native";')
+            Path(button).write_text('import { View } from "nsh";')
+            Path(comment).write_text("// openchamber-native has this too")
+            rows = {"chat": [bridge, button], "button": [button, comment, config], "gone": [str(Path(folder) / "deleted.ts")]}
+            report = {name: dict(deps=deps, results=[failure("assertion")]) for name, deps in rows.items()}
+            files = set(report)
+            for path in ("sync/inbox.rs", "sync/rows/new.rs", "transcript/view.rs"):
+                self.assertEqual(affected(files, report, [native + path]), {"chat"}, path)
+            self.assertEqual(affected(files, report, [native + "sync/inbox.rs", button]), {"chat", "button"})
+            self.assertEqual(affected(files | {"new"}, report, [native + "sync/inbox.rs"]), {"chat", "new"})
+            for path in ("lib.rs", "collation/mod.rs", "highlight/mod.rs", "download.rs", "transcript/stream_commit.cases.json", "../Cargo.toml"):
+                self.assertEqual(affected(files, report, [native + path]), files, path)
+                self.assertEqual(affected(files, report, [native + path, native + "sync/inbox.rs"]), files, path)
+            self.assertEqual(affected({"button"}, {"button": report["button"]}, [native + "sync/inbox.rs"]), {"button"})
+
+    def test_every_way_to_import_the_crate_counts(self):
+        change = ["packages/nsh/ext/openchamber-native/src/sync/inbox.rs"]
+        with tempfile.TemporaryDirectory() as folder:
+            def selected(name, text):
+                path = Path(folder) / name
+                path.write_text(text)
+                report = {test: dict(deps=deps, results=[failure("assertion")]) for test, deps in {"chat": [str(path)], "button": []}.items()}
+                return path, report, affected(set(report), report, change)
+            for name, text in {"a.mjs": 'export * from "openchamber-native"', "b.ts": 'await import("openchamber-native")',
+                               "c.tsx": "import { Data } from 'openchamber-native'", "d.ts": "await import(`openchamber-native`)",
+                               "e.cjs": 'require("openchamber-native/x")', "f.mts": 'import "openchamber-native"'}.items():
+                self.assertEqual(selected(name, text)[2], {"chat"}, name)
+            alias = '{"dependencies": {"openchamber-native": {"path": "ext/openchamber-native"}}, "resolve": {"alias": {"@native": "openchamber-native"}}}'
+            self.assertEqual(selected("nsh.json", alias)[2], {"chat", "button"})
+            path, report, _ = selected("g.ts", 'import "openchamber-native"')
+            with mock.patch.object(Path, "read_bytes", side_effect=PermissionError), self.assertRaises(PermissionError):
+                affected(set(report), report, change)
+
     def test_host_errors_are_retried_and_never_published(self):
         report = {"button": dict(deps=[], results=[failure("host exited", "[file]")])}
         self.assertEqual(affected({"button"}, report, []), {"button"})
@@ -62,6 +104,124 @@ class BaselineTests(unittest.TestCase):
             self.assertEqual(read(root, "a" * 40), {})
             with self.assertRaises(ValueError):
                 read(root, "../old")
+
+
+
+def failed(message, name="press", stack="at x.ts:1:2", **more):
+    return dict(name=name, status="Failed", failure=dict(message=message, stack=stack), **more)
+
+
+def passed(name="press"):
+    return dict(name=name, status="Passed", failure=None)
+
+
+def labels(runs, **row):
+    return [(item["name"], label) for item, label, _ in judge(runs, row)]
+
+
+class VerdictTests(unittest.TestCase):
+    def known(self, before, now):
+        return next(classify([failed(now)], dict(results=[failed(before)])))[1] == "KNOWN"
+
+    def test_only_the_clock_and_random_lines_may_differ(self):
+        for before, now in (
+            ('gone; on screen: ["5:39 AM", "Save"]', 'gone; on screen: ["6:02 PM", "Save"]'),
+            ('expected "Opened at 08:18 PM" to be "Copied"', 'expected "Opened at 03:06 AM" to be "Copied"'),
+            ('expected ["Dec 21, 04:18 AM","499445h 49m"] to equal []', 'expected ["Dec 22, 11:18 AM","499446h 2m"] to equal []'),
+            ('gone; on screen: ["What are we working on in App?"]', 'gone; on screen: ["Bugs sleep too. Shall we catch them in App?"]'),
+            ('expected ["Suspiciously clean."] to contain "x"', 'expected ["Spotless. Time to make a mess."] to contain "x"'),
+            ('expected ["5min ago","3h","fix · 1.2s · Agent"] to equal []', 'expected ["2w ago","5d","fix · 14s · Agent"] to equal []'),
+            ('expected "in <1m" to be ""', 'expected "in 1d 4h" to be ""'),
+        ):
+            self.assertTrue(self.known(before, now), now)
+        for before, now in (
+            ('gone; on screen: ["Projects", "Save"]', "gone; on screen: []"),
+            ("expected [1000,1001] to contain 4", "expected [] to contain 4"),
+            ('expected ["First tab","Second tab"] to contain "Select"', 'expected [] to contain "Select"'),
+            ('expected ["a"] to contain "b"', 'expected ["c"] to contain "b"'),
+            ('expected ["5:39 AM","Save"] to contain "b"', 'expected ["5:39 AM"] to contain "b"'),
+            ('expected {"height":749} to equal {}', 'expected {"height":724} to equal {}'),
+            ('expected {"fill":"#111"} to equal {}', 'expected {"fill":"#112"} to equal {}'),
+            ('expected ["Docs: 412 lines retired."] to equal []', 'expected ["Docs: 5 lines retired."] to equal []'),
+            ('gone; on screen: ["What are we working on in App?"]', 'gone; on screen: ["What are we working on in Other?"]'),
+            ('expected ["12 MB"] to equal []', 'expected ["13 MB"] to equal []'),
+            ("never held in 5000ms", "never held in 100ms"),
+            ("expected 16:9 to be 4:3", "expected 16:8 to be 4:3"),
+            ('gone; on screen: ["Suspiciously clean."]', 'gone; on screen: ["What are we working on in App?"]'),
+        ):
+            self.assertFalse(self.known(before, now), now)
+
+    def test_a_line_added_to_a_helper_keeps_failures_known(self):
+        stack = "    at toEqual (native)\n    at box (tests/helpers/react-box.ts:{}:42)\n    at <anonymous> (tests/ui/a.test.tsx:{}:53)\n"
+        before = dict(results=[failed("a", stack=stack.format(36, 22))])
+        self.assertEqual([next(classify([failed("a", stack=stack.format(*at))], before))[1] for at in ((99, 22), (36, 23))], ["KNOWN", None])
+
+    def test_the_landing_gate_forgives_only_the_recorded_flake(self):
+        script = (Path(__file__).resolve().parents[2] / "land/worker.sh").read_text()
+        script = script[script.index("import gzip, json, subprocess, sys\nfrom collections"):].split("\nPY\n")[0]
+        results, extra, _ = observe([dict(results=[item]) for item in (failed("late"), passed(), failed("late"))])
+        for now, code in ((failed("late"), 0), (failed("broken"), 1), (passed(), 0)):
+            with tempfile.TemporaryDirectory() as folder:
+                for path, row in (("before.gz", dict(results=results, **extra)), ("reports/copy/1/results.json.gz", dict(results=[now]))):
+                    save(Path(folder) / path, {"a.test.ts": row})
+                done = subprocess.run([sys.executable, "-B", "-", folder + "/before.gz", folder + "/reports", "p", "c", "a.test.ts"], input=script.encode(),
+                                      cwd=Path(__file__).resolve().parents[4], stdout=subprocess.PIPE)
+            self.assertEqual(done.returncode, code, done.stdout)
+
+    def test_a_steady_failure_is_new_and_an_occasional_one_unstable(self):
+        self.assertEqual(labels([[failed("a")]] * 3, results=[passed()]), [("press", "NEW")])
+        self.assertEqual(labels([[failed("a")], [passed()], [failed("a")]], results=[passed()]), [("press", "UNSTABLE")])
+
+    def test_two_tests_failing_in_turn_are_both_named(self):
+        a, b = [failed("a", "a"), passed("b")], [passed("a"), failed("b", "b")]
+        self.assertEqual(labels([a, b, a], results=[passed("a"), passed("b")]), [("a", "UNSTABLE"), ("b", "UNSTABLE")])
+
+    def test_a_new_way_to_fail_is_not_covered_by_the_known_one(self):
+        old, new = [failed("old")], [failed("new")]
+        self.assertEqual(labels([new, old, new], results=old), [("press", "UNSTABLE")])
+        self.assertEqual(labels([new] * 3, results=old), [("press", "NEW")])
+        self.assertEqual(labels([old, new, old], results=old), [("press", "KNOWN"), ("press", "UNSTABLE")])
+
+    def test_a_startup_exception_matches_only_itself(self):
+        def crash(*lines):
+            return failed('Uninitialized"uninitialized"', logs=list(lines))
+        base, *_ = observe([dict(results=[crash("NSH mount: Error: broken button")])] * 2)
+        for now, expected in ((crash("NSH mount: Error: broken button"), "KNOWN"), (crash("NSH mount: Error: other"), None), (crash(), None)):
+            self.assertEqual(next(classify([now], dict(results=base)))[1], expected)
+        _, extra, _ = observe([dict(results=[item]) for item in (crash("NSH mount: Error: broken button"), passed(), crash("NSH mount: Error: broken button"))])
+        self.assertEqual(next(classify([crash("NSH mount: Error: broken button")], dict(results=[passed()], **extra)))[1], "KNOWN-FLAKY")
+        self.assertIsNone(next(classify([crash()], dict(results=[passed()], **extra)))[1])
+
+    def test_one_timeout_on_the_clean_commit_excuses_nothing(self):
+        slow, fine = dict(results=[failed("slow")]), dict(results=[passed()])
+        self.assertEqual(observe([slow, fine, fine, fine, fine]), ([passed()], dict(flaky=[], ways=[]), False))
+        results, extra, _ = observe([slow, fine, slow, fine, fine])
+        flaky = extra["flaky"]
+        self.assertEqual((results, flaky[0]["times"], flaky[0]["runs"]), ([passed()], 2, 5))
+        row = dict(results=results, flaky=flaky)
+        self.assertEqual(labels([[failed("slow")]], **row), [("press", "KNOWN-FLAKY")])
+        self.assertEqual(labels([[failed("slow"), failed("slow")]], **row), [("press", "KNOWN-FLAKY"), ("press", "NEW")])
+        self.assertEqual(labels([[failed("broken")]], **row), [("press", "NEW")])
+
+    def test_a_test_that_never_passes_is_known_in_every_way_seen_twice(self):
+        a, b, c = (dict(results=[failed(text)]) for text in "abc")
+        results, extra, short = observe([b, a, a, b, a, c])
+        self.assertEqual((results, extra["flaky"], [(item["failure"]["message"], item["times"]) for item in extra["ways"]], short), ([failed("a")], [], [("b", 2)], True))
+        row = dict(results=results, **extra)
+        self.assertEqual(recorded_ways("press", row), 2)
+        for text, label in (("a", "KNOWN"), ("b", "KNOWN"), ("c", "NEW")):
+            self.assertEqual(labels([[failed(text)]], **row), [("press", label)])
+        self.assertEqual(fixed([passed()], row), ["press"])
+        self.assertFalse(observe([a, a, b, b])[2])
+        self.assertFalse(observe([a])[2])
+
+    def test_fixed_names_only_tests_that_pass_now(self):
+        row = dict(results=[failed("x", "a"), failed("x", "b"), passed("c")])
+        self.assertEqual(fixed([passed("a"), failed("y", "b"), passed("c")], row), ["a"])
+
+    def test_a_moved_stack_is_no_reason_to_repeat_a_clean_file(self):
+        self.assertEqual(outcome(dict(results=[failed("a")])), outcome(dict(results=[failed("a", stack="at x.ts:9:9")])))
+        self.assertNotEqual(outcome(dict(results=[failed("a")])), outcome(dict(results=[passed()])))
 
 
 if __name__ == "__main__":

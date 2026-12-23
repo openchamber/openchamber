@@ -1,6 +1,24 @@
 # NSH headless tests on BB
 
-From a landing copy, run `loop test` for affected tests, `loop test tests/ui/button.test.tsx` for one file or `loop test --all` for a full run. Paths may also start with `packages/nsh/`. The test process exits unsuccessfully for new failures. A `KNOWN` line includes the failure from the sealed commit; a change to the test name, message or stack counts as a new failure. While the tip has no baseline yet, `loop test` asks for file names and prints how far its record is; all failures count then.
+From a landing copy, run `loop test` for affected tests, `loop test tests/ui/button.test.tsx` for one file or `loop test --all` for a full run. Paths may also start with `packages/nsh/`. While the tip has no baseline yet, `loop test` asks for file names and prints how far its record is; all failures count then.
+
+| Label | Meaning | Exit code |
+| --- | --- | --- |
+| `NEW` | The clean commit doesn't fail this way, and every run here did. | 1 |
+| `UNSTABLE` | The clean commit doesn't fail this way, and only some runs here did. The line says how many. | 5 |
+| `KNOWN` | The clean commit fails this way too. `one of 2 recorded ways` means that the test never passes there and fails in more than one way. | 0 |
+| `KNOWN-FLAKY` | The clean commit passes, but failed this way in at least two runs of its record. The line compares how often it failed here and there. Exit 5 when it failed in every run here. | 0, 5 |
+| `FIXED` | Fails on the clean commit and passed here. One pass proves little for a test that races. | 0 |
+| `FAILED` | There is no baseline to compare with. | 1 |
+| `UNKNOWN`, `LOST` | See below. | 1, 3 |
+
+The run exits with the most serious code: 3, then 1, then 5. A test that fails only sometimes can also pass in your single run, and nothing shows it then. When your edit touches timing, run the file several times.
+
+Failures match by test name, message and stack. In messages these may differ: clock times and a date before one, durations such as `2h 5m`, the relative times of the app's English dictionary such as `in 2m`, `3w ago` or `just now`, a lone `5m` or `12.3s` that is a whole text, and which line the app picks at random from `packages/ui/src/lib/easter-eggs/copy`. A project or number inside such a line still has to match, and so does everything else on the screen or in a list, including sizes, counts and colors. In stacks, line numbers count only in the test file itself, so editing a shared helper keeps known failures known.
+
+Files with new failures run twice more, three runs in total, to tell `NEW` from `UNSTABLE`. Files with known flaky failures join them while there is room for 40 files. With more than 40 new ones nothing is repeated and all count as `NEW`. A file that did not complete is not repeated either. A process lost in a repeat runs once more, and only a second loss ends the run with 3.
+
+The landing gate counts failures per file and leaves out those it finds recorded as `KNOWN-FLAKY`. Another failure of the same test still counts. The repeats are in `repeats.json.gz` beside the report.
 
 All copies share a pool of 16 test files, because a file takes about 1.35 GiB while it is bundled and builds have 28 GiB together. A run alone uses 10 (`--jobs`, up to 16); several runs get equal parts, except that 8 are kept for the record of a new tip. The landing gate counts too. While nothing of your run runs, it prints `Queued for ...` with its number in the line every 30 s and starts by itself. Checkouts from before the pool don't count in it.
 
@@ -35,8 +53,8 @@ Reinstall after changing `test_bundle.rs`. This builds a helper against NSH's ex
 
 ## Baselines
 
-`NSH_TEST_TIP` identifies the sealed base by its full commit ID. `NSH_TEST_CHANGES` points to a JSON array of repository-relative paths, including removed files. The selector uses what the bundler read in the previous run, including apps, plus harness registrations, new tests and files that could not complete. Native or runner changes invalidate the full suite. Paths read through runtime file I/O must be covered separately in `baseline.py`.
+`NSH_TEST_TIP` identifies the sealed base by its full commit ID. `NSH_TEST_CHANGES` points to a JSON array of repository-relative paths, including removed files. The selector uses what the bundler read in the previous run, including apps, plus harness registrations, new tests and files that could not complete. Native or runner changes invalidate the full suite. Edits of `.rs` files under `ext/openchamber-native/src/sync` and `src/transcript` select only the tests whose bundle imports `openchamber-native`, because nothing else can call them. Paths read through runtime file I/O must be covered separately in `baseline.py`.
 
-Only the seal should run `python3 -B tools/nsh-lab/loop/tests/run.py --record SHA --changes PATH`. It carries forward unaffected files from the previous tip, drops removed files and atomically publishes the complete report under `nsh-loop/test-results/SHA.json.gz`. Omit `--changes` for a full recomputation. Use `NSH_TEST_BASELINES` for isolated experiments. A failed assertion in a seal is available for comparison; a host failure always stays red.
+Only the seal should run `python3 -B tools/nsh-lab/loop/tests/run.py --record SHA --changes PATH`. It carries forward unaffected files from the previous tip, drops removed files and atomically publishes the complete report under `nsh-loop/test-results/SHA.json.gz`. A record is published in two stages. After the first pass it has results without new flaky failures, and `SHA.unsettled` lies beside it; `loop test` says so when it compares with one. Files that came out differently than in the previous baseline then run again, and those that also differ between these runs up to four times, five runs with the first. A test that both passed and failed is stored as passing; a failure seen at least twice goes to `flaky` with its count, one seen once is dropped. A test that never passed keeps its most frequent failure, and every other one seen at least twice goes to `ways`. While such a test has a failure seen only once, its file runs again, up to 12 repeats. The second publication replaces the first and removes the marker. If the repeats are interrupted, the next attempt runs only them; after three failed attempts the first stage stays, with its marker, so that later tips get their records. Omit `--changes` for a full recomputation. Use `NSH_TEST_BASELINES` for isolated experiments. A failed assertion in a seal is available for comparison; a host failure always stays red.
 
 Run `python3 -B tools/nsh-lab/loop/tests/test_baseline.py` to check selection and comparisons locally, `test_pool.py` for the pool and lost processes, `test_captures.py` for the React references that `loop recapture` stores, and `test_ownkit.py` for what `loop --own-kit` may and may not do.
