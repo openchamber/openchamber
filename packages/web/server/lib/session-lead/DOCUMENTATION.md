@@ -736,6 +736,10 @@ stale as soon as the child stopped. The track carries the child's session
 id, and the UI reads that session's own status, which is live. The line holds
 what the lead alone knows: what is reached and what comes next.
 
+### Why the rule names the wake instead of stamping messages
+
+The lead rules are sent once, and an unchanged entry is never sent again, so a wake turn has to recognize itself from the message that started it. Naming those messages in the rule is one edit. Stamping each wake as a background turn would touch every producer, and OpenCode builds the `<background-result>` and `<subagent>` reports itself, where OpenChamber cannot add the stamp.
+
 ### Why the lead decides on every background turn whether to publish
 
 A reply to a turn the user did not start stays in Activity, which the user
