@@ -195,6 +195,22 @@ const toPrice = (cost: CatalogPrice): ModelPrice | null => {
 const samePrice = (a: ModelPrice, b: ModelPrice) =>
   a.input === b.input && a.output === b.output && a.cacheRead === b.cacheRead && a.cacheWrite === b.cacheWrite;
 
+const LOCAL_PROVIDER_IDS = new Set([
+  'lmstudio',
+  'lm-studio',
+  'ollama',
+  'llamacpp',
+  'llama-cpp',
+  'llama.cpp',
+  'vllm',
+  'localai',
+  'jan',
+  'koboldcpp',
+]);
+
+const isLocalProvider = (providerID: string): boolean =>
+  LOCAL_PROVIDER_IDS.has(providerID.trim().toLowerCase());
+
 export function createPriceLookup(
   ownPrice: (providerID: string, modelID: string) => CatalogPrice,
   catalog: ReadonlyMap<string, { cost?: CatalogPrice }>,
@@ -205,7 +221,7 @@ export function createPriceLookup(
     const cached = cache.get(cacheKey);
     if (cached !== undefined) return cached;
     let price = toPrice(ownPrice(providerID, modelID));
-    if (!price) {
+    if (!price && !isLocalProvider(providerID)) {
       let agreed: ModelPrice | null = null;
       let conflict = false;
       for (const [key, entry] of catalog) {
