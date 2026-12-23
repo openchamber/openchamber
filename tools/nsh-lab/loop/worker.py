@@ -23,12 +23,17 @@ import time
 import literals
 
 KIT = Path(__file__).resolve().parent
-ROOT = KIT.parent
+# `loop --own-kit` runs the kit of an author's checkout from inside that author's place, work/COPY_ownkit/kit.
+OWN = KIT.parents[1].name == "work"
+ROOT = KIT.parents[2] if OWN else KIT.parent
 TIPS, WORK, TOOLS = ROOT / "tips", ROOT / "work", ROOT / "tools"
 LAND = ROOT.parent / "nsh-land"
 APP = "OpenChamber NSH Test"
 MOVED = 93
 IDLE = 2 * 3600
+OWN_KIT = "_ownkit"
+OWN_KIT_IDLE = 3 * 3600
+OWN_KIT_VERBS = ("start", "show", "bundle", "test", "types", "pair", "ports", "sh", "recapture", "inspect", "close", "pictures", "recaptured")
 ARCHIVE = "packages/nsh/tools/test-layouts/react.jsonl.xz"
 TIP_TEST = "tests/chat/list-scroll-anchor.test.tsx"
 
@@ -69,12 +74,25 @@ def wait_for(ready, what, limit, log=None):
     sys.exit(f"{what} did not start in {limit}s" + (f"\n{log.read_text()[-3000:]}" if log and log.exists() else ""))
 
 
+def guard(folder):
+    """Shell lines that leave an unlanded kit its own folder, its test reports, the pool of test processes
+    and the queue for build places. What other people's work is made of and with is read-only. That includes the landing's
+    cache and tools: their folders are named by a hash or a version, but nobody compares the contents with it again."""
+    def bind(path, mode):
+        return f"mount --bind {shlex.quote(str(path))} {shlex.quote(str(path))} && mount -o remount,bind,{mode} {shlex.quote(str(path))} &&"
+    shared = [ROOT, LAND, LAND.parent / "nsh-proof", LAND.parents[1] / "swarm", *(build.SLOTS / name for name in ("layers", "keys", "runs", "declarations", "base"))]
+    own = [folder, ROOT / "test-reports" / folder.name, ROOT / "test-pool"]
+    return "\n".join([*(bind(path, "ro") for path in shared), *(bind(path, "rw") for path in own)])
+
+
 class Place:
     """An overlay over some layers, with a process that keeps it mounted."""
 
     def __init__(self, folder, name):
         self.folder, self.name, self.unit = folder, name, f"nsh-loop-{name}"
         self.state = folder / "state.json"
+        # The name decides, and only main() can give it. A mark in the folder could be erased by the kit that runs there.
+        self.own_kit = name.endswith(OWN_KIT)
 
     def read(self):
         return json.loads(self.state.read_text())
@@ -107,13 +125,20 @@ class Place:
             (self.folder / part).mkdir(parents=True, exist_ok=True)
         (self.folder / "used").touch()
         lower = ":".join(str(layer / "files") for layer in self.layers())
-        unit(self.unit, "sudo", "-n", "unshare", "-m", "--propagation", "private", "bash", "-c", MOUNT_AND_HOLD, "_", lower, str(self.folder),
+        script, log, output = MOUNT_AND_HOLD, None, []
+        if self.own_kit:
+            log = self.folder / "mount.log"
+            output = ["-p", f"StandardError=file:{log}"]
+            for shared in (ROOT / "test-reports" / self.name, ROOT / "test-pool"):
+                shared.mkdir(parents=True, exist_ok=True)
+            script = script.replace("exec ", f"{guard(self.folder)}\nexec ")
+        unit(self.unit, *output, "sudo", "-n", "unshare", "-m", "--propagation", "private", "bash", "-c", script, "_", lower, str(self.folder),
              str(MOUNT), str(os.getuid()), str(os.getgid()), sys.executable, "-B", str(KIT / "worker.py"), "--hold", str(self.folder), self.name)
-        wait_for(self.holder, "The mounted checkout", 20)
+        wait_for(self.holder, "The mounted checkout", 20, log)
 
     def hold(self):
         """Keeps the mount, and with it the layers, until nobody used it for two hours."""
-        locks = [(layer / "lock").open("a") for layer in self.layers()]
+        locks = [(layer / "lock").open("r" if self.own_kit else "a") for layer in self.layers()]
         for lock in locks:
             fcntl.flock(lock, fcntl.LOCK_SH)
         build.write(self.folder / "holder", str(os.getpid()))
@@ -150,6 +175,8 @@ class Place:
         return time.time() - started
 
     def stop(self):
+        if self.own_kit:
+            stop_unit(f"{self.unit}_kit")
         stop_unit(f"{self.unit}_command")
         stop_unit(f"{self.unit}-pages")
         stop_unit(self.unit)
@@ -182,6 +209,8 @@ def open_place(name, tip=None):
     tip = tip or current_tip()
     if place.state.exists() and (place.read()["tip"] != tip or place.read().get("copying")):
         why = "An interrupted transfer" if place.read().get("copying") else f"Base changed from {place.read()['tip'][:10]} to {tip[:10]}"
+        if place.own_kit:
+            sys.exit(f"{why}. Run loop --own-kit close, which deletes this place, and then the command again.")
         sys.exit(f"{why}. Kept {place.folder} intact. Use loop inspect 'COMMAND' to read your outputs, then loop update to archive this place and follow the new base.")
     if not place.state.exists():
         tree = json.loads((TIPS / tip / "tip.json").read_text())["tree"]
@@ -298,7 +327,11 @@ def show(place, pages=True, proof=False):
             return
     site = place.folder / "site"
     if not site.exists():
-        subprocess.run(["cp", "-al", str(TIPS / place.read()["tip"] / "site"), str(site)], check=True)
+        # A hard link cannot leave a read-only mount, and an unlanded kit must not hold the tip's own files.
+        subprocess.run(["cp", *(("-a", "--reflink=auto") if OWN else ("-al",)), str(TIPS / place.read()["tip"] / "site"), str(site)], check=True)
+        if OWN:
+            size = sum(path.stat().st_size for path in site.rglob("*") if path.is_file())
+            print(f"This place holds its own copy of the site, {size / 2**20:.0f} MiB, until loop close or {OWN_KIT_IDLE // 3600} idle hours", flush=True)
     template = place.folder / "template.html"
     if not template.exists():
         shutil.copy(site / "index.html", template)
@@ -569,7 +602,10 @@ def sweep():
             if not free or not state.exists():
                 continue
             used = place.folder / "used"
-            if used.exists() and time.time() - used.stat().st_mtime > IDLE:
+            idle = time.time() - used.stat().st_mtime if used.exists() else 0
+            if place.own_kit and idle > OWN_KIT_IDLE:
+                place.close()
+            elif idle > IDLE:
                 place.stop()
     with build.locked(ROOT / "publish.lock"):
         if (TIPS / "current").exists():
@@ -670,11 +706,77 @@ def publish_tip(commit, stage):
         prune_tips(commit)
 
 
+def own_kit(place, verb, rest):
+    """This checkout's kit does the command, inside the guarded mount. The installed kit has mounted it and taken the files."""
+    kit = place.folder / "kit"
+    shutil.rmtree(kit, ignore_errors=True)
+    subprocess.run(place.inside("cp", "-r", f"{REPO}/tools/nsh-lab/loop", str(kit)), check=True)
+    if "OWN = " not in (kit / "worker.py").read_text():
+        sys.exit("This checkout predates loop --own-kit. Run loop update.")
+    print(f"UNLANDED KIT from tree {place.read()['tree'][:10]}: what follows is for developing the loop and proves nothing about the app.", file=sys.stderr, flush=True)
+    # A unit like all other work, so that close can end it and the builds' memory limit counts it.
+    name = f"{place.unit}_kit"
+    return subprocess.run(["systemd-run", "--user", "--wait", "--pipe", "--expand-environment=no", "--quiet", "--collect", f"--unit={name}", f"--slice={slice_for(name)}",
+                           "-p", "TimeoutStopSec=4", "-p", "RuntimeMaxSec=2h", *place.inside(sys.executable, "-B", str(kit / "worker.py"), place.name, verb, *rest)],
+                          env=user_env(), stdin=subprocess.DEVNULL, check=False).returncode
+
+
+def close_own_kit(name):
+    own = Place(WORK / f"{name}{OWN_KIT}", f"{name}{OWN_KIT}")
+    if not own.folder.exists():
+        return
+    # A command there holds the lock for up to 90 minutes. Its place is about to go, so it is stopped instead.
+    own.stop()
+    end = time.time() + 30
+    while True:
+        with build.locked(WORK / f".{own.name}.lock", fcntl.LOCK_EX | fcntl.LOCK_NB) as free:
+            if free:
+                own.close()
+                return
+        if time.time() > end:
+            print(f"{own.folder} is still in use, so it stays. The sweep deletes it after {OWN_KIT_IDLE // 3600} idle hours.", flush=True)
+            return
+        time.sleep(0.5)
+
+
+def pictures(place, scenario):
+    """An unlanded kit's verdict stays here: without pair.json no client, however edited, can make a landing receipt of it."""
+    build.write(place.folder / "complete", place.read()["tree"])
+    without = ["--exclude=pair.json"] if place.own_kit else []
+    subprocess.run(["tar", "c", *without, "-C", str(place.folder / "out" / scenario), ".", "-C", str(place.folder), "scenario", "complete"], check=True)
+
+
+def recaptured(place):
+    """What an unlanded kit measured can be looked at, but it is not handed out for storing."""
+    out, without = place.folder / "recapture", []
+    if place.own_kit:
+        files = sorted(str(path.relative_to(out / "files")) for path in (out / "files").rglob("*") if path.is_file())
+        build.write(out / "differs", "".join(f"{path}\n" for path in files))
+        # Beside `files` the reader leaves each reading as UNIT.THEME.json, from which the same bytes could be made.
+        without = ["--exclude=./files", "--exclude=./*.json"]
+    subprocess.run(["tar", "c", *without, "-C", str(out), "."], check=True)
+
+
+def command(place, verb, rest):
+    if verb == "ports":
+        start_pages(place)
+        print((place.folder / "ports.json").read_text())
+        return 0
+    if verb == "show":
+        show(place)
+        return 0
+    if verb in ("bundle", "reference"):
+        show(place, False, proof=verb == "reference")
+        return 0
+    if verb == "sh":
+        place.save(shown=None, shell=True)
+        return place.run(rest[0])
+    return {"test": lambda: test(place, rest), "types": lambda: types(place), "pair": lambda: pair(place, rest),
+            "recapture": lambda: recapture(place, rest)}[verb]()
+
+
 def main():
     arguments = sys.argv[1:]
-    if arguments == ["sweep"]:
-        sweep()
-        return 0
     if arguments[0] == "--hold":
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
         Place(Path(arguments[1]), arguments[2]).hold()
@@ -682,15 +784,39 @@ def main():
     if arguments[0] == "--rust":
         print(hashlib.sha256(json.dumps(build.rust_files(REPO), sort_keys=True).encode()).hexdigest())
         return 0
+    if OWN:
+        if arguments[0] != KIT.parent.name:
+            sys.exit("A copy's own kit works only in its own place")
+        return command(Place(KIT.parent, KIT.parent.name), arguments[1], arguments[2:])
+    if arguments == ["sweep"]:
+        sweep()
+        return 0
     if arguments[0] == "seal":
         seal(arguments[1])
         return 0
     if arguments[0] == "record":
         return record(arguments[1])
-    name, verb, rest = arguments[0], arguments[1], arguments[2:]
+    name, *arguments = arguments
+    own = arguments[:1] == ["--own-kit"]
+    verb, *rest = arguments[own:] or [""]
+    if not verb:
+        sys.exit("Name a command")
+    if name.endswith(OWN_KIT):
+        sys.exit(f"A copy cannot be called *{OWN_KIT}: that is where loop --own-kit works")
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,70}|(?:before|bisect|replay|pair|recapture)_[a-f0-9]{32}", name) or name in ("tip", "seal"):
         sys.exit("Use a checkout folder with a short name in small letters, digits and dashes")
     WORK.mkdir(parents=True, exist_ok=True)
+    if own:
+        if verb not in OWN_KIT_VERBS:
+            sys.exit(f"--own-kit does not work with {verb}")
+        if verb == "recapture":
+            if "--check" not in rest:
+                sys.exit("Only a landed kit may store references. Use loop --own-kit recapture --check.")
+            rest.remove("--check")
+        if verb == "close":
+            close_own_kit(name)
+            return 0
+        name += OWN_KIT
     if verb not in ("close", "pictures", "recaptured", "inspect", "saved", "advance") and shutil.disk_usage(ROOT).free < 45 * 2**30:
         sweep()
         if shutil.disk_usage(ROOT).free < 45 * 2**30:
@@ -722,6 +848,7 @@ def main():
                     sys.exit("The new base is still being prepared. Your files are intact. Repeat loop update after sealing.")
                 if place.state.exists() and (place.read()["tip"] != current_tip() or place.read().get("copying") or "--archive" in rest):
                     place.archive(saved)
+            close_own_kit(name)
             return 0
         if verb == "preserve" and name.startswith("pair_") and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,70}", rest[0]):
             with build.locked(ROOT / "publish.lock"):
@@ -730,38 +857,25 @@ def main():
         if verb == "close":
             if place.folder.exists():
                 place.close()
+            close_own_kit(name)
             return 0
         if verb == "recaptured":
-            subprocess.run(["tar", "c", "-C", str(place.folder / "recapture"), "."], check=True)
+            recaptured(place)
             return 0
         if verb == "pictures":
-            build.write(place.folder / "complete", place.read()["tree"])
-            subprocess.run(["tar", "c", "-C", str(place.folder / "out" / rest[0]), ".", "-C", str(place.folder), "scenario", "complete"], check=True)
+            pictures(place, rest[0])
             return 0
         with build.locked(ROOT / "publish.lock", fcntl.LOCK_SH):
             place = open_place(name)
-        if verb in ("pair", "reference") and place.read().get("shell"):
+        if verb in ("pair", "reference") and place.read().get("shell") and not place.own_kit:
             print("Preserving shell work. Comparing in a separate place.", file=sys.stderr)
             return 94
         if verb == "start":
             print(json.dumps({"tree": place.read()["tree"], "tip": place.read()["tip"]}))
             return 0
-        if verb == "ports":
-            start_pages(place)
-            print((place.folder / "ports.json").read_text())
-            return 0
-        take(place)
-        if verb == "show":
-            show(place)
-            return 0
-        if verb in ("bundle", "reference"):
-            show(place, False, proof=verb == "reference")
-            return 0
-        if verb == "sh":
-            place.save(shown=None, shell=True)
-            return place.run(rest[0])
-        return {"test": lambda: test(place, rest), "types": lambda: types(place), "pair": lambda: pair(place, rest),
-                "recapture": lambda: recapture(place, rest)}[verb]()
+        if verb != "ports":
+            take(place)
+        return own_kit(place, verb, rest) if place.own_kit else command(place, verb, rest)
 
 
 if __name__ == "__main__":

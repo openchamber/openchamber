@@ -15,6 +15,7 @@
   loop view                     open your pages on this Mac until Ctrl+C
   loop sh 'COMMAND'             run something in your checkout on the worker
   loop close                    stop your pages and delete your place on the worker
+  loop --own-kit COMMAND        run show, bundle, test, types, pair, view, sh or recapture --check with the loop kit of this checkout
 
 Run it inside a landing copy (`land copy NAME`). Every command first sends what changed since the last one.
 """
@@ -33,6 +34,7 @@ import uuid
 
 WORKER = [os.environ.get("NSH_LOOP_SSH", str(Path.home() / ".openchamber-nsh/bb.sh"))]
 HOME = "oc-workers/nsh-loop"
+OWN_KIT = "_ownkit"
 MOVED = 93
 # What a new React reading may write in the checkout.
 REFERENCES = re.compile(r"packages/nsh/(tools/test-layouts/react\.jsonl\.xz|units/[a-z0-9-]+/react\.(dark|light)\.(layout\.json|png))")
@@ -84,7 +86,9 @@ def package(root, before, after, extra, tip, reference=None):
 
 
 def call(name, arguments, data=b"", **how):
-    command = f"cd ~/{HOME} && exec python3 -B kit/worker.py {shlex.join([name, *arguments])}"
+    # The worker names the place of an own kit itself, and decides what may be done there.
+    where = [name[:-len(OWN_KIT)], "--own-kit"] if name.endswith(OWN_KIT) else [name]
+    command = f"cd ~/{HOME} && exec python3 -B kit/worker.py {shlex.join([*where, *arguments])}"
     return subprocess.run([*WORKER, command], input=data, **how)
 
 
@@ -208,14 +212,23 @@ def replay(tree, proof):
 def main():
     if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
         sys.exit(__doc__)
-    verb, arguments = sys.argv[1], sys.argv[2:]
-    if verb == "_replay":
+    own = sys.argv[1] == "--own-kit"
+    verb, *arguments = sys.argv[2 if own else 1:] or [""]
+    if verb == "_replay" and not own:
         return replay(arguments[0], json.load(sys.stdin))
     caller, root = Path.cwd(), Path(git("rev-parse", "--show-toplevel"))
-    name = root.name
+    if root.name.endswith(OWN_KIT):
+        sys.exit(f"A copy cannot be called *{OWN_KIT}: that is where loop --own-kit works")
+    name = root.name + (OWN_KIT if own else "")
+    if own and (verb not in ("show", "bundle", "test", "types", "pair", "view", "sh", "recapture", "inspect", "close") or verb == "recapture" and "--check" not in arguments):
+        sys.exit("--own-kit works with show, bundle, test, types, pair, view, sh, inspect, close and recapture --check. Only a landed kit may store references.")
+    if own:
+        print("RESULTS OF AN UNLANDED KIT. Not proof of anything about the app, and never a landing receipt.", flush=True)
+    receipt = None
     if verb == "pair":
         os.chdir(root)
         tree = tree_now()
+    if verb == "pair" and not own:
         pairs = Path.home() / ".openchamber-nsh/land/pairs"
         pairs.mkdir(exist_ok=True)
         receipt = pairs / f"{tree}.json"
@@ -259,12 +272,12 @@ def main():
         forwards = [part for port in ports.values() for part in ("-L", f"{port}:127.0.0.1:{port}")]
         os.execvp(WORKER[0], [*WORKER, "-N", *forwards])
     if verb == "recapture":
-        return recapture(root, arguments)
+        return recapture(root, arguments, name if own else "recapture_" + uuid.uuid4().hex)
     if verb not in ("show", "bundle", "test", "types", "pair", "sh"):
         sys.exit(__doc__)
     if verb == "pair" and "--before" in arguments:
         index = arguments.index("--before")
-        version = revision(name, arguments[index + 1])
+        version = revision(root.name, arguments[index + 1])
         del arguments[index:index + 2]
         if "--sides" in arguments:
             sys.exit("--before already selects react,before,nsh")
@@ -285,16 +298,18 @@ def main():
     sys.exit(send(name, root, [verb, *arguments], extra))
 
 
-def recapture(root, arguments):
+def recapture(root, arguments, name):
     """Always in a place of its own: a stored layout must come from these files and nothing a shell left behind."""
     check = "--check" in arguments
     options = [option for option in ("--all-fonts", "--allow-page-errors", "--replace-fonts") if option in arguments]
     units = [unit for unit in arguments if unit not in ("--check", *options)]
     if not units or any(not re.fullmatch(r"[a-z0-9-]+", unit) or unit.startswith("-") for unit in units):
         sys.exit("Name the units, as in packages/nsh/units: loop recapture [--check] timeline-dialog")
-    tree, name = tree_now(), "recapture_" + uuid.uuid4().hex
+    tree = tree_now()
     try:
-        code = send(name, root, ["recapture", *options, *units], version=tree)
+        # The worker lets an own kit only compare, and wants to hear that this is all it is asked for.
+        only = ["--check"] if name.endswith(OWN_KIT) else []
+        code = send(name, root, ["recapture", *only, *options, *units], version=tree)
         if code:
             sys.exit(3 if code == 1 else code)
         out = Path(tempfile.mkdtemp(prefix="nsh-recapture-")).resolve()
@@ -306,6 +321,8 @@ def recapture(root, arguments):
             failed("Incomplete download. Nothing was stored.")
         print(f"Pictures: {out}")
         fresh = sorted(str(path.relative_to(out / "files")) for path in (out / "files").rglob("*") if path.is_file())
+        if (out / "differs").exists():
+            fresh = (out / "differs").read_text().splitlines()
         if any(not REFERENCES.fullmatch(path) for path in fresh):
             failed("Unexpected files in the download. Nothing was stored.")
         if not fresh:
@@ -379,7 +396,11 @@ def evidence(worker, arguments, code, name, tree, receipt):
         if not (out / "complete").is_file() or (out / "complete").read_text() != tree:
             raise ValueError("Incomplete download. The comparison remains on the worker.")
         print(f"Pictures: {out}")
-        if code in (0, 10) and (out / "pair.json").exists():
+        if not receipt:
+            if code == 11:
+                print("Incomplete comparison. Fix the scenario or your kit and run it again.")
+            print("No landing receipt: this ran on an unlanded kit. Run loop pair without --own-kit for one.")
+        elif code in (0, 10) and (out / "pair.json").exists():
             proof = json.loads((out / "pair.json").read_text())
             if proof["tree"] != tree or proof["arguments"] != arguments:
                 sys.exit("The worker changed before the evidence arrived. Repeat the comparison.")

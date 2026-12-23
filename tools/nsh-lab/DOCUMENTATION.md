@@ -10,6 +10,8 @@ The client and worker check the base before synchronizing. A moved base or inter
 
 On a base change the worker archives the old folder under `saved/` in `~/oc-workers/nsh-loop` on BB. `loop saved` lists the IDs for this copy. `loop inspect ID 'COMMAND'` opens the corresponding archive. Move any source edits back to the Mac explicitly. `loop update --archive` also saves a folder on an unchanged base. `loop close` deletes the current worker folder. Archives and the runner's separate `test-reports/COPY/RUN/` survive it.
 
+`loop --own-kit` is for people who change the loop. It runs the kit of a copy in a second, disposable place, `work/COPY_ownkit`, inside a mount namespace that the installed worker builds with the shared folders read-only. `loop close`, `loop update` and the sweep after three idle hours delete that place without archiving it. See [what it may write](loop/README.md#change-the-loop-itself).
+
 ## Incremental native builds
 
 Cargo fingerprints include paths. [The build helper](land/build) presents a stable path inside each mount namespace. The sealed tip supplies compiled dependencies. Each overlay has its own writable outputs and Cargo locks, so two authors can compile against the same inputs concurrently.
@@ -18,7 +20,7 @@ The worker tracks Rust, engine patch and opencode-kit inputs. A change triggers 
 
 ## Landing and paired evidence
 
-`loop pair` uses the ordinary compiler even where `show` or `bundle` can patch a string. After `loop sh` it can use a separate checkout so worker-only edits cannot enter the proof. The client saves the completed comparison by Git tree under `~/.openchamber-nsh/land/pairs/`. A failed or incomplete run cannot authorize submission.
+`loop pair` uses the ordinary compiler even where `show` or `bundle` can patch a string. After `loop sh` it can use a separate checkout so worker-only edits cannot enter the proof. The client saves the completed comparison by Git tree under `~/.openchamber-nsh/land/pairs/`. A failed or incomplete run cannot authorize submission. Neither can anything run with `--own-kit`: the installed worker leaves its verdict out of the download, so no receipt can be made of it. Its results are for judging the kit, not the app.
 
 [The queue](land/land.py) requires React and NSH evidence for the final tree, including documentation changes. An observed difference needs a verified explanation via `--accept-diff`. If the base or composition changes, the queue replays the saved scenario. A changed result calls for a new pair.
 

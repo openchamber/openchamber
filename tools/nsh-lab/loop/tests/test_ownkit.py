@@ -1,0 +1,176 @@
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+
+LOOP = Path(__file__).resolve().parents[1]
+
+
+def worker(kit):
+    spec = importlib.util.spec_from_file_location(f"worker_{kit.parent.name}", kit / "worker.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.path.insert(0, str(kit))
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.remove(str(kit))
+    return module
+
+
+class OwnKit(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        home = Path(temp.name).resolve()
+        self.root = home / "nsh-loop"
+        self.place = self.root / "work/some-copy_ownkit"
+        (home / "nsh-land").mkdir()
+        shutil.copy(LOOP.parent / "land/build", home / "nsh-land/build")
+        for kit in (self.root / "kit", self.place / "kit"):
+            kit.mkdir(parents=True)
+            for name in ("worker.py", "literals.py"):
+                shutil.copy(LOOP / name, kit / name)
+
+    def test_both_kits_use_the_same_shared_folders(self):
+        installed, own = worker(self.root / "kit"), worker(self.place / "kit")
+        self.assertEqual((installed.OWN, own.OWN), (False, True))
+        self.assertEqual((installed.ROOT, own.ROOT), (self.root, self.root))
+        self.assertEqual(own.KIT, self.place / "kit")
+
+    def test_an_own_kit_refuses_everything_outside_its_place(self):
+        for arguments in (["seal", "a" * 40], ["record", "a" * 40], ["sweep"], ["other-copy", "show"], ["some-copy", "close"]):
+            done = subprocess.run([sys.executable, "-B", str(self.place / "kit/worker.py"), *arguments], capture_output=True, text=True)
+            self.assertEqual(done.returncode, 1, arguments)
+            self.assertIn("only in its own place", done.stderr, arguments)
+
+    def test_only_its_own_things_and_shared_queues_are_writable(self):
+        installed = worker(self.root / "kit")
+        modes = {line.split()[2]: line.split("bind,")[1][:2] for line in installed.guard(self.place).splitlines()}
+        land, slots = self.root.parent / "nsh-land", self.root.parent / "nsh-slots"
+        self.assertEqual({path for path, mode in modes.items() if mode == "ro"},
+                         {str(path) for path in (self.root, land, land.parent / "nsh-proof", land.parents[1] / "swarm", *(slots / name for name in ("layers", "keys", "runs", "declarations", "base")))})
+        self.assertEqual({path for path, mode in modes.items() if mode == "rw"},
+                         {str(path) for path in (self.place, self.root / "test-reports/some-copy_ownkit", self.root / "test-pool")})
+
+    def ask(self, *arguments):
+        """The installed worker, asked by a client that may have been edited in any way."""
+        return subprocess.run([sys.executable, "-B", str(self.root / "kit/worker.py"), *arguments], stdin=subprocess.DEVNULL, capture_output=True,
+                              env={**os.environ, "COPYFILE_DISABLE": "1"})  # A Mac's tar adds files of its own.
+
+    def names(self, *arguments):
+        done = self.ask(*arguments)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        with tarfile.open(fileobj=io.BytesIO(done.stdout)) as tar:
+            return {entry.name.removeprefix("./") for entry in tar if entry.isfile()}
+
+    def finished_pair(self, place):
+        for path, text in (("state.json", '{"tree": "abc", "tip": "def"}'), ("out/look/pair.json", "{}"), ("out/look/a.png", ""), ("scenario/look.mjs", "")):
+            (place / path).parent.mkdir(parents=True, exist_ok=True)
+            (place / path).write_text(text)
+
+    def test_the_worker_hands_out_no_verdict_of_an_own_kit(self):
+        self.finished_pair(self.place)
+        self.finished_pair(self.root / "work/some-copy")
+        expected = {"a.png", "scenario/look.mjs", "complete"}
+        self.assertEqual(self.names("some-copy", "--own-kit", "pictures", "look"), expected)
+        self.assertEqual(self.names("some-copy", "pictures", "look"), expected | {"pair.json"})
+
+    def test_the_worker_hands_out_no_measurements_of_an_own_kit(self):
+        reading = "packages/nsh/units/button/react.dark.layout.json"
+        for place in (self.place, self.root / "work/some-copy"):
+            (place / "recapture/files" / reading).parent.mkdir(parents=True)
+            (place / "recapture/files" / reading).write_text("{}")
+            (place / "recapture/complete").write_text("abc")
+            (place / "recapture/button.dark.json").write_text("{}")
+            (place / "recapture/button.dark.png").write_text("")
+        self.assertEqual(self.names("some-copy", "--own-kit", "recaptured"), {"complete", "differs", "button.dark.png"})
+        self.assertEqual((self.place / "recapture/differs").read_text(), reading + "\n")
+        self.assertEqual(self.names("some-copy", "recaptured"), {"complete", "button.dark.json", "button.dark.png", "files/" + reading})
+
+    def test_the_worker_refuses_what_an_own_kit_may_not_do(self):
+        for arguments, why in ((("some-copy", "--own-kit", "recapture", "button"), b"Only a landed kit may store"), (("some-copy", "--own-kit", "advance", "x"), b"does not work with"), (("some-copy", "--own-kit"), b"Name a command"), (("some-copy",), b"Name a command"),
+                               (("some-copy", "--own-kit", "reference"), b"does not work with"), (("some-copy_ownkit", "pair", "x"), b"cannot be called"), (("some-copy_ownkit", "pictures", "look"), b"cannot be called")):
+            done = self.ask(*arguments)
+            self.assertEqual(done.returncode, 1, arguments)
+            self.assertIn(why, done.stderr, arguments)
+
+
+class Client(unittest.TestCase):
+    """The real client in a repository of its own, with a worker that only writes down what it is asked."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name).resolve()
+        (self.home / ".openchamber-nsh/land").mkdir(parents=True)
+        self.log, self.ssh = self.home / "asked", self.home / "ssh"
+        self.copy("some-copy")
+
+    def git(self, root, *arguments):
+        return subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@b", *arguments], cwd=root, check=True, stdout=subprocess.PIPE).stdout.decode().strip()
+
+    def copy(self, name):
+        root = self.home / name
+        root.mkdir()
+        (root / "look.mjs").write_text("")
+        self.git(root, "init", "-q")
+        self.git(root, "add", "-A")
+        self.git(root, "commit", "-qm", "a")
+        tip, tree = self.git(root, "rev-parse", "HEAD"), self.git(root, "rev-parse", "HEAD^{tree}")
+        # Were the worker to hand out a verdict after all, the client would still have nowhere to put it.
+        folder = self.home / f"{name}-pictures"
+        folder.mkdir()
+        (folder / "complete").write_text(tree)
+        (folder / "pair.json").write_text(json.dumps({"tree": tree, "arguments": []}))
+        self.ssh.write_text(f"""#!/bin/sh
+echo "$1" >> {self.log}
+case "$1" in
+  *" start") echo '{json.dumps({"tree": tree, "tip": tip})}';;
+  *" pictures "*) tar c -C {folder} .;;
+  *) cat > /dev/null;;
+esac
+""")
+        self.ssh.chmod(0o755)
+        return root
+
+    def loop(self, name, *arguments):
+        self.log.write_text("")
+        done = subprocess.run([sys.executable, "-B", str(LOOP / "loop"), *arguments], cwd=self.home / name, capture_output=True, text=True,
+                              env={**os.environ, "HOME": str(self.home), "NSH_LOOP_SSH": str(self.ssh), "TMPDIR": str(self.home)})
+        return done, [line.split("worker.py ")[1] for line in self.log.read_text().splitlines()]
+
+    def test_an_own_pair_says_so_first_and_leaves_no_receipt(self):
+        done, asked = self.loop("some-copy", "--own-kit", "pair", "look.mjs")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue(done.stdout.startswith("RESULTS OF AN UNLANDED KIT"), done.stdout)
+        self.assertIn("No landing receipt", done.stdout)
+        self.assertEqual([line.split()[:3] for line in asked], [["some-copy", "--own-kit", verb] for verb in ("start", "pair", "pictures")])
+        self.assertFalse((self.home / ".openchamber-nsh/land/pairs").exists())
+
+    def test_an_own_recapture_tells_the_worker_that_it_only_compares(self):
+        _, asked = self.loop("some-copy", "--own-kit", "recapture", "--check", "button")
+        self.assertIn("some-copy --own-kit recapture --check button", asked)
+        done, asked = self.loop("some-copy", "--own-kit", "recapture", "button")
+        self.assertEqual((done.returncode, asked), (1, []))
+
+    def test_an_own_pair_finds_the_pins_of_the_copy(self):
+        self.loop("some-copy", "pin", "old")
+        done, asked = self.loop("some-copy", "--own-kit", "pair", "look.mjs", "--before", "old")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue(any(line.startswith("before_") and line.endswith(" reference") for line in asked), asked)
+
+    def test_a_copy_cannot_take_the_name_of_an_own_place(self):
+        self.copy("foo_ownkit")
+        done, asked = self.loop("foo_ownkit", "pair", "look.mjs")
+        self.assertEqual((done.returncode, asked), (1, []))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -6,7 +6,7 @@
     },
     "DOCUMENTATION.md": {
       "executable": false,
-      "sha256": "c42809d03bc214cd365524e62a89c0f51b2226847c89c6559cf264024b65643a"
+      "sha256": "a9577a91da45952b4bdc42346d3acf4f9eee9a6ba76d66796eff194c7cac53e8"
     },
     "README.md": {
       "executable": false,
@@ -1226,7 +1226,7 @@
     },
     "loop/README.md": {
       "executable": false,
-      "sha256": "6c69271bc18b250c60ee551fd424ac5d53bba6a7c7a19b2a40b561ea9cc007f1"
+      "sha256": "85088e01f79e985af8b0e999649f05e18133a06110c39dbf5d10545a3ab07fab"
     },
     "loop/basic-fonts.conf": {
       "executable": false,
@@ -1242,7 +1242,7 @@
     },
     "loop/literals.py": {
       "executable": false,
-      "sha256": "85630fa6bf7a6a56dcd15bab6090b335f739ad511cd825257071a8303e9d8468"
+      "sha256": "ba08fa2e88fec2250ccb5fc5e314e4ac948a5a9d58ff1588d046cae0ed7fe7be"
     },
     "loop/load.py": {
       "executable": false,
@@ -1250,7 +1250,7 @@
     },
     "loop/loop": {
       "executable": true,
-      "sha256": "9f1759a54537de98b93a3ecca2d7e6a5adea41af2fc1d05610900c8289e7ae3c"
+      "sha256": "caee4ad6a086b67e37e7c487731a26dfc9c1a524558a11903a6dfc3249615d34"
     },
     "loop/motion.mjs": {
       "executable": false,
@@ -1310,7 +1310,7 @@
     },
     "loop/tests/README.md": {
       "executable": false,
-      "sha256": "034ba3e6ea3fa8bbf4f36e34ae0e85784650aa5e16e94861c7fd08d8976657db"
+      "sha256": "138ab3397c6a403eb9b064e542fc9c83a4cf1533f38f3aa5653b5a53c150492c"
     },
     "loop/tests/baseline.py": {
       "executable": false,
@@ -1348,6 +1348,10 @@
       "executable": false,
       "sha256": "b0cc97319645e686ba8d9e7dc92f60746886b0a9757b5c4bb36def4a7ca846b7"
     },
+    "loop/tests/test_ownkit.py": {
+      "executable": false,
+      "sha256": "2cf496908b10bd3f8ac048e7fcd39852f9886dec373f97c1247b691e7d1eb25a"
+    },
     "loop/tests/test_pool.py": {
       "executable": false,
       "sha256": "c239c28f17a72d775e93d86d3fee0417c15d24805d9a1b85855c02849efae4a1"
@@ -1362,7 +1366,7 @@
     },
     "loop/worker.py": {
       "executable": false,
-      "sha256": "95d5554755ec3ef3dc2bc71996d3dc85f855343c3c461b10c328d74778461a7d"
+      "sha256": "5beca7237605302154f1719a57877a5a7e801737f339a5167e6f3d9ff54ecccc"
     },
     "native/DOCUMENTATION.md": {
       "executable": false,

@@ -16,6 +16,7 @@ Run `~/.openchamber-nsh/loop` in a [landing copy](../START.md). It sends the cha
 | `loop saved` | list worker folders preserved during updates | |
 | `loop inspect ID 'COMMAND'` | run inside a preserved checkout; `$LOOP_WORK` points to that folder | |
 | `loop close` | stops your pages and deletes your place | |
+| `loop --own-kit COMMAND` | the same command, done by the loop kit in your checkout | |
 
 Use `loop update` when other changes land. It moves local edits to the tip in place. A conflict leaves the copy alone. The previous worker folder stays available under `loop saved`. Worker-only edits stay there. Copy them back to the Mac if they belong in the change. `loop update --archive` keeps the current worker folder even if the tip has not moved. Idle cleanup stops processes and keeps the files. After `loop sh`, `pair` uses a separate checkout to prove the exact files on your Mac.
 
@@ -26,6 +27,26 @@ The worker compiles Rust, NSH engine patches and opencode-kit changes in separat
 `loop test` (or `loop test --affected`) selects tests from paths changed since the sealed tip, including deletions. `loop test --all` runs the full NSH suite. These options require a copy with the test runner. Name `packages/ui` test files explicitly.
 
 The gate also counts lint findings per file, and comments in code are one. Run the same rules before you land: `loop sh 'bun x oxlint -c oxlint.anti-slop.config.ts FILE...'`.
+
+## Change the loop itself
+
+Only for developing the loop. Ordinary commands run the installed kit, which each landing replaces. To try an edit of `tools/nsh-lab/loop` before it lands, put `--own-kit` before `show`, `bundle`, `test`, `types`, `pair`, `view`, `sh`, `inspect` or `recapture --check`:
+
+```sh
+loop --own-kit pair tools/nsh-lab/loop/scenarios/tool-row.mjs
+```
+
+Edits of the client itself run from your copy: `python3 tools/nsh-lab/loop/loop --own-kit pair SCENARIO`.
+
+This opens a second place, `work/COPY_ownkit`, and runs the kit of your checkout from `work/COPY_ownkit/kit`. The units on BB are called `nsh-loop-COPY_ownkit*`. The installed worker sets the limits, so an edit of your kit or client cannot lift them:
+
+- Read-only there: everything under `nsh-loop`, with tips, saved copies, baselines, the installed kit and all other places; `nsh-land`, with the landing's repository, build script and cache; `nsh-proof`, with the compilers and NSH itself; `~/swarm`, with Chrome; and the compiled layers, keys, runs and declarations of `nsh-slots`.
+- Writable: its own folder and checkout, its test reports, the pool of test processes, and the rest of `nsh-slots`, where builds queue. A broken kit can still hold up the last two for everybody. The rest of the account's home folder is not protected.
+- `pair` hands out no verdict file, so it can never become a landing receipt. `recapture` works only with `--check` and hands out no measurements.
+
+This stops mistakes, not an author who goes around the mount with `sudo`. The place holds its own copy of the site, about 140 MB. `loop close` and `loop update` delete it and stop what runs there; `loop --own-kit close` deletes only it. The sweep deletes it after three idle hours.
+
+The installed kit opens the place and transfers the files, so changes to mounting, transfer, sealing, records and the sweep cannot be tried this way. Neither can a new version of a dependency, because the shared caches cannot take it in.
 
 ## Scenarios
 

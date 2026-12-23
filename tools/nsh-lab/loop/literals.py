@@ -76,7 +76,10 @@ def preview(template, root, output, changes):
     output.mkdir()
     for file in template.iterdir():
         if file.name == "bundle.json" or file.suffix == ".js":
-            (output / file.name).hardlink_to(file)
+            try:
+                (output / file.name).hardlink_to(file)
+            except OSError:  # Another mount, as under loop --own-kit.
+                shutil.copy(file, output / file.name)
     for chunk, entries in edits.items():
         if not any(entry[2] for entry in entries):
             continue
