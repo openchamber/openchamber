@@ -137,14 +137,14 @@ class BaseTests(unittest.TestCase):
         self.w.baseline(tip).touch()
         self.assertIsNone(self.w.nearest_record(place, tip))
 
-    def test_the_client_asks_for_the_base_of_the_copy_and_the_queue_for_the_newest(self):
-        for name, wanted in (("chat", ["start", "b" * 40]), ("pair_" + "0" * 32, ["start", "b" * 40]), ("replay_" + "0" * 32, ["start"])):
+    def test_the_client_asks_for_the_base_of_the_copy_and_a_replay_for_the_tip_it_plays_on(self):
+        for name, on in (("chat", None), ("pair_" + "0" * 32, None), ("replay_" + "0" * 32, "c" * 40)):
             asked = []
             with mock.patch.object(loop, "git", return_value=str(self.root)), mock.patch.object(loop, "base_of", return_value="b" * 40), \
                     mock.patch.object(loop, "call", side_effect=lambda name, arguments, **_: asked.append(arguments) or SimpleNamespace(returncode=1)), \
                     self.assertRaises(SystemExit):
-                loop.send(name, self.root, ["show"], version="t")
-            self.assertEqual(asked, [wanted])
+                loop.send(name, self.root, ["show"], version="t", on=on)
+            self.assertEqual(asked, [["start", on or "b" * 40]])
 
 
 class BorrowTests(unittest.TestCase):

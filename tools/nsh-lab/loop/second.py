@@ -195,7 +195,7 @@ def offer(tip, kind):
 
 def close(name):
     """Its client may be gone while the command still runs, so that is stopped and not waited for."""
-    if not re.fullmatch(r"(?:before|pair|recapture)_[a-f0-9]{32}", name):
+    if not re.fullmatch(r"(?:before|pair|recapture|replay)_[a-f0-9]{32}", name):
         sys.exit("Only places of one command are closed here")
     place = worker.Place(worker.WORK / name, name)
     if place.folder.exists():

@@ -221,7 +221,7 @@ class MemoryTests(unittest.TestCase):
         # The one at the head may already be past the line and keeps its place.
         self.assertLess(order.index("pair", 1), order.index("later"))
 
-    def test_the_order_is_that_of_arrival_with_a_landing_ahead(self):
+    def test_the_order_is_that_of_arrival_also_for_a_replay(self):
         self.left, order = 0, []
         self.pause = lambda: threading.Event().wait(0.02)
         threads = []
@@ -235,9 +235,7 @@ class MemoryTests(unittest.TestCase):
             self.left = 6
             for thread in threads:
                 thread.join(10)
-        self.assertEqual(order[0], "first")
-        self.assertEqual([name for name in order if not name.startswith("replay_")], ["first", "second", "third"])
-        self.assertEqual(order[1][:7], "replay_")
+        self.assertEqual([name[:7] for name in order], ["first", "second", "third", "replay_"])
 
 
 class KilledTests(unittest.TestCase):

@@ -20,7 +20,7 @@ def moved(verdict, ms=160):
 
 
 class Replay(unittest.TestCase):
-    """What the landing queue makes of a comparison it plays again."""
+    """What `land replays` makes of a pair it plays again after the landing."""
 
     def passes(self, before, now, accepted="known", code=10, tree="t" * 40):
         """`before` and `now` are the differences and the motion of the receipt and of the replay."""
@@ -35,10 +35,10 @@ class Replay(unittest.TestCase):
             (Path(folder) / "scenario/a.mjs").write_text("")
             proof = dict(pictures=folder, arguments=["a.mjs"], differences=before[0], motion=before[1], accepted=accepted)
             with mock.patch.object(loop, "send", return_value=code), mock.patch.object(loop, "git", return_value=folder), \
-                    mock.patch.object(loop, "call", return_value=SimpleNamespace(stdout=packed.getvalue())), contextlib.suppress(SystemExit):
-                loop.replay("t" * 40, proof)
-                return True
-        return False
+                    mock.patch.object(loop, "call", return_value=SimpleNamespace(stdout=packed.getvalue())), \
+                    contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as stopped:
+                loop.replay("t" * 40, "p" * 40, "replay_x", "server", proof)
+        return stopped.exception.code == 0
 
     def test_movement_rejects_nothing(self):
         for before in ([], [moved("same")], [moved("DIFF")], [moved("not measured")]):
@@ -62,21 +62,18 @@ class Replay(unittest.TestCase):
         self.assertFalse(self.passes(([], []), ([], []), tree="u" * 40))
         self.assertTrue(self.passes(([], []), ([], []), code=0))
 
-    def test_a_replay_killed_for_memory_runs_again_and_then_blames_the_worker(self):
+    def test_a_broken_scenario_differs_and_a_broken_machine_says_nothing(self):
         with tempfile.TemporaryDirectory() as folder:
             (Path(folder) / "scenario").mkdir()
             (Path(folder) / "scenario/a.mjs").write_text("")
-            for codes, ending in (([loop.KILLED, 0], None), ([loop.KILLED, loop.KILLED], 75), ([255], 255), ([75], 75), ([loop.UNBUILT], loop.UNBUILT), ([loop.STOPPED, 0], None), ([loop.STOPPED, loop.KILLED], 75),
-                                  ([loop.KILLED, loop.STOPPED], "The server of the pages stopped"), ([loop.STOPPED, loop.STOPPED], "The server of the pages stopped")):
-                with mock.patch.object(loop, "send", side_effect=codes), mock.patch.object(loop, "git", return_value=folder), \
-                        mock.patch.object(loop, "call"), contextlib.redirect_stdout(io.StringIO()):
-                    try:
-                        loop.replay("t" * 40, dict(pictures=folder, arguments=["a.mjs"]))
-                        found = None
-                    except SystemExit as stopped:
-                        found = stopped.code
-                # A text ends with 1: the queue then splits the batch, or refuses the change when it is alone.
-                self.assertEqual(found[:len(ending)] if isinstance(ending, str) else found, ending)
+            proof = dict(pictures=folder, arguments=["a.mjs"])
+            for code, ending in ((0, 0), (1, 1), (11, 10), (loop.STOPPED, loop.STOPPED), (loop.UNBUILT, loop.UNBUILT), (loop.KILLED, loop.KILLED), (75, 75), (255, 255)):
+                with mock.patch.object(loop, "send", return_value=code), contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as stopped:
+                    loop.replay("t" * 40, "p" * 40, "replay_x", "server", proof)
+                self.assertEqual(stopped.exception.code, ending)
+            with mock.patch.object(loop, "has_room", return_value=False), mock.patch.object(loop, "send") as send, self.assertRaises(SystemExit) as stopped:
+                loop.replay("t" * 40, "p" * 40, "replay_x", "second", proof)
+            self.assertEqual((stopped.exception.code, send.called), (14, False))
 
     def test_a_replay_needs_only_what_differs_between_react_and_nsh(self):
         """The receipt also compared the old tip."""

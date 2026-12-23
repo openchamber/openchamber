@@ -654,8 +654,7 @@ def still_to_come():
 
 def wait_for_memory(kind, place):
     """Lets the big commands in one after another, while there is memory for the next one and the spare. Without this they all
-    start at once, and the kernel then kills a hundred processes of everybody. Test files have a pool of their own. The pair
-    of a landing goes ahead, because everybody waits for that.
+    start at once, and the kernel then kills a hundred processes of everybody. Test files have a pool of their own.
 
     Says why it waits on stderr, because `ports` prints for the client."""
     # Its last step is over. Commands that kept their part while they wait here could all wait for each other.
@@ -670,8 +669,7 @@ def wait_for_memory(kind, place):
 
     RESERVED.mkdir(parents=True, exist_ok=True)
     with contextlib.redirect_stdout(sys.stderr), \
-            build.first_in_line("memory", 0 if place.name.startswith("replay_") else place.since, why), \
-            build.locked(build.SLOTS / "memory-queue.lock"):  # A landing's pair can come to the head while another waits there.
+            build.first_in_line("memory", place.since, why), build.locked(build.SLOTS / "memory-queue.lock"):
         while True:
             if memory_left() - still_to_come() - SPARE >= need:
                 reserve(place, kind)
@@ -1211,8 +1209,8 @@ def sweep():
             try:
                 used = place.folder / "used"
                 idle = time.time() - used.stat().st_mtime if used.exists() else 0
-                if place.own_kit and idle > OWN_KIT_IDLE or MIRRORED.exists() and idle > IDLE:
-                    # A place on the second machine belongs to one command, so its client is gone.
+                if place.own_kit and idle > OWN_KIT_IDLE or (MIRRORED.exists() or place.name.startswith("replay_")) and idle > IDLE:
+                    # A place on the second machine belongs to one command and that of a replay to one run, so its client is gone.
                     place.close()
                     continue
                 try:

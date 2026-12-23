@@ -106,7 +106,7 @@ def base_of(root):
     return known or git("merge-base", "HEAD", "origin/port/nsh", check=False)
 
 
-def send(name, root, arguments, extra=None, version=None, reference=None, to=None):
+def send(name, root, arguments, extra=None, version=None, reference=None, to=None, on=None):
     after = version or tree_now()
     state = Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{name}.json"
     known = json.loads(state.read_text()) if state.exists() else {}
@@ -114,8 +114,7 @@ def send(name, root, arguments, extra=None, version=None, reference=None, to=Non
         before = known.get("tree") or ""
         tip = known.get("tip")
         if not tip or not before or git("cat-file", "-t", before, check=False) is None:
-            # The queue replays on the newest tip, because that is what the change lands on.
-            base = None if name.startswith("replay_") else base_of(root)
+            base = on or base_of(root)
             started = call(name, ["start", *([base] if base else [])], to=to, stdout=subprocess.PIPE)
             if started.returncode:
                 sys.exit(started.returncode)
@@ -157,6 +156,16 @@ def forget(name, to=None):
     (Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{name}.json").unlink(missing_ok=True)
 
 
+def has_room(base, kind):
+    """Whether the second machine can start this now. It then keeps the room for a moment."""
+    try:
+        asked = subprocess.run([*SECOND, f"cd ~/{HOME} && exec python3 -B kit/second.py offer {base} {kind}"],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30)
+        return asked.returncode == 0 and json.loads(asked.stdout)["room"]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+
+
 def on_second(kind, root, where, work):
     """What `work` returns after the second machine did it, or None: then the build server has to. Only a finished
     comparison or reading counts there. After anything else the server starts from nothing, so a machine that is down,
@@ -165,13 +174,7 @@ def on_second(kind, root, where, work):
         if where == "second":
             sys.exit("There is no second machine")
         return None
-    try:
-        asked = subprocess.run([*SECOND, f"cd ~/{HOME} && exec python3 -B kit/second.py offer {base_of(root)} {kind}"],
-                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30)
-        room = asked.returncode == 0 and json.loads(asked.stdout)["room"]
-    except (OSError, ValueError, subprocess.SubprocessError):
-        room = False
-    if not room:
+    if not has_room(base_of(root), kind):
         if where == "second":
             sys.exit("The second machine has no room now, does not have this copy's base, or does not answer")
         return None
@@ -258,43 +261,35 @@ def between_react_and_nsh(differences, sides):
     return [item for item in two if item[2][0] != item[2][1]]
 
 
-def replay(tree, proof, place=None):
-    """The landing queue stacked another change first. Compare the exact combined tree. In a `place` of the queue's, which stays,
-    the next pair of the same batch finds the page finished."""
-    folder = Path(proof["pictures"]) / "scenario"
-    args = proof["arguments"]
+def replay(tree, tip, name, machine, proof):
+    """Plays the saved pair of a landed change on this tree, for `land replays`. Ends with 0 when it is what the author saw, 10
+    when it differs or breaks off, 14 when the second machine has no room, and anything else when the machine failed. The place
+    stays for the next pair."""
+    folder, args = Path(proof["pictures"]) / "scenario", proof["arguments"]
     if not (folder / args[0]).is_file():
-        sys.exit("The saved scenario is gone. Run pair again.")
-    name = place or "replay_" + uuid.uuid4().hex
-    try:
-        extra = {path.name: path for path in folder.glob("*.mjs")}
-        code = send(name, Path.cwd(), ["pair", *args], extra, tree)
-        if code in (KILLED, STOPPED):
-            code = send(name, Path.cwd(), ["pair", *args], extra, tree)
-        if code == STOPPED:
-            sys.exit("The server of the pages stopped and there is no comparison, so something in this landing may stop it. Run loop update and pair again.")
-        if code == KILLED:
-            print("The comparison was killed twice for memory, which says nothing about the change.")
-            sys.exit(75)  # The queue then blames the worker and tries this landing again.
-        if code in (75, 255):
-            sys.exit(code)  # Too little disk, or ssh lost the connection: the machine's fault too.
-        if code == UNBUILT:
-            sys.exit(UNBUILT)  # No other pair of the batch can have a page either.
-        if code == 10:
-            pictures = call(name, ["pictures", Path(args[0]).stem], stdout=subprocess.PIPE, check=True).stdout
-            with tarfile.open(fileobj=io.BytesIO(pictures)) as tar:
-                result = json.load(tar.extractfile("./pair.json"))
-            # How something moved depends on how busy the server is, so `pair` has shown it above and it rejects nothing.
-            # Receipts from before `motion` kept those among the differences, with their lines as the fifth part.
-            before = [item for item in proof.get("differences", []) if not (len(item) == 5 and isinstance(item[4], list))]
-            before = between_react_and_nsh(before, proof.get("sides", []))
-            if result["tree"] == tree and result["differences"] == before and (proof.get("accepted") or not result["differences"]):
-                return
-        if code:
-            sys.exit("The comparison changed after another landing. Run loop update and pair again.")
-    finally:
-        if not place:
-            forget(name)
+        print("The saved scenario is gone")
+        sys.exit(75)
+    to = SECOND if machine == "second" else None
+    if to and not has_room(tip, "pair"):
+        sys.exit(14)
+    extra = {path.name: path for path in folder.glob("*.mjs")}
+    code = send(name, Path.cwd(), ["pair", *args], extra, tree, to=to, on=tip)
+    if code == 10:
+        pictures = call(name, ["pictures", Path(args[0]).stem], to=to, stdout=subprocess.PIPE, check=True).stdout
+        with tarfile.open(fileobj=io.BytesIO(pictures)) as tar:
+            result = json.load(tar.extractfile("./pair.json"))
+        # How something moved depends on how busy the server is, so `pair` has shown it above and it blames nobody.
+        # Receipts from before `motion` kept those among the differences, with their lines as the fifth part.
+        before = [item for item in proof.get("differences", []) if not (len(item) == 5 and isinstance(item[4], list))]
+        before = between_react_and_nsh(before, proof.get("sides", []))
+        if result["tree"] != tree:
+            sys.exit(75)
+        same = result["differences"] == before and (proof.get("accepted") or not result["differences"])
+        sys.exit(0 if same else 10)
+    if code == 11:
+        print("The scenario did not come to its end here, which counts as a difference")
+        sys.exit(10)
+    sys.exit(code)
 
 
 def main():
@@ -304,8 +299,8 @@ def main():
     verb, *arguments = sys.argv[2 if own else 1:] or [""]
     if verb == "_replay" and not own:
         if arguments[0] == "close":
-            return forget(arguments[1])
-        return replay(arguments[0], json.load(sys.stdin), *arguments[1:])
+            return forget(arguments[1], SECOND if arguments[2:] == ["second"] else None)
+        return replay(*arguments, json.load(sys.stdin))
     caller, root = Path.cwd(), Path(git("rev-parse", "--show-toplevel"))
     if root.name.endswith(OWN_KIT):
         sys.exit(f"A copy cannot be called *{OWN_KIT}: that is where loop --own-kit works")

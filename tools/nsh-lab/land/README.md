@@ -7,7 +7,7 @@
 `submit` requires a completed React and NSH comparison of the author's tree. Then `loop gate` checks the change by itself in the author's place: types and `check:changed --fast` against its own base. A finding refuses it before it can cost others a round. If the checks break down, the change goes on and the round makes them. The round makes them in any case, because two changes can pass alone and exceed a limit together. It puts a ticket in `queue/` and waits for its answer. Whoever gets the lock first starts a round as a separate process (`land lead`), so stopping an author's command never stops a round that others wait for. One round:
 
 1. Fetches the branch and takes the first waiting changes, at most eight. Each is merged onto the one before it (three-way, from the commit its author started on) and becomes its own commit with its author's message. A change that conflicts with the branch is refused and the files are named. One that conflicts only with a change of this batch waits for the next round.
-2. Replays each saved scenario whose commit differs from its tested tree or whose base changed. A difference on replay requires a fresh comparison. Then checks the last commit on the worker, in `NSH_LAND_ROOT/repo`: install, `check:changed --fast` against the tip, `nsh check`, `tsc` for `packages/nsh`, the web package, the test files the batch touches, then `web-smoke.mjs` in Chrome against a fresh fixture server.
+2. Checks the last commit on the worker, in `NSH_LAND_ROOT/repo`: install, `check:changed --fast` against the tip, `nsh check`, `tsc` for `packages/nsh`, the web package, the test files the batch touches, then `web-smoke.mjs` in Chrome against a fresh fixture server.
 3. Writes `builds/<commit>/receipt.json` (commit, parent, tree, manifest, smoke) as the last step, so a build without a passed smoke has no receipt.
 4. Pushes the commits without force. If GitHub refuses because the branch moved, the changes stay in the queue and the next round stacks them on the new tip.
 5. Publishes the last commit: checks the receipt and every file against the manifest, then swaps the preview's `site` link in one rename.
@@ -16,7 +16,7 @@ A failed gate stops the build at once, and a page has to fail the smoke twice, e
 
 A merge of main is made in a copy with `git merge` and lands alone, as a commit with both parents; only commits of GitHub's main may come in that way. Its lint findings are compared with the same merge made by git alone, where main wins every conflict: compared with the branch, everything in main would count as the author's. `type-check` and `lint` then run over the whole repository.
 
-A failed batch lands nothing. Two changes of the lab's `sources.json` or of React's layouts are no conflict: the queue writes the first anew and merges the second by unit. The pairs of a batch play three at a time, each place making the page once. If the batch needs a compiler, one place plays them all. Meanwhile the server already builds and tests the batch. A pair that differs plays once more, alone. Changes whose pair differs again go behind the others in halves, and changes whose files the report names go there one by one; the rest go again together. When the report names nobody, or everybody, the batch is halved. A change is refused only after it failed alone.
+A failed batch lands nothing. Two changes of the lab's `sources.json` or of React's layouts are no conflict: the queue writes the first anew and merges the second by unit. Changes whose files the report names go behind the others one by one; the rest go again together. When the report names nobody, or everybody, the batch is halved. A change is refused only after it failed alone.
 
 A warm round takes about a minute and a half whatever the batch touches (TypeScript, `packages/ui`, Rust). A changed engine patch rebuilds the engine crates and takes several minutes more.
 
@@ -25,6 +25,14 @@ A warm round takes about a minute and a half whatever the batch touches (TypeScr
 `python3 -B tools/nsh-lab/land/queue_test.py` runs the queue against a local stand-in for GitHub and the worker. Run it after every change to `land.py`.
 
 The smoke and the preview run the landed page on the fixture's own OpenChamber server, a fixed older build. A change under `packages/web` is type-checked, linted and committed, but nothing here runs it: prove it in a development instance first.
+
+## Replays after the landing
+
+A round plays no pairs: a change lands on its author's comparison. `replays/<commit>` keeps the scenario and the receipt of each landed change, and the landing starts `land replays`, unless one runs. It plays each pair again on the last tip that the loop has prepared, two at a time on the second machine and two on the build server, there only between rounds.
+
+The same once is enough. A pair that differs, or whose scenario breaks off, plays up to twice more. If it then is the same, its facts are counted as flaky. If it differs three times, it is reported and **nothing is taken back**: the cause can also be a later landing, the scenario or React. Movement does not count. A pair whose machine failed four times is listed as not played.
+
+`land status` shows the landings of the last hour, the oldest waiting change, how many pairs are owed, the differences of the last day and the flaky facts of seven days. `land news` prints only findings that nobody has read yet, and nothing if there are none. Both name the session of the author. Every result is a line in `replays/history.jsonl`, and `replays/logs` has the output of all that were not the same at once.
 
 ## Invariants
 

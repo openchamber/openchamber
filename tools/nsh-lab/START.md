@@ -13,7 +13,7 @@ cd ~/.openchamber-nsh/land/copies/my-topic
 
 Choose your own short name. Run each command from the printed folder. In a new shell, `cd` there again. If you already have a copy, run `~/.openchamber-nsh/loop update` there. It keeps local edits unstaged and saves a backup. Overlapping edits stop the update before any files change.
 
-When other changes land, your worker folder stays on its base and your commands go on. One line says how many landings you are behind and whether they changed files you edited. The landing queue merges your change with them and repeats your comparison on the result. Move when you need their work or the line names your files: read any worker-only results with `~/.openchamber-nsh/loop inspect 'COMMAND'`, then run `~/.openchamber-nsh/loop update` to keep that worker folder in an archive for 3 hours without Cargo's output, or whole for 24 if a shell ran there, and resume from the new base with your local edits. Use `~/.openchamber-nsh/loop saved` and `~/.openchamber-nsh/loop inspect ID 'COMMAND'` to return to the old results.
+When other changes land, your worker folder stays on its base and your commands go on. One line says how many landings you are behind and whether they changed files you edited. The landing queue merges your change with them. It lands on the comparison you made, and the pair plays again on the branch afterwards: `land status` lists what differs there. Move when you need their work or the line names your files: read any worker-only results with `~/.openchamber-nsh/loop inspect 'COMMAND'`, then run `~/.openchamber-nsh/loop update` to keep that worker folder in an archive for 3 hours without Cargo's output, or whole for 24 if a shell ran there, and resume from the new base with your local edits. Use `~/.openchamber-nsh/loop saved` and `~/.openchamber-nsh/loop inspect ID 'COMMAND'` to return to the old results.
 
 ## Reproduce, edit and prove
 
@@ -34,7 +34,7 @@ For Rust, engine patches, fault injection, disposable files, two fixed versions 
 
 ## Land a finished change
 
-For lab edits [refresh the inventory](DOCUMENTATION.md#update-the-inventory) before the final pair. Check wording in context; follow root `AGENTS.md` for review of nontrivial code. Even a docs-only submission requires a completed React and NSH pair on the final tree. For instructions alone, use the `recall` example above as a smoke test. Look for `Pair recorded for` and keep the scenario and its pictures available until the queue finishes.
+For lab edits [refresh the inventory](DOCUMENTATION.md#update-the-inventory) before the final pair. Check wording in context; follow root `AGENTS.md` for review of nontrivial code. Even a docs-only submission requires a completed React and NSH pair on the final tree. For instructions alone, use the `recall` example above as a smoke test. Look for `Pair recorded for` and keep the scenario and its pictures until the queue has answered: it keeps a copy of them.
 
 ```sh
 ~/.openchamber-nsh/land/land submit -m "fix(nsh): describe the visible change"

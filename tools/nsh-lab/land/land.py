@@ -3,7 +3,6 @@
 
 import argparse
 import base64
-from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import fcntl
 import hashlib
@@ -12,7 +11,6 @@ import json
 import lzma
 import os
 from pathlib import Path
-import queue
 import re
 import shlex
 import shutil
@@ -34,6 +32,8 @@ MAIN = "refs/remotes/origin/main"
 SOURCE = os.environ.get("NSH_LAND_SOURCE", TIP)
 WORKER = "tools/nsh-lab/land/worker.sh"
 QUEUE = ROOT / "queue"
+# One folder for each landed commit whose pair has not been played again on the branch.
+REPLAYS = ROOT / "replays"
 # Programs write these two, so two changes of them can be put together although Git sees a conflict.
 INVENTORY = "tools/nsh-lab/sources.json"
 LAYOUTS = "packages/nsh/tools/test-layouts/react.jsonl.xz"
@@ -41,13 +41,16 @@ LAYOUTS = "packages/nsh/tools/test-layouts/react.jsonl.xz"
 BATCH = 8
 # A check takes a round of its own, so changes that can land go before it unless it has waited this long.
 CHECK_YIELDS = 30 * 60
-# Pairs of one batch that play at a time. Each waits for memory by itself.
-REPLAYS = 3
 # After a fault of the machine. A full disk needs minutes, and four quick tries would refuse the change.
+REST = float(os.environ.get("NSH_LAND_REST", 20))  # Between two looks for a newly prepared tip.
 PAUSE = int(os.environ.get("NSH_LAND_PAUSE", 120))
-UNBUILT = 13  # `replay` in the loop: the page of the whole batch does not build.
-# What a page has to be compiled for, which takes minutes. `rust_files` in `build` decides it exactly.
-COMPILED = re.compile(r"packages/nsh/(?:(?:ext|patches)/|nsh\.json$|nsh-rust\.lock$|scripts/nsh(?:$|-patches\.sh$))(?!.*\.(?:md|d\.ts)$)")
+# Pairs that play at a time on each machine. Each also waits for memory there by itself.
+PLAYERS = {"second": 2, "server": 2}
+# A pair of one landed change plays this often before anybody is blamed: a busy machine or a late row makes one differ too.
+TRIES = 3
+DIFFERS = 10  # `_replay` ends with this only for a difference. A fault of the machine has other codes, most often 1.
+NO_ROOM = 14  # The second machine takes no pair now.
+PLAY_LIMIT = 15 * 60  # A connection that died without a word would hold the pair for hours.
 SUBJECT = re.compile(r"(feat|fix|perf|refactor|docs|test|build|ci|chore|style|revert)(\([a-z0-9,/ -]+\))?!?: \S.*")
 
 
@@ -314,7 +317,8 @@ class Ticket:
         ticket.hold = part.open("w")
         fcntl.flock(ticket.hold, fcntl.LOCK_EX)
         json.dump({"base": base, "change": change, "merged": merged, "check": args.check, "message": args.message or "check",
-                   "source": SOURCE, "at": time.time(), "proof": args.proof}, ticket.hold)
+                   "source": SOURCE, "at": time.time(), "proof": args.proof,
+                   "session": os.environ.get("OPENCODE_SESSION_ID")}, ticket.hold)
         ticket.hold.flush()
         part.replace(ticket.path)
         return ticket
@@ -411,71 +415,223 @@ def split(batch, report):
         halve(batch)
 
 
-def replay(batch, tip, output, quiet):
-    """Compares the whole batch with the pair of each change in it: (code, the changes whose pair failed). `quiet` returns
-    when the server has finished building."""
-    tree = git("rev-parse", f"{batch[-1][1]}^{{tree}}")
-    tickets = [ticket for ticket, _, _ in batch if ticket.proof and (ticket.proof["tree"] != tree or ticket.proof["tip"] != tip)]
-    if not tickets:
-        return 0, []
-    client = git("show", f"{SOURCE}:tools/nsh-lab/loop/loop")
-    # Each place makes the page once, for all pairs that it plays. Pages that need a compiler are made in one place only.
-    compiled = any(COMPILED.match(path) for path in git("diff", "--name-only", tip, tree).splitlines())
-    names = [f"replay_{uuid.uuid4().hex}" for _ in tickets[:1 if compiled else REPLAYS]]
-    places = queue.LifoQueue()
-    for name in names:
-        places.put(name)
-
-    broken = threading.Event()
-
-    def play(ticket):
-        place = places.get()
-        try:
-            if broken.is_set():
-                return UNBUILT, b"Not played, because the page of this batch does not build.\n"
-            code, said = play_in(place, ticket)
-            if code == UNBUILT:
-                broken.set()
-            return code, said
-        finally:
-            places.put(place)
-
-    def play_in(place, ticket):
-        with tempfile.TemporaryFile() as said:
-            code = subprocess.run([sys.executable, "-c", client, "_replay", tree, place], cwd=REPO,
-                                  input=json.dumps(ticket.proof).encode(), stdout=said, stderr=subprocess.STDOUT).returncode
-            said.seek(0)
-            return code, said.read()
-
-    codes = {}
-
-    def note(title, ticket, code, said):
-        codes[ticket.name] = code
-        output.write(f"\n{title}: {ticket.message.splitlines()[0]}\n".encode() + said)
-        output.flush()
-        if not code:
-            with (ROOT / "paired.tsv").open("a") as log:
-                log.write(f"{time.time()}\t{tree}\treplayed {ticket.proof['tree']}\n")
-
+def owe_replay(ticket, commit, head):
+    """The change landed on its author's comparison. Keeps what is needed to play that again on the branch, because the
+    scenario lies in a temporary folder of the author. The push is done, so a fault here must not take the answers away."""
+    if not ticket.proof or (REPLAYS / commit).exists():
+        return
+    message, part = ticket.message.splitlines()[0], REPLAYS / f".{commit}"
+    session = getattr(ticket, "session", None)
     try:
-        with ThreadPoolExecutor(len(names)) as pool:
-            for ticket, (code, said) in zip(tickets, pool.map(play, tickets)):
-                note("The pair of", ticket, code, said)
-        # A busy server can make a row late, or React's own page can fail to start. Both sides are compared again from the
-        # start, one pair at a time. A change that does this often still fails, and the log shows both.
-        again = [ticket for ticket in tickets if codes[ticket.name] == 1]
-        if again:
-            quiet()
-        for ticket in again:
-            note("Once more, alone, the pair of", ticket, *play(ticket))
-    finally:
-        for name in names:
-            subprocess.run([sys.executable, "-c", client, "_replay", "close", name], cwd=REPO, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT)
-    if UNBUILT in codes.values():
-        return UNBUILT, []
-    failed = [ticket for ticket in tickets if codes[ticket.name] not in (0, 75, 255)]
-    # A difference counts even if the machine failed for another pair.
-    return 1 if failed else next(filter(None, codes.values()), 0), failed
+        shutil.rmtree(part, ignore_errors=True)
+        part.mkdir(parents=True)
+        shutil.copytree(Path(ticket.proof["pictures"]) / "scenario", part / "scenario")
+        # What the author compared. Without the reference Git may delete it.
+        git("update-ref", f"refs/land/replays/{commit}", ticket.change)
+        write_json(part / "job.json", {"commit": commit, "head": head, "message": message, "at": time.time(), "change": ticket.change,
+                                       "session": session, "proof": {**ticket.proof, "pictures": str(REPLAYS / commit)}})
+        part.rename(REPLAYS / commit)
+    except (Refused, OSError, KeyError, shutil.Error) as error:
+        remember({"commit": commit, "message": message, "session": session, "scenario": "", "result": "not played", "keys": [f"not kept: {error}"]})
+
+
+def remember(note):
+    REPLAYS.mkdir(exist_ok=True)
+    with (REPLAYS / "history.jsonl").open("a") as history:
+        history.write(json.dumps({"at": time.time(), **note}) + "\n")
+
+
+class Replays:
+    """Plays the pairs of landed changes again on the branch, after the landing. Nobody waits for this.
+
+    It plays on the last tip that the loop has prepared: nothing has to be built there. A pair that is the same once is fine.
+    One that differs every time is reported. The cause can also be a later landing, the scenario or React, so nothing is
+    taken off the branch for it."""
+
+    def __init__(self):
+        self.guard, self.taken, self.looked, self.tip = threading.Lock(), set(), 0, ""
+        self.client = git("show", f"{SOURCE}:tools/nsh-lab/loop/loop")
+
+    def prepared(self):
+        """The tip on which places start without building anything."""
+        if time.time() - self.looked > REST:
+            settings = config()
+            loop = Path(settings["root"]).parent / "nsh-loop"
+            said = subprocess.run([*settings["ssh"], settings["host"], f"cat {shlex.quote(str(loop))}/tips/current"], stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE).stdout.decode().strip()
+            fetch()
+            if re.fullmatch("[0-9a-f]{40}", said) and git("cat-file", "-e", said, check=False).returncode == 0:
+                self.tip = said
+            self.looked = time.time()
+        return self.tip
+
+    def play(self, job, tip, name, machine):
+        """(True: the same, False: not, None: the machine failed), what differed, and the exit code."""
+        tree = git("rev-parse", f"{tip}^{{tree}}")
+        try:
+            process = subprocess.run([sys.executable, "-c", self.client, "_replay", tree, tip, name, machine], cwd=REPO, timeout=PLAY_LIMIT,
+                                     input=json.dumps(job["proof"]).encode(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            said, code = process.stdout.decode(errors="replace"), process.returncode
+        except subprocess.TimeoutExpired as error:
+            said, code = f"{(error.stdout or b'').decode(errors='replace')}\nNo end after {PLAY_LIMIT} s\n", 124
+        with (REPLAYS / job["commit"] / "log").open("a") as log:
+            log.write(f"\n== {time.strftime('%H:%M:%S')} {tip[:10]} on {machine}: {code}\n{said}")
+        scenario, known, keys = "", {(one[0], one[1]) for one in job["proof"].get("differences", [])}, []
+        for line in said.splitlines():
+            if line.startswith("# "):
+                scenario = line[2:].strip()
+            elif line.startswith("  DIFF  ") and not line.startswith("  DIFF  motion ") and (scenario, line[8:].strip()) not in known:
+                keys.append(f"{scenario}: {line[8:].strip()}")
+        return {0: True, DIFFERS: False}.get(code), keys, code
+
+    def close(self, name, machine):
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            subprocess.run([sys.executable, "-c", self.client, "_replay", "close", name, machine], cwd=REPO, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+
+    def judge(self, job, tip, name, machine):
+        """What came out, as a line of the history. None to try again later, and "busy" when the machine has something better to do."""
+        seen, tried = [], 0
+        for _ in range(TRIES + 1):
+            if machine == "server" and in_round():
+                return "busy"
+            same, keys, code = self.play(job, tip, name, machine)
+            if same:
+                return {"result": "flaky" if seen else "same", "keys": sorted(set(seen))}
+            if same is False:
+                tried, seen = tried + 1, seen + (keys or ["did not come to its end"])
+                if tried == TRIES:
+                    return {"result": "differs", "keys": sorted(set(seen))}
+            elif code == NO_ROOM:
+                return "busy"
+        return None
+
+    def next(self, machine):
+        with self.guard:
+            if machine == "server" and in_round():
+                return None, self.tip  # The build of a round comes first there.
+            tip = self.prepared()
+            for job in owed():
+                if tip and job["commit"] not in self.taken and job.get("after", 0) <= time.time() \
+                        and git("merge-base", "--is-ancestor", job["commit"], tip, check=False).returncode == 0:
+                    self.taken.add(job["commit"])
+                    return job, tip
+        return None, tip
+
+    def work(self, machine):
+        name = base = None
+        try:
+            while owed():
+                try:
+                    job, tip = self.next(machine)
+                except (Refused, OSError, ValueError, subprocess.SubprocessError) as error:
+                    # The Mac slept or GitHub is out of reach.
+                    print(f"{time.strftime('%H:%M:%S')} {machine}: {error!r}", flush=True)
+                    self.looked = time.time()
+                    job = None
+                if not job:
+                    time.sleep(REST / 4)
+                    continue
+                try:
+                    if tip != base:
+                        if name:
+                            self.close(name, machine)
+                        name, base = f"replay_{uuid.uuid4().hex}", tip
+                    found = self.judge(job, tip, name, machine)
+                    if found == "busy":
+                        time.sleep(REST / 4)
+                    elif found:
+                        self.settle(job, found)
+                    else:
+                        self.postpone(job)
+                except (Refused, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+                    print(f"{time.strftime('%H:%M:%S')} {job['commit'][:10]} on {machine}: {error!r}", flush=True)
+                    self.postpone(job)
+                finally:
+                    self.taken.discard(job["commit"])
+        finally:
+            if name:
+                self.close(name, machine)
+
+    def postpone(self, job):
+        failed = job.get("failed", 0) + 1
+        if failed == 4:
+            self.settle(job, {"result": "not played", "keys": []})
+        else:
+            write_json(REPLAYS / job["commit"] / "job.json", {**job, "failed": failed, "after": time.time() + REST * 3 * failed})
+
+    def settle(self, job, found):
+        remember({"commit": job["commit"], "message": job["message"], "session": job["session"], "scenario": job["proof"]["arguments"][0], **found})
+        folder = REPLAYS / job["commit"]
+        if (folder / "log").exists() and found["result"] != "same":
+            (REPLAYS / "logs").mkdir(exist_ok=True)
+            shutil.copyfile(folder / "log", REPLAYS / "logs" / f"{job['commit']}.log")
+        shutil.rmtree(folder)
+        git("update-ref", "-d", f"refs/land/replays/{job['commit']}", check=False)
+
+
+def in_round():
+    with (ROOT / "lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+    return False
+
+
+def owed():
+    """The pairs that have not been played again, the oldest landing first."""
+    return sorted(filter(None, (read_json(path) for path in REPLAYS.glob("*/job.json"))), key=lambda job: job["at"])
+
+
+def replayed(since):
+    path = REPLAYS / "history.jsonl"
+    notes = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+    return [note for note in notes if note["at"] >= since]
+
+
+def replays(_):
+    """Runs apart from everybody until nothing is owed. A second one leaves at once."""
+    REPLAYS.mkdir(exist_ok=True)
+    while owed():  # Again after the lock is free: a landing meanwhile found it taken.
+        with (REPLAYS / "lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return
+            branch = Replays()
+            players = [threading.Thread(target=branch.work, args=(machine,)) for machine, count in PLAYERS.items() for _ in range(count)]
+            for player in players:
+                player.start()
+            for player in players:
+                player.join()
+
+
+def start_replays():
+    if owed():
+        with (ROOT / "replays.log").open("ab") as log:
+            subprocess.Popen([str(ROOT / "land"), "replays"], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, cwd=ROOT)
+
+
+def told(note):
+    """One finding, for the author and whoever watches the branch."""
+    who = f"{note['message']} ({note['commit'][:10]}, session {note['session'] or 'unknown'})"
+    what = f"{note['scenario']}: {'; '.join(note['keys'])[:400]}"
+    if note["result"] == "differs":
+        return f"DIFFERS after landing: {who}\n  {what}\n  Nothing was taken back. Log: {REPLAYS}/logs/{note['commit']}.log"
+    return f"NOT PLAYED, {'; '.join(note['keys']) or 'the machines failed four times'}: {who}"
+
+
+def news(_):
+    """What nobody has read yet: for a scheduled check, which stays silent when this prints nothing."""
+    seen = REPLAYS / "read"
+    since = float(seen.read_text()) if seen.exists() else 0
+    notes = [note for note in replayed(since) if note["at"] > since]
+    for note in notes:
+        if note["result"] not in ("same", "flaky"):
+            print(told(note))
+    if notes:
+        seen.write_text(repr(notes[-1]["at"]))
 
 
 def build(head, tip, said):
@@ -496,7 +652,9 @@ def lead(_):
         # A round that died right after its push left no answers.
         commit = ticket.state.get("commit")
         if commit and git("merge-base", "--is-ancestor", commit, tip, check=False).returncode == 0:
+            owe_replay(ticket, commit, tip)
             ticket.answer(True, f"Landed {commit}\nIf the preview is behind, run `land publish`.", commit=tip)
+    start_replays()
     batch = compose([ticket for ticket in tickets if not ticket.result_path.exists()], tip)
     if not batch:
         return
@@ -506,17 +664,7 @@ def lead(_):
     log = QUEUE / "rounds" / f"{head}.log"
     log.parent.mkdir(exist_ok=True)
     with log.open("wb") as output:
-        # Together, because each takes minutes. The server builds and tests in a checkout of its own.
-        with ThreadPoolExecutor(1) as pool, tempfile.TemporaryFile() as said:
-            verified = pool.submit(build, head, tip, said)
-            code, differing = replay(batch, tip, output, verified.result)
-            paired = time.time()
-            passed = verified.result()
-            code = code or passed
-            said.seek(0)
-            gate = said.read()
-            output.write(gate)
-            gate = gate.decode(errors="replace")
+        code = build(head, tip, output)
     report = log.read_text(errors="replace")
     outcome = "failed"
     if code in (75, 255):
@@ -531,15 +679,7 @@ def lead(_):
             # One change that breaks the worker every time must not take the others with it.
             halve(batch)
     elif code and len(batch) > 1:
-        if 0 < len(differing) < len(batch):
-            # Those that passed go on together. Several at once can come from one of them, so the others stay together too, in halves.
-            set_aside(differing, cap=(len(differing) + 1) // 2)
-            if passed not in (0, 75, 255):
-                # The build failed too. If it names files, their changes would only stop the next round.
-                named = suspects([entry for entry in batch if entry[0] not in differing], gate)
-                set_aside(named)
-        else:
-            split(batch, report)
+        split(batch, report)
     elif code:
         members[0].answer(False, report + "The change did not pass. Nothing was pushed or published.", build=head)
     elif members[0].check:
@@ -555,19 +695,22 @@ def lead(_):
             shown = worker("publish", head, output=subprocess.DEVNULL).returncode == 0
             preview = f"Preview: {config()['preview']}" if shown else f"{head[:10]} is not in the preview. Run `land publish`."
             for ticket, commit, _ in batch:
+                owe_replay(ticket, commit, head)
                 ticket.answer(True, f"{report}Landed {commit}\n{preview}", commit=head, build=head)
         elif now == tip:
             for ticket in members:
                 ticket.answer(False, "GitHub refused the push: " + pushed.stderr.decode(errors="replace").strip())
         else:
             outcome = "moved"
+    if outcome == "landed":
+        start_replays()
     for ticket in members:
         if not ticket.path.exists():
             ticket.remove()  # Its author left during the round.
         elif not ticket.result_path.exists():
             ticket.save(running=0, commit=None)
     with (ROOT / "rounds.jsonl").open("a") as history:
-        history.write(json.dumps({"started": started, "paired": paired, "ended": time.time(), "outcome": outcome, "commit": head,
+        history.write(json.dumps({"started": started, "ended": time.time(), "outcome": outcome, "commit": head,
                                   "changes": [{"at": ticket.at, "message": ticket.message.split("\n")[0],
                                                "answered": ticket.result_path.exists()} for ticket in members]}) + "\n")
     for old in sorted(log.parent.glob("*.log"), key=lambda path: path.stat().st_mtime)[:-50]:
@@ -702,6 +845,12 @@ def drop(args):
     forget(target.name, ["saved", "--delete", "--all"], ["close"])
 
 
+def landed_since(at):
+    path = ROOT / "rounds.jsonl"
+    rounds = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+    return sum(len(one["changes"]) for one in rounds if one["outcome"] == "landed" and one["ended"] >= at)
+
+
 def status(_):
     tip = fetch()
     result = worker("status", output=subprocess.PIPE)
@@ -713,7 +862,23 @@ def status(_):
     print(f"Preview: {config()['preview']} shows {published[:10] if published else 'a build made before this tool'}"
           + ("" if published == tip else "; behind the branch, run `land publish`"))
     print(f"Worker:  {disk['freeGiB']} GiB free")
-    for ticket in waiting():
+    line = waiting()
+    print(f"Rate:    {landed_since(time.time() - 3600)} changes landed in the last hour; {len(line)} wait"
+          + (f", the oldest for {int(time.time() - min(ticket.at for ticket in line)) // 60} min" if line else ""))
+    waits, hour, day = owed(), replayed(time.time() - 3600), replayed(time.time() - 24 * 3600)
+    print(f"Replays: {len(waits)} wait" + (f", the oldest for {int(time.time() - waits[0]['at']) // 60} min" if waits else "")
+          + f"; in the last hour {sum(note['result'] in ('same', 'flaky') for note in hour)} of {len(hour)} were the same")
+    for note in day:
+        if note["result"] not in ("same", "flaky"):
+            print(told(note))
+    unsteady = {}
+    for note in replayed(time.time() - 7 * 24 * 3600):
+        if note["result"] == "flaky":
+            for key in note["keys"]:
+                unsteady[f"{note['scenario']} {key}"] = unsteady.get(f"{note['scenario']} {key}", 0) + 1
+    for key, count in sorted(unsteady.items(), key=lambda item: -item[1]):
+        print(f"Flaky:   {count} times in 7 days  {key}")
+    for ticket in line:
         doing = "checking" if ticket.state.get("running") else "waiting"
         print(f"Queue:   {doing} {int(time.time() - ticket.at) // 60} min  {ticket.message.splitlines()[0]}")
 
@@ -783,6 +948,8 @@ def main():
         command.set_defaults(run=submit, check=check)
     commands.add_parser("publish", help="build the branch tip and show it").set_defaults(run=publish_tip)
     commands.add_parser("lead", help="internal: one round of the queue, started by a waiting submit").set_defaults(run=lead)
+    commands.add_parser("replays", help="internal: play the pairs of landed changes again, started by a landing").set_defaults(run=replays)
+    commands.add_parser("news", help="differences found after a landing that nobody has read yet; prints nothing if there are none").set_defaults(run=news)
     live = commands.add_parser("real", help="serve the published build on this machine's own OpenChamber data; chats there are real")
     live.add_argument("--stop", action="store_true")
     live.set_defaults(run=real)
