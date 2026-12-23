@@ -903,6 +903,99 @@ describe('limit failover plugin', () => {
     });
   });
 
+  const opus = { providerID: 'anthropic', id: 'claude-opus' };
+  const haiku = { providerID: 'anthropic', id: 'claude-haiku' };
+  const auto = { providerID: 'github-copilot', id: 'auto' };
+  const routed = { providerID: 'github-copilot', id: 'gpt-5.6' };
+  const fallbackModel = { providerID: 'openai', id: 'gpt-5.6' };
+
+  // The retry hook on a failed request, told to move the session to the fallback model.
+  const refused = async ({ kind, own, failed = opus, sessionModel, attempt = 2 }, assert) => {
+    const plugin = await loadPlugin();
+    const { ctx, hooks } = createContext();
+    ctx.session.get.mockResolvedValue({ data: { model: own } });
+    await plugin.setup(ctx);
+    await withCallbackEnv(async () => {
+      const fetchMock = vi.fn(async () => new Response(JSON.stringify({ action: 'switch-model', model: fallbackModel, ticket: 's1' })));
+      vi.stubGlobal('fetch', fetchMock);
+      const event = { ...retryEvent('provider.quota', failed), attempt, ...(kind && { kind }), ...(sessionModel && { sessionModel }) };
+      await hooks.retry(event);
+      assert({ ctx, event, settled: JSON.parse(fetchMock.mock.calls[1][1].body) });
+    });
+  };
+
+  it.each([
+    ['a summary model of another provider', { own: opus, sessionModel: opus, failed: { providerID: 'openrouter', id: 'claude-opus' } }],
+    ['a summary model of the same provider', { own: opus, sessionModel: opus, failed: haiku }],
+    ['a router set as the summary model', { own: opus, sessionModel: opus, failed: routed }],
+    ['a separate summary model in a routed session', { own: auto, sessionModel: routed, failed: haiku }],
+    ['a separate summary model in a session without a stored model', { sessionModel: opus, failed: haiku }],
+    ['a session already on the fallback model', { own: { ...fallbackModel, variant: 'high' }, sessionModel: opus }],
+  ])('neither moves nor resends for a summary: %s', async (_, request) => {
+    await refused({ kind: 'compaction', ...request }, ({ ctx, event, settled }) => {
+      expect(ctx.session.switchModel).not.toHaveBeenCalled();
+      expect(event.decision).toEqual({ retry: false });
+      expect(settled).toEqual({ ticket: 's1', applied: false, borrowed: false });
+    });
+  });
+
+  it.each([
+    ["the session's own model", { own: opus, sessionModel: opus }],
+    ['its own model with another variant', { own: { ...opus, variant: 'high' }, sessionModel: { ...opus, variant: 'high' } }],
+    ["a routed session's model, also when the set summary model is unavailable", { own: auto, sessionModel: routed, failed: routed }],
+    ['no stored model', { sessionModel: opus }],
+  ])('moves the session without resending the summary: %s', async (_, request) => {
+    await refused({ kind: 'compaction', ...request }, ({ ctx, event, settled }) => {
+      expect(ctx.session.switchModel).toHaveBeenCalledWith({ sessionID: 'ses_1', model: fallbackModel });
+      expect(event.decision).toEqual({ retry: false });
+      expect(settled).toEqual({ ticket: 's1', applied: true, borrowed: false });
+    });
+  });
+
+  it.each([
+    ['a turn', { kind: 'primary', own: opus }],
+    ['a routed turn', { kind: 'primary', own: auto, failed: routed }],
+    ['no request kind, a separate summary model', { own: opus, failed: haiku }],
+    ['no request kind, the session already on the fallback model', { own: fallbackModel, attempt: 5 }],
+  ])('moves the session and retries: %s', async (_, request) => {
+    await refused(request, ({ ctx, event, settled }) => {
+      expect(ctx.session.switchModel).toHaveBeenCalledWith({ sessionID: 'ses_1', model: fallbackModel });
+      expect(event.decision).toEqual({ retry: true, delay: 0 });
+      expect(settled).toEqual({ ticket: 's1', applied: true, borrowed: false });
+    });
+  });
+
+  it.each([2, 5])('sends a stale turn again on the fallback model without a second move, at attempt %i', async (attempt) => {
+    await refused({ kind: 'primary', own: fallbackModel, attempt }, ({ ctx, event, settled }) => {
+      expect(ctx.session.switchModel).not.toHaveBeenCalled();
+      expect(event.decision).toEqual({ retry: true, delay: 0 });
+      expect(settled).toEqual({ ticket: 's1', applied: false, borrowed: false });
+    });
+  });
+
+  it("moves and announces once for a summary by the session's own model, while OpenCode keeps retrying it", async () => {
+    const plugin = await loadPlugin();
+    const { ctx, hooks } = createContext();
+    let own = opus;
+    ctx.session.get.mockImplementation(async () => ({ data: { model: own } }));
+    ctx.session.switchModel.mockImplementation(async ({ model }) => { own = model; });
+    await plugin.setup(ctx);
+    const { runtime, broadcastUiEvent } = createRuntime({ settings: { fallbackModel: 'openai/gpt-5.6' } });
+    await withCallbackEnv(async () => {
+      vi.stubGlobal('fetch', vi.fn(async (url, init) => {
+        const body = JSON.parse(init.body);
+        return new Response(JSON.stringify(url.endsWith('/settle') ? runtime.settle(body.ticket, body.applied, body.borrowed) : await runtime.decide(body)));
+      }));
+      for (let attempt = 2; attempt <= 5; attempt += 1) {
+        const event = { ...retryEvent('provider.rate-limit'), kind: 'compaction', sessionModel: opus, attempt, decision: { retry: true, delay: 90_000 } };
+        await hooks.retry(event);
+        expect(event.decision).toEqual({ retry: true, delay: 90_000 });
+      }
+    });
+    expect(ctx.session.switchModel).toHaveBeenCalledTimes(1);
+    expect(broadcastUiEvent).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps OpenCode's decision for other errors, a 'none' answer, or a failed call", async () => {
     const plugin = await loadPlugin();
     const { ctx, hooks } = createContext();

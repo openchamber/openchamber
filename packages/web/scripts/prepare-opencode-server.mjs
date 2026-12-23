@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { retryKindPlugin } from './retry-kind-plugin.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const webRoot = path.resolve(__dirname, '..');
@@ -654,6 +655,7 @@ export const bundleOpenCodeServer = async ({
   const worktreeReleases = new Set();
   const chatCards = new Set();
   const quietSubagentReports = new Set();
+  const retryKinds = new Set();
   const mcpPoolCwds = new Set();
   const generateLocations = new Set();
   const preserveRevertFiles = new Set();
@@ -682,6 +684,7 @@ export const bundleOpenCodeServer = async ({
       headWatchPlugin(headWatches),
       worktreeReleasePlugin(worktreeReleases),
       quietSubagentReportPlugin(quietSubagentReports),
+      retryKindPlugin(retryKinds),
       mcpPoolCwdPlugin(mcpPoolCwds),
       generateLocationPlugin(generateLocations),
       pluginOptionsPlugin(rewrittenPluginOptions, path.join(webRoot, 'opencode-server', 'plugin-secrets.mjs')),
@@ -701,6 +704,7 @@ export const bundleOpenCodeServer = async ({
   }
   if (headWatches.size === 0) throw new Error('Failed to rewrite the HEAD watch');
   if (quietSubagentReports.size !== 3) throw new Error('Failed to patch OpenCode subagent reports and recovery');
+  if (retryKinds.size !== 2) throw new Error('Failed to pass the request kind and session model to the OpenCode retry hook');
   if (!chatCards.size) throw new Error('Failed to bundle Code Mode chat cards');
   if (worktreeReleases.size !== 5) throw new Error('Failed to bundle Windows worktree release');
   if (preserveRevertFiles.size !== 6) throw new Error('Failed to bundle conversation-only revert staging');

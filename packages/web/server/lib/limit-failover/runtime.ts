@@ -209,6 +209,8 @@ export const createLimitFailoverSetupCode = ({ callbackExpr }: { callbackExpr: s
         }).catch(() => undefined)
         // A Console account is borrowed; any other is made active, under the server's hold on account writes.
         const borrows = answer.action === "use-credential" && accounts.integrationID === CONSOLE_INTEGRATION_ID
+        // OpenCode builds a summary once and sends it again as it is, so a model move never reaches it.
+        const summary = event.kind === "compaction"
         try {
           // An account another writer made active after the report is fresh: retry on it instead.
           const current = await failoverAccounts(ctx, providerID)
@@ -234,8 +236,23 @@ export const createLimitFailoverSetupCode = ({ callbackExpr }: { callbackExpr: s
             await ctx.credential.activate({ credentialID: answer.credentialID })
           } else {
             const session = await ctx.session.get({ sessionID: event.sessionID })
-            const owner = (session?.data ?? session)?.metadata?.openchamber
+            const info = session?.data ?? session
+            const owner = info?.metadata?.openchamber
             if (owner?.poolId || owner?.roundId) {
+              await settle(false)
+              return
+            }
+            const own = info?.model
+            const sameModel = (a, b) => a.providerID === b.providerID && a.id === b.id
+            // An OpenCode that does not name the request kind gets the move below for every request.
+            if (event.kind && own && sameModel(own, answer.model)) {
+              // Moved while this request was out. A turn sent again runs on the fallback; a summary would not.
+              await settle(false)
+              if (!summary) event.decision = { retry: true, delay: 0 }
+              return
+            }
+            if (summary && event.sessionModel && !sameModel(event.sessionModel, event.model)) {
+              // The summary's own model ran out, not the one the session runs on.
               await settle(false)
               return
             }
@@ -245,7 +262,7 @@ export const createLimitFailoverSetupCode = ({ callbackExpr }: { callbackExpr: s
           await settle(false)
           return
         }
-        event.decision = { retry: true, delay: 0 }
+        if (!summary || answer.action !== "switch-model") event.decision = { retry: true, delay: 0 }
         await settle(true, borrows)
       } catch {
         // OpenCode's own decision stands when the server cannot be reached.
