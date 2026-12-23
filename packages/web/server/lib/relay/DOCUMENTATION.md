@@ -52,7 +52,7 @@ Everything a client normally sends to the single OpenChamber origin:
 - **SSE** — long-lived streamed responses (the event stream and notifications). These are just HTTP responses whose body streams; the tunnel needs no special SSE handling.
 - **WebSocket** — the endpoints that use a real socket (the global event stream on platforms that support WS, terminal I/O, dictation, and desktop dev-server previews).
 
-The host dispatcher restricts tunneled traffic to explicit path allowlists (one for HTTP, one for WS).
+The host dispatcher restricts tunneled traffic to explicit path allowlists (one for HTTP, one for WS). The HTTP allowlist checks the normalized pathname the loopback fetch resolves, so dot segments and backslashes cannot move a request out of `/api`, `/auth` or `/health`. A request frame carries only an absolute path: the host appends it to the loopback authority and never resolves it as a URL reference, so absolute URLs, `//host` references and relative paths get a 403 even when they name this server.
 
 ## Response compression
 
