@@ -57,17 +57,20 @@ describe('a background reply the user has not seen', () => {
     await rm(dataDir, { force: true, recursive: true });
   });
 
-  const settle = async (pages, anchors) => {
-    const list = async ({ cursor }) => {
-      const at = Number(cursor ?? 0);
-      return { data: pages[at], cursor: { next: at + 1 < pages.length ? String(at + 1) : undefined } };
-    };
+  const open = (list) => {
     const client = () => ({ message: { list }, session: { get: async () => session, synthetic } });
-    const runtime = createPublications(journal, client, async () => dataDir, async (_, decide) => {
+    return createPublications(journal, client, async () => dataDir, async (_, decide) => {
       const patch = decide(metadata);
       if (patch) metadata = mergeMetadataPatch(metadata, patch);
       return { changed: Boolean(patch) };
     }, createPublishReminder({ client, readSessionMetadata: async () => metadata, readArchiveOverlay: async () => ({}) }));
+  };
+
+  const settle = async (pages, anchors) => {
+    const runtime = open(async ({ cursor }) => {
+      const at = Number(cursor ?? 0);
+      return { data: pages[at], cursor: { next: at + 1 < pages.length ? String(at + 1) : undefined } };
+    });
     for (const anchor of anchors) journal.stagePublication(owner, anchor, 1);
     runtime.idle(owner);
     await vi.waitFor(() => expect(journal.publications.has(owner)).toBe(false));
@@ -106,6 +109,58 @@ describe('a background reply the user has not seen', () => {
     expect(synthetic).not.toHaveBeenCalled();
   });
 
+  it('covers every missed turn in one reminder and repeats all of it after a failed send', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const other = { ...question, id: 'other', title: 'Use the second server?' };
+    metadata.openchamber.lead.digest.questions.push(other);
+    synthetic.mockRejectedValueOnce(new Error('offline'));
+    const history = [{ ...idle, id: 'end2' }, { ...answer, id: 'later' }, extra, { ...report, id: 'report2' }, idle, answer, tool, report, start];
+    const runtime = open(async () => ({ data: history }));
+    journal.stagePublication(owner, card, 1);
+    journal.stagePublication(owner, cardAnchor(extra.id, 'other@5'), 1);
+    runtime.idle(owner);
+    await vi.waitFor(() => expect(warn).toHaveBeenCalled());
+    await vi.waitFor(() => { runtime.idle(owner); expect(journal.publications.has(owner)).toBe(false); });
+    expect(synthetic).toHaveBeenCalledTimes(2);
+    const [[first], [second]] = synthetic.mock.calls;
+    expect(second).toEqual(first);
+    expect(second.id).toMatch(/^msg_[0-9a-f]{26}$/);
+    expect(second.text).toContain(question.title);
+    expect(second.text).toContain(other.title);
+    runtime.stop();
+    warn.mockRestore();
+  });
+
+  it('takes a repeat OpenCode already admitted as sent', async () => {
+    synthetic.mockRejectedValue(Object.assign(new Error('exists'), { _tag: 'ConflictError' }));
+    await settle([[idle, answer, tool, report, start]], [card]);
+    expect(synthetic).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves a publication staged while it reads the history to the next pass', async () => {
+    let staged = false;
+    const runtime = open(async () => {
+      if (!staged) journal.stagePublication(owner, tool.id, 1);
+      staged = true;
+      return { data: [idle, answer, tool, extra, report, start] };
+    });
+    journal.stagePublication(owner, cardAnchor(extra.id, 'junk@5'), 1);
+    runtime.idle(owner);
+    runtime.idle(owner);
+    await vi.waitFor(() => expect(journal.publications.has(owner)).toBe(false));
+    expect(metadata.openchamber.leadPublished).toEqual({ answer: true });
+    expect(synthetic).not.toHaveBeenCalled();
+    runtime.stop();
+  });
+
+  it('counts a page the user answered as theirs and one that failed to draw as background', async () => {
+    const page = (outcome) => ({ id: outcome, type: 'synthetic', metadata: { source: 'openchamber-page-answer', outcome } });
+    await settle([[idle, answer, tool, page('declined'), start]], [card]);
+    expect(synthetic).not.toHaveBeenCalled();
+    await settle([[idle, answer, tool, page('ui-not-drawn'), start]], [card]);
+    expect(synthetic).toHaveBeenCalledTimes(1);
+  });
+
   it('treats a prompt another session sent as background', async () => {
     const prompt = { id: 'u', type: 'user', metadata: { openchamber: { promptedBy: { sessionID: 'ses_peer' } } } };
     await settle([[idle, answer, tool, prompt, start]], [card]);
@@ -123,23 +178,6 @@ describe('a background reply the user has not seen', () => {
     session = { time: { archived: 9 } };
     await settle(history, [card]);
     expect(synthetic).not.toHaveBeenCalled();
-  });
-
-  it('keeps the request when the reminder cannot be sent and delivers it on the next idle', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    synthetic.mockRejectedValueOnce(new Error('offline'));
-    const list = vi.fn(async () => ({ data: [idle, answer, tool, report, start] }));
-    const client = () => ({ message: { list }, session: { get: async () => session, synthetic } });
-    const runtime = createPublications(journal, client, async () => dataDir, async () => ({ changed: false }),
-      createPublishReminder({ client, readSessionMetadata: async () => metadata, readArchiveOverlay: async () => ({}) }));
-    journal.stagePublication(owner, card, 1);
-    runtime.idle(owner);
-    await vi.waitFor(() => expect(warn).toHaveBeenCalled());
-    expect(journal.publications.has(owner)).toBe(true);
-    await vi.waitFor(() => { runtime.idle(owner); expect(journal.publications.has(owner)).toBe(false); });
-    expect(synthetic).toHaveBeenCalledTimes(2);
-    runtime.stop();
-    warn.mockRestore();
   });
 
   it('records only the cards a digest call opened or changed', async () => {

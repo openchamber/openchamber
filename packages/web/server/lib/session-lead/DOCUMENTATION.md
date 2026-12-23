@@ -15,7 +15,10 @@ reached Chat, `publish-reminder.ts` wakes the lead once if the turn left an
 open card or a cancelled `lead.publish`. A turn the user started or joined, an
 interrupted turn, a turn a reminder started, an answered card, and an archived
 or reverted session get none. The rows go only after the reminder is sent, so
-a failed send is retried on the next idle or reconnect.
+a failed send is retried on the next idle or reconnect. One reminder covers
+every missed turn, under an ID taken from the newest one's idle record, so
+OpenCode refuses a repeat it already admitted (409). A row staged during the
+history read leaves the decision to the next pass, which sees that row too.
 
 ## Ownership
 

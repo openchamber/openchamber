@@ -3,11 +3,11 @@ import type { SessionClient } from '../openchamber-sessions/opencode-client-cont
 import type { LeadActionDependencies } from './actions.js';
 import type { LeadJournal } from './journal.js';
 import { readLead } from './metadata.js';
-import { isFromUser, isPublishReminder, isTurnInput, type createPublishReminder } from './publish-reminder.js';
+import { isFromUser, isPublishReminder, isTurnInput, type createPublishReminder, type UnseenTurn } from './publish-reminder.js';
 
 const record = z.object({
   id: z.string(), type: z.string(), outcome: z.string().optional(), finish: z.string().optional(),
-  error: z.unknown(), time: z.object({ completed: z.number().optional() }).optional(),
+  error: z.unknown(), time: z.object({ created: z.number().optional(), completed: z.number().optional() }).optional(),
   content: z.unknown(), metadata: z.unknown().optional(),
 });
 type Message = z.infer<typeof record>;
@@ -22,14 +22,11 @@ const readCardAnchor = (anchor: string) => {
   return { messageId, key };
 };
 
-interface Turn {
+interface Turn extends UnseenTurn {
   end: Message | undefined;
   reminded: boolean;
   fromUser: boolean;
   inputs: number;
-  publishes: string[];
-  cards: string[];
-  mark: number;
 }
 
 export function publicationTarget(messages: Message[], anchor: string) {
@@ -54,7 +51,8 @@ export function createPublications(journal: LeadJournal, client: (directory: str
   const again = new Set<string>();
   const settle = async (owner: string) => {
     const db = journal.database();
-    const pending = request.array().parse(db.all('SELECT * FROM lead_publications WHERE owner=?', [owner]))
+    const readRows = () => request.array().parse(db.all('SELECT * FROM lead_publications WHERE owner=?', [owner]));
+    const pending = readRows()
       .map(row => ({ ...row, card: readCardAnchor(row.anchor) }));
     const directory = await directoryOf(owner);
     if (!directory || stop.signal.aborted) return;
@@ -110,8 +108,13 @@ export function createPublications(journal: LeadJournal, client: (directory: str
       if (id) await update(owner, current => readLead(current)?.at === mark
         ? { openchamber: { leadPublished: { [id]: true } } } : null, directory);
     }
-    for (const missed of turns) {
-      if (missed.inputs && unseen(missed)) await remind(owner, directory, { mark: missed.mark, cards: missed.cards, cancelled: missed.publishes.length > 0 }, stop.signal);
+    if (stop.signal.aborted) return;
+    const missed = turns.filter(item => item.inputs && unseen(item));
+    const end = missed[0]?.end;
+    if (end) {
+      const known = new Set(pending.map(({ anchor }) => anchor));
+      if (readRows().some(({ anchor }) => !known.has(anchor))) return;
+      await remind(owner, directory, end, missed, stop.signal);
       if (stop.signal.aborted) return;
     }
     for (const { anchor } of pending) {
