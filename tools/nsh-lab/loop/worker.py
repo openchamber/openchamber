@@ -57,6 +57,8 @@ CARGO_LOCKS = (".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock")
 OWN_KIT_IDLE = 3 * 3600
 # Only on the second machine: the tips that the build server keeps there, without what Cargo compiled.
 MIRRORED = ROOT / "mirrored.json"
+# Test files one run has at once there, unless it asks for another number.
+LENT_JOBS = 4
 OWN_KIT_VERBS = ("start", "show", "bundle", "test", "types", "gate", "pair", "ports", "sh", "recapture", "inspect", "close", "pictures", "recaptured")
 FOUND = 10  # `gate` found something in the change. Every other failure ends with another code, most with 1, and blames nobody.
 ARCHIVE = "packages/nsh/tools/test-layouts/react.jsonl.xz"
@@ -856,6 +858,12 @@ def nearest_record(place, tip):
     return dict(commit=commit, changes=changes)
 
 
+def finished(place, code, *files):
+    """What the client fetches from the second machine. Without it nothing there counts: a run that broke off ends with the same
+    codes as one that found an error."""
+    build.write(place.folder / "verdict.json", json.dumps(dict(tree=place.read().get("tree"), code=code, files=list(map(str, files)))))
+
+
 def runner(place, args, tip, native):
     changes = place.folder / "changes.json"
     env = [f"NSH_TEST_TIP={tip}", f"NSH_TEST_CHANGES={changes}", f"NSH_TEST_SHELL={int(bool(place.read().get('shell')))}"]
@@ -884,6 +892,8 @@ def runner(place, args, tip, native):
         # Here and not in the runner, where one killed test must not stop the others: this is under what `compiling` reserved.
         took = place.quiet("host", "./scripts/nsh test tests/chat/list-scroll-anchor.test.tsx --filter __prepare_host__", NSH)
         print(f"Compiled the test host in {took:.0f}s", flush=True)
+    if MIRRORED.exists() and "--jobs" not in args:
+        args = ["--jobs", str(LENT_JOBS), *args]
     wait_for_memory("test", place)
     started = time.time()
     # Without OOMPolicy systemd stops the whole run when the kernel kills one test, and the report just ends.
@@ -899,6 +909,8 @@ def runner(place, args, tip, native):
 
 
 def test(place, files):
+    (place.folder / "verdict.json").unlink(missing_ok=True)
+    whole, begun = True, time.time()
     if not files or files == ["--wide"]:
         files = ["--affected", *files]
     failed = 0
@@ -906,6 +918,7 @@ def test(place, files):
     with compiling(place, *TEST_HOST) if nsh else contextlib.nullcontext(False) as compiled:
         if nsh and place.run("test -f tools/nsh-lab/loop/tests/run.py") == 0:
             failed = runner(place, nsh, place.read()["tip"], compiled)
+            whole = failed in (0, 1, 5) and bool(reports(place, begun))
             files = [file for file in files if file not in nsh]
         for file in files:
             started = time.time()
@@ -916,14 +929,23 @@ def test(place, files):
                     sys.exit("This checkout predates the test runner. Run loop update or name a test file.")
                 name = shlex.quote(file.removeprefix("packages/nsh/"))
                 code = place.run(f"timeout -k 5 1500 ./scripts/nsh test {name} 2>&1 | grep -vE '^warn |^check-imports|is not in shared-modules|reaches |^ +at .*bundle.js' > /tmp/nsh-test.$$; code=${{PIPESTATUS[0]}}; head -c 12000 /tmp/nsh-test.$$; grep '^✗' /tmp/nsh-test.$$; rm /tmp/nsh-test.$$; exit $code", NSH)
+            whole = whole and code in (0, 1)
             print(f"{'KILLED' if code == KILLED else 'FAILED' if code else 'ok'} {file} {time.time() - started:.1f}s", flush=True)
             failed = max(failed, KILLED if code == KILLED else int(bool(code)))
         if not failed:
             old_page(place)
+    if whole:
+        finished(place, int(failed), *reports(place, begun))
     return int(failed)
 
 
+def reports(place, since):
+    """The folders of the test runs that ended properly."""
+    return [path.parent for path in (ROOT / "test-reports" / place.name).glob("*/results.json.gz") if path.stat().st_mtime >= since]
+
+
 def types(place):
+    (place.folder / "verdict.json").unlink(missing_ok=True)
     started = time.time()
     with compiling(place, *DECLARATIONS) as changed:
         if changed:
@@ -936,6 +958,8 @@ def types(place):
     if code == KILLED:
         return code
     print(f"{'FAILED' if code else 'ok'} types {time.time() - started:.1f}s", flush=True)
+    if code in (0, 1, 2):  # The compiler's own codes for no errors and for errors.
+        finished(place, int(bool(code)))
     return int(bool(code))
 
 
@@ -1192,7 +1216,8 @@ def mirror():
 
 
 def prune_tips(commit):
-    used = {task.parent.name for task in TIPS.glob("*/record.json")}
+    # On the second machine these only say that a record is still to come.
+    used = set() if MIRRORED.exists() else {task.parent.name for task in TIPS.glob("*/record.json")}
     with contextlib.suppress(FileNotFoundError):
         used |= set(json.loads(MIRRORED.read_text()))
     for state in [*WORK.glob("*/state.json"), *ROOT.glob("saved/*/*/state.json")]:
@@ -1239,6 +1264,8 @@ def skip_superseded():
 
 def schedule_record():
     """Called under publish.lock. Only the head can run, even after a reboot."""
+    if MIRRORED.exists():
+        return  # Records are made on the build server.
     skip_superseded()
     for task in sorted(TIPS.glob("*/record.json"), key=lambda path: json.loads(path.read_text())["queued"]):
         commit = task.parent.name
@@ -1293,6 +1320,7 @@ def record(commit):
             place.close()
         with build.locked(ROOT / "publish.lock"):
             schedule_record()
+    mirror()
     return 0
 
 
@@ -1358,6 +1386,15 @@ def pictures(place, scenario):
     subprocess.run(["tar", "c", *without, "-C", str(place.folder / "out" / scenario), ".", "-C", str(place.folder), "scenario", "complete"], check=True)
 
 
+def verdict(place):
+    """The result of `test` or `types` with its reports, for the client that ran it on the second machine."""
+    said = place.folder / "verdict.json"
+    if not said.exists():
+        sys.exit("There is no finished run here")
+    folders = [Path(path) for path in json.loads(said.read_text())["files"]]
+    subprocess.run(["tar", "c", "-C", str(said.parent), said.name, *(part for path in folders for part in ("-C", str(path.parent), path.name))], check=True)
+
+
 def recaptured(place):
     """What an unlanded kit measured can be looked at, but it is not handed out for storing."""
     out, without = place.folder / "recapture", []
@@ -1420,7 +1457,7 @@ def main():
         sys.exit("Name a command")
     if name.endswith(OWN_KIT):
         sys.exit(f"A copy cannot be called *{OWN_KIT}: that is where loop --own-kit works")
-    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,70}|(?:before|bisect|replay|pair|recapture)_[a-f0-9]{32}", name) or name in ("tip", "seal"):
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,70}|(?:before|bisect|replay|pair|recapture|test|types)_[a-f0-9]{32}", name) or name in ("tip", "seal"):
         sys.exit("Use a checkout folder with a short name in small letters, digits and dashes")
     WORK.mkdir(parents=True, exist_ok=True)
     if own:
@@ -1434,7 +1471,7 @@ def main():
             close_own_kit(name)
             return 0
         name += OWN_KIT
-    if verb not in ("close", "pictures", "recaptured", "inspect", "saved", "advance") and shutil.disk_usage(ROOT).free < 45 * 2**30:
+    if verb not in ("close", "pictures", "recaptured", "verdict", "inspect", "saved", "advance") and shutil.disk_usage(ROOT).free < 45 * 2**30:
         sweep()
         if shutil.disk_usage(ROOT).free < 45 * 2**30:
             print("Under 45 GiB free after sweeping. Close unused loop copies.", file=sys.stderr, flush=True)
@@ -1486,13 +1523,16 @@ def main():
         if verb == "pictures":
             pictures(place, rest[0])
             return 0
+        if verb == "verdict":
+            verdict(place)
+            return 0
         with build.locked(ROOT / "publish.lock", fcntl.LOCK_SH):
             place = open_place(name, rest[0] if verb == "start" and rest else None)
         if verb in ("pair", "reference", "gate") and place.read().get("shell") and not place.own_kit:
             print("Preserving shell work. Working in a separate place.", file=sys.stderr)
             return 94
         if verb == "start":
-            print(json.dumps({"tree": place.read()["tree"], "tip": place.read()["tip"]}))
+            print(json.dumps({"tree": place.read()["tree"], "tip": place.read()["tip"], "shell": bool(place.read().get("shell"))}))
             return 0
         if verb != "ports":
             take(place)

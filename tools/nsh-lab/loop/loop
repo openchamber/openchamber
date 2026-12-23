@@ -16,7 +16,7 @@
   loop view                     open your pages on this Mac until Ctrl+C
   loop sh 'COMMAND'             run something in your checkout on the worker
   loop close                    stop your pages and delete your place on the worker
-  loop pair|recapture ... --on server|second  choose the machine; without it the second one works while it has room
+  loop pair|recapture|test|types ... --on server|second  choose the machine; without it the second one works while it has room
   loop --own-kit COMMAND        run show, bundle, test, types, pair, view, sh or recapture --check with the loop kit of this checkout
 
 Run it inside a landing copy (`land copy NAME`). Every command first sends what changed since the last one.
@@ -29,6 +29,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -111,6 +112,8 @@ def send(name, root, arguments, extra=None, version=None, reference=None, to=Non
     after = version or tree_now()
     state = Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{name}.json"
     known = json.loads(state.read_text()) if state.exists() else {}
+    if "shell" not in known:
+        known = {}  # Written by an older client. The worker knows whether a shell ran there.
     for _ in range(3):
         before = known.get("tree") or ""
         tip = known.get("tip")
@@ -120,7 +123,7 @@ def send(name, root, arguments, extra=None, version=None, reference=None, to=Non
             if started.returncode:
                 sys.exit(started.returncode)
             place = json.loads(started.stdout)
-            before, tip = place["tree"], place["tip"]
+            before, tip, known = place["tree"], place["tip"], {"shell": place.get("shell", True)}
             if to and tip != base:
                 sys.exit(f"it no longer has {base[:9]}")
             if not git("cat-file", "-t", tip, check=False):
@@ -135,12 +138,15 @@ def send(name, root, arguments, extra=None, version=None, reference=None, to=Non
         data, changed, gone = package(root, before, after, extra or {}, tip, reference)
         if changed or gone:
             print(f"{len(changed)} files sent" + (f", {len(gone)} deleted" if gone else ""), flush=True)
+        if arguments[0] == "sh":
+            # First, because an interrupted shell has changed files too.
+            state.write_text(json.dumps({"tree": before, "tip": tip, "shell": True}))
         code = call(name, arguments, data, to=to).returncode
         if code == 94:
             return code
         if code != MOVED:
             # The worker took the files before it ran anything, so also after a failed test.
-            state.write_text(json.dumps({"tree": after, "tip": tip}))
+            state.write_text(json.dumps({"tree": after, "tip": tip, "shell": known.get("shell", True) or arguments[0] == "sh"}))
             return code
         known = {}
     sys.exit("The worker's copy keeps changing; is another session using this checkout?")
@@ -157,17 +163,17 @@ def forget(name, to=None):
     (Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{name}.json").unlink(missing_ok=True)
 
 
-def has_room(base, kind):
+def has_room(base, kind, *places):
     """Whether the second machine can start this now. It then keeps the room for a moment."""
     try:
-        asked = subprocess.run([*SECOND, f"cd ~/{HOME} && exec python3 -B kit/second.py offer {base} {kind}"],
+        asked = subprocess.run([*SECOND, f"cd ~/{HOME} && exec python3 -B kit/second.py offer {shlex.join([base or '', kind, *map(str, places)])}"],
                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30)
         return asked.returncode == 0 and json.loads(asked.stdout)["room"]
     except (OSError, ValueError, subprocess.SubprocessError):
         return False
 
 
-def on_second(kind, root, where, work):
+def on_second(kind, root, where, work, places=()):
     """What `work` returns after the second machine did it, or None: then the build server has to. Only a finished
     comparison or reading counts there. After anything else the server starts from nothing, so a machine that is down,
     full or broken costs time and never decides anything."""
@@ -175,7 +181,7 @@ def on_second(kind, root, where, work):
         if where == "second":
             sys.exit("There is no second machine")
         return None
-    if not has_room(base_of(root), kind):
+    if not has_room(base_of(root), kind, *places):
         if where == "second":
             sys.exit("The second machine has no room now, does not have this copy's base, or does not answer")
         return None
@@ -189,6 +195,68 @@ def on_second(kind, root, where, work):
         sys.exit(3)
     print("Now on the build server", flush=True)
     return None
+
+
+# What our Rust is compiled from, as `rust_files` in land/build lists it. Only the server has the compiler.
+RUST = re.compile(r"packages/nsh/(?:nsh\.json|nsh-rust\.lock|scripts/nsh|scripts/nsh-patches\.sh|(?:ext|patches)/(?!.*(?:\.md|\.d\.ts|/Cargo\.lock)$).*)")
+# More test files than this go to the server, which has room for twice as many at once.
+FEW = 40
+
+
+def edits(root):
+    """What this copy changes on its base, or None if Git here doesn't know the base."""
+    base = base_of(root)
+    return git("diff", "--name-only", "-z", "--no-renames", base, tree_now()).split("\0")[:-1] if base and git("cat-file", "-t", base, check=False) else None
+
+
+def only_server(name, verb, arguments, changed):
+    """Why the build server has to do this, or None."""
+    if changed is None:
+        return "Git here does not know this copy's base"
+    if any(RUST.fullmatch(path) for path in changed):
+        return "it has an edit of our Rust or the engine"
+    if verb not in ("test", "types"):
+        return None
+    if verb == "test" and (not arguments or any(argument.startswith("-") for argument in arguments) or len(arguments) > FEW):
+        return f"only runs of 1 to {FEW} named test files go there"
+    state = Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{name}.json"
+    if state.exists() and json.loads(state.read_text()).get("shell", True):
+        # Pairs leave such edits out on purpose, but a test run in the copy's own place has always seen them.
+        return "loop sh may have changed files in this copy's place on the server"
+    return None
+
+
+def shelled(name):
+    """A command in the place on the server may change files that Git here never sees."""
+    state = Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{name}.json"
+    if state.exists():
+        state.write_text(json.dumps({**json.loads(state.read_text()), "shell": True}))
+
+
+def alone(name, root, verb, arguments, to):
+    """Tests or types in a place of their own on the second machine. The reports come here, because the place goes."""
+    isolated, tree = f"{verb}_{uuid.uuid4().hex}", tree_now()
+    try:
+        code = send(isolated, root, [verb, *arguments], version=tree, to=to)
+        if code not in (0, 1, 5):
+            sys.exit(code)
+        parent = Path(tempfile.gettempdir()) / "nsh-loop" / name
+        parent.mkdir(parents=True, exist_ok=True)
+        out = Path(tempfile.mkdtemp(dir=parent, prefix=f"{verb}-")).resolve()
+        with tarfile.open(fileobj=io.BytesIO(call(isolated, ["verdict"], to=to, stdout=subprocess.PIPE, check=True).stdout)) as tar:
+            for entry in tar:
+                if entry.isfile() and out in (out / entry.name).resolve().parents:
+                    tar.extract(entry, out)
+        said = json.loads((out / "verdict.json").read_text())
+        if said["tree"] != tree or said["code"] != code:
+            raise ValueError("its result belongs to another run")
+        if verb == "test" and said["files"]:
+            print(f"The report is on this Mac now: {' '.join(str(out / Path(path).name) for path in said['files'])}", flush=True)
+        else:
+            shutil.rmtree(out)
+        return code
+    finally:
+        forget(isolated, to)
 
 
 def update(root):
@@ -311,7 +379,7 @@ def main():
     if own:
         print("RESULTS OF AN UNLANDED KIT. Not proof of anything about the app, and never a landing receipt.", flush=True)
     where = None
-    if verb in ("pair", "recapture") and "--on" in arguments:
+    if verb in ("pair", "recapture", "test", "types") and "--on" in arguments:
         index = arguments.index("--on")
         where = arguments[index + 1] if index + 1 < len(arguments) else None
         if where not in ("server", "second"):
@@ -345,6 +413,15 @@ def main():
     if verb == "pair":
         arguments.extend(["--receipt", uuid.uuid4().hex])
     os.chdir(root)
+    changed = []
+    if verb in ("pair", "recapture", "test", "types") and where != "server" and os.access(SECOND[0], os.X_OK):
+        changed = edits(root)
+        if why := only_server(name, verb, arguments, changed):
+            if where == "second":
+                sys.exit(f"The second machine cannot do this: {why}")
+            where = "server"
+    if verb == "inspect" and len(arguments) == 1:
+        shelled(name)
     if verb == "saved" or verb == "inspect" and len(arguments) in (1, 2):
         sys.exit(call(name, [verb, *arguments]).returncode)
     if verb == "update":
@@ -353,7 +430,10 @@ def main():
         update(root)
         code = call(name, ["advance", git("rev-parse", "HEAD"), *arguments]).returncode
         if not code:
-            (Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{name}.json").unlink(missing_ok=True)
+            state = Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{name}.json"
+            # A place that was on this base already stays as it is, with what a shell did there.
+            if arguments or not state.exists() or json.loads(state.read_text()).get("tip") != git("rev-parse", "HEAD"):
+                state.unlink(missing_ok=True)
             print(f"Local copy and worker ready for {git('rev-parse', '--short', 'HEAD')}. Run pair again.")
         sys.exit(code)
     if verb == "pin":
@@ -400,6 +480,11 @@ def main():
         if code is not None:
             sys.exit(code)
         return compare(name, root, arguments, extra, tree, receipt)
+    if verb in ("test", "types"):
+        kind = "types_ui" if verb == "types" and any(path.startswith("packages/ui/") for path in changed or []) else verb
+        code = on_second(kind, root, where, lambda to: alone(name, root, verb, arguments, to), [len(arguments)] if verb == "test" else [])
+        if code is not None:
+            sys.exit(code)
     sys.exit(send(name, root, [verb, *arguments], extra))
 
 

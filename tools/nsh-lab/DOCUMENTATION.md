@@ -50,15 +50,17 @@ On BB, use `~/oc-workers/nsh-loop` and full commit IDs for `SHA`.
 
 ## The second machine
 
-[second.py](loop/second.py) lends a second Linux machine to `pair` and `recapture`, which need much memory and few cores. It has the account, the paths, Chrome and the fonts of BB, and the sealed tips without what Cargo compiled. Receipts and stored layouts go to the author's Mac as before, records and landings stay on BB, so the queue asks for the same evidence.
+[second.py](loop/second.py) lends a second Linux machine to `pair`, `recapture`, `types` and `test` with named files. It has the account, the paths, Chrome and the fonts of BB, and the sealed tips. Of what Cargo compiled it gets only the test host, 700 MB for each version of our Rust. Receipts and stored layouts go to the author's Mac as before, records and landings stay on BB, so the queue asks for the same evidence.
 
 - **Tips.** After each seal, and from the sweep, BB runs `second.py mirror`, which copies the newest tip and those that places used within a day. See `mirror.log` in `nsh-loop`. A tip appears there in one rename, or not at all.
+- **Same verdict.** The same mirror brings the records (`test-results`), the landed history (`nsh-land/repo`) that finds the nearest record for a tip without one, and marks which records are still to come. It runs after every finished record too. Until it has, a test there is judged by the older record. Tests get no room there when the last complete mirror is over two hours old. A record never starts there. Files that came out differently without a reason go back to BB as `racy.json`, for the next record.
 - **Same look.** Each mirror run hashes Chrome, the font files, the fontconfig rules and what `fc-match` chooses on both sides. If they differ, the other machine writes `unfit` and takes no work until they agree.
-- **Room.** The client asks `second.py offer` before it sends anything. An offer needs the copy's base, memory for the peak, nobody waiting in the memory queue and two cores per running command. The server gets the command otherwise.
+- **Room.** The client asks `second.py offer` before it sends anything. An offer needs the copy's base and a yes from the machine's own [admission](loop/admission.py): the command would start at once. A pair or recapture must also leave room for a run of tests. The server gets the command otherwise.
 - **Failure.** Only a finished comparison or reading counts. After a lost connection, a memory kill, a failed build or a refusal the client starts from nothing on BB.
+- **Tests and types.** The client sends only runs of 1 to 40 named files, without options. A copy where `loop sh` or `loop inspect` ran stays on BB, because they may have changed files that Git on the Mac never sees. An offer lets in runs of six test files together, and one run gets four. A result counts only with `verdict.json`, which the worker writes at the end of a complete run. The reports come to the Mac with it.
 - **Places.** Each belongs to one command and goes with it. The sweep there deletes what a killed client left after two hours.
 
-To switch it off, delete `~/.openchamber-nsh/second.sh` on the Mac, or `second.json` in `nsh-loop` on BB to stop only the copying.
+To switch it off, delete `~/.openchamber-nsh/second.sh` on the Mac, or `second.json` in `nsh-loop` on BB to stop only the copying. Without copying, tests there stop after two hours and everything else as copies move to newer tips.
 
 To set one up: Ubuntu of BB's release, x86-64, passwordless sudo, an account with BB's name and user ID with lingering enabled, `MemoryMax` for `nshbuilds.slice` in its user units, a timer for `kit/worker.py sweep`, and BB's `/usr/share/fonts` and `/etc/fonts` in place of its own. Copy `nsh-land/env.sh`, `nsh-land/chrome`, `~/swarm/tools` and `~/swarm/chrome-bin` by hand. Create the empty folders of `nsh-slots` (`1`, `keys`, `layers`, `runs`, `requests`, `line`, `waiting`, `declarations`). Then write `second.json` on BB (`ssh`: the command as a list, `host`) and `second.sh` on the Mac, which runs its argument there as that account.
 

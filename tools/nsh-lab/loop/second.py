@@ -1,14 +1,16 @@
-"""A second machine for comparisons and recaptures, which need much memory and few cores.
+"""A second machine for comparisons, recaptures, type checks and named test files.
 
   second.py mirror            on the build server: bring the sealed tips over there
-  second.py offer TIP KIND    on the second machine: whether it can start a pair or a recapture on this tip now
+  second.py offer TIP KIND [FILES]  on the second machine: whether it can start a pair, a recapture, tests or types on this tip now
   second.py close NAME        on the second machine: stop what runs in this place and delete it
   second.py looks|tips|adopt TIP|keep CURRENT TIP...   on the second machine, for the mirror
 
-It holds the same files at the same paths, except what Cargo compiled: an edit of our Rust goes to the build server. Every
+It holds the same files at the same paths, except what Cargo compiled: an edit of our Rust goes to the build server. Of that
+it has only the test host. It also has the records and the landed history, because a test's verdict comes from both. Every
 place there belongs to one command, so nothing there has to be updated, archived or recorded. Receipts are the client's.
 """
 
+import contextlib
 import fcntl
 import hashlib
 import json
@@ -28,6 +30,10 @@ TOOLS = LAND.parent / "nsh-proof/tools"
 CHROME = TOOLS / "opt/google/chrome"
 # {"ssh": [command and options], "host": "login@address"}. Without this file there is no second machine.
 SETTINGS = ROOT / "second.json"
+# Written at the end of a mirror that brought all that a test's verdict needs. Without news there is one an hour.
+JUDGES = ROOT / "judges"
+# Test files at once. With 6 the 8 processors were 59% busy and 63 files took 113 s; 8 took as long and 7 GiB instead of 4.
+POOL = 6
 INCOMING, UNFIT, PROMISES = ROOT / "incoming", ROOT / "unfit", ROOT / "promised"
 COMMIT = re.compile(r"[0-9a-f]{40}")
 # From an offer until the command reserves its memory: it opens a place, sends files and bundles first.
@@ -62,8 +68,12 @@ class Other:
 
     def copy(self, source, target, *options):
         """A folder to the same machine-wide path or into `incoming`. As root there, because the files of a site are root's."""
-        subprocess.run(["nice", "-n", "10", "rsync", "-aH", "--numeric-ids", "--compress", "--compress-choice=zstd", "-e", shlex.join(self.ssh),
-                        "--rsync-path=sudo -n rsync", *options, str(source), f"{self.host}:{target}"], check=True)
+        self.rsync("-H", "--numeric-ids", "--compress", "--compress-choice=zstd", *options, str(source), f"{self.host}:{target}")
+
+    def rsync(self, *arguments):
+        done = subprocess.run(["nice", "-n", "10", "rsync", "-a", "-e", shlex.join(self.ssh), "--rsync-path=sudo -n rsync", *arguments])
+        if done.returncode not in (0, 24):  # 24: a file went away meanwhile, such as a temporary one.
+            done.check_returncode()
 
 
 def wanted():
@@ -80,20 +90,51 @@ def wanted():
     return [current, *(tip for tip in sorted(used, key=used.get, reverse=True) if tip != current and (TIPS / tip / "tip.json").exists())]
 
 
+# Of Cargo's output only the program that runs the tests goes over. 700 MB for each version of our Rust, the rest is 40 GB.
+HOST = Path(worker.TEST_HOST[0])
+COMPILED = ["--exclude=/files/build", *(f"--include=/files/{folder}/" for folder in list(HOST.parents)[-2::-1]), f"--include=/files/{HOST}",
+            *(f"--exclude=/files/{folder}/*" for folder in list(HOST.parents)[:-1])]
+
+
+def evidence():
+    """What changes the verdict on a failed test while the tips stay the same."""
+    results = ROOT / "test-results"
+    return sorted([path.name, path.stat().st_mtime_ns] for path in results.glob("[!.]*") if path.is_file()) if results.is_dir() else []
+
+
+def send_evidence(other, tips):
+    """The records, and the landed history that finds the nearest one for a tip without its own."""
+    user = ["sudo", "-n", "-u", os.environ.get("USER") or Path.home().name, "-H"]
+    subprocess.run(["git", "-C", str(LAND / "repo"), "push", "-q", f"--receive-pack={shlex.join([*user, 'git-receive-pack'])}",
+                    f"{other.host}:{LAND / 'repo'}", *(f"+{tip}:refs/heads/tip-{tip}" for tip in tips)],
+                   env={**os.environ, "GIT_SSH_COMMAND": shlex.join(other.ssh)}, stdin=subprocess.DEVNULL, check=True)
+    other.copy(f"{ROOT}/test-results/", f"{ROOT}/test-results/", "--delete", "--exclude=.*")
+    # A test that came out differently there without a reason is news for the next record here.
+    other.rsync("--prune-empty-dirs", "--remove-source-files", "--include=/*/", "--include=/*/*/", "--include=/*/*/racy.json", "--exclude=*",
+                f"{other.host}:{ROOT}/test-reports/", f"{ROOT}/test-reports/")
+
+
 def send_tip(other, commit, there):
     started = time.time()
     layers = json.loads((TIPS / commit / "layers.json").read_text())
     for layer in layers:
         if layer not in there["layers"]:
-            other.copy(f"{build.LAYERS / layer}/", f"{INCOMING}/layers/{layer}/", "--exclude=/files/build", "--exclude=/files/target")
+            other.copy(f"{build.LAYERS / layer}/", f"{INCOMING}/layers/{layer}/", *COMPILED)
     # Files equal to those of a tip that is there become links to it, as they are here.
     links = [f"--link-dest={TIPS / tip}" for tip in there["tips"][-3:]]
-    other.copy(f"{TIPS / commit}/", f"{INCOMING}/tips/{commit}/", *links, "--delete", "--exclude=/files/build", "--exclude=/files/target",
-               *(f"--exclude=/{name}" for name in ("work", "record.json", "skipped", "holder", "used")))
+    other.copy(f"{TIPS / commit}/", f"{INCOMING}/tips/{commit}/", *links, "--delete", *COMPILED,
+               *(f"--exclude=/{name}" for name in ("work", "holder", "used")))
     other.ask("adopt", commit)
     there["tips"].append(commit)
     there["layers"] += layers
     print(f"{commit} is on the second machine after {time.time() - started:.0f}s", flush=True)
+
+
+def send_hosts(other, tips, there):
+    """For layers that went over before they had the test host, or without it."""
+    for layer in {layer for tip in tips if (TIPS / tip / "layers.json").exists() for layer in json.loads((TIPS / tip / "layers.json").read_text())}:
+        if layer in there["layers"] and layer not in there["hosts"] and (build.LAYERS / layer / "files" / HOST).exists():
+            other.copy(f"{build.LAYERS / layer}/", f"{build.LAYERS / layer}/", *COMPILED[1:-2], "--include=/files/", "--exclude=*")
 
 
 def mirror():
@@ -103,7 +144,8 @@ def mirror():
         if not free:
             return
         tips, last = wanted(), ROOT / "second-done.json"
-        state = [(ROOT / "desired").read_text().strip(), sorted(tips)]
+        waiting = [[tip, name] for tip in sorted(tips) for name in ("skipped", "record.json") if (TIPS / tip / name).exists()]
+        state = [(ROOT / "desired").read_text().strip(), sorted(tips), waiting, evidence()]
         # The sweep asks every five minutes. Hourly everything is compared again, whatever happened to the other machine.
         if last.exists() and json.loads(last.read_text()) == state and time.time() - last.stat().st_mtime < 3600:
             return
@@ -115,8 +157,16 @@ def mirror():
             other.copy(f"{folder}/", f"{folder}/", "--delete", "--exclude=/forge*", "--exclude=/sccache*")
         # Different fonts or another Chrome give other widths in both apps, and with them other verdicts.
         other.ask("fit", looks())
+        other.ask("ready")
         there = json.loads(other.ask("tips"))
         failed = []
+        try:
+            send_evidence(other, tips)
+            send_hosts(other, tips, there)
+        except (OSError, subprocess.CalledProcessError) as error:
+            # Pairs need only the tips.
+            failed.append("records")
+            print(f"What tests need did not arrive: {str(error)[-200:]}", flush=True)
         for commit in tips:
             if commit not in there["tips"]:
                 try:
@@ -127,6 +177,8 @@ def mirror():
                     print(f"{commit} did not arrive: {str(error)[-200:]}", flush=True)
             if commit == tips[0] and commit in there["tips"]:
                 other.ask("keep", *tips)  # Now, because new copies start on this one. The others can take minutes.
+        if "records" not in failed:
+            other.ask("records", json.dumps(waiting))
         if failed:
             sys.exit(1)
         build.write(last, json.dumps(state))
@@ -144,11 +196,33 @@ def whole(layer):
     return (layer / "files").is_dir() and (layer / "lock").exists()
 
 
-def tips():
-    for folder in (TIPS, worker.WORK, INCOMING / "tips", INCOMING / "layers"):
+def ready():
+    """What the first run needs before it can bring anything."""
+    for folder in (TIPS, worker.WORK, INCOMING / "tips", INCOMING / "layers", ROOT / "test-results", ROOT / "test-reports"):
         folder.mkdir(parents=True, exist_ok=True)
+    if not (LAND / "repo").exists():
+        subprocess.run(["git", "init", "-q", "--bare", str(LAND / "repo")], check=True)
+    # The server's clone is shallow.
+    subprocess.run(["git", "-C", str(LAND / "repo"), "config", "receive.shallowUpdate", "true"], check=True)
+
+
+def records(waiting):
+    """For which tips the server still makes a record or never will. Nothing here starts one."""
+    waiting = {tuple(item) for item in json.loads(waiting)}
+    for path in TIPS.glob("*/tip.json"):
+        for name in ("skipped", "record.json"):
+            mark = path.with_name(name)
+            if (mark.parent.name, name) in waiting:
+                mark.touch()
+            else:
+                mark.unlink(missing_ok=True)
+    JUDGES.touch()
+
+
+def tips():
     print(json.dumps({"tips": [path.parent.name for path in sorted(TIPS.glob("*/tip.json"), key=lambda path: path.stat().st_mtime) if COMMIT.fullmatch(path.parent.name)],
-                      "layers": [path.name for path in build.LAYERS.iterdir() if whole(path)]}))
+                      "layers": [path.name for path in build.LAYERS.iterdir() if whole(path)],
+                      "hosts": [path.name for path in build.LAYERS.iterdir() if (path / "files" / HOST).exists()]}))
 
 
 def adopt(commit):
@@ -179,15 +253,60 @@ def offer(tip, kind):
             for path in PROMISES.iterdir():
                 if time.time() - path.stat().st_mtime > PROMISE:
                     path.unlink(missing_ok=True)
-            room = worker.fits(kind, promised=[path.name.split("-")[1] for path in PROMISES.iterdir()])
+            promised = [path.name.split("-")[1] for path in PROMISES.iterdir()]
+            # Four pairs keep all processors there busy for minutes. A few tests, over in seconds, must still get in.
+            room = worker.fits(kind, promised=[*promised, "test"] if kind in ("pair", "recapture") else promised)
             if room:
                 (PROMISES / f"{time.time_ns()}-{kind}").touch()
     print(json.dumps({"room": room}))
 
 
+def places(count):
+    """Whether so many more test files find a place at once, and keeps them for the run that asks. The pool itself would let 16
+    in, as many as the server carries."""
+    tickets, kept = [], ROOT / "promised-places"
+    kept.mkdir(exist_ok=True)
+    with build.locked(ROOT / "places.lock"):
+        for path in sorted((ROOT / "test-pool").glob("*.json")):
+            with contextlib.suppress(OSError, ValueError), path.open() as ticket:
+                try:
+                    fcntl.flock(ticket, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    # What it still has to run, never more than its share.
+                    tickets.append((int(path.name.split("-")[0]), json.load(ticket)["want"]))
+        held, arrived = sum(want for _, want in tickets), [at for at, _ in tickets]
+        for path in sorted(kept.iterdir()):
+            at, promised = map(int, path.name.split("-"))
+            if time.time() - at / 1e9 > PROMISE:
+                path.unlink(missing_ok=True)
+            elif own := next((ticket for ticket in arrived if ticket > at), None):
+                arrived.remove(own)  # Its run has begun and counts already.
+            else:
+                held += promised
+        if held + count > POOL:
+            return False
+        (kept / f"{time.time_ns()}-{count}").touch()
+        return True
+
+
+def judges():
+    """Whether the test host and the records came over lately. Without them a run here would blame the author's edit."""
+    with contextlib.suppress(FileNotFoundError):
+        return time.time() - JUDGES.stat().st_mtime < 2 * 3600
+    return False
+
+
+def asked(tip, kind, files="1"):
+    """An offer for a run of so many test files, or for anything else."""
+    if kind == "test" and not (judges() and places(min(int(files), worker.LENT_JOBS))):
+        print(json.dumps({"room": False}))
+    else:
+        offer(tip, kind)
+
+
 def close(name):
     """Its client may be gone while the command still runs, so that is stopped and not waited for."""
-    if not re.fullmatch(r"(?:before|pair|recapture|replay)_[a-f0-9]{32}", name):
+    if not re.fullmatch(r"(?:before|pair|recapture|replay|test|types)_[a-f0-9]{32}", name):
         sys.exit("Only places of one command are closed here")
     place = worker.Place(worker.WORK / name, name)
     if place.folder.exists():
@@ -196,6 +315,16 @@ def close(name):
         if place.folder.exists():
             place.close()
     (worker.WORK / f".{name}.lock").unlink(missing_ok=True)
+    # The client has the reports. What they say about tests that race goes to the server with the next mirror.
+    for report in (ROOT / "test-reports" / name).glob("*"):
+        if (report / "racy.json").exists():
+            for path in report.iterdir():
+                if path.name != "racy.json":
+                    path.unlink()
+        else:
+            shutil.rmtree(report)
+    with contextlib.suppress(OSError):
+        (ROOT / "test-reports" / name).rmdir()
 
 
 def main():
@@ -206,7 +335,7 @@ def main():
     if verb == "looks":
         print(looks())
     else:
-        {"mirror": mirror, "fit": fit, "tips": tips, "adopt": adopt, "keep": keep, "offer": offer, "close": close}[verb](*arguments)
+        {"mirror": mirror, "fit": fit, "ready": ready, "records": records, "tips": tips, "adopt": adopt, "keep": keep, "offer": asked, "close": close}[verb](*arguments)
 
 
 if __name__ == "__main__":

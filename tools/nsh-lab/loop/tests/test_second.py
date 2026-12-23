@@ -1,6 +1,7 @@
 """python3 -B tools/nsh-lab/loop/tests/test_second.py"""
 
 import contextlib
+import fcntl
 from importlib.machinery import SourceFileLoader
 import io
 import json
@@ -91,6 +92,75 @@ class Client(unittest.TestCase):
         self.assertEqual(len(forget.call_args_list), 2)
 
 
+class Routing(unittest.TestCase):
+    """Which tests and type checks may leave the server."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.state = Path(folder.name) / "nsh-loop-chat.json"
+        patch = mock.patch.object(loop, "git", return_value=folder.name)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def why(self, verb="test", arguments=("tests/a.test.ts",), changed=("packages/nsh/src/a.ts",)):
+        return loop.only_server("chat", verb, list(arguments), changed)
+
+    def test_rust_stays_whatever_the_command(self):
+        for path in ("packages/nsh/ext/a/src/lib.rs", "packages/nsh/patches/nsh/a.patch", "packages/nsh/nsh-rust.lock", "packages/nsh/scripts/nsh"):
+            for verb in ("pair", "recapture", "test", "types"):
+                self.assertIn("Rust", self.why(verb, changed=[path]))
+        for path in ("packages/nsh/ext/a/README.md", "packages/nsh/ext/a/api.d.ts", "packages/nsh/ext/a/Cargo.lock", "packages/nsh/scripts/nsh-other.sh"):
+            self.assertIsNone(self.why(changed=[path]))
+
+    def test_only_named_files_and_not_many(self):
+        for arguments in ([], ["--all"], ["--affected"], ["a", "--jobs", "2"], ["a"] * (loop.FEW + 1)):
+            self.assertIn("named test files", self.why(arguments=arguments))
+        self.assertIsNone(self.why(arguments=["a"] * loop.FEW))
+        self.assertIsNone(self.why("types", []))
+
+    def test_a_shell_in_the_copys_place_keeps_tests_there_and_not_pairs(self):
+        for known in ({"shell": True}, {"tree": "from an older client"}):
+            self.state.write_text(json.dumps(known))
+            self.assertIn("loop sh", self.why())
+            self.assertIsNone(self.why("pair"))
+        self.state.write_text('{"shell": false}')
+        self.assertIsNone(self.why())
+        loop.shelled("chat")
+        self.assertIn("loop sh", self.why())
+
+    def test_an_unknown_base_stays(self):
+        self.assertIn("base", self.why(changed=None))
+
+    def test_a_result_needs_its_own_verdict(self):
+        import tarfile
+        def answer(**said):
+            data = io.BytesIO()
+            with tarfile.open(fileobj=data, mode="w") as tar:
+                for name, text in (("verdict.json", json.dumps(said)), ("17/results.json.gz", "report")):
+                    entry = tarfile.TarInfo(name)
+                    entry.size = len(text)
+                    tar.addfile(entry, io.BytesIO(text.encode()))
+            return SimpleNamespace(stdout=data.getvalue())
+        with mock.patch.object(loop, "tree_now", return_value="tree"), mock.patch.object(loop, "send") as send, \
+                mock.patch.object(loop, "call") as call, mock.patch.object(loop, "forget") as forget, contextlib.redirect_stdout(io.StringIO()) as said:
+            run = lambda: loop.alone("chat", Path("/copy"), "test", ["a"], ["second"])
+            send.return_value, call.return_value = 5, answer(tree="tree", code=5, files=["/there/17"])
+            self.assertEqual(run(), 5)
+            report = Path(said.getvalue().split(": ")[1].strip())
+            self.assertEqual((report / "results.json.gz").read_text(), "report")
+            call.return_value = answer(tree="tree", code=5, files=[])
+            self.assertEqual(loop.alone("chat", Path("/copy"), "types", [], ["second"]), 5)
+            for wrong in (dict(tree="other", code=5, files=[]), dict(tree="tree", code=0, files=[])):
+                call.return_value = answer(**wrong)
+                with self.assertRaises(ValueError):
+                    run()
+            for send.return_value in (loop.KILLED, 4, 95, 255):
+                with self.assertRaises(SystemExit):
+                    run()
+        self.assertEqual(forget.call_count, 8)
+
+
 class Machine(unittest.TestCase):
     """What the second machine takes and keeps."""
 
@@ -116,13 +186,14 @@ class Machine(unittest.TestCase):
         return json.loads(said.getvalue())["room"]
 
     def test_offers_count_until_the_command_reserves(self):
-        self.assertEqual([self.room() for _ in range(5)], [True] * 4 + [False])
+        # The room for the fourth is left to a run of tests.
+        self.assertEqual([self.room(kind=kind) for kind in ("pair", "pair", "pair", "pair", "recapture", "test", "test")], [True] * 3 + [False] * 2 + [True, False])
         for path in self.second.PROMISES.iterdir():
             os.utime(path, (1, 1))
         self.assertTrue(self.room())
 
     def test_memory_decides_too(self):
-        self.left = 5 + 3
+        self.left = 5 + 4
         self.assertEqual([self.room(), self.room()], [True, False])
 
     def test_no_work_for_a_missing_tip_other_fonts_or_a_waiting_command(self):
@@ -158,6 +229,64 @@ class Machine(unittest.TestCase):
             self.second.keep(tip)
         self.assertIn(f".gone-{TIP}", removed)
         self.assertFalse((self.worker.TIPS / TIP).exists())
+
+    def test_a_run_of_tests_needs_places_in_the_pool(self):
+        pool = self.worker.ROOT / "test-pool"
+        pool.mkdir(exist_ok=True)
+        (pool / "1-left-by-a-killed-run.json").write_text('{"want": 9}')
+        with (pool / "2-1.json").open("w") as ticket, (pool / f"{2 * 10**19}-2.json").open("w") as later:
+            for file, want in ((ticket, 3), (later, 0)):
+                fcntl.flock(file, fcntl.LOCK_EX)
+                file.write(json.dumps({"want": want, "held": 0}))
+                file.flush()
+            self.assertEqual([self.second.places(count) for count in (4, 2)], [False, True])
+            # The second ticket came after that promise, so the run that got it has begun.
+            self.assertEqual([self.second.places(count) for count in (4, 3, 1)], [False, True, False])
+        kept = self.worker.ROOT / "promised-places"
+        for path in list(kept.iterdir()):
+            path.rename(kept / f"1-{path.name.split('-')[1]}")
+        self.assertTrue(self.second.places(self.second.POOL))
+
+    def test_no_tests_before_the_records_came_or_long_after(self):
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said), mock.patch.object(self.second, "offer") as offer:
+            self.second.asked(TIP, "test", "1")
+            self.second.records("[]")
+            self.second.asked(TIP, "test", "1")
+            os.utime(self.second.JUDGES, (1, 1))
+            self.second.asked(TIP, "test", "1")
+            self.second.asked(TIP, "types")
+        self.assertEqual([call.args[1] for call in offer.call_args_list], ["test", "types"])
+        self.assertEqual(said.getvalue().count("false"), 2)
+
+    def test_a_large_run_asks_for_no_more_than_it_gets(self):
+        said = io.StringIO()
+        self.second.records("[]")
+        with contextlib.redirect_stdout(said), mock.patch.object(self.second, "offer") as offer:
+            self.second.asked(TIP, "test", "40")
+            self.second.asked(TIP, "test", "3")
+            self.second.asked(TIP, "types")
+        self.assertEqual([call.args for call in offer.call_args_list], [(TIP, "test"), (TIP, "types")])
+        self.assertEqual(json.loads(said.getvalue()), {"room": False})
+
+    def test_marks_of_records_come_and_go_and_start_nothing(self):
+        mark = self.worker.TIPS / TIP / "record.json"
+        self.second.records(json.dumps([[TIP, "record.json"]]))
+        self.assertTrue(mark.exists())
+        self.worker.schedule_record()  # On the server this would read the empty mark and fail.
+        self.second.records("[]")
+        self.assertFalse(mark.exists())
+
+    def test_closing_keeps_only_what_the_next_record_needs(self):
+        name = "test_" + "1" * 32
+        self.worker.WORK.mkdir(parents=True, exist_ok=True)
+        for run, files in (("1", ["results.json.gz", "racy.json"]), ("2", ["results.json.gz"])):
+            folder = self.worker.ROOT / "test-reports" / name / run
+            folder.mkdir(parents=True)
+            for file in files:
+                (folder / file).touch()
+        self.second.close(name)
+        self.assertEqual([path.name for path in (self.worker.ROOT / "test-reports" / name).rglob("*") if path.is_file()], ["racy.json"])
 
     def test_the_build_server_never_becomes_the_second_machine(self):
         self.second.SETTINGS.write_text("{}")
