@@ -1,4 +1,4 @@
-import { cleanup, effect, signal, View } from "nsh";
+import { cleanup, computed, effect, signal, View } from "nsh";
 
 import type { InlineCommentDraftTarget } from "@/stores/useInlineCommentDraftStore";
 
@@ -84,35 +84,43 @@ export function CodeSelectionCommentMenu(props: CodeSelectionCommentMenuProps) {
     return true;
   };
 
-  return () => {
+  const visible = () => {
     const current = shown();
-    if (!current || (!current.commentMode && !current.anchor && !props.isMobile)) return null;
-    const rects = current.commentMode && current.highlightRects && current.highlightRects.length > 0 ? current.highlightRects : null;
-    const highlightOverlay = rects ? (
+    return current && (current.commentMode || current.anchor || props.isMobile) ? current : null;
+  };
+  const commentMode = computed(() => shown()?.commentMode === true);
+  const highlight = (current: CodeSelectionShown) => {
+    const rects = current.commentMode ? current.highlightRects ?? [] : [];
+    return rects.length > 0 ? (
       <View testID={props.testID ? `${props.testID}-highlight` : undefined} class="pointer-events-none absolute inset-0 z-40">
         {rects.map((rect) => (
           <View class="absolute bg-interactive-selection/35" style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }} />
         ))}
       </View>
     ) : null;
-    return (
-      <SelectionCommentPopup
-        testID={props.testID}
-        anchor={current.anchor ?? { x: 0, y: 0 }}
-        commentMode={current.commentMode}
-        commentInput={(
-          <InlineCommentInput
-            fileLabel={current.filePath}
-            lineRange={{ start: current.quote.startLine, end: current.quote.endLine }}
-            onTextChange={(text: string) => props.comments.setHasCommentText(text.trim().length > 0)}
-            onSave={saveComment}
-            onCancel={props.comments.hide}
-            floating
-          />
-        )}
-        highlightOverlay={highlightOverlay}
-        onComment={props.comments.openComment}
-      />
-    );
   };
+
+  return (
+    <If when={visible()}>
+      {(current) => (
+        <SelectionCommentPopup
+          testID={props.testID}
+          anchor={current().anchor ?? { x: 0, y: 0 }}
+          commentMode={commentMode()}
+          commentInput={(
+            <InlineCommentInput
+              fileLabel={current().filePath}
+              lineRange={{ start: current().quote.startLine, end: current().quote.endLine }}
+              onTextChange={(text: string) => props.comments.setHasCommentText(text.trim().length > 0)}
+              onSave={saveComment}
+              onCancel={() => props.comments.hide()}
+              floating
+            />
+          )}
+          highlightOverlay={highlight(current())}
+          onComment={() => props.comments.openComment()}
+        />
+      )}
+    </If>
+  );
 }

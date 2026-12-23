@@ -107,20 +107,22 @@ export function UserMessageBody(props: UserMessageBodyProps) {
     else expandMessage();
   };
   const handlePartTruncationChange = (partIndex: number, truncated: boolean) => {
-    const current = truncatedPartIndexes();
-    if (current.has(partIndex) === truncated) return;
-    const next = new Set(current);
-    if (truncated) next.add(partIndex);
-    else next.delete(partIndex);
-    truncatedPartIndexes.set(next);
+    truncatedPartIndexes.update((current) => {
+      if (current.has(partIndex) === truncated) return current;
+      const next = new Set(current);
+      if (truncated) next.add(partIndex);
+      else next.delete(partIndex);
+      return next;
+    });
   };
   const handlePartCollapsedLinesChange = (partIndex: number, lines: number) => {
-    const current = textLinesByPartIndex();
-    if ((current.get(partIndex) ?? 0) === lines) return;
-    const next = new Map(current);
-    if (lines > 0) next.set(partIndex, lines);
-    else next.delete(partIndex);
-    textLinesByPartIndex.set(next);
+    textLinesByPartIndex.update((current) => {
+      if ((current.get(partIndex) ?? 0) === lines) return current;
+      const next = new Map(current);
+      if (lines > 0) next.set(partIndex, lines);
+      else next.delete(partIndex);
+      return next;
+    });
   };
 
   const contextOf = (part: Part) => props.readContextPart?.(part) ?? null;
@@ -348,38 +350,41 @@ export function UserMessageBody(props: UserMessageBodyProps) {
     </View>
   ) : null);
 
-  const textParts = () => {
-    const mention = props.agentMention;
-    let mentionInjected = false;
-    return userContentParts().map((part, index) => {
-      if (hidesContextParts() && contextPartsToHide().has(part)) return null;
-      let mentionForPart: AgentMentionInfo | undefined;
-      if (mention?.token && !mentionInjected && textOf(part).includes(mention.token)) {
-        mentionForPart = mention;
-        mentionInjected = true;
-      }
-      return (
-        <UserTextPart
-          {...props.userTextProps}
-          testID={id(`text-${index}`)}
-          part={part}
-          isMobile={props.isMobile}
-          agentMention={mentionForPart}
-          messageExpanded={messageExpanded()}
-          onExpandMessage={expandMessage}
-          partIndex={index}
-          onTruncationChange={handlePartTruncationChange}
-          onCollapsedLinesChange={handlePartCollapsedLinesChange}
-          attachmentFilenames={attachmentFilenames()}
-          attachmentFiles={attachmentFiles()}
-          onShowPopup={props.onShowPopup}
-          sessionMentionChips={sessionMentionChips()}
-          referenceLinkChips={referenceLinkChips()}
-          contextPayload={contextOf(part) ?? undefined}
-        />
-      );
-    });
-  };
+  const positionedParts = computed(() => userContentParts().map((part, index) => ({ part, index })));
+  const shownParts = () => (hidesContextParts()
+    ? positionedParts().filter(({ part }) => !contextPartsToHide().has(part))
+    : positionedParts());
+  const mentionedIndex = computed(() => {
+    const token = props.agentMention?.token;
+    return token ? shownParts().find(({ part }) => textOf(part).includes(token))?.index : undefined;
+  });
+  const textParts = () => (
+    <Each of={shownParts()} key={({ index }) => index}>
+      {(entry) => {
+        const index = () => entry().index;
+        return (
+          <UserTextPart
+            {...props.userTextProps}
+            testID={id(`text-${index()}`)}
+            part={entry().part}
+            isMobile={props.isMobile}
+            agentMention={index() === mentionedIndex() ? props.agentMention : undefined}
+            messageExpanded={messageExpanded()}
+            onExpandMessage={expandMessage}
+            partIndex={index()}
+            onTruncationChange={handlePartTruncationChange}
+            onCollapsedLinesChange={handlePartCollapsedLinesChange}
+            attachmentFilenames={attachmentFilenames()}
+            attachmentFiles={attachmentFiles()}
+            onShowPopup={props.onShowPopup}
+            sessionMentionChips={sessionMentionChips()}
+            referenceLinkChips={referenceLinkChips()}
+            contextPayload={contextOf(entry().part) ?? undefined}
+          />
+        );
+      }}
+    </Each>
+  );
 
   const footer = () => {
     const toggle = showMessageExpandToggle();

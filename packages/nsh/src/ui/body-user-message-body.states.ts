@@ -96,8 +96,6 @@ export const userMessageContexts = new Map<string, ContextPartPayload>([
   ["prt_lead_return", leadReturnContext],
 ]);
 
-export const userMessageCollapsedPartIds: ReadonlySet<string> = new Set(["prt_quote_1"]);
-
 const base = { sessionID: "ses_user_message", messageID: "msg_user_message" };
 
 export function userMessageParts(options: UserMessageBodyOptions): Part[] {

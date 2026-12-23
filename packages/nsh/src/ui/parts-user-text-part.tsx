@@ -114,12 +114,14 @@ export default function UserTextPart(props: UserTextPartProps) {
     if (!collapsible()) truncated.set(false);
   });
   effect(() => {
-    props.onTruncationChange(props.partIndex, truncated());
+    const { partIndex, onTruncationChange } = props;
+    onTruncationChange(partIndex, truncated());
+    return () => onTruncationChange(partIndex, false);
   });
   effect(() => {
-    const lines = props.contextPayload ? 0 : collapsedLines();
-    props.onCollapsedLinesChange(props.partIndex, lines);
-    return () => props.onCollapsedLinesChange(props.partIndex, 0);
+    const { partIndex, onCollapsedLinesChange } = props;
+    onCollapsedLinesChange(partIndex, props.contextPayload ? 0 : collapsedLines());
+    return () => onCollapsedLinesChange(partIndex, 0);
   });
 
   const measure = (height: number) => {
@@ -235,6 +237,7 @@ export default function UserTextPart(props: UserTextPartProps) {
     if (props.contextPayload) {
       return (
         <UserContextPart
+          testID={props.testID}
           payload={props.contextPayload}
           attachmentFilenames={props.attachmentFilenames}
           collapsed={collapsed()}

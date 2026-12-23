@@ -1,5 +1,5 @@
 import type { useInlineCommentDraftStore } from "@/stores/useInlineCommentDraftStore";
-import { cleanup, signal, untracked, View } from "nsh";
+import { cleanup, host, signal, untracked, View } from "nsh";
 
 import { label, locale, showLocale, t } from "../../src/lib/i18n";
 import { Button } from "../../src/ui/button";
@@ -55,6 +55,7 @@ function SelectionCase(props: { state: State; index: number }) {
     setMenu() {},
     setHasCommentText(text) {
       hasText = text;
+      if (text && host.params.moveAfterTyping === state.id) setTimeout(() => act("move"), 200);
     },
     openComment() {
       const current = untracked(snapshot);

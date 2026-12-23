@@ -42,9 +42,28 @@ describe("UserMessageBody", () => {
   }
 
   test("shows React's texts", async () => {
-    const app = await openUnit(unit);
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    // React's capture joins the text under a node, with the quote's label that only a screen reader hears.
+    const spoken = `${t("chat.message.context.chatQuote")}: `;
+    const plain = (text: string) => text.replace(/\s+/g, "");
+    const nodes = reactLight.nodes.filter((node: { testID: string | null; text: string | null }) => node.testID && node.text);
+    expect(nodes.length).toBeGreaterThan(userMessageBodyStates.length / 2);
+    let matched = 0;
+    for (const { id } of [...userMessageBodyStates].sort((a, b) => b.id.length - a.id.length)) {
+      const own = nodes.filter(({ testID }) => testID === id || testID?.startsWith(`${id}-`))
+        .filter(({ testID }) => !userMessageBodyStates.some((other) => other.id.length > id.length && (testID === other.id || testID?.startsWith(`${other.id}-`))));
+      if (own.length === 0) continue;
+      const app = await openState(id.slice(unit.length + 1));
+      const pieces = app.texts().map(plain);
+      const runs = new Set(pieces.flatMap((_, from) => pieces.slice(from).map((__, length) => pieces.slice(from, from + length + 1).join(""))));
+      let labels = 0;
+      for (const { testID, text } of own) {
+        expect({ testID, text, shown: runs.has(plain((text ?? "").replaceAll(spoken, ""))) }).toEqual({ testID, text, shown: true });
+        labels += (text ?? "").split(spoken).length - 1;
+        matched++;
+      }
+      expect({ id, labels: app.count(`id:${id} >> label:${spoken.slice(0, -2)}`) }).toEqual({ id, labels });
+    }
+    expect(matched).toBe(nodes.length);
   });
 
   test("the bubble draws the text and never the actions; the actions part draws only the actions", async () => {

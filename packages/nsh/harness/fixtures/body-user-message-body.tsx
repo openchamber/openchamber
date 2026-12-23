@@ -1,5 +1,6 @@
 import { host, View } from "nsh";
 
+import { contextPartClipsWhenCollapsed, contextPartsPastCollapse } from "@/components/chat/message/partUtils";
 import type { Part } from "@/lib/opencode/model";
 import type { TimeFormatPreference } from "@/stores/useUIStore";
 import { useUIStore } from "@/stores/useUIStore";
@@ -10,7 +11,6 @@ import { formatTimeForPreference } from "../../src/lib/timeFormat";
 import { UserMessageBody } from "../../src/ui/body-user-message-body";
 import {
   userMessageBodyStates,
-  userMessageCollapsedPartIds,
   userMessageContexts,
   userMessageExtraAction,
   userMessageHandlers,
@@ -32,7 +32,6 @@ const attachmentBasename = (value: string) => value.split("/").pop() ?? value;
 function StateFrame(props: { state: UserMessageBodyState }) {
   const { id, width, direction, options } = props.state;
   const base = userMessageProps(options);
-  const collapsed = new Set(base.parts.filter((part) => userMessageCollapsedPartIds.has(part.id)));
   const handlers = new Set(userMessageHandlers(options));
   return (
     <View testID={`${id}-frame`} style={{ width, direction }}>
@@ -49,8 +48,8 @@ function StateFrame(props: { state: UserMessageBodyState }) {
         onRevert={handlers.has("revert") ? probe(`${id}:revert`) : undefined}
         extraActions={options.extra ? [{ ...userMessageExtraAction, icon: <Icon name="file-copy" class="h-4 w-4" />, onSelect: probe(`${id}:extra`) }] : undefined}
         readContextPart={readContextPart}
-        contextPartsPastCollapse={() => collapsed}
-        contextPartClipsWhenCollapsed={() => false}
+        contextPartsPastCollapse={contextPartsPastCollapse}
+        contextPartClipsWhenCollapsed={contextPartClipsWhenCollapsed}
         attachmentBasename={attachmentBasename}
         formatTimestampForDisplay={formatTimestamp}
         onRowExpand={probe(`${id}:row-expand`)}

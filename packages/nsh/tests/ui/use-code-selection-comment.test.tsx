@@ -176,6 +176,16 @@ describe("useCodeSelectionComment", () => {
     });
   }
 
+  test("the field keeps the keyboard when its anchor moves while the person types", async () => {
+    const app = await openUnit(unit, {}, { moveAfterTyping: "narrow" });
+    const before = app.layout(selector("narrow"));
+    if (!before) throw new Error("Missing narrow comment");
+    await app.type(selector("narrow-input"), "still here");
+    await app.waitUntil(() => app.layout(selector("narrow"))?.y === before.y + 16);
+    await app.keyboard.press("x");
+    expect(app.value(selector("narrow-input"))).toBe("still herex");
+  });
+
   test("pressing an emoji suggestion updates the field and leaves it open", async () => {
     const app = await openUnit(unit);
     await play(app, "emoji");

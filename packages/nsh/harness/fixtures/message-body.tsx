@@ -1,5 +1,7 @@
 import { host, signal, View } from "nsh";
 
+import { contextPartClipsWhenCollapsed, contextPartsPastCollapse } from "@/components/chat/message/partUtils";
+import { readContextPart } from "@/lib/messages/contextParts";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { showLocale } from "../../src/lib/i18n";
@@ -23,7 +25,7 @@ export function MessageBodyFixture() {
           <MessageBody
             {...state.props}
             extraActions={undefined}
-            userBody={{ testID: state.id }}
+            userBody={{ testID: state.id, readContextPart, contextPartsPastCollapse, contextPartClipsWhenCollapsed }}
             assistantBody={{ testID: state.id }}
             onCopyMessage={probe(`${state.id}:copy`)}
             onRevert={state.props.onRevert ? probe(`${state.id}:revert`) : undefined}

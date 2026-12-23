@@ -759,6 +759,11 @@ packages/ui keeps its app state in Zustand stores and reads it through React hoo
 
 A React callback closes over the props of the render that made it. An NSH component body runs once and its props are always live, so the same code ported word for word reads the current selection after an `await`, in a promise callback or in a cleanup, and the write, removal or request lands in another project, machine or session. Put the target in a `const` before the first `await` (or when the work starts, for a cleanup) and use only that. The ratcheted lint rule `openchamber/nsh-stale-target` finds such reads in one file, also through a local accessor or helper. It lets through a value that is only called, tested or compared with the kept one. It does not follow helpers from other files, selections read from a store or a `props` parameter under another name, so those stay a review question. Where the newest value really is wanted (a measured size, an error set by the action itself), say so in a lint directive.
 
+Two consequences for a child that reports to its parent from an effect, as `UserTextPart` reports its line count to `UserMessageBody`:
+
+- The parent's handler runs inside the child's effect, so a signal it reads there is followed by that effect. If the effect's cleanup writes the same signal, the effect restarts itself forever ("potential infinite loop"). Write with `signal.update((current) => …)`, which does not track, as React's `setState` updater. In the effect, put the reported index and callback in a `const`: the cleanup must take back what was reported, and `props` can already hold another value.
+- A child made again by the state its report changes reports again. Rows that report go in an `Each` keyed by their position in the full list, hidden rows included, as React keys them (the same part twice keeps two rows), and a popup that holds an input reads its changing snapshot in props below an `If` accessor (`CodeSelectionCommentMenu`), never in a function around the input: a moved anchor would make the field again, empty.
+
 ### Host modules
 
 | packages/ui module | In NSH |
