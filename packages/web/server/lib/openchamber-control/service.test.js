@@ -2565,7 +2565,7 @@ describe('browser select', () => {
 
 describe('returning a dispatched session result', () => {
   const createReturningService = (overrides = {}) => {
-    const dispatchResults = { register: vi.fn(async () => ({ id: 'dispatch-1' })) };
+    const dispatchResults = { register: vi.fn(async () => ({ id: 'dispatch-1' })), noteParentMessage: vi.fn(async () => {}) };
     const created = createService({ dispatchResults, now: () => 1_000, ...overrides });
     created.sessionService.create.mockResolvedValue({ sessionId: 'ses_child', directory: '/repo', promptDispatched: true });
     created.sessionService.send.mockResolvedValue({ sessionId: 'ses_child', directory: '/repo', promptDispatched: true, baselineAssistantMessageId: 'msg_old' });
@@ -2593,6 +2593,28 @@ describe('returning a dispatched session result', () => {
       parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 1_000, afterIdleId: 'msg_idle_old', chosenByAuto: true,
     });
     expect(result).not.toHaveProperty('baselineIdleRecordId');
+  });
+
+  it.each([
+    ['a prompt by its id', { assignmentId: 'msg_question1' }, { id: 'msg_question1' }],
+    ['a command by its position', { dispatchedAsCommand: true, commandPosition: { after: 'msg_old', pending: [] } }, { after: 'msg_old', pending: [] }],
+  ])('names %s when the parent sent it later, with or without returnResult, and not the one that created the session', async (_, receipt, prompt) => {
+    const { service, dispatchResults, sessionService } = createReturningService();
+    const answer = { sessionId: 'ses_child', directory: '/repo', promptDispatched: true, ...receipt };
+    sessionService.create.mockResolvedValue(answer);
+    sessionService.send.mockResolvedValue({ ...answer, action: 'send' });
+    const caller = { contextSessionId: 'ses_parent' };
+    await service.execute('session.create', { prompt: 'Start', ownWork: true }, '/repo', caller);
+    expect(dispatchResults.register.mock.lastCall[0]).not.toHaveProperty('prompt');
+    expect(dispatchResults.noteParentMessage).not.toHaveBeenCalled();
+
+    await service.execute('session.send', { sessionId: 'ses_child', prompt: 'And this?', returnResult: true }, '/repo', caller);
+    expect(dispatchResults.register.mock.lastCall[0]).toMatchObject({ prompt });
+    dispatchResults.noteParentMessage.mockRejectedValue(new Error('disk full'));
+    const plain = await service.execute('session.send', { sessionId: 'ses_child', prompt: 'And this?' }, '/repo', caller);
+    expect(plain).toMatchObject({ promptDispatched: true });
+    expect(plain).not.toHaveProperty('commandPosition');
+    expect(dispatchResults.noteParentMessage.mock.calls).toEqual([[{ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 1_000, prompt }]]);
   });
 
   it('does not schedule a delivery for a prompt that never landed', async () => {

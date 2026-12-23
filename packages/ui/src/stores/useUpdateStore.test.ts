@@ -226,6 +226,21 @@ describe('useUpdateStore checkForUpdates', () => {
     expect(useUpdateStore.getState().progress).toBeNull()
   })
 
+  test('background progress follows the offered version and stops on failure or verified completion', () => {
+    useUpdateStore.setState({ downloaded: false, transfer: null })
+    const { applyTransfer } = useUpdateStore.getState()
+    const version = '2.0.0'
+    applyTransfer({ version: 'unrelated', status: 'downloading' })
+    expect(useUpdateStore.getState().transfer).toBeNull()
+    applyTransfer({ version, status: 'downloading', progress: { downloaded: 64, total: 100 } })
+    expect(useUpdateStore.getState().transfer?.progress?.downloaded).toBe(64)
+    applyTransfer({ version, status: 'failed' })
+    expect(useUpdateStore.getState().transfer?.status).toBe('failed')
+    applyTransfer({ version, status: 'ready' })
+    applyTransfer({ version, status: 'downloading' })
+    expect(useUpdateStore.getState()).toMatchObject({ downloaded: true, transfer: null })
+  })
+
   test('the same offered version keeps the downloaded payload', async () => {
     await useUpdateStore.getState().checkForUpdates()
 

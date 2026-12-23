@@ -7,7 +7,8 @@ import { useI18n } from '@/lib/i18n';
 import { canResumeWorkflowRun, groupWorkflowAgentsByPhase, isWorkflowRunOpen, type WorkflowAgent, type WorkflowRun } from '@/lib/workflows/model';
 import { openWorkflowRunInPanel } from '@/lib/workflows/panel';
 import { useSessionWorkflowRuns } from '@/lib/workflows/store';
-import { WorkStatusCollapsibleSection, WorkStatusRow, WorkStatusRowAction, WorkStatusValue } from './WorkStatusPrimitives';
+import { shouldFoldRows, useListFold } from './listFold';
+import { WorkStatusCollapsibleSection, WorkStatusFoldRow, WorkStatusRow, WorkStatusRowAction, WorkStatusValue } from './WorkStatusPrimitives';
 import { useReportWorkStatusPresence } from './presenceContext';
 import { useOpenChildSession } from './useOpenChildSession';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
@@ -18,6 +19,7 @@ type Props = {
 };
 
 const SECTION_ID = 'workflows';
+const FINISHED_SHOWN = 1;
 
 const StateGlyph: React.FC<{ icon: React.ComponentProps<typeof Icon>['name']; color?: string }> = ({ icon, color }) => (
   <span className="flex size-[0.8125rem] shrink-0 items-center justify-center">
@@ -61,11 +63,25 @@ export const WorkStatusWorkflowsSection: React.FC<Props> = ({ sessionId, directo
   const panelAvailable = !isVSCodeRuntime();
   const [toggled, setToggled] = React.useState<ReadonlySet<string>>(() => new Set());
 
+  const [foldOpen, toggleFold] = useListFold(sessionId);
+
   useReportWorkStatusPresence('workflows', runs.length > 0);
   if (runs.length === 0) return null;
 
   const newestFirst = runs.slice().reverse();
-  const openRuns = runs.filter(isWorkflowRunOpen).length;
+  const open = newestFirst.filter(isWorkflowRunOpen);
+  const ordered = [...open, ...newestFirst.filter((run) => !isWorkflowRunOpen(run))];
+  const openRuns = open.length;
+  const limit = openRuns + FINISHED_SHOWN;
+  const folds = shouldFoldRows(ordered.length, limit);
+  const shown = folds && !foldOpen ? ordered.slice(0, limit) : ordered;
+  const foldRow = folds ? (
+    <WorkStatusFoldRow
+      open={foldOpen}
+      onToggle={toggleFold}
+      label={t('chat.workStatus.list.earlier', { count: ordered.length - limit })}
+    />
+  ) : null;
 
   if (panelAvailable && sessionId && directory) {
     return (
@@ -77,7 +93,7 @@ export const WorkStatusWorkflowsSection: React.FC<Props> = ({ sessionId, directo
         summary={openRuns > 0 ? `${openRuns}/${runs.length}` : runs.length}
       >
         <ScrollableOverlay outerClassName="max-h-72" disableHorizontal>
-          {newestFirst.map((run) => {
+          {shown.map((run) => {
             const look = workflowRunLook(run.state);
             const busy = pending === run.id;
             const progress = run.state === 'running' ? runProgress(run) : null;
@@ -106,6 +122,7 @@ export const WorkStatusWorkflowsSection: React.FC<Props> = ({ sessionId, directo
             );
           })}
         </ScrollableOverlay>
+        {foldRow}
       </WorkStatusCollapsibleSection>
     );
   }
@@ -145,7 +162,7 @@ export const WorkStatusWorkflowsSection: React.FC<Props> = ({ sessionId, directo
       summary={openRuns > 0 ? `${openRuns}/${runs.length}` : runs.length}
     >
       <ScrollableOverlay outerClassName="max-h-72" disableHorizontal>
-        {newestFirst.map((run) => {
+        {shown.map((run) => {
           const look = workflowRunLook(run.state);
           const expanded = isWorkflowRunOpen(run) !== toggled.has(run.id);
           return (
@@ -179,6 +196,7 @@ export const WorkStatusWorkflowsSection: React.FC<Props> = ({ sessionId, directo
           );
         })}
       </ScrollableOverlay>
+      {foldRow}
     </WorkStatusCollapsibleSection>
   );
 };

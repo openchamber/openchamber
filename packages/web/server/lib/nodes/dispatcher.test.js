@@ -305,6 +305,25 @@ describe('policy', () => {
   });
   const directory = `directory=${encodeURIComponent(key('/a'))}`;
 
+  it('checks file policy before asking another machine for a squad attachment', async () => {
+    const open = artifactId => send(`/api/openchamber/control?${directory}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'lead.poolDetails', input: { sessionId: 'lead', poolId: 'pool_1', key: 'build', artifactId } }),
+    });
+    const id = '33e28702-9fb6-4786-b195-e8de67d8b489';
+    vi.stubEnv('OPENCHAMBER_ENTERPRISE_MODE', '1');
+    vi.stubEnv('OPENCHAMBER_ALLOW_REMOTE_MACHINES', '1');
+    try {
+      expect((await open(id)).status).toBe(403);
+      expect(machine.seen).toHaveLength(0);
+      expect((await open()).status).toBe(200);
+      vi.stubEnv('OPENCHAMBER_ALLOW_REMOTE_MACHINE_FILES', '1');
+      expect((await open(id)).status).toBe(200);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('opens exactly the machine\'s update check and update start, without usage reporting', async () => {
     const check = await send(`/api/openchamber/node/update-check?appType=web&reportUsage=true&installId=abc&${directory}`);
     expect(check.status).toBe(200);
@@ -613,6 +632,28 @@ describe('git batch answers', () => {
       const lines = answer.text.split('\n').filter(Boolean).map((line) => JSON.parse(line));
       expect(lines.map((line) => line.directory)).toEqual(asked);
       expect(lines[0].status.files[0].path).toBe('a.ts');
+    } finally {
+      machine.answer = null;
+    }
+  });
+
+  it('keeps a discovered nested repository on its machine when the Git panel reads its status', async () => {
+    const root = '/Users/me/project';
+    const nested = `${root}/src/code`;
+    machine.answer = (req) => ({
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(req.url.startsWith('/api/fs/git-dirs')
+        ? { path: root, repositories: [{ path: nested, name: 'code' }], complete: true }
+        : { current: 'feature', files: [] }),
+    });
+    try {
+      const query = new URLSearchParams({ directory: key(root), path: key(root) });
+      const listing = (await send(`/api/fs/git-dirs?${query}`)).json();
+      const status = await send(`/api/git/status?directory=${encodeURIComponent(listing.repositories[0].path)}`);
+      expect(status.json().current).toBe('feature');
+      expect(new URL(machine.seen[0].url, 'http://machine').searchParams.get('directory')).toBe(nested);
+      expect(listing).toEqual({ path: key(root), repositories: [{ path: key(nested), name: 'code' }], complete: true });
     } finally {
       machine.answer = null;
     }

@@ -45,15 +45,17 @@ const mix = (color: string, percent: number, base = 'transparent') => `color-mix
 
 function resolveColors(source: Theme) {
   const theme = withPrColors(source);
-  const { surface, interactive, status, primary, chat, markdown, tools, pr, syntax } = theme.colors;
+  const { surface, interactive, status, primary, chat, markdown, pr, syntax } = theme.colors;
   const dark = theme.metadata.variant === 'dark';
   const readable = getReadableThemeColors(theme);
   const chatBackground = chat?.background || surface.background;
   return {
-    dark,
     background: surface.background,
     foreground: surface.foreground,
-    muted: surface.muted,
+    chatBackground,
+    // Approximate the translucent frame without sampling the active window's backdrop.
+    frame: `color-mix(in srgb, ${surface.foreground} ${dark ? 13 : 6}%, ${dark ? surface.muted : chatBackground})`,
+    quietIcon: mix(surface.mutedForeground, 60, surface.background),
     mutedForeground: surface.mutedForeground,
     elevated: surface.elevated,
     elevatedForeground: surface.elevatedForeground || surface.foreground,
@@ -71,15 +73,10 @@ function resolveColors(source: Theme) {
     inlineCodeBackground: mix(markdown?.inlineCodeBackground || chatBackground, 50),
     inlineCodeWash: mix(surface.foreground, 4),
     userBubble: chat?.userMessageBackground ?? surface.elevated,
-    userBubbleEdge: mix(primary.base, 5),
-    toolsIcon: tools?.icon || surface.mutedForeground,
-    toolsTitle: tools?.title || surface.foreground,
-    toolsDescription: tools?.description || mix(surface.mutedForeground, 60),
     chatDivider: chat?.divider ?? interactive.border,
     effort: mix(readable.status.warning, 75),
     prOpen: pr?.open ?? status.success,
     prMerged: pr?.merged ?? status.info,
-    panel: dark ? surface.muted : `color-mix(in srgb, ${surface.muted} 50%, ${surface.background})`,
     edgeRing: dark ? 'rgb(255 255 255 / 0.08)' : 'rgb(0 0 0 / 0.14)',
     box: mix(surface.foreground, dark ? 3 : 4),
   };
@@ -149,116 +146,85 @@ const CONTEXT_USAGE = 0.34;
 
 function DesktopDrawing({ c }: { c: Colors }) {
   const { w: W, h: H } = DESKTOP_SIZE;
-  const sidebarWidth = 64;
-  const rail = 14;
-  const railX = W - rail + 4;
-
-  type Mark = 'running' | 'unread' | 'merged' | 'open' | null;
-  const inWork: Array<[number, Mark]> = [[32, 'running'], [26, 'unread'], [36, null]];
-  const projects: Array<[number, Mark, boolean?]> = [[30, null], [28, 'merged', true], [36, 'open'], [24, null]];
-  let y = 14;
-  const sidebar: React.ReactNode[] = [];
-  const caption = (w: number) => {
-    sidebar.push(<Bar key={`c${y}`} x={8} y={y} w={w} h={4} fill={c.mutedForeground} />);
-    y += 13;
-  };
-  const row = (w: number, mark: Mark, selected = false) => {
-    if (selected) sidebar.push(<Rect key={`s${y}`} x={4} y={y - 5} w={sidebarWidth - 8} h={15} r={4} fill={c.selection} />);
-    const unread = mark === 'unread';
-    sidebar.push(<Bar key={`t${y}`} x={11} y={y} w={w} fill={selected ? c.selectionForeground : unread ? c.foreground : c.titleRest} />);
-    const cx = sidebarWidth - 11;
-    const cy = y + 2.25;
-    if (mark === 'running') sidebar.push(<Ring key={`m${y}`} cx={cx} cy={cy} r={2.8} stroke={c.info} />);
-    if (unread) sidebar.push(<Dot key={`m${y}`} cx={cx} cy={cy} r={3} fill={c.success} />);
-    if (mark === 'merged' || mark === 'open') {
-      sidebar.push(<Rect key={`m${y}`} x={cx - 3} y={cy - 3} w={6} h={6} r={1.6} fill={mark === 'merged' ? c.prMerged : c.prOpen} />);
-    }
-    y += 14;
-  };
-  caption(20);
-  inWork.forEach(([w, mark]) => row(w, mark));
-  y += 5;
-  caption(24);
-  projects.forEach(([w, mark, selected]) => row(w, mark, selected));
-
-  const pw = 52;
-  const px = W - rail - pw - 3;
-  const py = 21;
-  const card: React.ReactNode[] = [];
-  let ry = py + 7;
-  const ph = 80;
-  card.push(<Bar key="h1" x={px + 6} y={ry} w={18} h={4} fill={c.foreground} />);
-  ry += 9;
-  card.push(<Bar key="tr" x={px + 6} y={ry} w={pw - 12} h={2.4} fill={c.chatDivider} />);
-  card.push(<Bar key="fi" x={px + 6} y={ry} w={(pw - 12) * CONTEXT_USAGE} h={2.4} fill={c.success} />);
-  ry += 8;
-  const issueRows: Array<{ color: string; w: number }> = [{ color: c.prOpen, w: 18 }, { color: c.prMerged, w: 14 }];
-  issueRows.forEach(({ color, w }, index) => {
-    card.push(<Ring key={`i${index}`} cx={px + 8.5} cy={ry + 2} r={2.2} stroke={color} width={1.1} />);
-    card.push(<Bar key={`il${index}`} x={px + 13} y={ry} w={w} h={4} fill={color} />);
-    card.push(<Bar key={`ir${index}`} x={px + 16 + w} y={ry} w={pw - 22 - w} h={4} fill={c.mutedForeground} />);
-    ry += 9;
-  });
-  ry += 3;
-  card.push(<Bar key="h2" x={px + 6} y={ry} w={22} h={4} fill={c.foreground} />);
-  ry += 9;
-  [22, 28].forEach((w, index) => {
-    card.push(<Ring key={`s${index}`} cx={px + 8.5} cy={ry + 2} r={2.2} stroke={c.success} width={1.1} />);
-    card.push(<Bar key={`sl${index}`} x={px + 13} y={ry} w={w} h={4} fill={c.mutedForeground} />);
-    ry += 9;
-  });
-
-  const c0 = sidebarWidth + 10;
-  const c1 = px - 9;
-  const cw = c1 - c0;
-
-  const kh = 28;
-  const ky = H - kh - 6;
-  const by = ky + kh - 10;
-
+  const sessions = [[20, c.primary], [16, c.success], [23, c.info], [19, c.mutedForeground]] as const;
   return (
     <>
-      <Rect x={0} y={0} w={W} h={H} fill={c.background} />
-
-      <Rect x={0} y={0} w={sidebarWidth} h={H} fill={c.muted} />
-      <Rect x={sidebarWidth - 0.5} y={0} w={0.5} h={H} fill={c.border} />
-      {sidebar}
-
-      <Bar x={sidebarWidth + 9} y={7} w={48} fill={c.foreground} />
-      <Meter cx={railX - 15} cy={9.25} r={3} track={mix(c.mutedForeground, 30)} arc={c.success} value={CONTEXT_USAGE} />
-      <Rect x={railX - 8} y={7} w={4.5} h={4.5} r={1.2} fill={c.mutedForeground} />
-      <Rect x={railX + 1} y={7} w={4.5} h={4.5} r={1.2} fill={c.mutedForeground} />
-
+      <Rect x={0} y={0} w={W} h={H} fill={c.frame} />
+      <Rect x={45} y={15} w={181} h={132} r={5} fill={c.chatBackground} />
+      {[8, 15, 22].map((x) => <Dot key={x} cx={x} cy={7.5} r={1.8} fill={c.mutedForeground} />)}
+      <Rect x={33} y={5.5} w={4} h={4} r={1} fill={c.mutedForeground} />
+      <Bar x={52} y={5.5} w={48} h={4} fill={c.foreground} />
+      {[105, 108, 111].map((x) => <Dot key={x} cx={x} cy={7.5} r={0.85} fill={c.mutedForeground} />)}
+      <Meter cx={215} cy={7.5} r={3} track={mix(c.mutedForeground, 30)} arc={c.success} value={CONTEXT_USAGE} />
+      {[222, 231].map((x) => <Rect key={x} x={x} y={5.25} w={4.5} h={4.5} r={1.2} fill={c.quietIcon} />)}
       {Array.from({ length: 7 }, (_, index) => (
-        <Rect key={index} x={railX + 1} y={23 + index * 11} w={4.5} h={4.5} r={1.2} fill={index === 0 ? c.foreground : c.mutedForeground} />
+        <Rect key={index} x={231} y={23 + index * 11} w={4.5} h={4.5} r={1.2} fill={index === 0 ? c.mutedForeground : c.quietIcon} />
       ))}
 
-      <Rect x={px} y={py} w={pw} h={ph} r={5} fill={c.panel} />
-      <rect x={px + 0.25} y={py + 0.25} width={pw - 0.5} height={ph - 0.5} rx={4.75} style={{ fill: 'none', stroke: c.edgeRing, strokeWidth: 0.5 }} />
-      {card}
+      {/* Pages and sessions */}
+      <Bar x={6} y={21} w={16} h={3.6} fill={c.mutedForeground} />
+      {[21, 25, 17].map((w, i) => (
+        <g key={w} transform={`translate(6 ${32 + i * 11})`}>
+          <Rect x={0} y={0} w={4} h={4} r={1} fill={c.mutedForeground} />
+          <Bar x={8} y={0} w={w} h={3.6} fill={c.titleRest} />
+        </g>
+      ))}
+      <Bar x={6} y={71} w={14} h={3.6} fill={c.mutedForeground} />
+      <Rect x={3} y={79} w={39} h={12} r={3} fill={c.selection} />
+      {sessions.map(([w, color], i) => (
+        <g key={w} transform={`translate(8 ${85 + i * 13})`}>
+          <Dot cx={0} cy={0} r={2.3} fill={color} />
+          <Bar x={6} y={-1.8} w={w} h={3.6} fill={i === 0 ? c.selectionForeground : c.titleRest} />
+        </g>
+      ))}
+      <Dot cx={8} cy={141} r={2} fill={c.mutedForeground} />
+      <Bar x={26} y={139} w={13} h={3.6} fill={c.mutedForeground} />
 
-      <Rect x={c1 - 54} y={18} w={54} h={14} r={5} fill={c.userBubble} />
-      <rect x={c1 - 53.75} y={18.25} width={53.5} height={13.5} rx={4.75} style={{ fill: 'none', stroke: c.userBubbleEdge, strokeWidth: 0.5 }} />
+      {/* Work status */}
+      <g transform="translate(176 0)">
+        {[[20, 24], [47, 29], [79, 34], [116, 19]].map(([y, h]) => (
+          <Rect key={y} x={0} y={y} w={47} h={h} r={4} fill={c.box} />
+        ))}
+        <Bar x={5} y={25} w={18} h={4} fill={c.foreground} />
+        <Bar x={5} y={35} w={37} h={2.4} fill={c.chatDivider} />
+        <Bar x={5} y={35} w={37 * CONTEXT_USAGE} h={2.4} fill={c.success} />
+        {[c.prOpen, c.prMerged].map((color, i) => (
+          <g key={i} transform={`translate(0 ${53 + i * 10})`}>
+            <Ring cx={7.5} cy={2} r={2.2} stroke={color} width={1.1} />
+            <Bar x={12} y={0} w={16 - i * 4} h={4} fill={color} />
+            <Bar x={31 - i * 4} y={0} w={11 + i * 4} h={4} fill={c.mutedForeground} />
+          </g>
+        ))}
+        <Bar x={5} y={84} w={22} h={4} fill={c.foreground} />
+        {[21, 27].map((w, i) => (
+          <g key={w} transform={`translate(0 ${95 + i * 9})`}>
+            <Ring cx={7.5} cy={2} r={2.2} stroke={c.success} width={1.1} />
+            <Bar x={12} y={0} w={w} h={4} fill={c.mutedForeground} />
+          </g>
+        ))}
+        <Bar x={5} y={123} w={16} h={3.6} fill={c.mutedForeground} />
+        <Bar x={34} y={123} w={8} h={3.6} fill={c.mutedForeground} />
+      </g>
 
-      <Bar x={c0} y={40} w={20} fill={c.text} />
-      <Code x={c0 + 25} y={40} w={16} c={c} />
-      <Bar x={c0 + 47} y={40} w={cw - 47} fill={c.text} />
+      <Rect x={100} y={22} w={66} h={16} r={4} fill={c.userBubble} />
+      <Bar x={107} y={28} w={52} h={4} fill={c.text} />
+      <Bar x={56} y={47} w={33} h={3.6} fill={c.text} />
+      <Code x={94} y={46.5} w={17} c={c} />
+      <Bar x={116} y={47} w={42} h={3.6} fill={c.text} />
+      <ChartCard x={55} y={56} w={112} h={43} c={c} />
+      <Bar x={56} y={106} w={59} h={3.6} fill={c.text} />
+      <Bar x={120} y={106} w={36} h={3.6} fill={c.bold} />
+      <Bar x={56} y={114} w={42} h={2.7} fill={c.mutedForeground} />
 
-      <ChartCard x={c0 - 1} y={50} w={cw + 2} h={44} c={c} />
-
-      <Dot cx={c0 + 2.5} cy={104.25} r={1.7} fill={c.text} />
-      <Code x={c0 + 8} y={102} w={14} c={c} />
-      <Bar x={c0 + 26} y={102} w={cw - 26} fill={c.bold} />
-
-      <Rect x={c0 - 3} y={ky} w={cw + 6} h={kh} r={7} fill={c.elevated} />
-      <rect x={c0 - 2.75} y={ky + 0.25} width={cw + 5.5} height={kh - 0.5} rx={6.75} style={{ fill: 'none', stroke: c.edgeRing, strokeWidth: 0.5 }} />
-      <Bar x={c0 + 4} y={ky + 7} w={cw * 0.6} fill={mix(c.mutedForeground, 60)} />
-      <Ring cx={c0 + 6} cy={by + 2.25} r={2.8} stroke={c.elevatedForeground} />
-      <Bar x={c1 - 58} y={by} w={14} fill={c.elevatedForeground} />
-      <Bar x={c1 - 41} y={by} w={12} fill={c.effort} />
-      <Ring cx={c1 - 22} cy={by + 2.25} r={2.6} stroke={c.success} />
-      <Bar x={c1 - 17} y={by} w={9} fill={c.success} />
-      <path d={`M${c1 - 6} ${by - 1} l6 3.5 l-6 3.5 z`} style={{ fill: mix(c.elevatedForeground, 30) }} />
+      <Rect x={55} y={123} w={112} h={20} r={5} fill={c.elevated} />
+      <rect x={55.25} y={123.25} width={111.5} height={19.5} rx={4.75} style={{ fill: 'none', stroke: c.edgeRing, strokeWidth: 0.5 }} />
+      <Bar x={62} y={128} w={51} h={3} fill={mix(c.mutedForeground, 60)} />
+      <Dot cx={63} cy={137} r={2} fill={c.elevatedForeground} />
+      <Bar x={110} y={135.5} w={18} h={3} fill={c.elevatedForeground} />
+      <Bar x={131} y={135.5} w={9} h={3} fill={c.effort} />
+      <Dot cx={146} cy={137} r={2} fill={c.success} />
+      <Dot cx={158} cy={136.5} r={4.4} fill={c.selection} />
+      <path d="M158 139v-5m-2 2 2-2 2 2" style={{ fill: 'none', stroke: c.elevatedForeground }} />
     </>
   );
 }

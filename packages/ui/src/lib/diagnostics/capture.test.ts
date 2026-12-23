@@ -32,6 +32,40 @@ describe('local diagnostic runtime', () => {
     }
   });
 
+  test('VS Code reports a failed policy pin without exporting the extension host path', async () => {
+    const originalWindow = globalThis.window;
+    const originalFetch = globalThis.fetch;
+    const originalResolver = getRuntimeUrlResolver();
+    try {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: { __VSCODE_CONFIG__: {}, location: new URL('http://localhost/') },
+      });
+      setRuntimeUrlResolver(createRuntimeUrlResolver({ apiBaseUrl: 'http://localhost' }));
+      const requested: string[] = [];
+      globalThis.fetch = async (input) => {
+        const { pathname } = new URL(input instanceof Request ? input.url : input.toString());
+        requested.push(pathname);
+        if (pathname === '/health') return Response.json({
+          openCodeRunning: false, isOpenCodeReady: false,
+          lastOpenCodeError: 'Failed to start OpenCode: The OpenCode CLI pinned by your administrator (opencodeBinary in the OpenChamber policy file) is missing or not executable: /private/user/opencode.',
+        });
+        return new Response(null, { status: 503 });
+      };
+      const log = await buildDiagnosticLog();
+      expect(log).toContain('Active runtime: VS Code extension host');
+      expect(log).toContain('Last OpenCode start error: policy-pinned CLI missing or not executable');
+      expect(log).toContain('OpenCode running=false, ready=false');
+      expect(log).not.toContain('/private/user');
+      expect(log).not.toContain('remote runtime');
+      expect(requested.some((path) => path.startsWith('/api/diagnostics/'))).toBe(false);
+    } finally {
+      globalThis.fetch = originalFetch;
+      setRuntimeUrlResolver(originalResolver);
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: originalWindow });
+    }
+  });
+
   test('exports the remote server health and probes without local events, paths or hosts', async () => {
     const originalWindow = globalThis.window;
     const originalResolver = getRuntimeUrlResolver();
@@ -413,6 +447,52 @@ describe('local diagnostic runtime', () => {
       expect(invalid).toContain('[server] health response invalid');
       expect(invalid).toContain('[OpenCode API] info probe method=GET route=/api/info function=probeOpenCode http=200 content=html timeMs=');
       expect(invalid).not.toContain('secret-999');
+    } finally {
+      clearDiagnosticEvents();
+      globalThis.fetch = originalFetch;
+      setRuntimeUrlResolver(originalResolver);
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: originalWindow });
+    }
+  });
+
+  test('reports HTTP 403 from local diagnostics routes as non-loopback instead of unavailable', async () => {
+    const originalWindow = globalThis.window;
+    const originalResolver = getRuntimeUrlResolver();
+    const originalFetch = globalThis.fetch;
+    try {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: {
+          location: { origin: 'http://127.0.0.1:3000', href: 'http://127.0.0.1:3000/' },
+          __OPENCHAMBER_LOCAL_ORIGIN__: 'http://127.0.0.1:3000',
+        },
+      });
+      setRuntimeUrlResolver(createRuntimeUrlResolver({ apiBaseUrl: 'http://127.0.0.1:3000' }));
+      globalThis.fetch = async (input) => {
+        const url = new URL(input instanceof Request ? input.url : input.toString());
+        if (url.pathname === '/health') return Response.json({ openCodeRunning: true, isOpenCodeReady: true });
+        if (url.pathname === '/api/diagnostics/opencode-load' || url.pathname === '/api/diagnostics/local-files') {
+          return Response.json({ error: 'Local diagnostics require a loopback connection' }, { status: 403 });
+        }
+        return Response.json({});
+      };
+      clearDiagnosticEvents();
+      const forbidden = await buildDiagnosticLog();
+      expect(forbidden).toContain('OpenCode load: not read for a non-loopback connection');
+      expect(forbidden).toContain('- Local file/SSH diagnostics: not read for a non-loopback connection');
+      expect(forbidden).not.toContain('request failed or response invalid');
+      expect(forbidden).not.toContain('route or IPC failed');
+
+      globalThis.fetch = async (input) => {
+        const url = new URL(input instanceof Request ? input.url : input.toString());
+        if (url.pathname === '/api/diagnostics/opencode-load' || url.pathname === '/api/diagnostics/local-files') {
+          return new Response('unavailable', { status: 503 });
+        }
+        return Response.json({});
+      };
+      const failed = await buildDiagnosticLog();
+      expect(failed).toContain('OpenCode load: unavailable (request failed or response invalid)');
+      expect(failed).toContain('- Local file/SSH diagnostics: unavailable (route or IPC failed)');
     } finally {
       clearDiagnosticEvents();
       globalThis.fetch = originalFetch;

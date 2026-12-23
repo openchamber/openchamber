@@ -1,4 +1,5 @@
-import type { DispatchEntry, DispatchOutcome, FollowedTurn } from './runtime.js';
+import type { DispatchEntry, DispatchOutcome } from './runtime.js';
+import type { FollowedTurn } from './turns.js';
 
 const ANSWER_CHAR_LIMIT = 50_000;
 export const WAIT_LIMIT_MS = 30 * 60_000;

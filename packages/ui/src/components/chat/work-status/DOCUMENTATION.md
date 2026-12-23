@@ -167,11 +167,62 @@ Every readout is a **labelled row**: icon, name, trailing value. A number
 without a name is unreadable at a glance, which is what an unlabelled stream of
 values degenerates into.
 
-Rows are grouped into **named sections**, one component each, composed in
-order by `WorkStatusPanel`. They are parted by space alone, no rule. The gap
-is a `:not(:first-child)` CSS rule rather than a prop, because every section renders
+Rows are grouped into **sections**, one component each, composed in order by
+`WorkStatusPanel`. On desktop each section is a card (`WorkStatusCard`): a
+flat `oc-tile` one tone step above the chat background, its caption a muted word inside
+the card's top line with no icon, cards parted by 8px. The gap is a
+`:not(:first-child)` CSS rule rather than a prop, because every section renders
 conditionally; passing "am I first?" down would mean each one tracking what the
-sections above it decided to render.
+sections above it decided to render. The phone keeps its captions above toned
+cards (`WorkStatusTouchContext`).
+
+Session and Project carry no caption on desktop: their rows name themselves
+(the project, the branch, Context). When they stand next to each other in the
+saved order, `WorkStatusSectionList` hands `mergedAt` to
+`WorkStatusPrimaryGroup`, which draws them as one card at the first of the two
+places, Project rows first and Context last.
+
+A card eases into its new height when the user folds or unfolds something in
+it, the same height motion an open dropdown uses
+(`useSettledHeightMorphRef`), and rows it reveals fade in on the same
+spring (`oc-status-reveal`). Content that arrives on its own, such as figures
+loading after the panel opens or a subagent finishing, lands in place: a panel
+that springs on open reads as unsettled.
+
+Switching sessions changes a card once. While the new session's own sources
+are still on their way (pinned knowledge, the image count), Context sources
+keeps the height and presence it had, rows that arrive early clipped to it
+(`useHeldHeightRef`, at most
+`HOLD_LIMIT_MS`) and takes its new size when they answer. Without the hold
+the section shrank and grew back in steps as each answer landed, and every
+card below it jumped with it. The hold keeps a height, never the previous
+session's rows. The Session card appears only for a context reading, a cost
+or a goal the session really has, so an empty session shows no blank tile.
+
+The docked column has no fill and no edge of its own; the cards carry the
+tone, and a second tone and a rule behind them made the column read as a box
+of boxes. A theme look
+that colours the `work-status` part still paints it.
+
+### Why lists fold and live rows never do
+
+A session with dozens of subagents or workflow runs turned the column into one
+long list where the work happening now was buried under history. Each list now
+keeps what needs the user or is happening in view and folds the rest behind one
+row (`WorkStatusRowFold`, `WorkStatusFoldRow`), reset when the panel shows
+another session (`useListFold`):
+
+- Subagents and Workflows show every running, blocked or waiting entry, then
+  the newest finished ones (two subagents, one run), then "N earlier".
+- Tasks shows five, active and pending first; Pinned and Context sources show
+  three; Usage shows three providers.
+- MCP shows servers that are on or need the user (sign-in, failure, busy) and
+  folds the ones switched off. A server the user switched in this view stays in
+  it, so switching it off does not fold it away under the pointer.
+- A fold that would hide a single row shows that row instead.
+
+Scrolling a capped list was the alternative and kept the history in view, at
+the cost of a scroller inside a scroller.
 
 Sections render nothing when they have no rows, so the panel collapses upward
 instead of reserving empty space. Turn stats keeps its header for a
@@ -181,8 +232,8 @@ selected session even without metrics, so a saved collapsed state can reopen.
 
 It is **not** a context-panel surface. It is not registered in
 `lib/surfaces/registry.ts`, has no rail icon, no tab, no persisted width and no
-resizer. The inline column fills the chat frame from top to bottom, with a
-quiet divider and a slight tint. Sections flow from the top in the configured
+resizer. The inline column fills the chat frame from top to bottom on the chat
+background, with no divider or tint: its cards set it apart. Sections flow from the top in the configured
 order, even when there are only a few. Over the transcript it takes the dropdown's
 full edge, lit top and tight shadows included (`data-edge-floating`).
 When it overlays the transcript, it uses the shared `oc-glass-panel` surface;
@@ -205,6 +256,12 @@ Opening the panel slides it in from the window's edge
 while the card moves with the chat's edge; closing reverses that. The
 answer is known while the panel is closed too, so the commit that opens it
 already animates to the final width.
+
+Opening or closing the column starts the shared layout animation
+(`beginLayoutAnimation`), so the transcript's width pin moves the text to its
+final width in the first frame while the column slides, as it does for the
+context panel. Without it the column's own width transition left the pin
+idle and the transcript re-wrapped on every frame of the slide.
 
 The card has the lowest priority in the row: it claims no room from the left
 zone and never makes the session sidebar fold. A panel dragged wider stops
@@ -380,7 +437,7 @@ its own read when requested.
 | Subagent report | the newest subagent report (`<background-result kind="subagent">`) in the parent: a report message for a background run, the call's own result for a foreground one (`useSubagentReports`) | recomputed when the parent's message list changes (per message, never per streamed part), with each message's and each part array's reports cached; nothing is read while the session has no subagents |
 | Subagent blockers | directory `permission` / `question` maps | one subscription covers every child |
 | Workflows | `useSessionWorkflowRuns` (`lib/workflows/store.ts`): the session's runs read once from the server, then kept current by `openchamber:workflow-run` events | only while workflows are shown: not in VS Code, and only with the workflow tool on (`selectWorkflowsShown`) |
-| Usage | `components/usage/usageGroups.ts` over `useQuotaStore`, the scope of the session's machine (`nodeIdOfLocation` of the section list's directory), switching with the session; a machine that stopped answering keeps its last figures with *Last known* as the summary | grouping shared with the mobile popover; presentation is not: a provider line in the text colour with its logo muted (`ProviderLogo tint`), groups set apart by 8px, limit rows under the name at the label x with a short reset time (`formatQuotaResetShort`) and compacted counts (`compactQuotaValueLabel`), full figures in the row tooltip; the collapsed headline compacts the same way and truncates its label before its value; values muted unless a limit is in its warning or critical band (`usageValueTone`) |
+| Usage | `components/usage/usageGroups.ts` over `useQuotaStore`, the scope of the session's machine (`nodeIdOfLocation` of the section list's directory), switching with the session; a machine that stopped answering keeps its last figures with *Last known* as the summary | grouping shared with the mobile popover; presentation is not: a provider line in the text colour with its logo muted (`ProviderLogo tint`), each provider folded by default to one line on the limit closest to running out (`pickProviderGlanceRow`), folded providers stacked like plain rows and an opened one followed by 8px, below only, so the row just clicked stays under the pointer; providers drag into the order people want (`SortableProviders`), saved as the order of `usageDropdownProviders`, so it survives reloads and every surface that lists usage follows it, opened to its limit rows under the name at the label x with a short reset time (`formatQuotaResetShort`) and compacted counts (`compactQuotaValueLabel`), full figures in the row tooltip; the collapsed headline compacts the same way and truncates its label before its value; values muted unless a limit is in its warning or critical band (`usageValueTone`) |
 | Linked plans | `useProjectContextStore` plans of the session's project whose `session.sessionId` is this session | refreshed through `observeProjectContext` |
 | Linked threads | `lib/linkedIssues.ts` over session metadata; state from tracked items | written by the flows that attach an issue or PR, and removable from the row; a linked PR that is also the checked-out branch's PR shows the branch summary, as its sidebar row does |
 | Turn stats | `telemetry.ts` over `useSessionMessageRecords` | computed while authoritatively idle, including when collapsed; active mounts read warm records once for the previous turn; either rate above 5,000 tok/s is reported as unknown (see the two-rate description below) |
@@ -625,9 +682,14 @@ There is no cost-only fallback row. A row labelled "Context" showing nothing but
 a price is not a context reading; cost rides along with the percentage or waits
 for it.
 
-### Why the cache row shows the last reply and not session totals
+### Why the cache reading shows the last reply and not session totals
 
-The row under the context meter answers "what is the provider caching now":
+On desktop the Context row carries its meter between the label and the
+reading, and the cache hit leads the muted line under it as "Cache 99.9%"
+(the full name and what it means in its tooltip), with the session and
+subagent cost split at the line's end when there is one. Hidden in a tooltip it
+went unread, and it is a figure people watch. It is a row of its own on the
+phone and when there is no context reading to attach it to. The cache reading answers "what is the provider caching now":
 the cache hit of the reply the context reading comes from, on every surface.
 Its output was dropped as uninteresting for one reply. Whole-session totals
 were tried here and dropped too: they span every
@@ -737,34 +799,6 @@ exists in no list: the panel and the sections dialog both drop it (`useUnavailab
 so the dialog never offers a section that stays empty. Its id stays in the
 saved order, so it comes back where the user put it.
 
-## Open decisions
-
-The section lists what the session on screen still asks of the user: reply blocks with no answer sent, and later pages (`answerLater`) that are still open, whether the agent called the render tool directly or from a script (`openDecisions/pages.ts`). Each row names its title or first question and jumps to its message (`requestMessageFocus`; on the phone the row also closes the drawer). Rows are oldest first by server sequence, a message's parts in part order. A page whose message is not found yet is in a trailing group, "locating" while the scan is incomplete and "not found in this session" after a complete, anchor-checked scan. A page whose call lies in a staged revert keeps its row without a jump ("hidden by a revert"); undo restores the jump, and a commit turns it into "not found". The list never closes or withdraws a page.
-
-It shows in the desktop card, the phone's Work status tab and the VS Code card, not in pinned columns or Mini Chat, and a user can hide it like any section. It reads only while the card is visible; nothing survives closing it or switching session or runtime (`hooks/useOpenDecisions.ts`).
-
-The scan (`openDecisions/scan.ts`) reads `getSessionMessages` newest first: the first request asks for 200 messages, and the cursor requests carry no limit, so the server's own page size applies (50 on OpenCode 2.3, read 2026-12-17), in passes of five requests, about 400 messages with that handler; "Older messages not checked yet" with **Check older** continues the same scan. It follows `findMessagePageItem`'s paging rules: a repeated or empty cursor with items is an error, and an empty last page counts as the start only once the previous page's last message is read back. Closing the section or changing its session cancels the requests in flight. Each read lists the session's server inbox first and history second, so an answer that moves from the inbox to history between the two reads is never missed. At most one head read (inbox, then history) is in flight at any time, across restarts too: a restart waits for a head read still in flight before its own first read; every completed head read is published, being a valid server snapshot of its moment, and a change that arrived meanwhile starts one more read after a short coalescing delay, so progress never depends on a quiet session and older-history passes are not blocked by head reads. Restarts coalesce into one new scan with no read from a superseded one. A failed head re-read is kept apart from the older scan's status and clears when a later re-read succeeds; Retry after a head-only failure reads the head again, it does not restart the history pass or mark the retained rows as rechecking, while Retry after a failed history page continues that pass from its cursor. When the position itself is lost (a repeated cursor, one the server refuses, or a last message the server answers 404 for), reading on can only fail again, so Retry starts over from the newest page. A failed inbox read or re-read shows the failure with Retry even when no row exists. The scan keeps every message it reads and derives the staged-revert boundary from the merged sequence (`model.ts`): messages at or after `revert.messageID` count for no block and no answer, and a boundary not found while the scan is incomplete hides everything read so far, while a complete scan without it hides nothing. A change of that id (stage, undo, commit) drops every retained row and all scan state and starts again from "Reading messages…": rows read under an older boundary are never kept or unhidden, because a commit deletes the messages with the marker. A gap restarts too but keeps the known rows, marked as rechecking, until the new pass ends. `openDecisions/model.ts` derives the rows from the scan, the open pages and the extension catalog.
-
-States show even with zero rows: reading, checking again, a failed read with Retry, older messages not checked, replies still checking (the catalog or a last text part that a fresh page cannot prove ended) or unknown (the catalog or the inbox read failed), open pages loading, or failed with their own Retry (it re-reads the host's snapshot, or the viewed machine session's: `retryLaterPages`, `retryMachineLaterPages`; when both reads fail, each Retry's accessible name adds its own failure text, "Retry: …", so the two buttons differ), and "pages are not available here" in VS Code and isolated spaces (reply blocks still list). "No open decisions" appears only when the scan reached the start, the inbox read succeeded, no block is checking or unknown, and the applicable page source is loaded.
-
-Live changes come from the directory store (`openDecisions/live.ts`): every structural change of the session (a message created, completed or delivered; a part appended or ended; a page call that settles), never a text delta or a first-token patch. The changed records are merged into the scan by message id and placed by the store's order, with no request for history. The inbox is read again when messages came, went or were delivered, one read in flight and one queued. Changes that arrive during a first or head read wait and go on top of its answer. A message older than everything read is left to the history pass, and one held without its content keeps what the scan read. The newest page is read again only when the store cannot answer: a delivered message left it, a new message has no neighbour the scan knows, an answer left the inbox without showing up in the history, or on Retry. A newest page that overlaps nothing already read restarts the scan. Gaps restart it: the host's message-stream gap (`subscribeStreamGap`, also in VS Code), the control stream's `event-stream-ready` (not the one replayed when the section subscribes; so right after the app loads, the first live one re-reads once, which also covers a change made before the message stream connected), and an upstream gap or reconnect of the session's machine or space (`subscribeUpstreamGap`). Between a silent disconnect and the next ready event no signal exists, so the last result stands, as the chat's own page cards do.
-
-The hook keys the scan by runtime, directory and session and by the open lifetime: closing releases the scan's data, and until a new scan exists a switch or a reopen shows the empty reading state and mints no jump from earlier rows. The parser verdicts live and die with the active scan (the cache hangs off the scan object, `verdictCacheOf`). A catalog whose last refresh failed (a machine's `readable` flag, the local store's `failure`) makes a block that depends on it "unknown", though the chat keeps drawing with the last known blocks. Each jump is named by its row's title.
-
-Open pages come from the later-page store (`../../../sync/DOCUMENTATION.md`, *Later pages*); a page's title is `renderedPage`'s, else for a ui page the title of the Card that holds its first Button or field (the rule of a reply block's row), else its first question, else "Page".
-
-### Why the list is a Work Status section and not a header button
-
-A section is reached through the Work Status toggle that already exists on the desktop, the phone and VS Code, needs no new header control in three places, and lets a user hide it. A header button with a count was the alternative and stays one if the maintainer prefers it; the scan and rows do not depend on the surface.
-
-### Why a gap keeps the known rows
-
-A gap is usually followed by the same list. Clearing the rows meanwhile makes every open decision flash away, and showing "none" would be a wrong answer; the old rows stay, marked as rechecking, and the new pass replaces them when it ends. A failed pass keeps them too, with the error and Retry; Retry continues the failed history pass from its cursor or re-reads the head, and starts over only when the cursor leads nowhere. A revert change (stage, undo, commit) is the exception: rows read under the older boundary can be wrong, since a commit deletes the messages with the marker, so it drops every row and restarts from "Reading messages…".
-
-### Why a pass is five pages
-
-It is a guess. A pass must stay cheap enough to run on opening a long session and long enough to cross most sessions in one go; live check 7 measures bytes, time and parse cost per page (web and VS Code, with and without part shells) and sets the number. Until then the five-request pass is the value in `scan.ts`; no request is made larger to widen it.
-
 ## Section order
 
 The default order is by durability:
@@ -776,13 +810,13 @@ The default order is by durability:
    spent quota stops the work outright, and Context sources because it holds the
    linked issue and PR, which tell what the session is about;
 2. **Subagents**, **Tasks** and **Workflows** — what is happening right now;
-3. **MCP**, **Open decisions** and **Pinned messages** — supporting material.
+3. **MCP** and **Pinned messages** provide supporting material.
 
 The sections dialog has drag handles for changing this order, including hidden
 sections. A drop updates the panel immediately. `workStatusSectionOrder` is a
 profile preference persisted through the settings registry and the local UI
 store. Missing or empty order uses the default; duplicate and obsolete ids are
-discarded, and newly introduced sections append in default order, except those listed in `PLACED_AFTER` (`sections.ts`), which go right after their default neighbour: Tasks lands after Subagents and Open decisions after MCP in every saved list, where the default puts them. Visibility
+discarded, and new sections append in default order. Tasks goes immediately after Subagents in saved lists that lack it. Visibility
 changes never alter positions.
 
 Clients saved the default as their order without the user choosing it, so a
@@ -805,12 +839,13 @@ a body portal, so an unmarked press on one reads as an outside click and closes
 the card before the item's action runs. A menu added to the panel later has to
 carry the marker too.
 
-The first rendered section heading reserves space on its right for the panel's
-settings button. The scroller selects the first actual section DOM node, so
-hidden and empty sections do not claim that space. Both heading variants expose
-`data-work-status-heading`; only the heading is inset, leaving body rows at full
-width. Heading summaries truncate within a bounded share of the available width
-so project names and usage summaries cannot push actions under settings.
+The first line of the first rendered card reserves space on its right for the
+panel's settings button: its heading, or its first row when the card has no
+caption (Session and Project). The scroller selects the first actual section
+DOM node, so hidden and empty sections do not claim that space, and only that
+line is inset, leaving the rows under it at full width. Heading summaries
+truncate within a bounded share of the available width so project names and
+usage summaries cannot push actions under settings.
 
 ## Extension sections
 
@@ -1437,4 +1472,4 @@ animation frame.
 
 ## Session images
 
-Context sources reads one distinct image count while the gallery is collapsed. If other sources already establish the section's presence, opening Context sources starts that read. Only the expanded grid pages through the image index. OpenCode 2.6 applies `distinct` before reversing the order, so the grid deduplicates the descending results by key to keep the newest message link. Visible cells use the background network lane for previews. The viewer snapshots the gallery at open. A missing or disabled index never triggers a transcript scan.
+Context sources reads one distinct image count while the gallery is collapsed. The last answer per session is kept for the app's lifetime (the 50 latest sessions), so coming back to a session shows its count at once while a fresh read runs. If other sources already establish the section's presence, opening Context sources starts that read. Only the expanded grid pages through the image index. OpenCode 2.6 applies `distinct` before reversing the order, so the grid deduplicates the descending results by key to keep the newest message link. Visible cells use the background network lane for previews. The viewer snapshots the gallery at open. A missing or disabled index never triggers a transcript scan.

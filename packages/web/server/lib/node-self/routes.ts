@@ -9,6 +9,7 @@ import { getBearerTokenFromRequest } from '../ui-auth/ui-auth.js';
 import { turnFieldsSchema } from '../workflows/machine-agents.js';
 import type { DispatchOutboxStore, OutboxEntry } from './outbox.js';
 import type { NodeStatus } from './status.js';
+import { machineIcon, type MachineIcon } from './machine-icon.js';
 import type { NodeProject } from './projects.js';
 import type { NodeSidebar } from './sidebar.js';
 
@@ -68,7 +69,8 @@ const refusedResult = (entry: OutboxEntry): OutboxEntry[] => {
   return [{ ...entry, text: '', metadata: { ...entry.metadata, state: 'error', outcome } }];
 };
 
-export function registerNodeSelfRoutes(app: Application, { readStatus, readProjects, readSidebar, isActiveClientToken, hubOf, agentsOff, outbox, writeSlotSetting }: {
+export function registerNodeSelfRoutes(app: Application, { readStatus, readProjects, readSidebar, isActiveClientToken, hubOf, agentsOff, outbox, writeSlotSetting, writeIcon }: {
+  writeIcon: (icon: MachineIcon) => Promise<void>;
   readStatus: () => Promise<NodeStatus>;
   readProjects: () => Promise<NodeProject[]>;
   readSidebar: () => Promise<NodeSidebar>;
@@ -136,6 +138,16 @@ export function registerNodeSelfRoutes(app: Application, { readStatus, readProje
       return;
     }
     res.json({ acknowledged: await outbox.ack(hub, parsed.data.ids) });
+  }));
+
+  app.put(`${NODE_SELF_ROUTE}/icon`, express.json({ limit: '4kb' }), (req, res) => asHub(req, res, async () => {
+    const parsed = z.object({ icon: machineIcon }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Unknown machine icon', code: 'invalid_request' });
+      return;
+    }
+    await writeIcon(parsed.data.icon);
+    res.json({ icon: parsed.data.icon });
   }));
 
   app.put(`${NODE_SELF_ROUTE}/slots`, express.json({ limit: '4kb' }), (req, res) => asHub(req, res, async () => {

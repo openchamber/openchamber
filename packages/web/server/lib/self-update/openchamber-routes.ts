@@ -170,7 +170,13 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
   };
 
   app.get('/api/openchamber/enterprise-policy', (_req, res) => {
-    res.json({ ...publicEnterprisePolicy(), doNotTrack: isDoNotTrackSet() });
+    const skip = process.env.OPENCHAMBER_SKIP_ONBOARDING;
+    const development = process.env.OPENCHAMBER_ALLOW_DEV_ORIGINS === '1' || process.env.OPENCHAMBER_ELECTRON_DEV === '1';
+    res.json({
+      ...publicEnterprisePolicy(),
+      doNotTrack: isDoNotTrackSet(),
+      skipOnboarding: skip === '1' || (development && skip !== '0'),
+    });
   });
 
   app.get('/api/openchamber/update-check', async (req, res) => {

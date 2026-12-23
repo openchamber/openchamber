@@ -9,6 +9,7 @@ import { HostRequestError, resolveHostRequestErrorCode } from '@openchamber/sdk'
 import { setComposerFocusForwarder } from '@/components/chat/composer/editor/dom';
 import { isElectronShell } from '@/lib/desktop';
 import { setOwnerComposerForwarder } from './ownerComposer';
+import { contextWindowRuntimeKey } from './runtime';
 import { contextWindowOwnerId } from './role';
 import { setSharedFieldsListener } from './storage';
 import { contextWindowMessageSchema, openContextWindowChannel, type ContextWindowFollowState, type ContextWindowMessage } from './protocol';
@@ -127,7 +128,7 @@ export const startContextWindowPanel = (): (() => void) => {
   useInputStore.setState({ addAttachedFile: attachments.addAttachedFile });
   setOwnerComposerForwarder((write) => post(write.kind === 'text'
     ? { kind: 'pending-text', ownerId, text: write.text }
-    : { kind: 'pending-references', ownerId, references: write.references, target: write.target }));
+    : { ...write, ownerId, runtimeKey: contextWindowRuntimeKey() }));
 
   let cancelClose: (() => void) | null = null;
   const ownerBack = () => {

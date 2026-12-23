@@ -15,6 +15,7 @@ ROOT = Path("/tmp/triage")
 REPO = "openchamber/openchamber"
 SHA = re.compile(r"[0-9a-f]{40}")
 OWNER = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
+NAME = re.compile(r"(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}")
 
 
 def require(condition, message):
@@ -40,7 +41,7 @@ def github(number):
         pullRequest(number: $number) {
           number state isDraft maintainerCanModify headRefName headRefOid
           baseRef { name repository { nameWithOwner } }
-          headRepository { nameWithOwner isArchived viewerPermission owner { __typename } }
+          headRepository { id nameWithOwner isArchived viewerPermission owner { __typename } }
         }
       }
     }"""
@@ -105,14 +106,36 @@ def check_local(git, number, receipt, lease):
             == git("log", "-1", "--format=%an <%ae>", author_ref), "Author differs from receipt or author ref")
 
 
-def checked_pr(number, owner, branch, repository):
+def resolves_to(recorded, repository_id):
+    """Whether GitHub resolves a recorded name, following renames, to this exact repository."""
+    owner, name = recorded.split("/")
+    query = """query($owner: String!, $name: String!) {
+      repository(owner: $owner, name: $name, followRenames: true) { id }
+    }"""
+    result = json.loads(run("gh", "api", "graphql", "-f", f"query={query}", "-f", f"owner={owner}", "-f", f"name={name}"))
+    found = ((result.get("data") or {}).get("repository") or {}).get("id")
+    return not result.get("errors") and bool(found) and found == repository_id
+
+
+def same_head_repository(recorded, named, remote):
+    live = remote.get("nameWithOwner") or ""
+    if live.casefold() == recorded.casefold():
+        return True
+    # cur.txt with a bare owner never proved the repository name: older preparations assumed
+    # "openchamber" and fetched through GitHub's rename redirect. Accept the live name only
+    # for the same owner and the very repository the assumed name leads to.
+    return (not named and live.split("/")[0].casefold() == recorded.split("/")[0].casefold()
+            and resolves_to(recorded, remote.get("id")))
+
+
+def checked_pr(number, recorded, named, branch, repository):
     pr = repository.get("pullRequest") or {}
     remote = pr.get("headRepository") or {}
     base = pr.get("baseRef") or {}
     require(pr.get("number") == number and pr.get("state") == "OPEN", "PR is no longer open")
     require(pr.get("isDraft") is False, "PR is a draft or draft state is unknown")
     require(pr.get("headRefName") == branch
-            and remote.get("nameWithOwner", "").casefold() == f"{owner}/openchamber".casefold(),
+            and same_head_repository(recorded, named, remote),
             "Current GitHub head branch or repository differs from cur.txt")
     require(base.get("name") == "main" and (base.get("repository") or {}).get("nameWithOwner") == REPO,
             "PR no longer targets openchamber/openchamber main")
@@ -157,7 +180,7 @@ def reissue(number, commit, tree, base, previous, worktree, metadata):
     state = ROOT / f"st-{number}"
     worktree = worktree.resolve()
     git = worktree_git(worktree)
-    owner, branch, may_modify, lease, ref = prepared_source(state, git)
+    recorded, named, branch, may_modify, lease, ref = prepared_source(state, git)
     require(previous != commit and (state / "pushed.txt").read_text().strip() == previous,
             "Explicit previous lease does not match the last confirmed push")
     author = git("log", "-1", "--format=%an <%ae>", lease)
@@ -169,12 +192,12 @@ def reissue(number, commit, tree, base, previous, worktree, metadata):
         **{key: metadata.get(key) for key in ("reviewed", "authorComment", "closes", "notes", "declined")},
         "status": "PENDING_CI", "number": number, "commit": commit, "tree": tree, "base": base,
         "subject": git("log", "-1", "--format=%s", commit), "author": author,
-        "source": {"repository": f"{owner}/openchamber", "ref": ref, "lease": lease},
+        "source": {"repository": recorded, "ref": ref, "lease": lease},
         "previousLease": previous, "worktree": str(worktree),
     }, number, commit)
     check_local(git, number, receipt, lease)
-    check_live(git, receipt, number, owner, branch, may_modify, previous)
-    url = f"https://github.com/{owner}/openchamber.git"
+    live = check_live(git, receipt, number, recorded, named, branch, may_modify, previous)
+    url = f"https://github.com/{live}.git"
     check_push_url(git, url)
     check_remote_ref(git, url, ref, previous)
     destination = state / f"pending-ci-{commit}.json"
@@ -200,27 +223,35 @@ def worktree_git(worktree):
 
 
 def prepared_source(state, git):
-    owner, branch, may_modify, lease = (state / "cur.txt").read_text().split()
-    require(OWNER.fullmatch(owner) and SHA.fullmatch(lease), "Invalid repository owner or lease in cur.txt")
+    source, branch, may_modify, lease = (state / "cur.txt").read_text().split()
+    owner, named, name = source.partition("/")
+    require(OWNER.fullmatch(owner) and (not named or NAME.fullmatch(name)) and SHA.fullmatch(lease),
+            "Invalid head repository or lease in cur.txt")
     require(branch.casefold() != "main", "Refusing any branch named main")
     ref = f"refs/heads/{branch}"
     git("check-ref-format", ref)
-    return owner, branch, may_modify, lease, ref
+    return source if named else f"{owner}/openchamber", bool(named), branch, may_modify, lease, ref
 
 
-def check_live(git, receipt, number, owner, branch, may_modify, expected, *, confirm_only=False):
+def check_live(git, receipt, number, recorded, named, branch, may_modify, expected, *, confirm_only=False):
     repository = github(number)
-    pr, remote = checked_pr(number, owner, branch, repository)
+    pr, remote = checked_pr(number, recorded, named, branch, repository)
     check_main(git, receipt, repository)
     require(pr.get("headRefOid") == expected, "GitHub PR HEAD changed from the expected SHA")
+    live = remote["nameWithOwner"]
     if confirm_only:
-        return
+        return live
+    require(remote.get("isArchived") is False, "The head repository is read-only")
+    can_write = remote.get("viewerPermission") in ("WRITE", "MAINTAIN", "ADMIN")
+    if live == REPO:
+        # maintainerCanModify describes forks only; GitHub always reports false here.
+        require(can_write, "No write permission on openchamber/openchamber")
+        return live
     require(may_modify == "true" and pr.get("maintainerCanModify") is True,
             "Maintainer edits are not allowed")
-    require(remote.get("isArchived") is False, "The head repository is read-only")
-    require(remote.get("viewerPermission") in ("WRITE", "MAINTAIN", "ADMIN")
-            or (remote.get("owner") or {}).get("__typename") == "User",
+    require(can_write or (remote.get("owner") or {}).get("__typename") == "User",
             "No direct push permission on the head repository")
+    return live
 
 
 def check_remote_ref(git, url, ref, expected):
@@ -232,30 +263,29 @@ def process(number, commit, push, *, confirm_only=False):
     state = ROOT / f"st-{number}"
     receipt = read_receipt(state / f"pending-ci-{commit}.json", number, commit)
     git = worktree_git(Path(receipt.get("worktree", ROOT / f"wt-{number}")))
-    owner, branch, may_modify, lease, ref = prepared_source(state, git)
-    require(receipt["source"] == {"repository": f"{owner}/openchamber", "ref": ref, "lease": lease},
+    recorded, named, branch, may_modify, lease, ref = prepared_source(state, git)
+    require(receipt["source"] == {"repository": recorded, "ref": ref, "lease": lease},
             "Receipt source differs from the prepared fork, branch or lease")
     check_local(git, number, receipt, lease)
 
-    url = f"https://github.com/{owner}/openchamber.git"
-    check_push_url(git, url)
     marker = state / "pushed.txt"
-    recorded = marker.read_text().strip() if marker.exists() else None
+    recorded_push = marker.read_text().strip() if marker.exists() else None
     previous = receipt.get("previousLease")
-    require(recorded in (previous, commit), "Recorded previous push differs from the receipt lease")
+    require(recorded_push in (previous, commit), "Recorded previous push differs from the receipt lease")
+    expected = commit if confirm_only or recorded_push == commit else previous or lease
+    live = check_live(git, receipt, number, recorded, named, branch, may_modify, expected, confirm_only=confirm_only)
+    url = f"https://github.com/{live}.git"
+    check_push_url(git, url)
     if confirm_only:
-        check_live(git, receipt, number, owner, branch, may_modify, commit, confirm_only=True)
         check_remote_ref(git, url, ref, commit)
-        if recorded != commit:
+        if recorded_push != commit:
             write_pushed(state, commit)
-        return f"PR HEAD AND FORK BRANCH CONFIRMED {commit} -> {owner}:{branch}"
-    expected = commit if recorded == commit else previous or lease
-    check_live(git, receipt, number, owner, branch, may_modify, expected)
+        return f"PR HEAD AND FORK BRANCH CONFIRMED {commit} -> {live}:{branch}"
     check_remote_ref(git, url, ref, expected)
-    if recorded == commit:
+    if recorded_push == commit:
         return f"ALREADY PUSHED {commit}"
     if not push:
-        return f"CHECKED {commit} -> {owner}:{branch}, lease {expected}"
+        return f"CHECKED {commit} -> {live}:{branch}, lease {expected}"
 
     check_local(git, number, receipt, lease)
     git("push", "--no-follow-tags", f"--force-with-lease={ref}:{expected}", url, f"{commit}:{ref}")
@@ -267,7 +297,7 @@ def process(number, commit, push, *, confirm_only=False):
             f"Use --confirm-only {number}:{commit}: {error}"
         ) from error
     write_pushed(state, commit)
-    return f"PUSHED; FORK BRANCH CONFIRMED {commit} -> {owner}:{branch}"
+    return f"PUSHED; FORK BRANCH CONFIRMED {commit} -> {live}:{branch}"
 
 
 def main():

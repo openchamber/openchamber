@@ -41,7 +41,7 @@ export async function sendUiBlockReplyAnswer(target: ReplyBlock, answer: UiBlock
   });
 }
 
-export type ReplyAnswerRecord = z.infer<typeof uiBlockAnswerRecord>;
+type ReplyAnswerRecord = z.infer<typeof uiBlockAnswerRecord>;
 
 export const readReplyAnswerRecord = (message: Message): ReplyAnswerRecord | null => {
   if (message.role !== 'synthetic') return null;

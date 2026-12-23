@@ -3,19 +3,27 @@ import type { z } from 'zod';
 import { isMissingFileError } from './file-errors.js';
 import type { ShareStoreOptions } from './contracts.js';
 
+export const pageSnapshot = (page: { archivedAt?: number | null | undefined }) => {
+  const original = page.archivedAt;
+  const snapshot = JSON.stringify(page);
+  return (archivedAt: number | null | undefined) => archivedAt === original
+    ? snapshot
+    : JSON.stringify({ ...JSON.parse(snapshot), archivedAt });
+};
+
+export const parseStoredJson = <Schema extends z.ZodType>(raw: string, schema: Schema) => {
+  try {
+    return schema.safeParse(JSON.parse(raw));
+  } catch {
+    return schema.safeParse(null);
+  }
+};
+
 export const createJsonFile = <Schema extends z.ZodType>({ fsPromises, path, dataDir, now = Date.now }: ShareStoreOptions, name: string, schema: Schema, empty: () => z.infer<Schema>) => {
   const directory = path.join(dataDir, 'share-pages');
   const file = path.join(directory, name);
   let data: z.infer<Schema> | null = null;
   let chain: Promise<unknown> = Promise.resolve();
-
-  const parseText = (raw: string) => {
-    try {
-      return schema.safeParse(JSON.parse(raw));
-    } catch {
-      return schema.safeParse(null);
-    }
-  };
 
   const load = async (): Promise<z.infer<Schema>> => {
     if (data !== null) return data;
@@ -27,7 +35,7 @@ export const createJsonFile = <Schema extends z.ZodType>({ fsPromises, path, dat
       data = empty();
       return data;
     }
-    const parsed = parseText(raw);
+    const parsed = parseStoredJson(raw, schema);
     if (parsed.success) {
       data = parsed.data;
       return parsed.data;

@@ -7,6 +7,7 @@ import { getFilesViewShowGitignored, setFilesViewShowGitignored } from '@/lib/fi
 import { UI_FONT_WEIGHT_OPTIONS, isMonoFontOption, isUiFontOption, type MonoFontOption, type UiFontOption } from '@/lib/fontOptions';
 import { LOCALES, type Locale } from '@/lib/i18n/runtime';
 import { useI18nStore } from '@/lib/i18n/store';
+import { machineIcon, machineIconBinding } from '@/lib/locations/machine-icons';
 import { isInputHistoryLimit, isInputHistoryScope, type InputHistoryScope } from '@/lib/inputHistoryScope';
 import { selectionQuickRepliesFromApprovalText, selectionQuickRepliesSchema, type SelectionQuickReply } from '@/lib/selectionQuickReplies';
 import { LIVE_BROWSER_TABS_MAX, LIVE_BROWSER_TABS_MIN } from '@/lib/browser/liveTabs';
@@ -296,6 +297,7 @@ export const SETTINGS_REGISTRY = {
   autoDeleteEnabled: field({ scope: 'instance', parse: parseBoolean, ui: uiStore('autoDeleteEnabled', (v) => useUIStore.getState().setAutoDeleteEnabled(v)) }),
   autoDeleteAfterDays: field({ scope: 'instance', parse: parseIntegerInRange(1, 365), ui: uiStore('autoDeleteAfterDays', (v) => useUIStore.getState().setAutoDeleteAfterDays(v)) }),
   nodeAgentSlots: field({ scope: 'instance', parse: fromSchema(z.number().int().min(1).max(64)) }),
+  nodeIcon: field({ scope: 'instance', parse: fromSchema(machineIcon), ui: machineIconBinding }),
   autoIncludesLocal: field({ scope: 'instance', parse: parseBoolean }),
   nodeProjectsRoot: field({ scope: 'instance', parse: parseTrimmedStringUpTo(4096) }),
   machinePreviewDomain: field({ scope: 'instance', parse: parseTrimmedStringUpTo(512) }),
@@ -529,6 +531,7 @@ export const SETTINGS_REGISTRY = {
   lastUsedEfforts: field({ scope: 'profile', parse: parseLastUsedEfforts, ui: uiStore('lastUsedEfforts', setUi('lastUsedEfforts'), { autoSave: false }) }),
   providerOrder: field({ scope: 'profile', parse: parseStringSet, ui: uiStore('providerOrder', (v) => useUIStore.getState().setProviderOrder(v)) }),
 
+  leadModelApprovalEnabled: field({ scope: 'profile', surfaces: ['web', 'desktop', 'mobile'], defaultOnRead: true, parse: parseBoolean, ui: uiStore('leadModelApprovalEnabled', setUi('leadModelApprovalEnabled')) }),
   sessionRecapEnabled: field({ scope: 'profile', surfaces: ['web', 'desktop', 'mobile'], parse: parseBoolean, ui: uiStore('sessionRecapEnabled', (v) => useUIStore.getState().setSessionRecapEnabled(v)) }),
   sessionSuggestionEnabled: field({ scope: 'profile', surfaces: ['web', 'desktop', 'mobile'], parse: parseBoolean, ui: uiStore('sessionSuggestionEnabled', (v) => useUIStore.getState().setSessionSuggestionEnabled(v)) }),
   sessionWorkEnabled: field({ scope: 'profile', parse: parseBoolean, ui: uiStore('sessionWorkEnabled', (v) => useUIStore.getState().setSessionWorkEnabled(v)) }),

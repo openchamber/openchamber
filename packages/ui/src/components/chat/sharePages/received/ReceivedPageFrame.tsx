@@ -25,7 +25,8 @@ const submitSchema = z.object({
 
 type AnswerDraft = { data: JsonValue; summary: string; form: PageQuestions | null };
 
-export function ReceivedPageFrame({ receivedId, html, title, takesAnswer, answer, reviewBeforeSending = false, source = null, onAnswered }: {
+export function ReceivedPageFrame({ receivedId, html, title, takesAnswer, answer, reviewBeforeSending = false, source = null, onAnswered, focusAnswer }: {
+  focusAnswer?: React.Ref<() => void>;
   receivedId: string;
   html: string;
   title: string;
@@ -68,6 +69,19 @@ export function ReceivedPageFrame({ receivedId, html, title, takesAnswer, answer
   sourceRef.current = source;
   const [draft, setDraft] = React.useState<AnswerDraft | null>(null);
   const [posting, setPosting] = React.useState(false);
+  const reviewRefElement = React.useRef<HTMLDivElement>(null);
+  const focusPending = React.useRef(false);
+  const focusForm = () => {
+    if (reviewRefElement.current) {
+      reviewRefElement.current.focus();
+    } else if (loaded.current) {
+      frameRef.current?.focus({ preventScroll: true });
+      frameRef.current?.contentWindow?.postMessage({ source: SHARE_HOST_SOURCE, type: 'focus-answer' }, '*');
+    } else {
+      focusPending.current = true;
+    }
+  };
+  React.useImperativeHandle(focusAnswer, () => focusForm);
   const sendFailed = t('chat.sharedPage.panel.sendFailed');
   const { confirm, dialog } = useConfirmDialog();
   const confirmTitle = t('chat.sharedPage.confirm.title');
@@ -143,6 +157,10 @@ export function ReceivedPageFrame({ receivedId, html, title, takesAnswer, answer
           const page = lockDownReceivedDocument(htmlRef.current, answerRef.current);
           frameRef.current?.contentWindow?.postMessage({ source: SHARE_HOST_SOURCE, type: 'page', page }, '*');
           sendInit();
+          if (focusPending.current) {
+            focusPending.current = false;
+            focusForm();
+          }
         }}
         className="block min-h-0 w-full flex-1 border-0"
         style={{ colorScheme: currentTheme.metadata.variant }}
@@ -150,11 +168,11 @@ export function ReceivedPageFrame({ receivedId, html, title, takesAnswer, answer
       {review ? (
         <div className="flex max-h-[55%] shrink-0 flex-col gap-2 bg-[var(--status-info-background)] px-3 py-2.5 text-[0.8125rem]">
           <p className="typography-ui-label text-foreground">{t('chat.sharedPage.draft.label')}</p>
-          <div className="min-h-0 overflow-y-auto">
+          <div ref={reviewRefElement} tabIndex={-1} className="min-h-0 overflow-y-auto">
             <AnswerReviewView review={review} />
           </div>
           <div className="flex shrink-0 flex-wrap gap-1.5">
-            <Button type="button" size="sm" disabled={posting || review.problem !== null} onClick={() => sendReviewed(review)}>
+            <Button type="button" size="sm" disabled={!takesAnswer || posting || review.problem !== null} onClick={() => sendReviewed(review)}>
               {posting ? <Spinner className="size-3.5" aria-hidden /> : null}
               {t('chat.sharedPage.draft.send')}
             </Button>

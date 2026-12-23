@@ -107,6 +107,7 @@ describe('useComposerPaste large-text choice', () => {
             i18n: { t: (key: string) => key },
             referenceDrafts: { receivedPageBases: [] },
             editorActions: {
+                attachShareLink() {},
                 updateAutocompleteState() {}, markFileMentionPasteSuppression() {},
                 insertTextAtSelection(inserted: string) { editorRef.current?.insertText(inserted); },
             },

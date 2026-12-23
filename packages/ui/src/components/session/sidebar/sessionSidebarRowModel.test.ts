@@ -115,7 +115,7 @@ describe('buildSessionSidebarRowModel', () => {
     expect(projectPinnedSessionRows(true, [], pins, () => { throw new Error('Unexpected machine projection'); })).toEqual(pins);
     const rows = buildSessionSidebarRowModel(input).rows;
     expect(rows.flatMap((row) => row.kind === 'group-header' ? [row.group.id] : []).sort()).toEqual(['remote', 'space:one']);
-    expect(rows.some((row) => row.kind === 'session' && row.ownsWork)).toBe(false);
+    expect(rows.flatMap((row) => row.kind === 'session' && row.ownsWork ? [row.node.session.id] : [])).toEqual(['machine-root']);
   });
 
   test('Sessions retains a custom worktree pin when all its sessions belong to other pin lists', () => {
@@ -802,6 +802,41 @@ describe('buildSessionSidebarRowModel', () => {
     expect(guidesOf()).toEqual(['root:', 'parent:1│', 'child:1│ 2└', 'last:1└']);
   });
 
+  test('Show more inside an open session keeps the worktree guide line running', () => {
+    const children = Array.from({ length: 16 }, (_, index) => node(`child-${index}`));
+    const worktree = group([node('parent', children), node('next')], { id: 'wt', label: 'wt', isMain: false, directory: '/wt' });
+    const input = args([project([group([node('root')]), worktree])]);
+    input.expandedParents = new Set(['project:active:parent']);
+    input.sessionOrderIndex = new Map([['root', 0], ['parent', 1], ['next', 2]]);
+    const guideRows = buildSessionSidebarRowModel(input).rows.flatMap((row) => {
+      const guides = (row.treeGuides ?? []).map(({ level, end }) => `${level}${end ? '└' : '│'}`).join(' ');
+      if (row.kind === 'session') return [`${row.node.session.id}:${guides}`];
+      if (row.kind === 'show-control') return [`show:${guides}`];
+      return [];
+    });
+
+    expect(guideRows).toEqual([
+      'root:', 'parent:1│',
+      ...children.slice(0, 7).map((child) => `${child.session.id}:1│ 2│`),
+      'show:1│ 2└', 'next:1└',
+    ]);
+  });
+
+  test('a worktree status row receives the end of its frame instead of breaking it', () => {
+    const worktree = group([node('parent'), node('next')], { id: 'wt', label: 'wt', isMain: false, directory: '/wt' });
+    const input = args([project([group([node('root')]), worktree])]);
+    input.sessionOrderIndex = new Map([['root', 0], ['parent', 1], ['next', 2]]);
+    input.groupStatusByKey = new Map([['project-a:wt', { state: 'load-failed', directory: '/wt', canGrantAccess: false }]]);
+    const guideRows = buildSessionSidebarRowModel(input).rows.flatMap((row) => {
+      const guides = (row.treeGuides ?? []).map(({ level, end }) => `${level}${end ? '└' : '│'}`).join(' ');
+      if (row.kind === 'session') return [`${row.node.session.id}:${guides}`];
+      if (row.kind === 'status') return [`status:${guides}`];
+      return [];
+    });
+
+    expect(guideRows).toEqual(['root:', 'parent:1│', 'next:1│', 'status:1└']);
+  });
+
   test('an expanded session lists its subagents but not its workflow agents or what they started', () => {
     const agent: SessionNode = {
       session: { ...session('agent'), metadata: { openchamber: { kind: 'workflow-agent' } } },
@@ -1271,7 +1306,7 @@ describe('buildSessionSidebarRowModel', () => {
         'mixed-compact:root:true', 'mixed-compact:child:false',
         'project:lane-1:false', 'project:lane-2:false',
         'project:root:true', 'project:child:false',
-        'project:wt-1:false', 'project:wt-child:false',
+        'project:wt-1:true', 'project:wt-child:false',
       ]);
     });
 
@@ -1409,6 +1444,34 @@ describe('buildSessionSidebarRowModel', () => {
       expect(listedOf(model.rows)).toEqual([
         'zone:work', 'work:worktree:/wt@0:mixed', 'project:a1@1', 'project:a2@1', 'project:project-a', 'project:root@0',
       ]);
+    });
+
+    test('Done hides only finished roots in In work and Track brings them back', () => {
+      const task = (id: string, state: 'open' | 'done', children: SessionNode[] = []) => ({
+        ...node(id, children), session: { ...session(id), directory: '/wt', metadata: { openchamber: { work: { state } } } },
+      });
+      const work = worktree([task('a', 'done'), task('b', 'done'), task('c', 'open'), task('parent', 'done', [task('review', 'open')])]);
+      const input = args([project([group([]), work])]);
+      input.workEntries = [{ kind: 'group', groupKey: 'project-a:worktree:/wt', projectId: 'project-a', group: work }];
+      const listed = () => buildSessionSidebarRowModel(input).rows.flatMap((row) =>
+        row.kind === 'session' && row.ownsWork ? [row.node.session.id] : []);
+      expect(listed()).toEqual(['c', 'parent', 'a', 'b', 'c', 'parent']);
+      const nodeId = 'a1b2c3d4e5f6';
+      const remote = args([]);
+      const id = `${nodeId}/work`;
+      const entries: SessionSidebarWorkEntry[] = [
+        ...sessionWorks([timelineItem('other')]),
+        { kind: 'group', groupKey: 'remote:wt', projectId: 'remote', group: { ...work, machine: { nodeId, name: 'remote', directory: '/wt' } } },
+      ];
+      remote.blocks = [{ kind: 'custom', id, name: 'In work', entries, hideWhenEmpty: true, preview: false }];
+      for (const size of [1, 2]) {
+        remote.sessionBatchSize = size;
+        const model = buildSessionSidebarRowModel(remote);
+        const all = deriveSessionRowBulkSelectAll(model.selectionEntries, model.selectionDescendantIds, `activity:section:${id}`);
+        expect(all?.ids).toEqual(['other', 'c', 'parent', 'review']);
+      }
+      work.sessions[0] = task('a', 'open');
+      expect(listed()).toEqual(['a', 'c', 'parent', 'a', 'b', 'c', 'parent']);
     });
 
     test('a worktree work kept in its project too keeps every row key unique and shares its collapse', () => {

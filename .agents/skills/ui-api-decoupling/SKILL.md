@@ -7,13 +7,9 @@ description: Use when creating or modifying OpenChamber shared UI data access, O
 
 ## Core Boundary
 
-- Official OpenCode API calls use `@opencode/client` (OpenCode 2.x, `/api/*` routes) through `opencodeClient`; only `packages/ui/src/lib/opencode/` sees wire types, everything else uses the domain model in `lib/opencode/model.ts`.
-- OpenChamber-owned HTTP capabilities use `RuntimeAPIs` where runtime-specific behavior exists, otherwise explicit OpenChamber routes through `runtimeFetch`.
-- Browser/realtime consumers use shared runtime URL/socket helpers.
-- Shared UI never hardcodes localhost, ports, API origins, credentials, or one runtime's transport assumptions.
-- Treat runtime adapters as the imperative shell: they own transport, auth, serialization, and platform mechanics. Shared feature code receives trusted contracts and owns domain decisions.
+Only `packages/ui/src/lib/opencode/` sees OpenCode wire types. Use `@opencode/client` through `opencodeClient` for 2.x `/api/*`; elsewhere consume `lib/opencode/model.ts`. Adapters own transport, auth, serialization and platform mechanics. Shared features own domain decisions and never hardcode origins, localhost, ports or credentials.
 
-## Classify First
+## Choosing the API
 
 | Need | Correct path |
 |---|---|
@@ -22,27 +18,19 @@ description: Use when creating or modifying OpenChamber shared UI data access, O
 | OpenChamber HTTP route | `runtimeFetch('/api/...')` |
 | Runtime-owned capability | Extend `RuntimeAPIs` and implement each applicable runtime |
 | Browser-owned authenticated URL | Runtime URL resolver and scoped URL auth |
-| SSE/WebSocket | Owning realtime transport; also load `relay-transport` |
+| SSE/WebSocket | Owning realtime transport; see `relay-transport` |
 
 ## Name The Surfaces Before Editing
 
-Before writing code that changes what a user can reach or do, write the surface list: every runtime this behavior exists on, and one line per runtime saying what happens there. Runtimes are web, Electron desktop, VS Code, hosted mobile, and Capacitor mobile.
-
-The step is done when no runtime is missing a line. "Not applicable" is a line; silence is not. A stable unsupported response is a valid outcome, an accidental fallthrough is not.
-
-Carry the list into the pull request *Affected surfaces* table. A runtime you cannot answer for goes in the list as unknown.
-
-This applies to any user-reachable behavior, not only shared UI data access. A sequence that spans native shell, server, and renderer has surfaces too; so does a capability that only one runtime implements today.
+For changes to availability or behavior across runtimes, account for web, Electron, VS Code, hosted mobile and Capacitor. Trace native sequences across shell, renderer and server where platform guards differ. Make unsupported behavior explicit so an accidental fallback cannot look like success. When preparing a PR, record applicability and unknowns in its *Affected surfaces* table.
 
 ## Load References By Task
 
-| Task | Required reference |
+| Task | Reference |
 |---|---|
 | Iframes, downloads, raw images, object URLs, URL tokens | `references/browser-assets-and-auth.md` |
 | Adding runtime capabilities, VS Code behavior, Electron privilege/security, unsupported runtime behavior | `references/runtime-parity.md` |
-| Locating implementations, route registration, runtime switching, or focused tests | `references/implementation-map.md` |
-
-Load every matching reference before editing.
+| Locating API implementations or their tests, registering routes or switching runtimes | `references/implementation-map.md` |
 
 ## Rules
 
@@ -57,7 +45,7 @@ Load every matching reference before editing.
 9. **Parse at the boundary.** Treat external, persisted, bridge, IPC, and network payloads as unknown until a schema, parser, or narrow constructor produces the trusted type consumed by shared code. Do not validate fields and then continue passing the raw payload.
 10. **Model the real contract.** Prefer precise result/state unions and required dependencies over loose strings, boolean combinations, optional callback bags, `any`, or repeated casts. Make unsupported runtime behavior and failure distinct from valid empty success.
 11. **Keep adapters deep and bridges thin.** Hide meaningful protocol or platform mechanics behind an intention-revealing runtime operation; do not add pass-through layers that only rename SDK, fetch, or bridge calls.
-12. **Scope every OpenCode read to the directory being worked in.** Each such read starts that location with all its MCP servers, so one read per known project is a fan-out (`opencode-v2`, *Every directory-scoped read starts a location*).
+12. **Name the active directory on location-scoped reads.** The middleware starts that location with its MCP servers, so one read per known project is a fan-out (`opencode-v2`, *Every directory-scoped read starts a location*).
 
 ## HTTP Decision Rules
 
@@ -80,17 +68,10 @@ Plain `fetch` is reserved for intentional external origins that are not the acti
 
 ## Runtime Switch Safety
 
-Review runtime base URL, auth, SDK clients, terminal/realtime transports, stores, session memory, and caches. Key caches by runtime identity where IDs, paths, or URLs can collide. Reset or reconnect affected state through the established runtime-switch flow.
+On a runtime switch, follow affected endpoint and credential changes through clients, transports, stores and caches. Key caches by runtime identity where IDs, paths, or URLs can collide. Reset or reconnect affected state through the established runtime-switch flow.
 
 Re-parse values obtained after a switch at their owning boundary. A type established for one runtime response does not make cached raw data from another runtime trustworthy.
 
 ## Verification
 
-- Official calls use SDK paths or documented SDK-gap wrappers.
-- OpenChamber routes win before generic proxy fallback.
-- Request fidelity, auth, abort, query, and body behavior are tested.
-- Browser/realtime auth uses narrow allowlists and scoped tokens.
-- Every applicable runtime has implementation or explicit unsupported behavior, and the surface list written before editing has a line for each.
-- Runtime switching cannot reuse stale endpoint/auth/cache state.
-- Privileged Electron/extension behavior is enforced outside the renderer.
-- Focused transport, bridge, proxy, auth, and runtime tests pass.
+Exercise applicable transport, bridge, proxy and auth paths in the runtimes that implement them. Check request fidelity (including abort, query and body), route precedence, scoped token allowlists, privilege enforcement outside the renderer, explicit unsupported results and endpoint/auth/cache isolation on switch.

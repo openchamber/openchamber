@@ -9,6 +9,30 @@ import type { VoicePublications } from '@/lib/voice/conversationSpeech';
 import { flattenAssistantTextParts } from '@/lib/messages/messageText';
 import { useSessionDirectory, useSessionPartsForMessages } from '@/sync/sync-context';
 import type { UseDictationResult } from './useDictation';
+import { ConversationContext } from '@/components/dictation/ConversationContext';
+import { createChatDraftIdentity, type ChatDraftIdentity } from '@/lib/chatDraftPersistence';
+import type { ComposerDraftControls } from '@/components/chat/composer/state/useComposerDraft';
+import { toast } from '@/components/ui';
+import { useI18n } from '@/lib/i18n';
+
+export function useConversationDraft(identity: ChatDraftIdentity | null, currentSessionId: string | null,
+    isBtwActive: boolean, restoreDraft: ComposerDraftControls['restoreDraft']) {
+    const { instance } = React.useContext(ConversationContext);
+    const { t } = useI18n();
+    React.useLayoutEffect(() => {
+        if (!instance || !identity || isBtwActive || instance.target.sessionId !== currentSessionId) return;
+        instance.saveDraft = text => {
+            const { sessionId, directory } = instance.target;
+            const target = sessionId && sessionId !== identity.sessionId
+                ? createChatDraftIdentity(identity.runtimeKey, directory ?? identity.directory, sessionId)
+                : identity;
+            restoreDraft(target, text, new Set());
+            if (sessionId && sessionId !== useSessionUIStore.getState().currentSessionId) {
+                toast.info(t('chat.chatInput.toast.dictationKeptForOriginalSession'));
+            }
+        };
+    }, [instance, identity, currentSessionId, isBtwActive, restoreDraft, t]);
+}
 
 export function useConversation(allowed: boolean) {
     const target = useChatColumnSession();
@@ -19,7 +43,7 @@ export function useConversation(allowed: boolean) {
         onPcmSegment: () => {},
         onError: () => ref.current?.pause(true),
     });
-    const running = phase !== null && phase !== 'paused' && phase !== 'failed';
+    const running = phase !== null && phase !== 'paused' && phase !== 'failed' && phase !== 'finishing' && phase !== 'draftFailed';
     const now = useDurationTickerNow(running);
     const duration = Math.max(0, Math.floor((now - (ref.current?.startedAt ?? now)) / 1000));
     const start = React.useCallback((takeRecording?: UseDictationResult['takeRecording'], transfer = false) => {

@@ -1,3 +1,5 @@
+import { nodeIdOfLocation } from '@/lib/locations/location';
+import { MachineIcon } from '@/components/icon/MachineIcon';
 import React from 'react';
 import { useOpenReceivedPage } from '@/components/chat/sharePages/received/openReceivedPage';
 import { useReceivedPagesStore } from '@/components/chat/sharePages/received/receivedPagesStore';
@@ -355,7 +357,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
         {project ? <ProjectLabel label={entry.label} color={entry.color} /> : null}
         {machine ? (
           <span className="inline-flex max-w-32 items-center gap-1">
-            <Icon name="server" className="size-3 shrink-0" aria-hidden="true" />
+            <MachineIcon nodeId={nodeIdOfLocation(session.directory)} className="size-3 shrink-0" aria-hidden="true" />
             <span dir="auto" className="truncate">{machine}</span>
           </span>
         ) : null}

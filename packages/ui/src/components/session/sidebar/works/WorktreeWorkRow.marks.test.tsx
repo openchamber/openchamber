@@ -183,6 +183,35 @@ test('a mark of an extension limited to folders shows only while the row or its 
   expect(drawn()).toEqual([]);
 });
 
+test('a one-line work row with a lead reads lead, worktree, title, and keeps its worktree mark when actions always show', async () => {
+  const leadSession: SessionGroup['sessions'][number] = {
+    session: {
+      id: 'ses_lead', projectID: 'project-a', title: 'Run the login work', directory: WORKTREE, cost: 0,
+      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      time: { created: 1, updated: 1 }, metadata: { openchamber: { lead: { at: 1 } } },
+    },
+    children: [],
+    worktree: null,
+  };
+  for (const alwaysShowActions of [false, true]) {
+    await act(async () => root.render(
+      <I18nProvider>
+        <WorktreeWorkRow
+          group={group([leadSession])} groupKey="project-a:worktree:feature-login" projectId="project-a" depth={0} detailed={false} mixed={false}
+          inPinnedZone={false} collapsed empty={false} alwaysShowActions={alwaysShowActions} mobileVariant={false} onToggle={noop} setSessionSwitcherOpen={noop}
+        />
+      </I18nProvider>,
+    ));
+    const worktreeMark = host.querySelector('[aria-label="Worktree"]');
+    const lead = host.querySelector('[aria-label="Lead"]');
+    const title = host.querySelector('.oc-title-rest');
+    expect(worktreeMark).not.toBeNull();
+    expect(host.querySelector('[aria-expanded]')).not.toBeNull();
+    expect(lead?.compareDocumentPosition(worktreeMark ?? host) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(worktreeMark?.compareDocumentPosition(title ?? host) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  }
+});
+
 test('a machine worktree is named like a local one, with the machine only as a mark and in its tooltip', async () => {
   const sessionNode = (id: string, directory: string): SessionGroup['sessions'][number] => ({
     // SAFETY: the row reads only ids, folders, times and metadata of its sessions.

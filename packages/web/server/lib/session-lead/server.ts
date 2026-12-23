@@ -3,6 +3,7 @@ import { asNonEmptyString } from '../shared/guards.js';
 import { readSessionModel } from '../session-warming/runtime.js';
 import { createLeadActions } from './actions.js';
 import { createPublications } from './publication.js';
+import { createPublishReminder } from './publish-reminder.js';
 import { createLeadBriefEntry } from './brief-entry.js';
 import { createLeadBriefStore } from './brief-store.js';
 import { createLeadHandover } from './handover.js';
@@ -91,7 +92,8 @@ export const createSessionLeadServer = ({
   const briefs = createLeadBriefStore({ dataDir });
   const openCode = (directory: string) => createOpenCodeClient({ baseUrl: String(buildOpenCodeUrl('/', '')).replace(/\/$/, ''), headers: getOpenCodeAuthHeaders(), directory });
   const journal = createLeadJournal(dataDir, createError);
-  const publications = createPublications(journal, openCode, resolveSessionDirectory, updateMetadata);
+  const publications = createPublications(journal, openCode, resolveSessionDirectory, updateMetadata,
+    createPublishReminder({ client: openCode, readSessionMetadata, readArchiveOverlay }));
   const reviews = createReviewSessions({ buildOpenCodeUrl, getOpenCodeAuthHeaders, hide });
   const overviewChanged = (sessionId: string) => broadcast?.({ type: 'openchamber:lead-overview-changed', properties: { sessionId } });
   const directions = createDirections({ journal, entries, complete, listPools, createError });

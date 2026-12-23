@@ -10,7 +10,8 @@
 
 - Conversation capture starts with a user gesture. Switching from dictation hands off the pending audio and, on the web, the active microphone stream. Browser visibility loss releases the microphone. A native conversation uses the `VoiceConversation` plugin, which owns audio focus and the lock screen exit.
 - The worker reads 32 ms frames. Show listening after the first processed frame and successful audio startup. Keep two seconds of lead-in for the first turn after starting capture and 448 ms thereafter, require three consecutive speech frames, and wait for three seconds of quiet after the last speech frame. Speech cancels playback and any prepared sentence without aborting agent work. The echo check compares the transcript to the interrupted or recently played sentence.
-- Each uninterrupted capture has its own generation. Pause and End cancel outstanding transcription and playback, and invalidate pending sends. The five-minute utterance limit and four-turn queue bound memory. A failure releases capture and requires an explicit restart.
+- Each uninterrupted capture has its own generation. Pause and teardown invalidate it. Explicit End stops playback and the mic, drains the detector including the last partial frame, and routes unsent transcripts to the original draft. End during recognition keeps that request alive. A failed transcription keeps the audio for retry or explicit discard. Neither End nor retry submits a prompt.
+- After 30 seconds of speech the detector passes audio to the same dictation stream in roughly one-second chunks. The sender keeps the chunks for retry. A chunk boundary never submits a turn. At four outstanding turns capture stops and the remaining transcripts go to the draft.
 - Parakeet Ukrainian and Ultra can bias recognition with up to twelve words from the most recent spoken sentence. Keep the vocabulary on that conversation, clear it on view changes and never include it in external provider requests. Leave the recognized text intact.
 - The conversation owns the speech cursor across column changes. Existing history is silent. Read a text part once it is sealed or its step finishes. Use the final message ID for the shared automatic reading claim, and part IDs for progress. Interruption discards queued readings as well as current playback. Never speak tool output, reasoning or code. Decision cards contribute only their questions and options.
 - Blocking permissions and forms release the microphone before announcing the request. Permissions use the localized action alone: never send command arguments, file contents or request metadata to a speech provider. The user resolves the request on screen and resumes explicitly.
@@ -46,6 +47,8 @@ Recognition starts synchronously in the user gesture path to preserve mobile Saf
 ### Why audio unlock uses a gesture and not a playback retry
 
 Audio context resume and explicit unlock run from a user gesture to satisfy browser autoplay restrictions. Unlock plays silent audio and speaks a silent mobile utterance so later synthesis can proceed; synthesis also leaves 50 ms after context resume for audio readiness.
+
+Local Preview and manual Read Aloud resume the shared context and schedule a silent buffer during the tap. Summarization and synthesis can outlast that gesture. Audible playback still waits for the playback guard and audio focus.
 
 ### Why sanitization preserves inline words and not code blocks
 

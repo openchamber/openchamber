@@ -31,6 +31,7 @@ describe('rich paste in a mounted composer', () => {
     let mentionSuppressions: number;
     let mode: 'normal' | 'shell';
     let attached: File[];
+    let pagePins: Array<string | undefined>;
     let offer: Offer | null;
     // The editor's own paste handler prevents the event too, so read it right after the hook ran.
     let hookPrevented: boolean;
@@ -59,6 +60,7 @@ describe('rich paste in a mounted composer', () => {
             i18n: { t: (key: string) => key },
             referenceDrafts: { receivedPageBases: ['https://share.test'] },
             editorActions: {
+                attachShareLink(link) { pagePins.push(link.pin); },
                 updateAutocompleteState() {},
                 markFileMentionPasteSuppression() { mentionSuppressions++; },
                 insertTextAtSelection: (inserted: string) => editor.current?.insertText(inserted),
@@ -95,7 +97,7 @@ describe('rich paste in a mounted composer', () => {
     beforeEach(async () => {
         browser = new Window({ url: 'http://localhost' });
         const globals = {
-            window: browser, document: browser.document, navigator: browser.navigator,
+            window: browser, Window: browser.Window, document: browser.document, navigator: browser.navigator,
             HTMLElement: browser.HTMLElement, Element: browser.Element, Node: browser.Node,
             MutationObserver: browser.MutationObserver, ResizeObserver: browser.ResizeObserver,
             Event: browser.Event, CustomEvent: browser.CustomEvent, DOMParser: browser.DOMParser, File: browser.File,
@@ -106,7 +108,7 @@ describe('rich paste in a mounted composer', () => {
         descriptors = new Map(Object.keys(globals).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
         for (const [name, value] of Object.entries(globals)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
         host = document.createElement('div'); document.body.append(host); root = createRoot(host);
-        behavior = 'inline'; changes = []; hookPrevented = false; landedIds = []; mentionSuppressions = 0; mode = 'normal'; attached = []; offer = null;
+        behavior = 'inline'; changes = []; hookPrevented = false; landedIds = []; mentionSuppressions = 0; mode = 'normal'; attached = []; offer = null; pagePins = [];
         await act(async () => root.render(<Harness />));
         await act(async () => { editor.current?.focus(); editor.current?.setSelection(7); });
         changes = [];
@@ -128,7 +130,7 @@ describe('rich paste in a mounted composer', () => {
         const event = new browser.ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true });
         hookPrevented = false;
         await act(async () => {
-            if (keyboard) content.dispatchEvent(new browser.KeyboardEvent('keydown', { key: 'v', code: 'KeyV', ctrlKey: true, bubbles: true, cancelable: true }));
+            if (keyboard) content.dispatchEvent(new browser.KeyboardEvent('keydown', { key: 'v', code: 'KeyV', metaKey: true, bubbles: true, cancelable: true }));
             content.dispatchEvent(event);
             if (keyboard) content.dispatchEvent(new browser.KeyboardEvent('keyup', { key: 'v', code: 'KeyV', bubbles: true }));
         });
@@ -200,7 +202,20 @@ describe('rich paste in a mounted composer', () => {
     const shareKey = `#${'B'.repeat(43)}`;
     const rowsWithShare = `${rows}<p>Page: <a href="${shareLink}${shareKey}">Shared page</a></p><p><a href="https://other.test/p/${'A'.repeat(22)}${shareKey}">Elsewhere</a></p>`;
 
-    test('an attachment made from a paste never holds a share key, while the draft keeps what the chip intake needs', async () => {
+    test('only the page receives a pasted PIN, including when replacing a selection and undoing', async () => {
+        await act(async () => { editor.current?.setSelection(0, 6); });
+        await pasteFlavours({ 'text/plain': `${shareLink}${shareKey}\nPIN: 012345` });
+        expect(pagePins).toEqual(['012345']);
+        expect(editor.current?.getValue()).toContain(shareLink);
+        await act(async () => { undo(EditorView.findFromDOM(host.querySelector<HTMLElement>('.cm-editor')!)!); });
+        expect(editor.current?.getValue()).toBe('before  after');
+        for (const change of changes) {
+            expect(change.value).not.toContain(shareKey);
+            expect(change.value).not.toContain('012345');
+        }
+    });
+
+    test('a pasted share key stays out of attachments and inline text', async () => {
         behavior = 'attach';
         await act(async () => root.render(<Harness />));
         await pasteFlavours({ 'text/plain': `${rowsPlain}\nPage: Shared page\nElsewhere`, 'text/html': rowsWithShare });
@@ -215,7 +230,8 @@ describe('rich paste in a mounted composer', () => {
         behavior = 'inline';
         await act(async () => root.render(<Harness />));
         await pasteFlavours({ 'text/plain': 'See the page now', 'text/html': `<p>See <a href="${shareLink}${shareKey}">the page</a> <b>now</b></p>` });
-        expect(editor.current?.getValue()).toContain(`See ${shareLink}${shareKey}`);
+        expect(editor.current?.getValue()).toContain(`See ${shareLink}`);
+        expect(editor.current?.getValue()).not.toContain(shareKey);
     });
 
     test('a double paste of a large rich paste attaches it without the share key', async () => {
@@ -231,7 +247,7 @@ describe('rich paste in a mounted composer', () => {
     test('a labelled share link alone on an HTML-only clipboard pastes the bare link', async () => {
         await pasteFlavours({ 'text/html': `<a href="${shareLink}${shareKey}">Shared page</a>` });
         expect(hookPrevented).toBe(true);
-        expect(editor.current?.getValue()).toBe(`before ${shareLink}${shareKey} after`);
+        expect(editor.current?.getValue()).toBe(`before ${shareLink} after`);
     });
 
     test('a rich paste that would start with ! never moves the draft into shell mode, a plain one still does', async () => {

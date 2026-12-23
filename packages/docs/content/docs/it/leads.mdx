@@ -38,10 +38,10 @@ Usa **Chat** per modificare il piano in corso. Specifica se la nuova richiesta s
 
 Seleziona **Apri la panoramica** sopra la conversazione. Il numero indica quante domande aspettano una risposta.
 
-- **Tutte le aree** mostra il lavoro nel suo insieme. Seleziona un’area per vedere modifiche, risultati e decisioni. In **Agenti** puoi aprire le singole sessioni. La scheda **Subagent** raccoglie quelle dell’intero gruppo.
+- **Attività in corso** mostra le attività ancora in lavorazione e **Attività completate** quelle finite. Seleziona un’attività per vedere modifiche, risultati e decisioni. In **Agenti** puoi aprire le singole sessioni. La scheda **Subagent** raccoglie quelle dell’intero gruppo. Torna a **Panoramica** (oppure a **Riepilogo** sul telefono) per vedere il resto.
 - Allarga il pannello e apri **Brief** nella barra laterale per vedere obiettivi, regole, autorizzazioni e responsabili. Sul telefono chiedi al lead di mostrartelo in chat. Digli lì cosa cambiare.
 
-Le cifre in basso riguardano l’area selezionata o l’intero lavoro. Tre agenti che lavorano insieme per un’ora contano come un’ora di attività. Se una macchina non risponde, lo stato degli agenti può essere sconosciuto.
+Le cifre in basso riguardano l’attività selezionata o l’intero lavoro. Tre agenti che lavorano insieme per un’ora contano come un’ora di attività. Se una macchina non risponde, lo stato degli agenti può essere sconosciuto.
 
 ### Rispondere alle domande
 
@@ -51,16 +51,16 @@ Sotto **Suggerimenti**, **Accetta** dice al lead di procedere con un suggeriment
 
 ### Quando appare il riepilogo
 
-Con la panoramica aperta, OpenChamber può generare un **Riepilogo** dai nuovi resoconti, risultati e decisioni. Seleziona **Impostazioni → Sessioni → Modello piccolo** o configura un modello per i titoli in OpenCode. Altrimenti puoi comunque leggere le aree e i resoconti. Il modello della chat non li riassume al loro posto.
+Con la panoramica aperta, OpenChamber può generare un **Riepilogo** dai nuovi resoconti, risultati e decisioni. Seleziona **Impostazioni → Sessioni → Modello piccolo** o configura un modello per i titoli in OpenCode. Altrimenti puoi comunque leggere le attività e i resoconti. Il modello della chat non li riassume al loro posto.
 
-La generazione consuma token e richiede novità e fonti complete. Tra i tentativi passano almeno 15 minuti. Se l’aggiornamento fallisce, rimane l’ultimo riepilogo. Controlla l’ora e apri l’area per i risultati più recenti.
+La generazione consuma token e richiede novità e fonti complete. Tra i tentativi passano almeno 15 minuti. Se l’aggiornamento fallisce, rimane l’ultimo riepilogo. Controlla l’ora e apri l’attività per i risultati più recenti.
 
 ## Distribuire il lavoro
 
 - **Incarico diretto**: «Correggi il timeout di accesso e mostrami il test». La sessione invia il resoconto automaticamente. Il lead può proseguire mentre aspetta il test.
 - **Watch**: «Raggruppa i resoconti ogni dieci minuti, ma segnala subito errori e decisioni». Il gruppo include l’ultimo risultato. Se vuoi solo gli interventi necessari, le conclusioni ordinarie restano in Attività senza svegliare il lead. Indica quando rivederle.
 - **Wait**: «Avvisami quando la build è pronta per i test». Uno script verifica la condizione senza chiamare il modello ogni volta. Sveglia il lead una sola volta, al verificarsi della condizione, in caso di errore o alla scadenza.
-- **Gruppo di attività (Pool)**: Chiedi esplicitamente un gruppo stabile, per esempio tre agenti di cui uno per la revisione. Concorda ruoli e modelli. Gli agenti prendono le attività man mano che si risolvono le dipendenze. La panoramica mostra attività e impedimenti.
+- **Squadra (Squad)**: Chiedi esplicitamente un gruppo stabile, per esempio tre agenti di cui uno per la revisione. Concorda ruoli e modelli. Gli agenti prendono le attività man mano che si risolvono le dipendenze. La panoramica mostra attività e impedimenti.
 - **[Workflow](/it/workflows/)**: «Esamina ogni pacchetto separatamente, poi confronta i risultati». Per molte attività simili concorda il piano e i modelli per fase. **Impostazioni → Generali → Strumenti di OpenChamber → Avvia le esecuzioni senza la mia approvazione → Per i lead** evita solo il clic di conferma.
 
 ## Richiedere una revisione strategica
@@ -89,7 +89,7 @@ Per questo, quando un lead è rimasto inattivo più a lungo di quanto il suo pro
 
 Una sessione che tieni calda non viene mai accorciata in questo modo. I lead al lavoro o archiviati e le conversazioni brevi restano intatti.
 
-Disattiva **Accorcia i lead inattivi** in **Impostazioni → Generali → Strumenti di OpenChamber** per tutti i lead. OpenCode continua ad accorciare le conversazioni quando la finestra di contesto si riempie.
+Disattiva **Accorcia i lead inattivi** in **Impostazioni → Chat → Assistenza → Lead** per tutti i lead. OpenCode continua ad accorciare le conversazioni quando la finestra di contesto si riempie.
 
 ## Dove funzionano i lead
 

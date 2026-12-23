@@ -1,3 +1,4 @@
+import { tourI18n } from './tour.i18n';
 import type { I18nKey } from './en';
 import { settingsDict } from './uk.settings';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
@@ -41,6 +42,7 @@ import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
+import { workStatusLayoutI18n } from './work-status-layout.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
@@ -71,6 +73,7 @@ import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
 import { overviewI18n } from './overview.i18n';
@@ -253,6 +256,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.publish.cancelled': 'Push скасовано. Нічого не надіслано.',
   'gitView.publish.succeeded': 'Запушено',
   ...linearIssuePickerI18n.uk,
+  ...tourI18n.uk,
   ...machineWorkI18n.uk,
   ...referencePickerI18n.uk,
   ...repositoryDiscussionsI18n.uk,
@@ -293,6 +297,7 @@ export const dict: Record<I18nKey, string> = {
   ...machineUsageI18n.uk,
   ...openCodeProxyI18n.uk,
   ...workStatusAccountsI18n.uk,
+  ...workStatusLayoutI18n.uk,
   ...compactionSettingsI18n.uk,
   ...usageAccountSourceI18n.uk,
   ...heapSnapshotI18n.uk,
@@ -321,6 +326,7 @@ export const dict: Record<I18nKey, string> = {
   ...worktreeArchiveI18n.uk,
   ...operatorChildrenI18n.uk,
   ...leadI18n.uk,
+  ...squadI18n.uk,
   ...syncedItemsI18n.uk,
   ...omniSearchI18n.uk,
   ...overviewI18n.uk,
@@ -820,6 +826,7 @@ export const dict: Record<I18nKey, string> = {
   "sessions.sidebar.activity.chatsEmpty": "Чатів ще немає.",
   "sessions.sidebar.timeline.noSessionsYet": "Сесій ще немає",
   "chat.chatInput.chooseProject": "Вибрати проєкт",
+  "chat.chatInput.noProject": "Без проєкту",
   "sessions.sidebar.header.projectDisplay.label": "Показувати проєкти",
   "sessions.sidebar.header.projectDisplay.all": "Усі проєкти",
   "sessions.sidebar.header.listGrouping.label": "Сесії",
@@ -1287,6 +1294,7 @@ export const dict: Record<I18nKey, string> = {
   "gitView.history.renderDiffAnyway": "Показати все одно",
   "gitView.history.title": "Історія",
   "gitView.history.refresh": "Оновити",
+  "gitView.list.title": "Список",
   "gitView.graph.title": "Граф",
   "gitView.integrate.checking": "Перевірка…",
   "gitView.integrate.cherryPickAbortedToast": "Cherry-pick перервано",
@@ -2839,6 +2847,7 @@ export const dict: Record<I18nKey, string> = {
   "chat.messageBody.tts.stopSpeaking": "Зупинити озвучення",
   "chat.messageBody.tts.readAloud": "Прочитати вголос",
   "chat.messageBody.tts.readAloudWithProvider": "Прочитати вголос (голос {provider})",
+  "chat.messageBody.tts.nothingToRead": "Немає що прочитати вголос. Блоки коду й посилання пропускаються.",
   "planView.tts.readAloud": "Прочитати план вголос",
   "planView.tts.stopSpeaking": "Зупинити читання",
   "filesView.tts.readAloud": "Прочитати файл вголос",
@@ -3042,6 +3051,8 @@ export const dict: Record<I18nKey, string> = {
   "chat.modelControls.customPrompt": "Власний промпт",
   "chat.modelControls.selectModel": "Вибрати модель",
   "chat.modelControls.thinking": "Мислення",
+  "chat.modelControls.copyId": "Скопіювати ID моделі",
+  "chat.modelControls.idCopied": "ID моделі скопійовано",
   "chat.modelControls.inheritedVariantTooltip": "Мислення: {variant}, типовий рівень цієї моделі",
   "chat.modelControls.rememberedVariantTooltip": "Мислення: {variant}, останнє використане з цією моделлю",
   "chat.modelControls.default": "За замовчуванням",
@@ -3852,14 +3863,11 @@ export const dict: Record<I18nKey, string> = {
   'chat.workStatus.subagent.needsPermission': 'потребує дозволу',
   'chat.workStatus.subagent.askedQuestion': 'поставив питання',
   'chat.workStatus.section.contextBreakdown': 'Джерела контексту',
-  'chat.workStatus.breakdown.skills': 'Скіли',
   'chat.workStatus.breakdown.pinnedNote': 'нотатка',
   'chat.workStatus.breakdown.unpin': 'Відкріпити від контексту',
   'chat.workStatus.breakdown.pinnedPlan': 'план',
-  'chat.workStatus.breakdown.memory': 'Памʼять агента',
   'chat.workStatus.breakdown.pinnedKnowledgeSingle': '{count} закріплено',
   'chat.workStatus.breakdown.pinnedKnowledgePlural': '{count} закріплено',
-  'chat.workStatus.breakdown.mcp': 'Сервери MCP',
   'chat.workStatus.action.openChanges': 'Відкрити зміни',
   'chat.workStatus.action.openGit': 'Відкрити панель Git',
   'chat.workStatus.action.openPr': 'Відкрити pull request',
@@ -3914,24 +3922,6 @@ export const dict: Record<I18nKey, string> = {
   'chat.workStatus.pinned.unpin': 'Відпінити повідомлення',
   'chat.workStatus.pinned.reveal': 'Перейти до повідомлення',
   'chat.workStatus.pinned.unpinFailed': 'Не вдалося відпінити повідомлення',
-  'chat.workStatus.section.openDecisions': 'Відкриті рішення',
-  'chat.workStatus.openDecisions.untitledBlock': 'Варіанти у відповіді',
-  'chat.workStatus.openDecisions.untitledPage': 'Сторінка',
-  'chat.workStatus.openDecisions.locating': 'Сторінка, пошук…',
-  'chat.workStatus.openDecisions.hiddenByRevert': 'Приховано через скасування',
-  'chat.workStatus.openDecisions.notFound': 'Не знайдено в цьому сеансі',
-  'chat.workStatus.openDecisions.scanning': 'Читання повідомлень…',
-  'chat.workStatus.openDecisions.rechecking': 'Повторна перевірка…',
-  'chat.workStatus.openDecisions.checking': 'Деякі відповіді ще перевіряються',
-  'chat.workStatus.openDecisions.unknown': 'Не вдалося перевірити деякі відповіді',
-  'chat.workStatus.openDecisions.error': 'Не вдалося прочитати повідомлення',
-  'chat.workStatus.openDecisions.retry': 'Повторити',
-  'chat.workStatus.openDecisions.incomplete': 'Старіші повідомлення ще не перевірено',
-  'chat.workStatus.openDecisions.checkOlder': 'Перевірити старіші',
-  'chat.workStatus.openDecisions.pagesLoading': 'Завантаження відкритих сторінок',
-  'chat.workStatus.openDecisions.pagesFailed': 'Не вдалося прочитати відкриті сторінки',
-  'chat.workStatus.openDecisions.pagesUnavailable': 'Сторінки тут недоступні',
-  'chat.workStatus.openDecisions.none': 'Немає відкритих рішень',
   'chat.workStatus.action.openContext': 'Відкрити панель контексту',
   'chat.workStatus.section.linkedIssues': 'Прилінковане',
   'chat.workStatus.linkedIssues.openOnProvider': 'Відкрити {reference} на {provider}',

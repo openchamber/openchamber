@@ -61,12 +61,13 @@ interface DiffViewComparisonsOptions {
     diffScope: DiffScope | null;
     turnId?: string;
     commitLimit?: number;
+    allRefs?: boolean;
     commentJump?: { commitHash: string | null; branchBase: string | null };
 }
 
 export function useDiffViewComparisons({
     currentSessionId, rootDirectory, visible, activeDiffScope, status, effectiveDirectory, binding, setActiveDiffScope,
-    onDiffScopeChange, fetchBranches, git, isGitRepo, diffScope, turnId, expandedFiles, liveStackedFiles, t, commitLimit, commentJump,
+    onDiffScopeChange, fetchBranches, git, isGitRepo, diffScope, turnId, expandedFiles, liveStackedFiles, t, commitLimit, allRefs, commentJump,
 }: DiffViewComparisonsOptions) {
     const {
         diffs: lastTurnDiffs,
@@ -122,6 +123,7 @@ export function useDiffViewComparisons({
         enabled: visible && activeDiffScope === 'commit' && !isVSCodeRuntime(),
         requestedHash: commentJump?.commitHash,
         commitLimit,
+        allRefs,
     });
     React.useEffect(() => {
         if ((activeDiffScope === 'commit' || activeDiffScope === 'pr') && isVSCodeRuntime()) {

@@ -23,6 +23,36 @@ const group = (index, recipientOverrides) => ({
 });
 
 describe('share page store retention', () => {
+  it('keeps the committed archive state when another snapshot queues during the write', async () => {
+    const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-share-order-'));
+    directories.push(dataDir);
+    const options = { fsPromises: fs, path, dataDir };
+    const store = createSharePageStore(options);
+    const saved = group(1);
+    await store.save(saved);
+    const archive = store.save(saved, { archivedAt: 17 });
+    saved.title = 'Updated';
+    const update = store.save(saved);
+    saved.title = 'Pending';
+    await Promise.all([archive, update]);
+    expect(await createSharePageStore(options).get(saved.id)).toMatchObject({ title: 'Updated', archivedAt: 17 });
+  });
+
+  it('retries a read error without moving valid history aside', async () => {
+    const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-share-read-'));
+    directories.push(dataDir);
+    const options = { fsPromises: fs, path, dataDir };
+    await createSharePageStore(options).save(group(1));
+    let failed = true;
+    const store = createSharePageStore({ ...options, fsPromises: { ...fs, readFile: async (...args) => {
+      if (failed) throw new Error('Disconnected');
+      return fs.readFile(...args);
+    } } });
+    await expect(store.list()).rejects.toThrow('Disconnected');
+    failed = false;
+    expect(await store.list()).toEqual([group(1)]);
+  });
+
   it('keeps at most 100 groups, dropping the oldest finished ones with their page copies and never one in play', async () => {
     const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-share-store-'));
     directories.push(dataDir);

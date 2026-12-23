@@ -10,6 +10,8 @@ import {
 } from '@/lib/inputHistoryScope';
 import { normalizePath } from '@/lib/pathNormalization';
 import type { AttachedFile } from '@/stores/types/sessionTypes';
+import type { QueuedContextPart } from './messageQueueItem';
+import { historyWithPages, historyPageSchema, type InputHistoryPage } from '@/lib/messages/sharedPageHistory';
 
 export type InputHistoryIdentity = {
   runtimeKey: string;
@@ -28,6 +30,7 @@ export type InputHistoryAttachment = {
 };
 
 export type InputHistorySubmission = {
+  pages?: InputHistoryPage[];
   text: string;
   attachmentKeys: string[];
   restorableAttachments: InputHistoryAttachment[];
@@ -128,6 +131,7 @@ const attachmentSchema = z.object({
 });
 
 const entrySchema = z.object({
+  pages: z.array(historyPageSchema).optional(),
   text: z.string(),
   attachmentKeys: z.array(z.string()),
   restorableAttachments: z.array(attachmentSchema),
@@ -430,11 +434,18 @@ const toRestorableAttachment = (attachment: AttachedFile): InputHistoryAttachmen
   };
 };
 
+export function queuedHistorySubmission(text: string, attachments: readonly AttachedFile[], context?: readonly QueuedContextPart[]) {
+  const history = historyWithPages(text, context?.filter((part) => part.kind === 'context') ?? []);
+  return createInputHistorySubmission(history.text, attachments, history.pages);
+}
+
 export const createInputHistorySubmission = (
   text: string,
   attachments: readonly AttachedFile[],
+  pages?: InputHistoryPage[],
 ): InputHistorySubmission => ({
   text,
+  pages: pages?.length ? pages : undefined,
   attachmentKeys: attachments.map(buildAttachmentKey),
   restorableAttachments: attachments
     .map(toRestorableAttachment)
@@ -462,6 +473,7 @@ const areAttachmentsEqual = (
 const isDuplicateSubmission = (entry: InputHistoryEntry | undefined, submission: InputHistorySubmission): boolean => (
   entry !== undefined
   && entry.text === submission.text
+  && entry.pages?.length === submission.pages?.length
   && entry.attachmentKeys.length === submission.attachmentKeys.length
   && entry.attachmentKeys.every((key, index) => key === submission.attachmentKeys[index])
   && areAttachmentsEqual(entry.restorableAttachments, submission.restorableAttachments)
@@ -479,6 +491,7 @@ const appendToNamespace = (
     if (isDuplicateSubmission(previous, submission)) continue;
     entries.push({
       text: submission.text,
+      pages: submission.pages,
       attachmentKeys: [...submission.attachmentKeys],
       restorableAttachments: submission.restorableAttachments.map((attachment) => ({ ...attachment })),
       submittedAt: getNextTimestamp(),

@@ -538,11 +538,6 @@ export const ChatQuoteHighlightLayer = React.memo(function ChatQuoteHighlightLay
         }, POPOVER_CLOSE_DELAY_MS);
     }, []);
 
-    const cancelClose = React.useCallback(() => {
-        if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
-        closeTimerRef.current = null;
-    }, []);
-
     React.useEffect(() => {
         if (popover && !openMark) closePopover();
     }, [closePopover, openMark, popover]);
@@ -629,18 +624,20 @@ export const ChatQuoteHighlightLayer = React.memo(function ChatQuoteHighlightLay
         };
         const handlePointerMove = (event: PointerEvent) => {
             if (event.pointerType !== 'mouse' || editingRef.current || popoverRef.current?.measure) return;
-            if (capsuleMarkIdAt(event.target) === openMarkId
+            if ((event.target instanceof Node && popoverElementRef.current?.contains(event.target))
+                || capsuleMarkIdAt(event.target) === openMarkId
                 || isInPopoverCorridor(event.clientX, event.clientY)
                 || markAtPoint(rangesRef.current, event.clientX, event.clientY) === openMarkId) {
-                cancelClose();
+                clearTimers();
             } else {
                 scheduleClose();
             }
         };
         const handlePressOutside = (event: PointerEvent) => {
-            // SAFETY: a pointer event target inside the document is always a
-            // Node; `contains` only needs that.
-            if (popoverElementRef.current?.contains(event.target as Node)) return;
+            if (event.target instanceof Node && popoverElementRef.current?.contains(event.target)) {
+                clearTimers();
+                return;
+            }
             if (capsuleMarkIdAt(event.target) === openMarkId) return;
             if (markAtPoint(rangesRef.current, event.clientX, event.clientY) === openMarkId) return;
             closePopover();
@@ -656,7 +653,7 @@ export const ChatQuoteHighlightLayer = React.memo(function ChatQuoteHighlightLay
             document.removeEventListener('pointerdown', handlePressOutside);
             document.removeEventListener('pointermove', handlePointerMove, { capture: true });
         };
-    }, [cancelClose, closePopover, isInPopoverCorridor, openMarkId, scheduleClose]);
+    }, [clearTimers, closePopover, isInPopoverCorridor, openMarkId, scheduleClose]);
 
     const capsules = capsuleOverlay?.scrollNode === scrollNode
         ? capsuleOverlay.items.flatMap((item) => {

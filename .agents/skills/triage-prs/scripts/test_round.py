@@ -1,5 +1,6 @@
 """Coordinator contracts. No agent, repository or network access."""
 
+import json
 import tempfile
 import subprocess
 import sys
@@ -308,6 +309,42 @@ class RoundTests(unittest.TestCase):
                 self.assertEqual(resumed.state["rows"]["2"]["commit"], commit)
                 with self.assertRaises(ValueError):
                     io.reconcile({**row, "preparation": "another-round"})
+
+    def test_prepared_source_must_be_the_snapshot_repository_and_open_to_us(self):
+        base = "b" * 40
+        row = {"number": 2, "head": SHA, "branch": "topic", "preparation": "token", "stage": "Validate"}
+        cases = [("fixture/renamed", "fixture/renamed", "true", True), ("fixture", "fixture/openchamber", "true", True),
+                 ("openchamber", io.REPO, "false", True),
+                 ("fixture/renamed", "fixture/renamed", "false", False),
+                 ("fixture", "fixture/openchamber", "false", False),
+                 ("openchamber/renamed", "openchamber/renamed", "false", False),
+                 ("fixture/renamed", "fixture/other", "true", False), ("fixture", "fixture/renamed", "true", False),
+                 ("fixture/renamed", io.REPO, "true", False)]
+        with tempfile.TemporaryDirectory() as temp, patch.object(io, "ROOT", Path(temp)), patch.object(
+                io, "run", side_effect=lambda *args, **_: "refs/heads/pr2" if args[1] == "symbolic-ref" else SHA):
+            state = Path(temp) / "st-2"
+            state.mkdir()
+            (state / "prepared.txt").write_text(f"token {base} index files")
+            for source, repo, allowed, accepted in cases:
+                with self.subTest(source=source, repo=repo, allowed=allowed):
+                    (state / "cur.txt").write_text(f"{source} topic {allowed} {SHA}")
+                    if accepted:
+                        self.assertEqual(io.prepared({**row, "repo": repo}), base)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "Prepared source differs"):
+                            io.prepared({**row, "repo": repo})
+
+    def test_same_repository_preparation_needs_write_permission_first(self):
+        row = {"number": 2, "head": SHA, "branch": "topic", "repo": io.REPO, "author": "fixture"}
+        for permission, message in (("READ", "No write permission"), (None, "No write permission"),
+                                    ("WRITE", "contributor's identity"), ("MAINTAIN", "contributor's identity"),
+                                    ("ADMIN", "contributor's identity")):
+            # The refused author stops an allowed preparation before it touches a worktree.
+            answer = json.dumps({"data": {"repository": {"viewerPermission": permission}}})
+            with self.subTest(permission=permission), patch.object(io, "run", return_value=answer), \
+                    patch.object(io, "api", return_value={"author": {"login": "other"}}):
+                with self.assertRaisesRegex(ValueError, message):
+                    io.prepare(row)
 
     def test_resume_does_not_resend_a_push(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(io, "pending") as pending:

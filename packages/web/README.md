@@ -31,6 +31,10 @@ have exited. Any live PID keeps its directory, including after PID reuse.
 
 ## Usage
 
+Set `OPENCHAMBER_SKIP_ONBOARDING=1` on the server to skip the first-run tour.
+Development servers and test stands skip it by default. Set it to `0` to
+test the tour with a fresh profile. This leaves connection setup and recovery intact.
+
 ```bash
 openchamber                          # Start on port 3000
 openchamber --port 8080              # Custom port

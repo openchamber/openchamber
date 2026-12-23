@@ -1,3 +1,4 @@
+import { tourI18n } from './tour.i18n';
 import type { I18nKey } from './en';
 import { settingsDict } from './ja.settings';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
@@ -41,6 +42,7 @@ import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
+import { workStatusLayoutI18n } from './work-status-layout.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
@@ -71,6 +73,7 @@ import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
 import { overviewI18n } from './overview.i18n';
@@ -243,6 +246,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.publish.cancelled': 'push をキャンセルしました。何も送信していません。',
   'gitView.publish.succeeded': 'push しました',
   ...linearIssuePickerI18n.ja,
+  ...tourI18n.ja,
   ...machineWorkI18n.ja,
   ...referencePickerI18n.ja,
   ...repositoryDiscussionsI18n.ja,
@@ -283,6 +287,7 @@ export const dict: Record<I18nKey, string> = {
   ...machineUsageI18n.ja,
   ...openCodeProxyI18n.ja,
   ...workStatusAccountsI18n.ja,
+  ...workStatusLayoutI18n.ja,
   ...compactionSettingsI18n.ja,
   ...usageAccountSourceI18n.ja,
   ...heapSnapshotI18n.ja,
@@ -311,6 +316,7 @@ export const dict: Record<I18nKey, string> = {
   ...worktreeArchiveI18n.ja,
   ...operatorChildrenI18n.ja,
   ...leadI18n.ja,
+  ...squadI18n.ja,
   ...syncedItemsI18n.ja,
   ...omniSearchI18n.ja,
   ...overviewI18n.ja,
@@ -811,6 +817,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.activity.chatsEmpty': 'まだチャットはありません。',
   'sessions.sidebar.timeline.noSessionsYet': 'まだセッションがありません',
   'chat.chatInput.chooseProject': 'プロジェクトを選択',
+  'chat.chatInput.noProject': 'プロジェクトなし',
   'sessions.sidebar.header.projectDisplay.label': 'プロジェクト表示',
   'sessions.sidebar.header.projectDisplay.all': 'すべてのプロジェクト',
   'sessions.sidebar.header.listGrouping.label': 'セッション',
@@ -1289,6 +1296,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.history.renderDiffAnyway': 'とにかくレンダリング',
   'gitView.history.title': '履歴',
   'gitView.history.refresh': '更新',
+  'gitView.list.title': 'リスト',
   'gitView.graph.title': 'グラフ',
   'gitView.integrate.checking': '確認中…',
   'gitView.integrate.cherryPickAbortedToast': 'チェリーピックを中止しました',
@@ -2854,6 +2862,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.messageBody.tts.stopSpeaking': '読み上げを停止',
   'chat.messageBody.tts.readAloud': '読み上げ',
   'chat.messageBody.tts.readAloudWithProvider': '読み上げ（{provider}音声）',
+  'chat.messageBody.tts.nothingToRead': '読み上げる内容がありません。コードブロックとリンクは読み上げません。',
   'planView.tts.readAloud': '計画を読み上げ',
   'planView.tts.stopSpeaking': '読み上げを停止',
   'filesView.tts.readAloud': 'ファイルを読み上げ',
@@ -3085,6 +3094,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.modelControls.customPrompt': 'カスタムプロンプト',
   'chat.modelControls.selectModel': 'モデルを選択',
   'chat.modelControls.thinking': '思考',
+  'chat.modelControls.copyId': 'モデルIDをコピー',
+  'chat.modelControls.idCopied': 'モデルIDをコピーしました',
   'chat.modelControls.inheritedVariantTooltip': '思考: {variant}（このモデルのデフォルト）',
   'chat.modelControls.rememberedVariantTooltip': '思考: {variant}（このモデルで最後に使用）',
   'chat.modelControls.default': 'デフォルト',
@@ -3861,14 +3872,11 @@ export const dict: Record<I18nKey, string> = {
   'chat.workStatus.subagent.needsPermission': '許可が必要',
   'chat.workStatus.subagent.askedQuestion': '質問があります',
   'chat.workStatus.section.contextBreakdown': 'コンテキストソース',
-  'chat.workStatus.breakdown.skills': 'スキル',
   'chat.workStatus.breakdown.pinnedNote': 'メモ',
   'chat.workStatus.breakdown.unpin': 'コンテキストからピンを外す',
   'chat.workStatus.breakdown.pinnedPlan': 'プラン',
-  'chat.workStatus.breakdown.memory': 'エージェントメモリ',
   'chat.workStatus.breakdown.pinnedKnowledgeSingle': '{count} 件ピン留め',
   'chat.workStatus.breakdown.pinnedKnowledgePlural': '{count} 件ピン留め',
-  'chat.workStatus.breakdown.mcp': 'MCP サーバー',
   'chat.workStatus.action.openChanges': '変更を開く',
   'chat.workStatus.action.openGit': 'Git パネルを開く',
   'chat.workStatus.action.openPr': 'プルリクエストを開く',
@@ -3923,24 +3931,6 @@ export const dict: Record<I18nKey, string> = {
   'chat.workStatus.pinned.unpin': 'ピン留めを解除',
   'chat.workStatus.pinned.reveal': 'メッセージへ移動',
   'chat.workStatus.pinned.unpinFailed': 'ピン留めを解除できませんでした',
-  'chat.workStatus.section.openDecisions': '未決定の項目',
-  'chat.workStatus.openDecisions.untitledBlock': '返信内の選択肢',
-  'chat.workStatus.openDecisions.untitledPage': 'ページ',
-  'chat.workStatus.openDecisions.locating': 'ページ、検索中…',
-  'chat.workStatus.openDecisions.hiddenByRevert': '取り消しにより非表示',
-  'chat.workStatus.openDecisions.notFound': 'このセッションで見つかりません',
-  'chat.workStatus.openDecisions.scanning': 'メッセージを読み込み中…',
-  'chat.workStatus.openDecisions.rechecking': '再確認中…',
-  'chat.workStatus.openDecisions.checking': '一部の返信を確認中です',
-  'chat.workStatus.openDecisions.unknown': '一部の返信を確認できませんでした',
-  'chat.workStatus.openDecisions.error': 'メッセージを読み込めませんでした',
-  'chat.workStatus.openDecisions.retry': '再試行',
-  'chat.workStatus.openDecisions.incomplete': '古いメッセージは未確認です',
-  'chat.workStatus.openDecisions.checkOlder': '古いメッセージを確認',
-  'chat.workStatus.openDecisions.pagesLoading': '開いているページを読み込み中',
-  'chat.workStatus.openDecisions.pagesFailed': '開いているページを読み込めませんでした',
-  'chat.workStatus.openDecisions.pagesUnavailable': 'ここではページを利用できません',
-  'chat.workStatus.openDecisions.none': '未決定の項目はありません',
   'chat.workStatus.action.openContext': 'コンテキストパネルを開く',
   'chat.workStatus.section.linkedIssues': 'リンク済み',
   'chat.workStatus.linkedIssues.openOnProvider': '{provider} で {reference} を開く',

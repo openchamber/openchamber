@@ -1,3 +1,4 @@
+import { tourI18n } from './tour.i18n';
 import type { LocaleDictionary } from './en';
 import { settingsDict } from './fr.settings';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
@@ -41,6 +42,7 @@ import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
+import { workStatusLayoutI18n } from './work-status-layout.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
@@ -71,6 +73,7 @@ import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
 import { overviewI18n } from './overview.i18n';
@@ -243,6 +246,7 @@ export const dict: LocaleDictionary = {
   'gitView.publish.cancelled': 'Push annulé. Rien n’a été envoyé.',
   'gitView.publish.succeeded': 'Poussé',
   ...linearIssuePickerI18n.fr,
+  ...tourI18n.fr,
   ...machineWorkI18n.fr,
   ...referencePickerI18n.fr,
   ...repositoryDiscussionsI18n.fr,
@@ -283,6 +287,7 @@ export const dict: LocaleDictionary = {
   ...machineUsageI18n.fr,
   ...openCodeProxyI18n.fr,
   ...workStatusAccountsI18n.fr,
+  ...workStatusLayoutI18n.fr,
   ...compactionSettingsI18n.fr,
   ...usageAccountSourceI18n.fr,
   ...heapSnapshotI18n.fr,
@@ -311,6 +316,7 @@ export const dict: LocaleDictionary = {
   ...worktreeArchiveI18n.fr,
   ...operatorChildrenI18n.fr,
   ...leadI18n.fr,
+  ...squadI18n.fr,
   ...syncedItemsI18n.fr,
   ...omniSearchI18n.fr,
   ...overviewI18n.fr,
@@ -648,6 +654,7 @@ export const dict: LocaleDictionary = {
   'sessions.sidebar.activity.chatsEmpty': 'Aucune discussion pour le moment.',
   'sessions.sidebar.timeline.noSessionsYet': 'Pas encore de session',
   'chat.chatInput.chooseProject': 'Choisir un projet',
+  'chat.chatInput.noProject': 'Sans projet',
   'sessions.sidebar.header.projectDisplay.label': 'Afficher les projets',
   'sessions.sidebar.header.projectDisplay.all': 'Tous les projets',
   'sessions.sidebar.header.listGrouping.label': 'Sessions',
@@ -1122,6 +1129,7 @@ export const dict: LocaleDictionary = {
   'gitView.history.renderDiffAnyway': 'Rendre quand même',
   'gitView.history.title': 'Historique',
   'gitView.history.refresh': 'Actualiser',
+  'gitView.list.title': 'Liste',
   'gitView.graph.title': 'Graphique',
   'gitView.integrate.checking': 'Vérification…',
   'gitView.integrate.cherryPickAbortedToast': 'Cherry-pick annulé',
@@ -2564,6 +2572,7 @@ export const dict: LocaleDictionary = {
   'chat.messageBody.tts.stopSpeaking': 'Arrêter la lecture',
   'chat.messageBody.tts.readAloud': 'Lire à haute voix',
   'chat.messageBody.tts.readAloudWithProvider': 'Lire à haute voix (voix {provider})',
+  'chat.messageBody.tts.nothingToRead': 'Rien à lire à haute voix. Les blocs de code et les liens sont ignorés.',
   'chat.messageBody.toast.noProject': 'Aucun projet trouvé pour cette session',
   'chat.messageBody.toast.savePlanFailed': 'Échec de l\'enregistrement du plan',
   'chat.messageBody.toast.planSaved': 'Plan enregistré',
@@ -2770,6 +2779,8 @@ export const dict: LocaleDictionary = {
   'chat.modelControls.customPrompt': 'Prompt personnalisé',
   'chat.modelControls.selectModel': 'Sélectionner un modèle',
   'chat.modelControls.thinking': 'Pensée',
+  'chat.modelControls.copyId': 'Copier l’identifiant du modèle',
+  'chat.modelControls.idCopied': 'Identifiant du modèle copié',
   'chat.modelControls.inheritedVariantTooltip': 'Pensée : {variant}, valeur par défaut de ce modèle',
   'chat.modelControls.rememberedVariantTooltip': 'Pensée : {variant}, dernière valeur utilisée avec ce modèle',
   'chat.modelControls.default': 'Défaut',
@@ -3861,14 +3872,11 @@ export const dict: LocaleDictionary = {
   'chat.workStatus.subagent.needsPermission': 'demande une autorisation',
   'chat.workStatus.subagent.askedQuestion': 'a posé une question',
   'chat.workStatus.section.contextBreakdown': 'Sources de contexte',
-  'chat.workStatus.breakdown.skills': 'Compétences',
   'chat.workStatus.breakdown.pinnedNote': 'note',
   'chat.workStatus.breakdown.unpin': 'Détacher du contexte',
   'chat.workStatus.breakdown.pinnedPlan': 'plan',
-  'chat.workStatus.breakdown.memory': 'Mémoire de l’agent',
   'chat.workStatus.breakdown.pinnedKnowledgeSingle': '{count} épinglé',
   'chat.workStatus.breakdown.pinnedKnowledgePlural': '{count} épinglés',
-  'chat.workStatus.breakdown.mcp': 'Serveurs MCP',
   'chat.workStatus.action.openChanges': 'Ouvrir les modifications',
   'chat.workStatus.action.openGit': 'Ouvrir le panneau Git',
   'chat.workStatus.action.openPr': 'Ouvrir la pull request',
@@ -3923,24 +3931,6 @@ export const dict: LocaleDictionary = {
   'chat.workStatus.pinned.unpin': 'Détacher le message',
   'chat.workStatus.pinned.reveal': 'Aller au message',
   'chat.workStatus.pinned.unpinFailed': 'Impossible de détacher le message',
-  'chat.workStatus.section.openDecisions': 'Décisions en attente',
-  'chat.workStatus.openDecisions.untitledBlock': 'Choix dans une réponse',
-  'chat.workStatus.openDecisions.untitledPage': 'Page',
-  'chat.workStatus.openDecisions.locating': 'Page, recherche en cours…',
-  'chat.workStatus.openDecisions.hiddenByRevert': 'Masquée par une annulation',
-  'chat.workStatus.openDecisions.notFound': 'Introuvable dans cette session',
-  'chat.workStatus.openDecisions.scanning': 'Lecture des messages…',
-  'chat.workStatus.openDecisions.rechecking': 'Nouvelle vérification…',
-  'chat.workStatus.openDecisions.checking': 'Vérification de certaines réponses en cours',
-  'chat.workStatus.openDecisions.unknown': 'Certaines réponses n’ont pas pu être vérifiées',
-  'chat.workStatus.openDecisions.error': 'Impossible de lire les messages',
-  'chat.workStatus.openDecisions.retry': 'Réessayer',
-  'chat.workStatus.openDecisions.incomplete': 'Messages plus anciens pas encore vérifiés',
-  'chat.workStatus.openDecisions.checkOlder': 'Vérifier les plus anciens',
-  'chat.workStatus.openDecisions.pagesLoading': 'Chargement des pages ouvertes',
-  'chat.workStatus.openDecisions.pagesFailed': 'Impossible de lire les pages ouvertes',
-  'chat.workStatus.openDecisions.pagesUnavailable': 'Les pages ne sont pas disponibles ici',
-  'chat.workStatus.openDecisions.none': 'Aucune décision en attente',
   'chat.workStatus.action.openContext': 'Ouvrir le panneau de contexte',
   'chat.workStatus.section.linkedIssues': 'Liés',
   'chat.workStatus.linkedIssues.openOnProvider': 'Ouvrir {reference} sur {provider}',

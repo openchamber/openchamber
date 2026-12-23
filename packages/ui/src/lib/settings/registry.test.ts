@@ -341,8 +341,7 @@ describe('settings registry', () => {
     try {
       useUIStore.getState().setWorkStatusSectionOrder(['mcp', 'repository', 'session']);
       const order = useUIStore.getState().workStatusSectionOrder;
-      // Open decisions, added later, lands right after MCP wherever the user put it (PLACED_AFTER).
-      expect(order.slice(0, 4)).toEqual(['mcp', 'openDecisions', 'repository', 'session']);
+      expect(order.slice(0, 3)).toEqual(['mcp', 'repository', 'session']);
       expect(AUTO_SAVE_KEYS).toContain('workStatusSectionOrder');
       expect(MIRRORED_KEYS).toContain('workStatusSectionOrder');
       const parsed = parseSettingsDocument(JSON.parse(JSON.stringify({ workStatusSectionOrder: readAutoSaveSnapshot().workStatusSectionOrder })));
@@ -363,19 +362,19 @@ describe('settings registry', () => {
   test('section order: a saved default moves on apply, a dragged order stays', () => {
     const original = useUIStore.getState();
     const savedDefault = ['session', 'repository', 'usage', 'telemetry', 'subagents', 'workflows', 'mcp', 'pinned', 'contextSources'];
-    // Sections added after an order was saved land in it: Tasks after Subagents, Open decisions after MCP.
-    const savedWithLaterSections = ['session', 'repository', 'usage', 'telemetry', 'subagents', 'tasks', 'workflows', 'mcp', 'openDecisions', 'pinned', 'contextSources'];
+    // Sections added after an order was saved land in it: Tasks after Subagents.
+    const savedWithTasks = ['session', 'repository', 'usage', 'telemetry', 'subagents', 'tasks', 'workflows', 'mcp', 'pinned', 'contextSources'];
     try {
       applySettingsToStores(parseSettingsDocument({ workStatusSectionOrder: savedDefault }) ?? {});
       expect(useUIStore.getState().workStatusSectionOrder.slice(0, 4)).toEqual(['session', 'repository', 'usage', 'contextSources']);
       expect(useUIStore.getState().workStatusSectionOrderExplicit).toBe(false);
 
       useUIStore.getState().setWorkStatusSectionOrder(savedDefault);
-      expect(useUIStore.getState().workStatusSectionOrder).toEqual(savedWithLaterSections);
+      expect(useUIStore.getState().workStatusSectionOrder).toEqual(savedWithTasks);
       expect(useUIStore.getState().workStatusSectionOrderExplicit).toBe(true);
 
       applySettingsToStores(parseSettingsDocument({ workStatusSectionOrder: savedDefault, workStatusSectionOrderExplicit: true }) ?? {});
-      expect(useUIStore.getState().workStatusSectionOrder).toEqual(savedWithLaterSections);
+      expect(useUIStore.getState().workStatusSectionOrder).toEqual(savedWithTasks);
 
       useUIStore.setState({ workStatusSectionOrderExplicit: false });
       applySettingsToStores(parseSettingsDocument({ workStatusSectionOrder: savedDefault, workStatusSectionOrderExplicit: true }) ?? {});
@@ -390,7 +389,7 @@ describe('settings registry', () => {
     if (!migrate) throw new Error('Expected a migration');
     const savedDefault = ['session', 'repository', 'usage', 'telemetry', 'subagents', 'workflows', 'mcp', 'pinned', 'contextSources'];
     expect(await migrate({ workStatusSectionOrder: savedDefault }, 26)).toMatchObject({
-      workStatusSectionOrder: ['session', 'repository', 'usage', 'contextSources', 'telemetry', 'subagents', 'tasks', 'workflows', 'mcp', 'openDecisions', 'pinned'],
+      workStatusSectionOrder: ['session', 'repository', 'usage', 'contextSources', 'telemetry', 'subagents', 'tasks', 'workflows', 'mcp', 'pinned'],
     });
   });
 
@@ -562,9 +561,22 @@ describe('settings registry', () => {
     for (const key of DESKTOP_SHELL_KEYS) expect(snapshot.fields[key].owner).toBe('desktop-shell');
   });
 
-  test('scopes session recap and next-message suggestion metadata to server-backed surfaces', () => {
+  test('lead model approval resets on a fresh profile read but survives unrelated patches', () => {
+    const initial = useUIStore.getState().leadModelApprovalEnabled;
+    try {
+      applySettingsToStores({ leadModelApprovalEnabled: false }, 'read');
+      applySettingsToStores({});
+      expect(useUIStore.getState().leadModelApprovalEnabled).toBe(false);
+      applySettingsToStores({}, 'read');
+      expect(useUIStore.getState().leadModelApprovalEnabled).toBe(true);
+    } finally {
+      useUIStore.setState({ leadModelApprovalEnabled: initial });
+    }
+  });
+
+  test('scopes session assistance metadata to server-backed surfaces', () => {
     const snapshot = buildSettingsRegistrySnapshot();
-    for (const key of ['sessionRecapEnabled', 'sessionSuggestionEnabled', 'sessionReviewOfferEnabled'] as const) {
+    for (const key of ['leadModelApprovalEnabled', 'sessionRecapEnabled', 'sessionSuggestionEnabled', 'sessionReviewOfferEnabled'] as const) {
       expect(SETTINGS_REGISTRY[key].surfaces).toEqual(['web', 'desktop', 'mobile']);
       expect(snapshot.fields[key]?.surfaces).toEqual(['web', 'desktop', 'mobile']);
     }

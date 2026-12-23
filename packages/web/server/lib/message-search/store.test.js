@@ -69,12 +69,25 @@ describe.skipIf(!open)('message search store', () => {
   });
 
   it('pages globally newest session representatives without duplicates, including timestamp ties', () => {
-    const store = openMessageSearchStore(open(':memory:'));
+    const connection = open(':memory:');
+    const bodies = [];
+    const track = (row) => {
+      if (row?.text !== undefined) bodies.push(row.text);
+      return row;
+    };
+    const store = openMessageSearchStore({
+      ...connection,
+      *iterate(...args) {
+        for (const row of connection.iterate(...args)) yield track(row);
+      },
+      all: (...args) => connection.all(...args).map(track),
+      get: (...args) => track(connection.get(...args)),
+    });
     for (const id of ['a', 'b', 'c', 'd', 'e']) seedSession(store, id);
     store.putMessages([
-      { id: 'a100', sessionId: 'a', role: 'user', createdAt: 100, text: 'common term' },
+      { id: 'a100', sessionId: 'a', role: 'user', createdAt: 100, text: 'common newest' },
       { id: 'b90', sessionId: 'b', role: 'user', createdAt: 90, text: 'common term' },
-      { id: 'a70', sessionId: 'a', role: 'user', createdAt: 70, text: 'common term' },
+      { id: 'a70', sessionId: 'a', role: 'user', createdAt: 70, text: 'common duplicate' },
       { id: 'c60', sessionId: 'c', role: 'user', createdAt: 60, text: 'common term' },
       { id: 'd60', sessionId: 'd', role: 'user', createdAt: 60, text: 'common term' },
       { id: 'e60', sessionId: 'e', role: 'user', createdAt: 60, text: 'common term' },
@@ -85,9 +98,11 @@ describe.skipIf(!open)('message search store', () => {
     const third = groupedPage(store, { createdAt: second.hits.at(-1).createdAt, sessionId: second.hits.at(-1).sessionId });
 
     expect(first.hits.map((hit) => hit.sessionId)).toEqual(['a', 'b']);
+    expect(first.hits[0]).toMatchObject({ text: 'common newest', matchCount: 2 });
     expect(second.hits.map((hit) => hit.sessionId)).toEqual(['e', 'd']);
     expect(third.hits.map((hit) => hit.sessionId)).toEqual(['c']);
     expect(new Set([...first.hits, ...second.hits, ...third.hits].map((hit) => hit.sessionId)).size).toBe(5);
+    expect(bodies.sort()).toEqual(['common newest', ...Array(4).fill('common term')]);
     store.close();
   });
 

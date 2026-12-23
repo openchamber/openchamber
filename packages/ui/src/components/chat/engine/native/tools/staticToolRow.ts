@@ -2,7 +2,7 @@ import type { TurnActivityRecord } from '../../../lib/turns/types';
 import { isSkillTool } from '@/lib/opencode/tools';
 import { getRelativeFilePath } from '@/lib/path-utils';
 import { isImageFile, getToolMetadata } from '@/lib/toolHelpers';
-import { getExternalFaviconUrl } from '@/lib/url';
+import { TOOL_LINK_ICON_CLASS, linkIcon, mountLinkIcon } from '../../../markdown/linkIcon';
 import { openSkillSettings } from '@/components/sections/skills/openSkillSettings';
 import { isSkillFilePath } from '../../../work-status/loadedSkills';
 import {
@@ -87,32 +87,32 @@ function fetchEntry() {
     const node = el('a', `min-w-0 flex-1 inline-flex items-center gap-1.5 underline decoration-[color:var(--tools-description)] underline-offset-2 hover:opacity-90 truncate whitespace-nowrap ${TOOL_ROW_DESCRIPTION_CLASS}`, { target: '_blank', rel: 'noopener noreferrer' });
     const label = el('span', 'min-w-0 truncate');
     const text = document.createTextNode('');
-    const favicon = el('span', 'inline-flex size-[18px] flex-shrink-0 items-center justify-center rounded oc-tile-inset');
-    const image = el('img', 'size-3.5 rounded-sm', { alt: '', 'aria-hidden': 'true', loading: 'lazy', decoding: 'async' });
-    favicon.append(image);
+    const favicon = el('span', TOOL_LINK_ICON_CLASS);
+    let cleanup: (() => void) | undefined;
     label.append(text);
     syncColor(node, TOOL_COLOR);
     let href: string | undefined;
     let open: ((url: string) => void) | undefined;
-    image.onerror = () => favicon.remove();
     node.onclick = (event) => {
         if (!href || !open || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
         stopClick(event);
         open(href);
     };
-    return (url: string, context: NativeContext) => {
+    const update = (url: string, context: NativeContext) => {
         open = context.toolRows?.openChatLink;
         if (url !== href) {
             href = url;
-            const faviconUrl = getExternalFaviconUrl(url);
+            cleanup?.();
+            const icon = linkIcon(url);
+            cleanup = icon ? mountLinkIcon(favicon, icon) : undefined;
             syncAttribute(node, 'href', chatExternalLinkHref(url));
             syncAttribute(node, 'title', url);
-            syncAttribute(image, 'src', faviconUrl ?? undefined);
             syncText(text, url);
-            syncChildren(node, faviconUrl ? [favicon, label] : [label]);
+            syncChildren(node, icon ? [favicon, label] : [label]);
         }
         return node;
     };
+    return { update, dispose: () => cleanup?.() };
 }
 
 function skillEntry() {
@@ -208,7 +208,7 @@ export function createStaticToolRow(input: StaticToolRowInput, context: NativeCo
             } else if (['webfetch', 'fetch', 'curl', 'wget'].includes(kind)) {
                 descriptions.forEach((url, index) => {
                     const row = fetchRows[index] ??= fetchEntry();
-                    children.push(row(url, next));
+                    children.push(row.update(url, next));
                 });
             } else if (descriptions.length) {
                 fallback.sync(descriptions.join(' '), textClass, TOOL_COLOR, undefined, animate);
@@ -227,6 +227,7 @@ export function createStaticToolRow(input: StaticToolRowInput, context: NativeCo
         update,
         dispose() {
             readRows.clear();
+            for (const row of fetchRows) row.dispose();
             busy.dispose();
             icon.dispose();
         },

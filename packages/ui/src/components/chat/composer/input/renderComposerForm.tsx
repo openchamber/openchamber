@@ -1,3 +1,4 @@
+import { isValidElement } from 'react';
 import type { useI18n } from '@/lib/i18n';
 import type { useComposerSessionScope } from './useComposerSessionScope';
 import type { useComposerSessionLifecycle } from './useComposerSessionLifecycle';
@@ -37,6 +38,7 @@ import { ParallelComposerStrip } from '../../composer/parallel/ParallelComposerS
 import { BtwPanel } from '../../btw/BtwPanel';
 import { ActiveEditorFileSuggestion } from '../../FileAttachment';
 import { withAttachmentChips } from '../../message/parts/attachmentCitationChips';
+import { withSharedPageTitles } from '../referenceLinks';
 import { cn } from '@/lib/utils';
 import { shouldPreserveDeferredEnterShift } from '../../composer/keyboardPolicy';
 import { isIMECompositionEvent } from '@/lib/ime';
@@ -57,7 +59,6 @@ import { PermissionDock } from '@/components/chat/PermissionDock';
 import { MessageSelectionBar } from '@/components/chat/messageSelection/MessageSelectionBar';
 import { ComposerUnderMessageSelectionContext } from '@/lib/dictation/composerRecording';
 import type { ChatInputProps } from './chatInputProps';
-import { renderDraftTitle } from './ComposerDraftTitle';
 import { MAX_MOBILE_COMPOSER_LINES, MAX_VISIBLE_COMPOSER_LINES, MOBILE_COMPOSER_BOUND_GAP_PX } from './composerInputLimits';
 import { MemoComposerDictation, MemoModelControls } from './memoComposerControls';
 
@@ -81,11 +82,11 @@ type Dependencies = {
     sendActions: Pick<ReturnType<typeof useComposerSendActions>, 'handlePrimaryAction' | 'handlePresetChipSubmit' | 'localCommand' | 'queueableLocalCommand'>;
     expansion: Pick<ReturnType<typeof useComposerExpansion>, 'isDesktopExpanded' | 'isMobileExpanded' | 'isComposerExpanded'>;
     preferences: Pick<ReturnType<typeof useComposerPreferences>, 'isMobile' | 'inputBarOffset' | 'currentTheme' | 'chatInputRadius' | 'hasHardwareKeyboard' | 'mobileReturnKeySends' | 'inputSpellcheckEnabled'>;
-    draftTarget: Pick<ReturnType<typeof useComposerDraftTarget>, 'showDesktopDraftPresentation' | 'draftPresentationClassName' | 'draftHeading' | 'draftProjectLabel' | 'showDraftTargetSelectors' | 'selectedDraftProject' | 'draftProjects' | 'selectedMachineId' | 'machineOptions' | 'handleDraftMachineChange' | 'selectedDraftDirectory' | 'selectedDraftBranchLabel' | 'selectedDraftBranchIsKnown' | 'selectedDraftDirectoryHasUncommittedChanges' | 'projectRootBranchOption' | 'worktreeBranchOptions' | 'spaceBranchOptions' | 'machineBranchOptions' | 'machineWorktreeOptions' | 'handleCreateMachineWorktree' | 'draftBranchItems' | 'shouldShowDraftBranchSelector' | 'handleDraftProjectChange' | 'handleDraftDirectoryChange' | 'refreshDraftTarget' | 'handleCreateSpace' | 'handleCreateCustomWorktree' | 'handleMobileDraftPickerChange' | 'unavailableDraftMachine'>;
+    draftTarget: Pick<ReturnType<typeof useComposerDraftTarget>, 'showDesktopDraftPresentation' | 'draftPresentationClassName' | 'draftHeading' | 'showDraftTargetSelectors' | 'selectedDraftProject' | 'draftProjects' | 'selectedMachineId' | 'machineOptions' | 'handleDraftMachineChange' | 'selectedDraftDirectory' | 'selectedDraftBranchLabel' | 'selectedDraftBranchIsKnown' | 'selectedDraftDirectoryHasUncommittedChanges' | 'projectRootBranchOption' | 'worktreeBranchOptions' | 'spaceBranchOptions' | 'machineBranchOptions' | 'machineWorktreeOptions' | 'handleCreateMachineWorktree' | 'draftBranchItems' | 'shouldShowDraftBranchSelector' | 'handleDraftProjectChange' | 'handleDraftDirectoryChange' | 'refreshDraftTarget' | 'handleCreateSpace' | 'handleCreateCustomWorktree' | 'handleMobileDraftPickerChange' | 'unavailableDraftMachine'>;
     controls: Pick<ReturnType<typeof useComposerControls>, 'abortShortcutReaches' | 'pillText' | 'footerIconButtonClass' | 'iconSizeClass' | 'sendIconSizeClass' | 'stopIconSizeClass' | 'openMobileAttachSheet' | 'toggleDictation' | 'desktopDictating' | 'iconButtonBaseClass' | 'goalObjectiveLength' | 'footerPaddingClass' | 'shownPermissionMode' | 'permissionModesLock' | 'isPermissionAutoAcceptInteractive' | 'handlePermissionModeCycle' | 'setDesktopDictating' | 'waitingForOpenCode' | 'footerGapClass'>;
     props: Pick<ChatInputProps, 'draftPresentationExiting' | 'onOpenSettings'>;
     mobileShell: Pick<ReturnType<typeof useComposerMobileShell>, 'mobileComposerExpanded' | 'mobileShell'>;
-    language: Pick<ReturnType<typeof useComposerLanguage>, 'attachmentFilenames' | 'languageContext'>;
+    language: Pick<ReturnType<typeof useComposerLanguage>, 'attachmentFilenames' | 'languageContext' | 'linkedReferences'>;
     sendAvailability: Pick<ReturnType<typeof useComposerSendAvailability>, 'hasContent' | 'pendingFirstSend' | 'canAbort' | 'canSend' | 'isPageWaiting'>;
     runtime: Pick<ReturnType<typeof useComposerRuntime>, 'isVSCode'>;
     referenceActions: Pick<ReturnType<typeof useComposerReferenceActions>, 'trackerPickers' | 'guestAttachItems' | 'openGuestAttach'>;
@@ -140,7 +141,7 @@ export function renderComposerForm({
         mobileReturnKeySends, inputSpellcheckEnabled,
     } = preferences;
     const {
-        showDesktopDraftPresentation, draftPresentationClassName, draftHeading, draftProjectLabel,
+        showDesktopDraftPresentation, draftPresentationClassName, draftHeading,
         showDraftTargetSelectors, selectedDraftProject, draftProjects, selectedMachineId, machineOptions, handleDraftMachineChange, selectedDraftDirectory,
         selectedDraftBranchLabel, selectedDraftBranchIsKnown,
         selectedDraftDirectoryHasUncommittedChanges, projectRootBranchOption, worktreeBranchOptions,
@@ -191,6 +192,42 @@ export function renderComposerForm({
         effectiveBtwSelection, btwModelSelectorOpen, setBtwModelSelectorOpen, pinnedComposerSelection,
     } = selection;
 
+    const draftTargets = !mobileCommentActive ? (
+        <ComposerDraftTargets
+            heading={isComposerExpanded ? undefined : draftHeading}
+            desktopTitle={showDesktopDraftPresentation}
+            isVSCode={isVSCode}
+            isMobile={isMobile}
+            showSelectors={showDraftTargetSelectors}
+            exiting={draftPresentationExiting ?? false}
+            presentationClassName={draftPresentationClassName}
+            onOpenPicker={handleMobileDraftPickerChange}
+            projects={draftProjects}
+            selectedMachineId={selectedMachineId}
+            machineOptions={machineOptions}
+            onMachineChange={handleDraftMachineChange}
+            selectedProject={selectedDraftProject}
+            selectedDirectory={selectedDraftDirectory}
+            selectedBranchLabel={selectedDraftBranchLabel}
+            selectedBranchIsKnown={selectedDraftBranchIsKnown}
+            hasUncommittedChanges={selectedDraftDirectoryHasUncommittedChanges}
+            projectRootBranchOption={projectRootBranchOption}
+            worktreeBranchOptions={worktreeBranchOptions}
+            spaceBranchOptions={spaceBranchOptions}
+            machineBranchOptions={machineBranchOptions}
+            machineWorktreeOptions={machineWorktreeOptions}
+            onCreateMachineWorktree={handleCreateMachineWorktree}
+            branchItems={draftBranchItems}
+            showBranchSelector={shouldShowDraftBranchSelector}
+            onProjectChange={handleDraftProjectChange}
+            onDirectoryChange={handleDraftDirectoryChange}
+            onRefreshTarget={refreshDraftTarget}
+            onCreateSpace={handleCreateSpace}
+            onCreateCustomWorktree={handleCreateCustomWorktree}
+            theme={currentTheme}
+        />
+    ) : null;
+
     return (
         <form
             ref={setPromptHistorySearchForm}
@@ -218,53 +255,16 @@ export function renderComposerForm({
             }}
             className={cn(
                 "relative w-full pt-0 pb-4",
+                showDesktopDraftPresentation && 'grid min-h-0 flex-1 grid-cols-1 grid-rows-[1fr_auto_1fr] py-3',
                 isDesktopExpanded && 'flex h-full min-h-0 flex-col pt-4',
                 isMobileExpanded && 'flex h-full min-h-0 flex-col pt-2',
                 isMobile && 'bottom-safe-area oc-mobile-composer'
             )}
             style={isMobile && inputBarOffset > 0 ? { marginBottom: `${inputBarOffset}px` } : undefined}
         >
-            {showDesktopDraftPresentation ? (
-                <div className={cn('chat-input-column mb-7 text-center', draftPresentationClassName)}>
-                    <h1 className="text-balance text-2xl font-normal tracking-tight text-foreground md:text-3xl">
-                        {renderDraftTitle(draftHeading, draftProjectLabel)}
-                    </h1>
-                </div>
-            ) : null}
+            {showDesktopDraftPresentation && <div className="chat-input-column self-end">{draftTargets}</div>}
             <div className={cn('chat-input-column relative overflow-visible', isComposerExpanded && 'flex flex-1 min-h-0 flex-col')}>
-                {!mobileCommentActive ? (<>
-                <ComposerDraftTargets
-                            isVSCode={isVSCode}
-                            isMobile={isMobile}
-                            showSelectors={showDraftTargetSelectors}
-                            exiting={draftPresentationExiting ?? false}
-                            presentationClassName={draftPresentationClassName}
-                            onOpenPicker={handleMobileDraftPickerChange}
-                            projects={draftProjects}
-                            selectedMachineId={selectedMachineId}
-                            machineOptions={machineOptions}
-                            onMachineChange={handleDraftMachineChange}
-                            selectedProject={selectedDraftProject}
-                            selectedDirectory={selectedDraftDirectory}
-                            selectedBranchLabel={selectedDraftBranchLabel}
-                            selectedBranchIsKnown={selectedDraftBranchIsKnown}
-                            hasUncommittedChanges={selectedDraftDirectoryHasUncommittedChanges}
-                            projectRootBranchOption={projectRootBranchOption}
-                            worktreeBranchOptions={worktreeBranchOptions}
-                            spaceBranchOptions={spaceBranchOptions}
-                            machineBranchOptions={machineBranchOptions}
-                            machineWorktreeOptions={machineWorktreeOptions}
-                            onCreateMachineWorktree={handleCreateMachineWorktree}
-                            branchItems={draftBranchItems}
-                            showBranchSelector={shouldShowDraftBranchSelector}
-                            onProjectChange={handleDraftProjectChange}
-                            onDirectoryChange={handleDraftDirectoryChange}
-                            onRefreshTarget={refreshDraftTarget}
-                            onCreateSpace={handleCreateSpace}
-                            onCreateCustomWorktree={handleCreateCustomWorktree}
-                            theme={currentTheme}
-                />
-                </>) : null}
+                {!showDesktopDraftPresentation && draftTargets}
                 {selectionSessionId ? (
                     <MessageSelectionBar
                         sessionId={selectionSessionId}
@@ -293,7 +293,8 @@ export function renderComposerForm({
                 ) : isMobile && !mobileComposerExpanded && !isBtwActive ? (
                     <MobilePillComposer
                         message={pillText}
-                        messageContent={withAttachmentChips(pillText, attachmentFilenames, 'pill')}
+                        messageContent={withAttachmentChips(pillText, attachmentFilenames, 'pill').map((part) =>
+                            isValidElement(part) ? part : withSharedPageTitles(part, language.linkedReferences))}
                         sessionId={currentSessionId}
                         newSessionDraftOpen={newSessionDraftOpen}
                         hasContent={Boolean(hasContent) && !pendingFirstSend}
@@ -581,8 +582,9 @@ export function renderComposerForm({
                     />
                 ) : null}
             </div>
-            {showDesktopDraftPresentation && selectedDraftProject && selectedDraftProject.kind !== 'chat' ? (
+            {showDesktopDraftPresentation ? (
                 <DraftPresetChips
+                    showForProject={Boolean(selectedDraftProject && selectedDraftProject.kind !== 'chat')}
                     onSubmit={handlePresetChipSubmit}
                     className={cn('chat-input-column mt-4', draftPresentationClassName)}
                 />

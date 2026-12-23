@@ -70,7 +70,7 @@ export const useWorkStatusVisibility = ({ isMobile, isVSCode }: Options): Result
     React.useCallback(
       (state) => {
         const panel = directoryKey ? state.contextPanelByDirectory[directoryKey] : undefined;
-        if (!panel?.expanded) return false;
+        if (!panel || state.expandedContextZone !== 'right') return false;
         const tab = isZoneShown(panel, state.contextSurfaceZones, 'right')
           ? resolveZoneActiveTab(panel, state.contextSurfaceZones, 'right')
           : null;

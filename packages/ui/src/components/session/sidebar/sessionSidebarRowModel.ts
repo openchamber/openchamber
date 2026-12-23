@@ -10,12 +10,13 @@ import type { RowPlace, SessionGroup, SessionNode, WorktreePin } from './types';
 import { computerHeadingRow, headedMachineOf, type SessionSidebarBlock, type SessionSidebarProjectGroup } from './sessionSidebarBlocks';
 import type { ProjectSection } from './projects/sessionProjectRender';
 import { collectUnfiledRoots, compareNodes, orderRootNodes, splitSessionWorktrees } from './sessionRowWorktrees';
-import { isPinnedWorktreePlacement, projectTimelineSessionFolders, registerSessionRowWorks } from './sessionRowFolders';
+import { isPinnedWorktreePlacement, worktreeForSection, projectTimelineSessionFolders, registerSessionRowWorks } from './sessionRowFolders';
 import { buildGroupRenderDescriptors } from './projects/sessionProjectRender';
 import { normalizeFolderRoots, selectFolderIdsForProjection, selectFolderRootNodes, type BlockingBadgeSessionScope } from './sessions/sessionNodeItemUtils';
 import { getAuthoritativeSessionFolderOwnerKey, getGroupFolderOwnerKey, getSessionFolderIdentityKey, getSessionFolderScopes, isArchivedFolderScope, resolveSessionFolderOwnerKey } from './sessions/sessionFolderIdentity';
 import type { SessionRowOrderEntry, SessionRowOrderWork } from './sessions/sessionRowOrder';
 import { computeSessionTreeGuides, type SessionTreeGuide } from './sessions/sessionTreeGeometry';
+import { sessionTreeLevelOf } from './sessions/sessionTreeLevel';
 import { EMPTY_MULTI_RUN_INDEX, type MultiRunIndex, type MultiRunSummary } from '@/lib/multirun/runs';
 import { isGroupWork, projectsSessionRows, worktreeFolderMemberId } from './works/sidebarWorks';
 import type { SessionDraft } from '@/stores/useSessionDraftsStore';
@@ -221,18 +222,6 @@ const SECTION_HEADER_ESTIMATE = 34;
 const STATUS_ESTIMATE = 28;
 const DATE_HEADER_ESTIMATE = 24;
 
-const treeLevelOf = (row: SessionSidebarRow): number | null => {
-  switch (row.kind) {
-    case 'group-header': return row.depth;
-    case 'folder-header': return row.depth;
-    case 'draft':
-    case 'remote-session': return row.depth;
-    case 'session':
-    case 'run': return row.depth;
-    default: return null;
-  }
-};
-
 type FolderProjection = {
   folder: SessionFolder;
   scopeKey: string;
@@ -287,7 +276,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     ...(args.chatGroup?.sessions ?? []),
     ...(args.archivedChatGroup?.sessions ?? []),
   ];
-  const worktreePinByRootId = args.sessionRows && !search ? registerSessionRowWorks(args.authoritativeSections, selectionWorks) : undefined;
+  const worktreePinByRootId = search ? undefined : registerSessionRowWorks(args.authoritativeSections, selectionWorks, args.sessionRows === true);
   const authorityStack = [...authoritativeRoots];
   while (authorityStack.length > 0) {
     const node = authorityStack.pop();
@@ -503,7 +492,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     hideHeader = hideHeader || sessionGroup;
     const rowKeyBase = `${placement.keyPrefix}${groupKey}`;
     const { nodes: worktreeNodes, worktreeByRootId } = collectUnfiledRoots(sessionWorktrees, args.foldersMap);
-    const sourceNodes = orderRootNodes([...group.sessions, ...worktreeNodes].filter((node) => !isMovedToZone(node.session.id)), pinned, args.sessionOrderIndex, worktreePinByRootId);
+    const sourceNodes = orderRootNodes([...(group.listedSessions ?? group.sessions), ...worktreeNodes].filter((node) => !isMovedToZone(node.session.id)), pinned, args.sessionOrderIndex, worktreePinByRootId);
     const indexed = indexNodes(sourceNodes);
     const selectionPoolOffset = selectionDescendantIds.length;
     selectionDescendantIds.push(...indexed.preorderIds);
@@ -521,7 +510,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
       const nodeId = nodeIdOfLocation(sessionById.get(sessionId)?.directory);
       return nodeId ? { branchLabel: null, machineName: args.machineNodes?.get(nodeId)?.name || null, place: 'machine' } : detailedMeta ?? null;
     };
-    const insideWork = isGroupWork(group) && !sessionGroup;
+    const insideWork = isGroupWork(group) && !sessionGroup && (!group.worktree || Boolean(group.space));
     const empty = sourceNodes.length === 0
       && groupDrafts.length === 0
       && groupLoaded
@@ -875,7 +864,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
         push({ kind: 'draft', key: keyFor(`${containerKey}:draft:${entry.draft.id}`), estimateSize: detailed ? TIMELINE_SESSION_ESTIMATE : SESSION_ESTIMATE, draft: entry.draft, depth: 0, projectId: entry.projectId, mixed: true, detailed });
         continue;
       }
-      appendGroup(entry.group, entry.groupKey, entry.projectId, false, undefined, {
+      appendGroup(worktreeForSection(entry.group, zoneScopeKey, runIndex.runKeyBySessionId), entry.groupKey, entry.projectId, false, undefined, {
         keyPrefix: `${containerKey}:`, depth: 0, mixed: true, zoneScopeKey,
       });
     }
@@ -886,7 +875,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     if (!more && !fewer) return;
     const hiddenNodes = hidden.flatMap((entry) => (
       entry.kind === 'session' ? [entry.item.node]
-        : entry.kind === 'group' ? entry.group.sessions.filter((node) => !isMovedToZone(node.session.id))
+        : entry.kind === 'group' ? (worktreeForSection(entry.group, zoneScopeKey, runIndex.runKeyBySessionId).listedSessions ?? entry.group.sessions).filter((node) => !isMovedToZone(node.session.id))
           : []
     ));
     if (zoneScopeKey && hiddenNodes.length > 0) {
@@ -1115,7 +1104,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
   if ((!search || !args.searchIncomplete) && rows.length === pageRowCount) {
     push({ kind: 'empty', key: search ? 'sidebar:search-empty' : 'sidebar:empty', estimateSize: 72, emptyKind: search ? 'search' : 'sidebar' });
   }
-  const guides = computeSessionTreeGuides(rows.map(treeLevelOf));
+  const guides = computeSessionTreeGuides(rows.map(sessionTreeLevelOf));
   guides.forEach((treeGuides, index) => {
     const row = rows[index];
     if (treeGuides && row) rows[index] = Object.freeze({ ...row, treeGuides });

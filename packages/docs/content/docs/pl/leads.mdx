@@ -38,10 +38,10 @@ W zakładce **Czat** możesz zmienić plan w trakcie pracy. Powiedz, czy nowe za
 
 Nad rozmową wybierz **Otwórz przegląd**. Liczba obok wskazuje, ile pytań czeka na odpowiedź.
 
-- **Wszystkie obszary** pokazuje całość pracy. Wybierz obszar, by zobaczyć zmiany, wyniki i decyzje. W sekcji **Agenci** otworzysz poszczególne sesje. Karta **Subagenci** obejmuje sesje całego zespołu.
+- **Aktywne zadania** pokazuje zadania w toku, a **Zakończone zadania** te ukończone. Wybierz zadanie, by zobaczyć zmiany, wyniki i decyzje. W sekcji **Agenci** otworzysz poszczególne sesje. Karta **Subagenci** obejmuje sesje całego zespołu. Aby wrócić do całości, wybierz **Przegląd** (na telefonie **Podsumowanie**).
 - Poszerz panel i otwórz **Brief** na pasku bocznym, aby sprawdzić cele, zasady, zgody i podział zadań. Na telefonie poproś leada o pokazanie briefu na czacie. Tam też powiedz, co zmienić.
 
-Liczby na dole dotyczą wybranego obszaru lub całej pracy. Godzina równoczesnej pracy trzech agentów liczy się jako jedna godzina. Jeśli maszyna jest niedostępna, stan jej agentów może być nieznany.
+Liczby na dole dotyczą wybranego zadania lub całej pracy. Godzina równoczesnej pracy trzech agentów liczy się jako jedna godzina. Jeśli maszyna jest niedostępna, stan jej agentów może być nieznany.
 
 ### Odpowiadanie na pytania
 
@@ -51,16 +51,16 @@ W sekcji **Sugestie** przycisk **Akceptuj** mówi leadowi, żeby zajął się pr
 
 ### Kiedy pojawia się podsumowanie
 
-Gdy przegląd jest otwarty, OpenChamber może utworzyć **Podsumowanie** na podstawie nowych raportów, wyników i decyzji. Wybierz **Ustawienia → Sesje → Mały model** lub skonfiguruj w OpenCode model do tworzenia tytułów. Bez nich nadal możesz czytać raporty i przeglądać obszary. Model czatu ich nie zastąpi.
+Gdy przegląd jest otwarty, OpenChamber może utworzyć **Podsumowanie** na podstawie nowych raportów, wyników i decyzji. Wybierz **Ustawienia → Sesje → Mały model** lub skonfiguruj w OpenCode model do tworzenia tytułów. Bez nich nadal możesz czytać raporty i przeglądać zadania. Model czatu ich nie zastąpi.
 
-Generowanie zużywa tokeny i wymaga nowych informacji oraz kompletnych źródeł. Między próbami mija co najmniej 15 minut. Po błędzie pozostaje ostatnie podsumowanie. Sprawdź godzinę i otwórz obszar, by zobaczyć nowsze wyniki.
+Generowanie zużywa tokeny i wymaga nowych informacji oraz kompletnych źródeł. Między próbami mija co najmniej 15 minut. Po błędzie pozostaje ostatnie podsumowanie. Sprawdź godzinę i otwórz zadanie, by zobaczyć nowsze wyniki.
 
 ## Podział pracy
 
 - **Bezpośrednie zlecenie**: „Napraw przekroczenie czasu logowania i pokaż test”. Sesja sama zgłasza wynik. Podczas testu lead może pracować dalej.
 - **Watch**: „Grupuj raporty co dziesięć minut, ale od razu zgłaszaj błędy i potrzebne decyzje”. Ostatni wynik też trafi do grupy. Jeśli prosisz tylko o interwencje, zwykłe zakończenia pozostają w aktywności bez budzenia leada. Ustal, kiedy ma je przejrzeć.
 - **Wait**: „Daj znać, gdy kompilacja będzie gotowa do testów”. Skrypt sprawdza warunek bez każdorazowego wywoływania modelu. Budzi leada raz, gdy warunek jest spełniony, wystąpi błąd lub upłynie termin.
-- **Pula zadań (Pool)**: Poproś wprost o stały zespół, na przykład trzech agentów, w tym jednego recenzenta. Ustal role i modele. Agenci podejmują zadania po spełnieniu zależności. Przegląd pokazuje zadania i przeszkody.
+- **Ekipa (Squad)**: Poproś wprost o stałą ekipę, na przykład trzech agentów, w tym jednego recenzenta. Ustal role i modele. Agenci podejmują zadania po spełnieniu zależności. Przegląd pokazuje zadania i przeszkody.
 - **[Workflowy](/pl/workflows/)**: „Sprawdź każdy pakiet osobno i porównaj wyniki”. Przy wielu podobnych zadaniach uzgodnij plan i modele dla każdego etapu. **Ustawienia → Ogólne → Narzędzia OpenChamber → Uruchamiaj bez mojego zatwierdzenia → Dla leadów** pomija tylko osobne kliknięcie potwierdzenia.
 
 ## Przegląd strategii
@@ -89,7 +89,7 @@ Dlatego gdy lead jest bezczynny dłużej, niż dostawca trzyma pamięć podręcz
 
 Sesja, którą utrzymujesz w gotowości, nigdy nie jest w ten sposób skracana. Leady, które pracują albo są zarchiwizowane, i krótkie rozmowy zostają nietknięte.
 
-Wyłącz **Skracaj uśpione leady** w **Ustawienia → Ogólne → Narzędzia OpenChamber** dla wszystkich leadów. OpenCode nadal skraca rozmowy po zapełnieniu okna kontekstu.
+Wyłącz **Skracaj uśpione leady** w **Ustawienia → Czat → Asystowanie → Leady** dla wszystkich leadów. OpenCode nadal skraca rozmowy po zapełnieniu okna kontekstu.
 
 ## Gdzie działają leady
 

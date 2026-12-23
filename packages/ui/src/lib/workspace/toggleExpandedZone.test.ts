@@ -7,6 +7,7 @@ const panel = () => useUIStore.getState().contextPanelByDirectory['/repo'];
 beforeEach(() => {
   useUIStore.setState({
     contextPanelByDirectory: {},
+    expandedContextZone: null,
     contextSurfaceZones: {},
     contextEditorVisible: true,
     contextEditorTreeVisible: true,
@@ -17,9 +18,9 @@ describe('toggleExpandedContextZone', () => {
   test('expands the zone on screen, then collapses it', () => {
     useUIStore.getState().openContextSurface('/repo', 'git');
     toggleExpandedContextZone('/repo');
-    expect(panel()?.expanded).toBe(true);
+    expect(useUIStore.getState().expandedContextZone).toBe('right');
     toggleExpandedContextZone('/repo');
-    expect(panel()?.expanded).toBe(false);
+    expect(useUIStore.getState().expandedContextZone).toBeNull();
   });
 
   test('skips a zone showing only the file tree and expands another one', () => {
@@ -31,7 +32,7 @@ describe('toggleExpandedContextZone', () => {
 
     toggleExpandedContextZone('/repo');
 
-    expect(panel()?.zones.left.expanded).toBe(true);
+    expect(useUIStore.getState().expandedContextZone).toBe('left');
   });
 
   test('with nothing open and the rail at the bottom, reopens the zone at the rail, expanded', () => {
@@ -45,7 +46,8 @@ describe('toggleExpandedContextZone', () => {
 
     toggleExpandedContextZone('/repo');
 
-    expect(panel()?.zones.bottom).toMatchObject({ isOpen: true, expanded: true, activeTabId: 'terminal' });
+    expect(panel()?.zones.bottom).toMatchObject({ isOpen: true, activeTabId: 'terminal' });
+    expect(useUIStore.getState().expandedContextZone).toBe('bottom');
     expect(panel()?.isOpen).toBe(false);
   });
 
@@ -54,6 +56,7 @@ describe('toggleExpandedContextZone', () => {
 
     toggleExpandedContextZone('/repo');
 
-    expect(panel()?.zones.left).toMatchObject({ isOpen: true, expanded: true });
+    expect(panel()?.zones.left.isOpen).toBe(true);
+    expect(useUIStore.getState().expandedContextZone).toBe('left');
   });
 });

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { readWaitingPages, replaceWaitingPages } from '@/sync/global-blocking-requests';
 import { resolveCachedSessionDirectory } from '@/sync/event-routing-index';
-import { applyLaterPages, laterPagesUpdatedEventSchema, laterPagesSnapshotSchema, setLaterPagesMachineRead } from '@/sync/later-pages';
+import { applyLaterPages, laterPagesUpdatedEventSchema, laterPagesSnapshotSchema } from '@/sync/later-pages';
 import { canDriveBrowserPage } from './browser/hostCapability';
 import { parseBrowserControlEvent } from './browser/controlEvents';
 import { buildControlStreamQuery, controlStreamSilenceLimitMs } from './controlStreamHeartbeat';
@@ -21,10 +21,6 @@ const envelope = z.object({ type: z.string(), properties: z.record(z.string(), z
 const machinePath = z.string().regex(/^(?:\/|[A-Za-z]:[\\/])/);
 const waitingPages = z.array(z.object({ id: z.string().min(1), title: z.string() }));
 
-const laterReaders = new Map<string, () => Promise<void>>();
-
-export const retryMachineLaterPages = (sessionId: string): Promise<void> => laterReaders.get(sessionId)?.() ?? Promise.resolve();
-
 const connectToolView = (sessionId: string | null, directory: string | null) => {
     const node = nodeIdOfLocation(directory);
     if (!node || !sessionId || !directory || isVSCodeRuntime()) return;
@@ -42,16 +38,12 @@ const connectToolView = (sessionId: string | null, directory: string | null) => 
       const abort = () => attempt.abort();
       signal.addEventListener('abort', abort, { once: true });
       const cancelDeadline = afterDelay(15_000, abort);
-      setLaterPagesMachineRead(sessionId, 'loading');
       try {
         const result = await runtimeFetch('/api/openchamber/render/later', { directory, query: { sessionId }, signal: attempt.signal });
         if (!result.ok) throw new Error(`Later pages failed to load (${result.status})`);
         const snapshot = laterPagesSnapshotSchema.parse(await result.json());
         if (!isCurrent()) return;
         applyLaterPages(snapshot.revision, sessionId, snapshot.pages.filter((p) => p.sessionID === sessionId), true);
-        setLaterPagesMachineRead(sessionId, 'loaded');
-      } catch {
-        if (isCurrent()) setLaterPagesMachineRead(sessionId, 'failed');
       } finally {
         cancelDeadline();
         signal.removeEventListener('abort', abort);
@@ -72,7 +64,7 @@ const connectToolView = (sessionId: string | null, directory: string | null) => 
       const { type, properties } = event;
       if (type === 'openchamber:event-stream-ready') {
         void useWorkflowRunsStore.getState().load(sessionId);
-        void loadLater();
+        void loadLater().catch(() => undefined);
         const pages = waitingPages.safeParse(properties.pages).data;
         if (pages) replaceWaitingPages(sessionId, directory, pages, resolveCachedSessionDirectory);
         else void loadWaitingPages(stream);
@@ -140,14 +132,11 @@ const connectToolView = (sessionId: string | null, directory: string | null) => 
       cancelRetry = afterDelay(delay, () => { void connect(); });
       delay = Math.min(delay * 2, 30_000);
     };
-    laterReaders.set(sessionId, loadLater);
-    void loadLater();
+    void loadLater().catch(() => undefined);
     void connect();
     return () => {
       controller.abort();
       cancelRetry?.();
-      if (laterReaders.get(sessionId) === loadLater) laterReaders.delete(sessionId);
-      setLaterPagesMachineRead(sessionId, null);
     };
 };
 

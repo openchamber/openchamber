@@ -3,12 +3,22 @@ import type { FilePart, Part } from "./model"
 const RASTER_IMAGE = /^image\/(?:png|jpe?g|gif|webp|avif|bmp|heic|heif|x-icon|vnd\.microsoft\.icon)$/i
 const BASE64_CHUNK = 64 * 1024
 
+function decodeChunk(encoded: string): Uint8Array<ArrayBuffer> {
+  const bytes: typeof Uint8Array & { fromBase64?: (value: string) => Uint8Array<ArrayBuffer> } = Uint8Array
+  if (typeof bytes.fromBase64 === "function") return bytes.fromBase64(encoded)
+
+  const binary = atob(encoded)
+  const result = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) result[i] = binary.charCodeAt(i)
+  return result
+}
+
 export function decodeHistoryImage(mime: string, base64: string): Blob | undefined {
   if (!RASTER_IMAGE.test(mime)) return undefined
   try {
     const chunks: Uint8Array<ArrayBuffer>[] = []
     for (let offset = 0; offset < base64.length; offset += BASE64_CHUNK) {
-      chunks.push(Uint8Array.from(atob(base64.slice(offset, offset + BASE64_CHUNK)), (byte) => byte.charCodeAt(0)))
+      chunks.push(decodeChunk(base64.slice(offset, offset + BASE64_CHUNK)))
     }
     return new Blob(chunks, { type: mime })
   } catch {

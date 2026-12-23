@@ -1,6 +1,7 @@
 import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
+import { machineGlyphs } from '@/lib/locations/machine-icons';
 import { accountFailureMessage } from '@/components/sections/account/accountFailure';
 import { machineConnectProblemText } from '@/components/sections/account/machineConnectProblem';
 import { AccountPage } from '@/components/sections/account/AccountPage';
@@ -129,11 +130,11 @@ export const MobileMachines: React.FC<{
             const machineId = row.account?.machine.id;
             const own = machineId !== undefined && connectState?.machineId === machineId ? connectState : null;
             const warning = row.connect?.via !== 'hub' && (own?.phase === 'failed' || (!own && row.account?.machine.routeCheck === 'refused'));
-            const surface = row.account?.machine.surface;
+            const icon = hubMachines?.find(machine => machine.serverId === row.key)?.icon;
             return (
               <MobileSheetRow
                 key={row.key}
-                icon={surface === 'desktop' ? 'macbook' : 'server'}
+                icon={machineGlyphs[icon ?? 'server']}
                 disabled={disabled || connectState?.phase === 'connecting'}
                 meta={own?.phase === 'connecting' ? <Icon name="loader-4" className="size-4 animate-spin" /> : undefined}
                 onClick={row.connect ? () => openRow(row) : undefined}

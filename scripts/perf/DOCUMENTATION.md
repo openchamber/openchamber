@@ -776,6 +776,42 @@ Local repeated 32-element runs showed median main-thread busy 0.04% smooth vs
 0.02% stepped, but these tiny values are environment-sensitive and the
 documented contract is transform-only zero recalc/layout.
 
+`--headless-gpu` runs headless with the GPU on, so no window shows and the GPU
+process draws through Metal on a Mac; the run prints the GPU status first. It
+leaves out WindowServer, which composites only a window on screen. A headed run
+cannot be hidden on macOS: a window placed off screen is moved back onto it.
+
+The activity marks were measured this way on an Apple M5 at 60 Hz, two elements
+each, three launches of 8 to 10 s with the order reversed in the middle one.
+Each cell is renderer plus GPU process CPU, the range over the launches:
+
+| Variant | Frames/sec | Renderer + GPU CPU % |
+|---|---|---|
+| `none` | 0 | 0.2-0.3 |
+| `pulse-timer-1` (a transform written once a second) | 1 | 0.5-1.3 |
+| `pulse-timer-2` | 2 | 1.4-1.5 |
+| `pulse-timer-4` | 4 | 1.9-2.1 |
+| `pulse-timer-10` | 10 | 3.4-4.2 |
+| `pulse-css` (keyframes on `transform`, smooth) | 60 | 2.9-5.1 |
+| `run-svg-css` (the same on a part of an SVG, as the glyphs draw it) | 60 | 4.3-6.0 |
+| `run-svg-opacity-css` (keyframes on a part's `opacity`) | 60 | 4.2-5.6 |
+| an animated PNG mask per glyph, 20 fps (since replaced by `run-svg-css`) | 18-19 | 3.6-6.6 |
+| `sweep-apng` (the label's animated PNG mask) | 18 | 4.8-6.7 |
+| `shimmer-timer-20` (a `background-position` write at 20 Hz) | 20 | 6.8-8.6 |
+| `sweep-layer-timer-10` (window and text moved by transforms) | 10 | 3.9-4.8 |
+| `sweep-layer-css` (the same with keyframes) | 60 | 11-13 |
+| `sweep-hard-css` (that sweep without the soft mask) | 60 | 4.7-6.1 |
+| `sweep-stack-css` (three hard windows for soft edges) | 60 | 5.0-5.9 |
+| `sweep-clip-css` (a pseudo-element copy under a moving `clip-path`) | 60 | 7.4-10.9 |
+
+Continuous motion costs 3 to 7 points whatever draws it, and a smooth composited
+keyframe animation costs no more than an animated image at a third of its frame
+rate. Parts of an SVG animate on the compositor too: neither `run-svg` variant
+recalculates style. Ten glyphs on one page cost about one more point than one,
+because composited animations share their frames. Only fewer changes a second approach a still page. The soft-edged window
+of `sweep-layer-css` costs the GPU process 9 to 11 points at 60 fps, so a moving
+mask is the one technique here that grows with the frame rate faster than the rest.
+
 Add a variant to `animation-fixture.html` to measure a property or technique
 that is not listed.
 

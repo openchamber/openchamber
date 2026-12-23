@@ -256,6 +256,12 @@ const SHORTCUT_GROUPS = {
       settingsLabelKey: 'settings.openchamber.keyboardShortcuts.action.toggle_sidebar.label',
     },
     {
+      id: 'toggle_work_status',
+      defaultBinding: 'mod+alt+b',
+      customizable: true,
+      settingsLabelKey: 'settings.openchamber.keyboardShortcuts.action.toggle_work_status.label',
+    },
+    {
       id: 'toggle_source_board',
       defaultBinding: 'mod+k b',
       customizable: true,

@@ -288,6 +288,15 @@ describe('lead actions', () => {
     expect(updateMetadata.mock.calls.length).toBe(writes);
   });
 
+  it('keeps squad links under the stored key earlier versions read and shows them to the lead as squadIds', async () => {
+    const { actions, briefs, state } = await setup();
+    await briefs.write('ses_lead', '# Goal\n');
+    const track = { id: 'ship', title: 'Release', line: 'Building' };
+    await actions.execute('lead.digest', { tracks: [{ ...track, squadIds: ['squad_1'] }] }, 'ses_lead');
+    expect(digestOf(state).tracks).toEqual([{ ...track, poolIds: ['pool_1'] }]);
+    expect((await actions.execute('lead.digest', {}, 'ses_lead')).digest.tracks).toEqual([{ ...track, squadIds: ['squad_1'] }]);
+  });
+
   it('keeps the time a question was first asked when it is replaced', async () => {
     let clock = 10;
     const { briefs, state } = await setup();

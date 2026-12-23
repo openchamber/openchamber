@@ -16,9 +16,10 @@ import { createDesktopIdleUpdate } from './idle-update-window.mjs';
 import { createKeepAwake, createWindowsStayAwake, watchLocalWork } from './keep-awake.mjs';
 import { attachSystemIdleMonitor, readSystemIdleState } from './system-idle.mjs';
 import { installDownloadedDesktopUpdate } from './update-install.mjs';
+import { makeAppImageInstallAtomic } from './appimage-install.mjs';
 import { z } from 'zod';
 import { ElectronSshManager } from './ssh-manager.mjs';
-import { createDesktopMachines } from './desktop-machines.mjs';
+import { createDesktopMachines, desktopHostChoices } from './desktop-machines.mjs';
 import { collectLocalFileDiagnostics, collectSshBufferDiagnostics } from '@openchamber/web/server/lib/diagnostics/local-files.js';
 import { mutateDesktopSettings } from './settings-writer.mjs';
 import { captureQuakeRestoreState, clearQuakeState, persistMainWindowState, quakeCloseSnapshot } from './window-state.mjs';
@@ -102,7 +103,7 @@ import { createBrowserPanelWindowOpen } from './browser-panel-window-open.mjs';
 import { createBrowserPanelChallenges } from './browser-panel-challenges.mjs';
 import { COMMANDS_SAFE_FOR_REMOTE, isSplashColor, parseTrayLocale, redactHostsConfigForRemote } from './remote-page-policy.mjs';
 import { connectDefaultSshInstanceAtStartup, resolveDefaultSshInstanceId } from './startup-ssh.mjs';
-import { findReusableHostWindowIndex, hostReuseCandidate, normalizeNotificationInput, notificationOpenSessionPayload, notificationTargetDeepLink, readDeepLinkQueryParam, readTrimmedString, sessionDeepLinkTarget, trackerItemClickArguments, resolveHostEntryForRuntimeKey, resolveWindowHostId, stampForwardedNotification, windowRouteEvent, withWindowRoute, deepLinkHostForRuntimeKey } from './notification-host-routing.mjs';
+import { findReusableHostWindowIndex, hostReuseCandidate, normalizeNotificationInput, notificationOpenSessionPayload, notificationTargetDeepLink, readDeepLinkQueryParam, readTrimmedString, runtimeKeyForDeepLinkHost, sessionDeepLinkTarget, trackerItemClickArguments, resolveHostEntryForRuntimeKey, resolveWindowHostId, stampForwardedNotification, windowRouteEvent, withWindowRoute, deepLinkHostForRuntimeKey } from './notification-host-routing.mjs';
 import { createTrackerItemClicks } from './notification-tracker-item.mjs';
 import { createDesktopTargetClicks } from './notification-extension.mjs';
 import { isPackagedUiRuntimeRequest } from './packaged-ui-routing.mjs';
@@ -113,10 +114,11 @@ import { probeDirectHostWithRetry } from './host-probe-policy.mjs';
 import { probeElectronHostWithDeadline } from './electron-host-probe.mjs';
 import { requestRemoteHostUpdate } from './remote-host-update.mjs';
 import { assertUpdaterCapability, enableMacosDirectContentsUpdates, readLinuxPackageType } from './updater-capability.mjs';
-import { relaunchAfterExit } from './linux-relaunch.mjs';
+import { relaunchInstalledApp, runsFromAppImage } from './linux-relaunch.mjs';
 import { installLinuxPackage } from './linux-package-install.mjs';
-import { checkForDesktopUpdate, markDesktopUpdateDownloaded } from './updater-check.mjs';
-import { createSystemShutdownTracker, downloadDesktopUpdateWithProgress, handleDesktopUpdatePreferenceCommand, isAutoUpdateSupported, readAutoUpdateEnabled, startBackgroundDesktopUpdateDownload, tryInstallUpdateOnQuit } from './auto-update.mjs';
+import { checkForDesktopUpdate } from './updater-check.mjs';
+import { createUpdateTransfer } from './update-transfer.mjs';
+import { createSystemShutdownTracker, downloadDesktopUpdateWithProgress, handleDesktopUpdatePreferenceCommand, isAutoUpdateSupported, planQuitUpdate, readAutoUpdateEnabled, startBackgroundDesktopUpdateDownload, tryInstallUpdateOnQuit } from './auto-update.mjs';
 import { resolveUpdaterChannel } from './updater-channel.mjs';
 import { convertShortcutComboToAccelerator, MINI_CHAT_GLOBAL_SHORTCUT_SETTING_KEY, normalizeStoredShortcutCombo, selectMiniChatGlobalShortcutAction } from './mini-chat-global-shortcut.mjs';
 import {
@@ -486,12 +488,7 @@ const isLinuxPackageInstall = () => process.platform === 'linux'
 
 const devRelaunchExitCode = Number(process.env.OPENCHAMBER_ELECTRON_DEV_RELAUNCH_EXIT_CODE) || null;
 
-const relaunchApp = () => {
-  if (devRelaunchExitCode) return devRelaunchExitCode;
-  if (isLinuxPackageInstall()) relaunchAfterExit();
-  else app.relaunch();
-  return 0;
-};
+const relaunchApp = () => devRelaunchExitCode || relaunchInstalledApp({ app, isLinuxPackageInstall });
 
 const systemShutdown = createSystemShutdownTracker({ log, onCommitted: () => { state.quitRequested = true; } });
 const unsavedPageGuard = createUnsavedPageGuard({
@@ -501,7 +498,18 @@ const unsavedPageGuard = createUnsavedPageGuard({
   showMessageBox: (win, options) => (win && !win.isDestroyed() ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options)),
 });
 
-const performConfirmedQuit = async ({ relaunch = false, installOnQuit = true } = {}) => {
+const quitUpdateCandidate = () => state.pendingUpdate?.downloaded && isDesktopAutoUpdateEnabled()
+  && isAutoUpdateSupported({ app, isLinuxPackageInstall }) ? state.pendingUpdate : null;
+
+const deferredFile = () => path.join(app.getPath('userData'), 'deferred-update');
+const releaseKey = (version) => `${APP_VERSION}:${state.updaterChannel}:${version}`;
+const wasDeferred = (version) => {
+  try {
+    return fs.readFileSync(deferredFile(), 'utf8') === releaseKey(version);
+  } catch { return false; }
+};
+
+const performConfirmedQuit = async ({ relaunch = false, installOnQuit = true, candidate = quitUpdateCandidate(), deferred = false } = {}) => {
   if (state.updateInstallPending) {
     log.info('[electron] quit suppressed: update install owns the exit');
     return;
@@ -512,7 +520,15 @@ const performConfirmedQuit = async ({ relaunch = false, installOnQuit = true } =
   const osShuttingDown = systemShutdown.isActive();
   const effectiveInstallOnQuit = installOnQuit && !osShuttingDown;
   log.info('[electron] quit started', { pid: process.pid, relaunch, installOnQuit: effectiveInstallOnQuit, systemShutdown: osShuttingDown });
-  const installAfterQuit = !relaunch && effectiveInstallOnQuit && state.pendingUpdate?.downloaded === true && isDesktopAutoUpdateEnabled();
+  const release = !relaunch && effectiveInstallOnQuit && candidate === quitUpdateCandidate() ? candidate : null;
+  const plan = deferred && release ? 'defer' : await planQuitUpdate({ release, keepRunning: keepsServerAfterQuit(), server: state.serverHandle });
+  const installAfterQuit = plan === 'install' && release === quitUpdateCandidate() && !systemShutdown.isActive();
+  if (plan === 'defer') {
+    log.info('[electron] update deferred on quit: background server not confirmed idle');
+    try {
+      fs.writeFileSync(deferredFile(), releaseKey(release.version));
+    } catch (error) { log.warn('[electron] could not save update deferral', error); }
+  }
   if (installAfterQuit) state.stopServerOnQuit = true;
 
   try {
@@ -520,7 +536,7 @@ const performConfirmedQuit = async ({ relaunch = false, installOnQuit = true } =
   } catch (error) {
     log.warn('[electron] background shutdown failed:', error);
   } finally {
-    if (installAfterQuit && !systemShutdown.isActive() && tryInstallUpdateOnQuit({ app, autoUpdater, state, log, readAutoUpdateEnabled: isDesktopAutoUpdateEnabled, isLinuxPackageInstall, onFallbackExit: () => app.exit(0) })) return;
+    if (installAfterQuit && release === state.pendingUpdate && !systemShutdown.isActive() && tryInstallUpdateOnQuit({ app, autoUpdater, state, log, readAutoUpdateEnabled: isDesktopAutoUpdateEnabled, isLinuxPackageInstall, onFallbackExit: () => app.exit(0) })) return;
     app.exit(relaunch ? relaunchApp() : 0);
   }
 };
@@ -534,16 +550,18 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
 
 const confirmUserExit = ({ stopServer = false, checkQuitRisk = true, isCurrent } = {}) => unsavedPageGuard.confirmUserExit({
   state, quitRisk, isCurrent,
-  shouldCheckRisk: checkQuitRisk && (stopServer || (state.pendingUpdate?.downloaded === true && isDesktopAutoUpdateEnabled()) || !keepsServerAfterQuit()),
+  shouldCheckRisk: checkQuitRisk && (stopServer || !keepsServerAfterQuit()),
 });
 
 const confirmUnsavedPages = async (isCurrent) => !unsavedPageGuard.hasAny() || confirmUserExit({ checkQuitRisk: false, isCurrent });
 
 const requestQuitWithConfirmation = async ({ stopServer = false, relaunch = false, installOnQuit = true } = {}) => {
-  if (!(await confirmUserExit({ stopServer, checkQuitRisk: !relaunch }))) return false;
+  const candidate = !relaunch && installOnQuit ? quitUpdateCandidate() : null;
+  const plan = await planQuitUpdate({ release: candidate, keepRunning: !stopServer && keepsServerAfterQuit(), server: state.serverHandle });
+  if (!(await confirmUserExit({ stopServer: stopServer || plan === 'install', checkQuitRisk: !relaunch }))) return false;
   if (stopServer) state.stopServerOnQuit = true;
   state.quitConfirmed = true; state.quitRequested = true; closeAllDevTunnels();
-  await performConfirmedQuit({ relaunch, installOnQuit });
+  await performConfirmedQuit({ relaunch, installOnQuit, candidate, deferred: plan === 'defer' });
   return true;
 };
 
@@ -663,10 +681,10 @@ const isLocalRuntimeUrl = (targetUrl) => {
   }
 };
 
-const readDesktopHostsConfig = () => {
+const readDesktopHostsConfig = (includeChoices = false) => {
   const root = readSettingsRoot();
   return {
-    hosts: desktopMachines.readHosts(),
+    ...(includeChoices ? desktopMachines.readWindowChoices() : { hosts: desktopMachines.readHosts() }),
     defaultHostId: typeof root.desktopDefaultHostId === 'string' && root.desktopDefaultHostId.trim() ? root.desktopDefaultHostId.trim() : null,
     initialHostChoiceCompleted: root.desktopInitialHostChoiceCompleted === true,
   };
@@ -2532,7 +2550,7 @@ const openHostWindow = async (host, route = null, { reuseOpenWindow = false } = 
       requestHeaders: sanitizeRuntimeRequestHeaders(host.requestHeaders || {}),
     };
   }
-  const browserWindow = await createAdditionalWindow(withWindowRoute(windowUrl, route), { ...runtimeConfig, explicitRuntime: true, runtimeKey: `host:${host.id}` });
+  const browserWindow = await createAdditionalWindow(withWindowRoute(windowUrl, route), { ...runtimeConfig, explicitRuntime: true, runtimeKey: runtimeKeyForDeepLinkHost(host.id) });
   if (browserWindow) {
     browserWindow.__ocHostWindowId = host.id;
     browserWindow.__ocHostWindowBaseUrl = windowUrl;
@@ -2924,15 +2942,17 @@ const UPDATER_E2E_BUILD = typeof __OPENCHAMBER_UPDATER_E2E_BUILD__ !== 'undefine
 
 const readUpdateChannel = () => normalizeUpdateChannel(readSettingsRoot().desktopUpdateChannel, APP_VERSION);
 const isDesktopAutoUpdateEnabled = () => readAutoUpdateEnabled(readSettingsRoot);
+const backgroundTransfer = createUpdateTransfer({ state, emitToAllWindows });
 const maybeDownloadUpdateInBackground = () => {
   void startBackgroundDesktopUpdateDownload({
-    app, autoUpdater, state, log, readAutoUpdateEnabled: isDesktopAutoUpdateEnabled, isLinuxPackageInstall,
+    app, autoUpdater, state, log, readAutoUpdateEnabled: isDesktopAutoUpdateEnabled, isLinuxPackageInstall, onTransfer: backgroundTransfer.publish,
   });
 };
 
 const applyUpdaterChannel = (channel, source = pickUpdaterSource({ mirrorFailedAt: state.updaterMirrorFailedAt })) => {
   if (state.updaterChannel === channel && state.updaterSource === source) return;
   if (state.updaterChannel !== null && state.updaterChannel !== channel) {
+    backgroundTransfer.reset();
     state.pendingUpdate = null;
     void idleUpdateController.noteRelease(null);
   }
@@ -2966,37 +2986,10 @@ const setupAutoUpdater = () => {
   autoUpdater.fullChangelog = true;
   autoUpdater.disableWebInstaller = false;
   autoUpdater.logger = log;
+  if (runsFromAppImage({ app, isLinuxPackageInstall })) makeAppImageInstallAtomic({ updater: autoUpdater, log });
   applyUpdaterChannel(readUpdateChannel());
 
-  autoUpdater.on('download-progress', (progress) => {
-    const total = Number(progress.total || 0);
-    const transferred = Number(progress.transferred || 0);
-    setTaskbarProgress(total > 0 ? Math.max(0, Math.min(1, transferred / total)) : 0.01);
-    emitToAllWindows('openchamber:update-progress', mapUpdaterProgressEvent({
-      event: 'Progress',
-      data: {
-        chunkLength: Math.max(0, Math.round(progress.bytesPerSecond || 0)),
-        downloaded: Math.round(progress.transferred || 0),
-        total: Math.round(progress.total || 0),
-      },
-    }));
-  });
-
-  autoUpdater.on('update-downloaded', (info) => {
-    log.info(`[electron] update-downloaded version=${info?.version || 'unknown'}`);
-    setTaskbarProgress(-1);
-    markDesktopUpdateDownloaded(state.pendingUpdate, info);
-    if (state.pendingUpdate?.downloaded && state.pendingUpdate.version === info?.version) {
-      const release = { version: state.pendingUpdate.version, channel: state.updaterChannel };
-      void idleUpdateController.noteRelease(release);
-      emitToAllWindows('openchamber:update-downloaded', release);
-    }
-  });
-
-  autoUpdater.on('error', (err) => {
-    setTaskbarProgress(-1);
-    log.error('[electron] autoUpdater error', err);
-  });
+  backgroundTransfer.attach({ autoUpdater, log, setTaskbarProgress, mapUpdaterProgressEvent, idleUpdateController });
 };
 
 const assertDownloadedUpdateReady = () => {
@@ -4016,15 +4009,14 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
     }
 
     case 'desktop_hosts_get': {
-      const config = remoteHosts.effectiveHostsConfig(readDesktopHostsConfig());
-      return {
-        ...config,
-        hosts: config.hosts.map((host) => sshManager.isForwardedApiUrl(host.apiUrl || host.url, host.id)
-          ? { ...host, sshForwarded: true }
-          : host),
-        localOrigin: state.localOrigin || state.sidecarUrl || null, remoteMachinesBlocked: remoteHosts.isBlocked(),
-      };
+      const blocked = remoteHosts.isBlocked();
+      const config = remoteHosts.effectiveHostsConfig(readDesktopHostsConfig(!blocked && isLocalSender(senderWebContents)));
+      return desktopHostChoices(config, sshManager, state.localOrigin || state.sidecarUrl || null, blocked);
     }
+
+    case 'desktop_attach_machine_window':
+      await desktopMachines.attachWindow(args.host);
+      return null;
 
     case 'desktop_hosts_set': {
       const { input: nextConfigInput, config: updatedConfig } = await clientTokenSharing.writeHostsConfig(args, browserWindow);
@@ -4164,18 +4156,20 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
         if (state.updateCheck === check) state.updateCheck = null;
       }
       const { available, updateInfo, nextVersion, pendingUpdate } = result;
+      if (state.pendingUpdate?.version !== pendingUpdate?.version) backgroundTransfer.reset();
       state.pendingUpdate = pendingUpdate;
       void idleUpdateController.noteRelease(pendingUpdate?.downloaded ? {
         version: pendingUpdate.version,
         channel,
       } : null);
       if (available && !pendingUpdate?.downloaded) maybeDownloadUpdateInBackground();
-      const body =
-        (typeof updateInfo?.releaseNotes === 'string' && updateInfo.releaseNotes.trim() ? updateInfo.releaseNotes : null) ||
-        await parseRelevantChangelogNotes(currentVersion, nextVersion);
+      const body = (available && await parseRelevantChangelogNotes(currentVersion, nextVersion))
+        || (typeof updateInfo?.releaseNotes === 'string' && updateInfo.releaseNotes.trim() ? updateInfo.releaseNotes : null);
       return {
         available,
         downloaded: pendingUpdate?.downloaded === true,
+        deferred: available && wasDeferred(nextVersion),
+        transfer: backgroundTransfer.snapshot(nextVersion),
         currentVersion,
         version: available ? nextVersion : null,
         body: body || null,

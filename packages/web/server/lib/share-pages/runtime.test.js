@@ -71,9 +71,9 @@ const createHarness = async ({ dataDir, relayFake = createFakeRelay(), available
   const diskStore = createSharePageStore({ fsPromises: fs, path, dataDir: directory });
   const store = {
     ...diskStore,
-    save: async (group) => {
+    save: async (group, archive) => {
       if (await failSaves(group)) throw new Error('disk full');
-      return diskStore.save(group);
+      return diskStore.save(group, archive);
     },
   };
   const broadcast = vi.fn();
@@ -456,12 +456,15 @@ describe('share pages runtime review fixes', () => {
   it('lists everyone still to answer across sessions, until they answer, are cancelled or dismissed', async () => {
     const { runtime, relayFake, advance } = await createHarness();
     await runtime.createGroup({ sessionId: 's1', callId: 'a', title: 'Schema', share: share() });
+    advance(5_000);
     const a = await runtime.uploadDocument('s1', 'a', { html: '<p>A</p>' });
+    expect(a.recipients[0].sentAt).toBe(a.createdAt + 5_000);
     advance(60_000);
     await runtime.createGroup({ sessionId: 's2', callId: 'b', title: 'Budget', share: share({ recipients: ['Olena'] }) });
     const b = await runtime.uploadDocument('s2', 'b', { html: '<p>B</p>' });
     await runtime.createGroup({ sessionId: 's2', callId: 'read', title: 'FYI', share: share({ recipients: ['Olena'], expectAnswer: false }) });
     await runtime.uploadDocument('s2', 'read', { html: '<p>C</p>' });
+    await runtime.setArchived('s1', 'a', true);
 
     const first = await runtime.listWaiting();
     expect(first.pages.map(({ title, recipients }) => [title, recipients.map(({ label }) => label)])).toEqual([
@@ -485,6 +488,19 @@ describe('share pages runtime review fixes', () => {
     const dismissed = await runtime.dismissRecipient('s2', 'b', 'r1');
     expect(dismissed.recipients[0].status).toBe('expired');
     expect((await runtime.listWaiting()).pages).toEqual([]);
+    await runtime.createGroup({ sessionId: 's2', callId: 'draft', title: 'Draft', share: share({ message: 'Unsent' }) });
+    const { pages } = await runtime.listSent();
+    expect(pages.map(({ title }) => title)).toEqual(['Draft', 'Budget', 'FYI', 'Schema']);
+    expect(pages[0].recipients[0]).toMatchObject({ status: 'draft', sentAt: null });
+    expect(JSON.stringify(pages)).not.toContain('Unsent');
+    expect(pages[1].recipients[0].status).toBe('expired');
+    expect(pages[2].expectAnswer).toBe(false);
+    expect(pages[3]).toMatchObject({ archivedAt: expect.any(Number), recipients: [
+      { status: 'answered', delivered: true, answeredAt: 2000, openedAt: 1000 }, { status: 'cancelled' },
+    ] });
+    expect(JSON.stringify(pages)).not.toContain('yes');
+    const detail = await runtime.getGroup('s1', 'a');
+    expect(detail.recipients[0].answer).toEqual({ summary: 'yes', data: 1, submittedAt: 5 });
   });
 
   it('resends a new link and PIN with a fresh lifetime, withdrawing the old one unless it was answered', async () => {
@@ -516,7 +532,10 @@ describe('share pages runtime review fixes', () => {
     await runtime.uploadDocument('s', 'ent', { html: '<p>A</p>' });
     for (const flip of [() => { available = false; }, () => { available = true; allowed = false; }]) {
       flip();
+      if (available) expect(await runtime.listSent()).toEqual({ pages: [] });
+      else await expect(runtime.listSent()).rejects.toMatchObject({ statusCode: 403 });
       for (const call of [
+        () => runtime.setArchived('s', 'ent', true),
         () => runtime.getGroup('s', 'ent'),
         () => runtime.preview('s', 'ent'),
         () => runtime.cancelRecipient('s', 'ent', 'r1'),

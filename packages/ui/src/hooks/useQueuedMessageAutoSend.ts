@@ -15,7 +15,7 @@ import { getDirectoryState } from '@/sync/sync-refs';
 import { useDirectorySync } from '@/sync/sync-context';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
-import { createInputHistorySubmission } from '@/stores/useInputHistoryStore';
+import { queuedHistorySubmission } from '@/stores/useInputHistoryStore';
 import { buildSkillMentionInstruction } from '@/lib/skillMentionInstruction';
 import * as sessionActions from '@/sync/session-actions';
 import { isCompactionAdmitted } from '@/lib/opencode/queued-compaction';
@@ -87,7 +87,7 @@ export const buildQueuedAutoSendPayload = (queue: QueuedMessage[]) => {
 
   return {
     queuedMessageId: queued.id,
-    historySubmissions: [createInputHistorySubmission(queued.content, queued.attachments ?? [])],
+    historySubmissions: [queuedHistorySubmission(queued.content, queued.attachments ?? [], queued.context)],
     primaryText: queued.text,
     primaryAttachments: queued.attachments ?? [],
     agentMentionName: queued.agentMention,

@@ -49,6 +49,7 @@ const createRuntime = (overrides = {}) => {
   },
   };
   for (const key of [
+    'isLeadModelApprovalEnabled', 'readLeadBrief',
     'readSessionMetadata', 'persistSessionMetadata', 'isAgentMemoryEnabled', 'isToolHost', 'readAgentRules', 'isMemoryToolAvailable', 'isSessionLinkingAvailable',
     'isPageRenderingAvailable', 'isSecretRequestAvailable', 'isWorkflowAvailable', 'readCheckoutBranch', 'readPlaceholderBranch', 'instructionEntries', 'isWorkNamingAvailable', 'hasProjectActions', 'isMachineWorkAvailable',
   ]) {
@@ -111,6 +112,18 @@ const agentClient = (agents, session = {}) => ({
 
 const pinnedStore = () => createMetadataStub({
   ses_a: { openchamber: { project_context_pins: PINS } },
+});
+
+test('a Squad worker gets review ownership and no ordinary delegation or user prompts', async () => {
+  const instructionEntries = createEntriesStub();
+  const runtime = createRuntime({
+    ...createMetadataStub({ ses_worker: { openchamber: { kind: 'workflow-agent', poolId: 'pool_a' } } }),
+    instructionEntries, isSessionLinkingAvailable: () => true, isWorkflowAvailable: () => true, isPageRenderingAvailable: () => true,
+  });
+  await runtime.sync('ses_worker', DIRECTORY);
+  const text = [...instructionEntries.held.values()].join('\n');
+  expect(text).toContain('The owner arranges');
+  expect(text).not.toMatch(/session\.create|squad\.create|openchamber_workflow|openchamber_render/);
 });
 
 test('a machine session includes the selected hub copies on send and drops them on unpin', async () => {
@@ -1001,6 +1014,7 @@ describe('lead', () => {
   test('tells a lead how to lead and what its brief says, and nobody else', () => {
     const lead = buildKnowledgeEntries({ ...base, linking: true, lead: { brief: '# Goal\nShip it' } });
     expect(lead[KNOWLEDGE_ENTRY_KEYS.lead]).toContain('You run the work');
+    expect(lead[KNOWLEDGE_ENTRY_KEYS.lead]).toContain('Agree the models with the user once');
     const leadGuidance = Object.values(buildKnowledgeEntries({ ...base, linking: true, workflows: true, lead: { brief: null } })).join('\n');
     const plainGuidance = Object.values(buildKnowledgeEntries({ ...base, linking: true, workflows: true, lead: null })).join('\n');
     expect(leadGuidance).toContain(WAIT_GUIDANCE);
@@ -1016,6 +1030,60 @@ describe('lead', () => {
     for (const entries of [buildKnowledgeEntries({ ...base, linking: true, lead: null }), buildKnowledgeEntries({ ...base, linking: false, lead: { brief: 'x' } })]) {
       expect(entries[KNOWLEDGE_ENTRY_KEYS.lead]).toBe('');
       expect(entries[KNOWLEDGE_ENTRY_KEYS.leadBrief]).toBe('');
+    }
+  });
+
+  test('a lead keeps corrections to its own conduct in the brief, and others save corrections to memory', () => {
+    const rulesFor = (lead, linking = true) => buildKnowledgeEntries({
+      ...base, memory: { global: [], project: [], enabled: true, complete: true }, linking, lead,
+    })[MEMORY_RULES];
+    const general = rulesFor(null);
+    expect(general).toContain('in the moment without asking: user corrections');
+    expect(general).not.toContain('lead.brief');
+    const lead = rulesFor({ brief: null });
+    expect(lead).toContain('goes in lead.brief, not here');
+    expect(lead).not.toContain('without asking: user corrections');
+    expect(lead).toContain('Verify files, flags and commands.');
+    expect(rulesFor({ brief: null }, false)).toBe(general);
+  });
+
+  test('changing model approval only removes or restores the spending section on the next lead turn', async () => {
+    let enabled = true;
+    const instructionEntries = createEntriesStub();
+    const runtime = createRuntime({
+      ...createMetadataStub({ ses_a: { openchamber: { lead: { at: 1 } } } }),
+      instructionEntries,
+      isSessionLinkingAvailable: async () => true,
+      isLeadModelApprovalEnabled: async () => enabled,
+      readLeadBrief: async () => 'Ship it',
+    });
+    await runtime.sync('ses_a', DIRECTORY);
+    const original = instructionEntries.held.get(KNOWLEDGE_ENTRY_KEYS.lead);
+    expect(original).toContain('Agree the models with the user once');
+    enabled = false;
+    await runtime.sync('ses_a', DIRECTORY);
+    expect(instructionEntries.held.get(KNOWLEDGE_ENTRY_KEYS.lead)).toBe(
+      original.replace(/## Models and spend[\s\S]*?(?=## Supervise the organization)/, ''),
+    );
+    expect(instructionEntries.held.get(KNOWLEDGE_ENTRY_KEYS.leadBrief)).toContain('Ship it');
+    enabled = true;
+    await runtime.sync('ses_a', DIRECTORY);
+    expect(instructionEntries.held.get(KNOWLEDGE_ENTRY_KEYS.lead)).toBe(original);
+  });
+
+  test('keeps every rule a lead or a worker holds while its session cannot be read', async () => {
+    for (const openchamber of [{ lead: { at: 1 } }, { kind: 'workflow-agent', poolId: 'pool_a' }]) {
+      const instructionEntries = createEntriesStub();
+      const available = {
+        instructionEntries, isSessionLinkingAvailable: async () => true, isPageRenderingAvailable: async () => true, isWorkflowAvailable: async () => true,
+      };
+      await createRuntime({ ...createMetadataStub({ ses_a: { openchamber } }), ...available }).sync('ses_a', DIRECTORY);
+      const before = new Map(instructionEntries.held);
+      const unreadable = { readSessionMetadata: async () => { throw new Error('unreadable'); } };
+      await createRuntime({ ...unreadable, ...available }).sync('ses_a', DIRECTORY);
+      expect(instructionEntries.held).toEqual(before);
+      await createRuntime({ ...unreadable, ...available, isToolHost: async () => false }).sync('ses_a', DIRECTORY);
+      expect(instructionEntries.held.has(GUIDANCE)).toBe(false);
     }
   });
 

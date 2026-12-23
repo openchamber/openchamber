@@ -1,6 +1,7 @@
 
 import React from 'react';
 import { useWidthMorph } from '@/lib/motion/useSizeMorph';
+import { useDraftTitle } from '../input/ComposerDraftTitle';
 
 import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
@@ -63,6 +64,8 @@ interface BranchOption {
 }
 
 export interface DraftTargetProps {
+    heading?: string;
+    desktopTitle?: boolean;
     projects: readonly DraftTargetProject[];
     selectedMachineId?: string | null;
     machineOptions?: readonly DraftMachineOption[];
@@ -145,7 +148,7 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
     useWidthMorph(projectTriggerRef);
     useWidthMorph(worktreeTriggerRef);
     const keyboardCloseRef = React.useRef(false);
-    const getComposerInput = () => projectTriggerRef.current?.closest('form')?.querySelector<HTMLElement>('[data-chat-input="true"] .cm-content');
+    const getComposerInput = () => rowRef.current?.closest('form')?.querySelector<HTMLElement>('[data-chat-input="true"] .cm-content');
     const getFinalFocus = () => keyboardCloseRef.current ? getComposerInput() : true;
     const projectSearchRef = React.useRef<HTMLInputElement>(null);
     const projectPopup = usePopupContainers();
@@ -228,9 +231,9 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
         setOpenPicker(null);
     };
 
-    return (
-        <div ref={rowRef} className="mb-1.5 flex min-w-0 items-center gap-1.5 overflow-hidden px-0.5">
-            {onMachineChange ? (
+    const { inline, noProject, projectClass, projectName, renderTitle } = useDraftTitle(props);
+    const titleLabel = noProject ? t('chat.chatInput.noProject') : getProjectDisplayLabel(selectedProject);
+    const machine = onMachineChange ? (
                 <DraftMachinePicker
                     options={machineOptions}
                     selectedValue={selectedMachineValue}
@@ -247,7 +250,8 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
                     onKeyDown={handlePickerKeyDown}
                     finalFocus={getFinalFocus}
                 />
-            ) : null}
+            ) : null;
+    const project = (
             <Popover.Root
                 open={openPicker === 'project'}
                 onOpenChange={(open, eventDetails) => {
@@ -280,7 +284,14 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
                 <TooltipTrigger asChild>
                 <Popover.Trigger
                     render={
-                        <Button
+                        projectClass ? <button
+                            type="button"
+                            aria-label={titleLabel}
+                            ref={projectTriggerRef}
+                            className={projectClass}
+                            onPointerDownCapture={(event) => projectPopup.sync(event.currentTarget)}
+                            onFocusCapture={(event) => projectPopup.sync(event.currentTarget)}
+                        /> : <Button
                             ref={projectTriggerRef}
                             variant="ghost"
                             size="sm"
@@ -292,7 +303,7 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
                         />
                     }
                 >
-                    <span className="flex min-w-0 items-center gap-1.5">
+                    {noProject ? titleLabel : inline ? projectName(titleLabel) : <span className="flex min-w-0 items-center gap-1.5">
                         {selectedProject.kind === 'chat' ? (
                             <span className="inline-flex min-w-0 items-center gap-1.5">
                                 <Icon name="chat-4" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
@@ -302,7 +313,7 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
                             <ProjectLabel project={selectedProject} theme={theme} labelClassName={labelClass('project')} fitLabel="project" />
                         )}
                         <Icon name="arrow-down-s" className="size-4 shrink-0 opacity-50" />
-                    </span>
+                    </span>}
                 </Popover.Trigger>
                 </TooltipTrigger>
                 <TooltipContent side="top" sideOffset={8}>
@@ -315,7 +326,7 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
                 <Popover.Portal container={projectPopup.container ?? undefined}>
                     <Popover.Positioner
                         side={projectPopupSide}
-                        align="start"
+                        align={projectClass ? 'center' : 'start'}
                         sideOffset={4}
                         collisionAvoidance={{ side: 'none' }}
                         collisionBoundary={projectPopup.collisionBoundary ?? undefined}
@@ -401,8 +412,8 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
                     </Popover.Positioner>
                 </Popover.Portal>
             </Popover.Root>
-
-            {showBranchSelector ? (
+    );
+    const branch = showBranchSelector ? (
                 <DraftBranchPicker
                     open={openPicker === 'worktree'}
                     onOpenChange={(open) => setOpenPicker(open ? 'worktree' : null)}
@@ -415,8 +426,9 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
                     selectedIsSpace={selectedIsSpace}
                     selectedIsWorktree={selectedIsWorktree}
                     hasUncommittedChanges={hasUncommittedChanges}
-                    labelFolded={folded.has('branch')}
-                    labelClassName={labelClass('branch')}
+                    centered={inline}
+                    labelFolded={!inline && folded.has('branch')}
+                    labelClassName={inline ? 'typography-meta' : labelClass('branch')}
                     shortcut={formatShortcutForDisplay(getEffectiveShortcutCombo('open_draft_worktree_picker', shortcutOverrides), '')}
                     projectRootBranchOption={projectRootBranchOption}
                     worktreeBranchOptions={worktreeBranchOptions}
@@ -435,13 +447,21 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
                     onCreateCustomWorktree={onCreateCustomWorktree}
                     onCreateSpace={onCreateSpace}
                 />
-            ) : null}
+            ) : null;
+    return (
+        <>
+        {renderTitle(project, branch)}
+        <div ref={rowRef} className="mb-1.5 flex min-w-0 items-center gap-1.5 overflow-hidden px-0.5">
+            {machine}
+            {!projectClass && project}
+            {!inline && branch}
             <DraftFolderTarget />
             <div className="ms-auto flex shrink-0 items-center gap-2">
                 <DraftsHerePicker />
                 <DraftKindToggle />
             </div>
         </div>
+        </>
     );
 }
 

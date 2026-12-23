@@ -78,3 +78,22 @@ export const pickUsageHeadline = (
   }
   return null;
 };
+
+const remainingOf = (row: UsageLimitRow): number | null => {
+  const { remainingPercent, usedPercent } = row.window;
+  if (remainingPercent !== null && Number.isFinite(remainingPercent)) return remainingPercent;
+  if (usedPercent !== null && Number.isFinite(usedPercent)) return 100 - usedPercent;
+  return null;
+};
+
+export const pickProviderGlanceRow = (group: UsageProviderGroup): UsageLimitRow | null => {
+  let tightest: UsageLimitRow | null = null;
+  let tightestRemaining = Number.POSITIVE_INFINITY;
+  for (const row of group.rows) {
+    const remaining = remainingOf(row);
+    if (remaining === null || remaining >= tightestRemaining) continue;
+    tightest = row;
+    tightestRemaining = remaining;
+  }
+  return tightest ?? pickGroupRow(group)?.row ?? null;
+};

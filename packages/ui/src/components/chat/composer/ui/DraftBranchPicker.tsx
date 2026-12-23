@@ -59,6 +59,7 @@ export interface DraftBranchPickerProps {
     selectedIsSpace: boolean;
     selectedIsWorktree: boolean;
     hasUncommittedChanges: boolean;
+    centered?: boolean;
     labelFolded: boolean;
     labelClassName: string;
     shortcut: string;
@@ -90,6 +91,7 @@ export function DraftBranchPicker(props: DraftBranchPickerProps) {
         selectedIsSpace,
         selectedIsWorktree,
         hasUncommittedChanges,
+        centered,
         labelFolded,
         labelClassName,
         shortcut,
@@ -145,11 +147,12 @@ export function DraftBranchPicker(props: DraftBranchPickerProps) {
                         className={cn(
                             dropdownTriggerVariants(),
                             'h-7 w-fit shrink-0 overflow-hidden bg-transparent dark:bg-transparent shadow-none px-1.5 hover:[background-image:none] data-[popup-open]:[background-image:none]',
+                            centered && 'max-w-full text-muted-foreground hover:text-foreground',
                         )}
                         onPointerDownCapture={(event) => popup.sync(event.currentTarget)}
                         onFocusCapture={(event) => popup.sync(event.currentTarget)}
                     >
-                        {selectedIsSpace || labelFolded ? (
+                        {centered || selectedIsSpace || labelFolded ? (
                             <Icon
                                 data-fit-folded={selectedIsSpace ? undefined : 'branch'}
                                 name={selectedIsSpace ? 'instance' : selectedIsWorktree ? 'worktree' : 'git-branch'}
@@ -174,7 +177,7 @@ export function DraftBranchPicker(props: DraftBranchPickerProps) {
             <Popover.Portal container={popup.container ?? undefined}>
                 <Popover.Positioner
                     side={popupSide}
-                    align="start"
+                    align={centered ? 'center' : 'start'}
                     sideOffset={4}
                     collisionAvoidance={{ side: 'none' }}
                     collisionBoundary={popup.collisionBoundary ?? undefined}

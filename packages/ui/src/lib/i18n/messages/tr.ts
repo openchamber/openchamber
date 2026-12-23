@@ -1,3 +1,4 @@
+import { tourI18n } from './tour.i18n';
 import { settingsDict } from './tr.settings';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
 import { machineWorkI18n } from './machine-work.i18n';
@@ -40,6 +41,7 @@ import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
+import { workStatusLayoutI18n } from './work-status-layout.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
@@ -70,6 +72,7 @@ import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
 import { overviewI18n } from './overview.i18n';
@@ -181,6 +184,7 @@ export const dict = {
   ...selectionApprovalI18n.tr,
   ...pendingSteerI18n.tr,
   ...linearIssuePickerI18n.tr,
+  ...tourI18n.tr,
   ...machineWorkI18n.tr,
   ...referencePickerI18n.tr,
   ...repositoryDiscussionsI18n.tr,
@@ -221,6 +225,7 @@ export const dict = {
   ...machineUsageI18n.tr,
   ...openCodeProxyI18n.tr,
   ...workStatusAccountsI18n.tr,
+  ...workStatusLayoutI18n.tr,
   ...compactionSettingsI18n.tr,
   ...usageAccountSourceI18n.tr,
   ...heapSnapshotI18n.tr,
@@ -249,6 +254,7 @@ export const dict = {
   ...worktreeArchiveI18n.tr,
   ...operatorChildrenI18n.tr,
   ...leadI18n.tr,
+  ...squadI18n.tr,
   ...syncedItemsI18n.tr,
   ...omniSearchI18n.tr,
   ...overviewI18n.tr,
@@ -731,6 +737,7 @@ export const dict = {
   'sessions.sidebar.empty.noMatches.description': 'Farklı bir başlık veya branch deneyin.',
   'sessions.sidebar.activity.chatsTitle': 'Sohbetler',
   'chat.chatInput.chooseProject': 'Proje seç',
+  'chat.chatInput.noProject': 'Proje yok',
   'sessions.sidebar.header.projectDisplay.label': 'Projeleri göster',
   'sessions.sidebar.header.projectDisplay.all': 'Tüm projeler',
   'sessions.sidebar.header.listGrouping.label': 'Session\'lar',
@@ -1196,6 +1203,7 @@ export const dict = {
   'gitView.history.renderDiffAnyway': 'Yine de render et',
   'gitView.history.title': 'Geçmiş',
   'gitView.history.refresh': 'Yenile',
+  'gitView.list.title': 'Liste',
   'gitView.graph.title': 'Graf',
   'gitView.integrate.checking': 'Kontrol ediliyor…',
   'gitView.integrate.cherryPickAbortedToast': 'Cherry-pick iptal edildi',
@@ -2687,6 +2695,7 @@ export const dict = {
   'chat.messageBody.tts.stopSpeaking': 'Konuşmayı durdur',
   'chat.messageBody.tts.readAloud': 'Sesli oku',
   'chat.messageBody.tts.readAloudWithProvider': 'Sesli oku ({provider} sesi)',
+  'chat.messageBody.tts.nothingToRead': 'Sesli okunacak bir şey yok. Kod blokları ve bağlantılar atlanır.',
   'planView.tts.readAloud': 'Planı sesli oku',
   'planView.tts.stopSpeaking': 'Konuşmayı durdur',
   'filesView.tts.readAloud': 'Dosyayı sesli oku',
@@ -2912,6 +2921,8 @@ export const dict = {
   'chat.modelControls.customPrompt': 'Özel Prompt',
   'chat.modelControls.selectModel': 'Model seç',
   'chat.modelControls.thinking': 'Düşünme',
+  'chat.modelControls.copyId': 'Model kimliğini kopyala',
+  'chat.modelControls.idCopied': 'Model kimliği kopyalandı',
   'chat.modelControls.inheritedVariantTooltip': 'Düşünme: {variant}, bu modelin varsayılanı',
   'chat.modelControls.rememberedVariantTooltip': 'Düşünme: {variant}, bu modelle son kullanılan',
   'chat.modelControls.default': 'Varsayılan',
@@ -3661,14 +3672,11 @@ export const dict = {
   'chat.workStatus.subagent.needsPermission': 'izin gerekiyor',
   'chat.workStatus.subagent.askedQuestion': 'soru sordu',
   'chat.workStatus.section.contextBreakdown': 'Bağlam kaynakları',
-  'chat.workStatus.breakdown.skills': 'Skill\'ler',
   'chat.workStatus.breakdown.pinnedNote': 'not',
   'chat.workStatus.breakdown.unpin': 'Bağlamdan sabitlemeyi kaldır',
   'chat.workStatus.breakdown.pinnedPlan': 'plan',
-  'chat.workStatus.breakdown.memory': 'Agent belleği',
   'chat.workStatus.breakdown.pinnedKnowledgeSingle': '{count} sabitlenmiş',
   'chat.workStatus.breakdown.pinnedKnowledgePlural': '{count} sabitlenmiş',
-  'chat.workStatus.breakdown.mcp': 'MCP sunucuları',
   'chat.workStatus.action.openChanges': 'Değişiklikleri aç',
   'chat.workStatus.action.openGit': 'Git panelini aç',
   'chat.workStatus.action.openPr': 'Pull request\'i aç',
@@ -3723,24 +3731,6 @@ export const dict = {
   'chat.workStatus.pinned.unpin': 'Mesajın sabitlemesini kaldır',
   'chat.workStatus.pinned.reveal': 'Mesaja git',
   'chat.workStatus.pinned.unpinFailed': 'Mesajın sabitlemesi kaldırılamadı',
-  'chat.workStatus.section.openDecisions': 'Açık kararlar',
-  'chat.workStatus.openDecisions.untitledBlock': 'Yanıttaki seçenekler',
-  'chat.workStatus.openDecisions.untitledPage': 'Sayfa',
-  'chat.workStatus.openDecisions.locating': 'Sayfa, aranıyor…',
-  'chat.workStatus.openDecisions.hiddenByRevert': 'Geri alma nedeniyle gizlendi',
-  'chat.workStatus.openDecisions.notFound': 'Bu oturumda bulunamadı',
-  'chat.workStatus.openDecisions.scanning': 'Mesajlar okunuyor…',
-  'chat.workStatus.openDecisions.rechecking': 'Yeniden denetleniyor…',
-  'chat.workStatus.openDecisions.checking': 'Bazı yanıtlar hâlâ denetleniyor',
-  'chat.workStatus.openDecisions.unknown': 'Bazı yanıtlar denetlenemedi',
-  'chat.workStatus.openDecisions.error': 'Mesajlar okunamadı',
-  'chat.workStatus.openDecisions.retry': 'Yeniden dene',
-  'chat.workStatus.openDecisions.incomplete': 'Eski mesajlar henüz denetlenmedi',
-  'chat.workStatus.openDecisions.checkOlder': 'Eskileri denetle',
-  'chat.workStatus.openDecisions.pagesLoading': 'Açık sayfalar yükleniyor',
-  'chat.workStatus.openDecisions.pagesFailed': 'Açık sayfalar okunamadı',
-  'chat.workStatus.openDecisions.pagesUnavailable': 'Sayfalar burada kullanılamıyor',
-  'chat.workStatus.openDecisions.none': 'Açık karar yok',
   'chat.workStatus.action.openContext': 'Bağlam panelini aç',
   'chat.workStatus.section.linkedIssues': 'Bağlantılı',
   'chat.workStatus.linkedIssues.openOnProvider': '{reference} öğesini {provider} üzerinde aç',

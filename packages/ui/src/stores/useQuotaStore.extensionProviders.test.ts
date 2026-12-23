@@ -107,6 +107,17 @@ describe('the extensions\' usage providers in the quota store', () => {
     expect(quotaDropdownProviderIds(useQuotaStore.getState())).toEqual(['claude', TEAPOT.id]);
   });
 
+  test('reordering the shown providers keeps a paused extension in its place', async () => {
+    extensions = [TEAPOT];
+    await useQuotaStore.getState().loadExtensionProviders();
+    useQuotaStore.setState({ savedDropdownProviderIds: ['claude', 'codex', TEAPOT.id, 'openrouter'] });
+    extensions = [];
+    await useQuotaStore.getState().loadExtensionProviders();
+    // Dragged while Teapot is paused: only the providers on screen trade places.
+    expect(useQuotaStore.getState().orderDropdownProviders(['openrouter', 'claude', 'codex'])).toEqual(['openrouter', 'claude', TEAPOT.id, 'codex']);
+    expect(quotaDropdownProviderIds(useQuotaStore.getState())).toEqual(['openrouter', 'claude', 'codex']);
+  });
+
   test('an extension with a very long name stays in the list beside the others', async () => {
     const long = { ...GARBAGE, name: 'G'.repeat(300) };
     extensions = [TEAPOT, long];

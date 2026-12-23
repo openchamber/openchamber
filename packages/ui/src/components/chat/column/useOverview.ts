@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { useI18n, type Locale } from '@/lib/i18n';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { useLeadOverviewSync, useSelectedDirection } from '@/hooks/useLeadOverview';
+import { squadOutcomeSchema } from '@/hooks/usePoolDetails';
 import { retainSummary, summaryDeadline } from './leadPresentation';
 
 type Props = { sessionId: string; directory: string; digestAt?: number; sent: number; agents: boolean };
@@ -23,6 +24,11 @@ export type LeadStats = z.infer<typeof statsSchema>;
 const records = z.object({
   pools: z.array(z.object({
     poolId: z.string(), revision: z.number(), goal: z.string(), state: z.string(), total: z.number(), done: z.number(), running: z.number(), blocked: z.number(),
+    title: z.string().optional(), summary: z.string().optional(), accepted: z.number().optional(), outcome: squadOutcomeSchema.optional(), closedAt: z.number().optional(),
+    followUps: z.array(z.object({
+      key: z.string(), title: z.string().optional(),
+      followUp: z.object({ squadId: z.string(), key: z.string(), attempt: z.number(), findingId: z.string() }),
+    })).optional(),
   })),
   evidence: z.array(z.object({
     id: z.string(), source: z.enum(['session', 'quota', 'pool']), at: z.number(), text: z.string(), state: z.string(),
@@ -49,6 +55,7 @@ const directionSchema = records.extend({
 export type LeadDirection = z.infer<typeof directionSchema>;
 const compactDirection = directionSchema.omit({ evidence: true, decisions: true, pools: true, sessions: true }).extend({
   sessions: z.array(agentLink),
+  poolIds: z.array(z.string()).optional(),
 });
 export type DirectionPreview = z.infer<typeof compactDirection>;
 const historySchema = records.pick({ decisions: true }).extend({ nextBefore: z.number().nullable() });
@@ -110,17 +117,18 @@ export function useOverview({ sessionId, directory, digestAt, sent, agents }: Pr
     const older = input && 'before' in input;
     const strategy = input && 'enabled' in input;
     let refreshing = false;
-    setBusy(older ? 'older' : strategy ? 'strategy' : 'read');
-    setFailed(false);
+    if (input) setBusy(older ? 'older' : 'strategy');
     try {
       if (older) {
         const page = await read(historySchema, sessionId, directory, 'lead.overview', signal, input);
         if (signal.aborted) return;
+        setFailed(false);
         setData((previous) => previous && ({ ...previous, decisions: [...previous.decisions, ...page.decisions], nextBefore: page.nextBefore }));
         return;
       }
       const page = await readOverview(sessionId, directory, strategy ? 'lead.strategy' : 'lead.overview', signal, locale, input);
       if (signal.aborted) return;
+      setFailed(false);
       const publish = (response: Overview) => setData((previous) => {
         const next = retainSummary(previous, response);
         if (!previous || previous.sessionId !== next.sessionId || !next.nextBefore || previous.decisions.length <= next.decisions.length) return next;
@@ -181,7 +189,13 @@ export function useOverview({ sessionId, directory, digestAt, sent, agents }: Pr
     request.current = null;
   }, []);
   const reload = useLeadOverviewSync({ sessionId, directory, digestAt, sent, deadline: agents || busy ? null : deadline, active: !agents || settingsOpen }, run, abort, stopRefresh);
-  return { data, busy, failed, reload, run, settingsOpen, setSettingsOpen };
+  return { data, busy, failed, reload: () => {
+    if (!data) {
+      setFailed(false);
+      setBusy('read');
+    }
+    reload();
+  }, run, settingsOpen, setSettingsOpen };
 }
 
 export type OverviewState = ReturnType<typeof useOverview>;

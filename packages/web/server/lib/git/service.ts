@@ -63,6 +63,7 @@ import { RESOLVED_WORKTREE_START_COMMIT } from './service-contracts.js';
 import { assertPathHasNoMergeConflict, readPathDiffShowingConflictAgainstHead } from './conflict-diff.js';
 import { readBranchAfterRebaseOrBisect, readBranchConfigRecords, readWorktreeOwnBranches } from './worktree-branch.js';
 import type { SimpleGit, BranchSummary, FileStatusResult, RemoteWithRefs } from 'simple-git';
+import { unpushedCountCandidates } from './unpushed-count-candidates.js';
 import type { ChildProcess } from 'node:child_process';
 import type { Readable } from 'node:stream';
 import type {
@@ -3967,15 +3968,11 @@ export async function getUnpushedBranchCounts(directory: string, branchNames: st
     .slice(0, 5);
   if (requested.length === 0) return { counts: {} };
 
-  const local = new Set((await git.branchLocal()).all);
+  const candidates = await unpushedCountCandidates(git);
   const counts: Record<string, number> = {};
   await Promise.all(requested.map(async (branch) => {
-    if (!local.has(branch)) return;
-    const upstream = await git.raw(['rev-parse', '--abbrev-ref', '--symbolic-full-name', `${branch}@{upstream}`])
-      .then((value) => value.trim())
-      .catch(() => '');
-    if (!upstream) return;
-    const count = await git.raw(['rev-list', '--count', `${upstream}..${branch}`])
+    if (!candidates.has(branch) || branch.startsWith('-')) return;
+    const count = await git.raw(['rev-list', '--count', `${branch}@{upstream}..${branch}`])
       .then((value) => Number.parseInt(value.trim(), 10))
       .catch(() => 0);
     if (Number.isFinite(count) && count > 0) counts[branch] = count;

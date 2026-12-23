@@ -1,5 +1,3 @@
-import type { Message } from '@/lib/opencode/model';
-
 import type { RetryOverlay } from '../../timeline/types';
 import type { ChatMessageEntry } from './types';
 
@@ -54,18 +52,18 @@ export const applyRetryOverlay = (
         return next;
     }
 
-    const existingInfo = existing?.info as { error?: unknown } | undefined;
-    if (!notice || existingInfo?.error) {
+    if (!notice) {
         return messages;
     }
 
     const { message, confirmedAt, fallbackTimestamp } = notice;
-    const retryError = { name: 'SessionRetry', message, data: { message } };
+    const retryError = { type: 'SessionRetry', message };
     const next = messages.slice();
     if (existing) {
+        if (existing.info.role !== 'assistant' || existing.info.error) return messages;
         next[targetAssistantIndex] = {
             ...existing,
-            info: { ...existing.info, error: retryError } as unknown as Message,
+            info: { ...existing.info, error: retryError },
         };
         return next;
     }
@@ -76,10 +74,13 @@ export const applyRetryOverlay = (
             id: `synthetic_retry_notice_${sessionId}`,
             sessionID: sessionId,
             role: 'assistant',
+            agent: '',
+            providerID: '',
+            modelID: '',
             time: { created: eventTime, completed: eventTime },
             finish: 'stop',
             error: retryError,
-        } as unknown as Message,
+        },
         parts: [],
     };
 

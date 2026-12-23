@@ -58,6 +58,10 @@ This module owns shared Markdown parsing, sanitization, presentation, code highl
 
 ## Decisions
 
+### Why link icons wait for a policy check
+
+Markdown and web fetch rows use the same local GitHub, GitLab and globe symbols. Only visible public HTTP(S) names may replace the globe with a Google favicon. Each visibility batch checks the current server or extension policy before assigning any image URL. A startup snapshot can outlive a policy change. Enterprise mode, an unavailable policy, an IP address, credentials or a private name keep the local symbol. Name checks cannot identify every private service under a public domain.
+
 ### Why bare links cover 7 domain endings and lowercase hosts only
 
 Linking every registered ending turns file names into links to strangers' sites: `README.md`, `main.rs`, `deploy.sh`, `app.py`, `backup.zip` and `demo.mov` are all valid domains, and so are `user.name`, `user.email` and `test.run`. The list holds the endings agents wrote real sites under in 5,663 messages of recorded sessions (`com` 22 times, `dev` 7, `ai`, `io` and `net` once each) plus `org`, and `ua` at the maintainer's request; `app` stays out because of `OpenChamber.app`. A host with a capital letter is a name in a sentence: 116 of the 151 host-shaped words under the first 6 endings were "GitHub.com" or "GitLab.com", some as "GitLab.com/self-hosted". With both rules and those 6 endings the same messages give 41 links for 3% more parse time, 38 of them real addresses and 3 the phrase "non-github.com hosts", which links because a hyphenated host is a valid one. A loopback host needs its port, since "localhost" alone is a word.
@@ -193,6 +197,8 @@ The code reference keeps `role="button"` and Enter/Space activation, but Chromiu
 Multiline bracket math uses a concrete micromark flow construct because text constructs end at paragraph breaks; concrete flow keeps blank lines and Markdown-looking formula content inside the equation, while rejecting lazy container continuation. The equation ends at the first line that is a standalone `\]` or ends in `\]`, the same close the text construct accepts, so prose after `x\]` never joins a formula that a later `\]` would otherwise close.
 
 `parseMarkdownBlocksWithMath` (`mathBlocks.ts`, free of the renderer's plugins so the chat timeline can import it eagerly) rejoins Streamdown chunks split inside a closed equation for streaming and windowed rendering and for the settled answer's row cuts; its opener, close and fence rules must agree with the tokenizer so splitting cannot change the rendered formula. It only needs to handle top-level equations: Streamdown keeps a whole list or blockquote, nested ones included, in one block, so an equation inside a container is never split. That is why a chunk that starts a fence, list, blockquote or indented code never opens a join, and the opener rule is document-level (a standalone `\[` indented at most three spaces).
+
+Without a `\[` opener anywhere in the source, no chunks can join. A shallow copy skips the delimiter scan across all completed blocks and keeps Streamdown's cached array private.
 
 The flow construct interrupts a paragraph only when the equation crosses a blank line. One that closes inside the paragraph is left to the text construct, which keeps the inline precedence of code spans around delimiter lines.
 

@@ -24,6 +24,9 @@ view, In work, Drafts, Folders with worktrees) describes how they are laid out.
   model already uses, so collapse state is shared) and `session:<id>` for a
   session. `worktreeFolderMemberId` is a worktree's or a space's member id in
   a root folder.
+- In work, `listedSessions` limits worktree navigation and visible rows to
+  roots still listed after individual Done actions. The full `sessions` list
+  remains authoritative for worktree actions, including archive and delete.
 - `workActions.ts`: the session a click opens (`findWorkLead`, the work's lead
   anywhere in its tree, because a folded row hides it and the lead is where
   the work is steered; else `pickLatestWorkSession`: past reviews and forks,

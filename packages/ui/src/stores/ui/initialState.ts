@@ -33,6 +33,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'gitSidebarWidth'
   | 'workflowsSidebarWidth'
   | 'contextZoneSizes'
+  | 'expandedContextZone'
   | 'contextZoneExpandedChatSizes'
   | 'workStatusExpandedSections'
   | 'messageQueueExpanded'
@@ -90,6 +91,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'eventStreamStatus'
   | 'eventStreamHint'
   | 'showReasoningTraces'
+  | 'leadModelApprovalEnabled'
   | 'sessionRecapEnabled'
   | 'sessionSuggestionEnabled'
   | 'sessionWorkEnabled'
@@ -286,6 +288,7 @@ export const createInitialUIState = (): Pick<UIStore,
   gitSidebarWidth: DEFAULT_GIT_SIDEBAR_WIDTH,
   workflowsSidebarWidth: DEFAULT_WORKFLOWS_SIDEBAR_WIDTH,
   contextZoneSizes: {},
+  expandedContextZone: null,
   contextZoneExpandedChatSizes: {},
   workStatusExpandedSections: {},
   messageQueueExpanded: false,
@@ -343,6 +346,7 @@ export const createInitialUIState = (): Pick<UIStore,
   eventStreamStatus: 'idle',
   eventStreamHint: null,
   showReasoningTraces: true,
+  leadModelApprovalEnabled: true,
   sessionRecapEnabled: true,
   sessionSuggestionEnabled: true,
   sessionWorkEnabled: true,

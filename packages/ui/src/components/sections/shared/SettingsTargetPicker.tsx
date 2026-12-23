@@ -1,3 +1,4 @@
+import { MachineIcon } from '@/components/icon/MachineIcon';
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -28,7 +29,7 @@ export function SettingsTargetSelectionProvider({ children }: { children: React.
 function MachineLabel({ machine, name }: { machine: string | null; name: string }) {
   return (
     <>
-      <Icon name={machine ? 'server' : 'computer'} className="size-3 shrink-0" />
+      <MachineIcon nodeId={machine} className="size-3 shrink-0" />
       <span dir="auto" className="truncate">{name}</span>
     </>
   );
@@ -91,7 +92,7 @@ export function SettingsMachineMark({ machine }: { machine: string }) {
   const name = node.name || machine;
   return (
     <span className="inline-flex min-w-0 items-center gap-1 typography-meta font-normal normal-case tracking-normal text-muted-foreground">
-      <Icon name="server" className="size-3 shrink-0" /><span dir="auto" className="truncate">{name}</span>
+      <MachineIcon nodeId={machine} className="size-3 shrink-0" /><span dir="auto" className="truncate">{name}</span>
     </span>
   );
 }

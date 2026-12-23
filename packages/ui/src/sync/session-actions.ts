@@ -53,6 +53,8 @@ import { getAllSyncSessionMap, getDirectoryState, registerSessionDirectory } fro
 import { useGlobalSessionStatusStore } from "./global-session-status"
 import { recordSendFailure } from "./send-failure-log"
 import { draftFromContextPayload, readContextPart, type ContextCarrierPart } from "@/lib/messages/contextParts"
+import { restorePageReferences } from "./restore-page-references"
+import { contextCarriersForMessage } from "./user-message-history"
 import { useInlineCommentDraftStore, type InlineCommentDraftTarget } from "@/stores/useInlineCommentDraftStore"
 import { getStaleRunningToolMessageID, materializeSessionSnapshots } from "./materialization"
 import { sessionEvents } from "@/lib/sessionEvents"
@@ -636,18 +638,6 @@ function getSessionReplyDirectory(sessionId?: string): string | undefined {
 export function restoreFilePartsToInput(files: Awaited<ReturnType<typeof historyFilesForDraft>>, target: ChatDraftIdentity | null): void {
   useInputStore.getState().clearAttachedFiles(target)
   for (const file of files) useInputStore.getState().addRestoredAttachment(file, target)
-}
-
-export function contextCarriersForMessage(messages: readonly Message[], messageID: string): ContextCarrierPart[] {
-  const index = messages.findIndex((message) => message.id === messageID)
-  if (index < 0) return []
-  const carriers: ContextCarrierPart[] = []
-  for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
-    const candidate = messages[cursor]
-    if (candidate.role !== "synthetic") break
-    carriers.unshift({ metadata: candidate.metadata })
-  }
-  return carriers
 }
 
 export function restoreContextPartsToInput(
@@ -2392,8 +2382,9 @@ async function stageRevertToMessage(sessionId: string, messageId: string, reques
   const prevTargetAttachments = useInputStore.getState().getAttachedFiles(restoreIdentity)
   const prevDrafts = draftTarget ? useInlineCommentDraftStore.getState().getDrafts(draftTarget) : []
 
+  const pages = restorePageReferences(messageText, submittedContextParts, restoreIdentity)
   const restoredText = targetMsg?.role === "user"
-    ? withMissingCitations(messageText ?? "", submittedFileParts.filter((part) => part.url).map((part) => ({ filename: attachmentBasename(part.filename ?? "attachment") })))
+    ? withMissingCitations(pages.text, submittedFileParts.filter((part) => part.url).map((part) => ({ filename: attachmentBasename(part.filename ?? "attachment") })))
     : messageText
   if (restoredText) {
     useInputStore.getState().setPendingSessionRestore(sessionId, restoredText)
@@ -2433,6 +2424,7 @@ async function stageRevertToMessage(sessionId: string, messageId: string, reques
       ...sessionMutationPatch(store.getState(), sessionId, false),
     })
     useInputStore.getState().setPendingSessionRestore(sessionId, prevRestoreText)
+    pages.rollback?.()
     useInputStore.getState().setAttachedFiles(prevTargetAttachments, restoreIdentity)
     if (draftTarget) {
       useInlineCommentDraftStore.getState().clearDrafts(draftTarget)
@@ -2571,15 +2563,16 @@ export async function forkFromMessage(sessionId: string, messageId: string): Pro
 
   if (!await openForkedSession(store, sessionId, forkedSession, target.directory, expectedRuntimeKey, isCurrent)) return
 
+  const carriers = contextCarriersForMessage(state.message[sessionId] ?? [], messageId)
   useInputStore.setState({
     pendingComposerRestore: {
       target,
-      text: messageText,
+      text: restorePageReferences(messageText, carriers, target).text,
       files,
     },
   })
   restoreContextPartsToInput(
-    contextCarriersForMessage(state.message[sessionId] ?? [], messageId),
+    carriers,
     { directory: target.directory, sessionKey: forkedSession.id },
   )
 }

@@ -49,7 +49,7 @@ import { isVSCodeRuntime } from '@/lib/desktop';
 import { collectRunningActions, planRunningActionsNote } from '../../lib/runningActionsNote';
 import { composerReferenceKey, guestComposerReference, toContextReference, withComposerReferences } from '../../composer/composerReferences';
 import { connectedComposerReferences } from '../../composer/linkedReferenceDrafts';
-import { referencesLinkedIn, withoutSharedPageLinks, withReferencesFromText } from '../../composer/referenceLinks';
+import { markSharedPages, referencesLinkedIn, withSharedPageMarkers, withReferencesFromText } from '../../composer/referenceLinks';
 import { type FormRequest } from '@/lib/opencode/model';
 import { postTrackerSessionStarted } from '@/lib/trackers/sessionStatus';
 import { trackerInstanceOfUrl } from '@/lib/trackers/matchTrackerUrl';
@@ -70,7 +70,7 @@ import { unavailableMachineOf } from '../state/machineTargetOptions';
 import { runSpaceAction } from '@/lib/spaces/space-repair';
 import { settleShownSpaceModel, toSendModel, type PendingSpaceSend } from '@/lib/spaces/space-send';
 import { useSendWhenSpaceReady } from '@/hooks/useSendWhenSpaceReady';
-import { withRegisteredSharedPages } from '../../sharePages/received/takeShareLink';
+import { blockedSharedPage } from '../../sharePages/received/takeShareLink';
 import { buildChatInputHistorySubmissions } from '../../inputHistory';
 import type { ChatInputProps, SubmitOptions } from './chatInputProps';
 import { runComposerActionCommand } from './runComposerActionCommand';
@@ -98,7 +98,7 @@ type Dependencies = {
     sessionLifecycle: Pick<ReturnType<typeof useComposerSessionLifecycle>, 'sessionPhase' | 'autoReviewRunning'>;
     queueState: Pick<ReturnType<typeof useComposerQueueState>, 'messageQueueTarget' | 'takeForSend'>;
     selection: Pick<ReturnType<typeof useComposerSelection>, 'effectiveBtwSelection' | 'currentProviderId' | 'currentModelId' | 'currentAgentName' | 'currentVariant' | 'mailboxTarget'>;
-    language: Pick<ReturnType<typeof useComposerLanguage>, 'readSessionMentionsBeforeSend' | 'guestCommands' | 'availableSkills' | 'linkedReferences' | 'referenceLinksIn' | 'sessionMentionsIn'>;
+    language: Pick<ReturnType<typeof useComposerLanguage>, 'readSessionMentionsBeforeSend' | 'guestCommands' | 'availableSkills' | 'linkedReferences' | 'referenceLinksIn' | 'sessionMentionsIn' | 'setOpenSharedPageKey'>;
     preferences: Pick<ReturnType<typeof useComposerPreferences>, 'isMobile'>;
     expansion: Pick<ReturnType<typeof useComposerExpansion>, 'setExpandedInput'>;
     permissionSettings: Pick<ReturnType<typeof useComposerPermissionSettings>, 'pendingBtwPermissionMode'>;
@@ -200,7 +200,14 @@ export function useComposerSubmission({
             return submitComposerRef.current(resumed, endPreparation);
         }
         if (!options?.queuedOnly) {
-            const sent = attachmentsToSend(options?.presetText ?? getCurrentInputSnapshot().message);
+            const message = options?.presetText ?? getCurrentInputSnapshot().message;
+            const blocked = blockedSharedPage(message, linkedReferences);
+            if (blocked) {
+                language.setOpenSharedPageKey(blocked);
+                toast.error(t('chat.sharedPage.chip.blocked'));
+                return;
+            }
+            const sent = attachmentsToSend(message);
             const draftDirectory = newSessionDraft.target === 'chat' ? null : newSessionDraft.bootstrapPendingDirectory ?? newSessionDraft.directoryOverride;
             const sessionDirectory = isBtwActive ? btwDirectory ?? currentSessionDirectoryForSync : messageQueueTarget?.directory ?? currentSessionDirectoryForSync;
             const fileDirectory = (newSessionDraftOpen ? draftDirectory : sessionDirectory) ?? currentDirectory;
@@ -481,12 +488,11 @@ export function useComposerSubmission({
             inputMode,
             queuedMessages: isServerOwnedMessageQueue() ? [] : queuedMessagesToSend,
             composerText: inputSnapshot.message,
+            references: isBtwActive ? [] : referencesLinkedIn(inputSnapshot.message, linkedReferences),
             composerAttachments: sentAttachedFiles,
             includeComposer: !queuedOnly && inputSnapshot.hasContent,
         });
-        if (historySubmissions?.length) {
-            sendMessageOptions = { ...sendMessageOptions, historySubmissions };
-        }
+        if (historySubmissions?.length) sendMessageOptions = { ...sendMessageOptions, historySubmissions };
 
         const syntheticParts = isBtwActive || queuedOnly ? [] : withContextIds(takeOwnPendingParts(pendingPartsAtStart, consumePendingSyntheticParts(mailboxTarget, pendingPartsAtStart), draftKey));
         queuedMessagesToSend = queuedMessagesToSend.map((queued) => ({
@@ -520,12 +526,12 @@ export function useComposerSubmission({
         const expandedDrafts = await expandCommentSnippets(drafts, expandSnippetText);
         if (!isSubmitRuntime()) { restoreConsumedContext(); restoreTakenMessages(); return; }
 
-        const sentComposerText = !queuedOnly && inputSnapshot.hasContent ? inputSnapshot.message : '';
-        const linkedReferencesToSend = await withRegisteredSharedPages(withReferencesFromText(referencesLinkedIn(sentComposerText, connectedComposerReferences(linkedReferences)), referenceLinksIn(sentComposerText)));
+        const sentComposerText = !queuedOnly && !isBtwActive && inputSnapshot.hasContent ? inputSnapshot.message : '';
+        const linkedReferencesToSend = markSharedPages(withReferencesFromText(referencesLinkedIn(sentComposerText, connectedComposerReferences(linkedReferences)), referenceLinksIn(sentComposerText)));
 
         const outgoing = buildOutgoingMessage({
             queued: queuedMessagesToSend,
-            composerText: !queuedOnly && inputSnapshot.hasContent ? withoutSharedPageLinks(inputSnapshot.message, linkedReferencesToSend) : null,
+            composerText: !queuedOnly && inputSnapshot.hasContent ? withSharedPageMarkers(inputSnapshot.message, linkedReferencesToSend) : null,
             composerAttachments: sentAttachedFiles,
             inlineComments: expandedDrafts,
             synthetic: [

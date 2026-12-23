@@ -38,10 +38,10 @@ Utilisez **Chat** pour ajuster le plan en cours de route. Dites si la nouvelle d
 
 Sélectionnez **Ouvrir l’aperçu** au-dessus de la conversation. Le chiffre indique le nombre de questions en attente.
 
-- **Tous les axes** donne une vue globale. Sélectionnez un axe pour consulter les changements, les résultats et les décisions. Ouvrez une session sous **Agents**. L’onglet **Sous-agents** regroupe les sessions de toute l’équipe.
+- **Tâches actives** liste les tâches en cours et **Tâches terminées** celles qui sont finies. Sélectionnez une tâche pour consulter les changements, les résultats et les décisions. Ouvrez une session sous **Agents**. L’onglet **Sous-agents** regroupe les sessions de toute l’équipe. Revenez à **Vue d’ensemble** (ou **Résumé** sur téléphone) pour voir le reste.
 - Élargissez le panneau et ouvrez **Brief** dans la barre latérale pour consulter les objectifs, les règles, les autorisations et les responsables. Sur téléphone, demandez au lead de l’afficher dans la discussion. Indiquez-y les modifications souhaitées.
 
-Les chiffres en bas concernent l’axe choisi ou l’ensemble du travail. Une heure de travail simultané de trois agents compte pour une heure. Si une machine est inaccessible, l’état de ses agents peut manquer.
+Les chiffres en bas concernent la tâche choisie ou l’ensemble du travail. Une heure de travail simultané de trois agents compte pour une heure. Si une machine est inaccessible, l’état de ses agents peut manquer.
 
 ### Répondre aux questions
 
@@ -51,16 +51,16 @@ Sous **Suggestions**, **Accepter** dit au lead de donner suite à une suggestion
 
 ### Quand le résumé apparaît-il ?
 
-Lorsque la vue d’ensemble est ouverte, OpenChamber peut générer un **Résumé** à partir des nouveaux rapports, résultats et décisions. Choisissez **Paramètres → Sessions → Petit modèle** ou configurez un modèle de titres dans OpenCode. Sans cela, les axes et les rapports restent accessibles et le modèle de discussion ne prend pas le relais.
+Lorsque la vue d’ensemble est ouverte, OpenChamber peut générer un **Résumé** à partir des nouveaux rapports, résultats et décisions. Choisissez **Paramètres → Sessions → Petit modèle** ou configurez un modèle de titres dans OpenCode. Sans cela, les tâches et les rapports restent accessibles et le modèle de discussion ne prend pas le relais.
 
-La génération consomme des tokens et nécessite des nouveautés et des sources complètes. Les tentatives sont espacées d’au moins 15 minutes. Si l’actualisation échoue, le dernier résumé reste affiché. Vérifiez l’heure et ouvrez l’axe pour voir les derniers résultats.
+La génération consomme des tokens et nécessite des nouveautés et des sources complètes. Les tentatives sont espacées d’au moins 15 minutes. Si l’actualisation échoue, le dernier résumé reste affiché. Vérifiez l’heure et ouvrez la tâche pour voir les derniers résultats.
 
 ## Répartir le travail
 
 - **Mission directe**: « Corrige le délai d’attente à la connexion et montre-moi le test. » La session rend compte automatiquement. Le lead peut avancer pendant le test.
 - **Watch**: « Regroupe les rapports toutes les dix minutes, mais signale immédiatement les échecs et les décisions à prendre. » Le dernier résultat est inclus. Si seules les interventions comptent, les tâches terminées restent dans Activité sans réveiller le lead. Précisez quand les examiner.
 - **Wait**: « Préviens-moi dès que la version est prête à tester. » Un script vérifie la condition sans appeler le modèle à chaque fois. Il réveille le lead une seule fois, en cas de succès, d’erreur ou d’expiration du délai.
-- **Groupe de tâches (Pool)**: Demandez explicitement une équipe permanente, par exemple trois agents dont un chargé de la vérification. Convenez des rôles et des modèles. Les agents prennent les tâches disponibles dès que les prérequis sont remplis. La vue d’ensemble indique les tâches et les blocages.
+- **Escouade (Squad)**: Demandez explicitement un groupe permanent, par exemple trois agents dont un chargé de la vérification. Convenez des rôles et des modèles. Les agents prennent les tâches disponibles dès que les prérequis sont remplis. La vue d’ensemble indique les tâches et les blocages.
 - **[Workflows](/fr/workflows/)**: « Examine chaque paquet séparément, puis compare les résultats. » Pour de nombreuses tâches similaires, convenez du plan et des modèles par phase. **Paramètres → Général → Outils OpenChamber → Lancer les exécutions sans mon accord → Pour les leads** supprime uniquement le clic de confirmation.
 
 ## Demander une revue stratégique
@@ -89,7 +89,7 @@ Donc, quand un lead est resté inactif plus longtemps que son fournisseur ne gar
 
 Une session que vous gardez au chaud n'est jamais raccourcie ainsi. Les leads qui travaillent ou sont archivés et les conversations courtes ne sont pas touchés.
 
-Désactivez **Raccourcir les leads endormis** dans **Paramètres → Général → Outils OpenChamber** pour tous les leads. OpenCode continue de raccourcir les conversations lorsque la fenêtre de contexte est pleine.
+Désactivez **Raccourcir les leads endormis** dans **Paramètres → Chat → Assistance → Leads** pour tous les leads. OpenCode continue de raccourcir les conversations lorsque la fenêtre de contexte est pleine.
 
 ## Où fonctionnent les leads
 

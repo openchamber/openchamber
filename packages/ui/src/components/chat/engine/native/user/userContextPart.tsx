@@ -9,10 +9,9 @@ import { chatQuoteExcerpt, quoteDisplayText } from '@/lib/messages/quoteDisplayT
 import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
 import { readSourceControlProvider } from '@/lib/source-control/providers/registry';
 import { cn } from '@/lib/utils';
-import { RECEIVED_PAGE_CARD_CLASS, ReceivedPageCard } from '../../../sharePages/received/ReceivedPageCard';
 import { el, iconElement, syncClass } from '../dom';
 import type { NativeContext } from '../types';
-import { attachmentCitationNodes } from './userInlineText';
+import { attachmentCitationNodes, pageChip } from './userInlineText';
 
 type ContextCardData = {
     icon: IconName;
@@ -221,9 +220,7 @@ export function buildUserContextPart(
     payload: ContextPartPayload, filenames: readonly string[], context: NativeContext, expand: () => void,
 ) {
     if (payload.kind === 'shared-page') {
-        const element = el('div', RECEIVED_PAGE_CARD_CLASS, { 'data-component': 'received-page-card' });
-        const island = context.islands.mount(element, <ReceivedPageCard payload={payload} contentsOnly />);
-        return { element, setCollapsed() {}, dispose: () => island.dispose() };
+        return { element: pageChip(payload, context), setCollapsed() {}, dispose() {} };
     }
     const data = describeContext(payload, context);
     return data && contextCard(data, filenames, context, expand);

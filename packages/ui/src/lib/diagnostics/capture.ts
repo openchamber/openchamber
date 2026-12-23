@@ -59,6 +59,7 @@ const restartSchema = z.object({
   }).nullish(),
 });
 const START_ERROR_CLASSES: [RegExp, string][] = [
+  [/The OpenCode CLI pinned by your administrator .* is missing or not executable:/, 'policy-pinned CLI missing or not executable'],
   [/^OpenCode process exited before serving with code (-?\d{1,5})\b/, 'exited before serving (code $1)'],
   [/^OpenCode process exited before serving with signal ([A-Z]{3,10})\b/, 'exited before serving (signal $1)'],
   [/^Timeout waiting for OpenCode to start\b/, 'start timed out'],

@@ -5,21 +5,13 @@ license: MIT
 compatibility: opencode
 ---
 
-## Overview
+# Terminal CLI
 
-OpenChamber terminal CLI uses `@clack/prompts` for interactive UX, but command policy and validation must be mode-agnostic.
-
-**Core principle:** policy-first, UX-second. Clack is presentation, not enforcement.
-
-## Scope
-
-Use this skill for terminal CLI work only (for example `packages/web/bin/*`).
-
-Do not use this skill for web UI or VS Code webview styling work.
+Use `@clack/prompts` for interactive presentation in `packages/web/bin/`. Keep policy in the command.
 
 ## Mode Contract
 
-Run safety and correctness validation before presentation in every mode. Prompts collect missing input; they never enforce policy alone.
+Prompts can collect missing values. Validate resolved inputs and enforce policy before acting in every mode, including scripts that bypass prompts.
 
 | Mode | Prompt | Output | Failure |
 |---|---|---|---|
@@ -33,35 +25,17 @@ Handle prompt cancellation with `isCancel` + `cancel(...)` and SIGINT with consi
 
 ## Clack Primitive Standard
 
-- **Flow framing:** `intro`, `outro`, `cancel`
-- **Status lines:** `log.info`, `log.success`, `log.warn`, `log.error`, `log.step`
-- **Guidance blocks:**
-  - default: `note`
-  - high-severity warnings only: `box`
-- **Prompts:** `select`, `confirm`, `text`, `password`
-- **Long-running feedback:**
-  - unknown duration: `spinner`
-  - known duration: `progress`
-  - multi-stage: `tasks`
+Frame a human flow with `intro`, `outro` or `cancel`. Use `log` for status and `note` for longer guidance. Reserve `box` for severe warnings so routine tips don't look urgent. Use `select`, `confirm`, `text` or `password` for missing input. For visible waits choose `spinner`, `progress` for known totals or `tasks` for multiple stages.
 
 ## Preferred Pattern
 
-Presentation goes through `packages/web/bin/cli-output.js`; validation never moves into it.
+Presentation goes through `packages/web/bin/cli-output.ts`; validation never moves into it.
 
 ## Output Contracts by Mode
 
 ### `--quiet` contract
 
-`--quiet` should still return essential result data.
-
-- Read/list commands: emit concise machine-friendly lines (not framed Clack blocks).
-- Action commands: emit one minimal success line and concise errors.
-- Do not suppress required outcomes entirely.
-
-Quiet output should still be complete enough for scripts and quick human scanning.
-
-- Status-like commands should list all active items, not only `running`/`ok`.
-- Prefer compact stable key tokens in quiet lines (for example `port 3000 pass:yes`).
+Keep script output compact and complete. List all active items including unhealthy ones, using stable fields such as `port 3000 pass:yes`. For actions show the essential result or error.
 
 ### `--json` contract (strict)
 
@@ -90,43 +64,20 @@ Quiet output should still be complete enough for scripts and quick human scannin
 
 ### Readability on narrow terminals
 
-- Prefer short lines.
-- Split long guidance into multiple detail lines.
-- Use warning/info codes (`[CODE]`) when the message has follow-up docs or repeat use.
+Split long instructions where a narrow terminal would hide the command.
 
 ### Guidance tone
 
-- Use `Optional Tips` for non-required next actions.
-- Avoid wording that implies mandatory follow-up unless it is truly required.
+Label optional follow-up as `Optional Tips` so it cannot be mistaken for a required step.
 
 ### Guidance rendering style (preferred)
 
-- Prefer structured status lines for reusable hints:
-  - `logStatus('info', '[CODE]', '<actionable command or short guidance>')`
-- Use short, stable codes (for example `[START_PROFILE]`, `[PORT_MISMATCH]`) so users can quickly scan and recognize repeated guidance.
-- Prefer this style over boxed notes for routine follow-up actions.
-- Reserve `note`/boxed callouts for rare, high-context guidance where a long paragraph is truly necessary.
+For recurring guidance use a stable code, for example `logStatus('info', '[PORT_MISMATCH]', '<command>')`.
 
-## Completion Criteria
+## Verification
 
-Every command/subcommand must have a tested answer for:
-
-1. default interactive TTY output
-2. `--quiet` output (minimal but informative)
-3. `--json` output (JSON-only)
-4. non-TTY behavior (e.g. piped)
-5. error path in both human and json modes
-
-Test with the suite in `packages/web/bin/lib/DOCUMENTATION.md`, *Verification*.
+Exercise affected modes and their failures. A shared prompt or output change can hang pipes or corrupt JSON, so cover the full table for shared behavior. See *Verification* in `packages/web/bin/lib/DOCUMENTATION.md`.
 
 ## Reusable Snippets
 
-Load `references/snippets.md` when implementing prompt guards, non-interactive fallback, spinner lifecycle, or JSON/human output branching.
-
-Implementation is complete when validators run before every mode branch and interactive Clack UX is only an enhancement.
-
-## References
-
-- This skill is the canonical CLI parity and safety policy.
-- Terminal CLI precedent: `packages/web/bin/cli.js`
-- Output adapter precedent: `packages/web/bin/cli-output.js`
+[Examples](references/snippets.md) show prompt guards, non-interactive fallback, spinner cleanup and JSON branching.

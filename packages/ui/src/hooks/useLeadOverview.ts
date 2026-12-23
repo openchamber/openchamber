@@ -1,5 +1,7 @@
 import React from 'react';
 import { create } from 'zustand';
+import { getDesktopWindowVisibility, isDesktopShell } from '@/lib/desktop';
+import { ClockPausedContext } from './clockPausedContext';
 import { EMPTY_DIGEST_DRAFT, keepDigestItems, type DigestDraft } from '@/components/chat/column/leadDigestDraft';
 import { nodeIdOfLocation, spaceIdOfLocation } from '@/lib/locations/location';
 import type { getLeadDigest } from '@/lib/sessionLead';
@@ -31,13 +33,41 @@ export function useLeadDraft(owner: string, digest: ReturnType<typeof getLeadDig
   return { current, sending, isSending: () => useDrafts.getState().get(owner)?.sending };
 }
 
-const subscribe = (notify: () => void) => {
-  document.addEventListener('visibilitychange', notify);
-  return () => document.removeEventListener('visibilitychange', notify);
+const listeners = new Set<() => void>();
+let windowShown: boolean | undefined;
+const notifyVisibility = () => listeners.forEach(notify => notify());
+const onWindowVisibility = (event: Event) => {
+  if (!(event instanceof CustomEvent) || (event.detail !== true && event.detail !== false)) return;
+  windowShown = event.detail;
+  notifyVisibility();
 };
-const visible = () => !document.hidden;
+const subscribe = (notify: () => void) => {
+  if (!listeners.size) {
+    document.addEventListener('visibilitychange', notifyVisibility);
+    window.addEventListener('openchamber:window-visibility', onWindowVisibility);
+    if (isDesktopShell()) {
+      void getDesktopWindowVisibility().then(shown => {
+        if (shown === null || windowShown !== undefined || !listeners.has(notify)) return;
+        windowShown = shown;
+        notifyVisibility();
+      }).catch(() => {});
+    }
+  }
+  listeners.add(notify);
+  return () => {
+    listeners.delete(notify);
+    if (listeners.size) return;
+    windowShown = undefined;
+    document.removeEventListener('visibilitychange', notifyVisibility);
+    window.removeEventListener('openchamber:window-visibility', onWindowVisibility);
+  };
+};
+const visible = () => !document.hidden && windowShown !== false;
 
-export const useLeadVisible = () => React.useSyncExternalStore(subscribe, visible, () => true);
+export function useLeadVisible() {
+  const paused = React.useContext(ClockPausedContext);
+  return React.useSyncExternalStore(subscribe, visible, () => true) && !paused;
+}
 
 export function useVisibleDigest<T>(active: boolean, state: T) {
   const lastVisible = React.useRef(state);
@@ -99,7 +129,7 @@ export function useLeadReads(sessionId: string, directory: string, viewing: bool
     let cancel: (() => void) | undefined;
     const read = async () => {
       cancel = undefined;
-      if (disposed || document.hidden) return;
+      if (disposed || !visible()) return;
       if (running) { dirty = true; return; }
       running = true;
       try { await run(); } finally {

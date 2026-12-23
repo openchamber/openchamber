@@ -15,7 +15,7 @@ import { directionLabel, outcome, type leadPresentation } from './leadPresentati
 import { LeadSources } from './LeadSources';
 import { useAgentWaits } from '@/hooks/useAgentWaits';
 import { SessionActivityIndicator } from '@/components/session/SessionActivityIndicator';
-import { LeadPool } from './LeadPool';
+import { LeadPool, type SquadPage } from './LeadPool';
 import { LeadSection } from './LeadSection';
 import { useLeadDate } from './useLeadDate';
 
@@ -57,7 +57,7 @@ export function LeadSettings({ overview }: { overview: OverviewState }) {
   );
 }
 
-export function LeadResults(props: { overview: OverviewState; sessionId: string; directory: string; direction?: LeadDirection; presentation: ReturnType<typeof leadPresentation>; onNavigate?: () => void; children: React.ReactNode }) {
+export function LeadResults(props: { overview: OverviewState; sessionId: string; directory: string; direction?: LeadDirection; presentation: ReturnType<typeof leadPresentation>; onNavigate?: () => void; children: React.ReactNode; squads?: SquadPage; showSquads: (page: SquadPage, from?: string) => void }) {
   const { t } = useI18n();
   const date = useLeadDate();
   const { data, busy, failed, reload, run } = props.overview;
@@ -126,15 +126,16 @@ export function LeadResults(props: { overview: OverviewState; sessionId: string;
                 <span className="size-1.5 rounded-full bg-status-info" aria-hidden="true" />
                 {t('multirun.overview.status.working')}
               </span> : waits[index] ? <SessionActivityIndicator state={waits[index]} tooltip /> : null}
-              <Icon name="arrow-right-s" className="size-3.5 shrink-0 text-muted-foreground rtl:rotate-180" />
+              <Icon name="arrow-right-s" className="size-3.5 shrink-0 text-muted-foreground" />
             </button>
           ))}
         </section> : null}
       </> : <>
         {!data && busy ? <Spinner className="size-3.5" /> : null}
       </>}
-      {scope?.pools.map(pool => <LeadPool key={`${props.sessionId}:${pool.poolId}`} pool={pool} sessionId={props.sessionId} directory={props.directory} status={status} open={open} />)}
-      <div>
+      {scope && (scope.pools.length || props.squads) ? <LeadPool pools={data?.pools ?? scope.pools} subset={direction?.pools} directions={data?.directions ?? []}
+        page={props.squads} navigate={props.showSquads} sessionId={props.sessionId} directory={props.directory} status={status} open={open} /> : null}
+      {!props.squads ? <div>
         {props.children}
         {scope?.decisions.length ? <LeadSection kind="decisions" count={scope.decisions.length} more={!!before}>
           {() => <>
@@ -162,7 +163,7 @@ export function LeadResults(props: { overview: OverviewState; sessionId: string;
           updates={direction ? [] : updates}
           goal={direction?.state === 'closed' && direction.goal && !lines.includes(direction.goal.trim()) ? direction.goal : null}
           date={date} status={status} open={open} /> : null}
-      </div>
+      </div> : null}
     </div>
   );
 }

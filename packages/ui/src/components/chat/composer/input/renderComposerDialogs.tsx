@@ -11,6 +11,7 @@ import type { useComposerMobilePanels } from './useComposerMobilePanels';
 import type { useComposerLanguage } from './useComposerLanguage';
 import type { useComposerFilePicker } from './useComposerFilePicker';
 import type { useComposerDraftTarget } from './useComposerDraftTarget';
+import type { useComposerEditorState } from './useComposerEditorState';
 import type { useComposerAttachmentPreview } from './useComposerAttachmentPreview';
 import React from 'react';
 import { ProviderIcon } from '@/components/sourceControl/ProviderIcon';
@@ -19,19 +20,19 @@ import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
 import { MobileSheetRow } from '@/components/ui/MobileSheetList';
 import { ReferencePickerDialog } from '@/components/references/ReferencePickerDialog';
-import { composerReferenceKey, withComposerReferences } from '../../composer/composerReferences';
+import { composerReferenceKey } from '../../composer/composerReferences';
 import { MobileDraftTargetSheets } from '../../composer/ui/DraftTargetSelectors';
 import { NewSpaceDialog } from '@/components/session/spaces/NewSpaceDialog';
 import { NewWorktreeDialog } from '@/components/session/NewWorktreeDialog';
-import { SharedPageCardDialog } from '../../sharePages/received/SharedPageCardDialog';
 import { SharedPageChip } from '../../sharePages/received/SharedPageChip';
 import { AttachmentPickerInput } from './ComposerAttachmentPickerInput';
 import { GuestAttachDialog, ToolOutputDialog } from './ComposerLazyDialogs';
 
 type Dependencies = {
+    editorState: Pick<ReturnType<typeof useComposerEditorState>, 'composerRef' | 'composerFormRef'>;
     referencePickerState: Pick<ReturnType<typeof useComposerReferencePickerState>, 'referencePicker' | 'setReferencePicker'>;
     mobileShell: Pick<ReturnType<typeof useComposerMobileShell>, 'mobileShell'>;
-    language: Pick<ReturnType<typeof useComposerLanguage>, 'referencePickerDirectory' | 'referenceScope' | 'linkedReferences' | 'openSharedPageKey' | 'setOpenSharedPageKey'>;
+    language: Pick<ReturnType<typeof useComposerLanguage>, 'referencePickerDirectory' | 'referenceScope' | 'linkedReferences' | 'chatDraftIdentityKey' | 'setOpenSharedPageKey'>;
     referencePicker: Pick<ReturnType<typeof useComposerReferencePicker>, 'attachReferences' | 'repositoryDescriptor' | 'openGitHubPicker'>;
     referenceDrafts: Pick<ReturnType<typeof useComposerReferenceDrafts>, 'attachDialogGuestId' | 'attachDialogItem' | 'setAttachDialogGuestId' | 'setAttachDialogItem' | 'updateLinkedReferences'>;
     sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'reviewDialogMounted' | 'reviewDialogOpen' | 'setReviewDialogOpen' | 'currentSessionDirectoryForSync' | 'currentDirectory'>;
@@ -48,11 +49,11 @@ type Dependencies = {
 export function renderComposerDialogs({
     referencePickerState, mobileShell: mobile, language, referencePicker: pickerActions,
     referenceDrafts, sessionScope, reviewFlow, attachmentPreview: preview, preferences,
-    referenceActions, filePicker, mobilePanels, i18n, draftTarget,
+    referenceActions, filePicker, mobilePanels, i18n, draftTarget, editorState,
 }: Dependencies) {
     const { referencePicker, setReferencePicker } = referencePickerState;
     const { mobileShell } = mobile;
-    const { referencePickerDirectory, referenceScope, linkedReferences, openSharedPageKey, setOpenSharedPageKey } = language;
+    const { referencePickerDirectory, referenceScope, linkedReferences, chatDraftIdentityKey, setOpenSharedPageKey } = language;
     const { attachReferences, repositoryDescriptor, openGitHubPicker } = pickerActions;
     const {
         attachDialogGuestId, attachDialogItem, setAttachDialogGuestId, setAttachDialogItem,
@@ -121,22 +122,21 @@ export function renderComposerDialogs({
             submitting={reviewFlowSubmitting}
             onConfirm={handleStartReviewFlow}
         /> : null}
-        <div hidden>
-            {linkedReferences.flatMap((reference) => (
-                reference.kind === 'shared-page' && composerReferenceKey(reference) !== openSharedPageKey
-                    ? [<SharedPageChip
-                        key={composerReferenceKey(reference)}
-                        reference={reference}
-                        onChange={(next) => updateLinkedReferences((current) => withComposerReferences(current, [next]))}
-                    />]
-                    : []
-            ))}
-        </div>
-        <SharedPageCardDialog
-            reference={openSharedPage}
-            onChange={(next) => updateLinkedReferences((current) => withComposerReferences(current, [next]))}
-            onClose={() => setOpenSharedPageKey(null)}
-        />
+        {linkedReferences.map((reference) => reference.kind === 'shared-page' ? (
+            <SharedPageChip
+                key={`${chatDraftIdentityKey}:${composerReferenceKey(reference)}`}
+                reference={reference}
+                open={reference === openSharedPage}
+                formRef={editorState.composerFormRef}
+                onChange={(next) => updateLinkedReferences((current) => current.map((entry) => entry === reference ? next : entry))}
+                onClose={(restoreFocus) => {
+                    setOpenSharedPageKey(null);
+                    if (!restoreFocus) return;
+                    if (isMobile && !editorState.composerRef.current) mobileShell.expand();
+                    else editorState.composerRef.current?.focus({ preventScroll: true });
+                }}
+            />
+        ) : null)}
 
         {attachmentPreviewMounted ? (
             <React.Suspense fallback={null}>

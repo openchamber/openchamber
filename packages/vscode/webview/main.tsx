@@ -579,20 +579,6 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
     });
   }
 
-  if (pathname === '/health') {
-    const connectionStatus = window.__OPENCHAMBER_CONNECTION__?.status;
-    const isReady = connectionStatus === 'connected';
-    const cliAvailable = window.__OPENCHAMBER_CONNECTION__?.cliAvailable ?? true;
-    return new Response(JSON.stringify({ 
-      status: isReady ? 'ok' : 'connecting', 
-      isOpenCodeReady: isReady,
-      cliAvailable,
-    }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    });
-  }
-
   const fsRoute = await handleFsBridgeRequest(input, url, init, method, sendBridgeMessage);
   if (fsRoute) return fsRoute;
 
@@ -1217,16 +1203,14 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   const pathname = targetUrl?.pathname || '';
   const normalizedPathname = pathname.replace(/\/{2,}/g, '/');
   if (targetUrl && normalizedPathname === '/health') {
-    const connectionStatus = window.__OPENCHAMBER_CONNECTION__?.status;
-    const isReady = connectionStatus === 'connected';
-    const cliAvailable = window.__OPENCHAMBER_CONNECTION__?.cliAvailable ?? true;
-    return new Response(JSON.stringify({ 
-      status: isReady ? 'ok' : 'connecting', 
+    const connection = window.__OPENCHAMBER_CONNECTION__;
+    const isReady = connection?.status === 'connected';
+    return jsonResponse({
+      status: isReady ? 'ok' : 'connecting',
+      openCodeRunning: isReady,
       isOpenCodeReady: isReady,
-      cliAvailable,
-    }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
+      cliAvailable: connection?.cliAvailable ?? true,
+      lastOpenCodeError: connection?.status === 'error' ? connection.error : undefined,
     });
   }
 

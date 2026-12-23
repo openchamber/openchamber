@@ -28,7 +28,8 @@ import { DESKTOP_APP_SEARCH_ITEMS } from './search-desktop-app';
 import { REMOTE_MACHINE_SEARCH_ITEMS } from './search-remote-machines';
 import { NOTIFICATION_SEARCH_ITEMS } from './search-notifications';
 import { PANEL_SIDES_SEARCH_ITEMS } from './search-panel-sides';
-import { APPEARANCE_SPACING_SEARCH_ITEMS } from './search-appearance';
+import { APPEARANCE_SPACING_SEARCH_ITEMS, LOCALE_SEARCH_ITEMS } from './search-appearance';
+import { TOUR_SEARCH_ITEM } from './search-tour';
 
 type SettingsSearchTitle =
   | { titleKey: I18nKey; titleParams?: I18nParams; literalTitle?: never }
@@ -53,25 +54,8 @@ export type SettingsSearchResult = SettingsSearchItem & {
 export const shortcutSearchItemId = (actionId: string): string => `shortcuts.action.${actionId}`;
 
 const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
-  {
-    id: 'appearance.language',
-    page: 'appearance',
-    titleKey: 'settings.appearance.language.label',
-    descriptionKey: 'settings.appearance.language.description',
-    keywords: ['locale', 'translation', 'ui language'],
-  },
-  {
-    id: 'appearance.time-format',
-    page: 'appearance',
-    titleKey: 'settings.openchamber.visual.field.timeFormat',
-    keywords: ['clock', '12h', '24h'],
-  },
-  {
-    id: 'appearance.week-start',
-    page: 'appearance',
-    titleKey: 'settings.openchamber.visual.field.weekStartsOn',
-    keywords: ['calendar', 'monday', 'sunday'],
-  },
+  TOUR_SEARCH_ITEM,
+  ...LOCALE_SEARCH_ITEMS,
   {
     id: 'appearance.color-mode',
     page: 'appearance',

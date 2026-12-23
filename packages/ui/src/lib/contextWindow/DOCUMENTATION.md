@@ -51,9 +51,12 @@ with the owner's runtime; the web opens a same-origin popup with
   composer address, so in the owner's composer; files for the composer (an
   annotation's screenshot, an image pasted into a comment) go to the owner
   over the channel, because the panel window has no composer. So do Add
-  Selection to Chat and a received page's Add to Chat, through
+  Selection to Chat and a received page's Ask agent, through
   `sendToOwnerComposer` (`ownerComposer.ts`; `pending-text`,
-  `pending-references`). That call is explicit at those two entry points: the
+  `ask-about-page`). Only the page id and display metadata travel with the
+  destination. The owner checks the runtime, session and draft before adding
+  the page, and opens a draft itself when no chat is active.
+  That call is explicit at those two entry points: the
   panel window's own composers (a pinned chat, a draft a conflict dialog
   opens) keep writing to its local stores. For the same reason
   `focusChatInput` there sends `focus-composer`: the owner focuses its

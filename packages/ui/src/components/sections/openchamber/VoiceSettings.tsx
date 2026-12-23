@@ -99,7 +99,7 @@ export const VoiceSettings: React.FC = () => {
     const ttsFollowTextLanguage = useConfigStore((state) => state.ttsFollowTextLanguage);
     const setTtsFollowTextLanguage = useConfigStore((state) => state.setTtsFollowTextLanguage);
     const setLocalTtsVoiceId = useConfigStore((state) => state.setLocalTtsVoiceId);
-    const { speak: speakLocalTts, stop: stopLocalTts, isPlaying: isLocalTtsPlaying, error: localTtsError } = useLocalTTS();
+    const { speak: speakLocalTts, stop: stopLocalTts, unlockAudio: unlockLocalAudio, isPlaying: isLocalTtsPlaying, error: localTtsError } = useLocalTTS();
     const previewRef = useRef<ReturnType<typeof startFocusedReading> | null>(null);
     const beginPreview = useCallback((stopPlayback: () => void) => {
         const preview = startFocusedReading('voice-settings-preview', () => {
@@ -113,10 +113,7 @@ export const VoiceSettings: React.FC = () => {
 
     const [previewLanguage, setPreviewLanguage] = useState('');
     const previewLocalVoice = useCallback((option = selectedVoice, language = '') => {
-        if (isLocalTtsPlaying && previewLanguage === language) {
-            previewRef.current?.stop();
-            return;
-        }
+        if (isLocalTtsPlaying && previewLanguage === language) return previewRef.current?.stop();
         const preview = beginPreview(stopLocalTts);
         setPreviewLanguage(language);
         const model = option?.modelId ?? localTtsModelId;
@@ -125,6 +122,7 @@ export const VoiceSettings: React.FC = () => {
         const sample = model === 'holos-uk-v1'
             ? holosPreview(speakerId)
             : previews.get(language) ?? option?.sample ?? t('settings.voice.page.preview.voiceLine', { voiceName });
+        unlockLocalAudio();
         void speakLocalTts(sample, {
             model, speakerId,
             ...localSpeechControls(useConfigStore.getState()),
@@ -132,7 +130,7 @@ export const VoiceSettings: React.FC = () => {
             onEnd: preview.finish,
             onError: preview.finish,
         });
-    }, [isLocalTtsPlaying, previewLanguage, localTtsModelId, localTtsVoiceId, selectedVoice, speakLocalTts, stopLocalTts, beginPreview, t]);
+    }, [isLocalTtsPlaying, previewLanguage, localTtsModelId, localTtsVoiceId, selectedVoice, speakLocalTts, stopLocalTts, unlockLocalAudio, beginPreview, t]);
     const browserVoice = useConfigStore((state) => state.browserVoice);
     const setBrowserVoice = useConfigStore((state) => state.setBrowserVoice);
     const opencodeTtsModel = useConfigStore((state) => state.opencodeTtsModel);
@@ -548,6 +546,7 @@ export const VoiceSettings: React.FC = () => {
             )}
         </>
     );
+    const localPreviewError = voiceProvider === 'local' && localTtsError && <p className="typography-meta text-[var(--status-error)]">{localTtsError}</p>;
     const heading = tab === 'recognition' ? t('settings.voice.page.section.speechRecognition') : t('settings.voice.page.assistant');
     return (
         <div className="@container">
@@ -578,7 +577,7 @@ export const VoiceSettings: React.FC = () => {
                         <VoiceCard icon="volume-up" settingsItem="voice.preferences" title={t('settings.voice.page.assistant')}
                             provider={outputProvider} open={() => setTab('speech')}>
                             {voiceField}
-                            {voiceProvider === 'local' && localTtsError && <p className="typography-meta text-[var(--status-error)]">{localTtsError}</p>}
+                            {localPreviewError}
                             <div className="grid grid-cols-[minmax(0,max-content)_minmax(3rem,1fr)_3rem]">
                                 <SpeechControl label={t('settings.voice.page.field.speechRate')} value={speechRate} setValue={setSpeechRate} suffix="×" />
                                 <SpeechControl label={t('settings.voice.page.field.speechPitch')} value={speechPitch} setValue={setSpeechPitch} />
@@ -874,6 +873,7 @@ export const VoiceSettings: React.FC = () => {
                     {voiceProvider === 'opencode' || voiceProvider === 'openai-compatible' ? voiceField : (
                         <SettingsFieldRow label={t('settings.voice.page.field.voice')}>{voiceField}</SettingsFieldRow>
                     )}
+                    {localPreviewError}
                     <SettingsFieldRow label={t('settings.voice.page.field.ttsInputMode')}>
                         <SettingsChipGroup
                             value={ttsInputMode}

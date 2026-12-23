@@ -4,7 +4,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { listIgnoredPathsWithin } from '../../web/server/lib/git/ignored-paths.js';
 import { execGit } from './bridge-git-process-runtime';
-import { isPathInside } from './pathUtils';
+import { expandTildePath, isPathInside } from './pathUtils';
 
 const MAX_FILE_ATTACH_SIZE_BYTES = 20 * 1024 * 1024;
 
@@ -126,25 +126,8 @@ export const listGitIgnored = async (cwd: string, paths: string[], signal?: Abor
   signal,
 ));
 
-const expandTildePath = (value: string) => {
-  const trimmed = (value || '').trim();
-  if (!trimmed) {
-    return trimmed;
-  }
-
-  if (trimmed === '~') {
-    return os.homedir();
-  }
-
-  if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
-    return path.join(os.homedir(), trimmed.slice(2));
-  }
-
-  return trimmed;
-};
-
 export const resolveUserPath = (value: string, baseDirectory: string) => {
-  const expanded = expandTildePath(value);
+  const expanded = expandTildePath((value || '').trim());
   if (!expanded) {
     return expanded;
   }

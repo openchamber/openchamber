@@ -1,0 +1,142 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { expect, it, vi } from 'vitest';
+import { NODE_CAPABILITIES } from '../node-self/status.js';
+import { createWorkflowAgentRouter, machineAgentRequestSchema } from '../workflows/machine-agents.js';
+import { createPoolRuntime } from '../pools/runtime.js';
+import { createPoolStore } from '../pools/store.js';
+import { claim, create } from '../pools/queue.js';
+import { OpenChamberControlError } from '../openchamber-control/error.js';
+import { createMachineAgentPort } from './workflow-agents.js';
+
+const old = { id: 'a1b2c3d4e5f6', name: 'Older', agents: true, auto: true };
+const current = { ...old, id: 'b1b2c3d4e5f6', name: 'Updated' };
+const project = { directory: '/repo', identity: 'project' };
+const directory = `/nodes/${current.id}/repo`;
+const input = { runId: 'pool_example', requestId: 'request', agentKey: 'audit', directory: '/repo',
+  text: 'Inspect', title: 'Inspect', signal: new AbortController().signal, onSession() {},
+  readDelivered: () => ({ state: 'completed', text: '', errorMessage: '' }) };
+
+function paired({ downgrade = false } = {}) {
+  const sent = [];
+  const placed = [];
+  const nodes = [old, current, { ...current, id: 'c1b2c3d4e5f6', agents: false }];
+  const supported = new Set([current.id]);
+  const status = id => ({ slots: { free: id === current.id ? 1 : 5, total: 5 }, capabilities: supported.has(id) ? NODE_CAPABILITIES : ['node.hub.v1'] });
+  const host = { known: async () => nodes, isBlocked: () => false, liveOf: id => ({
+    reach: 'online', route: 'direct', projects: [project], status: status(id), checkedAt: Date.now(),
+  }) };
+  const port = createMachineAgentPort({
+    host, localName: () => 'Local', drain() {},
+    autoSources: { local: async () => ({ included: false }), askStatus: async id => status(id) },
+    delegation: {
+      resolveNodeForAgents: async ref => nodes.find(n => n.id === ref || n.name === ref),
+      callerIdentity: async () => project.identity, projectsOf: async () => [project], matchingFolders: folders => folders,
+      callJson: async (id, { body }) => {
+        sent.push({ id, body });
+        if (downgrade && !machineAgentRequestSchema.safeParse(body).success) {
+          throw new OpenChamberControlError('Unknown action', 400, { code: 'invalid_request' });
+        }
+        if (body.action === 'workflow-agent.usage') return { gone: false, read: null };
+        return { sessionId: 'ses_worker', afterIdleId: null };
+      },
+    },
+  });
+  const router = createWorkflowAgentRouter({ local: {}, machines: () => port });
+  const start = (target, extra) => router.start({ ...input, target, onPlaced: p => placed.push(p), ...extra });
+  return { router, start, supported, sent, placed, port };
+}
+
+it('skips an older machine with more slots only for Squad', async () => {
+  const { start, sent, placed } = paired();
+  await start({ kind: 'auto' }, { readOnly: true });
+  expect(placed.map(p => p.nodeId)).toEqual([current.id]);
+  expect(sent[0].body).toMatchObject({ action: 'node.squad.v1', input: { action: 'workflow-agent.start', input: { readOnly: true } } });
+  await start({ kind: 'auto' }, { runId: 'wf_regular' });
+  expect(sent[1]).toMatchObject({ id: old.id, body: { action: 'workflow-agent.start' } });
+});
+
+it('refuses an explicit old machine before placement and allows it after an update', async () => {
+  const { start, sent, placed, supported } = paired();
+  const target = { kind: 'node', node: old.name };
+  await expect(start(target)).rejects.toThrow(/Update OpenChamber on Older/);
+  expect(placed).toEqual([]);
+  expect(sent).toEqual([]);
+  supported.add(old.id);
+  await start(target);
+  expect(sent.map(call => call.id)).toEqual([old.id]);
+});
+
+it('alerts the owner about a pinned old machine without starting an agent or holding a slot', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'squad-update-'));
+  const { port, sent } = paired();
+  const notes = [];
+  const runtime = createPoolRuntime({ dataDir: dir, local: {}, machines: () => port, enabled: async () => true,
+    ownerDirectory: async () => dir, postSynthetic: async (_, note) => { notes.push(note); }, changed() {} });
+  try {
+    const { squadId } = await runtime.executeAction('squad.create', { squad: {
+      goal: 'Check', approvedModels: ['provider/model'], tasks: [{ key: 'inspect', brief: 'Inspect' }],
+      roles: [{ name: 'execute', model: 'provider/model', target: { kind: 'node', node: old.name } }],
+    } }, 'owner');
+    await vi.waitFor(() => expect(notes).toHaveLength(1));
+    expect(notes[0].text).toContain('Update OpenChamber on Older');
+    expect(await runtime.executeAction('squad.status', { squadId }, 'owner')).toMatchObject({
+      running: 0, blocked: 1, tasks: [{ state: 'blocked', question: expect.stringContaining('Update OpenChamber on Older') }],
+    });
+    expect(sent).toEqual([]);
+  } finally {
+    runtime.shutdown();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+it('checks saved placements and follow-ups again but can attach to a previously admitted turn', async () => {
+  const { router, start, sent, supported } = paired();
+  await start({ kind: 'auto' });
+  supported.clear();
+  const prior = { ...input, directory, sessionId: 'ses_worker', afterIdleId: null };
+  await expect(router.followUp(prior)).rejects.toThrow(/Update OpenChamber on Updated/);
+  await expect(start({ kind: 'auto' }, { placement: { nodeId: current.id, directory, name: current.name } })).rejects.toThrow(/Update OpenChamber on Updated/);
+  await expect(start({ kind: 'auto' })).rejects.toThrow(/update OpenChamber/i);
+  await router.attach(prior);
+  expect(sent.map(call => call.body.action)).toEqual(['node.squad.v1', 'workflow-agent.attach']);
+});
+
+it('never retries with an ordinary start if the selected machine downgrades before admission', async () => {
+  const { start, sent } = paired({ downgrade: true });
+  await expect(start({ kind: 'auto' })).rejects.toThrow(/Update OpenChamber on Updated/);
+  expect(sent.map(call => call.body.action)).toEqual(['node.squad.v1']);
+});
+
+it.each([true, false])('restores an admitted turn on an old machine with reportRequired=%s', async required => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'squad-version-'));
+  const store = createPoolStore(dir);
+  const { port, sent } = paired();
+  const runtime = createPoolRuntime({ dataDir: dir, local: {}, machines: () => port, enabled: async () => true,
+    ownerDirectory: async () => dir, postSynthetic: async () => {}, changed() {} });
+  try {
+    const pool = create('owner', dir, { goal: 'Check', approvedModels: ['provider/model'],
+      roles: [{ name: 'execute', model: 'provider/model', target: { kind: 'node', node: old.name } }],
+      tasks: [{ key: 'inspect', brief: 'Inspect' }] });
+    const { attempt } = claim(pool, new Map());
+    Object.assign(attempt, { admitted: true, sessionId: 'ses_old', placed: {
+      nodeId: old.id, name: old.name, directory: `/nodes/${old.id}/repo`,
+    } });
+    if (required) attempt.reportRequired = true;
+    store.transaction(save => save(pool));
+    runtime.wake();
+    await vi.waitFor(() => expect(sent.some(s => s.body.action === 'workflow-agent.attach')).toBe(true));
+    await runtime.receiveAgentTurn({ runId: pool.poolId, requestId: attempt.fence, agentKey: 'inspect', nodeId: old.id,
+      turn: 'ses_old:', outcome: { state: 'completed', text: JSON.stringify({ summary: 'Legacy', evidence: ['log'] }), errorMessage: '', idleId: 'idle1' } });
+    await vi.waitFor(() => expect(store.get(pool.poolId).tasks[0].state).toBe(required ? 'blocked' : 'done'));
+    const task = store.get(pool.poolId).tasks[0];
+    if (required) expect(task.question).toMatch(/without submitting a final report/);
+    else expect(task.summary).toBe('Legacy');
+    expect(sent.every(s => ['workflow-agent.usage', 'workflow-agent.attach'].includes(s.body.action))).toBe(true);
+  } finally {
+    runtime.shutdown();
+    store.close();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});

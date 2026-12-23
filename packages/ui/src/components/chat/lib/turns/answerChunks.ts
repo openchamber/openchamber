@@ -1,3 +1,4 @@
+import type { TextPart } from '@/lib/opencode/model';
 import { parseMarkdownBlocksWithMath } from '../../markdown/mathBlocks';
 
 const ANSWER_CHUNK_MIN_LENGTH = 3000;
@@ -11,16 +12,10 @@ const startsWithParagraphOrHeading = (block: string): boolean => (
     && !/^ {0,3}(\d+[.)] |[-*+] |```|~~~|\|)/.test(block)
 );
 
-const MAX_CACHED = 64;
-const cache = new Map<string, readonly number[]>();
-
 const NO_CUTS: readonly number[] = [];
 
-export const answerChunkCuts = (text: string): readonly number[] => {
-    if (text.length < ANSWER_CHUNK_MIN_LENGTH || DOCUMENT_WIDE_DEFINITION.test(text)) return NO_CUTS;
-    const cached = cache.get(text);
-    if (cached) return cached;
-
+const cutLongAnswer = (text: string): readonly number[] => {
+    if (DOCUMENT_WIDE_DEFINITION.test(text)) return NO_CUTS;
     const cuts: number[] = [];
     let offset = 0;
     let chunkStart = 0;
@@ -33,12 +28,17 @@ export const answerChunkCuts = (text: string): readonly number[] => {
         }
         offset += block.length;
     }
-    const result = offset === text.length && cuts.length > 0 ? cuts : NO_CUTS;
+    return offset === text.length && cuts.length > 0 ? cuts : NO_CUTS;
+};
 
-    cache.set(text, result);
-    if (cache.size > MAX_CACHED) {
-        const oldest = cache.keys().next().value;
-        if (oldest !== undefined) cache.delete(oldest);
-    }
-    return result;
+const cutsByPart = new WeakMap<TextPart, { text: string; cuts: readonly number[] }>();
+
+export const answerChunkCuts = (part: TextPart): readonly number[] => {
+    const { text } = part;
+    if (text.length < ANSWER_CHUNK_MIN_LENGTH) return NO_CUTS;
+    const cached = cutsByPart.get(part);
+    if (cached?.text === text) return cached.cuts;
+    const cuts = cutLongAnswer(text);
+    cutsByPart.set(part, { text, cuts });
+    return cuts;
 };

@@ -110,8 +110,9 @@ describe('mounted turn telemetry with live sync stores', () => {
     if (!heading) throw new Error('Expected section heading');
     // No response speed without text parts; elapsed time and cost still show.
     expect(heading.textContent).toBe('Turn stats6.0s · $0.01');
-    expect(heading.querySelectorAll('svg').length).toBe(2);
-    expect(dom.container.querySelectorAll('svg').length).toBe(2);
+    // The heading carries only its fold chevron; metric rows carry no icons.
+    expect(heading.querySelectorAll('svg').length).toBe(1);
+    expect(dom.container.querySelectorAll('svg').length).toBe(1);
     expect(tokenReads > 0).toBe(true);
     expect(messageRequests).toBe(0);
   });

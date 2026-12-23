@@ -85,6 +85,47 @@ describe('importDesktopHostPairing', () => {
   })).toString('base64url')}`;
   const installIdBridge = (cmd: string) => (cmd === 'desktop_install_id_get' ? 'install-1' : null);
 
+  test('cancel during identity verification leaves the one-time desktop link unused', async () => {
+    let active = true;
+    const paths: string[] = [];
+    const server = await serveTestHttp((request, response) => {
+      paths.push(request.url ?? '');
+      active = false;
+      response.end(JSON.stringify({ serverId: 'studio' }));
+    });
+    try {
+      await expect(withDesktopBridge(installIdBridge, () =>
+        importDesktopHostPairing(headerLink(server.url.toString()), [], 'studio', () => active))).rejects.toThrow();
+      expect(paths).toEqual(['/health']);
+    } finally {
+      server.close();
+    }
+  });
+
+  test('checks the selected computer before sending a link or requesting a separate desktop token', async () => {
+    const { tryOpenDesktopHost } = await import('./desktopHosts');
+    const paths: string[] = [];
+    const server = await serveTestHttp((request, response) => {
+      paths.push(request.url ?? '');
+      response.setHeader('Content-Type', 'application/json');
+      response.end(JSON.stringify(request.url === '/health' ? { serverId: 'studio' }
+        : request.url === '/api/client-auth/clients' ? { token: 'open-token' } : { clientToken: 'link-token' }));
+    });
+    try {
+      const link = headerLink(server.url.toString());
+      const choice = { id: 'node', serverId: 'studio', name: 'Studio', addresses: [server.url.toString()] };
+      await withDesktopBridge(installIdBridge, async () => {
+        await expect(importDesktopHostPairing(link, [], 'other')).rejects.toThrow();
+        expect(await tryOpenDesktopHost({ ...choice, serverId: 'other' }, () => true)).toBeUndefined();
+        expect(paths).toEqual(['/health', '/health']);
+        expect((await tryOpenDesktopHost(choice, () => true))?.clientToken).toBe('open-token');
+        expect((await importDesktopHostPairing(link, [], choice.serverId)).hosts[0]?.clientToken).toBe('link-token');
+      });
+    } finally {
+      server.close();
+    }
+  });
+
   test('sends the link headers with the redeem, keeps its own JSON headers, and stores them on the host', async () => {
     const seen: Array<Record<string, string | string[] | undefined>> = [];
     const host = await serveTestHttp((request, response) => {

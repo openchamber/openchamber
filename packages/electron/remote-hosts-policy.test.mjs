@@ -53,7 +53,7 @@ test('with other machines off, saved hosts open nowhere and the saved default is
   assert.deepEqual(remoteHosts.effectiveHostsConfig({ hosts: [{ id: 'ssh-box' }], defaultHostId: 'ssh-box' }), { hosts: [{ id: 'ssh-box' }], defaultHostId: 'local' });
   assert.equal(remoteHosts.refusesHost('ssh-box'), true);
   assert.equal(remoteHosts.refusesHost('local'), false);
-  for (const command of ['desktop_new_window_for_host', 'desktop_remote_password_login', 'desktop_host_update_server', 'desktop_ssh_connect']) {
+  for (const command of ['desktop_new_window_for_host', 'desktop_remote_password_login', 'desktop_host_update_server', 'desktop_ssh_connect', 'desktop_attach_machine_window']) {
     assert.equal(remoteHosts.intercepts(null, command, {}), true, command);
     await assert.rejects(remoteHosts.answer(command, {}), /organization's policy/);
   }

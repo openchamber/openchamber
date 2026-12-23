@@ -10,27 +10,8 @@ import { getElectronPlatform, getElectronRuntime, isElectronShell } from '@/lib/
 
 export { isElectronShell } from '@/lib/desktopRuntime';
 
-export type UpdateInfo = {
-  available: boolean;
-  downloaded?: boolean;
-  version?: string;
-  currentVersion: string;
-  body?: string;
-  date?: string;
-  releaseUrl?: string;
-  downloadUrl?: string;
-  nextSuggestedCheckInSec?: number;
-  packageManager?: string;
-  updateCommand?: string;
-  installBlocked?: 'service-manager' | 'manual-install' | 'desktop-host' | 'opencode-version';
-  requiredOpenCodeVersion?: string;
-  openCodeVersion?: string;
-};
-
-export type UpdateProgress = {
-  downloaded: number;
-  total?: number;
-};
+import { transferSchema, type UpdateInfo, type UpdateProgress } from './desktop-update-info';
+export type { DesktopTransfer, UpdateInfo, UpdateProgress } from './desktop-update-info';
 
 export type { SkillCatalogConfig } from '@/lib/settings/parsers';
 
@@ -714,7 +695,8 @@ export const checkForDesktopUpdates = async (): Promise<UpdateInfo | null> => {
     return null;
   }
 
-  return invokeDesktop<UpdateInfo>('desktop_check_for_updates');
+  const info = await invokeDesktop<UpdateInfo | null>('desktop_check_for_updates');
+  return info && { ...info, deferred: info.deferred === true, transfer: transferSchema.safeParse(info.transfer).data };
 };
 
 export const downloadDesktopUpdate = async (

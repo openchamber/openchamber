@@ -51,18 +51,18 @@ function partRules(parts: ThemeParts): Rule[] {
     const list = declarations(entries);
     if (list.length > 0) rules.push([selector, list]);
   };
-  add(part('header'), [['background-color', parts.header?.background]]);
   add(part('chat'), [['background-color', parts.chat?.background]]);
   const panel = parts.contextPanel?.background;
   if (panel) {
     // The card paints the tint once. Nested canvas fills must not stack its alpha.
     add(part('context-panel'), [['background-color', panel], ['--background', colorAlpha(panel) === 1 ? panel : 'transparent']]);
   }
-  add(part('sidebar'), [['background-color', parts.sidebar?.background]]);
 
-  const workStatus = parts.workStatus?.background;
-  add(part('work-status'), [['background-color', workStatus], ['--oc-status-fill', workStatus]]);
-  if (workStatus) add(`${part('work-status')} .oc-glass-panel`, [['background-color', 'transparent'], ['backdrop-filter', 'none']]);
+  if (parts.workStatus?.background) {
+    const workStatus = `${part('work-status')}:not(.oc-status-column)`;
+    add(workStatus, [['background-color', parts.workStatus.background]]);
+    add(`${workStatus} .oc-glass-panel`, [['background-color', 'transparent'], ['backdrop-filter', 'none']]);
+  }
 
   const message = parts.userMessage;
   if (message) {
@@ -134,11 +134,6 @@ function lookRules(theme: Theme, look: ThemeStateVariant & { background?: Partia
     rules.push(['.oc-workspace', [
       `--oc-window-tint: ${look.windowTint};`,
       `--oc-shell-base: color-mix(in srgb, ${opaqueColor(look.windowTint)} ${alpha * 100}%, var(--oc-shell-default));`,
-    ]]);
-  }
-  if (paintsBackdrop(look.background)) {
-    rules.push([`.oc-chat-frame .oc-status-column${part('work-status')}`, [
-      'background-color: color-mix(in srgb, var(--oc-status-fill, var(--background)) 40%, transparent) !important;',
     ]]);
   }
   if (variables.length > 0) rules.push(['', variables]);

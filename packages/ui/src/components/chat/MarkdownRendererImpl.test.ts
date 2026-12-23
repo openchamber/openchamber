@@ -185,7 +185,7 @@ test('on the phone a file link also opens the files drawer (#5486)', async () =>
   const open = spyOn(state, 'openContextFile');
   const { DedicatedMobileAppProvider } = await import('@/apps/mobileAppContext');
   let filesOpened = 0;
-  const actions = { openChanges: () => undefined, openFiles: () => { filesOpened += 1; }, openSourceBoard: () => undefined, openPlan: () => undefined, openReceivedPage: () => undefined };
+  const actions = { openChanges: () => undefined, openFiles: () => { filesOpened += 1; }, openSourceBoard: () => undefined, openPlan: () => undefined, openSharedPage: () => undefined };
   try {
     const content = React.createElement(Renderer.MarkdownContent, { content: '[View README.md](README.md)', directory: '/project', enableFileReferences: true, settled: true });
     await act(() => root.render(React.createElement(I18nProvider, null, React.createElement(DedicatedMobileAppProvider, { actions, children: content }))));
@@ -235,7 +235,7 @@ test('remote media labels use chat navigation and retain modified-click defaults
   expect(openedLinks).toHaveLength(1);
 });
 
-test('links keep the old renderer behaviour: inert when unsafe, bare URLs LTR, framed favicons, footnotes scroll in place', async () => {
+test('unsafe links stay inert, bare URLs read LTR, icons sit before links and footnotes scroll in place', async () => {
   openedLinks.length = 0;
   await render('[bad](javascript:alert(1)) https://example.com/docs [named](https://example.com/page)\n\nNote[^1]\n\n[^1]: The note.');
   const anchors = Array.from(host.querySelectorAll('a'));
@@ -245,13 +245,12 @@ test('links keep the old renderer behaviour: inert when unsafe, bare URLs LTR, f
   const bare = anchors.find((anchor) => anchor.textContent === 'https://example.com/docs');
   expect(bare?.getAttribute('dir')).toBe('ltr');
   expect(anchors.find((anchor) => anchor.textContent === 'named')?.hasAttribute('dir')).toBe(false);
-  // The favicon sits before its link in a frame, loads lazily and is not part of the link.
+  // The frame starts with a local globe. No image request before visibility and policy checks.
   const favicon = bare?.previousElementSibling;
   expect(favicon?.getAttribute('data-message-image-export-exclude')).toBe('true');
-  expect(favicon?.querySelector('img')?.getAttribute('loading')).toBe('lazy');
+  expect(favicon?.querySelector('use')?.getAttribute('href')).toBe('#oc-global');
+  expect(favicon?.querySelector('img')).toBeNull();
   expect(bare?.querySelector('img')).toBeNull();
-  await act(async () => { favicon?.querySelector('img')?.dispatchEvent(new window.Event('error')); });
-  expect(bare?.previousElementSibling?.querySelector('img')).toBeFalsy();
   const footnote = anchors.find((anchor) => anchor.getAttribute('href')?.startsWith('#'));
   const click = new window.MouseEvent('click', { bubbles: true, cancelable: true });
   footnote?.dispatchEvent(click);
@@ -522,7 +521,7 @@ test('item text links its repository references and leaves code, words and paths
   expect(host.querySelector('a[href$="/commit/abc1234f"] code')?.textContent).toBe('abc1234');
   // A host's own references draw without the favicon a pasted link gets.
   expect(host.querySelectorAll('a[data-oc-reference]')).toHaveLength(4);
-  expect(host.querySelectorAll('img')).toHaveLength(1);
+  expect(host.querySelectorAll('[data-message-image-export-exclude] use[href="#oc-global"]')).toHaveLength(1);
 
   // An author's own inline link or code keeps its text; their markup cannot pass as a reference.
   await draw('Fixes <a href="https://x.test/12">#12</a>, <code>abc1234f</code> and <a data-oc-reference href="https://x.test/y">y</a> after #3', github);

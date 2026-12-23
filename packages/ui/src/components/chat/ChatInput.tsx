@@ -88,7 +88,6 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const mentionPaths = useComposerMentionPaths();
     const permissionSettings = useComposerPermissionSettings(sessionScope.currentSessionId);
     const attachmentPreview = useComposerAttachmentPreview();
-    useComposerAttachmentCompatibility({ selection, sessionScope, i18n });
     useComposerGitStatus(sessionScope.currentDirectory, runtime.runtimeGit);
     const reviewFlow = useComposerReviewFlow({ sessionScope });
     const language = useComposerLanguage({
@@ -101,7 +100,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const referencePickerState = useComposerReferencePickerState();
     const mobileShell = useComposerMobileShell({
         preferences, expansion, referencePickerState, editorState, mobilePanels, historySearchState,
-        dropState, largePasteState,
+        dropState, largePasteState, language,
     });
     const referenceDrafts = useComposerReferenceDrafts({ draftText, sessionScope });
     const queueState = useComposerQueueState({ sessionScope });
@@ -110,6 +109,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         dictationState, sessionScope, inlineContext, historySearchState, draftText, editorState, column,
         autocompleteState,
     });
+    useComposerAttachmentCompatibility({ selection, sessionScope, column, inlineContext, draftText, i18n });
     const sessionLifecycle = useComposerSessionLifecycle({
         sessionScope, draftHistory, column, editorState, mobilePanels, draftText, preferences,
         selection,
@@ -219,7 +219,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                 editorHandlers, paste, dictation, selection,
             })}
             {renderComposerDialogs({
-                referencePickerState, mobileShell, language, referencePicker, referenceDrafts,
+                referencePickerState, mobileShell, language, referencePicker, referenceDrafts, editorState,
                 sessionScope, reviewFlow, attachmentPreview, preferences, referenceActions, filePicker,
                 mobilePanels, i18n, draftTarget,
             })}

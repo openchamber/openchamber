@@ -6,6 +6,8 @@ This module owns attached-context encoding and read-back, message-derived model 
 
 ## Invariants
 
+- Received pages carry an optional `[Page xxxxxxxx]` label in both prompt and context. Only a matching context part turns that label into a page chip. Older messages lack placement information and show the chip where their context appeared. The label survives queue concatenation, file expansion and edits without including the original share link.
+
 - Attached context travels as separate synthetic messages with model-facing text and structured metadata. Construction and read-back stay together so the timeline can recover the same context after persistence; message Markdown formatting handles these messages separately from ordinary message parts.
 - Context read-back validates server and optimistic metadata before use. Synthetic messages can omit `type`; typed carriers are accepted only for text. The `opencodeComment` mirror survives queued-message round trips.
 - Missing source-control providers in older repository issues, change requests, and review context mean GitHub. Legacy GitHub issue/PR and Linear issue payloads and MIME types remain readable. The shared change-request MIME spelling names GitHub but represents every provider.

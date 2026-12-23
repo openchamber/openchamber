@@ -151,7 +151,7 @@ describe('agent-linked threads in the context section', () => {
 
   test('counts a memory added or deleted while the panel is open, inside the minute an answer is reused for', async () => {
     const memoryCount = () => [...container.querySelectorAll('div')]
-      .map((element) => element.textContent?.trim().match(/^Agent memory(\d+)$/)?.[1]).find(Boolean) ?? null;
+      .map((element) => element.textContent?.trim().match(/^(\d+) memor(?:y|ies)\b/)?.[1]).find(Boolean) ?? null;
     const settle = async () => { for (let round = 0; round < 20; round += 1) await act(async () => { await Promise.resolve(); }); };
     const memory = useAgentMemoryStore.getState();
     memories = ['mem_1'];

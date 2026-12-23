@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { shownEvidenceId, shownId } from '../pools/names.js';
 import type { LeadJournal } from './journal.js';
 import { evidenceSchema } from './overview.js';
 import type { PageRequest } from './review-contract.js';
@@ -6,8 +7,8 @@ import type { PageRequest } from './review-contract.js';
 const PAGE = 5;
 const compact = (value: string) => value.length > 750 ? `${value.slice(0, 749)}…` : value;
 const report = (value: z.infer<typeof evidenceSchema>) => ({
-  id: value.id, source: value.source, state: value.state, at: value.at, sessionId: value.sessionId,
-  machineId: value.machineId, text: compact(value.text), poolId: value.poolId,
+  id: shownEvidenceId(value.id), source: value.source === 'pool' ? 'squad' : value.source, state: value.state, at: value.at, sessionId: value.sessionId,
+  machineId: value.machineId, text: compact(value.text), squadId: value.poolId && shownId(value.poolId),
 });
 export function reviewWindow(journal: LeadJournal, owner: string, through: number, end: number) {
   const db = journal.database();
@@ -15,12 +16,12 @@ export function reviewWindow(journal: LeadJournal, owner: string, through: numbe
   const since = start ?? 0;
   const interval = `owner=? AND sequence<=? AND json_extract(body,'$.at') BETWEEN ? AND ?`;
   const bounds = [owner, through, since, end];
-  const counts = db.all(`SELECT json_extract(body,'$.source') AS source,json_extract(body,'$.state') AS state,
+  const counts = db.all(`SELECT REPLACE(json_extract(body,'$.source'),'pool','squad') AS source,json_extract(body,'$.state') AS state,
     COUNT(*) AS n FROM lead_facts WHERE ${interval} GROUP BY source,state`, bounds);
   const queue = db.get(`WITH changes AS (SELECT json_extract(body,'$.queue.done') AS done,
     json_extract(body,'$.queue.blocked') AS blocked,json_extract(body,'$.poolId') AS pool FROM lead_facts
     WHERE ${interval} AND json_extract(body,'$.source')='pool')
-    SELECT COUNT(*) AS pools,SUM(progress) AS observedCompletions,MAX(blocked) AS maxBlockedInOnePool FROM
+    SELECT COUNT(*) AS squads,SUM(progress) AS observedCompletions,MAX(blocked) AS maxBlockedInOneSquad FROM
     (SELECT pool,MAX(done)-MIN(done) AS progress,MAX(blocked) AS blocked FROM changes GROUP BY pool)`, bounds);
   const sessions = db.get(`SELECT COUNT(DISTINCT CASE WHEN member NOT LIKE 'job:%' AND member NOT LIKE 'pool:%' THEN member END) AS executingSessions,
     COUNT(DISTINCT CASE WHEN member LIKE 'job:%' THEN member END) AS backgroundOwners,

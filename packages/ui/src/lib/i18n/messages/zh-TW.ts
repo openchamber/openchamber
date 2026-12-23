@@ -1,3 +1,4 @@
+import { tourI18n } from './tour.i18n';
 import type { I18nKey } from './en';
 import { settingsDict } from './zh-TW.settings';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
@@ -41,6 +42,7 @@ import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
+import { workStatusLayoutI18n } from './work-status-layout.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
@@ -71,6 +73,7 @@ import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
 import { overviewI18n } from './overview.i18n';
@@ -243,6 +246,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.publish.cancelled': '已取消 push，沒有傳送任何內容。',
   'gitView.publish.succeeded': '已 push',
   ...linearIssuePickerI18n['zh-TW'],
+  ...tourI18n['zh-TW'],
   ...machineWorkI18n['zh-TW'],
   ...referencePickerI18n['zh-TW'],
   ...repositoryDiscussionsI18n['zh-TW'],
@@ -283,6 +287,7 @@ export const dict: Record<I18nKey, string> = {
   ...machineUsageI18n['zh-TW'],
   ...openCodeProxyI18n['zh-TW'],
   ...workStatusAccountsI18n['zh-TW'],
+  ...workStatusLayoutI18n['zh-TW'],
   ...compactionSettingsI18n['zh-TW'],
   ...usageAccountSourceI18n['zh-TW'],
   ...heapSnapshotI18n['zh-TW'],
@@ -311,6 +316,7 @@ export const dict: Record<I18nKey, string> = {
   ...worktreeArchiveI18n['zh-TW'],
   ...operatorChildrenI18n['zh-TW'],
   ...leadI18n['zh-TW'],
+  ...squadI18n['zh-TW'],
   ...syncedItemsI18n['zh-TW'],
   ...omniSearchI18n['zh-TW'],
   ...overviewI18n['zh-TW'],
@@ -836,6 +842,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.activity.chatsEmpty': '尚無聊天。',
   'sessions.sidebar.timeline.noSessionsYet': '暫無會話',
   'chat.chatInput.chooseProject': '選擇專案',
+  'chat.chatInput.noProject': '無專案',
   'sessions.sidebar.header.projectDisplay.label': '顯示專案',
   'sessions.sidebar.header.projectDisplay.all': '所有專案',
   'sessions.sidebar.header.listGrouping.label': '會話',
@@ -1312,6 +1319,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.history.renderDiffAnyway': '仍然渲染',
   'gitView.history.title': '歷史紀錄',
   'gitView.history.refresh': '重新整理',
+  'gitView.list.title': '清單',
   'gitView.graph.title': '圖譜',
   'gitView.integrate.checking': '檢查中…',
   'gitView.integrate.cherryPickAbortedToast': '已中止 cherry-pick',
@@ -2835,6 +2843,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.messageBody.tts.stopSpeaking': '停止朗讀',
   'chat.messageBody.tts.readAloud': '朗讀',
   'chat.messageBody.tts.readAloudWithProvider': '朗讀（{provider} 語音）',
+  'chat.messageBody.tts.nothingToRead': '沒有可朗讀的內容。程式碼區塊和連結會被略過。',
   'planView.tts.readAloud': '朗讀計畫',
   'planView.tts.stopSpeaking': '停止朗讀',
   'filesView.tts.readAloud': '朗讀檔案',
@@ -3063,6 +3072,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.modelControls.customPrompt': '自訂提示詞',
   'chat.modelControls.selectModel': '選擇模型',
   'chat.modelControls.thinking': '思考',
+  'chat.modelControls.copyId': '複製模型 ID',
+  'chat.modelControls.idCopied': '已複製模型 ID',
   'chat.modelControls.inheritedVariantTooltip': '思考：{variant}，此模型的預設值',
   'chat.modelControls.rememberedVariantTooltip': '思考：{variant}，此模型上次使用的設定',
   'chat.modelControls.default': '預設',
@@ -3861,14 +3872,11 @@ export const dict: Record<I18nKey, string> = {
   'chat.workStatus.subagent.needsPermission': '需要授權',
   'chat.workStatus.subagent.askedQuestion': '提出了問題',
   'chat.workStatus.section.contextBreakdown': '上下文來源',
-  'chat.workStatus.breakdown.skills': '技能',
   'chat.workStatus.breakdown.pinnedNote': '筆記',
   'chat.workStatus.breakdown.unpin': '從脈絡取消釘選',
   'chat.workStatus.breakdown.pinnedPlan': '計畫',
-  'chat.workStatus.breakdown.memory': '代理記憶',
   'chat.workStatus.breakdown.pinnedKnowledgeSingle': '已釘選 {count}',
   'chat.workStatus.breakdown.pinnedKnowledgePlural': '已釘選 {count}',
-  'chat.workStatus.breakdown.mcp': 'MCP 伺服器',
   'chat.workStatus.action.openChanges': '開啟變更',
   'chat.workStatus.action.openGit': '開啟 Git 面板',
   'chat.workStatus.action.openPr': '開啟提取請求',
@@ -3923,24 +3931,6 @@ export const dict: Record<I18nKey, string> = {
   'chat.workStatus.pinned.unpin': '取消釘選訊息',
   'chat.workStatus.pinned.reveal': '跳至訊息',
   'chat.workStatus.pinned.unpinFailed': '無法取消釘選訊息',
-  'chat.workStatus.section.openDecisions': '待處理的決定',
-  'chat.workStatus.openDecisions.untitledBlock': '回覆中的選項',
-  'chat.workStatus.openDecisions.untitledPage': '頁面',
-  'chat.workStatus.openDecisions.locating': '頁面，尋找中…',
-  'chat.workStatus.openDecisions.hiddenByRevert': '已被還原隱藏',
-  'chat.workStatus.openDecisions.notFound': '在此工作階段中找不到',
-  'chat.workStatus.openDecisions.scanning': '正在讀取訊息…',
-  'chat.workStatus.openDecisions.rechecking': '正在重新檢查…',
-  'chat.workStatus.openDecisions.checking': '仍在檢查部分回覆',
-  'chat.workStatus.openDecisions.unknown': '部分回覆無法檢查',
-  'chat.workStatus.openDecisions.error': '無法讀取訊息',
-  'chat.workStatus.openDecisions.retry': '重試',
-  'chat.workStatus.openDecisions.incomplete': '較早的訊息尚未檢查',
-  'chat.workStatus.openDecisions.checkOlder': '檢查更早的訊息',
-  'chat.workStatus.openDecisions.pagesLoading': '正在載入開啟的頁面',
-  'chat.workStatus.openDecisions.pagesFailed': '無法讀取開啟的頁面',
-  'chat.workStatus.openDecisions.pagesUnavailable': '此處無法使用頁面',
-  'chat.workStatus.openDecisions.none': '沒有待處理的決定',
   'chat.workStatus.action.openContext': '開啟上下文面板',
   'chat.workStatus.section.linkedIssues': '已關聯',
   'chat.workStatus.linkedIssues.openOnProvider': '在 {provider} 上開啟 {reference}',

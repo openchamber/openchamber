@@ -69,7 +69,7 @@ export const createScheduledTaskSync = <Snapshot extends TaskSnapshot>(deps: Dep
     }
     if (!device || task.loopFile || localRunState) {
       if (existing?.runsOn) task.runsOn = existing.runsOn;
-      const enabled = existing?.syncEnabled ?? (localRunState ? existing?.enabled : undefined);
+      const enabled = existing?.syncEnabled ?? (localRunState && device ? existing?.enabled : undefined);
       if (enabled !== undefined) task.syncEnabled = enabled;
       if (localRunState && existing?.enabled) {
         if (device) task.runsOn = device;

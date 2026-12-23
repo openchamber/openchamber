@@ -8,7 +8,8 @@ import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { openSubagentsPanel } from '@/components/chat/subagents/panel';
-import { WorkStatusCollapsibleSection } from './WorkStatusPrimitives';
+import { shouldFoldRows, useListFold } from './listFold';
+import { WorkStatusCollapsibleSection, WorkStatusFoldRow } from './WorkStatusPrimitives';
 import { SubagentStatusRow } from './SubagentStatusRow';
 import { useReportWorkStatusPresence } from './presenceContext';
 import { useOpenChildSession } from './useOpenChildSession';
@@ -21,6 +22,7 @@ type Props = {
 
 const SECTION_ID = 'subagents';
 const VIRTUALIZE_THRESHOLD = 20;
+const FINISHED_SHOWN = 2;
 const ESTIMATED_ROW_HEIGHT = 44;
 const ESTIMATED_TOUCH_ROW_HEIGHT = 64;
 
@@ -63,9 +65,15 @@ export const WorkStatusSubagentsSection: React.FC<Props> = ({ sessionId, directo
 
   useReportWorkStatusPresence('subagents', rows.length > 0);
 
-  const virtualize = rows.length > VIRTUALIZE_THRESHOLD;
+  const [foldOpen, toggleFold] = useListFold(sessionId);
+  const liveCount = rows.filter((row) => !row.finished).length;
+  const limit = liveCount + FINISHED_SHOWN;
+  const folds = shouldFoldRows(rows.length, limit);
+  const shown = folds && !foldOpen ? rows.slice(0, limit) : rows;
+
+  const virtualize = shown.length > VIRTUALIZE_THRESHOLD;
   const virtualizer = useVirtualizer({
-    count: virtualize ? rows.length : 0,
+    count: virtualize ? shown.length : 0,
     getScrollElement: () => scrollElement,
     estimateSize: () => (isMobile ? ESTIMATED_TOUCH_ROW_HEIGHT : ESTIMATED_ROW_HEIGHT),
     overscan: 4,
@@ -112,7 +120,7 @@ export const WorkStatusSubagentsSection: React.FC<Props> = ({ sessionId, directo
         {virtualize ? (
           <div style={{ height: virtualizer.getTotalSize(), position: 'relative', width: '100%' }}>
             {virtualizer.getVirtualItems().map((item) => {
-              const row = rows[item.index];
+              const row = shown[item.index];
               if (!row) return null;
               return (
                 <div
@@ -133,11 +141,18 @@ export const WorkStatusSubagentsSection: React.FC<Props> = ({ sessionId, directo
             })}
           </div>
         ) : (
-          rows.map((row) => (
+          shown.map((row) => (
             <WorkStatusSubagentItem key={row.child.id} row={row} directory={directory} openChildSession={openChildSession} />
           ))
         )}
       </ScrollableOverlay>
+      {folds ? (
+        <WorkStatusFoldRow
+          open={foldOpen}
+          onToggle={toggleFold}
+          label={t('chat.workStatus.list.earlier', { count: rows.length - limit })}
+        />
+      ) : null}
     </WorkStatusCollapsibleSection>
   );
 };

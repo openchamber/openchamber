@@ -65,7 +65,7 @@ export const SessionGoalRow: React.FC<SessionGoalRowProps> = React.memo(({ sessi
       aria-label={t('chat.goal.row.aria')}
     >
       <Icon name="target" className="size-3.5 flex-shrink-0" style={{ color: sessionGoalStatusColor[goal.status] }} aria-hidden="true" />
-      <span dir="auto" className={`${paused || evaluating ? 'min-w-6' : 'min-w-0'} flex-1 truncate oc-ui-start-align text-sm text-foreground`} title={objectiveContent ?? undefined}>
+      <span dir="auto" className={`${paused || evaluating ? 'min-w-6' : 'min-w-0'} flex-1 truncate oc-ui-start-align typography-meta text-foreground`} title={objectiveContent ?? undefined}>
         {objectiveContent || t('chat.goal.dialog.titleManage')}
       </span>
       {evaluating ? (
@@ -98,7 +98,7 @@ export const SessionGoalRow: React.FC<SessionGoalRowProps> = React.memo(({ sessi
                 onClick={() => void handleToggleStatus(pauseResume.next)}
                 onMouseDown={(event) => event.preventDefault()}
                 disabled={busy}
-                className="shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground"
+                className="typography-meta shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground"
               >
                 <Icon name={pauseResume.icon} className="size-3" aria-hidden="true" />
                 {t(pauseResume.labelKey)}

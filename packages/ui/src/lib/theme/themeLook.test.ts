@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { Window } from 'happy-dom';
 import { requireTheme } from './definition';
 import { CSSVariableGenerator } from './cssGenerator';
 import { themeLookCss } from './themeLook';
@@ -19,6 +20,17 @@ const generator = new CSSVariableGenerator();
 const look = (extra: Partial<ThemeDefinition>) => themeLookCss(requireTheme({ ...minimal, ...extra }), (theme) => generator.generate(theme));
 
 describe('theme look', () => {
+  test('keeps the artwork visible between docked Work Status cards while filling the popover', () => {
+    const window = new Window();
+    const css = look({ background: { image: 'forest.jpg' }, parts: { workStatus: { background: '#19242a' } } });
+    window.document.body.innerHTML = `<style>aside { background-color: transparent; } ${css}</style>
+      <div class="oc-chat-frame"><aside data-theme-part="work-status" class="oc-status-column"></aside></div>`;
+    const panel = window.document.querySelector('aside')!;
+    expect(window.getComputedStyle(panel).backgroundColor).toBe('transparent');
+    panel.classList.remove('oc-status-column');
+    expect(window.getComputedStyle(panel).backgroundColor).toBe('#19242a');
+  });
+
   test('draws nothing for a theme of colors only', () => {
     expect(look({})).toBe('');
   });
@@ -72,26 +84,27 @@ describe('theme look', () => {
 
   test('applies states in order, daypart then agent then activity', () => {
     const css = look({ states: {
-      activity: { waiting: { parts: { header: { background: '#300' } } } },
-      agent: { plan: { parts: { header: { background: '#030' } } } },
-      daypart: { morning: { parts: { header: { background: '#003' } } } },
+      activity: { waiting: { windowTint: '#300' } },
+      agent: { plan: { windowTint: '#030' } },
+      daypart: { morning: { windowTint: '#003' } },
     } });
     const order = ['data-oc-daypart="morning"', 'data-oc-agent="plan"', 'data-oc-activity="waiting"'].map((needle) => css.indexOf(needle));
     expect(order.every((index) => index >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 
-  test('old themes keep their sidebar fill without a divider or separate icon rail fill', () => {
+  test('legacy header, sidebar and rail fills cannot split the shared window tint', () => {
+    const parts = { header: { background: '#abc123' }, sidebar: { background: '#123456' }, iconRail: { background: '#191a1c' } };
     const theme = requireTheme({
       ...minimal,
-      parts: { sidebar: { background: '#123456', edge: { color: '#ff0000', width: 4 } }, iconRail: { background: '#191a1c' } },
-      states: { activity: { busy: { parts: { iconRail: { background: '#eff0f3' } } } } },
+      background: { image: 'forest.jpg' },
+      windowTint: '#18406080',
+      parts,
+      states: { activity: { busy: { parts } } },
     });
-    expect(theme.parts?.sidebar).toEqual({ background: '#123456' });
     const css = themeLookCss(theme, (value) => generator.generate(value));
-    expect(css).toContain(':root [data-theme-part="sidebar"] {\n  background-color: #123456 !important;\n}');
-    expect(css).not.toContain('#191a1c');
-    expect(css).not.toContain('#eff0f3');
+    expect(css).toContain('--oc-window-tint: #18406080;');
+    for (const part of Object.values(parts)) expect(css).not.toContain(part.background);
   });
 
   test('scales corners and draws the parts from their values', () => {

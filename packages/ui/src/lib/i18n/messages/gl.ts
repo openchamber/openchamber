@@ -1,3 +1,4 @@
+import { tourI18n } from './tour.i18n';
 import type { LocaleDictionary } from './en';
 import { settingsDict } from './gl.settings';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
@@ -41,6 +42,7 @@ import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
+import { workStatusLayoutI18n } from './work-status-layout.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
@@ -71,6 +73,7 @@ import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
 import { overviewI18n } from './overview.i18n';
@@ -252,6 +255,7 @@ export const dict: LocaleDictionary = {
   "gitView.publish.cancelled": "Push cancelado. Non se enviou nada.",
   "gitView.publish.succeeded": "Push feito",
   ...linearIssuePickerI18n.gl,
+  ...tourI18n.gl,
   ...machineWorkI18n.gl,
   ...referencePickerI18n.gl,
   ...repositoryDiscussionsI18n.gl,
@@ -295,6 +299,7 @@ export const dict: LocaleDictionary = {
   ...machineUsageI18n.gl,
   ...openCodeProxyI18n.gl,
   ...workStatusAccountsI18n.gl,
+  ...workStatusLayoutI18n.gl,
   ...compactionSettingsI18n.gl,
   ...usageAccountSourceI18n.gl,
   ...heapSnapshotI18n.gl,
@@ -323,6 +328,7 @@ export const dict: LocaleDictionary = {
   ...worktreeArchiveI18n.gl,
   ...operatorChildrenI18n.gl,
   ...leadI18n.gl,
+  ...squadI18n.gl,
   ...syncedItemsI18n.gl,
   ...omniSearchI18n.gl,
   ...overviewI18n.gl,
@@ -822,6 +828,7 @@ export const dict: LocaleDictionary = {
   "sessions.sidebar.activity.chatsEmpty": "Aínda non hai chats.",
   "sessions.sidebar.timeline.noSessionsYet": "Aínda sen sesións",
   "chat.chatInput.chooseProject": "Escoller proxecto",
+  "chat.chatInput.noProject": "Sen proxecto",
   "sessions.sidebar.header.projectDisplay.label": "Amosar proxectos",
   "sessions.sidebar.header.projectDisplay.all": "Todos os proxectos",
   "sessions.sidebar.header.listGrouping.label": "Sesións",
@@ -1288,6 +1295,7 @@ export const dict: LocaleDictionary = {
   "gitView.history.renderDiffAnyway": "Renderizar igualmente",
   "gitView.history.title": "Historial",
   "gitView.history.refresh": "Actualizar",
+  "gitView.list.title": "Lista",
   "gitView.graph.title": "Grafo",
   "gitView.integrate.checking": "Verificando…",
   "gitView.integrate.cherryPickAbortedToast": "Cherry-pick abortado",
@@ -2835,6 +2843,7 @@ export const dict: LocaleDictionary = {
   "chat.messageBody.tts.stopSpeaking": "Deixar de falar",
   "chat.messageBody.tts.readAloud": "Ler en voz alta",
   "chat.messageBody.tts.readAloudWithProvider": "Ler en voz alta (voz de {provider})",
+  "chat.messageBody.tts.nothingToRead": "Non hai nada que ler en voz alta. Omítense os bloques de código e as ligazóns.",
   "planView.tts.readAloud": "Ler o plan en voz alta",
   "planView.tts.stopSpeaking": "Deter a lectura",
   "filesView.tts.readAloud": "Ler o ficheiro en voz alta",
@@ -3034,6 +3043,8 @@ export const dict: LocaleDictionary = {
   "chat.modelControls.customPrompt": "Prompt personalizado",
   "chat.modelControls.selectModel": "Seleccionar modelo",
   "chat.modelControls.thinking": "Pensando",
+  "chat.modelControls.copyId": "Copiar o ID do modelo",
+  "chat.modelControls.idCopied": "ID do modelo copiado",
   "chat.modelControls.inheritedVariantTooltip": "Pensando: {variant}, predeterminado deste modelo",
   "chat.modelControls.rememberedVariantTooltip": "Pensando: {variant}, último valor usado con este modelo",
   "chat.modelControls.default": "Predeterminado",
@@ -3844,14 +3855,11 @@ export const dict: LocaleDictionary = {
   "chat.workStatus.subagent.needsPermission": "precisa permiso",
   "chat.workStatus.subagent.askedQuestion": "fixo unha pregunta",
   "chat.workStatus.section.contextBreakdown": "Fontes de contexto",
-  "chat.workStatus.breakdown.skills": "Habilidades",
   "chat.workStatus.breakdown.pinnedNote": "nota",
   "chat.workStatus.breakdown.unpin": "Deixar de fixar no contexto",
   "chat.workStatus.breakdown.pinnedPlan": "plan",
-  "chat.workStatus.breakdown.memory": "Memoria do axente",
   "chat.workStatus.breakdown.pinnedKnowledgeSingle": "{count} fixado",
   "chat.workStatus.breakdown.pinnedKnowledgePlural": "{count} fixados",
-  "chat.workStatus.breakdown.mcp": "Servidores MCP",
   "chat.workStatus.action.openChanges": "Abrir os cambios",
   "chat.workStatus.action.openGit": "Abrir o panel de Git",
   "chat.workStatus.action.openPr": "Abrir unha pull request",
@@ -3906,24 +3914,6 @@ export const dict: LocaleDictionary = {
   "chat.workStatus.pinned.unpin": "Deixar de fixar",
   "chat.workStatus.pinned.reveal": "Ir á mensaxe",
   "chat.workStatus.pinned.unpinFailed": "Non se puido deixar de fixar a mensaxe",
-  "chat.workStatus.section.openDecisions": "Decisións abertas",
-  "chat.workStatus.openDecisions.untitledBlock": "Opcións nunha resposta",
-  "chat.workStatus.openDecisions.untitledPage": "Páxina",
-  "chat.workStatus.openDecisions.locating": "Páxina, localizando…",
-  "chat.workStatus.openDecisions.hiddenByRevert": "Oculta por unha reversión",
-  "chat.workStatus.openDecisions.notFound": "Non se atopou nesta sesión",
-  "chat.workStatus.openDecisions.scanning": "Lendo mensaxes…",
-  "chat.workStatus.openDecisions.rechecking": "Comprobando de novo…",
-  "chat.workStatus.openDecisions.checking": "Aínda se están comprobando algunhas respostas",
-  "chat.workStatus.openDecisions.unknown": "Non se puido comprobar algunhas respostas",
-  "chat.workStatus.openDecisions.error": "Non se puideron ler as mensaxes",
-  "chat.workStatus.openDecisions.retry": "Tentar de novo",
-  "chat.workStatus.openDecisions.incomplete": "Mensaxes máis antigas aínda sen comprobar",
-  "chat.workStatus.openDecisions.checkOlder": "Comprobar as máis antigas",
-  "chat.workStatus.openDecisions.pagesLoading": "Cargando as páxinas abertas",
-  "chat.workStatus.openDecisions.pagesFailed": "Non se puideron ler as páxinas abertas",
-  "chat.workStatus.openDecisions.pagesUnavailable": "As páxinas non están dispoñibles aquí",
-  "chat.workStatus.openDecisions.none": "Non hai decisións abertas",
   "chat.workStatus.action.openContext": "Abrir o panel de contexto",
   "chat.workStatus.section.linkedIssues": "Vinculados",
   "chat.workStatus.linkedIssues.openOnProvider": "Abrir {reference} en {provider}",

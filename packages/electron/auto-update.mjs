@@ -92,6 +92,27 @@ export const isAutoUpdateSupported = ({ app, isLinuxPackageInstall, platform = p
   canApplyDesktopUpdate(app, platform) && !isLinuxPackageInstall?.()
 );
 
+export const planQuitUpdate = async ({ release, keepRunning, server }) => {
+  if (!release?.downloaded) return 'skip';
+  if (!keepRunning) return 'install';
+  try {
+    const status = await server?.getUpdateIdleStatus?.();
+    return status?.state === 'idle' ? 'install' : 'defer';
+  } catch {
+    return 'defer';
+  }
+};
+
+const downloadFailureReason = (error) => {
+  const message = error instanceof Error ? error.message : String(error);
+  if (/ENOENT.*app-update\.yml/.test(message)) return 'missing-config';
+  const status = error?.statusCode ?? /^(\d{3})\s/.exec(message)?.[1];
+  if (/^[45]\d\d$/.test(status)) return `HTTP ${status}`;
+  if (/^[A-Z][A-Z0-9_]{1,70}$/.test(error?.code)) return error.code;
+  return message.match(/\b(?:ERR_[A-Z0-9_]+|ENOSPC|EACCES|ETIMEDOUT|ECONNRESET|ENOTFOUND)\b/)?.[0]
+    ?? (/checksum|sha512/i.test(message) ? 'ERR_CHECKSUM_MISMATCH' : 'download');
+};
+
 export const startBackgroundDesktopUpdateDownload = ({
   app,
   autoUpdater,
@@ -99,6 +120,7 @@ export const startBackgroundDesktopUpdateDownload = ({
   log,
   readAutoUpdateEnabled: isEnabled,
   isLinuxPackageInstall,
+  onTransfer = () => {},
   platform = process.platform,
 }) => {
   if (!isAutoUpdateSupported({ app, isLinuxPackageInstall, platform })) return null;
@@ -107,19 +129,24 @@ export const startBackgroundDesktopUpdateDownload = ({
   if (state.updateDownloadPromise) {
     if (state.updateDownloadVersion !== state.pendingUpdate.version && !state.backgroundDownloadRecheckQueued) {
       state.backgroundDownloadRecheckQueued = true;
-      state.updateDownloadPromise.finally(() => {
+      const resume = () => {
         state.backgroundDownloadRecheckQueued = false;
         void startBackgroundDesktopUpdateDownload({
-          app, autoUpdater, state, log, readAutoUpdateEnabled: isEnabled, isLinuxPackageInstall, platform,
+          app, autoUpdater, state, log, readAutoUpdateEnabled: isEnabled, isLinuxPackageInstall, platform, onTransfer,
         });
-      });
+      };
+      void state.updateDownloadPromise.then(resume, resume);
     }
     return state.updateDownloadPromise;
   }
 
   const targetVersion = state.pendingUpdate.version;
   log.info(`[electron] starting background update download version=${targetVersion}`);
-  return downloadPendingDesktopUpdate({ autoUpdater, state }).catch((error) => {
+  onTransfer({ version: targetVersion, status: 'downloading' });
+  return downloadPendingDesktopUpdate({ autoUpdater, state }).then(() => {
+    onTransfer({ version: targetVersion, status: 'ready' });
+  }).catch((error) => {
+    onTransfer({ version: targetVersion, status: 'failed', reason: downloadFailureReason(error) });
     if (state.updaterSource === 'mirror') state.updaterMirrorFailedAt = Date.now();
     log.warn('[electron] background update download failed', error instanceof Error ? error.message : String(error));
   });

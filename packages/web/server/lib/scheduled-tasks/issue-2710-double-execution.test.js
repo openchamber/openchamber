@@ -85,8 +85,8 @@ const createSharedProjectConfigRuntime = (initialTask) => {
     getTask: () => structuredClone(currentTask),
     listScheduledTasks: vi.fn(async () => [structuredClone(currentTask)]),
     reconcileLoopTasks: vi.fn(async () => [structuredClone(currentTask)]),
-    updateScheduledTaskState: vi.fn(async (_pid, _tid, patch) => {
-      const task = applyPatch(patch);
+    updateScheduledTaskState: vi.fn(async (_pid, _tid, patch, resolvePatch) => {
+      const task = applyPatch(resolvePatch ? resolvePatch(currentTask) : patch);
       return { task: structuredClone(task), updated: true };
     }),
     updateScheduledTaskStateIf: vi.fn(async (_pid, _tid, predicate, patch, options) => {
@@ -170,6 +170,43 @@ describe('issue 2710: daily scheduled task double execution at the configured ti
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it.each([
+    { kind: 'daily', times: ['15:01'] },
+    { kind: 'cron', cron: '1 15 * * *' },
+    { kind: 'once', date: '2026-01-01', time: '15:01' },
+  ])('the old daily timer follows an edit to $kind when the editing server stops', async (schedule) => {
+    vi.setSystemTime(UTC(2026, 0, 1, 14, 59, 30));
+    const { runtimes, projectConfigRuntime } = await startInstances(2, makeTask({ kind: 'daily', times: ['15:00'] }));
+    try {
+      await projectConfigRuntime.upsertScheduledTask('p1', makeTask(schedule));
+      await runtimes[1].syncProject('p1');
+      runtimes[1].stop();
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      expect(opencode.sessionCreates).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      expect(opencode.sessionCreates).toHaveLength(1);
+      expect(projectConfigRuntime.getTask().state.lastScheduledFor).toBe(UTC(2026, 0, 1, 15, 1));
+    } finally {
+      runtimes[0].stop();
+    }
+  });
+
+  it('keeps a shared time when the editor adds another time and then stops', async () => {
+    vi.setSystemTime(UTC(2026, 0, 1, 14, 59, 30));
+    const { runtimes, projectConfigRuntime } = await startInstances(2, makeTask({ kind: 'daily', times: ['15:00'] }));
+    try {
+      await projectConfigRuntime.upsertScheduledTask('p1', makeTask({ kind: 'daily', times: ['15:00', '15:01'] }));
+      await runtimes[1].syncProject('p1');
+      runtimes[1].stop();
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      expect(opencode.sessionCreates).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      expect(opencode.sessionCreates).toHaveLength(2);
+    } finally {
+      runtimes[0].stop();
+    }
   });
 
   it('ONE instance fires a daily 15:00 task exactly once at 15:00', async () => {

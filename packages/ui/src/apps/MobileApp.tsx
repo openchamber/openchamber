@@ -122,7 +122,8 @@ import {
   useIpadPanelSlide,
   useIpadSidebarResize,
 } from './ipadSidebarResize';
-import { ReceivedPagePanel } from '@/components/chat/sharePages/received/ReceivedPagePanel';
+import { SharedPageView } from '@/components/chat/sharePages/inbox/SharedPageView';
+import { sharedPageTarget, type SharedPageRoute } from '@/components/chat/sharePages/pageRoute';
 import { focusChatInput } from '@/components/chat/composer/editor/dom';
 import { LazyPluginPane } from '@/components/layout/LazyPluginPane';
 
@@ -154,7 +155,7 @@ const MobileShell: React.FC<{
   const [workspaceOpen, setWorkspaceOpen] = React.useState(false);
   const { workspaceTab, setWorkspaceTab, openWorkspace, lead } = useMobileWorkspaceTab(setWorkspaceOpen);
   const [openPlan, setOpenPlan] = React.useState<MobilePlan | null>(null);
-  const [openReceivedPage, setOpenReceivedPage] = React.useState<{ receivedId: string; title: string } | null>(null);
+  const [openReceivedPage, setOpenReceivedPage] = React.useState<{ route: SharedPageRoute; title: string } | null>(null);
 
   const [settingsInitialMobileStage, setSettingsInitialMobileStage] = React.useState<'nav' | 'page-content'>('nav');
   const [changesRequest, setChangesRequest] = React.useState<{ diff: MobileChangesInitialDiff } | { commit: MobileChangesCommitRequest } | null>(null);
@@ -364,7 +365,7 @@ const MobileShell: React.FC<{
     openFiles: () => openFilesSurface(),
     openSourceBoard: () => openSurface('board'),
     openPlan: setOpenPlan,
-    openReceivedPage: setOpenReceivedPage,
+    openSharedPage: (route, title) => setOpenReceivedPage({ route, title }),
   }), [showChat, openChangesSurface, openFilesSurface, openSurface]);
 
   const chatMainRef = React.useRef<HTMLElement>(null);
@@ -608,28 +609,26 @@ const MobileShell: React.FC<{
         ) : null}
 
         {openReceivedPage ? (
-          <MobileFullscreenSurface
-            open
+          <SharedPageView
+            key={sharedPageTarget(openReceivedPage.route)}
+            route={openReceivedPage.route}
+            title={openReceivedPage.title}
             variant={surfaceVariant}
             onClose={() => setOpenReceivedPage(null)}
-            ariaLabel={openReceivedPage.title}
-            title={openReceivedPage.title}
-          >
-            <ErrorBoundary>
-              <ReceivedPagePanel
-                receivedId={openReceivedPage.receivedId}
-                onAddedToChat={() => {
-                  flushSync(() => {
-                    setOpenReceivedPage(null);
-                    closeWorkspace();
-                  });
-                  const pill = document.querySelector<HTMLElement>('[data-composer-morph-prompt="true"]');
-                  if (pill) pill.click();
-                  else focusChatInput();
-                }}
-              />
-            </ErrorBoundary>
-          </MobileFullscreenSurface>
+            onAddedToChat={() => {
+              flushSync(() => {
+                setOpenReceivedPage(null);
+                closeWorkspace();
+              });
+              const pill = document.querySelector<HTMLElement>('[data-composer-morph-prompt="true"]');
+              if (pill) pill.click();
+              else focusChatInput();
+            }}
+            onOpenedChat={() => {
+              setOpenReceivedPage(null);
+              closeWorkspace();
+            }}
+          />
         ) : null}
 
         {guestPage ? (

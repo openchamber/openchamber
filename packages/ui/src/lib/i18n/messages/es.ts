@@ -1,3 +1,4 @@
+import { tourI18n } from './tour.i18n';
 import type { I18nKey } from './en';
 import { settingsDict } from './es.settings';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
@@ -41,6 +42,7 @@ import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
+import { workStatusLayoutI18n } from './work-status-layout.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
@@ -71,6 +73,7 @@ import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
 import { overviewI18n } from './overview.i18n';
@@ -253,6 +256,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.publish.cancelled': 'Push cancelado. No se envió nada.',
   'gitView.publish.succeeded': 'Push hecho',
   ...linearIssuePickerI18n.es,
+  ...tourI18n.es,
   ...machineWorkI18n.es,
   ...referencePickerI18n.es,
   ...repositoryDiscussionsI18n.es,
@@ -293,6 +297,7 @@ export const dict: Record<I18nKey, string> = {
   ...machineUsageI18n.es,
   ...openCodeProxyI18n.es,
   ...workStatusAccountsI18n.es,
+  ...workStatusLayoutI18n.es,
   ...compactionSettingsI18n.es,
   ...usageAccountSourceI18n.es,
   ...heapSnapshotI18n.es,
@@ -321,6 +326,7 @@ export const dict: Record<I18nKey, string> = {
   ...worktreeArchiveI18n.es,
   ...operatorChildrenI18n.es,
   ...leadI18n.es,
+  ...squadI18n.es,
   ...syncedItemsI18n.es,
   ...omniSearchI18n.es,
   ...overviewI18n.es,
@@ -820,6 +826,7 @@ export const dict: Record<I18nKey, string> = {
   "sessions.sidebar.activity.chatsEmpty": "Aún no hay chats.",
   "sessions.sidebar.timeline.noSessionsYet": "Sin sesiones aún",
   "chat.chatInput.chooseProject": "Elegir proyecto",
+  "chat.chatInput.noProject": "Sin proyecto",
   "sessions.sidebar.header.projectDisplay.label": "Mostrar proyectos",
   "sessions.sidebar.header.projectDisplay.all": "Todos los proyectos",
   "sessions.sidebar.header.listGrouping.label": "Sesiones",
@@ -1287,6 +1294,7 @@ export const dict: Record<I18nKey, string> = {
   "gitView.history.renderDiffAnyway": "Renderizar igualmente",
   "gitView.history.title": "Historial",
   "gitView.history.refresh": "Actualizar",
+  "gitView.list.title": "Lista",
   "gitView.graph.title": "Grafo",
   "gitView.integrate.checking": "Verificando…",
   "gitView.integrate.cherryPickAbortedToast": "Cherry-pick abortado",
@@ -2839,6 +2847,7 @@ export const dict: Record<I18nKey, string> = {
   "chat.messageBody.tts.stopSpeaking": "Dejar de hablar",
   "chat.messageBody.tts.readAloud": "Leer en voz alta",
   "chat.messageBody.tts.readAloudWithProvider": "Leer en voz alta ({provider} voz)",
+  "chat.messageBody.tts.nothingToRead": "No hay nada que leer en voz alta. Se omiten los bloques de código y los enlaces.",
   "planView.tts.readAloud": "Leer plan en voz alta",
   "planView.tts.stopSpeaking": "Detener lectura",
   "filesView.tts.readAloud": "Leer archivo en voz alta",
@@ -3042,6 +3051,8 @@ export const dict: Record<I18nKey, string> = {
   "chat.modelControls.customPrompt": "Prompt personalizado",
   "chat.modelControls.selectModel": "Seleccionar modelo",
   "chat.modelControls.thinking": "Pensando",
+  "chat.modelControls.copyId": "Copiar ID del modelo",
+  "chat.modelControls.idCopied": "ID del modelo copiado",
   "chat.modelControls.inheritedVariantTooltip": "Pensando: {variant}, predeterminado de este modelo",
   "chat.modelControls.rememberedVariantTooltip": "Pensando: {variant}, último valor usado con este modelo",
   "chat.modelControls.default": "Predeterminado",
@@ -3852,14 +3863,11 @@ export const dict: Record<I18nKey, string> = {
   'chat.workStatus.subagent.needsPermission': 'necesita permiso',
   'chat.workStatus.subagent.askedQuestion': 'hizo una pregunta',
   'chat.workStatus.section.contextBreakdown': 'Fuentes de contexto',
-  'chat.workStatus.breakdown.skills': 'Habilidades',
   'chat.workStatus.breakdown.pinnedNote': 'nota',
   'chat.workStatus.breakdown.unpin': 'Dejar de fijar al contexto',
   'chat.workStatus.breakdown.pinnedPlan': 'plan',
-  'chat.workStatus.breakdown.memory': 'Memoria del agente',
   'chat.workStatus.breakdown.pinnedKnowledgeSingle': '{count} fijado',
   'chat.workStatus.breakdown.pinnedKnowledgePlural': '{count} fijados',
-  'chat.workStatus.breakdown.mcp': 'Servidores MCP',
   'chat.workStatus.action.openChanges': 'Abrir cambios',
   'chat.workStatus.action.openGit': 'Abrir panel de Git',
   'chat.workStatus.action.openPr': 'Abrir pull request',
@@ -3914,24 +3922,6 @@ export const dict: Record<I18nKey, string> = {
   'chat.workStatus.pinned.unpin': 'Dejar de fijar',
   'chat.workStatus.pinned.reveal': 'Ir al mensaje',
   'chat.workStatus.pinned.unpinFailed': 'No se pudo dejar de fijar el mensaje',
-  'chat.workStatus.section.openDecisions': 'Decisiones abiertas',
-  'chat.workStatus.openDecisions.untitledBlock': 'Opciones en una respuesta',
-  'chat.workStatus.openDecisions.untitledPage': 'Página',
-  'chat.workStatus.openDecisions.locating': 'Página, localizando…',
-  'chat.workStatus.openDecisions.hiddenByRevert': 'Oculta por una reversión',
-  'chat.workStatus.openDecisions.notFound': 'No se encontró en esta sesión',
-  'chat.workStatus.openDecisions.scanning': 'Leyendo mensajes…',
-  'chat.workStatus.openDecisions.rechecking': 'Comprobando de nuevo…',
-  'chat.workStatus.openDecisions.checking': 'Aún se están comprobando algunas respuestas',
-  'chat.workStatus.openDecisions.unknown': 'No se pudieron comprobar algunas respuestas',
-  'chat.workStatus.openDecisions.error': 'No se pudieron leer los mensajes',
-  'chat.workStatus.openDecisions.retry': 'Reintentar',
-  'chat.workStatus.openDecisions.incomplete': 'Mensajes anteriores aún sin comprobar',
-  'chat.workStatus.openDecisions.checkOlder': 'Comprobar anteriores',
-  'chat.workStatus.openDecisions.pagesLoading': 'Cargando las páginas abiertas',
-  'chat.workStatus.openDecisions.pagesFailed': 'No se pudieron leer las páginas abiertas',
-  'chat.workStatus.openDecisions.pagesUnavailable': 'Las páginas no están disponibles aquí',
-  'chat.workStatus.openDecisions.none': 'No hay decisiones abiertas',
   'chat.workStatus.action.openContext': 'Abrir panel de contexto',
   'chat.workStatus.section.linkedIssues': 'Vinculados',
   'chat.workStatus.linkedIssues.openOnProvider': 'Abrir {reference} en {provider}',

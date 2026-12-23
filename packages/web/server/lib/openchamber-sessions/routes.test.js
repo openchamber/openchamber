@@ -2636,7 +2636,7 @@ describe('openchamber session routes', () => {
         if (sessionID === worker.id && archived === false) delete worker.time.archived;
       });
       const { app, dependencies, sessionService } = createApp();
-      const control = createOpenChamberControlService({ ...dependencies, sessionService, dispatchResults: { register: async () => ({ id: 'dispatch' }) } });
+      const control = createOpenChamberControlService({ ...dependencies, sessionService, dispatchResults: { register: async () => ({ id: 'dispatch' }), noteParentMessage: async () => {} } });
       const input = { directory: '/repo/app', prompt: 'Continue', model: 'openai/gpt-5.5' };
 
       await request(app).post(`/api/openchamber/sessions/${worker.id}/send`)
@@ -3145,6 +3145,24 @@ describe('openchamber session routes', () => {
     }));
     expect(sessionPromptMock).not.toHaveBeenCalled();
     expect(response.body).toMatchObject({ promptDispatched: true, dispatchedAsCommand: true });
+  });
+
+  it('reads where a slash command lands after everything else it prepares, past what a sibling sent meanwhile', async () => {
+    const history = [{ id: 'msg_idle', type: 'idle', outcome: 'succeeded', time: { created: 1 } }];
+    const inbox = [];
+    sessionInboxListMock.mockImplementation(async () => [...inbox]);
+    sessionMessagesMock.mockImplementation(async () => ({ data: [...history].reverse() }));
+    const sync = vi.fn(async () => {
+      history.push({ id: 'msg_sibling', type: 'user', text: 'x', time: { created: 2 } });
+      inbox.push({ id: 'msg_sibling2', type: 'user', payload: { text: 'x' }, delivery: 'steer' });
+    });
+    const { app } = createApp({ sessionKnowledgeRuntime: { sync } });
+    const response = await request(app).post('/api/openchamber/sessions/ses_source/send')
+      .send({ directory: '/repo/app', prompt: '/review fix this', model: 'openai/gpt-5.5', agent: 'build', promptedBySessionId: 'ses_parent' }).expect(200);
+
+    expect(sync).toHaveBeenCalled();
+    expect(response.body).toMatchObject({ dispatchedAsCommand: true, commandPosition: { after: 'msg_sibling', pending: ['msg_sibling2'] } });
+    expect(sessionCommandMock.mock.lastCall[0]).toEqual({ sessionID: 'ses_source', name: 'review', text: 'fix this' });
   });
 
   it('dispatches a slash command even when the command catalog read fails', async () => {

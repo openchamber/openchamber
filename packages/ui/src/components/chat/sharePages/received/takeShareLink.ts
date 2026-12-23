@@ -1,21 +1,37 @@
-import { registerReceivedPage, type ReceivedPage } from '@/lib/received-pages/api';
-import type { FoundShareLink } from '@/lib/received-pages/link';
+import { openReceivedPage, refreshReceivedPage, registerReceivedPage, type ReceivedPage } from '@/lib/received-pages/api';
+import { withoutShareLinkKeys, type FoundShareLink } from '@/lib/received-pages/link';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 
-import type { ComposerReference } from '../../composer/composerReferences';
+import { composerReferenceKey, type ComposerReference } from '../../composer/composerReferences';
+import { referencesLinkedIn } from '../../composer/referenceLinks';
 
 import { unopenedPageAgentText } from './pageText';
 
 type SharedPageReference = Extract<ComposerReference, { kind: 'shared-page' }>;
 
-const registrations = new Map<string, Promise<ReceivedPage>>();
+type Registration = { page: ReceivedPage; pinFailed?: boolean };
+const registrations = new WeakMap<SharedPageReference, Promise<Registration>>();
+
+export async function registerInvitation({ url, pin }: FoundShareLink): Promise<Registration> {
+  const current = captureRuntimeInstance();
+  const page = await registerReceivedPage(url);
+  if (!pin || page.opened || page.status !== 'open' || !current()) return { page };
+  try {
+    const checked = await refreshReceivedPage(page.receivedId);
+    if (checked.opened || checked.status !== 'open' || !current()) return { page: checked };
+    return { page: await openReceivedPage(page.receivedId, pin) };
+  } catch {
+    return { page, pinFailed: true };
+  }
+}
 
 export function takeShareLink(link: FoundShareLink): SharedPageReference {
   const shareKey = `${link.host}/${link.shareId}`;
-  const registration = registerReceivedPage(link.url);
+  const registration = registerInvitation(link);
   registration.catch(() => undefined);
-  registrations.set(shareKey, registration);
-  return {
+  const reference: SharedPageReference = {
     kind: 'shared-page',
+    link: withoutShareLinkKeys(link.url),
     shareKey,
     receivedId: null,
     host: link.host,
@@ -23,16 +39,21 @@ export function takeShareLink(link: FoundShareLink): SharedPageReference {
     opened: false,
     contextText: unopenedPageAgentText(link.host),
   };
+  registrations.set(reference, registration);
+  return reference;
 }
 
-export function readShareLinkRegistration(shareKey: string): Promise<ReceivedPage> | null {
-  return registrations.get(shareKey) ?? null;
+export function readShareLinkRegistration(reference: SharedPageReference): Promise<Registration> | null {
+  return registrations.get(reference) ?? null;
 }
 
-export async function withRegisteredSharedPages(references: ComposerReference[]): Promise<ComposerReference[]> {
-  return Promise.all(references.map(async (reference) => {
-    if (reference.kind !== 'shared-page' || reference.receivedId) return reference;
-    const registered = await readShareLinkRegistration(reference.shareKey)?.catch(() => null);
-    return registered ? { ...reference, receivedId: registered.receivedId } : reference;
-  }));
+export function sharedPageReady(reference: SharedPageReference) {
+  return Boolean(reference.receivedId && reference.opened && reference.contextText.trim()
+    && reference.contextText !== unopenedPageAgentText(reference.host));
+}
+
+export function blockedSharedPage(text: string, references: readonly ComposerReference[]): string | null {
+  const pending = references.filter((reference) => reference.kind === 'shared-page' && !sharedPageReady(reference));
+  const first = referencesLinkedIn(text, pending)[0];
+  return first ? composerReferenceKey(first) : null;
 }

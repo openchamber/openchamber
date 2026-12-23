@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { pickUsageHeadline, resolveQuotaProviderId } from './usageHeadline';
+import { pickProviderGlanceRow, pickUsageHeadline, resolveQuotaProviderId } from './usageHeadline';
 import type { UsageProviderGroup } from '@/components/usage/usageGroups';
 
 const HOUR = 3600;
@@ -214,5 +214,35 @@ describe('pickUsageHeadline', () => {
     const working = group('ext-xiaomi-b', [{ key: 'credits', label: 'Credits Balance', seconds: null, used: null, valueLabel: '$4.20' }], ['xiaomi']);
     expect(pickUsageHeadline([blank, working], 'xiaomi')?.row.label).toBe('Credits Balance');
     expect(pickUsageHeadline([blank], 'xiaomi')).toBeNull();
+  });
+});
+
+describe('pickProviderGlanceRow', () => {
+  test('reads the limit closest to running out, not the shortest window', () => {
+    const opencodeGo = group('opencode-go', [
+      { key: 'window-5h', label: '5-Hour', seconds: 5 * HOUR, used: 20 },
+      { key: 'window-7d', label: 'Weekly', seconds: 168 * HOUR, used: 84 },
+    ]);
+    expect(pickProviderGlanceRow(opencodeGo)?.label).toBe('Weekly');
+  });
+
+  test('lets a model limit win when it is the tight one', () => {
+    const claude = group('claude', [
+      { key: 'window-7d', label: 'Weekly', seconds: 168 * HOUR, used: 12 },
+      { key: 'model-fable-7d', label: 'Weekly', subtitle: 'Fable', seconds: 168 * HOUR, used: 93 },
+    ]);
+    expect(pickProviderGlanceRow(claude)?.subtitle).toBe('Fable');
+  });
+
+  test('never picks a spend total without a share over a cap, and falls back to the summary row', () => {
+    const capped = group('openrouter', [
+      { key: 'window-monthly_total', label: 'Monthly', seconds: null, used: null, valueLabel: '$12 spent' },
+      { key: 'window-limit', label: 'Limit', seconds: null, used: 40 },
+    ]);
+    expect(pickProviderGlanceRow(capped)?.label).toBe('Limit');
+    const spendOnly = group('openrouter', [
+      { key: 'window-monthly_total', label: 'Monthly', seconds: null, used: null, valueLabel: '$12 spent' },
+    ]);
+    expect(pickProviderGlanceRow(spendOnly)?.label).toBe('Monthly');
   });
 });

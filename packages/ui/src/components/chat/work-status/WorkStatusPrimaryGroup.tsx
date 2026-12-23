@@ -1,4 +1,6 @@
+import { machineGlyphs } from '@/lib/locations/machine-icons';
 import React from 'react';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/lib/i18n';
 import { useGitStore } from '@/stores/useGitStore';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
@@ -33,6 +35,7 @@ import {
   WorkStatusValue,
 } from './WorkStatusPrimitives';
 import { useReportWorkStatusPresence } from './presenceContext';
+import { WorkStatusTouchContext } from './touchContext';
 import { WorkStatusWarmingToggle } from './WorkStatusWarmingToggle';
 import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
 import { formatChangeRequestReference } from '@/lib/source-control/providers/terminology';
@@ -46,6 +49,7 @@ import { resolvePrRowTarget } from './prRowTarget';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { openExternalUrl } from '@/lib/url';
 import { DiffCount } from '@/components/ui/diff-count';
+import { useWorkStatusGoalObjective } from './goalObjective';
 
 type Props = {
   sessionId: string | null;
@@ -53,14 +57,16 @@ type Props = {
   goalRow: React.ReactNode;
   showSession: boolean;
   showRepository: boolean;
+  mergedAt: 'session' | 'repository' | null;
   children: (sections: { session: React.ReactNode; repository: React.ReactNode }) => React.ReactNode;
 };
 
 const formatPercent = (percent: number): string => `${Math.min(percent, 999).toFixed(1)}%`;
 const UNKNOWN_PERCENT = '\u2014';
 
-export const WorkStatusPrimaryGroup: React.FC<Props> = ({ sessionId, directory, goalRow, showSession, showRepository, children }) => {
+export const WorkStatusPrimaryGroup: React.FC<Props> = ({ sessionId, directory, goalRow, showSession, showRepository, mergedAt, children }) => {
   const { t } = useI18n();
+  const touch = React.useContext(WorkStatusTouchContext);
   const mobile = useMobileAppActions();
   const isVSCode = isVSCodeRuntime();
   const leaveWorkStatus = useLeaveWorkStatus();
@@ -239,148 +245,196 @@ export const WorkStatusPrimaryGroup: React.FC<Props> = ({ sessionId, directory, 
     ? sessionCostLevel(cost, { warn: costSettings.sessionCostWarnThreshold, critical: costSettings.sessionCostCriticalThreshold })
     : null;
   const showCostBreakdown = cost !== null && subagentCount > 0 && subagentCost > 0;
-  const hasSession = showSession && (contextUsage !== null || cost !== null || Boolean(goalRow));
+  const hasGoal = useWorkStatusGoalObjective(sessionId, directory) !== null;
+  const hasSession = showSession && (contextUsage !== null || cost !== null || hasGoal);
   const hasRepository = showRepository && Boolean(spaceName || machineName || branch || changed || prSummary || attentionLabel);
 
   useReportWorkStatusPresence('session-repository', hasSession || hasRepository);
 
-  return children({
-      session: hasSession ? (
-        <WorkStatusSection title={t('chat.workStatus.section.session')} icon="chat-4">
-          {contextUsage !== null ? (
-            <>
-              <WorkStatusRow
-                icon="donut-chart"
-                onClick={directory && !mobile && !isVSCode ? openContext : undefined}
-                ariaLabel={t('chat.workStatus.action.openContext')}
-                label={t('chat.workStatus.context.label')}
-                value={(
-                  <>
-                    <WorkStatusWarmingToggle sessionId={sessionId} directory={directory} />
-                    <WorkStatusValue>
-                      {usagePercent !== null ? formatPercent(usagePercent) : UNKNOWN_PERCENT}
-                      {cost !== null ? (
-                        <>
-                          {' · '}
-                          <span style={costLevel ? { color: SESSION_COST_LEVEL_COLOR[costLevel] } : undefined}>{formatCost(cost)}</span>
-                        </>
-                      ) : null}
-                    </WorkStatusValue>
-                  </>
-                )}
-              />
-              <WorkStatusMeter percent={usagePercent ?? 0} color={meterColor} />
-              {contextUsage.state === 'compacted' ? (
-                <WorkStatusNote tooltip={t('contextUsage.compacted.description')}>{t('contextUsage.compacted.short')}</WorkStatusNote>
-              ) : null}
-              {showCostBreakdown ? (
-                <WorkStatusNote truncate>
-                  {t('chat.workStatus.cost.breakdown', {
-                    session: formatCost(ownCost),
-                    subagents: formatCost(subagentCost),
-                  })}
-                </WorkStatusNote>
-              ) : null}
-            </>
+  const contextValue = (
+    <>
+      <WorkStatusWarmingToggle sessionId={sessionId} directory={directory} />
+      <WorkStatusValue>
+        {usagePercent !== null ? formatPercent(usagePercent) : UNKNOWN_PERCENT}
+        {cost !== null ? (
+          <>
+            {' · '}
+            <span style={costLevel ? { color: SESSION_COST_LEVEL_COLOR[costLevel] } : undefined}>{formatCost(cost)}</span>
+          </>
+        ) : null}
+      </WorkStatusValue>
+    </>
+  );
+  const cacheHitText = lastReplyCacheHit !== null ? `${lastReplyCacheHit.toFixed(1)}%` : null;
+  const costBreakdown = t('chat.workStatus.cost.breakdown', {
+    session: formatCost(ownCost),
+    subagents: formatCost(subagentCost),
+  });
+  const sessionRows = (
+    <>
+      {contextUsage !== null ? (
+        <>
+          <WorkStatusRow
+            icon="donut-chart"
+            onClick={directory && !mobile && !isVSCode ? openContext : undefined}
+            ariaLabel={t('chat.workStatus.action.openContext')}
+            label={touch ? t('chat.workStatus.context.label') : (
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="shrink-0">{t('chat.workStatus.context.label')}</span>
+                <WorkStatusMeter inline percent={usagePercent ?? 0} color={meterColor} />
+              </span>
+            )}
+            value={contextValue}
+          />
+          {touch ? <WorkStatusMeter percent={usagePercent ?? 0} color={meterColor} /> : null}
+          {contextUsage.state === 'compacted' ? (
+            <WorkStatusNote tooltip={t('contextUsage.compacted.description')}>{t('contextUsage.compacted.short')}</WorkStatusNote>
           ) : null}
-          {lastReplyCacheHit !== null ? (
-            <WorkStatusRow
-              icon="database-2"
-              label={t('chat.workStatus.replyCacheHit')}
-              tooltip={t('chat.workStatus.replyCacheHitDescription')}
-              value={<WorkStatusValue>{`${lastReplyCacheHit.toFixed(1)}%`}</WorkStatusValue>}
-            />
+          {touch && showCostBreakdown ? <WorkStatusNote truncate>{costBreakdown}</WorkStatusNote> : null}
+          {!touch && (showCostBreakdown || cacheHitText !== null) ? (
+            <div className="mx-1 mb-1 flex min-w-0 items-baseline gap-3 text-[0.6875rem] leading-4 tabular-nums text-muted-foreground">
+              {cacheHitText !== null ? (
+                <Tooltip delayDuration={300}>
+                  <TooltipTrigger asChild>
+                    <span tabIndex={0} className="shrink-0">{t('chat.workStatus.replyCacheShort', { value: cacheHitText })}</span>
+                  </TooltipTrigger>
+                  <TooltipContent side="top" sideOffset={4}>
+                    <span className="flex flex-col gap-0.5">
+                      <span>{t('chat.workStatus.replyCacheHit')}</span>
+                      <span className="text-muted-foreground">{t('chat.workStatus.replyCacheHitDescription')}</span>
+                    </span>
+                  </TooltipContent>
+                </Tooltip>
+              ) : null}
+              <span className="min-w-0 flex-1 truncate text-end">{showCostBreakdown ? costBreakdown : null}</span>
+            </div>
           ) : null}
-          {goalRow}
-        </WorkStatusSection>
-      ) : null,
+        </>
+      ) : null}
+      {cacheHitText !== null && (touch || contextUsage === null) ? (
+        <WorkStatusRow
+          icon="database-2"
+          label={t('chat.workStatus.replyCacheHit')}
+          tooltip={t('chat.workStatus.replyCacheHitDescription')}
+          value={<WorkStatusValue>{cacheHitText}</WorkStatusValue>}
+        />
+      ) : null}
+      {goalRow}
+    </>
+  );
 
-      repository: hasRepository ? (
-        <WorkStatusSection
-          title={t('chat.workStatus.section.project')}
+  const prChecks = prSummary?.checks && prSummary.checks.total > 0 ? prSummary.checks : null;
+  const repositoryRows = (
+    <>
+      {attentionLabel ? <WorkStatusCallout>{attentionLabel}</WorkStatusCallout> : null}
+
+      {!touch && projectLabel ? <WorkStatusRow icon="folder" label={projectLabel} labelDir="auto" /> : null}
+      {spaceName ? <WorkStatusRow icon="instance" label={spaceName} labelDir="auto" tooltip={t('sessions.sidebar.group.space')} /> : null}
+      {machineName ? <WorkStatusRow icon={machineGlyphs[machineMark?.icon ?? 'server']} label={machineName} labelDir="auto" tooltip={t('sessions.sidebar.group.machine')} /> : null}
+
+      {branch ? (
+        <WorkStatusRow
+          icon="git-branch"
+          onClick={directory && !isVSCode ? () => openSurface('git') : undefined}
+          ariaLabel={t('chat.workStatus.action.openGit')}
+          label={branch}
+          labelDir="ltr"
+          value={(gitStatus?.ahead ?? 0) > 0 || (gitStatus?.behind ?? 0) > 0 ? (
+            <>
+              {(gitStatus?.ahead ?? 0) > 0
+                ? <WorkStatusValue tone="muted">{`↑${gitStatus?.ahead}`}</WorkStatusValue> : null}
+              {(gitStatus?.behind ?? 0) > 0
+                ? <WorkStatusValue tone="muted">{`↓${gitStatus?.behind}`}</WorkStatusValue> : null}
+            </>
+          ) : undefined}
+        />
+      ) : null}
+
+      {nestedRepoLabel ? (
+        <WorkStatusRow
           icon="folder"
-          subject={projectLabel}
-        >
-          {attentionLabel ? <WorkStatusCallout>{attentionLabel}</WorkStatusCallout> : null}
+          onClick={directory && !isVSCode ? () => openSurface('git') : undefined}
+          ariaLabel={t('chat.workStatus.action.openGit')}
+          label={nestedRepoLabel}
+          labelDir="ltr"
+          muted
+        />
+      ) : null}
 
-          {spaceName ? <WorkStatusRow icon="instance" label={spaceName} labelDir="auto" tooltip={t('sessions.sidebar.group.space')} /> : null}
-          {machineName ? <WorkStatusRow icon="server" label={machineName} labelDir="auto" tooltip={t('sessions.sidebar.group.machine')} /> : null}
+      {changed ? (
+        <WorkStatusRow
+          icon="file-edit"
+          onClick={directory && !isVSCode ? openChanges : undefined}
+          ariaLabel={t('chat.workStatus.action.openChanges')}
+          label={changed.files === 1
+            ? t('chat.workStatus.git.changedFileSingle', { count: changed.files })
+            : t('chat.workStatus.git.changedFilePlural', { count: changed.files })}
+          value={changed.hasStats && (changed.additions > 0 || changed.deletions > 0) ? (
+            <DiffCount added={changed.additions} removed={changed.deletions} />
+          ) : undefined}
+        />
+      ) : null}
 
-          {branch ? (
+      {prSummary ? (
+        <>
+          <WorkStatusRow
+            icon="git-pull-request"
+            onClick={openPr}
+            ariaLabel={t(changeRequestCopy('chat.workStatus.action.openPr', prTerm))}
+            iconColor={`var(--pr-${prSummary.visualState})`}
+            label={prSummary.title ?? t(changeRequestCopy('chat.workStatus.pr.untitled', prTerm))}
+            labelDir={prSummary.title ? 'auto' : undefined}
+            tooltip={!touch && prChecks ? prChecksTooltip(prChecks, t) : undefined}
+            value={(
+              <>
+                {!touch && prChecks ? <PrChecksValue checks={prChecks} /> : null}
+                <WorkStatusPill
+                  color={`var(--pr-${prSummary.visualState})`}
+                  background={`color-mix(in srgb, var(--pr-${prSummary.visualState}) 18%, transparent)`}
+                >
+                  {prSummary.draft ? t('chat.workStatus.pr.draft') : formatChangeRequestReference(prDescriptor, prSummary.number)}
+                </WorkStatusPill>
+              </>
+            )}
+          />
+          {touch && prChecks ? (
             <WorkStatusRow
-              icon="git-branch"
-              onClick={directory && !isVSCode ? () => openSurface('git') : undefined}
-              ariaLabel={t('chat.workStatus.action.openGit')}
-              label={branch}
-              labelDir="ltr"
-              value={(gitStatus?.ahead ?? 0) > 0 || (gitStatus?.behind ?? 0) > 0 ? (
-                <>
-                  {(gitStatus?.ahead ?? 0) > 0
-                    ? <WorkStatusValue tone="muted">{`↑${gitStatus?.ahead}`}</WorkStatusValue> : null}
-                  {(gitStatus?.behind ?? 0) > 0
-                    ? <WorkStatusValue tone="muted">{`↓${gitStatus?.behind}`}</WorkStatusValue> : null}
-                </>
-              ) : undefined}
-            />
-          ) : null}
-
-          {nestedRepoLabel ? (
-            <WorkStatusRow
-              icon="folder"
-              onClick={directory && !isVSCode ? () => openSurface('git') : undefined}
-              ariaLabel={t('chat.workStatus.action.openGit')}
-              label={nestedRepoLabel}
-              labelDir="ltr"
+              icon="checkbox-circle"
+              onClick={openPr}
+              ariaLabel={t(changeRequestCopy('chat.workStatus.action.openPr', prTerm))}
+              label={t('chat.workStatus.pr.checks')}
               muted
+              tooltip={prChecksTooltip(prChecks, t)}
+              value={<PrChecksValue checks={prChecks} />}
             />
           ) : null}
+        </>
+      ) : null}
+    </>
+  );
 
-          {changed ? (
-            <WorkStatusRow
-              icon="file-edit"
-              onClick={directory && !isVSCode ? openChanges : undefined}
-              ariaLabel={t('chat.workStatus.action.openChanges')}
-              label={changed.files === 1
-                ? t('chat.workStatus.git.changedFileSingle', { count: changed.files })
-                : t('chat.workStatus.git.changedFilePlural', { count: changed.files })}
-              value={changed.hasStats && (changed.additions > 0 || changed.deletions > 0) ? (
-                <DiffCount added={changed.additions} removed={changed.deletions} />
-              ) : undefined}
-            />
-          ) : null}
-
-          {prSummary ? (
-            <>
-              <WorkStatusRow
-                icon="git-pull-request"
-                onClick={openPr}
-                ariaLabel={t(changeRequestCopy('chat.workStatus.action.openPr', prTerm))}
-                iconColor={`var(--pr-${prSummary.visualState})`}
-                label={prSummary.title ?? t(changeRequestCopy('chat.workStatus.pr.untitled', prTerm))}
-                labelDir={prSummary.title ? 'auto' : undefined}
-                value={(
-                  <WorkStatusPill
-                    color={`var(--pr-${prSummary.visualState})`}
-                    background={`color-mix(in srgb, var(--pr-${prSummary.visualState}) 18%, transparent)`}
-                  >
-                    {prSummary.draft ? t('chat.workStatus.pr.draft') : formatChangeRequestReference(prDescriptor, prSummary.number)}
-                  </WorkStatusPill>
-                )}
-              />
-              {prSummary.checks && prSummary.checks.total > 0 ? (
-                <WorkStatusRow
-                  icon="checkbox-circle"
-                  onClick={openPr}
-                  ariaLabel={t(changeRequestCopy('chat.workStatus.action.openPr', prTerm))}
-                  label={t('chat.workStatus.pr.checks')}
-                  muted
-                  tooltip={prChecksTooltip(prSummary.checks, t)}
-                  value={<PrChecksValue checks={prSummary.checks} />}
-                />
-              ) : null}
-            </>
-          ) : null}
-        </WorkStatusSection>
-      ) : null,
+  const sessionTitle = t('chat.workStatus.section.session');
+  const projectTitle = t('chat.workStatus.section.project');
+  if (!touch && mergedAt && hasSession && hasRepository) {
+    const combined = (
+      <WorkStatusSection title={`${projectTitle} · ${sessionTitle}`} headless>
+        {repositoryRows}
+        <div aria-hidden className="h-1.5 shrink-0" />
+        {sessionRows}
+      </WorkStatusSection>
+    );
+    return children(mergedAt === 'session' ? { session: combined, repository: null } : { session: null, repository: combined });
+  }
+  return children({
+    session: hasSession ? (
+      <WorkStatusSection title={sessionTitle} headless={!touch}>
+        {sessionRows}
+      </WorkStatusSection>
+    ) : null,
+    repository: hasRepository ? (
+      <WorkStatusSection title={projectTitle} subject={touch ? projectLabel : undefined} headless={!touch}>
+        {repositoryRows}
+      </WorkStatusSection>
+    ) : null,
   });
 };

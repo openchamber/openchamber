@@ -927,7 +927,7 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
               </div>
               {count > 0 ? <span id={`${rowId}-count`} className={cn('typography-micro flex-shrink-0', isHighlighted ? 'text-interactive-selection-foreground/70' : 'text-muted-foreground')}>x{count}</span> : null}
               {rowEnd ? <span id={`${rowId}-end`} className="flex">{rowEnd}</span> : null}
-              {isSelected ? <Icon name="check" className="h-4 w-4 text-inherit flex-shrink-0" /> : null}
+              {isSelected ? <Icon name="check" className="size-4 shrink-0 text-inherit group-hover/row:group-has-[[data-replaces-check]]/row:hidden" /> : null}
               {onToggleFavorite && section !== 'leading' ? (
                 <button
                   type="button"

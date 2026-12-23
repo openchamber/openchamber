@@ -1,0 +1,64 @@
+import { sentPromptOf } from '../dispatch-results/asked.js';
+import type { createDispatchResultsRuntime } from '../dispatch-results/runtime.js';
+import { asNonEmptyString, isRecord } from '../shared/guards.js';
+import type { ControlInput, SessionActionResult } from './contracts.js';
+import { OpenChamberControlError } from './error.js';
+
+const RESULT_PENDING_NOTE = 'The session runs in the background. Its answer will be delivered to you automatically as a message when its turn ends, and you will continue from there; a session you run with ownWork keeps sending each later answer the same way until it is archived, or until it sits idle after answering while 200 sessions report back and gives its place to a newer one; then read its later answers with session.messages. Do not poll, sleep, or call session.messages to wait for it; carry on with other work or end your turn.';
+
+interface ResultReturnsDependencies {
+  dispatchResults: ReturnType<typeof createDispatchResultsRuntime> | null;
+  readSession: (sessionID: string) => Promise<{ metadata?: { openchamber?: unknown } | undefined }>;
+}
+
+export const createResultReturns = ({ dispatchResults, readSession }: ResultReturnsDependencies) => {
+  const assertReturnResult = (action: string, input: ControlInput, parentSessionID: string | null) => {
+    if (input.wait === true) throw new OpenChamberControlError('returnResult cannot be combined with wait', 400);
+    if (!dispatchResults) throw new OpenChamberControlError('Returning a session result is not available on this server', 503);
+    if (!parentSessionID) throw new OpenChamberControlError('returnResult needs a calling session to deliver the result to', 400);
+    if (!asNonEmptyString(input.prompt)) throw new OpenChamberControlError('returnResult requires prompt', 400);
+    if (action === 'session.send' && asNonEmptyString(input.sessionId) === parentSessionID) {
+      throw new OpenChamberControlError('returnResult cannot deliver a session\'s result to itself', 400);
+    }
+    return { dispatchResults, parentSessionID };
+  };
+
+  const scheduleResultDelivery = async (result: SessionActionResult, delivery: ReturnType<typeof assertReturnResult>, dispatchedAt: number, chosenByAuto?: true) => {
+    const { parentSessionID } = delivery;
+    const afterIdleId = result.baselineIdleRecordId;
+    if (result.promptDispatched !== true) {
+      return { status: 'not-scheduled', reason: 'The prompt was not dispatched, so there is no result to return.' };
+    }
+    try {
+      const sent = 'action' in result && result.action === 'send';
+      const sentSession = sent ? await readSession(result.sessionId).catch(() => null) : null;
+      const placement = sentSession?.metadata?.openchamber;
+      const registration: Parameters<typeof delivery.dispatchResults.register>[0] = {
+        parentSessionId: parentSessionID,
+        sessionId: result.sessionId,
+        dispatchedAt,
+      };
+      if (afterIdleId !== undefined) registration.afterIdleId = afterIdleId;
+      const prompt = sent ? sentPromptOf(result) : undefined;
+      if (prompt) registration.prompt = prompt;
+      if (chosenByAuto || (isRecord(placement) && placement.chosenByAuto === true)) registration.chosenByAuto = true;
+      await delivery.dispatchResults.register(registration);
+      return { status: 'pending', note: RESULT_PENDING_NOTE };
+    } catch (error) {
+      return {
+        status: 'not-scheduled',
+        reason: `The session runs, but its result will not be delivered and nothing will wake you for it: ${error instanceof Error ? error.message : String(error)}. Do not wait for it: when you need its answer, read it yourself with session.messages.`,
+      };
+    }
+  };
+
+  const noteParentMessage = async (result: SessionActionResult, parentSessionId: string, dispatchedAt: number) => {
+    const prompt = result.promptDispatched ? sentPromptOf(result) : undefined;
+    if (!prompt || !dispatchResults) return;
+    await dispatchResults.noteParentMessage({ parentSessionId, sessionId: result.sessionId, dispatchedAt, prompt }).catch((error: Error) => {
+      console.warn(`[OpenChamberControl] could not note a message to ${result.sessionId}; its answer may stay quiet:`, error.message);
+    });
+  };
+
+  return { assertReturnResult, scheduleResultDelivery, noteParentMessage };
+};

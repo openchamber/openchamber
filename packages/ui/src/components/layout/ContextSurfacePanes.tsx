@@ -41,7 +41,8 @@ import { markSessionViewed } from '@/sync/notification-store';
 import { setExternallyViewedSession } from '@/sync/sync-context';
 import { ContextPanelHeaderSlotProvider } from './contextPanelHeaderSlot';
 import { getSessionIDFromDedupeKey } from './contextPanelSessionTitles';
-import { ReceivedPagePanel } from '@/components/chat/sharePages/received/ReceivedPagePanel';
+import { SharedPageBody } from '@/components/chat/sharePages/inbox/SharedPageBody';
+import { parseSharedPageTarget } from '@/components/chat/sharePages/pageRoute';
 import { EditorTreeColumn } from './EditorTreeColumn';
 import { SidebarFilesTree } from './SidebarFilesTree';
 import { startZoneDragGesture } from './zoneDrag';
@@ -601,7 +602,7 @@ export const ContextSurfacePanes: React.FC = () => {
             hidden={contentHidden(pageZone.zone)}
             className={cn('absolute inset-0', pageZone.activeTab?.id === tab.id ? 'block' : 'hidden')}
           >
-            <ReceivedPagePanel receivedId={tab.targetPath} />
+            <SharedPageBody route={parseSharedPageTarget(tab.targetPath)} />
           </ZonePane>
         );
       })}

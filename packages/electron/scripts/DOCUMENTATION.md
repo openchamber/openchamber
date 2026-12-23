@@ -6,6 +6,12 @@ These scripts own desktop asset staging, Electron bundling and native-module rep
 
 ## Invariants
 
+- The web build carries both patched Windows terminal addons. Electron keeps
+  the target's `conpty.node` unpacked and excludes stock copies. The package
+  check verifies its PE architecture and digest. The desktop smoke workflow
+  starts a real terminal with the installed executable on each Windows CPU.
+  The managed OpenCode server has its own separate `@lydell/node-pty`.
+
 - The macOS vibrancy addon uses the Node-API headers from the build Node
   installation. `afterPack` compiles for the target architecture into Resources
   before signing. Development loads its separate build from `.cache`.
@@ -47,6 +53,12 @@ These scripts own desktop asset staging, Electron bundling and native-module rep
 - SignPath signs only app-owned executables. The two signing requests bracket the app build and installer build; upstream binaries keep their upstream signatures. The second pass reuses the unpacked app because the signed executable contains its ASAR hash. The sign hook swaps the uninstaller at the point between NSIS generation and embedding.
 
 ## Decisions
+
+### Why local macOS builds prefer Apple Development
+
+macOS can tie privacy grants to the exact bytes of an ad-hoc build. Local builds select a valid Apple Development identity by fingerprint so changed builds satisfy the same signing requirement. Without one they use ad-hoc signing. Neither needs notarization. CI and explicit signing settings keep their own selection.
+
+Local signing passes `timestamp=none` because the default makes a network request for each signed file, including Electron locale packs. The signing requirement macOS uses for privacy grants stays the same.
 
 ### Why release builds reuse only the portable web output
 

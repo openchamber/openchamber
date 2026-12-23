@@ -4,6 +4,7 @@ import path from 'node:path';
 import { writePrivateFileAtomic } from '../opencode/atomic-write.js';
 
 import { z } from 'zod';
+import { machineIcon } from '../node-self/machine-icon.js';
 
 import { machineFileKeySchema } from '../node-self/file-seal.js';
 import { withSourceControlFileLock } from '../source-control/file-lock.js';
@@ -44,7 +45,7 @@ const recordFields = {
   satellite: z.array(z.unknown()),
   addedAt: z.string(),
   lastSeenAt: z.string().nullable(),
-  last: z.object({ version: z.string(), platform: z.string(), capabilities: z.array(z.string()) }).nullable(),
+  last: z.object({ version: z.string(), platform: z.string(), capabilities: z.array(z.string()), icon: machineIcon.optional().catch(undefined) }).nullable(),
   windows: z.array(windowSchema).optional(),
   hubLink: z.literal('needs_update').optional(),
   extensionChatPermissions: z.record(z.string().regex(/^[a-z][a-z0-9-]{0,63}$/), z.object({ storageId: z.string().min(1).max(128), allowed: z.boolean() })).optional(),

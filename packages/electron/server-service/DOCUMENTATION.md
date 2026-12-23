@@ -52,6 +52,8 @@ is open, the updater and SSH stay in main.
 
 ## Invariants
 
+- Session notifications posted while the app is closed name `host=local` in the link. The window that receives the click may have restored a remote machine.
+
 - One service per Electron profile (`userData`). The control endpoint is the
   lock: whoever binds it is the service; a second starter that finds it
   answering exits. A stale Unix socket is removed only under the bind lock, and

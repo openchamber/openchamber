@@ -13,7 +13,7 @@ If a test fails, the lead sends the fix back to the agent for another pass. It o
 
 1. Open the project's menu in the sidebar and pick **New lead**. You can also right-click the **+** next to the project or long-press it on the phone.
 2. Look for **What will this lead take on?** and describe what the lead should handle. For example, "Move the server to TypeScript. Done means every file under `server/` is TypeScript and the tests pass. Ask before changing any public API."
-3. Send the message and agree on which models the lead can use for each kind of work. You can include that in your first message.
+3. Send the message. By default, the lead asks which models to use before delegating work unless you've already specified them. To skip this step, turn off **Ask before choosing models in Lead mode** in **Settings → Chat → Assistance → Leads**.
 
 The lead names the session after the work unless you've named it yourself. Its sessions appear under it in the sidebar. Pick **Appearance** in the lead's menu to choose a bot and a color.
 
@@ -31,11 +31,11 @@ Switch to **Activity** above the conversation to see background work, including 
 
 Select **Open overview** above the conversation. The number beside it counts questions waiting for you.
 
-- **All directions** shows the whole job. Select a direction, such as "Server routes", to see what changed, the results and related decisions. Return to **All directions** to see the rest.
-- **Agents** in a direction lists the sessions that worked on it. Select one to read the conversation. The **Subagents** tab gives you a view across the lead's sessions.
+- **Active tasks** lists tasks still under way, and **Completed tasks** lists finished ones. Select a task, such as "Server routes", to see what changed, the results and related decisions. Return to **Overview** (or **Summary** on the phone) to see the rest.
+- **Agents** in a task lists the sessions that worked on it. Select one to read the conversation. The **Subagents** tab gives you a view across the lead's sessions.
 - **Brief** in the wide panel's sidebar shows the goal, rules, approvals and who owns each piece. Widen the panel if you don't see the sidebar. On a phone, ask the lead to show you the brief in Chat. Tell it what to change there.
 
-The figures at the bottom cover the whole job or the direction you've opened. If three agents work during the same hour, that counts as one hour of active time. If OpenChamber can't reach a machine, its agents' status may be unknown.
+The figures at the bottom cover the whole job or the task you've opened. If three agents work during the same hour, that counts as one hour of active time. If OpenChamber can't reach a machine, its agents' status may be unknown.
 
 ### Answer questions
 
@@ -43,9 +43,9 @@ Under **Needs you**, pick an option or add a note in your own words. You can sen
 
 ### When Summary appears
 
-With Overview open, OpenChamber can write a **Summary** from new reports, results and decisions. Set **Settings → Sessions → Small Model** or configure a title model in OpenCode. Without either, you can still read the directions and reports. OpenChamber won't use your regular chat model as a fallback.
+With Overview open, OpenChamber can write a **Summary** from new reports, results and decisions. Set **Settings → Sessions → Small Model** or configure a title model in OpenCode. Without either, you can still read the tasks and reports. OpenChamber won't use your regular chat model as a fallback.
 
-Generating a summary uses tokens. OpenChamber waits at least 15 minutes between attempts and needs new information and complete sources. If a refresh fails, the last summary stays visible. Check its timestamp and open a direction for newer results.
+Generating a summary uses tokens. OpenChamber waits at least 15 minutes between attempts and needs new information and complete sources. If a refresh fails, the last summary stays visible. Check its timestamp and open a task for newer results.
 
 ## Choose how the lead runs the work
 
@@ -54,7 +54,7 @@ Describe what you need in Chat. For most jobs, giving the lead the outcome is en
 - **Direct assignment**: "Fix the login timeout and show me the test that proves it." The session reports back automatically. If it's waiting for a check to finish, the lead can carry on with other work.
 - **Watch**: "Group routine reports every ten minutes, but bring up failures and decisions right away." A batch includes the last result. If you ask for interventions only, ordinary completions stay in Activity without waking the lead. Say when it should review them.
 - **Wait**: "Let me know once the build is ready for testing." For a condition it can check with a script, OpenChamber checks without calling a model each time. It wakes the lead once when the condition holds, the check fails or the wait expires.
-- **Pool**: "Keep a team of three working through this queue, with one reviewer." Ask explicitly for a standing team and agree on models and roles. Agents take available tasks as dependencies clear. Open the Pool in Overview to see tasks and what's holding them up.
+- **Squad**: "Keep a squad of three working through this queue, with one reviewer." Ask explicitly for a squad, a standing group of agents, and agree on models and roles. Agents take available tasks as dependencies clear. Open the Squad in Overview to see tasks and what's holding them up.
 - **[Workflow](/workflows/)**: "Review each package independently, then compare the findings." Use a workflow for a large batch of similar jobs. Agree on the plan and models for each phase. **For leads** under **Start runs without my approval** skips the separate confirmation click.
 
 ## Hand a session to a lead
@@ -71,7 +71,7 @@ OpenChamber keeps the brief outside your project. Archiving the lead keeps it, a
 
 When a long conversation sits idle beyond the model provider's cache lifetime, OpenChamber can shorten what the lead has to reread. It keeps the brief and recent messages and replaces older context with a note about the work. Writing that note costs no model call. The full history stays available.
 
-This skips archived leads and sessions you keep warm. Turn off **Shorten sleeping leads** in **Settings → General → OpenChamber Tools** to disable it for all leads. OpenCode still shortens conversations that fill the context window.
+This skips archived leads and sessions you keep warm. Turn off **Shorten sleeping leads** in **Settings → Chat → Assistance → Leads** to disable it for all leads. OpenCode still shortens conversations that fill the context window.
 
 ## Where leads work
 

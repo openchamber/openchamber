@@ -1,27 +1,25 @@
 import React from 'react';
-
 import { fetchReceivedPageDocument, type ReceivedPage } from '@/lib/received-pages/api';
+import { openedPageAgentText } from './pageText';
 
-import { openedPageAgentText, receivedPageOutline } from './pageText';
-
-export type ReceivedPageText = { outline: string[]; agentText: string };
-
-export function useReceivedPageText(page: ReceivedPage | null): ReceivedPageText | null {
-  const [text, setText] = React.useState<{ key: string; value: ReceivedPageText } | null>(null);
-  const opened = page?.opened ? page : null;
-  const key = opened ? `${opened.receivedId}\n${opened.title}\n${opened.answer?.submittedAt ?? ''}\n${opened.status}` : '';
-
+export function useReceivedPageText(page: ReceivedPage | null) {
+  const [document, setDocument] = React.useState<{ id: string; html: string | null } | null>(null);
+  const [attempt, retry] = React.useReducer((value: number) => value + 1, 0);
+  const id = page?.opened && !page.source ? page.receivedId : null;
   React.useEffect(() => {
-    if (!opened) return;
+    if (!id) return;
     let live = true;
-    void (async () => {
-      const html = opened.source ? null : await fetchReceivedPageDocument(opened.receivedId).catch(() => '');
-      const outline = await receivedPageOutline(opened, html).catch(() => []);
-      if (live) setText({ key, value: { outline, agentText: openedPageAgentText(opened, html) } });
-    })();
+    setDocument(null);
+    void fetchReceivedPageDocument(id).then((html) => {
+      if (live) setDocument({ id, html: html.trim() ? html : null });
+    }, () => {
+      if (live) setDocument({ id, html: null });
+    });
     return () => { live = false; };
-    // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  }, [id, attempt]);
 
-  return text && text.key === key ? text.value : null;
+  const html = document?.id === id ? document.html : undefined;
+  const text = React.useMemo(() => page?.opened && (page.source || html)
+    ? openedPageAgentText(page, html ?? null) : null, [page, html]);
+  return { text, failed: html === null, retry };
 }

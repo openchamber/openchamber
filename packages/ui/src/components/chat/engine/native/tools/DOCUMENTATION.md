@@ -14,7 +14,7 @@ expanded body uses the same React component as the React transcript.
   ownership of the children they mount.
 - A live duration subscribes to the shared clock only while it displays time
   that changes, and a tick updates only its text node.
-- A running tool's title shimmers on the shared clock while the animated
+- A running tool's title uses the shared shimmer mask while the animated
   indicators setting is on. `busyTitle` owns the slot, so static and
   expandable rows share it, and the slot is released when the row stops
   running or errors, when the row is disposed, and while the transcript is

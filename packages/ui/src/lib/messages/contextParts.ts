@@ -146,6 +146,7 @@ type SessionMessageContext = {
 
 type SharedPageContext = {
     kind: 'shared-page';
+    marker?: string;
     receivedId: string | null;
     host: string;
     title: string;
@@ -358,6 +359,7 @@ const canonicalContextPayloadSchema = z.discriminatedUnion('kind', [
     }),
     z.object({
         kind: z.literal('shared-page'),
+        marker: z.string().regex(/^\[Page [0-9a-f]{8}\]$/).optional().catch(undefined),
         receivedId: z.string().min(1).nullable(),
         host: z.string(),
         title: z.string(),
@@ -520,6 +522,17 @@ export const contextPartMetadataSchema = z.object({
 });
 
 export type ContextCarrierPart = { type?: string; metadata?: Metadata };
+
+export function withPageTitles(text: string, parts: readonly ContextCarrierPart[]): string {
+    if (!text.includes('[Page ')) return text;
+    for (const part of parts) {
+        const page = readContextPart(part);
+        if (page?.kind === 'shared-page' && page.marker) {
+            text = text.replaceAll(page.marker, () => page.title || page.host);
+        }
+    }
+    return text;
+}
 
 export function readContextPart(part: ContextCarrierPart): ContextPartPayload | null {
     if (part.type !== undefined && part.type !== 'text') return null;

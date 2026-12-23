@@ -300,17 +300,23 @@ test('a detailed row of a session on another machine reads like the local row: m
   expect(mark?.compareDocumentPosition(branch ?? host) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 });
 
-test('a parent row of a session on another machine keeps its chevron and carries the machine mark between it and the title', async () => {
+test('a parent lead row of a session on another machine reads lead, machine, title, as a work row does, with the chevron over the lead', async () => {
   const props = rowProps({ secondaryMeta: { machineName: 'island-sideboard', place: 'machine' } }, '/nodes/f0f00f5875a1/home/exedev/mh-proj');
+  const session = { ...props.node.session, metadata: { openchamber: { lead: { at: 1 } } } };
   const child = { ...props.node.session, id: 'ses_child', parentID: 'ses_row', title: 'Review' };
-  await render({ ...props, node: { ...props.node, children: [{ session: child, children: [], worktree: null }] } });
+  await render({ ...props, node: { ...props.node, session, children: [{ session: child, children: [], worktree: null }] } });
   const chevron = host.querySelector('[aria-expanded]');
-  expect(chevron).not.toBeNull();
   const mark = host.querySelector('[aria-label="Machine: island-sideboard"]');
+  const lead = host.querySelector('[aria-label="Lead"]');
+  const title = host.querySelector('.oc-title-rest');
+  expect(chevron).not.toBeNull();
   expect(mark).not.toBeNull();
+  expect(lead).not.toBeNull();
   expect(host.textContent).not.toContain('island-sideboard');
-  expect(mark?.compareDocumentPosition(chevron ?? host) ?? 0).toBe(Node.DOCUMENT_POSITION_PRECEDING);
-  expect(mark?.compareDocumentPosition(host.querySelector('.oc-title-rest') ?? host) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  // The chevron shares the slot with the first mark instead of standing in front of it.
+  expect(chevron?.parentElement?.parentElement?.contains(lead ?? null)).toBe(true);
+  expect(lead?.compareDocumentPosition(mark ?? host) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(mark?.compareDocumentPosition(title ?? host) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   // Inside the row's main button the whole-row tooltip and the hover actions cover the mark.
   expect(mark?.closest('[data-session-row-main]')).toBeNull();
 });

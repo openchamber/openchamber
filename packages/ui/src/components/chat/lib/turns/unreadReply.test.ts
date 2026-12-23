@@ -12,10 +12,10 @@ const user = (id: string, at: number): ChatMessageEntry => {
     const info: Message = { id, sessionID: 's', role: 'user', time: { created: at } };
     return { info, parts: [text(id, 'Do it')] };
 };
-const answer = (id: string, completed: number): ChatMessageEntry => ({
+const answer = (id: string, completed: number, finish: 'stop' | 'tool-calls' = 'stop'): ChatMessageEntry => ({
     info: {
         id, sessionID: 's', role: 'assistant', time: { created: completed - 1, completed }, modelID: 'm', providerID: 'p', agent: 'build',
-        cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }, finish: 'stop',
+        cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }, finish,
     },
     parts: [text(id, `Answer ${id}`)],
 });
@@ -45,6 +45,14 @@ describe('findUnreadReplyRow', () => {
     test('the turn still running is not an unread reply, an earlier one is', () => {
         expect(findUnreadReplyRow(entries, rows, 45, true)).toBeNull();
         expect(findUnreadReplyRow(entries, rows, 25, true)?.messageId).toBe('a2');
+    });
+
+    test('a prompt sent between tool steps does not turn progress into an unread reply', () => {
+        const messages = [user('u1', 10), answer('step', 20, 'tool-calls'), user('u2', 30)];
+        const running = transcript([...messages, answer('next', 40, 'tool-calls')]);
+        expect(findUnreadReplyRow(running.entries, running.rows, 0, true)).toBeNull();
+        const finished = transcript([...messages, answer('final', 50)]);
+        expect(findUnreadReplyRow(finished.entries, finished.rows, 0, false)?.messageId).toBe('final');
     });
 
     test('a session never viewed starts at its first answer', () => {

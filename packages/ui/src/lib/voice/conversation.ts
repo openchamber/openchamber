@@ -19,7 +19,7 @@ import { conversationVocabulary, resemblesPlayback, speechTurns } from './speech
 
 const instruction = `The next user message is a transcript from conversation mode. You receive text only and cannot hear or judge the actual audio. For that message only, answer like a person talking to them. Lead with the answer, usually in one to three short sentences in their language. Keep working with tools as usual. Avoid code blocks, URLs, paths, tables and markup in your spoken reply. Explain what changed in plain speech. If you need a decision, ask one short question and wait. Resume your normal style for subsequent typed messages.`;
 
-export type Phase = 'starting' | 'listening' | 'speaking' | 'transcribing' | 'working' | 'reading' | 'paused' | 'failed';
+export type Phase = 'starting' | 'listening' | 'speaking' | 'transcribing' | 'working' | 'reading' | 'paused' | 'failed' | 'finishing' | 'draftFailed';
 export interface ConversationTarget { sessionId: string | null; directory: string | null }
 export const useConversationOwner = create<{ owner: Conversation | null }>(() => ({ owner: null }));
 
@@ -53,7 +53,11 @@ export class Conversation {
     private audio?: ReturnType<typeof conversationAudio>;
     private worker?: Worker;
     private backlog = 0;
-    private queue = Promise.resolve();
+    private recording?: DictationStreamSender;
+    private readonly turns: { sender: DictationStreamSender; echo: string }[] = [];
+    private finishing = false;
+    private get pending() { return this.turns.length; }
+    saveDraft?: (text: string) => void;
     private phase: Phase = 'starting';
     private generation = 0;
     private replyGeneration = 0;
@@ -72,7 +76,6 @@ export class Conversation {
     private busy = false;
     private blocked = false;
     private capturing = false;
-    private pending = 0;
     private echo = '';
     private selection: ReturnType<typeof voiceSelection>;
 
@@ -86,11 +89,11 @@ export class Conversation {
     }
 
     canSwitch() {
-        return !this.ended && !this.capturing && !this.pending && this.phase !== 'starting';
+        return !this.ended && !this.finishing && !this.capturing && !this.pending && this.phase !== 'starting';
     }
 
     canResume() {
-        return !this.ended && !this.blocked && !this.requestKey;
+        return !this.ended && !this.finishing && !this.blocked && !this.requestKey;
     }
 
     private sameDraft(next: ReturnType<typeof useSessionUIStore.getState>['newSessionDraft']) {
@@ -123,8 +126,8 @@ export class Conversation {
         void this.mic.stop();
         for (const sender of this.senders) sender.clearAll();
         this.senders.clear();
-        this.backlog = this.pending = 0;
-        this.queue = Promise.resolve();
+        this.backlog = this.turns.length = 0;
+        this.recording = undefined;
         this.lastSpoken = this.echo = '';
         this.vocabulary = '';
         this.capturing = false;
@@ -140,6 +143,24 @@ export class Conversation {
         this.end();
     }
 
+    finish = () => {
+        if (this.ended || this.finishing) return;
+        if (!this.worker) return this.end();
+        this.finishing = true;
+        this.set('finishing');
+        this.interrupt();
+        this.audio?.close();
+        this.audio = undefined;
+        void this.mic.stop();
+        this.worker.postMessage('finish');
+    };
+
+    retryDraft = () => {
+        if (this.ended || this.phase !== 'draftFailed') return;
+        this.set('finishing');
+        void this.transcribe();
+    };
+
     end = () => {
         if (this.ended) return;
         this.ended = true;
@@ -150,6 +171,7 @@ export class Conversation {
     };
 
     pause = (failed = false) => {
+        if (this.finishing) return;
         this.release();
         this.set(failed ? 'failed' : 'paused');
     };
@@ -197,13 +219,18 @@ export class Conversation {
         stopActiveReading();
         const epoch = this.generation;
         const valid = () => !this.ended && this.current() && epoch === this.generation;
-        const fail = () => { if (valid()) this.pause(true); };
+        const fail = () => {
+            if (!valid()) return;
+            if (this.finishing) finishCapture();
+            else this.pause(true);
+        };
+        let finishCapture = this.end;
         try {
             const worker = new Worker(new URL('./speech.worker.ts', import.meta.url), { type: 'module' });
             this.worker = worker;
             const audio = conversationAudio(frame => { if (valid()) this.accept(frame); }, state => {
                 if (!valid()) return;
-                if (state === 'ended') this.end();
+                if (state === 'ended') this.finish();
                 else this.pause();
             });
             this.audio = audio;
@@ -227,14 +254,18 @@ export class Conversation {
                 this.interrupted = true;
                 this.prompt = undefined;
                 this.interrupt();
-                this.set('speaking');
-            }, pcm => {
-                this.capturing = false;
-                this.enqueue(pcm, this.echo);
-            });
+                if (!this.finishing) this.set('speaking');
+            }, (pcm, final) => this.enqueue(pcm, final));
+            finishCapture = () => {
+                worker.terminate();
+                this.worker = undefined;
+                detect.finish();
+                if (!this.pending) this.end();
+            };
             worker.onerror = fail;
             worker.onmessage = ({ data }) => {
                 if (!valid()) return;
+                if (data === 'finished') return finishCapture();
                 if (data === 'error') return fail();
                 if (data === 'consumed') { this.backlog--; return; }
                 if (data === 'ready') return;
@@ -257,7 +288,7 @@ export class Conversation {
     }
 
     accept(frame: Int16Array) {
-        if (!this.worker) return;
+        if (!this.worker || this.finishing) return;
         if (this.backlog > 128) return this.pause(true);
         let peak = 0;
         for (const value of frame) peak = Math.max(peak, Math.abs(value));
@@ -266,37 +297,58 @@ export class Conversation {
         this.worker.postMessage(frame);
     }
 
-    private enqueue(samples: Int16Array, echo: string) {
-        if (this.pending >= 4) return this.pause(true);
-        this.pending++;
-        this.set('transcribing');
-        const vocabulary = this.vocabulary;
-        const epoch = this.generation;
-        const valid = () => epoch === this.generation && !this.ended && this.current();
-        this.queue = this.queue.then(async () => {
-            if (!valid()) return;
+    private enqueue(samples: Int16Array, final: boolean) {
+        if (!this.recording) {
             const options = getDictationStartOptions();
             delete options.correct;
-            if (options.provider === 'local') options.localVocabulary = vocabulary;
-            const sender = new DictationStreamSender({ client: dictationClient, getStartOptions: () => options });
-            this.senders.add(sender);
+            if (options.provider === 'local') options.localVocabulary = this.vocabulary;
+            this.recording = new DictationStreamSender({ client: dictationClient, getStartOptions: () => options });
+            this.senders.add(this.recording);
+            void this.recording.restartStream().catch(() => {});
+        }
+        const sender = this.recording;
+        for (let i = 0; i < samples.length; i += 16000) {
+            sender.enqueueSegment(int16ToBase64(samples.subarray(i, i + 16000)));
+        }
+        if (!final) return;
+        this.recording = undefined;
+        this.capturing = false;
+        this.turns.push({ sender, echo: this.echo });
+        if (!this.finishing) this.set('transcribing');
+        if (this.pending === 1) void this.transcribe();
+        if (this.pending >= 4) this.finish();
+    }
+
+    private async transcribe() {
+        const epoch = this.generation;
+        const valid = () => epoch === this.generation && !this.ended && this.current();
+        while (valid() && this.pending) {
+            const { sender, echo } = this.turns[0];
             try {
-                await sender.restartStream();
-                if (!valid()) return;
-                for (let i = 0; i < samples.length; i += 16000) {
-                    sender.enqueueSegment(int16ToBase64(samples.subarray(i, i + 16000)));
-                }
                 const { text } = await sender.finish(sender.getFinalSeq());
-                if (valid() && !resemblesPlayback(text, echo)) await this.send(text.trim(), valid);
-                else if (valid() && !this.capturing && this.pending === 1) this.interrupted = false;
-            } finally {
-                sender.clearAll();
-                this.senders.delete(sender);
+                if (!valid()) return;
+                if (this.finishing && !text.trim()) throw new Error('Empty voice transcript');
+                if (!resemblesPlayback(text, echo)) {
+                    if (this.finishing) {
+                        if (!this.saveDraft) throw new Error('Voice draft unavailable');
+                        this.saveDraft(text.trim());
+                    } else await this.send(text.trim(), valid);
+                } else if (!this.capturing && this.pending === 1) this.interrupted = false;
+            } catch {
+                if (!valid()) return;
+                sender.cancel();
+                this.finish();
+                this.set('draftFailed');
+                return;
             }
-            if (valid() && --this.pending === 0 && !this.capturing && this.phase === 'transcribing') {
-                this.set(this.busy || this.prompt ? 'working' : 'listening');
-            }
-        }).catch(() => { if (valid()) this.pause(true); });
+            if (!valid()) return;
+            sender.clearAll();
+            this.senders.delete(sender);
+            this.turns.shift();
+        }
+        if (!valid()) return;
+        if (this.finishing && !this.worker) this.end();
+        else if (!this.capturing && this.phase === 'transcribing') this.set(this.busy || this.prompt ? 'working' : 'listening');
     }
 
     private async send(text: string, valid: () => boolean) {

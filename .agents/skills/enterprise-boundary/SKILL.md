@@ -1,17 +1,17 @@
 ---
 name: enterprise-boundary
-description: "Use when a change sends conversation content somewhere other than the session's OpenCode provider or this machine, opens a way into this machine (listening address, tunnel, relay, pairing, share link), adds a way to enter model providers, keys or endpoints, reports usage, or touches enterprise mode, the policy file or `enterprise-mode.js`."
+description: "Use when a change sends conversation content somewhere other than the session's OpenCode provider or this machine, opens a way into this machine (listening address, tunnel, relay, pairing, share link), adds a way to enter model providers, keys or endpoints, reports usage, or touches enterprise mode, the policy file or `enterprise-mode.ts`."
 ---
 
 # Enterprise Boundary
 
 Enterprise mode is an administrator's promise: conversation content reaches only the model providers configured in OpenCode, and nothing opens this machine to others without the administrator's say. The user is not trusted to keep the promise; they may edit their environment, Settings, or install the npm server themselves. Every feature either keeps the promise by construction or answers to the mode.
 
-The mechanism, its sources and the list of gated features live in the header of `packages/web/server/lib/enterprise-mode.js`; the admin-facing contract is the *Enterprise mode* section of `packages/docs/content/docs/security.mdx`. Read both before editing.
+Policy resolution lives in `packages/web/server/lib/enterprise-mode.ts`, its invariants in `packages/web/server/lib/DOCUMENTATION.md` and the public promise in *Enterprise mode* in `packages/docs/content/docs/security.mdx`.
 
 ## Classify The Change
 
-Name each way the change can cross the boundary. The classification is complete when every data flow and every listener the change adds or alters sits in one class below or is shown to stay inside.
+Apply the policy at each changed crossing or listener.
 
 | Class | What it is | Behavior outside enterprise mode | In enterprise mode |
 |---|---|---|---|
@@ -23,39 +23,31 @@ Name each way the change can cross the boundary. The classification is complete 
 
 Inside the boundary, with no gate: work that reaches only the session's provider through OpenCode, work that stays on this machine, and the small model on the user's own provider (never another connected one). A user-initiated action toward a service the user connected themselves (GitHub, Linear) sits outside the mode today; when such an action carries conversation content, raise it with the maintainer.
 
-Whether a flow belongs to a class, and whether an in-house pin should exist, are product decisions. When either is unclear, ask before building.
+Apply settled classifications directly. Resolve a new policy exception, ambiguous crossing or new in-house pin with the maintainer before enabling it.
 
 ## Enforce At The Boundary
 
 - **Server-side, at the point that performs the crossing.** Read `isEnterpriseMode()` or `readEnterprisePolicy()` at use time, in the route, job or runtime that sends or listens. UI hiding is courtesy; the refusal lives where the request is served. Answer refusals with 403 and `code: 'enterprise_mode'` where the neighbouring routes do.
-- **Every entry point.** The web server serves web, desktop (in-process) and mobile; the CLI and `--host` reach the same `main()`; the Electron main process decides what to bind before the server starts; the VS Code extension host runs no OpenChamber server and bundles `enterprise-mode.js` for the parts it owns (`packages/vscode/src/DOCUMENTATION.md`). Write the surface list per `ui-api-decoupling` and give each runtime its enforcement or an explicit "does not exist here".
+- **Every entry point.** The web server serves web, desktop (in-process or via the desktop server service) and mobile; the CLI and `--host` reach the same `main()`; the Electron main process decides what to bind before the server starts; the VS Code extension host runs no OpenChamber server and bundles the policy from `enterprise-mode.ts` for the parts it owns (`packages/vscode/src/DOCUMENTATION.md`). Enforce the same policy wherever the crossing exists, including entry points that bypass the UI.
 - **Fail closed.** An unreadable policy keeps the mode on, pins nothing and allows nothing. A pinned value that fails validation counts as unset.
 
 ## Admin Knobs
 
 When teams plausibly need the feature on their own infrastructure (Jev on an in-house endpoint, a self-hosted relay, network access inside a closed network), a pin beats a plain off. A new knob gets:
 
-1. A key in `policyFileSchema` and its environment variable, resolved in `readEnterprisePolicy` by the source rule in the module header.
+1. Add the key to `policyFileSchema` and resolve it in `readEnterprisePolicy`. Where an environment option applies, it cannot override a file enabling enterprise mode. Agent limits are file-only even when the mode is off.
 2. Validation in the consumer, with an invalid value treated as unset.
 3. Secrets kept on the server: `publicEnterprisePolicy` carries only what the UI must show.
-4. The matching `enterprise-mode.d.ts` entry and cases in `enterprise-mode.test.js` for file, environment, both, and a broken file.
+4. Update `EnterprisePolicy` in the source and cover file, environment, both and a broken file in `enterprise-mode.test.js`.
 
 ## Walk Every Surface
 
-List every place a user meets the feature: Settings pages and their search entries (`lib/settings/metadata.ts`, `search.ts`), composer and pickers, menus, the command palette, notes that link to setup, onboarding. The walk is complete when each item has one of:
+Check affected entry points including search, pickers, menus, command palette, onboarding and setup links. A link to forbidden setup leaves the user stuck.
 
-- **Disabled with the reason**, in words the user understands, in every locale (`locale-ui-patterns`), read from `useEnterpriseMode`, `useEnterprisePolicyStore` or `useJevBlockedByEnterprise`.
-- **Hidden**, when the mode leaves nothing usable on a page (Routing without a pinned Jev, the tunnel page).
-- **Unchanged**, with the reason it stays inside the boundary.
-
-A link that leads to a setup the mode forbids is a defect. Report every surface to the maintainer, including the ones left unchanged.
+Disable blocked actions with a localized reason from `useEnterpriseMode`, `useEnterprisePolicyStore` or `useJevBlockedByEnterprise`. Hide pages with nothing usable, such as Routing without a pinned Jev. Keep permitted actions available.
 
 ## Record And Prove
 
-- Add the feature to the gated list in the `enterprise-mode.js` header, and to *What changes* in `security.mdx` for every locale under `packages/docs/content/docs/`.
+- Document changed enforcement in the owning module’s `DOCUMENTATION.md` and changed public restrictions in *What changes* in `security.mdx` for every locale under `packages/docs/content/docs/`.
 - Test the refusal with the mode on and the normal path with it off, at the enforcement point. Inject the policy through the `options` argument or set the variable inside the test; `packages/web/vitest.config.ts` clears the enterprise variables so a developer's shell cannot flip a suite.
-- A live check where the crossing is a process boundary: start the server with the mode on and the crossing requested (for example `--lan`), and watch it refuse; then allow it and watch it work.
-
-## Completion
-
-Every crossing the change adds has a class, server-side enforcement on each runtime it exists on, a test with the mode on and off, a surface list with each surface's behavior, and updated docs.
+- For a process boundary, test in an isolated network. Start the server with the mode on and the crossing requested (for example `--lan`), and watch it refuse. Allow the crossing inside the test network and check that it works. Keep the real host's access policy intact.

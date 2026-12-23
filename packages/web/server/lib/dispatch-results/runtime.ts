@@ -1,5 +1,7 @@
 import fs from 'fs';
 import path from 'path';
+import { OpenCode } from '@opencode/client';
+import { reportContext } from './context.js';
 import { z } from 'zod';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { createHubSubscription } from '../event-stream/hub-subscription.js';
@@ -12,6 +14,8 @@ import { createBoundWaitReads } from './bound-wait-reads.js';
 import { archivedEventSchema, deletedEventSchema, dispatchEventSchema, statusEventSchema } from './events.js';
 import { REPORT_STATES, sessionReportMetadataSchema, waitNoteSchema, type SessionReport } from './report.js';
 import { assignmentSchema, idleRecordSchema, measureAssignment } from './assignment.js';
+import { mergeAsked, owesAnswerNow, type SentPrompt } from './asked.js';
+import { readDispatchOutcome, turnsAfter, type FollowedTurn } from './turns.js';
 import { createTickTimers } from './tick-timers.js';
 import { createStatusDelivery, openTurnDeadline, statusEntryFields } from './status-delivery.js';
 import { buildDispatchResultMessage, createMessageId, DISPATCH_RESULT_SOURCE, type DispatchOutcome, type DispatchResultMessage } from './message.js';
@@ -32,6 +36,10 @@ const FETCH_TIMEOUT_MS = 15_000;
 const MESSAGE_PAGE_LIMIT = 50;
 const MAX_FOLLOWED_DELIVERIES = 5;
 
+function includeContext(message: DispatchResultMessage, context: string) {
+  message.text = message.text.replace(/^(<openchamber-session [^\n]*>\n(?:Status: [^\n]+\n)?)/u, `$1${context}\n`);
+}
+
 const sessionIdSchema = z.string().regex(/^[A-Za-z0-9_-]{4,128}$/);
 const messageIdSchema = z.string().regex(/^msg_[A-Za-z0-9]{8,64}$/);
 const timeSchema = z.number().finite().nonnegative();
@@ -48,7 +56,7 @@ const entrySchema = z.object({
   follow: z.literal(true).optional(),
   awaitingTurn: z.literal(true).optional(),
   targetIdleId: z.string().min(1).optional(),
-  held: z.object({ since: timeSchema, bodies: z.array(z.string()).min(1) }).optional(),
+  held: z.object({ since: timeSchema, bodies: z.array(z.string()).min(1), asked: z.literal(true).optional() }).optional(),
   watching: z.literal(true).optional(),
   remoteOwner: remoteEntryOwnerSchema.optional(),
   closing: z.literal(true).optional(),
@@ -63,18 +71,9 @@ const entrySchema = z.object({
 
 const storedFileSchema = z.object({ entries: z.array(z.unknown()) });
 
-const assistantRecordSchema = z.object({
-  type: z.literal('assistant'),
-  content: z.array(z.unknown()).default([]),
-  error: z.object({ message: z.string().optional() }).nullish(),
-  time: z.object({ created: timeSchema }),
-});
-
-const textContentSchema = z.object({ type: z.literal('text'), text: z.string() });
-
-const recordTypeSchema = z.object({ type: z.string() });
 const recordIdSchema = z.object({ id: z.string() });
 const sessionRecordSchema = z.object({
+  location: z.object({ directory: z.string().min(1) }).optional().catch(undefined),
   title: z.string().optional(),
   time: z.object({ archived: z.number().nullish() }).optional(),
   metadata: z.unknown().optional(),
@@ -96,7 +95,10 @@ export interface DispatchRegistration {
   remoteOwner?: RemoteEntryOwner;
   follow?: boolean;
   chosenByAuto?: true;
+  prompt?: SentPrompt;
 }
+
+export type ParentMessage = Pick<DispatchRegistration, 'parentSessionId' | 'sessionId' | 'dispatchedAt' | 'remoteOwner'> & { prompt: SentPrompt };
 
 export interface DispatchResultsOptions extends LeadReportSources {
   globalEventHub: {
@@ -123,7 +125,7 @@ export interface DispatchResultsOptions extends LeadReportSources {
 type WatchedSession =
   | { kind: 'running'; title: string; ownerId: string | null; archived: boolean; active: ReadonlySet<string>; report: SessionReport | null }
   | { kind: 'deleted' }
-  | { kind: 'ended'; title: string; records: unknown[]; ownerId: string | null; archived: boolean; active: ReadonlySet<string>; report: SessionReport | null; newestIdleId: string | null };
+  | { kind: 'ended'; title: string; records: unknown[]; ownerId: string | null; archived: boolean; active: ReadonlySet<string>; report: SessionReport | null; newestIdleId: string | null; context: (idleId: string) => Promise<string | undefined> };
 
 interface ReadyResult {
   entry: DispatchEntry;
@@ -148,66 +150,6 @@ const isDispatchEvent = (value: unknown): value is z.infer<typeof dispatchEventS
 const retryDelay = (failures: number) => Math.min(RETRY_BASE_DELAY_MS * 2 ** Math.max(failures - 1, 0), RETRY_MAX_DELAY_MS);
 
 const httpError = (message: string, status: number) => Object.assign(new Error(message), { status });
-
-const assistantText = (assistant: z.infer<typeof assistantRecordSchema>) => assistant.content
-  .map((item) => parsedData(textContentSchema.safeParse(item))?.text ?? '')
-  .join('')
-  .trim();
-
-const OUTCOME_STATES = {
-  succeeded: 'completed', failed: 'error', interrupted: 'cancelled',
-} satisfies Record<z.infer<typeof idleRecordSchema>['outcome'], DispatchOutcome['state']>;
-
-export const readDispatchOutcome = (records: unknown[], dispatchedAt: number, afterIdleId?: string | null, { withText = false }: { withText?: boolean } = {}): DispatchOutcome | null => {
-  const idleIndex = records.findIndex((record) => parsedData(recordTypeSchema.safeParse(record))?.type === 'idle');
-  if (idleIndex === -1) return null;
-  const idle = parsedData(idleRecordSchema.safeParse(records[idleIndex]));
-  if (!idle) return null;
-  const byOrder = afterIdleId !== undefined;
-  if (byOrder ? idle.id === afterIdleId : idle.time.created < dispatchedAt) return null;
-  const baselineIndex = byOrder && afterIdleId !== null
-    ? records.findIndex((record) => parsedData(recordIdSchema.safeParse(record))?.id === afterIdleId)
-    : -1;
-  const turnRecords = records.slice(idleIndex + 1, baselineIndex === -1 ? undefined : baselineIndex);
-  const replies = turnRecords
-    .map((record) => parsedData(assistantRecordSchema.safeParse(record)))
-    .filter((assistant): assistant is z.infer<typeof assistantRecordSchema> => assistant !== null && (byOrder || assistant.time.created >= dispatchedAt));
-  const reply = replies[0];
-  const textReply = withText ? replies.find((assistant) => assistantText(assistant)) : reply;
-  return {
-    state: OUTCOME_STATES[idle.outcome],
-    text: textReply ? assistantText(textReply) : '',
-    errorMessage: reply?.error?.message?.trim() ?? '',
-  };
-};
-
-export interface FollowedTurn {
-  idleId: string;
-  outcome: DispatchOutcome;
-}
-
-const turnsAfter = (records: unknown[], entry: Pick<DispatchEntry, 'afterIdleId' | 'dispatchedAt'>, upTo?: string): FollowedTurn[] => {
-  const idles = records.flatMap((record, index) => {
-    const idle = parsedData(idleRecordSchema.safeParse(record));
-    return idle ? [{ index, id: idle.id }] : [];
-  });
-  if (entry.afterIdleId === undefined) {
-    const outcome = readDispatchOutcome(records, entry.dispatchedAt);
-    const newest = idles[0];
-    return outcome && newest ? [{ idleId: newest.id, outcome }] : [];
-  }
-  const baseline = entry.afterIdleId === null ? -1 : idles.findIndex((idle) => idle.id === entry.afterIdleId);
-  let newer = (baseline === -1 ? idles : idles.slice(0, baseline)).reverse();
-  if (upTo) {
-    const last = newer.findIndex((idle) => idle.id === upTo);
-    if (last !== -1) newer = newer.slice(0, last + 1);
-  }
-  return newer.flatMap((idle, position) => {
-    const before = position === 0 ? entry.afterIdleId ?? null : newer[position - 1]?.id ?? null;
-    const outcome = readDispatchOutcome(records.slice(idle.index), entry.dispatchedAt, before);
-    return outcome ? [{ idleId: idle.id, outcome }] : [];
-  });
-};
 
 export function createDispatchResultsRuntime({
   watchReports,
@@ -268,7 +210,7 @@ export function createDispatchResultsRuntime({
 
   const activityProbe = createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders, timeoutMs: FETCH_TIMEOUT_MS, fetchImpl, signal: undefined });
   const busyHere = (sessionId: string) => timers.has(sessionId) || ticking.has(sessionId);
-  const { load, register: saveRegistration, persist, flush } = createDispatchResultStore({ filePath, entries, readFile, version: FILE_VERSION, maxEntries: MAX_ENTRIES, readRunning: activityProbe.fetchActiveSessionStatuses, busyHere });
+  const { load, register: saveRegistration, noteSent, persist, flush } = createDispatchResultStore({ filePath, entries, readFile, version: FILE_VERSION, maxEntries: MAX_ENTRIES, readRunning: activityProbe.fetchActiveSessionStatuses, busyHere });
 
   const openCodeRequest = async <Schema extends z.ZodType>(fetchPath: string, schema: Schema, { method = 'GET', body, query }: {
     method?: string;
@@ -315,7 +257,18 @@ export function createDispatchResultsRuntime({
       }
       if (!page) return null;
       const newestIdleId = page.data.map((record) => parsedData(idleRecordSchema.safeParse(record))?.id).find(Boolean) ?? null;
-      return { kind: 'ended', title: session.title?.trim() ?? '', records: page.data, ownerId: ownerKeyOfSession(session), archived: Boolean(session.time?.archived), active, report, newestIdleId };
+      const directory = session.location?.directory;
+      const readings = new Map<string, Promise<string | undefined>>();
+      const context = async (idleId: string) => {
+        const previous = readings.get(idleId);
+        if (previous) return previous;
+        const client = directory ? OpenCode.make({ baseUrl: new URL(buildOpenCodeUrl('/api/info', '')).origin,
+          headers: { ...getOpenCodeAuthHeaders(), 'x-opencode-directory': encodeURIComponent(directory) }, fetch: fetchImpl }) : undefined;
+        const reading = reportContext(client, sessionId, page.data, idleId, MESSAGE_PAGE_LIMIT);
+        readings.set(idleId, reading);
+        return reading;
+      };
+      return { kind: 'ended', title: session.title?.trim() ?? '', records: page.data, ownerId: ownerKeyOfSession(session), archived: Boolean(session.time?.archived), active, report, newestIdleId, context };
     } catch (error) {
       if (hasStatus(error) && error.status === 404) return { kind: 'deleted' };
       return null;
@@ -351,6 +304,7 @@ export function createDispatchResultsRuntime({
     dispatched: (sessionId, active) => [...new Set(Array.from(entries.values())
       .filter((entry) => !entry.remoteOwner && entry.parentSessionId === sessionId && (!entry.follow || active.has(entry.sessionId) || entry.held || entry.watching || entry.waiting))
       .map((entry) => entry.sessionId).concat(watchReports?.pendingChildren(sessionId) ?? []))],
+    readShell: (shellId, directory) => readShell(shellId, directory),
   });
 
   const { readShell, readWork, boundWait } = createBoundWaitReads({
@@ -390,14 +344,13 @@ export function createDispatchResultsRuntime({
     await persist([entry.id]);
   };
 
-  const mint = async (entry: DispatchEntry, title: string, turns: FollowedTurn[], { notice, watch, blocked }: { notice: string; watch?: true; blocked?: boolean }) => {
+  const mint = (entry: DispatchEntry, title: string, turns: FollowedTurn[], { notice, watch, blocked }: { notice: string; watch?: true; blocked?: boolean }) => {
     const target = turns.at(-1)?.idleId ?? entry.afterIdleId;
     entry.messageId = createMessageId(now());
     if (target) entry.targetIdleId = target;
     delete entry.watching;
     if (watch) entry.watching = true;
-    entry.outgoing = buildDispatchResultMessage({ sessionId: entry.sessionId, title, ...combinedOutcome(turns, entry, notice), wakesLead: notice || blocked ? true : undefined });
-    await persist([entry.id]);
+    entry.outgoing = buildDispatchResultMessage({ sessionId: entry.sessionId, title, ...combinedOutcome(turns, entry, notice), wakesLead: notice || blocked || owesAnswerNow(entry, turns) ? true : undefined });
   };
 
   const readInbox = (sessionId: string) => openCodeRequest(`/api/session/${encodeURIComponent(sessionId)}/inbox`, z.array(z.unknown())).catch(() => null);
@@ -452,6 +405,8 @@ export function createDispatchResultsRuntime({
       }
       const follower = kept.get(ownerKeyOf(entry));
       if (follower) {
+        if (entry.asked) changed.push(follower.id);
+        mergeAsked(follower, entry.asked);
         entries.delete(entry.id);
         changed.push(entry.id);
         continue;
@@ -509,15 +464,20 @@ export function createDispatchResultsRuntime({
       if (byStatus !== 'legacy' && byStatus !== 'minted') return byStatus;
       if (byStatus === 'legacy') {
         if (!target && !entry.held && !entry.watching) return 'nothing';
-        const verdict = turns.every(({ outcome }) => outcome.state === 'completed')
+        const verdict = !(target && owesAnswerNow(entry, turns)) && turns.every(({ outcome }) => outcome.state === 'completed')
           ? await holdOrNotice(entry, target !== undefined, watched.active)
           : { notice: '' };
         if ('hold' in verdict) {
           if (target) await holdTurns(entry, turns, target.idleId);
           return { ...verdict, newTurn: target !== undefined };
         }
-        await mint(entry, watched.title, turns, verdict);
+        mint(entry, watched.title, turns, verdict);
       }
+      if (entry.outgoing && entry.targetIdleId) {
+        const context = await watched.context(entry.targetIdleId).catch(() => undefined);
+        if (context) includeContext(entry.outgoing, context);
+      }
+      await persist([entry.id]);
     }
     return sendFollowed(entry, watched.title, watched.records);
   };
@@ -528,7 +488,8 @@ export function createDispatchResultsRuntime({
       const left = entry.held.since + WAIT_LIMIT_MS - now();
       const asks = (await ownWork.read(entry.sessionId, active))?.waitsOnAnswer === true;
       if (left > 0 && !asks) return Math.min(left, waitCheckMs);
-      await mint(entry, title, [], { notice: left > 0 ? '' : NEXT_TURN_NOTICE, blocked: asks });
+      mint(entry, title, [], { notice: left > 0 ? '' : NEXT_TURN_NOTICE, blocked: asks });
+      await persist([entry.id]);
     }
     if (entry.outgoing && await sendFollowed(entry, title, []) !== 'sent') return Math.min(waitCheckMs, BUSY_PARENT_RECHECK_MS);
     return undefined;
@@ -542,7 +503,10 @@ export function createDispatchResultsRuntime({
         entry.closing = true;
         entry.messageId = createMessageId(now());
         entry.outgoing = takeoverMessage(entry, title, machineLabel());
-      } else if (!entry.messageId) await mint(entry, title, [], { notice: '' });
+      } else if (!entry.messageId) {
+        mint(entry, title, [], { notice: '' });
+        await persist([entry.id]);
+      }
       if (entry.outgoing) await sendFollowed(entry, title, []);
     }
   };
@@ -638,6 +602,10 @@ export function createDispatchResultsRuntime({
           body: held.length > 0 ? joinBodies([...held, outcomeBody(outcome, sessionId)], sessionId) : outcomeBody(outcome, sessionId),
         });
         if (watched.kind === 'ended') message.metadata.assignment = measureAssignment(watched.records);
+        if (watched.kind === 'ended' && watched.newestIdleId) {
+          const context = await watched.context(watched.newestIdleId).catch(() => undefined);
+          if (context) includeContext(message, context);
+        }
         await deliver(entry, message);
         for (const item of group) entries.delete(item.entry.id);
         await persist(group.map(({ entry }) => entry.id));
@@ -674,7 +642,7 @@ export function createDispatchResultsRuntime({
     }
   };
 
-  const register = async ({ parentSessionId, sessionId, dispatchedAt, afterIdleId, remoteOwner, follow, chosenByAuto }: DispatchRegistration) => {
+  const register = async ({ parentSessionId, sessionId, dispatchedAt, afterIdleId, remoteOwner, follow, chosenByAuto, prompt }: DispatchRegistration) => {
     const parent = parsedData(sessionIdSchema.safeParse(parentSessionId));
     const watched = parsedData(sessionIdSchema.safeParse(sessionId));
     if (!parent || !watched) throw new TypeError('parentSessionId and sessionId must be session ids');
@@ -686,11 +654,17 @@ export function createDispatchResultsRuntime({
     if (remoteOwner) entry.remoteOwner = remoteEntryOwnerSchema.parse(remoteOwner);
     if (follow) entry.follow = true;
     if (chosenByAuto) entry.chosenByAuto = true;
+    if (prompt) entry.asked = [prompt];
     const baseline = afterIdleSchema.safeParse(afterIdleId);
     if (afterIdleId !== undefined && baseline.success) entry.afterIdleId = baseline.data;
     const registration = await saveRegistration(entry);
     arm(watched);
     return registration;
+  };
+
+  const noteParentMessage = async ({ parentSessionId, sessionId, dispatchedAt, remoteOwner, prompt }: ParentMessage) => {
+    await load();
+    if (await noteSent({ parentSessionId, sessionId, dispatchedAt, remoteOwner, asked: [prompt] })) arm(sessionId);
   };
 
   const processPayload = (payload: z.infer<typeof dispatchEventSchema>) => {
@@ -784,6 +758,7 @@ export function createDispatchResultsRuntime({
       },
     }),
     register,
+    noteParentMessage,
     unregister,
     readTeam,
     flushWhenNobodyWorks,

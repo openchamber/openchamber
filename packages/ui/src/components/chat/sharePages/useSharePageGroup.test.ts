@@ -4,6 +4,7 @@ import { isSharingTurnedOff, SharePageRequestError, type SharePageGroup } from '
 import { failedReadState, type SharePageGroupState } from './useSharePageGroup';
 
 const group: SharePageGroup = {
+  sessionId: 's', callId: 'c', createdAt: 1, archivedAt: null,
   title: 'Pick', kind: 'questionnaire', expectAnswer: true, summary: null, expiresAt: 1, documentState: 'ready', message: null, plan: null, recipients: [],
 };
 const shown: SharePageGroupState = { group, error: null, missing: false, turnedOff: false, sentBeforeTurnedOff: false };
@@ -29,7 +30,7 @@ describe('a failed read of a shared page', () => {
     expect(failedReadState({ ...shown, group: null }, sentRefusal).sentBeforeTurnedOff).toBe(true);
     const neverSent = new SharePageRequestError('off', 403, 'enterprise_mode', false);
     expect(failedReadState({ ...shown, group: null }, neverSent).sentBeforeTurnedOff).toBe(false);
-    const expired = { recipientId: 'r1', label: 'Yulia', delivery: 'link' as const, email: null, contact: null, contactCode: null, confirm: null, status: 'expired' as const, link: null, pin: null, expiresAt: 1, opens: [], answeredAt: null, answerSummary: null, error: null };
+    const expired = { recipientId: 'r1', label: 'Yulia', delivery: 'link' as const, email: null, status: 'expired' as const, link: null, pin: null, expiresAt: 1, opens: [], sentAt: null, openedAt: null, answeredAt: null, answer: null, delivered: null, answerSummary: null, error: null };
     expect(failedReadState({ ...shown, group: { ...group, recipients: [expired] } }, neverSent).sentBeforeTurnedOff).toBe(false);
     expect(failedReadState(failedReadState(shown, sentRefusal), neverSent).sentBeforeTurnedOff).toBe(true);
   });
