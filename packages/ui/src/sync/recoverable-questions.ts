@@ -211,13 +211,17 @@ export function noteLocalFormCancelled(sessionID: string, formID: string, messag
   if (message === undefined) closeQuestion(sessionID, formID, "dismissed")
 }
 
-export async function readLiveForms<T>(read: () => Promise<FormRequest[]>, apply: (forms: FormRequest[]) => T): Promise<T> {
+export async function readLiveForms<T>(
+  read: () => Promise<FormRequest[]>,
+  apply: (forms: FormRequest[], isRemoved: (form: FormRequest) => boolean) => T,
+): Promise<T> {
   const startedAt = liveFormRemovalClock
   liveFormReadStarts.push(startedAt)
   try {
     const forms = await read()
     const runtimeKey = getRuntimeKey()
-    return apply(forms.filter((form) => !liveFormRemovals.has(liveFormKey(runtimeKey, form.sessionID, form.id))))
+    const isRemoved = (form: FormRequest) => liveFormRemovals.has(liveFormKey(runtimeKey, form.sessionID, form.id))
+    return apply(forms.filter((form) => !isRemoved(form)), isRemoved)
   } finally {
     liveFormReadStarts.splice(liveFormReadStarts.indexOf(startedAt), 1)
     const oldestRead = liveFormReadStarts.length > 0 ? Math.min(...liveFormReadStarts) : Infinity
