@@ -637,6 +637,35 @@ describe('session admission', () => {
     expect(registrations).toEqual([]);
   });
 
+  test('moving the viewed managed Chat to a registered project keeps the selection throughout', async () => {
+    await ensureChatsRootDirectory();
+    const chat = session('ses_managed_move', '/managed/chats/today/session-2');
+    const destination = '/kept';
+    useGlobalSessionsStore.getState().upsertSession(chat);
+    await useSessionUIStore.getState().setCurrentSession(chat.id, chat.directory);
+    expect(useSessionUIStore.getState().currentSessionId).toBe(chat.id);
+
+    const selections: (string | null)[] = [];
+    const stopSelection = useSessionUIStore.subscribe((state, previous) => {
+      if (state.currentSessionId !== previous.currentSessionId) selections.push(state.currentSessionId);
+    });
+    const stopAdmission = subscribeSessionAdmission();
+    try {
+      moveSession(chat.id, destination, chat.directory);
+      useSessionUIStore.getState().setSessionDirectory(chat.id, destination);
+      await settle();
+
+      expect(selections).toEqual([]);
+      expect(useSessionUIStore.getState().currentSessionId).toBe(chat.id);
+      expect(useSessionUIStore.getState().currentSessionDirectory).toBe(destination);
+      expect(trustReads).toBe(0);
+      expect(registrationReads).toBe(0);
+    } finally {
+      stopAdmission();
+      stopSelection();
+    }
+  });
+
   test('a live move of the viewed session puts it aside and brings it back once its folder is admitted', async () => {
     useGlobalSessionsStore.getState().upsertSession(session('viewed', '/kept'));
     useSessionUIStore.setState({ currentSessionId: 'viewed', currentSessionDirectory: '/kept' });
