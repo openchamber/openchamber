@@ -61,7 +61,7 @@ class VerifyOfflineApkTests(unittest.TestCase):
     def test_hyphenated_cli_entry_point_imports_the_verifier_module(self):
         with tempfile.TemporaryDirectory() as directory:
             apk = Path(directory) / "valid-cli.apk"
-            self.create_apk(apk, b"\\x1f\\x8b" + b"runtime-data" * 8)
+            self.create_apk(apk, b"\x1f\x8b" + b"runtime-data" * 8)
             cli = Path(__file__).with_name("verify-offline-apk.py")
             result = subprocess.run(
                 [sys.executable, str(cli), str(apk)],
