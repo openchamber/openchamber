@@ -2574,6 +2574,7 @@ export const dict = {
   'chat.messageBody.tts.stopSpeaking': "Interrompi la lettura",
   'chat.messageBody.tts.readAloud': "Leggi ad alta voce",
   'chat.messageBody.tts.readAloudWithProvider': "Leggi ad alta voce (voce {provider})",
+  'chat.messageBody.tts.nothingToRead': "Niente da leggere ad alta voce. I blocchi di codice e i link vengono saltati.",
   'planView.tts.readAloud': "Leggi il piano ad alta voce",
   'planView.tts.stopSpeaking': "Interrompi la lettura",
   'filesView.tts.readAloud': "Leggi il file ad alta voce",

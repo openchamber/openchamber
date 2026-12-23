@@ -1,9 +1,12 @@
 import { createRequire } from 'node:module';
+import path from 'node:path';
+import { createLinuxMuslCheck } from '../opencode/bundled-opencode-server.js';
 import { isRecord } from '../shared/object-guards.js';
 import { bunVersionRunsBunPty } from './bun-pty-support.js';
 import type { TerminalPty, TerminalPtyModule, TerminalPtyProvider } from './runtime.js';
 
 type TerminalBackend = TerminalPtyProvider['backend'];
+type LoadBinding = (file: string) => void;
 const isCleanupMethod = (value: unknown): value is () => void => typeof value === 'function';
 
 export const windowsPty = (pty: TerminalPty): TerminalPty => {
@@ -39,19 +42,36 @@ export const windowsPty = (pty: TerminalPty): TerminalPty => {
   };
 };
 
+const isLinuxMusl = createLinuxMuslCheck();
+const require = createRequire(import.meta.url);
+
+function requireLocalPtyBuild(loadBinding: LoadBinding) {
+  const root = path.dirname(require.resolve('node-pty/package.json'));
+  for (const mode of ['Release', 'Debug']) {
+    try {
+      loadBinding(path.join(root, 'build', mode, 'pty.node'));
+      return;
+    } catch { continue; }
+  }
+  throw new Error('Terminals on musl Linux need a local build of node-pty. Rebuild node-pty from source on the server and restart OpenChamber.');
+}
+
 async function importTerminalPty(name: TerminalBackend): Promise<TerminalPtyModule> {
   if (name === 'bun-pty') return import('bun-pty');
-  if (process.platform !== 'win32') return import('node-pty');
-  return createRequire(import.meta.url)('./conpty/loader.cjs').loadWindowsPty();
+  if (process.platform === 'win32') return require('./conpty/loader.cjs').loadWindowsPty();
+  return import('node-pty');
 }
 
 export async function loadTerminalPtyProvider(
   bunVersion: string | null | undefined = globalThis.Bun?.version,
   importPty: (name: TerminalBackend) => Promise<TerminalPtyModule> = importTerminalPty,
+  isMusl = isLinuxMusl,
+  loadBinding: LoadBinding = require,
 ): Promise<TerminalPtyProvider> {
   if (bunVersionRunsBunPty(bunVersion)) {
     try { const pty = await importPty('bun-pty'); return { spawn: pty.spawn, backend: 'bun-pty' }; } catch { void 0; }
   }
+  if (isMusl()) requireLocalPtyBuild(loadBinding);
   const pty = await importPty('node-pty');
   return { spawn: pty.spawn, backend: 'node-pty' };
 }

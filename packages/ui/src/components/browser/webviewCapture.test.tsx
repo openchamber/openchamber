@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Window } from 'happy-dom';
-import { captureAgentWebview, GUEST_TRANSFORM, PREVIEW_TRANSFORM } from './webviewCapture';
+import { captureAgentWebview, GUEST_TRANSFORM, PREVIEW_TRANSFORM, revealStage } from './webviewCapture';
 import { useCancelCaptureOnVisibilityChange } from '@/hooks/useBrowserCaptureLifecycle';
 
 const jpeg = { mime: 'image/jpeg', base64: 'fixture', width: 2880, height: 1800 };
@@ -217,5 +217,27 @@ test('closing the tab releases the frame immediately and refuses a late JPEG', a
     await expect(result).rejects.toThrow('Tab closed');
   } finally {
     await fixture.dispose();
+  }
+});
+
+test('a stage below the window is drawn inside it, or a closed bottom zone is never captured', async () => {
+  const dom = new Window({ width: 1280, height: 800 });
+  const originals = Object.getOwnPropertyDescriptors(globalThis);
+  Object.assign(globalThis, { window: dom, document: dom.document });
+  try {
+    const stage = document.createElement('div');
+    Object.defineProperty(stage, 'getBoundingClientRect', { value: () => ({ top: 881, left: 300, right: 1254, width: 954, height: 223 }) });
+    Object.defineProperty(stage, 'checkVisibility', { value: () => false });
+    const restore = revealStage(stage, 'capture');
+    expect(stage.style.top).toBe('577px');
+    restore();
+    expect(stage.style.top).toBe('');
+  } finally {
+    for (const key of ['window', 'document']) {
+      const original = originals[key];
+      if (original) Object.defineProperty(globalThis, key, original);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+    await dom.happyDOM.close();
   }
 });

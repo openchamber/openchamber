@@ -136,7 +136,7 @@ export function parseFileDiagnostics(response: z.infer<typeof fileResponseSchema
   return { events, coverage };
 }
 
-const collectFiles = async (): Promise<FileDiagnostics | null> => {
+const collectFiles = async (): Promise<FileDiagnostics | 'non-loopback' | null> => {
   if (!isLocalDiagnosticRuntime()) return null;
   if (canUseElectronDesktopIPC()) {
     const response = fileResponseSchema.safeParse(await invokeDesktop('desktop_collect_local_diagnostics'));
@@ -148,6 +148,7 @@ const collectFiles = async (): Promise<FileDiagnostics | null> => {
   const timeout = setTimeout(() => controller.abort(), 8_000);
   try {
     const response = await runtimeFetch(url, { signal: controller.signal });
+    if (response.status === 403) return 'non-loopback';
     if (!response.ok) return null;
     const payload = fileResponseSchema.safeParse(await response.json());
     return payload.success ? parseFileDiagnostics(payload.data) : null;
@@ -188,13 +189,14 @@ const openCodeLoadSchema = z.object({
 });
 type OpenCodeLoad = z.infer<typeof openCodeLoadSchema>;
 
-const readOpenCodeLoad = async (): Promise<OpenCodeLoad | null> => {
+const readOpenCodeLoad = async (): Promise<OpenCodeLoad | 'non-loopback' | null> => {
   const url = getRuntimeUrlResolver().api('/api/diagnostics/opencode-load');
   if (!url) return null;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8_000);
   try {
     const response = await runtimeFetch(url, { signal: controller.signal });
+    if (response.status === 403) return 'non-loopback';
     if (!response.ok) return null;
     const load = openCodeLoadSchema.safeParse(await response.json());
     return load.success ? load.data : null;
@@ -205,7 +207,8 @@ const readOpenCodeLoad = async (): Promise<OpenCodeLoad | null> => {
   }
 };
 
-const formatOpenCodeLoad = (load: OpenCodeLoad | null): string => {
+const formatOpenCodeLoad = (load: OpenCodeLoad | 'non-loopback' | null): string => {
+  if (load === 'non-loopback') return 'not read for a non-loopback connection';
   if (!load) return 'unavailable (request failed or response invalid)';
   const locations = load.locations === null ? 'loaded directories unknown' : `${load.locations} loaded ${load.locations === 1 ? 'directory' : 'directories'}`;
   const processes = load.processes === null
@@ -261,7 +264,7 @@ export async function buildDiagnosticLog(): Promise<string> {
   const [health, probes, load] = await Promise.all([sampleServerHealth(), probeOpenCode(), readOpenCodeLoad()]);
   const openCodeVersion = probes.find((probe) => probe.version)?.version;
   const at = Date.now();
-  let files: FileDiagnostics | null = null;
+  let files: FileDiagnostics | 'non-loopback' | null = null;
   try { files = await collectFiles(); } catch { /* Include all other sources and mark files unavailable. */ }
   if (getRuntimeKey() !== scope || !isLocalDiagnosticRuntime()) return runtimeChanged();
   const scopeStartedAt = getDiagnosticScopeStartedAt();
@@ -278,9 +281,12 @@ export async function buildDiagnosticLog(): Promise<string> {
         + ` status=${entry.status ?? 'transport'} ambiguous=${entry.ambiguous} confirmationChecked=${entry.confirmationChecked}`,
     })),
   ];
-  const coverage = files?.coverage.map(({ source, status, omitted, filtered, warnings, errors }) =>
+  const fileDiagnostics = files && files !== 'non-loopback' ? files : null;
+  const coverage = fileDiagnostics?.coverage.map(({ source, status, omitted, filtered, warnings, errors }) =>
     `${source}: ${status}${omitted ? ` (${omitted} lines omitted)` : ''}${filtered ? ` (${filtered} lines without a safe classification excluded; ${warnings ?? 0} warnings, ${errors ?? 0} errors)` : ''}`,
-  ) ?? ['Local file/SSH diagnostics: unavailable (route or IPC failed)'];
+  ) ?? [files === 'non-loopback'
+    ? 'Local file/SSH diagnostics: not read for a non-loopback connection'
+    : 'Local file/SSH diagnostics: unavailable (route or IPC failed)'];
   if (!canUseElectronDesktopIPC()) coverage.push('Local SSH manager: unavailable outside desktop');
   coverage.push('Remote SSH host logs and containers: not read');
   coverage.push('OpenCode log files and output: not read; the startup screen shows the last start error in full');
@@ -290,6 +296,6 @@ export async function buildDiagnosticLog(): Promise<string> {
   coverage.push('File lines: known diagnostic categories and vetted error-message templates only; unknown lines and private identifiers omitted');
   coverage.push(`UI/renderer buffer: 1,500 events or 24 hours; ${getDiagnosticOmittedCount()} older events omitted`);
   coverage.push('Server journal: bounded history of OpenCode lifecycle transitions and failed HTTP responses');
-  const events = mergeDiagnosticEvents(files?.events ?? [], getDiagnosticEvents(), buffered, probes.map((probe) => probe.event));
+  const events = mergeDiagnosticEvents(fileDiagnostics?.events ?? [], getDiagnosticEvents(), buffered, probes.map((probe) => probe.event));
   return formatLog(at, health, openCodeVersion, formatOpenCodeLoad(load), coverage, events);
 }

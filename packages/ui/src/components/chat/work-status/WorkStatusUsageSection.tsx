@@ -126,7 +126,7 @@ const CompactProviderGroup: React.FC<{
   );
 
   const glanceRow = hasRows && group.loginExpired === null ? pickProviderGlanceRow(group) : null;
-  const providerName = <span className="shrink-0 truncate text-foreground">{group.providerName}</span>;
+  const providerName = <span className="min-w-0 truncate text-foreground">{group.providerName}</span>;
   return (
     <UsageProviderFold
       providerId={group.providerId}
