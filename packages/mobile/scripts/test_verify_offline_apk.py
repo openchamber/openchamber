@@ -24,6 +24,18 @@ class VerifyOfflineApkTests(unittest.TestCase):
             apk.writestr(MANIFEST_ENTRY, manifest)
             apk.writestr(ARCHIVE_ENTRY, archive, compress_type=zipfile.ZIP_STORED)
 
+    def test_expected_runtime_contract_matches_build_inputs(self):
+        scripts = Path(__file__).parent
+        build_script = (scripts / "build-offline-rootfs.sh").read_text(encoding="utf-8")
+        self.assertIn(f'ROOTFS_VERSION="{EXPECTED["ubuntu_version"]}"', build_script)
+        self.assertIn(f'NODE_VERSION="{EXPECTED["node_version"]}"', build_script)
+        self.assertIn(f'BUN_VERSION="{EXPECTED["bun_version"]}"', build_script)
+        self.assertIn(f'OPENCHAMBER_VERSION="{EXPECTED["openchamber_version"]}"', build_script)
+        self.assertIn(f'RUNTIME_REVISION="{EXPECTED["runtime_revision"]}"', build_script)
+        installer = (scripts / "../android/app/src/main/java/com/openchamber/app/UbuntuRootfsInstaller.java").read_text(encoding="utf-8")
+        self.assertIn(f'OFFLINE_RUNTIME_REVISION = {EXPECTED["runtime_revision"]};', installer)
+        self.assertIn(f'"{EXPECTED["health_route_overlay"]}".equals(manifest.getProperty("health_route_overlay"))', installer)
+
     def test_accepts_matching_stored_runtime_asset(self):
         with tempfile.TemporaryDirectory() as directory:
             apk = Path(directory) / "valid.apk"

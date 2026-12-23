@@ -7,9 +7,31 @@ on:
   push:
     branches:
       - feat/android-ubuntu-chroot-runtime
+    paths:
+      - '.github/workflows/mobile-ci.yml'
+      - 'package.json'
+      - 'bun.lock'
+      - 'oxlint.config.ts'
+      - 'scripts/**'
+      - 'packages/mobile/**'
+      - 'packages/web/**'
+      - 'packages/ui/**'
+      - 'packages/sdk/**'
+      - 'packages/account-core/**'
   pull_request:
     branches:
       - main
+    paths:
+      - '.github/workflows/mobile-ci.yml'
+      - 'package.json'
+      - 'bun.lock'
+      - 'oxlint.config.ts'
+      - 'scripts/**'
+      - 'packages/mobile/**'
+      - 'packages/web/**'
+      - 'packages/ui/**'
+      - 'packages/sdk/**'
+      - 'packages/account-core/**'
   workflow_dispatch:
     inputs:
       run_ios_simulator:
@@ -19,7 +41,7 @@ on:
         type: boolean
 
 concurrency:
-  group: mobile-smoke-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && inputs.run_ios_simulator || false }}
+  group: mobile-smoke-${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref || github.ref_name }}-${{ github.event_name == 'workflow_dispatch' && inputs.run_ios_simulator || false }}
   cancel-in-progress: true
 
 jobs:
@@ -29,6 +51,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -69,6 +93,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -151,18 +177,20 @@ jobs:
       - name: Compile Android instrumentation tests
         run: ./packages/mobile/android/gradlew -p packages/mobile/android assembleDebugAndroidTest
 
+      - name: Verify KVM acceleration is available
+        run: |
+          test -e /dev/kvm || { echo "::error::/dev/kvm is unavailable; the x86_64 emulator cannot start with hardware acceleration"; exit 1; }
+          ls -l /dev/kvm
+
+      # Smoke subset: the remaining androidTest classes are compiled above but not run on the emulator.
       - name: Run Android instrumentation tests
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
-        env:
-          # GitHub-hosted Linux runners do not expose KVM; newer emulator builds
-          # require explicit opt-in before using software CPU emulation.
-          ANDROID_I_WANT_MY_TCG: 'yes'
         with:
           api-level: 35
           arch: x86_64
           profile: pixel_2
-          disable-linux-hw-accel: true
-          emulator-boot-timeout: 600
+          disable-linux-hw-accel: false
+          emulator-boot-timeout: 300
           disable-animations: true
           script: ./packages/mobile/android/gradlew -p packages/mobile/android connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.openchamber.app.NetworkSecurityConfigTest,com.openchamber.app.RuntimeBackupRulesTest,com.openchamber.app.OfflineRuntimeAssetTest
 
@@ -184,8 +212,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: Save Gradle dependency cache even after a failed build
-        if: always()
+      - name: Save Gradle dependency cache after a successful build
+        if: always() && steps.build_android_apk.outcome == 'success'
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         with:
           path: |
@@ -200,6 +228,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
