@@ -65,4 +65,7 @@ test("a failed write shows what it was given in a box of limited height, above i
   if (!row || !error) throw new Error("the failed write is not laid out");
   expect(error.y - row.y).toBeGreaterThan(300);
   expect(error.y - row.y).toBeLessThan(600);
+  const shown = app.texts().join("\n");
+  expect(shown).not.toContain("--- /dev/null");
+  expect(shown).not.toContain("@@ -0,0");
 });

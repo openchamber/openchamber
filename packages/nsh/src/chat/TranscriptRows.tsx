@@ -555,8 +555,7 @@ export function ToolRow(props: {
     return described ? { kind: "text", text: described } : null;
   });
   const busy = useBusyTitle(() => row().key, () => row().status === "running" || row().status === "pending", () => (row().expandable ? 300 : 1000));
-  const fileGroups = computed(() => isPatchTool(row().tool) && diffFiles().length > 1
-    && diffFiles().every((file) => file.path) ? diffFiles() : null);
+  const fileGroups = computed(() => diffFiles().length > 1 ? diffFiles() : null);
   const headerDiffActions = () => row().open && row().hasDiff && !fileGroups();
   const mode = useToolDiffMode();
   const body = () => (
@@ -564,8 +563,7 @@ export function ToolRow(props: {
       <BlockBody onToggle={props.onToggle}>
         <If when={fileGroups()} else={
           <If when={row().hasDiff} else={<TranscriptToolDetails row={row()} directory={props.directory()} />}>
-            <ToolDiffBody partId={row().partId} directory={props.directory()} filePanelDirectory={props.filePanelDirectory?.()}
-              file={diffFiles()[0]} mode={mode()} onModeChange={mode.set} />
+            <ToolDiffBody partId={row().partId} file={diffFiles()[0]} mode={mode()} />
           </If>
         }>
           {(files) => <ApplyPatchBody partId={row().partId} directory={props.directory()}

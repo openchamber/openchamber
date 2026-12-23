@@ -3,6 +3,7 @@ import { PartText, ToolDiff, Transcript } from "openchamber-native";
 
 import { t } from "../../src/lib/i18n";
 import { CHAT_RENDER_WIDTH } from "../../src/ui/chat-render.states";
+import { ToolScrollableSection } from "../../src/ui/tool-scrollable-section";
 
 export function ChatRenderFixture() {
   const { fixtures, case: fixtureCase } = host.params;
@@ -12,7 +13,7 @@ export function ChatRenderFixture() {
   return (
     <View testID="fixture" class="self-start bg-background p-4 text-foreground antialiased">
       <View testID="chat-render" style={{ width: CHAT_RENDER_WIDTH }}>
-        {opened ? (id.startsWith("diff-") ? <ToolDiff partId={partId} /> : (
+        {opened ? (id.startsWith("diff-") ? <ToolScrollableSection><ToolDiff partId={partId} /></ToolScrollableSection> : (
           <PartText
             partId={partId}
             variant="assistant"

@@ -26,7 +26,7 @@ import { ToolPartDiffPreviewFixture } from "./tool-part-diff-preview";
 ## `packages/nsh/DOCUMENTATION.md`
 
 ```
-| Tool part diff preview | `packages/ui/src/components/chat/message/parts/ToolPartDiffPreview.tsx` | `src/ui/tool-part-diff-preview.tsx` | Pierre's browser renderer and highlighter provide rows and runs through `patchDiff`; missing or stale results use `PlainDiffFallback`. There are no direct React tests. |
+| Tool part diff preview | `packages/ui/src/components/chat/message/parts/ToolPartDiffPreview.tsx` | `src/ui/tool-part-diff-preview.tsx` | Pierre's browser renderer and highlighter provide rows and runs through `patchDiff`; without a current result the native `PatchDiff` draws the patch, and a patch it cannot draw uses `PlainDiffFallback`. There are no direct React tests. |
 ```
 
 ## `packages/nsh/theme/derived.json`

@@ -9,13 +9,14 @@ export type DiffPreviewProps = {
   diff: string;
   diffViewMode: DiffViewMode;
   toolPartDiffPreviewPending?: boolean;
+  plainLineHeight?: number;
   testID?: string;
 };
 
 export function DiffPreview(props: DiffPreviewProps) {
   const oversized = computed(() => isToolDiffPreviewOversized(props.diff));
   return () => oversized() || props.toolPartDiffPreviewPending ? (
-    <PlainDiffFallback diff={props.diff} testID={props.testID} />
+    <PlainDiffFallback diff={props.diff} lineHeight={props.plainLineHeight} testID={props.testID} />
   ) : (
     <ToolPartDiffPreview diff={props.diff} diffViewMode={props.diffViewMode} />
   );

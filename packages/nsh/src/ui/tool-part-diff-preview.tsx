@@ -1,4 +1,7 @@
 import { Text, View, computed } from "nsh";
+import { PatchDiff } from "openchamber-native";
+
+import { getRenderablePatchInfo } from "@/components/chat/message/parts/toolDiffUtils";
 
 import { NumberFormat } from "../lib/i18n/intl";
 import type { DiffViewMode } from "./diff-view-toggle";
@@ -122,6 +125,7 @@ export default function ToolPartDiffPreview(props: ToolPartDiffPreviewProps) {
   const layout = computed(() => props.patchDiff?.patch === props.diff
     ? props.patchDiff.layouts[props.diffViewMode]
     : undefined);
+  const drawable = computed(() => !layout() && getRenderablePatchInfo(props.diff) !== null);
   const fontSize = () => props.editorCodeMetrics?.fontSize ?? 12;
   const lineHeight = () => props.editorCodeMetrics?.lineHeight ?? (props.editorCodeMetrics === null ? 24 : 20);
   const ch = () => 0.602 * fontSize();
@@ -187,6 +191,8 @@ export default function ToolPartDiffPreview(props: ToolPartDiffPreviewProps) {
             );
           })}
         </View>
+      ) : drawable() ? (
+        <PatchDiff patch={props.diff} split={props.diffViewMode === "side-by-side"} />
       ) : (
         <PlainDiffFallback diff={props.diff} testID={props.testID && `${props.testID}-fallback`} />
       )}

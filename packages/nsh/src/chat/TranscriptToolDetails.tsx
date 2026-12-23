@@ -13,6 +13,7 @@ import { askedQuestions, isJsonString } from "../lib/question-input";
 import { questionAnswersForCall } from "../lib/question-output";
 import { FormMarkdown } from "../ui/form-markdown";
 import { SimpleMarkdownRenderer } from "../ui/markdown-renderer";
+import { CHAT_LINE_HEIGHT } from "../ui/plain-diff-fallback";
 import { DiffPreview } from "../ui/tool-row-diff-preview";
 import { ToolScrollableSection } from "../ui/tool-scrollable-section";
 import { ToolTodoList } from "../ui/tool-todo-list";
@@ -86,7 +87,7 @@ function CallInput(props: { text: string; tool: string; input: ToolInput | undef
   const patch = isWriteTool(props.tool) ? buildWritePreviewPatch(fileOf(props.input), props.text) : undefined;
   return (
     <ToolScrollableSection maxHeightClass={patch ? "max-h-[50vh]" : "max-h-60"}>
-      {patch ? <DiffPreview diff={patch} diffViewMode={mode()} /> : (
+      {patch ? <DiffPreview diff={patch} diffViewMode={mode()} plainLineHeight={CHAT_LINE_HEIGHT} /> : (
         <Text class="font-mono text-[12px] leading-[18px] text-muted-foreground select-text whitespace-pre-wrap break-words">
           {props.text}
         </Text>
@@ -141,7 +142,7 @@ export function TranscriptToolDetails(props: { row: Extract<Row, { kind: "tool" 
       const items = todoWriteItems(state().input);
       if (items?.length) return <ToolTodoList items={items} />;
     }
-    if (isWriteTool(tool)) return given;
+    if (isWriteTool(tool)) return given && status === "completed" ? <View class="pb-2">{given}</View> : given;
     const nothingProduced = status === "completed" && !NativeTranscript.hasCopyableToolOutput(partId);
     return (
       <View class="gap-1">

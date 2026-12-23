@@ -53,11 +53,11 @@ describe("DiffPreview", () => {
     expect(unifiedLayout.height).toBeGreaterThan(splitLayout.height);
     for (const { id } of [unified, split]) {
       expect(app.count(`id:${id}-raw`)).toBe(0);
-      expect(app.shows(`id:${id} >> text:/old setting/`)).toBe(true);
-      expect(app.shows(`id:${id} >> text:/new setting/`)).toBe(true);
+      expect(app.count(`id:${id} >> text:/old setting/`)).toBe(1);
+      expect(app.count(`id:${id} >> text:/new setting/`)).toBe(1);
     }
     expect(app.count(`id:${empty.id}-raw`)).toBe(0);
-    expect(app.shows(`id:${diffPreviewStates.rtl.id} >> text:/تم حفظ الإعدادات الجديدة/`)).toBe(true);
+    expect(app.count(`id:${diffPreviewStates.rtl.id} >> text:/تم حفظ الإعدادات/`)).toBe(1);
     expect(app.texts()).toContain(error.props.diff);
   });
 });

@@ -6,6 +6,7 @@ use nsh_core::element::{Style, StyleRefinement};
 use nsh_core::prelude::*;
 use serde_json::Value;
 
+use super::model::ToolCall;
 use super::store::{part_signals, with_part};
 use super::view::token;
 
@@ -30,6 +31,13 @@ pub struct ToolDiffFile {
     pub path: SharedString,
     pub line: u32,
     pub deleted: bool,
+    /// The patch, when it is too large to draw as rows.
+    pub oversized: Option<SharedString>,
+}
+
+/// React's `TOOL_DIFF_PREVIEW_MAX_LINES` and `TOOL_DIFF_PREVIEW_MAX_CHARS`.
+fn is_oversized(patch: &str) -> bool {
+    patch.lines().count() > 2_000 || patch.encode_utf16().count() > 256 * 1024
 }
 
 fn file_patch(file: &Value) -> Option<&str> {
@@ -40,24 +48,29 @@ fn file_patch(file: &Value) -> Option<&str> {
 }
 
 pub(super) fn diff_files(part_id: &str) -> Vec<ToolDiffFile> {
-    with_part(part_id, |part| {
-        let Some(tool) = part.tool.as_ref() else {
-            return Vec::new();
-        };
-        tool.files().enumerate().filter_map(|(index, file)| {
-            let patch = file_patch(file)?;
-            let path = ["file", "movePath", "filePath", "relativePath"].into_iter()
-                .find_map(|key| file.get(key)?.as_str().filter(|path| !path.trim().is_empty()))
-                .unwrap_or_default();
-            Some(ToolDiffFile {
-                index: index as u32,
-                path: SharedString::from(path.to_owned()),
-                line: first_changed_line(patch),
-                deleted: file.get("status").and_then(Value::as_str) == Some("deleted")
-                    || file.get("type").and_then(Value::as_str) == Some("delete"),
-            })
-        }).collect()
-    }).unwrap_or_default()
+    with_part(part_id, |part| part.tool.as_ref().map(files_of)).flatten().unwrap_or_default()
+}
+
+fn files_of(tool: &ToolCall) -> Vec<ToolDiffFile> {
+    let file = |index: usize, path: &str, patch: &str, deleted: bool| ToolDiffFile {
+        index: index as u32,
+        path: SharedString::from(path.to_owned()),
+        line: first_changed_line(patch),
+        deleted,
+        oversized: is_oversized(patch).then(|| SharedString::from(patch.to_owned())),
+    };
+    let files: Vec<_> = tool.files().enumerate().filter_map(|(index, entry)| {
+        let path = ["file", "movePath", "filePath", "relativePath"].into_iter()
+            .find_map(|key| entry.get(key)?.as_str().filter(|path| !path.trim().is_empty()))
+            .unwrap_or_default();
+        let deleted = entry.get("status").and_then(Value::as_str) == Some("deleted")
+            || entry.get("type").and_then(Value::as_str) == Some("delete");
+        Some(file(index, path, file_patch(entry)?, deleted))
+    }).collect();
+    if files.is_empty() {
+        return tool.patch().map(|patch| file(0, "", &patch, false)).into_iter().collect();
+    }
+    files
 }
 
 fn first_changed_line(patch: &str) -> u32 {
@@ -147,14 +160,11 @@ const DIFF_LINE: f32 = 20.0;
 const DIFF_SEPARATOR: f32 = 24.0;
 /// The room above the first row and below the last (Pierre's code padding
 /// in the React row).
-const DIFF_TOP: f32 = 8.0;
-const DIFF_BOTTOM: f32 = 15.0;
-/// The React row's `max-h-[60vh]`.
-const DIFF_MAX: f32 = 480.0;
+const DIFF_PADDING: f32 = 8.0;
 
-/// The height a diff of `patch` takes: its lines, a separator before each
-/// hunk, and the padding.
-fn diff_height(patch: &str, bottom: f32) -> f32 {
+/// The height a diff of `patch` takes while no line wraps: its lines, a
+/// separator before each hunk, and the padding.
+fn diff_height(patch: &str) -> f32 {
     let lines = patch
         .lines()
         .filter(|line| {
@@ -164,7 +174,7 @@ fn diff_height(patch: &str, bottom: f32) -> f32 {
         .count();
     let hunks = hunks(patch);
     let separators = hunks.len() - usize::from(hunks.first().is_some_and(starts_at_top));
-    lines as f32 * DIFF_LINE + separators as f32 * DIFF_SEPARATOR + DIFF_TOP + bottom
+    lines as f32 * DIFF_LINE + separators as f32 * DIFF_SEPARATOR + 2.0 * DIFF_PADDING
 }
 
 /// Whether a hunk starts at the file's first line on both sides: nothing
@@ -188,7 +198,7 @@ fn separator_label(lines: u32, start: f32) -> AnyElement {
         .items_center()
         .h_full()
         .pl(px(start))
-        .bg(token("diff-bg"))
+        .bg(token("tool-diff-bg"))
         .child(
             text(format!("{lines} unmodified {}", if lines == 1 { "line" } else { "lines" }))
                 .font_family(move || theme().font_sans.clone().unwrap_or_else(|| SharedString::from("sans-serif")))
@@ -207,7 +217,7 @@ fn separator_label(lines: u32, start: f32) -> AnyElement {
 fn diff_styles() -> DiffViewStyles {
     let style = |f: fn(StyleRefinement) -> StyleRefinement| Some(PartStyle::from(Style::from(f(StyleRefinement::default()))));
     let mut styles = DiffViewStyles::default();
-    styles.gutter = style(|s| s.bg(token("diff-bg")));
+    styles.gutter = style(|s| s.bg(token("tool-diff-bg")));
     styles.line_number = style(|s| s.text_color(token("diff-fg-number")));
     styles.line_number_added = style(|s| s.text_color(token("diff-addition")));
     styles.line_number_deleted = style(|s| s.text_color(token("diff-deletion")));
@@ -225,16 +235,11 @@ fn diff_styles() -> DiffViewStyles {
 /// digits at least, so 1ch before a single one) and 1ch + 2 after, code 1ch
 /// past the gutter, no change indicators, 12 pt mono rows of 20 pt that
 /// wrap, 24 pt separators only where lines are hidden, on the diff's
-/// background with a 6 pt radius, at most 480 pt tall with its own scroll
-/// (the React row's `max-h-[60vh]`), 6 pt short of the column's end (the
-/// React row's overlay scroll keeps that room for its thumb:
-/// `.overlay-scrollbar-wrapper`'s `padding-right`), so lines wrap where
-/// React's do.
+/// background with a 6 pt radius, as tall as its lines lay out. The row's
+/// body scrolls it.
 #[component]
 pub fn ToolDiff(props: ToolDiffProps) -> impl IntoElement {
     let revision = computed(move || part_signals(&props.part_id.get()).map(|s| s.revision.get()));
-    let grouped = props.file_index.get_untracked().is_some();
-    let bottom = if grouped { DIFF_TOP } else { DIFF_BOTTOM };
     let patch = computed(move || {
         revision.get();
         let index = props.file_index.get();
@@ -247,10 +252,7 @@ pub fn ToolDiff(props: ToolDiffProps) -> impl IntoElement {
             tool.patch().map(SharedString::from)
         }).flatten()
     });
-    let height = move || px(patch.get().map(|p| diff_height(&p, bottom).min(DIFF_MAX)).unwrap_or(0.0));
-    change(patch, move || if props.split.get() { DiffLayout::Split } else { DiffLayout::Unified }, bottom)
-        .h(height)
-        .mr(px(if grouped { 0.0 } else { 6.0 }))
+    change(patch, props.split)
 }
 
 /// The props of [`PatchDiff`].
@@ -258,31 +260,26 @@ pub fn ToolDiff(props: ToolDiffProps) -> impl IntoElement {
 pub struct PatchDiffProps {
     /// A unified diff of one file.
     pub patch: Prop<SharedString>,
+    #[prop(default = false)]
+    pub split: Prop<bool>,
 }
 
-/// The change a reply's `diff` fence shows, as tall as its lines lay out
-/// (React's `ToolPartDiffPreview` outside a tool row, which has no scroll of
-/// its own).
+/// A change given as its patch, drawn as [`ToolDiff`] draws a stored one:
+/// a reply's `diff` fence, or the file a Write was given.
 #[component]
 pub fn PatchDiff(props: PatchDiffProps) -> impl IntoElement {
     let patch = computed(move || Some(props.patch.get()));
-    let laid_out = signal(None::<Points>);
-    let estimated = move || px(patch.get().map_or(0.0, |p| diff_height(&p, DIFF_TOP)));
-    change(patch, || DiffLayout::Unified, DIFF_TOP)
-        .on_scroll(move |event: &DiffViewEvent| {
-            if let DiffViewEvent::Scroll(_, content, _) = event {
-                laid_out.set(Some(content.height));
-            }
-        })
-        .h(move || laid_out.get().unwrap_or_else(estimated))
+    change(patch, props.split)
 }
 
-fn change(patch: Memo<Option<SharedString>>, layout: impl Fn() -> DiffLayout + 'static, bottom: f32) -> DiffViewElement {
+fn change(patch: Memo<Option<SharedString>>, split: Prop<bool>) -> DiffViewElement {
+    let laid_out = signal(None::<Points>);
+    let estimated = move || px(patch.get().map_or(0.0, |p| diff_height(&p)));
     let parsed = computed(move || patch.get().map(|p| hunks(&p)).unwrap_or_default());
     let number_end = COLUMN + 2.0;
     diff_view()
         .patch(move || patch.get())
-        .layout(layout)
+        .layout(move || if split.get() { DiffLayout::Split } else { DiffLayout::Unified })
         .unified_numbers(DiffUnifiedNumbers::One)
         .indicators(DiffIndicators::None)
         .background(false)
@@ -291,7 +288,7 @@ fn change(patch: Memo<Option<SharedString>>, layout: impl Fn() -> DiffLayout + '
         .text_padding(Some(COLUMN))
         .separator_height(Some(DIFF_SEPARATOR))
         .top_separator(false)
-        .content_inset(EdgeInsets { top: px(DIFF_TOP), bottom: px(bottom), ..Default::default() })
+        .content_inset(EdgeInsets { top: px(DIFF_PADDING), bottom: px(DIFF_PADDING), ..Default::default() })
         .soft_wrap(true)
         .font_size(px(12.0))
         .line_height(px(DIFF_LINE))
@@ -306,8 +303,14 @@ fn change(patch: Memo<Option<SharedString>>, layout: impl Fn() -> DiffLayout + '
             separator_label(separator_lines(&hunks, separator), start)
         })
         .rounded(px(6.0))
-        .bg(token("diff-bg"))
+        .bg(token("tool-diff-bg"))
         .overflow_hidden()
+        .on_scroll(move |event: &DiffViewEvent| {
+            if let DiffViewEvent::Scroll(_, content, _) = event {
+                laid_out.set(Some(content.height));
+            }
+        })
+        .h(move || laid_out.get().unwrap_or_else(estimated))
 }
 
 #[cfg(test)]
@@ -317,11 +320,40 @@ mod tests {
     #[test]
     fn a_hunk_at_the_first_line_has_no_separator_above_it() {
         let top = "@@ -1,2 +1,3 @@\n a\n+b\n c\n";
-        assert_eq!(diff_height(top, DIFF_BOTTOM), 3.0 * DIFF_LINE + DIFF_TOP + DIFF_BOTTOM);
+        assert_eq!(diff_height(top), 3.0 * DIFF_LINE + 2.0 * DIFF_PADDING);
         let later = "@@ -5,2 +5,3 @@\n a\n+b\n c\n";
-        assert_eq!(diff_height(later, DIFF_BOTTOM), 3.0 * DIFF_LINE + DIFF_SEPARATOR + DIFF_TOP + DIFF_BOTTOM);
+        assert_eq!(diff_height(later), 3.0 * DIFF_LINE + DIFF_SEPARATOR + 2.0 * DIFF_PADDING);
         let both = "@@ -1,2 +1,2 @@\n a\n-b\n+c\n@@ -9,1 +9,1 @@\n-d\n+e\n";
-        assert_eq!(diff_height(both, DIFF_BOTTOM), 5.0 * DIFF_LINE + DIFF_SEPARATOR + DIFF_TOP + DIFF_BOTTOM);
+        assert_eq!(diff_height(both), 5.0 * DIFF_LINE + DIFF_SEPARATOR + 2.0 * DIFF_PADDING);
+    }
+
+    #[test]
+    fn a_patch_over_reacts_limits_is_oversized() {
+        assert!(!is_oversized(&"+a\n".repeat(2_000)));
+        assert!(is_oversized(&"+a\n".repeat(2_001)));
+        assert!(!is_oversized(&"é".repeat(256 * 1024)));
+        assert!(is_oversized(&"é".repeat(256 * 1024 + 1)));
+    }
+
+    #[test]
+    fn a_patch_without_files_is_one_file_and_each_file_has_its_own_limit() {
+        let tool = |metadata: Value| ToolCall {
+            call_id: String::new(),
+            name: "edit".to_owned(),
+            status: super::super::model::ToolStatus::Completed,
+            input: Value::Null,
+            pending_raw: None,
+            metadata,
+        };
+        let large = format!("@@ -1 +1,2001 @@\n{}", "+a\n".repeat(2_001));
+        let alone = files_of(&tool(serde_json::json!({ "diff": large })));
+        assert_eq!(alone.len(), 1);
+        assert!(alone[0].path.is_empty() && alone[0].oversized.is_some());
+        let two = files_of(&tool(serde_json::json!({ "files": [
+            { "file": "a", "patch": large }, { "file": "b", "patch": "@@ -1 +1 @@\n-a\n+b\n" },
+        ] })));
+        assert_eq!(two.iter().map(|file| file.oversized.is_some()).collect::<Vec<_>>(), [true, false]);
+        assert!(files_of(&tool(Value::Null)).is_empty());
     }
 
     #[test]
