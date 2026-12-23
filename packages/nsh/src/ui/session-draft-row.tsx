@@ -29,7 +29,7 @@ export type SessionDraftRowProps = {
 const pixels = (length: string): number =>
   [...length.matchAll(/(-?\d+(?:\.\d+)?)px/g)].reduce((sum, match) => sum + Number(match[1]), 0);
 
-const SELECTED = "bg-oc-chat-background bg-linear-to-b from-interactive-selection to-interactive-selection text-interactive-selection-foreground";
+const SELECTED = "bg-oc-selected text-interactive-selection-foreground";
 
 export function SessionDraftRow(props: SessionDraftRowProps) {
   const project = select(useProjectsStore, (state) => (
