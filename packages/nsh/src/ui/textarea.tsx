@@ -42,7 +42,13 @@ export function Textarea(props: TextareaProps) {
   const report = reportFocus("textarea", { value });
   const registerField = dialogTextField();
   const fieldRef = (node: InputRef) => {
-    registerField({ focus: () => node.focus(), available: () => props.disabled !== true });
+    registerField({
+      focus: () => {
+        node.setSelection(0);
+        node.focus();
+      },
+      available: () => props.disabled !== true,
+    });
     report.ref(node);
   };
   const change = (next: string) => {
