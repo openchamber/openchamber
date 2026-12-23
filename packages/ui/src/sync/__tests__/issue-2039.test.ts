@@ -355,6 +355,7 @@ mock.module("../session-actions", () => ({
     return session
   }),
   forkAfterMessage: mock(async () => undefined),
+  applyModelPickToRetry: mock(async () => undefined),
   adoptSessionMove: () => undefined,
   markSessionStatus: () => undefined,
   openPendingSessionTranscript: () => undefined,

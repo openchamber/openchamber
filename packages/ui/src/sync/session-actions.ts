@@ -922,13 +922,13 @@ export async function patchSessionMetadata(
   directory: string | null | undefined,
   updater: (metadata: SessionMetadataRecord) => SessionMetadataRecord,
   expectedRuntimeKey?: string,
-  condition?: MetadataWriteCondition,
+  condition?: MetadataWriteCondition, isCurrentRuntime = () => !isStaleRuntime(expectedRuntimeKey),
 ): Promise<Session> {
-  if (isStaleRuntime(expectedRuntimeKey)) throw new Error("runtime changed")
+  if (!isCurrentRuntime()) throw new Error("runtime changed")
   const targetDirectory = directory ?? getSessionDirectory(sessionId)
   const current = await opencodeClient.getSession(sessionId, targetDirectory)
-  const updated = await updateSessionMetadataFromCurrent(current, targetDirectory, updater, () => isStaleRuntime(expectedRuntimeKey), condition)
-  if (isStaleRuntime(expectedRuntimeKey)) throw new Error("runtime changed")
+  const updated = await updateSessionMetadataFromCurrent(current, targetDirectory, updater, () => !isCurrentRuntime(), condition)
+  if (!isCurrentRuntime()) throw new Error("runtime changed")
   useGlobalSessionsStore.getState().upsertSession(updated)
   const sessionDirectory = updated.directory || targetDirectory
   if (sessionDirectory) registerSessionDirectory(updated.id, sessionDirectory)
