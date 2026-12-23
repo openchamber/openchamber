@@ -104,22 +104,47 @@ const NOT_SHOWN_REASONS = {
 };
 const toMegabytes = (bytes: number) => Math.round(bytes / (1024 * 1024) * 10) / 10;
 
+const INERT_HTML_RE = /<!--[\s\S]*?-->|<script\b[^>]*\btype\s*=\s*["']?[\w.+/-]*json\b[^>]*>[\s\S]*?<\/script\s*>|<(style|textarea|title)\b[^>]*>[\s\S]*?<\/\1\s*>/gi;
+const MEDIA_TAG_RE = /<(\/?)(video|audio|source)\b(?:"[^"]*"|'[^']*'|[^"'<>])*>/gi;
+
+const localVideoSources = (html: string) => {
+  const sources = new Set<string>();
+  let parent = '';
+  for (const [tag, closing, element = ''] of html.replace(INERT_HTML_RE, ' ').matchAll(MEDIA_TAG_RE)) {
+    const name = element.toLowerCase();
+    if (name !== 'source') parent = closing ? '' : name;
+    if (closing || parent !== 'video') continue;
+    const match = /\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))/i.exec(tag);
+    const source = (match?.[1] ?? match?.[2] ?? match?.[3] ?? '').trim().split(/[?#]/, 1)[0];
+    if (!source || !/\.(?:mp4|m4v|mov|webm)$/i.test(source)) continue;
+    if (/^(?:\/\/|[a-z][\w+.-]*:)/i.test(source) && !/^(?:file:\/\/|[a-z]:[\\/])/i.test(source)) continue;
+    sources.add(source);
+  }
+  return [...sources];
+};
+
 const describeHiddenImages = async (html: string, directory: string | null | undefined) => {
   const { images, totalBytes } = await fitRenderPageImages(html, (source) => (
     inspectLocalImage({ source, directory, fsPromises: fs, path }).catch((): LocalImageInspection => ({ status: 'error' }))
   ));
   const hidden = images.filter((image) => image.status !== 'ready');
-  if (hidden.length === 0) return null;
+  const videos = localVideoSources(html);
+  if (!hidden.length && !videos.length) return null;
   const tooHeavy = hidden.some((image) => image.status === 'too-heavy');
+  const videoNote = 'Local videos cannot load in a srcdoc page. Link them in Markdown.';
+  const imageNote = tooHeavy
+    ? 'Some local images on the page do not show; images.notShown says which. A page shows its images in page order while their files add up to at most budgetMB, and these weigh weightMB: split the page or use smaller images.'
+    : 'Some local images on the page do not show; images.notShown says which and why.';
   return {
     images: {
       shown: images.length - hidden.length,
-      notShown: hidden.map((image) => ({ src: image.source, reason: NOT_SHOWN_REASONS[image.status] })),
+      notShown: [
+        ...hidden.map((image) => ({ src: image.source, reason: NOT_SHOWN_REASONS[image.status] })),
+        ...videos.map((src) => ({ src, reason: videoNote })),
+      ],
       ...(tooHeavy && { weightMB: toMegabytes(totalBytes), budgetMB: toMegabytes(RENDER_PAGE_IMAGE_BUDGET_BYTES) }),
     },
-    note: tooHeavy
-      ? 'Some local images on the page do not show; images.notShown says which. A page shows its images in page order while their files add up to at most budgetMB, and these weigh weightMB: split the page or use smaller images.'
-      : 'Some local images on the page do not show; images.notShown says which and why.',
+    note: [hidden.length && imageNote, videos.length && videoNote].filter(Boolean).join(' '),
   };
 };
 

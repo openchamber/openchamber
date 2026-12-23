@@ -98,6 +98,7 @@ export function useArtifactPreview({ draft, fileSaving, fileAssets, fileDocument
     if (isSelectedMedia) {
       return (
         <MediaArtifact
+          key={file.path}
           kind={isSelectedVideo ? 'video' : 'audio'}
           src={pdfSrc}
           renewSrc={rawAsset.renew}

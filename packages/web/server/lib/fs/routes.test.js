@@ -346,14 +346,15 @@ const createStreamingResponse = () => {
   });
   Object.assign(res, {
     status(code) { statusCode = code; return res; },
-    json(payload) { chunks.push(Buffer.from(JSON.stringify(payload))); return res; },
+    json(payload) { return res.end(JSON.stringify(payload)); },
     type() { return res; },
-    send(payload) { chunks.push(Buffer.from(payload)); return res; },
+    send(payload) { return res.end(payload); },
     setHeader(name, value) { headers.set(name.toLowerCase(), value); return res; },
     getHeader(name) { return headers.get(name.toLowerCase()); },
   });
   return {
     res,
+    getHeader: res.getHeader,
     finished: new Promise((resolve) => res.on('finish', resolve)),
     get statusCode() { return statusCode; },
     get body() { return Buffer.concat(chunks).toString('utf8'); },
@@ -3770,6 +3771,7 @@ describe('fs html preview grants', () => {
   const files = new Map([
     ['/workspace/site/index.html', '<img src="logo.png">'],
     ['/workspace/site/logo.png', 'png'],
+    ['/workspace/site/clip.mp4', '0123456789'],
     ['/workspace/data.json', '{}'],
     ['/home/user/.config/openchamber/projects/p1/canvases/c1/index.html', '<h1>canvas</h1>'],
     ['/home/user/.config/openchamber/projects/p1/canvases/c1/data.json', '[]'],
@@ -3796,6 +3798,7 @@ describe('fs html preview grants', () => {
           return { isFile: () => true, size: files.get(targetPath).length };
         },
         readFile: async (targetPath) => Buffer.from(files.get(targetPath)),
+        open: async (targetPath) => openBytes(Buffer.from(files.get(targetPath)))(),
       },
       spawn: vi.fn(),
       crypto: { randomUUID: () => `grant-${++uuid}` },
@@ -3812,14 +3815,37 @@ describe('fs html preview grants', () => {
       await mintHandler({ body: { path: pagePath }, query }, res);
       return res;
     };
-    const serve = async (url, query = {}) => {
+    const serve = async (url, query = {}, headers = {}) => {
       const match = url.match(serveRoute.routePath);
-      const res = createMockResponse();
-      await serveRoute.handler({ params: { 0: decodeURIComponent(match[1]), 1: decodeURIComponent(match[2]) }, query }, res);
-      return res;
+      const response = createStreamingResponse();
+      await serveRoute.handler({ params: { 0: decodeURIComponent(match[1]), 1: decodeURIComponent(match[2]) }, query, headers }, response.res);
+      await response.finished;
+      return response;
     };
     return { mint, serve };
   };
+
+  it('seeks within a sandboxed preview without serving partial HTML or granting access outside the root', async () => {
+    const { mint, serve } = register();
+    const { grant } = (await mint('/workspace/site/index.html')).body;
+    const read = (name, range) => serve(`/api/fs/preview/${grant}/workspace/site/${name}`, {}, { range });
+    const clip = await read('clip.mp4', 'bytes=2-5');
+    expect(clip.statusCode).toBe(206);
+    expect(clip.body).toBe('2345');
+    expect(clip.getHeader('content-length')).toBe('4');
+    expect(clip.getHeader('content-range')).toBe('bytes 2-5/10');
+    expect(clip.getHeader('accept-ranges')).toBe('bytes');
+    expect(clip.getHeader('content-security-policy')).toMatch(/^sandbox allow-scripts /);
+    expect(clip.getHeader('access-control-allow-origin')).toBe('null');
+    const invalid = await read('clip.mp4', 'bytes=10-');
+    expect(invalid.statusCode).toBe(416);
+    expect(invalid.getHeader('content-range')).toBe('bytes */10');
+    expect(invalid.body).toBe('');
+    expect((await read('link', 'bytes=0-')).statusCode).toBe(403);
+    const page = await read('index.html', 'bytes=0-1');
+    expect(page.statusCode).toBe(200);
+    expect(page.body).toContain('<script data-openchamber-preview-bridge>');
+  });
 
   it('serves a project page and its neighbours sandboxed, readable from script only inside the project', async () => {
     const { mint, serve } = register();

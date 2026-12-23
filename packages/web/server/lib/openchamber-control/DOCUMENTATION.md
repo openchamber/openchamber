@@ -302,8 +302,12 @@ constructor retains its existing `Object.assign` behavior.
   what the user will see: when an image will not show, the result carries
   `images` (`shown`, `notShown` with each path and its reason, and `weightMB`
   against `budgetMB` when the budget cut it) and a note telling the agent to
-  split the page or use smaller images. A page whose images all show answers
-  as before.
+  split the page or use smaller images. Local video paths in `video` and
+  `source` tags also appear in `images.notShown`. A `srcdoc` page cannot load
+  those files, so the note directs the agent to link them in Markdown.
+  Videos receive no image grants and cost no image budget. Comments, JSON
+  scripts and text fields are skipped. Executable scripts are read, because
+  markup in their strings usually ends up on the page.
 - `secret-request.js` runs `secret.request` for the `openchamber_secret`
   agent tool. The call waits in its own `createPageAnswers` instance, so the
   session shows as waiting for the user exactly like a page (pending list,
