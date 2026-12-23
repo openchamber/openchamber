@@ -146,7 +146,7 @@ export default function ToolPartDiffPreview(props: ToolPartDiffPreviewProps) {
           class={`font-mono text-syntax-foreground ${layout()?.rows.length ? "bg-tool-diff-bg" : "bg-tool-diff-empty"}`}
           style={{
             paddingTop: layout()?.rows.length ? 8 : 0,
-            paddingBottom: layout()?.rows.length ? 8 : 0,
+            paddingBottom: layout()?.rows.length && layout()?.columns.length === 2 ? 8 : 0,
           }}
         >
           {layout()?.rows.map((row, index) => {
