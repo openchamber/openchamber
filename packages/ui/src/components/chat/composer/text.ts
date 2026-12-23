@@ -43,6 +43,7 @@ export function withInlineInsertionBoundaries(
     content: string,
     before: string,
     after: string,
+    options?: { spaceAtEnd?: boolean },
 ): string {
     if (!content) {
         return content;
@@ -52,10 +53,9 @@ export function withInlineInsertionBoundaries(
         && !/\s$/.test(before)
         && !/^\s/.test(content)
         && !/[([{]$/.test(before);
-    const needsTrailingSpace = after.length > 0
-        && !/\s$/.test(content)
-        && !/^\s/.test(after)
-        && !/^[\])}.,;:!?]/.test(after);
+    const needsTrailingSpace = !/\s$/.test(content) && (after.length === 0
+        ? options?.spaceAtEnd === true
+        : !/^\s/.test(after) && !/^[\])}.,;:!?]/.test(after));
 
     return `${needsLeadingSpace ? ' ' : ''}${content}${needsTrailingSpace ? ' ' : ''}`;
 }

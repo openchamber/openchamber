@@ -167,6 +167,7 @@ export function useComposerDraftHistory({
     const {
         persistNow: persistDraftImmediately,
         handoffDraft,
+        updateAwayDraft,
         restoreDraft,
         migrateDraft,
         clearDraft,
@@ -214,7 +215,7 @@ export function useComposerDraftHistory({
     });
 
     return {
-        restoreDraft, handoffDraft, persistDraftImmediately, clearDraft, messageHistory, migrateDraft, applyHistoryValue, canBrowsePrompts,
+        restoreDraft, updateAwayDraft, handoffDraft, persistDraftImmediately, clearDraft, messageHistory, migrateDraft, applyHistoryValue, canBrowsePrompts,
         isPromptHistorySearchOpen, promptHistorySearchIdentity, cancelHistoryFocusFrame,
         promptHistorySearchIdentityRef, scheduleHistoryFocusFrame, historyValues,
     };

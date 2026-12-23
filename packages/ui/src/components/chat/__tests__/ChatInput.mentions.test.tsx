@@ -437,7 +437,8 @@ test('the queued row Send that fails puts the message back in the composer with 
       await act(async () => useMessageQueueStore.setState({ queuedMessages: { [getMessageQueueKey(identity)]: [queued] } }));
       await clickQueuedSend(container);
       expect(send.mock.calls.length).toBe(1);
-      expect(view.state.doc.toString()).toBe('queued follow up [notes.txt] https://example.test/issues/12');
+      await act(async () => view.dispatch(view.state.replaceSelection('please review')));
+      expect(view.state.doc.toString()).toBe('queued follow up [notes.txt] https://example.test/issues/12 please review');
       expect(attachmentInput.useInputStore.getState().attachedFiles.map(({ filename }) => filename)).toEqual(['notes.txt']);
       expect(readLinkedReferences(identity).map((reference) => reference.kind === 'repository-issue' && reference.number)).toEqual([12]);
       expect(useSessionGoalArmStore.getState().armed).toBe(true);
