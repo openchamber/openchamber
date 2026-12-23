@@ -17,7 +17,7 @@ export interface GitOptions {
 export interface GitCommandOptions {
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
-  input?: string;
+  input?: string | Uint8Array;
   indexFile?: string;
   local?: boolean;
   signal?: AbortSignal;

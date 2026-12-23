@@ -1,5 +1,6 @@
 
 export * from './service.js';
+export { getBlame } from './blame.js';
 export { setLinkedTaskTitle } from './task-title-session.js';
 export * from './credentials.js';
 export * from './identity-storage.js';

@@ -111,6 +111,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'autoDeleteEnabled'
   | 'autoSaveEnabled'
   | 'fileEditorWrapLines'
+  | 'fileEditorLineBlame'
   | 'confirmFileTreeMove'
   | 'layoutAnimations'
   | 'sidebarEdgePeekEnabled'
@@ -366,6 +367,7 @@ export const createInitialUIState = (): Pick<UIStore,
   autoDeleteEnabled: false,
   autoSaveEnabled: true,
   fileEditorWrapLines: true,
+  fileEditorLineBlame: false,
   confirmFileTreeMove: true,
   layoutAnimations: true,
   sidebarEdgePeekEnabled: true,

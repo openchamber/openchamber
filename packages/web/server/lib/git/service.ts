@@ -2666,7 +2666,7 @@ async function readStatus(normalizedDirectory: string, lightMode: boolean) {
       ? { directoryPath: normalizedDirectory, repoRoot: repository.repoRoot, git: await createGit(repository.repoRoot, gitOptions) }
       : await createRepositoryGitContext(normalizedDirectory, gitOptions);
 
-    const [status, { gitPaths, unborn }] = await Promise.all([
+    const [status, { gitPaths, unborn, headCommit }] = await Promise.all([
       readPorcelainStatus(git, ['-unormal']),
       repository.statusLayout ?? readStatusLayoutSeparately(repoRoot, git, () => runGitCommand(repoRoot, ['rev-parse', '--verify', '--quiet', 'HEAD'], { timeoutMs: GIT_PROBE_TIMEOUT_MS })),
     ]);
@@ -2897,7 +2897,7 @@ async function readStatus(normalizedDirectory: string, lightMode: boolean) {
     return {
       current: status.current,
       tracking,
-      unborn,
+      unborn, headCommit,
       ahead,
       behind,
       aheadBase,

@@ -45,6 +45,7 @@ export interface SettingsRuntimeContext {
   isWeb: boolean;
   isDesktop: boolean;
   isMobile: boolean;
+  isTablet?: boolean;
   routingAvailable: boolean;
   enterpriseMode: boolean;
   jevBlockedByEnterprise: boolean;

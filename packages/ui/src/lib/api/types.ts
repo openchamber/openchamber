@@ -248,7 +248,7 @@ export interface GitStatus {
   upstreamComparison?: GitRemoteComparison | null;
   files: GitStatusFile[];
   isClean: boolean;
-  unborn?: boolean;
+  unborn?: boolean; headCommit?: string | null;
   diffStats?: {
     staged: Record<string, { insertions: number; deletions: number }>;
     working: Record<string, { insertions: number; deletions: number }>;

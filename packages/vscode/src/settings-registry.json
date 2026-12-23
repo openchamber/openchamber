@@ -616,6 +616,13 @@
     "fileEditorWrapLines": {
       "scope": "profile"
     },
+    "fileEditorLineBlame": {
+      "scope": "profile",
+      "surfaces": [
+        "web",
+        "desktop"
+      ]
+    },
     "confirmFileTreeMove": {
       "scope": "profile"
     },

@@ -219,6 +219,7 @@ export interface UIStore {
   autoDeleteEnabled: boolean;
   autoSaveEnabled: boolean;
   fileEditorWrapLines: boolean;
+  fileEditorLineBlame: boolean;
   confirmFileTreeMove: boolean;
   layoutAnimations: boolean;
   sidebarEdgePeekEnabled: boolean;
@@ -516,6 +517,7 @@ export interface UIStore {
   setWorktreeArchiveOnDoneEnabled: (value: boolean) => void;
   setAutoSaveEnabled: (value: boolean) => void;
   setFileEditorWrapLines: (value: boolean) => void;
+  setFileEditorLineBlame: (value: boolean) => void;
   setConfirmFileTreeMove: (value: boolean) => void;
   setLayoutAnimations: (value: boolean) => void;
   setSidebarEdgePeekEnabled: (value: boolean) => void;
