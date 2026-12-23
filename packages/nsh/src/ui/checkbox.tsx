@@ -1,4 +1,4 @@
-import { cleanup, colorScheme, keymap, signal, View } from "nsh";
+import { cleanup, colorScheme, Image, keymap, signal, View } from "nsh";
 import { Checkbox as BaseCheckbox } from "nsh/base";
 
 import { Icon } from "./icon";
@@ -18,14 +18,20 @@ export type CheckboxProps = {
 const BOX =
   "relative shrink-0 self-center size-3.5 min-h-3.5 min-w-3.5 items-center justify-center rounded-[4px] border bg-transparent border-choice-border hover:bg-interactive-hover checked:bg-transparent indeterminate:bg-transparent checked:border-choice-border-on indeterminate:border-choice-border-on transition-colors duration-200 ease-out focus-visible:ring-2 focus-visible:ring-interactive-focus-ring focus-visible:ring-offset-1 focus-visible:ring-offset-transparent";
 
+const NATIVE_CHECK_MARK = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 13 13"><path d="M2.6 6.5L5.2 9.1L10.4 2.6" fill="none" stroke="#000" stroke-width="2.08"/></svg>')}`;
+
+export const NATIVE_CHECKBOX =
+  "size-[13px] items-center justify-center rounded-[2.5px] border border-machine-capability-border bg-machine-capability-bg checked:rounded-[2px] checked:border-transparent checked:bg-machine-capability-accent";
+
+export function NativeCheckMark() {
+  return <Image src={NATIVE_CHECK_MARK} fadeDuration={0} accessibilityElementsHidden class="size-[13px] shrink-0 text-machine-capability-mark tint-current" />;
+}
+
 export function Checkbox(props: CheckboxProps) {
   const on = () => props.checked || props.indeterminate === true;
   const native = props.variant === "native";
   const armed = signal(false);
-  const armedColors = () => {
-    if (colorScheme() === "dark") return { fill: "#d1e6ff", border: "#d1e6ff" };
-    return { fill: "#005cc8", border: "#005cc8" };
-  };
+  const armedFill = () => (colorScheme() === "dark" ? "#d1e6ff" : "#005cc8");
   let unbind: (() => void) | undefined;
   const release = () => { unbind?.(); unbind = undefined; };
   cleanup(release);
@@ -45,16 +51,16 @@ export function Checkbox(props: CheckboxProps) {
       accessibilityLabel={props.ariaLabel}
       onChange={({ checked }) => props.onChange(checked)}
       class={native
-        ? `relative items-center justify-center size-[13px] min-h-[13px] min-w-[13px] shrink-0 rounded-[2px] border border-machine-capability-border bg-machine-capability-bg checked:border-machine-capability-accent checked:bg-machine-capability-accent checked:active:border-[#3793ff] checked:active:bg-[#3793ff] dark:checked:active:border-[#61a9ff] dark:checked:active:bg-[#61a9ff] ${props.class ?? ""}`
+        ? `relative ${NATIVE_CHECKBOX} min-h-[13px] min-w-[13px] shrink-0 checked:active:bg-[#3793ff] dark:checked:active:bg-[#61a9ff] ${props.class ?? ""}`
         : `${BOX} ${props.class ?? ""}`}
-      style={native && armed() && on() ? { backgroundColor: armedColors().fill, borderColor: armedColors().border } : undefined}
+      style={native && armed() && on() ? { backgroundColor: armedFill() } : undefined}
       indicatorClass={native
         ? `items-center justify-center ${on() ? "flex" : "hidden"} ${props.iconClass ?? ""}`
         : `items-center justify-center text-foreground ${on() ? "flex" : "hidden"} ${props.iconClass ?? ""}`}
       indicator={
         <View testID={props.testID && on() ? `${props.testID}-mark` : undefined}>
           {native
-            ? <View class="relative -top-[2px] h-[5px] w-[9px] -rotate-45 border-s-2 border-b-2 border-machine-capability-mark" />
+            ? <NativeCheckMark />
             : <Icon name={props.indeterminate ? "subtract" : "check"} class="size-2.5 min-h-2.5 min-w-2.5" />}
         </View>
       }

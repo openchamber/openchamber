@@ -7,6 +7,7 @@ import type { Fields } from "@/components/sections/providers/machine-model-field
 import { MODEL_CAPABILITIES } from "@/components/sections/providers/model-capabilities";
 
 import { t } from "../lib/i18n";
+import { NATIVE_CHECKBOX, NativeCheckMark } from "./checkbox";
 import { Icon } from "./icon";
 import { FIELD_SURFACE, FieldEdges } from "./input/input";
 import { SettingsCheckboxRow, SettingsStackedField } from "./settings-section";
@@ -60,8 +61,8 @@ function Capability(props: {
           checked={props.checked}
           accessibilityLabel={props.kind}
           onChange={({ checked }) => props.onChange(checked)}
-          indicatorClass="size-[13px] items-center justify-center rounded-[2px] border border-machine-capability-border bg-machine-capability-bg hover:border-machine-capability-border-hover checked:border-machine-capability-accent checked:bg-machine-capability-accent"
-          indicator={props.checked ? <Icon name="check" class="size-3 text-machine-capability-mark" /> : undefined}
+          indicatorClass={`${NATIVE_CHECKBOX} hover:border-machine-capability-border-hover checked:hover:border-transparent`}
+          indicator={props.checked ? <NativeCheckMark /> : undefined}
         />
       </View>
       <Text class="whitespace-pre text-[16px] leading-6 text-foreground antialiased">{` ${props.kind}`}</Text>
