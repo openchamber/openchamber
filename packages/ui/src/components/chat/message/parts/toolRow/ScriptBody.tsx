@@ -5,8 +5,11 @@ import { useI18n } from '@/lib/i18n';
 import { executeScript, isOpenChamberTool, isShellTool } from '@/lib/opencode/tools';
 import { dispatchInput, type ScriptCall } from '@/lib/opencode/script-calls';
 import { optionalText } from '@/lib/opencode/toolInputSchemas';
-import type { ToolInput, ToolPart } from '@/lib/opencode/model';
+import type { Agent, ToolInput, ToolPart } from '@/lib/opencode/model';
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { useChatTranscriptDirectory } from '@/components/chat/chatColumnSession';
+import { selectConfigAgentsForDirectory, useConfigStore } from '@/stores/useConfigStore';
+import { agentLabelById } from '@/lib/agentLabel';
 import { FOLD_DURATION_S, HeightMotion, prefersReducedMotion } from '../../../engine/heightMotion';
 import { BlockBody } from '../BlockLine';
 import { QuietAction, SessionLinkRow } from '../ToolResultParts';
@@ -80,6 +83,8 @@ export function ScriptDetails({ input, code, result }: { input?: ToolInput; code
     </>;
 }
 
+const NO_AGENTS: Agent[] = [];
+
 function Dispatch({ call, output }: { call: ScriptCall; output?: string }) {
     const { t } = useI18n();
     const sent = dispatchInput(call);
@@ -90,8 +95,9 @@ function Dispatch({ call, output }: { call: ScriptCall; output?: string }) {
     const id = target?.sessionId ?? (sent?.action === 'session.send' ? sent.id : undefined);
     const session = useGlobalSessionsStore((store) => id ? store.entityById.get(id) : undefined);
     const directory = (session && resolveGlobalSessionDirectory(session)) ?? target?.directory;
+    const agents = useConfigStore((store) => directory ? selectConfigAgentsForDirectory(store, directory) : NO_AGENTS);
     const model = target?.model;
-    const secondary = [model?.providerID && model.modelID ? `${model.providerID}/${model.modelID}` : undefined, target?.agent].filter(Boolean).join(' · ');
+    const secondary = [model?.providerID && model.modelID ? `${model.providerID}/${model.modelID}` : undefined, target?.agent ? agentLabelById(agents, target.agent, t) : undefined].filter(Boolean).join(' · ');
     return <div className="space-y-1.5">
         {id ? <SessionLinkRow sessionId={id} directory={directory} title={session?.title || target?.title || id} secondary={secondary || directory?.split(/[/\\]/).pop()} /> : null}
         {sent?.prompt ? <ToolScrollableSection maxHeightClass="max-h-60">
@@ -103,10 +109,16 @@ function Dispatch({ call, output }: { call: ScriptCall; output?: string }) {
     </div>;
 }
 
+function useTranscriptAgents() {
+    const directory = useChatTranscriptDirectory();
+    return useConfigStore((store) => selectConfigAgentsForDirectory(store, directory));
+}
+
 function CallRow({ part, call, directory, onOpen }: { part: ToolPart; call: ScriptCall; directory: string; onOpen: () => void }) {
     const { t } = useI18n();
     const [open, setOpen] = React.useState(false);
-    const { title, detail } = callLabel(call, part, directory, t);
+    const agents = useTranscriptAgents();
+    const { title, detail } = callLabel(call, part, directory, t, agents);
     const failed = callFailed(call);
     const running = call.status === 'running' && part.state.status === 'running';
     const stopped = call.status === 'interrupted';
@@ -145,7 +157,8 @@ export function ScriptBody({ part, directory, result, changes, onInspect }: {
     const { t } = useI18n();
     const [all, setAll] = React.useState(false);
     const [inspected, setInspected] = React.useState<ReadonlySet<number>>(() => new Set());
-    const script = scriptPresentation(part, directory, t);
+    const agents = useTranscriptAgents();
+    const script = scriptPresentation(part, directory, t, agents);
     if (!script) return null;
     const { calls, single, error } = script;
     const output = 'output' in part.state ? part.state.output : undefined;

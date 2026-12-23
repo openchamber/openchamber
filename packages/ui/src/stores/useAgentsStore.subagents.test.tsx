@@ -92,7 +92,7 @@ describe('Settings hidden custom subagents', () => {
     await render();
     expect(container.textContent).toContain('hidden-custom');
     expect(container.textContent).toContain('visible-custom');
-    expect(container.textContent).toContain('build');
+    expect(container.textContent).toContain('Build');
     expect(container.textContent).not.toContain('title');
     expect(container.textContent).toContain('Total 3');
     expect(useAgentsStore.getState().getVisibleAgents().map((entry) => entry.name)).toEqual(['build', 'visible-custom']);

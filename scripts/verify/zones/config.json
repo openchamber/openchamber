@@ -24,7 +24,7 @@
             {"do": "press", "key": "Enter"},
             {"do": "see", "on": "chat.answer", "text": "a contrast of 3.1:1"},
             {"do": "see", "on": "chat.footer", "text": "Fixture stream, seeding speed"},
-            {"do": "see", "on": "chat.footer", "text": "build"}
+            {"do": "see", "on": "chat.footer", "text": "Build"}
           ]
         },
         {
@@ -54,7 +54,7 @@
             {"do": "type", "text": "Removed lines in the diff viewer are almost unreadable in dark mode. What contrast do we have now?"},
             {"do": "press", "key": "Enter"},
             {"do": "see", "on": "chat.answer", "text": "a contrast of 3.1:1"},
-            {"do": "see", "on": "chat.footer", "text": "plan"}
+            {"do": "see", "on": "chat.footer", "text": "Plan"}
           ]
         },
         {
@@ -126,7 +126,7 @@
             {"do": "click", "on": "composer.editor"},
             {"do": "type", "text": "Removed lines in the diff viewer are almost unreadable in dark mode. What contrast do we have now?"},
             {"do": "press", "key": "Enter"},
-            {"do": "see", "on": "chat.footer", "text": "plan"}
+            {"do": "see", "on": "chat.footer", "text": "Plan"}
           ]
         },
         {
@@ -193,7 +193,7 @@
             {"do": "press", "key": "Enter"},
             {"do": "see", "on": "chat.answer", "text": "a contrast of 3.1:1"},
             {"do": "see", "on": "chat.footer", "text": "Fixture code, seeding speed"},
-            {"do": "see", "on": "chat.footer", "text": "plan"}
+            {"do": "see", "on": "chat.footer", "text": "Plan"}
           ]
         },
         {

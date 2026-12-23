@@ -159,7 +159,7 @@ export class TimelineNoticeView {
         } else if (data?.kind === 'compaction') this.drawCompaction(data.info);
         else if (data) {
             const wake = data.kind === 'called'
-                ? subagentWake(data.run, t, 'notice', context.toolRows?.resolvePresentation(OPENCODE_TOOLS.subagent)?.title)
+                ? subagentWake(data.run, t, 'notice', context.agents, context.toolRows?.resolvePresentation(OPENCODE_TOOLS.subagent)?.title)
                 : readWake(info, t);
             if (!wake) return;
             const answer = data.kind === 'dispatched' || data.kind === 'called';

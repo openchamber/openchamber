@@ -11,7 +11,8 @@ import { normalizePath } from '@/lib/pathNormalization';
 import { readLastAssistantIdentity, resolveSessionIdentity, type SessionIdentityFallback } from '@/lib/sessionIdentity';
 import { isOperatorChildSession } from '@/lib/sessionOperatorChild';
 import { findWorktreeHoldingDirectory } from '@/lib/worktrees/worktreePaths';
-import { useConfigStore } from '@/stores/useConfigStore';
+import { agentLabelById } from '@/lib/agentLabel';
+import { selectConfigAgentsForDirectory, useConfigStore } from '@/stores/useConfigStore';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
@@ -132,6 +133,9 @@ const ReadOnlyChildMetaRow: React.FC<{
   );
 
   const sessionDirectory = normalizePath(session.directory ?? normalizedStoreDir);
+  const agents = useConfigStore((state) => selectConfigAgentsForDirectory(state, sessionDirectory));
+  const agentName = identity.agent ? agentLabelById(agents, identity.agent, t) : undefined;
+  const identityText = [agentName, [identity.modelName, identity.effort].filter(Boolean).join(' / ')].filter(Boolean).join(' · ');
   const isChatContext = React.useMemo(() => {
     void chatsRoot;
     return Boolean(
@@ -177,7 +181,7 @@ const ReadOnlyChildMetaRow: React.FC<{
     openSession(parentSession.id, resolveGlobalSessionDirectory(parentSession));
   }, [openSession, parentSession]);
 
-  const hasIdentity = Boolean(identity.identity);
+  const hasIdentity = Boolean(identityText);
   const hasTrailing = Boolean(branchLabel || parentSession);
   if (!hasIdentity && !hasTrailing) return null;
 
@@ -190,15 +194,15 @@ const ReadOnlyChildMetaRow: React.FC<{
         {hasIdentity ? (
           <span
             dir="auto"
-            title={identity.identity}
+            title={identityText}
             className={
               hasTrailing
                 ? 'oc-ui-start-align block min-w-0 basis-full truncate @md:basis-auto @md:flex-1'
                 : 'oc-ui-start-align block min-w-0 flex-1 truncate'
             }
           >
-            {identity.agent}
-            {identity.agent && identity.modelName ? <span className="opacity-60">{' · '}</span> : null}
+            {agentName}
+            {agentName && identity.modelName ? <span className="opacity-60">{' · '}</span> : null}
             {identity.modelName}
             {identity.modelName && identity.effort ? (
               <>

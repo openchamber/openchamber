@@ -694,7 +694,7 @@
             {"do": "type", "text": "Removed lines in the diff viewer are almost unreadable in dark mode. What contrast do we have now?"},
             {"do": "press", "key": "Enter"},
             {"do": "see", "on": "chat.answer", "text": "a contrast of 3.1:1"},
-            {"do": "see", "on": "chat.footer", "text": "plan"}
+            {"do": "see", "on": "chat.footer", "text": "Plan"}
           ]
         }
       ]

@@ -11,11 +11,12 @@ import { getSyncChildStores } from '@/sync/sync-refs';
 import { useSessionActivityTimingStore } from '@/sync/session-activity-timing';
 import { useGlobalSessionStatusStore } from '@/sync/global-session-status';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { createEmptyDirectoryScopedConfig } from '@/stores/config/directorySnapshots';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests';
 import { applyBackgroundShellEvents, resetBackgroundShells } from '@/sync/background-shells';
 import type { State } from '@/sync/types';
-import type { FormRequest, PermissionRequest, Session } from '@/lib/opencode/model';
+import type { Agent, FormRequest, PermissionRequest, Session } from '@/lib/opencode/model';
 
 let WorkStatusSubagentsSection: typeof import('./WorkStatusSubagentsSection').WorkStatusSubagentsSection;
 const directory = '/subagent-test';
@@ -203,6 +204,25 @@ describe('subagent status rows', () => {
       expect(rowContent().textContent).not.toContain('xhigh');
     } finally {
       await act(async () => useConfigStore.setState(initialConfig, true));
+    }
+  });
+
+  test('names a subagent through the catalog of its own folder, never the active one', async () => {
+    const config = useConfigStore.getState();
+    const agent = (displayName: string): Agent => ({
+      id: 'build', name: 'build', displayName, native: true, mode: 'subagent', hidden: false,
+      request: { settings: {}, headers: {}, body: {} }, permissions: [],
+    });
+    try {
+      await publish({ session: [parent, { ...child, directory: '/elsewhere', agent: 'build' }] });
+      await act(async () => useConfigStore.setState({ activeDirectoryKey: directory, agents: [agent('Chief Mechanic')], directoryScoped: {} }));
+      expect(rowContent().textContent).toContain('build');
+      expect(rowContent().textContent).not.toContain('Chief Mechanic');
+      const snapshot = createEmptyDirectoryScopedConfig([], [agent('Race Engineer')]);
+      await act(async () => useConfigStore.setState({ directoryScoped: { '/elsewhere': snapshot } }));
+      expect(rowContent().textContent).toContain('Race Engineer');
+    } finally {
+      await act(async () => useConfigStore.setState(config, true));
     }
   });
 

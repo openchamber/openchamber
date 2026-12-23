@@ -50,6 +50,7 @@ const context = (): NativeContext => {
         device: getDeviceInfo(),
         directory: '/project',
         sessionId: 'session',
+        agents: [],
         settings: { timeFormatPreference: 'auto' },
     };
 };

@@ -1,4 +1,5 @@
 import type { DeviceInfo } from '@/lib/device';
+import type { Agent } from '@/lib/opencode/model';
 import type { UIStore } from '@/stores/ui/types';
 import type { useI18n } from '@/lib/i18n';
 import type { IslandSink, OverlaySink } from './islandHub';
@@ -19,6 +20,7 @@ export type NativeContext = {
     readonly device: DeviceInfo;
     readonly directory: string | undefined;
     readonly sessionId: string;
+    readonly agents: readonly Pick<Agent, 'name' | 'displayName' | 'native'>[];
     readonly conversationOnlyRewind?: boolean;
     readonly settings?: {
         readonly showToolFileIcons?: boolean;

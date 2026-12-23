@@ -4,7 +4,8 @@ import type { I18nKey, I18nParams } from '@/lib/i18n';
 import { readShellCompletion, shellCompletionFailed, type ShellCompletion } from '@/lib/opencode/background-shell';
 import type { DispatchedSessionResult } from '@/lib/opencode/dispatched-session';
 import { readShownSessionResult } from '@/components/chat/lib/timelineRoles';
-import type { Message } from '@/lib/opencode/model';
+import type { Agent, Message } from '@/lib/opencode/model';
+import { agentLabelById } from '@/lib/agentLabel';
 import { readPromptOrigin } from '@/lib/opencode/prompt-origin';
 import { readSessionNotice } from '@/lib/opencode/session-notices';
 import { readSubagentRun, type SubagentRun } from '@/lib/opencode/subagent-run';
@@ -15,6 +16,7 @@ import { codemodeNoticeSummary } from './sessionNoticePresentation';
 export const NAME_SLOT = '\u0000';
 
 type Translate = (key: I18nKey, params?: I18nParams) => string;
+type AgentCatalog = readonly Pick<Agent, 'name' | 'displayName' | 'native'>[];
 
 interface Wake {
     icon: IconName;
@@ -44,21 +46,21 @@ const renderSubagentTitle = (template: string, run: SubagentRun, description: st
     }).title?.replaceAll(NAME_SLOT, '')
 );
 
-function subagentName(run: SubagentRun, template: string | undefined): string {
+function subagentName(run: SubagentRun, t: Translate, agents: AgentCatalog, template: string | undefined): string {
     const description = run.description?.trim() ?? '';
     const title = template && renderSubagentTitle(template, run, description);
-    if (!title) return description || run.agent || '';
+    if (!title) return description || (run.agent ? agentLabelById(agents, run.agent, t) : '');
     const showsDescription = !description || title === description || title !== renderSubagentTitle(template, run, '');
     return showsDescription ? title : `${title} · ${description}`;
 }
 
-export function subagentWake(run: SubagentRun, t: Translate, surface: 'notice' | 'line', template?: string): Wake {
+export function subagentWake(run: SubagentRun, t: Translate, surface: 'notice' | 'line', agents: AgentCatalog, template?: string): Wake {
     const failed = run.state === 'error';
     const icon = failedIcon(failed, run.state === 'cancelled' ? 'close-circle' : 'ai-agent');
     const title = run.state === 'running' && surface === 'line'
         ? NAME_SLOT
         : t(SUBAGENT_TITLES[run.state === 'running' ? 'completed' : run.state], { title: NAME_SLOT });
-    return { icon, failed, title, name: subagentName(run, template) };
+    return { icon, failed, title, name: subagentName(run, t, agents, template) };
 }
 
 const SESSION_WAKES = {
@@ -82,9 +84,9 @@ const WORKFLOW_TITLES = {
 
 export const WORKFLOW_REPORT_ICONS = { completed: 'flow-chart', failed: 'error-warning', stopped: 'stop', declined: 'close-circle' } as const satisfies Record<string, IconName>;
 
-export const readWake = (message: Message, t: Translate, subagentTitle?: string): Wake | undefined => {
+export const readWake = (message: Message, t: Translate, agents: AgentCatalog = [], subagentTitle?: string): Wake | undefined => {
     const run = readSubagentRun(message);
-    if (run) return subagentWake(run, t, 'line', subagentTitle);
+    if (run) return subagentWake(run, t, 'line', agents, subagentTitle);
     const session = readShownSessionResult(message);
     if (session) {
         const kind = sessionWakeFromReportOrTurn(session);

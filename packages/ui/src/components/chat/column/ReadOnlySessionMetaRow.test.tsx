@@ -5,8 +5,9 @@ import { Window } from 'happy-dom';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { I18nProvider } from '@/lib/i18n';
 import type { RuntimeAPIs } from '@/lib/api/types';
-import type { AssistantMessage, Session } from '@/lib/opencode/model';
+import type { Agent, AssistantMessage, Session } from '@/lib/opencode/model';
 import type { ProviderWithModelList } from '@/stores/config/types';
+import { createEmptyDirectoryScopedConfig } from '@/stores/config/directorySnapshots';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useGitStore } from '@/stores/useGitStore';
@@ -216,6 +217,25 @@ describe('ReadOnlySessionMetaRow', () => {
     expect(parentButton).not.toBeNull();
     await act(async () => parentButton?.click());
     expect(opened).toEqual([{ id: lead.id, directory: '/repo' }]);
+  });
+
+  test('names the agent through the catalog of the child session folder', async () => {
+    const agent: Agent = {
+      id: 'build', name: 'build', displayName: 'Race Engineer', native: true, mode: 'subagent', hidden: false,
+      request: { settings: {}, headers: {}, body: {} }, permissions: [],
+    };
+    const child = makeSession({ id: 'ses_child', parentID: 'ses_lead', directory: '/wt/feature', agent: 'build' });
+    runtime.childStores.ensureChild('/wt/feature', { bootstrap: false }).setState({ session: [child] });
+    const { directoryScoped } = useConfigStore.getState();
+    useConfigStore.setState({ directoryScoped: { '/wt/feature': createEmptyDirectoryScopedConfig([], [agent]) } });
+    try {
+      await renderRow({ sessionId: child.id, directory: '/wt/feature', folderInBanner: false, archivedSpace: false });
+      const row = host.querySelector('[data-readonly-session-meta]');
+      expect(row?.textContent).toContain('Race Engineer');
+      expect(row?.querySelector('span')?.getAttribute('title')).toContain('Race Engineer');
+    } finally {
+      useConfigStore.setState({ directoryScoped });
+    }
   });
 
   test('links to a lead known only from the global index while its folder is unopened', async () => {

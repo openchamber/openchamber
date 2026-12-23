@@ -8,7 +8,7 @@ import { I18nProvider, useI18n } from '@/lib/i18n';
 import { SyncProvider } from '@/sync/sync-context';
 import { useBackgroundShellsStore } from '@/sync/background-shells';
 import type { Agent, ToolPart as ToolPartData, ToolInput, Metadata } from '@/lib/opencode/model';
-import { useConfigStore } from '@/stores/useConfigStore';
+import { selectConfigAgentsForDirectory, useConfigStore } from '@/stores/useConfigStore';
 import { useGuestsStore } from '@/lib/guests/store';
 import { resolveGuestToolPresentation } from '@/lib/guests/tool-presentation';
 import type { InstalledGuest } from '@/lib/guests/types';
@@ -173,12 +173,14 @@ test('native tool rows match React markup and keep tool interactions on their or
     function Capture({ children }: React.PropsWithChildren) {
         const i18n = useI18n();
         const directory = useEffectiveDirectory();
+        const agents = useConfigStore((state) => selectConfigAgentsForDirectory(state, directory));
         const device = useDeviceInfo();
         const runtime = React.useContext(RuntimeAPIContext);
         const toolRows = useNativeToolRowsEnvironment('session-parity', directory);
         const showToolFileIcons = useUIStore((state) => state.showToolFileIcons);
         collected = {
             islands: hub, i18n, directory, device, sessionId: 'session-parity',
+            agents,
             settings: { showToolFileIcons },
             toolRows: {
                 ...toolRows, runtime, mobileActions: null, openChatLink: () => {}, themeVariant: 'dark',

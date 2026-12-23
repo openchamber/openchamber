@@ -89,3 +89,19 @@ describe("transcript row title", () => {
     expect(titleOf("completed")).toEqual(["chat.dispatchedSession.completedUntitled", false])
   })
 })
+
+describe("subagent wake name", () => {
+  const run = (metadata: Metadata, description?: string) => ({
+    id: "msg_run", sessionID: "ses_parent", role: "synthetic" as const, time: { created: 40 }, text: "",
+    description, metadata,
+  })
+
+  test("names the agent through the catalog when the run has no description", () => {
+    const message = run({ source: "subagent", childID: "ses_child", state: "completed", agent: "build" });
+    const agents = [{ name: "build", displayName: "Race Engineer", native: true }]
+    expect(readWake(message, (key) => key, agents)?.name).toBe("Race Engineer")
+    expect(readWake(message, (key) => key, [{ name: "plan", displayName: "Plan", native: true }])?.name).toBe("build")
+    expect(readWake(run({ source: "subagent", childID: "ses_child", state: "completed", agent: "build" }, "Survey the toolbars"), (key) => key, agents)?.name)
+      .toBe("Survey the toolbars")
+  })
+})

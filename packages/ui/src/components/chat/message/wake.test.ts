@@ -11,7 +11,7 @@ const report: SyntheticMessage = {
 };
 
 function label(message: SyntheticMessage, template?: string) {
-    const wake = readWake(message, (key, params) => formatMessage(dict, key, params), template);
+    const wake = readWake(message, (key, params) => formatMessage(dict, key, params), [], template);
     if (!wake) throw new Error('Expected a subagent report');
     return [wake.title.replace(NAME_SLOT, () => wake.name), wake.icon, wake.failed];
 }

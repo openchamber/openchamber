@@ -15,6 +15,7 @@ import { configuredAgentColor } from '@/lib/agentColors';
 import { useI18n } from '@/lib/i18n';
 import { formatModelSelection, parseModelIdentifier, parseModelSelection } from '@/lib/modelIdentifier';
 import { findCatalogModel } from '@/lib/opencode/model';
+import { agentLabel } from '@/lib/agentLabel';
 import { selectProvidersForDirectory, useConfigStore } from '@/stores/useConfigStore';
 import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
 import {
@@ -434,7 +435,7 @@ export const AgentsPage: React.FC = () => {
 
   return (
     <SettingsPageLayout
-      title={isNewAgent ? t('settings.agents.page.title.new') : selectedAgentName}
+      title={isNewAgent ? t('settings.agents.page.title.new') : selectedAgent ? agentLabel(selectedAgent, t) : selectedAgentName}
       description={isNewAgent ? t('settings.agents.page.subtitle.new') : t('settings.agents.page.subtitle.edit')}
       onBlurCapture={autosave.onBlurCapture}
     >

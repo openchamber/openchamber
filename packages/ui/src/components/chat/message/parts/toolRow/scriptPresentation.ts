@@ -1,5 +1,5 @@
 import type { useI18n } from '@/lib/i18n';
-import type { ToolPart } from '@/lib/opencode/model';
+import type { Agent, ToolPart } from '@/lib/opencode/model';
 import { isExecuteTool, isOpenChamberTool, openChamberCallSummary } from '@/lib/opencode/tools';
 import { dispatchInput, scriptCalls, type ScriptCall } from '@/lib/opencode/script-calls';
 import { optionalText } from '@/lib/opencode/toolInputSchemas';
@@ -10,12 +10,13 @@ import { opencodeToolVerb } from '../opencodeToolResult';
 import { getToolDescription, toolDisplayName } from './toolDescriptions';
 
 type Translate = ReturnType<typeof useI18n>['t'];
+type AgentCatalog = readonly Pick<Agent, 'name' | 'displayName' | 'native'>[];
 
 export function callFailed(call: ScriptCall) {
     return call.status === 'error' || call.outcome === false;
 }
 
-export function callLabel(call: ScriptCall, part: ToolPart, directory: string, t: Translate) {
+export function callLabel(call: ScriptCall, part: ToolPart, directory: string, t: Translate, agents: AgentCatalog) {
     const { tool, input, metadata } = call;
     const info = openChamberCallSummary(tool, input);
     const verb = opencodeToolVerb(tool);
@@ -26,14 +27,14 @@ export function callLabel(call: ScriptCall, part: ToolPart, directory: string, t
     const key = action && call.outcome === true && call.status === 'completed' ? openChamberVerbKey({ action }, input) : undefined;
     const state = { ...part.state, input, metadata };
     const detail = target ?? (info && sent ? undefined : info?.detail)
-        ?? (!info && !isExecuteTool(tool) ? getToolDescription({ ...part, tool, state }, state, directory, t) : '');
+        ?? (!info && !isExecuteTool(tool) ? getToolDescription({ ...part, tool, state }, state, directory, t, agents) : '');
     const operation = key ? t(key) : verb ? (call.status === 'completed' ? t(verb.key) : verb.tool) : action;
     const fallback = input.query ?? input.url ?? input.pattern ?? input.label ?? input.name;
     const value = detail || optionalText.parse(fallback)?.slice(0, 140);
     return { title: toolDisplayName(tool, t), detail: [operation, value].filter(Boolean).join(' · ') };
 }
 
-export function scriptPresentation(part: ToolPart, directory: string, t: Translate) {
+export function scriptPresentation(part: ToolPart, directory: string, t: Translate, agents: AgentCatalog) {
     if (!isExecuteTool(part.tool)) return;
     const state = part.state;
     const metadata = state.status === 'pending' ? undefined : state.metadata;
@@ -43,7 +44,7 @@ export function scriptPresentation(part: ToolPart, directory: string, t: Transla
         const report = toolContentShellEnvelope(part) ?? parseOpenChamberEnvelope(state.output);
         if (report && report.action === openChamberCallSummary(single.tool, single.input)?.action) single.outcome = report.ok;
     }
-    const label = single && callLabel(single, part, directory, t);
+    const label = single && callLabel(single, part, directory, t, agents);
     let failed = 0;
     let stopped = 0;
     let running = 0;

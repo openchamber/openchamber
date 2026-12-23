@@ -1270,6 +1270,15 @@ start or reconnect and also for a folder outside every project (a chat): only
 with no session open does startup load an unknown folder under the active
 project. Borrowing the active project's catalog for an open chat offered that
 project's agents, which the session cannot run (#5522).
+An agent id shown anywhere is named the same way: `agentLabelById` reads the
+catalog of the directory that agent runs in (the transcript, side chat, child or
+dispatch target) and keeps an id that catalog does not hold exactly as written.
+Until a catalog arrives a built-in keeps its translation; English only
+capitalizes the id, so there the id itself shows. `subagent` stands for a run
+that names no agent and is not an id. Two agents can share a display name, so
+the delete confirmation in Settings also names the id.
+OpenCode drops a switched-off agent from its catalog, so `knownAgentsByDirectory`
+remembers names seen since start for the Settings list only.
 A chat draft has no folder until its first character, so it reads the managed
 Chats root, on start or reconnect too, where its commands and skills already
 come from, and starts on the Chats defaults. The app's directory stays on the project, so opening a session in
