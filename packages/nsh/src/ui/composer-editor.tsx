@@ -76,6 +76,7 @@ export interface ComposerEditorProps {
   autoCapitalize?: "none" | "sentences";
   fillContainer?: boolean;
   maxLines?: number;
+  initialLineHeight?: number;
   class?: string;
   contentClassName?: string;
   ref?: (handle: ComposerEditorHandle) => void;
@@ -147,10 +148,10 @@ export function ComposerEditor(props: ComposerEditorProps) {
   let pasting = false;
   let caret: { top: number; bottom: number; left: number } | null = null;
   const focused = signal(false);
-  const contentHeight = signal(DEFAULT_LINE_HEIGHT);
-  const lineHeight = signal(DEFAULT_LINE_HEIGHT);
+  const contentHeight = signal(props.initialLineHeight ?? DEFAULT_LINE_HEIGHT);
+  const lineHeight = signal(props.initialLineHeight ?? DEFAULT_LINE_HEIGHT);
   const decorations = signal<InputDecoration[]>([]);
-  let bindings: (() => void)[] = [];
+  const bindings: (() => void)[] = [];
 
   const decorate = (text: string) => {
     if (!DECORATED.test(text)) {

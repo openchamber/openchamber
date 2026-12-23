@@ -8,6 +8,7 @@ import { cx } from "./class-names";
 import { ComposerEditor } from "./composer-editor";
 import type { ComposerEditorHandle, ComposerKeyEvent } from "./composer-editor";
 
+const BASE_LINE_HEIGHT = 24;
 const EMPTY_NAMES: ReadonlySet<string> = new Set();
 
 export type CommentImageInsertion = { from: number; to: number; insertion: string };
@@ -138,7 +139,7 @@ export function CommentTextEditor(props: CommentTextEditorProps) {
   };
 
   return (
-    <View testID={props.testID} ref={props.ref} class={cx("relative min-w-0 flex-1", props.className)}>
+    <View testID={props.testID} ref={props.ref} class={cx("relative min-w-0 flex-1 text-base leading-6", props.className)}>
       {fieldPicker?.picker}
       <ComposerEditor
         ref={(handle: ComposerEditorHandle) => {
@@ -159,6 +160,7 @@ export function CommentTextEditor(props: CommentTextEditorProps) {
         placeholder={props.placeholder}
         spellCheck
         maxLines={props.maxLines ?? 5}
+        initialLineHeight={props.className ? undefined : BASE_LINE_HEIGHT}
         aria-label={props["aria-label"] ?? props.placeholder}
       />
     </View>

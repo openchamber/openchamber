@@ -35,7 +35,7 @@ const EMOJI_ONLY = [emojiInlinePicker];
 const FIELD_CLASS =
   "group relative rounded-[12px] bg-field-bg text-surface-elevated-foreground shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)] hover:bg-field-bg-hover focus-within:hover:bg-field-bg min-h-20 ps-3 pe-2.5 py-2.5";
 
-const EDITOR_CLASS = "text-[14px]";
+const EDITOR_CLASS = "text-[14px] leading-[21px]";
 
 export function ReferenceMarkdownEditor(props: ReferenceMarkdownEditorProps) {
   const editor = signal<ComposerEditorHandle | null>(null);
