@@ -169,7 +169,7 @@ export function ProviderAccounts(props: ProviderAccountsProps) {
     const labels = props.connections.flatMap((connection) => (connection.type === "credential" ? [connection.label] : []));
     return new Set(labels.filter((label, index) => labels.indexOf(label) !== index));
   };
-  const rowClass = (index: number, extra = "") => cx("min-w-0 flex-row items-center gap-3 py-2.5", index > 0 && "border-t border-surface-subtle", extra);
+  const rowClass = (last: boolean, extra = "") => cx("min-w-0 flex-row items-center gap-3 py-2.5", !last && "border-b border-surface-subtle", extra);
 
   return (
     <View testID={props.testID}>
@@ -179,7 +179,7 @@ export function ProviderAccounts(props: ProviderAccountsProps) {
           const connection = item;
           const rowID = sub(props.testID, `env-${first.name}`);
           return (
-            <View testID={rowID} class={rowClass(index())}>
+            <View testID={rowID} class={rowClass(index() === props.connections.length - 1)}>
               <AccountTile icon="terminal-box" />
               <View class="min-w-0 flex-1">
                 <Text class="truncate font-mono text-[13.5px] leading-[20px] text-foreground">{first.name}</Text>
@@ -234,7 +234,7 @@ export function ProviderAccounts(props: ProviderAccountsProps) {
           <ContextMenu
             disabled={busy() || renaming()}
             triggerTestID={rowID}
-            triggerClass={rowClass(index(), unused() ? "opacity-60" : "")}
+            triggerClass={rowClass(index() === props.connections.length - 1, unused() ? "opacity-60" : "")}
             trigger={
               <>
                 <AccountTile icon={methodIcon()} />
