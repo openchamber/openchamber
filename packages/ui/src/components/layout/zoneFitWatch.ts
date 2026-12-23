@@ -92,7 +92,7 @@ export const watchZoneFit = ({ directoryKey, folded, readRowWidth }: ZoneFitWatc
       setFoldReason(opening);
       if (state.isSidebarOpen) setSidebar(false);
     }
-    if (plan.displace) state.closeContextZone(directoryKey, plan.displace);
+    if (plan.displace) state.closeContextZone(directoryKey, plan.displace, { onlyHere: true });
   };
 
   const giveBack = (closed: Side) => {

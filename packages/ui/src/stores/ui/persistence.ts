@@ -15,6 +15,7 @@ import {
   DEFAULT_CONTEXT_EDITOR_TREE_WIDTH,
 } from './preferences';
 import { withoutForeignComparisons, sanitizeContextPanelByDirectory } from './contextPanelState';
+import { sharedContextPanelsSchema } from './sharedPanels';
 import type { LegacyZoneSizes, UIStore } from './types';
 import { resetLocalChangesView } from './changesViewMode';
 import { parseAttachmentSaveMode } from '@/lib/settings/attachmentSaveMode';
@@ -310,6 +311,7 @@ const uiStorePersistOptions = {
     }
 
     state.contextSurfaceZones = zonePlacementSchema.parse(state.contextSurfaceZones);
+    state.sharedContextPanels = sharedContextPanelsSchema.parse(state.sharedContextPanels ?? null);
 
     return state;
   },
@@ -325,6 +327,7 @@ const uiStorePersistOptions = {
     mobileWorkspaceHiddenTabs: state.mobileWorkspaceHiddenTabs,
     mobileWorkStatusHiddenSections: state.mobileWorkStatusHiddenSections,
     contextSurfaceZones: state.contextSurfaceZones,
+    sharedContextPanels: state.sharedContextPanels,
     contextEditorTreeVisible: state.contextEditorTreeVisible,
     fileTreeSide: state.fileTreeSide,
     contextEditorVisible: state.contextEditorVisible,

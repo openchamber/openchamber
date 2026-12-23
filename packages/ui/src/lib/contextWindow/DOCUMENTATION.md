@@ -27,7 +27,9 @@ with the owner's runtime; the web opens a same-origin popup with
   from the panel's state what to do (`toggleContextPanel`) joins that list;
   an entry point that writes or reads panel state any other way talks to the
   main window's hidden copy. A forwarded call returns null, because a tab id
-  it would return belongs to the other window.
+  it would return belongs to the other window. `showSharedContextPanels`
+  is not routed: the rail of the window that holds the panel calls it, and a
+  detached main window has no such rail.
 - The owner queues forwarded actions until its panel window says
   `panel-hello`, and again after `panel-gone` while a panel window reloads,
   so a click during startup or a reload is not lost. A panel window that

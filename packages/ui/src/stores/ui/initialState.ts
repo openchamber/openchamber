@@ -26,6 +26,8 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'mobileWorkspaceHiddenTabs'
   | 'mobileWorkStatusHiddenSections'
   | 'contextSurfaceZones'
+  | 'sharedContextPanels'
+  | 'sharedPanelsFollowedChat'
   | 'contextEditorTreeVisible'
   | 'fileTreeSide'
   | 'contextEditorVisible'
@@ -282,6 +284,8 @@ export const createInitialUIState = (): Pick<UIStore,
   mobileWorkspaceHiddenTabs: [],
   mobileWorkStatusHiddenSections: ['subagents'],
   contextSurfaceZones: {},
+  sharedContextPanels: null,
+  sharedPanelsFollowedChat: false,
   contextEditorTreeVisible: true,
   fileTreeSide: 'right',
   contextEditorVisible: true,
