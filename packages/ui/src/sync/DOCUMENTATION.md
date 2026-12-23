@@ -1685,6 +1685,16 @@ Reconciliation walks the running turns and asks the snapshot whether it covers e
 
 **Only the stamp expires a persisted start.** A snapshot that covers a session without reporting it busy is not proof the turn ended: bootstrap fetches status and sessions in parallel and directory scopes resolve at different times, so a snapshot legitimately arrives before it can see a running session. Treating one of those as a settle deleted the start moments before the real busy snapshot arrived, which reset every counter to zero on reload. Settles therefore act only on sessions that already have a live start in this page session.
 
+### Why each machine has its own wait revision
+
+Each server numbers its own changes. A snapshot can clear waits only on the
+server that sent it. The client reads each machine on discovery and control
+stream reconnect, keeps its last list through a failed read and drops it on
+removal. Stop and any recovery read go to the machine that listed the wait,
+even when the wait has no directory. The session catalog can establish local
+ownership after the first read. A conflicting machine's waits disappear then,
+and a corrected snapshot can remove them even at the same wait revision.
+
 ### Why a turn with no known start shows no duration and not the time since this client looked
 
 Counting from the moment a client first saw a session busy made every late joiner wrong: a phone opening a 20-minute turn read "12s", and the same happened on one device after a reload past the persisted bounds (#5259). The host now records each turn's start, so the client waits for it instead of guessing; a turn that neither the host nor this device can date shows no duration rather than a wrong one. Host starts travel as "elapsed on the host's clock" for the same reason: a phone's clock can be minutes off.

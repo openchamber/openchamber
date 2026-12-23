@@ -19,6 +19,7 @@ import { BODY_PATH_FIELDS } from './path-fields.js';
 import { createProjectIdFromKey, nodeKeyOf, refuseNodeDirectory } from './paths.js';
 import { sendToNode } from './transport.js';
 import { projectDelegatedParent } from './projection.js';
+import { createNodeSessions } from './sessions.js';
 
 const NODE = 'a1b2c3d4e5f6';
 const OTHER = '0f0f0f0f0f0f';
@@ -59,6 +60,7 @@ const holders = new Map();
 const conflicts = new Set();
 const onHub = new Set();
 const confirmed = new Map();
+const sessionIndex = createNodeSessions({ host: {}, readHubProjects: async () => [] }).index;
 
 const bounded = [];
 const requester = {
@@ -88,6 +90,7 @@ beforeAll(async () => {
       requester,
     },
     sessions: {
+      index: sessionIndex,
       holderOf: (id) => holders.get(id) ?? null,
       confirmHolder: async (id) => (onHub.has(id) ? null : confirmed.get(id) ?? holders.get(id) ?? null),
       findHolder: async (id) => {
@@ -121,12 +124,16 @@ const send = async (path, { method = 'GET', headers = {}, body } = {}) => {
 const key = (machinePath, nodeId = NODE) => nodeKeyOf(nodeId, machinePath);
 
 describe('routing', () => {
-  it('bounds the open pages snapshot of a machine and no other read', async () => {
+  it('bounds open pages and wait requests without limiting file reads', async () => {
     bounded.length = 0;
     const directory = encodeURIComponent(key('/Users/me/project'));
     await send(`/api/openchamber/render/later?directory=${directory}&sessionId=ses_1`);
+    await send(`/api/extension-waits?directory=${directory}`);
+    await send(`/api/extension-waits/sessions/ses_remote?directory=${directory}`, { method: 'DELETE' });
     await send(`/api/file/list?directory=${directory}`);
-    expect(bounded).toEqual([expect.stringMatching(/^\/api\/openchamber\/render\/later\?/)]);
+    expect(bounded.map((path) => path.split('?')[0])).toEqual([
+      '/api/openchamber/render/later', '/api/extension-waits', '/api/extension-waits/sessions/ses_remote',
+    ]);
   });
 
   it('leaves a request that names no machine to the host', async () => {
@@ -150,6 +157,23 @@ describe('routing', () => {
     try {
       const answer = await send('/api/sessions/status', { headers: { 'x-opencode-directory': key('/srv/repo') } });
       expect(answer.json()).toEqual({ ...snapshot, machine: NODE });
+    } finally {
+      machine.answer = null;
+    }
+  });
+
+  it('keys wait directories and excludes waits from nested machines', async () => {
+    const wait = { waitId: 'wait_12345678', sessionID: 'ses_remote', directory: '/srv/repo', source: 'timer', extension: 'OpenChamber', title: 'Timer', label: null, args: { minutes: 5 }, startedAt: 1, status: 'waiting' };
+    const waits = [wait, { ...wait, directory: null }, { ...wait, directory: key('/nested', OTHER) }];
+    machine.answer = () => ({ status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ revision: 2, waits }) });
+    try {
+      const answer = await send('/api/extension-waits', { headers: { 'x-opencode-directory': key('/') } });
+      expect(answer.json()).toEqual({ revision: 2, waits: [{ ...wait, directory: key('/srv/repo') }, { ...wait, directory: null }] });
+      sessionIndex.observeHostId(wait.sessionID);
+      const corrected = await send('/api/extension-waits', { headers: { 'x-opencode-directory': key('/') } });
+      expect(corrected.json()).toEqual({ revision: 2, waits: [] });
+      const stop = await send(`/api/extension-waits/sessions/${wait.sessionID}`, { method: 'DELETE', headers: { 'x-opencode-directory': key('/') } });
+      expect(stop.status).toBe(409);
     } finally {
       machine.answer = null;
     }
@@ -632,6 +656,28 @@ describe('git batch answers', () => {
       const lines = answer.text.split('\n').filter(Boolean).map((line) => JSON.parse(line));
       expect(lines.map((line) => line.directory)).toEqual(asked);
       expect(lines[0].status.files[0].path).toBe('a.ts');
+    } finally {
+      machine.answer = null;
+    }
+  });
+
+  it('keeps a discovered nested repository on its machine when the Git panel reads its status', async () => {
+    const root = '/Users/me/project';
+    const nested = `${root}/src/code`;
+    machine.answer = (req) => ({
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(req.url.startsWith('/api/fs/git-dirs')
+        ? { path: root, repositories: [{ path: nested, name: 'code' }], complete: true }
+        : { current: 'feature', files: [] }),
+    });
+    try {
+      const query = new URLSearchParams({ directory: key(root), path: key(root) });
+      const listing = (await send(`/api/fs/git-dirs?${query}`)).json();
+      const status = await send(`/api/git/status?directory=${encodeURIComponent(listing.repositories[0].path)}`);
+      expect(status.json().current).toBe('feature');
+      expect(new URL(machine.seen[0].url, 'http://machine').searchParams.get('directory')).toBe(nested);
+      expect(listing).toEqual({ path: key(root), repositories: [{ path: key(nested), name: 'code' }], complete: true });
     } finally {
       machine.answer = null;
     }

@@ -97,7 +97,7 @@ test('selecting a learned relay host during its background probe checks identity
     expect(isDesktopHostStatusPending(host.id)).toBe(true);
     const active = container.querySelector('button[aria-current="true"]');
     expect(active?.getAttribute('aria-label')).toBe('Switch to Local');
-    expect(active?.querySelector('use')?.getAttribute('href')).toBe('#oc-check');
+    expect([...active?.querySelectorAll('use') ?? []].map((icon) => icon.getAttribute('href'))).toEqual(['#oc-machine', '#oc-check']);
     expect(active?.textContent).toContain('1 ms');
     expect(active?.textContent).not.toContain('Connected');
     expect(active?.getAttribute('aria-description')).toContain('Connected');

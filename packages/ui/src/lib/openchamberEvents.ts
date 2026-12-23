@@ -451,7 +451,7 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
     return;
   }
 
-  if (envelope.type === 'openchamber:extension-waits.updated') {
+  if (envelope.type === 'openchamber:extension-waits.updated' || envelope.type === 'openchamber:node-extension-waits.updated') {
     const parsed = extensionWaitsUpdatedEventSchema.safeParse(envelope);
     if (parsed.success) {
       for (const listener of listeners) listener(parsed.data);
