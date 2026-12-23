@@ -162,16 +162,17 @@ test('a tapped link finds its short path, decoded and with its line', async () =
   expect(drawerOpened).toBe(1);
 });
 
-test('a failed name lookup and a name several files share do not read as missing', async () => {
+test('a name several files share lists them, and a failed name lookup does not read as missing', async () => {
   stat = () => Response.json({ path: 'x', exists: false });
   names = ['/repo/a/index.ts', '/repo/b/index.ts'];
   await render('Open `index.ts` first.');
   await tap(code());
-  expect(toasts()).toEqual(["Couldn't open index.ts"]);
+  expect(toasts()).toEqual(['More than one file matches index.ts']);
+  expect(toastError.mock.calls.at(-1)?.[1]).toEqual({ description: 'a/index.ts, b/index.ts' });
 
   names = 'network-error';
   await tap(code());
-  expect(toasts()).toEqual(["Couldn't open index.ts", "Couldn't open index.ts"]);
+  expect(toasts()).toEqual(['More than one file matches index.ts', "Couldn't open index.ts"]);
   expect(drawerOpened).toBe(0);
 });
 

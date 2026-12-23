@@ -159,6 +159,15 @@ can walk for a minute.
 
 ### Why workspace search reads ignored paths per repository
 
+`/api/fs/find-by-name` answers file links from one cached `git ls-files` listing
+per folder (`workspace-file-names.ts`). Lookups during render use only that
+listing, so a reply full of paths starts at most one Git process per 30 s. Git
+still lists tracked files deleted from the working copy, and the cache misses
+files created since, so a click sends `live=true`: its matches are checked on
+disk, and when none exists the folder is listed again, unless that listing
+already started after the click. Only a file known to be gone is dropped. One
+that cannot be checked stays, and opening it reports the reason.
+
 Workspace search runs `git ls-files --others --ignored --exclude-standard
 --directory -z` once per repository in each query. Per-directory `check-ignore`
 spawned hundreds of Git processes in a copied checkout; batching its input still

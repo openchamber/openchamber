@@ -3508,6 +3508,7 @@ export const dict = {
   'contextFileOpen.failure.tooLargeSize': "Più grande di {limit} · {size}",
   'contextFileOpen.failure.missing': "{name} non è stato trovato",
   'contextFileOpen.failure.unreadable': "Impossibile aprire {name}",
+  'contextFileOpen.failure.ambiguous': 'Più di un file corrisponde a {name}',
   'quota.window.5h': "5 ore",
   'quota.reset.inDuration': "tra {duration}",
   'quota.reset.lessThanMinute': "meno di un minuto",

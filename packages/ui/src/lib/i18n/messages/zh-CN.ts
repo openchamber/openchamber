@@ -3814,6 +3814,7 @@ export const dict: Record<I18nKey, string> = {
   'contextFileOpen.failure.tooLargeSize': '超过 {limit} · {size}',
   'contextFileOpen.failure.missing': '未找到 {name}',
   'contextFileOpen.failure.unreadable': '无法打开 {name}',
+  'contextFileOpen.failure.ambiguous': '有多个文件与 {name} 匹配',
   'quota.window.5h': '5 小时',
   'quota.reset.inDuration': '{duration}后',
   'quota.reset.lessThanMinute': '不到一分钟',

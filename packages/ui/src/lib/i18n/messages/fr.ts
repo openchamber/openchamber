@@ -3478,6 +3478,7 @@ export const dict: LocaleDictionary = {
   'contextFileOpen.failure.tooLargeSize': 'Plus de {limit} · {size}',
   'contextFileOpen.failure.missing': '{name} est introuvable',
   'contextFileOpen.failure.unreadable': 'Impossible d’ouvrir {name}',
+  'contextFileOpen.failure.ambiguous': 'Plusieurs fichiers correspondent à {name}',
   'quota.window.5h': '5 heures',
   'quota.reset.inDuration': 'dans {duration}',
   "quota.reset.lessThanMinute": "moins d'une minute",

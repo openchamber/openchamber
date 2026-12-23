@@ -3809,6 +3809,7 @@ export const dict: Record<I18nKey, string> = {
   'contextFileOpen.failure.tooLargeSize': '{limit} 超 · {size}',
   'contextFileOpen.failure.missing': '{name} が見つかりません',
   'contextFileOpen.failure.unreadable': '{name} を開けませんでした',
+  'contextFileOpen.failure.ambiguous': '{name} に一致するファイルが複数あります',
   'quota.window.5h': '5時間',
   'quota.reset.inDuration': '{duration}後',
   'quota.reset.lessThanMinute': '1分未満',

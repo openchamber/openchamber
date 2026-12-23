@@ -243,7 +243,7 @@ async function initGitExtension(): Promise<GitAPI | null> {
   }
 }
 
-async function getGitApi(): Promise<GitAPI | null> {
+export async function getGitApi(): Promise<GitAPI | null> {
   if (gitApi && gitExtensionEnabled) {
     return gitApi;
   }

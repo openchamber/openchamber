@@ -3814,6 +3814,7 @@ export const dict: LocaleDictionary = {
   'contextFileOpen.failure.tooLargeSize': 'Groter dan {limit} · {size}',
   'contextFileOpen.failure.missing': '{name} is niet gevonden',
   'contextFileOpen.failure.unreadable': '{name} kan niet worden geopend',
+  'contextFileOpen.failure.ambiguous': 'Meer dan één bestand komt overeen met {name}',
   'quota.window.5h': '5-uurslimiet',
   'quota.reset.inDuration': 'over {duration}',
   'quota.reset.lessThanMinute': 'minder dan een minuut',

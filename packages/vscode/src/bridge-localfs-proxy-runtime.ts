@@ -1,5 +1,10 @@
 import * as fs from 'fs';
+import * as path from 'path';
+import { parseFileNameQuery } from '../../web/server/lib/fs/relative-path-query.js';
+import { createWorkspaceFileNameIndex } from '../../web/server/lib/fs/workspace-file-names.js';
 import { getFsMimeType, normalizeFsPath, resolveFileReadPath, type FsReadPathResolution } from './bridge-fs-helpers-runtime';
+import { spawnGit } from './bridge-git-process-runtime';
+import { getGitApi } from './gitService';
 
 type ApiProxyResponsePayload = {
   status: number;
@@ -8,6 +13,8 @@ type ApiProxyResponsePayload = {
 };
 
 const MAX_LOCAL_FS_READ_BYTES = 50 * 1024 * 1024;
+
+const workspaceFileNames = createWorkspaceFileNameIndex({ spawn: spawnGit, resolveGitBinary: async () => (await getGitApi())?.git.path || 'git' });
 
 export const base64EncodeUtf8 = (text: string) => Buffer.from(text, 'utf8').toString('base64');
 
@@ -64,12 +71,32 @@ const readLocalFileWithinLimit = async (filePath: string): Promise<Buffer | null
   return Buffer.concat(chunks, bytesRead);
 };
 
-export const tryHandleLocalFsProxy = async (method: string, requestPath: string): Promise<ApiProxyResponsePayload | null> => {
+export const tryHandleLocalFsProxy = async (method: string, requestPath: string, requestDirectory: string | null): Promise<ApiProxyResponsePayload | null> => {
   let parsed: URL;
   try {
     parsed = new URL(requestPath, 'https://openchamber.local');
   } catch {
     return buildProxyJsonError(400, 'Invalid request path');
+  }
+
+  const readMethod = method === 'GET' || method === 'HEAD';
+
+  if (parsed.pathname === '/api/fs/find-by-name') {
+    if (!readMethod) return buildProxyJsonError(405, 'Method not allowed');
+    const name = parseFileNameQuery(parsed.searchParams.get('name') ?? '');
+    if (!name) return buildProxyJsonError(400, 'A plain file name or a relative path suffix is required');
+    const directory = requestDirectory?.trim() ?? '';
+    if (!path.isAbsolute(directory)) return buildProxyJsonError(400, 'Active workspace is required');
+    const access = await resolveFileReadPath(directory, directory);
+    if (!access.ok) return buildProxyJsonError(access.status, access.error);
+    const find = parsed.searchParams.get('live') === 'true' ? workspaceFileNames.findLive : workspaceFileNames.find;
+    const paths = await find(path.resolve(directory), name);
+    if (!paths) return buildProxyJsonError(500, 'Could not list the workspace files');
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+      bodyBase64: base64EncodeUtf8(JSON.stringify({ paths })),
+    };
   }
 
   const fsProxyPath = normalizeFsProxyPath(parsed.pathname);
@@ -83,7 +110,7 @@ export const tryHandleLocalFsProxy = async (method: string, requestPath: string)
     return null;
   }
 
-  if (method !== 'GET' && method !== 'HEAD') {
+  if (!readMethod) {
     return buildProxyJsonError(405, 'Method not allowed');
   }
 

@@ -20,7 +20,7 @@ import { INLINE_REFERENCE_CHIP_CLASS, INTERACTIVE_REFERENCE_CHIP_CLASS, REFERENC
 import { useConfirmedInlineFile, useOpenTappedMarkdownFile } from '@/hooks/useMarkdownFileLink';
 import { useOpenChatLink } from '../useOpenChatLink';
 import { useMarkdownPresentation } from './MarkdownPresentationContext';
-import { activateMarkdownFile, resolveMarkdownFile, useOpenMarkdownFile, useRevealMarkdownPath } from './markdownFileReferences';
+import { activateMarkdownFile, resolveMarkdownFile, useRevealMarkdownPath } from './markdownFileReferences';
 import { wholeBareLinkUrl } from './remarkBareLinks';
 import { MarkdownMediaLinkContext, useMarkdownMedia } from './markdown-media-context';
 import { openMarkdownDocumentLink } from '@/components/views/files/previews/useMarkdownLocalAssets';
@@ -36,11 +36,10 @@ import {
 export function MarkdownInlineCode({ children, node: _node, ...props }: React.ComponentProps<'code'> & ExtraProps) {
   const raw = _node?.children.map((child) => child.type === 'text' ? child.value : '').join('') ?? '';
   const path = useConfirmedInlineFile(raw);
-  const open = useOpenMarkdownFile();
   const openTapped = useOpenTappedMarkdownFile();
   const { directory, fileNavigation, fileReferences } = useMarkdownPresentation();
   const activate = (event: React.MouseEvent | React.KeyboardEvent) => {
-    if (path) activateMarkdownFile(event, (external) => { void open(raw, path, external); });
+    if (path) activateMarkdownFile(event, (external) => { void openTapped(raw, undefined, 'path', external, path); });
   };
   const checksOnTap = fileNavigation && !fileReferences && resolveMarkdownFile(raw, directory) !== null;
   const tap = (event: React.MouseEvent) => activateTappedInlineCode(event, () => { void openTapped(raw); });
@@ -121,7 +120,6 @@ function ScreenMarkdownHref({ href, children: originalChildren, node, ...props }
   const { t } = useI18n();
   const openChatLink = useOpenChatLink(directory);
   const guestAttachTarget = useComposerTarget();
-  const openFile = useOpenMarkdownFile();
   const openTapped = useOpenTappedMarkdownFile();
   const media = useMarkdownMedia();
   const openLinksInBrowserPanel = useUIStore((state) => state.openLinksInBrowserPanel);
@@ -139,7 +137,7 @@ function ScreenMarkdownHref({ href, children: originalChildren, node, ...props }
   const handleClick = (event: React.MouseEvent<HTMLAnchorElement>) => {
     const assets = media?.documentAssets;
     if (assets && openMarkdownDocumentLink(event, assets)) return;
-    activateMarkdownHref(event, href, text, path, presentation, { openFile, openTapped, openChatLink, revealPath, t, guestAttachTarget }, Boolean(assets));
+    activateMarkdownHref(event, href, text, path, presentation, { openTapped, openChatLink, revealPath, t, guestAttachTarget }, Boolean(assets));
   };
   if (attachment) {
     ensureFileTypeSymbol(attachment.iconId);
