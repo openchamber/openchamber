@@ -1226,7 +1226,11 @@
     },
     "loop/README.md": {
       "executable": false,
-      "sha256": "1927f3c721f219da5958d94aeb97a37fe6263905c2bbbe8ca6262f83996e3992"
+      "sha256": "03dcf58950c2df3e86b5465731e59ab01b55f29193ef38c0b1d50b2103927831"
+    },
+    "loop/admission.py": {
+      "executable": false,
+      "sha256": "4a47c5afaa5243c108303e3f0e38839116ac290b6e07ba517920f82898d82ae2"
     },
     "loop/basic-fonts.conf": {
       "executable": false,
@@ -1330,7 +1334,7 @@
     },
     "loop/second.py": {
       "executable": false,
-      "sha256": "1d9f5659089b28d6e1e0ddd86b3322f2bc18e645794186d0ac8c15e7cb5fa096"
+      "sha256": "68a1cd46d023a0e3523eca83cdb56d70b6b1f317b10914989a2dd0b066bc1d4f"
     },
     "loop/sweep.py": {
       "executable": false,
@@ -1390,7 +1394,7 @@
     },
     "loop/tests/test_memory.py": {
       "executable": false,
-      "sha256": "e80be592122004d493566192ae361fdd04d901496b04aabeb8e05a4925c25eba"
+      "sha256": "97fabff646b8071c22ad1d552544c6e2d236028caaf7965e593a5bfefa596907"
     },
     "loop/tests/test_motion.mjs": {
       "executable": false,
@@ -1402,7 +1406,7 @@
     },
     "loop/tests/test_ownkit.py": {
       "executable": false,
-      "sha256": "34eb37c470f2af10d859d248c04b04feb002cd9968c73cb247cdba5d81534682"
+      "sha256": "297a97d4860e53ae8a8e1269d430606cefe30828f308cdac06e435d4849a0229"
     },
     "loop/tests/test_pool.py": {
       "executable": false,
@@ -1422,7 +1426,7 @@
     },
     "loop/tests/test_second.py": {
       "executable": false,
-      "sha256": "21cc347fb6765647cea099c421edd2c097d993bf55477ce3d32c7150c509c2dc"
+      "sha256": "0548236a4a8e1b9f5be18fa06b28a054311865431f8fe5082de711dab1367bf3"
     },
     "loop/tests/test_sweep.py": {
       "executable": false,
@@ -1442,7 +1446,7 @@
     },
     "loop/worker.py": {
       "executable": false,
-      "sha256": "dbcb48214d82616ecb25595f1b92d519b21de705643329a8c3ebfd741ebb6cf8"
+      "sha256": "221df8105beefc27011434b2a4452b7a6761d33de96035ceaea8c2191f749fa2"
     },
     "native/DOCUMENTATION.md": {
       "executable": false,

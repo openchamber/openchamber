@@ -24,6 +24,7 @@ import subprocess
 import sys
 import tarfile
 import time
+import admission
 import literals
 
 KIT = Path(__file__).resolve().parent
@@ -569,15 +570,6 @@ def room(place):
     wait_for_memory("rust", place)
 
 
-# GiB a command usually takes at most, measured on BB. Of 92 pairs 79 stayed under 1.7 with their server; one check of all of
-# packages/ui always takes 6. A test run starts with 2 and then takes places in the pool.
-NEEDS = dict(pair=2, recapture=2, rust=3, bundle=2, types=3, types_ui=6, gate=4, test=2, pages=1)
-# Kept free for the few that take more for a moment: a pair up to 5, a Rust build or a big test run up to 6. Their peaks are
-# short and rarely meet, so all share this. With the peak kept for each one, half of the memory lay idle and 28 commands waited.
-SPARE = 7
-RESERVED = build.SLOTS / "memory-reserved"
-
-
 def slice_folder():
     user = os.getuid()
     return Path(f"/sys/fs/cgroup/user.slice/user-{user}.slice/user@{user}.service/nshbuilds.slice")
@@ -614,68 +606,36 @@ def unit_memory(name):
     return 0  # It hasn't started yet or is over.
 
 
-def reserve(place, kind):
-    """Keeps what a command usually takes free until this process ends or asks for something else. It holds a lock on the file, so
-    nothing stays behind when it is killed."""
-    units = [f"{place.unit}{part}" for part in {"pair": ("_command", "-pages"), "pages": ("-pages",)}.get(kind, ("_command",))]
-    path = RESERVED / f"{os.getpid()}-{place.name}"
-    part = path.with_name(f".{path.name}")
-    held = part.open("w")
-    # Locked before anybody can see it: everybody in the line looks, and takes an unlocked one for left behind.
-    fcntl.flock(held, fcntl.LOCK_EX)
-    held.write(json.dumps(dict(need=NEEDS[kind], units=units)))
-    held.flush()
-    part.replace(path)
-    place.reserved = held, path
+def unit_seconds(name):
+    """Processor time a unit has used so far."""
+    folder = slice_folder() if slice_for(name) == "nshbuilds.slice" else slice_folder() / slice_for(name)
+    with contextlib.suppress(OSError, ValueError):
+        return int((folder / f"{name}.service" / "cpu.stat").read_text().split()[1]) / 1e6
+    return 0
 
 
-def give_back(place):
-    if reserved := getattr(place, "reserved", None):
-        held, path = reserved
-        path.unlink(missing_ok=True)
-        held.close()
-        place.reserved = None
+def spare():
+    """GiB kept free for the few commands that take more than usual for a moment. Those let in took up to 8 more within a minute
+    on BB, in one of a hundred minutes; most of that was still to come and is counted there."""
+    with contextlib.suppress(OSError, ValueError):
+        return min(7, int((slice_folder() / "memory.max").read_text()) / 2**30 / 5)
+    return min(7, build.free_memory() / 5)
 
 
-def still_to_come():
-    """GiB that the commands already let in will usually take beyond what they hold now."""
-    more = 0
-    for path in RESERVED.glob("[!.]*"):
-        with contextlib.suppress(FileNotFoundError), path.open("r") as lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                kept = json.loads(lock.read())
-                more += max(0, kept["need"] - sum(map(unit_memory, kept["units"])))
-            else:
-                path.unlink(missing_ok=True)
-    return more
+line = admission.Line(build, lambda: memory_left(), lambda: spare(), lambda name: unit_memory(name), lambda name: unit_seconds(name))
 
 
 def wait_for_memory(kind, place):
-    """Lets the big commands in one after another, while there is memory for the next one and the spare. Without this they all
-    start at once, and the kernel then kills a hundred processes of everybody. Test files have a pool of their own.
+    """Without this all big commands start at once, and the kernel then kills a hundred processes of everybody. Test files have a
+    pool of their own. Says why it waits on stderr, because `ports` prints for the client."""
+    units = [f"{place.unit}{part}" for part in {"pair": ("_command", "-pages"), "pages": ("-pages",)}.get(kind, ("_command",))]
+    with contextlib.redirect_stdout(sys.stderr):
+        line.enter(kind, place, units)
 
-    Says why it waits on stderr, because `ports` prints for the client."""
-    # Its last step is over. Commands that kept their part while they wait here could all wait for each other.
-    give_back(place)
-    need, waiting = NEEDS[kind], build.Waiting()
-    # A pair waits for its bundle and then for its apps. It keeps its turn, or it would go through the whole line twice.
-    place.since = getattr(place, "since", None) or time.time()
 
-    def why():
-        return (f"this needs {need} GiB, and {max(0, memory_left() - still_to_come() - SPARE):.1f} are left beside what runs and {SPARE} for its peaks. "
-                "An open page that you no longer need takes 1 GiB until loop close")
-
-    RESERVED.mkdir(parents=True, exist_ok=True)
-    with contextlib.redirect_stdout(sys.stderr), \
-            build.first_in_line("memory", place.since, why), build.locked(build.SLOTS / "memory-queue.lock"):
-        while True:
-            if memory_left() - still_to_come() - SPARE >= need:
-                reserve(place, kind)
-                return
-            waiting.say("for memory", why)
-            time.sleep(2)
+def fits(kind, place=None, promised=()):
+    """Whether such a command would start at once here. `promised` are the kinds of those that were told so and are on their way."""
+    return line.fits(kind, place.name if place else "", promised)
 
 
 # What Cargo leaves in a place, from its `files`.
@@ -768,8 +728,7 @@ def show(place, pages=True, proof=False):
     if not fast:
         fit_description(place)
         wait_for_memory("bundle", place)
-        with build.take_place("bundle", time.time(), lambda: 6, 8):
-            place.quiet("bundle", f"{TOOLS}/live_bundle {NSH}/bundle.tsx {NSH}/.nsh/rust-describe/description.json {output}", NSH)
+        place.quiet("bundle", f"{TOOLS}/live_bundle {NSH}/bundle.tsx {NSH}/.nsh/rust-describe/description.json {output}", NSH)
     seconds = time.monotonic() - start
     publish(site, template.read_text(), generation)
     place.save(shown=place.read()["tree"], fast=fast)
@@ -928,7 +887,7 @@ def runner(place, args, tip, native):
     wait_for_memory("test", place)
     started = time.time()
     # Without OOMPolicy systemd stops the whole run when the kernel kills one test, and the report just ends.
-    code = place.run(shlex.join([*env, "python3", "-B", "tools/nsh-lab/loop/tests/run.py", *args]), limits=("-p", "OOMPolicy=continue"),
+    code = place.run(shlex.join([*env, "python3", "-B", "tools/nsh-lab/loop/tests/run.py", *args]), limits=("-p", "OOMPolicy=continue", *(("-p", "CPUWeight=10") if "--record" in args else ())),
                      # The whole suite needs five hours of one place in the pool, so a run that shares it can take three. Each file
                      # has a limit of its own, and the runner stops when nobody waits for it any more.
                      longest="6h")

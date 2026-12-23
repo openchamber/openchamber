@@ -32,8 +32,6 @@ INCOMING, UNFIT, PROMISES = ROOT / "incoming", ROOT / "unfit", ROOT / "promised"
 COMMIT = re.compile(r"[0-9a-f]{40}")
 # From an offer until the command reserves its memory: it opens a place, sends files and bundles first.
 PROMISE = 45
-# A comparison draws in software and keeps about two cores busy. More of them starve each other's animations.
-CORES_EACH = 2
 # Copies nobody touched since then get no tip there. Their next command runs on the server and starts this time again.
 RECENT = 24 * 3600
 
@@ -176,20 +174,14 @@ def offer(tip, kind):
     """Commands that come at the same moment must not all get the same room, so each offer counts until its command reserves."""
     room = False
     if COMMIT.fullmatch(tip) and (TIPS / tip / "tip.json").exists() and worker.MIRRORED.exists() and not UNFIT.exists():
-        # Its holder waits for memory itself.
-        with build.locked(build.SLOTS / "memory-queue.lock", fcntl.LOCK_EX | fcntl.LOCK_NB) as free:
-            if free:
-                worker.RESERVED.mkdir(parents=True, exist_ok=True)
-                PROMISES.mkdir(exist_ok=True)
-                for path in PROMISES.iterdir():
-                    if time.time() - path.stat().st_mtime > PROMISE:
-                        path.unlink(missing_ok=True)
-                promised = [int(path.name.split("-")[1]) for path in PROMISES.iterdir()]
-                left = worker.memory_left() - worker.still_to_come() - worker.SPARE - sum(promised)
-                running = len(list(worker.RESERVED.glob("[!.]*"))) + len(promised)
-                room = left >= worker.NEEDS[kind] and (running + 1) * CORES_EACH <= os.cpu_count()
-                if room:
-                    (PROMISES / f"{time.time_ns()}-{worker.NEEDS[kind]}").touch()
+        PROMISES.mkdir(exist_ok=True)
+        with build.locked(ROOT / "offer.lock"):
+            for path in PROMISES.iterdir():
+                if time.time() - path.stat().st_mtime > PROMISE:
+                    path.unlink(missing_ok=True)
+            room = worker.fits(kind, promised=[path.name.split("-")[1] for path in PROMISES.iterdir()])
+            if room:
+                (PROMISES / f"{time.time_ns()}-{kind}").touch()
     print(json.dumps({"room": room}))
 
 

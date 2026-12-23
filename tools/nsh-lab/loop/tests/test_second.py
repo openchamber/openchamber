@@ -100,7 +100,8 @@ class Machine(unittest.TestCase):
         with mock.patch.dict(sys.modules, worker=self.worker):
             self.second = SourceFileLoader("second_machine", str(LOOP / "second.py")).load_module()
         self.left = 25
-        for patch in (mock.patch.object(self.worker, "memory_left", lambda: self.left), mock.patch.object(self.second.os, "cpu_count", lambda: 8)):
+        for patch in (mock.patch.object(self.worker, "memory_left", lambda: self.left), mock.patch.object(self.worker, "spare", lambda: 5), mock.patch.object(self.worker.line, "busy", lambda: 0),
+                      mock.patch.object(self.second.os, "cpu_count", lambda: 8)):
             patch.start()
             self.addCleanup(patch.stop)
         (self.worker.TIPS / TIP).mkdir(parents=True)
@@ -121,12 +122,13 @@ class Machine(unittest.TestCase):
         self.assertTrue(self.room())
 
     def test_memory_decides_too(self):
-        self.left = self.worker.SPARE + self.worker.NEEDS["pair"] + 1
+        self.left = 5 + 3
         self.assertEqual([self.room(), self.room()], [True, False])
 
     def test_no_work_for_a_missing_tip_other_fonts_or_a_waiting_command(self):
         self.assertFalse(self.room("b" * 40))
-        with self.second.build.locked(self.second.build.SLOTS / "memory-queue.lock"):
+        waiting = dict(need=30, cores=1, since=1, rank=0)
+        with mock.patch.object(self.worker.line, "tickets", lambda: [("1", waiting)]):
             self.assertFalse(self.room())
         with mock.patch.object(self.second, "looks", return_value="mine"):
             with self.assertRaises(SystemExit):

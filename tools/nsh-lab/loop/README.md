@@ -30,9 +30,13 @@ The worker compiles Rust, NSH engine patches and opencode-kit changes in separat
 
 `loop gate` makes the checks that `land submit` makes before your change enters the queue: `types` and `check:changed --fast` against the tip of your place. Comments in code count as findings. Run it before the last pair, because every fix changes the tree and needs a new one. A tree that passed is not checked again.
 
-### Waiting for memory
+### Waiting for memory and processors
 
-Everything on BB shares 34 GiB. A command that needs much of it starts only when what it usually takes still fits: 6 GiB for `types` after an edit in `packages/ui`, 4 for `gate`, 3 for other `types` and for compiling Rust, 2 for a pair, a bundle, a recapture or the start of a test run, 1 for the pages of `show`. It keeps that much until it ends, and 7 GiB more stay free for short peaks. Commands go in the order they came, each with one turn for all its steps. Meanwhile yours prints every 30 s which number it has and what it waits for, and starts by itself. Test files also have [a pool](tests/README.md). `loop sh` and `loop inspect` don't wait, so prefer the named commands for heavy work.
+Everybody shares the memory and the processors of a machine. A command starts when what it will probably take is free right now: `pair`, `bundle`, `recapture`, `types`, `gate`, `test`, compiling Rust and the pages of `show`. The loop measures every command while it runs, so a kind and your own copy are judged by their last runs ([admission.py](admission.py)). A fifth of the memory limit, at most 7 GiB, stays free for short peaks.
+
+The oldest command goes first and keeps its turn for all its steps. While it does not fit, smaller ones may pass it for a minute; then room is kept for it. A test record goes last, for at most 20 minutes, and gives its processors up to everybody. Meanwhile your command prints every 30 s which number it has and what it waits for, starts by itself, and says at the end how long it waited and for what. Test files also have [a pool](tests/README.md). `loop sh` and `loop inspect` don't wait, so prefer the named commands for heavy work.
+
+`python3 -B kit/admission.py HOURS` under `nsh-loop` on the worker prints how many commands waited, for how long, and how idle the processors were meanwhile.
 
 If the memory runs out all the same, the command prints `KILLED FOR MEMORY` and ends with 3. That is no failure and no `DIFF`, and a pair gives no receipt. Run it again.
 

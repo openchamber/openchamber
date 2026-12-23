@@ -1,0 +1,287 @@
+"""Lets the big commands of everybody in while the machine really has room for them.
+
+Room is what the running commands leave of the memory and the processors right now, less what they will still take. How much
+a command takes is learned from the last ones of its kind and from its own copy. A command that fits passes one that does not
+fit yet, for a while; after that room is kept for the one that waits. Every machine decides for itself.
+
+`python3 -B admission.py [HOURS]` prints how long commands waited here."""
+
+import atexit
+import collections
+import contextlib
+import fcntl
+import json
+import os
+from pathlib import Path
+import sys
+import threading
+import time
+
+# Until a kind has a history: GiB at its peak, processors on average, seconds until the peak. Measured on BB on 23 December.
+USUAL = dict(pair=(1.7, 2, 60), recapture=(2.5, 2, 120), rust=(5, 2, 300), bundle=(1.5, 2, 20), types=(3, 4, 30), types_ui=(6, 2, 60), gate=(4, 3, 40),
+             test=(1.5, 1.5, 60), pages=(0.8, 1, 30), record=(8, 4, 600))
+KNOWN, ENOUGH = 60, 5
+# Seconds in which a smaller command may pass one that does not fit.
+PATIENCE = 60
+# The processors of a command that has just started are not in the measured load yet.
+FRESH = 15
+# Seconds after which a record no longer lets everybody pass. Later records wait for it.
+OVERDUE = 1200
+ORDINARY, RECORD = range(2)
+
+
+def share(values, part):
+    values = sorted(values)
+    return values[min(len(values) - 1, int(len(values) * part))]
+
+
+def ticks():
+    """Busy and all time of the processors since the start of the machine."""
+    spent = [int(part) for part in Path("/proc/stat").read_text().split("\n", 1)[0].split()[1:9]]
+    return sum(spent) - spent[3] - spent[4], sum(spent)
+
+
+class Line:
+    def __init__(self, build, left, spare, held, used):
+        """`left` and `spare` in GiB, `held` the GiB of a unit, `used` its processor seconds."""
+        self.build, self.left, self.spare, self.held, self.used = build, left, spare, held, used
+        self.reserved, self.waiting, self.history = build.SLOTS / "memory-reserved", build.LINE / "room", build.SLOTS / "used"
+        self.live, self.load, self.log = build.SLOTS / "memory-live", build.SLOTS / "load.json", build.SLOTS / "waits.jsonl"
+
+    def locked(self):
+        return self.build.locked(self.build.SLOTS / "room.lock")
+
+    def past(self, kind):
+        with contextlib.suppress(OSError, ValueError):
+            return json.loads((self.history / f"{kind}.json").read_text())
+        return []
+
+    def usual(self, kind, name):
+        """GiB, processors and seconds to the peak that this command will probably take. An earlier run in the same copy counts
+        most, but never for less than half of the others took: the next one may do more."""
+        rows = self.past(kind)
+        if len(rows) < ENOUGH:
+            return USUAL[kind]
+        # One that once took all the memory must still start again. The spare part covers what is above this.
+        most = 1.25 * self.spare()
+        own = [row["peak"] for row in rows if row["place"] == name][-3:]
+        peak = max(*own, share([row["peak"] for row in rows], 0.5)) if own else share([row["peak"] for row in rows], 0.9)
+        # Never more than half of the processors, or a kind that once had the machine for itself waits until it is empty.
+        return min(peak, most), min(share([row["cores"] for row in rows], 0.5), os.cpu_count() / 2), share([row["at"] for row in rows], 0.9)
+
+    def running(self):
+        """What the commands that were let in told about themselves. A file without a lock was left by a killed one."""
+        rows = []
+        for path in self.reserved.glob("[!.]*"):
+            with contextlib.suppress(FileNotFoundError), path.open() as file:
+                try:
+                    fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    rows.append({"using": 0, **json.loads(file.read()), **self.measured(path.name)})
+                else:
+                    path.unlink(missing_ok=True)
+                    (self.live / path.name).unlink(missing_ok=True)
+        return rows
+
+    def measured(self, name):
+        with contextlib.suppress(FileNotFoundError):
+            return json.loads((self.live / name).read_text())
+        return {}
+
+    def still_to_come(self, rows):
+        """GiB. Once a command is past the time in which its kind peaks, its own peak counts and not the usual one."""
+        more = 0
+        for row in rows:
+            settled = time.time() - row.get("since", time.time()) > row.get("settles", 0)
+            more += max(0, (min(row["need"], row.get("peak", row["need"])) if settled else row["need"]) - sum(map(self.held, row["units"])))
+        return more
+
+    def busy(self):
+        """Processors in use over the last seconds, whoever uses them."""
+        try:
+            now, last = [time.time(), *ticks()], {}
+            with contextlib.suppress(OSError, ValueError):
+                last = json.loads(self.load.read_text())
+            old = last.get("at")
+            if old and now[0] - old[0] < 3 and "busy" in last:
+                return last["busy"]
+            if not old or not 0 <= now[0] - old[0] < 15 or now[2] == old[2]:
+                old = now
+                time.sleep(0.5)
+                now = [time.time(), *ticks()]
+            busy = os.cpu_count() * (now[1] - old[1]) / max(1, now[2] - old[2])
+            self.build.write(self.load, json.dumps(dict(at=now, busy=busy)))
+            return busy
+        except FileNotFoundError:  # Not Linux: only tests run there.
+            return 0
+
+    def room(self):
+        """GiB, processors and how many commands run. A record gives its processors up to everybody, so they count as free."""
+        rows = self.running()
+        fresh = sum(max(0, row["cores"] - row["using"]) for row in rows if "cores" in row and time.time() - row["since"] < FRESH)
+        background = sum(row["using"] for row in rows if row.get("kind") == "record")
+        return [self.left() - self.still_to_come(rows) - self.spare(), os.cpu_count() - self.busy() - fresh + background, len(rows)]
+
+    def tickets(self):
+        """In the order of their turns."""
+        found = []
+        for path in self.waiting.glob("[!.]*"):
+            with contextlib.suppress(FileNotFoundError), path.open() as file:
+                try:
+                    fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    found.append((path.name, json.loads(file.read())))
+                else:
+                    path.unlink(missing_ok=True)
+        def order(ticket):
+            name, row = ticket
+            late = row["rank"] == RECORD and time.time() - row["since"] > OVERDUE
+            return ORDINARY if late else row["rank"], row["since"], name
+        return sorted(found, key=order)
+
+    def turn(self, room, ahead, mine):
+        """Whether `mine` starts now. Those ahead that fit are about to start. Everybody finds the same answer."""
+        gib, cores, running = room
+        def fits(row):
+            if not running and gib + self.spare() >= row["need"]:
+                return True  # Alone it needs nothing spare for others. Open pages can hold the rest for hours.
+            # A few always run, whoever keeps the machine busy.
+            return gib >= row["need"] and (cores >= row["cores"] or running < max(2, os.cpu_count() // 8))
+        for row in ahead:
+            starts = fits(row)
+            if starts or time.time() - row["since"] > PATIENCE:
+                gib, cores, running = gib - row["need"], cores - row["cores"], running + starts
+        return fits(mine)
+
+    def row(self, kind, name="", since=None):
+        rank = ORDINARY
+        if kind == "test" and name.startswith("record_"):
+            kind, rank = "record", RECORD
+        need, cores, settles = self.usual(kind, name)
+        return dict(kind=kind, place=name, rank=rank, need=need, cores=cores, settles=settles, since=since or time.time())
+
+    def fits(self, kind, name="", promised=()):
+        """Whether such a command would start at once, after those that were promised a start."""
+        self.build.SLOTS.mkdir(parents=True, exist_ok=True)
+        with self.locked():
+            return self.turn(self.room(), [*(row for _, row in self.tickets()), *(self.row(other) for other in promised if other in USUAL)], self.row(kind, name))
+
+    def enter(self, kind, place, units):
+        """Waits for room and takes it until this process ends or asks for something else."""
+        # Its last step is over. Commands that kept their part while they wait here could all wait for each other.
+        self.leave(place)
+        # A pair waits for its bundle and then for its apps. It keeps its turn, or it would go through the whole line twice.
+        place.since = getattr(place, "since", None) or time.time()
+        mine, waiting, looks = self.row(kind, place.name, place.since), self.build.Waiting(), []
+        name = f"{mine['rank']}-{place.since:017.3f}-{os.getpid()}"
+        self.waiting.mkdir(parents=True, exist_ok=True)
+        ticket, part = self.waiting / name, self.waiting / f".{name}"
+        with part.open("w") as own:
+            # Locked before anybody can see it: an unlocked one counts as left behind.
+            fcntl.flock(own, fcntl.LOCK_EX)
+            own.write(json.dumps(mine))
+            own.flush()
+            part.rename(ticket)
+            try:
+                while True:
+                    with self.locked():
+                        room, tickets = self.room(), self.tickets()
+                        ahead = [row for _, row in tickets[:[other for other, _ in tickets].index(name)]]
+                        if self.turn(room, ahead, mine):
+                            self.reserve(place, mine, units)
+                            ticket.unlink(missing_ok=True)
+                            self.note(mine, waiting.began, len(tickets), looks)
+                            return
+                        looks.append((1 - self.busy() / os.cpu_count(), room[0] < mine["need"]))
+                    waiting.say("for memory and processors", lambda: f"number {len(ahead) + 1} of {len(tickets)}; this needs {mine['need']:.1f} GiB and {mine['cores']:.1f} "
+                                f"processors, and {max(0, room[0]):.1f} and {max(0, room[1]):.1f} are free. An open page that you no longer need takes memory until loop close")
+                    time.sleep(1 + len(ahead) / 20)
+            finally:
+                ticket.unlink(missing_ok=True)
+
+    def note(self, mine, began, waiting, looks):
+        """What stands here proves that the line works, or that it does not."""
+        waited, memory = time.time() - began, sum(short for _, short in looks)
+        idle = sum(idle for idle, _ in looks) / max(1, len(looks))
+        if waited >= 2:
+            print(f"Started after {waited:.0f}s of waiting, {100 * memory / max(1, len(looks)):.0f}% of it for memory and the rest for processors or a turn", flush=True)
+        with contextlib.suppress(FileNotFoundError):
+            if self.log.stat().st_size > 5e6:
+                self.log.replace(self.log.with_name("waits-old.jsonl"))
+        with self.log.open("a") as log:
+            log.write(json.dumps(dict(t=round(time.time(), 1), kind=mine["kind"], place=mine["place"], waited=round(waited, 1), memory=round(memory / max(1, len(looks)), 2), line=waiting, idle=round(idle, 2))) + "\n")
+
+    def reserve(self, place, mine, units):
+        self.reserved.mkdir(parents=True, exist_ok=True)
+        path = self.reserved / f"{os.getpid()}-{place.name}"
+        part = path.with_name(f".{path.name}")
+        # The measurements are in a file of their own, replaced as a whole: this one has to stay the same file for its lock.
+        row = {**mine, "units": units, "since": time.time()}
+        held = part.open("w")
+        fcntl.flock(held, fcntl.LOCK_EX)
+        held.write(json.dumps(row))
+        held.flush()
+        self.live.mkdir(exist_ok=True)
+        (self.live / path.name).unlink(missing_ok=True)
+        part.replace(path)
+        row.update(peak=0, using=0)
+        over = threading.Event()
+        thread = threading.Thread(target=self.watch, args=(self.live / path.name, row, over), daemon=True)
+        place.reserved = held, path, row, over, thread
+        thread.start()
+        atexit.register(self.leave, place)
+
+    def watch(self, path, row, over):
+        """Measures the command while it runs."""
+        def spent():
+            return time.monotonic(), sum(map(self.used, row["units"]))
+        first = last = spent()
+        while not over.wait(1):
+            now = spent()
+            # A unit that ended takes its count along.
+            row["using"] = max(0, now[1] - last[1]) / (now[0] - last[0])
+            row["total"] = row.get("total", 0) + max(0, now[1] - last[1])
+            row["seconds"], last = now[0] - first[0], now
+            memory = sum(map(self.held, row["units"]))
+            if memory > row["peak"] * 1.1:
+                row["at"] = row["seconds"]
+            row["peak"] = max(row["peak"], memory)
+            with contextlib.suppress(OSError):  # A full disk must not end the measuring.
+                self.build.write(path, json.dumps(dict(peak=round(row["peak"], 2), using=round(row["using"], 2))))
+
+    def leave(self, place):
+        if not (reserved := getattr(place, "reserved", None)):
+            return
+        place.reserved = None
+        atexit.unregister(self.leave)
+        held, path, row, over, thread = reserved
+        over.set()
+        thread.join(5)
+        if row["peak"] and row.get("seconds", 0) >= 2:
+            self.history.mkdir(parents=True, exist_ok=True)
+            with self.locked():
+                rows = self.past(row["kind"])[1 - KNOWN:]
+                self.build.write(self.history / f"{row['kind']}.json", json.dumps([*rows, dict(
+                    place=row["place"], peak=round(row["peak"], 2), at=round(row.get("at", 0)), cores=round(row["total"] / row["seconds"], 2))]))
+        path.unlink(missing_ok=True)
+        (self.live / path.name).unlink(missing_ok=True)
+        held.close()
+
+
+def main(hours):
+    slots = Path(__file__).resolve().parents[2] / "nsh-slots"
+    text = "".join(path.read_text() for path in (slots / "waits-old.jsonl", slots / "waits.jsonl") if path.exists())
+    rows = [row for line in text.splitlines() if (row := json.loads(line))["t"] > time.time() - hours * 3600]
+    kinds = collections.defaultdict(list)
+    for row in rows:
+        kinds[row["kind"]].append(row)
+        kinds["all"].append(row)
+    for kind, some in sorted(kinds.items()):
+        waits, held_up = [row["waited"] for row in some], [row for row in some if row["waited"] >= 2]
+        idle = sum(row["idle"] * row["waited"] for row in held_up) / max(1, sum(row["waited"] for row in held_up))
+        print(f"{kind:10} {len(some):5} started, {len(held_up):4} waited, median {share(waits, 0.5):.0f} s, p90 {share(waits, 0.9):.0f} s, longest {max(waits):.0f} s, "
+              f"at most {max(row['line'] for row in some)} in line, processors {100 * idle:.0f}% idle while they waited")
+
+
+if __name__ == "__main__":
+    main(float(sys.argv[1]) if len(sys.argv) > 1 else 1)
