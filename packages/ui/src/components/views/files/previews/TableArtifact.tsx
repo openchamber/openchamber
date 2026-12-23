@@ -836,7 +836,7 @@ export const TableGrid: React.FC<{
                         <ContextMenuContent className="w-56">
                           <ContextMenuSub>
                             <ContextMenuSubTrigger>{t('filesView.artifact.table.filterValues')}</ContextMenuSubTrigger>
-                            <ContextMenuSubContent className="max-h-80 w-56 overflow-y-auto">
+                            <ContextMenuSubContent className="max-h-[min(20rem,var(--available-height))] w-56 overflow-y-auto">
                               <ColumnValueItems
                                 rows={rows}
                                 pinnedRows={pinnedRows}

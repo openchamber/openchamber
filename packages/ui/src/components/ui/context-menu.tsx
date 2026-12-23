@@ -15,6 +15,7 @@ import { PopupOverlayScrollbar } from "./AttachedOverlayScrollbar";
 import { usePopupScrollerRef } from "./popup-scroller-ref";
 import { handleDropdownNavigationKey } from "./dropdown-navigation";
 import { useMenuWindowDismiss } from "./menu-window-dismiss";
+import { MenuPositioner } from "./menu-positioner";
 import { openContextMenuFromKeyboard } from "./contextMenuKeyboard";
 import { useMenuDisabledReason } from "./menu-disabled-reason";
 
@@ -121,7 +122,7 @@ function ContextMenuContent({ className, positionerClassName, children, style, o
 
   return (
     <BaseContextMenu.Portal>
-      <BaseContextMenu.Positioner className={cn("app-region-no-drag z-50", positionerClassName)}>
+      <MenuPositioner className={cn("app-region-no-drag z-50", positionerClassName)}>
         <BaseContextMenu.Popup
           ref={setPopupRef}
           data-slot="dropdown-menu-content"
@@ -137,7 +138,7 @@ function ContextMenuContent({ className, positionerClassName, children, style, o
           <GlassRedrawGuard />
         </BaseContextMenu.Popup>
         <PopupOverlayScrollbar scroller={popup} />
-      </BaseContextMenu.Positioner>
+      </MenuPositioner>
     </BaseContextMenu.Portal>
   );
 }
@@ -167,7 +168,7 @@ function ContextMenuSubContent({ className, children, style, ref, ...props }: Re
   const [popup, setPopupRef] = usePopupScrollerRef(ref);
   return (
     <BaseContextMenu.Portal>
-      <BaseContextMenu.Positioner className="app-region-no-drag z-50">
+      <MenuPositioner className="app-region-no-drag z-50">
         <BaseContextMenu.Popup
           ref={setPopupRef}
           data-slot="dropdown-menu-sub-content"
@@ -182,7 +183,7 @@ function ContextMenuSubContent({ className, children, style, ref, ...props }: Re
           <GlassRedrawGuard />
         </BaseContextMenu.Popup>
         <PopupOverlayScrollbar scroller={popup} />
-      </BaseContextMenu.Positioner>
+      </MenuPositioner>
     </BaseContextMenu.Portal>
   );
 }

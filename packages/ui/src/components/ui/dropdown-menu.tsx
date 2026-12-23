@@ -9,6 +9,7 @@ import { Icon } from "@/components/icon/Icon";
 import { shortcutRegistry } from "@/lib/shortcuts";
 import { handleDropdownNavigationKey } from "./dropdown-navigation";
 import { useMenuWindowDismiss } from "./menu-window-dismiss";
+import { MenuPositioner } from "./menu-positioner";
 import { dropdownMenuItemClass, dropdownMenuPopupClass, dropdownMenuScrollClass, dropdownMenuSeparatorClass, dropdownMenuSubTriggerClass } from "./dropdown-menu.styles";
 import { GlassRedrawGuard } from "./glass-redraw-guard"
 import { PopupOverlayScrollbar } from "./AttachedOverlayScrollbar"
@@ -256,7 +257,7 @@ function DropdownMenuContent({
 
   const content = (
     <BaseMenu.Portal className="contents" container={portalToBody ? undefined : (typeof HTMLElement !== 'undefined' && anchor instanceof HTMLElement ? resolveDialogContainer(anchor) : portalContext?.portalContainer) || undefined}>
-      <BaseMenu.Positioner
+      <MenuPositioner
         anchor={anchor}
         sideOffset={sideOffset}
         align={align}
@@ -285,7 +286,7 @@ function DropdownMenuContent({
           <GlassRedrawGuard />
         </BaseMenu.Popup>
         <PopupOverlayScrollbar scroller={popup} />
-      </BaseMenu.Positioner>
+      </MenuPositioner>
     </BaseMenu.Portal>
   )
   if (!deferred) return content;
@@ -474,7 +475,7 @@ function DropdownMenuSubContent({
 
   return (
     <BaseMenu.Portal className="contents" container={portalContext?.portalContainer || undefined}>
-      <BaseMenu.Positioner className="z-50">
+      <MenuPositioner className="z-50">
         <BaseMenu.Popup
           ref={setPopup}
           data-slot="dropdown-menu-sub-content"
@@ -493,7 +494,7 @@ function DropdownMenuSubContent({
           <GlassRedrawGuard />
         </BaseMenu.Popup>
         <PopupOverlayScrollbar scroller={popup} />
-      </BaseMenu.Positioner>
+      </MenuPositioner>
     </BaseMenu.Portal>
   )
 }

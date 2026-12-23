@@ -216,6 +216,7 @@ The rail can receive a whole batch of failed probes together. Selecting and clea
 - Push visibility on the native app follows `App.appStateChange`. Web visibility signals are unreliable in a WKWebView, where `hasFocus()` can report false while the app is active, which leaked push notifications.
 - iOS grants `navigator.wakeLock` only inside a tap, so the native app uses its own idle-timer plugin. Android drops the wake lock when the app leaves the screen, so it is requested again on visibility.
 - In-flight archive retries stay quiet and never open a trust prompt from a background pass.
+- `useSafeAreaCollisionPadding` turns the `--oc-safe-area-*` tokens plus a margin into the collision padding of a floating popup. It reads them when the popup opens and again after a style or class change on the document root and after a window or visual viewport resize, and measures nothing while `active` is false. Select and `MenuPositioner` share it.
 
 ### Image object URLs
 

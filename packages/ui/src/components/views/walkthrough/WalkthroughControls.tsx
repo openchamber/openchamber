@@ -66,7 +66,7 @@ export const WalkthroughLanguagePicker = ({
       </Tooltip>
       <DropdownMenuContent
         align="end"
-        className="max-h-80 w-48 overflow-y-auto"
+        className="max-h-[min(20rem,var(--available-height))] w-48 overflow-y-auto"
         positionerClassName={size === 'mobile' ? OVER_SHEET_POSITIONER_CLASS : undefined}
       >
         <DropdownMenuLabel className={MENU_GROUP_LABEL_CLASS}>
@@ -205,7 +205,7 @@ export const WalkthroughStepMenu = ({
         </TooltipTrigger>
         <TooltipContent side="bottom" sideOffset={6}>{t('walkthrough.toc.jumpAria')}</TooltipContent>
       </Tooltip>
-      <DropdownMenuContent align="end" className="max-h-96 w-72 max-w-[calc(100vw-2rem)] overflow-y-auto">
+      <DropdownMenuContent align="end" className="max-h-[min(24rem,var(--available-height))] w-72 max-w-[calc(100vw-2rem)] overflow-y-auto">
         <DropdownMenuRadioGroup value={review.activeStopId ?? ''} onValueChange={review.handleSelectStop}>
           {view.chapters.map(({ chapter, stops }, index) => (
             <Fragment key={chapter.id}>
