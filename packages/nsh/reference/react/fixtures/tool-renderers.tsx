@@ -1,7 +1,9 @@
 import * as React from "react";
+import { OpenCode } from "@opencode/client";
 
 import { renderGlobOutput, renderGrepOutput, renderWebSearchOutput } from "@/components/chat/message/toolRenderers";
 import { I18nProvider } from "@/lib/i18n";
+import { SyncProvider } from "@/sync/sync-context";
 
 import { toolRenderersStates } from "../../../src/ui/tool-renderers.states";
 import type { ToolRenderersState } from "../../../src/ui/tool-renderers.states";
@@ -28,6 +30,8 @@ function tag(state: ToolRenderersState, frame: Element) {
   });
 }
 
+const sdk = OpenCode.make({ baseUrl: "http://tool-renderers.test", fetch: () => new Promise<Response>(() => {}) });
+
 function Tagger() {
   React.useLayoutEffect(() => {
     for (const state of toolRenderersStates) {
@@ -41,14 +45,16 @@ function Tagger() {
 export function ToolRenderersFixture() {
   return (
     <I18nProvider>
-      <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 12, padding: 16 }}>
-        {toolRenderersStates.map((state) => (
-          <div key={state.id} dir={state.direction} data-testid={`${state.id}-frame`} style={{ width: state.width }}>
-            {render(state)}
-          </div>
-        ))}
-      </div>
-      <Tagger />
+      <SyncProvider sdk={sdk} directory="">
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 12, padding: 16 }}>
+          {toolRenderersStates.map((state) => (
+            <div key={state.id} dir={state.direction} data-testid={`${state.id}-frame`} style={{ width: state.width }}>
+              {render(state)}
+            </div>
+          ))}
+        </div>
+        <Tagger />
+      </SyncProvider>
     </I18nProvider>
   );
 }
