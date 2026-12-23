@@ -134,6 +134,8 @@ fact must stay out of the repository. Told only to skip what the docs already
 held, agents saved every new project rule to memory, the one-call path: a store
 grew to hundreds of entries, many copying module docs, and the rules never
 reached a teammate's agents. Unfinished work goes to project todos and plans.
+A lead gets a narrower save rule: corrections to how it leads go in its brief
+(`../session-lead/`).
 
 The save rule also says to save before the final reply. The chat shows only the
 last step's text as the answer, so an agent that answered, then saved, then
