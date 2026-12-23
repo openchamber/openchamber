@@ -369,7 +369,7 @@ export function VSCodeLayout(props: VSCodeLayoutProps) {
             </View>
             <View testID={part(props.testID, "work-status")} class="relative h-full shrink-0 overflow-hidden motion-reduce:transition-none"
               style={{ width: props.workStatus?.reserved && !overview ? PANEL_SIZE : 0, transitionProperty: "width", transitionDuration: props.animationMs ?? 0, transitionTimingFunction: "cubic-bezier(0.4, 0, 0.2, 1)" }}>
-              <View class="absolute inset-y-0 end-0" style={{ visibility: overview ? "hidden" : "visible" }}>{props.workStatusPanel}</View>
+              <View class="absolute inset-y-0 end-0 flex-row" style={{ visibility: overview ? "hidden" : "visible" }}>{props.workStatusPanel}</View>
             </View>
           </View>
         </View>

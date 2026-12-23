@@ -1,16 +1,18 @@
-import { effect, keymap, Overlay, signal, Text, untracked, View } from "nsh";
+import { effect, keymap, Overlay, reduceMotion, signal, Text, untracked, View } from "nsh";
 import type { Point, ScrollEvent, ViewRef } from "nsh";
 import { areAllWorkStatusSectionsHidden, getWorkStatusPanelPresentation, isWorkStatusSectionVisible, resolveWorkStatusSectionOrder } from "@/components/chat/work-status/sections";
 import type { WorkStatusSectionId } from "@/components/chat/work-status/sections";
 import type { WorkStatusSectionLayout } from "@/components/chat/work-status/useWorkStatusSectionLayout";
+import { panelSpringDuration } from "@/lib/motion/panelSpring";
+import { springCss } from "@/lib/motion/springs";
 import { selectWorkflowsShown } from "@/lib/workflows/availability";
 import { selectSessionTodosOn, useSessionTodosStore } from "@/stores/useSessionTodosStore";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { Button } from "./button";
-import { Edge, TopLight } from "./edge";
-import { FLOATING_SHADOW, RAISED_SHADOW } from "./elevation";
+import { FLOATING_SHADOW } from "./elevation";
 import { Icon } from "./icon";
+import { panelSpringLayout, panelSpringTiming } from "./motion/panel-spring";
 import { ScrollShadow } from "./scroll-shadow";
 import { Tooltip } from "./tooltip";
 import { WorkStatusSectionList } from "./work-status-section-list";
@@ -18,9 +20,14 @@ import type { WorkStatusSectionListProps } from "./work-status-section-list";
 import { WorkStatusSectionsDialog } from "./work-status-sections-dialog";
 import { pressedWorkStatusPopup, pressedWorkStatusToggle } from "./work-status-toggles";
 import { t } from "../lib/i18n";
+import { WORK_STATUS_COLUMN_WIDTH } from "../ported/components/chat/work-status/useWorkStatusVisibility";
 import { memo } from "../state/bind";
+import { activeThemeBackdrop } from "../state/theme-backdrop";
 
 const NO_EXTENSIONS: WorkStatusSectionLayout["extensionSections"] = { ids: [], byId: new Map() };
+const COLUMN_TIMING = panelSpringTiming(WORK_STATUS_COLUMN_WIDTH);
+const COLUMN_LAYOUT = panelSpringLayout(WORK_STATUS_COLUMN_WIDTH);
+const COLUMN_MS = springCss({ duration: panelSpringDuration(WORK_STATUS_COLUMN_WIDTH), bounce: 0 }).durationMs;
 const sameIds = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((id, index) => id === b[index]);
 
 export type WorkStatusPanelProps = {
@@ -46,7 +53,7 @@ export function WorkStatusPanel(props: WorkStatusPanelProps) {
   const sectionsDialogOpen = signal(false);
   const mounted = signal(props.visible);
   const setScrollTop = useUIStore.getState().setWorkStatusScrollTop;
-  const ms = () => useUIStore((state) => state.layoutAnimations) ? 180 : 0;
+  const ms = () => useUIStore((state) => state.layoutAnimations) ? (overlay() ? 180 : COLUMN_MS) : 0;
   const unavailable = memo((): WorkStatusSectionId[] => [
     ...(useUIStore((state) => state.isMobile) ? ["usage" as const] : []),
     ...(useUIStore(selectWorkflowsShown) ? [] : ["workflows" as const]),
@@ -73,6 +80,9 @@ export function WorkStatusPanel(props: WorkStatusPanelProps) {
     renderedSections: count(),
     allSectionsHidden: layout().allSectionsHidden,
   });
+  const wantsColumn = () => !overlay() && props.reserved === true && !(mounted() && count() === 0 && !layout().allSectionsHidden);
+  const columnWidth = () => props.visible && wantsColumn() ? WORK_STATUS_COLUMN_WIDTH : 0;
+  const moves = () => ms() > 0 && !reduceMotion();
   const part = (name: string) => props.testID ? `${props.testID}-${name}` : undefined;
   const duration = () => ms() ? "duration-[180ms]" : "duration-0";
   const title = () => t("chat.workStatus.sections.open");
@@ -102,11 +112,18 @@ export function WorkStatusPanel(props: WorkStatusPanelProps) {
     return () => clearTimeout(timer);
   });
 
+  let shownWidth = untracked(columnWidth);
+  effect(() => {
+    const width = columnWidth();
+    if (width === shownWidth) return;
+    shownWidth = width;
+    if (untracked(() => !overlay() && moves())) untracked(root)?.animateLayout(COLUMN_LAYOUT);
+  });
+
   effect(() => {
     const publish = props.onColumnChange;
     if (overlay() || !publish) return;
-    const empty = mounted() && count() === 0 && !layout().allSectionsHidden;
-    const reserved = props.reserved === true && !empty;
+    const reserved = wantsColumn();
     const besidePanel = reserved && props.besidePanel === true;
     untracked(() => publish(reserved, besidePanel));
     return () => publish(false, false);
@@ -151,13 +168,10 @@ export function WorkStatusPanel(props: WorkStatusPanelProps) {
     });
   };
 
-  // React caps the card at the host height minus its own bottom margin when docked and minus
-  // its top and bottom insets when floating. The host's percentage does not resolve here, so
-  // the column measures its height and the cap is spent in points, React's arithmetic kept.
   const heightCap = () => {
     const height = props.availableHeight?.();
     if (height === undefined || height === null) return undefined;
-    return Math.max(0, height - (overlay() ? 24 : 8));
+    return Math.max(0, height - 24);
   };
   return (
     <View
@@ -166,17 +180,22 @@ export function WorkStatusPanel(props: WorkStatusPanelProps) {
       role="group"
       accessibilityLabel={t("chat.workStatus.ariaLabel")}
       accessibilityElementsHidden={!present().interactive}
-      style={{ maxHeight: heightCap() }}
-      class={`relative w-[300px] shrink-0 self-start ease-[cubic-bezier(0.4,0,0.2,1)] motion-reduce:transition-none ${duration()} ${
+      style={overlay() ? { maxHeight: heightCap() } : {
+        width: columnWidth(),
+        opacity: present().interactive ? 1 : 0,
+        transitionProperty: moves() ? "opacity" : "none",
+        transitionTimingFunction: COLUMN_TIMING,
+      }}
+      class={`shrink-0 ${
         overlay()
-          ? `absolute end-3 top-3 z-30 max-w-full origin-top-right rtl:origin-top-left overflow-hidden rounded-xl transition-transform ${props.visible ? "" : "-translate-y-1.5 scale-[0.98]"} ${present().interactive ? FLOATING_SHADOW : ""}`
-          : `mb-2 ms-1 me-1.5 rounded-[10px] bg-oc-panel-card transition-opacity ${RAISED_SHADOW} ${present().interactive ? "" : "opacity-0"}`
+          ? `w-[300px] self-start ease-[cubic-bezier(0.4,0,0.2,1)] motion-reduce:transition-none ${duration()} absolute end-3 top-3 z-30 max-w-full origin-top-right rtl:origin-top-left overflow-hidden rounded-xl transition-transform ${props.visible ? "" : "-translate-y-1.5 scale-[0.98]"} ${present().interactive ? FLOATING_SHADOW : ""}`
+          : `relative min-h-0 self-stretch overflow-hidden ${activeThemeBackdrop() ? "bg-oc-status-column/40" : "bg-oc-status-column"}`
       } ${present().interactive ? "" : "pointer-events-none"}`}
     >
       {/* Sized by its content and shrinking under the cap: NSH's flex-1 has a 0 basis, so in an
           auto-height card it gave the card no height and every section was clipped away. */}
-      <View class={`relative min-h-0 shrink ${overlay() ? `rounded-xl bg-oc-glass-panel backdrop-blur-[22px] dark:backdrop-blur-[26px] transition-opacity ${duration()} ${present().interactive ? "" : "opacity-0"}` : "overflow-hidden rounded-[10px]"}`}>
-        <Tooltip side="bottom" sideOffset={6} triggerClass="absolute end-2 top-2 z-10" disabled={!present().interactive} content={<Text>{title()}</Text>}>
+      <View class={`relative min-h-0 shrink ${overlay() ? `rounded-xl bg-oc-glass-panel backdrop-blur-[22px] dark:backdrop-blur-[26px] transition-opacity ${duration()} ${present().interactive ? "" : "opacity-0"}` : "grow border-s border-edge-muted"}`} style={overlay() ? undefined : { width: WORK_STATUS_COLUMN_WIDTH }}>
+        <Tooltip side="bottom" sideOffset={6} triggerClass={`absolute z-10 ${overlay() ? "end-2 top-2" : "end-3 top-3"}`} disabled={!present().interactive} content={<Text>{title()}</Text>}>
           <View
             testID={part("choose")} role="button" accessibilityLabel={title()}
             disabled={!present().interactive} onPress={open}
@@ -188,10 +207,10 @@ export function WorkStatusPanel(props: WorkStatusPanelProps) {
         {mounted() ? (
           <ScrollShadow
             size={24}
-            surfaceClass={overlay() ? undefined : "from-oc-panel-card"}
-            frameClass="min-h-0 shrink"
-            class="min-h-0 shrink"
-            contentClass="p-2"
+            surfaceClass={overlay() ? undefined : "from-oc-status-column"}
+            frameClass={overlay() ? "min-h-0 shrink" : "min-h-0 shrink grow"}
+            class={overlay() ? "min-h-0 shrink" : "min-h-0 shrink grow"}
+            contentClass={overlay() ? "p-2" : "p-3"}
             onScroll={recordScroll}
             ref={(node) => {
               const stored = useUIStore.getState().workStatusScrollTop;
@@ -210,16 +229,6 @@ export function WorkStatusPanel(props: WorkStatusPanelProps) {
           </View>
         ) : null}
       </View>
-      {!overlay() ? (
-        <>
-          {/* React's panel hairline is a 0.5 px inset ring (.oc-panel-edge::after); a 0.5 px border
-              snapped to a full dark pixel, so the edge read darker than React's. */}
-          <View class="pointer-events-none absolute inset-0 rounded-[10px] ring-[0.5px] ring-oc-elevation-ring" />
-          <View class="pointer-events-none absolute inset-0 hidden dark:flex">
-            <TopLight testID={part("top-light")} radius={10} class="top-[0.5px] h-[0.5px] bg-white/6" />
-          </View>
-        </>
-      ) : null}
       {watchesOutside() && root() ? (
         <Overlay anchor={root()} onPressOutside={pressedOutside} class="pointer-events-none size-0" />
       ) : null}

@@ -245,7 +245,7 @@ export function ChatContainer(props: ChatContainerProps) {
         </View>
         {placement?.panelMountable ? placement.renderInHost?.(() => (
           <WorkStatusPanel visible={placement.showPanel ?? false} reserved={placement.reserved} besidePanel={placement.besidePanel}
-            sessionId={id} directory={placement.directory ?? null} repositoryEnabled={!placement.managed} availableHeight={() => areaHeight()} />
+            sessionId={id} directory={placement.directory ?? null} repositoryEnabled={!placement.managed} />
         )) : null}
       </View>
     );

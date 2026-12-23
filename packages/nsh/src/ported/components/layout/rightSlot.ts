@@ -9,10 +9,6 @@ export type WorkStatusHost = {
   mount: (render: WorkStatusContent) => () => void;
 };
 
-/** The height the docked card's host measures, its cap read in points because a percentage
- *  max-height does not resolve against the zone's absolute row. */
-export const workStatusHostHeight = signal<number | null>(null);
-
 type RightSlotState = {
   workStatusHost: WorkStatusHost | null;
   workStatusReserved: boolean;

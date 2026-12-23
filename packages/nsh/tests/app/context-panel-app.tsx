@@ -223,7 +223,7 @@ mount(() => surface === "pop-out" ? (
 ) : (
   <View class="h-[800px] w-[1280px] flex-row bg-background">
     <View class="flex-1" />
-    {surface === "work-status" ? <WorkStatusColumn rightZoneShown={false} /> : null}
+    {surface === "work-status" ? <WorkStatusColumn /> : null}
     <Panel />
   </View>
 ));

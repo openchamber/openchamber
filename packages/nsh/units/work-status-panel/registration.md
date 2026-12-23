@@ -32,6 +32,10 @@ import { WorkStatusPanelFixture } from "./work-status-panel";
       "light": "color-mix(in srgb, var(--surface-muted) 52%, transparent)",
       "dark": "color-mix(in srgb, var(--surface-muted) 50%, transparent)"
     },
+    "oc-status-column": {
+      "light": "color-mix(in srgb, var(--surface-foreground) 1.5%, var(--oc-chat-background))",
+      "dark": "color-mix(in srgb, var(--surface-foreground) 1%, var(--oc-chat-background))"
+    },
 ```
 
 ## packages/nsh/DOCUMENTATION.md
@@ -57,6 +61,6 @@ The surface has the Work status accessible name. The Choose sections icon and th
 
 ## Needs from other units
 
-- `work-status-section-list`: the React props including resolved layout, and a live visible-section count that the host can feed to the panel. The first section's heading needs the same end padding as the React panel's heading selector. Docked descendants need to inherit the dock surface when they compute a color explicitly; this port paints the panel and scroll fades with `oc-panel-card`.
+- `work-status-section-list`: the React props including resolved layout, and a live visible-section count that the host can feed to the panel. The first section's heading needs the same end padding as the React panel's heading selector. Docked descendants need to inherit the dock surface when they compute a color explicitly; this port paints the panel and scroll fades with `oc-status-column`.
 - `work-status-sections-dialog`: controlled `open` and `onOpenChange` plus focus return to the button that opened it.
 - `scroll-shadow`: its `surfaceClass` already places both bands over the dock and uses a mask in the overlay, so a separate `ScrollShadowBands` export is unnecessary.

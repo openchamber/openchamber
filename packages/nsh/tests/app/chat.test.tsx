@@ -326,13 +326,14 @@ describe("the chat screen", () => {
     expect(app.texts().some((text) => text.includes("$0.5"))).toBe(true);
   });
 
-  test("docked in a full-height right-zone host, the work status card takes its content height and draws its sections", async () => {
+  test("docked in a full-height right-zone host, the work status card fills the height and draws its sections", async () => {
     const app = await openChat("work-status-docked", 1454);
     await app.waitFor("id:chat-work-status-sections-primary-session");
     await app.waitUntil(() => (app.layout("id:chat-work-status")?.height ?? 0) > 100, { timeout: 5000 });
     const card = app.layout("id:chat-work-status");
     const row = app.layout("id:chat-work-status-sections-primary-session");
-    expect(card?.width).toBe(300);
+    expect(card?.width).toBe(310);
+    expect(card?.height).toBe(600);
     expect(row?.height ?? 0).toBeGreaterThan(0);
     expect(row?.clipped).toBe(false);
     expect((row?.y ?? 0) + (row?.height ?? 0)).toBeLessThanOrEqual((card?.y ?? 0) + (card?.height ?? 0));

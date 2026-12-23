@@ -7,7 +7,7 @@ import { normalizeContextPanelDirectoryKey, useUIStore } from "@/stores/useUISto
 import { findLatestContextFill } from "@/stores/utils/tokenUtils";
 
 import { contextPanelWindow } from "../../host/context-panel-window";
-import { setWorkStatusColumn, useRightSlotStore, workStatusHostHeight } from "../../ported/components/layout/rightSlot";
+import { setWorkStatusColumn, useRightSlotStore } from "../../ported/components/layout/rightSlot";
 import { memo, select, snapshot, track } from "../../state/bind";
 import type { HeaderContextReading } from "../../ui/header-context-usage";
 import { WorkStatusPanel } from "../../ui/work-status-panel";
@@ -121,7 +121,6 @@ export function createWorkStatusCard(input: WorkStatusCardInput): WorkStatusCard
         directory={input.directory()}
         repositoryEnabled={input.repositoryEnabled()}
         sections={sections()}
-        availableHeight={() => workStatusHostHeight() ?? areaHeight()}
         onColumnChange={setWorkStatusColumn}
       />
     )));

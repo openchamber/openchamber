@@ -20,12 +20,11 @@ describe("WorkStatusPanel", () => {
     });
   }
 
-  test("the docked dark Session card draws its top light inside the ring", async () => {
-    const app = await openUnit("work-status-panel", { colorScheme: "dark" });
-    const root = app.layout("id:work-panel-docked");
-    const topLight = app.layout("id:work-panel-docked-top-light");
-    expect(topLight?.height).toBe(0.5);
-    expect(topLight?.y).toBe((root?.y ?? 0) + 0.5);
+  test("the docked panel is a square 310 px column, and closed it takes no width", async () => {
+    const app = await open();
+    expect(app.layout("id:work-panel-docked")?.width).toBe(310);
+    expect(app.viewStyle("id:work-panel-docked")?.borderRadius ?? 0).toBe(0);
+    expect(app.layout("id:work-panel-closed")?.width ?? 0).toBe(0);
   });
 
   test("an operator can open Choose sections with the keyboard, then Escape closes the dialog", async () => {
@@ -33,7 +32,7 @@ describe("WorkStatusPanel", () => {
     const trigger = "id:work-panel-docked-choose";
     expect(app.accessibility(trigger)?.role).toBe("button");
     expect(app.accessibility(trigger)?.name).toBe("Choose sections");
-    expect(app.enabled("id:work-panel-closed-choose")).toBe(false);
+    expect(app.shows("id:work-panel-closed-choose")).toBe(false);
     for (let index = 0; index < 5; index++) await app.keyboard.press("tab");
     await app.keyboard.press("enter");
     expect(app.texts()).toContain("Panel sections");
@@ -57,7 +56,8 @@ describe("WorkStatusPanel", () => {
     const app = await open();
     await app.press("id:work-panel-no-data");
     expect(app.shows("id:work-panel-docked-empty")).toBe(false);
-    expect(app.enabled("id:work-panel-docked-choose")).toBe(false);
+    await app.waitUntil(() => !app.shows("id:work-panel-docked-choose"));
+    expect(app.layout("id:work-panel-docked")?.width ?? 0).toBe(0);
     expect(probeCount(app, "column:false:false")).toBeGreaterThan(0);
   });
 

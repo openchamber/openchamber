@@ -24,7 +24,7 @@ import { UNASSIGNED_SHORTCUT } from "@/lib/shortcuts/combo";
 import { getEffectiveShortcutCombo } from "@/lib/shortcuts/effectiveCombo";
 import { getEffectiveShortcutPrefix } from "@/lib/shortcuts/schema";
 import type { ShortcutActionId } from "@/lib/shortcuts/schema";
-import { isZoneShown, railDockOf } from "@/lib/workspace/zones";
+import { railDockOf } from "@/lib/workspace/zones";
 import type { ContextZone } from "@/lib/workspace/zones";
 import { useEffectiveDirectory } from "@/hooks/useEffectiveDirectory";
 import { usePaletteShortcuts } from "@/hooks/usePaletteShortcuts";
@@ -417,11 +417,7 @@ export function AppShell(props: AppShellProps) {
     </View>
   );
 
-  const rightZoneShown = select(useUIStore, (state) => {
-    const key = directoryKey();
-    return isZoneShown(key ? state.contextPanelByDirectory[key] : undefined, state.contextSurfaceZones, "right");
-  });
-  const statusColumn = () => <WorkStatusColumn testID={part(props.testID, "status-column")} rightZoneShown={!detached() && rightZoneShown()} />;
+  const statusColumn = () => <WorkStatusColumn testID={part(props.testID, "status-column")} />;
 
   if (webPanel?.parent) {
     return <View class="flex-1 bg-background">{webPanel.ready() ? renderPanelWindow(webPanel.bringBack) : null}</View>;

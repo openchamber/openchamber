@@ -225,6 +225,10 @@
       "light": "color-mix(in srgb, var(--surface-muted) 50%, var(--oc-chat-background))",
       "dark": "var(--surface-muted)"
     },
+    "oc-status-column": {
+      "light": "color-mix(in srgb, var(--surface-foreground) 1.5%, var(--oc-chat-background))",
+      "dark": "color-mix(in srgb, var(--surface-foreground) 1%, var(--oc-chat-background))"
+    },
     "select-trigger": {
       "light": "var(--surface-background)",
       "dark": "var(--surface-elevated)"
