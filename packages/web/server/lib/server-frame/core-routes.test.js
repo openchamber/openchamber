@@ -1067,6 +1067,21 @@ describe('core-routes', () => {
     expect(dependencies.clientPairingRuntime.redeemPairingSession).toHaveBeenCalledTimes(11);
   });
 
+  it('counts oversized pairing ids from one address in a single bucket', async () => {
+    const { app, dependencies } = createPairingRouteApp();
+    dependencies.clientPairingRuntime.redeemPairingSession.mockRejectedValue(new Error('Invalid or expired pairing session'));
+    const redeem = (pairingId) => request(app)
+      .post('/api/client-auth/pairing/redeem')
+      .send({ pairingId, secret: 'wrong' });
+
+    for (let index = 0; index < 10; index += 1) {
+      await redeem(`${index}-${'x'.repeat(1000)}`).expect(400, { error: 'Invalid or expired pairing session' });
+    }
+
+    await redeem(`10-${'x'.repeat(1000)}`).expect(429, { error: 'Invalid or expired pairing session' });
+    await redeem(`pair_${'a'.repeat(24)}`).expect(400, { error: 'Invalid or expired pairing session' });
+  });
+
   describe('account connect grant redeem', () => {
     const ownerGrant = {
       status: 'ok',

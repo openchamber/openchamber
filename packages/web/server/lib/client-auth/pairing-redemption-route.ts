@@ -6,6 +6,7 @@ import type { createClientPairingRuntime } from './pairing.js';
 import { REDEEM_RATE_LIMIT_MAX_ATTEMPTS } from './redeem-rate-limit.js';
 import type { RedeemRateLimiter } from './redeem-rate-limit.js';
 
+const MAX_RATE_LIMIT_SUBJECT_LENGTH = 128;
 const INVALID_PAIRING = 'Invalid or expired pairing session';
 
 interface PairingRedemptionDependencies {
@@ -29,6 +30,7 @@ export const registerPairingRedemptionRoute = (app: Application, {
   const rateLimitKey = (req: Request) => {
     const pairingId = readBody(req)?.pairingId;
     const subject = isString(pairingId) ? pairingId.trim() : '';
+    if (subject.length > MAX_RATE_LIMIT_SUBJECT_LENGTH) return `${requestIp(req)}:oversized`;
     return `${requestIp(req)}:${subject || 'missing'}`;
   };
 
