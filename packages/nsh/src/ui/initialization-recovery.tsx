@@ -6,6 +6,10 @@ import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { OutdatedServerNotice } from "./outdated-server-notice";
 
+const TITLE = "text-[14px] leading-[20px] tracking-[-0.35px] font-normal pointer-coarse:text-[16px] pointer-coarse:tracking-[-0.4px]";
+const DESCRIPTION = "text-[14px] leading-[21px] font-normal pointer-coarse:text-[16px] pointer-coarse:leading-[24px]";
+const META = "text-[12.5px] leading-[18px] font-normal pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
+
 export type InitialRecovery = {
   descriptionKey: ReturnType<typeof getInitRecoveryDescriptionKey>;
   diagnostics?: StartupDiagnostics | null;
@@ -39,14 +43,14 @@ export function InitializationRecovery(props: {
             {outdatedServerVersion ? <OutdatedServerNotice version={outdatedServerVersion} /> : (
               <>
                 <View class="items-center gap-2">
-                  <Text testID={id("title")} role="header" accessibilityLevel={1} class="typography-h1 text-center text-foreground">{t("startup.initRecovery.title")}</Text>
-                  <Text testID={id("description")} class="typography-markdown text-center text-muted-foreground">{t(descriptionKey ?? "startup.initRecovery.unexpected")}</Text>
+                  <Text testID={id("title")} role="header" accessibilityLevel={1} class={`${TITLE} text-center text-foreground`}>{t("startup.initRecovery.title")}</Text>
+                  <Text testID={id("description")} class={`${DESCRIPTION} text-center text-muted-foreground`}>{t(descriptionKey ?? "startup.initRecovery.unexpected")}</Text>
                 </View>
                 {issue ? (
                   <View class="w-full min-w-0" accessibilityLiveRegion="polite">
-                    <Text class="typography-meta text-muted-foreground">{t("startup.initRecovery.lastError")}</Text>
+                    <Text class={`${META} text-muted-foreground`}>{t("startup.initRecovery.lastError")}</Text>
                     <Scroll class="max-h-56 rounded-md bg-surface-muted" contentClass="px-3 py-2">
-                      <Text class="font-mono typography-meta">{issue}</Text>
+                      <Text class={`font-mono ${META}`}>{issue}</Text>
                     </Scroll>
                   </View>
                 ) : null}
@@ -54,14 +58,14 @@ export function InitializationRecovery(props: {
                   <View class="w-full min-w-0 gap-3" accessibilityLiveRegion="polite">
                     {diagnostics.binary ? (
                       <View>
-                        <Text class="typography-meta text-muted-foreground">{t("startup.initRecovery.binary")}</Text>
-                        <Text class="font-mono typography-meta">{diagnostics.binary}</Text>
+                        <Text class={`${META} text-muted-foreground`}>{t("startup.initRecovery.binary")}</Text>
+                        <Text class={`font-mono ${META}`}>{diagnostics.binary}</Text>
                       </View>
                     ) : null}
                     {diagnostics.error ? (
                       <View>
-                        <Text class="typography-meta text-muted-foreground">{t("startup.initRecovery.error")}</Text>
-                        <Text class="font-mono typography-meta text-status-error">{diagnostics.error}</Text>
+                        <Text class={`${META} text-muted-foreground`}>{t("startup.initRecovery.error")}</Text>
+                        <Text class={`font-mono ${META} text-status-error`}>{diagnostics.error}</Text>
                       </View>
                     ) : null}
                   </View>
