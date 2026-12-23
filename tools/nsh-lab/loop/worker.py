@@ -40,6 +40,8 @@ SAVED_AGE = 24 * 3600
 SAVED_SYNCED_AGE = 3 * 3600
 # What a command ends with when the kernel or systemd took it down. The test runner ends a lost run with it too.
 KILLED = 3
+# The server of a pair's pages stopped, and not for memory. The edit itself may have done that.
+STOPPED = 12
 OWN_KIT = "_ownkit"
 # In the root of a place, beside whatever agents write to $LOOP_WORK.
 ASIDE = ".cargo-aside-"
@@ -83,7 +85,11 @@ def leave_result(path):
     return "-p", f"ExecStopPost=/bin/sh -c 'echo $$SERVICE_RESULT > {path}'"
 
 
-def killed_for_memory(path):
+def killed_for_memory(path, wait=0):
+    """A unit counts as stopped a moment before systemd has written how it ended: `wait` for that so many seconds."""
+    end = time.time() + wait
+    while not path.exists() and time.time() < end:
+        time.sleep(0.1)
     with contextlib.suppress(FileNotFoundError):
         return path.read_text().strip() == "oom-kill"
     return False
@@ -516,9 +522,12 @@ def room(place):
     wait_for_memory("rust", place)
 
 
-# GiB at the peak, measured on BB: a pair up to 4.6 and its server 0.9, `nsh package` with its compilers 6, one bundle 1.5,
-# the type checker 2.4. A test run starts with 2 and then takes places in the pool.
-NEEDS = dict(pair=6, recapture=2, rust=6, bundle=2, types=3, test=2, pages=1)
+# GiB a command usually takes at most, measured on BB. Of 92 pairs 79 stayed under 1.7 with their server; one check of all of
+# packages/ui always takes 6. A test run starts with 2 and then takes places in the pool.
+NEEDS = dict(pair=2, recapture=2, rust=3, bundle=2, types=3, types_ui=6, test=2, pages=1)
+# Kept free for the few that take more for a moment: a pair up to 5, a Rust build or a big test run up to 6. Their peaks are
+# short and rarely meet, so all share this. With the peak kept for each one, half of the memory lay idle and 28 commands waited.
+SPARE = 7
 RESERVED = build.SLOTS / "memory-reserved"
 
 
@@ -531,6 +540,14 @@ def memory_of(group):
     """GiB that a group of processes holds. The file cache doesn't count: the kernel takes it back."""
     used = dict(line.split() for line in (group / "memory.stat").read_text().splitlines())
     return (sum(int(used[key]) for key in ("anon", "shmem", "kernel")) - int(used["slab_reclaimable"])) / 2**30
+
+
+def keep_limit():
+    """After a restart of the machine nothing limits the slice until somebody builds."""
+    with contextlib.suppress(FileNotFoundError):
+        if (slice_folder() / "memory.max").read_text().strip() != "max":
+            return
+    build.limit_memory()
 
 
 def memory_left():
@@ -551,25 +568,30 @@ def unit_memory(name):
 
 
 def reserve(place, kind):
-    """Keeps the peak of a command free until this process ends or asks for something else. It holds a lock on the file, so
+    """Keeps what a command usually takes free until this process ends or asks for something else. It holds a lock on the file, so
     nothing stays behind when it is killed."""
     units = [f"{place.unit}{part}" for part in {"pair": ("_command", "-pages"), "pages": ("-pages",)}.get(kind, ("_command",))]
     path = RESERVED / f"{os.getpid()}-{place.name}"
-    build.write(path, json.dumps(dict(need=NEEDS[kind], units=units)))
-    held = path.open("r")
+    part = path.with_name(f".{path.name}")
+    held = part.open("w")
+    # Locked before anybody can see it: everybody in the line looks, and takes an unlocked one for left behind.
     fcntl.flock(held, fcntl.LOCK_EX)
-    place.reserved = held
+    held.write(json.dumps(dict(need=NEEDS[kind], units=units)))
+    held.flush()
+    part.replace(path)
+    place.reserved = held, path
 
 
 def give_back(place):
-    if held := getattr(place, "reserved", None):
-        Path(held.name).unlink(missing_ok=True)
+    if reserved := getattr(place, "reserved", None):
+        held, path = reserved
+        path.unlink(missing_ok=True)
         held.close()
         place.reserved = None
 
 
 def still_to_come():
-    """GiB that the commands already let in may take beyond what they hold now. Only the head of the queue asks."""
+    """GiB that the commands already let in will usually take beyond what they hold now."""
     more = 0
     for path in RESERVED.glob("[!.]*"):
         with contextlib.suppress(FileNotFoundError), path.open("r") as lock:
@@ -584,28 +606,30 @@ def still_to_come():
 
 
 def wait_for_memory(kind, place):
-    """Lets the big commands in one after another, while there is memory for the next one at its peak. Without this they all
+    """Lets the big commands in one after another, while there is memory for the next one and the spare. Without this they all
     start at once, and the kernel then kills a hundred processes of everybody. Test files have a pool of their own. The pair
     of a landing goes ahead, because everybody waits for that.
 
     Says why it waits on stderr, because `ports` prints for the client."""
     # Its last step is over. Commands that kept their part while they wait here could all wait for each other.
     give_back(place)
-    need, began, told = NEEDS[kind], time.time(), None
+    need, waiting = NEEDS[kind], build.Waiting()
+    # A pair waits for its bundle and then for its apps. It keeps its turn, or it would go through the whole line twice.
+    place.since = getattr(place, "since", None) or time.time()
+
+    def why():
+        return (f"this needs {need} GiB, and {max(0, memory_left() - still_to_come() - SPARE):.1f} are left beside what runs and {SPARE} for its peaks. "
+                "An open page that you no longer need takes 1 GiB until loop close")
+
     RESERVED.mkdir(parents=True, exist_ok=True)
     with contextlib.redirect_stdout(sys.stderr), \
-            build.first_in_line("memory", 0 if place.name.startswith("replay_") else began), \
+            build.first_in_line("memory", 0 if place.name.startswith("replay_") else place.since, why), \
             build.locked(build.SLOTS / "memory-queue.lock"):  # A landing's pair can come to the head while another waits there.
         while True:
-            left = memory_left() - still_to_come()
-            if left >= need:
+            if memory_left() - still_to_come() - SPARE >= need:
                 reserve(place, kind)
                 return
-            now = time.time()
-            if told is None or now - told >= 30:
-                told = now
-                print(f"Waiting for memory for {now - began:.0f}s, not hung: this needs {need} GiB, and {max(0, left):.1f} are left beside what runs "
-                      "and what that may still take. It starts by itself. An open page that you no longer need takes 1 GiB until loop close.", flush=True)
+            waiting.say("for memory", why)
             time.sleep(2)
 
 
@@ -775,7 +799,11 @@ def start_pages(place, kind="pages"):
         if (place.folder / "stand.json").exists():
             return True
         if subprocess.run(["systemctl", "--user", "is-active", "--quiet", f"{place.unit}-pages.service"], env=user_env(), check=False).returncode:
-            sys.exit(f"The pages stopped while starting\n{log.read_text()[-3000:] if log.exists() else ''}")
+            if killed_for_memory(place.folder / "pages-ended", 10):
+                say_killed("the kernel stopped the server of the pages while it started")
+                sys.exit(KILLED)
+            print(f"The pages stopped while starting\n{log.read_text()[-3000:] if log.exists() else ''}", flush=True)
+            sys.exit(STOPPED)
         return False
 
     try:
@@ -886,7 +914,8 @@ def types(place):
     with compiling(place, *DECLARATIONS) as changed:
         if changed:
             check(place)
-        wait_for_memory("types", place)
+        shared = any(path.startswith("packages/ui/") for path in json.loads((place.folder / "changes.json").read_text()))
+        wait_for_memory("types_ui" if shared else "types", place)
         # The app reads packages/ui through its declarations. Both compilers keep their results, so a small edit takes seconds.
         code = place.run("node_modules/.bin/tsc -b packages/ui/tsconfig.build.json && node_modules/.bin/tsc -p packages/nsh/tools/web-api/tsconfig.json"
                          " && cd packages/nsh && ../../node_modules/.bin/tsc --noEmit --incremental --tsBuildInfoFile .nsh/loop.tsbuildinfo -p tsconfig.json")
@@ -919,11 +948,11 @@ def pair(place, arguments):
         code = place.run(f"node {KIT}/play.mjs {place.folder}/scenario/{shlex.join(arguments)}")
         if code not in (0, KILLED) and not pages_run(place):
             # The apps lost their server on the way, so every difference may come from that.
-            if killed_for_memory(place.folder / "pages-ended"):
+            if killed_for_memory(place.folder / "pages-ended", 10):
                 say_killed("the kernel stopped the server of the pages")
-            else:
-                print(f"The server of the pages stopped before the comparison was over, so it says nothing about your edit. Run it again. See {place.folder}/pages.log", flush=True)
-            return KILLED
+                return KILLED
+            print(f"The server of the pages stopped before the comparison was over, and not for memory, so there is no comparison. If it stops again, your edit may do that. See {place.folder}/pages.log", flush=True)
+            return STOPPED
         return code
     finally:
         stop_unit(f"{place.unit}-pages")
@@ -1250,7 +1279,7 @@ def close_own_kit(name):
     own = Place(WORK / f"{name}{OWN_KIT}", f"{name}{OWN_KIT}")
     if not own.folder.exists():
         return
-    # A command there holds the lock for up to 90 minutes. Its place is about to go, so it is stopped instead.
+    # A command there holds the lock for hours. Its place is about to go, so it is stopped instead.
     own.stop()
     end = time.time() + 30
     while True:
@@ -1317,6 +1346,7 @@ def main():
         if arguments[0] != KIT.parent.name:
             sys.exit("A copy's own kit works only in its own place")
         return command(Place(KIT.parent, KIT.parent.name), arguments[1], arguments[2:])
+    keep_limit()  # Also for the timer's sweep, which starts records.
     if arguments == ["sweep"]:
         sweep()
         return 0

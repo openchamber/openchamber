@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -37,7 +38,7 @@ class MemoryTests(unittest.TestCase):
         test_ownkit.OwnKit.setUp(self)
         self.worker = test_ownkit.worker(self.root / "kit")
         self.left, self.said = 20, io.StringIO()
-        for patch in (mock.patch.object(self.worker, "memory_left", lambda: self.left), mock.patch.object(self.worker.time, "sleep", self.sleep),
+        for patch in (mock.patch.object(self.worker, "memory_left", lambda: self.left + self.worker.SPARE), mock.patch.object(self.worker.time, "sleep", self.sleep),
                       contextlib.redirect_stderr(self.said)):
             patch.__enter__()
             self.addCleanup(patch.__exit__, None, None, None)
@@ -46,8 +47,30 @@ class MemoryTests(unittest.TestCase):
     def sleep(self, _):
         self.pause()
 
-    def wait(self, kind="pair", name="chat"):
+    def wait(self, kind="types_ui", name="chat"):
         self.worker.wait_for_memory(kind, SimpleNamespace(name=name, unit=f"nsh-loop-{name}"))
+
+    def queued(self, count):
+        """Until so many commands stand in the line."""
+        line = self.worker.build.LINE / "memory"
+        for _ in range(500):
+            if line.exists() and len([path for path in line.iterdir() if not path.name.startswith(".")]) == count:
+                return
+            threading.Event().wait(0.01)
+        self.fail("They never stood in the line")
+
+    def test_nobody_sees_a_part_that_is_not_locked_yet(self):
+        place, seen, real = SimpleNamespace(name="chat", unit="nsh-loop-chat"), [], self.worker.fcntl.flock
+        def flock(file, how):
+            seen.append([path.name for path in self.worker.RESERVED.glob("[!.]*")])
+            return real(file, how)
+        self.worker.RESERVED.mkdir(parents=True)
+        with mock.patch.object(self.worker.fcntl, "flock", flock):
+            self.worker.reserve(place, "pair")
+        self.assertEqual(seen, [[]])
+        self.assertEqual(self.worker.still_to_come(), self.worker.NEEDS["pair"])
+        self.worker.give_back(place)
+        self.assertEqual((self.worker.still_to_come(), list(self.worker.RESERVED.iterdir())), (0, []))
 
     def test_the_cache_is_room_and_the_smaller_limit_counts(self):
         mock.patch.stopall()
@@ -57,7 +80,7 @@ class MemoryTests(unittest.TestCase):
             with mock.patch.object(Path, "read_text", lambda path: texts[path.name]), mock.patch.object(real.build, "free_memory", lambda: free):
                 self.assertAlmostEqual(real.memory_left(), left, 1)
 
-    def test_a_command_waits_until_there_is_room_for_its_peak(self):
+    def test_a_command_waits_until_there_is_room_for_it_and_the_spare(self):
         self.left, waits = 5, []
         def pause():
             waits.append(1)
@@ -67,7 +90,7 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(len(waits), 3)
         self.assertEqual(self.said.getvalue().count("Waiting for memory for 0s, not hung: this needs 6 GiB, and 5.0 are left"), 1)
 
-    def test_what_was_let_in_keeps_its_peak_until_its_process_ends(self):
+    def test_what_was_let_in_keeps_its_part_until_its_process_ends(self):
         """However long that takes: a pair starts its server for minutes, and Chrome and rustc peak after that."""
         held, waits = {}, []
         other = subprocess.Popen([sys.executable, "-B", "-c", HOLDER, str(self.root / "kit"), str(Path(test_ownkit.__file__).parent)],
@@ -83,12 +106,12 @@ class MemoryTests(unittest.TestCase):
             self.wait(name="other")
             return bool(waits)
         with mock.patch.object(self.worker, "unit_memory", lambda name: held.get(name, 0)), mock.patch.object(self.worker.time, "time", lambda: 10**10):
-            self.assertEqual((waited(11), waited(12)), (True, False))
+            self.assertEqual((waited(7.9), waited(8)), (True, False))
             # What it holds already is missing from what is left, so it counts once.
-            held.update({"nsh-loop-big_command": 3, "nsh-loop-big-pages": 1})
-            self.assertEqual((waited(7), waited(8)), (True, False))
+            held.update({"nsh-loop-big_command": 1, "nsh-loop-big-pages": 0.5})
+            self.assertEqual((waited(6.4), waited(6.5)), (True, False))
             held["nsh-loop-big_command"] = 9
-            self.assertEqual((waited(5), waited(6)), (True, False))
+            self.assertEqual((waited(5.9), waited(6)), (True, False))
             held.clear()
             other.kill()
             other.wait()
@@ -130,25 +153,85 @@ class MemoryTests(unittest.TestCase):
                 self.assertIn("__prepare_host__", host)
                 self.assertNotIn("OOMPolicy", host)
                 self.assertIn("tests/run.py a.test.tsx", runner)
-                self.assertEqual((compiling, testing), (6, 2))
+                self.assertEqual((compiling, testing), (3, 2))
                 self.ended = "oom-kill"
                 with self.assertRaises(SystemExit) as stopped:
                     self.worker.test(place, ["a.test.tsx"])
                 self.assertEqual(stopped.exception.code, self.worker.KILLED)
 
+    def test_everybody_in_the_line_says_why_every_30_s(self):
+        self.left, now = 0, [1000.0]
+        def tick(_):
+            threading.Event().wait(0.01)
+        with mock.patch.object(self.worker.os, "getpid", lambda: threading.get_ident()), mock.patch.object(self.worker, "reserve"), \
+                mock.patch.object(self.worker.time, "sleep", tick), mock.patch.object(self.worker.time, "time", lambda: now[0]):
+            threads = [threading.Thread(target=self.wait, kwargs={"name": name}) for name in ("first", "second", "third")]
+            for number, thread in enumerate(threads):
+                thread.start()
+                self.queued(number + 1)
+                threading.Event().wait(0.2)
+                now[0] += 1
+            for _ in range(2):
+                now[0] += 30
+                threading.Event().wait(0.2)
+            text = self.said.getvalue()
+            self.left = 6
+            for thread in threads:
+                thread.join(10)
+        self.assertEqual(text.count("Waiting for memory for"), 3)
+        for number in (2, 3):
+            mine = [line for line in text.splitlines() if f"number {number} of" in line]
+            self.assertEqual(len(mine), 3, text)
+            self.assertIn("this needs 6 GiB, and 0.0 are left", mine[-1])
+
+    def test_a_wait_ends_when_nobody_reads_it(self):
+        self.left = 0
+        class Gone(io.StringIO):
+            def write(self, _):
+                raise BrokenPipeError
+        with contextlib.redirect_stderr(Gone()), self.assertRaises(BrokenPipeError):
+            self.wait()
+        self.assertEqual(list((self.worker.build.LINE / "memory").iterdir()), [])
+
+    def test_the_limit_comes_back_after_a_restart(self):
+        for found, set_again in ((None, True), ("max", True), (str(34 * 2**30), False)):
+            folder = self.root / f"slice-{found}"
+            if found:
+                folder.mkdir()
+                (folder / "memory.max").write_text(found + "\n")
+            with mock.patch.object(self.worker, "slice_folder", lambda: folder), mock.patch.object(self.worker.build, "limit_memory") as limit:
+                self.worker.keep_limit()
+            self.assertEqual(limit.called, set_again, found)
+
+    def test_a_command_keeps_its_turn_for_its_next_step(self):
+        self.left, order = 6, []
+        pair = SimpleNamespace(name="pair", unit="nsh-loop-pair")
+        with mock.patch.object(self.worker.os, "getpid", lambda: threading.get_ident()), mock.patch.object(self.worker, "reserve", lambda place, _: order.append(place.name)), \
+                mock.patch.object(self.worker.time, "sleep", lambda _: threading.Event().wait(0.01)):
+            self.worker.wait_for_memory("bundle", pair)
+            self.left, threads = 0, []
+            for place in [SimpleNamespace(name=name, unit="nsh-loop-x") for name in ("head", "later")] + [pair]:
+                threads.append(threading.Thread(target=self.worker.wait_for_memory, args=("types_ui", place)))
+                threads[-1].start()
+                self.queued(len(threads))
+                threading.Event().wait(0.2)
+            self.left = 6
+            for thread in threads:
+                thread.join(10)
+        # The one at the head may already be past the line and keeps its place.
+        self.assertLess(order.index("pair", 1), order.index("later"))
+
     def test_the_order_is_that_of_arrival_with_a_landing_ahead(self):
         self.left, order = 0, []
         self.pause = lambda: threading.Event().wait(0.02)
-        def run(name):
-            self.wait(name=name)
-            order.append(name)
         threads = []
-        with mock.patch.object(self.worker.os, "getpid", lambda: threading.get_ident()), mock.patch.object(self.worker, "reserve"), \
+        with mock.patch.object(self.worker.os, "getpid", lambda: threading.get_ident()), mock.patch.object(self.worker, "reserve", lambda place, _: order.append(place.name)), \
                 mock.patch.object(self.worker.build.time, "sleep", lambda _: threading.Event().wait(0.02)):
             for name in ("first", "second", "third", "replay_" + "0" * 32):
-                threads.append(threading.Thread(target=run, args=(name,)))
+                threads.append(threading.Thread(target=self.wait, kwargs={"name": name}))
                 threads[-1].start()
-                threading.Event().wait(0.1)
+                self.queued(len(threads))
+                threading.Event().wait(0.2)  # The first one goes on from the line to the lock.
             self.left = 6
             for thread in threads:
                 thread.join(10)
@@ -200,9 +283,31 @@ class KilledTests(unittest.TestCase):
             self.assertEqual(found, self.worker.KILLED)
             self.assertIn("KILLED FOR MEMORY: the kernel stopped the server", said)
         found, said = pair(10, "exit-code", False)
-        self.assertEqual((found, "KILLED FOR MEMORY" in said, "says nothing about your edit" in said), (self.worker.KILLED, False, True))
+        self.assertEqual((found, "KILLED FOR MEMORY" in said, "there is no comparison" in said), (self.worker.STOPPED, False, True))
+
+    def test_a_server_that_goes_while_it_starts(self):
+        """systemd calls the unit stopped a moment before it has written why."""
+        for ended, code in (("oom-kill", self.worker.KILLED), ("exit-code", self.worker.STOPPED)):
+            self.said.truncate(0)
+            def unit(name, *_):
+                threading.Timer(0.3, (self.place.folder / "pages-ended").write_text, (ended + "\n",)).start()
+            down = SimpleNamespace(returncode=3)
+            with mock.patch.object(self.worker, "unit", unit), mock.patch.object(self.worker, "stop_unit"), mock.patch.object(self.worker, "wait_for_memory"), \
+                    mock.patch.object(self.place, "inside", lambda *command: command), mock.patch.object(self.worker.subprocess, "run", return_value=down), \
+                    contextlib.redirect_stdout(self.said), self.assertRaises(SystemExit) as stopped:
+                self.worker.start_pages(self.place, "pair")
+            self.assertEqual((stopped.exception.code, "KILLED FOR MEMORY" in self.said.getvalue()), (code, ended == "oom-kill"))
+
+    def test_a_check_of_the_shared_ui_asks_for_more(self):
+        for path, kind in (("packages/nsh/src/a.ts", "types"), ("packages/ui/src/a.ts", "types_ui")):
+            (self.place.folder / "changes.json").write_text(json.dumps([path]))
+            with mock.patch.object(self.worker, "needs_cargo", lambda *_: False), mock.patch.object(self.worker, "wait_for_memory") as asked, \
+                    mock.patch.object(self.place, "run", return_value=0), contextlib.redirect_stdout(self.said):
+                self.worker.types(self.place)
+            asked.assert_called_once_with(kind, self.place)
 
     def test_types_and_tests_pass_a_kill_on(self):
+        (self.place.folder / "changes.json").write_text("[]")
         with mock.patch.object(self.worker, "needs_cargo", lambda *_: False):
             self.assertEqual(self.run_unit(1, "oom-kill", lambda: self.worker.types(self.place)), self.worker.KILLED)
             self.assertNotIn("FAILED", self.said.getvalue())

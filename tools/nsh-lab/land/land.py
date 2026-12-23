@@ -305,6 +305,11 @@ def compose(tickets, tip):
     return batch
 
 
+def halve(batch):
+    for ticket, _, _ in batch:
+        ticket.save(cap=(len(batch) + 1) // 2)
+
+
 def split(batch, report):
     """After a failed batch: whose files the report names is checked alone, behind the others; otherwise halves."""
     def named(paths):
@@ -316,8 +321,7 @@ def split(batch, report):
         for ticket in suspects:
             ticket.save(cap=1, turn=time.time())
     else:
-        for ticket, _, _ in batch:
-            ticket.save(cap=(len(batch) + 1) // 2)
+        halve(batch)
 
 
 def lead(_):
@@ -363,6 +367,9 @@ def lead(_):
             ticket.save(tries=tries)
             if tries == 4:
                 ticket.answer(False, report + "The build worker failed four times, not your change. Nothing was pushed; run the same command again later.")
+        if len(batch) > 1 and min(ticket.state["tries"] for ticket in members) > 1:
+            # One change that breaks the worker every time must not take the others with it.
+            halve(batch)
     elif code and len(batch) > 1:
         split(batch, report)
     elif code:

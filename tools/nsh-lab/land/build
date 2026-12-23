@@ -41,7 +41,7 @@ LAYERS, KEYS, RUNS, REQUESTS, LINE, WAITING, DECLARATIONS, BASE = (
 PLACES, COMPILE_PLACES, MOST_PLACES = 10, 6, 20
 # The stands on the worker take most of its memory, and a build takes 6 GiB while it links the web runtime.
 # Past the limit Linux stops a build instead of the whole machine. No MemoryHigh: it slows builds to a halt.
-# Outside the slice a landing takes about 3 GiB of 47 and everything else 1. The rest is the file cache of the overlays.
+# Outside the slice a landing takes about 4 GiB of 47 and everything else 1. The rest is the file cache of the overlays.
 FREE_MEMORY_GIB = 9
 # A compiler takes its memory only after a while, so the next one starts later and sees what is left.
 COMPILE_FREE_MEMORY_GIB, COMPILE_PAUSE = 14, 30
@@ -161,9 +161,31 @@ def free_memory():
     return 0
 
 
+def limit_memory():
+    """All agent work together gets this much. The limit is gone after a restart of the machine."""
+    env = {**os.environ, "XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}"}
+    with contextlib.suppress(FileNotFoundError):  # A machine without systemd, where only tests run.
+        subprocess.run(["systemctl", "--user", "set-property", "--runtime", "nshbuilds.slice", "CPUWeight=100", *MEMORY_LIMITS],
+                       env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+
+
+class Waiting:
+    """Says at once and then every 30 s that a command waits and why. A silent one looks hung and gets killed. When its client
+    is gone the next line cannot be written, and that ends the command and frees its turn."""
+
+    def __init__(self):
+        self.began, self.told = time.time(), None
+
+    def say(self, what, why):
+        now = time.time()
+        if self.told is None or now - self.told >= 30:
+            self.told = now
+            print(f"Waiting {what} for {now - self.began:.0f}s, not hung: {why()}. It starts by itself.", flush=True)
+
+
 @contextlib.contextmanager
-def first_in_line(name, since):
-    """Waits until no build that began to wait earlier is still in this line.
+def first_in_line(name, since, why=lambda: ""):
+    """Waits until no build that began to wait earlier is still in this line. `why` tells what the head waits for.
 
     A build can wait for another one's compiled Rust first and come here late; it keeps its turn."""
     line = LINE / name
@@ -173,10 +195,11 @@ def first_in_line(name, since):
     with part.open("a") as own:
         fcntl.flock(own, fcntl.LOCK_EX)
         part.rename(ticket)
-        told = False
+        waiting = Waiting()
         try:
             while True:
-                for other in sorted(path for path in line.iterdir() if not path.name.startswith(".")):
+                tickets = sorted(path for path in line.iterdir() if not path.name.startswith("."))
+                for other in tickets:
                     if other == ticket:
                         yield
                         return
@@ -187,9 +210,7 @@ def first_in_line(name, since):
                         except BlockingIOError:
                             break
                         other.unlink(missing_ok=True)
-                if not told:
-                    print("Waiting in line for a place to build", flush=True)
-                    told = True
+                waiting.say(f"in line for {name}", lambda: "; ".join(filter(None, (f"number {tickets.index(ticket) + 1} of {len(tickets)}", why()))))
                 time.sleep(1)
         finally:
             ticket.unlink(missing_ok=True)
@@ -199,7 +220,7 @@ def first_in_line(name, since):
 def take_place(name, since, limit, memory, pause=0):
     """Waits in line until fewer than limit() builds hold a place of this name."""
     with first_in_line(name, since), locked(SLOTS / f"{name}-queue.lock"):
-        last, place = SLOTS / f"{name}-last", None
+        last, place, waiting = SLOTS / f"{name}-last", None, Waiting()
         while not place:
             held = []
             for number in range(MOST_PLACES):
@@ -217,6 +238,8 @@ def take_place(name, since, limit, memory, pause=0):
             for lock in held:
                 lock.close()
             if not place:
+                waiting.say(f"for {name}", lambda: f"{running} of {limit()} places are taken, and {free_memory():.0f} GiB are free of the {memory} it needs"
+                            + ("" if rested else "; the last one has only just started"))
                 time.sleep(1)
     try:
         yield
@@ -575,9 +598,8 @@ def main():
         # All builds share one limit, and a landing and the previews stay ahead of them.
         scope = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--slice=nshbuilds.slice"]
         env = {**os.environ, "NSH_BUILD_SCOPE": "1", "XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}"}
+        limit_memory()
         command = [sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]]
-        subprocess.run(["systemctl", "--user", "set-property", "--runtime", "nshbuilds.slice", "CPUWeight=100", *MEMORY_LIMITS],
-                       env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
         if subprocess.run([*scope, "true"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
             command = [*scope, *command]
         os.execvpe(command[0], command, env)

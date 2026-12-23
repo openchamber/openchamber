@@ -66,7 +66,8 @@ class Replay(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             (Path(folder) / "scenario").mkdir()
             (Path(folder) / "scenario/a.mjs").write_text("")
-            for codes, ending in (([loop.KILLED, 0], None), ([loop.KILLED, loop.KILLED], 75)):
+            for codes, ending in (([loop.KILLED, 0], None), ([loop.KILLED, loop.KILLED], 75), ([loop.STOPPED, 0], None), ([loop.STOPPED, loop.KILLED], 75),
+                                  ([loop.KILLED, loop.STOPPED], "The server of the pages stopped"), ([loop.STOPPED, loop.STOPPED], "The server of the pages stopped")):
                 with mock.patch.object(loop, "send", side_effect=codes), mock.patch.object(loop, "git", return_value=folder), \
                         mock.patch.object(loop, "call"), contextlib.redirect_stdout(io.StringIO()):
                     try:
@@ -74,7 +75,8 @@ class Replay(unittest.TestCase):
                         found = None
                     except SystemExit as stopped:
                         found = stopped.code
-                self.assertEqual(found, ending)
+                # A text ends with 1: the queue then splits the batch, or refuses the change when it is alone.
+                self.assertEqual(found[:len(ending)] if isinstance(ending, str) else found, ending)
 
 
 if __name__ == "__main__":

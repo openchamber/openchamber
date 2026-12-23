@@ -31,9 +31,11 @@ The gate also counts lint findings per file, and comments in code are one. Run t
 
 ### Waiting for memory
 
-Everything on BB shares 34 GiB. A command that needs much of it starts only when its peak still fits: 6 GiB for a pair or for compiling Rust, 3 for `types`, 2 for a bundle, a recapture or the start of a test run, 1 for the pages of `show`. It keeps that much until it ends. Commands go in the order they came, and the pair of a landing first. Meanwhile yours prints `Waiting for memory for ...` every 30 s and starts by itself. Test files also have [a pool](tests/README.md). `loop sh` and `loop inspect` don't wait, so prefer the named commands for heavy work.
+Everything on BB shares 34 GiB. A command that needs much of it starts only when what it usually takes still fits: 6 GiB for `types` after an edit in `packages/ui`, 3 for other `types` and for compiling Rust, 2 for a pair, a bundle, a recapture or the start of a test run, 1 for the pages of `show`. It keeps that much until it ends, and 7 GiB more stay free for short peaks. Commands go in the order they came, each with one turn for all its steps, and the pair of a landing first. Meanwhile yours prints every 30 s which number it has and what it waits for, and starts by itself. Test files also have [a pool](tests/README.md). `loop sh` and `loop inspect` don't wait, so prefer the named commands for heavy work.
 
 If the memory runs out all the same, the command prints `KILLED FOR MEMORY` and ends with 3. That is no failure and no `DIFF`, and a pair gives no receipt. Run it again. A landing whose pair is killed twice goes back into the queue as a fault of the worker.
+
+A pair ends with 12 when the server of its pages stopped for another reason. There is no comparison then either, but if it happens again, your edit may be the cause. Read the `pages.log` it names.
 
 ## Change the loop itself
 

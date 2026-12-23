@@ -10,7 +10,8 @@ import time
 import unittest
 
 HERE = Path(__file__).resolve().parent
-# Fails on a file that holds BAD and names it; a file that holds SILENT fails without a name.
+# Fails on a file that holds BAD and names it; a file that holds SILENT fails without a name. One that
+# holds CRASH takes the worker down.
 WORKER = r'''set -eu
 echo "$1 ${2:-}" >> "$NSH_LAND_ROOT/calls"
 [ -z "${4:-}" ] || echo "$4" > "$NSH_LAND_ROOT/gate"
@@ -20,6 +21,7 @@ sleep "$(cat "$NSH_LAND_ROOT/delay" 2>/dev/null || echo 1)"
 cd "$NSH_LAND_ROOT/repo"
 bad=$(git grep -l BAD "$2" -- packages | sed "s/^[^:]*://") || true
 [ -z "$bad" ] || { echo "FAILED types"; echo "$bad" | sed 's|packages/nsh/||; s|$|(1,1): error|'; exit 1; }
+! git grep -q CRASH "$2" -- packages || { echo "The stand is gone"; exit 75; }
 ! git grep -q SILENT "$2" -- packages || { echo "FAILED smoke"; exit 1; }
 echo "verified $2"
 '''
@@ -191,7 +193,14 @@ class Queue(unittest.TestCase):
         (self.worker / "hung").write_text("x\nx\n")
         answers = self.queue({"a": "new", "b": "new"})
         self.assertEqual([code for _, code in answers.values()], [0, 0], answers)
-        self.assertEqual(len(self.calls("verify")), 3)
+        # After the second time they go one by one, because one of them may be what breaks the worker.
+        self.assertEqual(len(self.calls("verify")), 4)
+
+    def test_a_change_that_breaks_the_worker_does_not_sink_the_others(self):
+        answers = self.queue({"a": "new", "b": "CRASH", "c": "new", "d": "new"})
+        self.assertEqual([code for _, code in answers.values()], [0, 1, 0, 0], answers)
+        self.assertIn("failed four times", answers["b"][0])
+        self.assertEqual(sorted(self.landed()), ["fix: a", "fix: c", "fix: d"])
 
     def merging(self, conflict="", resolve=True):
         """A copy that merges main, which added main.ts and rewrote c.ts."""

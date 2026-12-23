@@ -185,7 +185,7 @@ def offer(tip, kind):
                     if time.time() - path.stat().st_mtime > PROMISE:
                         path.unlink(missing_ok=True)
                 promised = [int(path.name.split("-")[1]) for path in PROMISES.iterdir()]
-                left = worker.memory_left() - worker.still_to_come() - sum(promised)
+                left = worker.memory_left() - worker.still_to_come() - worker.SPARE - sum(promised)
                 running = len(list(worker.RESERVED.glob("[!.]*"))) + len(promised)
                 room = left >= worker.NEEDS[kind] and (running + 1) * CORES_EACH <= os.cpu_count()
                 if room:
