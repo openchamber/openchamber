@@ -960,7 +960,8 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
   const contentShown = useOpenUntilSettled(isOpen);
   const panelInert = isOpen ? contentHidden : !contentShown;
   const isClosing = !isOpen && contentShown;
-  const skipsRendering = useZoneHostsStore((state) => state.browserPagesZone !== zone) && !isOpen && !contentShown && variant !== 'center';
+  const isClosedAtRest = !isOpen && !contentShown && variant !== 'center';
+  const skipsRendering = useZoneHostsStore((state) => state.browserPagesZone !== zone) && isClosedAtRest;
   const activeNonChatContent = activeTab?.mode === 'context'
         ? <ContextPanelHeaderSlotProvider value={headerSlotEl}><ContextPanelContent visible={contentShown} /></ContextPanelHeaderSlotProvider>
         : activeTab?.mode === 'pr'
@@ -985,11 +986,10 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
                 ? <PagesTab />
         : null;
 
-  const panelStyle: React.CSSProperties | undefined = variant === 'center'
-    ? undefined
-    : isVertical
-      ? { maxHeight: '100%' }
-      : { maxWidth: '100%' };
+  const panelStyle: React.CSSProperties | undefined = variant === 'center' ? undefined : {
+    ...(isVertical ? { maxHeight: '100%' } : { maxWidth: '100%' }),
+    ...(isClosedAtRest ? { clipPath: 'none', overflowClipMargin: '0px' } : null),
+  };
 
   const cardStyle: React.CSSProperties = {
     ...(variant === 'center' && isVertical

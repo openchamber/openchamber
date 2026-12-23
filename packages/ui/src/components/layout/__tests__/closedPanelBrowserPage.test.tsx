@@ -58,6 +58,7 @@ const { useUIStore } = await import('@/stores/useUIStore');
 const { useDirectoryStore } = await import('@/stores/useDirectoryStore');
 const { ContextPanel } = await import('../ContextPanel');
 const { ContextSurfacePanes } = await import('../ContextSurfacePanes');
+const { holdLayoutAnimation } = await import('@/lib/layoutAnimation');
 
 const DIRECTORY = '/repo';
 const apis = createWebAPIs();
@@ -162,4 +163,27 @@ test('a closed zone is skipped for a browser tab that sleeps', async () => {
   setSystemTime(Date.now() + 31 * 60_000);
   await act(async () => intervals.forEach((run) => run()));
   expect(card('right')).toBe('skipped');
+});
+
+test('a zone drops its clip only while it is closed at rest', async () => {
+  await mount();
+  // The panel's own spring runs instantly; the test holds the layout itself.
+  useUIStore.setState({ layoutAnimations: false });
+  const clip = () => {
+    const style = document.querySelector<HTMLElement>('[data-context-zone="left"]')?.style;
+    return `${style?.clipPath ?? ''}|${style?.overflowClipMargin ?? ''}`;
+  };
+  expect(clip()).toBe('none|0px');
+
+  await act(async () => useUIStore.getState().moveContextSurfaceToZone('browser', 'left'));
+  await act(async () => useUIStore.getState().openContextSurface(DIRECTORY, 'browser'));
+  expect(clip()).toBe('|');
+
+  const release = holdLayoutAnimation();
+  await act(async () => useUIStore.getState().closeContextZone(DIRECTORY, 'left'));
+  expect(clip()).toBe('|');
+
+  // The layout settles one frame after the last hold.
+  await act(() => new Promise<void>((done) => { release(); requestAnimationFrame(() => done()); }));
+  expect(clip()).toBe('none|0px');
 });
