@@ -334,6 +334,12 @@ const bareName = (action: string) => {
   return separator === -1 ? action : action.slice(separator + 1);
 };
 
+export const bareActionAliases = (actions: readonly string[]) => Object.fromEntries(
+  actions
+    .filter((action) => bareName(action) !== action && uniqueMatch(actions, bareName(action)) === action)
+    .map((action) => [bareName(action), action]),
+);
+
 const uniqueMatch = (candidates: readonly string[], requested: string) => {
   const matches = candidates.filter((candidate) => bareName(candidate) === requested);
   return matches.length === 1 ? matches[0] : null;

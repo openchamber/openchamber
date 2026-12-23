@@ -697,7 +697,10 @@ Each generated tool sends its own name with every callback. Models routinely
 drop the namespace their tool's name appears to supply — `openchamber_memory`
 asked for `memory.read` gets called as `read` — and resolving the bare name
 inside the calling tool's action set makes that unambiguous even where it is not
-globally (`delete` belongs to both schedule and memory).
+globally (`delete` belongs to both schedule and memory). OpenCode checks a call
+against the tool's schema before it runs, so the action `enum` lists each bare
+name that means one action of that tool, after the full names, and the
+generated plugin turns it into the full name.
 
 Resolution never reaches outside the tool that asked: `open` from the memory
 tool fails rather than driving the browser. An unresolvable action answers with
