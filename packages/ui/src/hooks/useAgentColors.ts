@@ -10,6 +10,10 @@ const resolvers = new WeakMap<Theme, WeakMap<Agent[], ReturnType<typeof createAg
 export function useAgentColors() {
   const { currentTheme } = useThemeSystem();
   const agents = useConfigStore((state) => state.agents);
+  return agentColorsFor(currentTheme, agents);
+}
+
+export function agentColorsFor(currentTheme: Theme, agents: Agent[]) {
   let byRoster = resolvers.get(currentTheme);
   if (!byRoster) {
     byRoster = new WeakMap();

@@ -1002,6 +1002,23 @@ describe('contributes.actions and contributes.commands', () => {
   });
 });
 
+test('tool accents work without a panel or tool presentation and only read input fields', () => {
+  const labels = { apiVersion: 1, id: 'labels', name: 'Labels', icon: 'tools' };
+  const agent = { match: 'subagent', agent: 'input.agent' };
+  const status = { match: 'deploy_*', value: 'input.target.env', tones: { production: 'warning' } };
+  const result = parseManifest({ ...labels, contributes: { toolAccents: [agent, status] } });
+  expect(result.ok).toBe(true);
+  if (result.ok) expect(result.manifest.contributes.toolAccents).toEqual([agent, status]);
+  for (const invalid of [
+    [], Array(17).fill(agent), [{ ...agent, match: '*' }], [{ ...agent, agent: 'output.agent' }],
+    [{ ...agent, agent: 'input..name' }], [{ ...agent, color: 'red' }], [{ ...status, ...agent }],
+    [{ ...status, tones: {} }], [{ ...status, tones: { production: '#ff0000' } }],
+    [{ ...status, tones: Object.fromEntries(Array.from({ length: 17 }, (_, i) => [i, 'info'])) }],
+  ]) {
+    expect(parseManifest({ ...labels, contributes: { toolAccents: invalid } })).toMatchObject({ ok: false, code: 'invalid-tools' });
+  }
+});
+
 describe('contributes.tools', () => {
   const withTools = (tools: unknown) => parseManifest({
     apiVersion: 1,

@@ -281,7 +281,7 @@ export type {
   GuestCommandContribution,
   GuestTone,
   GuestToolCard,
-  GuestToolContribution,
+  GuestToolAccent, GuestToolContribution,
   GuestToolOutput,
   AttachContribution,
   AttachContributionObject,

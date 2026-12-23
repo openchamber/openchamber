@@ -84,6 +84,12 @@ export function createAgentColorResolver(theme: Theme, agents: readonly (Pick<Ag
   };
 }
 
+export function agentColorValue(theme: Theme, success: string, color: string): string {
+  if (color === BUILD_COLOR.color) return success;
+  const token = SYNTAX_COLORS.find((entry) => entry.color === color);
+  return token ? theme.colors.syntax.base[token.key] : color;
+}
+
 export const restingAgentColor = (color: string): string => (
   `color-mix(in oklab, ${color} 55%, var(--muted-foreground))`
 );

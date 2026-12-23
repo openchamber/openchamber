@@ -5,6 +5,7 @@ import type { IslandSink, OverlaySink } from './islandHub';
 import type { RuntimeAPIs } from '@/lib/api/types';
 import type { MobileAppActions } from '@/apps/mobileAppContext';
 import type { GuestToolRule } from '@/lib/guests/tool-presentation';
+import type { ToolPart } from '@/lib/opencode/model';
 import type { NativeUserEnvironment } from './user/userEnvironment';
 import type { NativeAssistantEnvironment } from './assistant/assistantEnvironment';
 import type { NoticeEnvironment } from './rows/noticeEnvironment';
@@ -40,6 +41,7 @@ export type NativeContext = {
         readonly skillsByName: ReadonlyMap<string, { path?: string }>;
         readonly themeVariant: 'light' | 'dark';
         readonly resolvePresentation: (name: string) => GuestToolRule | null;
+        readonly resolveAccent?: (part: ToolPart) => string | undefined;
         readonly clockPaused?: boolean;
         readonly callsAwaitingPermission?: ReadonlySet<string>;
     };

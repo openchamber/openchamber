@@ -12,8 +12,8 @@ import { GUEST_STATUS_SOURCE_INTERVAL_DEFAULT, type StatusSectionSource } from '
 import type { PublicSessionEvents, SessionEventsContribution } from './session-events.ts';
 import type { ServiceScheduleEntry } from './service-host.ts';
 import type { WaitContribution } from './waits.ts';
-import type { GuestToolContribution } from './tool-presentation-schemas.ts';
-export type { GuestToolContribution } from './tool-presentation-schemas.ts';
+import type { GuestToolAccent, GuestToolContribution } from './tool-presentation-schemas.ts';
+export type { GuestToolAccent, GuestToolContribution } from './tool-presentation-schemas.ts';
 import type { OpenCodePluginContribution } from './opencode-plugin.ts';
 
 export const PANEL_ID = /^[a-z][a-z0-9-]*$/;
@@ -585,6 +585,7 @@ export type OpenChamberContributes = {
   actions?: GuestActionContribution[];
   commands?: GuestCommandContribution[];
   tools?: GuestToolContribution[];
+  toolAccents?: GuestToolAccent[];
   providerLogos?: Record<string, string>;
   iconPacks?: string[];
   fileEditors?: FileEditorContribution[];

@@ -25,9 +25,6 @@ import {
   GUEST_ORIGINS_MAX,
   GUEST_PROVIDER_LOGOS_MAX,
   GUEST_SERVICE_PROVIDES,
-  GUEST_TONES,
-  GUEST_TOOL_CARD_FIELDS_MAX,
-  GUEST_TOOL_CARD_TONES_MAX,
   PANEL_ID,
   hasGuestPage,
   isGuestFilesystemPattern,
@@ -91,7 +88,7 @@ import {
   GUEST_FILE_EDITOR_TITLE_MAX,
   isFileEditorPattern,
 } from './file-editor.ts';
-import { guestToolsSchema, toolRuleIssues } from './tool-presentation-schemas.ts';
+import { guestToolAccentsSchema, guestToolsSchema, toolAccentIssue, toolRuleIssues, toolRuleSummary } from './tool-presentation-schemas.ts';
 import { openCodePluginContributionSchema, openCodePluginIssueMessage, type ManifestIssue } from './opencode-plugin-schemas.ts';
 
 const isSafeApiPath = (value: string): boolean => {
@@ -586,6 +583,7 @@ const contributesSchema = z.object({
   actions: actionsSchema.optional(),
   commands: commandsSchema.optional(),
   tools: guestToolsSchema.optional(),
+  toolAccents: guestToolAccentsSchema.optional(),
   providerLogos: guestProviderLogosSchema.optional(),
   iconPacks: z.array(iconPackPath.regex(/\.json$/i)).min(1).max(GUEST_ICON_PACKS_MAX)
     .refine((paths) => new Set(paths).size === paths.length, 'Icon pack paths must be unique').optional(),
@@ -790,7 +788,7 @@ export const openChamberManifestSchema = z.object({
     ctx.addIssue({
       code: 'custom',
       path: ['panel'],
-      message: `${needsRuntime.map((key) => `contributes.${key}`).join(', ')} needs panel.entry or background.entry; an extension without either may only declare tools, provider logos and icon packs.`,
+      message: `${needsRuntime.map((key) => `contributes.${key}`).join(', ')} needs panel.entry or background.entry; an extension without either may only declare tools, tool accents, provider logos and icon packs.`,
     });
   }),
 });
@@ -939,13 +937,10 @@ const failureFromIssue = (issue: ManifestIssue): ParseManifestFailure => {
       'contributes.commands lists up to 8 entries with a unique name matching /^[a-z][a-z0-9-]{0,23}$/ and an optional description of 1 to 80 characters.',
     );
   }
+  if (path.startsWith('contributes.toolAccents')) return fail('invalid-tools', `${fieldPath(issue.path)}: ${toolAccentIssue}`);
   if (path.startsWith('contributes.tools')) {
-    if (segments.includes('inputCode') || segments.includes('hideInputPreview')) {
-      return fail('invalid-tools', `${fieldPath(issue.path)}: ${issue.message}`);
-    }
-    return fail('invalid-tools', issue.code === 'custom' && segments.includes('card')
-      ? `${fieldPath(issue.path)}: ${issue.message}`
-      : `contributes.tools lists up to 16 entries with a match of 1 to 128 characters ([A-Za-z0-9_.:-], "*" only at the end), optional name (1 to 40), icon (Remixicon name or package .svg path), title and subtitle templates (1 to 200), output "auto" | "text" | "json" | "markdown" | "code" | "table" | "card", language (code only), columns (table only, 1 to 16), and card (card only): { label?, title?, status?: { value, tones?: up to ${GUEST_TOOL_CARD_TONES_MAX} of "status text": ${GUEST_TONES.map((tone) => `"${tone}"`).join(' | ')} }, fields?: 1 to ${GUEST_TOOL_CARD_FIELDS_MAX} of { label, value }, link?: { label, url }, open?: { label, item } } with no other keys, where label, title, status.value, fields[].value, link.url and open.item are templates (1 to 200) and the other labels are text (1 to 40).`);
+    const specific = segments.includes('inputCode') || segments.includes('hideInputPreview') || (issue.code === 'custom' && segments.includes('card'));
+    return fail('invalid-tools', specific ? `${fieldPath(issue.path)}: ${issue.message}` : toolRuleSummary);
   }
   if (path.startsWith('contributes.iconPacks')) {
     return fail('invalid-icon-packs', `contributes.iconPacks lists 1 to ${GUEST_ICON_PACKS_MAX} distinct JSON paths inside the package.`);

@@ -421,7 +421,7 @@ Keep each JSON and PNG path within 500 characters and 16 directories, counting f
 
 `contributes.actions[].mode` accepts `"open"` or `"background"`. Omitted mode keeps the existing panel/dialog routing and `onItem` delivery. Background actions load `background.entry` when declared, otherwise `panel.entry`. They never use separate attach-dialog HTML. They run on web, desktop and the phone, including connections through the private relay; VS Code does not load extensions. On the phone an open-mode action needs `panel.mobile: true`, a background action does not.
 
-`contributes.background` is `{ entry: "<package-local .html>" }`. It starts on demand for an action or command and adds no visible UI. With a background entry, `panel.entry` may be omitted: there is no rail icon, attach picker, or full-screen page, but background actions, slash commands, storage and granted APIs work. Identity remains in `panel.id/name/icon`. Open-mode actions, `page: true`, and enabled `attach` require `panel.entry`; a page with its own `entry` does not; invalid combinations fail as `invalid-panel`. `tools`, `providerLogos` and `iconPacks` work without either entry. Invalid background paths or a missing entry field fail as `invalid-background`.
+`contributes.background` is `{ entry: "<package-local .html>" }`. It starts on demand for an action or command and adds no visible UI. With a background entry, `panel.entry` may be omitted: there is no rail icon, attach picker, or full-screen page, but background actions, slash commands, storage and granted APIs work. Identity remains in `panel.id/name/icon`. Open-mode actions, `page: true`, and enabled `attach` require `panel.entry`; a page with its own `entry` does not; invalid combinations fail as `invalid-panel`. `tools`, `toolAccents`, `providerLogos` and `iconPacks` work without either entry. Invalid background paths or a missing entry field fail as `invalid-background`.
 
 When both entries exist, the visible panel cannot register the slash-command resolver: the hidden background entry handles `onResolve` and receives `surface: "background"`. Existing panel-only commands retain their current behavior. Clicking an attached chip from a background-only extension shows a no-panel notice; its browser action remains available.
 
@@ -659,6 +659,7 @@ Used by the OpenChamber host and by tools that validate packages. Guests rarely 
 | `capabilities`        | Optional list of `prompt`, `sessions`, `files`, `model`, `shells`, `knowledge`, `workflows`, `microphone`, `notify`. `files` is read **and** write inside the open project; `model` is `generate`; `shells` is the running-shell methods; `knowledge` reads plans and todos and opens a plan; `workflows` reads run summaries and opens a run; `microphone` is `openMicrophone`; `notify` sends notifications through the host. Approved once at install |
 | `actions` | Optional, 1–8 entries, unique kebab-case `id`, `label` 1–40 chars, optional `icon` with the `panel.icon` rules, `where: "message" \| "session" \| "selection" \| "file" \| "diff"`, optional `display: "label" \| "icon" \| "both"` on a selection, optional `mode: "open" \| "background"`. Message actions may narrow `roles` to `["user"]` / `["assistant"]`, default both. Session actions may request `payload: ["messages"]`, adding the `conversation` capability. Invalid shape is `invalid-actions`. Default `open` mode opens the guest with `ready.item`, using the attach dialog for `attach: "dialog"` and the rail otherwise. `background` calls `onAction` in a temporary hidden frame; see Background actions above |
 | `commands`            | Optional, 1–8 entries, unique `name` matching `/^[a-z][a-z0-9-]{0,23}$/`, optional `description` 1–80 chars (`invalid-commands`). `/name args` in the chat box calls `onResolve` instead of the model and attaches what it returns. A name the composer already has (built-in, OpenCode command, skill) is ignored with a console warning |
+| `toolAccents`         | Optional, 1–16 rules. Color a tool label using the agent named in its input or map input values to theme tones. See [Tool label accents](#tool-label-accents). |
 | `tools`               | Optional, 1–16 entries that say how the extension's tool calls look in the chat. `match` is the full tool name OpenCode reports (`jira_search`), 1–128 chars of `[A-Za-z0-9_.:-]`, with `*` allowed once at the end as a suffix wildcard (`jira_*`). Optional `name` (1–40, the header title when `title` is absent or renders empty), `icon` (Remixicon name or package `.svg` path, same rules as `panel.icon`; the SVG is drawn in the text colour at the glyph size), `title` / `subtitle` templates (1–200, `{input.path}` / `{output.path}` / `{metadata.path}` placeholders, a missing path renders empty, values are cut at 200), `output` `"auto"` (default) \| `"text"` \| `"json"` \| `"markdown"` \| `"code"` \| `"table"` \| `"card"`, `language` (code only), `columns` (table only, 1–16 dotted paths; rows are the output array or `output.items`), `card` (card only, see Tool cards below). Bad shape is `invalid-tools`. An exact `match` beats a wildcard from any extension; among equals the first extension wins. Only an enabled, fully approved extension's rules apply. With Code Mode, a finished script that made one call is matched under the tool's direct name (`example.findings` in the script is `example_findings`) and shows as that tool's row, with `output` being what the script returned; a running script, a script with several calls, and a failed call or a failed script keep the script row |
 | `providerLogos`       | Optional map of 1–256 OpenCode provider IDs (`/^[a-z0-9][a-z0-9._-]{0,63}$/`, the ID OpenCode reports; IDs the app draws with the same bundled logo follow it, like `claude` for `anthropic`) to a package `.svg` or `.png`, up to 1 MiB each. An alias is another key with the same file. Bad shape is `invalid-provider-logos`; a missing, empty or larger file fails install as `invalid-manifest`. Order for one provider: uploaded logo, chosen icon, extension logo, bundled logo, models.dev logo, generic mark. The first enabled, fully approved extension wins a provider. The image keeps its colours; `currentColor` in an SVG follows the theme. No capability and no page needed. Web, desktop and the phone: VS Code loads no extensions |
 | `fileEditors`         | Optional, 1–8 editors: unique kebab-case `id`, `title` 1–60 chars, `match` 1–16 file-name patterns (no `/`, not only wildcards), `entry` package `.html` with built scripts, optional `content` `"text"` (default) or `"binary"` (`invalid-file-editors`). See File editors above |
@@ -704,6 +705,33 @@ In `package.json`, declare the floor inside `openchamber`. In a bare manifest, d
 Declare 1 to 8 sections, 1 to 32 fields each, 64 fields total. A field id matches `^[a-z][a-z0-9-]*$`, up to 64 characters, excluding `constructor` and `prototype`. Ids are unique across sections and `integration.settings`. Titles, labels and option values take 1 to 120 characters. A field can have a `description` of 1 to 500 characters. A select has 1 to 50 distinct values. Its default must match one of them.
 
 `onSettings` and the service's `readSettings()` return strings, including `"true"` and `"false"`. An unset field uses its typed `default` or is absent. Text takes up to 2,000 characters. A secret text field has no default. Leaving it blank keeps the stored value. Only the service can read it. The host stores it in `guest-auth.json` alongside integration credentials.
+
+#### Tool label accents
+
+`contributes.toolAccents` colors the label of a single tool call. It needs no page, script or permission. One extension can supply the title with `tools` and another can supply its color. A package can also declare both:
+
+```json
+{
+  "tools": [
+    { "match": "subagent", "title": "{input.agent}" },
+    { "match": "task", "title": "{input.subagent_type}" }
+  ],
+  "toolAccents": [
+    { "match": "subagent", "agent": "input.agent" },
+    { "match": "task", "agent": "input.subagent_type" },
+    { "match": "deploy_*", "value": "input.environment", "tones": { "production": "warning", "staging": "info" } }
+  ]
+}
+```
+
+Declare 1 to 16 rules. `match` follows `tools` independently: an exact name beats a trailing wildcard, then the first active extension in catalog order wins. Within one extension the first equal match wins. In Code Mode, a successful script with one eligible direct call matches that tool's name and input, even without a `tools` rule. An accent alone never changes the script's title or output.
+
+- `agent` names the input field holding the agent name. OpenChamber uses that agent's configured color or its theme color.
+- `value` names the input field to look up in `tones`. Map 1 to 16 exact strings of 1 to 64 characters to `info`, `success`, `warning`, `error` or `neutral`. `neutral` keeps the default color.
+
+OpenChamber adjusts both kinds of color for text contrast against the chat background, including a background set by the theme or its active state. Over a picture, a pattern or a see-through window the label keeps its default color, unless the theme puts an opaque chat background on top.
+
+Use one form per rule. Paths start with `input.`, use dots between fields or array indexes and take up to 200 characters. Each segment takes letters A to Z or a to z, digits, `_` and `-`. Blank, missing, non-string, unmapped or over 200 character values keep the default color. Errors keep their error styling. A group of calls keeps its usual heading. The icon, detail and output stay unchanged. Invalid declarations return `invalid-tools`. Older hosts ignore `toolAccents`.
 
 #### Tool input previews
 

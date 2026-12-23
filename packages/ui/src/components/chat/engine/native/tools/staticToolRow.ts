@@ -143,7 +143,6 @@ export function createStaticToolRow(input: StaticToolRowInput, context: NativeCo
     const titleText = document.createTextNode('');
     title.append(titleText);
     syncColor(iconContainer, ICON_COLOR);
-    syncColor(title, DESCRIPTION_COLOR);
     const icon = toolIcon(iconContainer);
     const busy = busyTitle(title);
     const fallback = textSpan();
@@ -156,6 +155,8 @@ export function createStaticToolRow(input: StaticToolRowInput, context: NativeCo
         const firstPart = activities[0]?.part;
         const presentation = firstPart?.type === 'tool' ? next.toolRows?.resolvePresentation(firstPart.tool) ?? null : null;
         const displayName = presentation?.name ?? getToolMetadata(toolName).displayName;
+        const accent = activities.length === 1 && firstPart?.type === 'tool' ? next.toolRows?.resolveAccent?.(firstPart) : undefined;
+        syncColor(title, accent ?? DESCRIPTION_COLOR);
         icon.update(toolName, presentation, next.islands);
         const running = activities.filter(isActivityRunning);
         const awaiting = next.toolRows?.callsAwaitingPermission;
