@@ -27,6 +27,7 @@ import { Text as AnimatedText } from "./text";
 import { renderAnimatedPathWithIcon } from "./tool-path-rendering";
 import { getToolIcon } from "./tool-presentation";
 import { ToolRowBody } from "./tool-row-body";
+import { toolRowText } from "./tool-row-text";
 import { ToolDuration } from "./tool-duration";
 import { rowTooltip } from "./row-tooltip";
 import { t } from "../lib/i18n";
@@ -55,7 +56,6 @@ export type ToolPartContentProps = ToolRowContentProps & {
   testID?: string;
 };
 
-const ROW_TEXT = "text-[12.5px] leading-5 sm:leading-6 tracking-normal";
 const FINAL = new Set(["completed", "error", "aborted", "failed", "timeout", "cancelled"]);
 const WHOLE = { status: "whole" } as const;
 const WAITING = { status: "loading", showProgress: false } as const;
@@ -171,7 +171,7 @@ export function ToolPartContent(props: ToolPartContentProps) {
   );
   const heading = () => (
     <MinDurationShineText active={active() && !error()} title={multi() ? undefined : title()} minDurationMs={300}
-      class={`${ROW_TEXT} shrink-0 font-normal ${error() ? "text-status-error" : "text-tools-description"}`}>
+      class={`${toolRowText()} shrink-0 font-normal ${error() ? "text-status-error" : "text-tools-description"}`}>
       <Text>{title()}</Text>
     </MinDurationShineText>
   );
@@ -181,18 +181,18 @@ export function ToolPartContent(props: ToolPartContentProps) {
     const reason = justification(summary);
     const failure = error() && !expanded() ? props.failureReason : undefined;
     return (
-      <View class={`min-w-0 shrink flex-1 flex-row items-center gap-1 text-tools-description ${ROW_TEXT}`}>
+      <View class={`min-w-0 shrink flex-1 flex-row items-center gap-1 text-tools-description ${toolRowText()}`}>
         <View class="min-w-0 shrink flex-1 flex-row items-center gap-1">
-          {reason ? <Text class={`min-w-0 shrink truncate ${ROW_TEXT}`} tooltip={rowTooltip(<Text>{reason}</Text>)}>{reason}</Text> : null}
+          {reason ? <Text class={`min-w-0 shrink truncate ${toolRowText()}`} tooltip={rowTooltip(<Text>{reason}</Text>)}>{reason}</Text> : null}
           {!reason && detail ? (
             summary.descriptionPath && summary.descriptionPath === detail
-              ? renderAnimatedPathWithIcon(summary.descriptionPath, animate(), false, showIcons(), ROW_TEXT, part("path"))
+              ? renderAnimatedPathWithIcon(summary.descriptionPath, animate(), false, showIcons(), toolRowText(), part("path"))
               : isShellTool(tool()) && !summary.guestSubtitle
-                ? <Text class={`min-w-0 shrink truncate text-tools-title ${ROW_TEXT}`} tooltip={rowTooltip(<Text>{detail}</Text>)}>
+                ? <Text class={`min-w-0 shrink truncate text-tools-title ${toolRowText()}`} tooltip={rowTooltip(<Text>{detail}</Text>)}>
                     {tokenizeShellCommand(detail).map((token) => <Text class={TOKEN_CLASS[token.kind]}>{token.text}</Text>)}
                   </Text>
                 : <View class="min-w-0 shrink" tooltip={rowTooltip(<Text>{detail}</Text>)}>
-                    <AnimatedText variant={animate() ? "generate-effect" : "static"} class={`min-w-0 shrink truncate text-tools-title ${ROW_TEXT}`}>{detail}</AnimatedText>
+                    <AnimatedText variant={animate() ? "generate-effect" : "static"} class={`min-w-0 shrink truncate text-tools-title ${toolRowText()}`}>{detail}</AnimatedText>
                   </View>
           ) : null}
           {failure ? <>
@@ -223,7 +223,7 @@ export function ToolPartContent(props: ToolPartContentProps) {
           <View class="w-full min-w-0 flex-row flex-wrap items-center gap-x-2 gap-y-0.5">
             <View class="h-5 shrink-0 flex-row items-center gap-1.5">{glyph()}{heading()}</View>
             <ApplyPatchFileButtons currentDirectory={directory()} metadata={state().metadata} animate={animate()}
-              testID={part("patch")} showFileIcons={showIcons()} textClass={ROW_TEXT} fileEntries={props.patchFileEntries}
+              testID={part("patch")} showFileIcons={showIcons()} textClass={toolRowText()} fileEntries={props.patchFileEntries}
               openDiffLabel={t("chat.toolPart.openFileDiff")} onFileClick={props.openApplyPatchFile} />
           </View>
         ) : (
@@ -245,7 +245,7 @@ export function ToolPartContent(props: ToolPartContentProps) {
                 && (active() || state().time?.start !== undefined || props.durationText !== undefined) ? (
                   <ToolDuration start={state().time?.start ?? localStart()} end={active() ? undefined : state().time?.end} value={props.durationText} />
                 ) : null}
-              {props.header?.label ? <Text class={`shrink-0 text-muted-foreground ${ROW_TEXT}`}>{t(props.header.label === "stopped"
+              {props.header?.label ? <Text class={`shrink-0 text-muted-foreground ${toolRowText()}`}>{t(props.header.label === "stopped"
                 ? "chat.toolPart.background.stoppedLabel" : "chat.toolPart.background.label")}</Text> : null}
             </View>
             {bodyDescription()}

@@ -10,7 +10,7 @@ import { useUIStore } from "@/stores/useUIStore";
 import { t } from "../lib/i18n";
 import { select } from "../state/bind";
 import { ApplyPatchFileButtons } from "../ui/apply-patch-file-buttons";
-import { ROW_TEXT } from "./tool-row-detail";
+import { toolRowText } from "../ui/tool-row-text";
 
 type Metadata = Parameters<typeof getApplyPatchFileEntries>[0];
 type PatchedFile = ReturnType<typeof getApplyPatchFileEntries>[number];
@@ -31,7 +31,7 @@ export function PatchedFilesLine(props: { lead: JSX.Element; entries: PatchedFil
   return (
     <View class="w-full min-w-0 flex-row flex-wrap items-center gap-x-2 gap-y-0.5">
       <View class="h-5 shrink-0 flex-row items-center gap-1.5">{props.lead}</View>
-      <ApplyPatchFileButtons metadata={props.metadata} fileEntries={props.entries} animate={false} textClass={ROW_TEXT}
+      <ApplyPatchFileButtons metadata={props.metadata} fileEntries={props.entries} animate={false} textClass={toolRowText()}
         showFileIcons={showFileIcons()} openDiffLabel={t("chat.toolPart.openFileDiff")} testID={props.testID} />
     </View>
   );

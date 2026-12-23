@@ -26,11 +26,11 @@ import type { IconName } from "../ui/icon";
 import { ReasoningTimelineBlock } from "../ui/reasoning-part";
 import { SessionNoticeBlock } from "../ui/session-notice-block";
 import ToolPart from "../ui/tool-part";
+import { toolRowText } from "../ui/tool-row-text";
 import type { Row } from "./rows";
 import { timelineMessage } from "./turns";
 
 const LINE = "flex-row items-center gap-1.5 py-1.5 sm:py-1 ps-px";
-const TEXT = "text-[12.5px] leading-5 sm:leading-6 tracking-normal";
 const BODY = { markdownVariant: "assistant" as const, maxHeightClassName: "max-h-[60vh]" };
 
 type Report = {
@@ -116,10 +116,10 @@ function CompactionNotice(props: { message: Extract<Message, { role: "compaction
       ) : (
         <View testID={testID} class={LINE}>
           <Icon name={icon} class={`size-3.5 shrink-0 ${tint}`} />
-          <Text class={`${TEXT} text-tools-description`}>{title}</Text>
+          <Text class={`${toolRowText()} text-tools-description`}>{title}</Text>
         </View>
       )}
-      {message.error ? <Text class={`${TEXT} ps-5 text-status-error`}>{message.error.message}</Text> : null}
+      {message.error ? <Text class={`${toolRowText()} ps-5 text-status-error`}>{message.error.message}</Text> : null}
     </View>
   );
 }

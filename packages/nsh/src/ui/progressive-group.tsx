@@ -20,11 +20,8 @@ import { MinDurationShineText } from "./min-duration-shine-text";
 import { rowTooltip } from "./row-tooltip";
 import { Text } from "./text";
 import { getToolIcon } from "./tool-presentation";
+import { toolRowText } from "./tool-row-text";
 import { Tooltip } from "./tooltip";
-
-const TOOL_ROW_TEXT_CLASS = "text-[12.5px] leading-5 sm:leading-6 tracking-normal";
-const TOOL_ROW_TITLE_CLASS = cx("font-normal", TOOL_ROW_TEXT_CLASS);
-const TOOL_ROW_DESCRIPTION_CLASS = TOOL_ROW_TEXT_CLASS;
 
 export type StaticToolDetails = {
   getToolFilePath: (activity: TurnActivityPart) => string | null | undefined;
@@ -70,7 +67,7 @@ const readFilePath = (displayPath: string, animate: boolean): JSX.Element => {
       <View class="min-w-0 flex-1" tooltip={rowTooltip(displayPath)}>
         <Text
           variant={animate ? "generate-effect" : "static"}
-          class={cx("min-w-0 truncate whitespace-nowrap text-tools-title", TOOL_ROW_DESCRIPTION_CLASS)}
+          class={cx("min-w-0 truncate whitespace-nowrap text-tools-title", toolRowText())}
         >
           {displayPath}
         </Text>
@@ -83,7 +80,7 @@ const readFilePath = (displayPath: string, animate: boolean): JSX.Element => {
   const displayDir = absolute ? dir.slice(1) : dir;
   return (
     <View
-      class={cx("min-w-0 max-w-full flex-1 flex-row items-baseline overflow-hidden", TOOL_ROW_DESCRIPTION_CLASS)}
+      class={cx("min-w-0 max-w-full flex-1 flex-row items-baseline overflow-hidden", toolRowText())}
       style={{ direction: "ltr" }}
       tooltip={rowTooltip(displayPath)}
     >
@@ -162,7 +159,7 @@ export function StaticToolRow(props: StaticToolRowProps) {
       <MinDurationShineText
         active={running()}
         minDurationMs={1000}
-        class={cx(TOOL_ROW_TITLE_CLASS, "shrink-0 flex-row items-center text-tools-description")}
+        class={cx("font-normal", toolRowText(), "shrink-0 flex-row items-center text-tools-description")}
         title={displayName()}
       >
         <NativeText>{displayName()}</NativeText>
@@ -187,7 +184,7 @@ export function StaticToolRow(props: StaticToolRowProps) {
                 testID={part(`file-${entry.path}`)}
                 role="button"
                 accessibilityLabel={entry.offset ? `${entry.displayPath}:${entry.offset}` : entry.displayPath}
-                class={cx("min-w-0 flex-1 flex-row items-center justify-start gap-1 text-tools-description hover:opacity-90", TOOL_ROW_DESCRIPTION_CLASS)}
+                class={cx("min-w-0 flex-1 flex-row items-center justify-start gap-1 text-tools-description hover:opacity-90", toolRowText())}
                 onPress={() => details()?.openFile(entry.path, entry.offset)}
               >
                 {showToolFileIcons() ? <FileTypeIcon filePath={entry.path} class="h-3.5 w-3.5" /> : null}
@@ -201,7 +198,7 @@ export function StaticToolRow(props: StaticToolRowProps) {
             <View class="min-w-0 flex-1 flex-row" tooltip={rowTooltip(description)}>
               <Text
                 variant={props.animateTailText ? "generate-effect" : "static"}
-                class={cx("min-w-0 truncate whitespace-nowrap text-tools-title", TOOL_ROW_DESCRIPTION_CLASS)}
+                class={cx("min-w-0 truncate whitespace-nowrap text-tools-title", toolRowText())}
               >
                 {`"${description}"`}
               </Text>
@@ -212,7 +209,7 @@ export function StaticToolRow(props: StaticToolRowProps) {
         ? descriptions().map((url) => (
             <ChatExternalLink
               href={url}
-              class={cx("min-w-0 flex-1 flex-row items-center gap-1.5 underline text-tools-title hover:opacity-90", TOOL_ROW_DESCRIPTION_CLASS)}
+              class={cx("min-w-0 flex-1 flex-row items-center gap-1.5 underline text-tools-title hover:opacity-90", toolRowText())}
               title={url}
             >
               <ExternalLinkFavicon href={url} faviconUrl={props.faviconUrl} />
@@ -233,14 +230,14 @@ export function StaticToolRow(props: StaticToolRowProps) {
                 else props.onOpenSkillSettings?.(entry.name, directory());
               }}
             >
-              <NativeText class={cx("truncate whitespace-nowrap text-start text-tools-title", TOOL_ROW_DESCRIPTION_CLASS)}>{entry.name}</NativeText>
+              <NativeText class={cx("truncate whitespace-nowrap text-start text-tools-title", toolRowText())}>{entry.name}</NativeText>
             </View>
           ))
         : null}
       {!isReadGroup() && !isSearchGroup() && !isFetchGroup() && !isSkillGroup() && descriptions().length > 0 ? (
         <Text
           variant={props.animateTailText ? "generate-effect" : "static"}
-          class={cx("min-w-0 flex-1 truncate whitespace-nowrap text-tools-title", TOOL_ROW_DESCRIPTION_CLASS)}
+          class={cx("min-w-0 flex-1 truncate whitespace-nowrap text-tools-title", toolRowText())}
         >
           {descriptions().join(" ")}
         </Text>

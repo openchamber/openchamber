@@ -7,8 +7,7 @@ import { getExternalFaviconUrl } from "@/lib/url";
 import { t } from "../lib/i18n";
 import { rowTooltip } from "../ui/row-tooltip";
 import { renderAnimatedPathWithIcon } from "../ui/tool-path-rendering";
-
-export const ROW_TEXT = "text-[12.5px] leading-5 sm:leading-6 tracking-normal";
+import { toolRowText } from "../ui/tool-row-text";
 
 const openLink = (url: string) => {
   if (chatExternalLinkHref(url)) void openUrl(url);
@@ -49,7 +48,7 @@ function FetchLink(props: { url: string }) {
           <Image src={src()} accessibilityElementsHidden class="size-3.5 rounded-sm" onError={() => failed.set(true)} />
         </View>
       )}</If>
-      <Text class={`${ROW_TEXT} min-w-0 shrink truncate whitespace-nowrap text-tools-title underline decoration-tools-description underline-offset-2`}>{props.url}</Text>
+      <Text class={`${toolRowText()} min-w-0 shrink truncate whitespace-nowrap text-tools-title underline decoration-tools-description underline-offset-2`}>{props.url}</Text>
     </View>
   );
 }
@@ -57,29 +56,29 @@ function FetchLink(props: { url: string }) {
 export function ToolDetail(props: { detail: ToolRowDetail; showFileIcons: boolean; quiet: boolean; compact?: boolean; testID?: string; onOpenSkill: (name: string) => void }) {
   return () => {
     const { kind, text, issue, running } = props.detail;
-    if (kind === "path") return <View testID={props.testID} class={`min-w-0 ${props.compact ? "shrink" : "flex-1"} flex-row items-center ${props.quiet ? "hover:opacity-90" : ""}`}>{renderAnimatedPathWithIcon(text, false, false, props.showFileIcons, ROW_TEXT)}</View>;
+    if (kind === "path") return <View testID={props.testID} class={`min-w-0 ${props.compact ? "shrink" : "flex-1"} flex-row items-center ${props.quiet ? "hover:opacity-90" : ""}`}>{renderAnimatedPathWithIcon(text, false, false, props.showFileIcons, toolRowText())}</View>;
     const tooltip = rowTooltip(<Text>{text}</Text>);
     if (kind === "link") return <FetchLink url={text} />;
     if (kind === "skill") return (
       <Text role="button" onPress={() => props.onOpenSkill(text)}
-        class={`${ROW_TEXT} min-w-0 flex-1 truncate whitespace-nowrap text-tools-title hover:opacity-90`}>{text}</Text>
+        class={`${toolRowText()} min-w-0 flex-1 truncate whitespace-nowrap text-tools-title hover:opacity-90`}>{text}</Text>
     );
     const width = props.compact || issue || running ? "shrink" : "flex-1";
     const described = kind === "command" ? (
-      <Text class={`${ROW_TEXT} min-w-0 ${width} truncate whitespace-nowrap text-tools-title`} style={{ writingDirection: "ltr" }} tooltip={tooltip}>
+      <Text class={`${toolRowText()} min-w-0 ${width} truncate whitespace-nowrap text-tools-title`} style={{ writingDirection: "ltr" }} tooltip={tooltip}>
         {tokenizeShellCommand(text).map((token) => <Text class={TOKEN_CLASS[token.kind]}>{token.text}</Text>)}
       </Text>
     ) : text ? (
-      <Text class={`${ROW_TEXT} min-w-0 ${width} truncate whitespace-nowrap ${kind === "reason" ? "text-tools-description" : "text-tools-title"}`} tooltip={tooltip}>{text}</Text>
+      <Text class={`${toolRowText()} min-w-0 ${width} truncate whitespace-nowrap ${kind === "reason" ? "text-tools-description" : "text-tools-title"}`} tooltip={tooltip}>{text}</Text>
     ) : null;
     if (!issue && !running) return described;
     return (
       <View class={`min-w-0 ${props.compact ? "shrink" : "flex-1"} flex-row items-center gap-1`}>
         {described}
-        {running ? <Text class={`${ROW_TEXT} shrink-0 text-status-info`}>{`${t("gitView.operation.state.running")} ×${running}`}</Text> : null}
+        {running ? <Text class={`${toolRowText()} shrink-0 text-status-info`}>{`${t("gitView.operation.state.running")} ×${running}`}</Text> : null}
         {issue ? <>
-          {text ? <Text accessibilityElementsHidden class={`${ROW_TEXT} shrink-0 text-muted-foreground/60`}>·</Text> : null}
-          <Text class={`${ROW_TEXT} max-w-[50%] shrink-0 truncate whitespace-nowrap text-status-error`} tooltip={rowTooltip(<Text>{issue}</Text>)}>{issue}</Text>
+          {text ? <Text accessibilityElementsHidden class={`${toolRowText()} shrink-0 text-muted-foreground/60`}>·</Text> : null}
+          <Text class={`${toolRowText()} max-w-[50%] shrink-0 truncate whitespace-nowrap text-status-error`} tooltip={rowTooltip(<Text>{issue}</Text>)}>{issue}</Text>
         </> : null}
       </View>
     );

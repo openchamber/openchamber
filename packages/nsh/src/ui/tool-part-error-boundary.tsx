@@ -2,6 +2,7 @@ import { cleanup, effect, ErrorBoundary, signal, Text, untracked, View } from "n
 import type { JSX } from "nsh";
 
 import { getToolIcon } from "./tool-presentation";
+import { toolRowText } from "./tool-row-text";
 
 export const toolPartErrorRowClass = "min-w-0 flex-row items-center gap-1.5 ps-px pe-2 py-1 rounded-xl";
 
@@ -48,11 +49,11 @@ export function ToolPartErrorBoundary(props: Props) {
       <>
         <View class="size-3.5 shrink-0 text-status-error">{getToolIcon(props.toolName, null, undefined, partID("icon"))}</View>
         <View testID={partID("title")} class="shrink-0">
-          <Text class="text-[12.5px] leading-6 text-status-error">{props.displayName}</Text>
+          <Text class={`${toolRowText()} text-status-error`}>{props.displayName}</Text>
         </View>
         {message ? (
           <View testID={partID("description")} tooltip={message} class="min-w-0 shrink truncate">
-            <Text class="truncate text-[12.5px] leading-6 text-tools-description">{`${props.errorLabel}: ${message}`}</Text>
+            <Text class={`truncate ${toolRowText()} text-tools-description`}>{`${props.errorLabel}: ${message}`}</Text>
           </View>
         ) : null}
       </>

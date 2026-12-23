@@ -140,7 +140,13 @@ fn prose_metrics(variant: &str, phone: bool) -> (f32, f32) {
     }
 }
 
-fn chat_parts(prose_size: f32, prose_line: f32, reasoning: bool) -> TextViewParts {
+/// Inline code takes React's `--text-code`, which grows on the phone. Its
+/// line is the prose's, as in React, where the shorter span sits inside it.
+fn inline_code_size(phone: bool) -> f32 {
+    if phone { 14.0 } else { 12.0 }
+}
+
+fn chat_parts((prose_size, prose_line): (f32, f32), code_size: f32, reasoning: bool) -> TextViewParts {
     let ink = |normal| token(if reasoning { "surface-muted-foreground" } else { normal });
     let heading = ink("foreground");
     let bold = ink("markdown-bold");
@@ -183,10 +189,10 @@ fn chat_parts(prose_size: f32, prose_line: f32, reasoning: bool) -> TextViewPart
             s.text_size(px(12.0)).line_height(px(23.0)).pr(px(13.0)).mt(px(10.0)).text_color(line_number)
         })
         .part(TextViewPart::Code, move |s| {
-            s.text_color(inline).bg(chip).rounded(px(6.0)).text_size(px(12.0)).px(px(5.6)).py(px(1.6))
+            s.text_color(inline).bg(chip).rounded(px(6.0)).text_size(px(code_size)).px(px(5.6)).py(px(1.6))
         })
         .part(TextViewPart::CodeLink, move |s| {
-            s.font_family(mono_font).text_size(px(12.0)).text_color(inline).text_decoration_color(inline).underline_offset(px(2.0))
+            s.font_family(mono_font).text_size(px(code_size)).text_color(inline).text_decoration_color(inline).underline_offset(px(2.0))
         })
         .part(TextViewPart::Link, move |s| s.text_color(link))
         .part(TextViewPart::Blockquote, move |s| s.text_color(quote).border_color(quote_border).ps(px(12.8)))
@@ -280,8 +286,8 @@ pub enum PartTextEvent {
 pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElement {
     let phone = props.phone.get_untracked();
     let kind = props.variant.get_untracked();
-    let (prose_size, prose_line) = prose_metrics(&kind, phone);
-    provide_context(chat_parts(prose_size, prose_line, kind.as_ref() == "reasoning"));
+    let prose = prose_metrics(&kind, phone);
+    provide_context(chat_parts(prose, inline_code_size(phone), kind.as_ref() == "reasoning"));
     let signals = computed(move || part_signals(&props.part_id.get()));
     let variant = move || props.variant.get();
     let foreground = token("foreground");
@@ -432,7 +438,7 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
             "reasoning" => muted(),
             _ => token("markdown-prose")(),
         })
-        .line_height(move || px(if !phone && variant().as_ref() == "user" { 24.0 } else { prose_line }))
+        .line_height(move || px(if !phone && variant().as_ref() == "user" { 24.0 } else { prose.1 }))
 }
 
 /// How many matches of `terms` the assistant's or user's text part
@@ -892,7 +898,7 @@ impl PartialEq for PartSignals {
 
 #[cfg(test)]
 mod tests {
-    use super::prose_metrics;
+    use super::{inline_code_size, prose_metrics};
 
     #[test]
     fn transcript_prose_matches_desktop_and_mobile() {
@@ -902,5 +908,7 @@ mod tests {
         assert_eq!(prose_metrics("reasoning", false), (12.5, 20.0));
         assert_eq!(prose_metrics("user", true), (16.0, 26.0));
         assert_eq!(prose_metrics("user", false), (14.0, 23.0));
+        assert_eq!(inline_code_size(true), 14.0);
+        assert_eq!(inline_code_size(false), 12.0);
     }
 }

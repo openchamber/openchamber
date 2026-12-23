@@ -11,10 +11,10 @@ import { Icon } from "./icon";
 import type { IconName } from "./icon";
 import { icons } from "./icons";
 import { ReasoningTimelineBlock } from "./reasoning-part";
+import { toolRowText } from "./tool-row-text";
 import { t } from "../lib/i18n";
 
 const LINE = "flex-row w-full min-w-0 items-center gap-1.5 py-1.5 sm:py-1 ps-px pe-2";
-const TEXT = "text-[12.5px] leading-5 sm:leading-6 tracking-normal text-tools-description";
 const NAME_SLOT = "\u0000";
 
 const part = (id: string | undefined, suffix: string) => id ? `${id}-${suffix}` : undefined;
@@ -50,7 +50,7 @@ export function SessionNoticeBlock(props: SessionNoticeBlockProps) {
       return (
         <View testID={id} class={LINE}>
           <NoticeIcon testID={part(id, "icon")} icon={line.icon} iconClass={line.iconClass} />
-          <Text class={cx(TEXT, "min-w-0 truncate")} tooltip={line.title}>{line.title}</Text>
+          <Text class={cx(toolRowText(), "text-tools-description min-w-0 truncate")} tooltip={line.title}>{line.title}</Text>
         </View>
       );
     }
@@ -68,8 +68,8 @@ export function SessionNoticeBlock(props: SessionNoticeBlockProps) {
           }}
         >
           <NoticeIcon testID={part(id, "icon")} icon={line.icon} iconClass={line.iconClass} />
-          <Text class={cx(TEXT, "shrink-0 font-normal group-hover/notice:underline group-focus-visible/notice:underline")}>{line.title}</Text>
-          <Text class={cx(TEXT, "min-w-0 truncate")} tooltip={line.description}>{line.description}</Text>
+          <Text class={cx(toolRowText(), "text-tools-description shrink-0 font-normal group-hover/notice:underline group-focus-visible/notice:underline")}>{line.title}</Text>
+          <Text class={cx(toolRowText(), "text-tools-description min-w-0 truncate")} tooltip={line.description}>{line.description}</Text>
         </View>
       );
     }

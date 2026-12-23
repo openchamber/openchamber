@@ -36,6 +36,7 @@ import { useMobileAppActions } from "../ui/mobile-app-scope";
 import { Icon, type IconName } from "../ui/icon";
 import { PromptOriginLink } from "../ui/prompt-origin-link";
 import { ToolDuration } from "../ui/tool-duration";
+import { toolRowText } from "../ui/tool-row-text";
 import { resolveToolIcon, TOOL_ICON_CLASS } from "../ui/tool-presentation";
 import type { ToolPart } from "@/lib/opencode/model";
 import { isExecuteTool, isFileChangeTool, isPatchTool, isShellTool, isSkillTool, isSubagentTool, isTodoWriteTool, subagentAgent, toolDescription } from "@/lib/opencode/tools";
@@ -53,7 +54,7 @@ import { ChatPartText, type TranscriptTableExpansion } from "./part-text";
 import type { PromptContext } from "./message-contexts";
 import { pendingPromptText } from "./pending-prompts";
 import { activityLabels, foldTitle, readToolState } from "./activity-summary";
-import { ROW_TEXT, SEARCH_TOOLS, FETCH_TOOLS, shortDescription, ToolDetail, inputText, useBusyTitle, type ToolRowDetail } from "./tool-row-detail";
+import { SEARCH_TOOLS, FETCH_TOOLS, shortDescription, ToolDetail, inputText, useBusyTitle, type ToolRowDetail } from "./tool-row-detail";
 import { toolPart } from "./rows";
 import { createSubagentCall } from "./subagent-call";
 import { SubagentStop } from "./subagent-stop";
@@ -99,7 +100,8 @@ function SelectionMark(props: { kind: "prompt" | "answer"; selection?: () => Row
 }
 
 const META = "text-[12.5px] leading-[18px]";
-const FOLD_LINE = `group/fold w-full min-w-0 flex-row items-center gap-1.5 rounded-xl py-1.5 pe-2 ps-px sm:py-1 text-tools-description ${ROW_TEXT}`;
+const countText = () => phoneSurface() ? toolRowText() : META;
+const foldLine = () => `group/fold w-full min-w-0 flex-row items-center gap-1.5 rounded-xl py-1.5 pe-2 ps-px sm:py-1 text-tools-description ${toolRowText()}`;
 
 type ActivityKind = "edit" | "run" | "explore" | "other";
 const GROUP_ICON: Record<ActivityKind, IconName> = { edit: "group-edit", run: "group-run", explore: "group-explore", other: "group-other" };
@@ -153,8 +155,8 @@ function Counts(props: { additions: () => number; deletions: () => number }) {
   return (
     <If when={props.additions() + props.deletions() > 0}>
       <View class="shrink-0 flex-row items-baseline gap-1 whitespace-nowrap">
-        <Text class={`${META} text-status-success`}>{`+${props.additions()}`}</Text>
-        <Text class={`${META} text-status-error`}>{`−${props.deletions()}`}</Text>
+        <Text class={`${countText()} text-status-success`}>{`+${props.additions()}`}</Text>
+        <Text class={`${countText()} text-status-error`}>{`−${props.deletions()}`}</Text>
       </View>
     </If>
   );
@@ -359,7 +361,7 @@ function ActivityDescription(props: { summary: () => Summary }) {
     <>
       <If when={files() > 0}>
         <View class="shrink-0 flex-row items-center gap-1">
-          <Text class={`${ROW_TEXT} text-tools-title`}>
+          <Text class={`${toolRowText()} text-tools-title`}>
             {files() === 1 ? t("chat.liveActivity.changedFile", { count: 1 }) : t("chat.liveActivity.changedFiles", { count: files() })}
           </Text>
           <If when={props.summary().countsComplete}>
@@ -369,10 +371,10 @@ function ActivityDescription(props: { summary: () => Summary }) {
       </If>
       <View testID="activity-description-rest" tooltip={labels().length > 0 ? <Text>{labels().join(" · ")}</Text> : undefined} class="min-w-0 shrink flex-row items-center gap-1.5">
         <If when={files() === 0 && labels().length > 0}>
-          <Text class={`${ROW_TEXT} shrink-0 text-tools-title`}>{labels()[0]}</Text>
+          <Text class={`${toolRowText()} shrink-0 text-tools-title`}>{labels()[0]}</Text>
         </If>
         <If when={others().length > 0}>
-          <Text class={`${ROW_TEXT} min-w-0 shrink truncate text-tools-description`}>{others().map((label) => `· ${label}`).join(" ")}</Text>
+          <Text class={`${toolRowText()} min-w-0 shrink truncate text-tools-description`}>{others().map((label) => `· ${label}`).join(" ")}</Text>
         </If>
       </View>
     </>
@@ -382,18 +384,18 @@ function ActivityDescription(props: { summary: () => Summary }) {
 // React's TurnFoldView: "Working…" while live, "Worked ·" and the description once settled, "Thinking" when no tool ran.
 export function FoldRow(props: { row: () => Of<"fold">; onToggle: () => void }) {
   return (
-    <View role="button" accessibilityState={{ expanded: props.row().open }} onPress={props.onToggle} class={FOLD_LINE}>
+    <View role="button" accessibilityState={{ expanded: props.row().open }} onPress={props.onToggle} class={foldLine()}>
       <FoldIcon icon={() => "stack"} open={() => props.row().open} />
       <If when={foldTitle(props.row().summary, props.row().live) === "worked"} else={
-        <Text class={`${ROW_TEXT} text-tools-title`}>
+        <Text class={`${toolRowText()} text-tools-title`}>
           {foldTitle(props.row().summary, props.row().live) === "working" ? t("chat.liveActivity.working") : t("chat.reasoningTrace.thinking")}
         </Text>
       }>
-        <Text class={`${ROW_TEXT} text-tools-title`}>{`${t("chat.exchange.worked")} ·`}</Text>
+        <Text class={`${toolRowText()} text-tools-title`}>{`${t("chat.exchange.worked")} ·`}</Text>
         <ActivityDescription summary={() => props.row().summary} />
       </If>
       <If when={props.row().hidden > 0}>
-        <Text class={`${ROW_TEXT} text-tools-description opacity-70`}>{`· ${t("chat.exchange.hiddenSteps", { count: props.row().hidden })}`}</Text>
+        <Text class={`${toolRowText()} text-tools-description opacity-70`}>{`· ${t("chat.exchange.hiddenSteps", { count: props.row().hidden })}`}</Text>
       </If>
     </View>
   );
@@ -405,12 +407,12 @@ export function GroupRow(props: { row: () => Of<"group">; onToggle: () => void; 
     <View style={indent(props.row().depth)}>
       <Guides depth={() => props.row().depth} />
       <View class="w-full min-w-0 flex-row items-center gap-1.5">
-        <View role="button" accessibilityState={{ expanded: props.row().open }} onPress={props.onToggle} class={`${FOLD_LINE} ${props.row().more ? "shrink" : "flex-1"}`}>
+        <View role="button" accessibilityState={{ expanded: props.row().open }} onPress={props.onToggle} class={`${foldLine()} ${props.row().more ? "shrink" : "flex-1"}`}>
           <FoldIcon icon={() => GROUP_ICON[activityKind(props.row().summary)]} open={() => props.row().open} />
           <ActivityDescription summary={() => props.row().summary} />
         </View>
         <If when={props.row().more}>{(more) => (
-          <Text role="button" onPress={() => props.onMore?.()} class={`${ROW_TEXT} shrink-0 whitespace-nowrap rounded-md px-1 py-1.5 opacity-60 hover:opacity-100 focus-visible:opacity-100 sm:py-1 text-tools-description`}>
+          <Text role="button" onPress={() => props.onMore?.()} class={`${toolRowText()} shrink-0 whitespace-nowrap rounded-md px-1 py-1.5 opacity-60 hover:opacity-100 focus-visible:opacity-100 sm:py-1 text-tools-description`}>
             {more().open ? t("chat.activityGroup.showLess") : t("chat.activityGroup.showEarlier", { count: more().hidden })}
           </Text>
         )}</If>
@@ -582,7 +584,7 @@ export function ToolRow(props: {
       expandable={row().expandable} error={row().status === "error"} class="h-5 text-foreground" />
   );
   const title = () => (
-    <Text class={`${ROW_TEXT} shrink-0 font-normal transition-opacity duration-200 ${row().status === "error" ? "text-status-error" : "text-tools-description"} ${busy() ? "opacity-70" : ""}`}>
+    <Text class={`${toolRowText()} shrink-0 font-normal transition-opacity duration-200 ${row().status === "error" ? "text-status-error" : "text-tools-description"} ${busy() ? "opacity-70" : ""}`}>
       {toolTitle()}
     </Text>
   );
@@ -598,7 +600,7 @@ export function ToolRow(props: {
           props.onToggle();
         } : undefined}
         accessibilityState={row().expandable ? { expanded: row().open } : undefined}
-        class={`min-w-0 flex-1 flex-row items-center gap-1.5 rounded-xl py-1.5 ps-px sm:py-1 ${headerDiffActions() ? "" : "pe-2"} ${ROW_TEXT}`}
+        class={`min-w-0 flex-1 flex-row items-center gap-1.5 rounded-xl py-1.5 ps-px sm:py-1 ${headerDiffActions() ? "" : "pe-2"} ${toolRowText()}`}
       >
         <If when={patchEntries()} else={<>
         {glyph()}
@@ -615,22 +617,22 @@ export function ToolRow(props: {
             isMobile={useUIStore((ui) => ui.isMobile)} openSubtask={openSubtask} />}
         </If>
         <If when={row().duration}>
-          {(duration) => <Text class={`${ROW_TEXT} shrink-0 tabular-nums text-muted-foreground`}>{duration()}</Text>}
+          {(duration) => <Text class={`${toolRowText()} shrink-0 tabular-nums text-muted-foreground`}>{duration()}</Text>}
         </If>
         <If when={row().runningSince}>
           {(start) => <ToolDuration start={start()} />}
         </If>
         <If when={row().subagent?.label}>
-          {(label) => <Text class={`${ROW_TEXT} shrink-0 text-muted-foreground`}>{t(label() === "stopped" ? "chat.toolPart.background.stoppedLabel" : "chat.toolPart.background.label")}</Text>}
+          {(label) => <Text class={`${toolRowText()} shrink-0 text-muted-foreground`}>{t(label() === "stopped" ? "chat.toolPart.background.stoppedLabel" : "chat.toolPart.background.label")}</Text>}
         </If>
         <If when={row().questionCount !== undefined}>
-          <Text class={`${ROW_TEXT} min-w-0 shrink truncate text-tools-title`}>{t("chat.toolPart.questionsAsked", { count: row().questionCount ?? 0 })}</Text>
+          <Text class={`${toolRowText()} min-w-0 shrink truncate text-tools-title`}>{t("chat.toolPart.questionsAsked", { count: row().questionCount ?? 0 })}</Text>
         </If>
         <If when={detail() || row().counts}><View class="min-w-0 flex-1 flex-row items-center gap-1">
           <If when={detail()}>{(shown) => <ToolDetail testID={`tool-detail-${row().partId}`} detail={shown()} showFileIcons={useUIStore((ui) => ui.showToolFileIcons)} compact={row().counts !== null}
             quiet={!row().expandable} onOpenSkill={(name) => openSkillSettings(name, props.directory())} />}</If>
           <If when={row().counts}>
-            {(counts) => <DiffCount class={META} testID={`tool-counts-${row().partId}`} added={counts().added} removed={counts().removed ?? 0} hideZero={counts().removed === null} />}
+            {(counts) => <DiffCount class={countText()} testID={`tool-counts-${row().partId}`} added={counts().added} removed={counts().removed ?? 0} hideZero={counts().removed === null} />}
           </If>
         </View></If>
         <If when={subagent.canStop()}>
@@ -667,12 +669,12 @@ export function ReasoningRow(props: { row: () => Of<"reasoning">; onToggle: () =
         accessibilityLabel={t(row().open ? "chat.reasoningTrace.collapseAria" : "chat.reasoningTrace.expandAria")}
         accessibilityState={{ expanded: row().open }}
         onPress={props.onToggle}
-        class={`group/tool w-full min-w-0 flex-row items-center gap-1.5 rounded-xl py-1.5 pe-2 ps-px sm:py-1 ${ROW_TEXT}`}
+        class={`group/tool w-full min-w-0 flex-row items-center gap-1.5 rounded-xl py-1.5 pe-2 ps-px sm:py-1 ${toolRowText()}`}
       >
         <RowGlyph icon="brain-ai-3" open={row().open} expandable class="h-3.5 text-tools-icon" />
-        <Text class={`${ROW_TEXT} text-tools-description`}>{row().live ? `${t("chat.reasoningTrace.thinking")}…` : t("chat.reasoningTrace.thinking")}</Text>
+        <Text class={`${toolRowText()} text-tools-description`}>{row().live ? `${t("chat.reasoningTrace.thinking")}…` : t("chat.reasoningTrace.thinking")}</Text>
         <If when={!row().open && !row().live && row().preview}>
-          <Text class={`${ROW_TEXT} min-w-0 flex-1 truncate whitespace-nowrap text-tools-description`}>{row().preview}</Text>
+          <Text class={`${toolRowText()} min-w-0 flex-1 truncate whitespace-nowrap text-tools-description`}>{row().preview}</Text>
         </If>
       </View></If>
       <Disclosure id={row().key} open={row().open} easeMs={REASONING_BODY_MS} fade>

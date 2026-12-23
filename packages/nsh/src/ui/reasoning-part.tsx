@@ -15,10 +15,7 @@ import { Icon } from "./icon";
 import type { IconName } from "./icon";
 import { ReasoningBody } from "./reasoning-body";
 import { rowTooltip } from "./row-tooltip";
-
-const TEXT_CLASS = "text-[12.5px] leading-5 sm:leading-6 tracking-normal";
-const REASONING_TITLE_CLASS = `font-normal ${TEXT_CLASS}`;
-const REASONING_DESCRIPTION_CLASS = TEXT_CLASS;
+import { toolRowText } from "./tool-row-text";
 
 export type ReasoningPresentation = {
   icon: IconName;
@@ -116,23 +113,23 @@ export function ReasoningTimelineBlock(props: ReasoningTimelineBlockProps) {
               </View>
             </View>
             {props.isStreaming ? (
-              <View class={cx("flex-row items-center gap-1 text-tools-description", REASONING_TITLE_CLASS)}>
+              <View class={cx("flex-row items-center gap-1 text-tools-description font-normal", toolRowText())}>
                 <Text>{title()}</Text>
                 <BusyDots />
               </View>
             ) : (
               <Text
                 testID={part("title")}
-                class={cx(REASONING_TITLE_CLASS, "text-tools-description", props.presentation?.truncateTitle && !isExpanded() && "min-w-0 truncate whitespace-nowrap")}
+                class={cx("font-normal", toolRowText(), "text-tools-description", props.presentation?.truncateTitle && !isExpanded() && "min-w-0 truncate whitespace-nowrap")}
                 tooltip={props.presentation?.truncateTitle ? rowTooltip(title()) : undefined}
               >
                 {title()}
               </Text>
             )}
           </View>
-          <View class={cx("min-w-0 flex-1 flex-row items-center gap-1 text-tools-description", REASONING_DESCRIPTION_CLASS)}>
+          <View class={cx("min-w-0 flex-1 flex-row items-center gap-1 text-tools-description", toolRowText())}>
             {!props.isStreaming && !isExpanded() && summary() ? (
-              <Text testID={part("summary")} class={cx("min-w-0 shrink truncate whitespace-nowrap rtl:shrink-0", REASONING_DESCRIPTION_CLASS)} tooltip={rowTooltip(summary())}>
+              <Text testID={part("summary")} class={cx("min-w-0 shrink truncate whitespace-nowrap rtl:shrink-0", toolRowText())} tooltip={rowTooltip(summary())}>
                 {summary()}
               </Text>
             ) : (

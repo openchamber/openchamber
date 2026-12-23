@@ -2,6 +2,7 @@ import { effect, signal, Text } from "nsh";
 
 import { locale, t } from "../lib/i18n";
 import { formatNumberToLocaleString } from "../lib/i18n/intl";
+import { toolRowText } from "./tool-row-text";
 
 export function ToolDuration(props: { start: number; end?: number; value?: string }) {
   const now = signal(Date.now());
@@ -21,5 +22,5 @@ export function ToolDuration(props: { start: number; end?: number; value?: strin
     });
     return t("common.duration.secondsCompact", { seconds: amount });
   };
-  return <Text class="shrink-0 tabular-nums text-muted-foreground text-[12.5px] leading-5 sm:leading-6">{value()}</Text>;
+  return <Text class={`shrink-0 tabular-nums text-muted-foreground ${toolRowText()}`}>{value()}</Text>;
 }
