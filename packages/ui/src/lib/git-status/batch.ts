@@ -10,7 +10,7 @@ const lineStats = z.record(z.string(), z.object({ insertions: z.number(), deleti
 const statusSchema = z.object({
   current: z.string(), tracking: z.string().nullable(), ahead: z.number(), behind: z.number(),
   files: z.array(z.object({ path: z.string(), index: z.string(), working_dir: z.string(), previousPath: z.string().optional() })),
-  isClean: z.boolean(), unborn: z.boolean().optional(), aheadBase: z.string().nullable().optional(),
+  isClean: z.boolean(), unborn: z.boolean().optional(), headCommit: z.string().nullable().optional(), aheadBase: z.string().nullable().optional(),
   upstreamComparison: z.object({ remote: z.string(), branch: z.string(), ahead: z.number(), behind: z.number() }).nullable().optional(),
   diffStats: z.object({ staged: lineStats, working: lineStats }).optional(),
   mergeInProgress: z.object({ head: z.string(), message: z.string() }).nullable().optional(),

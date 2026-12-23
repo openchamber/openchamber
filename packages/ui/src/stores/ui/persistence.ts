@@ -368,6 +368,7 @@ const uiStorePersistOptions = {
     autoDeleteEnabled: state.autoDeleteEnabled,
     autoSaveEnabled: state.autoSaveEnabled,
     fileEditorWrapLines: state.fileEditorWrapLines,
+    fileEditorLineBlame: state.fileEditorLineBlame,
     confirmFileTreeMove: state.confirmFileTreeMove,
     layoutAnimations: state.layoutAnimations,
     sidebarEdgePeekEnabled: state.sidebarEdgePeekEnabled,

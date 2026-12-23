@@ -123,7 +123,7 @@ export const FilesView: React.FC<FilesViewProps> = ({ visible = true, onCloseFil
   });
   const mobileKeyboard = useFileMobileKeyboard({ editor, isMobile });
   useFileEditorKeybinds({ editor, fileKinds, viewModes, isMobile });
-  const fileEditorExtensions = useFileEditorExtensions({ editor, fileComments, fileLanguage, mobileKeyboard, scope, tabs, themes, files, git, isMobile, t });
+  const fileEditorExtensions = useFileEditorExtensions({ editor, fileComments, fileDocument, fileKinds, fileLanguage, mobileKeyboard, scope, tabs, themes, files, git, isMobile, isTablet, t, visible });
   const fileAssets = useFileAssets({ draft, fileDocument, fileKinds, fileSaving, scope, tabs, viewModes, files, isMobile, runtime, t });
   const fileFreshness = useFileFreshness({ diagram, draft, fileDocument, fileSaving, scope, tabs, t, visible, keepsPdfPreview: fileAssets.keepsPdfPreview });
   const artifacts = useArtifactPreview({

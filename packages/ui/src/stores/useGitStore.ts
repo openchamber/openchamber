@@ -501,7 +501,7 @@ const hasStatusChanged = (oldStatus: GitStatus | null, newStatus: GitStatus | nu
   if (oldStatus.current !== newStatus.current) return true;
   if (oldStatus.tracking !== newStatus.tracking) return true;
   if (oldStatus.isClean !== newStatus.isClean) return true;
-  if (oldStatus.unborn !== newStatus.unborn) return true;
+  if (oldStatus.unborn !== newStatus.unborn || oldStatus.headCommit !== newStatus.headCommit) return true;
   if (
     newStatus.upstreamComparison !== undefined
     && haveRemoteComparisonChanged(oldStatus.upstreamComparison, newStatus.upstreamComparison)

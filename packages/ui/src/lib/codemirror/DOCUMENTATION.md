@@ -14,6 +14,8 @@ This module owns file-editor extensions, language selection, syntax colors and e
 - Symbol outlines and sticky scopes share the editor's syntax tree. They cover declarations available from parsing; cross-file definitions and references require type information outside this module. Symbol lines are 1-based, navigation offsets point at names, and heading depth is its level minus 1.
 - Git hunk offsets and baseline replacement text include line breaks so reverting restores the exact baseline. Markers map through edits until the delayed diff completes; an overlapping refreshed hunk keeps its preview open.
 - Git preview actions preserve editor selection and focus. Deletion markers straddle the removed-line boundary, including removals above line 1.
+- Line blame keeps the text blame was read with and maps each editor line to a line of it. A line without a match is uncommitted, and one that returns to its original text between matched neighbors gets its commit back, so undo needs no new read.
+- A blame card, open or still loading, belongs to one commit on one line. New blame that gives the line another commit closes it, so a message never shows under another SHA. Hovering opens it for as long as the pointer stays; a click, a tap, or Enter on the focused note (Escape, then Tab from the text) keeps it open until Escape, a press elsewhere or an edit.
 - Import links accept relative specifiers only, because package and alias resolution needs project resolver settings. An unreadable directory leaves resolution failed unless another candidate exists; it cannot establish that a file is missing.
 - Indent guides stay inside leading whitespace and use character-width units for font alignment. Blank lines use the deeper neighboring indentation so guides continue through gaps; their tone derives from editor text because the page border tone barely shows on the code background.
 - Search-panel space scrolls with the content so line 1 remains accessible while the panel floats over later text. Scroll compensation compares actual applied padding, preserves visible text farther down and returns to the file top when added space would still cover line 1. Panel lookup waits for DOM mounting; its gap matches the default content padding.
@@ -41,6 +43,10 @@ Find reads the Settings override on every key press and runs ahead of editing co
 ### Why bounded git diffs and not markers for every file
 
 The gutter skips files beyond its size limit because repeated line diffs cost more than the markers are worth. Preview actions stay at the start of the line because an unwrapped widget can extend beyond the viewport; Close uses a word because a bare cross beside Revert suggests discarding the change.
+
+### Why the blame card waits for the commit message and not opens at once
+
+The message sits above the card's buttons, so adding it to an open card would move them under the pointer. A failed read opens the card with a line saying so, because a missing message would look like a commit without one.
 
 ### Why permissive JSON checks and not strict JSON parsing
 
