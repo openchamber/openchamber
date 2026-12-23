@@ -73,6 +73,8 @@ export const overviewI18n = {
     'overview.toast.inUse': '{name} is open in the app, so it was left as it is',
     'overview.toast.unknown': "Couldn't check whether an agent works in {name}, so it was left as it is",
     'overview.toast.removeFailed': "Couldn't clean up {name}",
+    'overview.row.questions': '{count} questions',
+    'overview.toast.answerGone': 'Already answered or no longer there',
   },
   de: {
     'overview.title': 'Übersicht',
@@ -147,6 +149,8 @@ export const overviewI18n = {
     'overview.toast.inUse': '{name} ist in der App geöffnet, deshalb blieb er unverändert',
     'overview.toast.unknown': 'Ob in {name} ein Agent arbeitet, ließ sich nicht prüfen, deshalb blieb er unverändert',
     'overview.toast.removeFailed': '{name} konnte nicht aufgeräumt werden',
+    'overview.row.questions': '{count} Fragen',
+    'overview.toast.answerGone': 'Bereits beantwortet oder nicht mehr vorhanden',
   },
   fr: {
     'overview.title': 'Vue d’ensemble',
@@ -221,6 +225,8 @@ export const overviewI18n = {
     'overview.toast.inUse': '{name} est ouvert dans l’app, il est resté tel quel',
     'overview.toast.unknown': 'Impossible de vérifier si un agent travaille dans {name}, il est resté tel quel',
     'overview.toast.removeFailed': 'Impossible de nettoyer {name}',
+    'overview.row.questions': 'Questions : {count}',
+    'overview.toast.answerGone': 'Réponse déjà donnée ou question disparue',
   },
   nl: {
     'overview.title': 'Overzicht',
@@ -295,6 +301,8 @@ export const overviewI18n = {
     'overview.toast.inUse': '{name} is open in de app, dus die bleef zoals hij was',
     'overview.toast.unknown': 'Kon niet nagaan of er een agent in {name} werkt, dus die bleef zoals hij was',
     'overview.toast.removeFailed': '{name} kon niet opgeruimd worden',
+    'overview.row.questions': '{count} vragen',
+    'overview.toast.answerGone': 'Al beantwoord of niet meer beschikbaar',
   },
   es: {
     'overview.title': 'Resumen',
@@ -369,6 +377,8 @@ export const overviewI18n = {
     'overview.toast.inUse': '{name} está abierto en la app, así que se dejó como estaba',
     'overview.toast.unknown': 'No se pudo comprobar si un agente trabaja en {name}, así que se dejó como estaba',
     'overview.toast.removeFailed': 'No se pudo limpiar {name}',
+    'overview.row.questions': '{count} preguntas',
+    'overview.toast.answerGone': 'Ya se respondió o ya no existe',
   },
   ja: {
     'overview.title': '概要',
@@ -443,6 +453,8 @@ export const overviewI18n = {
     'overview.toast.inUse': '{name} はアプリで開いているため、そのままにしました',
     'overview.toast.unknown': '{name} でエージェントが作業中か確認できなかったため、そのままにしました',
     'overview.toast.removeFailed': '{name} を片付けられませんでした',
+    'overview.row.questions': '質問 {count} 件',
+    'overview.toast.answerGone': 'すでに回答されたか、存在しなくなりました',
   },
   'pt-BR': {
     'overview.title': 'Visão geral',
@@ -517,6 +529,8 @@ export const overviewI18n = {
     'overview.toast.inUse': '{name} está aberto no app, então ficou como estava',
     'overview.toast.unknown': 'Não foi possível verificar se um agente trabalha em {name}, então ele ficou como estava',
     'overview.toast.removeFailed': 'Não foi possível limpar {name}',
+    'overview.row.questions': '{count} perguntas',
+    'overview.toast.answerGone': 'Já foi respondida ou não existe mais',
   },
   uk: {
     'overview.title': 'Огляд',
@@ -591,6 +605,8 @@ export const overviewI18n = {
     'overview.toast.inUse': '{name} відкритий у застосунку, тому його не чіпали',
     'overview.toast.unknown': 'Не вдалося перевірити, чи працює агент у {name}, тому його не чіпали',
     'overview.toast.removeFailed': 'Не вдалося прибрати {name}',
+    'overview.row.questions': 'Запитань: {count}',
+    'overview.toast.answerGone': 'Уже відповіли, або запитання більше немає',
   },
   ko: {
     'overview.title': '개요',
@@ -665,6 +681,8 @@ export const overviewI18n = {
     'overview.toast.inUse': '{name}이 앱에서 열려 있어 그대로 두었습니다',
     'overview.toast.unknown': '{name}에서 에이전트가 작업 중인지 확인하지 못해 그대로 두었습니다',
     'overview.toast.removeFailed': '{name}을 정리하지 못했습니다',
+    'overview.row.questions': '질문 {count}개',
+    'overview.toast.answerGone': '이미 답변했거나 더 이상 없습니다',
   },
   pl: {
     'overview.title': 'Przegląd',
@@ -739,6 +757,8 @@ export const overviewI18n = {
     'overview.toast.inUse': '{name} jest otwarty w aplikacji, więc został nietknięty',
     'overview.toast.unknown': 'Nie udało się sprawdzić, czy w {name} pracuje agent, więc został nietknięty',
     'overview.toast.removeFailed': 'Nie udało się posprzątać {name}',
+    'overview.row.questions': 'Pytania: {count}',
+    'overview.toast.answerGone': 'Już udzielono odpowiedzi lub pytania nie ma',
   },
   'zh-CN': {
     'overview.title': '概览',
@@ -813,6 +833,8 @@ export const overviewI18n = {
     'overview.toast.inUse': '{name} 正在应用中打开，因此保持原样',
     'overview.toast.unknown': '无法确认是否有智能体在 {name} 中工作，因此保持原样',
     'overview.toast.removeFailed': '无法清理 {name}',
+    'overview.row.questions': '{count} 个问题',
+    'overview.toast.answerGone': '已被回答或已不存在',
   },
   'zh-TW': {
     'overview.title': '概覽',
@@ -887,6 +909,8 @@ export const overviewI18n = {
     'overview.toast.inUse': '{name} 正在應用程式中開啟，因此保持原樣',
     'overview.toast.unknown': '無法確認是否有代理在 {name} 中工作，因此保持原樣',
     'overview.toast.removeFailed': '無法清理 {name}',
+    'overview.row.questions': '{count} 個問題',
+    'overview.toast.answerGone': '已被回答或已不存在',
   },
   tr: {
     'overview.title': 'Genel bakış',
@@ -961,6 +985,8 @@ export const overviewI18n = {
     'overview.toast.inUse': '{name} uygulamada açık, bu yüzden olduğu gibi bırakıldı',
     'overview.toast.unknown': '{name} içinde bir ajanın çalışıp çalışmadığı kontrol edilemedi, bu yüzden olduğu gibi bırakıldı',
     'overview.toast.removeFailed': '{name} temizlenemedi',
+    'overview.row.questions': '{count} soru',
+    'overview.toast.answerGone': 'Zaten yanıtlandı veya artık yok',
   },
   ar: {
     'overview.title': 'نظرة عامة',
@@ -1035,6 +1061,8 @@ export const overviewI18n = {
     'overview.toast.inUse': '{name} مفتوحة في التطبيق، لذا تُركت كما هي',
     'overview.toast.unknown': 'تعذّر التحقق مما إذا كان وكيل يعمل في {name}، لذا تُركت كما هي',
     'overview.toast.removeFailed': 'تعذّر تنظيف {name}',
+    'overview.row.questions': 'عدد الأسئلة: {count}',
+    'overview.toast.answerGone': 'تم الرد بالفعل أو لم يعد موجودًا',
   },
   he: {
     'overview.title': 'סקירה',
@@ -1109,6 +1137,8 @@ export const overviewI18n = {
     'overview.toast.inUse': '{name} פתוח באפליקציה, ולכן הוא נשאר כמו שהוא',
     'overview.toast.unknown': 'לא ניתן היה לבדוק אם סוכן עובד ב-{name}, ולכן הוא נשאר כמו שהוא',
     'overview.toast.removeFailed': 'לא ניתן היה לנקות את {name}',
+    'overview.row.questions': '{count} שאלות',
+    'overview.toast.answerGone': 'כבר נענתה או שאינה קיימת עוד',
   },
   it: {
     'overview.title': "Panoramica",
@@ -1183,6 +1213,8 @@ export const overviewI18n = {
     'overview.toast.inUse': "{name} è aperto nell'app, quindi è stato lasciato com'era",
     'overview.toast.unknown': "Impossibile verificare se un agente lavora in {name}, quindi è stato lasciato com'era",
     'overview.toast.removeFailed': "Impossibile pulire {name}",
+    'overview.row.questions': '{count} domande',
+    'overview.toast.answerGone': 'Già risposta o non più presente',
   },
   gl: {
     "overview.title": "Resumo",
@@ -1257,5 +1289,7 @@ export const overviewI18n = {
     "overview.toast.inUse": "{name} está aberto na app, así que se deixou como estaba",
     "overview.toast.unknown": "Non se puido comprobar se un axente traballa en {name}, así que se deixou como estaba",
     "overview.toast.removeFailed": "Non se puido limpar {name}",
+    "overview.row.questions": "{count} preguntas",
+    "overview.toast.answerGone": "Xa se respondeu ou xa non existe",
   },
 } as const;

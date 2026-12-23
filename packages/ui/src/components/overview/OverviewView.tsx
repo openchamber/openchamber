@@ -38,11 +38,11 @@ import { getWorktreeDisplayName } from '@/lib/worktrees/worktreeManager';
 import { deleteWithoutTeardownToast } from '@/lib/worktrees/worktreeRemovalFlow';
 import { resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
 import { useUIStore } from '@/stores/useUIStore';
-import { useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { settleRunningOperatorChildren } from '@/sync/operator-children-done';
+import { OverviewAnswer, OverviewAnswerButton } from './OverviewAnswer';
 import { markOverviewSessionsDone, removeOverviewWorktree, type OverviewRemoveOutcome, type OverviewWorktreeTarget } from './overviewActions';
-import { useOverviewData, useOverviewReviewRequests, type OverviewData, type OverviewWorktree } from './useOverviewData';
+import { answerableFields, useAskedText, useHeldRows, withOpenRow, useOverviewAnswering, useOverviewData, useOverviewReviewRequests, type OverviewAsk, type OverviewData, type OverviewWorktree } from './useOverviewData';
 import { revealPanelQuestion } from '@/lib/workflows/panel';
 import { openQuestionOf, openTriggeredRun, useTriggeredRunsAskingYou } from '@/lib/workflows/triggered';
 
@@ -136,11 +136,18 @@ const OverviewRow: React.FC<{
   note?: string | null;
   noteColor?: string;
   sub?: string | null;
+  subHidden?: boolean;
   end?: React.ReactNode;
+  fixed?: React.ReactNode;
   actions?: React.ReactNode;
   onOpen?: (event: React.MouseEvent) => void;
-}> = ({ layout, mark, title, strong, plain, note, noteColor, sub, end, actions, onOpen }) => {
+  settled?: boolean;
+}> = ({ layout, mark, title, strong, plain, note, noteColor, sub, subHidden, end, fixed, actions, onOpen, settled }) => {
   const touch = layout === 'mobile';
+  const noteText = note ? (
+    <span className={cn('whitespace-nowrap typography-micro text-muted-foreground', touch ? 'max-w-full shrink-0 truncate' : 'shrink-0')} style={noteColor ? { color: noteColor } : undefined}>{note}</span>
+  ) : null;
+  const fixedPart = fixed ? <span className="shrink-0">{fixed}</span> : null;
   const body = (
     <>
       <span className="flex min-h-6 min-w-0 items-center gap-2">
@@ -154,24 +161,23 @@ const OverviewRow: React.FC<{
         >
           {title}
         </span>
-        {note ? (
-          <span className="shrink-0 whitespace-nowrap typography-micro text-muted-foreground" style={noteColor ? { color: noteColor } : undefined}>{note}</span>
-        ) : null}
+        {touch ? null : noteText}
       </span>
-      {sub ? <span dir="auto" title={sub} className="truncate oc-ui-start-align ps-6 typography-micro text-muted-foreground">{sub}</span> : null}
+      {touch && (note || end || fixed) ? <span className="flex min-w-0 items-center gap-3 overflow-hidden whitespace-nowrap ps-6 typography-micro tabular-nums text-muted-foreground"><span className="flex min-w-0 items-center gap-3 overflow-hidden empty:hidden">{noteText}{end}</span>{fixedPart}</span> : null}
+      {sub ? <span dir="auto" title={sub} className={cn(touch ? 'line-clamp-2 [overflow-wrap:anywhere]' : 'truncate', 'oc-ui-start-align ps-6 typography-micro text-muted-foreground', subHidden && 'invisible')}>{sub}</span> : null}
     </>
   );
   const bodyClass = 'flex min-w-0 flex-1 flex-col gap-0.5 text-start';
   return (
     <div className="group flex min-w-0 items-center gap-4 rounded-lg px-2 py-1.5">
-      {onOpen ? (
+      {onOpen && !settled ? (
         <button type="button" onClick={onOpen} className={cn(bodyClass, 'cursor-pointer focus-visible:outline-none')}>{body}</button>
       ) : (
         <div className={bodyClass}>{body}</div>
       )}
-      {end ? <span className="flex min-h-6 shrink-0 items-center gap-3 whitespace-nowrap typography-micro tabular-nums text-muted-foreground">{end}</span> : null}
+      {(end || fixed) && !touch ? <span className="flex min-h-6 shrink-0 items-center gap-3 whitespace-nowrap typography-micro tabular-nums text-muted-foreground">{end}{fixedPart}</span> : null}
       {actions ? (
-        <span className={cn('flex min-h-6 shrink-0 items-center gap-1', !touch && 'opacity-70 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100')}>
+        <span className={cn('flex min-h-6 shrink-0 items-center gap-1', !touch && 'opacity-70 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100', settled && 'invisible')}>
           {actions}
         </span>
       ) : null}
@@ -180,7 +186,7 @@ const OverviewRow: React.FC<{
 };
 
 const ProjectLabel: React.FC<{ label: string; color: string | null }> = ({ label, color }) => (
-  <span className="inline-flex max-w-44 items-center gap-1.5">
+  <span className="inline-flex min-w-0 overflow-hidden max-w-44 items-center gap-1.5">
     {color ? <span aria-hidden className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: color }} /> : null}
     <span dir="auto" className="truncate">{label}</span>
   </span>
@@ -206,6 +212,8 @@ const Section = React.forwardRef<HTMLElement, {
   </section>
 ));
 Section.displayName = 'OverviewSection';
+
+type DrawnRow = { key: string; props: React.ComponentProps<typeof OverviewRow>; settled?: boolean };
 
 type BulkItem = { key: string; title: string; reason: string };
 
@@ -313,7 +321,6 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
   const data = useOverviewData();
   const reviews = useOverviewReviewRequests();
   const askingRuns = useTriggeredRunsAskingYou();
-  const blockingBySession = useGlobalBlockingRequestsStore((state) => state.bySession);
   const openTrackerItem = useOpenTrackerItem();
   const setCurrentSession = useSessionUIStore((state) => state.setCurrentSession);
   const { confirm, dialog: confirmDialog } = useConfirmDialog();
@@ -322,6 +329,8 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
   const [reviewsOpen, setReviewsOpen] = React.useState(false);
   const [openProjects, setOpenProjects] = React.useState<ReadonlySet<string>>(new Set());
   const sectionRefs = React.useRef(new Map<SectionId, HTMLElement>());
+  const askedOf = useAskedText();
+  const { open, answer, close, closeOnEscape, dropClickAfterReply } = useOverviewAnswering();
   const { sections } = data;
   const mobile = layout === 'mobile';
 
@@ -340,11 +349,6 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
 
   const titleOf = React.useCallback((session: Session) => session.title || t('sessions.sidebar.session.untitled'), [t]);
   const recapOf = (session: Session) => getCurrentSessionAssist(session)?.recap || null;
-  const askedOf = (session: Session): string | null => {
-    const requests = blockingBySession.get(session.id);
-    return requests?.forms[0]?.title || requests?.pages[0]?.title || null;
-  };
-
   const listedSessions = [
     ...sections.waiting, ...sections.running, ...sections.done, ...sections.working, ...sections.stalled,
   ].map((row) => row.session);
@@ -352,18 +356,17 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
   const endOf = (session: Session, time: React.ReactNode = formatSessionCompactDateLabel(session.time.updated), project = manyProjects) => {
     const entry = data.projectOf(session);
     const machine = data.machineOf(session);
-    return (
+    return { fixed: time, end: (
       <>
         {project ? <ProjectLabel label={entry.label} color={entry.color} /> : null}
         {machine ? (
-          <span className="inline-flex max-w-32 items-center gap-1">
+          <span className="inline-flex min-w-0 overflow-hidden max-w-32 items-center gap-1">
             <MachineIcon nodeId={nodeIdOfLocation(session.directory)} className="size-3 shrink-0" aria-hidden="true" />
             <span dir="auto" className="truncate">{machine}</span>
           </span>
         ) : null}
-        <span>{time}</span>
       </>
-    );
+    ) };
   };
 
   const openSession = (session: Session) => {
@@ -484,26 +487,79 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
     data.refreshGit();
   };
 
-  const waitingPageRows = waitingPages.map((page) => {
+  const waitingPageRows = waitingPages.map((page): DrawnRow => {
     const title = page.title || t('chat.sharedPage.untitled');
-    return (
-      <OverviewRow
-        key={page.receivedId}
-        layout={layout}
-        mark={<RowMark mark={{ icon: 'pages', color: 'var(--status-warning)', tint: true }} label={t('chat.sharedPage.status.waiting')} />}
-        strong
-        title={title}
-        sub={t('chat.sharedPage.account.from', { label: page.sender.label })}
-        end={page.createdAt > 0 ? <ReceivedPageWaitTime receivedAt={page.createdAt} /> : null}
-        onOpen={() => { onLeave(); openReceivedPage(page.receivedId, title); }}
-      />
-    );
+    return {
+      key: `page:${page.receivedId}`,
+      props: {
+        layout,
+        mark: <RowMark mark={{ icon: 'pages', color: 'var(--status-warning)', tint: true }} label={t('chat.sharedPage.status.waiting')} />,
+        strong: true,
+        title,
+        sub: t('chat.sharedPage.account.from', { label: page.sender.label }),
+        fixed: page.createdAt > 0 ? <ReceivedPageWaitTime receivedAt={page.createdAt} /> : null,
+        onOpen: () => { onLeave(); openReceivedPage(page.receivedId, title); },
+      },
+    };
   });
+  const waitingRows: DrawnRow[] = [
+    ...withOpenRow(sections.waiting, open).map((row): DrawnRow => {
+      const area = open?.session.id === row.session.id ? open : null;
+      const reason = area ? 'question' : row.reason;
+      const asks = reason === 'permission' || reason === 'question';
+      const ask: OverviewAsk | undefined = area ? { kind: 'form', request: area.form } : asks ? data.asks.get(row.session.id) : undefined;
+      const sub = ask ? askedOf(ask) : reason === 'finished' ? recapOf(row.session) : null;
+      const answerable = ask?.kind === 'form' && answerableFields(ask.request) ? ask.request : null;
+      return {
+        key: row.session.id,
+        props: {
+          layout,
+          mark: reason === 'finished'
+            ? <SessionActivityIndicator state="unread" tooltip />
+            : <RowMark mark={WAITING_MARK[reason]} label={t(WAITING_KEY[reason])} />,
+          strong: true,
+          title: titleOf(row.session),
+          note: NAMED_WAITING.has(reason) ? t(WAITING_KEY[reason]) : null,
+          noteColor: asks ? undefined : WAITING_MARK[reason].color,
+          sub,
+          ...endOf(row.session),
+          actions: (
+            <>
+              {row.pr?.url ? (
+                <Button size="xs" variant="ghost" onClick={(event) => openTrackerItem(row.pr?.url ?? '', resolveGlobalSessionDirectory(row.session), event)}>
+                  {t('overview.action.openPr')}
+                </Button>
+              ) : null}
+              {answerable ? (
+                <OverviewAnswerButton rowId={row.session.id} expanded={area !== null} onClick={() => (area ? close() : answer(row.session, answerable))} />
+              ) : openButton(row.session)}
+            </>
+          ),
+          onOpen: () => openSession(row.session),
+        },
+      };
+    }),
+    ...askingRuns.map((run): DrawnRow => ({
+      key: `run:${run.id}`,
+      props: {
+        layout,
+        mark: <RowMark mark={WAITING_MARK.question} label={t('workflows.needsYou.question')} />,
+        strong: true,
+        title: run.name,
+        note: t('workflows.needsYou.question'),
+        sub: openQuestionOf(run)?.question ?? null,
+        actions: <Button size="xs" variant="ghost" onClick={() => { openTriggeredRun(run); onLeave(); }}>{t('overview.action.answer')}</Button>,
+        onOpen: () => { openTriggeredRun(run); onLeave(); },
+      },
+    })),
+    ...waitingPageRows,
+  ];
+  const drawn = useHeldRows(data.ready ? waitingRows : [], data.ready && open !== null);
   const contentClass = cn('mx-auto flex w-full flex-col', mobile ? 'gap-5 px-2 pt-4' : 'max-w-[52rem] gap-6 px-8 py-8');
   const sessionsPendingLabel = data.failed ? t('sessions.sidebar.group.empty.loadFailed') : t('sessions.sidebar.group.empty.loadingSessions');
   if (!data.ready && waitingPageRows.length === 0) {
     return (
-      <div className="flex h-full items-center justify-center text-muted-foreground typography-ui-label">
+      <div data-overview-page className="flex h-full items-center justify-center text-muted-foreground typography-ui-label">
         {sessionsPendingLabel}
       </div>
     );
@@ -511,9 +567,9 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
   if (!data.ready) {
     return (
       <ScrollableOverlay outerClassName="h-full" disableHorizontal>
-        <div className={contentClass}>
+        <div data-overview-page className={contentClass}>
           <Section label={t('overview.section.waiting')} count={String(waitingPageRows.length)} divider={false}>
-            {waitingPageRows}
+            {waitingPageRows.map((row) => <OverviewRow key={row.key} {...row.props} />)}
           </Section>
           <p className="px-2 typography-ui-label text-muted-foreground">{sessionsPendingLabel}</p>
         </div>
@@ -521,7 +577,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
     );
   }
 
-  const waitingCount = sections.waiting.length + askingRuns.length + waitingPages.length;
+  const waitingCount = drawn.length;
   const workingCount = sections.working.length + sections.stalled.length;
   const groups = groupByProject(data, sections);
   const groupOpen = (group: ProjectGroup) => groups.length === 1 || openProjects.has(group.label);
@@ -548,51 +604,14 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
   const shown: React.ReactNode[] = [];
   const add = (render: (divider: boolean) => React.ReactNode) => shown.push(render(shown.length > 0));
 
-  if (waitingCount > 0 || reviews.items.length > 0) add((divider) => (
+  if (drawn.length > 0 || reviews.items.length > 0) add((divider) => (
     <Section key="waiting" ref={sectionRef('waiting')} divider={divider} label={t('overview.section.waiting')} count={String(waitingCount)}>
-      {sections.waiting.map((row) => {
-        const asks = row.reason === 'permission' || row.reason === 'question';
-        return (
-          <OverviewRow
-            key={row.session.id}
-            layout={layout}
-            mark={row.reason === 'finished'
-              ? <SessionActivityIndicator state="unread" tooltip />
-              : <RowMark mark={WAITING_MARK[row.reason]} label={t(WAITING_KEY[row.reason])} />}
-            strong
-            title={titleOf(row.session)}
-            note={NAMED_WAITING.has(row.reason) ? t(WAITING_KEY[row.reason]) : null}
-            noteColor={asks ? undefined : WAITING_MARK[row.reason].color}
-            sub={row.reason === 'question' ? askedOf(row.session) : row.reason === 'finished' ? recapOf(row.session) : null}
-            end={endOf(row.session)}
-            actions={(
-              <>
-                {row.pr?.url ? (
-                  <Button size="xs" variant="ghost" onClick={(event) => openTrackerItem(row.pr?.url ?? '', resolveGlobalSessionDirectory(row.session), event)}>
-                    {t('overview.action.openPr')}
-                  </Button>
-                ) : null}
-                {openButton(row.session, asks ? t('overview.action.answer') : undefined)}
-              </>
-            )}
-            onOpen={() => openSession(row.session)}
-          />
-        );
-      })}
-      {askingRuns.map((run) => (
-        <OverviewRow
-          key={run.id}
-          layout={layout}
-          mark={<RowMark mark={WAITING_MARK.question} label={t('workflows.needsYou.question')} />}
-          strong
-          title={run.name}
-          note={t('workflows.needsYou.question')}
-          sub={openQuestionOf(run)?.question ?? null}
-          actions={<Button size="xs" variant="ghost" onClick={() => { openTriggeredRun(run); onLeave(); }}>{t('overview.action.answer')}</Button>}
-          onOpen={() => { openTriggeredRun(run); onLeave(); }}
-        />
+      {drawn.map((row) => (
+        <React.Fragment key={row.key}>
+          <OverviewRow {...row.props} settled={row.settled} />
+          {open && row.key === open.session.id ? <OverviewAnswer key={open.form.id} layout={layout} area={open} onClose={() => close(open.form)} onOpen={() => openSession(open.session)} /> : null}
+        </React.Fragment>
       ))}
-      {waitingPageRows}
       {reviews.items.length > 0 ? (
         <>
           <OverviewRow
@@ -600,7 +619,8 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
             mark={<Icon name="git-pull-request" className="size-3 text-muted-foreground" />}
             plain
             title={t('overview.reviews.summary', { count: reviews.hasMore ? `${reviews.items.length}+` : String(reviews.items.length) })}
-            end={<Icon name="arrow-right-s" className={cn('size-4 transition-transform', reviewsOpen && 'rotate-90 rtl:-rotate-90')} />}
+            end={mobile ? null : <Icon name="arrow-right-s" className={cn('size-4 transition-transform', reviewsOpen && 'rotate-90 rtl:-rotate-90')} />}
+            actions={mobile ? <Icon name="arrow-right-s" className={cn('size-4 transition-transform', reviewsOpen && 'rotate-90 rtl:-rotate-90')} /> : null}
             onOpen={() => setReviewsOpen((value) => !value)}
           />
           {reviewsOpen ? reviews.items.map((request) => (
@@ -608,7 +628,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
               key={request.url}
               layout={layout}
               title={request.title}
-              end={`${request.repo} #${request.number}`}
+              end={<span className="truncate">{`${request.repo} #${request.number}`}</span>}
               onOpen={(event) => openTrackerItem(request.url, request.directory, event)}
             />
           )) : null}
@@ -626,7 +646,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
           mark={<SessionActivityIndicator state={row.activity} tooltip />}
           title={titleOf(row.session)}
           note={t(ACTIVITY_KEY[row.activity])}
-          end={endOf(row.session, <SessionActivityDuration sessionId={row.session.id} running />)}
+          {...endOf(row.session, <SessionActivityDuration sessionId={row.session.id} running />)}
           actions={openButton(row.session)}
           onOpen={() => openSession(row.session)}
         />
@@ -656,7 +676,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
             note={t(SIGNAL_KEY[row.signal])}
             noteColor={SIGNAL_MARK[row.signal].color}
             sub={recapOf(row.session)}
-            end={endOf(row.session)}
+            {...endOf(row.session)}
             actions={(
               <>
                 {doneButton(row.session)}
@@ -678,7 +698,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
       plain
       note={row.veto ? t(VETO_KEY[row.veto]) : row.stalled ? t('overview.row.stalled') : null}
       noteColor={row.veto ? 'var(--status-warning)' : undefined}
-      end={endOf(row.session, undefined, project)}
+      {...endOf(row.session, undefined, project)}
       actions={doneButton(row.session)}
       onOpen={() => openSession(row.session)}
     />
@@ -732,7 +752,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
             title={worktreeName(row.facts)}
             note={cleanupReason(row)}
             noteColor={safe ? (row.kind === 'merged' ? 'var(--pr-merged)' : undefined) : 'var(--status-warning)'}
-            end={row.facts.project.path.split('/').pop()}
+            fixed={<span className={cn('block truncate', mobile && 'max-w-20')}>{row.facts.project.path.split('/').pop()}</span>}
             actions={removeButton(row.facts, () => void (safe ? removeWorktree(row.facts, row.losses) : removeWithLosses(row)), 'ghost')}
           />
         );
@@ -742,7 +762,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
 
   return (
     <ScrollableOverlay outerClassName="h-full" style={mobile ? { paddingBottom: 'calc(1rem + var(--oc-safe-area-bottom, 0px))' } : undefined} disableHorizontal>
-      <div className={contentClass}>
+      <div data-overview-page className={contentClass} onKeyDown={closeOnEscape} onClickCapture={dropClickAfterReply}>
         <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 px-2">
           {counts.length === 0 ? (
             <span className="typography-ui-label text-foreground">{t('overview.count.calm')}</span>

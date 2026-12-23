@@ -114,3 +114,15 @@ export const describeSavePatterns = (action: string, save: readonly string[]): s
   if (save.length === 0 || save.every((pattern) => pattern === '*')) return [];
   return action.toLowerCase() === 'external_directory' ? save.map(stripDirectoryGlob) : [...save];
 };
+
+const SAFETY_KIND_LABEL_KEYS = new Map<string, I18nKey>([
+  ['read_only', 'routing.safetyKind.readOnly'],
+  ['writes_project', 'routing.safetyKind.writesProject'],
+  ['git_history', 'routing.safetyKind.gitHistory'],
+  ['deletes_data', 'routing.safetyKind.deletesData'],
+  ['system_change', 'routing.safetyKind.systemChange'],
+  ['external_side_effect', 'routing.safetyKind.externalSideEffect'],
+  ['data_exfiltration', 'routing.safetyKind.dataExfiltration'],
+]);
+
+export const safetyKindLabelKey = (kind: string): I18nKey => SAFETY_KIND_LABEL_KEYS.get(kind) ?? 'routing.safetyKind.unknown';

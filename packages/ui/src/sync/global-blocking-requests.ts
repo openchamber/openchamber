@@ -1,8 +1,8 @@
 import { create } from 'zustand';
 import type { SyncEvent } from '@/lib/opencode/events';
 import { normalizeProjectPath } from '@/lib/projectResolution';
-import type { FormRequest, PermissionRequest } from '@/lib/opencode/model';
-import type { HostSessionStatusSnapshot } from '@/lib/opencode/session-status';
+import type { FormField, FormRequest, PermissionRequest } from '@/lib/opencode/model';
+import { formAnswerableSchema, type HostSessionStatusSnapshot } from '@/lib/opencode/session-status';
 import { isSameUpstream, nodeIdOfLocation } from '@/lib/locations/location';
 import { traitsOf } from '@/lib/locations/traits';
 import { afterDelay } from '@/lib/timing/afterDelay';
@@ -10,8 +10,8 @@ import { collectSessionAndAncestorIds } from './global-session-status';
 import { promoteSessionAttentionOrdering } from './session-ordering';
 import { sessionReadDirectory } from './session-read-directory';
 
-export type BlockingPermissionRequest = Pick<PermissionRequest, 'id' | 'sessionID' | 'action' | 'resources' | 'save'>;
-export type BlockingFormRequest = Pick<FormRequest, 'id' | 'sessionID' | 'title'>;
+export type BlockingPermissionRequest = Pick<PermissionRequest, 'id' | 'sessionID' | 'action' | 'resources' | 'save' | 'message'>;
+export type BlockingFormRequest = Pick<FormRequest, 'id' | 'sessionID' | 'title' | 'metadata'> & { fields?: FormField[] };
 type BlockingPageRequest = { id: string; sessionID: string; title: string };
 
 export type PendingBlockingRequests = {
@@ -31,8 +31,12 @@ export type BlockingRequestKinds = { hasPermission: boolean; hasForm: boolean };
 
 const EMPTY: readonly never[] = [];
 type WaitingPageEvent = Extract<SyncEvent, { type: 'openchamber.page-waiting' | 'openchamber.page-settled' | 'session.deleted' }>;
-const settledRequests = new Set<string>();
+const settledRequests = new Map<string, number>();
+let settledCount = 0;
 const settledKey = (kind: 'permissions' | 'forms', sessionId: string, requestId: string): string => `${kind}:${sessionId}:${requestId}`;
+const markSettled = (key: string): void => {
+  settledRequests.set(key, ++settledCount);
+};
 const pageSnapshotObservers = new Set<(event: WaitingPageEvent) => void>();
 let hostPendingSnapshotObserved = false;
 
@@ -80,10 +84,12 @@ export const resetGlobalBlockingRequests = (): void => {
 
 const normalizeDirectory = (directory: string): string => normalizeProjectPath(directory) ?? directory;
 
-const toBlockingPermission = ({ id, sessionID, action, resources, save }: PermissionRequest): BlockingPermissionRequest => (
-  { id, sessionID, action, resources, save }
+const toBlockingPermission = ({ id, sessionID, action, resources, save, message }: PermissionRequest): BlockingPermissionRequest => (
+  { id, sessionID, action, resources, save, message }
 );
-const toBlockingForm = ({ id, sessionID, title }: FormRequest): BlockingFormRequest => ({ id, sessionID, title });
+const toBlockingForm = ({ id, sessionID, title, fields, metadata }: FormRequest): BlockingFormRequest => (
+  { id, sessionID, title, ...formAnswerableSchema.parse({ fields, metadata }) }
+);
 
 const upsertRequest = <T extends { id: string }>(list: readonly T[], request: T): readonly T[] | null => {
   const index = list.findIndex((entry) => entry.id === request.id);
@@ -161,6 +167,13 @@ class Reducer {
   }
 }
 
+export const settleBlockingRequest = (kind: 'permissions' | 'forms', sessionId: string, requestId: string): void => {
+  markSettled(settledKey(kind, sessionId, requestId));
+  const reducer = new Reducer(useGlobalBlockingRequestsStore.getState());
+  reducer.settle(kind, sessionId, requestId);
+  reducer.publish();
+};
+
 export const applyGlobalBlockingRequestEvents = (rawDirectory: string, payloads: readonly SyncEvent[]): void => {
   if (payloads.length === 0) return;
   const directory = normalizeDirectory(rawDirectory);
@@ -178,27 +191,27 @@ export const applyGlobalBlockingRequestEvents = (rawDirectory: string, payloads:
     switch (payload.type) {
       case 'permission.asked': {
         const request = payload.properties;
-        if (request.sessionID && request.id && reducer.ask(directory, request.sessionID, { kind: 'permission', request: toBlockingPermission(request) })) {
-          promote(request.sessionID);
-        }
+        if (!request.sessionID || !request.id) continue;
+        settledRequests.delete(settledKey('permissions', request.sessionID, request.id));
+        if (reducer.ask(directory, request.sessionID, { kind: 'permission', request: toBlockingPermission(request) })) promote(request.sessionID);
         continue;
       }
       case 'form.created': {
         const { form } = payload.properties;
-        if (form.sessionID && form.id && reducer.ask(directory, form.sessionID, { kind: 'form', request: toBlockingForm(form) })) {
-          promote(form.sessionID);
-        }
+        if (!form.sessionID || !form.id) continue;
+        settledRequests.delete(settledKey('forms', form.sessionID, form.id));
+        if (reducer.ask(directory, form.sessionID, { kind: 'form', request: toBlockingForm(form) })) promote(form.sessionID);
         continue;
       }
       case 'permission.replied': {
         const { sessionID, requestID } = payload.properties;
-        if (sessionID && requestID) settledRequests.add(settledKey('permissions', sessionID, requestID));
+        if (sessionID && requestID) markSettled(settledKey('permissions', sessionID, requestID));
         if (sessionID) reducer.settle('permissions', sessionID, requestID);
         continue;
       }
       case 'form.settled': {
         const { sessionID, formID } = payload.properties;
-        if (sessionID && formID) settledRequests.add(settledKey('forms', sessionID, formID));
+        if (sessionID && formID) markSettled(settledKey('forms', sessionID, formID));
         if (sessionID) reducer.settle('forms', sessionID, formID);
         continue;
       }
@@ -215,6 +228,22 @@ export const applyGlobalBlockingRequestEvents = (rawDirectory: string, payloads:
 
   reducer.publish();
   if (promotedIds.size > 0) promoteSessionAttentionOrdering(promotedIds);
+};
+
+export const watchListedForms = (directory: string): ((listed: readonly FormRequest[], addUnmarked?: boolean) => void) => {
+  const settledBeforeRead = settledCount;
+  const before = useGlobalBlockingRequestsStore.getState().bySession;
+  const changedInGap = (form: FormRequest): boolean => {
+    const held = useGlobalBlockingRequestsStore.getState().bySession.get(form.sessionID)?.forms.find(({ id }) => id === form.id);
+    return held !== undefined && before.get(form.sessionID)?.forms.includes(held) === true
+      && JSON.stringify(held) !== JSON.stringify(toBlockingForm(form));
+  };
+  return (listed, addUnmarked) => applyGlobalBlockingRequestEvents(directory, listed
+    .filter((form) => {
+      const settledAt = settledRequests.get(settledKey('forms', form.sessionID, form.id));
+      return settledAt === undefined ? addUnmarked || changedInGap(form) : settledAt <= settledBeforeRead;
+    })
+    .map((form) => ({ type: 'form.created', properties: { form } })));
 };
 
 export const indexedBlockingRequestDirectories = (): Set<string> => new Set(
@@ -244,7 +273,7 @@ export const settleAbsentBlockingRequests = (
     if (indexed?.directory !== directory) continue;
     for (const request of indexed[kind]) {
       if (live[sessionId]?.some((entry) => entry.id === request.id)) continue;
-      settledRequests.add(settledKey(kind, sessionId, request.id));
+      markSettled(settledKey(kind, sessionId, request.id));
       reducer.settle(kind, sessionId, request.id);
     }
   }

@@ -177,6 +177,11 @@ function noteQuestionFormSeen(form: FormRequest, directory: string): void {
   })
 }
 
+export function isRepostedQuestion(form: FormRequest): boolean {
+  const seen = useRecoverableQuestionsStore.getState().seen.get(questionKey(form.sessionID, form.id))?.form
+  return seen !== undefined && JSON.stringify([seen.title, seen.metadata, seen.fields]) === JSON.stringify([form.title, form.metadata, form.fields])
+}
+
 export function noteQuestionFormSnapshot(directory: string, forms: readonly FormRequest[]): void {
   for (const form of forms) noteQuestionFormSeen(form, directory)
 }

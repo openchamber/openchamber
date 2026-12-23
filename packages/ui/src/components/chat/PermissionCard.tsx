@@ -10,14 +10,14 @@ import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { Icon } from "@/components/icon/Icon";
 import { Button } from '@/components/ui/button';
 import { DiffPreview, WritePreview } from './DiffPreview';
-import { useI18n, type I18nKey } from '@/lib/i18n';
+import { useI18n } from '@/lib/i18n';
 import { getVisiblePermissionPatterns } from './permissionCardPatterns';
 import { permissionFilePreviewsSchema } from './permissionFilePreviews';
 import { formatShortcutForDisplay, getEffectiveShortcutCombo, type ShortcutActionId } from '@/lib/shortcuts';
 import { useUIStore } from '@/stores/useUIStore';
 import { toolFileDiffs } from '@/lib/opencode/tools';
 import { getPermissionToolPresentation, getToolDisplayName } from './permissionToolPresentation';
-import { canSavePermission, describeSavePatterns, isShellAction, permissionSummaryMetadataSchema, shellCommandOfCall, summarizePermission, type PermissionTarget } from './permissionSummary';
+import { canSavePermission, describeSavePatterns, isShellAction, permissionSummaryMetadataSchema, safetyKindLabelKey, shellCommandOfCall, summarizePermission, type PermissionTarget } from './permissionSummary';
 import { useChatTranscriptDirectory } from './chatColumnSession';
 import { useDirectorySync } from '@/sync/directory-sync-hooks';
 import type { State } from '@/sync/types';
@@ -59,18 +59,6 @@ interface PermissionCardProps {
   permission: PermissionRequest;
   onResponse?: (response: 'once' | 'always' | 'reject') => void;
 }
-
-const SAFETY_KIND_LABEL_KEYS = new Map<string, I18nKey>([
-  ['read_only', 'routing.safetyKind.readOnly'],
-  ['writes_project', 'routing.safetyKind.writesProject'],
-  ['git_history', 'routing.safetyKind.gitHistory'],
-  ['deletes_data', 'routing.safetyKind.deletesData'],
-  ['system_change', 'routing.safetyKind.systemChange'],
-  ['external_side_effect', 'routing.safetyKind.externalSideEffect'],
-  ['data_exfiltration', 'routing.safetyKind.dataExfiltration'],
-]);
-
-const safetyKindLabelKey = (kind: string): I18nKey => SAFETY_KIND_LABEL_KEYS.get(kind) ?? 'routing.safetyKind.unknown';
 
 const useSourceShellCommand = (permission: PermissionRequest): string | undefined => {
   const directory = useChatTranscriptDirectory();

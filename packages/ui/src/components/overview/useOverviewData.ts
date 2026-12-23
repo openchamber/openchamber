@@ -1,4 +1,11 @@
 import React from 'react';
+import { isAnswerableField, type AnswerableField } from '@/components/chat/formCardState';
+import { formSignatureOf } from '@/components/chat/formDrafts';
+import { safetyKindLabelKey, summarizePermission } from '@/components/chat/permissionSummary';
+import { useI18n } from '@/lib/i18n';
+import { isIMECompositionEvent } from '@/lib/ime';
+import { safetyHoldOf } from '@/lib/permissionSafetyHold';
+import { formatPathForDisplay } from '@/lib/utils';
 import { useHeldChildren } from '@/sync/session-children-window';
 import { mapWithConcurrency } from '@/lib/concurrency';
 import { getLinkedSidebarChanges, getLinkedSidebarIssues } from '@/lib/linkedIssues';
@@ -10,7 +17,6 @@ import {
   isOverviewFollowed,
   overviewLeftOutOfDone,
   type OverviewActivity,
-  type OverviewBlocking,
   type OverviewCleanupRow,
   type OverviewSessionFacts,
   type OverviewSessionSections,
@@ -51,7 +57,12 @@ import { useBackgroundShellsStore } from '@/sync/background-shells';
 import { useBackgroundImagesStore } from '@/sync/background-images';
 import { usePrWatchStore } from '@/sync/pr-watch';
 import { useExtensionWaitsStore } from '@/sync/extension-waits';
-import { useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests';
+import {
+  useGlobalBlockingRequestsStore,
+  type BlockingFormRequest,
+  type BlockingPermissionRequest,
+  type PendingBlockingRequests,
+} from '@/sync/global-blocking-requests';
 import { useGlobalSessionStatusStore } from '@/sync/global-session-status';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 
@@ -60,7 +71,13 @@ const GIT_READ_CONCURRENCY = 3;
 
 export type OverviewWorktree = OverviewWorktreeTarget & { pr: OverviewWorktreeFacts['pr'] };
 
+export type OverviewAsk =
+  | { kind: 'permission'; request: BlockingPermissionRequest }
+  | { kind: 'form'; request: BlockingFormRequest }
+  | { kind: 'page'; request: PendingBlockingRequests['pages'][number] };
+
 export type OverviewData = {
+  asks: ReadonlyMap<string, OverviewAsk>;
   ready: boolean;
   failed: boolean;
   sections: OverviewSessionSections;
@@ -308,12 +325,16 @@ export function useOverviewData(): OverviewData {
     return map;
   }, [activeSessionIds, entityById, extensionWaits, imageSessionIds, prWatches, shellSessionIds]);
 
-  const blockingByRoot = React.useMemo(() => {
-    const map = new Map<string, OverviewBlocking>();
-    for (const [sessionId, pending] of blockingBySession) {
+  const asks = React.useMemo(() => {
+    const map = new Map<string, OverviewAsk>();
+    for (const [sessionId, { permissions, forms, pages }] of blockingBySession) {
       const root = rootOf(sessionId, entityById);
-      if (pending.permissions.length > 0) map.set(root, 'permission');
-      else if ((pending.forms.length > 0 || pending.pages.length > 0) && !map.has(root)) map.set(root, 'question');
+      const held = map.get(root)?.kind;
+      if (held === 'permission') continue;
+      if (permissions[0]) map.set(root, { kind: 'permission', request: permissions[0] });
+      else if (held === 'form') continue;
+      else if (forms[0]) map.set(root, { kind: 'form', request: forms[0] });
+      else if (pages[0] && !held) map.set(root, { kind: 'page', request: pages[0] });
     }
     return map;
   }, [blockingBySession, entityById]);
@@ -346,10 +367,11 @@ export function useOverviewData(): OverviewData {
   useTrackedItems(trackedItems);
 
   const factsOf = React.useCallback((session: Session): OverviewSessionFacts => {
+    const ask = asks.get(session.id);
     const base: OverviewSessionFacts = {
       session,
       activity: activityByRoot.get(session.id) ?? null,
-      blocking: blockingByRoot.get(session.id) ?? null,
+      blocking: ask ? (ask.kind === 'permission' ? 'permission' : 'question') : null,
       prs: [],
       prsPending: false,
       issues: [],
@@ -381,7 +403,7 @@ export function useOverviewData(): OverviewData {
     });
     const git = entry ? gitOf(entry.worktree.path) : null;
     return { ...base, prs, prsPending, issues, worktreeDirty: git ? git.losses.uncommittedFiles > 0 : null };
-  }, [activityByRoot, blockingByRoot, changeRequests, gitOf, isFollowed, trackedRecords, urlMatcher, worktreeOf]);
+  }, [activityByRoot, asks, changeRequests, gitOf, isFollowed, trackedRecords, urlMatcher, worktreeOf]);
 
   const sections = React.useMemo(
     () => buildOverviewSessionSections(topLevel.map(factsOf), { workEnabled, doneHintEnabled, now }),
@@ -430,6 +452,7 @@ export function useOverviewData(): OverviewData {
   }, [machineNodes, projects, spaceMarks, spacesJourney, worktreesByProject]);
 
   return {
+    asks,
     ready: (hasLoaded || sessionsStatus === 'ready') && childrenHeld === 'ready',
     failed: childrenHeld === 'error',
     sections,
@@ -442,5 +465,96 @@ export function useOverviewData(): OverviewData {
     projectOf,
     machineOf,
     refreshGit,
+  };
+}
+
+export const answerableFields = (form: BlockingFormRequest): AnswerableField[] | null => (
+  form.metadata?.kind === 'websearch.provider' ? null : form.fields?.filter(isAnswerableField) ?? null
+);
+
+export function useAskedText(): (ask: OverviewAsk) => string | null {
+  const { t } = useI18n();
+  const homeDirectory = useDirectoryStore((state) => state.homeDirectory);
+  return (ask) => {
+    if (ask.kind === 'page') return ask.request.title || null;
+    if (ask.kind === 'form') {
+      const { fields, title } = ask.request;
+      const asked = fields?.[0]?.description?.trim() || fields?.[0]?.title?.trim() || title;
+      if (!fields || fields.length < 2) return asked || null;
+      return `${t('overview.row.questions', { count: fields.length })} · ${asked}`;
+    }
+    const { action, resources, message } = ask.request;
+    const summary = summarizePermission(action, resources, {}, false);
+    const targets = summary.targets.length > 0
+      ? summary.targets.map((target) => {
+        if (target.labelKey) return t(target.labelKey);
+        return target.isPath ? formatPathForDisplay(target.value, homeDirectory) : target.value;
+      })
+      : resources.filter((resource) => resource !== '*');
+    const name = summary.tool ? t(summary.titleKey, { tool: summary.tool }) : t(summary.titleKey);
+    const what = targets.length > 0 ? `${name}: ${targets.join(', ')}` : name;
+    const hold = safetyHoldOf(message);
+    if (!hold) return what;
+    const kind = hold.kind ? ` · ${t(safetyKindLabelKey(hold.kind))}` : '';
+    return `${t('chat.permissionCard.heldBySafetyNet')}${kind} · ${what}`;
+  };
+}
+
+export type OverviewAnswerArea = { session: Session; form: BlockingFormRequest; fields: AnswerableField[]; gone: boolean };
+
+export const withOpenRow = (rows: OverviewSessionSections['waiting'], open: OverviewAnswerArea | null): OverviewSessionSections['waiting'] => (
+  !open || rows.some((row) => row.session.id === open.session.id) ? rows : [...rows, { section: 'waiting', session: open.session, reason: 'question', pr: null }]
+);
+
+type HeldRow = { key: string; props: { title: string; note?: string | null; sub?: string | null; subHidden?: boolean }; settled?: boolean };
+
+const drawnSignature = (rows: readonly HeldRow[]): string => JSON.stringify(rows.map(({ key, props, settled }) => [key, props.title, props.note, props.sub, props.subHidden, settled ?? false]));
+
+const holdRows = <Row extends HeldRow>(held: readonly Row[], rows: readonly Row[]): Row[] => {
+  const current = new Map(rows.map((row) => [row.key, row]));
+  const seen = new Set(held.map((row) => row.key));
+  return [
+    ...held.map((row) => {
+      const now = current.get(row.key);
+      if (!now) return { ...row, settled: true };
+      return { ...now, props: { ...now.props, sub: row.props.sub ? now.props.sub || row.props.sub : null, subHidden: !now.props.sub } };
+    }),
+    ...rows.filter((row) => !seen.has(row.key)),
+  ];
+};
+
+export function useHeldRows<Row extends HeldRow>(rows: Row[], holding: boolean): Row[] {
+  const [held, setHeld] = React.useState<Row[]>([]);
+  const drawn = holding ? holdRows(held, rows) : rows;
+  const next = holding ? drawn : [];
+  if (drawnSignature(next) !== drawnSignature(held)) setHeld(next);
+  return drawn;
+}
+
+export function useOverviewAnswering() {
+  const blockingBySession = useGlobalBlockingRequestsStore((state) => state.bySession);
+  const [open, setOpen] = React.useState<OverviewAnswerArea | null>(null);
+  const live = open && blockingBySession.get(open.form.sessionID)?.forms.find((entry) => entry.id === open.form.id);
+  const gone = !open || !live || !answerableFields(live) || formSignatureOf(live) !== formSignatureOf(open.form);
+  if (open && open.gone !== gone) setOpen({ ...open, gone });
+  const repliedAt = React.useRef(-Infinity);
+  const close = (form?: BlockingFormRequest) => {
+    if (form && !open?.gone) repliedAt.current = performance.now();
+    setOpen((current) => (form && current?.form !== form ? current : null));
+  };
+  return {
+    open,
+    close,
+    dropClickAfterReply: (event: React.MouseEvent) => { if (performance.now() - repliedAt.current < 500) event.stopPropagation(); },
+    answer: (session: Session, form: BlockingFormRequest) => {
+      const fields = answerableFields(form);
+      if (fields) setOpen({ session, form, fields, gone: false });
+    },
+    closeOnEscape: (event: React.KeyboardEvent) => {
+      if (!open || event.key !== 'Escape' || event.defaultPrevented || isIMECompositionEvent(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    },
   };
 }

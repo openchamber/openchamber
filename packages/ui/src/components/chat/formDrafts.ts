@@ -1,5 +1,7 @@
 
 import type { FormValues } from './formCardState';
+import type { FormField } from '@/lib/opencode/model';
+import { formAnswerableSchema } from '@/lib/opencode/session-status';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 
 export type FormDraftScope = {
@@ -17,6 +19,7 @@ export type FormDraft = {
 
 const formDrafts = new Map<string, FormDraft>();
 const MAX_FORM_DRAFTS = 50;
+const draftListeners = new Map<string, Set<() => void>>();
 
 const scopeKey = (scope: FormDraftScope): string =>
   [scope.runtimeKey, scope.directory, scope.sessionID, scope.formID].join('\u0000');
@@ -30,6 +33,10 @@ export function formDraftScope(form: { id: string; sessionID: string }, director
   };
 }
 
+export const formSignatureOf = ({ title, fields }: { title?: string; fields?: readonly FormField[] }): string => (
+  JSON.stringify([title, formAnswerableSchema.parse({ fields }).fields ?? fields])
+);
+
 export function loadFormDraft(scope: FormDraftScope): FormDraft | null {
   const draft = formDrafts.get(scopeKey(scope));
   return draft ?? null;
@@ -37,16 +44,29 @@ export function loadFormDraft(scope: FormDraftScope): FormDraft | null {
 
 export function saveFormDraft(scope: FormDraftScope, draft: FormDraft): void {
   const key = scopeKey(scope);
+  const previous = formDrafts.get(key);
   formDrafts.delete(key);
   formDrafts.set(key, draft);
   if (formDrafts.size > MAX_FORM_DRAFTS) {
     const oldest = formDrafts.keys().next().value;
     if (oldest !== undefined) formDrafts.delete(oldest);
   }
+  const sameAnswers = previous?.fieldsSignature === draft.fieldsSignature && JSON.stringify(previous.values) === JSON.stringify(draft.values);
+  if (!sameAnswers) draftListeners.get(key)?.forEach((listener) => listener());
 }
 
-export function dropFormDraft(scope: FormDraftScope): void {
-  formDrafts.delete(scopeKey(scope));
+export function subscribeFormDraft(scope: FormDraftScope, listener: () => void): () => void {
+  const key = scopeKey(scope);
+  const listeners = draftListeners.get(key) ?? new Set();
+  draftListeners.set(key, listeners.add(listener));
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) draftListeners.delete(key);
+  };
+}
+
+export function dropFormDraft(scope: FormDraftScope, signature: string): void {
+  if (loadFormDraft(scope)?.fieldsSignature === signature) formDrafts.delete(scopeKey(scope));
 }
 
 export function dropFormDraftsForRequest(runtimeKey: string, sessionID: string, formID: string): void {

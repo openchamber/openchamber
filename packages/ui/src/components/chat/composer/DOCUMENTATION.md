@@ -87,7 +87,16 @@ fields would open with the old answer. A form settled while the sheet shows
 another fork, or is closed, keeps its draft until OpenCode creates a form with
 that id again: `sync-event-dispatch.ts` drops every draft of a `form.created`
 whose id is not pending in its session, so the new request starts empty, while
-a fork whose form is still pending gets its answer back.
+a fork whose form is still pending gets its answer back. One case keeps the
+draft: the same question posted again (same title, metadata and fields as the
+question this page already recorded under that session and id,
+`isRepostedQuestion`), which is how a plugin restores it after an OpenCode
+restart. Every surface also ignores a draft whose signature (`formSignatureOf`:
+title and full fields, not only their keys, read through the index's schema so
+the chat's form and Overview's trimmed one agree) is not the shown form's, so an answer
+never moves to a form replaced under the same id while it was pending.
+A reply or cancel that ends after such a replacement leaves the new form and its
+draft alone, and one still waiting to be sent is not sent (`watchFormReplacement`).
 
 With Settings → Chat → Composer → Questions set to "In the chat"
 (`questionsInChat` in `useUIStore`, a device-local key), `ChatContainer`

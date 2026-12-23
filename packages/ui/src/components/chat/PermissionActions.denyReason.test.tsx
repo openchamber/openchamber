@@ -246,6 +246,23 @@ for (const reply of ['once', 'always'] as const) {
   });
 }
 
+test('the shortcuts send nothing while Overview is open, and work again once it closes', async () => {
+  const { useUIStore } = await import('@/stores/useUIStore');
+  const shortcuts = [['Enter', { altKey: true }], ['Enter', { altKey: true, shiftKey: true }], ['Backspace', { altKey: true }]] as const;
+  await mount(<CardActions variant="dock" />);
+  useUIStore.setState({ isOverviewOpen: true });
+  try {
+    for (const [key, modifiers] of shortcuts) {
+      expect((await press(window, key, modifiers)).defaultPrevented).toBe(false);
+    }
+    expect(replies).toEqual([]);
+  } finally {
+    useUIStore.setState({ isOverviewOpen: false });
+  }
+  await press(window, 'Enter', { altKey: true });
+  expect(replies).toEqual([{ reply: 'once', message: undefined }]);
+});
+
 test('a failed denial leaves the note available for retry', async () => {
   replySpy.mockRejectedValueOnce(new Error('reply failed'));
   await mount(<CardActions variant="dock" />);
@@ -260,6 +277,21 @@ test('a failed denial leaves the note available for retry', async () => {
   expect(replies).toEqual([{ reply: 'reject', message: 'Use ./docs instead' }]);
   expect(input()).toBeNull();
   expect(submissions).toBe(0);
+});
+
+test('the shortcuts send nothing while the phone shows the Overview page', async () => {
+  await mount(<CardActions variant="dock" />);
+  const page = document.createElement('div');
+  page.setAttribute('data-overview-page', '');
+  document.body.append(page);
+  try {
+    expect((await press(window, 'Enter', { altKey: true })).defaultPrevented).toBe(false);
+    expect(replies).toEqual([]);
+  } finally {
+    page.remove();
+  }
+  await press(window, 'Enter', { altKey: true });
+  expect(replies).toEqual([{ reply: 'once', message: undefined }]);
 });
 
 test('the inline card without the note props shows no note field', async () => {
