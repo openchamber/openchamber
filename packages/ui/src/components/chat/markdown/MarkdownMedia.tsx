@@ -66,14 +66,14 @@ const PictureNearContext = React.createContext<boolean | null>(null);
 
 type MediaLabelState = 'loading' | 'failed';
 
-function MediaLabel({ source, name, title, linked, state }: { source: string; name: string; title?: string; linked: boolean; state?: MediaLabelState }) {
+function MediaLabel({ source, name, title, linked, state, video }: { source: string; name: string; title?: string; linked: boolean; state?: MediaLabelState; video?: boolean }) {
   const { t } = useI18n();
   const presentation = React.useContext(MarkdownPresentationContext);
   const media = useMarkdownMedia();
   const openChatLink = useOpenChatLink(presentation?.directory ?? media?.owner?.options.directory ?? '');
   const label = (
     <span
-      title={state === 'failed' ? t('common.image.loadFailed') : title}
+      title={state === 'failed' ? t(video ? 'filesView.error.previewUnavailable' : 'common.image.loadFailed') : title}
       data-oc-media-source={copySource(source)}
       data-oc-media-label="true"
       data-oc-media-state={state}
@@ -81,7 +81,7 @@ function MediaLabel({ source, name, title, linked, state }: { source: string; na
     >
       {state === 'loading'
         ? <Spinner className="size-3.5" aria-hidden />
-        : <Icon name={state === 'failed' ? 'error-warning' : 'file-image'} className="size-3.5 shrink-0" />}
+        : <Icon name={video ? 'file-video' : state === 'failed' ? 'error-warning' : 'file-image'} className={cn('size-3.5 shrink-0', video && state === 'failed' && 'text-[var(--status-error-text)]')} />}
       {name}
     </span>
   );
@@ -319,16 +319,37 @@ export function MarkdownSource({ node: _node, srcSet, media, ...props }: React.C
 }
 
 export function MarkdownVideo(props: VideoProps) {
-  const source = originalSource(props, props.src);
+  const direct = originalSource(props, props.src);
+  const sources = direct ? [direct] : [];
+  if (!direct) {
+    React.Children.forEach(props.children, (child) => {
+      if (!React.isValidElement<React.ComponentProps<'source'> & NodeProps>(child)) return;
+      if (child.type !== 'source' && child.type !== MarkdownSource && child.props.node?.tagName !== 'source') return;
+      if (child.props.media && typeof window !== 'undefined' && !window.matchMedia(child.props.media).matches) return;
+      const src = originalSource(child.props, child.props.src);
+      if (src && !incomplete(src)) sources.push(src);
+    });
+  }
+  if (!sources.length || incomplete(direct)) return null;
+  return <VideoPlayer key={JSON.stringify(sources)} sources={sources} {...props} />;
+}
+
+function VideoPlayer({ sources, ...props }: VideoProps & { sources: string[] }) {
   const context = useMarkdownMedia();
   const owner = context?.owner;
+  const [fallback, setFallback] = React.useState<{ owner: typeof owner; index: number }>();
+  const index = fallback && fallback.owner === owner ? fallback.index : 0;
+  const source = sources[index];
   const linked = React.useContext(MarkdownMediaLinkContext);
   const remote = remoteSource(source);
   const { setRef, near } = useNearMedia(context?.mode === 'assistant' && !remote);
   React.useEffect(() => !remote ? owner?.register(source) : undefined, [owner, source, remote]);
-  const { url, fail, retry } = useMediaSource(source, Boolean(context && !remote && !linked && (context.mode !== 'assistant' || context.settled && near)), true);
+  const active = Boolean(context && !remote && !linked && (context.mode !== 'assistant' || context.settled && near));
+  const { url, failed, fail, retry } = useMediaSource(source, active, true);
   const [recovery, setRecovery] = React.useState<{ owner: typeof owner; source: string; url?: string; failed?: boolean; ready?: string } | null>(null);
   const currentRecovery = recovery?.owner === owner && recovery?.source === source ? recovery : null;
+  const unavailable = failed || currentRecovery?.failed;
+  if (unavailable && index + 1 < sources.length) setFallback({ owner, index: index + 1 });
   const playback = React.useMemo<{ lastRetry: number; resume: { time: number; playing: boolean } | null }>(() => {
     void owner;
     void source;
@@ -340,10 +361,9 @@ export function MarkdownVideo(props: VideoProps) {
   const name = props.title || filename(source);
   const src = remote ? currentRecovery?.failed ? undefined : currentRecovery?.url ?? source : url;
   const showPlayer = Boolean(src && (remote || context?.mode !== 'assistant' || currentRecovery?.ready === src));
-  if (!source || incomplete(source)) return null;
-  if (linked) return <MediaLabel source={source} name={name} linked />;
+  if (linked) return <MediaLabel source={source} name={name} linked video />;
   return <span ref={setRef} className="inline-block max-w-full align-top" data-oc-media-source={copySource(source)}>
-    {!showPlayer && <MediaLabel source={source} name={name} linked={false} />}
+    {!showPlayer && <MediaLabel source={source} name={name} linked={false} video state={unavailable ? 'failed' : active ? 'loading' : undefined} />}
     {src && <video ref={videoRef} src={src} title={name} controls playsInline hidden={!showPlayer} preload={remote && context?.mode !== 'document' ? 'none' : 'metadata'} className={props.className} data-oc-media-source={copySource(source)}
       onLoadedMetadata={(event) => {
         setRecovery({ owner, source, url: currentRecovery?.url, ready: src });

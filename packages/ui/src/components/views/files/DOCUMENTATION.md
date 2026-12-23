@@ -466,7 +466,9 @@ a URL with a fresh token and resumes at the same position, speed and play
 state. One
 renewal per ten seconds; a renewal that returns the same URL, or fails, shows
 "cannot be played". A file changed on disk bumps the revision, which gives the
-preview a new URL and loads the new bytes.
+preview a new URL and loads the new bytes. Changing the file path or media
+source resets the player, including failures and pending retries. Rotating
+only the URL token keeps the same player so it can resume.
 
 ### Why proxy-protected mobile previews buffer the file
 

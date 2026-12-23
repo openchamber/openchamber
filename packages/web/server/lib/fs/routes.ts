@@ -1082,6 +1082,41 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
     }
   });
 
+  const streamFile = async (req: Request, res: Response, canonicalPath: string, size: number, mimeType: string) => {
+    const range = resolveByteRange(req.headers?.range, size);
+    if (range.kind === 'unsatisfiable') {
+      res.setHeader('Content-Range', `bytes */${size}`);
+      return res.status(416).end();
+    }
+    res.type(mimeType);
+    if (size === 0) {
+      res.setHeader('Content-Length', '0');
+      return res.end();
+    }
+    const handle = await fsPromises.open(canonicalPath, 'r');
+    try {
+      const span = range.kind === 'range' ? range : { start: 0, end: size - 1 };
+      if (range.kind === 'range') {
+        res.status(206);
+        res.setHeader('Content-Range', `bytes ${span.start}-${span.end}/${size}`);
+      }
+      res.setHeader('Content-Length', String(span.end - span.start + 1));
+      const stream = handle.createReadStream({ start: span.start, end: span.end });
+      const onResponseClose = () => stream.destroy();
+      res.once('close', onResponseClose);
+      stream.once('close', () => res.removeListener('close', onResponseClose));
+      stream.on('error', (error) => {
+        console.error('Failed to stream file:', error);
+        res.destroy(error);
+      });
+      if (res.destroyed) stream.destroy();
+      else stream.pipe(res);
+    } catch (error) {
+      await handle.close();
+      throw error;
+    }
+  };
+
   app.get('/api/fs/raw', async (req, res) => {
     const filePath = isStringInput(req.query.path) ? req.query.path : '';
     if (!filePath) {
@@ -1118,43 +1153,7 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
       const ext = path.extname(canonicalPath).toLowerCase();
       const mimeType = ext === '.xhtml' ? 'application/xhtml+xml' : FILE_MIME_MAP[ext] || 'application/octet-stream';
       setRawFileHeaders(res, mimeType, path.basename(canonicalPath), req.query.download === 'true');
-
-      const range = resolveByteRange(req.headers?.range, stats.size);
-      if (range.kind === 'unsatisfiable') {
-        res.setHeader('Content-Range', `bytes */${stats.size}`);
-        return res.status(416).end();
-      }
-      res.type(mimeType);
-      if (stats.size === 0) {
-        res.setHeader('Content-Length', '0');
-        return res.end();
-      }
-      const handle = await fsPromises.open(canonicalPath, 'r');
-      const span = range.kind === 'range' ? range : { start: 0, end: stats.size - 1 };
-      if (range.kind === 'range') {
-        res.status(206);
-        res.setHeader('Content-Range', `bytes ${span.start}-${span.end}/${stats.size}`);
-      }
-      res.setHeader('Content-Length', String(span.end - span.start + 1));
-      try {
-        const stream = handle.createReadStream({ start: span.start, end: span.end });
-        const onResponseClose = () => stream.destroy();
-        res.once('close', onResponseClose);
-        stream.once('close', () => res.removeListener('close', onResponseClose));
-        stream.on('error', (error) => {
-          console.error('Failed to stream raw file:', error);
-          res.destroy(error);
-        });
-        if (res.destroyed) {
-          stream.destroy();
-        } else {
-          stream.pipe(res);
-        }
-      } catch (error) {
-        await handle.close();
-        throw error;
-      }
-      return undefined;
+      return await streamFile(req, res, canonicalPath, stats.size, mimeType);
     } catch (error) {
       const err = error;
       if (isErrorObject(err) && err.code === 'ENOENT') {
@@ -1238,12 +1237,13 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
         return res.status(413).json({ error: 'File too large to serve' });
       }
 
-      const ext = path.extname(canonicalPath).toLowerCase();
-      const mimeType = FILE_MIME_MAP[ext] || 'application/octet-stream';
-      const bytes = await fsPromises.readFile(canonicalPath);
-      const content = mimeType === 'text/html' ? injectPreviewBridge(bytes) : bytes;
+      const mimeType = FILE_MIME_MAP[path.extname(canonicalPath).toLowerCase()] || 'application/octet-stream';
       setPreviewHeaders(res);
-      return res.type(mimeType).send(content);
+      if (mimeType === 'text/html') {
+        return res.type(mimeType).send(injectPreviewBridge(await fsPromises.readFile(canonicalPath)));
+      }
+      res.setHeader('Accept-Ranges', 'bytes');
+      return await streamFile(req, res, canonicalPath, stats.size, mimeType);
     } catch (error) {
       const err = error;
       if (isErrorObject(err) && err.code === 'ENOENT') {

@@ -15,7 +15,12 @@ export const MediaArtifact: React.FC<{
   name: string;
   sizeBytes: number | null;
   download?: React.ReactNode;
-}> = ({ kind, src, renewSrc, name, sizeBytes, download }) => {
+}> = (props) => {
+  const identity = props.src.replace(/([?&]oc_url_token=)[^&#]*/g, '$1');
+  return <MediaPlayer key={identity} {...props} />;
+};
+
+const MediaPlayer = ({ kind, src, renewSrc, name, sizeBytes, download }: React.ComponentProps<typeof MediaArtifact>) => {
   const { t } = useI18n();
   const [duration, setDuration] = React.useState<number | null>(null);
   const [dimensions, setDimensions] = React.useState<{ width: number; height: number } | null>(null);

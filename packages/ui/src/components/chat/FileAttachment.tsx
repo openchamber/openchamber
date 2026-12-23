@@ -213,14 +213,14 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
                 />
               ) : (
                 <>
-                  <span dir="auto" className="line-clamp-2 [overflow-wrap:anywhere] typography-meta leading-tight text-foreground">{fileName}</span>
-                  <span className="flex min-w-0 items-center gap-1">
+                  <span dir="auto" className="oc-ui-start-align line-clamp-2 [overflow-wrap:anywhere] text-[length:var(--text-meta)] leading-tight text-foreground">{fileName}</span>
+                  <span className="flex min-w-0 shrink-0 items-center gap-1">
                     {issueLinkKind ? (
                       <IssueLinkIcon file={file} kind={issueLinkKind} className="h-3 w-3 shrink-0 text-muted-foreground" />
                     ) : (
                       <FileTypeIcon filePath={fileName} extension={ext} className="h-3 w-3 shrink-0" />
                     )}
-                    {kindText ? <span className="min-w-0 truncate typography-micro text-muted-foreground">{kindText}</span> : null}
+                    {kindText ? <span dir="auto" className="min-w-0 truncate text-[length:var(--text-micro)] leading-tight text-muted-foreground">{kindText}</span> : null}
                   </span>
                 </>
               )}
