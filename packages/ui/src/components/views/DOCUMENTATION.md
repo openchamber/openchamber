@@ -1013,6 +1013,14 @@ group picked while browsing does not carry into it. Group counts during a
 search come from the search, and are absent without an exact total. The phone
 keeps its group chips while searching, for the same narrowing.
 
+### Why group counts keep their owner lookup between answers
+
+Every search answer brings a new count map. `archive/bucketCounts.ts` builds
+the folder-to-project lookup from all sessions, projects and worktrees once,
+on the first match it has to place, and keeps it while those stay the same.
+An empty answer is zero in every group without that scan; an answer without an
+exact total is unknown, not zero.
+
 ### Why the group column narrows a search and not a filter in the field
 
 The column is already on screen and already means "this group". A second

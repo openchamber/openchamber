@@ -32,6 +32,7 @@ import { useSidebarSpaces } from '@/lib/spaces/spaces-store';
 import { loadWorktreeArchives, useWorktreeArchivesByProject } from '@/lib/worktrees/worktreeArchive';
 import { ArchivedWorktreeRow } from './archive/ArchivedWorktreeRow';
 import { useWorktreeArchiveActions } from './archive/useWorktreeArchiveActions';
+import { createArchiveBucketCounter } from './archive/bucketCounts';
 import { isSessionDirectoryAdmitted } from '@/sync/session-admission-rule';
 import { openSessionLink } from '@/lib/router/openSessionFromRoute';
 import { useArchiveConversationSearch, type ConversationResult } from './archive/useArchiveConversationSearch';
@@ -411,24 +412,17 @@ export function ArchiveSessionsView({ layout, onLeave }: {
   const archiveCount = sortedSessions.length;
   const searchCount = conversationSearch.totalCount;
   const searchCountsByDirectory = conversationSearch.countsByDirectory;
-  const countForBucket = React.useCallback((bucket: ArchiveBucket): number | null => {
+  const countBuckets = React.useMemo(() => createArchiveBucketCounter({
+    ownership, ownershipCandidates, projects, topologyWorktrees,
+  }), [ownership, ownershipCandidates, projects, topologyWorktrees]);
+  const bucketCounts = React.useMemo(
+    () => countBuckets({ buckets, counts: searchCountsByDirectory, spaceArchives }),
+    [buckets, countBuckets, searchCountsByDirectory, spaceArchives],
+  );
+  const countForBucket = (bucket: ArchiveBucket): number | null => {
     if (!hasSearchQuery) return bucket.sessions.length;
-    const counts = searchCountsByDirectory;
-    if (!counts) return null;
-    let count = 0;
-    for (const [directory, directoryCount] of counts) {
-      if (bucket.kind === 'space' && directory === bucket.directory) count += directoryCount;
-      const topologyOwner = topologyWorktrees
-        .filter((worktree) => directory === normalizePath(worktree.path))
-        .sort((a, b) => (b.projectRoot?.length ?? 0) - (a.projectRoot?.length ?? 0))[0]?.projectRoot
-        ?? projects.map((project) => normalizePath(project.path)).filter((root): root is string => root !== null && (directory === root || directory.startsWith(root + '/'))).sort((a, b) => b.length - a.length)[0];
-      const session = ownershipCandidates.find((candidate) => normalizePath(resolveGlobalSessionDirectory(candidate)) === directory);
-      const ownerRoot = topologyOwner ?? (session ? ownership.bySessionId.get(session.id)?.projectRoot : undefined);
-      if (bucket.kind === 'project' && ownerRoot === bucket.directory) count += directoryCount;
-      if (bucket.kind === 'other' && !ownerRoot && !spaceArchives?.has(directory)) count += directoryCount;
-    }
-    return count;
-  }, [hasSearchQuery, ownership, ownershipCandidates, projects, searchCountsByDirectory, spaceArchives, topologyWorktrees]);
+    return bucketCounts ? bucketCounts.get(bucket.key) ?? 0 : null;
+  };
 
   const selectBucket = React.useCallback((key: string | null) => {
     setSelectedKey(key);
