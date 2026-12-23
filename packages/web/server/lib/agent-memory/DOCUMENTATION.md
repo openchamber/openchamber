@@ -136,10 +136,15 @@ after its last pass, once it holds ten or more entries created or changed since
 then, or its titles no longer fit the index sessions get (`measureMemoryIndex`
 in `../session-knowledge/runtime.js`). A pass waits while any session runs.
 One pass covers one project, the one dreamed longest ago first, and the global
-store too when that is due; the global store alone runs in the active project.
+store too when that is due; the global store alone runs in the active project,
+or in another configured one when the active project is unavailable. The managed
+chats folder is a candidate like a configured project, whether or not the
+settings list it, but takes a global-only pass only when no configured project
+can.
 
 The pass is a session in the project's folder, with the model from
-`agentMemoryDreamingModel` (else the session defaults), `metadata.hidden: true`
+`agentMemoryDreamingModel` (else the session defaults, which for the chats folder
+are the Chats defaults, then the global ones), `metadata.hidden: true`
 and `metadata.openchamber.kind = 'memory-dream'`, by which a leftover is found. Its permission ruleset denies everything, then allows
 reading (not `.env` files), `git log`/`git show`, skills, the model and Code Mode:
 session rules are read after the agent's, so no `ask` in the project's config
@@ -175,6 +180,21 @@ Every pass merges entries that say the same thing. Entries that only share a
 topic are merged into one only while the index leaves titles out: a merged
 entry's title names a topic, and a session picks what to read by its title, so
 merging fitting entries trades specific titles for nothing.
+
+### Why an overflowing index does not shorten the wait
+
+The day between passes bounds what dreaming costs, so an overflow makes a pass
+due only once that wait is over. Starting at once was rejected: it runs the
+model early, and an undo that brings the overflow back would make the scope due
+again, letting the next pass repeat what the user just took back. Undo keeps
+`lastRunAt` for the same reason.
+
+### Why the managed chats folder is a candidate without being a configured project
+
+Chat sessions write to the chats folder's own project store, but the folder is
+not in the settings' project list. With candidates drawn from that list alone,
+its store had no pass, however far its titles overflowed. The pass adds it the
+way scheduled tasks add their scope, unless the settings already name its id.
 
 ### Why a hidden session and not a model call
 

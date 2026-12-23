@@ -1,11 +1,13 @@
 import { z } from 'zod';
 
+import { readChatsDefaults } from '../scheduled-tasks/chats-scope.js';
 import { asNonEmptyString } from '../shared/guards.js';
 import { isMemoryRecord as isRecord } from './contracts.js';
 import type { MemoryChangedEvent, MemoryEntry, MemoryScope, MemoryTarget } from './contracts.js';
 import type { AgentMemoryRuntime, DreamState } from './runtime.js';
 import type { MemoryIndexMeasurement } from '../session-knowledge/contracts.js';
 import type { createHiddenSessionRegistry } from '../opencode/hidden-sessions.js';
+import type { createChatsScope } from '../scheduled-tasks/chats-scope.js';
 import type { NamespaceSyncState, SyncStatusSnapshot } from '../account-sync/status.js';
 
 interface DreamProject {
@@ -26,6 +28,9 @@ interface DreamSettings {
   defaultModel?: unknown;
   defaultAgent?: unknown;
   defaultVariant?: unknown;
+  chatsDefaultModel?: unknown;
+  chatsDefaultAgent?: unknown;
+  chatsDefaultVariant?: unknown;
 }
 
 interface DreamModel {
@@ -60,6 +65,7 @@ interface DreamDependencies {
   resolveProjectId: (directory: string) => Promise<string>;
   measureIndex: (entries: { global: MemoryEntry[]; project: MemoryEntry[] }) => MemoryIndexMeasurement;
   hiddenSessions: Pick<ReturnType<typeof createHiddenSessionRegistry>, 'has' | 'add'>;
+  chatsScope?: Pick<ReturnType<typeof createChatsScope>, 'id' | 'root'> | null;
   buildOpenCodeUrl: (pathname: string, directory: string) => string | URL;
   getOpenCodeAuthHeaders: () => DreamRequestHeaders;
   emitMemoryChanged?: (event: MemoryChangedEvent) => void;
@@ -276,6 +282,7 @@ export const createMemoryDreaming = (deps: DreamDependencies) => {
     resolveProjectId,
     measureIndex,
     hiddenSessions,
+    chatsScope = null,
     buildOpenCodeUrl,
     getOpenCodeAuthHeaders,
     emitMemoryChanged = () => {},
@@ -345,7 +352,11 @@ export const createMemoryDreaming = (deps: DreamDependencies) => {
   };
 
   const findDuePass = async (settings: DreamSettings | null): Promise<DreamPass | null> => {
-    const projects: unknown[] = Array.isArray(settings?.projects) ? settings.projects : [];
+    const configured: unknown[] = Array.isArray(settings?.projects) ? settings.projects : [];
+    const chats = chatsScope && !configured.some((project) => isRecord(project) && project.id === chatsScope.id)
+      ? { id: chatsScope.id, path: chatsScope.root }
+      : null;
+    const projects = chats ? [...configured, chats] : configured;
     const [globalEntries, globalState] = await Promise.all([
       readScopeEntries({ scope: 'global' }, 'global memory'),
       agentMemoryRuntime.readDreamState({ scope: 'global' }),
@@ -378,7 +389,9 @@ export const createMemoryDreaming = (deps: DreamDependencies) => {
       }
     }
     if (globalDue && candidates.length > 0) {
-      const active = candidates.find((candidate) => candidate.project?.id === settings?.activeProjectId) ?? candidates[candidates.length - 1];
+      const active = candidates.find((candidate) => candidate.project?.id === settings?.activeProjectId)
+        ?? candidates.findLast((candidate) => candidate.project !== chats)
+        ?? candidates[candidates.length - 1];
       if (!active) return null;
       return { ...active, entries: active.entries ?? [], includeProject: false, includeGlobal: true, global };
     }
@@ -392,7 +405,10 @@ export const createMemoryDreaming = (deps: DreamDependencies) => {
       if (variant) chosen.variant = variant;
       return chosen;
     }
-    const defaults = resolveSessionDefaults({ settings, project });
+    const defaults = resolveSessionDefaults({
+      settings,
+      project: chatsScope && project.id === chatsScope.id ? readChatsDefaults(settings) : project,
+    });
     if (!defaults.providerID || !defaults.modelID) return null;
     if (isAutoModel({ providerID: defaults.providerID, modelID: defaults.modelID })) return null;
     const model: DreamModel = { providerID: defaults.providerID, id: defaults.modelID };
