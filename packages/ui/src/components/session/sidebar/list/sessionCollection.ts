@@ -16,7 +16,7 @@ import { getChildLinkVersion, getIndexedParentId, isChildPlacementPending, subsc
 import { isWindowedChildSession } from '@/lib/windowedChildSession';
 import { resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
 import { normalizePath } from '../utils';
-import { isChatDirectoryPath } from '@/lib/chatDirectories';
+import { getChatsRootsVersion, isChatDirectoryPath, subscribeChatsRoot } from '@/lib/chatDirectories';
 import { isVSCodeWithoutWorkspace } from '@/lib/vscodeBootstrap';
 import { nodeIdOfLocation, upstreamKeyOf } from '@/lib/locations/location';
 import { useCheckedFolders, useFolderPresenceStore } from '@/lib/locations/folderPresence';
@@ -403,6 +403,7 @@ export const useSessionProjectCollection = ({
   machineFiltersByActivity = false,
 }: UseSessionProjectCollectionArgs) => {
   const nestedSessionOwners = useSessionUIStore((state) => state.nestedSessionOwners);
+  const chatsRootsVersion = React.useSyncExternalStore(subscribeChatsRoot, getChatsRootsVersion, getChatsRootsVersion);
   const readsActivityTime = useSidebarReadsActivityTime(searchActive, projectSortOrder);
   const storedActiveSessions = useStructurallyStableSessions(useGlobalSessionsStore((state) => state.activeSessions), readsActivityTime || machineFiltersByActivity);
   const globalActiveSessions = useVisibleSessions(storedActiveSessions, showOtherMachines);
@@ -417,7 +418,7 @@ export const useSessionProjectCollection = ({
     return rawArchivedSessions.filter((session) => (
       isChatDirectoryPath(session.directory) ? !isVSCode : isKnownDirectory(session)
     ));
-  }, [isVSCode, knownDirectories, rawArchivedSessions]);
+  }, [chatsRootsVersion, isVSCode, knownDirectories, rawArchivedSessions]);
   const hasAuthoritativeGlobalSessions = useGlobalSessionsStore((state) => state.status === 'ready');
   const pinnedSessionIds = useSessionPinnedStore((state) => state.ids);
   const sessionOrderRanks = useSessionOrderingStore(React.useCallback(
@@ -437,7 +438,7 @@ export const useSessionProjectCollection = ({
     knownDirectories,
     isVSCode,
     nestedSessionOwners,
-  }), [globalActiveSessions, globalStructure, isVSCode, knownDirectories, liveGapSessions, nestedSessionOwners]);
+  }), [chatsRootsVersion, globalActiveSessions, globalStructure, isVSCode, knownDirectories, liveGapSessions, nestedSessionOwners]);
   const ordering = React.useMemo(
     () => orderSidebarSessionStructure(structure, pinnedSessionIds, sessionOrderRanks),
     [pinnedSessionIds, sessionOrderRanks, structure],

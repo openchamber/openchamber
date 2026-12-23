@@ -52,7 +52,7 @@ export const isMachinePath = (directory: string) => {
 
 export interface NodeSessionsHost {
   known(): Promise<NodeRecord[]>;
-  liveOf(nodeId: string): { reach: NodeReach; route: NodeRoute['kind'] | null; status: NodeLiveStatus | null; projects: NodeProjectEntry[] | null; sidebar?: NodeSidebarEntry | null };
+  liveOf(nodeId: string): { reach: NodeReach; route: NodeRoute['kind'] | null; status: NodeLiveStatus | null; projects: NodeProjectEntry[] | null; sidebar?: NodeSidebarEntry | null; chatsRoots?: string[] | null };
   request(nodeId: string, request: StreamRequest): Promise<StreamAnswer>;
   want(nodeId: string): void;
   isBlocked(): boolean;
@@ -297,6 +297,7 @@ export function createNodeSessions({ host, hubName, readHubProjects, hubHolds, c
         ...(read && (live.projects === null || live.projects.some(isIdentityUnread)) && { hubProjects: Object.fromEntries(byIdentity), hubProjectPrefixes: Object.fromEntries(read.prefixes) }),
         ...((!read || read.unread.length > 0) && { hubProjectsUnread: read?.unread ?? true }),
         ...(live.sidebar && { sidebar: live.sidebar }),
+        ...(live.chatsRoots && { chatsRoots: live.chatsRoots.flatMap((root) => { try { return [nodeKeyOf(node.id, root)]; } catch { return []; } }) }),
         ...(hubName && { hubName: hubName() }),
         projects: (live.projects ?? []).flatMap((project) => {
           try {

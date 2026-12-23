@@ -46,6 +46,28 @@ describe('the nodes mark of the global session list', () => {
     expect(useNodesStore.getState().loaded).toBe(true);
   });
 
+  test('keeps the chats roots a machine reported for itself and drops another machine roots', () => {
+    const marks = parseNodeMarks([wire({ chatsRoots: [`/nodes/${ID}/home/me/.config/openchamber/chats`, `/nodes/${OTHER}/srv/chats`, '/srv/chats'] })]);
+    expect(marks?.[0]?.chatsRoots).toEqual([`/nodes/${ID}/home/me/.config/openchamber/chats`]);
+    expect(parseNodeMarks([wire()])?.[0]?.chatsRoots).toEqual([]);
+  });
+
+  test('a malformed chatsRoots list keeps the machine, and bare or oversized roots are dropped', () => {
+    expect(parseNodeMarks([wire({ chatsRoots: 'chats' })])?.[0]?.name).toBe('island');
+    expect(parseNodeMarks([wire({ chatsRoots: [42] })])?.[0]?.chatsRoots).toEqual([]);
+    const roots = [
+      `/nodes/${ID}`, `/nodes/${ID}/`, `/nodes/${ID}/C:`, `/nodes/${ID}/C:/`,
+      `/nodes/${ID}/home/me/.config/openchamber/chats`,
+      `/nodes/${ID}/home/me/.config/openchamber/chats`,
+      `/nodes/${ID}/${'x'.repeat(1024)}`,
+      ...Array.from({ length: 10 }, (_, index) => `/nodes/${ID}/srv/chats-${index}`),
+    ];
+    const kept = parseNodeMarks([wire({ chatsRoots: roots })])?.[0]?.chatsRoots ?? [];
+    expect(kept[0]).toBe(`/nodes/${ID}/home/me/.config/openchamber/chats`);
+    expect(kept).toHaveLength(8);
+    expect(new Set(kept).size).toBe(kept.length);
+  });
+
   test('an empty first list still marks the machines as read, and a runtime switch forgets it', () => {
     expect(useNodesStore.getState().loaded).toBe(false);
     applyNodeMarks(parseNodeMarks(undefined));

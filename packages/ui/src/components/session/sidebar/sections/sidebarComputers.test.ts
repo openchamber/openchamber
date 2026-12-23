@@ -36,8 +36,8 @@ test("each machine's projects and pinned sessions are listed under its own headi
     computerOf: (work) => (work.projectId === 'app' ? null : ID), factsOf, now: 0,
   });
   const blocks = buildSidebarBlocks({
-    sections, computers, membership, entriesById: new Map(), pages: [], focusPending: undefined,
-    names: { hub: 'desk', machine: 'unnamed', pinned: 'Pinned', work: 'In work', projects: 'Projects' },
+    sections, computers, membership, chatGroups: new Map(), entriesById: new Map(), pages: [], focusPending: undefined,
+    names: { hub: 'desk', machine: 'unnamed', chats: 'Chats', pinned: 'Pinned', work: 'In work', projects: 'Projects' },
   });
 
   expect(membership.pinned).toEqual([ref('local', 'app')]);

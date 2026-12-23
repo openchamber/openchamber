@@ -7,7 +7,7 @@ import { nodeIdOfLocation } from '@/lib/locations/location';
 import type { NodeMark } from '@/lib/locations/nodes-store';
 import { isSessionPinned } from '@/lib/sessionPins';
 import type { RowPlace, SessionGroup, SessionNode, WorktreePin } from './types';
-import { computerHeadingRow, headedMachineOf, type SessionSidebarBlock, type SessionSidebarProjectGroup } from './sessionSidebarBlocks';
+import { computerHeadingRow, headedMachineOf, machineChatGroupsOf, type SessionSidebarBlock, type SessionSidebarProjectGroup } from './sessionSidebarBlocks';
 import type { ProjectSection } from './projects/sessionProjectRender';
 import { collectUnfiledRoots, compareNodes, orderRootNodes, splitSessionWorktrees } from './sessionRowWorktrees';
 import { isPinnedWorktreePlacement, worktreeForSection, projectTimelineSessionFolders, registerSessionRowWorks } from './sessionRowFolders';
@@ -285,6 +285,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
   const authoritativeRoots = [
     ...args.authoritativeSections.flatMap((section) => section.groups.flatMap((group) => group.sessions)),
     ...(args.chatGroup?.sessions ?? []),
+    ...machineChatGroupsOf(args.blocks).flatMap((group) => group.sessions),
     ...(args.archivedChatGroup?.sessions ?? []),
   ];
   const worktreePinByRootId = search ? undefined : registerSessionRowWorks(args.authoritativeSections, selectionWorks, args.sessionRows === true);
@@ -800,19 +801,18 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     }
   };
 
-  const appendChats = (): void => {
-    if (!args.chatGroup) return;
-    const chatGroup = args.chatGroup;
-    const chatsLoading = chatGroup.sessions.length === 0 && args.groupStatusByKey.get('activity:chats')?.state === 'loading';
-    const collapsed = appendActivityHeader('chats', undefined, chatsLoading, () => chatGroup.sessions);
-    if (collapsed) return;
-    appendGroup(chatGroup, 'activity:chats', null, true, {
+  const appendChats = ({ machine }: Extract<SessionSidebarBlock, { kind: 'chats' }>): void => {
+    const chatGroup = machine?.group ?? args.chatGroup;
+    if (!chatGroup || (machine && chatGroup.sessions.every((node) => isMovedToZone(node.session.id)))) return;
+    const activityKey = machine ? sidebarSectionActivityKey(machine.id) : 'chats';
+    const groupKey = `activity:${activityKey}`;
+    const chatsLoading = chatGroup.sessions.length === 0 && args.groupStatusByKey.get(groupKey)?.state === 'loading';
+    if (appendActivityHeader(activityKey, machine && { label: machine.name, preview: false }, chatsLoading, () => chatGroup.sessions)) return;
+    appendGroup(chatGroup, groupKey, null, true, {
       initial: CHATS_INITIAL_LIMIT, increment: CHATS_INCREMENT, pinnedAlwaysVisible: true,
       renderContext: 'tree-chat', loadingInHeader: true,
     });
-    if (args.archivedChatGroup) {
-      appendGroup(args.archivedChatGroup, 'activity:chats:archived', null, false, { renderContext: 'tree-chat' });
-    }
+    if (args.archivedChatGroup && !machine) appendGroup(args.archivedChatGroup, 'activity:chats:archived', null, false, { renderContext: 'tree-chat' });
   };
 
   const zoneRenderContext: SessionSidebarRenderContext = args.detailedZoneRows ? 'timeline-mixed' : 'mixed-compact';
@@ -1103,7 +1103,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
       underMachine = block.nodeId !== null;
     } else if (!computerCollapsed) switch (block.kind) {
       case 'pages': appendPages(block); break;
-      case 'chats': appendChats(); break;
+      case 'chats': appendChats(block); break;
       case 'pinned': appendPinned(block); break;
       case 'work': appendWork(); break;
       case 'custom': appendCustom(block); break;

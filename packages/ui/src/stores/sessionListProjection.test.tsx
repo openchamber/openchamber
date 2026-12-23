@@ -6,7 +6,7 @@ import { useShallow } from 'zustand/react/shallow';
 import type { Session } from '@/lib/opencode/model';
 import { withMultiRunMembership } from '@/lib/multirun/identity';
 import { selectArchivedSessions, selectActiveArchiveSessions, selectArchiveParentTitles } from '@/components/views/archive/sessionSelectors';
-import { selectHasChats } from '@/apps/mobileSessionFields';
+import { useHasChats } from '@/apps/mobileSessionFields';
 import { ensureChatsRootDirectory } from '@/lib/chatDirectories';
 import { useMultiRunMemberIds } from '@/lib/multirun/useMultiRuns';
 import { useSessionUIStore } from '@/sync/session-ui-store';
@@ -194,17 +194,16 @@ test('multi-run membership keeps list order and its reference through deferred a
 test('mobile chat presence caches unchanged lists and invalidates when roots become known or chats change', async () => {
   useGlobalSessionsStore.getState().applySnapshot([...unrelated(), session('chat', { directory: '/real/chats/day/chat' })], []);
   observeLists();
-  // Root discovery changes classification even while the session array stays identical.
-  expect(selectHasChats(useGlobalSessionsStore.getState())).toBe(false);
-  await ensureChatsRootDirectory();
-  expect(selectHasChats(useGlobalSessionsStore.getState())).toBe(true);
   let hasChats = false;
   function Probe() {
-    hasChats = useGlobalSessionsStore(selectHasChats);
+    hasChats = useHasChats();
     renders += 1;
     return null;
   }
   await act(async () => root.render(<Probe />));
+  // Root discovery changes classification even while the session array stays identical.
+  expect(hasChats).toBe(false);
+  await act(async () => { await ensureChatsRootDirectory(); });
   expect(hasChats).toBe(true);
   await deferred();
   const count = renders;

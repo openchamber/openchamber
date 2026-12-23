@@ -2342,7 +2342,7 @@ shows no machine sessions or groups.
 The display menu's Separate by machine (`splitByComputer`,
 `sidebarSplitByComputer`, off by default) shows while a machine is paired. It
 gives each computer a heading with its own list below: this computer with its
-sections first, then each machine that has projects
+sections first, then each machine that has projects or chats
 (`sections/sidebarComputers.ts`). It works while all projects are listed by
 project (`isSplitByComputer`); the list by time, one project at a time and a
 focused section stay as they are.
@@ -2357,6 +2357,12 @@ out. An older machine reports none and gets the default ones. Their ids carry
 the machine's id (`<node>/<section>`), so folding one leaves this computer's
 section of the same name alone; they cannot be dragged or edited here. Folders
 are this computer's: the ones made on the machine do not show.
+
+A machine's chats sit in a Chats section of its own list
+(`list/useSidebarChatGroups.ts`), left out when it has none. This window's
+Chats switch hides them on every computer, while a pinned chat stays in its
+own computer's Pinned. Without the split all chats share
+one Chats list.
 
 Rows below a machine's heading carry `underMachine`, which drops the server
 icon and the machine's name the heading already says (`works/underMachine.ts`).

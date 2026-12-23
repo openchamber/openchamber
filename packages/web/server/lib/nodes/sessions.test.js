@@ -210,6 +210,15 @@ describe('createNodeSessions', () => {
     expect(second).not.toHaveProperty('sidebar');
   });
 
+  it("keys the machine's chats roots in its mark, so its chats land in the hub window's Chats", async () => {
+    const { host } = standIn({ lists: {}, known: [node(A, 'island'), node(B, 'atoll')] });
+    const liveOf = (id) => ({ ...host.liveOf(id), ...(id === A && { chatsRoots: ['/home/me/.config/openchamber/chats', 'relative/chats'] }) });
+    const sessions = createNodeSessions({ host: { ...host, liveOf }, hubHolds: async () => false, readHubProjects: async () => [], logger: { warn: () => undefined } });
+    const [first, second] = (await sessions.mergeSessionList({ data: [] })).nodes;
+    expect(first.chatsRoots).toEqual([`/nodes/${A}/home/me/.config/openchamber/chats`]);
+    expect(second).not.toHaveProperty('chatsRoots');
+  });
+
   it('tells the repositories of this computer for a machine whose projects are not read yet', async () => {
     const { host } = standIn({ lists: {}, known: [node(A, 'island')] });
     const sessions = createNodeSessions({ host: { ...host, liveOf: (id) => ({ ...host.liveOf(id), projects: null }) }, hubHolds: async () => false, readHubProjects: async () => [
