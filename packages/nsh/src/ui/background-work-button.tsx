@@ -59,7 +59,7 @@ export function BackgroundWorkButton(props: BackgroundWorkButtonProps) {
       role="button"
       accessibilityLabel={label()}
       disabled={props.disabled}
-      class={`flex-row shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${props.className ?? ""}`}
+      class={`flex-row shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:bg-interactive-hover ${props.className ?? ""}`}
       onPress={(event) => {
         if (props.disabled || (suppressPress && event.clickCount !== 0)) return;
         close();

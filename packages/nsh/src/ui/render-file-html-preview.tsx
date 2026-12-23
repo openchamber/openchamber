@@ -42,7 +42,7 @@ export function renderFileHtmlPreview(args: RenderFileHtmlPreviewArgs) {
   if (!args.runtime.isVSCode && htmlPreview.status === "error") {
     return (
       <View testID={args.testID} class="p-3">
-        <Text class="text-destructive">{htmlPreview.message}</Text>
+        <Text class="text-[16px] leading-[24px] text-destructive">{htmlPreview.message}</Text>
       </View>
     );
   }

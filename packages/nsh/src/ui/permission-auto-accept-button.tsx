@@ -61,6 +61,7 @@ export function PermissionAutoAcceptButton(props: PermissionAutoAcceptButtonProp
       class={cx(
         props.footerIconButtonClass,
         "rounded-[7px] hover:bg-transparent",
+        "focus-visible:bg-interactive-hover",
         (!props.isInteractive || props.modesLock) ? "opacity-30" : undefined,
       )}
       onPress={() => {

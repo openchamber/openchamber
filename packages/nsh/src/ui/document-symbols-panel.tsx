@@ -121,6 +121,8 @@ export function DocumentSymbolsPanel(props: DocumentSymbolsPanelProps) {
           placeholder={t("filesView.symbols.placeholder")}
           accessibilityLabel={t("filesView.symbols.placeholder")}
           empty={symbols().length === 0 ? t("filesView.symbols.noneInFile") : t("filesView.symbols.noMatches")}
+          emptyClass="px-3 py-4 text-start text-muted-foreground text-[12.5px] leading-[18px]"
+          itemClass={() => "px-2 py-1 text-[12.5px] leading-[18px]"}
           listClass={`max-h-[${listHeight()}px] pl-0 pr-1.5 pb-0`}
           onHighlightChange={(id) => { highlighted = id; }}
           onCancel={close}

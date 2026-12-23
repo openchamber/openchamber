@@ -119,6 +119,8 @@ function OpenOutline(props: Omit<MarkdownPreviewOutlineProps, "open">) {
           placeholder={t("filesView.preview.outline.placeholder")}
           accessibilityLabel={t("filesView.preview.outline.placeholder")}
           empty={headings().length === 0 ? t("filesView.preview.outline.noHeadings") : t("filesView.preview.outline.noMatches")}
+          emptyClass="px-3 py-4 text-start text-[12.5px] leading-[18px] text-muted-foreground"
+          itemClass={() => "py-1"}
           listClass={`pl-0 pr-1.5 pb-0 max-h-[${Math.max(0, Math.min(320, windowSize().height - 256))}px]`}
           onCancel={close}
           onSelect={(id) => select(Number(id))}
