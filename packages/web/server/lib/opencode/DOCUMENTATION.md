@@ -1990,12 +1990,21 @@ shell rows and in the background commands strip.
 - Code Mode has its own shell input schema, which stays without the field.
 - Free Zen models need OpenCode's original shell input. Adding `description`
   alone made DeepSeek V4.1 Flash Free return HTTP 429 `FreeUsageLimitError`
-  in both the official CLI and the bundled server. The `context` hook removes
-  only our field from OpenCode's per-request copy, using the title plugin's
-  price check. A model switch leaves the registered tool intact.
+  in both the official CLI and the bundled server. The hooks in
+  `MODEL_REQUEST_HOOKS` (`context`, `compaction` and `generate`) remove only
+  our field from OpenCode's per-request copy, using the title plugin's price
+  check. A model switch leaves the registered tool intact.
 - Managed OpenCode loads it as its own plugin folder, the external bridge calls
   the same helpers while it is active, and the VS Code extension writes the folder
   into its managed config (`packages/vscode/src/plugin-switches.ts`).
+
+### Why the free Zen shell cleanup runs on every model request hook and not only on `context`
+
+A compaction request sent our `description` to the free Zen gateway and got the
+same 429 as a turn. A cleanup on `context` alone fixed turns and left
+compaction failing on a free model. The `compaction` and `generate` drafts
+expose the same `tools` shape as `context`, so the cleanup registers on every
+hook in `MODEL_REQUEST_HOOKS`, as the other plugins that edit the tool list do.
 
 ### External local OpenCode plugin bridge (`external-plugin-bridge.ts`)
 
