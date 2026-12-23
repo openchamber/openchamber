@@ -1,5 +1,6 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
+import type { OpenOptions } from "nsh/test";
 import { literal } from "../helpers/selector";
 import { expectReactText } from "../helpers/react-text";
 
@@ -10,17 +11,20 @@ import { openUnit, probeCount } from "../helpers/open-unit";
 
 const prefix = (state: string) => `mobile-project-edit-surface-${state}`;
 const target = (state: string, part: string) => `id:${prefix(state)}-${part}`;
-const openState = (state: string) => {
+// The surface draws its header first and the project fields only after it has slid in.
+const openState = async (state: string, options: Pick<OpenOptions, "colorScheme"> = {}) => {
   const id = prefix(state);
   const frame = mobileProjectEditSurfaceStates.find((entry) => entry.id === id);
   if (!frame) throw new Error(`Unknown mobile project fixture ${id}`);
-  return openUnit("mobile-project-edit-surface", { width: frame.width, height: frame.height }, { state: id });
+  const app = await openUnit("mobile-project-edit-surface", { ...options, width: frame.width, height: frame.height }, { state: id });
+  if (frame.options.open !== false) await app.waitFor(target(state, frame.project ? "name" : "save"));
+  return app;
 };
 
 describe("MobileProjectEditSurface", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`the visible preview and controls match React's height and fill, ${scheme}`, async () => {
-      const app = await openUnit("mobile-project-edit-surface", { width: 390, height: 800, colorScheme: scheme });
+      const app = await openState("default", { colorScheme: scheme });
       for (const part of ["preview", "color-none", "icon-none", "save"]) {
         const id = `${prefix("default")}-${part}`;
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);

@@ -1,6 +1,6 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
-import type { App } from "nsh/test";
+import type { App, OpenOptions } from "nsh/test";
 
 import { BANNER_NAME, pluginStatusBannerStates, UPDATE_ERROR } from "../../src/ui/plugin-status-banner.states";
 import interactions from "../../units/plugin-status-banner/interactions.json";
@@ -14,9 +14,14 @@ const retry = "Erneut versuchen";
 const install = "Aktualisieren";
 const running = "Wird aktualisiert…";
 
-async function openBanner() {
-  const app = await openUnit(unit);
+// The fixture draws only once its language has loaded, after openUnit has measured it, and frames below the viewport
+// are left out. Open tall enough for every frame and wait for the last one.
+const VIEWPORT_HEIGHT = 2000;
+
+async function openBanner(options: Omit<OpenOptions, "host"> = {}) {
+  const app = await openUnit(unit, { height: VIEWPORT_HEIGHT, ...options });
   await app.waitFor(id("unknown-retry"));
+  await app.waitFor(id("available-pending-install"));
   return app;
 }
 
@@ -36,8 +41,7 @@ const installCount = (app: App, state: string) => probeCount(app, `${unit}-${sta
 describe("PluginStatusBanner", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
-      const app = await openUnit(unit, { colorScheme: scheme });
-      await app.waitFor(id("unknown-retry"));
+      const app = await openBanner({ colorScheme: scheme });
       for (const state of pluginStatusBannerStates) {
         for (const testID of [state.id, `${state.id}-load`, `${state.id}-update`]) {
           const selector = `id:${testID}`;

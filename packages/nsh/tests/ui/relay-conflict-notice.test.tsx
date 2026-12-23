@@ -1,7 +1,7 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import { expectReactText } from "../helpers/react-text";
-import type { App } from "nsh/test";
+import type { App, OpenOptions } from "nsh/test";
 
 import { relayConflictNoticeInteractionStates as scenes, relayConflictNoticeStates } from "../../src/ui/relay-conflict-notice.states";
 import interactions from "../../units/relay-conflict-notice/interactions.json";
@@ -16,9 +16,13 @@ const failing = `${unit}-before-failure`;
 const popup = `id:${base}-confirm-popup`;
 const feedback = `id:${unit}-feedback`;
 
-async function openNotice() {
-  const app = await openUnit(unit);
-  await app.waitFor(`id:${base}-action`);
+// The fixture draws only once its language has loaded, after openUnit has measured it, and frames below the viewport
+// are left out. Open tall enough for every frame and wait for the last one.
+const VIEWPORT_HEIGHT = 2000;
+
+async function openNotice(options: Omit<OpenOptions, "host"> = {}) {
+  const app = await openUnit(unit, { height: VIEWPORT_HEIGHT, ...options });
+  for (const { id, status } of relayConflictNoticeStates) if (status === "conflict") await app.waitFor(`id:${id}-action`);
   return app;
 }
 
@@ -43,8 +47,7 @@ async function play(app: App, id: (typeof scenes)[keyof typeof scenes]) {
 describe("RelayConflictNotice", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
-      const app = await openUnit(unit, { colorScheme: scheme, clock: {} });
-      await app.waitFor(`id:${base}-action`);
+      const app = await openNotice({ colorScheme: scheme, clock: {} });
       for (const { id, status } of relayConflictNoticeStates) {
         const frame = `${id}-frame`;
         if (!react.nodes.some((node: { testID: string | null }) => node.testID === frame)) throw new Error(`Missing React layout for ${frame}`);
@@ -69,8 +72,7 @@ describe("RelayConflictNotice", () => {
       const expected = react.nodes.find((node: { testID: string | null }) => node.testID === button)?.states?.hover?.background;
       if (!expected) throw new Error(`Missing React action hover fill for ${button}`);
       for (const scene of [scenes.hover, scenes.focus]) {
-        const app = await openUnit(unit, { colorScheme: scheme });
-        await app.waitFor(`id:${button}`);
+        const app = await openNotice({ colorScheme: scheme });
         await play(app, scene);
         expect(app.viewStyle(`id:${button}`)?.backgroundColor).toBe(expected);
       }
@@ -84,8 +86,7 @@ describe("RelayConflictNotice", () => {
   });
 
   test("polls after 30 seconds and keeps the last notice when the next read fails", async () => {
-    const app = await openUnit(unit, { clock: {} });
-    await app.waitFor(`id:${base}-action`);
+    const app = await openNotice({ clock: {} });
     const statusError = `${unit}-status-error`;
     expect(probeCount(app, `read:${statusError}`)).toBe(1);
     expect(app.count(`id:${statusError}`)).toBe(0);
@@ -109,7 +110,7 @@ describe("RelayConflictNotice", () => {
       expect(app.accessibility("role:dialog")?.name).toBe("Відокремити цей комп’ютер?");
       expect(app.accessibility(`id:${base}-confirm-decline`)).toMatchObject({ role: "button", name: "Скасувати" });
       expect(app.accessibility(`id:${base}-confirm-action`)).toMatchObject({ role: "button", name: "Відокремити" });
-      expect(app.accessibility("role:button[Close]")?.role).toBe("button");
+      expect(app.accessibility("role:button[Закрити]")?.role).toBe("button");
       expect(app.texts().join("\n")).toContain("працюють як раніше.");
       expect(probeCount(app, `reset:${base}`)).toBe(0);
     });
@@ -129,7 +130,7 @@ describe("RelayConflictNotice", () => {
   test("the close button dismisses the confirmation without resetting", async () => {
     const app = await openNotice();
     await play(app, scenes.open);
-    await app.press("role:button[Close]");
+    await app.press("role:button[Закрити]");
     await app.waitFor(popup, { state: "gone" });
     expect(app.shows(`id:${base}`)).toBe(true);
     expect(probeCount(app, `reset:${base}`)).toBe(0);

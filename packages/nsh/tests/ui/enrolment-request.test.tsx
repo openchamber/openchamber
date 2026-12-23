@@ -15,9 +15,13 @@ const chooseBusy = "enrolment-request-choose-busy";
 const wrongCode = "Код не збігається. Перевірте його на новому пристрої.";
 const byId = (id: string) => `id:${id}`;
 
+// The fixture draws only once its language has loaded, after openUnit has measured it, and frames below the viewport
+// are left out. Open tall enough for every frame and wait for the last one.
+const VIEWPORT_HEIGHT = 2000;
+
 async function openRequest(scheme: "light" | "dark" = "light") {
-  const app = await openUnit("enrolment-request", { colorScheme: scheme });
-  await app.waitFor(byId(base));
+  const app = await openUnit("enrolment-request", { colorScheme: scheme, height: VIEWPORT_HEIGHT });
+  for (const { id } of enrolmentRequestStates) await app.waitFor(byId(`${id}-frame`));
   return app;
 }
 

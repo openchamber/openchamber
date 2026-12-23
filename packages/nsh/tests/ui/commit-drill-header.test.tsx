@@ -38,9 +38,13 @@ const state = (id: string) => {
   return found.props;
 };
 
+// The fixture draws only once its language has loaded, after openUnit has measured it, and frames below the viewport
+// are left out. Open tall enough for every frame and wait for the last one.
+const VIEWPORT_HEIGHT = 2000;
+
 async function openHeader(colorScheme?: OpenOptions["colorScheme"]) {
-  const app = await openUnit(unit, { colorScheme });
-  await app.waitFor(selector(`${base}-copy`));
+  const app = await openUnit(unit, { colorScheme, height: VIEWPORT_HEIGHT });
+  for (const { id } of commitDrillHeaderStates) await app.waitFor(selector(`${id}-copy`));
   return app;
 }
 
