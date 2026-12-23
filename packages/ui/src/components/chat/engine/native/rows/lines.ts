@@ -1,4 +1,5 @@
 import type { Part } from '@/lib/opencode/model';
+import { OPENCODE_TOOLS } from '@/lib/opencode/tools';
 import { answerPreview } from '../../../lib/turns/answerPreview';
 import type { TurnRecord } from '../../../lib/turns/types';
 import { formatTimestampForDisplay } from '../../../message/timeFormat';
@@ -117,12 +118,13 @@ export class TurnLineView {
         this.line.setOnToggle(input.onToggle);
         const { t } = context.i18n;
         const timeFormat = context.settings?.timeFormatPreference ?? 'auto';
-        const signature = [input.turn.turnId, input.wake, input.open, input.unread, timeFormat, context.i18n.locale].join('\u0000');
+        const subagentTitle = input.wake ? context.toolRows?.resolvePresentation(OPENCODE_TOOLS.subagent)?.title : undefined;
+        const signature = [input.turn.turnId, input.wake, input.open, input.unread, timeFormat, context.i18n.locale, subagentTitle].join('\u0000');
         if (signature === this.signature && this.turn === input.turn) return;
         this.signature = signature;
         this.turn = input.turn;
         const preview = answerPreview(input.turn);
-        const cause = input.wake ? readWake(input.turn.userMessage.info, t) : undefined;
+        const cause = input.wake ? readWake(input.turn.userMessage.info, t, subagentTitle) : undefined;
         const text = preview.text || t('chat.exchange.noAnswer');
         this.line.sync({ icon: cause?.icon ?? LINE_LOOK[input.wake ? 'wake' : 'reply'].icon, failed: Boolean(preview.failed || cause?.failed), open: input.open });
         const content: Node[] = [];

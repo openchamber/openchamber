@@ -204,7 +204,8 @@ describe('resolveGuestToolCard', () => {
       key: 'DEMO-1',
       summary: '   ',
       status: { name: null },
-      assignee: { name: { first: 'Olena' } },
+      assignee: { name: { first: 'Olena', toString: 'name' } },
+      url: { toString: 'link' },
       priority: ['High'],
     });
     expect(result).toEqual({

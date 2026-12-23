@@ -10,6 +10,8 @@ import { installDom } from '../testing/dom';
 const dom = installDom();
 const { ParityHarness, parityHtml } = await import('../testing/parity');
 const { RowView } = await import('./rowView');
+const { TurnLineView } = await import('./lines');
+const { useGuestsStore } = await import('@/lib/guests/store');
 const { projectTurnRecords } = await import('../../../lib/turns/projectTurnRecords');
 const { createLiveTailStore } = await import('../../../timeline/liveTailStore');
 const { projectSubagentHistory } = await import('@/lib/opencode/subagent-run');
@@ -46,6 +48,8 @@ const user: ChatMessageEntry = {
 };
 const subagent = synthetic('subagent', { source: 'subagent', childID: 'child', state: 'completed', agent: 'explore' });
 const called = synthetic('called', subagent.metadata);
+const jsonReport = synthetic('json-report', subagent.metadata, '{"toString":"result"}');
+const calledFailed = { ...synthetic('called-failed', { ...subagent.metadata, agent: 'reviewer', state: 'error' }), description: 'review' };
 const STUDIO = { kind: 'node', id: 'f0f00f5875a1', name: 'studio' };
 const studioMarks = parseNodeMarks([{ ...STUDIO, state: 'complete', reach: 'online' }]) ?? [];
 projectSubagentHistory([{
@@ -53,7 +57,7 @@ projectSubagentHistory([{
     parts: [{ type: 'tool', tool: 'subagent', id: 'tool', callID: 'tool', sessionID, messageID: 'answer', state: {
         status: 'completed', input: {}, output: '', time: { start: time.created, end: time.completed }, metadata: { sessionID: 'child' },
     } }],
-}, { info: called, parts: [] }], () => time.created);
+}, { info: calledFailed, parts: [] }, { info: jsonReport, parts: [] }, { info: called, parts: [] }], () => time.created);
 
 const cases: [string, Message][] = [
     ['compaction', compaction],
@@ -89,10 +93,12 @@ let harness: InstanceType<typeof ParityHarness>;
 let view: InstanceType<typeof RowView>;
 const settings = useUIStore.getState();
 const nodes = useNodesStore.getState();
+const guests = useGuestsStore.getState();
 
 afterEach(async () => {
     view?.dispose();
     await harness?.dispose();
+    useGuestsStore.setState(guests, true);
     useNodesStore.setState(nodes, true);
     useUIStore.setState({ isMobile: settings.isMobile, expandReasoningWhileStreaming: settings.expandReasoningWhileStreaming });
 });
@@ -152,6 +158,63 @@ for (const [name, info] of cases) {
         });
     }
 }
+
+async function drawCalled(info: Message) {
+    const row = turnHead({ info, parts: [] }, false);
+    if (row.kind !== 'turn-head') throw new Error('Expected a turn head');
+    await draw(row);
+    const input = { turn: row.entry.turn, wake: true, open: false, unread: false, onToggle: noop };
+    const line = new TurnLineView(input, harness.context());
+    const check = (label: string) => {
+        expect(harness.native.querySelector('[data-notice-row] [title]')?.getAttribute('title')).toBe(label);
+        expect(line.element.querySelector('[title]')?.getAttribute('title')).toBe(label);
+        expect(line.element.textContent?.startsWith(label)).toBe(true);
+    };
+    const update = async (title: string, enabled: boolean) => {
+        await act(async () => useGuestsStore.setState({ guests: [{
+            id: 'labels', name: 'Labels', icon: 'tools', enabled, capabilities: { requested: [], granted: [] },
+            tools: [{ match: 'subagent', title, name: 'Fallback', subtitle: 'Extra detail' }],
+        }] }));
+        await harness.commit(() => {
+            view.update(row, env, harness.context());
+            line.update(input, harness.context());
+        });
+    };
+    return { line, check, update };
+}
+
+test('a called notice and its folded line follow tool title changes on the same turn', async () => {
+    const { line, check, update } = await drawCalled(jsonReport);
+    try {
+        check('Subagent finished: Background result');
+        await update('{input.agent}', true);
+        check('Subagent finished: explore · Background result');
+        const label = line.element.querySelector('bdi');
+        await update('{input.agent}', true);
+        expect(line.element.querySelector('bdi')).toBe(label);
+        await update('{input.agent}: {input.description}', true);
+        check('Subagent finished: explore: Background result');
+        await update('{input.unknown}', true);
+        check('Subagent finished: Background result');
+        await update('{output}', true);
+        check('Subagent finished: {"toString":"result"} · Background result');
+        await update('{input.agent}', true);
+        check('Subagent finished: explore · Background result');
+        await update('{input.agent}', false);
+        check('Subagent finished: Background result');
+    } finally { line.dispose(); }
+});
+
+test('a failed called notice and its folded line keep a task whose text is part of the title', async () => {
+    const { line, check, update } = await drawCalled(calledFailed);
+    try {
+        check('Subagent failed: review');
+        await update('{input.agent}', true);
+        check('Subagent failed: reviewer · review');
+        await update('{input.agent}: {input.description}', true);
+        check('Subagent failed: reviewer: review');
+    } finally { line.dispose(); }
+});
 
 test('a session prompt opens details by keyboard and has no Revert or Fork', async () => {
     const row = turnHead(user, true);
