@@ -48,6 +48,20 @@ On BB, use `~/oc-workers/nsh-loop` and full commit IDs for `SHA`.
 2. Check `test-results/SHA.json.gz`. If absent and `tips/SHA/skipped` exists, there will be none, and tests compare with the last recorded commit before it. Otherwise inspect pending `tips/*/record.json` in `queued` order. Only the oldest job can start, so a later seal can reuse its results. Check its `previous`, `attempts` and `retry` fields and `record-SHA.log`. The printed report directory holds `results.partial.jsonl` during a run.
 3. Check free space and the sweep below. Scheduling pauses below 46 GiB free. The sweep retries failed jobs with increasing delays up to one hour. Keep pending jobs and their bases intact. Completion means the official compressed report exists for the intended SHA. Private test reports cannot substitute for it.
 
+## The second machine
+
+[second.py](loop/second.py) lends a second Linux machine to `pair` and `recapture`, which need much memory and few cores. It has the account, the paths, Chrome and the fonts of BB, and the sealed tips without what Cargo compiled. Receipts and stored layouts go to the author's Mac as before, records and landings stay on BB, so the queue asks for the same evidence.
+
+- **Tips.** After each seal, and from the sweep, BB runs `second.py mirror`, which copies the newest tip and those that places used within a day. See `mirror.log` in `nsh-loop`. A tip appears there in one rename, or not at all.
+- **Same look.** Each mirror run hashes Chrome, the font files, the fontconfig rules and what `fc-match` chooses on both sides. If they differ, the other machine writes `unfit` and takes no work until they agree.
+- **Room.** The client asks `second.py offer` before it sends anything. An offer needs the copy's base, memory for the peak, nobody waiting in the memory queue and two cores per running command. The server gets the command otherwise.
+- **Failure.** Only a finished comparison or reading counts. After a lost connection, a memory kill, a failed build or a refusal the client starts from nothing on BB.
+- **Places.** Each belongs to one command and goes with it. The sweep there deletes what a killed client left after two hours.
+
+To switch it off, delete `~/.openchamber-nsh/second.sh` on the Mac, or `second.json` in `nsh-loop` on BB to stop only the copying.
+
+To set one up: Ubuntu of BB's release, x86-64, passwordless sudo, an account with BB's name and user ID with lingering enabled, `MemoryMax` for `nshbuilds.slice` in its user units, a timer for `kit/worker.py sweep`, and BB's `/usr/share/fonts` and `/etc/fonts` in place of its own. Copy `nsh-land/env.sh`, `nsh-land/chrome`, `~/swarm/tools` and `~/swarm/chrome-bin` by hand. Create the empty folders of `nsh-slots` (`1`, `keys`, `layers`, `runs`, `requests`, `line`, `waiting`, `declarations`). Then write `second.json` on BB (`ssh`: the command as a list, `host`) and `second.sh` on the Mac, which runs its argument there as that account.
+
 ## Disk and idle cleanup
 
 On BB, `systemctl --user is-active nsh-disk-sweep.timer` should print `active`. The timer runs every five minutes. Check `~/oc-workers/nsh-land/disk_sweep.args` for the effective thresholds and exclusions and `~/oc-workers/nsh-land/disk_sweep.log` for actions. The installed arguments override script defaults.

@@ -278,6 +278,9 @@ def clean_up():
         for folder in [path for path in LAYERS.iterdir() if path.name not in used] + list(RUNS.iterdir()):
             with locked(folder / "lock", fcntl.LOCK_EX | fcntl.LOCK_NB) as free:
                 if free:
+                    # Renamed first: what an interrupted deletion leaves must not pass for a layer.
+                    if folder.parent == LAYERS and not folder.name.startswith(".gone-"):
+                        folder = folder.rename(LAYERS / f".gone-{folder.name}")
                     subprocess.run(["sudo", "-n", "rm", "-rf", "--one-file-system", str(folder)], check=False)
         for folder in sorted((path for path in DECLARATIONS.iterdir() if not path.name.startswith(".")), key=lambda path: path.stat().st_mtime, reverse=True)[KEEP_DECLARATIONS:]:
             shutil.rmtree(folder, ignore_errors=True)

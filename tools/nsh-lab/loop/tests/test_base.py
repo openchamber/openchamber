@@ -64,7 +64,7 @@ class BaseTests(unittest.TestCase):
         self.open("old", self.tips[1])
         with mock.patch.object(self.w.subprocess, "run") as run:
             self.w.prune_tips(self.tips[3])
-        self.assertEqual({call.args[0][-1] for call in run.call_args_list}, {str(self.w.TIPS / self.tips[n]) for n in (0, 2)})
+        self.assertEqual({call.args[0][-1] for call in run.call_args_list}, {str(self.w.TIPS / f".gone-{self.tips[n]}") for n in (0, 2)})
 
     def test_the_line_counts_landings_and_names_shared_files(self):
         self.assertIsNone(self.w.behind(self.open("new")))

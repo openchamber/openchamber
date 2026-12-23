@@ -33,6 +33,7 @@ TIPS, WORK, TOOLS = ROOT / "tips", ROOT / "work", ROOT / "tools"
 LAND = ROOT.parent / "nsh-land"
 APP = "OpenChamber NSH Test"
 MOVED = 93
+ELSEWHERE = 95  # This machine cannot do it and the build server can.
 IDLE = 2 * 3600
 # Archives hold what an update moved aside. Without a shell in the place every edit in it came from the Mac.
 SAVED_AGE = 24 * 3600
@@ -43,6 +44,8 @@ OWN_KIT = "_ownkit"
 # In the root of a place, beside whatever agents write to $LOOP_WORK.
 ASIDE = ".cargo-aside-"
 OWN_KIT_IDLE = 3 * 3600
+# Only on the second machine: the tips that the build server keeps there, without what Cargo compiled.
+MIRRORED = ROOT / "mirrored.json"
 OWN_KIT_VERBS = ("start", "show", "bundle", "test", "types", "pair", "ports", "sh", "recapture", "inspect", "close", "pictures", "recaptured")
 ARCHIVE = "packages/nsh/tools/test-layouts/react.jsonl.xz"
 TIP_TEST = "tests/chat/list-scroll-anchor.test.tsx"
@@ -504,6 +507,9 @@ def compiling(place, *made):
 
 
 def room(place):
+    if MIRRORED.exists():
+        print("This edit needs a compiler for our Rust, which only the build server has.", flush=True)
+        sys.exit(ELSEWHERE)
     if shutil.disk_usage(ROOT).free < 46 * 2**30:
         sys.exit("Too little room to compile Rust. Close loop places you do not need. If you took a Rust edit back in this copy, "
                  "loop close here helps too: the next command then uses the tip's build and compiles nothing.")
@@ -1042,6 +1048,7 @@ def seal(commit):
                 subprocess.run(["sudo", "-n", sys.executable, "-B", str(KIT / "worker.py"), "--share", str(TIPS / current_tip()), str(stage)], check=True)
         publish_tip(commit, stage)
     print(f"sealed {commit}", flush=True)
+    mirror()
 
 
 def sweep():
@@ -1058,7 +1065,8 @@ def sweep():
             try:
                 used = place.folder / "used"
                 idle = time.time() - used.stat().st_mtime if used.exists() else 0
-                if place.own_kit and idle > OWN_KIT_IDLE:
+                if place.own_kit and idle > OWN_KIT_IDLE or MIRRORED.exists() and idle > IDLE:
+                    # A place on the second machine belongs to one command, so its client is gone.
                     place.close()
                     continue
                 if idle > IDLE:
@@ -1092,15 +1100,32 @@ def sweep():
             if subprocess.run(["systemctl", "--user", "is-active", "--quiet", name], env=user_env()).returncode:
                 unit(name, "-p", f"StandardOutput=append:{ROOT}/seal.log", "-p", "StandardError=inherit",
                      sys.executable, "-B", str(KIT / "worker.py"), "seal", commit)
+    try:
+        mirror()
+    except (OSError, subprocess.CalledProcessError) as error:
+        say(f"Could not start the mirror: {error!r}")
+
+
+def mirror():
+    """Brings the tips to the second machine, if there is one. See second.py."""
+    name = "nsh-mirror"  # Not nsh-loop-*, which are the places.
+    if (ROOT / "second.json").exists() and subprocess.run(["systemctl", "--user", "is-active", "--quiet", name], env=user_env()).returncode:
+        unit(name, "-p", f"StandardOutput=append:{ROOT}/mirror.log", "-p", "StandardError=inherit", "-p", "RuntimeMaxSec=2h",
+             sys.executable, "-B", str(KIT / "second.py"), "mirror")
 
 
 def prune_tips(commit):
     used = {task.parent.name for task in TIPS.glob("*/record.json")}
+    with contextlib.suppress(FileNotFoundError):
+        used |= set(json.loads(MIRRORED.read_text()))
     for state in [*WORK.glob("*/state.json"), *ROOT.glob("saved/*/*/state.json")]:
         with contextlib.suppress(FileNotFoundError):
             used.add(json.loads(state.read_text())["tip"])
     for old in TIPS.iterdir():
-        if old.is_dir() and re.fullmatch(r"[a-f0-9]{40}", old.name) and old.name not in used | {commit}:
+        if old.is_dir() and re.fullmatch(r"(\.gone-)?[a-f0-9]{40}", old.name) and old.name not in used | {commit}:
+            # Renamed first: what an interrupted deletion leaves must not pass for a tip.
+            if not old.name.startswith("."):
+                old = old.rename(TIPS / f".gone-{old.name}")
             subprocess.run(["sudo", "-n", "rm", "-rf", "--one-file-system", str(old)], check=True)
 
 
@@ -1382,7 +1407,7 @@ def main():
             return 0
         if verb != "ports":
             take(place)
-            if (line := behind(place)) and (place.own_kit or "_" not in name):
+            if (place.own_kit or "_" not in name) and (line := behind(place)):
                 print(line, file=sys.stderr, flush=True)
         return own_kit(place, verb, rest) if place.own_kit else command(place, verb, rest)
 

@@ -15,11 +15,13 @@
   loop view                     open your pages on this Mac until Ctrl+C
   loop sh 'COMMAND'             run something in your checkout on the worker
   loop close                    stop your pages and delete your place on the worker
+  loop pair|recapture ... --on server|second  choose the machine; without it the second one works while it has room
   loop --own-kit COMMAND        run show, bundle, test, types, pair, view, sh or recapture --check with the loop kit of this checkout
 
 Run it inside a landing copy (`land copy NAME`). Every command first sends what changed since the last one.
 """
 
+import contextlib
 import io
 import json
 import os
@@ -33,6 +35,8 @@ import tempfile
 import uuid
 
 WORKER = [os.environ.get("NSH_LOOP_SSH", str(Path.home() / ".openchamber-nsh/bb.sh"))]
+# Runs a command on the second machine, which plays pairs and reads units. Without this file there is none.
+SECOND = [os.environ.get("NSH_LOOP_SECOND", str(Path.home() / ".openchamber-nsh/second.sh"))]
 HOME = "oc-workers/nsh-loop"
 OWN_KIT = "_ownkit"
 MOVED = 93
@@ -86,11 +90,11 @@ def package(root, before, after, extra, tip, reference=None):
     return data.getvalue(), changed, gone
 
 
-def call(name, arguments, data=b"", **how):
+def call(name, arguments, data=b"", to=None, **how):
     # The worker names the place of an own kit itself, and decides what may be done there.
     where = [name[:-len(OWN_KIT)], "--own-kit"] if name.endswith(OWN_KIT) else [name]
     command = f"cd ~/{HOME} && exec python3 -B kit/worker.py {shlex.join([*where, *arguments])}"
-    return subprocess.run([*WORKER, command], input=data, **how)
+    return subprocess.run([*(to or WORKER), command], input=data, **how)
 
 
 def base_of(root):
@@ -100,7 +104,7 @@ def base_of(root):
     return known or git("merge-base", "HEAD", "origin/port/nsh", check=False)
 
 
-def send(name, root, arguments, extra=None, version=None, reference=None):
+def send(name, root, arguments, extra=None, version=None, reference=None, to=None):
     after = version or tree_now()
     state = Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{name}.json"
     known = json.loads(state.read_text()) if state.exists() else {}
@@ -110,11 +114,13 @@ def send(name, root, arguments, extra=None, version=None, reference=None):
         if not tip or not before or git("cat-file", "-t", before, check=False) is None:
             # The queue replays on the newest tip, because that is what the change lands on.
             base = None if name.startswith("replay_") else base_of(root)
-            started = call(name, ["start", *([base] if base else [])], stdout=subprocess.PIPE)
+            started = call(name, ["start", *([base] if base else [])], to=to, stdout=subprocess.PIPE)
             if started.returncode:
                 sys.exit(started.returncode)
             place = json.loads(started.stdout)
             before, tip = place["tree"], place["tip"]
+            if to and tip != base:
+                sys.exit(f"it no longer has {base[:9]}")
             if not git("cat-file", "-t", tip, check=False):
                 git("fetch", "-q", "origin", "port/nsh")
             if not git("cat-file", "-t", before, check=False):
@@ -127,7 +133,7 @@ def send(name, root, arguments, extra=None, version=None, reference=None):
         data, changed, gone = package(root, before, after, extra or {}, tip, reference)
         if changed or gone:
             print(f"{len(changed)} files sent" + (f", {len(gone)} deleted" if gone else ""), flush=True)
-        code = call(name, arguments, data).returncode
+        code = call(name, arguments, data, to=to).returncode
         if code == 94:
             return code
         if code != MOVED:
@@ -136,6 +142,47 @@ def send(name, root, arguments, extra=None, version=None, reference=None):
             return code
         known = {}
     sys.exit("The worker's copy keeps changing; is another session using this checkout?")
+
+
+def forget(name, to=None):
+    """Ends a place that belonged to one command."""
+    if to:
+        # Never holds up the fallback. What stays there is deleted after two idle hours.
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            subprocess.run([*to, f"cd ~/{HOME} && exec python3 -B kit/second.py close {name}"], stdin=subprocess.DEVNULL, timeout=60)
+    else:
+        call(name, ["close"])
+    (Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{name}.json").unlink(missing_ok=True)
+
+
+def on_second(kind, root, where, work):
+    """What `work` returns after the second machine did it, or None: then the build server has to. Only a finished
+    comparison or reading counts there. After anything else the server starts from nothing, so a machine that is down,
+    full or broken costs time and never decides anything."""
+    if where == "server" or not os.access(SECOND[0], os.X_OK):
+        if where == "second":
+            sys.exit("There is no second machine")
+        return None
+    try:
+        asked = subprocess.run([*SECOND, f"cd ~/{HOME} && exec python3 -B kit/second.py offer {base_of(root)} {kind}"],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30)
+        room = asked.returncode == 0 and json.loads(asked.stdout)["room"]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        room = False
+    if not room:
+        if where == "second":
+            sys.exit("The second machine has no room now, does not have this copy's base, or does not answer")
+        return None
+    print("On the second machine, which has room now", flush=True)
+    try:
+        return work(SECOND)
+    except (SystemExit, OSError, ValueError, KeyError, subprocess.SubprocessError, tarfile.TarError) as error:
+        reason = f"code {error.code}" if isinstance(error, SystemExit) and isinstance(error.code, int) else error
+        print(f"The second machine did not finish this ({reason}), so nothing it printed above counts.", flush=True)
+    if where == "second":
+        sys.exit(3)
+    print("Now on the build server", flush=True)
+    return None
 
 
 def update(root):
@@ -246,6 +293,17 @@ def main():
         sys.exit("--own-kit works with show, bundle, test, types, pair, view, sh, inspect, close and recapture --check. Only a landed kit may store references.")
     if own:
         print("RESULTS OF AN UNLANDED KIT. Not proof of anything about the app, and never a landing receipt.", flush=True)
+    where = None
+    if verb in ("pair", "recapture") and "--on" in arguments:
+        index = arguments.index("--on")
+        where = arguments[index + 1] if index + 1 < len(arguments) else None
+        if where not in ("server", "second"):
+            sys.exit("Use --on server or --on second")
+        del arguments[index:index + 2]
+    if own:
+        if where == "second":
+            sys.exit("An unlanded kit runs only on the build server")
+        where = "server"
     receipt = None
     if verb == "pair":
         os.chdir(root)
@@ -294,7 +352,7 @@ def main():
         forwards = [part for port in ports.values() for part in ("-L", f"{port}:127.0.0.1:{port}")]
         os.execvp(WORKER[0], [*WORKER, "-N", *forwards])
     if verb == "recapture":
-        return recapture(root, arguments, name if own else "recapture_" + uuid.uuid4().hex)
+        return recapture(root, arguments, name if own else None, where)
     if verb not in ("show", "bundle", "test", "types", "pair", "sh"):
         sys.exit(__doc__)
     if verb == "pair" and "--before" in arguments:
@@ -304,6 +362,9 @@ def main():
         if "--sides" in arguments:
             sys.exit("--before already selects react,before,nsh")
         arguments += ["--sides", "react,before,nsh"]
+        code = on_second("pair", root, where, lambda to: apart(name, root, arguments, extra, tree, receipt, to, version))
+        if code is not None:
+            sys.exit(code)
         reference = "before_" + uuid.uuid4().hex
         try:
             code = send(reference, root, ["reference"], version=version)
@@ -311,57 +372,64 @@ def main():
                 sys.exit(code)
             return compare(name, root, arguments, extra, tree, receipt, reference)
         finally:
-            call(reference, ["close"])
-            (Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{reference}.json").unlink(missing_ok=True)
+            forget(reference)
     if verb == "pair":
         if "--sides" in arguments and "before" in arguments[arguments.index("--sides") + 1].split(","):
             sys.exit("Use --before NAME to compare a fixed version")
+        code = on_second("pair", root, where, lambda to: apart(name, root, arguments, extra, tree, receipt, to))
+        if code is not None:
+            sys.exit(code)
         return compare(name, root, arguments, extra, tree, receipt)
     sys.exit(send(name, root, [verb, *arguments], extra))
 
 
-def recapture(root, arguments, name):
-    """Always in a place of its own: a stored layout must come from these files and nothing a shell left behind."""
+def recapture(root, arguments, own, where):
     check = "--check" in arguments
     options = [option for option in ("--all-fonts", "--allow-page-errors", "--replace-fonts") if option in arguments]
     units = [unit for unit in arguments if unit not in ("--check", *options)]
     if not units or any(not re.fullmatch(r"[a-z0-9-]+", unit) or unit.startswith("-") for unit in units):
         sys.exit("Name the units, as in packages/nsh/units: loop recapture [--check] timeline-dialog")
     tree = tree_now()
+    # The worker lets an own kit only compare, and wants to hear that this is all it is asked for.
+    asked = ["recapture", *(["--check"] if own else []), *options, *units]
+    out = on_second("recapture", root, where, lambda to: reading(root, asked, tree, to=to)) or reading(root, asked, tree, own)
+    print(f"Pictures: {out}")
+    fresh = sorted(str(path.relative_to(out / "files")) for path in (out / "files").rglob("*") if path.is_file())
+    if (out / "differs").exists():
+        fresh = (out / "differs").read_text().splitlines()
+    if any(not REFERENCES.fullmatch(path) for path in fresh):
+        failed("Unexpected files in the download. Nothing was stored.")
+    if not fresh:
+        print("The stored layouts are up to date.")
+    elif check:
+        print("Not stored: --check only compares.")
+        sys.exit(1)
+    elif (out / "other-fonts").exists():
+        failed("Nothing was stored: see FONTS above.", 2)
+    elif tree_now() != tree:
+        failed("The checkout changed during the reading. Nothing was stored. Run it again.")
+    else:
+        store(root, out / "files", fresh)
+        print("Run loop test for the tests that read these units, then loop pair again before land submit.")
+
+
+def reading(root, asked, tree, own=None, to=None):
+    """Always in a place of its own: a stored layout must come from these files and nothing a shell left behind."""
+    name = own or "recapture_" + uuid.uuid4().hex
     try:
-        # The worker lets an own kit only compare, and wants to hear that this is all it is asked for.
-        only = ["--check"] if name.endswith(OWN_KIT) else []
-        code = send(name, root, ["recapture", *only, *options, *units], version=tree)
+        code = send(name, root, asked, version=tree, to=to)
         if code:
             sys.exit(3 if code == 1 else code)
         out = Path(tempfile.mkdtemp(prefix="nsh-recapture-")).resolve()
-        with tarfile.open(fileobj=io.BytesIO(call(name, ["recaptured"], stdout=subprocess.PIPE, check=True).stdout)) as tar:
+        with tarfile.open(fileobj=io.BytesIO(call(name, ["recaptured"], to=to, stdout=subprocess.PIPE, check=True).stdout)) as tar:
             for entry in tar:
                 if entry.isfile() and out in (out / entry.name).resolve().parents:
                     tar.extract(entry, out)
         if not (out / "complete").is_file() or (out / "complete").read_text() != tree:
             failed("Incomplete download. Nothing was stored.")
-        print(f"Pictures: {out}")
-        fresh = sorted(str(path.relative_to(out / "files")) for path in (out / "files").rglob("*") if path.is_file())
-        if (out / "differs").exists():
-            fresh = (out / "differs").read_text().splitlines()
-        if any(not REFERENCES.fullmatch(path) for path in fresh):
-            failed("Unexpected files in the download. Nothing was stored.")
-        if not fresh:
-            print("The stored layouts are up to date.")
-        elif check:
-            print("Not stored: --check only compares.")
-            sys.exit(1)
-        elif (out / "other-fonts").exists():
-            failed("Nothing was stored: see FONTS above.", 2)
-        elif tree_now() != tree:
-            failed("The checkout changed during the reading. Nothing was stored. Run it again.")
-        else:
-            store(root, out / "files", fresh)
-            print("Run loop test for the tests that read these units, then loop pair again before land submit.")
+        return out
     finally:
-        call(name, ["close"])
-        (Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{name}.json").unlink(missing_ok=True)
+        forget(name, to)
 
 
 def failed(text, code=3):
@@ -386,6 +454,22 @@ def store(root, source, paths):
             raise
 
 
+def apart(name, root, arguments, extra, tree, receipt, to, version=None):
+    """The comparison in places of its own, all of them on this machine."""
+    isolated, reference = "pair_" + uuid.uuid4().hex, "before_" + uuid.uuid4().hex if version else None
+    try:
+        if reference and (code := send(reference, root, ["reference"], version=version, to=to)):
+            sys.exit(code)
+        code = send(isolated, root, ["pair", *arguments], extra, tree, reference, to)
+        if code not in (0, 10, 11):
+            sys.exit(code)
+        return evidence(isolated, arguments, code, name, tree, receipt, to)
+    finally:
+        forget(isolated, to)
+        if reference:
+            forget(reference, to)
+
+
 def compare(name, root, arguments, extra, tree, receipt, reference=None):
     code = send(name, root, ["pair", *arguments], extra, tree, reference)
     if code == 94:
@@ -393,7 +477,7 @@ def compare(name, root, arguments, extra, tree, receipt, reference=None):
         keep = False
         try:
             code = send(isolated, root, ["pair", *arguments], extra, tree, reference)
-            return evidence(isolated, arguments, code, name, tree, receipt)
+            sys.exit(evidence(isolated, arguments, code, name, tree, receipt))
         except (Exception, KeyboardInterrupt):
             keep = True
             call(isolated, ["preserve", name], check=True)
@@ -402,15 +486,15 @@ def compare(name, root, arguments, extra, tree, receipt, reference=None):
             if not keep:
                 call(isolated, ["close"])
             (Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{isolated}.json").unlink(missing_ok=True)
-    return evidence(name, arguments, code, name, tree, receipt)
+    sys.exit(evidence(name, arguments, code, name, tree, receipt))
 
 
-def evidence(worker, arguments, code, name, tree, receipt):
+def evidence(worker, arguments, code, name, tree, receipt, to=None):
     if code in (0, 10, 11):
         parent = Path(tempfile.gettempdir()) / "nsh-loop" / name
         parent.mkdir(parents=True, exist_ok=True)
         out = Path(tempfile.mkdtemp(dir=parent, prefix=Path(arguments[0]).stem + "-")).resolve()
-        pictures = call(worker, ["pictures", Path(arguments[0]).stem], stdout=subprocess.PIPE, check=True).stdout
+        pictures = call(worker, ["pictures", Path(arguments[0]).stem], to=to, stdout=subprocess.PIPE, check=True).stdout
         with tarfile.open(fileobj=io.BytesIO(pictures)) as tar:
             for entry in tar:
                 if entry.isfile() and out in (out / entry.name).resolve().parents:
@@ -432,12 +516,12 @@ def evidence(worker, arguments, code, name, tree, receipt):
             if "--sides" in replay_args:
                 i = replay_args.index("--sides")
                 del replay_args[i:i + 2]
-            receipt.write_text(json.dumps({**proof, "pictures": str(out), "arguments": replay_args}))
+            receipt.write_text(json.dumps({**proof, "pictures": str(out), "arguments": replay_args, "machine": "second" if to else "server"}))
             print(f"Pair recorded for {tree[:10]}")
         elif code == 11:
             receipt.unlink(missing_ok=True)
             print("Incomplete comparison. Fix the scenario and run it again.")
-    sys.exit(1 if code in (10, 11) else code)
+    return 1 if code in (10, 11) else code
 
 
 if __name__ == "__main__":

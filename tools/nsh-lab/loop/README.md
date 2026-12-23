@@ -55,6 +55,10 @@ This stops mistakes, not an author who goes around the mount with `sudo`. The pl
 
 The installed kit opens the place and transfers the files, so changes to mounting, transfer, sealing, records and the sweep cannot be tried this way. Neither can a new version of a dependency, because the shared caches cannot take it in.
 
+## Where it runs
+
+`pair` and `recapture` run on [the second machine](../DOCUMENTATION.md#the-second-machine) while it has room, and print `On the second machine`. Everything else runs on the build server, and so does an edit of Rust or an engine patch, a copy whose base is not over there, `bisect` and the queue's replay. If the second machine stops halfway, the client says that nothing it printed counts and starts again on the server. `--on server` or `--on second` after the scenario or the units chooses one. Use `--on server` when a movement looks wrong and the line ends with a high load. The receipt names the machine under `machine`.
+
 ## Scenarios
 
 A scenario plays once in each app. Before each the server goes back to the same chats and files (about 6 s), so a scenario may change and delete things. Then `pair` prints `same` or `DIFF` for every fact it notes. Exit code 1 means something differs. `--sides react,nsh,tip` adds the branch tip without your edits, `--only NAME` picks one scenario. Pictures come to this Mac; the last line says where.
