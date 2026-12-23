@@ -2899,7 +2899,7 @@ export const settingsDict = {
   'settings.openchamber.visual.section.followUpBehavior': 'سلوك رسائل المتابعة',
   'settings.openchamber.visual.section.followUpBehaviorAria': 'سلوك رسائل المتابعة',
   'settings.openchamber.visual.field.followUpBehaviorAria': 'سلوك رسائل المتابعة: {option}',
-  'settings.openchamber.visual.field.followUpBehaviorDescription': 'اختر ما يحدث عند الضغط على Enter في رسالة متابعة بينما لا يزال الوكيل يرد.',
+  'settings.openchamber.visual.field.followUpBehaviorDescription': 'اختر ما يحدث عند إرسال رسالة متابعة بينما لا يزال الوكيل يرد. استخدم اختصار الإرسال البديل للقيام بالعكس لرسالة واحدة.',
   'settings.openchamber.visual.option.followUpBehavior.steer.label': 'توجيه',
   'settings.openchamber.visual.option.followUpBehavior.queue.label': 'قائمة الانتظار',
   'settings.sourceControl.instance.othersTitle': 'نسخ أخرى',

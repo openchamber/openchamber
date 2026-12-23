@@ -2914,7 +2914,7 @@ export const settingsDict = {
   'settings.openchamber.visual.section.followUpBehavior': 'Follow-up behavior',
   'settings.openchamber.visual.section.followUpBehaviorAria': 'Follow-up behavior',
   'settings.openchamber.visual.field.followUpBehaviorAria': 'Follow-up behavior: {option}',
-  'settings.openchamber.visual.field.followUpBehaviorDescription': 'Choose what happens when you press Enter on a follow-up message while the agent is still responding.',
+  'settings.openchamber.visual.field.followUpBehaviorDescription': 'Wybierz, co się dzieje, gdy wysyłasz kolejną wiadomość, gdy agent nadal odpowiada. Użyj alternatywnego skrótu wysyłania, aby dla jednej wiadomości zrobić odwrotnie.',
   'settings.openchamber.visual.option.followUpBehavior.steer.label': 'Steer',
   'settings.openchamber.visual.option.followUpBehavior.queue.label': 'Queue',
   'settings.sourceControl.instance.othersTitle': 'Inne instancje',

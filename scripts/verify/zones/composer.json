@@ -502,9 +502,9 @@
     {
       "id": "queue",
       "name": "Follow-ups while the agent works",
-      "what": "A prompt sent while the agent still works waits in a queue on top of the composer; the user can take it back to edit, send it now, or skip the queue with Cmd/Ctrl+Enter.",
+      "what": "With Enter to send and Queue follow-ups, a prompt sent while the agent works waits in a queue above the composer; the user can take it back to edit, send it from its row, or steer a new draft with Cmd/Ctrl+Enter while keeping earlier queued prompts in the queue.",
       "reach": "Send a prompt to a slow model, then type another and press Enter.",
-      "proof": "The queued row shows the text and the chat does not; Arrow Up puts it back in the composer; send on the row and Cmd/Ctrl+Enter put it in the chat.",
+      "proof": "The queued row shows the text while the chat does not; Arrow Up puts it back in the composer; send on the row sends the queued prompt, and Cmd/Ctrl+Enter steers a second draft into the chat while the first stays queued.",
       "scenarios": [
         {
           "id": "send-now",
@@ -565,10 +565,41 @@
           ]
         },
         {
+          "id": "steer-default",
+          "kind": "path",
+          "title": "With Steer selected, Ctrl+Enter queues one prompt and Enter steers the next",
+          "steps": [
+            {"do": "settings", "values": {"enterToSend": true, "followUpBehavior": "steer"}},
+            {"do": "session.create", "as": "s", "title": "Steer and queue"},
+            {"do": "open", "session": "s"},
+            {"do": "click", "on": "composer.model"},
+            {"do": "click", "on": "picker.search"},
+            {"do": "type", "text": "silence"},
+            {"do": "click", "on": "picker.option", "text": "Fixture silence, 30s"},
+            {"do": "click", "on": "composer.editor"},
+            {"do": "type", "text": "Review the changes"},
+            {"do": "press", "key": "Enter"},
+            {"do": "session.busy", "session": "s"},
+            {"do": "type", "text": "Run the tests afterwards"},
+            {"do": "press", "key": "Enter", "mods": ["mod"]},
+            {"do": "see", "on": "composer.queue", "text": "Run the tests afterwards", "timeout": 4},
+            {"do": "editor", "empty": true},
+            {"do": "type", "text": "Focus on the keyboard shortcuts"},
+            {"do": "press", "key": "Enter"},
+            {"do": "see", "on": "chat.userBubble", "text": "Focus on the keyboard shortcuts"},
+            {"do": "see", "on": "composer.queue", "text": "Run the tests afterwards"},
+            {"do": "screenshot", "name": "steer-default"},
+            {"do": "fixture.request", "session": "s", "prompt": "Focus on the keyboard shortcuts", "timeout": 60},
+            {"do": "click", "on": "composer.stop"},
+            {"do": "session.idle", "session": "s", "timeout": 10}
+          ]
+        },
+        {
           "id": "mod-enter",
           "kind": "path",
-          "title": "Cmd/Ctrl+Enter during a turn sends at once instead of queueing",
+          "title": "Cmd/Ctrl+Enter during a turn steers a new draft while keeping an earlier queued prompt in the queue",
           "steps": [
+            {"do": "settings", "values": {"enterToSend": true, "enterToSendConfigured": true, "followUpBehavior": "queue"}},
             {"do": "session.create", "as": "s", "title": "Composer queue skip"},
             {"do": "open", "session": "s"},
             {"do": "click", "on": "composer.model"},
@@ -579,10 +610,14 @@
             {"do": "type", "text": "Think for a while"},
             {"do": "press", "key": "Enter"},
             {"do": "session.busy", "session": "s"},
+            {"do": "type", "text": "stays in queue"},
+            {"do": "press", "key": "Enter"},
+            {"do": "see", "on": "composer.queue", "text": "stays in queue"},
+            {"do": "editor", "empty": true},
             {"do": "type", "text": "not waiting in line"},
             {"do": "press", "key": "Enter", "mods": ["mod"]},
             {"do": "see", "on": "chat.userBubble", "text": "not waiting in line"},
-            {"do": "see", "on": "composer.queue", "count": 0, "timeout": 1},
+            {"do": "see", "on": "composer.queue", "text": "stays in queue", "count": 1},
             {"do": "fixture.request", "session": "s", "prompt": "not waiting in line", "timeout": 60},
             {"do": "click", "on": "composer.stop"},
             {"do": "session.idle", "session": "s", "timeout": 10}

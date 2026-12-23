@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import {
+    resolveEffectiveFollowUpBehavior,
     restoreDeferredEnterModifiers,
     shouldPreserveDeferredEnterShift,
     shouldSubmitEnter,
@@ -90,6 +91,48 @@ describe('Enter key policy', () => {
     }
 });
 
+describe('Follow-up keyboard behavior', () => {
+    const cases: Array<[string, Partial<EnterKeyPolicyInput>, 'steer' | 'queue', 'steer' | 'queue']> = [
+        // Standard desktop, unconfigured (plain Enter sends)
+        ['default desktop Enter keeps Steer', {}, 'steer', 'steer'],
+        ['default desktop Cmd+Enter switches Steer to Queue', { metaKey: true }, 'steer', 'queue'],
+        ['default desktop Ctrl+Enter switches Steer to Queue', { ctrlKey: true }, 'steer', 'queue'],
+        ['default desktop Enter keeps Queue', {}, 'queue', 'queue'],
+        ['default desktop Cmd+Enter switches Queue to Steer', { metaKey: true }, 'queue', 'steer'],
+        ['default desktop Ctrl+Enter switches Queue to Steer', { ctrlKey: true }, 'queue', 'steer'],
+
+        // Standard desktop, Send with Enter explicitly enabled
+        ['Send-with-Enter Enter keeps Steer', { enterToSendConfigured: true, enterToSend: true }, 'steer', 'steer'],
+        ['Send-with-Enter Cmd+Enter switches Steer to Queue', { enterToSendConfigured: true, enterToSend: true, metaKey: true }, 'steer', 'queue'],
+        ['Send-with-Enter Ctrl+Enter switches Queue to Steer', { enterToSendConfigured: true, enterToSend: true, ctrlKey: true }, 'queue', 'steer'],
+
+        // Standard desktop, Send with Ctrl/Cmd+Enter
+        ['Send-with-Cmd+Enter Cmd+Enter keeps Queue', { enterToSendConfigured: true, enterToSend: false, metaKey: true }, 'queue', 'queue'],
+        ['Send-with-Cmd+Enter Ctrl+Enter keeps Steer', { enterToSendConfigured: true, enterToSend: false, ctrlKey: true }, 'steer', 'steer'],
+        ['Send-with-Cmd+Enter Cmd+Shift+Enter switches Queue to Steer', { enterToSendConfigured: true, enterToSend: false, metaKey: true, shiftKey: true }, 'queue', 'steer'],
+        ['Send-with-Cmd+Enter Ctrl+Shift+Enter switches Steer to Queue', { enterToSendConfigured: true, enterToSend: false, ctrlKey: true, shiftKey: true }, 'steer', 'queue'],
+
+        // Expanded desktop composer (Enter inserts newline, Ctrl/Cmd+Enter is primary send)
+        ['expanded desktop Cmd+Enter keeps Queue', { isDesktopExpanded: true, enterToSendConfigured: true, enterToSend: true, metaKey: true }, 'queue', 'queue'],
+        ['expanded desktop Cmd+Shift+Enter switches Queue to Steer', { isDesktopExpanded: true, enterToSendConfigured: true, enterToSend: true, metaKey: true, shiftKey: true }, 'queue', 'steer'],
+        ['expanded desktop Ctrl+Shift+Enter switches Steer to Queue', { isDesktopExpanded: true, enterToSendConfigured: true, enterToSend: true, ctrlKey: true, shiftKey: true }, 'steer', 'queue'],
+
+        // Mobile hardware keyboard
+        ['mobile Return=newline Cmd+Enter keeps Queue', { isMobile: true, returnKeySends: false, metaKey: true }, 'queue', 'queue'],
+        ['mobile Return=newline Cmd+Shift+Enter switches Queue to Steer', { isMobile: true, returnKeySends: false, metaKey: true, shiftKey: true }, 'queue', 'steer'],
+        ['mobile Return=newline Ctrl+Shift+Enter switches Steer to Queue', { isMobile: true, returnKeySends: false, ctrlKey: true, shiftKey: true }, 'steer', 'queue'],
+        ['mobile Return=send Enter keeps Steer', { isMobile: true, returnKeySends: true }, 'steer', 'steer'],
+        ['mobile Return=send Cmd+Enter switches Steer to Queue', { isMobile: true, returnKeySends: true, metaKey: true }, 'steer', 'queue'],
+        ['mobile Return=send Ctrl+Enter switches Queue to Steer', { isMobile: true, returnKeySends: true, ctrlKey: true }, 'queue', 'steer'],
+    ];
+
+    for (const [name, overrides, configured, expected] of cases) {
+        test(name, () => {
+            expect(resolveEffectiveFollowUpBehavior(policy(overrides), configured)).toBe(expected);
+        });
+    }
+});
+
 const deferredModifierCases: Array<[string, EnterModifierState]> = [
         ['Shift', { shiftKey: true, ctrlKey: false, metaKey: false, altKey: false }],
         ['Ctrl', { shiftKey: false, ctrlKey: true, metaKey: false, altKey: false }],
@@ -168,6 +211,20 @@ describe('deferred Enter modifiers', () => {
         restoreDeferredEnterModifiers(event, { shiftKey: true, ctrlKey: false, metaKey: false }, false);
 
         expect(shouldSubmitEnter(policy({ isMobile: true, returnKeySends: true, ...event }))).toBe(false);
+    });
+
+    test('deferred Ctrl/Cmd+Shift+Enter preserves Shift even when soft-keyboard Shift suppression is active', () => {
+        for (const modifiers of [
+            { shiftKey: true, ctrlKey: true, metaKey: false, altKey: false },
+            { shiftKey: true, ctrlKey: false, metaKey: true, altKey: false },
+        ]) {
+            const event = { shiftKey: false, ctrlKey: false, metaKey: false, altKey: false };
+            restoreDeferredEnterModifiers(event, modifiers, false);
+
+            expect(event.shiftKey).toBe(true);
+            expect(resolveEffectiveFollowUpBehavior(policy({ isMobile: true, returnKeySends: false, ...event }), 'queue')).toBe('steer');
+            expect(resolveEffectiveFollowUpBehavior(policy({ isMobile: true, returnKeySends: false, ...event }), 'steer')).toBe('queue');
+        }
     });
 
     test('return-key send keeps deferred Ctrl+Enter submitting', () => {

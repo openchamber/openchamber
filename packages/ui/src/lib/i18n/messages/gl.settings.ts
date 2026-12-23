@@ -2905,7 +2905,7 @@ export const settingsDict = {
   "settings.openchamber.visual.section.followUpBehavior": "Comportamento das mensaxes de seguimento",
   "settings.openchamber.visual.section.followUpBehaviorAria": "Comportamento das mensaxes de seguimento",
   "settings.openchamber.visual.field.followUpBehaviorAria": "Comportamento das mensaxes de seguimento: {option}",
-  "settings.openchamber.visual.field.followUpBehaviorDescription": "Escolle que pasa cando premes Intro nunha mensaxe de seguimento mentres o axente aínda está respondendo.",
+  "settings.openchamber.visual.field.followUpBehaviorDescription": "Escolle que pasa cando envías unha mensaxe de seguimento mentres o axente aínda está respondendo. Usa o atallo alternativo para facer o contrario cunha soa mensaxe.",
   "settings.openchamber.visual.option.followUpBehavior.steer.label": "Dirixir",
   "settings.openchamber.visual.option.followUpBehavior.queue.label": "Cola",
   "settings.sourceControl.instance.othersTitle": "Outras instancias",

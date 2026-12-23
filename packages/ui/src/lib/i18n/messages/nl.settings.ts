@@ -2918,7 +2918,7 @@ export const settingsDict = {
   'settings.openchamber.visual.section.followUpBehavior': 'Gedrag bij aanvullende berichten',
   'settings.openchamber.visual.section.followUpBehaviorAria': 'Gedrag bij aanvullende berichten',
   'settings.openchamber.visual.field.followUpBehaviorAria': 'Gedrag bij aanvullende berichten: {option}',
-  'settings.openchamber.visual.field.followUpBehaviorDescription': 'Bepaal wat er gebeurt als u op Enter drukt bij een aanvullend bericht terwijl de agent nog antwoordt.',
+  'settings.openchamber.visual.field.followUpBehaviorDescription': 'Bepaal wat er gebeurt als u een aanvullend bericht verstuurt terwijl de agent nog antwoordt. Gebruik de alternatieve sneltoets voor verzenden om voor een enkel bericht het tegenovergestelde te doen.',
   'settings.openchamber.visual.option.followUpBehavior.steer.label': 'Bijsturen',
   'settings.openchamber.visual.option.followUpBehavior.queue.label': 'Wachtrij',
   'settings.sourceControl.instance.othersTitle': 'Andere instanties',

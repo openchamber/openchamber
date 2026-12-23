@@ -88,13 +88,14 @@ VS Code 拡張機能とスマートフォンアプリでは、OpenChamber 独自
 
 ## キーボード
 
-- **Enter** は送信、**Shift+Enter** は改行です。**Settings → Chat** で入れ替えられ、Enter で改行、**Ctrl/Cmd+Enter** で送信になります。Ctrl/Cmd+Enter は常に送信します。
+- **Enter** は送信、**Shift+Enter** は改行です。**Settings → Chat** で入れ替えられ、Enter で改行、**Ctrl/Cmd+Enter** で送信になります。
+- エージェントが応答している間、通常の送信ショートカットは **Settings → Chat → フォローアップの動作** の **ステア** または **キュー** に従います。1件のメッセージだけ逆の動作にしたい場合は、代替ショートカットを使います。Enter で送信する設定のときは **Ctrl/Cmd+Enter**、Ctrl/Cmd+Enter で送信する設定のときは **Ctrl/Cmd+Shift+Enter** です。下書きをステアで送信すると、その下書きだけが送られ、すでにキューに入っているメッセージはそのまま残ります。
 - **ArrowUp** と **ArrowDown** で以前のメッセージを呼び出せます。
 - 選択画面が開いているときは **Ctrl+N** と **Ctrl+P** で移動、**Enter** または **Tab** で選択、**Esc** で閉じます。
 
-展開した composer では、Enter は常に改行し、**Ctrl/Cmd+Enter** が送信します。
+デスクトップの展開した composer では、Enter は常に改行し、**Ctrl/Cmd+Enter** は設定したフォローアップの動作、**Ctrl/Cmd+Shift+Enter** は逆の動作になります。
 
-スマートフォンでは、Enter は常に改行します。送信ボタンまたは **Ctrl/Cmd+Enter** で送信します。
+スマートフォンでは、全画面 composer を含め、**改行キーで送信**が有効でない限り Enter で改行します。ハードウェアキーボードでは、Enter で改行する設定のときに **Ctrl/Cmd+Enter** が設定したフォローアップの動作、**Ctrl/Cmd+Shift+Enter** が逆の動作になります。**改行キーで送信**が有効なときは **Enter** が設定したフォローアップの動作、**Ctrl/Cmd+Enter** が逆の動作になります。
 
 ## 関連
 

@@ -2921,7 +2921,7 @@ export const settingsDict = {
   'settings.openchamber.visual.section.followUpBehavior': 'フォローアップの動作',
   'settings.openchamber.visual.section.followUpBehaviorAria': 'フォローアップの動作',
   'settings.openchamber.visual.field.followUpBehaviorAria': 'フォローアップの動作: {option}',
-  'settings.openchamber.visual.field.followUpBehaviorDescription': 'エージェントが応答している間にフォローアップメッセージで Enter を押したときの動作を選択します。',
+  'settings.openchamber.visual.field.followUpBehaviorDescription': 'エージェントが応答している間にフォローアップメッセージを送信したときの動作を選択します。1件のメッセージだけ逆の動作にしたい場合は、代替の送信ショートカットを使います。',
   'settings.openchamber.visual.option.followUpBehavior.steer.label': 'ステア',
   'settings.openchamber.visual.option.followUpBehavior.queue.label': 'キュー',
   'settings.sourceControl.instance.othersTitle': 'その他のインスタンス',

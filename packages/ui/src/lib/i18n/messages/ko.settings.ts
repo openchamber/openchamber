@@ -2921,7 +2921,7 @@ export const settingsDict = {
   'settings.openchamber.visual.section.followUpBehavior': 'Follow-up behavior',
   'settings.openchamber.visual.section.followUpBehaviorAria': 'Follow-up behavior',
   'settings.openchamber.visual.field.followUpBehaviorAria': 'Follow-up behavior: {option}',
-  'settings.openchamber.visual.field.followUpBehaviorDescription': 'Choose what happens when you press Enter on a follow-up message while the agent is still responding.',
+  'settings.openchamber.visual.field.followUpBehaviorDescription': '에이전트가 응답하는 동안 후속 메시지를 보낼 때의 동작을 선택하세요. 한 메시지만 반대로 동작하게 하려면 대체 전송 단축키를 사용하세요.',
   'settings.openchamber.visual.option.followUpBehavior.steer.label': 'Steer',
   'settings.openchamber.visual.option.followUpBehavior.queue.label': 'Queue',
   'settings.sourceControl.instance.othersTitle': '다른 인스턴스',
