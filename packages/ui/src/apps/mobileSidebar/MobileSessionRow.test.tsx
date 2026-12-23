@@ -8,6 +8,8 @@ import type { SessionSidebarRow } from '@/components/session/sidebar/sessionSide
 import type { SessionGroup, SessionNode } from '@/components/session/sidebar/types';
 import { ChildStoreManager } from '@/sync/child-store';
 import { applyGlobalBlockingRequestEvents, resetGlobalBlockingRequests } from '@/sync/global-blocking-requests';
+import { applyGlobalSessionStatusEvent, replaceGlobalSessionStatusById } from '@/sync/global-session-status';
+import { resetSessionActivityTiming } from '@/sync/session-activity-timing';
 import { SyncRuntimeContext, type SyncRuntime } from '@/sync/sync-runtime-context';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
@@ -133,6 +135,8 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   resetGlobalBlockingRequests();
+  replaceGlobalSessionStatusById(new Map());
+  resetSessionActivityTiming();
   useSessionDisplayStore.setState({ showSubagentSessions: originalShowSubagentSessions });
   useSessionUIStore.setState(originalSessionUI, true);
   takeWaitingPageReveal(null);
@@ -141,6 +145,25 @@ afterEach(async () => {
     if (descriptor) Object.defineProperty(globalThis, key, descriptor);
     else Reflect.deleteProperty(globalThis, key);
   }
+});
+
+test('a phone row runs with its linked /btw session, on its time, and clears when it settles', async () => {
+  const origin = node({ ...session('ses_parent'), metadata: { openchamber: { btwSessionID: 'ses_btw' } } });
+  const indicator = () => host.querySelector('[data-session-activity-indicator="running"]');
+  const duration = () => host.querySelector('[aria-label^="Active for"]');
+  await render(row(undefined, origin));
+  expect(indicator()).toBeNull();
+
+  await act(async () => applyGlobalSessionStatusEvent('/project', {
+    type: 'session.status',
+    properties: { sessionID: 'ses_btw', status: { type: 'busy' }, turnStart: { at: Date.now() - 5000, source: 'host' } },
+  }));
+  expect(indicator()).not.toBeNull();
+  expect(duration()).not.toBeNull();
+
+  await act(async () => applyGlobalSessionStatusEvent('/project', { type: 'session.idle', properties: { sessionID: 'ses_btw' } }));
+  expect(indicator()).toBeNull();
+  expect(duration()).toBeNull();
 });
 
 test('a parent row without listed children still reports a spawned child waiting on the user', async () => {

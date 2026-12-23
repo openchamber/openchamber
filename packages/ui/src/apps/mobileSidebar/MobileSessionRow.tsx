@@ -38,6 +38,7 @@ import type { Session } from '@/lib/opencode/model';
 import { handSessionToLead, setSessionLead } from '@/sync/session-lead';
 import { useProjectLeads } from '@/components/session/sidebar/sessions/useProjectLeads';
 import { takeOverSession } from '@/sync/session-take-over';
+import { getBtwSessionID } from '@/lib/sessionBtwMetadata';
 import { getSessionGoal } from '@/lib/sessionGoalMetadata';
 import { collectSessionWorkInWork } from '@/components/session/sidebar/works/sidebarWorks';
 import { cn } from '@/lib/utils';
@@ -46,7 +47,7 @@ import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { useSessionPinnedStore } from '@/stores/useSessionPinnedStore';
 import { isChatCoveredByPage, useUIStore } from '@/stores/useUIStore';
-import { useSessionTurnActivity } from '@/sync/global-session-status';
+import { useSessionTurnActivityDetails } from '@/sync/global-session-status';
 import { findBlockingRequestTarget, openBlockingRequestTarget } from '@/sync/sync-context';
 import type { BlockingRequestKind } from '@/sync/session-request-hooks';
 import { useHasSessionTurnDuration } from '@/sync/session-turn-duration';
@@ -105,10 +106,11 @@ export const MobileSessionRow: React.FC<{
   const active = isCurrent && !chatCovered;
   const isUnread = useSessionUnread(session.id);
   const markedUnread = useSessionMarkedUnread(session.id);
-  const turnActivity = useSessionTurnActivity(session.id);
+  const { activity: turnActivity, sourceSessionId } = useSessionTurnActivityDetails(session.id, getBtwSessionID(session));
   const isStreaming = turnActivity !== null;
+  const activitySessionId = sourceSessionId ?? session.id;
   const showUnread = !isStreaming && isUnread && (!active || markedUnread);
-  const hasActivityDuration = useHasSessionTurnDuration(session.id, isStreaming);
+  const hasActivityDuration = useHasSessionTurnDuration(activitySessionId, isStreaming);
   const showActivityDuration = (isStreaming || showUnread) && hasActivityDuration;
   const hasChildren = row.expanded !== undefined;
   const expanded = row.expanded === true;
@@ -224,7 +226,7 @@ export const MobileSessionRow: React.FC<{
     ? <Icon name="loader-4" className="size-3 shrink-0 animate-spin text-status-info" aria-label={t('sessions.aiRename.generating')} />
     : (isStreaming || isFailed || showUnread) && !waitingOnUser ? <SessionActivityIndicator state={turnActivity ?? (isFailed ? 'failed' : 'unread')} /> : null;
   const timeSlot = showActivityDuration && !waitingOnUser
-    ? <SessionActivityDuration sessionId={session.id} running={isStreaming} className="shrink-0 typography-micro" />
+    ? <SessionActivityDuration sessionId={activitySessionId} running={isStreaming} className="shrink-0 typography-micro" />
     : null;
   const folderGoneLabel = useFolderGoneLabel(row.archived ? null : session.directory);
   const pinMarker = <>

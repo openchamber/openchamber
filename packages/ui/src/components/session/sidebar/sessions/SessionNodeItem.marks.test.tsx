@@ -9,6 +9,9 @@ import type { InstalledGuest } from '@/lib/guests/types';
 import { useGitStore } from '@/stores/useGitStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { replaceGlobalSessionStatusById } from '@/sync/global-session-status';
+import { applySessionActivityTimingMutations, resetSessionActivityTiming } from '@/sync/session-activity-timing';
+import { applyBackgroundShellEvents, resetBackgroundShells } from '@/sync/background-shells';
 import type { SessionNodeItemProps } from './SessionNodeItem';
 
 const surfaces: Array<{ mode: string; directory: string | null }> = [];
@@ -168,6 +171,9 @@ afterEach(async () => {
   useProjectsStore.setState(originalProjects, true);
   useGitStore.setState(originalGit, true);
   useGlobalSessionsStore.setState(originalSessions, true);
+  replaceGlobalSessionStatusById(new Map());
+  resetSessionActivityTiming();
+  resetBackgroundShells();
   surfaces.length = 0;
   links.length = 0;
   selected.length = 0;
@@ -176,6 +182,50 @@ afterEach(async () => {
     if (descriptor) Object.defineProperty(globalThis, key, descriptor);
     else Reflect.deleteProperty(globalThis, key);
   }
+});
+
+test('a row shows the running mark while its linked /btw session works', async () => {
+  const props = rowProps();
+  const session = {
+    ...props.node.session,
+    metadata: { openchamber: { btwSessionID: 'ses_btw' } },
+  };
+  const linkedProps: SessionNodeItemProps = { ...props, node: { ...props.node, session } };
+  replaceGlobalSessionStatusById(new Map([['ses_btw', { status: { type: 'busy' }, directory: '/project-a' }]]));
+  await render(linkedProps);
+  expect(host.querySelector('[data-session-activity-indicator="running"]')).not.toBeNull();
+
+  await act(async () => replaceGlobalSessionStatusById(new Map()));
+  expect(host.querySelector('[data-session-activity-indicator="running"]')).toBeNull();
+});
+
+test('a row takes its running duration from a linked /btw session waiting on a background command', async () => {
+  const props = rowProps();
+  const session = {
+    ...props.node.session,
+    metadata: { openchamber: { btwSessionID: 'ses_btw' } },
+  };
+  applySessionActivityTimingMutations([{
+    type: 'observe',
+    sessionId: 'ses_btw',
+    phase: 'active',
+    turnStart: { at: Date.now() - 5000, source: 'host' },
+  }]);
+  applyBackgroundShellEvents('/project-a', [{
+    type: 'shell.started',
+    properties: {
+      shell: {
+        id: 'sh_btw',
+        sessionID: 'ses_btw',
+        command: 'sleep 300',
+        file: '/tmp/sh_btw.out',
+        startedAt: 1,
+      },
+    },
+  }]);
+  await render({ ...props, node: { ...props.node, session } });
+  expect(host.querySelector('[data-session-activity-indicator="shell"]')).not.toBeNull();
+  expect(host.querySelector('[aria-label^="Active for"]')).not.toBeNull();
 });
 
 test('a row draws two marks in catalog order, each named by its extension', async () => {

@@ -150,6 +150,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
   const {
     isZombie,
     turnActivity,
+    activitySessionId,
     isStreaming,
     isFailed,
     isAiRenaming,
@@ -359,7 +360,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
         {archivedBucket ? null : <FolderGoneMark directory={session.directory} />}
       </>}
       timeSlot={showActivityDuration && !waitingOnUser
-        ? <SessionActivityDuration sessionId={session.id} running={isStreaming} className="typography-micro" />
+        ? <SessionActivityDuration sessionId={activitySessionId} running={isStreaming} className="typography-micro" />
         : null}
       directoryIndicator={!archivedBucket && sessionDirectory && renderContext !== 'project' ? <DirectoryActionIndicator directory={sessionDirectory} /> : null}
       prBadge={timelinePrBadge}

@@ -23,8 +23,8 @@ let dom: ReturnType<typeof installHookTestDom>;
 let root: ReturnType<typeof createRoot>;
 let found: string | null;
 
-const Harness = () => {
-  found = useFirstSessionWithOpenTurn(SESSIONS);
+const Harness = ({ linkedSessionIds }: { linkedSessionIds?: ReadonlyMap<string, readonly string[]> }) => {
+  found = useFirstSessionWithOpenTurn(SESSIONS, linkedSessionIds);
   return null;
 };
 
@@ -86,4 +86,58 @@ test('a parent whose idle child waits on a background command is found', async (
 
   await act(async () => resetBackgroundShells());
   expect(found).toBeNull();
+});
+
+test('a linked /btw turn is found by its own id', async () => {
+  await act(async () => root.render(<Harness linkedSessionIds={new Map([['first', ['btw']]])} />));
+  await act(async () => replaceGlobalSessionStatusById(new Map([['btw', { directory: '/repo', status: { type: 'busy' } }]])));
+  expect(found).toBe('btw');
+
+  await act(async () => replaceGlobalSessionStatusById(new Map()));
+  expect(found).toBeNull();
+});
+
+test('an earlier session with a running subagent wins over a later running session', async () => {
+  await act(async () => {
+    setSessionParentResolver((id) => (id === 'child' ? 'first' : undefined));
+    replaceGlobalSessionStatusById(new Map([
+      ['second', { directory: '/repo', status: { type: 'busy' } }],
+      ['child', { directory: '/repo', status: { type: 'busy' } }],
+    ]));
+  });
+  expect(found).toBe('first');
+});
+
+test('a linked /btw turn yields to its own session\'s subagent but not to a later session', async () => {
+  await act(async () => root.render(<Harness linkedSessionIds={new Map([['first', ['btw']]])} />));
+  await act(async () => {
+    setSessionParentResolver((id) => (id === 'child' ? 'first' : undefined));
+    replaceGlobalSessionStatusById(new Map([
+      ['second', { directory: '/repo', status: { type: 'busy' } }],
+      ['btw', { directory: '/repo', status: { type: 'busy' } }],
+      ['child', { directory: '/repo', status: { type: 'busy' } }],
+    ]));
+  });
+  expect(found).toBe('first');
+
+  await act(async () => replaceGlobalSessionStatusById(new Map([
+    ['second', { directory: '/repo', status: { type: 'busy' } }],
+    ['btw', { directory: '/repo', status: { type: 'busy' } }],
+  ])));
+  expect(found).toBe('btw');
+});
+
+test('a linked /btw turn yields to a background command its own session waits on', async () => {
+  await act(async () => root.render(<Harness linkedSessionIds={new Map([['first', ['btw']]])} />));
+  await act(async () => replaceGlobalSessionStatusById(new Map([['btw', { directory: '/repo', status: { type: 'busy' } }]])));
+  expect(found).toBe('btw');
+
+  await act(async () => applyBackgroundShellEvents('/repo', [{
+    type: 'shell.started',
+    properties: { shell: { id: 'sh_1', sessionID: 'first', command: 'sleep 300', file: '/tmp/sh_1.out', startedAt: 1 } },
+  }]));
+  expect(found).toBe('first');
+
+  await act(async () => resetBackgroundShells());
+  expect(found).toBe('btw');
 });
