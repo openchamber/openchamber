@@ -89,6 +89,8 @@ Requests always go to the active host. A host switch fails the edits still queue
 
 ### Why the keyboard guard uses a private press channel
 
+If the window was busy, a second click in the page can already be queued when the app field receives `focusin`. Protection starts at the trusted primary `mousedown` that focused that field. The composer focuses while handling a press on a line. A press on its padding lands outside the editor and is canceled before the editor takes focus, so `hostMouseDown` names the editor through `forwardPressFocus`; that counts only for that editor, during the same dispatch, and not for a press canceled earlier. After dispatch, only a trusted focus on the press target with matching non-null `sourceCapabilities` counts. Those capabilities can be shared by different gestures, so the first focus change consumes the press and cancellation, keydown, mouseup or the next task ends its eligibility. Without that evidence, protection starts at focus time.
+
 The outer frame's activation stays fresh for seconds after a click, and a short press can end before the outer frame observes `:active`. The script inserted before any guest script sends timestamps of trusted pointer presses over a private port. The outer frame accepts only the first port from its inner frame and briefly waits for delayed press delivery, since Chromium can report the frame's focus before dispatching the pointer event. The press must still fall inside the time covered by the check. Pointer input goes directly to the guest, including the first click back into it.
 
 ### Why a machine's page unloads when it leaves the screen
