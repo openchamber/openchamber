@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { createHiddenSessionRegistry } from '../opencode/hidden-sessions.js';
+import { resolveSessionDefaults as resolveRealSessionDefaults } from '../scheduled-tasks/session-defaults.js';
 import { createAgentMemoryActions } from './actions.js';
 import { createAgentMemoryRuntime } from './runtime.js';
 import { buildDreamPrompt, createMemoryDreaming, diffDream, isMemorySyncReconciled } from './dreaming.js';
@@ -101,7 +102,7 @@ const createOpenCode = ({ active = {}, onCreate = async () => {}, onPrompt = asy
   return { calls, fetchImpl };
 };
 
-const createDreaming = ({ openCode, settings = {}, clock = { now: Date.now() }, hiddenSessions = createHiddenSessionRegistry(), passTimeoutMs, resolveProjectId = async () => PROJECT_ID, log = () => {}, memorySyncReady } = {}) => createMemoryDreaming({
+const createDreaming = ({ openCode, settings = {}, clock = { now: Date.now() }, hiddenSessions = createHiddenSessionRegistry(), passTimeoutMs, resolveProjectId = async () => PROJECT_ID, log = () => {}, memorySyncReady, measureIndex = () => ({ budget: 8000, used: 100, omitted: 0 }), chatsScope, resolveSessionDefaults = () => ({ providerID: 'zai', modelID: 'glm', variant: null, agent: null }) } = {}) => createMemoryDreaming({
   agentMemoryRuntime: memory,
   readSettings: async () => ({
     agentMemoryToolEnabled: true,
@@ -110,11 +111,11 @@ const createDreaming = ({ openCode, settings = {}, clock = { now: Date.now() }, 
     ...settings,
   }),
   resolveProjectId,
-  measureIndex: () => ({ budget: 8000, used: 100, omitted: 0 }),
+  measureIndex,
   hiddenSessions,
   buildOpenCodeUrl: (pathname) => `http://opencode.test${pathname}`,
   getOpenCodeAuthHeaders: () => ({}),
-  resolveSessionDefaults: () => ({ providerID: 'zai', modelID: 'glm', variant: null, agent: null }),
+  resolveSessionDefaults,
   fetchImpl: openCode.fetchImpl,
   now: () => clock.now,
   setTimer: (callback, ms) => setTimeout(callback, Math.min(ms, passTimeoutMs ?? ms)),
@@ -122,6 +123,7 @@ const createDreaming = ({ openCode, settings = {}, clock = { now: Date.now() }, 
   pollIntervalMs: 1,
   log,
   memorySyncReady,
+  chatsScope,
 });
 
 describe('when a pass runs', () => {
@@ -308,6 +310,101 @@ describe('when a pass runs', () => {
     clock.now += DAY;
     await createDreaming({ openCode, clock }).check();
     expect(openCode.calls.some((call) => call.pathname === '/api/session' && call.method === 'POST')).toBe(true);
+  });
+
+  test('an overflowing index waits the day after a pass, also when an undo brought the overflow back', async () => {
+    await fill(12);
+    const clock = { now: Date.now() };
+    const measureIndex = ({ project }) => ({ budget: 8000, used: 8000, omitted: Math.max(0, project.length - 11) });
+    const first = createOpenCode({ onPrompt: async () => {
+      await memoryAction('memory.delete', { memoryId: (await memory.read(PROJECT)).entries[0].id });
+    } });
+    await createDreaming({ openCode: first, clock, measureIndex }).check();
+    expect(prompts(first)).toBe(1);
+    expect((await memory.readDreamState(PROJECT)).record).toMatchObject({ status: 'done', removed: 0, merged: 1 });
+    expect((await memory.read(PROJECT)).entries).toHaveLength(11);
+
+    expect((await memory.undoDream(PROJECT)).record.undone).toBe(true);
+    expect((await memory.read(PROJECT)).entries).toHaveLength(12);
+
+    clock.now += DAY - 60 * 1000;
+    const sameDay = createOpenCode();
+    await createDreaming({ openCode: sameDay, clock, measureIndex }).check();
+    expect(sameDay.calls.some((call) => call.pathname === '/api/session' && call.method === 'POST')).toBe(false);
+    expect((await memory.read(PROJECT)).entries).toHaveLength(12);
+
+    clock.now += 2 * 60 * 1000;
+    const nextDay = createOpenCode();
+    await createDreaming({ openCode: nextDay, clock, measureIndex }).check();
+    expect(prompts(nextDay)).toBe(1);
+  });
+});
+
+describe('the managed chats folder', () => {
+  const CHATS_DIR = '/work/chats';
+  const CHATS = { scope: 'project', projectId: 'path_chats' };
+  const GLOBAL = { scope: 'global' };
+
+  test('is a candidate even when the settings do not list it, with the global store paired to it', async () => {
+    await fill(12, CHATS);
+    await fill(12, GLOBAL);
+    const openCode = createOpenCode();
+    await createDreaming({
+      openCode,
+      settings: { projects: [] },
+      resolveProjectId: async (directory) => (directory === CHATS_DIR ? CHATS.projectId : PROJECT_ID),
+      chatsScope: { id: CHATS.projectId, root: CHATS_DIR },
+    }).check();
+    const create = openCode.calls.find((call) => call.method === 'POST' && call.pathname === '/api/session');
+    expect(create?.body.location.directory).toBe(CHATS_DIR);
+    const [prompt] = openCode.calls.filter((call) => call.method === 'POST' && call.pathname.endsWith('/prompt'));
+    expect(prompt.body.text).toContain(`## Project memory (scope "project", project at ${CHATS_DIR})`);
+    expect(prompt.body.text).toContain('## The user\'s memory (scope "global")');
+    expect((await memory.readDreamState(CHATS)).record).toMatchObject({ status: 'done' });
+    expect((await memory.readDreamState(GLOBAL)).record).toMatchObject({ status: 'done' });
+  });
+
+  test('runs on the dreaming model, else the Chats defaults, else the global ones', async () => {
+    await fill(12, CHATS);
+    const clock = { now: Date.now() };
+    const defaults = { projects: [], defaultModel: 'anthropic/global', defaultVariant: 'high' };
+    const chats = { chatsDefaultModel: 'openai/chats', chatsDefaultVariant: 'low' };
+    const modelWith = async (settings) => {
+      await memory.recordDream(CHATS, { lastRunAt: null, record: null, snapshot: null });
+      const openCode = createOpenCode();
+      await createDreaming({
+        openCode,
+        clock,
+        settings: { ...defaults, ...settings },
+        resolveProjectId: async () => CHATS.projectId,
+        resolveSessionDefaults: resolveRealSessionDefaults,
+        chatsScope: { id: CHATS.projectId, root: CHATS_DIR },
+      }).check();
+      return openCode.calls.find((call) => call.method === 'POST' && call.pathname === '/api/session')?.body.model;
+    };
+    expect(await modelWith(chats)).toEqual({ providerID: 'openai', id: 'chats', variant: 'low' });
+    expect(await modelWith({ chatsDefaultModel: '', chatsDefaultVariant: '' })).toEqual({ providerID: 'anthropic', id: 'global', variant: 'high' });
+    expect(await modelWith({ ...chats, agentMemoryDreamingModel: 'zai/dream' })).toEqual({ providerID: 'zai', id: 'dream' });
+  });
+
+  test('leaves a global-only pass to a configured project when the active one is unavailable', async () => {
+    await fill(12, GLOBAL);
+    const clock = { now: Date.now() };
+    // Dreamed last, so the chats folder is the newest candidate.
+    await memory.recordDream(CHATS, { lastRunAt: clock.now - 1000, record: { finishedAt: clock.now - 1000 }, snapshot: null });
+    const openCode = createOpenCode();
+    await createDreaming({
+      openCode,
+      clock,
+      settings: { activeProjectId: 'gone', projects: [{ id: 'acme', path: PROJECT_DIR, defaultModel: 'openai/project-model' }] },
+      resolveProjectId: async (directory) => (directory === CHATS_DIR ? CHATS.projectId : PROJECT_ID),
+      resolveSessionDefaults: resolveRealSessionDefaults,
+      chatsScope: { id: CHATS.projectId, root: CHATS_DIR },
+    }).check();
+    const create = openCode.calls.find((call) => call.method === 'POST' && call.pathname === '/api/session');
+    expect(create?.body.location.directory).toBe(PROJECT_DIR);
+    expect(create?.body.model).toEqual({ providerID: 'openai', id: 'project-model' });
+    expect((await memory.readDreamState(GLOBAL)).record).toMatchObject({ status: 'done' });
   });
 });
 

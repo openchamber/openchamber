@@ -1952,7 +1952,7 @@ const memoryDreaming = createMemoryDreaming({
   readSettings: () => readSettingsFromDiskMigrated(),
   resolveProjectId: (directory) => resolveMemoryProjectId(directory),
   measureIndex: measureMemoryIndex,
-  hiddenSessions,
+  hiddenSessions, chatsScope: scheduledChatsScope,
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
   emitMemoryChanged: emitAgentMemoryChangedEvent,
