@@ -1274,7 +1274,7 @@
     },
     "loop/recapture.mjs": {
       "executable": false,
-      "sha256": "aa88a0e427ed063bf2176053dc0761bfdcbc91cf5d9c2a00186c24f800338fd3"
+      "sha256": "b3b75d3e068a9f45763a0f0ac9337171bf3fde0b34782efefbee2b0f660b81ed"
     },
     "loop/scenarios/composer.mjs": {
       "executable": false,

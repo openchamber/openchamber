@@ -38,8 +38,10 @@ const tagAll = (root: HTMLElement) => {
 function Frame({ state }: { state: ProviderFormFieldsState }) {
   const [values, setValues] = useState<Record<string, FormValue>>({ ...state.values });
   return (
-    <div data-testid={state.id} dir={state.direction} style={{ width: state.width, display: "flex", flexDirection: "column", gap: 16 }}>
-      <ProviderFormFields fields={state.fields} values={values} onChange={(key, value) => setValues((prev) => ({ ...prev, [key]: value }))} />
+    <div dir={state.direction} style={{ width: state.width }}>
+      <div data-testid={state.id} className="space-y-3">
+        <ProviderFormFields fields={state.fields} values={values} onChange={(key, value) => setValues((prev) => ({ ...prev, [key]: value }))} />
+      </div>
     </div>
   );
 }

@@ -44,6 +44,10 @@ const PART = /__loop_([a-z0-9-]+)\.ts$/
 const registrations = {
   name: "loop-registrations",
   enforce: "pre",
+  // Nobody edits the checkout during a run, and watching it takes 25,000 of the 124,000 file watches the whole server
+  // has. Vite skips a null while it merges settings, so it is set after that. The page still reloads itself when Vite
+  // prepares a dependency late.
+  configResolved: (config) => { config.server.watch = null },
   resolveId: (id) => (PART.test(id) ? join(FIXTURES, basename(id)) : undefined),
   load: (id) => {
     if (PART.test(id)) return registries.get(PART.exec(id)[1])
@@ -62,8 +66,7 @@ const server = await createServer({
   cacheDir: join(out, "node_modules/.vite"),
   logLevel: "warn",
   plugins: [registrations],
-  // Nobody edits the checkout during a run. The page still reloads itself when Vite prepares a dependency late.
-  server: { host: "127.0.0.1", strictPort: false, watch: null },
+  server: { host: "127.0.0.1", strictPort: false },
 })
 let browser
 const stop = async () => {

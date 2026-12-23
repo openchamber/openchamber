@@ -11,7 +11,7 @@ function Frame(props: { state: ProviderFormFieldsState }) {
   const values = signal<Record<string, FormValue>>({ ...props.state.values });
   const { id, width, direction, fields } = props.state;
   return (
-    <View testID={id} class="gap-4" style={{ width, direction }}>
+    <View testID={id} class="gap-3" style={{ width, direction }}>
       <ProviderFormFields
         testID={id}
         fields={fields}
