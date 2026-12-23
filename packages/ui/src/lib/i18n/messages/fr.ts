@@ -2572,6 +2572,7 @@ export const dict: LocaleDictionary = {
   'chat.messageBody.tts.stopSpeaking': 'Arrêter la lecture',
   'chat.messageBody.tts.readAloud': 'Lire à haute voix',
   'chat.messageBody.tts.readAloudWithProvider': 'Lire à haute voix (voix {provider})',
+  'chat.messageBody.tts.nothingToRead': 'Rien à lire à haute voix. Les blocs de code et les liens sont ignorés.',
   'chat.messageBody.toast.noProject': 'Aucun projet trouvé pour cette session',
   'chat.messageBody.toast.savePlanFailed': 'Échec de l\'enregistrement du plan',
   'chat.messageBody.toast.planSaved': 'Plan enregistré',

@@ -338,6 +338,33 @@ describe('external-plugin-bridge', () => {
     }
   });
 
+  it('keeps plugin timestamps across restarts and repairs only the changed file', async () => {
+    const dataDir = await createTempDir('oc-ext-restart-');
+    const createRuntime = () => createExternalPluginBridgeRuntime({
+      fsPromises: fs,
+      path,
+      dataDir,
+      readSettings: () => ({}),
+      ensureCredentials: () => ({ url: 'http://127.0.0.1:41234/api/openchamber/agent-tool', token: 'tok' }),
+      isExternalLocal: () => true,
+    });
+    const pluginDir = await createRuntime().materializePlugin();
+    const manifest = path.join(pluginDir, 'package.json');
+    const entry = path.join(pluginDir, 'index.js');
+    const source = await fs.readFile(entry, 'utf8');
+    await fs.utimes(manifest, 1, 1);
+    await fs.utimes(entry, 1, 1);
+
+    await createRuntime().syncBridge();
+    expect((await fs.stat(manifest)).mtimeMs).toBe(1000);
+    expect((await fs.stat(entry)).mtimeMs).toBe(1000);
+
+    await fs.writeFile(entry, 'stale');
+    await createRuntime().syncBridge();
+    expect(await fs.readFile(entry, 'utf8')).toBe(source);
+    expect((await fs.stat(manifest)).mtimeMs).toBe(1000);
+  });
+
   it('replaces a stale bridge and gives the plugin its tools while the skills are still being collected', async () => {
     const dataDir = await createTempDir('oc-ext-early-write-');
     const bridgePath = path.join(dataDir, EXTERNAL_BRIDGE_FILE_NAME);
