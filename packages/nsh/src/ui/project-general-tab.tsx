@@ -186,7 +186,7 @@ function TeamFileSection(props: { projectRef: ProjectRef; setupState: ProjectGen
             {current.trust.hash !== null ? (
               <View
                 testID={part(props.testID, "trust")}
-                class={`flex max-w-[40rem] items-center gap-3 rounded-lg p-3 ${current.trust.trusted ? "bg-surface-muted" : "bg-status-warning/10"}`}
+                class={`flex max-w-[40rem] items-center gap-3 rounded-lg p-3 ${current.trust.trusted ? "bg-oc-tile" : "bg-status-warning/10"}`}
               >
                 {current.trust.trusted ? (
                   <Icon name="shield-check" class="size-4 shrink-0 text-status-success" />
