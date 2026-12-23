@@ -77,7 +77,7 @@ const messageCuts = (message: ChatMessageEntry, showReasoningTraces: boolean): T
         }
         partsInRow += 1;
         if (!completed || part.type !== 'text' || part.time?.end === undefined) continue;
-        const textCuts = answerChunkCuts(part.text);
+        const textCuts = answerChunkCuts(part);
         for (const offset of textCuts) cuts.push({ partId: part.id, offset });
         if (textCuts.length > 0) partsInRow = 1;
     }
