@@ -24,6 +24,7 @@ import { GIT_LAUNCH_DIRECTORY, gitArgsIn, launchesFrom } from './git-launch.js';
 import { assertLinkedRepositoryReachable, assertPathReachable, assertRepositoryReachable, directoryExists, execFileAsync, realpathOf } from './reachable-disk.js';
 import { spawnGit, type GitExecOptions, type GitProcess } from '../git-process/index.js';
 import { readWorktreeTopologyFingerprint } from './worktree-fingerprint.js';
+import { isUnbornHeadTarget } from './unborn-head.js';
 import { readIsLinkedWorktree } from './worktree-type.js';
 import { createWorktreeRegistry } from './worktree-registry.js';
 import { markCreateCommand, readCreateCommand, removeWithCreateCommandLock } from './create-command-lock.js';
@@ -6219,16 +6220,15 @@ export async function getLog(directory: string, options: LogOptions = {}) {
         return false;
       }
     };
-    if (!options.to && !(await checkRef('HEAD'))) {
-      const unborn = await git.raw(['symbolic-ref', '-q', 'HEAD']).then(() => true, () => false);
-      if (unborn) return { all: [], latest: null, total: 0 };
-    }
+    const targetIsUnborn = () => isUnbornHeadTarget((args) => runGitCommand(repoRoot, args), options.to);
+    if (!options.to && await targetIsUnborn()) return { all: [], latest: null, total: 0 };
 
     const resolvedFrom = await resolveBaseRefForLog(options.from, checkRef);
 
     if (options.to) {
       const probe = await runGitCommand(repoRoot, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${options.to}^{commit}`]);
       if (!probe.success && probe.exitCode === 1) {
+        if (await targetIsUnborn()) return { all: [], latest: null, total: 0 };
         throw Object.assign(new Error(`Revision '${options.to}' not found`), { code: 'revision_not_found' });
       }
       if (!probe.success) throw new Error(probe.message || 'Failed to verify revision');

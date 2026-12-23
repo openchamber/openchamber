@@ -242,6 +242,33 @@ describe('getLog on a repository with no commits yet', () => {
     const history = await getLog(tmpDir, { maxCount: 25 });
     expect(history.all.map((entry) => entry.message)).toEqual(['first']);
   });
+
+  // The commit view always asks for the current branch as `to`, even before
+  // the first commit (issue #9224).
+  it('answers an empty history when the target is the unborn branch itself', async () => {
+    const { tmpDir } = await createTempRepo();
+    const empty = { all: [], latest: null, total: 0 };
+    expect(await getLog(tmpDir, { to: 'refs/heads/main' })).toEqual(empty);
+    expect(await getLog(tmpDir, { to: 'main' })).toEqual(empty);
+    await expect(getLog(tmpDir, { to: 'refs/heads/missing' })).rejects.toMatchObject({
+      code: 'revision_not_found',
+    });
+  });
+
+  it('reads a tag that shares the unborn branch name', async () => {
+    const { tmpDir, git } = await createTempRepo();
+    await git.commit('tagged', { '--allow-empty': null });
+    await git.raw(['tag', 'next']);
+    await git.raw(['symbolic-ref', 'HEAD', 'refs/heads/next']);
+
+    const tagged = await getLog(tmpDir, { to: 'next' });
+    expect(tagged.all.map((entry) => entry.message)).toEqual(['tagged']);
+    const empty = { all: [], latest: null, total: 0 };
+    for (const to of ['refs/heads/next', 'HEAD', undefined]) {
+      expect(await getLog(tmpDir, { to })).toEqual(empty);
+    }
+    await expect(getLog(tmpDir, { to: 'missing' })).rejects.toMatchObject({ code: 'revision_not_found' });
+  });
 });
 
 describe('getLog with a base', () => {
