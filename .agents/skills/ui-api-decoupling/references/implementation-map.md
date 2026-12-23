@@ -14,10 +14,10 @@
 
 - `packages/web/src/runtimeConfig.ts`: initializes runtime URL/auth and web APIs.
 - `packages/web/src/api/index.ts`: composes web `RuntimeAPIs`.
-- `packages/web/server/lib/server-frame/core-routes.js`: installs OpenChamber route families.
-- `packages/web/server/lib/server-frame/feature-routes-runtime.js`: explicit feature route registration.
-- `packages/web/server/lib/opencode/proxy.js`: generic OpenCode proxy fallback.
-- `packages/web/server/lib/ui-auth/ui-auth.js`: session and URL-token route gates.
+- `packages/web/server/lib/server-frame/core-routes.ts`: installs OpenChamber route families.
+- `packages/web/server/lib/server-frame/feature-routes-runtime.ts`: explicit feature route registration.
+- `packages/web/server/lib/opencode/proxy.ts`: generic OpenCode proxy fallback.
+- `packages/web/server/lib/ui-auth/ui-auth.ts`: session auth; `packages/web/server/lib/ui-auth/url-auth-paths.ts`: URL-token path allowlists.
 
 ## VS Code
 

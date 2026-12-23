@@ -63,27 +63,34 @@ function Summary({ pool, props, full = false }: { pool: Squad; props: Props; ful
   </>;
 }
 
-function Messages({ request, directory, tasks }: { request: PoolRequest; directory: string; tasks: SquadRow[] }) {
-  const { t } = useI18n();
+const TeamMessage = React.memo(function TeamMessage({ from, to, at, text }: { from: string; to: string; at: number; text: string }) {
   const date = useLeadDate();
+  return <article className="space-y-1">
+    <header className="flex items-start gap-2 typography-micro text-muted-foreground">
+      <span className="min-w-0 flex-1">
+        <bdi>{from}</bdi>{' '}<Icon name="arrow-right" className="inline-block size-3.5 align-text-bottom" />{' '}<bdi>{to}</bdi>
+      </span>
+      <time className="shrink-0 tabular-nums">{date(at)}</time>
+    </header>
+    <p dir="auto" className="oc-ui-start-align whitespace-pre-wrap">{text}</p>
+  </article>;
+});
+
+const Messages = React.memo(function Messages({ request, directory, tasks }: { request: PoolRequest; directory: string; tasks: SquadRow[] }) {
+  const { t } = useI18n();
   const { data, failed, reload } = usePoolDetails(request, directory, messagesSchema);
   const names = new Map(tasks.map(task => [task.key, squadTaskTitle(task, tasks, t)]));
   return <>
-    <ReadState failed={failed} reload={reload} loading={!data || data.revision < request.revision} />
+    <ReadState failed={failed} reload={reload} loading={!data} />
     {data?.messages.length === 0 && !failed ? <p className="text-muted-foreground">{t('lead.squad.noMessages')}</p> : null}
     {data?.messages.map(message => {
       const to = message.to.task ?? message.to.agent ?? message.to.role ?? message.to.group;
       const targets = to ? [to] : message.to.tasks?.length ? message.to.tasks : message.recipients;
-      return <article key={message.id} className="space-y-1">
-        <header className="flex flex-wrap items-center gap-1.5 typography-micro text-muted-foreground">
-          <bdi>{names.get(message.from) ?? message.from}</bdi><Icon name="arrow-right" className="size-3.5" />
-          <bdi>{targets.map(key => names.get(key) ?? key).join(', ')}</bdi><time className="ms-auto">{date(message.at)}</time>
-        </header>
-        <p dir="auto" className="oc-ui-start-align whitespace-pre-wrap">{message.text}</p>
-      </article>;
+      return <TeamMessage key={message.id} from={names.get(message.from) ?? message.from}
+        to={targets.map(key => names.get(key) ?? key).join(', ')} at={message.at} text={message.text} />;
     })}
   </>;
-}
+});
 
 type QueueData = ReturnType<typeof queueSchema.parse>;
 type Select = (key: string, poolId?: string) => void;
@@ -164,7 +171,7 @@ function Queue({ props, pool, entry }: { props: Props; pool: Squad; entry: Entry
       : entry.view === 'tasks' ? squadTitle(pool, props.pools, t) : t(`lead.squad.${entry.view}`));
   const select = (key: string, id = pool.poolId) => push({ poolId: storedPoolId(id), key, view: 'tasks' });
   return <>
-    <ReadState failed={failed} reload={reload} loading={!data || data.revision < pool.revision} />
+    <ReadState failed={failed} reload={reload} loading={!data} />
     {entry.key ? selected && data ? <Detail key={selected.key} props={props} task={selected} request={data} select={select} />
       : data ? <ReadState failed reload={reload} loading={false} /> : null
       : entry.view === 'tasks' ? <>
@@ -175,9 +182,9 @@ function Queue({ props, pool, entry }: { props: Props; pool: Squad; entry: Entry
         </div>
         {data ? <Tasks tasks={data.tasks} status={props.status} select={select} /> : null}
       </> : data ? <>
-        <h3 className="typography-ui-label font-medium">{t(`lead.squad.${entry.view}`)}</h3>
+        {entry.view !== 'graph' ? <h3 className="typography-ui-label font-medium">{t(`lead.squad.${entry.view}`)}</h3> : null}
         {entry.view === 'messages' ? <Messages request={data} directory={directory} tasks={data.tasks} />
-          : <SquadChart tasks={data.tasks} view={entry.view} select={select} />}
+          : <SquadChart tasks={data.tasks} view={entry.view} select={select} status={props.status} />}
       </> : null}
   </>;
 }

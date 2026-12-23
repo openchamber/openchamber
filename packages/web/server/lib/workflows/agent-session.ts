@@ -2,6 +2,7 @@ import { OpenCode } from '@opencode/client';
 import { z } from 'zod';
 
 import { readDispatchOutcome } from '../dispatch-results/turns.js';
+import { reportContext } from '../dispatch-results/context.js';
 import type { DispatchOutcome, DispatchResultsOptions } from '../dispatch-results/runtime.js';
 import { createMessageId } from '../dispatch-results/message.js';
 import { REPORT_TOOL, WORKFLOW_ANSWER_TOOL } from '../openchamber-control/actions.js';
@@ -368,7 +369,11 @@ export const createWorkflowAgentSessions = ({
           if (records && outcome) {
             const idleId = newestIdleId(records);
             held = await hold.holds(outcome, idleId, records);
-            if (!held) return idleId && runId?.startsWith('pool_') ? { ...outcome, idleId } : outcome;
+            if (!held) {
+              if (!idleId || !runId?.startsWith('pool_')) return outcome;
+              const context = await reportContext(client, sessionId, records, idleId, RECORD_PAGE_LIMIT).catch(() => undefined);
+              return { ...outcome, idleId, context };
+            }
           }
         } else {
           hold.reset();

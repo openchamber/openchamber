@@ -46,7 +46,7 @@ function UpdateIndicator({ label, open }: { label: string; open: () => void }) {
     <Tooltip>
       <TooltipTrigger asChild>
         <button type="button" onClick={open} aria-label={`${hint}${downloading && value ? ` ${value}` : ''}`}
-          className={cn(footerButtonClassName, 'w-auto min-w-6 shrink-0 gap-1 px-1 typography-meta tabular-nums',
+          className={cn(footerButtonClassName, 'w-auto min-w-6 max-w-[55%] shrink-0 gap-1.5 px-1 typography-meta tabular-nums [&_svg]:shrink-0',
             failed ? 'text-[var(--status-error)]' : state.ready && !waiting && !counting ? 'text-[var(--status-success)]' : 'text-[var(--status-info)]')}>
           {busy || (downloading && !value) ? <Spinner className="size-4" /> : value ? <>
             <svg className="size-4 -rotate-90" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
@@ -54,6 +54,7 @@ function UpdateIndicator({ label, open }: { label: string; open: () => void }) {
               <circle cx="8" cy="8" r="6" pathLength="1" strokeDasharray={`${fraction} 1`} />
             </svg>{value}
           </> : <Icon name={waiting ? 'time' : failed ? 'alert' : state.ready ? 'check' : 'download'} className="size-4" />}
+          {!value && <span className="truncate">{hint}</span>}
         </button>
       </TooltipTrigger>
       <TooltipContent side="top">{hint}{state.ready && state.deferred && !waiting && !counting && !busy && <p>{t('updateDialog.deferred')}</p>}</TooltipContent>

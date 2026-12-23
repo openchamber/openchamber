@@ -20,6 +20,7 @@ function workers() {
     ...owner.options,
     fetchImpl(url, init) {
       const { pathname } = new URL(String(url));
+      if (pathname === '/api/model') return Response.json({ data: [{ providerID: 'fixture', id: 'approved', limit: { context: 200000 } }] });
       let id = pathname.split('/')[3];
       if (pathname === '/api/session' && init?.method === 'POST') {
         id = `ses_worker${sessions.size}`;
@@ -36,7 +37,7 @@ function workers() {
   return { local, prompts, sessions, notes: owner.state.notes };
 }
 
-async function runSquad(tasks, scenario) {
+async function runSquad(tasks, scenario, limit = 2) {
   const dataDir = mkdtempSync(join(tmpdir(), 'squad-flow-'));
   const { local, prompts, notes, sessions } = workers();
   const owner = 'ses_owner';
@@ -50,7 +51,7 @@ async function runSquad(tasks, scenario) {
   const tick = () => vi.advanceTimersByTimeAsync(5000);
   try {
     const { squadId } = await runtime.executeAction('squad.create', { squad: {
-      goal: 'Prepare release', approvedModels: ['fixture/approved'], tasks,
+      goal: 'Prepare release', approvedModels: ['fixture/approved'], tasks, limit,
     } }, owner);
     const act = async (action, squad, worker) => {
       const tool = action === 'report.send' ? 'openchamber_report' : 'openchamber';
@@ -64,8 +65,9 @@ async function runSquad(tasks, scenario) {
     };
     const report = (worker, summary, extra) => act('report.send',
       { state: 'done', outcome: 'pass', summary, evidence: [summary], ...extra }, worker);
-    const idle = async worker => {
+    const idle = async (worker, total) => {
       worker.session.reportTurn('See my submitted report.');
+      if (total) Object.assign(worker.session.state.records[1], { model: { providerID: 'fixture', id: 'approved' }, tokens: { total } });
       await tick();
     };
     await tick();
@@ -77,6 +79,66 @@ async function runSquad(tasks, scenario) {
     rmSync(dataDir, { recursive: true, force: true });
   }
 }
+
+it('lets only the owner assign help and resumes with evidence or a refusal on one shared slot', () => runSquad([
+  { key: 'build', brief: 'Build package', resources: ['checkout'] },
+], async ({ prompts, notes, tick, act, report, idle }) => {
+  const [worker] = prompts;
+  const help = { task: 'Check the package exports', reason: 'An independent audit can catch a missing entry' };
+  const request = { state: 'needs-decision', summary: 'Package ready', help };
+  const helper = { key: 'audit', brief: help.task, role: 'verify', resources: ['checkout'] };
+  const approve = { key: 'build', attempt: 1, decision: 'approve', reason: 'The release depends on these exports', helper };
+  for (const extra of [{ help: { ...help, reason: ' ' } }, { help: { reason: 'Review' } },
+    { target: 'verify' }, { tasks: [helper] }, { state: 'done' }]) {
+    await expect(act('report.send', { ...request, ...extra }, worker)).rejects.toThrow();
+  }
+  await expect(act('squad.enqueue', { tasks: [helper] }, worker)).rejects.toThrow(/worker/i);
+  await act('report.send', request, worker);
+  await expect(act('report.send', request, worker)).rejects.toThrow(/active worker/);
+  await tick();
+  expect(notes).toHaveLength(0);
+  await idle(worker, 42000);
+  expect(notes[0].text).toContain('Context: 42k/200k (21%) · 0 compactions');
+  expect(notes).toMatchObject([{ resume: true, text: expect.stringContaining(help.task) }]);
+  expect(notes[0].text).toContain(help.reason);
+  expect(notes[0].text).toContain('attempt:1');
+  expect(await act('squad.status')).toMatchObject({ free: 1, total: 1, blocked: 1 });
+  await expect(act('squad.answer', approve, worker)).rejects.toThrow(/worker/i);
+  await expect(act('squad.answer', { key: 'build', answer: 'Yes' })).rejects.toThrow(/attempt/);
+  await expect(act('squad.answer', { ...approve, helper: { ...helper, role: 'unknown' } })).rejects.toThrow(/role/);
+  await expect(act('squad.answer', { ...approve, helper: { ...helper, model: 'other/model' } })).rejects.toThrow();
+  await expect(act('squad.answer', { ...approve, decision: 'decline' })).rejects.toThrow();
+  await expect(act('squad.answer', { ...approve, reason: ' ' })).rejects.toThrow();
+  expect(await act('squad.status')).toMatchObject({ total: 1, blocked: 1 });
+  await act('squad.answer', approve);
+  await expect(act('squad.answer', approve)).rejects.toThrow(/pending/);
+  await tick();
+  const audit = prompts[1];
+  expect(audit.id).not.toBe(worker.id);
+  expect(audit.text).toContain(help.task);
+  expect(prompts).toHaveLength(2);
+  await report(audit, 'Missing CLI export', { outcome: 'fail' });
+  await idle(audit);
+  const resumed = prompts[2];
+  expect(resumed.id).toBe(worker.id);
+  expect(resumed.text).toContain(approve.reason);
+  expect(resumed.text).toContain('Missing CLI export');
+  await expect(act('report.send', request, worker)).rejects.toThrow(/claim/);
+  await act('report.send', { ...request, help: { task: 'Repeat audit', reason: 'CLI restored' } }, resumed);
+  await idle(resumed);
+  await expect(act('squad.answer', { ...approve, helper: { ...helper, key: 'late' } })).rejects.toThrow(/attempt/);
+  const decline = { key: 'build', attempt: 2, decision: 'decline', reason: 'Use the existing CLI check' };
+  await act('squad.answer', decline);
+  await tick();
+  const last = prompts[3];
+  expect(last.id).toBe(worker.id);
+  expect(last.text).toContain(`Help declined: ${decline.reason}`);
+  expect(last.text).not.toContain(approve.reason);
+  await report(last, 'CLI check passed');
+  await idle(last);
+  expect(await act('squad.status')).toMatchObject({ state: 'done', total: 2, done: 2 });
+  expect(prompts).toHaveLength(4);
+}, 1));
 
 it('keeps rejected work out of integration until a fresh check and owner acceptance, preserving the original proof', () => runSquad([
   { key: 'build', worker: 'author', brief: 'Build package', requireAcceptance: true },
@@ -90,7 +152,7 @@ it('keeps rejected work out of integration until a fresh check and owner accepta
     await report(author, 'Built package');
     await tick();
     expect(prompts).toHaveLength(1);
-    await idle(author);
+    await idle(author, 142000);
     const check = prompts[1];
     await expect(accept()).rejects.toThrow(/acceptance/i);
     staged = join(tmpdir(), check.text.match(/oc-squad-[a-f0-9]+-proof\.png/)[0].replace('proof.png', 'install.txt'));
@@ -114,7 +176,13 @@ it('keeps rejected work out of integration until a fresh check and owner accepta
     expect(await act('squad.messages', {}, fix)).toMatchObject({ messages: [{ text: 'Include the CLI' }] });
     await report(fix, 'Restored entry point');
     await expect(act('squad.status', {}, fix)).rejects.toThrow(/claim/);
-    await idle(fix);
+    fix.session.state.records.unshift({ id: 'compact', type: 'compaction', status: 'completed' });
+    await idle(fix, 38000);
+    const context = 'Context: 38k/200k (19%) · 1 compaction';
+    expect((await act('squad.status')).tasks[0].context).toBe(context);
+    expect((await act('squad.result', { key: 'build', attempt: 1 })).tasks[0]).toMatchObject({
+      summary: 'Built package', context: 'Context: 142k/200k (71%) · 0 compactions',
+    });
     const recheck = prompts[3];
     expect(recheck.id).not.toBe(check.id);
     expect(recheck.text).toContain('Restored entry point');
@@ -126,7 +194,7 @@ it('keeps rejected work out of integration until a fresh check and owner accepta
     expect(reply.text).toContain('Restored entry point');
     expect(reply.text).toContain('Confirm the package name');
     expect(await act('squad.result', { key: 'build', attempt: 2 }, reply)).toMatchObject({
-      tasks: [{ evidence: ['Restored entry point'] }],
+      tasks: [{ context, evidence: ['Restored entry point'] }],
     });
     await act('squad.message', { to: { task: 'check' }, text: 'Use the CLI package' }, reply);
     await tick();
@@ -137,13 +205,17 @@ it('keeps rejected work out of integration until a fresh check and owner accepta
     await idle(recheck);
     expect(prompts).toHaveLength(5);
     expect(notes).toMatchObject([{ text: expect.stringContaining('squad.accept') }]);
+    expect(notes[0].text).toContain(context);
     await accept();
     await tick();
     const publish = prompts[5];
     expect(publish.id).toBe(author.id);
     expect(publish.text).toContain('Install succeeded');
     await report(publish, 'Published');
+    publish.session.state.records.unshift({ id: 'compact_again', type: 'compaction', status: 'completed' });
     await idle(publish);
+    expect(notes.at(-1).text).toContain(`build (pass): Restored entry point\n${context}`);
+    expect((await act('squad.result', { key: 'publish' })).tasks[0].context).toBeUndefined();
     expect(await act('squad.result')).toMatchObject({ state: 'done', questions: [], outcome: 'pass', tasks: [
       { key: 'build', accepted: true, attempts: 2 }, { key: 'check', accepted: true, attempts: 2 },
       { key: 'publish', attempts: 1 }, { replyTo: 'build', replyAttempt: 2, summary: 'Confirmed the name' },

@@ -20,13 +20,14 @@ function evidenceFor(item: Item, attempt?: number) {
 }
 
 export function taskInputs(pool: Pool, item: Item) {
-  const keys = item.replyTo ? [item.replyTo] : dependenciesFor(pool, item);
+  const keys = dependenciesFor(pool, item);
+  if (item.replyTo) keys.unshift(item.replyTo);
   const results = [];
   let remaining = 32000 - JSON.stringify(keys).length - readMore.length - 100;
   let truncated = false;
   for (const task of pool.tasks) {
     if (!keys.includes(task.key)) continue;
-    const entry = evidenceFor(task, item.replyAttempt);
+    const entry = evidenceFor(task, task.key === item.replyTo ? item.replyAttempt : undefined);
     const size = JSON.stringify(entry).length + 1;
     if (size > remaining) {
       truncated = true;
@@ -59,7 +60,8 @@ export function completionNote(pool: Pool) {
   let remaining = 12000 - heading.length - keys.length - 120;
   let omitted = 0;
   for (const t of pool.tasks) {
-    const line = `${t.key} (${resultLabel(t)}): ${t.summary ?? t.state}`;
+    const context = t.history?.at(-1)?.context;
+    const line = `${t.key} (${resultLabel(t)}): ${t.summary ?? t.state}${context ? `\n${context}` : ''}`;
     if (line.length + 1 > remaining) omitted++;
     else {
       lines.push(line);
@@ -112,7 +114,7 @@ export function taskResults(pool: Pool, statuses: TaskStatus[], query: z.infer<t
     const selected = row ? {
       title: task.title, role: task.role, brief: task.brief, acceptance: task.acceptance,
       attempts: item.attempts, worker: row.worker, model: row.model, machine: row.machine, sessionId: row.sessionId,
-      startedAt: row.startedAt, finishedAt: row.finishedAt, spent: row.spent, history: [row], ...record,
+      startedAt: row.startedAt, finishedAt: row.finishedAt, spent: row.spent, context: row.context, history: [row], ...record,
       waitingFor: undefined,
     } : { ...task, ...record };
     return { tasks: [selected], after: 1, hasMore: false };

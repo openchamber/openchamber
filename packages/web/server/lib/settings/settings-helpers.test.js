@@ -1215,6 +1215,7 @@ describe('settings registry gate', () => {
   // registry exists to end.
   const validValues = {
     nodeAgentSlots: 4,
+    nodeIcon: 'laptop',
     autoIncludesLocal: false,
     nodeProjectsRoot: '~/projects',
     themeId: 'openchamber-dark', locale: 'zh-CN', useSystemTheme: true, themeVariant: 'dark', lightThemeId: 'openchamber-light', darkThemeId: 'openchamber-dark',

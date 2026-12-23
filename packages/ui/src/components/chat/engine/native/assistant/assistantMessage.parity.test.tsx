@@ -13,6 +13,7 @@ import { gitlabLikeDescriptor } from '@/lib/source-control/providers/descriptor.
 import { useSourceControlProviderRegistry } from '@/lib/source-control/providers/registry';
 import { delay } from '@/lib/timing/delay';
 import type { ChatSurfaceMode } from '../../../chatSurfaceContextValue';
+import { applyRetryOverlay } from '../../../lib/turns/applyRetryOverlay';
 import type { TurnGroupingContext } from '../../../lib/turns/types';
 import type { NativeView } from '../types';
 import type { AssistantMessageInput } from './assistantMessage';
@@ -251,6 +252,15 @@ async function compare(value: AssistantMessageInput, surface?: ChatSurfaceMode, 
     const { react, native } = await draw(value, surface, undefined, directory);
     expect(markup(native)).toBe(markup(react));
 }
+
+test('retry before the first assistant message renders without agent or model details', async () => {
+    const [, message] = applyRetryOverlay([
+        { info: { id: 'prompt', sessionID: sessionId, role: 'user', time: { created } }, parts: [] },
+    ], { sessionId, lastIdleAt: null, notice: { message: 'Retrying in 2s', confirmedAt: completed } });
+    const { react, native } = await draw({ message, turnGroupingContext: turn, isInActiveTurn: true });
+    expect(native.textContent).toContain('Retrying in 2s');
+    expect(react.textContent).toContain('Retrying in 2s');
+});
 
 test('completed answer includes duration, action buttons and native file pills', async () => {
     const value = { ...assistant(), turnGroupingContext: {

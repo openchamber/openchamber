@@ -33,6 +33,7 @@ function taskStatus(pool: Pool, item: Item, held: Held, usageOf: UsageOf, now: n
     spent: spending(item, live), worker: attempt?.worker ?? item.history?.at(-1)?.worker ?? item.worker,
     progress: update && { state: update.state, summary: update.summary.slice(0, 240) },
     sessionId: attempt ? attempt.sessionId : item.sessionId,
+    context: attempt ? undefined : item.history?.at(-1)?.context,
     model: attempt?.profile.model ?? item.model,
     machine: attempt ? attempt.placed?.name : machine?.name,
     claimedAt: attempt?.claimedAt,

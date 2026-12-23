@@ -339,7 +339,9 @@ The countdown and the installer handoff exist only in the desktop app. The embed
 
 When Quit would normally leave the server running, automatic installation requires a positive idle response. Check before deciding whether to warn about stopping the server and again after confirmation. Busy, missing and unreadable status leave the server running. A deferral marker in user data identifies the installed version, channel and target. Only the updater can confirm download readiness on the next launch. Explicit Quit and Stop Server keeps its normal shutdown behavior.
 
-`update-transfer.mjs` sends versioned background download events to all windows. The desktop check includes the current snapshot for windows that opened during a transfer. A channel or version change clears the snapshot. `openchamber:update-progress` continues to serve the manual download command.
+`update-transfer.mjs` sends versioned background download events to all windows. Failures include a short reason code so paths and signed download URLs stay out of the event. The desktop check includes the current snapshot for windows that opened during a transfer. A channel or version change clears the snapshot. `openchamber:update-progress` continues to serve the manual download command.
+
+The local Mac rebuild uses `--dir`. Electron Builder only writes `app-update.yml` for Mac targets that include DMG or ZIP. The `afterPack` hook supplies the cache configuration for directory builds before signing. Even with a feed URL set at runtime, electron-updater reads this file when it opens the download cache.
 
 ### Why the Windows installer swaps versions in a transaction
 

@@ -11,12 +11,17 @@ const WEB_LINK = /https?:\/\/[^\s<>()"'`]+/gi;
 
 type WebLinkRange = { start: number; end: number; link: string };
 
-export const findWebLinks = (text: string): WebLinkRange[] => {
+export const findWebLinks = (text: string, pageLinks: readonly string[] = []): WebLinkRange[] => {
     if (!text.includes('http')) return [];
     const found: WebLinkRange[] = [];
-    for (const match of text.matchAll(WEB_LINK)) {
-        const link = match[0].replace(/[.,;:!?*_~]+$/, '');
-        found.push({ start: match.index, end: match.index + link.length, link });
+    const scanner = new RegExp(WEB_LINK);
+    for (let match = scanner.exec(text); match; match = scanner.exec(text)) {
+        const start = match.index;
+        const page = pageLinks.find((url) => text.startsWith(url, start));
+        const link = page ?? match[0].replace(/[.,;:!?*_~]+$/, '');
+        const end = start + link.length;
+        found.push({ start, end, link });
+        if (page) scanner.lastIndex = end;
     }
     return found;
 };
@@ -93,6 +98,9 @@ export const referenceTextLinks = (reference: ComposerReference): string[] => [
     ...(reference.kind === 'change-request' ? reference.sourceLinks ?? [] : []),
 ];
 
+export const sharedPageLinks = (references: readonly ComposerReference[]) =>
+    references.flatMap((reference) => reference.kind === 'shared-page' ? [referenceTextLink(reference)] : []);
+
 export const withoutReferenceSourceLinks = (
     references: readonly ComposerReference[],
     links: ReadonlySet<string>,
@@ -112,12 +120,12 @@ export const withoutReferenceSourceLinks = (
 
 export const referencesLinkedIn = (text: string, references: readonly ComposerReference[]): ComposerReference[] => {
     if (references.length === 0) return [];
-    const links = new Set(findWebLinks(text).map(({ link }) => link));
+    const links = new Set(findWebLinks(text, sharedPageLinks(references)).map(({ link }) => link));
     return references.filter((reference) => referenceTextLinks(reference).some((link) => links.has(link)));
 };
 
 export const withMissingReferenceLinks = (text: string, references: readonly ComposerReference[]): string => {
-    const links = new Set(findWebLinks(text).map(({ link }) => link));
+    const links = new Set(findWebLinks(text, sharedPageLinks(references)).map(({ link }) => link));
     const missing = Array.from(new Set(references
         .filter((reference) => !referenceTextLinks(reference).some((link) => links.has(link)))
         .map(referenceTextLink)));
@@ -141,7 +149,7 @@ const replaceSharedPageLinks = (text: string, references: readonly ComposerRefer
     if (!markers.size) return text;
     let result = '';
     let cursor = 0;
-    for (const range of findWebLinks(text)) {
+    for (const range of findWebLinks(text, [...markers.keys()])) {
         const marker = markers.get(range.link);
         if (!marker) continue;
         result += text.slice(cursor, range.start) + marker;

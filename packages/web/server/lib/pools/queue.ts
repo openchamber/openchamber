@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { z } from 'zod';
 import type { JsonValue } from '../shared/json-values.js';
 import { createMessageId } from '../dispatch-results/message.js';
-import { answerInput, changes, createInput, decisionInput, enqueueInput, readReport, resolutionInput, taskDefinition, type Item, type Pool, type Profile, type Task, type Usage, type Report } from './contracts.js';
+import { answerInput, changes, createInput, decisionInput, enqueueInput, helpPrefix, readReport, resolutionInput, taskDefinition, type Item, type Pool, type Profile, type Task, type Usage, type Report } from './contracts.js';
 import type { latest } from './knowledge.js';
 import { shownId } from './names.js';
 import { artifactPrompt } from './artifacts.js';
@@ -250,8 +250,23 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
       const input = answerInput.parse(raw);
       const task = pool.tasks.find(t => t.key === input.key && t.state === 'blocked');
       if (!task) throw new Error('No pending question for this key');
-      task.answer = input.answer;
-      delete task.question;
+      const help = task.continueAfterQuestion && task.history?.at(-1)?.requestedHelp;
+      if ('answer' in input) {
+        if (help) throw new Error('Answer a help request with attempt, decision and reason');
+        task.answer = input.answer;
+      } else {
+        if (!help || task.attempts !== input.attempt) throw new Error('No pending help request for this attempt');
+        const helper = input.decision === 'approve' && input.helper;
+        if (helper) {
+          if (pool.tasks.some(t => t.key === helper.key)) throw new Error('Choose a new helper key');
+          task.dependsOn.push(helper.key);
+          task.dependencyConditions = { ...task.dependencyConditions, [helper.key]: 'result' };
+          enqueue(pool, [{ ...helper, worker: 'fresh', dependsOn: [] }], task.key);
+        }
+        const verdict = input.decision === 'approve' ? 'approved' : 'declined';
+        task.answer = `Help ${verdict}${helper ? ` (see ${helper.key} in Inputs)` : ''}: ${input.reason}`;
+        (task.decisions ??= []).push({ action: input.decision, by: pool.owner, at: Date.now(), attempt: input.attempt, reason: input.reason });
+      }
       requeue(task);
       pool.outbox = pool.outbox.filter(n => n.key !== task.key);
       break;
@@ -326,8 +341,9 @@ function prompt(pool: Pool, item: Item, profile: Profile, recent: ReturnType<typ
     'You are a squad worker. Complete only this assignment. Ask the owner for decisions, never the user. Do not launch subagents, sessions, leads, squads or workflows. Tell the owner in your report when repository rules require a review. The owner arranges that review once.',
     'Submit openchamber_report. While a background job runs, report state waiting with a summary. Include minutes for the expected duration of a background job. Interim reports take only state, summary and optional evidence, plus minutes for waiting.',
     'After all jobs end, use state done for completed work. Give a short summary and evidence. Findings are observations [{id,title,detail}]. A study can succeed with findings. For a verdict use outcome pass, fail or partial. A negative audit is done with outcome fail. Use state failed without a verdict for a technical failure. For a decision send state needs-decision and question. Plain text never submits a report.',
+    `To request another worker, finish your jobs and send openchamber_report with state:"needs-decision". If the tool lists help, include summary and help:{task:"specific subtask and expected result",reason:"why another worker is needed"}. Otherwise use question:"${helpPrefix} specific subtask and expected result" and summary:"why another worker is needed". End the turn. Only the owner assigns help. Continue from Owner answer and Inputs when resumed.`,
     item.replyTo ? 'This is a read-only reply. Answer from the prior result. Ask only the owner for any additional work. Do not assign tasks or target another role.'
-      : 'In the final report add knowledge as facts and tasks as [{key,title,brief,role,dependsOn,resources,acceptance}]. Use unique keys. For synthesis set dependsOn:["audit"] and dependencyConditions:{audit:"result"} to include negative conclusions. Missing conditions require acceptance. Use target with a question to ask another role.',
+      : 'In the final report add knowledge as facts and planned tasks as [{key,title,brief,role,dependsOn,resources,acceptance}]. Use unique keys. For synthesis set dependsOn:["audit"] and dependencyConditions:{audit:"result"} to include negative conclusions. Missing conditions require acceptance. Reserve target for a planned role question. Neither tasks nor target belongs in a help request.',
     item.verifies ? `Independently verify ${item.verifies}. Require direct evidence for pass. Give reproducible findings for fail.` : '',
     phase ? `Only perform phase ${phase.name}: ${phase.brief}. ${more ? 'Report outcome ready with evidence when this phase ends. The scheduler starts the next phase.' : 'This is the final phase.'}` : '',
     `Resources reserved only during this turn: ${resourcesFor(item).join(', ') || 'none'}.`,
@@ -397,6 +413,7 @@ export function claim(pool: Pool, held: Held, recent: () => ReturnType<typeof la
     const fence = randomUUID();
     item.attempt = { fence, profile, ...resumeWorker(pool, item, profile), knowledgeAfter: facts.newest,
       prompt: prompt(pool, item, profile, facts, fence), admitted: false, claimedAt: Date.now() };
+    if (item.history?.at(-1)?.requestedHelp) delete item.answer;
     delete item.continueAfterQuestion;
     item.state = 'running';
     item.startedAt ??= item.attempt.claimedAt;
@@ -408,8 +425,9 @@ export function claim(pool: Pool, held: Held, recent: () => ReturnType<typeof la
 
 function ask(pool: Pool, item: Item, question: string, instruction: string) {
   item.question = question.slice(0, 8000);
+  const context = item.history?.at(-1)?.context;
   pool.outbox.push({ id: createMessageId(Date.now()), kind: 'question', key: item.key,
-    text: `Squad ${shownId(pool.poolId)}, task ${item.key}: ${item.question}\n${instruction}` });
+    text: `Squad ${shownId(pool.poolId)}, task ${item.key}: ${item.question}\n${context ? `${context}\n` : ''}${instruction}` });
 }
 
 function requestAcceptance(pool: Pool, item: Item) {
@@ -458,7 +476,7 @@ export function validateReport(item: Item, result: Report) {
   if ((item.verifies || item.requireAcceptance || item.legacyVerify) && result.outcome === 'pass' && !result.evidence.length && !result.artifacts?.length) throw new Error('Verification needs evidence');
 }
 
-export function settle(pool: Pool, item: Item, text: string, failure?: string, usage?: Usage | null, idleId?: string) {
+export function settle(pool: Pool, item: Item, text: string, failure?: string, usage?: Usage | null, idleId?: string, context?: string) {
   let result = item.attempt?.report;
   if (!failure && pool.state !== 'stopping') {
     if (!result) {
@@ -482,7 +500,7 @@ export function settle(pool: Pool, item: Item, text: string, failure?: string, u
   item.outcome = failure ? undefined : result?.outcome ?? 'pass';
   item.accepted = false;
   if (pool.state === 'stopping') delete item.outcome;
-  closeAttempt(pool, item, result, failure, usage, idleId);
+  closeAttempt(pool, item, result, failure, usage, idleId, context);
   if (pool.state === 'stopping') {
     item.state = 'cancelled';
     finish(pool);
@@ -508,7 +526,10 @@ export function settle(pool: Pool, item: Item, text: string, failure?: string, u
   }
   if (failure) {
     item.state = 'blocked';
-    ask(pool, item, failure, 'Use squad.answer with squadId and squad:{key,answer}.');
+    const help = item.continueAfterQuestion && item.history?.at(-1)?.requestedHelp;
+    ask(pool, item, failure, help
+      ? `Decide whether the extra work is justified within the agreed scope and models. Use squad.answer with squadId and squad:{key:"${item.key}",attempt:${item.attempts},decision:"approve" or "decline",reason}. To assign it, include helper:{key,brief,role?,resources?,acceptance?} on approval with a new key. The worker resumes with its result. Otherwise include the result or next steps in reason.`
+      : 'Use squad.answer with squadId and squad:{key,answer}.');
     return;
   }
   if (item.outcome === 'ready') {

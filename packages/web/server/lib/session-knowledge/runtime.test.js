@@ -1033,6 +1033,20 @@ describe('lead', () => {
     }
   });
 
+  test('a lead keeps corrections to its own conduct in the brief, and others save corrections to memory', () => {
+    const rulesFor = (lead, linking = true) => buildKnowledgeEntries({
+      ...base, memory: { global: [], project: [], enabled: true, complete: true }, linking, lead,
+    })[MEMORY_RULES];
+    const general = rulesFor(null);
+    expect(general).toContain('in the moment without asking: user corrections');
+    expect(general).not.toContain('lead.brief');
+    const lead = rulesFor({ brief: null });
+    expect(lead).toContain('goes in lead.brief, not here');
+    expect(lead).not.toContain('without asking: user corrections');
+    expect(lead).toContain('Verify files, flags and commands.');
+    expect(rulesFor({ brief: null }, false)).toBe(general);
+  });
+
   test('changing model approval only removes or restores the spending section on the next lead turn', async () => {
     let enabled = true;
     const instructionEntries = createEntriesStub();
@@ -1055,6 +1069,22 @@ describe('lead', () => {
     enabled = true;
     await runtime.sync('ses_a', DIRECTORY);
     expect(instructionEntries.held.get(KNOWLEDGE_ENTRY_KEYS.lead)).toBe(original);
+  });
+
+  test('keeps every rule a lead or a worker holds while its session cannot be read', async () => {
+    for (const openchamber of [{ lead: { at: 1 } }, { kind: 'workflow-agent', poolId: 'pool_a' }]) {
+      const instructionEntries = createEntriesStub();
+      const available = {
+        instructionEntries, isSessionLinkingAvailable: async () => true, isPageRenderingAvailable: async () => true, isWorkflowAvailable: async () => true,
+      };
+      await createRuntime({ ...createMetadataStub({ ses_a: { openchamber } }), ...available }).sync('ses_a', DIRECTORY);
+      const before = new Map(instructionEntries.held);
+      const unreadable = { readSessionMetadata: async () => { throw new Error('unreadable'); } };
+      await createRuntime({ ...unreadable, ...available }).sync('ses_a', DIRECTORY);
+      expect(instructionEntries.held).toEqual(before);
+      await createRuntime({ ...unreadable, ...available, isToolHost: async () => false }).sync('ses_a', DIRECTORY);
+      expect(instructionEntries.held.has(GUIDANCE)).toBe(false);
+    }
   });
 
   test('gives a lead one way to ask and everyone else the general forms', () => {

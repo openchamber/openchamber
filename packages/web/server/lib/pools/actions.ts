@@ -11,7 +11,7 @@ export const squadActions = [
   { action: 'squad.knowledge', title: 'Share squad facts', description: 'Owner or active worker: squadId and optional squad:{knowledge?:["fact"],query?,after?,limit?}. Search text or source, oldest first. While hasMore, pass back after with the same query. Active workers receive batched updates' },
   { action: 'squad.message', title: 'Message a teammate', description: 'Owner or active worker: squadId and squad:{to:{task:"pin"},text:"..."}. Choose one address: task, tasks:["pin","pill"] for a specific group, agent name, role, or group ("related" or a resource name). Active workers receive it directly. Standby replies use a separate read-only session with saved evidence. Send only actionable requests or decisions' },
   { action: 'squad.messages', title: 'Read squad messages', description: 'Owner or active worker: squadId and optional squad:{after?,limit?}. Read agreements oldest first, continuing with after while hasMore' },
-  { action: 'squad.answer', title: 'Answer a worker', description: 'squadId and squad:{key,answer} to retry a blocked task' },
+  { action: 'squad.answer', title: 'Answer a worker', description: 'squadId and squad:{key,answer} for ordinary questions. For help use squad:{key,attempt,decision:"approve"|"decline",reason}. On approval add helper:{key,title?,brief,role?,resources?,acceptance?} to queue a fresh worker and resume the requester with its result. Without helper the requester resumes with your reason' },
   { action: 'squad.pause', title: 'Pause new claims', description: 'Requires squadId' },
   { action: 'squad.resume', title: 'Resume claims', description: 'Requires squadId' },
   { action: 'squad.stop', title: 'Stop a squad', description: 'Requires squadId' },

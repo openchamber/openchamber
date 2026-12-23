@@ -103,6 +103,16 @@ export const planQuitUpdate = async ({ release, keepRunning, server }) => {
   }
 };
 
+const downloadFailureReason = (error) => {
+  const message = error instanceof Error ? error.message : String(error);
+  if (/ENOENT.*app-update\.yml/.test(message)) return 'missing-config';
+  const status = error?.statusCode ?? /^(\d{3})\s/.exec(message)?.[1];
+  if (/^[45]\d\d$/.test(status)) return `HTTP ${status}`;
+  if (/^[A-Z][A-Z0-9_]{1,70}$/.test(error?.code)) return error.code;
+  return message.match(/\b(?:ERR_[A-Z0-9_]+|ENOSPC|EACCES|ETIMEDOUT|ECONNRESET|ENOTFOUND)\b/)?.[0]
+    ?? (/checksum|sha512/i.test(message) ? 'ERR_CHECKSUM_MISMATCH' : 'download');
+};
+
 export const startBackgroundDesktopUpdateDownload = ({
   app,
   autoUpdater,
@@ -136,7 +146,7 @@ export const startBackgroundDesktopUpdateDownload = ({
   return downloadPendingDesktopUpdate({ autoUpdater, state }).then(() => {
     onTransfer({ version: targetVersion, status: 'ready' });
   }).catch((error) => {
-    onTransfer({ version: targetVersion, status: 'failed' });
+    onTransfer({ version: targetVersion, status: 'failed', reason: downloadFailureReason(error) });
     if (state.updaterSource === 'mirror') state.updaterMirrorFailedAt = Date.now();
     log.warn('[electron] background update download failed', error instanceof Error ? error.message : String(error));
   });

@@ -5,15 +5,13 @@ description: "Use when changing isolated-space trust boundaries: container harde
 
 # Isolated Space Boundary
 
-Treat the agent inside a space as hostile. A restriction must hold even when the agent changes its own files, environment, tools and server responses. The agreed guarantees belong to *Design* in `packages/web/server/lib/spaces/DOCUMENTATION.md`; this skill guides changes to their enforcement and evidence.
+Treat the agent inside a space as hostile. A restriction must hold even when the agent changes its own files, environment, tools and server responses.
 
 ## Read The Owning Contract
 
-Read *Design* in `packages/web/server/lib/spaces/DOCUMENTATION.md`, the boundary rule, the words and the numbered decisions, and the escape checks and the evidence rule under *Tests* there.
+The boundary, terms and decisions live in *Design* in `packages/web/server/lib/spaces/DOCUMENTATION.md`. *Tests* defines escape checks and evidence.
 
-Then load the branch-specific context before editing:
-
-| Change | Required context in `packages/web/server/lib/spaces/DOCUMENTATION.md` |
+| Change | Relevant contract in that document |
 |---|---|
 | Container restrictions, networks, environment, command or lifecycle | *Hardening*, *The gatekeeper container*, *Lifecycle*, and the owning section for the changed operation |
 | Corridor, window, control or journal | The matching section under *The gatekeeper*, including *Known limits* |
@@ -22,18 +20,18 @@ Then load the branch-specific context before editing:
 | Code transfer or apply | *Code in* and *Code out*, with decision 7 under *Design* |
 | Dispatcher, session identity or preview content | *Dispatcher* and *Preview*, and the nearest documentation for the changed route, transport or state owner |
 
-`openchamber-change-discipline` owns change scope and validation risk. Follow `desktop-shell` for child processes. Dispatcher and event changes also use `ui-api-decoupling`, `relay-transport` and `sync-state-invariants` for their respective contracts.
+For child processes see `desktop-shell`. Dispatcher and event contracts live in `ui-api-decoupling`, `relay-transport` and `sync-state-invariants`.
 
 ## Trace The Guarantee
 
-Before changing enforcement, identify each affected guarantee, what the user authorized, what the agent controls, and which host, gatekeeper or runtime mechanism enforces it. Name the existing test or the missing proof. Context gathering is complete when every affected guarantee has that mapping.
+For each affected guarantee distinguish what the user authorized from what the agent controls. Locate the host, gatekeeper or runtime check that enforces it and the evidence that would expose a bypass.
 
 Ask **what could the agent do from inside to undo or bypass this restriction?** Trace the request or data through the actual enforcement point, including parsing, normalization and the operation that consumes it. A space's configuration can help tools cooperate, but enforcement must survive the agent replacing that configuration.
 
 Keep these distinctions explicit:
 
-- **Corridor and window have different authority.** The corridor applies network-mode policy to agent-selected destinations. The window serves an upstream the host granted from the user's decision, which may be private. Read each contract before applying one path's restrictions to the other. Space-provided requests are untrusted input to a host decision, never authority to create a grant.
-- **Host, gatekeeper and space are different secret holders.** A "uses without seeing" credential lives in the gatekeeper and stays hidden from the space. A "handed over" credential is deliberately readable by the agent. The space server's token is also readable by the agent; it protects against others. Classify the credential before deciding whether its presence is a leak.
+- **Corridor and window have different authority.** The corridor applies network-mode policy to agent-selected destinations. The window serves an upstream the host granted from the user's decision, which may be private. Space-provided requests are untrusted input to a host decision, never authority to create a grant.
+- **Host, gatekeeper and space are different secret holders.** A "uses without seeing" credential lives in the gatekeeper and stays hidden from the space. A "handed over" credential is deliberately readable by the agent. The space server's token is also readable by the agent; it protects against others. The intended holder determines whether exposure is a leak.
 - **Create arguments are intent; inspected state is evidence.** Keep each hardening builder aligned with its own checker and behavior test. Verify before starting either container, and preserve the manager's verification of the place's result. For changes to start or restart, trace policy loss and re-granting against the documented lifecycle rather than assuming memory survived.
 - **Space output stays untrusted on the host.** Check where it can become a command, filesystem write, session identity or browser content. For transfer and apply, follow the quarantine and host-built patch contract. For forwarding, follow the credential-stripping, directory, identity and origin rules under *Dispatcher* in the module documentation.
 
@@ -43,11 +41,9 @@ Preserve the fail-closed start and account for the known limits in the owning co
 
 Choose the test level where the failure can occur. Container and network guarantees need attempts from inside a real space. Parser and socket-lifecycle defects may need controlled local tests to expose the exact failure. Use the module documentation's *Tests* section for the required suites and the escape checks.
 
-For a new or changed protection, or an escape test whose assertion or setup changes:
+A useful regression fails on the defective behavior and passes with the protection. A missing tool, failed DNS or offline upstream can mimic a refusal. A positive control establishes that the allowed operation works.
 
-1. Make the regression discriminate. It must fail on the defective behavior and pass with the protection. A refusal caused by a missing tool, failed DNS or an offline upstream is not proof; establish the applicable positive control.
-2. Prove it by removing it. In a disposable copy, remove the protection or restore the original defect, run the test that claims to prove it, and watch it go red. The run is the evidence: a mutation you describe and do not run proves nothing. Confirm it fails for the promised violation, not a setup error. If an independent protection still blocks the attempt, identify it and isolate the changed layer's test. A surviving defense is not itself a test defect.
-3. Restore the protection, run the test again, and watch it go green. Record the mutation, control, result and any blocked verification in the validation evidence. Update owning documentation when the guarantee, mechanism or known limit changes. Keep transient run history in the task or PR evidence.
+The original failing run can demonstrate sensitivity. Where that evidence is missing, compare a disposable isolated copy with and without the protection. Check that the failure exposes the intended violation. If another defense still blocks the attempt, isolate the changed layer. Keep the guarantee, mechanism and known limits current in the owning documentation.
 
 For a behavior-preserving refactor, establish the existing behavior and rerun the affected regression tests. Add a sensitivity check when the refactor changes what those tests exercise or exposes a gap in their proof.
 
@@ -63,4 +59,4 @@ Use these controls where they apply:
 
 ## Completion
 
-Every affected guarantee has evidence or an explicit blocker, and the normal allowed operation still works. Report unit, live and mutation results separately, with platform and runtime conditions for measurements. A local test does not establish container isolation; a live refusal does not establish correct transfer teardown. Keep the documented promise within what the evidence proves.
+Every affected guarantee has evidence or an explicit blocker, and the normal allowed operation still works. Keep unit, live and mutation evidence distinct and attach platform and runtime conditions to measurements. A local test does not establish container isolation; a live refusal does not establish correct transfer teardown. Keep the documented promise within what the evidence proves.

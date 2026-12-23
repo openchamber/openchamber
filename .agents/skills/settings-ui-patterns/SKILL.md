@@ -1,110 +1,32 @@
 ---
 name: settings-ui-patterns
-description: Use when creating or modifying OpenChamber Settings pages, dialogs, controls, configuration surfaces, responsive Settings layouts, or Settings search behavior.
+description: "Build or change Settings pages and configuration dialogs: controls, explanation placement, save feedback, responsive layout, navigation and search targets. For wording alone use locale-ui-patterns."
 ---
 
-# Settings UI Patterns
+# Settings
 
-## Required Companion Skills
+A new control can look fine on its own and still make the page harder to scan. When placing a control, consider the other sections on the page. Put the control in the topic a user would look for, even when that means starting a section higher up. A select between two checkboxes usually belongs with the other fields. Use the same shape for the same choice across pages.
 
-- Load `theme-system` for colors, buttons, icons, and visual states.
-- Load `openchamber-ui-guidance` for depth, surfaces, layout stability, sizing and composition.
-- Load `locale-ui-patterns` for every visible string, tooltip, placeholder, and accessible label.
-- Load `ui-api-decoupling` when a setting reads/writes runtime data or adds a capability, and write the surface list from its *Name The Surfaces Before Editing* step before adding or moving a settings page: a page that exists on desktop and is unreachable on a phone is the common way this goes wrong.
+Build pages, rows and hints from `SettingsSection.tsx`, `SettingsPageLayout.tsx` and `SettingsInfoHint.tsx` in `packages/ui/src/components/sections/shared/`. Extend the shared primitive when a shape is missing so the next page inherits its spacing and touch behavior. Keep sections flat and group by spacing and typography. Reserve cards for browsing.
 
-## Canonical Direction
+Page patterns by task:
 
-Settings are built from the shared primitives in
-`packages/ui/src/components/sections/shared/SettingsSection.tsx`,
-`SettingsPageLayout.tsx`, and `SettingsInfoHint.tsx`. Never hand-roll page
-chrome, section headers, field rows, checkbox rows, or info tooltips with raw
-divs — use the primitives, and extend them (in the shared file) when a new
-shape is genuinely missing.
+- [Layout](references/layout.md) for sections, order, tabs, navigation, columns and responsive layout.
+- [Controls](references/controls.md) for fields, choices, pickers, hints and dialog forms. `theme-system` owns shared sizes, colours and icons. `openchamber-ui-guidance` owns screen composition and stability.
+- [Search](references/search.md) when adding or moving pages or controls, changing search, anchors or availability. Include stable targets in the same change.
 
-- Flat hierarchy through spacing and typography; no boxed backgrounds or row chrome. Card grids are the one exception, for browse pages (see `references/layout.md`).
-- Secondary helper text is hidden behind an info icon (`info` prop) by default; the default view stays quiet.
-- Controls have one standard size (`h-9` / select `size="settings"`) and capped widths — no full-bleed inputs.
-- Layouts respond to the settings pane width via container queries (`@xl:` / `@3xl:`), never viewport `sm:`/`lg:` breakpoints (the pane is much narrower than the viewport inside the dialog).
-- Checkbox/radio state comes before labels; selected states are subtle.
+Use `ui-api-decoupling` for runtime reads, writes, capabilities and page additions or moves. Include phone reachability in the runtime assessment. A desktop sidebar entry alone leaves the page unreachable on mobile.
 
-## Keep A Page From Turning Into A List
+## Explanations
 
-Pages grow one control at a time, and each addition looks fine alone; the
-mess shows up as a whole. When adding to a page, read the page, not only the
-spot you add to:
+Use `locale-ui-patterns` for strings. A self-explanatory checkbox needs just its label. Use `info` for brief background help that adds to the label. Skip action inventories. If the options already explain the choice, as with the send shortcut, even an exception can stay in the hint.
 
-- A section holds one topic a user would name ("Terminal", "Sending"). A new
-  setting goes into the section it belongs to, or starts its own; never append
-  it to whatever section is last or nearest.
-- One row kind per run: field rows together, checkboxes together. A field row
-  (label + select, stepper, chips) between checkboxes is the clearest sign of
-  a page that needs regrouping.
-- Same shape for the same kind of choice: a short enum is chips in a field
-  row everywhere, never radios on one page and chips on the next.
-- A text line belongs to one option and sits under its label (`description`,
-  `footer`), never loose between two rows.
-- A new section goes where *Section Order* in `references/layout.md` puts it, which is rarely the bottom.
-- When a page passes about four sections or a scroll of mixed topics, split it
-  into tabs (`references/layout.md`, Pages With Tabs) rather than adding more.
+When people need to understand a condition or consequence to choose, show a title and one visible group explanation before the options. A group title alone doesn't require an explanation.
 
-## Load References By Task
+Keep security and data-loss warnings and destructive consequences visible even if the label is clear. People also need to see syntax and required placeholders while typing, and instructions during an active wizard step. Keep dynamic status, empty states and validation errors in view. If a paragraph mixes a warning with background help, move only the help to `info`.
 
-| Task | Required reference |
-|---|---|
-| Page skeleton, sections and their order, hierarchy, nav placement, spacing, columns, responsiveness | `references/layout.md` |
-| Field rows, checkboxes, radios, chips, selects, inputs, numeric steppers, info hints | `references/controls.md` |
-| Adding/moving controls, pages, availability, anchors, or search entries | `references/search.md` |
+## Save feedback
 
-Load each reference whose task branch applies; reference loading is complete when layout, control, and search implications are each classified.
+Use `SettingsPageLayout showSaveStatus` for ordinary writes. Success stays silent, slow saves show "Saving..." after about 500ms and failures show "Save failed". `updateDesktopSettings` reports automatically. Page-specific APIs call `reportSettingsSaveState` from `@/lib/persistence`. Skip local badges and success toasts.
 
-## Quick Primitive Selection
-
-| Need | Shared primitive |
-|---|---|
-| Page wrapper (title, description, save status, scrolling, `@container`) | `SettingsPageLayout` |
-| Titled block, set apart by space | `SettingsSection` |
-| Label left / control right | `SettingsFieldRow` |
-| Label above control (two-column cells, wide controls) | `SettingsStackedField` |
-| Boolean | `SettingsCheckboxRow` |
-| Mutually exclusive list | `SettingsRadioGroup` + `SettingsRadioOption` |
-| Short segmented options | `SettingsChipGroup` |
-| Sub-cluster with a quiet L3 title inside a section | `SettingsControlGroup` |
-| Two-column area on wide panes | `SettingsTwoColumn` |
-| Helper text on demand (hover + tap) | `info` prop or `SettingsInfoHint` |
-
-Do not introduce raw `<Tooltip>`-based info icons.
-
-## Description Policy (info hints)
-
-- Explanatory prose goes behind the info icon via the `info` prop by default.
-- An info hint is one or two short sentences that add what the label or summary does not say. It names no list of every action and carries no caveat that stopped being true.
-- When labels alone cannot explain the differences, consequences, or conditions needed to choose a setting, use a title, a visible description, then checkbox or radio controls. Option lists whose labels already read as complete choices (large-text paste modes, send shortcut) keep the explanation behind `info` even when it carries an exception. Having multiple options or a group title alone does not require a description; see `references/controls.md` for composition.
-- Stays visible: security/data-loss warnings, destructive consequences, required syntax/placeholder lists the user reads while typing, dynamic status, empty states, validation errors, active-flow wizard instructions.
-- Mixed text: keep the warning sentence visible, move the explanation to `info`.
-
-## Save Feedback
-
-`SettingsPageLayout showSaveStatus` renders the shared quiet indicator: success is silent, "Saving…" appears only past ~500 ms, failures show "Save failed". Anything persisted through `updateDesktopSettings` reports automatically; page-specific APIs must call `reportSettingsSaveState` from `@/lib/persistence`. Never add per-page save badges or success toasts for ordinary setting writes.
-
-The OpenCode configuration pages autosave by their own contract (`components/sections/DOCUMENTATION.md`, *Autosave*) and never use this indicator.
-
-## Settings Search Contract
-
-Every stable Settings control addition or move must consider search in the same change:
-
-- explicit registry item in `packages/ui/src/lib/settings/search.ts` when searchable;
-- matching `data-settings-item` anchor (primitives accept `settingsItem`);
-- localized title/description keys;
-- availability matching actual render conditions;
-- when a control moves to another page, update the item's `page` too.
-
-Dynamic entity rows normally are not indexed. Load `references/search.md` for exact rules.
-
-## Completion Criteria
-
-- Built from shared primitives; no ad-hoc page/section/row markup.
-- Description placement follows the policy above; warnings/syntax/status remain visible.
-- Container-query (`@xl:`/`@3xl:`) responsiveness — no viewport breakpoints in pane content.
-- Controls use the standard size and width caps; no stretched full-width inputs.
-- Search registry, anchor, page, localization, and availability agree.
-- Nearby Settings precedent and relevant tests remain consistent.
+OpenCode configuration pages omit this indicator. Follow "Autosave on the OpenCode configuration pages" in `packages/ui/src/components/sections/DOCUMENTATION.md`.

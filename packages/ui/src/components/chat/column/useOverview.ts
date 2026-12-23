@@ -117,17 +117,18 @@ export function useOverview({ sessionId, directory, digestAt, sent, agents }: Pr
     const older = input && 'before' in input;
     const strategy = input && 'enabled' in input;
     let refreshing = false;
-    setBusy(older ? 'older' : strategy ? 'strategy' : 'read');
-    setFailed(false);
+    if (input) setBusy(older ? 'older' : 'strategy');
     try {
       if (older) {
         const page = await read(historySchema, sessionId, directory, 'lead.overview', signal, input);
         if (signal.aborted) return;
+        setFailed(false);
         setData((previous) => previous && ({ ...previous, decisions: [...previous.decisions, ...page.decisions], nextBefore: page.nextBefore }));
         return;
       }
       const page = await readOverview(sessionId, directory, strategy ? 'lead.strategy' : 'lead.overview', signal, locale, input);
       if (signal.aborted) return;
+      setFailed(false);
       const publish = (response: Overview) => setData((previous) => {
         const next = retainSummary(previous, response);
         if (!previous || previous.sessionId !== next.sessionId || !next.nextBefore || previous.decisions.length <= next.decisions.length) return next;
@@ -188,7 +189,13 @@ export function useOverview({ sessionId, directory, digestAt, sent, agents }: Pr
     request.current = null;
   }, []);
   const reload = useLeadOverviewSync({ sessionId, directory, digestAt, sent, deadline: agents || busy ? null : deadline, active: !agents || settingsOpen }, run, abort, stopRefresh);
-  return { data, busy, failed, reload, run, settingsOpen, setSettingsOpen };
+  return { data, busy, failed, reload: () => {
+    if (!data) {
+      setFailed(false);
+      setBusy('read');
+    }
+    reload();
+  }, run, settingsOpen, setSettingsOpen };
 }
 
 export type OverviewState = ReturnType<typeof useOverview>;

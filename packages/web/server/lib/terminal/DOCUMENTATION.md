@@ -142,6 +142,16 @@ A 512 KiB history is a 450 to 620 KiB JSON frame and gzips to 45 to 155 KiB in a
 
 `handleUpgrade` throws only after it has taken the socket: the handshake may already have written its `101`, either because the same socket was upgraded twice or because the connection callback threw. The connection is no longer HTTP then, so a status line would append an HTTP response to a switched-protocol socket. The handler logs the failure and destroys the socket.
 
+### Why musl needs a local node-pty build
+
+The Linux prebuild in node-pty 1.2.0-beta.19 targets glibc. On Alpine with
+gcompat, importing it can succeed and spawning a shell can crash the server.
+Before importing node-pty on musl, load a local Release or Debug binding in
+the same order as node-pty. Resolve the package first: a bare subpath can
+find a working binding in an ancestor's copy while the nearer package still
+uses its prebuild. A file check alone would let a broken build fall through
+to the prebuild. A failed check returns a terminal creation error.
+
 ### Why older Bun uses node-pty
 
 bun-pty 0.6 imports successfully on Bun below stable 1.4.0 but throws when spawning. Provider selection checks the Bun version before caching the provider, so older Bun, 1.4.0 prereleases, and Node use node-pty. Early 1.4.0 canaries lack the required FFI buffer_length type. node-pty under Bun spawns a shell that never delivers output, so a server on older Bun has no working terminal. `openchamber serve` therefore starts the server on Bun only when `bun --version` passes the same rule, `bunVersionRunsBunPty` in `bun-pty-support.js`, and on Node otherwise (#6322). The update restart reruns the CLI with the server's own runtime, so a CLI running on such a Bun starts the server with `node` from `PATH`. bun-pty 0.6.2 and later keep up to 512 KiB of UTF-8-safe output until the first data listener attaches and deliver it in a microtask after `onData` returns; OpenChamber carried this as a patch on 0.6.0 until it landed upstream.

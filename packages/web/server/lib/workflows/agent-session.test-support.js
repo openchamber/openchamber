@@ -31,7 +31,13 @@ export const createFakeOpenCode = ({ sessionId = 'ses_worker', metadata } = {}) 
       return new Response(null, { status: 204 });
     }
     if (pathname.endsWith('/synthetic')) { state.notes.push(JSON.parse(init.body)); return Response.json({ data: {} }); }
-    if (pathname.endsWith('/message')) return state.deleted ? gone() : Response.json({ data: state.records, cursor: {} });
+    if (pathname.endsWith('/message')) {
+      if (state.deleted) return gone();
+      const query = new URL(String(url)).searchParams;
+      const type = query.get('type');
+      const data = query.has('cursor') ? [] : state.records.filter(r => !type || r.type === type);
+      return Response.json({ data, cursor: data.length ? { previous: 'previous', next: 'next' } : { previous: null, next: null } });
+    }
     if (pathname.endsWith('/interrupt')) {
       const id = pathname.split('/').at(-2);
       state.interrupts += 1;

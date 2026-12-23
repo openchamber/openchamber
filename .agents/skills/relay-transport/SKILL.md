@@ -7,9 +7,9 @@ compatibility: opencode
 
 ## Overview
 
-The private relay carries all of a client's HTTP, SSE and WebSocket traffic through one end-to-end encrypted tunnel per client. Architecture: `packages/web/server/lib/relay/DOCUMENTATION.md`. Code: `packages/ui/src/lib/relay/` (client and shared, TS) and `packages/web/server/lib/relay/` (host, JS).
+The private relay carries all of a client's HTTP, SSE and WebSocket traffic through one end-to-end encrypted tunnel per client. Architecture: `packages/web/server/lib/relay/DOCUMENTATION.md`. Code: `packages/ui/src/lib/relay/` (client and shared, TS) and `packages/web/server/lib/relay/` (host, TS).
 
-Load `ui-api-decoupling` when the change adds or alters a shared runtime API, URL/auth contract, bridge, proxy, or runtime-switch behavior. This skill owns relay mechanics; `ui-api-decoupling` owns the shared UI/runtime boundary.
+For shared runtime APIs, URL/auth contracts, bridges, proxies and runtime switching see `ui-api-decoupling`.
 
 ## The core mental model
 
@@ -20,20 +20,20 @@ Load `ui-api-decoupling` when the change adds or alters a shared runtime API, UR
 
 ## WebSocket Endpoint Branch
 
-Adding or porting a WS endpoint needs every step below, or it breaks over the relay:
+A runtime WS endpoint exposed through the relay needs the following for the host to accept a connection:
 
 1. **Open it via `openRuntimeWebSocket`** (`packages/ui/src/lib/relay/runtime-socket.ts`), never `new WebSocket(...)` directly. A raw `new WebSocket` against a runtime URL fails in relay mode (the resolver yields a tunnel-virtual/custom-scheme URL the platform rejects — surfaced as "The string did not match the expected pattern").
 2. **Add the path to BOTH allowlists** (they are separate and both required):
-   - Host tunnel dispatcher: `ALLOWED_WS_PATHS` in `packages/web/server/lib/relay/tunnel-host.js`.
-   - URL-token auth gate: `isUrlAuthWebSocketPath` in `packages/web/server/lib/ui-auth/ui-auth.js` (otherwise the `oc_url_token` is refused for that path → 401).
+   - Host tunnel dispatcher: `ALLOWED_WS_PATHS` in `packages/web/server/lib/relay/tunnel-host.ts`.
+   - URL-token auth gate: `isUrlAuthWebSocketPath` in `packages/web/server/lib/ui-auth/url-auth-paths.ts` (otherwise the `oc_url_token` is refused for that path → 401).
 3. **Mint the URL token before connecting.** Call `refreshRuntimeUrlAuthToken()` and build the URL through the resolver's `websocket(...)` so `oc_url_token` is appended. SSE/HTTP do not need this; WS does.
-4. **Do not touch origin handling.** The host dials loopback and presents the trusted loopback origin (`http://127.0.0.1:<port>`) for every allowlisted WS path. Never rely on `window.location.origin`; in the iOS WKWebView it is `"null"` or empty for the custom scheme, so forwarding it produces a 403.
+4. **Preserve the trusted origin.** The host dials loopback and presents the trusted loopback origin (`http://127.0.0.1:<port>`) for every allowlisted WS path. Never rely on `window.location.origin`; in the iOS WKWebView it is `"null"` or empty for the custom scheme, so forwarding it produces a 403.
 5. **Test over the relay, not just direct/desktop.** A new WS may be the first WebSocket the mobile client runs through the tunnel (events are SSE-locked on Capacitor). Passing on desktop or a direct connection proves nothing about the relay path.
 
 ## Wire Format And Codec Branch
 
-- **Two implementations must stay byte-compatible.** Any wire-format, frame-type, handshake, or batching change must update both the TS implementation and the JS host mirror and keep `packages/web/server/lib/relay/cross-compat.test.js` green.
-- **Frame types live in `protocol.ts`** and must match across `protocol.ts`, `tunnel-codec.ts`, and `tunnel-codec.js`. Adding a frame type without mirroring it corrupts the stream on one side.
+- **Two implementations must stay byte-compatible.** Any wire-format, frame-type, handshake, or batching change must agree on both sides and keep `packages/web/server/lib/relay/cross-compat.test.js` green.
+- **Frame types live in `protocol.ts`** and must match across the client and host `tunnel-codec.ts` files. Adding a frame type without mirroring it corrupts the stream on one side.
 - **Frame batching is capability-negotiated** in the handshake with a legacy fallback, so mixed client/host app versions still interoperate. Preserve the negotiation and the single-frame fallback; do not make batching unconditional.
 - **The encrypted-frame counter/IV is per-direction and consecutive.** One encrypted WS message = one encrypt call = one counter tick, and the receiver rejects any counter other than the previous one plus one. Keep encrypt+send serialized per direction; do not reorder or parallelize it.
 
@@ -59,15 +59,14 @@ Blind short retries on hidden, offline, unauthorized, or stale-path clients wast
 The relay service is a Cloudflare Worker with one Durable Object per server (`apps/relay` in the `openchamber-website` repo). Billed duration comes from objects that stay awake, not from message count: hibernatable messages cost almost no duration, so a chatty idle client costs requests, while an object that stops hibernating costs duration.
 
 - **Read activity per object** with the Cloudflare GraphQL dataset `durableObjectsPeriodicGroups` (`activeTime`, filtered by object name `relay-v1:<serverId>`). Data lands 10 to 20 minutes late, and per-minute figures are unreliable for small objects; compare hourly sums.
-- **Measure a close or disconnect path in a lab.** Copy the relay's `src`, `wrangler deploy` it under another name (no D1 needed), and drive it with a Node host built on `host-client.js`. Simulate a peer that is gone by black-holing the socket's local port with `pf`, then read `activeTime` for that object. A `close()` from the object to a gone peer keeps it awake for minutes; a retire frame costs nothing.
+- **Measure a close or disconnect path in a lab.** With deployment and firewall authorization, copy the relay's `src`, `wrangler deploy` it under another name (no D1 needed), and drive it with a Node host built on `host-client.ts`. Simulate a peer that is gone by black-holing the socket's local port with `pf`, then read `activeTime` for that object. A `close()` from the object to a gone peer keeps it awake for minutes; a retire frame costs nothing.
 - **See what a phone sends over the relay.** On a debuggable Android build, `adb forward tcp:9333 localabstract:webview_devtools_remote_<pid>` exposes the WebView over CDP. Frame stacks are useless because sends go through a batcher; patch `TextEncoder.prototype.encode` in the page instead, since tunnel request heads are JSON carrying `path`.
-- **A test host beside the desktop app**: run a server with a scratch `OPENCHAMBER_DATA_DIR` and `OPENCHAMBER_RELAY_HOST=on`, with every inherited `OPENCHAMBER_*` unset (otherwise pairing answers "UI authentication required"). Create a relay-only pairing with `POST /api/client-auth/pairing/sessions` and body `{"includeRelay":true,"includeDirect":false}`, and render its payload as a QR (`connectionPayload.ts` plus `qrcode`).
+- **A test host beside the desktop app**: For an approved relay connection, run a server with a scratch `OPENCHAMBER_DATA_DIR` and `OPENCHAMBER_RELAY_HOST=on`, with every inherited `OPENCHAMBER_*` unset (otherwise pairing answers "UI authentication required"). Create a relay-only pairing with `POST /api/client-auth/pairing/sessions` and body `{"includeRelay":true,"includeDirect":false}`, and render its payload as a QR (`connectionPayload.ts` plus `qrcode`). Keep the QR and payload private and revoke the test pairing afterward.
 - The host client logs every control and data socket close with its code and lifetime at info level (`[Relay] ... socket closed`, `~/Library/Logs/OpenChamber/main.log` on desktop): a run of short lifetimes is a reconnect loop.
 
 ## Verification
 
 - Exercise the real auth and origin gates. An end-to-end test whose stub server accepts any WS upgrade will pass while the real server rejects it. When writing a relay integration test, mirror the real gates (`ensureSessionToken` via `oc_url_token`, `isRequestOriginAllowed`) or run against the real server pieces.
-- Run `node --check` on changed JS host files; `check:changed` does not cover them.
-- Run relay tests per file (`bun test <file>`); the suite has order sensitivity.
+- Run affected relay tests by file (`bun test <file>`) to isolate order-sensitive failures.
 
-Completion requires every applicable branch above: WS path allowlists/auth/origin and real relay exercise; mirrored TS/JS wire changes with cross-compat coverage; preserved direct and relay runtime branches; or reconnect pacing under offline, hidden, permanent-failure, recovery, and abort conditions.
+For reconnect changes exercise offline, hidden, permanent failure, recovery and abort. For transport changes check affected direct and relayed paths, since either can work while the other fails.

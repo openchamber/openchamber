@@ -29,7 +29,7 @@ export function delta(attempt: Attempt, total?: { tokens?: number | undefined; c
     missing: tokens === undefined || cost === undefined || tokens < 0 || cost < 0 };
 }
 
-export function closeAttempt(pool: Pool, item: Item, result?: Report, failure?: string, usage?: Usage | null, idleId?: string) {
+export function closeAttempt(pool: Pool, item: Item, result?: Report, failure?: string, usage?: Usage | null, idleId?: string, context?: string) {
   const attempt = item.attempt;
   if (!attempt) throw new Error('The task has no current worker');
   const { placed, profile, sessionId, worker } = attempt;
@@ -54,9 +54,9 @@ export function closeAttempt(pool: Pool, item: Item, result?: Report, failure?: 
   item.finishedAt = Date.now();
   (item.history ??= []).push({
     attempt: item.attempts, worker, sessionId, machine: placed?.name, machineId: placed?.nodeId,
-    model: profile.model, startedAt: attempt.claimedAt, finishedAt: item.finishedAt, spent,
+    model: profile.model, startedAt: attempt.claimedAt, finishedAt: item.finishedAt, spent, context,
     reason: failure?.slice(0, 8000) || item.reason || item.answer, phase: item.phases?.[item.phaseIndex ?? 0]?.name,
-    report: result, updates: attempt.updates, outcome: item.outcome,
+    report: result, updates: attempt.updates, outcome: item.outcome, requestedHelp: attempt.requestedHelp,
   });
   delete item.attempt;
 }

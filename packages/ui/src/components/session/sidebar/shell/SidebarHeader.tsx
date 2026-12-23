@@ -203,7 +203,7 @@ export function SidebarHeader(props: Props): React.ReactNode {
         setShowSubagentSessions(!showSubagentSessions);
         void updateDesktopSettings({ sidebarShowSubagentSessions: !showSubagentSessions });
       })}
-      {hasMachines ? toggleItem({ labelKey: 'sessions.sidebar.header.displayMode.showOtherMachines', icon: 'server' }, showOtherMachines, toggleSidebarMachines) : null}
+      {hasMachines ? toggleItem({ labelKey: 'sessions.sidebar.header.displayMode.showOtherMachines', icon: 'machine' }, showOtherMachines, toggleSidebarMachines) : null}
       {toggleItem({ labelKey: 'sessions.sidebar.header.displayMode.groupWorktreeSessions', icon: 'worktree' }, groupWorktreeSessions, () => {
         setGroupWorktreeSessions(!groupWorktreeSessions);
         void updateDesktopSettings({ sidebarGroupWorktreeSessions: !groupWorktreeSessions });

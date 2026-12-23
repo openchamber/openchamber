@@ -3,6 +3,7 @@ import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import type { DesktopHost, HostProbeResult } from '@/lib/desktopHosts';
+import { serveTestHttp } from '@/lib/test-http-server';
 
 const dom = new Window({ url: 'http://localhost/' });
 Object.assign(globalThis, {
@@ -40,10 +41,21 @@ let relayCalls = 0;
 
 const desktop = await import('@/lib/desktop');
 mock.module('@/lib/desktop', () => ({ ...desktop, isDesktopShell: () => true, isElectronShell: () => true }));
+let recordOpen!: (url: string) => void;
+const opened = new Promise<string>((resolve) => { recordOpen = resolve; });
 const hosts = await import('@/lib/desktopHosts');
+const choice = { id: 'node-42', name: 'Hub only', serverId: 'srv-42', addresses: [] };
+let attached: DesktopHost | undefined;
+let requestAccess: () => Promise<DesktopHost | undefined> = async () => undefined;
 mock.module('@/lib/desktopHosts', () => ({
   ...hosts,
-  desktopHostsGet: async () => ({ hosts: [host, plainHost], defaultHostId: 'local', localOrigin: 'http://localhost' }),
+  desktopOpenNewWindowAtUrl: async (url: string) => { recordOpen(url); },
+  desktopHostsGet: async () => ({ hosts: attached ? [host, plainHost, attached] : [host, plainHost], unpairedWindows: attached ? [] : [choice], defaultHostId: 'local', localOrigin: 'http://localhost' }),
+  tryOpenDesktopHost: () => requestAccess(),
+  attachDesktopWindow: async (target: typeof choice, entry: DesktopHost) => {
+    attached = { ...entry, nodeId: target.id, serverId: target.serverId, label: target.name };
+    return attached;
+  },
   desktopLocalClientTokenGet: async () => 'local-token',
   desktopHostProbe: async (url: string, options: unknown): Promise<HostProbeResult> => {
     if (url === plainHost.apiUrl) return { status: plainStatus, latencyMs: 1 };
@@ -83,6 +95,13 @@ test('selecting a learned relay host during its background probe checks identity
       mounted.render(<I18nProvider><DesktopHostSwitcherDialog open embedded onOpenChange={() => undefined} /></I18nProvider>);
     });
     expect(isDesktopHostStatusPending(host.id)).toBe(true);
+    const active = container.querySelector('button[aria-current="true"]');
+    expect(active?.getAttribute('aria-label')).toBe('Switch to Local');
+    expect([...active?.querySelectorAll('use') ?? []].map((icon) => icon.getAttribute('href'))).toEqual(['#oc-machine', '#oc-check']);
+    expect(active?.textContent).toContain('1 ms');
+    expect(active?.textContent).not.toContain('Connected');
+    expect(active?.getAttribute('aria-description')).toContain('Connected');
+    expect(container.querySelector('button[aria-label="Switch to Plain server"]')?.textContent).toContain('Unreachable');
     const row = [...container.querySelectorAll<HTMLElement>('[role="button"], button')]
       .find((element) => element.textContent?.includes(host.label));
     expect(row).toBeDefined();
@@ -122,6 +141,108 @@ test('a failed switch check keeps its dialog open, and Retry switches once the h
     expect(button('Retry')).toBeUndefined();
   } finally {
     await act(async () => mounted.unmount());
+  }
+});
+
+test('a hub-only machine can cancel sign-in, ignore a late answer and switch with a new desktop credential', async () => {
+  const container = document.body.appendChild(document.createElement('div'));
+  const mounted = createRoot(container);
+  const row = () => container.querySelector<HTMLButtonElement>('button[aria-label="Switch to Hub only"]')!;
+  const cancel = () => [...container.querySelectorAll('button')].find((entry) => entry.textContent === 'Cancel')!;
+  const before = switches.length;
+  const entry = { id: 'window-42', label: 'Server', url: 'http://192.0.2.42:3000', clientToken: 'desktop-token' };
+  try {
+    await act(async () => mounted.render(<I18nProvider><DesktopHostSwitcherDialog open embedded onOpenChange={() => undefined} /></I18nProvider>));
+    expect(row().textContent).toContain('Auth required');
+    await act(async () => row().click());
+    expect(container.textContent).toContain('On Hub only');
+    await act(async () => cancel().click());
+    let finish!: (value: DesktopHost) => void;
+    requestAccess = () => new Promise((resolve) => { finish = resolve; });
+    await act(async () => row().click());
+    await act(async () => cancel().click());
+    await act(async () => finish(entry));
+    expect(attached).toBeUndefined();
+    expect(switches).toHaveLength(before);
+    requestAccess = async () => entry;
+    await act(async () => row().click());
+    expect(attached).toMatchObject({ nodeId: choice.id, serverId: choice.serverId, label: choice.name });
+    expect(switches.at(-1)).toMatchObject({ apiBaseUrl: entry.url, clientToken: entry.clientToken });
+    expect(container.querySelectorAll('button[aria-label="Switch to Hub only"]')).toHaveLength(1);
+    expect(row().textContent).not.toContain('Auth required');
+  } finally {
+    await act(async () => mounted.unmount());
+    attached = undefined;
+    requestAccess = async () => undefined;
+  }
+});
+
+test('two windows signing in to the same machine reuse the first desktop credential', async () => {
+  const original = Object.getOwnPropertyDescriptor(navigator, 'locks');
+  const queues = new Map<string, Promise<void>>();
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: {
+    request(name: string, run: () => Promise<void>) {
+      const next = (queues.get(name) ?? Promise.resolve()).then(run);
+      queues.set(name, next);
+      return next;
+    },
+  } });
+  let issued = 0;
+  requestAccess = async () => ({ id: 'saved', label: choice.name, url: 'http://192.0.2.42:3000', clientToken: `token-${++issued}` });
+  const container = document.body.appendChild(document.createElement('div'));
+  const mounted = createRoot(container);
+  const before = switches.length;
+  try {
+    await act(async () => mounted.render(<I18nProvider>{[1, 2].map((id) =>
+      <DesktopHostSwitcherDialog key={id} open embedded onOpenChange={() => undefined} />)}</I18nProvider>));
+    await act(async () => {
+      for (const row of container.querySelectorAll<HTMLButtonElement>('button[aria-label="Switch to Hub only"]')) row.click();
+    });
+    expect(issued).toBe(1);
+    expect(switches.slice(before)).toMatchObject([{ clientToken: 'token-1' }, { clientToken: 'token-1' }]);
+  } finally {
+    await act(async () => mounted.unmount());
+    if (original) Object.defineProperty(navigator, 'locks', original);
+    else Reflect.deleteProperty(navigator, 'locks');
+    attached = undefined;
+    requestAccess = async () => undefined;
+  }
+});
+
+test('a first-use link opens the requested new window without switching the current one', async () => {
+  const server = await serveTestHttp((request, response) => {
+    response.setHeader('Content-Type', 'application/json');
+    response.end(JSON.stringify(request.url === '/health' ? { serverId: choice.serverId } : { clientToken: 'new-window-token' }));
+  });
+  const container = document.body.appendChild(document.createElement('div'));
+  const mounted = createRoot(container);
+  const before = switches.length;
+  try {
+    await act(async () => mounted.render(<I18nProvider><DesktopHostSwitcherDialog open embedded onOpenChange={() => undefined} /></I18nProvider>));
+    const row = container.querySelector('button[aria-label="Switch to Hub only"]')!;
+    await act(async () => row.parentElement!.querySelector<HTMLButtonElement>('[aria-label="Open in new window"]')!.click());
+    const submit = async (link: string, completion?: Promise<string>) => {
+      const form = container.querySelector('form')!;
+      form.querySelector('input')!.value = link;
+      await act(async () => {
+        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        await completion;
+      });
+    };
+    await submit('invalid');
+    expect(container.querySelector('[role="alert"]')).toBeTruthy();
+    expect(attached).toBeUndefined();
+    await submit(`openchamber://connect?v=2&p=${Buffer.from(JSON.stringify({
+      v: 2, pairingId: 'pair_1', secret: 'secret_1', candidates: [{ type: 'lan', url: server.url.toString() }],
+    })).toString('base64url')}`, opened);
+    expect(container.querySelector('[role="alert"]')?.textContent).toBeUndefined();
+    expect(attached).toMatchObject({ nodeId: choice.id, clientToken: 'new-window-token' });
+    expect(await opened).toContain(server.url.host);
+    expect(switches).toHaveLength(before);
+  } finally {
+    server.close();
+    await act(async () => mounted.unmount());
+    attached = undefined;
   }
 });
 

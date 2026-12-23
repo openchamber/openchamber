@@ -30,6 +30,7 @@ const deliveredTurnOf = (entry: OutboxEntry, nodeId: string): DeliveredTurn | nu
   const outcome: DeliveredTurn['outcome'] = { state: entry.metadata.state, text: entry.text, errorMessage };
   if (answer) outcome.answer = answer;
   if (idleId) outcome.idleId = idleId;
+  if (fields.data.context) outcome.context = fields.data.context;
   return { nodeId, requestId, runId: entry.recipient.runId, agentKey: entry.recipient.agentKey, turn, outcome, usage };
 };
 

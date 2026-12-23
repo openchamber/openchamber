@@ -19,7 +19,7 @@ export function callContext(action: string, payload: AgentToolPayload, sessionId
   const messageId = asNonEmptyString(payload.messageID);
   if (sessionId) result.contextSessionId = sessionId;
   if (callId) result.contextCallId = callId;
-  if ((action === 'lead.publish' || (action === 'report.send' && payload.poolFence)) && sessionId && messageId) result.contextMessageId = messageId;
+  if ((action === 'lead.publish' || action === 'lead.digest' || (action === 'report.send' && payload.poolFence)) && sessionId && messageId) result.contextMessageId = messageId;
   if (action === 'secret.run' && payload.tool === 'openchamber_secret') result.secretRunAuthorized = true;
   return result;
 }

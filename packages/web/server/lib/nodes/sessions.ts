@@ -282,10 +282,12 @@ export function createNodeSessions({ host, hubName, readHubProjects, hubHolds, c
       const live = host.liveOf(node.id);
       const list = lists.get(upstreamKeyOfNode(node.id));
       const kept = new Set(live.status?.satellite?.map((project) => project.directory));
+      const icon = live.status?.icon ?? node.last?.icon;
       return {
         id: node.id,
         name: node.name,
         serverId: node.serverId,
+        ...(icon && { icon }),
         state: list?.state ?? 'unknown',
         conflicts: list?.conflicts ?? 0,
         reach: live.reach,

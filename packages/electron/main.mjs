@@ -19,7 +19,7 @@ import { installDownloadedDesktopUpdate } from './update-install.mjs';
 import { makeAppImageInstallAtomic } from './appimage-install.mjs';
 import { z } from 'zod';
 import { ElectronSshManager } from './ssh-manager.mjs';
-import { createDesktopMachines } from './desktop-machines.mjs';
+import { createDesktopMachines, desktopHostChoices } from './desktop-machines.mjs';
 import { collectLocalFileDiagnostics, collectSshBufferDiagnostics } from '@openchamber/web/server/lib/diagnostics/local-files.js';
 import { mutateDesktopSettings } from './settings-writer.mjs';
 import { captureQuakeRestoreState, clearQuakeState, persistMainWindowState, quakeCloseSnapshot } from './window-state.mjs';
@@ -681,10 +681,10 @@ const isLocalRuntimeUrl = (targetUrl) => {
   }
 };
 
-const readDesktopHostsConfig = () => {
+const readDesktopHostsConfig = (includeChoices = false) => {
   const root = readSettingsRoot();
   return {
-    hosts: desktopMachines.readHosts(),
+    ...(includeChoices ? desktopMachines.readWindowChoices() : { hosts: desktopMachines.readHosts() }),
     defaultHostId: typeof root.desktopDefaultHostId === 'string' && root.desktopDefaultHostId.trim() ? root.desktopDefaultHostId.trim() : null,
     initialHostChoiceCompleted: root.desktopInitialHostChoiceCompleted === true,
   };
@@ -4009,15 +4009,14 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
     }
 
     case 'desktop_hosts_get': {
-      const config = remoteHosts.effectiveHostsConfig(readDesktopHostsConfig());
-      return {
-        ...config,
-        hosts: config.hosts.map((host) => sshManager.isForwardedApiUrl(host.apiUrl || host.url, host.id)
-          ? { ...host, sshForwarded: true }
-          : host),
-        localOrigin: state.localOrigin || state.sidecarUrl || null, remoteMachinesBlocked: remoteHosts.isBlocked(),
-      };
+      const blocked = remoteHosts.isBlocked();
+      const config = remoteHosts.effectiveHostsConfig(readDesktopHostsConfig(!blocked && isLocalSender(senderWebContents)));
+      return desktopHostChoices(config, sshManager, state.localOrigin || state.sidecarUrl || null, blocked);
     }
+
+    case 'desktop_attach_machine_window':
+      await desktopMachines.attachWindow(args.host);
+      return null;
 
     case 'desktop_hosts_set': {
       const { input: nextConfigInput, config: updatedConfig } = await clientTokenSharing.writeHostsConfig(args, browserWindow);

@@ -1,329 +1,74 @@
 ---
 name: openchamber-ui-guidance
-description: "Use when designing, building or reviewing how OpenChamber UI looks or behaves on screen: composing a panel, dialog, card, list row or control; choosing surfaces, depth and borders; spacing, sizing and text density; or what moves when the user interacts."
+description: "Design, build or review screen layout and interaction: panels, dialogs, rows, controls, visual hierarchy, density, state colours, popups, layout shifts and phone UI."
 ---
 
-# OpenChamber UI Guidance
+# Screen design
 
-OpenChamber's visual language and the interaction patterns the maintainer
-expects without having to say them. Mechanics live elsewhere: tokens,
-primitives, icons and animation styling in `theme-system`; Settings page
-composition in `settings-ui-patterns`; every visible string in
-`locale-ui-patterns`. This skill decides *what* a screen should look and feel
-like; those decide *how* to write it.
+For new patterns or departures, follow the product decision rules in root `AGENTS.md`. Preserve the hand-tuned sheen, shadows and top lines when changing layout. A global adjustment changes unrelated screens.
 
-How something looks and behaves is the maintainer's decision. Build to these
-patterns, and when a change needs a pattern this skill does not cover or would
-bend one, raise it as a product question before building (root `AGENTS.md`).
-Tuned values (sheen, shadow, top line strength) were set by eye by the
-maintainer; keep them as they are unless asked.
+For proposals showing grouping, order or active state, use the actual store and component rules. A screenshot alone can suggest a grouping the app doesn't have. Vary the app's closest precedent using real CSS values so issues like a checkmark shifting the label show up in the proposal.
 
-## Proposing a design
+When presenting component choices to the maintainer, keep each question and each HTML page to one component so the answer identifies the choice. Use complete image paths as single strings because concatenated paths can fail to load. A live screenshot works if the whole component fits.
 
-- **Read the code first.** Before proposing how something should look or
-  behave, read the stores and components behind it: how the list is sorted,
-  what counts as active, what already groups it. A proposal guessed from a
-  screenshot rests on behavior the app does not have.
-- **Build variants from existing precedent.** Find the app's own pattern for
-  the job (the question tool's form fields, Settings chips, the Git and MCP
-  banners, the dotted leaders in the Keyboard Shortcuts dialog) and vary
-  that. An invented look hides the real flaws: a check inside a pill shifts
-  its layout, a segmented control reads as tabs.
-- **Draw variants with the real values.** Show them as an HTML page that uses
-  the exact values from our CSS (tile tone, radii, paddings, table borders).
-  A live screenshot works for one component that fits the viewport; crops of
-  the chat tend to miss the component. Image paths in such a page are whole
-  strings, never concatenated, or the images do not load.
-- **One component per question.** Ask about one component per page, never a
-  combined picker of several.
+See [surfaces](references/surfaces.md) for control styling and [phone UI](references/phone.md) for phone screens and drawers. Use `theme-system` for primitives, tokens, icons and animation, `rtl-layout` for direction, `settings-ui-patterns` for Settings and `locale-ui-patterns` for strings.
 
-## Depth: controls stand up, layout lies flat
+## Depth
 
-The app has one rule for depth, and every surface follows from it:
-
-- **Every lift is one of three elevation levels.** A pressable control takes
-  the button level, a surface in the layout (the composer, a panel beside the
-  chat) the raised level, anything opening over the layout the floating level.
-  Each level is the app's glass edge at half a pixel (a hairline ring and a
-  lit top line; dark themes add a dark ring outside the light one) over soft
-  shadows. The edge is the app's own look: it is lighter than a 1px border
-  and stays distinct from other apps' single ring, so keep its parts when
-  tuning it.
-- **Controls are raised.** Anything you press or type into (buttons, dropdown
-  triggers, the chosen option of a segmented choice, text fields, the
-  composer) carries a hairline edge, a lit top line and a short shadow. In
-  dark themes fields, buttons and pickers share one light; in light themes a
-  field is pressed in, because it is a place to type, not something to press.
-- **Layout is flat and set off by tone.** Cards, list tiles, groups and
-  panels have no border; each is a tone step from what it sits on. A block
-  inside a tile is the next step. Never box a box: a card inside a card, a
-  bordered row inside a bordered list.
-- **A line means something.** Draw one only where it carries meaning: a
-  section divider, a dashed empty slot ("Add …"), the drop target while
-  dragging, the frame of a large code canvas (Files panes, a diff) that would
-  otherwise merge with the page.
-- **Floating is glass plus light.** Menus, popovers, autocompletes, the
-  selection and quote menus, floating comment fields: blur behind, lit top
-  line, hairline, layered shadow, the same look as a dropdown. Surfaces always on screen
-  over the moving transcript (the composer, status pills) are opaque with the
-  same light, never blurred.
-- **Status speaks through fill.** A banner or error box is a tinted fill with
-  no border; the fill already says warning, error or info.
-- **Focus draws no ring.** A focused control takes the hover fill; a focused
-  field brightens its own edge.
-
-Which class gives each of these, and the traps that silently undo them, is in
-[references/surfaces.md](references/surfaces.md); read it before styling any surface or control.
+- **Controls stand up.** A lit top edge, a hairline and a short shadow tell you where to press or type. In dark themes buttons, pickers and fields share the same light. In light themes a field sits slightly inward to suggest a place to type. Focus brightens its edge. Other controls use the hover fill for focus.
+- **Layout lies flat.** Separate cards, list tiles and groups from the page by a change in tone. A border around every row gives the layout the same emphasis as its controls.
+- **Separate nested content by tone.** If a tile needs an inset block, take the next tone step. Keep a panel on its own page colour so the tiles inside still stand out.
+- **A line means something.** Start with space between sections. A line can mark a necessary division, a dashed empty slot or a drop target. Frame a large code canvas when it would otherwise merge with the page.
+- **Use the lift that matches the element.** A button has the shortest shadow. The composer and panels beside chat sit at the raised level. A menu opening over them takes the floating level. The fine edge and top light stay distinct at all three levels.
+- **Floating is glass.** Temporary menus, popovers and comment fields blur the page behind them. Keep the same light on the composer and status pills over a moving transcript, but make them opaque. A blur there would redraw on every streamed frame.
+- **Status speaks through fill.** A tinted banner already marks a warning or an error. If it's hard to see, strengthen the tint and leave the border off.
 
 ## Quiet at rest
 
-A screen at rest shows what the user reads and what needs them; the rest waits
-for a hover, a menu or a shortcut. Every zone (sidebar header, composer
-footer, a message footer, a file toolbar, the context rail) has a rest
-budget: a few controls that are used all the time. Each zone gets its own
-design within it; the budget only tells you when a zone has grown loud.
+- **Each zone has a budget.** Look at a toolbar or footer before hovering. Leave the few controls people use all the time, and enough room to read what they act on. A file needs view mode, find and comment. A prompt needs revert and copy.
+- **Rare actions stay discoverable.** Put them in a final More menu with the `more` icon. A command palette entry alone requires people to know what to search for.
+- **Colour carries state.** Blue means working, green finished and unread, yellow waiting for input, red an error. Keep the signal visible at rest so people can scan for what needs them. To quiet it, reduce the coloured area to a glyph.
+- **One spot shows one state.** A question or permission replaces the running mark and timer because the next move belongs to the user.
+- **Keep identity distinct from status.** Pins, effort, mode chips and agent names stay neutral. Agent icons keep their identity colour in pickers and menus where people choose between them. Mute the composer icon at rest with `restingAgentColor`.
+- **Keep the two deliberate tints.** The warm bubble and faint ring mark the user's own words. A neutral bubble makes the conversation look washed out and the turns harder to tell apart. Inline code needs its own hue so it stands out in prose without looking like success or another state.
+- **Brighten only the hovered icon.** Plain end icons in the header and icons on the context rail use `oc-quiet-icon`. They stay visible a step below muted and turn foreground individually. Active, badge, run and reading colours keep their meaning.
+- **Show what people scan.** A message footer gives model, agent and duration. Put effort and date in the relevant tooltips. Reveal actions after the facts on hover. A tooltip adds what the visible text does not say or reveals truncated text. Skip one that would repeat the label. Open dense-row tooltips above the row so they leave neighbouring actions clear.
+- **Show the effective shortcut.** Include rebindings with `formatShortcutForDisplay(getEffectiveShortcutCombo(id, overrides))`. Put the shortcut muted after the tooltip label via `TooltipLabelWithShortcut` and at the menu item's end via `ToolbarAction.shortcut`.
+- **Let a value copy itself.** A toolbar path doubles as its copy button. Brighten it and reveal a copy mark immediately after it on hover. Confirm the click with a check.
 
-- **Colour carries state, and only state.** Blue (info): working. Green
-  (success): finished, waiting to be read. Yellow (warning): waiting on the
-  user (a question, a permission). Red: an error. Everything that is not a
-  state (a pin, a picked effort, an agent's label text, a mode chip) is muted
-  or plain text; an agent keeps its colour on its icon only, and the
-  composer shows that icon muted at rest (`restingAgentColor`: its hue mixed
-  toward the muted text), while pickers and menus listing agents keep the
-  full colour. One state per
-  spot: while a session waits on the user, its running mark and timer step
-  aside for the yellow mark. A state's colour stays visible at rest; making
-  it lighter means fewer coloured pixels (a glyph instead of a tinted pad or
-  coloured text), never colour that waits for a hover.
-- **Two tints are the app's voice, and stay.** The user's message bubble
-  carries the theme's warm tint and a faint ring: it marks the user's own
-  words, and a neutral bubble made the app read as washed out (users pushed
-  back on it). Inline code in prose has its own hue, kept apart from the
-  state colours (never the success green). Neither is a state, and a pass
-  that removes colour "because colour is for state" leaves both alone.
-- **Always-on icon rows rest a step below muted.** Plain icon buttons on the
-  context rail and in the header's end cluster take `oc-quiet-icon`; the
-  hovered one turns full foreground, and the zone does not light up as a
-  whole. Active, badge, run and reading colours stay their own. A new icon in
-  those zones takes `oc-quiet-icon`; it never fades to nothing.
-- **Rarely used actions go in a menu, last in the row.** A row of icons that
-  say nothing without a hover becomes the few everyday controls plus one
-  "More" (`more` icon) at the end: the sidebar's pages, a file's actions
-  beyond view mode, find and comment, a prompt's actions beyond revert and
-  copy. A palette entry alone hides an action; the menu is the visible home.
-- **Metadata at rest is what the user scans.** A message footer reads model,
-  agent and duration; details that only answer a question (thinking effort,
-  date) live in that fact's tooltip, and actions follow the facts on hover.
-  A tooltip adds what the visible text does not say, never a copy of it.
-- **Captions are bare words with room above.** A section caption (Chats,
-  Pinned, In work, Projects) is a muted word at the row's size, no icon, with
-  the widest gap above it, so it reads as the caption of what follows. Items
-  under it carry the icons and the weight. Sections are set apart by space,
-  not lines.
-- **One icon size per row.** Glyphs that sit side by side share a size: 16px
-  in the desktop composer footer, 17px on the context rail, 13px in message
-  footers, 12px for sidebar row marks. A provider logo may take a pixel more,
-  because logos fill less of their box.
-- **A shortcut shows where its action lives.** An action with a keyboard
-  shortcut shows it, formatted as the Keyboard Shortcuts dialog writes it
-  (`formatShortcutForDisplay(getEffectiveShortcutCombo(id, overrides))`, so
-  user rebindings show): muted after the label in a tooltip
-  (`TooltipLabelWithShortcut`), at the end of a menu item
-  (`ToolbarAction.shortcut` in toolbars).
-- **A copyable value copies itself.** A file path or similar value in a
-  toolbar is the copy button: it brightens on hover, a copy mark appears
-  right after it, and a check answers the click.
+## Content gets the height
 
-## Stability: interaction moves only what it touches
-
-Using a control must not shift anything the user did not touch.
-
-- **Reveal in place.** An option that reveals more (a radio whose choice shows
-  a field, a mode that adds a row) shows it where the layout already has room
-  or in space the container reserves for it, so the dialog, row or page keeps
-  its height. Choosing between options swaps content of the same height, or
-  reserves the tallest variant; a disabled stand-in shown for the other options
-  has the real control's exact shape, its reserved lines included.
-- **Status lines have a reserved slot.** A control whose state can produce a
-  message (loading, empty, error, done) keeps one line for it under the
-  control, present even when empty, and shows the most important message
-  there, truncated with the full text in a tooltip. A status that must stay
-  visible stays visible in that slot; visibility is never a reason to grow the
-  container.
-- **Grow away from the user's focus.** A row a composer mode adds goes above
-  the input, so the field the user types into stays put; a row added below
-  pushes the field up while they type. This holds for every composer or input
-  redesign.
-- **States keep their size.** Selected, hover, active and loading states change
-  colour and fill, never width, weight-driven reflow, padding or borders that
-  appear from nothing. A button showing a spinner keeps its width; a skeleton
-  matches what it stands in for; hover actions fade in over reserved space.
-- **Collapse and expand** move only what is below them; the clicked header
-  stays under the pointer.
-- **A changing width eases.** A picker whose value changes width (model,
-  thinking, agent, the draft's project and branch, the project name in the
-  draft heading) eases into it with `useWidthMorph`; a mark that arrives after
-  a choice goes after the label, so the label never shifts (the branch
-  picker's uncommitted-changes mark). `theme-system` owns the motion.
-- **An open popup eases into a new height.** A menu or picker list that
-  narrows as the user types, an autocomplete, items that arrive late: the
-  box grows or shrinks on the same spring instead of jumping, and the edge
-  facing its trigger stays put. Shared menus (`DropdownMenuContent`) do it
-  already; a hand-built popup calls `useHeightMorph` on its box.
-- **Scrollers reserve their thumb.** Every overlay scroller keeps its 6px
-  gutter whether or not it overflows, so content never shifts when a list
-  crosses the threshold; a wrapper that only frames other scrollers opts out
-  (`overlay-scrollbar-wrapper--no-gutter`).
-- **Popups open where they fit.** Every dropdown, select, menu or picker
-  opens toward the side with room for its options, never into a sliver at the
-  window's edge (Mini Chat, a composer at the bottom or top). Base UI flips to
-  the roomier side by default; keep that. A popup that must hold its side
-  while open (a search field that stays put while results filter) turns flips
-  off and takes its side from `usePopupSideOnOpen` (`components/ui/popup-side.ts`),
-  with its search field on the trigger's edge. The composer's model and agent
-  menus are a known exception: their search stays at the top when they open
-  upward.
-
-## Vertical space: content gets the height
-
-Every row of chrome above the content is height the content loses. A surface
-stacks as few rows as it can; the context panel refactor (#4687) is the
-reference.
-
-- **One header row per surface.** A surface's title, tabs, primary actions and
-  its toggle for search share the header row it already has, rather than a
-  header with a tabs row, a toolbar row and a search row under it. In the
-  context panel a surface fills the panel header's toolbar slot
-  (`ContextPanelHeaderToolbar`): Git puts its branch and sync controls there,
-  the session context puts the session title there.
-- **Name it once.** When a header or tab already names the surface or the
-  session, the body shows no large title repeating it, and a generic label
-  ("Context") steps aside when the surface brings its own toolbar.
-- **Overflow before wrap.** A toolbar never wraps onto a second row. As width
-  shrinks, the path or title truncates first, then trailing secondary actions
-  move into a "More actions" menu; the primary ones stay visible (the docked
-  Files toolbar).
-- **Merge duplicate action rows.** Two neighbouring areas that each had a row
-  of actions (the file tree and the editor) share one strip; the areas
-  themselves keep their own bounds.
-- **A second row carries state, never controls.** A row under the header earns
-  its place only with status that belongs to the surface, such as Git's
-  identity, pull request and upstream state.
-- **Search where it is used.** A search that filters what the header switches
-  between is a toggle in the header that opens in place (`theme-system`
-  describes the toggle). A search that is the main way into a list, like the
-  file tree's, stays a field at the top of that list.
+- **Share one header row.** Every additional strip costs a line of content. Fit the title, tabs, primary actions and search toggle into the existing header. Use `ContextPanelHeaderToolbar` in context panels. Settings has its own tab layout.
+- **Name the view once.** A tab or header that names the session makes another title in the body redundant. Drop a generic heading when the toolbar identifies the view.
+- **Share neighbouring actions.** The file tree and editor can share one strip while each pane keeps its own bounds. Reserve a second row for status such as Git upstream details.
+- **Move overflow into More.** Truncate the title or path first, then move trailing secondary actions into the menu. Keep primary actions visible and the toolbar on one line as the pane narrows.
+- **Put search where it's used.** A filter for the current view opens in place from a header toggle. When search is the main way into a list, keep the field visible above that list.
 
 ## Size to content
 
-A control is as wide as what it says, up to a cap where long values truncate:
-dropdown triggers (chevron right after the value), segmented choices, chips,
-buttons. Fill a column only for text fields in forms, where a full-width input
-is the expected shape, and for canvases (editors, diffs, transcripts). A
-segmented choice of two options stretched across a pane reads as two empty
-bars.
+- **Fit the label.** Buttons, segmented choices, chips and triggers hug their contents up to a truncation cap. Keep the chevron beside the value. Two short choices stretched across a pane look like empty bars.
+- **Give working space to content.** Form text fields can fill their allotted column. Editors, diffs and transcripts use the available canvas. Match control heights within a row using the variants and form exceptions in `theme-system`.
 
-Controls in one row share one height.
+## Rows and text
 
-## Composition
+- **Group by space.** Give the largest gap to the space above a muted, row-sized caption. That makes it read with the items that follow. Put weight and icons on those items.
+- **Keep icons inline.** A decorative icon starts the title at text size. Secondary lines start at the row edge to reclaim the width under it. Reserve a column for an identity mark people scan down the list, like an avatar. Keep it within the height of the text block.
+- **Match adjacent glyphs.** Use 16px in desktop composer footers, 17px on the context rail, 13px in message footers and 12px for sidebar marks. Provider logos may need 1px extra because they fill less of their box.
+- **Prefer one line.** Start with the title alone. Join necessary metadata with ` · ` where it fits. Truncate with full text in a tooltip on desktop. Keep explanations behind info hints, warnings and status visible. Keep rows compact within the typography scale.
+- **Keep secondary text readable.** Use full `text-muted-foreground`. Extra opacity can break 4.5:1 contrast. Avoid muted on muted and all-grey lists. Between body and muted use `oc-title-rest` for titles and `oc-group-label` for group labels. Only incidental separators, disabled controls, out-of-month days and large empty illustrations may fade.
+- **Use colour for hover.** Text-like actions and list rows brighten from 80% foreground on hover. Sidebar sessions keep a faint hover fill.
+- **Emphasize actionable arguments.** In transcript activity people scan for the path, command or query. Give it foreground `--tools-title`. Keep names and icons regular and muted across tools, Thinking, groups, notices and subagents with `--tools-description` and `--tools-icon`. Mute prose, Thinking previews, counts and durations. Keep diff counts green/red and let status colours win.
 
-- **Icons sit in the line they label.** A decorative or kind icon goes inline at
-  the start of the title, the size of its text; secondary lines start under the
-  icon, at the row's edge. A separate leading column, with the title and
-  subtitle stacked beside it, leaves the icon floating in a tall empty slot and
-  wastes the width under it. The one exception is an identity mark the eye scans
-  down a list, such as a brand logo or an avatar, kept no taller than the text
-  block beside it.
-- **One row, one line where it fits.** Question every piece of metadata before
-  showing it: most rows read fine with the title alone. What earns its place
-  joins on one line with ` · `, never a stacked subtitle and meta line.
-  Truncate a long value with the full text in a tooltip rather than wrapping a
-  list row.
-- **Group by space before lines.** Related things sit close, unrelated things
-  apart; a divider is the last resort.
+## Interaction moves only what it touches
 
-## Text and density
+Keep unrelated content still. Check the text itself during transitions. A stationary container can hide a bounce inside.
 
-- **Few words.** A label names the thing; a description adds only what the
-  label does not say. Explanations go behind an info hint, warnings and status
-  stay visible (`settings-ui-patterns` owns the Settings policy). Wording rules
-  are in `locale-ui-patterns` and `communication-style`.
-- **Readable secondary text.** Secondary text is `text-muted-foreground` at
-  full strength, never a fraction of it (`/50`, `/70`): every theme keeps the
-  muted colour at 4.5:1, and an opacity on top drops it below. A quieter step
-  between body and muted text mixes the two instead: `oc-title-rest` for a
-  list title at rest, `oc-group-label` for a container's label. Only text
-  nobody needs to read may fade: separators (`·`, `/`), disabled controls,
-  calendar days outside the month, large empty-state illustrations. Never
-  muted text on a muted fill, or a list whose every line is grey.
-- **Activity rows: muted name, bright argument.** In the transcript's
-  activity list every row's name is muted at regular weight, icon included
-  (`--tools-description`, `--tools-icon`): tools, Thinking, groups, subagents,
-  MCP tools, notices. The detail is foreground (`--tools-title`) when it is
-  something the user scans for and acts on (a command, a path, a search
-  query, a URL, a skill or tool argument) and muted when it is prose (a
-  thinking preview, a description sentence, a summary), so a Thinking row is
-  muted throughout. Durations and counts stay muted, diff counts keep their
-  green and red, and a state colour (working mark, error red) still wins.
-- **Dense, not cramped.** Rows are compact; tap targets meet the mobile touch
-  floor; text never drops below the typography scale for density's sake.
+- **Reveal in place.** When a choice reveals a field, reserve the tallest option including its status lines so the dialog keeps its height. A disabled stand-in needs the real field's exact shape.
+- **Reserve a status line.** Where feedback would shift nearby controls, reserve one line under the control even while empty. Show the highest-priority message there. Keep persistent status visible and provide the full text in a tooltip on truncation.
+- **Grow away from focus.** Add composer rows above the input so it stays put while someone types. A disclosure moves content below the clicked header, keeping the header under the pointer.
+- **Keep states the same size.** Preserve padding, border footprint and text metrics through selection, hover and loading. A spinner keeps the button's width. Match skeletons to content and fade actions over reserved space.
+- **Ease changes to content size.** Follow `theme-system` for value-driven picker widths and open popup height changes. Keep the edge facing the trigger fixed. Append late marks after the label so they don't shift it.
+- **Reserve the scrollbar gutter.** Keep 6px even without overflow so the first extra row doesn't shift the entire list. Only wrappers framing other scrollers use `overlay-scrollbar-wrapper--no-gutter`.
+- **Open toward space.** Check popups in the smallest supported window. Let Base UI flip toward the roomier side. If filtering would move the search field, choose the side once with `usePopupSideOnOpen` in `components/ui/popup-side.ts` and disable further flips. Anchor search on the trigger edge. Composer model and agent search stays at the top even when opening upward.
 
-## States
-
-- Text-like buttons and list rows show hover by colour (text at 80% turning
-  full); sidebar session rows are the exception and keep their faint fill.
-- Tooltips on dense rows open above their element so they never cover the
-  neighbouring actions.
-
-## The phone
-
-The same control stays under the same spot of the thumb from screen to screen.
-Differences of a few pixels between screens read as drift, so reuse these
-instead of restating them.
-
-- **Top bar.** Every screen and drawer takes `MOBILE_HEADER_CLASS`,
-  `MOBILE_HEADER_BUTTON_CLASS` and `MOBILE_HEADER_TITLE_CLASS` from
-  `components/ui/mobileHeader.ts`: 56px tall, 40px round buttons centred 28px
-  from the edge, the title starting at 60px. Back is `arrow-left`, close is
-  `close`, in that bar, never drawn ad hoc.
-- **Touch sizes.** List rows are 44px (`min-h-11`), other touch controls at
-  least 36px. The in-app browser runs with a mouse and hides these: measure with
-  touch emulation (`scripts/perf/cdp.mjs`), and leave keyboard, camera and
-  native gestures to a real device.
-- **What opens.** Picking a value or searching opens a sheet
-  (`MobileOverlayPanel`, `MobileSheetList`): flat rows, a fill and a check on the
-  selected one, uppercase captions, flat search. A short list of 2 to 5 actions
-  stays a dropdown. Every dialog on a phone is a bottom sheet. The menu icon is
-  the horizontal `more`.
-- **Words over icons.** A phone has no tooltips. An icon stands alone only when
-  it reads by itself; otherwise the control says what it does in words. When
-  three worded actions do not fit one row, the most familiar icon gives up its
-  word.
-- **Hidden gestures.** A long press only repeats an action or guards a dangerous
-  one. Anything important also has a visible way in, through `···`.
-- **Less than the desktop.** Fine control stays off the phone when it costs
-  height: the editor's find is one row with no replace or options, the diff has
-  no whitespace toggle. Clear what a wider layout set, so a hidden option cannot
-  keep changing the result.
-- **Long names.** Lead with the file name, whole; the folder goes on a muted
-  line below and truncates first.
-- **Numbers.** Only what the client really knows. A long session holds just its
-  tail, so never sum over loaded messages and call it the session's total, and
-  label a figure with what it covers. Tokens read compact (`13.7M`).
-- **Colour marks state.** A control at rest is muted; colour means something
-  happened.
-
-## Review before finishing
-
-A UI change is done when each holds on the changed screens:
-
-- every surface follows the depth rule, with no box inside a box and no line
-  without a meaning;
-- interacting with each control moves nothing it did not touch, and each
-  popup opens toward the room in the smallest window that shows it;
-- no surface stacks a header, tabs, toolbar and search as separate rows, and
-  no toolbar wraps;
-- controls hug their content; only form fields and canvases fill;
-- icons sit inline, rows read in one line where they fit;
-- the zone stays within its rest budget, and colour marks only state;
-- the screen was checked in both light and dark themes.
+Compare affected styling in light and dark themes. Contrast or elevation can fail in just one.

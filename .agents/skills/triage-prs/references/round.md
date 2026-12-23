@@ -1,10 +1,12 @@
 # Start, control and resume a round
 
-Run from the coordinator checkout using the shell tool in the owning managed OpenChamber session. It supplies `OPENCODE_SESSION_ID`, `OPENCHAMBER_AGENT_TOOL_URL` and `OPENCHAMBER_AGENT_TOOL_TOKEN`. Never copy those values into the plan. Use a server with round support and Workflows enabled. Agree the reviewer, editor and mechanical sweep models first. Use a strong verdict model and a different editor. Keep the checkout's scripts available for the round. In manual mode approve the single proposal in chat. No job starts before that approval.
+Run from the coordinator checkout using the shell tool in the owning managed OpenChamber session. It supplies `OPENCODE_SESSION_ID`, `OPENCHAMBER_AGENT_TOOL_URL` and `OPENCHAMBER_AGENT_TOOL_TOKEN`. Never copy those values into the plan. Use a server with round support and Workflows enabled. Keep the checkout's scripts available for the round.
+
+Agree the reviewer, editor and mechanical sweep models before the first run. Use a strong verdict model and a different editor. Reuse that agreement without asking for repeat rounds of the same task with unchanged models and no increase in scale. Ask again for any new task, new model or larger run. Manual mode separately requires approval of the single workflow proposal in chat before jobs start. Model agreement grants no publication rights.
 
 ## Start
 
-Save the configuration outside the repository, for example `/tmp/triage-plan.json`. Replace the model IDs with the agreed ones. Omit `prs` to freeze the entire open queue. `priority` changes order only. `skip` accepts numbers and logins. `include` overrides waiting and mechanical buckets for review, never drafts, exclusions or evidence gates. `finish` names PRs the lead has authority to prepare locally. It includes actionable push-back and forces a local revision even for a clean verdict, so leave unchanged merges out.
+Save the configuration outside the repository, for example `/tmp/triage-plan.json`. Replace the model IDs with the agreed ones. Omit `prs` to freeze the entire open queue. `priority` changes order only. `skip` accepts numbers and logins. `include` overrides waiting and mechanical buckets for review, never drafts, exclusions or evidence gates. `finish` selects PRs for the workflow's Fix jobs. It includes actionable push-back and forces a local revision even for a clean verdict, so leave unchanged merges out.
 
 ```json
 {
@@ -18,7 +20,7 @@ Save the configuration outside the repository, for example `/tmp/triage-plan.jso
 }
 ```
 
-For an autonomous round with explicit authority to prepare all actionable PRs, omit `finish` and set `"finishActionable": true`. This routes actionable `MERGE-THEN-FIX` and `PUSH-BACK` verdicts to Fix after decision gates. A clean `MERGE` goes straight to CI on its existing SHA. Set `"repairCI": true` only when the lead has a mandate for one local repair of a confirmed CI failure per eligible PR. Both flags default to false. Neither authorizes GitHub writes.
+To schedule all actionable PRs in the agreed round, omit `finish` and set `"finishActionable": true`. This routes actionable `MERGE-THEN-FIX` and `PUSH-BACK` verdicts to Fix after decision gates. A clean `MERGE` goes straight to CI on its existing SHA. `"repairCI": true` schedules one repair of a confirmed CI failure per eligible PR. Both flags default to false. Neither authorizes GitHub writes.
 
 Start one background shell command. Its first output line gives the private round directory and ID. An explicit empty `prs` list is invalid. There is one final workflow report. Read its journal for the outcome of each PR.
 
@@ -30,7 +32,7 @@ The proposal fixes the script, source numbers and SHAs, models, roles and all po
 
 `workflow.advance` releases only approved IDs and reads individual answers, with six light slots and two editing slots shared across the round. CI uses batches of up to 20 outside the agent pool. Three consecutive transport failures block a PR; a valid pending response resets that count. Pending CI is checked every 45 seconds for up to two hours per candidate. A failed check takes precedence over a pending check.
 
-For additional checks follow `workers-pool`. Alongside Sweep the coordinator records a timestamped `workers.json` in the round directory from the trusted local pool. An empty list means no confirmed inventory. Reachability and load samples do not reserve capacity. Recheck resources before use. Workflow agents never run checks or automatically start heavy local work.
+Alongside Sweep the coordinator records a timestamped `workers.json` from the trusted local pool. An empty list means no confirmed inventory. Samples do not reserve capacity. See `workers-pool` for remote checks. Local checks can run independently of the workflow in isolation from its tracked state.
 
 ## Authority and decisions
 
@@ -44,13 +46,13 @@ Read `state.json` in the printed directory for the roster, verdicts, verbatim ac
 
 ## Controls
 
-The lead receives a decision notice while other jobs continue. Notices are grouped and rate-limited to one per minute. Read `status ROUND` and the journal, then send `control` without waiting for the shell to exit. A required GitHub Actions job must have completed with `FAILURE` on the exact candidate and in the expected workflow before a repair can start. An aggregate red status alone permits a recheck or deferral only. Without a standing repair mandate, authorize a specific repair like this:
+The lead receives a decision notice while other jobs continue. Notices are grouped and rate-limited to one per minute. `status ROUND` and the journal show which `control` message to send while the shell runs. The coordinator schedules a repair job when a required GitHub Actions job in the expected workflow reports `FAILURE` on the exact candidate. For an aggregate red status it offers recheck or deferral. Local diagnosis, trial repairs in a separate sandbox and other reviews can start immediately. To schedule one specific repair through `control`:
 
 ```json
 {"resolve":{"102":{"head":"<original SHA>","commit":"<failed SHA>","action":"repair","brief":"Fix the failing test on this candidate."}}}
 ```
 
-The editor reads the failing logs and stops on an unclear or unrelated cause. The coordinator checks the index and requires independent review of the full delta. After a prior push it uses `staged-finish.sh revision` and `push-pending.py --reissue` with the last confirmed SHA as lease. A previously unchanged PR uses fresh preparation. Both paths require a different commit, separate `authority.retryPush` and `authority.retryMerge` maps keyed by number with the original source SHA, and fresh CI on that commit. Include the `decision` and any other grants still needed when replacing `authority`. No old push or merge grant covers the repair. A second red stays with the lead. Use `recheck` once per candidate after an external rerun, or `defer`. No automatic CI dispatch.
+The editor uses the failing logs to isolate the cause and keeps speculative or unrelated fixes out of the published repair. The coordinator checks the index and requires independent review of the full delta. After a prior push it uses `staged-finish.sh revision` and `push-pending.py --reissue` with the last confirmed SHA as lease. A previously unchanged PR uses fresh preparation. Both paths require a different commit, separate `authority.retryPush` and `authority.retryMerge` maps keyed by number with the original source SHA, and fresh CI on that commit. Include the `decision` and any other grants still needed when replacing `authority`. No old push or merge grant covers the repair. A second red stays with the lead. Use `recheck` once per candidate after an external rerun, or `defer`. No automatic CI dispatch.
 
 Save changes in `/tmp/triage-control.json`. `{"drain":true}` stops admission and finishes admitted PRs. `{"paused":true}` stops new stages and publication after in-flight calls. `{"hold":[102]}` pauses one PR. Replace fields with `false` or `[]` to release. Each supplied field replaces that entire field. `{"authority":{}}` revokes grants. Use the printed ID in place of `ROUND`.
 

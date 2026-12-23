@@ -93,6 +93,7 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
     const fields: TurnFields = { turn: key, errorMessage: outcome.errorMessage, usage };
     if (turn.requestId) fields.requestId = turn.requestId;
     if (outcome.idleId) fields.idleId = outcome.idleId;
+    if (outcome.context) fields.context = outcome.context;
     if (outcome.answer) fields.answer = outcome.answer;
     const metadata: OutboxEntry['metadata'] = { source: 'openchamber-session', sessionID: sessionId, state: outcome.state, outcome: fields };
     if (turn.title) metadata.title = turn.title;

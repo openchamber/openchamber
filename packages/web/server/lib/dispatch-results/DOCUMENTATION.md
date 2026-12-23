@@ -205,6 +205,19 @@ parent runs says itself whether it is done or waiting (*Delivery by status*).
 
 ## Delivery
 
+### Why context comes from the reporting machine
+
+The last measured assistant step before the report's idle marker gives the
+window size. A successful compaction invalidates earlier readings. Assignment
+and session totals measure spend across steps and stay separate. Only the
+worker's directory knows the answering model's limit. OpenCode 2.6.6 sets
+`cursor.next` on every nonempty message page. Its SQL query filters before
+applying the requested limit, so a shorter page covers the full history.
+At the limit, read one page filtered to compactions. Omit the count if that
+page also reaches the limit or the read fails. Both optional reads share
+250 ms. Omit unavailable figures and keep the original answer intact. The
+line travels inside the envelope so Watch and older hubs keep it on replay.
+
 Before posting to a local owner, offer the minted report to `../watch`.
 Acceptance commits the original report and replaces the POST. The follower
 still advances and checks its bound work. An approval that releases a legacy

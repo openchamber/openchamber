@@ -1,4 +1,5 @@
 import React from 'react';
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react';
 import {
     DndContext,
     MouseSensor,
@@ -338,9 +339,32 @@ const DraftPresetChipsContent: React.FC<DraftPresetChipsProps> = ({ onSubmit, cl
     );
 };
 
-const DraftPresetChipsView: React.FC<DraftPresetChipsProps> = (props) => {
+const FadingStarters: React.FC<DraftPresetChipsProps> = (props) => {
+    const present = useIsPresent();
+    const reduceMotion = useReducedMotion();
+    return (
+        <motion.div
+            className="min-w-0 self-start"
+            inert={!present}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: reduceMotion ? 0 : 0.12, ease: 'easeOut' }}
+        >
+            <DraftPresetChipsContent {...props} />
+        </motion.div>
+    );
+};
+
+const DraftPresetChipsView: React.FC<DraftPresetChipsProps & { showForProject?: boolean }> = ({ showForProject, ...props }) => {
     const visible = useUIStore((state) => state.draftStartersVisible);
-    return visible ? <DraftPresetChipsContent {...props} /> : null;
+    if (!visible) return null;
+    if (showForProject === undefined) return <DraftPresetChipsContent {...props} />;
+    return (
+        <AnimatePresence initial={false}>
+            {showForProject && <FadingStarters key="starters" {...props} />}
+        </AnimatePresence>
+    );
 };
 
 export const DraftPresetChips = React.memo(DraftPresetChipsView);

@@ -94,7 +94,12 @@ const memoryTitleLines = (entries: MemoryTitle[]) => entries
   .sort((a, b) => (b.updatedAt ?? b.createdAt) - (a.updatedAt ?? a.createdAt))
   .map((entry) => `- ${entry.title}`);
 
-const MEMORY_SAVE_GUIDANCE = 'openchamber_memory persists across sessions. Save to it in the moment without asking: user corrections, preferences and confirmed non-obvious solutions.'
+const MEMORY_SAVE_SCOPE = 'Save to it in the moment without asking: user corrections, preferences and confirmed non-obvious solutions.';
+
+const LEAD_MEMORY_SAVE_SCOPE = 'What the user says about how you lead goes in lead.brief, not here: corrections to how you run this work or report, its constraints and approvals.'
+  + ' Save to memory without asking only what clearly holds outside this session: facts about the user, their general preferences and confirmed non-obvious solutions.';
+
+const memorySaveGuidance = (isLead: boolean) => `openchamber_memory persists across sessions. ${isLead ? LEAD_MEMORY_SAVE_SCOPE : MEMORY_SAVE_SCOPE}`
   + ' Record project decisions with reasons, rules, recipes and hard-won findings in matching AGENTS.md, skills or module docs; use memory only if none exist or for private facts.'
   + ' Skip duplicates of code, docs or commits, unresolved decisions and unfinished work (use todos/plans). Mention saves and doc updates after your last tool call in the final reply.';
 
@@ -127,8 +132,8 @@ export const LEAD_ASKING_GUIDANCE = 'Asking the user: a decision goes on a lead.
 
 const LEAD_UI_BLOCKS_GUIDANCE = UI_BLOCKS_GUIDANCE.replace(UI_BLOCKS_ASKING_GUIDANCE, () => LEAD_ASKING_GUIDANCE);
 
-const memoryRules = ({ global, project, enabled }: MemoryIndex) => [
-  enabled ? MEMORY_SAVE_GUIDANCE : '',
+const memoryRules = ({ global, project, enabled }: MemoryIndex, isLead: boolean) => [
+  enabled ? memorySaveGuidance(isLead) : '',
   enabled || global.length || project.length
     ? 'Memory titles only, newest first. Before acting read every relevant entry via openchamber_memory for conditions and reasons, once per conversation and again after summarization. Verify files, flags and commands.'
     : '',
@@ -214,7 +219,7 @@ export const buildKnowledgeEntries = ({ notes, plans, memory, linking = false, n
   const isLead = linking && Boolean(lead);
   const directTools = [rendering ? RENDER_TOOL : '', secrets ? SECRET_TOOL : '', workflows ? WORKFLOW_TOOL : ''].filter(Boolean);
   const entries: KnowledgeEntries = {
-    [KNOWLEDGE_ENTRY_KEYS.memoryRules]: memoryRules(memory),
+    [KNOWLEDGE_ENTRY_KEYS.memoryRules]: memoryRules(memory, isLead),
     [KNOWLEDGE_ENTRY_KEYS.memory]: truncate(buildMemoryBlock(memory)),
     [KNOWLEDGE_ENTRY_KEYS.guidance]: linking ? [
       SESSION_LINK_GUIDANCE, WAIT_GUIDANCE,
@@ -458,8 +463,8 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
               key !== KNOWLEDGE_ENTRY_KEYS.memoryRules && key !== KNOWLEDGE_ENTRY_KEYS.actions) entries[key] = '';
         }
         entries[KNOWLEDGE_ENTRY_KEYS.guidance] = workerGuidance;
-      } else if (toolHost === null) {
-        for (const key of TOOL_ENTRY_KEYS) delete entries[key];
+      } else if (toolHost === null || (readSessionMetadata && !session)) {
+        for (const key of TOOL_ENTRY_KEYS) if (toolHost === null || entries[key]) delete entries[key];
       }
       const current = await instructionEntries.list?.(sessionId, directory).catch(() => undefined);
       const held = current && new Map(current.map(({ key, value }) => [key, value]));

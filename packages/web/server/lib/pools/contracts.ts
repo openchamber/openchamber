@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { contextLine } from '../dispatch-results/context.js';
+import type { JsonValue } from '../shared/json-values.js';
 import { parseJsonAnswer } from '../workflows/json-schema.js';
 import { artifactInputs, storedArtifacts } from './artifacts.js';
 
@@ -46,7 +48,14 @@ export const knowledgeInput = z.strictObject({
 export const publication = z.object({
   source: key, text, sessionId: z.string().optional(), attempt: z.number().int().positive().optional(),
 });
-export const answerInput = z.strictObject({ key, answer: text });
+const helpDecision = z.strictObject({ key, attempt: z.number().int().positive(), reason: text.max(7800) });
+export const answerInput = z.union([
+  z.strictObject({ key, answer: text }),
+  helpDecision.extend({ decision: z.literal('decline') }),
+  helpDecision.extend({ decision: z.literal('approve'), helper: task.pick({
+    key: true, title: true, brief: true, role: true, resources: true, acceptance: true,
+  }).optional() }),
+]);
 export const decisionInput = z.strictObject({ key, reason: text });
 export const resolutionInput = decisionInput.extend({ decision: z.enum(['retry', 'cancel']), attempt: z.number().int().positive() });
 export const outcome = z.enum(['pass', 'fail', 'partial', 'blocked', 'ready']);
@@ -60,9 +69,14 @@ export const report = z.strictObject({
   waitingFor: text.optional(), waitingOn: z.array(text).max(64).optional(), minutes: z.number().int().positive().max(1440).optional(),
   waitOver: z.boolean().optional(),
 });
+export const helpPrefix = '[squad-help]';
 export const workerReport = report.extend({
+  help: z.strictObject({ task: text.max(3900), reason: text.max(3900) }).optional(),
   artifacts: artifactInputs.optional(), knowledge: facts.optional(), tasks: tasks.optional(),
 }).superRefine((value, context) => {
+  if (value.help && (value.state !== 'needs-decision' || value.question || value.target || value.tasks?.length || value.outcome)) {
+    context.addIssue({ code: 'custom', message: 'Request help with state needs-decision, summary and help:{task,reason}. Only the owner can assign the helper.' });
+  }
   if (value.state === 'progress' || value.state === 'waiting') {
     const allowed = value.state === 'waiting' ? ['state', 'summary', 'evidence', 'minutes'] : ['state', 'summary', 'evidence'];
     const extra = Object.keys(value).filter(field => !allowed.includes(field));
@@ -72,6 +86,12 @@ export const workerReport = report.extend({
     context.addIssue({ code: 'custom', message: 'Use failed for a technical failure with a summary and evidence. Report an audit verdict with state done.' });
   }
 });
+export function readWorkerReport(raw: JsonValue) {
+  const input = workerReport.parse(raw);
+  if (!input.question?.startsWith(helpPrefix)) return input;
+  const { question, ...rest } = input;
+  return workerReport.parse({ ...rest, help: { task: question.slice(helpPrefix.length), reason: input.summary } });
+}
 const savedReport = report.extend({ artifacts: storedArtifacts.optional() });
 export type Report = z.infer<typeof savedReport>;
 export const readReport = (answer: string) => report.safeParse(parseJsonAnswer(answer)?.value);
@@ -83,6 +103,7 @@ const spent = z.object({ tokens: z.number(), cost: z.number(), missing: z.boolea
 const outcomeSchema = z.object({
   state: z.enum(['completed', 'error', 'cancelled']), text: z.string(), errorMessage: z.string(),
   idleId: z.string().optional(),
+  context: contextLine,
 });
 const placed = z.object({ nodeId: z.string(), directory: z.string(), name: z.string() }).optional();
 const binding = z.object({
@@ -90,11 +111,13 @@ const binding = z.object({
   target,
 });
 export const intervalSchema = z.object({
+  requestedHelp: z.literal(true).optional(),
   attempt: z.number().int(), worker, model, startedAt: time, finishedAt: time, sessionId: z.string().optional(),
   machine: z.string().optional(), machineId: z.string().optional(), phase: key.optional(), reason: text.optional(),
-  spent: spent.optional(), outcome: outcome.optional(),
+  spent: spent.optional(), outcome: outcome.optional(), context: contextLine,
 });
 const attempt = z.object({
+  requestedHelp: z.literal(true).optional(),
   fence: key, profile: role, prompt: z.string(), sessionId: z.string().optional(),
   placed, worker, afterIdleId: z.string().optional(), baseline: spent.optional(),
   report: savedReport.optional(), updates: z.array(savedReport).optional(),

@@ -77,6 +77,7 @@ const createOpenCode = () => {
   };
   const fetchImpl = vi.fn(async (url, init = {}) => {
     const { pathname } = new URL(url);
+    if (pathname === '/api/model') return state.catalog(init);
     if (pathname === '/api/experimental/job') {
       return state.jobs === null ? json({ error: 'down' }, 503) : json({ data: state.jobs });
     }
@@ -110,7 +111,12 @@ const createOpenCode = () => {
       state.beforePage = undefined;
       between?.();
       if (!state.sessions[id]) return json({ error: 'not found' }, 404);
-      return json({ data: [...(state.records[id] ?? [])].reverse(), cursor: {} });
+      const query = new URL(url).searchParams;
+      const type = query.get('type');
+      if (type === 'compaction' && state.compactionsDown) return json({ error: 'down' }, 503);
+      const rows = [...(state.records[id] ?? [])].reverse().filter(row => !type || row.type === type);
+      const data = rows.slice(0, Number(query.get('limit') ?? 50));
+      return json({ data, cursor: data.length ? { previous: 'previous', next: 'next' } : { previous: null, next: null } });
     }
     const session = pathname.match(/^\/api\/session\/([^/]+)$/);
     if (session && init.method === 'PATCH') {
@@ -190,7 +196,7 @@ const seedUnreported = async (entry = {}) => {
 
 /** Every result POST, landed or refused: the fake answers a repeated id with 409, so `synthetic` alone hides a duplicate. */
 const syntheticPosts = (openCode) => openCode.fetchImpl.mock.calls
-  .filter(([url, init]) => url.endsWith('/synthetic') && init?.method === 'POST')
+  .filter(([url, init]) => String(url).endsWith('/synthetic') && init?.method === 'POST')
   .map(([, init]) => JSON.parse(init.body));
 
 /** Own-work sources whose waits, pull request waits, workflow runs and the session asking for an answer a test sets on `state`. */
@@ -292,11 +298,44 @@ describe('a lead whose reports are batched', () => {
     return { ...run, openCode, sent, watch, child, end, reported };
   };
 
+  it.each([
+    [49, 2, false, ' · 2 compactions', 0],
+    [50, 1, false, ' · 1 compaction', 1],
+    [51, 0, false, ' · 0 compactions', 1],
+    [53, 50, false, '', 1],
+    [54, 51, false, '', 1],
+    [100, 2, true, '', 1],
+  ])('counts only complete compaction pages for %i records and %i compactions', async (size, count, down, suffix, reads) => {
+    const { openCode, child, end, reported, watch } = await start();
+    await child('ses_one');
+    openCode.state.sessions.ses_one.location = { directory: '/repo' };
+    openCode.state.compactionsDown = down;
+    openCode.state.records.ses_one.push(
+      ...Array.from({ length: count }, (_, i) => ({ type: 'compaction', id: `c${i}`, status: 'completed' })),
+      ...Array.from({ length: size - count - 3 }, (_, i) => assistant('old', i + 30)),
+      assistant('step', 19, { tokens: { total: 42000 } }),
+    );
+    end('ses_one');
+    await reported(1);
+    expect(watch.read('ses_parent', {}).events[0].text.split('\n')).toContain(`Context: 42k${suffix}`);
+    expect(openCode.fetchImpl.mock.calls.filter(([url]) => new URL(url).searchParams.get('type') === 'compaction')).toHaveLength(reads);
+  });
+
   it('gets the batch at once when the last session it runs stopped, and not while one still works', async () => {
-    const { openCode, sent, child, end, reported } = await start();
+    const { openCode, sent, child, end, reported, watch } = await start();
     openCode.state.active.ses_two = { type: 'running' };
     await child('ses_one');
     await child('ses_two');
+    const model = { providerID: 'fixture', id: 'chat' };
+    openCode.state.sessions.ses_one.location = { directory: '/my repo' };
+    openCode.state.catalog = vi.fn(() => json({ data: [
+      { ...model, providerID: 'other', limit: { context: 900000 } }, { ...model, limit: { context: 200000 } },
+    ] }));
+    openCode.state.records.ses_one.push(
+      ...['completed', 'failed', 'running', 'completed'].map((status, i) => ({ type: 'compaction', id: `c${i}`, status })),
+      ...Array.from({ length: 120 }, (_, i) => assistant('old', i + 30, { model, tokens: { total: 90000 } })),
+      assistant('step', 19, { model, tokens: { input: 10000, output: 1000, reasoning: 500, cache: { read: 130000, write: 500 } } }),
+    );
     end('ses_one');
     await reported(1);
     await settle();
@@ -305,6 +344,12 @@ describe('a lead whose reports are batched', () => {
     await vi.waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0].text).toMatch(/^Every agent this session runs has stopped\.\n/);
     expect(sent[0].metadata.count).toBe(2);
+    const line = 'Context: 142k/200k (71%) · 2 compactions';
+    expect(sent[0].text).toContain(line);
+    expect(watch.read('ses_parent', {}).events[0].text).toContain(line);
+    expect(openCode.state.catalog).toHaveBeenCalledOnce();
+    expect(new Headers(openCode.state.catalog.mock.calls[0][0].headers).get('x-opencode-directory')).toBe('%2Fmy%20repo');
+    expect(openCode.fetchImpl.mock.calls.filter(([url]) => new URL(url).searchParams.get('type') === 'compaction')).toHaveLength(1);
     expect(openCode.state.synthetic).toEqual([]);
   });
 
@@ -453,15 +498,19 @@ describe('dispatch results runtime', () => {
     expect(openCode.state.synthetic).toEqual([]);
 
     delete openCode.state.active.ses_child;
-    openCode.state.records.ses_child.push(user(11), assistant('Toolbar fixed', 20), idle('succeeded', 30));
+    openCode.state.sessions.ses_child.location = { directory: '/repo' };
+    openCode.state.catalog = () => new Promise(() => {});
+    openCode.state.records.ses_child.push(user(11), assistant('Toolbar fixed', 20, {
+      model: { providerID: 'fixture', id: 'chat' }, tokens: { total: 12345, input: 10, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    }), idle('succeeded', 30));
     emit({ type: 'session.status', properties: { sessionID: 'ses_child', status: { type: 'idle' } } });
     await vi.waitFor(() => {
       expect(openCode.state.synthetic).toEqual([expect.objectContaining({
         sessionID: 'ses_parent',
         id: expect.stringMatching(/^msg_[0-9a-f]{12}[A-Za-z0-9]{14}$/),
-        text: expect.stringContaining('Toolbar fixed'),
+        text: expect.stringContaining('Context: 12.3k · 0 compactions\nToolbar fixed'),
         description: 'Fix the toolbar',
-        metadata: { source: 'openchamber-session', sessionID: 'ses_child', state: 'completed', title: 'Fix the toolbar', assignment: { id: 'msg_u11', started: 11, ended: 30 } },
+        metadata: { source: 'openchamber-session', sessionID: 'ses_child', state: 'completed', title: 'Fix the toolbar', assignment: { id: 'msg_u11', started: 11, ended: 30, tokens: 10, cacheReadTokens: 0 } },
         delivery: 'steer',
         resume: true,
       })]);
@@ -1573,15 +1622,17 @@ describe('dispatch results runtime', () => {
         openCode.state.unreported.add('ses_child');
         openCode.state.sessions.ses_child.metadata = { openchamber: { kind: 'operator-child', remoteOwner: { ...hub, sessionId: 'ses_parent' }, report: { ...waitingOnVerify, at: 100, afterIdleId: '' } } };
         const run = await createRuntime({ openCode, now: () => 1_000, waitCheckMs: 10, outbox: () => ({ write: async (entry) => { written.push(entry); } }) });
-        openCode.state.records.ses_child.push(assistant('Started', 101), idle('succeeded', 102));
+        openCode.state.records.ses_child.push(assistant('Started', 101, { tokens: { total: 9200 } }), idle('succeeded', 102));
         await run.runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 10, afterIdleId: null, follow: true, remoteOwner: hub });
         await vi.waitFor(() => expect(written).toHaveLength(1));
         expect(written[0].wake).toBe(false);
+        expect(written[0].text).toContain('Context: 9.2k · 0 compactions');
         await ask(run, 'msg_question1', { landed: false, owner: { remoteOwner: hub } });
-        openCode.state.records.ses_child.push({ ...user(103), id: 'msg_question1' }, assistant('The answer', 104), idle('succeeded', 105));
+        openCode.state.records.ses_child.push({ ...user(103), id: 'msg_question1' }, assistant('The answer', 104, { tokens: { total: 17000 } }), idle('succeeded', 105));
         await vi.waitFor(() => expect(written).toHaveLength(2));
         expect(written[1]).toMatchObject({ wake: true, metadata: { wakesLead: true } });
         expect(written[1].text).toContain('The answer');
+        expect(written[1].text).toContain('Context: 17k · 0 compactions');
       });
     });
 

@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url"
 import { glyphInner } from "./brand/geometry.mjs"
 import { leadBotGlyphs } from "./icons/lead-bots.mjs"
 import { openInAppGlyphs } from "./icons/open-in-apps.mjs"
+import { machineGlyphs } from "./icons/machines.mjs"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(__dirname, "..")
@@ -23,7 +24,9 @@ const outPath = resolve(repoRoot, "packages/ui/src/components/icon/sprite.ts")
 
 const customIconData = new Map([
   ...openInAppGlyphs,
+  ...machineGlyphs,
   ...leadBotGlyphs,
+  ["machine", `<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 12h18M7 8h2M7 16h2"/></g>`],
   ["git-graph", `<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2v3m0 5v12M18 2v9m0 5v1c0 4-12 1-12 5"/><circle cx="6" cy="7.5" r="2.5"/><circle cx="18" cy="13.5" r="2.5"/></g>`],
   ["phone-hang-up", `<path d="M2 15.8v-3.4C2 10 6.2 7.6 12 7.6s10 2.4 10 4.8v3.4l-5.5-1.1-.6-3a15 15 0 0 0-7.8 0l-.6 3Z" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="2"/>`],
   // The OpenChamber glyph from scripts/brand, scaled from its 32 grid to 24.

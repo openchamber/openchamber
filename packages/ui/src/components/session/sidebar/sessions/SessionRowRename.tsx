@@ -8,8 +8,7 @@ import { cn } from '@/lib/utils';
 import { SessionTimelineRowBody } from './SessionTimelineRowBody';
 import { sessionDetailedRowPaddingLeft, sessionTreeRowPaddingLeft } from './sessionTreeGeometry';
 import type { SessionRefLine } from './useSessionRefLines';
-import { useRowPlaceMark } from './rowPlace';
-import type { RowPlace } from '../types';
+import type { RowPlaceMark } from './rowPlace';
 
 type SessionRowRenameProps = {
   sessionRowKey: string;
@@ -21,8 +20,7 @@ type SessionRowRenameProps = {
   timelineProject: ProjectEntry | null;
   tooltipProjectLabel: string | null;
   tooltipBranchLabel: string | null;
-  branchPlace: RowPlace | null;
-  machineName: string | null;
+  placeMark: RowPlaceMark | null;
   leadingMarks: React.ReactNode;
   leadFace: React.ReactNode;
   primaryRef: SessionRefLine | null;
@@ -46,8 +44,7 @@ export function SessionRowRename({
   timelineProject,
   tooltipProjectLabel,
   tooltipBranchLabel,
-  branchPlace,
-  machineName,
+  placeMark,
   leadingMarks,
   leadFace,
   primaryRef,
@@ -61,7 +58,6 @@ export function SessionRowRename({
   inputRef,
 }: SessionRowRenameProps): React.ReactNode {
   const { t } = useI18n();
-  const placeMark = useRowPlaceMark(branchPlace, machineName);
   const renameForm = (
     <form
       ref={formRef}

@@ -66,6 +66,6 @@ function Timeline({ tasks, select }: Props) {
   </TimeScale>;
 }
 
-export function SquadChart({ tasks, view, select }: Props & { view: 'graph' | 'time' }) {
-  return view === 'graph' ? <SquadDependencies tasks={tasks} select={select} /> : <Timeline tasks={tasks} select={select} />;
+export function SquadChart({ tasks, view, select, status }: Props & { view: 'graph' | 'time'; status: (state: string) => string }) {
+  return view === 'graph' ? <SquadDependencies tasks={tasks} select={select} status={status} /> : <Timeline tasks={tasks} select={select} />;
 }

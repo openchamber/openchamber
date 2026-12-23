@@ -4,7 +4,7 @@ import type { JsonValue } from '../shared/json-values.js';
 import { WORKFLOW_PARKED } from '../workflows/agent-session.js';
 import type { DeliveredTurn, SyntheticMessage, WorkflowAgentSessions } from '../workflows/contracts.js';
 import { agentTurnKey, createWorkflowAgentRouter, type MachineAgentPort } from '../workflows/machine-agents.js';
-import { createInput, workerReport, type Attempt, type Item, type Pool, type Report, type Usage } from './contracts.js';
+import { createInput, readWorkerReport, type Attempt, type Item, type Pool, type Report, type Usage } from './contracts.js';
 import { claim, create, eligibleTasks, enqueue, heldResources, mutate, projection, resourcesFor, settle, validateReport } from './queue.js';
 import { createWorkerAccess } from './worker-access.js';
 import { captureArtifacts, capturedArtifacts, discardStagedArtifacts } from './artifacts.js';
@@ -109,12 +109,12 @@ export function createPoolRuntime(options: Options) {
       Object.assign(attempt, patch);
       supervision.watch(poolId, attempt);
     };
-    const complete = (text: string, error?: string, idleId?: string) => update(poolId, state => {
+    const complete = (text: string, error?: string, idleId?: string, context?: string) => update(poolId, state => {
       const task = current(state);
       if (!task) return false;
       const delivered = task.attempt?.delivered;
       state.outbox = state.outbox.filter(note => note.kind !== 'stall' || note.key !== task.key);
-      settle(state, task, text, error, delivered ? delivered.usage : usage, idleId);
+      settle(state, task, text, error, delivered ? delivered.usage : usage, idleId, context);
       if (!error) checkLinks(state);
       return true;
     });
@@ -168,7 +168,7 @@ export function createPoolRuntime(options: Options) {
     const settled = execute().finally(() => closed ? undefined : readSpend().catch(() => undefined));
     void settled.then(result => {
       if (closed) return;
-      complete(result.text, result.state === 'completed' ? undefined : result.errorMessage || result.state, result.idleId);
+      complete(result.text, result.state === 'completed' ? undefined : result.errorMessage || result.state, result.idleId, result.context);
     }).catch(error => {
       if (!closed) complete('', reason(error) || 'Worker failed');
     }).catch(() => later()).finally(() => {
@@ -271,8 +271,8 @@ export function createPoolRuntime(options: Options) {
     }
   }
 
-  function receiveReport(session: string, id: string, input: z.infer<typeof workerReport>, remote?: Remote, poolFence?: string, poolReportId?: string) {
-    const { artifacts, ...body } = input;
+  function receiveReport(session: string, id: string, input: ReturnType<typeof readWorkerReport>, remote?: Remote, poolFence?: string, poolReportId?: string) {
+    const { artifacts, help, ...body } = input;
     const fence = remote?.fence ?? z.string().min(1).parse(poolFence);
     const reportId = z.string().min(1).max(512).optional().parse(remote?.reportId ?? poolReportId);
     let duplicate = false;
@@ -289,6 +289,10 @@ export function createPoolRuntime(options: Options) {
       attempt.sessionId = session;
       if (reportId) (attempt.reportIds ??= []).push(reportId);
       const report: Report = { ...body, knowledge: body.knowledge ?? [], tasks: body.tasks ?? [] };
+      if (help) {
+        attempt.requestedHelp = true;
+        report.question = `Help requested for attempt ${task.attempts}: ${help.task}\nWhy: ${help.reason}`;
+      }
       if (artifacts?.length) {
         const captured = remote ? capturedArtifacts.parse(remote.captured) : captureArtifacts(fence, artifacts);
         report.artifacts = store.saveArtifacts(id, task.key, artifacts, captured);
@@ -320,7 +324,7 @@ export function createPoolRuntime(options: Options) {
   }
 
   function workerAction(session: string, id: string, action: string, raw: JsonValue, remote?: Remote, poolFence?: string, poolReportId?: string) {
-    return action === 'report.send' ? receiveReport(session, id, workerReport.parse(raw), remote, poolFence, poolReportId) : access.workerAction(session, id, action, raw, remote, poolFence);
+    return action === 'report.send' ? receiveReport(session, id, readWorkerReport(raw), remote, poolFence, poolReportId) : access.workerAction(session, id, action, raw, remote, poolFence);
   }
 
   async function executeAction(action: string, input: { squad?: unknown; squadId?: unknown; poolFence?: unknown; poolReportId?: unknown }, owner?: string | null) {

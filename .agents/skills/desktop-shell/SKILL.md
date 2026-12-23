@@ -7,21 +7,17 @@ description: Use when changing Electron main/preload code, desktop IPC, native w
 
 ## Required Context
 
-Read `packages/electron/README.md` and nearby `packages/electron` code before editing. Context gathering is complete when each changed behavior is assigned to main, preload, renderer/shared UI, or web/runtime ownership.
-
-Load `ui-api-decoupling` when a native change adds or alters a renderer-facing capability, `RuntimeAPIs`, runtime auth/URL behavior, or shared bridge contract. This skill owns the Electron privilege boundary; `ui-api-decoupling` owns the shared UI/runtime contract.
-
-Before editing behavior a user can reach, write the surface list from `ui-api-decoupling`, *Name The Surfaces Before Editing*: one line per runtime, including the ones this change appears to leave alone. A native-looking change is the usual place this gets skipped: a shutdown order, an updater handoff, or a window lifecycle reads as desktop-only while the sequence around it is shared, and the platform guard that is correct on its own becomes a trap when the rest of the sequence does not account for it.
+Trace the affected part of main, preload, renderer or server. `packages/electron/README.md` covers packaging and IPC. For renderer capabilities, runtime URLs, auth or bridges see `ui-api-decoupling`. For platform differences see [Name The Surfaces Before Editing](../ui-api-decoupling/SKILL.md#name-the-surfaces-before-editing). A shutdown sequence can run everywhere with one platform-specific guard.
 
 ## Runtime Boundary
 
-- Electron runs `@openchamber/web` as its own long-lived process started through `packages/electron/server-service/` in packaged builds, or in the main process in development and the AppImage (`OPENCHAMBER_DESKTOP_SERVICE=1`/`0` overrides; the contract is in that folder's `DOCUMENTATION.md`). Do not add another server process or a third way to start one. Main talks to the separate server only over its control channel and HTTP, never through shared module state.
+- Electron runs `@openchamber/web` as its own long-lived process started through `packages/electron/server-service/` in packaged builds, or in the main process in development and the AppImage (`OPENCHAMBER_DESKTOP_SERVICE=1`/`0` overrides; the contract is in that folder's `DOCUMENTATION.md`). Route launches through the existing lifecycle so two servers cannot compete for a profile. Main talks to the separate server only over its control channel and HTTP, never through shared module state.
 - Keep renderer contracts and domain logic in `packages/ui`, server behavior in `packages/web`, and Electron focused on inherently native behavior: windows, menus, dialogs, notifications, updater, deep links, runtime host switching, privileged IPC, SSH, and tunnel lifecycle.
 - Electron is the desktop release target.
 
 ## IPC And Security
 
-Add a native capability the way `packages/electron/README.md`, *IPC Pattern*, orders it; the gate lives in main, never in the renderer. Shared UI code imports nothing from Electron.
+For native capabilities follow *IPC Pattern* in `packages/electron/README.md`. Enforce access in main because a renderer can send IPC directly. Shared UI code imports nothing from Electron.
 
 Expose the narrowest payload and never expose filesystem, shell, tokens, or host secrets to remote pages.
 
@@ -57,10 +53,46 @@ Read a dump on the maintainer's Mac with `minidump-stackwalk` (rust-minidump, in
 
 ## Validation
 
-Before judging any change to the update or quit/install sequence, read `openchamber-change-discipline`'s `references/updater-testing.md`.
+For real installer and quit tests see `openchamber-change-discipline`'s `references/updater-testing.md`.
 
-Auth and header bugs reproduce only in the installed app: only the packaged renderer (`openchamber-ui://app`) is cross-origin and attaches the client bearer (`Authorization: Bearer oc_client_…`); dev web and dev Electron run same-origin without it. To inspect the installed app, quit it and relaunch `/Applications/OpenChamber.app/Contents/MacOS/OpenChamber --remote-debugging-port=9222`, then talk CDP over the page's own `webSocketDebuggerUrl` from `http://127.0.0.1:9222/json/list` (a browser-level `connectOverCDP` times out). Its server answers on `desktopLocalPort` from `~/.config/openchamber/settings.json`; logs are in `~/Library/Logs/OpenChamber/main.log`.
+Only the packaged renderer (`openchamber-ui://app`) is cross-origin and attaches the client bearer (`Authorization: Bearer oc_client_…`). Dev web and dev Electron run same-origin without it.
 
-To test the dev window the same way, start it with `OPENCHAMBER_ELECTRON_REMOTE_DEBUGGING_PORT=9222 bun run electron:dev` (Electron drops a plain `--remote-debugging-port` passed through the dev script; packaged builds ignore the variable) and use the same CDP route. Every dev window shares the `OpenChamber Dev` profile and its single-instance lock, so a second one exits at once while another is open; give yours its own with `OPENCHAMBER_DESKTOP_USER_DATA_DIR="$(mktemp -d)"` and remove that folder when you stop it. Stop the window by the pid of `node ./packages/electron/scripts/electron-dev.mjs`: the `bash -c` that `bun run` wraps it in does not pass the signal on. `Runtime.evaluate` reads page and React state, and `Input.dispatchMouseEvent`/`Input.dispatchKeyEvent` go through Chromium's real input pipeline, so they exercise hit-testing and focus the way a user's click does; a scripted `element.click()` skips both.
+For a separate packaged window on macOS, use a fresh home, server data directory and Electron profile. Choose free loopback ports for CDP and the optional main-process inspector. This example runs the server in process to avoid sharing the installed service:
 
-Run focused Electron tests and package checks. For startup, preload, routing, or packaging changes, completion requires both HMR development and bundled UI validation. For Windows process work, completion requires inspection of the complete process tree with no console flash; command success alone is insufficient.
+```sh
+launch_test_app() {
+  root=$(mktemp -d) || return 1
+  mkdir "$root/profile" "$root/data" || return 1
+  (
+  cd "$root" || exit 1
+  exec env -i PATH="$PATH" HOME="$root" TMPDIR="$root" \
+    OPENCHAMBER_DESKTOP_USER_DATA_DIR="$root/profile" OPENCHAMBER_DATA_DIR="$root/data" \
+    OPENCHAMBER_DESKTOP_SERVICE=0 \
+    /Applications/OpenChamber.app/Contents/MacOS/OpenChamber \
+    --remote-debugging-port=9339 --inspect=127.0.0.1:9229
+  ) &
+  pid=$!
+}
+launch_test_app
+```
+
+Match both listeners to `$pid` with `lsof -nP -a -p "$pid" -iTCP -sTCP:LISTEN` before attaching. The app picks a free server port and records `desktopLocalPort` in `$root/data/settings.json`. Logs go to `$root/profile/logs`. Quit that instance and remove its temporary directory after use. For service lifecycle or separate-process measurements, use the default service in a disposable OS account.
+
+Restarting the ordinary app interrupts active sessions. For an agreed restart after quit, `/Applications/OpenChamber.app/Contents/MacOS/OpenChamber --remote-debugging-port=9222` uses the regular `~/.config/openchamber/settings.json` and `~/Library/Logs/OpenChamber/main.log`. On either launch, connect to the page's `webSocketDebuggerUrl` from `http://127.0.0.1:<cdp-port>/json/list`. Browser-level `connectOverCDP` times out.
+
+Dev windows share the `OpenChamber Dev` single-instance lock by default. `OPENCHAMBER_DESKTOP_USER_DATA_DIR` separates the window profiles and locks. The HMR server still shares settings through `OPENCHAMBER_DATA_DIR`, which defaults to `~/.config/openchamber-dev`.
+
+For an isolated dev window, use the [clean environment and scratch OpenCode directories](../openchamber-change-discipline/references/live-dev-instance.md#isolate). Set `D` to a fresh temporary directory and `cdp` to a free loopback port. In that clean shell, launch from the checkout:
+
+```sh
+HOME="$D/home" XDG_CONFIG_HOME="$D/xdg" XDG_DATA_HOME="$D/data" \
+  XDG_CACHE_HOME="$D/cache" XDG_STATE_HOME="$D/state" BUN_INSTALL_CACHE_DIR="$D/cache" \
+  OPENCHAMBER_DESKTOP_USER_DATA_DIR="$D/profile" OPENCHAMBER_DATA_DIR="$D/oc" \
+  OPENCHAMBER_ELECTRON_REMOTE_DEBUGGING_PORT="$cdp" bun run electron:dev
+```
+
+The dev script drops a plain `--remote-debugging-port` argument. Packaged builds ignore the dev variable. Check that the CDP listener belongs to your Electron process and that the server uses `$D/oc` before writing settings. Stop your `node ./packages/electron/scripts/electron-dev.mjs` by PID and remove `D` after shutdown. The `bash -c` wrapper does not forward the signal.
+
+`Runtime.evaluate` reads page and React state. `Input.dispatchMouseEvent` and `Input.dispatchKeyEvent` exercise Chromium's hit-testing and focus. A scripted `element.click()` skips both.
+
+Test the affected Electron path. Compare HMR and bundled UI when startup, preload, routing or packaging crosses their different launch paths. For Windows background spawning, inspect the process tree and watch for console flashes. Command success can hide a visible grandchild.

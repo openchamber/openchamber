@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { contextLine } from '../dispatch-results/context.js';
 
 import type { WorkTarget } from '../nodes/delegation.js';
 import { failureCode } from '../nodes/errors.js';
@@ -59,6 +60,7 @@ const turnUsageSchema = z.object({
 export const turnFieldsSchema = z.object({
   turn: z.string().min(1),
   idleId: idSchema.optional(),
+  context: contextLine,
   requestId: idSchema.optional(),
   errorMessage: z.string(),
   answer: z.object({ value: z.unknown() }).optional(),

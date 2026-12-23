@@ -164,6 +164,18 @@ const citationChips = (state: EditorState) => {
 };
 
 describe('composerLanguage — attachment citations', () => {
+    test('typing immediately after a page keeps only the page inside the chip', () => {
+        const url = `https://relay.dev/p/rp_${'a'.repeat(32)}`;
+        let state = stateWith(url, context({
+            sharedPageLinks: [url],
+            referenceLinkChips: new Map([[url, { label: 'Notes', title: 'Notes', iconHref: '#oc-pages' }]]),
+        }));
+        for (const insert of 'поможи відповісти') {
+            state = state.update({ changes: { from: state.doc.length, insert }, userEvent: 'input.type' }).state;
+            expect(citationChips(state)).toEqual([[url, 'Notes']]);
+        }
+    });
+
     test('draws a citation of an attached file as a chip', () => {
         const state = stateWith('see [shot@2x.png] and [notes]', context({ attachmentFilenames: ['shot@2x.png'] }));
         expect(citationChips(state)).toEqual([['[shot@2x.png]', 'shot@2x.png']]);

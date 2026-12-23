@@ -1,3 +1,4 @@
+import { machineGlyphs } from '@/lib/locations/machine-icons';
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { useI18n } from '@/lib/i18n';
@@ -68,7 +69,7 @@ export function RemoteSessionRow({ row, renderRow, onOpened }: Props): React.Rea
     >
       <RowMarkTooltip label={machineLabel}>
         <span className="inline-flex size-3.5 flex-shrink-0 items-center justify-center text-muted-foreground">
-          {row.underMachine ? null : <Icon name="server" className="h-3 w-3" aria-hidden={false} role="img" aria-label={machineLabel} />}
+          {row.underMachine ? null : <Icon name={machineGlyphs[machine?.icon ?? 'server']} className="h-3 w-3" aria-hidden={false} role="img" aria-label={machineLabel} />}
         </span>
       </RowMarkTooltip>
       <span dir="auto" className={cn('oc-ui-start-align min-w-0 flex-1 truncate typography-ui-label', reachable ? 'oc-title-rest' : 'text-muted-foreground')}>

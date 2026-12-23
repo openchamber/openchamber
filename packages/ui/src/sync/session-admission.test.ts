@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
+import { Window } from 'happy-dom';
 import { getOpenCodeTrustSnapshot, settleOpenCodeTrust, forgetOpenCodeTrustDeclines, requestOpenCodeTrust, subscribeOpenCodeTrust } from '@/lib/opencodeTrust';
 import { ensureChatsRootDirectory } from '@/lib/chatDirectories';
 import { configureRuntimeUrlResolver, getRuntimeUrlResolver, setRuntimeUrlResolver } from '@/lib/runtime-url';
@@ -210,6 +211,11 @@ describe('session admission', () => {
     }
   });
   describe('a child in a folder outside the projects waits for an answer', () => {
+    const originalFrames = {
+      requestAnimationFrame: globalThis.requestAnimationFrame,
+      cancelAnimationFrame: globalThis.cancelAnimationFrame,
+    };
+    let dom: Window;
     const request = { id: 'per_1', sessionID: 'worker', action: 'bash', resources: ['x'], save: [] };
     const originalLists = { forms: opencodeClient.listPendingForms, permissions: opencodeClient.listPendingPermissions, active: opencodeClient.getActiveSessionStatuses };
     let pending: (typeof request)[] = [];
@@ -227,7 +233,11 @@ describe('session admission', () => {
       await Promise.all(runs);
     };
     beforeEach(() => {
-      globalThis.requestAnimationFrame ??= (run) => { run(0); return 0; };
+      dom = new Window();
+      Object.assign(globalThis, {
+        requestAnimationFrame: dom.requestAnimationFrame.bind(dom),
+        cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom),
+      });
       pending = [request];
       listed = [];
       opencodeClient.listPendingForms = async () => [];
@@ -246,13 +256,15 @@ describe('session admission', () => {
       useGlobalSessionsStore.getState().upsertSession(child);
       send({ type: 'session.status', properties: { sessionID: 'worker', status: { type: 'busy' } } });
     });
-    afterEach(() => {
+    afterEach(async () => {
       opencodeClient.listPendingForms = originalLists.forms;
       opencodeClient.listPendingPermissions = originalLists.permissions;
       opencodeClient.getActiveSessionStatuses = originalLists.active;
       stores.disposeAll();
       replaceGlobalSessionStatusById(new Map());
       resetGlobalBlockingRequests();
+      Object.assign(globalThis, originalFrames);
+      await dom.happyDOM.close();
     });
     test('the card survives a reconnect, a wake and a reload of the parent folder, and an answer clears it', async () => {
       send({ type: 'permission.asked', properties: request });

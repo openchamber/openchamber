@@ -55,6 +55,7 @@ import { useSessionRowWork } from './useSessionRowWork';
 import { useLiveSessionNode } from './useLiveSessionNode';
 import { useShowsOpenHiddenSession } from './useShowsOpenHiddenSession';
 import { useRowPlaceMark } from './rowPlace';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 
 export type { SessionNodeItemProps } from './sessionNodeItemProps';
 
@@ -245,7 +246,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
     openBlockingRequestTarget(target, handleSessionSelect);
   };
   const isHighlighted = isActive || showsOpenHiddenSession;
-  const placeMark = useRowPlaceMark(branchPlace, machineName);
+  const placeMark = useRowPlaceMark(branchPlace, machineName, sessionDirectory);
   const sessionRecapEnabled = useUIStore((state) => state.sessionRecapEnabled);
 
   const sessionTimestamp = getSessionActivityTime(session) || Date.now();
@@ -272,8 +273,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
         timelineProject={timelineProject}
         tooltipProjectLabel={tooltipProjectLabel}
         tooltipBranchLabel={tooltipBranchLabel}
-        branchPlace={branchPlace}
-        machineName={machineName}
+        placeMark={placeMark}
         leadingMarks={<>{slotMark ?? <span aria-hidden className="size-3.5 flex-shrink-0" />}{marksAfterSlot}</>}
         leadFace={leadFace}
         primaryRef={primaryRef}
@@ -455,6 +455,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
                     branchLabel={tooltipBranchLabel}
                     branchPlace={branchPlace}
                     machineName={machineName}
+                    machineId={nodeIdOfLocation(sessionDirectory)}
                     branchPrIconColor={branchPrIconColor}
                     refLines={refLines}
                     trackerDirectory={trackerDirectory}

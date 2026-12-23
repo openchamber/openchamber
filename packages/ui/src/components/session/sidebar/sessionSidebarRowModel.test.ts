@@ -802,6 +802,41 @@ describe('buildSessionSidebarRowModel', () => {
     expect(guidesOf()).toEqual(['root:', 'parent:1│', 'child:1│ 2└', 'last:1└']);
   });
 
+  test('Show more inside an open session keeps the worktree guide line running', () => {
+    const children = Array.from({ length: 16 }, (_, index) => node(`child-${index}`));
+    const worktree = group([node('parent', children), node('next')], { id: 'wt', label: 'wt', isMain: false, directory: '/wt' });
+    const input = args([project([group([node('root')]), worktree])]);
+    input.expandedParents = new Set(['project:active:parent']);
+    input.sessionOrderIndex = new Map([['root', 0], ['parent', 1], ['next', 2]]);
+    const guideRows = buildSessionSidebarRowModel(input).rows.flatMap((row) => {
+      const guides = (row.treeGuides ?? []).map(({ level, end }) => `${level}${end ? '└' : '│'}`).join(' ');
+      if (row.kind === 'session') return [`${row.node.session.id}:${guides}`];
+      if (row.kind === 'show-control') return [`show:${guides}`];
+      return [];
+    });
+
+    expect(guideRows).toEqual([
+      'root:', 'parent:1│',
+      ...children.slice(0, 7).map((child) => `${child.session.id}:1│ 2│`),
+      'show:1│ 2└', 'next:1└',
+    ]);
+  });
+
+  test('a worktree status row receives the end of its frame instead of breaking it', () => {
+    const worktree = group([node('parent'), node('next')], { id: 'wt', label: 'wt', isMain: false, directory: '/wt' });
+    const input = args([project([group([node('root')]), worktree])]);
+    input.sessionOrderIndex = new Map([['root', 0], ['parent', 1], ['next', 2]]);
+    input.groupStatusByKey = new Map([['project-a:wt', { state: 'load-failed', directory: '/wt', canGrantAccess: false }]]);
+    const guideRows = buildSessionSidebarRowModel(input).rows.flatMap((row) => {
+      const guides = (row.treeGuides ?? []).map(({ level, end }) => `${level}${end ? '└' : '│'}`).join(' ');
+      if (row.kind === 'session') return [`${row.node.session.id}:${guides}`];
+      if (row.kind === 'status') return [`status:${guides}`];
+      return [];
+    });
+
+    expect(guideRows).toEqual(['root:', 'parent:1│', 'next:1│', 'status:1└']);
+  });
+
   test('an expanded session lists its subagents but not its workflow agents or what they started', () => {
     const agent: SessionNode = {
       session: { ...session('agent'), metadata: { openchamber: { kind: 'workflow-agent' } } },

@@ -11,6 +11,7 @@ import {
   normalizeCombo,
   parseShortcut,
   resolveShortcutEventDigit,
+  resolveShortcutEventKey,
   UNASSIGNED_SHORTCUT,
 } from './index';
 
@@ -138,6 +139,12 @@ describe('layout-independent key matching', () => {
   test('a non-Latin layout letter matches through the physical key code', () => {
     expect(eventMatchesShortcut(event({ ctrlKey: true, key: 'л', code: 'KeyK' }), 'mod+k')).toBe(true);
     expect(eventMatchesShortcut(event({ key: 'з', code: 'KeyP' }), 'p')).toBe(true);
+  });
+
+  test('Ctrl+backtick records and matches when Chromium reports an unidentified key', () => {
+    const press = event({ ctrlKey: true, key: 'Unidentified', code: 'Backquote' });
+    expect(resolveShortcutEventKey(press)).toBe('`');
+    expect(eventMatchesShortcut(press, 'mod+`')).toBe(true);
   });
 
   test('macOS Option symbol substitution matches through the digit code', () => {

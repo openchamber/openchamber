@@ -6,7 +6,19 @@ the outer tool ID, so use the plugin's message ID. On idle or reconnect,
 read through that step in descending history. Only its immediate final text
 answer in a successful turn qualifies. Steering or another tool cancels it.
 Merge `openchamber.leadPublished[answerID] = true` before removing the request;
-replay writes the same key. No inbox entry or model wake is involved.
+replay writes the same key.
+
+`lead.digest` stages each question card it opens or changes in the same table,
+with a `["card",messageID,revision]` anchor, so an older server drops the row
+as an unknown step. When a background turn succeeds and nothing from it
+reached Chat, `publish-reminder.ts` wakes the lead once if the turn left an
+open card or a cancelled `lead.publish`. A turn the user started or joined, an
+interrupted turn, a turn a reminder started, an answered card, and an archived
+or reverted session get none. The rows go only after the reminder is sent, so
+a failed send is retried on the next idle or reconnect. One reminder covers
+every missed turn, under an ID taken from the newest one's idle record, so
+OpenCode refuses a repeat it already admitted (409). A row staged during the
+history read leaves the decision to the next pass, which sees that row too.
 
 ## Ownership
 
@@ -719,16 +731,23 @@ stale as soon as the child stopped. The track carries the child's session
 id, and the UI reads that session's own status, which is live. The line holds
 what the lead alone knows: what is reached and what comes next.
 
-### Why the lead writes one line in turns the user did not start
+### Why the lead decides on every background turn whether to publish
 
-The chat folds every turn started by a child's report, a wait or a compaction
-to one line, and the user does not open them. Prose a lead wrote there was
-never read, and a later "see the cards above" pointed at nothing the user had
-seen. So in those turns the lead updates the digest and ends with the one
-line the chat shows, and everything that waits on the user is a question
-card. The rules have it settle who the reply is for first: leads greeted the
-user in such notes and later counted the result as told. A finished answer to
-a user's request goes out through `lead.publish`, also while other work runs.
+A reply to a turn the user did not start stays in Activity, which the user
+rarely opens. Told only to publish replies "for the user" and keep
+"intermediate progress" out, a lead counted almost everything as progress:
+a question to the user, the answer to one of theirs and a blocker all sat in
+Activity for hours. So the rules ask one question at the end of each background
+turn and name the replies that always go out through `lead.publish`. A decision
+is published along with its card: the card holds the open question, Chat tells
+the user it is there. Publishing every turn was rejected, because it turns Chat
+into a feed the user stops reading.
+
+The rules alone depend on the model, so the server also reminds the lead about
+the two cases it can tell for certain: an open card and a cancelled
+publication. A question mark in an unpublished reply was left out as a guess.
+The server does not publish the reply itself, because the lead wrote it for
+Activity and it may hold what the user should not have to read.
 
 ### Why the lead is woken by exception and looks at its own cadence
 
@@ -760,7 +779,12 @@ waits on the user in every reply after a wake, and to ask through forms and
 pages that hold the turn. A lead's rules differ: work goes out, the digest
 holds what waits, and questions go on its cards.
 Both in one context, models followed whichever they read last, so a lead
-gets its own rules only (`buildGuidance` in `../session-knowledge/`).
+gets its own rules only (`buildKnowledgeEntries` in `../session-knowledge/`).
+
+The memory rules split the same way. "Save user corrections" made a lead store
+a correction to its own reporting as a global memory, where it would steer
+every other session. A lead is told to keep those in its brief, which survives
+compaction and ends with the lead.
 
 ### Why changes go to child sessions and not to subagents
 

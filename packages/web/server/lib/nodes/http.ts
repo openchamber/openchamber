@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { machineIcon, type MachineIcon } from '../node-self/machine-icon.js';
 
 import type { Application, ExpressFactory, Request, Response } from '../shared/http-contracts.js';
 import { NodeError, failureMessage } from './errors.js';
@@ -18,7 +19,7 @@ const addSchema = z.discriminatedUnion('method', [
   z.object({ method: z.literal('ssh'), destination: z.string().trim().min(1).max(300), port: z.number().int().min(1).max(65_535), command: z.string().trim().max(300).nullable().optional(), install: z.boolean().optional() }),
 ]);
 
-const patchSchema = z.object({ name: z.string().trim().min(1).max(80).optional(), auto: z.boolean().optional(), agents: z.boolean().optional(), slots: z.number().int().min(1).max(64).optional() });
+const patchSchema = z.object({ name: z.string().trim().min(1).max(80).optional(), auto: z.boolean().optional(), agents: z.boolean().optional(), slots: z.number().int().min(1).max(64).optional(), icon: machineIcon.optional() });
 
 const linkSchema = z.object({ id: z.string().regex(NODE_ID).optional() });
 
@@ -66,7 +67,8 @@ interface AutoChoice {
   passed: { name: string; reason: string }[];
 }
 
-export function registerNodesRoutes(app: Application, { express, getHost, blockedMessage, previews, domainPreviews, isHubCaller, setSlots, chooseAuto, isHubComputer, localName, renewAccountNode }: {
+export function registerNodesRoutes(app: Application, { express, getHost, blockedMessage, previews, domainPreviews, isHubCaller, setSlots, setIcon, chooseAuto, isHubComputer, localName, renewAccountNode }: {
+  setIcon: (nodeId: string, icon: MachineIcon) => Promise<void>;
   express: ExpressFactory;
   localName: () => string;
   getHost: () => NodesHost | null;
@@ -172,6 +174,10 @@ export function registerNodesRoutes(app: Application, { express, getHost, blocke
       return;
     }
     let changed = null;
+    if (parsed.data.icon !== undefined && await host.isKnown(nodeId)) {
+      await setIcon(nodeId, parsed.data.icon);
+      changed = true;
+    }
     if (parsed.data.name !== undefined) changed = await host.rename(nodeId, parsed.data.name);
     if (parsed.data.auto !== undefined) changed = await host.setAuto(nodeId, parsed.data.auto);
     if (parsed.data.agents !== undefined) changed = await host.setAgents(nodeId, parsed.data.agents);

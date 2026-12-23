@@ -193,6 +193,7 @@ export function useMobileViewportPin(options: MobileViewportPinOptions): void {
         const form = formRef.current;
         const slot = form?.closest('[data-composer-slot]');
         if (!vv || !form || !slot) return;
+        const welcome = isDraftScreen ? slot.parentElement?.querySelector<HTMLElement>('.oc-draft-center') : null;
 
         let lastLeft: number | undefined;
         let lastWidth: number | undefined;
@@ -229,6 +230,10 @@ export function useMobileViewportPin(options: MobileViewportPinOptions): void {
             const top = bounded ? bottomAligned : Math.max(0, bottomAligned);
             if (top === lastTop) return false;
             lastTop = top;
+            if (welcome) {
+                const available = Math.max(0, top - welcome.getBoundingClientRect().top);
+                welcome.style.maxHeight = `${available}px`;
+            }
             form.style.top = `${top}px`;
             return true;
         });
@@ -239,6 +244,7 @@ export function useMobileViewportPin(options: MobileViewportPinOptions): void {
             stopListening();
             tracker.stop();
             rowsBound?.release();
+            if (welcome) welcome.style.maxHeight = '';
             if (lastWidth !== undefined) releaseForm(form);
         };
     }, [editorRef, formRef, isDraftScreen, isFocused, isFullscreen, isMobile]);

@@ -1,5 +1,6 @@
 import { EventEmitter, once } from 'node:events';
 import http from 'node:http';
+import { createRequire } from 'node:module';
 import net from 'node:net';
 import crypto from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
@@ -227,7 +228,9 @@ describe('terminal runtime', () => {
   ])('selects %s Bun terminals through %s before caching the provider', async (version, expectedBackend) => {
     const spawn = () => {};
     const importPty = vi.fn(async () => ({ spawn }));
-    const provider = await loadTerminalPtyProvider(version, importPty);
+    const loadBinding = vi.fn();
+    const provider = await loadTerminalPtyProvider(version, importPty, () => false, loadBinding);
+    expect(loadBinding).not.toHaveBeenCalled();
     expect(provider).toEqual({ backend: expectedBackend, spawn });
     expect(importPty).toHaveBeenCalledExactlyOnceWith(expectedBackend);
   });
@@ -238,8 +241,31 @@ describe('terminal runtime', () => {
       if (name === 'bun-pty') throw new Error('Native backend unavailable');
       return { spawn };
     });
-    expect(await loadTerminalPtyProvider('1.4.0', importPty)).toEqual({ backend: 'node-pty', spawn });
+    expect(await loadTerminalPtyProvider('1.4.0', importPty, () => false)).toEqual({ backend: 'node-pty', spawn });
     expect(importPty.mock.calls).toEqual([['bun-pty'], ['node-pty']]);
+  });
+
+  it.each([
+    ['Release', ['Release']],
+    ['Debug', ['Release', 'Debug']],
+    [null, ['Release', 'Debug']],
+  ])('only imports node-pty on musl with a working local binding (%s)', async (working, attempts) => {
+    const root = path.dirname(createRequire(import.meta.url).resolve('node-pty/package.json'));
+    const binding = (mode) => path.join(root, 'build', mode, 'pty.node');
+    const load = vi.fn((file) => {
+      if (!working || file !== binding(working)) throw new Error('dlopen failed');
+    });
+    const spawn = vi.fn();
+    const importPty = vi.fn(async () => ({ spawn }));
+    const provider = loadTerminalPtyProvider(null, importPty, () => true, load);
+    if (working) {
+      await expect(provider).resolves.toEqual({ backend: 'node-pty', spawn });
+      expect(load).toHaveBeenCalledBefore(importPty);
+    } else {
+      await expect(provider).rejects.toThrow('Rebuild node-pty from source');
+      expect(importPty).not.toHaveBeenCalled();
+    }
+    expect(load.mock.calls).toEqual(attempts.map((mode) => [binding(mode)]));
   });
 
   it('releases Windows PTY pipes on exit and cancels a shell before its first output', async () => {

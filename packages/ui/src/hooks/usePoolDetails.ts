@@ -32,6 +32,7 @@ const taskFields = {
   reworks: z.number().optional(), phaseIndex: z.number().optional(),
 };
 const queue = base.extend({
+  messageCount: z.number().int().nonnegative().optional(),
   tasks: z.array(z.object({
     ...taskFields,
     role: text, brief: text.optional(), state: z.enum(['running', 'blocked', 'queued', 'done', 'cancelled']),
@@ -95,8 +96,8 @@ export function useSquadArtifact({ sessionId, poolId, key }: SquadDetail, direct
   return { preview, failed, onError: () => fail(true), retry: () => { fail(false); show(undefined); reload(); } };
 }
 
-export function usePoolDetails<T extends PoolRequest & { key?: string }>(
-  { sessionId, poolId, revision }: PoolRequest, directory: string, schema: z.ZodType<T>, key?: string,
+export function usePoolDetails<T extends PoolRequest & { key?: string; messages?: unknown[] }>(
+  { sessionId, poolId, revision, messageCount }: PoolRequest & { messageCount?: number }, directory: string, schema: z.ZodType<T>, key?: string,
   selectedKey?: string, supplied?: T,
 ) {
   const visible = useLeadVisible();
@@ -107,7 +108,10 @@ export function usePoolDetails<T extends PoolRequest & { key?: string }>(
   const [failed, setFailed] = React.useState(false);
   const [retry, reload] = React.useReducer((n: number) => n + 1, 0);
   React.useEffect(() => {
-    if (!visible || supplied || (data && data.sessionId === sessionId && data.poolId === poolId && data.key === key && data.revision >= revision)) return;
+    if (!visible || supplied) return;
+    if (data && data.sessionId === sessionId && data.poolId === poolId && data.key === key) {
+      if (data.revision >= revision || (messages && messageCount !== undefined && data.messages?.length === messageCount)) return;
+    }
     const controller = new AbortController();
     const { signal } = controller;
     const read = async () => {
@@ -125,6 +129,6 @@ export function usePoolDetails<T extends PoolRequest & { key?: string }>(
     setFailed(false);
     void read().catch(() => { if (!signal.aborted) setFailed(true); });
     return () => controller.abort();
-  }, [sessionId, directory, poolId, revision, schema, key, retry, visible, supplied, data, messages]);
+  }, [sessionId, directory, poolId, revision, schema, key, retry, visible, supplied, data, messages, messageCount]);
   return { data: supplied ?? data, failed: !supplied && failed, reload };
 }
