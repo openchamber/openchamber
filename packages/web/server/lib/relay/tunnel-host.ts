@@ -65,6 +65,12 @@ const isAllowedHttpPath = (pathname: string) =>
   || pathname === '/auth'
   || pathname.startsWith('/auth/');
 
+const allowedLoopbackHttpPath = (path: string): string | null => {
+  if (!path.startsWith('/')) return null;
+  const { pathname } = new URL(`http://127.0.0.1${path}`);
+  return isAllowedHttpPath(pathname) ? pathname : null;
+};
+
 const ALLOWED_WS_PATHS = new Set([
   '/api/global/event/ws',
   '/api/event/ws',
@@ -282,7 +288,8 @@ export const createTunnelHost = ({ connectionId, getLocalPort, sendFrame, getBuf
 
   const runHttpStream = async (streamId: number, request: HttpRequestPayload) => {
     const method = request.method.toUpperCase();
-    if (!isAllowedHttpPath(request.path)) {
+    const allowedPath = allowedLoopbackHttpPath(request.path);
+    if (!allowedPath) {
       dropStream(streamId);
       await syntheticResponse(streamId, 403, 'Path is not allowed through the relay');
       return;
@@ -293,7 +300,7 @@ export const createTunnelHost = ({ connectionId, getLocalPort, sendFrame, getBuf
 
     const hasBody = method !== 'GET' && method !== 'HEAD';
     const loopbackOrigin = `http://127.0.0.1:${getLocalPort()}`;
-    const url = `${loopbackOrigin}${request.path}${request.query ? `?${request.query}` : ''}`;
+    const url = `${loopbackOrigin}${allowedPath}${request.query ? `?${request.query}` : ''}`;
 
     if (!hasBody) {
       stream.noBody = true;
