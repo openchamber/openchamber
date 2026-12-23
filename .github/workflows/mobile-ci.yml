@@ -123,7 +123,7 @@ jobs:
         run: python3 packages/mobile/scripts/verify-offline-apk.py packages/mobile/android/app/build/outputs/apk/debug/app-debug.apk
 
       - name: Test APK runtime verification script
-        run: python3 -m unittest discover -s packages/mobile/scripts -p 'test_verify_offline_apk.py'
+        run: PYTHONPATH=packages/mobile/scripts python3 -m unittest discover -s packages/mobile/scripts -p 'test_verify_offline_apk.py'
 
       - name: Compile Android instrumentation tests
         run: ./packages/mobile/android/gradlew -p packages/mobile/android assembleDebugAndroidTest
