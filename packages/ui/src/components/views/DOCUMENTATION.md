@@ -444,8 +444,9 @@ Changes and the walkthrough search their whole changeset from one bar
 (`diffFind/`). Cmd/Ctrl+F opens it through the `find_in_file` registration,
 which declines while the surface is hidden, while another surface's text field
 holds focus, and for a key pressed inside another element marked
-`data-find-surface` (Files carries it too); Files, the Markdown preview and the
-chat composer then keep the key. A Cmd/Ctrl-click on a word opens the bar on
+`data-find-surface` (Files carries it too) or anywhere in another context panel,
+whose tabs and header sit outside its surface; Files, the Markdown preview and
+the chat composer then keep the key, whichever registered first. A Cmd/Ctrl-click on a word opens the bar on
 that word and lands on the next occurrence after the clicked one, told apart by
 side, since a deletion and an addition row can share a line number and offset.
 

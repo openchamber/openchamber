@@ -89,17 +89,19 @@ export const FilesView: React.FC<FilesViewProps> = ({ visible = true, onCloseFil
     : Boolean(scope.root && fileDirectory.childrenByDir[scope.root]) && !fileDirectory.loadErrorsByDir[scope.root]
       && !search.searching && search.searchResults.length === 0;
   const fileSaving = useFileSaving({ canvasState, diagram, draft, fileDocument, scope, tabs, files, t });
+  const rootRef = React.useRef<HTMLDivElement | null>(null);
   useFileKeybinds({
     canvasState, editor, fileSaving, markdownPreview,
     isMarkdownPreview: () => fileKinds.isMarkdown && filePreviewModes.getMdViewMode() === 'preview', isMobile,
+    hasFile: Boolean(tabs.selectedFile), rootRef, visible,
   });
   const fileOpening = useFileOpening({
     canvasState, closeState, diagram, draft, fileDirectory, fileDocument, fileSaving, layout, scope, search, tabs,
     viewModes, isMobile, runtime, t, visible,
   });
   const fileClosing = useFileClosing({
-    canvasState, closeState, draft, fileDocument, fileOpening, fileSaving, layout, scope, tabs, isMobile, onCloseFile,
-    visible,
+    canvasState, closeState, draft, fileDocument, fileOpening, fileSaving, layout, rootRef, scope, tabs, isMobile,
+    onCloseFile, visible,
   });
   const fileTreeRendering = useFileTreeRendering({
     externalActions, fileDirectory, fileOpening, operations, scope, tabs, uploads, alwaysShowActions, files,
@@ -169,7 +171,6 @@ export const FilesView: React.FC<FilesViewProps> = ({ visible = true, onCloseFil
   const { showMobilePageContent } = layout;
   const { dialogInputRef, activeDialog, dialogData, dialogInputValue, setDialogInputValue, isDialogSubmitting, handleDialogSubmit, handleCloseDialog } = operations;
   const { uploadElements } = uploads;
-  const { rootRef } = fileClosing;
 
   return (
     <div ref={rootRef} data-find-surface="" className="flex h-full min-h-0 overflow-hidden bg-background relative">
