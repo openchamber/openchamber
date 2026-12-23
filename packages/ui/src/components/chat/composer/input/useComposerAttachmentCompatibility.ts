@@ -15,7 +15,7 @@ const MAX_CHECKED_DRAFTS = 50;
 type CheckedDraft = { modelKey: string; modalitySignature: string; attachmentIds: Set<string> };
 
 type Dependencies = {
-    selection: Pick<ReturnType<typeof useComposerSelection>, 'currentProviderId' | 'currentModelId' | 'currentModelMetadata'>;
+    selection: Pick<ReturnType<typeof useComposerSelection>, 'currentModelMetadata' | 'btwModelMetadata'>;
     sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'attachedFiles' | 'chatDraftIdentity' | 'currentSessionId' | 'isBtwActive'>;
     column: Pick<ReturnType<typeof useComposerColumn>, 'columnPinned'>;
     inlineContext: Pick<ReturnType<typeof useComposerInlineContext>, 'attachmentsToSend' | 'inlineDrafts'>;
@@ -26,8 +26,8 @@ type Dependencies = {
 export function useComposerAttachmentCompatibility({
     selection, sessionScope, column, inlineContext, draftText, i18n,
 }: Dependencies) {
-    const { currentProviderId, currentModelId, currentModelMetadata } = selection;
     const { attachedFiles, chatDraftIdentity, currentSessionId, isBtwActive } = sessionScope;
+    const model = isBtwActive ? selection.btwModelMetadata : selection.currentModelMetadata;
     const { attachmentsToSend, inlineDrafts } = inlineContext;
     const { t } = i18n;
     const draftKey = chatDraftIdentity ? getChatDraftIdentityKey(chatDraftIdentity) : '';
@@ -43,9 +43,9 @@ export function useComposerAttachmentCompatibility({
             return;
         }
 
-        const inputModalities = currentModelMetadata?.modalities?.input;
+        const inputModalities = model?.modalities?.input;
         if (!inputModalities) return;
-        const modelKey = `${currentProviderId ?? ''}/${currentModelId ?? ''}`;
+        const modelKey = `${model.providerId}/${model.id}`;
         const modalitySignature = inputModalities.slice().sort().join(',');
         const previous = checked.get(draftKey);
         const filesToCheck = previous?.modelKey === modelKey && previous.modalitySignature === modalitySignature
@@ -65,7 +65,7 @@ export function useComposerAttachmentCompatibility({
         const summarize = (filenames: string[]) => (filenames.length > 3
             ? `${filenames.slice(0, 3).join(', ')} (+${filenames.length - 3})`
             : filenames.join(', '));
-        const modelName = currentModelMetadata.name ?? currentModelId ?? '';
+        const modelName = model.name ?? model.id;
 
         const images = unsupported.filter(({ modality }) => modality === 'image');
         if (images.length > 0) {
@@ -91,5 +91,5 @@ export function useComposerAttachmentCompatibility({
             modalities: unsupportedModalities.map((modality) => modalityLabels[modality]).join(', '),
             files: summarize(incompatibleFiles.map(({ attachment }) => attachment.filename)),
         }), { id: `attachment-modalities:${modelKey}` });
-    }, [selectionMatches, draftKey, attachedFiles, attachmentsToSend, inlineDrafts, currentModelId, currentModelMetadata, currentProviderId, t]);
+    }, [selectionMatches, draftKey, attachedFiles, attachmentsToSend, inlineDrafts, model, t]);
 }

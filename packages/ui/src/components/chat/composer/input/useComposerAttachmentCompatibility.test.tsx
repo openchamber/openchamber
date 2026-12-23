@@ -26,9 +26,12 @@ let root: Root;
 let restoreToast: () => void;
 const originalRaf = globalThis.requestAnimationFrame;
 
-type Props = { target: typeof a; model: string; pinned?: boolean; btw?: boolean };
+type Props = { target: typeof a; model: string; pinned?: boolean; btwModel?: string };
 
-function Probe({ target, model, pinned = false, btw = false }: Props) {
+const metadata = (id: string) => ({ id, providerId: 'demo', name: id, modalities: { input: ['text', id] } });
+
+function Probe({ target, model, pinned = false, btwModel }: Props) {
+    const btw = Boolean(btwModel);
     const identity = useShownSessionSelection(target);
     const column = { columnPinned: pinned };
     const sessionScope = {
@@ -45,15 +48,15 @@ function Probe({ target, model, pinned = false, btw = false }: Props) {
         setMessage: composerText.set, confirmedMentionsRef: React.useRef(new Set<string>()),
     });
     const selection = {
-        currentProviderId: 'demo', currentModelId: model,
-        currentModelMetadata: { id: model, providerId: 'demo', name: model, modalities: { input: ['text', model] } },
+        currentModelMetadata: metadata(model),
+        btwModelMetadata: btwModel ? metadata(btwModel) : undefined,
     };
     const dependencies = { selection, sessionScope, i18n: useI18n(), column, inlineContext, draftText: { composerText } };
     useComposerAttachmentCompatibility(dependencies);
     return null;
 }
 
-const show = (target: typeof a, model: string, live = target, options?: Pick<Props, 'pinned' | 'btw'>) => act(() => {
+const show = (target: typeof a, model: string, live = target, options?: Pick<Props, 'pinned' | 'btwModel'>) => act(() => {
     useSessionUIStore.setState({ currentSessionId: live.sessionId, currentSessionDirectory: live.directory });
     root.render(<I18nProvider><Probe target={target} model={model} {...options} /></I18nProvider>);
 });
@@ -167,10 +170,23 @@ test('inline comment edits and annotation screenshots can make retained files se
     expect(warnings[1]).toContain('clip.mp4');
 });
 
-for (const mode of ['pinned', 'btw'] as const) {
-    test(`${mode} still checks its own attachments independently of the main selection`, () => {
-        show(a, 'notes', b, { [mode]: true });
-        attach();
-        expect(warnings.length).toBe(1);
-    });
-}
+test('a pinned composer checks its own attachments independently of the main selection', () => {
+    show(a, 'notes', b, { pinned: true });
+    attach();
+    expect(warnings.length).toBe(1);
+});
+
+test('BTW checks attachment changes and Undo against the model selected for the question', () => {
+    show(a, 'notes', b, { btwModel: 'video' });
+    attach();
+    act(() => composerText.set(''));
+    act(() => composerText.set(clip));
+    expect(warnings).toEqual([]);
+    show(a, 'video', b, { btwModel: 'question' });
+    expect(warnings.length).toBe(1);
+    expect(warnings[0]).toContain('question');
+    act(() => composerText.set(''));
+    act(() => composerText.set(clip));
+    expect(warnings.length).toBe(2);
+    expect(warnings[1]).toContain('question');
+});
