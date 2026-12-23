@@ -40,6 +40,7 @@ public class UbuntuRootfsInstallerTest {
         assertTrue(script.contains("if [ ! -e \"$ROOTFS\" ] && [ -e \"$BACKUP_ROOTFS\" ]"));
         assertTrue(script.contains(UbuntuRootfsInstaller.READY_MARKER));
         assertTrue(script.contains("offline_bundle=1"));
+        assertTrue(script.contains("runtime_revision=4"));
         assertTrue(script.indexOf("tar -xzpf") < script.indexOf("version=24.04.5"));
         assertTrue(script.contains("storage/emulated/0"));
         assertTrue(script.contains("/workspace"));
@@ -66,17 +67,40 @@ public class UbuntuRootfsInstallerTest {
         manifest.setProperty("node_version", "26.15.1");
         manifest.setProperty("bun_version", "1.4.5");
         manifest.setProperty("openchamber_version", "2.11.0");
-        manifest.setProperty("runtime_revision", "3");
+        manifest.setProperty("runtime_revision", "4");
+        manifest.setProperty("health_route_overlay", "1");
         manifest.setProperty("archive_sha256", "a".repeat(64));
         manifest.setProperty("archive_size_bytes", "100");
         manifest.setProperty("expanded_size_bytes", "1000");
 
         assertTrue(UbuntuRootfsInstaller.isCompatibleBundleManifest(manifest));
-        manifest.setProperty("runtime_revision", "2");
-        assertFalse(UbuntuRootfsInstaller.isCompatibleBundleManifest(manifest));
         manifest.setProperty("runtime_revision", "3");
+        assertFalse(UbuntuRootfsInstaller.isCompatibleBundleManifest(manifest));
+        manifest.setProperty("runtime_revision", "4");
+        manifest.remove("health_route_overlay");
+        assertFalse(UbuntuRootfsInstaller.isCompatibleBundleManifest(manifest));
+        manifest.setProperty("health_route_overlay", "1");
         manifest.setProperty("archive_sha256", "not-a-digest");
         assertFalse(UbuntuRootfsInstaller.isCompatibleBundleManifest(manifest));
+    }
+
+    @Test
+    public void refusesToReuseAnExistingRootfsBuiltWithoutTheCurrentRuntimeRevision() throws Exception {
+        File rootfs = Files.createTempDirectory("openchamber-rootfs-revision").toFile();
+        File marker = new File(rootfs, UbuntuRootfsInstaller.READY_MARKER);
+        String base = "version=24.04.5\n"
+            + "distribution=ubuntu\n"
+            + "sha256=" + UbuntuRootfsInstaller.SHA256 + "\n"
+            + "offline_bundle=1\n";
+        try {
+            Files.write(marker.toPath(), (base + "runtime_revision=3\n").getBytes(StandardCharsets.UTF_8));
+            assertFalse(UbuntuRootfsInstaller.isReady(rootfs));
+            Files.write(marker.toPath(), (base + "runtime_revision=4\n").getBytes(StandardCharsets.UTF_8));
+            assertTrue(UbuntuRootfsInstaller.isReady(rootfs));
+        } finally {
+            marker.delete();
+            rootfs.delete();
+        }
     }
 
     @Test

@@ -419,7 +419,7 @@ final class UbuntuRuntimeProvisioner {
             return value.contains("node=" + NODE_VERSION)
                 && value.contains("bun=" + BUN_VERSION)
                 && value.contains("openchamber=" + OPENCHAMBER_VERSION)
-                && value.contains("runtime_revision=3")
+                && value.contains("runtime_revision=4")
                 && value.contains("offline_bundle=1");
         } catch (IOException error) {
             return false;

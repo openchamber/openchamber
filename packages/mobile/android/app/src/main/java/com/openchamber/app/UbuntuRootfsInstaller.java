@@ -28,7 +28,7 @@ final class UbuntuRootfsInstaller {
     static final String BUNDLED_ARCHIVE_ASSET = "offline-runtime/openchamber-ubuntu-24.04.5-arm64.ocbundle";
     static final String BUNDLED_MANIFEST_ASSET = "offline-runtime/runtime-manifest.properties";
     static final String BUNDLED_ARCHIVE_NAME = "openchamber-ubuntu-24.04.5-arm64.tar.gz";
-    static final int OFFLINE_RUNTIME_REVISION = 3;
+    static final int OFFLINE_RUNTIME_REVISION = 4;
     static final long MAX_ARCHIVE_BYTES = 1_500L * 1024L * 1024L;
     static final long MINIMUM_FREE_BYTES = 256L * 1024L * 1024L;
     private static final long INSTALL_TIMEOUT_MS = 15L * 60L * 1000L;
@@ -225,6 +225,7 @@ final class UbuntuRootfsInstaller {
             String value = new String(bytes, 0, count, java.nio.charset.StandardCharsets.UTF_8);
             return value.contains("version=" + VERSION)
                 && value.contains("sha256=" + SHA256)
+                && value.contains("runtime_revision=" + OFFLINE_RUNTIME_REVISION)
                 && value.contains("offline_bundle=1");
         } catch (IOException error) {
             return false;
@@ -239,6 +240,7 @@ final class UbuntuRootfsInstaller {
             && "1.4.5".equals(manifest.getProperty("bun_version"))
             && "2.11.0".equals(manifest.getProperty("openchamber_version"))
             && String.valueOf(OFFLINE_RUNTIME_REVISION).equals(manifest.getProperty("runtime_revision"))
+            && "1".equals(manifest.getProperty("health_route_overlay"))
             && isSha256(manifest.getProperty("archive_sha256"))
             && isPositiveLong(manifest.getProperty("archive_size_bytes"))
             && isPositiveLong(manifest.getProperty("expanded_size_bytes"));
@@ -362,7 +364,7 @@ final class UbuntuRootfsInstaller {
             "[ -x \"$TEMP_ROOTFS/bin/sh\" ] || { echo OPENCHAMBER_ROOTFS_INVALID >&2; exit 81; }",
             "\"$BB\" mkdir -p \"$TEMP_ROOTFS/proc\" \"$TEMP_ROOTFS/dev\" \"$TEMP_ROOTFS/sys\" \"$TEMP_ROOTFS/workspace\" \"$TEMP_ROOTFS/storage/emulated/0\" \"$TEMP_ROOTFS/sdcard\" \"$TEMP_ROOTFS/tmp\"",
             "\"$BB\" chmod 1777 \"$TEMP_ROOTFS/tmp\"",
-            "printf '%s\\n' 'version=" + VERSION + "' 'distribution=ubuntu' 'sha256=" + SHA256 + "' 'offline_bundle=1' > \"$TEMP_ROOTFS/" + READY_MARKER + "\"",
+            "printf '%s\\n' 'version=" + VERSION + "' 'distribution=ubuntu' 'sha256=" + SHA256 + "' 'runtime_revision=" + OFFLINE_RUNTIME_REVISION + "' 'offline_bundle=1' > \"$TEMP_ROOTFS/" + READY_MARKER + "\"",
             "\"$BB\" chmod 0644 \"$TEMP_ROOTFS/" + READY_MARKER + "\"",
             "if [ -e \"$ROOTFS\" ]; then \"$BB\" mv \"$ROOTFS\" \"$BACKUP_ROOTFS\"; fi",
             "if \"$BB\" mv \"$TEMP_ROOTFS\" \"$ROOTFS\"; then",

@@ -30,17 +30,22 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.5'
+
       - name: Validate offline runtime build script
         run: bash -n packages/mobile/scripts/build-offline-rootfs.sh
 
       - name: Build complete Ubuntu + Node + Bun + OpenChamber image
-        run: sudo bash packages/mobile/scripts/build-offline-rootfs.sh
+        run: sudo env "PATH=${PATH}" bash packages/mobile/scripts/build-offline-rootfs.sh
 
       - name: Verify generated offline runtime manifest
         run: |
           test -s packages/mobile/android/app/src/main/assets/offline-runtime/openchamber-ubuntu-24.04.5-arm64.tar.gz
           test -s packages/mobile/android/app/src/main/assets/offline-runtime/runtime-manifest.properties
-          grep -Fx 'runtime_revision=3' packages/mobile/android/app/src/main/assets/offline-runtime/runtime-manifest.properties
+          grep -Fx 'runtime_revision=4' packages/mobile/android/app/src/main/assets/offline-runtime/runtime-manifest.properties
+          grep -Fx 'health_route_overlay=1' packages/mobile/android/app/src/main/assets/offline-runtime/runtime-manifest.properties
           grep -Fx 'ubuntu_version=24.04.5' packages/mobile/android/app/src/main/assets/offline-runtime/runtime-manifest.properties
           grep -Fx 'node_version=26.15.1' packages/mobile/android/app/src/main/assets/offline-runtime/runtime-manifest.properties
           grep -Fx 'bun_version=1.4.5' packages/mobile/android/app/src/main/assets/offline-runtime/runtime-manifest.properties
