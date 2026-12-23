@@ -95,12 +95,20 @@ it is grouped, priced and drawn.
 - History cost is what OpenCode recorded. A model that recorded no cost but
   used tokens (subscriptions) gets an estimate at API prices, shown with `≈`
   and a hint, never added to the billed figure. The price is the provider's
-  own catalog price, else the price every models.dev entry of the same model
-  id agrees on; with no price or conflicting ones the tokens stay unpriced and
-  the hint says how many. The chart draws cost with estimates when any exists,
-  otherwise tokens.
+  own catalog price, else (for non-local providers) the price every models.dev
+  entry of the same model id agrees on; with no price or conflicting ones the
+  tokens stay unpriced and the hint says how many. The chart draws cost with
+  estimates when any exists, otherwise tokens.
 
 ## Decisions
+
+### Why local providers skip the cross-provider fallback
+
+Local providers (`LOCAL_PROVIDER_IDS` in `usageHistoryModel.ts`) often share
+model ids with hosted entries in models.dev. Falling back to those hosted
+prices would label free local tokens with an API estimate, so only the
+provider's own catalog price is used for them. A local server under a custom
+provider id is not recognized and still gets the fallback.
 
 ### Why estimates sit beside the billed cost and not in it
 

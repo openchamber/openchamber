@@ -92,4 +92,23 @@ describe('usage history model', () => {
     expect(lookup('github-copilot', 'gpt-5')).toEqual({ input: 1.25, output: 10, cacheRead: 0, cacheWrite: 0 });
     expect(lookup('somewhere', 'split')).toBeNull();
   });
+
+  test('does not fall back to hosted catalog prices for local providers', () => {
+    const catalog = new Map([
+      ['openrouter/qwen/qwen3.5-4b', { cost: { input: 0.5, output: 1.5 } }],
+      ['openai/gpt-5', { cost: { input: 1.25, output: 10 } }],
+    ]);
+    const lookup = createPriceLookup(() => ({ input: 0, output: 0 }), catalog);
+    expect(lookup('lmstudio', 'qwen/qwen3.5-4b')).toBeNull();
+    expect(lookup('ollama', 'gpt-5')).toBeNull();
+    expect(lookup('LM-Studio', 'qwen/qwen3.5-4b')).toBeNull();
+    expect(lookup('llama.cpp', 'qwen/qwen3.5-4b')).toBeNull();
+    expect(createPriceLookup(() => ({ input: 2, output: 3 }), catalog)('ollama', 'gpt-5')?.input).toBe(2);
+    expect(lookup('github-copilot', 'gpt-5')).toEqual({ input: 1.25, output: 10, cacheRead: 0, cacheWrite: 0 });
+
+    const days = [day('2026-12-22', 'p1', [model('lmstudio', 'qwen/qwen3.5-4b', 0, 1_000_000, 0)])];
+    expect(groupHistory(days, 'provider', lookup).map((g) => [g.key, g.cost, g.estimate, g.unpriced])).toEqual([
+      ['lmstudio', 0, 0, 1_000_000],
+    ]);
+  });
 });
