@@ -231,6 +231,7 @@ export interface MachinesHubAccess {
   knownNodes: NodesHost['known'];
   liveOfNode: NodesHost['liveOf'];
   demandNodeStatus: NodesHost['demandStatus'];
+  rereadNodeProjects: NodesHost['rereadProjects'];
   prepareMachineFileSeal: PrepareMachineFileSeal;
   getRelayIdentity: () => Promise<RelayIdentity>;
   openMachineFilePayload: (sealed: string, purpose: string) => ReturnType<typeof openMachineFilePayload>;
@@ -550,6 +551,7 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
     knownNodes: host.known,
     liveOfNode: host.liveOf,
     demandNodeStatus: host.demandStatus,
+    rereadNodeProjects: host.rereadProjects,
     prepareMachineFileSeal,
     getRelayIdentity,
     openMachineFilePayload: async (sealed, purpose) => openMachineFilePayload(await getRelayIdentity(), sealed, purpose),

@@ -198,7 +198,6 @@ export interface WorktreeRemovalInput {
   keepUncommittedChanges?: boolean;
   registeredOnly?: boolean;
   deleteLocalBranch?: boolean;
-  createdBranch?: string;
   cancelSetup?: boolean;
   teardownCommand?: string | undefined;
   disposeInstance?: ((directory: string) => Promise<void>) | undefined;
