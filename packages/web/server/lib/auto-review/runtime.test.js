@@ -60,6 +60,8 @@ const createOpenCode = () => {
     // Revert boundaries staged per session; a commit deletes from there on.
     reverts: {},
     failSessionReads: 0,
+    olderReads: 0,
+    failOlderReads: 0,
     failRevertCommits: 0,
     counter: 0,
   };
@@ -114,7 +116,16 @@ const createOpenCode = () => {
     if (!match) return json({ error: 'not found' }, 404);
     const sessionID = decodeURIComponent(match[1]);
     if (!state.records[sessionID]) return json({ error: 'not found' }, 404);
-    if (match[2] === 'message') return json({ data: [...state.records[sessionID]].reverse(), cursor: {} });
+    if (match[2] === 'message') {
+      const query = new URL(url).searchParams;
+      const from = Number(query.get('cursor') ?? 0);
+      if (from > 0) {
+        state.olderReads += 1;
+        if (state.olderReads <= state.failOlderReads) return json({ error: 'boom' }, 500);
+      }
+      const data = [...state.records[sessionID]].reverse().slice(from, from + Number(query.get('limit') ?? 50));
+      return json({ data, cursor: data.length ? { next: String(from + data.length) } : {} });
+    }
     const body = JSON.parse(init.body);
     if (match[2] === 'prompt' && state.failPrompts > 0) {
       state.failPrompts -= 1;
@@ -318,6 +329,67 @@ describe('createAutoReviewRuntime', () => {
     expect(openCode.state.prompts).toHaveLength(1);
     await runtime.flush();
     expect(ended).toEqual([]);
+  });
+
+  it('does not end a step on a compaction OpenCode ran, before or after its answer', async () => {
+    const { runtime, openCode, emit } = await createRuntime();
+    const { records, replies } = openCode.state;
+    const compact = (created) => records[ORIGINAL].push(
+      { type: 'compaction', id: `msg_compaction${created}`, status: 'completed', time: { created } },
+      { type: 'idle', id: `msg_compacted${created}`, outcome: 'succeeded', time: { created } },
+    );
+    records[ORIGINAL].push({ type: 'idle', id: 'msg_older', outcome: 'succeeded', time: { created: 1 } });
+    // The prompt is admitted, but its record waits behind a compaction.
+    let readsAfterPrompt = 0;
+    const original = openCode.fetchImpl.getMockImplementation();
+    openCode.fetchImpl.mockImplementation(async (url, init) => {
+      const response = await original(url, init);
+      if (openCode.state.prompts.length > 0 && new URL(url).pathname.endsWith(`${ORIGINAL}/message`)) readsAfterPrompt += 1;
+      if (String(url).endsWith(`${ORIGINAL}/prompt`)) {
+        records[ORIGINAL].splice(records[ORIGINAL].findIndex(({ id }) => id === 'msg_older') + 1);
+        compact(2);
+      }
+      return response;
+    });
+    runtime.start();
+    await runtime.startRun(startInput());
+    // A second read means the first one did not take the compaction for the end of the step.
+    await vi.waitFor(() => expect(readsAfterPrompt).toBeGreaterThan(1));
+    expect(openCode.state.prompts).toHaveLength(1);
+    expect(runOf(runtime)).toMatchObject({ status: 'running', step: 'handoff' });
+
+    replies[REVIEW].push(FINAL_MARKER_CLEAN);
+    records[ORIGINAL].push(
+      { type: 'user', id: 'msg_prompt', text: 'Write a handoff.' },
+      { type: 'assistant', id: 'msg_answer', content: [{ type: 'text', text: 'The handoff.' }], time: { created: 3 } },
+      { type: 'idle', id: 'msg_answered', outcome: 'succeeded', time: { created: 3 } },
+    );
+    compact(4);
+    emit({ type: 'session.status', properties: { sessionID: ORIGINAL, status: { type: 'idle' } } });
+    await vi.waitFor(() => expect(openCode.state.prompts.length).toBeGreaterThan(1));
+    expect(openCode.state.prompts[1]).toMatchObject({ sessionID: REVIEW, text: 'Review this.\n\nThe handoff.' });
+  });
+
+  it('finds the answer on the older page, behind a compaction that fills the newest one', async () => {
+    const { runtime, openCode } = await createRuntime();
+    const { records, replies } = openCode.state;
+    openCode.state.failOlderReads = 1;
+    replies[ORIGINAL].push('The handoff.');
+    const original = openCode.fetchImpl.getMockImplementation();
+    openCode.fetchImpl.mockImplementation(async (url, init) => {
+      const response = await original(url, init);
+      if (String(url).endsWith(`${ORIGINAL}/prompt`)) records[ORIGINAL].push(
+        { type: 'compaction', id: 'msg_compaction', status: 'completed', time: { created: 2 } },
+        ...Array.from({ length: 48 }, (_, index) => ({ type: 'agent-switched', id: `msg_switch${index}`, time: { created: 2 } })),
+        { type: 'idle', id: 'msg_compacted', outcome: 'succeeded', time: { created: 2 } },
+      );
+      return response;
+    });
+    runtime.start();
+    await runtime.startRun(startInput());
+    expect(await until(() => openCode.state.prompts.length > 1 || runOf(runtime)?.status === 'failed')).toBe(true);
+    expect(openCode.state.prompts[1]).toMatchObject({ sessionID: REVIEW, text: 'Review this.\n\nThe handoff.' });
+    expect(openCode.state.olderReads).toBe(2);
   });
 
   it('reports a failed turn with its error', async () => {

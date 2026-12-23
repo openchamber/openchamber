@@ -15,7 +15,7 @@ import { archivedEventSchema, deletedEventSchema, dispatchEventSchema, statusEve
 import { REPORT_STATES, sessionReportMetadataSchema, waitNoteSchema, type SessionReport } from './report.js';
 import { assignmentSchema, idleRecordSchema, measureAssignment } from './assignment.js';
 import { mergeAsked, owesAnswerNow, type SentPrompt } from './asked.js';
-import { readDispatchOutcome, turnsAfter, type FollowedTurn } from './turns.js';
+import { latestIdleId, readDispatchOutcome, realIdleId, turnsAfter, withOlderRecords, type FollowedTurn } from './turns.js';
 import { createTickTimers } from './tick-timers.js';
 import { createStatusDelivery, openTurnDeadline, statusEntryFields } from './status-delivery.js';
 import { buildDispatchResultMessage, createMessageId, DISPATCH_RESULT_SOURCE, type DispatchOutcome, type DispatchResultMessage } from './message.js';
@@ -81,7 +81,7 @@ const sessionRecordSchema = z.object({
 });
 export type DispatchPermissionRule = NonNullable<z.output<typeof sessionRecordSchema>['permissions']>[number];
 
-const messagePageSchema = z.object({ data: z.array(z.unknown()) });
+const messagePageSchema = z.object({ data: z.array(z.unknown()), cursor: z.object({ next: z.string().nullish() }).optional().catch(undefined) });
 
 const errorCodeSchema = z.object({ code: z.string() });
 
@@ -238,8 +238,8 @@ export function createDispatchResultsRuntime({
   const readWatchedSession = async (sessionId: string): Promise<WatchedSession | null> => {
     const statuses = await activityProbe.fetchActiveSessionStatuses();
     if (!statuses) return null;
-    const readPage = () => openCodeRequest(`/api/session/${encodeURIComponent(sessionId)}/message`, messagePageSchema, {
-      query: { limit: String(MESSAGE_PAGE_LIMIT), order: 'desc' },
+    const readPage = (from: Record<string, string> = { order: 'desc' }) => openCodeRequest(`/api/session/${encodeURIComponent(sessionId)}/message`, messagePageSchema, {
+      query: { limit: String(MESSAGE_PAGE_LIMIT), ...from },
     });
     try {
       const active = new Set(Object.keys(statuses));
@@ -256,7 +256,10 @@ export function createDispatchResultsRuntime({
         page = await readPage();
       }
       if (!page) return null;
-      const newestIdleId = page.data.map((record) => parsedData(idleRecordSchema.safeParse(record))?.id).find(Boolean) ?? null;
+      const records = await withOlderRecords(page, MESSAGE_PAGE_LIMIT, pendingFor(sessionId).map((entry) => entry.afterIdleId), (cursor) => readPage({ cursor }));
+      if (!records) return null;
+      const newestIdle = records.map((record) => parsedData(idleRecordSchema.safeParse(record))?.id).find(Boolean);
+      const newestIdleId = newestIdle ? realIdleId(records, newestIdle) : null;
       const directory = session.location?.directory;
       const readings = new Map<string, Promise<string | undefined>>();
       const context = async (idleId: string) => {
@@ -264,11 +267,11 @@ export function createDispatchResultsRuntime({
         if (previous) return previous;
         const client = directory ? OpenCode.make({ baseUrl: new URL(buildOpenCodeUrl('/api/info', '')).origin,
           headers: { ...getOpenCodeAuthHeaders(), 'x-opencode-directory': encodeURIComponent(directory) }, fetch: fetchImpl }) : undefined;
-        const reading = reportContext(client, sessionId, page.data, idleId, MESSAGE_PAGE_LIMIT);
+        const reading = reportContext(client, sessionId, records, latestIdleId(records, idleId), MESSAGE_PAGE_LIMIT);
         readings.set(idleId, reading);
         return reading;
       };
-      return { kind: 'ended', title: session.title?.trim() ?? '', records: page.data, ownerId: ownerKeyOfSession(session), archived: Boolean(session.time?.archived), active, report, newestIdleId, context };
+      return { kind: 'ended', title: session.title?.trim() ?? '', records, ownerId: ownerKeyOfSession(session), archived: Boolean(session.time?.archived), active, report, newestIdleId, context };
     } catch (error) {
       if (hasStatus(error) && error.status === 404) return { kind: 'deleted' };
       return null;
@@ -601,7 +604,7 @@ export function createDispatchResultsRuntime({
           outcome,
           body: held.length > 0 ? joinBodies([...held, outcomeBody(outcome, sessionId)], sessionId) : outcomeBody(outcome, sessionId),
         });
-        if (watched.kind === 'ended') message.metadata.assignment = measureAssignment(watched.records);
+        if (watched.kind === 'ended') message.metadata.assignment = measureAssignment(watched.records, watched.newestIdleId);
         if (watched.kind === 'ended' && watched.newestIdleId) {
           const context = await watched.context(watched.newestIdleId).catch(() => undefined);
           if (context) includeContext(message, context);

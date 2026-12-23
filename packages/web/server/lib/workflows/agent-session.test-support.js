@@ -2,7 +2,7 @@ import { expect, vi } from 'vitest';
 
 /** An OpenCode answering only at the fetch boundary, with one worker session whose turns and jobs a test sets. */
 export const createFakeOpenCode = ({ sessionId = 'ses_worker', metadata } = {}) => {
-  const state = { active: false, records: [], jobs: [], jobReads: 0, deleted: false, usageFails: false, cancelFails: false, removeFails: false, interrupts: 0, prompts: 0, cancelled: [], removed: [], notes: [], children: {}, interrupted: [] };
+  const state = { active: false, records: [], jobs: [], jobReads: 0, deleted: false, usageFails: false, cancelFails: false, olderReads: 0, olderFails: 0, removeFails: false, interrupts: 0, prompts: 0, cancelled: [], removed: [], notes: [], children: {}, interrupted: [] };
   const usage = { cost: 0.5, tokens: { input: 10, output: 5, reasoning: 1, cache: { read: 100, write: 4 } } };
   state.metadata = metadata;
   let idles = 0;
@@ -35,8 +35,13 @@ export const createFakeOpenCode = ({ sessionId = 'ses_worker', metadata } = {}) 
       if (state.deleted) return gone();
       const query = new URL(String(url)).searchParams;
       const type = query.get('type');
-      const data = query.has('cursor') ? [] : state.records.filter(r => !type || r.type === type);
-      return Response.json({ data, cursor: data.length ? { previous: 'previous', next: 'next' } : { previous: null, next: null } });
+      const from = Number(query.get('cursor') ?? 0);
+      if (from > 0) {
+        state.olderReads += 1;
+        if (state.olderFails-- > 0) return new Response('{}', { status: 500 });
+      }
+      const data = state.records.filter(r => !type || r.type === type).slice(from, from + Number(query.get('limit') ?? 50));
+      return Response.json({ data, cursor: data.length ? { previous: 'previous', next: String(from + data.length) } : { previous: null, next: null } });
     }
     if (pathname.endsWith('/interrupt')) {
       const id = pathname.split('/').at(-2);
