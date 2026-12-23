@@ -994,7 +994,7 @@
     },
     "land/worker.sh": {
       "executable": true,
-      "sha256": "03351aa403d109573219b8f48fabb45a17bf317c72f289ec45f8622743286abf"
+      "sha256": "de3a4aacebc056a48e3f7019e419056b3a4c860a27387bd83231ab5381c53191"
     },
     "live/README.md": {
       "executable": false,

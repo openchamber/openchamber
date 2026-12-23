@@ -222,7 +222,8 @@ verify() {
     echo "Under 18 GiB free: dropping this worker's Cargo cache, so this run compiles for about seven minutes"
     rm -rf "$CARGO_TARGET_DIR" "$CARGO_BUILD_BUILD_DIR"
   fi
-  (($(free_gib) >= 49)) || { echo "Under 49 GiB free on the worker; nothing was built"; exit 75; }
+  # Sealing a tip with new Rust writes 13.5 GiB right after the round. Loop places stop compiling well above this.
+  (($(free_gib) >= 35)) || { echo "Under 35 GiB free on the worker; nothing was built"; exit 75; }
   cd "$L/repo"
   git checkout -q -f --detach "$commit"
   git clean -fdq
