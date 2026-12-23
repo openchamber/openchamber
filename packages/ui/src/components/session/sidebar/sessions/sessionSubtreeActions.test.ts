@@ -42,6 +42,7 @@ const resetGlobalSessions = () => {
       activeSessionIds: [],
       activeRootIds: [],
       activeChildrenByParentId: new Map(),
+      allChildrenByParentId: new Map(),
       activeIdsByDirectory: new Map(),
     },
     hasLoaded: false,

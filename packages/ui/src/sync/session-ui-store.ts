@@ -58,13 +58,13 @@ import { admitUnlistedSession } from "./unlisted-session"
 import { isSessionDirectoryAdmitted } from "./session-admission-rule"
 import { revertAndReportFiles } from "./revert-outcome"
 import {
-  getSyncSessions,
   getAllSyncSessions,
   getSyncMessages,
   getSyncParts,
   getDirectoryState,
   getSyncSessionDirectory,
 } from "./sync-refs"
+import { getKnownSession, getKnownSessionMap } from "./known-session"
 import {
   resolveSessionDirectoryFromSources,
   type SessionDirectoryResolution,
@@ -191,7 +191,7 @@ export async function routeMessage(params: Pick<SendMessageOptions, "isCurrentRu
       ...contextItems,
       ...skillInstructionContext(),
     ]
-    const revertStaged = getSyncSessions(sendDirectory()).some((session) => session.id === params.sessionId && session.revert)
+    const revertStaged = Boolean(getKnownSession(params.sessionId)?.revert)
     await opencodeClient.sendCommand({
       runtimeKey: params.runtimeKey,
       id: params.sessionId,
@@ -1229,7 +1229,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
         if (current !== newId) return
         const memState = getViewportSessionMemory(prevId)
         if (!memState?.isStreaming) {
-          const prevMessages = getSyncMessages(prevId)
+          const prevMessages = getSyncMessages(prevId, get().getDirectoryForSession(prevId) ?? undefined)
           if (prevMessages.length > 0) {
             useViewportStore.getState().updateViewportAnchor(prevId, prevMessages.length - 1)
           }
@@ -2047,9 +2047,9 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
   revertToMessage: (sessionId, messageId, options) => revertAndReportFiles(sessionId, messageId, options?.files),
 
   handleSlashUndo: async (sessionId) => {
-    const messages = getSyncMessages(sessionId)
-    const sessions = getSyncSessions()
-    const currentSession = sessions.find((s) => s.id === sessionId)
+    const directory = get().getDirectoryForSession(sessionId) ?? undefined
+    const messages = getSyncMessages(sessionId, directory)
+    const currentSession = getKnownSession(sessionId)
 
     const userMessages = messages.filter((m) => m.role === "user")
     if (userMessages.length === 0) return
@@ -2065,7 +2065,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
 
     if (!targetMessage) return
 
-    const targetParts = getSyncParts(targetMessage.id)
+    const targetParts = getSyncParts(targetMessage.id, directory)
     const textPart = targetParts.find((p: Part) => p.type === "text") as TextPart | undefined
     const preview = textPart?.text
       ? String(textPart.text).slice(0, 50) + (textPart.text.length > 50 ? "..." : "")
@@ -2081,13 +2081,13 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
   },
 
   handleSlashRedo: async (sessionId) => {
-    const sessions = getSyncSessions()
-    const currentSession = sessions.find((s) => s.id === sessionId)
+    const currentSession = getKnownSession(sessionId)
     const revertToId = currentSession?.revert?.messageID
     if (!revertToId) return
 
+    const directory = get().getDirectoryForSession(sessionId) ?? undefined
     await refetchSessionMessages(sessionId)
-    const messages = getSyncMessages(sessionId)
+    const messages = getSyncMessages(sessionId, directory)
     const userMessages = messages.filter((m) => m.role === "user")
     const revertIndex = revertedUserMessageIndex(messages, userMessages, revertToId)
     const targetMessage = revertIndex >= 0 ? userMessages[revertIndex + 1] : undefined
@@ -2102,8 +2102,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
   },
 
   forkFromMessage: async (sessionId, messageId) => {
-    const sessions = getSyncSessions()
-    const existingSession = sessions.find((s) => s.id === sessionId)
+    const existingSession = getKnownSession(sessionId)
     if (!existingSession) return
 
     try {
@@ -2119,7 +2118,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
   },
 
   forkAfterMessage: async (sessionId, messageId) => {
-    const existingSession = getSyncSessions().find((s) => s.id === sessionId)
+    const existingSession = getKnownSession(sessionId)
     if (!existingSession) return
 
     try {
@@ -2236,8 +2235,8 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
   getSessionsByDirectory: (directory) => {
     const nd = normalizePath(directory)
     if (!nd) return []
-    const sessions = getAllSyncSessions()
-    return sessions.filter((s) => resolveDirectoryKey(s) === nd)
+    const sessions = getKnownSessionMap()
+    return [...sessions.values()].filter((s) => resolveDirectoryKey(s) === nd)
   },
 
   getDirectoryForSession: (sessionId) => {
@@ -2279,8 +2278,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
 
   debugSessionMessages: async (sessionId) => {
     const msgs = getSyncMessages(sessionId)
-    const sessions = getSyncSessions()
-    const session = sessions.find((s) => s.id === sessionId)
+    const session = getKnownSession(sessionId)
     console.log(`Debug session ${sessionId}:`, {
       session,
       messageCount: msgs.length,

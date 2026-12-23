@@ -224,7 +224,9 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
             },
             canAsk: canUseProjectPlanActions && Boolean(turnId), canMultiRun: canUseProjectPlanActions,
             ask: () => {
-                const session = useGlobalSessionsStore.getState().activeSessions.find(({ id }) => id === sessionId);
+                const store = useGlobalSessionsStore.getState();
+                const session = store.activeSessions.find(({ id }) => id === sessionId)
+                    ?? store.entityById.get(sessionId);
                 if (!session || !turnId) return;
                 const identity = getMultiRunIdentity(session);
                 if (identity) useUIStore.getState().setRunOverviewKey(identity.key);

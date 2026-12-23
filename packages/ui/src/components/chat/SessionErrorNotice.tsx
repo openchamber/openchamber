@@ -10,6 +10,7 @@ import { useLatestSessionError } from '@/sync/notification-store';
 import { responseBodyOf, summarizeOpenCodeError } from '@/sync/session-error-log';
 import { useDirectoryStore, useSessionStatus, useSessionStatusSnapshotReady } from '@/sync/sync-context';
 import { refetchSessionMessages } from '@/sync/session-actions';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { LongErrorText } from './LongErrorText';
 import { findRecordedTurnError, readLastMessageState, scheduleUnansweredRechecks, type LastMessageState } from './sessionErrorNoticeState';
 
@@ -52,13 +53,15 @@ const useStoredFailure = (sessionId: string, directory?: string): StoredFailure 
   const getSnapshot = React.useCallback((): StoredFailure => {
     if (!sessionId) return null;
     const state = store.getState();
-    const session = state.session.find((candidate) => candidate.id === sessionId);
+    const session = state.session.find((candidate) => candidate.id === sessionId)
+      ?? useGlobalSessionsStore.getState().entityById.get(sessionId);
     if (!session || !isFailedOutcome(session.outcome)) {
       cacheRef.current = null;
       return null;
     }
     const parent = session.parentID
       ? state.session.find((candidate) => candidate.id === session.parentID)
+        ?? useGlobalSessionsStore.getState().entityById.get(session.parentID)
       : undefined;
     const next: StoredFailure = {
       outcome: session.outcome,
@@ -77,7 +80,14 @@ const useStoredFailure = (sessionId: string, directory?: string): StoredFailure 
   }, [sessionId, store]);
   const subscribe = React.useCallback((notify: () => void) => {
     if (!sessionId) return () => undefined;
-    return store.subscribe(notify);
+    const unsubscribeStore = store.subscribe(notify);
+    const unsubscribeGlobal = useGlobalSessionsStore.subscribe((next, previous) => {
+      if (next.entityById.get(sessionId) !== previous.entityById.get(sessionId)) notify();
+    });
+    return () => {
+      unsubscribeStore();
+      unsubscribeGlobal();
+    };
   }, [sessionId, store]);
   return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 };

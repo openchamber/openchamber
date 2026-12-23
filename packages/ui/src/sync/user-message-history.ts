@@ -2,6 +2,7 @@ import type { Message, Part } from "@/lib/opencode/model"
 import { readPromptOrigin } from "@/lib/opencode/prompt-origin"
 import type { State } from './types';
 import { messagesBefore } from './message-ordering';
+import { resolveSessionRevertMessageID } from './session-revert-resolver';
 import { historyWithPages, type InputHistoryPage } from '@/lib/messages/sharedPageHistory';
 
 type HistoryContext = Extract<Message, { role: 'synthetic' }>;
@@ -109,8 +110,7 @@ export const buildUserMessageHistorySnapshot = (
   }
 
   const messages = state.message[sessionID] ?? [];
-  const session = state.session.find((candidate) => candidate.id === sessionID);
-  const revertMessageID = session?.revert?.messageID;
+  const revertMessageID = resolveSessionRevertMessageID(state.session, sessionID);
   const records: UserMessageHistoryRecord[] = [];
   const commands: TranscriptPrompt[] = [];
   const visible = messagesBefore(messages, revertMessageID);

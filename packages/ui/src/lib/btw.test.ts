@@ -55,6 +55,7 @@ mock.module('@/sync/session-ui-store', () => ({
 }));
 mock.module('@/stores/useGlobalSessionsStore', () => ({
   useGlobalSessionsStore: { getState: () => ({ upsertSession: (session: unknown) => { upsertedSessions.push(session); } }) },
+  resolveGlobalSessionDirectory: () => null,
 }));
 const childStore = {
   getState: () => ({ session: childStoreSessions }),
@@ -68,6 +69,7 @@ const childStores = {
 mock.module('@/sync/sync-refs', () => ({
   registerSessionDirectory: (sessionId: string, directory: string) => { registeredDirectories.push(`${sessionId}:${directory}`); },
   getAllSyncSessionMap: () => new Map(),
+  getSyncSessionDirectory: () => null,
 }));
 
 const { preparePendingBtwSend, btwSessionTitle, startBtwSession, destroyBtwSession, promoteBtwSession, filterBtwTailMessages, buildBtwInFlightNote, BTW_BOUNDARY_INSTRUCTION, BTW_PROMOTION_NOTICE, buildBtwSyntheticTexts } =

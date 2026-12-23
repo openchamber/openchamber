@@ -347,6 +347,7 @@ export function handleEvent(
     if (idleSessionId && resolvedDirectory && resolvedDirectory !== "global") {
       const sessionState = getDirectoryEventState(store, batch)
       const parentID = sessionState.session.find((s) => s.id === idleSessionId)?.parentID
+        ?? useGlobalSessionsStore.getState().entityById.get(idleSessionId)?.parentID
       if (parentID) {
         enqueueSessionMaterialization(resolvedDirectory, parentID, childStores, { reason: "child-session-idle" })
       }
@@ -363,7 +364,8 @@ export function handleEvent(
     ? current.part[toolPartRef.messageID]?.find((part) => part.id === toolPartRef.partID)
     : undefined
   const directoryBeforePatch = payload.type === "session.patched" && payload.properties.patch.directory !== undefined
-    ? current.session.find((session) => session.id === payload.properties.sessionID)?.directory
+    ? (current.session.find((session) => session.id === payload.properties.sessionID)?.directory
+      ?? useGlobalSessionsStore.getState().entityById.get(payload.properties.sessionID)?.directory)
     : undefined
   let sessionMove: SessionMove | null = null
   const draft: State = { ...current }

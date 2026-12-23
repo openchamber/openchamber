@@ -62,7 +62,7 @@ export const collectParentIdDescendantIds = (root: SessionNode): string[] => {
 
 export const buildActiveSessionTreeFromCache = (root: Session): SessionNode => {
   const childrenByParentId = new Map<string, Session[]>();
-  for (const session of readGlobalSessionLineage().descendantsOf(root.id, 'active')) {
+  for (const session of readGlobalSessionLineage().descendantsOf(root.id, root.time?.archived ? 'all' : 'active')) {
     const parentId = session.parentID;
     if (!parentId) continue;
     const siblings = childrenByParentId.get(parentId) ?? [];

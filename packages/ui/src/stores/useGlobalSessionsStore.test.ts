@@ -34,6 +34,7 @@ describe('useGlobalSessionsStore', () => {
         activeSessionIds: [],
         activeRootIds: [],
         activeChildrenByParentId: new Map(),
+        allChildrenByParentId: new Map(),
         activeIdsByDirectory: new Map(),
       },
       hasLoaded: false,

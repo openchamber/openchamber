@@ -1,4 +1,5 @@
 import type { Session } from "@/lib/opencode/model"
+import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
 import { mergeSessionDirectoryMetadata } from "@/stores/globalSessionStructure"
 import { Binary } from "./binary"
 import type { ChildStoreManager } from "./child-store"
@@ -85,4 +86,9 @@ export function mirrorSessionIntoLiveStores(session: Session, directory?: string
     return
   }
   updateLiveSession(session)
+}
+
+export function mirrorSessionIntoKnownStores(session: Session, directory?: string): void {
+  useGlobalSessionsStore.getState().upsertSession(session)
+  mirrorSessionIntoLiveStores(session, directory)
 }

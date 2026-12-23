@@ -15,28 +15,51 @@ import { composerRequestReader, type ComposerBlockingRequests } from "./pending-
 import { useDirectoryStore } from "./directory-sync-hooks"
 import { EMPTY_PERMISSION_REQUESTS, EMPTY_FORM_REQUESTS } from "./sync-empty-values"
 import { useSyncRuntime } from "./sync-runtime-context"
+import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
+import { useGlobalSessionStatusStore } from "./global-session-status"
+
+const ARCHIVED_IDLE_STATUS = { type: "idle" } as const
 
 export function useSessionStatus(sessionID: string, directory?: string) {
   const store = useDirectoryStore(directory)
+  const archived = useGlobalSessionsStore((state) => (
+    sessionID ? state.entityById.get(sessionID)?.time?.archived !== undefined : false
+  ))
   const getSnapshot = useCallback(() => {
     if (!sessionID) return undefined
-    return store.getState().session_status?.[sessionID]
-  }, [sessionID, store])
+    const live = store.getState().session_status?.[sessionID]
+    if (live) return live
+    if (!archived) return undefined
+    const global = useGlobalSessionStatusStore.getState().statusById.get(sessionID)
+    if (global && (!directory || normalizePath(global.directory) === normalizePath(directory))) return global.status
+    return ARCHIVED_IDLE_STATUS
+  }, [archived, directory, sessionID, store])
   const subscribe = useCallback((notify: () => void) => {
     if (!sessionID) return () => undefined
-    return store.subscribe((state, previous) => {
+    const unsubscribeStore = store.subscribe((state, previous) => {
       if (state.session_status?.[sessionID] !== previous.session_status?.[sessionID]) notify()
     })
+    const unsubscribeGlobal = useGlobalSessionStatusStore.subscribe((state, previous) => {
+      if (state.statusById.get(sessionID) !== previous.statusById.get(sessionID)) notify()
+    })
+    return () => {
+      unsubscribeStore()
+      unsubscribeGlobal()
+    }
   }, [sessionID, store])
   return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }
 
 export function useSessionStatusSnapshotReady(directory?: string, sessionID?: string): boolean {
   const store = useDirectoryStore(directory)
+  const archived = useGlobalSessionsStore((state) => (
+    sessionID ? state.entityById.get(sessionID)?.time?.archived !== undefined : false
+  ))
   const getSnapshot = useCallback(() => {
+    if (archived) return true
     const state = store.getState()
     return state.sessionStatusReady === true && (!sessionID || !state.sessionStatusInvalidated?.[sessionID])
-  }, [sessionID, store])
+  }, [archived, sessionID, store])
   const subscribe = useCallback((notify: () => void) => store.subscribe((state, previous) => {
     if (state.sessionStatusReady !== previous.sessionStatusReady
       || (sessionID && state.sessionStatusInvalidated?.[sessionID] !== previous.sessionStatusInvalidated?.[sessionID])) notify()

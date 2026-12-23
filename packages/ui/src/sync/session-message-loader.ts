@@ -34,7 +34,7 @@ import { dropSessionCaches } from "./session-cache"
 import { SessionCacheRetention } from "./session-cache-retention"
 import { readOpeningInbox, type OpeningInboxRead } from "./session-opening-inbox"
 import { SESSION_CACHE_LIMIT } from "./types"
-import { fitPageToCachedWindow, isCachedTranscriptRecord } from "./transcript-cache"
+import { fitPageToCachedWindow, isCachedTranscriptRecord, resolveSessionRevertMessageID } from "./transcript-cache"
 import { extendWindow, findHistoryTrimIndex, hasInitialTurns, hasUserMessage, INITIAL_USER_TURNS, readOlderWindow, MAX_MESSAGE_PAGE_SIZE, refreshWindowGoal, trimToColdWindow, type FetchedPage } from "./session-cold-window"
 
 const INITIAL_MESSAGE_PAGE_SIZE = 100
@@ -264,7 +264,7 @@ export class SessionMessageLoader {
     const current = store.getState()
     const messages = current.message[normalized.sessionID]
     if (!messages) return false
-    if (current.session.find((session) => session.id === normalized.sessionID)?.revert) return false
+    if (resolveSessionRevertMessageID(current.session, normalized.sessionID)) return false
     const cut = findHistoryTrimIndex(messages, getInitialWindowMaxRecords())
     if (cut < 0 || isUndelivered(messages[cut], entry.optimistic)) return false
     const undelivered = messages.slice(0, cut).filter((message) => isUndelivered(message, entry.optimistic))
@@ -533,7 +533,7 @@ export class SessionMessageLoader {
       const firstCachedID = previousCoverage ? undefined : (store.getState().message[normalized.sessionID] ?? []).find(isCachedTranscriptRecord)?.id
       const window = await this.extendWindow(normalized, page, refreshWindowGoal(previousCoverage, joinIDs, firstCachedID), isCurrent, performance)
       if (!window) return
-      page = previousCoverage ? window : fitPageToCachedWindow(store.getState(), normalized.sessionID, window)
+      page = previousCoverage ? window : fitPageToCachedWindow(store.getState(), normalized.sessionID, window, Boolean(resolveSessionRevertMessageID(store.getState().session, normalized.sessionID)))
       const replacesCache = Boolean(previousCoverage) && !page.complete && !page.session.some((message) => joinIDs.has(message.id))
       dropShadowsOutsidePage(entry.optimistic, settled, page)
       const committed = this.commitPage(normalized, entry, store, page, !previousCoverage ? "initial" : replacesCache ? "replace" : "merge", isCurrent, heldBeforeRead, settled)
@@ -804,7 +804,7 @@ export class SessionMessageLoader {
       : { isSatisfied: (window) => hasUserMessage(window.session), targetTurns: 1 }, isCurrent, performance)
     if (!extended) return
     const window = wholeWindow ? trimToColdWindow(extended, getInitialPageSize()) : extended
-    const acceptedPage = fitPageToCachedWindow(store.getState(), target.sessionID, window)
+    const acceptedPage = fitPageToCachedWindow(store.getState(), target.sessionID, window, Boolean(resolveSessionRevertMessageID(store.getState().session, target.sessionID)))
     const committed = this.commitPage(target, entry, store, acceptedPage, "initial", isCurrent)
     if (!committed || !isCurrent()) return
     entry.evicted = false

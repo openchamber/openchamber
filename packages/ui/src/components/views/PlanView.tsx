@@ -20,7 +20,7 @@ import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { createFlexokiCodeMirrorTheme } from '@/lib/codemirror/flexokiTheme';
 import { languageByExtension } from '@/lib/codemirror/languageByExtension';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { useSessions } from '@/sync/sync-context';
+import { useSession } from '@/sync/sync-context';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useSelectionStore } from '@/sync/selection-store';
 import { useConfigStore } from '@/stores/useConfigStore';
@@ -134,7 +134,6 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
   const initializeNewOpenChamberSession = useSessionUIStore((state) => state.initializeNewOpenChamberSession);
   const sendMessage = useSessionUIStore((state) => state.sendMessage);
   const setCurrentSession = useSessionUIStore((state) => state.setCurrentSession);
-  const sessions = useSessions();
   const projects = useProjectsStore((state) => state.projects);
   const activeProjectId = useProjectsStore((state) => state.activeProjectId);
   const gitDirectories = useGitStore((state) => state.directories);
@@ -145,10 +144,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
   const parallelRunOff = useUIStore((state) => state.isMobile);
   const { currentTheme } = useThemeSystem();
 
-  const session = React.useMemo(() => {
-    if (!currentSessionId) return null;
-    return sessions.find((s) => s.id === currentSessionId) ?? null;
-  }, [currentSessionId, sessions]);
+  const session = useSession(currentSessionId) ?? null;
 
   const sessionDirectory = React.useMemo(() => {
     const raw = typeof session?.directory === 'string' ? session.directory : '';

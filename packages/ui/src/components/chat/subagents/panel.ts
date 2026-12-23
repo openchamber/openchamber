@@ -5,6 +5,7 @@ import { isLeadSession } from '@/lib/sessionLead';
 import { isWorkflowAgentSession } from '@/lib/sessionWorkflowMetadata';
 import type { WorkflowRun } from '@/lib/workflows/model';
 import { useWorkflowRunsStore } from '@/lib/workflows/store';
+import { viewedChildIdsOf } from '@/stores/globalSessionStructure';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useUIStore } from '@/stores/useUIStore';
 import type { ChildStoreManager } from '@/sync/child-store';
@@ -45,7 +46,7 @@ const hasListedSubagent = (
 ): boolean => {
   if (!sessionId) return false;
   if (isLeadSession(state.entityById.get(sessionId))) return true;
-  const childIds = state.structure.activeChildrenByParentId.get(sessionId);
+  const childIds = viewedChildIdsOf(state, sessionId);
   if (!childIds) return false;
   for (const id of childIds) {
     const child = state.entityById.get(id);

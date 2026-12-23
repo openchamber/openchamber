@@ -7,9 +7,9 @@ import { isVSCodeRuntime } from "@/lib/desktop"
 import { isMobileSurfaceRuntime } from "@/lib/runtimeSurface"
 import { subscribeDirectorySessionMessages, type DirectoryStore } from "./child-store"
 import { countSyncPerformance } from "./performance-diagnostics"
-import { Binary } from "./binary"
 import { isPartAppend } from "./part-appends"
 import { messagesBefore } from "./message-ordering"
+import { resolveSessionRevertMessageID, subscribeArchivedRevertMessageID } from "./session-revert-resolver"
 import type { State } from "./types"
 import { EMPTY_PARTS, EMPTY_MESSAGES } from "./sync-empty-values"
 import { useDirectoryStore } from "./directory-sync-hooks"
@@ -173,11 +173,6 @@ const snapshotPartsMatchState = (snapshot: SessionMessageRecordsSnapshot, state:
   return true
 }
 
-export const getSessionRevertMessageID = (sessions: State["session"], sessionID: string): string | undefined => {
-  const result = Binary.search(sessions, sessionID, (session) => session.id)
-  return result.found ? sessions[result.index]?.revert?.messageID : undefined
-}
-
 const getReusableSessionMessageRecordsSnapshot = (
   store: StoreApi<DirectoryStore>,
   state: State,
@@ -188,7 +183,7 @@ const getReusableSessionMessageRecordsSnapshot = (
   const cached = readCachedSessionMessageRecordsSnapshot(store, sessionID, suspendPartUpdates, suspendedPartUpdatesMessageID)
   if (!cached) return undefined
   const sourceMessages = state.message[sessionID] ?? EMPTY_MESSAGES
-  const revertMessageID = getSessionRevertMessageID(state.session, sessionID)
+  const revertMessageID = resolveSessionRevertMessageID(state.session, sessionID)
   if (
     cached.sourceMessages === sourceMessages
     && cached.revertMessageID === revertMessageID
@@ -207,7 +202,7 @@ function getVisibleMessagesForSession(state: State, sessionID: string, previous?
   revertMessageID?: string
 } {
   const sourceMessages = state.message[sessionID] ?? EMPTY_MESSAGES
-  const revertMessageID = getSessionRevertMessageID(state.session, sessionID)
+  const revertMessageID = resolveSessionRevertMessageID(state.session, sessionID)
 
   if (
     previous
@@ -370,11 +365,13 @@ export function useSessionMessageRecords(
     })
     const unsubscribeSession = store.subscribe((state, previous) => {
       if (state.session === previous.session) return
-      if (getSessionRevertMessageID(state.session, sessionID) !== getSessionRevertMessageID(previous.session, sessionID)) notify()
+      if (resolveSessionRevertMessageID(state.session, sessionID) !== resolveSessionRevertMessageID(previous.session, sessionID)) notify()
     })
+    const unsubscribeRevert = subscribeArchivedRevertMessageID(sessionID, notify)
     return () => {
       unsubscribeMessages()
       unsubscribeSession()
+      unsubscribeRevert()
     }
   }, [options?.enabled, options?.suspendPartUpdates, options?.suspendPartUpdatesForMessageId, sessionID, store])
 

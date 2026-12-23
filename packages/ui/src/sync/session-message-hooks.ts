@@ -8,7 +8,7 @@ import { EMPTY_USER_MESSAGE_HISTORY_SNAPSHOT, buildUserMessageHistorySnapshot, t
 import { useDirectoryStore, useDirectorySync } from "./directory-sync-hooks"
 import { EMPTY_MESSAGES, EMPTY_PARTS } from "./sync-empty-values"
 import { useSyncRuntime } from "./sync-runtime-context"
-import { getSessionRevertMessageID } from "./session-message-records"
+import { resolveSessionRevertMessageID, subscribeArchivedRevertMessageID } from "./session-revert-resolver"
 
 export function useSessionMessages(sessionID: string, directory?: string) {
   const store = useDirectoryStore(directory)
@@ -190,11 +190,13 @@ export function useTranscriptHistory(sessionID: string, directory?: string): Use
     })
     const unsubscribeSession = store.subscribe((state, previous) => {
       if (state.session === previous.session) return
-      if (getSessionRevertMessageID(state.session, sessionID) !== getSessionRevertMessageID(previous.session, sessionID)) notify()
+      if (resolveSessionRevertMessageID(state.session, sessionID) !== resolveSessionRevertMessageID(previous.session, sessionID)) notify()
     })
+    const unsubscribeRevert = subscribeArchivedRevertMessageID(sessionID, notify)
     return () => {
       unsubscribeMessages()
       unsubscribeSession()
+      unsubscribeRevert()
     }
   }, [sessionID, store])
 

@@ -24,6 +24,7 @@ import { spaceIdOfLocation } from '@/lib/locations/location';
 import { useSpacesStore, type SpaceMark } from '@/lib/spaces/spaces-store';
 import { ensureChatsRootDirectory, hasConfirmedChatsRoot } from '@/lib/chatDirectories';
 import { countSyncPerformance } from '@/sync/performance-diagnostics';
+import { installArchivedRevertResolver } from './archivedRevertResolver';
 import {
   applyGlobalSessionStructureMutations,
   buildGlobalSessionStructure,
@@ -359,8 +360,8 @@ const applySnapshot = (
   const nextEntityById = sessionsChanged
     ? new Map([...nextActiveSessions, ...nextArchivedSessions].map((session) => [session.id, session]))
     : state.entityById;
-  const nextStructure = nextActiveSessions !== state.activeSessions
-    ? buildGlobalSessionStructure(nextActiveSessions)
+  const nextStructure = nextActiveSessions !== state.activeSessions || nextArchivedSessions !== state.archivedSessions
+    ? buildGlobalSessionStructure(nextActiveSessions, nextArchivedSessions)
     : state.structure;
   const nextSessionsByDirectory = nextActiveSessions === state.activeSessions
     ? state.sessionsByDirectory
@@ -628,7 +629,7 @@ const buildManagedChatSessionsState = (sessions: Session[], archivedSessions: Se
   activeSessions: sessions,
   archivedSessions,
   entityById: new Map([...sessions, ...archivedSessions].map((session) => [session.id, session])),
-  structure: buildGlobalSessionStructure(sessions),
+  structure: buildGlobalSessionStructure(sessions, archivedSessions),
   sessionsByDirectory: buildSessionsByDirectory(sessions),
   reviewTransferBySessionId: buildReviewTransferMap(sessions),
 });
@@ -943,7 +944,7 @@ export const useGlobalSessionsStore = create<GlobalSessionsState>((set, get) => 
         activeSessions: nextActiveSessions,
         archivedSessions: nextArchivedSessions,
         entityById: new Map([...nextActiveSessions, ...nextArchivedSessions].map((session) => [session.id, session])),
-        structure: activeChanged ? buildGlobalSessionStructure(nextActiveSessions) : state.structure,
+        structure: activeChanged || archivedChanged ? buildGlobalSessionStructure(nextActiveSessions, nextArchivedSessions) : state.structure,
         sessionsByDirectory: nextSessionsByDirectory,
         reviewTransferBySessionId: nextActiveSessions === state.activeSessions
           ? state.reviewTransferBySessionId
@@ -1020,15 +1021,13 @@ export const useGlobalSessionsStore = create<GlobalSessionsState>((set, get) => 
 
 const persistGlobalSnapshotFrom = (state: GlobalSessionsState, previous: GlobalSessionsState): void => {
   if (state.hasLoaded) {
-    if (state.activeSessions !== previous.activeSessions || !previous.hasLoaded) {
-      persistGlobalSessionSnapshot(state.activeSessions);
-    }
+    if (state.activeSessions !== previous.activeSessions || !previous.hasLoaded) persistGlobalSessionSnapshot(state.activeSessions);
     return;
   }
-  if (state.mutationRevision !== previous.mutationRevision) {
-    persistGlobalSessionSnapshot(overlayMutationsSince(state, readGlobalSessionSnapshot(), [], 0).activeSessions);
-  }
+  if (state.mutationRevision !== previous.mutationRevision) persistGlobalSessionSnapshot(overlayMutationsSince(state, readGlobalSessionSnapshot(), [], 0).activeSessions);
 };
+
+installArchivedRevertResolver(useGlobalSessionsStore);
 
 useGlobalSessionsStore.subscribe((state, previous) => {
   countSyncPerformance('globalSessionPublications');
