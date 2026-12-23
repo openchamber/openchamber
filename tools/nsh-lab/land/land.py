@@ -3,11 +3,13 @@
 
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import fcntl
 import json
 import os
 from pathlib import Path
+import queue
 import re
 import shlex
 import shutil
@@ -18,6 +20,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 
 ROOT = Path(os.environ.get("NSH_LAND_HOME", Path.home() / ".openchamber-nsh/land"))
 REPO = ROOT / "repo"
@@ -31,6 +34,13 @@ QUEUE = ROOT / "queue"
 BATCH = 8
 # A check takes a round of its own, so changes that can land go before it unless it has waited this long.
 CHECK_YIELDS = 30 * 60
+# Pairs of one batch that play at a time. Each waits for memory by itself.
+REPLAYS = 3
+# After a fault of the machine. A full disk needs minutes, and four quick tries would refuse the change.
+PAUSE = int(os.environ.get("NSH_LAND_PAUSE", 120))
+UNBUILT = 13  # `replay` in the loop: the page of the whole batch does not build.
+# What a page has to be compiled for, which takes minutes. `rust_files` in `build` decides it exactly.
+COMPILED = re.compile(r"packages/nsh/(?:(?:ext|patches)/|nsh\.json$|nsh-rust\.lock$|scripts/nsh(?:$|-patches\.sh$))(?!.*\.(?:md|d\.ts)$)")
 SUBJECT = re.compile(r"(feat|fix|perf|refactor|docs|test|build|ci|chore|style|revert)(\([a-z0-9,/ -]+\))?!?: \S.*")
 
 
@@ -310,6 +320,12 @@ def halve(batch):
         ticket.save(cap=(len(batch) + 1) // 2)
 
 
+def set_aside(tickets):
+    """These are checked alone, behind the others."""
+    for ticket in tickets:
+        ticket.save(cap=1, turn=time.time())
+
+
 def split(batch, report):
     """After a failed batch: whose files the report names is checked alone, behind the others; otherwise halves."""
     def named(paths):
@@ -318,10 +334,64 @@ def split(batch, report):
 
     suspects = [ticket for ticket, _, paths in batch if named(paths)]
     if suspects and len(suspects) < len(batch):
-        for ticket in suspects:
-            ticket.save(cap=1, turn=time.time())
+        set_aside(suspects)
     else:
         halve(batch)
+
+
+def replay(batch, tip, output):
+    """Compares the whole batch once with the pair of each change in it: (code, the changes whose pair failed)."""
+    tree = git("rev-parse", f"{batch[-1][1]}^{{tree}}")
+    tickets = [ticket for ticket, _, _ in batch if ticket.proof and (ticket.proof["tree"] != tree or ticket.proof["tip"] != tip)]
+    if not tickets:
+        return 0, []
+    client = git("show", f"{SOURCE}:tools/nsh-lab/loop/loop")
+    # Each place makes the page once, for all pairs that it plays. Pages that need a compiler are made in one place only.
+    compiled = any(COMPILED.match(path) for path in git("diff", "--name-only", tip, tree).splitlines())
+    names = [f"replay_{uuid.uuid4().hex}" for _ in tickets[:1 if compiled else REPLAYS]]
+    places = queue.LifoQueue()
+    for name in names:
+        places.put(name)
+
+    broken = threading.Event()
+
+    def play(ticket):
+        place = places.get()
+        try:
+            if broken.is_set():
+                return UNBUILT, b"Not played, because the page of this batch does not build.\n"
+            code, said = play_in(place, ticket)
+            if code == UNBUILT:
+                broken.set()
+            return code, said
+        finally:
+            places.put(place)
+
+    def play_in(place, ticket):
+        with tempfile.TemporaryFile() as said:
+            code = subprocess.run([sys.executable, "-c", client, "_replay", tree, place], cwd=REPO,
+                                  input=json.dumps(ticket.proof).encode(), stdout=said, stderr=subprocess.STDOUT).returncode
+            said.seek(0)
+            return code, said.read()
+
+    codes = []
+    try:
+        with ThreadPoolExecutor(len(names)) as pool:
+            for ticket, (code, said) in zip(tickets, pool.map(play, tickets)):
+                codes.append(code)
+                output.write(f"\nThe pair of: {ticket.message.splitlines()[0]}\n".encode() + said)
+                output.flush()
+                if not code:
+                    with (ROOT / "paired.tsv").open("a") as log:
+                        log.write(f"{time.time()}\t{tree}\treplayed {ticket.proof['tree']}\n")
+    finally:
+        for name in names:
+            subprocess.run([sys.executable, "-c", client, "_replay", "close", name], cwd=REPO, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT)
+    if UNBUILT in codes:
+        return UNBUILT, []
+    failed = [ticket for ticket, code in zip(tickets, codes) if code not in (0, 75, 255)]
+    # A difference counts even if the machine failed for another pair.
+    return 1 if failed else next(filter(None, codes), 0), failed
 
 
 def lead(_):
@@ -343,18 +413,8 @@ def lead(_):
     log = QUEUE / "rounds" / f"{head}.log"
     log.parent.mkdir(exist_ok=True)
     with log.open("wb") as output:
-        code = 0
-        tree = git("rev-parse", f"{head}^{{tree}}")
-        for ticket, _, _ in batch:
-            if not ticket.proof or (ticket.proof["tree"] == tree and ticket.proof["tip"] == tip):
-                continue
-            client = git("show", f"{SOURCE}:tools/nsh-lab/loop/loop")
-            code = subprocess.run([sys.executable, "-c", client, "_replay", tree], cwd=REPO,
-                                  input=json.dumps(ticket.proof).encode(), stdout=output, stderr=subprocess.STDOUT).returncode
-            if code:
-                break
-            with (ROOT / "paired.tsv").open("a") as log_pair:
-                log_pair.write(f"{time.time()}\t{tree}\treplayed {ticket.proof['tree']}\n")
+        code, differing = replay(batch, tip, output)
+        paired = time.time()
         if not code:
             code = verify(head, tip, output)
     report = log.read_text(errors="replace")
@@ -371,7 +431,10 @@ def lead(_):
             # One change that breaks the worker every time must not take the others with it.
             halve(batch)
     elif code and len(batch) > 1:
-        split(batch, report)
+        if len(differing) == 1:
+            set_aside(differing)  # Several at once can also come from one other change, which only halves find.
+        else:
+            split(batch, report)
     elif code:
         members[0].answer(False, report + "The change did not pass. Nothing was pushed or published.", build=head)
     elif members[0].check:
@@ -397,11 +460,13 @@ def lead(_):
         if not ticket.result_path.exists():
             ticket.save(running=0, commit=None)
     with (ROOT / "rounds.jsonl").open("a") as history:
-        history.write(json.dumps({"started": started, "ended": time.time(), "outcome": outcome, "commit": head,
+        history.write(json.dumps({"started": started, "paired": paired, "ended": time.time(), "outcome": outcome, "commit": head,
                                   "changes": [{"at": ticket.at, "message": ticket.message.split("\n")[0],
                                                "answered": ticket.result_path.exists()} for ticket in members]}) + "\n")
     for old in sorted(log.parent.glob("*.log"), key=lambda path: path.stat().st_mtime)[:-50]:
         old.unlink()
+    if outcome == "worker" and any(not ticket.result_path.exists() for ticket in members):
+        time.sleep(PAUSE)
 
 
 def take_turns(ticket, gave_up):

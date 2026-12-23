@@ -42,6 +42,10 @@ SAVED_SYNCED_AGE = 3 * 3600
 KILLED = 3
 # The server of a pair's pages stopped, and not for memory. The edit itself may have done that.
 STOPPED = 12
+# The page of a pair could not be built, so nothing was compared.
+UNBUILT = 13
+# Too little disk. The landing queue takes this as a fault of the machine, and tries again.
+NO_ROOM = 75
 OWN_KIT = "_ownkit"
 # In the root of a place, beside whatever agents write to $LOOP_WORK.
 ASIDE = ".cargo-aside-"
@@ -517,8 +521,9 @@ def room(place):
         print("This edit needs a compiler for our Rust, which only the build server has.", flush=True)
         sys.exit(ELSEWHERE)
     if shutil.disk_usage(ROOT).free < 46 * 2**30:
-        sys.exit("Too little room to compile Rust. Close loop places you do not need. If you took a Rust edit back in this copy, "
-                 "loop close here helps too: the next command then uses the tip's build and compiles nothing.")
+        print("Too little room to compile Rust. Close loop places you do not need. If you took a Rust edit back in this copy, "
+              "loop close here helps too: the next command then uses the tip's build and compiles nothing.", file=sys.stderr, flush=True)
+        sys.exit(NO_ROOM)
     wait_for_memory("rust", place)
 
 
@@ -943,7 +948,12 @@ def pair(place, arguments):
     stop_unit(f"{place.unit}-pages")
     try:
         if place.read().get("shown") != place.read()["tree"] or place.read().get("fast"):
-            show(place, pages=False, proof=True)
+            try:
+                show(place, pages=False, proof=True)
+            except SystemExit as error:
+                if error.code != 1:
+                    raise
+                return UNBUILT
         start_pages(place, "pair")
         code = place.run(f"node {KIT}/play.mjs {place.folder}/scenario/{shlex.join(arguments)}")
         if code not in (0, KILLED) and not pages_run(place):
@@ -1379,7 +1389,8 @@ def main():
     if verb not in ("close", "pictures", "recaptured", "inspect", "saved", "advance") and shutil.disk_usage(ROOT).free < 45 * 2**30:
         sweep()
         if shutil.disk_usage(ROOT).free < 45 * 2**30:
-            sys.exit("Under 45 GiB free after sweeping. Close unused loop copies.")
+            print("Under 45 GiB free after sweeping. Close unused loop copies.", file=sys.stderr, flush=True)
+            sys.exit(NO_ROOM)
     with build.locked(WORK / f".{name}.lock"):
         place = Place(WORK / name, name)
         saved = ROOT / "saved" / name

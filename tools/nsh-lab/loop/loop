@@ -42,6 +42,7 @@ OWN_KIT = "_ownkit"
 MOVED = 93
 KILLED = 3  # The worker took the command down for memory.
 STOPPED = 12  # The server of the pages stopped by itself.
+UNBUILT = 13  # The page did not build.
 # What a new React reading may write in the checkout.
 REFERENCES = re.compile(r"packages/nsh/(tools/test-layouts/react\.jsonl\.xz|units/[a-z0-9-]+/react\.(dark|light)\.(layout\.json|png))")
 
@@ -248,13 +249,14 @@ def bisect(name, root, args, extra):
         (Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{name}.json").unlink(missing_ok=True)
 
 
-def replay(tree, proof):
-    """The landing queue stacked another change first. Compare the exact combined tree."""
+def replay(tree, proof, place=None):
+    """The landing queue stacked another change first. Compare the exact combined tree. In a `place` of the queue's, which stays,
+    the next pair of the same batch finds the page finished."""
     folder = Path(proof["pictures"]) / "scenario"
     args = proof["arguments"]
     if not (folder / args[0]).is_file():
         sys.exit("The saved scenario is gone. Run pair again.")
-    name = "replay_" + uuid.uuid4().hex
+    name = place or "replay_" + uuid.uuid4().hex
     try:
         extra = {path.name: path for path in folder.glob("*.mjs")}
         code = send(name, Path.cwd(), ["pair", *args], extra, tree)
@@ -265,6 +267,10 @@ def replay(tree, proof):
         if code == KILLED:
             print("The comparison was killed twice for memory, which says nothing about the change.")
             sys.exit(75)  # The queue then blames the worker and tries this landing again.
+        if code in (75, 255):
+            sys.exit(code)  # Too little disk, or ssh lost the connection: the machine's fault too.
+        if code == UNBUILT:
+            sys.exit(UNBUILT)  # No other pair of the batch can have a page either.
         if code == 10:
             pictures = call(name, ["pictures", Path(args[0]).stem], stdout=subprocess.PIPE, check=True).stdout
             with tarfile.open(fileobj=io.BytesIO(pictures)) as tar:
@@ -277,8 +283,8 @@ def replay(tree, proof):
         if code:
             sys.exit("The comparison changed after another landing. Run loop update and pair again.")
     finally:
-        call(name, ["close"])
-        (Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{name}.json").unlink(missing_ok=True)
+        if not place:
+            forget(name)
 
 
 def main():
@@ -287,7 +293,9 @@ def main():
     own = sys.argv[1] == "--own-kit"
     verb, *arguments = sys.argv[2 if own else 1:] or [""]
     if verb == "_replay" and not own:
-        return replay(arguments[0], json.load(sys.stdin))
+        if arguments[0] == "close":
+            return forget(arguments[1])
+        return replay(arguments[0], json.load(sys.stdin), *arguments[1:])
     caller, root = Path.cwd(), Path(git("rev-parse", "--show-toplevel"))
     if root.name.endswith(OWN_KIT):
         sys.exit(f"A copy cannot be called *{OWN_KIT}: that is where loop --own-kit works")

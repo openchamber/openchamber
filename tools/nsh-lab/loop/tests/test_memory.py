@@ -269,6 +269,17 @@ class KilledTests(unittest.TestCase):
             self.run_unit(1, "oom-kill", lambda: self.place.quiet("bundle", "true"))
         self.assertEqual((stopped.exception.code, "FAILED" in self.said.getvalue()), (self.worker.KILLED, False))
 
+    def test_a_pair_whose_page_does_not_build_says_so(self):
+        self.place.save(tree="new", shown="old")
+        for code, found in ((1, self.worker.UNBUILT), (self.worker.KILLED, None), (self.worker.ELSEWHERE, None)):
+            with mock.patch.object(self.worker, "stop_unit"), mock.patch.object(self.worker, "show", side_effect=SystemExit(code)):
+                if found:
+                    self.assertEqual(self.worker.pair(self.place, ["a.mjs"]), found)
+                else:
+                    with self.assertRaises(SystemExit) as stopped:
+                        self.worker.pair(self.place, ["a.mjs"])
+                    self.assertEqual(stopped.exception.code, code)
+
     def test_a_pair_without_its_server_is_no_diff(self):
         def pair(code, ended, running):
             def start(place, kind):

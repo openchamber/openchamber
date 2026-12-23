@@ -26,6 +26,21 @@ bad=$(git grep -l BAD "$2" -- packages | sed "s/^[^:]*://") || true
 echo "verified $2"
 '''
 
+REPLAY = '''import json, os, sys, time
+def say(*words):
+    with open(os.environ["NSH_LAND_HOME"] + "/played", "a") as log:
+        log.write(" ".join(words) + "\\n")
+if sys.argv[2] == "close":
+    sys.exit(say("closed", sys.argv[3]))
+proof = json.load(sys.stdin)
+say("starts", proof["name"], sys.argv[3])
+time.sleep(1.5)
+say("ends", proof["name"])
+if proof["code"]:
+    print(proof["name"], "differs")
+sys.exit(proof["code"])
+'''
+
 
 class Queue(unittest.TestCase):
     def setUp(self):
@@ -33,7 +48,7 @@ class Queue(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.top, ignore_errors=True)
         self.home = self.top / "land"
         (self.home / "copies").mkdir(parents=True)
-        self.env = {**os.environ, "NSH_LAND_HOME": str(self.home), "HOME": str(self.top), "TMPDIR": str(self.top),
+        self.env = {**os.environ, "NSH_LAND_HOME": str(self.home), "HOME": str(self.top), "TMPDIR": str(self.top), "NSH_LAND_PAUSE": "0",
                     "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
         self.env.pop("NSH_LAND_SOURCE", None)
         self.hub, seed = self.top / "hub", self.top / "seed"
@@ -99,12 +114,15 @@ class Queue(unittest.TestCase):
         return [line.split()[1] for line in (self.worker / "calls").read_text().splitlines() if line.startswith(verb)]
 
     def queue(self, changes):
-        holder = self.hold(6)
+        # Until all are in the queue: on a busy machine that takes a while when each needs a pair.
+        holder = self.hold(120)
         holder.stdout.readline()
         processes = {name: self.submit(name, *([change] if isinstance(change, str) else change)) for name, change in changes.items()}
-        answers = self.finish(processes)
+        while len(list((self.home / "queue").glob("*.ticket"))) < len(processes) and all(one.poll() is None for one in processes.values()):
+            time.sleep(0.1)
+        holder.kill()
         holder.communicate()
-        return answers
+        return self.finish(processes)
 
     def test_the_loop_forgets_a_copy_that_landed_or_was_dropped(self):
         loop, calls = self.top / "nsh-loop/kit/worker.py", self.top / "calls"
@@ -201,6 +219,83 @@ class Queue(unittest.TestCase):
         self.assertEqual([code for _, code in answers.values()], [0, 1, 0, 0], answers)
         self.assertIn("failed four times", answers["b"][0])
         self.assertEqual(sorted(self.landed()), ["fix: a", "fix: c", "fix: d"])
+
+    def pairs(self, differs=()):
+        """From now on every change needs a pair. A stand-in plays it again: the pair of a change in `differs` fails."""
+        seed = self.top / "seed"
+        client = seed / "tools/nsh-lab/loop/loop"
+        client.parent.mkdir(parents=True)
+        client.write_text(REPLAY)
+        (seed / "packages/nsh/ext").mkdir()
+        (seed / "packages/nsh/ext/view.ts").write_text("compiled\n")
+        self.git("add", "-A", cwd=seed)
+        self.git("commit", "-qm", "seed", cwd=seed)
+        self.git("push", "-q", str(self.hub), "port/nsh", cwd=seed)
+        (self.home / "pairs").mkdir()
+        real = self.submit
+
+        def submit(name, text, file=None):
+            subprocess.run([str(self.home / "land"), "copy", name], env=self.env, check=True, stdout=subprocess.DEVNULL)
+            copy = self.home / "copies" / name
+            (copy / f"packages/nsh/src/{file or name}.ts").write_text(text + "\n")
+            self.git("add", "-A", cwd=copy)
+            tree = self.git("write-tree", cwd=copy).strip()
+            self.git("reset", "-q", "--hard", cwd=copy)
+            (self.home / "pairs" / f"{tree}.json").write_text(json.dumps(dict(
+                tree=tree, tip="0" * 40, scenarios=["a"], sides=["react", "nsh"], arguments=["a.mjs"], name=name, code=int(name in differs))))
+            subprocess.run([str(self.home / "land"), "drop", name], env=self.env, check=True, stdout=subprocess.DEVNULL)
+            return real(name, text, file)
+        self.submit = submit
+
+    def played(self):
+        return [line.split() for line in (self.home / "played").read_text().splitlines()]
+
+    def test_the_pairs_of_a_batch_play_together(self):
+        self.pairs()
+        answers = self.queue({name: "new" for name in "abc"})
+        self.assertEqual([code for _, code in answers.values()], [0] * 3, answers)
+        self.assertEqual([word for word, *_ in self.played()], ["starts"] * 3 + ["ends"] * 3 + ["closed"] * 3)
+        self.assertEqual(len(self.calls("verify")), 1)
+        self.assertEqual([answers["a"][0].count(f"The pair of: fix: {name}") for name in "abc"], [1] * 3)
+
+    def test_only_the_change_whose_pair_differs_leaves_the_batch(self):
+        self.pairs(differs="b")
+        answers = self.queue({name: "new" for name in "abcd"})
+        self.assertEqual([code for _, code in answers.values()], [0, 1, 0, 0], answers)
+        self.assertIn("b differs", answers["b"][0])
+        self.assertEqual(sorted(self.landed()), ["fix: a", "fix: c", "fix: d", "seed"])
+        # All four, then the three without it, then that one alone.
+        self.assertEqual(len([word for word, *_ in self.played() if word == "starts"]), 8)
+        self.assertEqual(len(self.calls("verify")), 1)
+
+    def test_pairs_share_places_and_one_compiles_for_all(self):
+        self.pairs()
+        self.queue({name: "new" for name in "abcde"})
+        used = [line[2] for line in self.played() if line[0] == "starts"]
+        self.assertEqual((len(used), len(set(used))), (5, 3))
+        self.assertEqual({line[1] for line in self.played() if line[0] == "closed"}, set(used))
+        (self.home / "played").unlink()
+        self.queue({"f": "new", "g": ("new", "../ext/view"), "h": "new"})
+        used = [line[2] for line in self.played() if line[0] == "starts"]
+        self.assertEqual((len(used), len(set(used))), (3, 1))
+
+    def test_a_page_that_does_not_build_is_tried_once_a_round(self):
+        self.pairs()
+        client = self.top / "seed/tools/nsh-lab/loop/loop"
+        client.write_text(REPLAY.replace('proof["code"]', '13 * (proof["name"] == "f")'))
+        self.git("commit", "-qam", "client", cwd=self.top / "seed")
+        self.git("push", "-q", str(self.hub), "port/nsh", cwd=self.top / "seed")
+        answers = self.queue({"f": ("new", "../ext/view"), "g": "new", "h": "new"})
+        self.assertEqual([code for _, code in answers.values()], [1, 0, 0], answers)
+        first = [line[1] for line in self.played() if line[0] in ("starts", "closed")][:2]
+        self.assertEqual((first[0], first[1].startswith("replay_")), ("f", True))
+
+    def test_several_differing_pairs_blame_nobody_yet(self):
+        self.pairs(differs="ab")
+        answers = self.queue({name: "new" for name in "abcd"})
+        self.assertEqual([code for _, code in answers.values()], [1, 1, 0, 0], answers)
+        # All four, then a with b, then each of these alone; the other two in between.
+        self.assertEqual(sorted(self.landed())[:2], ["fix: c", "fix: d"])
 
     def merging(self, conflict="", resolve=True):
         """A copy that merges main, which added main.ts and rewrote c.ts."""

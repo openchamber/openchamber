@@ -35,7 +35,7 @@ Everything on BB shares 34 GiB. A command that needs much of it starts only when
 
 If the memory runs out all the same, the command prints `KILLED FOR MEMORY` and ends with 3. That is no failure and no `DIFF`, and a pair gives no receipt. Run it again. A landing whose pair is killed twice goes back into the queue as a fault of the worker.
 
-A pair ends with 12 when the server of its pages stopped for another reason. There is no comparison then either, but if it happens again, your edit may be the cause. Read the `pages.log` it names.
+A pair ends with 13 when its page does not build. It ends with 12 when the server of its pages stopped for another reason. There is no comparison then either, but if it happens again, your edit may be the cause. Read the `pages.log` it names.
 
 ## Change the loop itself
 
