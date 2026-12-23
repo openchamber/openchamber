@@ -377,6 +377,15 @@ obsolete snapshots. A theme or roster replacement recomputes assignments; ordina
 message renders and unrelated config changes reuse them. CSS classes and inline
 labels resolve the same existing theme variables, with no separate agent palette.
 
+`chatPalette.ts` computes the one color behind the chat text for code that must
+correct contrast against it, such as extension label accents. It repeats the
+layers and state order of `themeLook.ts`, so a new layer or state group goes into
+both. It returns null over pictures, patterns, see-through surfaces and colors
+`color.ts` cannot read; callers then keep their ordinary color. A chat in the
+context panel sits on the panel's fill and never on the backdrop. The active
+states come from the root attributes the stylesheet itself matches, through one
+shared observer.
+
 ## Invariants
 
 - Semantic compaction removes only role defaults and resolves dependent roles without each override; coincidentally equal unrelated colors remain authored values.

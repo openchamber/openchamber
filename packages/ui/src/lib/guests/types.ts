@@ -9,6 +9,7 @@ import type {
   GuestLinkAction,
   GuestSettingsSection,
   GuestSurfaceDock,
+  GuestToolAccent,
   GuestToolContribution,
   OpenCodePluginOptionField,
   PublicService,
@@ -74,6 +75,7 @@ export type InstalledGuest = {
   actions?: GuestActionContribution[];
   commands?: GuestCommandContribution[];
   tools?: GuestToolContribution[];
+  toolAccents?: GuestToolAccent[];
   toolLinkSettings?: Record<string, string>;
   fileEditors?: FileEditorContribution[];
   capabilities: PublicGuestCapabilities;

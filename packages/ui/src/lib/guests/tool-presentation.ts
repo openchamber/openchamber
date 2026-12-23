@@ -8,6 +8,7 @@ import {
   GUEST_TOOL_TEMPLATE_VALUE_MAX,
   guestToolPlaceholderPattern,
   type GuestTone,
+  type GuestToolAccent,
   type GuestToolCard,
   type GuestToolContribution,
   type JsonValue,
@@ -20,10 +21,18 @@ import { machineIconSrc, type MachineGuest } from './machine-store.ts';
 import { useGuestsStore } from './store.ts';
 import type { InstalledGuest } from './types.ts';
 
-export type GuestToolRule = GuestToolContribution & {
-  guestId: string;
+type ToolMatch = {
   prefix: string;
   wildcard: boolean;
+};
+
+function toolMatch(match: string): ToolMatch {
+  const wildcard = match.endsWith('*');
+  return { prefix: wildcard ? match.slice(0, -1) : match, wildcard };
+}
+
+export type GuestToolRule = GuestToolContribution & ToolMatch & {
+  guestId: string;
   linkSettings: Readonly<Record<string, string>>;
   iconSrc?: string;
 };
@@ -38,12 +47,10 @@ export const compileGuestToolRules = (guests: readonly MachineGuest[]): GuestToo
     if (!isGuestActive(guest) || !guest.tools?.length) continue;
     for (const tool of guest.tools) {
       const iconSrc = tool.icon && machineIconSrc(guest, tool.icon);
-      const wildcard = tool.match.endsWith('*');
       rules.push({
         ...tool,
+        ...toolMatch(tool.match),
         guestId: guest.id,
-        prefix: wildcard ? tool.match.slice(0, -1) : tool.match,
-        wildcard,
         linkSettings: guest.toolLinkSettings ?? NO_LINK_SETTINGS,
         ...(iconSrc && { iconSrc }),
       });
@@ -52,8 +59,8 @@ export const compileGuestToolRules = (guests: readonly MachineGuest[]): GuestToo
   return rules.length > 0 ? rules : EMPTY_RULES;
 };
 
-export const matchGuestToolRule = (rules: readonly GuestToolRule[], fullToolName: string): GuestToolRule | null => {
-  let wildcardHit: GuestToolRule | null = null;
+export const matchGuestToolRule = <T extends ToolMatch>(rules: readonly T[], fullToolName: string): T | null => {
+  let wildcardHit: T | null = null;
   for (const rule of rules) {
     if (rule.wildcard) {
       if (!wildcardHit && fullToolName.startsWith(rule.prefix)) wildcardHit = rule;
@@ -64,19 +71,24 @@ export const matchGuestToolRule = (rules: readonly GuestToolRule[], fullToolName
   return wildcardHit;
 };
 
-const compiledRules = new WeakMap<readonly InstalledGuest[], GuestToolRule[]>();
+type AccentRule = GuestToolAccent & ToolMatch;
+type CatalogRules = { tools: GuestToolRule[]; accents: AccentRule[]; usesAgent: boolean };
+const compiledRules = new WeakMap<readonly InstalledGuest[], CatalogRules>();
 
-export const rulesForCatalog = (guests: readonly InstalledGuest[]): GuestToolRule[] => {
+export const rulesForCatalog = (guests: readonly InstalledGuest[]): CatalogRules => {
   const known = compiledRules.get(guests);
   if (known) return known;
-  const rules = compileGuestToolRules(guests);
+  const accents = guests.flatMap((guest) => guest.toolAccents && isGuestActive(guest)
+    ? guest.toolAccents.map((rule) => ({ ...rule, ...toolMatch(rule.match) }))
+    : []);
+  const rules = { tools: compileGuestToolRules(guests), accents, usesAgent: accents.some((rule) => 'agent' in rule) };
   compiledRules.set(guests, rules);
   return rules;
 };
 
 export const resolveGuestToolPresentation = (fullToolName: string | undefined | null): GuestToolRule | null => {
   if (!fullToolName) return null;
-  const rules = rulesForCatalog(useGuestsStore.getState().guests);
+  const rules = rulesForCatalog(useGuestsStore.getState().guests).tools;
   return rules.length === 0 ? null : matchGuestToolRule(rules, fullToolName);
 };
 
@@ -84,7 +96,7 @@ export const useGuestToolPresentation = (fullToolName: string | undefined | null
   const guests = useGuestsHere();
   return React.useMemo(() => {
     if (!fullToolName) return null;
-    const rules = rulesForCatalog(guests);
+    const rules = rulesForCatalog(guests).tools;
     return rules.length === 0 ? null : matchGuestToolRule(rules, fullToolName);
   }, [guests, fullToolName]);
 };
@@ -121,6 +133,24 @@ export const readPath = (value: TemplateValue, path: string): TemplateValue => {
   }
   return current;
 };
+
+type AccentColors = {
+  agent: (name: string) => string | undefined;
+  tone: (tone: Exclude<GuestTone, 'neutral'>) => string | undefined;
+};
+
+export function guestToolAccentColor(
+  rules: readonly AccentRule[], tool: string, input: ToolInput, colors: AccentColors,
+): string | undefined {
+  const rule = matchGuestToolRule(rules, tool);
+  if (!rule) return;
+  const path = 'agent' in rule ? rule.agent : rule.value;
+  const { data: value } = stringValue.safeParse(readPath(input, path.slice('input.'.length)));
+  if (!value || value.length > GUEST_TOOL_TEMPLATE_VALUE_MAX || !value.trim()) return;
+  if ('agent' in rule) return colors.agent(value);
+  const tone = Object.hasOwn(rule.tones, value) ? rule.tones[value] : undefined;
+  return tone && tone !== 'neutral' ? colors.tone(tone) : undefined;
+}
 
 export const stringifyTemplateValue = (value: TemplateValue, max: number = GUEST_TOOL_TEMPLATE_VALUE_MAX): string => {
   let text: string;

@@ -57,13 +57,15 @@ describe('parseGuestCatalogJson', () => {
     const card = { match: 'recipe_run', output: 'card', card: { title: '{output.title}' } };
     const input = { inputCode: { field: ' script ', language: 'javascript' }, hideInputPreview: true };
     const [valid, invalid] = readGuests(JSON.stringify({ guests: [
-      { ...guest, tools: [{ ...card, ...input }] },
-      { ...guest, id: 'recipe-older-client', tools: [
+      { ...guest, tools: [{ ...card, ...input }], toolAccents: [{ match: 'recipe_run', agent: 'input.agent' }] },
+      { ...guest, id: 'recipe-older-client', toolAccents: [{ match: 'recipe_run', color: 'red' }], tools: [
         { ...card, inputCode: { fields: ['script'], language: 'javascript' }, hideInputPreview: 'yes' },
         { ...card, match: 'recipe_legacy', inputCode: { field: '__proto__', language: 'javascript' }, hideInputPreview: true },
       ] },
     ] })) ?? [];
     expect(valid?.tools).toEqual([{ ...card, ...input }]);
+    expect(valid?.toolAccents).toEqual([{ match: 'recipe_run', agent: 'input.agent' }]);
+    expect(invalid?.toolAccents).toBeUndefined();
     expect(invalid?.tools?.[0]?.inputCode).toBeUndefined();
     expect(invalid?.tools?.[0]?.hideInputPreview).toBeUndefined();
     expect(invalid?.tools?.[0]?.card).toEqual(card.card);

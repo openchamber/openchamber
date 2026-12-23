@@ -170,6 +170,12 @@ An address from the conversation can carry tracking, fragments or unrelated para
 
 `KEY-123` is only a claim when it stands alone. Inside a word, a path, a URL or a version (`a/DEMO-1`, `DEMO-1-old`, `DEMO-1.5`) it is ordinary text, and an `attach` claim without a link stays text because a chip without its link is not what the user would click.
 
+### Why label accents match independently
+
+A guest can color a label without replacing another guest's title, icon or result. Both lists use the active machine's catalog and the same precedence. The winning accent reads one input path. A missing value leaves the original color in place, even when a broader rule could supply one.
+
+Accents are resolved to concrete colors in `useGuestToolAccents.ts`, not to the `--status-*-text` variables: those are corrected for a status banner, while a theme can give the chat its own background. `lib/theme/chatPalette.ts` works out that background. The shared agent resolver skips hidden agents, so an accent reads the named agent's configured color from the full roster first.
+
 ### Why the tool rules are compiled once per catalog array
 
 Every rendered tool part asks for a rule, and tools stream. Compiling on the catalog array's identity means one pass per catalog change, not per part. The hook subscribes to that array only, which changes on load, install, pause, approval and runtime switch but never while a tool streams.

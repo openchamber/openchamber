@@ -14,6 +14,8 @@ import { HoverTooltip } from '@/components/ui/row-tooltip';
 import { useI18n } from '@/lib/i18n';
 import { useDeviceInfo } from '@/lib/device';
 import { useGuestToolPresentation } from '@/lib/guests/tool-presentation';
+import { useGuestToolAccents } from '@/lib/guests/useGuestToolAccents';
+import { useChatTranscriptDirectory } from '@/components/chat/chatColumnSession';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useUIStore } from '@/stores/useUIStore';
@@ -117,6 +119,8 @@ const StaticToolRowInner: React.FC<{
     const { isMobile } = useDeviceInfo();
     const firstPart = activities[0]?.part;
     const presentation = useGuestToolPresentation(firstPart?.type === 'tool' ? firstPart.tool : null);
+    const resolveAccent = useGuestToolAccents(useChatTranscriptDirectory() ?? undefined);
+    const accent = activities.length === 1 && firstPart?.type === 'tool' ? resolveAccent?.(firstPart) : undefined;
     const displayName = presentation?.name ?? getToolMetadata(toolName).displayName;
     const icon = getToolIcon(toolName, presentation);
     const isReadGroup = toolName.toLowerCase() === 'read';
@@ -202,7 +206,7 @@ const StaticToolRowInner: React.FC<{
                 active={hasRunningActivity}
                 minDurationMs={1000}
                 className={cn(TOOL_ROW_TITLE_CLASS, 'inline-flex items-center flex-shrink-0')}
-                style={{ color: 'var(--tools-description)' }}
+                style={{ color: accent ?? 'var(--tools-description)' }}
                 title={displayName}
             >
                 {displayName}

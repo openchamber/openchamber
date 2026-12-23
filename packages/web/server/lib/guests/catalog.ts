@@ -258,6 +258,9 @@ export const inspectGuestPackage = async (packageRoot: string, { openchamberVers
   if (parsed.manifest.contributes.tools?.length) {
     guest.tools = parsed.manifest.contributes.tools.map((tool) => ({ ...tool }));
   }
+  if (parsed.manifest.contributes.toolAccents) {
+    guest.toolAccents = parsed.manifest.contributes.toolAccents;
+  }
   const providerLogos = parsed.manifest.contributes.providerLogos;
   if (providerLogos) {
     for (const logo of new Set(Object.values(providerLogos))) {
@@ -475,6 +478,7 @@ export const toPublicGuest = (guest: GuestRecord, toolLinkSettings: Record<strin
   if (Array.isArray(guest.tools) && guest.tools.length > 0) {
     row.tools = guest.tools.map((tool) => ({ ...tool }));
   }
+  if (guest.toolAccents) row.toolAccents = guest.toolAccents;
   if (toolLinkSettings && Object.keys(toolLinkSettings).length > 0) {
     row.toolLinkSettings = { ...toolLinkSettings };
   }
