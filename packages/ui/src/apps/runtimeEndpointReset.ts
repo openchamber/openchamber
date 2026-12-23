@@ -152,6 +152,10 @@ export const isSameRuntimeEndpoint = (detail: RuntimeEndpointChangedDetail): boo
   detail.runtimeKey === detail.previousRuntimeKey && detail.apiBaseUrl === detail.previousApiBaseUrl
 );
 
+export const isSameDevice = (detail: RuntimeEndpointChangedDetail): boolean => (
+  Boolean(detail.runtimeKey) && detail.runtimeKey === detail.previousRuntimeKey
+);
+
 export const installRuntimeEndpointReset = (): (() => void) => (
   subscribeRuntimeEndpointChanged((detail) => {
     if (isSameRuntimeEndpoint(detail)) return;
