@@ -608,7 +608,7 @@ export function ModelPickerList(props: ModelPickerListProps) {
       "w-full flex-row items-center gap-2 rounded-md px-2 py-1.5 text-start pointer-coarse:min-h-11",
       props.sheetCaptions ? "text-[16px] leading-[23px]" : "text-[12.5px] leading-[18px]",
       !props.disabled && (isHighlighted
-        ? "bg-oc-chat-background bg-linear-to-b from-interactive-selection to-interactive-selection text-interactive-selection-foreground"
+        ? "bg-oc-selected text-interactive-selection-foreground"
         : "hover:bg-interactive-hover/50"),
       props.disabled && "opacity-60",
       props.rowClassName,
