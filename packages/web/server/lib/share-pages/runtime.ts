@@ -1,5 +1,6 @@
 import { createMessageId } from '../dispatch-results/runtime.js';
 import { OpenChamberControlError, controlErrorFields } from '../openchamber-control/error.js';
+import { formatSyntheticConflictWarning, sendSyntheticWithConflictRecovery } from '../opencode/synthetic-conflict.js';
 import type { Request } from '../shared/http-contracts.js';
 import type { SyntheticMessage } from '../workflows/contracts.js';
 import type { JsonValue } from './contracts.js';
@@ -8,7 +9,7 @@ import type { createShareRelayClient, ShareState } from './relay-client.js';
 import type { AccountShareState } from './account-client.js';
 import { accountDeliveryRefusal } from './account-client.js';
 import { accountShareIdOf, accountViewOf, emptyAccountFields, isAccountRecipient, isMaybePosted, type AccountSender } from './account-send.js';
-import { buildShareAnswerText, readAnswer } from './answer-message.js';
+import { buildShareAnswerMessage, readAnswer } from './answer-message.js';
 import { parseShareRequest, SHARE_MAX_MESSAGE_LENGTH, type ShareRequest } from './share-input.js';
 import { authoredSource, documentOf, readDocumentSource, type ShareDocumentInput } from './group-document.js';
 import { shareToolSnapshot } from './tool-result.js';
@@ -442,25 +443,37 @@ export const createSharePagesRuntime = ({
     }
   };
 
+  const rotatedDeliveries = new Set<string>();
+
   const deliver = async (group: ShareGroup, recipient: ShareRecipient, delivery: NonNullable<ShareRecipient['delivery']>) => {
-    const message = {
-      id: delivery.messageId,
-      text: buildShareAnswerText(group, recipient),
-      description: `Answer from ${recipient.label}`,
-      metadata: { source: SHARE_ANSWER_SOURCE, callId: group.callId, recipientId: recipient.recipientId, label: recipient.label, title: group.title },
-      delivery: 'steer',
-      resume: true,
-    };
+    const key = `${group.id}:${recipient.recipientId}`;
+    const payload = buildShareAnswerMessage(group, recipient, SHARE_ANSWER_SOURCE);
     for (let attempt = 1; attempt <= DELIVERY_ATTEMPTS; attempt += 1) {
       try {
-        await postSynthetic(group.sessionId, message);
+        const outcome = await sendSyntheticWithConflictRecovery(delivery.messageId, {
+          now,
+          isCurrent: () => !delivery.delivered,
+          send: (id) => postSynthetic(group.sessionId, { id, ...payload }),
+          rotateId: rotatedDeliveries.has(key) ? undefined : async (conflictingId) => withLock(group.id, async () => {
+            if (delivery.delivered || delivery.messageId !== conflictingId) return null;
+            const next = createMessageId(now());
+            delivery.messageId = next;
+            try { await persist(group); } catch (error) { delivery.messageId = conflictingId; throw error; }
+            rotatedDeliveries.add(key);
+            return next;
+          }),
+          onConflict: (event) => logger.warn(formatSyntheticConflictWarning('share-pages', { sessionID: group.sessionId, entityId: group.id }, event)),
+        });
+        if (outcome === 'aborted') return;
       } catch (error) {
         const fields = controlErrorFields(error);
-        if (fields?.status === 409 || fields?.status === 404) return;
+        if (fields?.status === 404) return;
         logger.warn(`[share-pages] delivering an answer of ${group.id} failed:`, fields?.message ?? error);
+        if (fields?.status === 409) return;
         if (attempt < DELIVERY_ATTEMPTS) await sleep(DELIVERY_BASE_DELAY_MS * 2 ** (attempt - 1));
         continue;
       }
+      rotatedDeliveries.delete(key);
       await withLock(group.id, async () => {
         delivery.delivered = true;
         await persist(group);

@@ -184,7 +184,7 @@ describe('workflow durability checkpoints', () => {
     const delivered = new Set();
     const { runtime, act, finished } = await setup(agents, {
       postSynthetic: async (sessionId, body) => {
-        if (delivered.has(body.id)) throw Object.assign(new Error('duplicate'), { status: 409 });
+        if (delivered.has(body.id)) return;
         delivered.add(body.id);
         agents.reports.push({ sessionId, body });
         if (body.metadata.source === 'openchamber-round-decision') throw new Error('lost acknowledgement');
@@ -517,7 +517,7 @@ describe('workflow durability checkpoints', () => {
     expect(await restartedStore.get(next.runId)).toMatchObject({ state: 'awaiting-approval' });
   });
 
-  it('retains a posted report id after marker failure and reconciles 409 on reload without more agents', async () => {
+  it('retains a posted report id after marker failure and reconciles idempotent 200 on reload without more agents', async () => {
     const disk = diskFault();
     const agents = fakeAgentSessions();
     const { runtime, act, store, dataDir } = await setup(agents, { storeFs: disk.fs });
@@ -534,13 +534,39 @@ describe('workflow durability checkpoints', () => {
     const restartedStore = reload(dataDir);
     expect((await restartedStore.get(runId)).report).toEqual({ messageId, delivered: false, resume: true });
     const posted = [];
-    const restarted = createWorkflowRuntime({ store: restartedStore, agentSessions: agents, postSynthetic: async (_, body) => { posted.push(body.id); throw Object.assign(new Error('already admitted'), { status: 409 }); }, fsPromises: fs, path });
+    const restarted = createWorkflowRuntime({ store: restartedStore, agentSessions: agents, postSynthetic: async (_, body) => { posted.push(body.id); }, fsPromises: fs, path });
     await restarted.start();
     await restarted.deliverPending();
     await restarted.deliverPending();
     expect(posted).toEqual([messageId]);
     expect((await reload(dataDir).get(runId)).report).toEqual({ messageId, delivered: true, resume: true });
     expect(agents.started).toEqual(['work']);
+  });
+
+  it('recovers a workflow report from a genuine 409 ID conflict by persisting a fresh report message id once', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const agents = fakeAgentSessions();
+    const posted = [];
+    let conflictingId = null;
+    const { runtime, act, store } = await setup(agents, {
+      postSynthetic: async (sessionId, body) => {
+        posted.push(body.id);
+        conflictingId ??= body.id;
+        if (body.id === conflictingId) throw Object.assign(new Error('conflict'), { status: 409 });
+        agents.reports.push({ sessionId, body });
+      },
+    });
+    const { runId } = await act('workflow.run', { script: script("return agent('work')") });
+    await runtime.approve({ runId });
+    await waitFor(() => agents.reports.length === 1);
+    await store.flush();
+
+    expect(posted).toHaveLength(3);
+    expect(posted.slice(0, 2)).toEqual([conflictingId, conflictingId]);
+    expect(posted[2]).not.toBe(conflictingId);
+    expect((await store.get(runId)).report).toEqual({ messageId: posted[2], delivered: true, resume: true });
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   it('keeps a completed agent answer when its final save fails, and handles the ignored cleanup promise', async () => {

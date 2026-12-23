@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { assertOpenCodeApiResponse } from '../opencode/prompt-response.js';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { createSessionActivityProbe } from '../opencode/session-activity.js';
+import { formatSyntheticConflictWarning, sendSyntheticWithConflictRecovery } from '../opencode/synthetic-conflict.js';
 import { createMessageId } from '../dispatch-results/runtime.js';
 import { readDispatchOutcome, withOlderRecords } from '../dispatch-results/turns.js';
 import { createHubSubscription } from '../event-stream/hub-subscription.js';
@@ -398,13 +399,26 @@ export function createAutoReviewRuntime({
     return idle?.id ?? null;
   };
 
-  const admit = async (sessionID: string, route: 'synthetic' | 'prompt', body: NonNullable<RequestOptions['body']>) => {
-    try {
-      await openCodeRequest(`/api/session/${encodeURIComponent(sessionID)}/${route}`, { method: 'POST', body });
-    } catch (error) {
-      if (errorProperty(error, 'status') === 409) return;
-      throw error;
-    }
+  const rotatedSlots = new WeakMap<Send, Set<string>>();
+
+  const admit = async (run: Run, send: Send, route: 'synthetic' | 'prompt', slotKey: string, currentId: string, updateId: (next: string) => void, readId: () => string | undefined, body: { text: string; resume?: false }) => {
+    const slots = rotatedSlots.get(send) ?? new Set<string>();
+    rotatedSlots.set(send, slots);
+    return sendSyntheticWithConflictRecovery(currentId, {
+      now,
+      isCurrent: () => stillCurrent(run) && run.send === send,
+      send: (id) => openCodeRequest(`/api/session/${encodeURIComponent(send.sessionID)}/${route}`, { method: 'POST', body: { id, ...body } }).then(() => undefined),
+      rotateId: slots.has(slotKey) ? undefined : async (conflictingId) => {
+        if (!stillCurrent(run) || run.send !== send || readId() !== conflictingId) return null;
+        const next = createMessageId(now());
+        updateId(next);
+        try { await persist(); } catch (error) { if (readId() === next) updateId(conflictingId); throw error; }
+        if (!stillCurrent(run) || run.send !== send) return null;
+        slots.add(slotKey);
+        return next;
+      },
+      onConflict: (event) => console.warn(formatSyntheticConflictWarning('auto-review', { sessionID: send.sessionID, entityId: run.originalSessionID }, event)),
+    });
   };
 
   const commitStagedRevert = async (sessionID: string) => {
@@ -477,13 +491,19 @@ export function createAutoReviewRuntime({
     if (sessionKnowledgeRuntime) await sessionKnowledgeRuntime.sync(send.sessionID, run.directory);
     const context = send.context.flatMap((text, index) => {
       if (!text.trim()) return [];
-      if (!send.contextIDs) throw new TypeError(`Cannot read properties of undefined (reading '${index}')`);
-      return [{ id: send.contextIDs[index], text }];
+      const id = send.contextIDs?.[index];
+      if (!id) throw new TypeError(`Cannot read properties of undefined (reading '${index}')`);
+      return [{ index, id, text }];
     });
     if (context.length > 0) await commitStagedRevert(send.sessionID);
-    for (const { id, text } of context) await admit(send.sessionID, 'synthetic', { id, text, resume: false });
-    await admit(send.sessionID, 'prompt', { id: send.messageID, text: send.text });
-    if (!stillCurrent(run)) return;
+    for (const { index, id, text } of context) {
+      const outcome = await admit(run, send, 'synthetic', `ctx:${index}`, id, (next) => { if (send.contextIDs) send.contextIDs[index] = next; }, () => send.contextIDs?.[index], { text, resume: false });
+      if (outcome === 'aborted') return;
+    }
+    const promptId = send.messageID;
+    if (!promptId) return;
+    const promptOutcome = await admit(run, send, 'prompt', 'prompt', promptId, (next) => { send.messageID = next; }, () => send.messageID, { text: send.text });
+    if (promptOutcome === 'aborted' || !stillCurrent(run)) return;
     sendFailures.delete(run.originalSessionID);
     if (send.settle) {
       await settle(run, send.settle);

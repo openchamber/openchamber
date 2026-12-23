@@ -130,3 +130,28 @@ it('keeps a report until hub acknowledgement and withholds staged evidence when 
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+it('reconciles a transient 409 and rejects a persistent 409 on remote mailbox worker notices', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const calls = [];
+  let persistent = false;
+  const mailbox = createPoolMailbox(async (_session, message) => {
+    calls.push(message.id);
+    if (persistent || calls.length === 1) throw Object.assign(new Error('conflict'), { status: 409 });
+  }, async () => true);
+  const route = { hub: 'hub', runId: 'pool_1', agentKey: 'ui', requestId: 'fence', directory: '/repo' };
+  const unbind = mailbox.bind('ses_worker', route, () => null);
+  const notice = { runId: 'pool_1', agentKey: 'ui', sessionId: 'ses_worker', fence: 'fence', directory: '/repo', id: 'msg_000000000001notice01', kind: 'message', text: 'Hello' };
+  try {
+    await mailbox.notice('hub', notice);
+    expect(calls).toEqual(['msg_000000000001notice01', 'msg_000000000001notice01']);
+
+    persistent = true;
+    await expect(mailbox.notice('hub', { ...notice, id: 'msg_000000000002notice02' })).rejects.toMatchObject({ status: 409 });
+    expect(calls.slice(2)).toEqual(['msg_000000000002notice02', 'msg_000000000002notice02']);
+    expect(warn).toHaveBeenCalled();
+  } finally {
+    warn.mockRestore();
+    unbind();
+  }
+});

@@ -304,3 +304,74 @@ it('holds the claim and its resources while the worker waits for its command, un
   expect(open('ses_owner')).toEqual([]);
   expect(opencode.state.interrupts).toBeGreaterThan(0);
 }));
+
+it('recovers a squad outbox wake from a genuine 409 ID conflict by rotating and persisting a fresh outbox note id', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pool-409-'));
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const opencode = createFakeOpenCode();
+  const local = createWorkflowAgentSessions({ ...opencode.options, pollMs: 5 });
+  const posted = [];
+  let conflictingId = null;
+  const runtime = createPoolRuntime({
+    dataDir: dir, local, machines: () => null, enabled: async () => true, changed: () => {},
+    postSynthetic: async (_session, body) => {
+      posted.push(body.id);
+      conflictingId ??= body.id;
+      if (body.id === conflictingId) throw Object.assign(new Error('conflict'), { status: 409 });
+    },
+    ownerDirectory: async () => dir,
+  });
+  try {
+    await runtime.executeAction('squad.create', { squad: { ...goal, tasks: [{ key: 'a', brief: 'Test' }] } }, 'ses_owner');
+    await vi.waitFor(() => expect(opencode.state.prompts).toBe(1));
+    opencode.endTurn(POOL_REPORT);
+    await vi.waitFor(() => expect(posted).toHaveLength(3));
+    expect(posted.slice(0, 2)).toEqual([conflictingId, conflictingId]);
+    expect(posted[2]).not.toBe(conflictingId);
+    expect(warn).toHaveBeenCalled();
+  } finally {
+    warn.mockRestore();
+    runtime.shutdown();
+    local.stop();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+it('starts no second post of a squad note while its replacement id is still being sent', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pool-409-'));
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const store = createPoolStore(dir);
+  const pool = create('ses_owner', dir, goal);
+  settle(pool, claim(pool, new Map()), '', 'Which version?');
+  expect(pool.outbox).toHaveLength(1);
+  const [{ id: conflictingId }] = pool.outbox;
+  store.transaction(save => save(pool));
+  const posted = [];
+  const replacement = Promise.withResolvers();
+  const enabled = vi.fn(async () => false);
+  const runtime = createPoolRuntime({
+    dataDir: dir, local: {}, machines: () => null, enabled, changed: () => {},
+    postSynthetic: async (_session, body) => {
+      posted.push(body.id);
+      if (body.id === conflictingId) throw Object.assign(new Error('conflict'), { status: 409 });
+      await replacement.promise;
+    },
+  });
+  try {
+    runtime.wake();
+    await vi.waitFor(() => expect(posted).toHaveLength(3));
+    expect(store.get(pool.poolId).outbox.map(note => note.id)).toEqual([posted[2]]);
+    runtime.wake();
+    await vi.waitFor(() => expect(enabled).toHaveBeenCalledTimes(2));
+    await enabled.mock.results[1].value;
+    expect(posted).toHaveLength(3);
+    replacement.resolve();
+    await vi.waitFor(() => expect(store.get(pool.poolId).outbox).toEqual([]));
+    expect(posted).toHaveLength(3);
+  } finally {
+    warn.mockRestore();
+    runtime.shutdown();
+    store.close();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});

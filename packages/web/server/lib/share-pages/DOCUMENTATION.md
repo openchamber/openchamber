@@ -172,12 +172,18 @@ Every change to a group is broadcast on the OpenChamber control stream as
 - An answer is decrypted and stored with a message id minted before the first
   delivery attempt, so a retry never posts it twice. Delivery is
   `POST /api/session/:id/synthetic` with `delivery: 'steer'`, `resume: true`;
-  Only an accepted post counts as delivered. A 404 or 409 leaves the answer
-  pending until the next poll. Other failures retry up to four times with
-  backoff. The stored message id stays the same across polls and restarts.
+  Only an accepted post counts as delivered. Valid retries receive HTTP 200 from
+  OpenCode's `SessionInbox.reconcile`. On HTTP 409,
+  `../opencode/synthetic-conflict.ts` retries the same id once to reconcile
+  OpenCode's concurrent promotion race, and on a second consecutive 409 persists
+  at most one fresh message id under the group lock before retrying; an
+  unresolved 409 or a 404 leaves the answer pending until the next poll. Other
+  failures retry up to four times with backoff. The stored message id stays the
+  same across polls and restarts unless rotated for a confirmed 409 conflict.
 - A machine move refuses a session that can still receive a shared-page
   answer, including an answer already on disk that OpenCode has not accepted.
-- Each answer OpenCode admitted (a 2xx, not a 409 replay or a 404) is
+- Each answer OpenCode admitted (a 2xx, including a reconciled or recovered
+  delivery, never an unresolved 409 or a 404) is
   reported once through `onAnswerDelivered`, which `index.js` wires to the
   notifications runtime's `notifyShareAnswer` (toast, desktop, push). A crash
   between the admission and that call loses only the notification.

@@ -140,30 +140,46 @@ describe('collecting the results a machine holds for this hub', () => {
     expect(openCode.posts.filter((post) => post.body.id === 'msg_0000000000000000000001')).toHaveLength(2);
   });
 
-  it('counts a 409 from OpenCode as delivered, and acknowledges each page before fetching the next', async () => {
+  it('reconciles a transient promotion-race 409 on the same ID and leaves a persistent 409 unacknowledged while later pages deliver', async () => {
     const machine = await createMachine();
-    const conflicted = 'msg_0000000000000000000001';
-    const delivered = 'msg_0000000000000000000002';
-    const last = 'msg_0000000000000000000003';
+    const raced = 'msg_0000000000000000000001';
+    const conflicted = 'msg_0000000000000000000002';
+    const delivered = 'msg_0000000000000000000003';
+    await machine.store.write(entry(raced));
     await machine.store.write(entry(conflicted));
     await machine.store.write(entry(delivered));
-    await machine.store.write(entry(last));
     const call = machine.callJson;
     const requests = [];
     machine.callJson = async (node, request) => {
       requests.push(request);
-      if (request.method === 'GET' && !request.path.includes('?')) return { entries: [entry(conflicted)], next: conflicted };
-      if (request.method === 'GET' && request.path.endsWith(conflicted)) return { entries: [entry(delivered)], next: delivered };
-      if (request.method === 'GET') return { entries: [entry(last)], next: null };
+      if (request.method === 'GET' && !request.path.includes('?')) return { entries: [entry(raced)], next: raced };
+      if (request.method === 'GET' && request.path.endsWith(raced)) return { entries: [entry(conflicted)], next: conflicted };
+      if (request.method === 'GET') return { entries: [entry(delivered)], next: null };
       return call(node, request);
     };
     const openCode = createHubOpenCode();
     openCode.conflicts.add(conflicted);
+    const baseFetch = openCode.fetchImpl;
+    let raceOnce = true;
+    openCode.fetchImpl = vi.fn(async (url, init) => {
+      const body = JSON.parse(init.body);
+      if (raceOnce && body.id === raced) {
+        raceOnce = false;
+        openCode.posts.push({ url: String(url), body });
+        openCode.stored.set(raced, body);
+        return new Response('{}', { status: 409 });
+      }
+      return baseFetch(url, init);
+    });
     const { reader } = await createReader({ machine, openCode });
     await reader.drain(NODE.id);
-    expect(requests.map(({ method }) => method)).toEqual(['GET', 'POST', 'GET', 'POST', 'GET', 'POST']);
-    expect(await machine.store.list(HUB)).toEqual([]);
+
+    expect(requests.map(({ method }) => method)).toEqual(['GET', 'POST', 'GET', 'GET', 'POST']);
+    expect((await machine.store.list(HUB)).map((item) => item.id)).toEqual([conflicted]);
+    expect(openCode.stored.has(raced)).toBe(true);
     expect(openCode.stored.has(delivered)).toBe(true);
+    expect(openCode.posts.filter((post) => post.body.id === raced)).toHaveLength(2);
+    expect(openCode.posts.filter((post) => post.body.id === conflicted)).toHaveLength(2);
   });
 
   it('acknowledges a result whose parent is gone and closes that delegation, and does not wake an archived parent', async () => {

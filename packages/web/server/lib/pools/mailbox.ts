@@ -7,6 +7,7 @@ import type { SyntheticMessage } from '../workflows/contracts.js';
 import type { JsonValue } from '../shared/json-values.js';
 import { areRemoteMachineFilesBlocked } from '../enterprise-mode.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
+import { formatSyntheticConflictWarning, sendSyntheticWithConflictRecovery } from '../opencode/synthetic-conflict.js';
 import { knowledgeInput, workerReport } from './contracts.js';
 import { captureArtifacts, capturedArtifacts, discardStagedArtifacts } from './artifacts.js';
 import type { createPoolRuntime } from './runtime.js';
@@ -56,11 +57,12 @@ export function createPoolMailbox(post: (session: string, message: SyntheticMess
     const route = claims.get(input.sessionId)?.route;
     if (!route || route.hub !== hub || route.runId !== input.runId || route.agentKey !== input.agentKey ||
       route.directory !== input.directory || route.requestId !== input.fence) throw new OpenChamberControlError('No current claim for this squad', 403);
-    try {
-      await post(input.sessionId, noticeBody(input));
-    } catch (error) {
-      if (!z.object({ status: z.literal(409) }).safeParse(error).success) throw error;
-    }
+    const outcome = await sendSyntheticWithConflictRecovery(input.id, {
+      isCurrent: () => claims.get(input.sessionId)?.route === route,
+      send: (messageId) => post(input.sessionId, noticeBody({ ...input, id: messageId })),
+      onConflict: (event) => console.warn(formatSyntheticConflictWarning('pools-mailbox', { sessionID: input.sessionId, entityId: input.runId }, event)),
+    });
+    if (outcome === 'aborted') throw new OpenChamberControlError('No current claim for this squad', 403);
   }
   async function exchange(session: string, poolId: string, input: JsonValue, action: string, poolFence?: string, reportId?: string) {
     const claim = claims.get(session);

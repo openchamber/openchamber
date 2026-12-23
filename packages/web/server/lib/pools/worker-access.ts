@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
-import { z } from 'zod';
 import { parseNodeKey } from '../nodes/paths.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
+import { formatSyntheticConflictWarning, sendSyntheticWithConflictRecovery } from '../opencode/synthetic-conflict.js';
 import type { SyntheticMessage } from '../workflows/contracts.js';
 import type { MachineAgentPort } from '../workflows/machine-agents.js';
 import type { JsonValue } from '../shared/json-values.js';
@@ -101,14 +101,17 @@ export function createWorkerAccess({ store, wake, status, changed, postSynthetic
       const id = `msg_${createHash('sha256').update(`${fence}:${kind}:${page?.after ?? message?.id}`).digest('hex').slice(0, 40)}`;
       const input = { directory: placed ? parseNodeKey(placed.directory)?.path ?? placed.directory : pool.directory,
         runId: poolId, sessionId, fence, agentKey: task.key, id, kind, text };
-      try {
-        if (placed) {
-          const port = machines();
-          if (!port) throw new Error('The worker machine is offline');
-          await port.call(placed.nodeId, { action: 'workflow-agent.pool-notice', input });
-        } else await postSynthetic(sessionId, noticeBody(input));
-      } catch (error) {
-        if (!z.object({ status: z.literal(409) }).safeParse(error).success) throw error;
+      if (placed) {
+        const port = machines();
+        if (!port) throw new Error('The worker machine is offline');
+        await port.call(placed.nodeId, { action: 'workflow-agent.pool-notice', input });
+      } else {
+        const outcome = await sendSyntheticWithConflictRecovery(id, {
+          isCurrent: () => !stopped && Boolean(store.get(poolId)?.tasks.some(t => t.attempt?.fence === fence && !t.attempt.delivered && !t.attempt.report)),
+          send: (messageId) => postSynthetic(sessionId, noticeBody({ ...input, id: messageId })),
+          onConflict: (event) => console.warn(formatSyntheticConflictWarning('pools-worker', { sessionID: sessionId, entityId: poolId }, event)),
+        });
+        if (outcome === 'aborted') return;
       }
     }
     if (stopped) return;

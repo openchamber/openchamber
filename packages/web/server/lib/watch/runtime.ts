@@ -1,7 +1,8 @@
 import { hasOrchestrator } from '../orchestrator/database.js';
 import type { Application } from '../shared/http-contracts.js';
 import type { ControlInput } from '../openchamber-control/contracts.js';
-import type { DispatchResultMessage } from '../dispatch-results/message.js';
+import { createMessageId, type DispatchResultMessage } from '../dispatch-results/message.js';
+import { formatSyntheticConflictWarning, sendSyntheticWithConflictRecovery } from '../opencode/synthetic-conflict.js';
 import { controlErrorFields, OpenChamberControlError } from '../openchamber-control/error.js';
 import { configSchema, parseInput, selector, type Batch, type QuotaConfig, type WatchQuery, type WatchReports } from './contracts.js';
 import { openWatchStore, OPENING_LIMIT, type Subscription } from './store.js';
@@ -29,6 +30,7 @@ export const createWatchRuntime = ({ dataDir, now = Date.now, archiveState, send
   let stopped = false;
   let running: Promise<void> | undefined;
   let again = false;
+  const rotatedDeliveries = new Set<string>();
   const open = () => {
     if (stopped) throw new OpenChamberControlError('Watch is stopping', 503);
     return store ??= openWatchStore(dataDir, now);
@@ -85,15 +87,37 @@ export const createWatchRuntime = ({ dataDir, now = Date.now, archiveState, send
     if (state === 'archived') return open().archive(batch.sessionID);
     const message = await withOpening(batch);
     if (stopped || !open().hasDelivery(batch.id)) return;
+    let deliveredId = batch.id;
     try {
-      await send(message);
+      const outcome = await sendSyntheticWithConflictRecovery(batch.id, {
+        now,
+        isCurrent: () => !stopped && open().hasDelivery(deliveredId),
+        send: (id) => send(id === message.id ? message : { ...message, id, metadata: { ...message.metadata, batchId: id } }),
+        rotateId: rotatedDeliveries.has(batch.id)
+          ? undefined
+          : async (conflictingId) => {
+            if (stopped) return null;
+            const nextId = createMessageId(now());
+            if (!open().rotateDeliveryId(conflictingId, nextId)) return null;
+            rotatedDeliveries.delete(conflictingId);
+            rotatedDeliveries.add(nextId);
+            deliveredId = nextId;
+            return nextId;
+          },
+        onConflict: (event) => console.warn(formatSyntheticConflictWarning('watch', { sessionID: batch.sessionID, entityId: batch.metadata.watchId }, event)),
+      });
+      if (outcome === 'aborted') return;
     } catch (error) {
       if (stopped) return;
       const code = failure(controlErrorFields(error));
-      if (code === 404 || code === 'SessionNotFoundError') return open().forget(batch.sessionID);
-      if (code !== 409 && code !== 'ConflictError') throw error;
+      if (code === 404 || code === 'SessionNotFoundError') {
+        rotatedDeliveries.delete(deliveredId);
+        return open().forget(batch.sessionID);
+      }
+      throw error;
     }
-    if (!stopped) open().ack(batch.id);
+    rotatedDeliveries.delete(deliveredId);
+    if (!stopped) open().ack(deliveredId);
   };
   const arm = (ms: number) => {
     clearTimeout(timer);

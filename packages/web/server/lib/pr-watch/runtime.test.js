@@ -90,7 +90,7 @@ const removal = (id, offset, reason) => ({ id, createdAt: new Date(ARM_AT + offs
 /** OpenCode's session routes the runtime uses, with a log of what it admitted. */
 const createOpenCode = () => {
   const signal = createSignal();
-  const state = { active: {}, admitted: [], seen: new Set() };
+  const state = { active: {}, admitted: [], seen: new Map() };
   const fetchImpl = vi.fn(async (url, init = {}) => {
     const { pathname } = new URL(url);
     if (pathname === '/api/session/active') return json({ data: state.active });
@@ -98,11 +98,18 @@ const createOpenCode = () => {
     const match = pathname.match(/^\/api\/session\/([^/]+)\/synthetic$/);
     if (!match) return json({ error: 'not found' }, 404);
     const body = JSON.parse(init.body);
-    if (state.seen.has(body.id)) return json({ error: 'conflict' }, 409);
-    state.seen.add(body.id);
-    state.admitted.push({ sessionID: decodeURIComponent(match[1]), ...body });
+    const sessionID = decodeURIComponent(match[1]);
+    const existing = state.seen.get(body.id);
+    if (existing) {
+      if (existing.sessionID !== sessionID || existing.type !== 'synthetic') {
+        return json({ _tag: 'ConflictError', message: `Synthetic input ID conflicts with an existing durable record: ${body.id}`, resource: body.id }, 409);
+      }
+      return json({ data: { id: body.id, sessionID, type: 'synthetic' } });
+    }
+    state.seen.set(body.id, { sessionID, type: 'synthetic' });
+    state.admitted.push({ sessionID, ...body });
     signal.notify();
-    return json({ data: { id: body.id } });
+    return json({ data: { id: body.id, sessionID, type: 'synthetic' } });
   });
   return { state, fetchImpl, until: signal.until };
 };
@@ -755,9 +762,11 @@ describe('createPrWatchRuntime', () => {
     const firstAdmission = Promise.withResolvers();
     const loseFirstResponse = Promise.withResolvers();
     const admit = openCode.fetchImpl;
+    let loseFirst = true;
     openCode.fetchImpl = vi.fn(async (url, init) => {
       const response = await admit(url, init);
-      if (new URL(url).pathname.endsWith('/synthetic') && response.ok) {
+      if (loseFirst && new URL(url).pathname.endsWith('/synthetic') && response.ok) {
+        loseFirst = false;
         firstAdmission.resolve();
         await loseFirstResponse.promise;
         throw new Error('response lost');
@@ -1008,5 +1017,71 @@ describe('createPrWatchRuntime', () => {
     // The merged watch with future wake.notBefore must still wait out its merge cleanup grace.
     expect(await until(() => runtime.snapshot().watches.length === 1)).toBe(true);
     expect(runtime.snapshot().watches.map((entry) => entry.sessionID)).toEqual(['ses_grace_1']);
+  });
+
+  it('recovers from a genuine 409 ID conflict by rotating and persisting a fresh message ID once', async () => {
+    const dataDir = await makeDataDir();
+    const conflictingId = 'msg_000000000001prconflict0001';
+    await fs.writeFile(path.join(dataDir, 'pr-watch.json'), JSON.stringify({
+      version: 1,
+      revision: 1,
+      watches: [{
+        sessionID: SESSION,
+        directory: DIRECTORY,
+        url: URL_7,
+        item: parsePullRequestUrl(URL_7),
+        startedAt: ARM_AT,
+        baselineAt: ARM_AT,
+        last: { state: 'open', checks: 'failure', merge: 'clean', activity: 0, headSha: 'a1', title: 'Fix' },
+        wake: { events: ['checks-failed'], messageID: conflictingId, failedChecks: ['ci'], authors: [] },
+      }],
+    }));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const openCode = createOpenCode();
+    openCode.state.seen.set(conflictingId, { sessionID: 'ses_other', type: 'user' });
+    const { runtime } = await createRuntime({ dataDir, openCode });
+    await runtime.load();
+
+    expect(await openCode.until(() => openCode.state.admitted.length === 1)).toBe(true);
+    expect(await until(() => runtime.snapshot().watches.length === 0)).toBe(true);
+    const postedIds = openCode.fetchImpl.mock.calls
+      .filter(([url]) => new URL(url).pathname.endsWith('/synthetic'))
+      .map(([, init]) => JSON.parse(init.body).id);
+    expect(postedIds).toHaveLength(3);
+    expect(postedIds.slice(0, 2)).toEqual([conflictingId, conflictingId]);
+    expect(postedIds[2]).not.toBe(conflictingId);
+    expect(openCode.state.admitted[0].id).toBe(postedIds[2]);
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('does not silently drop a PR wake when HTTP 409 persists after rotation', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { tracked, readers, move } = createTracked();
+    const openCode = createOpenCode();
+    const baseFetch = openCode.fetchImpl;
+    openCode.fetchImpl = vi.fn(async (url, init) => {
+      if (new URL(url).pathname.endsWith('/synthetic')) return json({ _tag: 'ConflictError', message: 'conflict' }, 409);
+      return baseFetch(url, init);
+    });
+    const runtime = createPrWatchRuntime({
+      buildOpenCodeUrl: (fetchPath) => `http://opencode.test${fetchPath}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      dataDir: await makeDataDir(),
+      fetchImpl: openCode.fetchImpl,
+      quietMs: 0,
+      retryDelayMs: () => 60_000,
+    });
+    runtimes.push(runtime);
+    runtime.start(null);
+    runtime.attach({ trackedItems: tracked, readers });
+    await runtime.watch({ sessionID: SESSION, directory: DIRECTORY, url: URL_7 });
+    move(pull({ checks: { state: 'failure' } }));
+
+    expect(await until(() => openCode.fetchImpl.mock.calls.filter(([url]) => new URL(url).pathname.endsWith('/synthetic')).length === 3)).toBe(true);
+    expect(runtime.snapshot().watches).toHaveLength(1);
+    expect(openCode.state.admitted).toEqual([]);
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
 });

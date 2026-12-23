@@ -129,10 +129,14 @@ A session's wakes are admitted one at a time: an attempt that comes up while
 another is in flight runs once that one is over, after the quiet delay
 (`QUIET_MS`, 500 ms). A second pull request's wake is steered into the turn
 the first one started; each message keeps its own id and is admitted once,
-and the agent reads both, at worst in one turn. The message id is minted and saved before the first attempt,
-and OpenCode answering 409 to a second admission counts as delivered, so a
-crash or a lost response never wakes twice. A 404 ends the watch; other
-failures retry with backoff and are given up after eight attempts. When wired
+and the agent reads both, at worst in one turn. The message id is minted and saved before the first attempt. OpenCode answers
+200 with the stored item on an idempotent retry of the same id and session, so
+a crash or a lost response never wakes twice. An HTTP 409 is not treated as
+delivered: `../opencode/synthetic-conflict.ts` retries the same id once to
+reconcile OpenCode's concurrent promotion race (which then answers 200), and on
+a second consecutive 409 persists at most one fresh message id and retries with
+a metadata-only conflict warning. A 404 ends the watch; other failures (including
+unresolved 409s) retry with backoff and are given up after eight attempts. When wired
 to a hub that exposes `isConnected()`, wake delivery waits until OpenCode
 connects; each hub `connect` clears `failures` and re-arms waking watches
 immediately while still respecting `wake.notBefore`.

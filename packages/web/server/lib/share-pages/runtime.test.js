@@ -293,7 +293,7 @@ describe('share pages runtime', () => {
     expect((await runtime.getGroup('ses_1', 'call_3')).recipients[0].status).toBe('answered');
   });
 
-  it.each([404, 409])('keeps an answer pending across a restart and a %s refusal until OpenCode accepts it', async (status) => {
+  it('keeps an answer pending across a restart and a 404 refusal until OpenCode accepts it', async () => {
     const failing = vi.fn(async () => { throw Object.assign(new Error('down'), { status: 503 }); });
     const first = await createHarness({ postSynthetic: failing });
     await first.runtime.createGroup({ sessionId: 'ses_1', callId: 'call_4', title: 'T', share: share({ recipients: ['Yulia'] }) });
@@ -305,7 +305,7 @@ describe('share pages runtime', () => {
     expect(failing).toHaveBeenCalledTimes(4);
     const messageId = failing.mock.calls[0][1].id;
 
-    const postSynthetic = vi.fn().mockRejectedValueOnce(Object.assign(new Error('refused'), { status })).mockResolvedValue(undefined);
+    const postSynthetic = vi.fn().mockRejectedValueOnce(Object.assign(new Error('refused'), { status: 404 })).mockResolvedValue(undefined);
     const second = await createHarness({ dataDir: first.directory, relayFake: first.relayFake, postSynthetic });
     await second.runtime.start();
     expect(postSynthetic).toHaveBeenCalledTimes(1);
@@ -318,6 +318,30 @@ describe('share pages runtime', () => {
     const group = await second.store.get(id);
     expect(group.recipients[0]).toMatchObject({ delivery: { delivered: true }, relayClosed: true });
     expect(await second.runtime.hasPendingAnswer('ses_1')).toBe(false);
+  });
+
+  it('reconciles a transient 409 on the same ID and rotates once on a genuine 409 conflict', async () => {
+    const failing = vi.fn(async () => { throw Object.assign(new Error('down'), { status: 503 }); });
+    const first = await createHarness({ postSynthetic: failing });
+    await first.runtime.createGroup({ sessionId: 'ses_1', callId: 'call_409', title: 'T', share: share({ recipients: ['Yulia'] }) });
+    const { recipients } = await first.runtime.uploadDocument('ses_1', 'call_409', { html: '<p>A</p>' });
+    await first.relayFake.answer(recipients[0].link, recipients[0].pin, { data: null, summary: 'ok' });
+    await first.runtime.poll();
+    const conflictingId = failing.mock.calls[0][1].id;
+
+    const posted = [];
+    const postSynthetic = vi.fn(async (_sessionId, body) => {
+      posted.push(body.id);
+      if (body.id === conflictingId) throw Object.assign(new Error('conflict'), { status: 409 });
+    });
+    const second = await createHarness({ dataDir: first.directory, relayFake: first.relayFake, postSynthetic });
+    await second.runtime.start();
+    const id = shareGroupId(crypto, 'ses_1', 'call_409');
+    expect(posted).toHaveLength(3);
+    expect(posted.slice(0, 2)).toEqual([conflictingId, conflictingId]);
+    expect(posted[2]).not.toBe(conflictingId);
+    expect((await second.store.get(id)).recipients[0]).toMatchObject({ delivery: { delivered: true, messageId: posted[2] }, relayClosed: true });
+    expect(second.onAnswerDelivered).toHaveBeenCalledTimes(1);
   });
 
   it('refuses to share while unavailable, and does not reach a relay it may not use', async () => {

@@ -266,8 +266,10 @@ constructor retains its existing `Object.assign` behavior.
   `{ source: 'openchamber-page-answer', callId, title, outcome }`; the chat
   draws its own row from the metadata and the JSON line
   (`@/lib/opencode/session-notices`), so the JSON line's shape is a contract
-  with it. 409 counts
-  as delivered, 404 ends it, other failures retry under the same id with
+  with it. Valid retries receive HTTP 200 from OpenCode's `SessionInbox.reconcile`;
+  HTTP 409 reconciles once on the same id and, if 409 persists, persists at most
+  one fresh id and retries (`../opencode/synthetic-conflict.ts`), keeping
+  `undelivered: true` if 409 remains unresolved. 404 ends it, other failures retry under the same id with
   backoff, then every five minutes after eight, until OpenCode takes it; when
   wired to a hub that exposes `isConnected()`, initial delivery waits until
   OpenCode connects (avoiding false pre-boot `undelivered: true` broadcasts),
@@ -1166,7 +1168,7 @@ after a restart.
 because the agent did not ask for their news at that moment. A later answer
 is the reply to a question the agent asked; it goes out at once, and the agent
 reads it at its next step or as a new turn. The delivery keeps their other
-rules: an id saved before the first attempt, 409 as delivered, 404 as the end.
+rules: an id saved before the first attempt, 200 on idempotent retry, 409 reconciled and rotated once on persistent conflict, 404 as the end.
 
 ### Why secret.run keeps secret.request beside it
 
