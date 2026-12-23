@@ -21,3 +21,16 @@ export function transcriptHistoryOf(
   }
   return { history, commands };
 }
+
+const isRecalled = ({ role }: { role: string }) => role === "user" || role === "shell";
+
+export function holdsTranscriptPrompts(
+  items: readonly { info: { id: string; role: string } }[],
+  transcript: readonly { id: string; role: string }[],
+): boolean {
+  const oldest = items.findIndex(({ info }) => info.id === transcript[0]?.id);
+  if (oldest < 0) return false;
+  const read = items.slice(0, oldest + 1).map(({ info }) => info).filter(isRecalled).reverse();
+  const shown = transcript.filter(isRecalled);
+  return read.length === shown.length && read.every(({ id }, at) => id === shown[at].id);
+}

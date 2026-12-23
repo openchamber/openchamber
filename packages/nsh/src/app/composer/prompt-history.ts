@@ -32,7 +32,7 @@ import type { Attachment } from "../../ui/composer/attachments";
 import { allocateComposerAttachmentId } from "../../ui/composer/attachments";
 import type { ComposerApi } from "../../ui/composer/Composer";
 import type { HistoryDraft, HistorySource } from "../../ui/composer/history";
-import { transcriptHistoryOf } from "./transcript-prompts";
+import { holdsTranscriptPrompts, transcriptHistoryOf } from "./transcript-prompts";
 
 /** React's initial message page (sync/session-message-loader.ts INITIAL_MESSAGE_PAGE_SIZE). */
 const PROMPT_PAGE_SIZE = 100;
@@ -129,12 +129,15 @@ export function createComposerPromptHistory(options: {
     let limit = PROMPT_PAGE_SIZE;
     let reading = false;
     let dirty = false;
+    let replacedWhileReading: NonNullable<TranscriptChange["messages"]> | null = null;
     const refresh = async () => {
       if (!live || !isCurrent()) return;
       if (reading) { dirty = true; return; }
       reading = true;
+      let items: Awaited<ReturnType<typeof readHistoryWindow>>["items"] = [];
       try {
         const page = await readHistoryWindow(target.sessionId, target.directory, limit);
+        items = page.items;
         if (live && isCurrent()) {
           for (const { info } of page.items) if (info.role === "user") userMessages.add(info.id);
           loaded.set({ target, runtimeKey, items: page.items });
@@ -147,6 +150,11 @@ export function createComposerPromptHistory(options: {
         }
       } finally {
         reading = false;
+        if (replacedWhileReading && !holdsTranscriptPrompts(items, replacedWhileReading)) {
+          forgetHistoryWindow(target.sessionId, target.directory);
+          dirty = true;
+        }
+        replacedWhileReading = null;
         if (dirty) { dirty = false; void refresh(); }
       }
     };
@@ -155,6 +163,7 @@ export function createComposerPromptHistory(options: {
       if (!target.side && untracked(openTranscript).session !== target.sessionId) return;
       let refreshNeeded = false;
       let outdated = false;
+      let replacement: typeof replacedWhileReading = null;
       for (const change of changes) {
         if (change.kind === "replace" || change.kind === "prepend") {
           if (change.kind === "replace") {
@@ -172,7 +181,8 @@ export function createComposerPromptHistory(options: {
             limit += change.messages?.length ?? 0;
           }
           for (const message of change.messages ?? []) if (message.role === "user") userMessages.add(message.id);
-          refreshNeeded = true;
+          if (change.kind === "replace") replacement = change.messages ?? [];
+          else refreshNeeded = true;
         } else if (change.kind === "message" && change.message) {
           if (change.message.role === "user") {
             userMessages.add(change.message.id);
@@ -187,6 +197,8 @@ export function createComposerPromptHistory(options: {
         }
       }
       if (outdated) forgetHistoryWindow(target.sessionId, target.directory);
+      if (replacement && reading && !outdated) replacedWhileReading = replacement;
+      else if (replacement) refreshNeeded = true;
       if (refreshNeeded) void refresh();
     };
     const stop = target.side ? Transcript.subscribeSide(changed) : Transcript.subscribe(changed);
