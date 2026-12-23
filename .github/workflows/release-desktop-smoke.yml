@@ -523,6 +523,7 @@ jobs:
           bun run rebuild:native
           node ./scripts/package.mjs --linux --${{ matrix.arch }} --publish=never
           test -x dist/linux*-unpacked/resources/notifier/openchamber-notifier
+          test -x dist/linux*-unpacked/resources/window-blur/openchamber-window-blur
           bun run verify:opencode-server:packaged
           bun run verify:linux-appimage
 

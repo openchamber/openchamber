@@ -2,10 +2,11 @@ import type { ReactNode } from 'react';
 import { getElectronRuntime } from '@/lib/desktopRuntime';
 import { useI18n } from '@/lib/i18n';
 import { reportSettingsSaveState, updateDesktopSettings } from '@/lib/persistence';
-import type { DesktopWindowControlsPosition, DesktopWindowControlsStyle } from '@/lib/desktop';
+import { restartDesktopApp, type DesktopWindowControlsPosition, type DesktopWindowControlsStyle } from '@/lib/desktop';
 import { useUIStore } from '@/stores/useUIStore';
-import { useWindowTransparency } from '@/lib/windowTransparency';
-import { SettingsCheckboxRow, SettingsChipGroup, SettingsSection, SettingsStackedField, SettingsTwoColumn, SETTINGS_FIELDS_STACK_CLASS } from '../shared/SettingsSection';
+import { useWindowTransparency, useWindowTransparencyAfterRestart } from '@/lib/windowTransparency';
+import { Button } from '@/components/ui/button';
+import { SettingsCheckboxRow, SettingsChipGroup, SettingsSection, SettingsStackedField, SettingsTwoColumn, SETTINGS_FIELDS_STACK_CLASS, SETTINGS_HELPER_CLASS } from '../shared/SettingsSection';
 
 export function WindowControls({ inlineHint }: { inlineHint: boolean }) {
   const { t } = useI18n();
@@ -55,11 +56,12 @@ export function WindowControls({ inlineHint }: { inlineHint: boolean }) {
 export function WindowAppearanceSettings({ children }: { children: ReactNode }) {
   const { t } = useI18n();
   const enabled = useWindowTransparency();
+  const afterRestart = useWindowTransparencyAfterRestart();
   const setEnabled = async (value: boolean) => {
     reportSettingsSaveState('saving');
     try {
       const saved = await getElectronRuntime()?.setWindowTransparency?.(value);
-      reportSettingsSaveState(saved === value ? 'saved' : 'error');
+      reportSettingsSaveState(saved === value || (value && saved === 'after-restart') ? 'saved' : 'error');
     } catch {
       reportSettingsSaveState('error');
     }
@@ -72,10 +74,18 @@ export function WindowAppearanceSettings({ children }: { children: ReactNode }) 
     >
       {children}
       <SettingsCheckboxRow
-        checked={enabled}
+        checked={enabled || afterRestart}
         onChange={setEnabled}
         label={t('settings.openchamber.visual.field.windowTransparency')}
         settingsItem="appearance.window-transparency"
+        footer={afterRestart ? (
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <span className={SETTINGS_HELPER_CLASS}>{t('settings.desktopApp.restartPending')}</span>
+            <Button type="button" size="xs" className="!font-normal" onClick={() => void restartDesktopApp()}>
+              {t('settings.desktopApp.restartNow')}
+            </Button>
+          </div>
+        ) : undefined}
       />
     </SettingsSection>
   );

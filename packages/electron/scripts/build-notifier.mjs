@@ -7,6 +7,8 @@ import { resolveTargetArchitecture } from './target-architecture.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const crate = path.join(root, 'native', 'notifier');
 const staged = path.join(root, 'resources', 'notifier');
+const windowBlurCrate = path.join(root, 'native', 'window-blur');
+const windowBlurStaged = path.join(root, 'resources', 'window-blur');
 
 const RUST_TARGETS = {
   win32: { x64: 'x86_64-pc-windows-msvc', arm64: 'aarch64-pc-windows-msvc' },
@@ -65,12 +67,19 @@ if (!target) {
   console.error(`[notifier] no Rust target for ${process.platform}`);
   process.exit(1);
 }
-const binary = process.platform === 'win32' ? 'openchamber-notifier.exe' : 'openchamber-notifier';
 spawnSync('rustup', ['target', 'add', target], { stdio: 'inherit' });
-const build = spawnSync('cargo', ['build', '--release', '--locked', '--target', target, '--manifest-path', path.join(crate, 'Cargo.toml')], { stdio: 'inherit' });
-if (build.error || build.status !== 0) {
-  console.error(`[notifier] cargo build for ${target} failed${build.error ? `: ${build.error.message}` : ''}; install Rust (https://rustup.rs) to package the desktop app`);
-  process.exit(1);
-}
-fs.copyFileSync(path.join(crate, 'target', target, 'release', binary), path.join(staged, binary));
-console.log(`[notifier] staged resources/notifier/${binary} for ${target}`);
+
+const buildCrate = (source, name, destination) => {
+  const binary = process.platform === 'win32' ? `${name}.exe` : name;
+  const build = spawnSync('cargo', ['build', '--release', '--locked', '--target', target, '--manifest-path', path.join(source, 'Cargo.toml')], { stdio: 'inherit' });
+  if (build.error || build.status !== 0) {
+    console.error(`[notifier] cargo build of ${name} for ${target} failed${build.error ? `: ${build.error.message}` : ''}; install Rust (https://rustup.rs) to package the desktop app`);
+    process.exit(1);
+  }
+  fs.mkdirSync(destination, { recursive: true });
+  fs.copyFileSync(path.join(source, 'target', target, 'release', binary), path.join(destination, binary));
+  console.log(`[notifier] staged ${path.relative(root, path.join(destination, binary))} for ${target}`);
+};
+
+buildCrate(crate, 'openchamber-notifier', staged);
+if (process.platform === 'linux') buildCrate(windowBlurCrate, 'openchamber-window-blur', windowBlurStaged);

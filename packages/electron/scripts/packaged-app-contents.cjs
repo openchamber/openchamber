@@ -11,6 +11,7 @@ const APP_FILES = [
   'dist-bundle/entry.mjs',
   'dist-bundle/main.mjs',
   'dist-bundle/early-startup.mjs',
+  'dist-bundle/linux-window-blur-start.mjs',
   'dist-bundle/service.mjs',
   'dist-bundle/agent.mjs',
   'dist-bundle/server-build.json',

@@ -10,6 +10,8 @@ import { createShellEnvironmentLoader } from './shell-environment.mjs';
 import { savedWindowBoundsAreNormal } from './window-state.mjs';
 import { isSplashColor } from './remote-page-policy.mjs';
 import { shouldUseLinuxTransparency } from './linux-window-transparency.mjs';
+import { NO_WINDOW_BLUR, connectWindowBlur, linuxTransparencyPreference, resolveWindowBlurHelper } from './linux-window-blur.mjs';
+import { clearWindowBlurStart, markWindowBlurStarted, reportWindowBlur, startWindowBlur } from './linux-window-blur-start.mjs';
 import { supportsAcrylic } from './windows-acrylic.mjs';
 import { macTrafficLightPosition, macosMajorVersion } from './macos-titlebar.mjs';
 import { clearAppImageArgv0FromProcessEnv } from '@openchamber/web/server/lib/inherited-env.js';
@@ -329,6 +331,34 @@ const usesTransparentWindow = () => shouldUseLinuxTransparency({
   requested: process.env.OPENCHAMBER_TRANSPARENT_WINDOW,
 });
 
+const prefersWindowTransparency = () => (process.platform === 'linux'
+  ? linuxTransparencyPreference(app.getPath('userData')).read()
+  : readSettingsRoot().desktopWindowTransparency !== false);
+
+export { reclaimQuitSignals, takeOverQuitSignal } from './linux-window-blur-start.mjs';
+
+let windowBlur = NO_WINDOW_BLUR;
+export const linuxWindowBlur = () => windowBlur;
+
+export const startLinuxWindowBlur = async (connect = connectWindowBlur) => {
+  if (process.platform !== 'linux' || usesLinuxNativeFrame() || app.commandLine.getSwitchValue('ozone-platform') === 'x11') return;
+  const { restore, ...state } = await startWindowBlur({
+    userData: app.getPath('userData'),
+    connect: (enabled) => connect({
+      helper: resolveWindowBlurHelper({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, mainDirectory: __dirname }),
+      enabled,
+      logFile: path.join(app.getPath('logs'), 'main.log'),
+      report: reportWindowBlur,
+    }),
+  });
+  windowBlur = state;
+  if (state.active) app.once('quit', clearWindowBlurStart);
+  void app.whenReady().then(() => {
+    restore();
+    if (shouldStartInBackground()) markWindowBlurStarted();
+  });
+};
+
 export const buildWindowChromeOptions = () => {
   const usesCustomTitleBar = process.platform === 'darwin' || usesFramelessChrome();
   return {
@@ -341,8 +371,9 @@ export const buildWindowChromeOptions = () => {
 
 export const buildMainWindowOptions = ({ bounds, backgroundColor, additionalArguments }) => {
   const acrylic = supportsAcrylic();
-  const supportsGlass = process.platform === 'darwin' || acrylic;
-  const glass = supportsGlass && readSettingsRoot().desktopWindowTransparency !== false;
+  const { supported: supportsLinuxBlur, active: linuxBlur } = linuxWindowBlur();
+  const supportsGlass = process.platform === 'darwin' || acrylic || supportsLinuxBlur;
+  const glass = supportsGlass && (!supportsLinuxBlur || linuxBlur) && prefersWindowTransparency();
   const options = {
     title: 'OpenChamber',
     width: bounds?.width ?? DEFAULT_WINDOW_WIDTH,
@@ -356,13 +387,14 @@ export const buildMainWindowOptions = ({ bounds, backgroundColor, additionalArgu
     ...(glass && acrylic && { backgroundMaterial: 'acrylic' }),
     backgroundColor: glass ? '#00000000' : backgroundColor,
     ...buildWindowChromeOptions(),
+    ...(linuxBlur && { transparent: true }),
     titleBarOverlay: false,
     trafficLightPosition: process.platform === 'darwin' ? macTrafficLightPosition() : undefined,
     acceptFirstMouse: true,
     webPreferences: {
       additionalArguments: [
         ...additionalArguments,
-        ...(acrylic ? ['--openchamber-acrylic=1'] : []),
+        ...(acrylic || linuxBlur ? ['--openchamber-acrylic=1'] : []),
         ...(supportsGlass ? [`--openchamber-window-transparency=${glass ? '1' : '0'}`] : []),
       ],
       preload: resolvePreloadPath(),
@@ -450,6 +482,7 @@ export const createEarlyWindow = () => {
   };
   browserWindow.once('ready-to-show', () => {
     recordEarlyStartupMark('electron.window.ready-to-show', { documentClass: 'splash' });
+    markWindowBlurStarted();
     markShown();
   });
   browserWindow.once('closed', () => {

@@ -109,6 +109,7 @@
           openchamber-desktop = pkgs.callPackage ./nix/gui.nix {
             inherit self version;
             notifier = if pkgs.stdenv.hostPlatform.isLinux then pkgs.callPackage ./nix/notifier.nix { inherit self version; } else null;
+            windowBlur = if pkgs.stdenv.hostPlatform.isLinux then pkgs.callPackage ./nix/window-blur.nix { inherit self version; } else null;
             opencodeCli = opencode-cli;
             src = openchamber.passthru.src;
             openchamberCore = openchamber.passthru.core;
@@ -119,6 +120,7 @@
         }
         // nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
           openchamber-notifier = pkgs.callPackage ./nix/notifier.nix { inherit self version; };
+          openchamber-window-blur = pkgs.callPackage ./nix/window-blur.nix { inherit self version; };
         })
         // {
           # The pinned OpenCode CLI that OpenChamber's Nix packages run, exposed
