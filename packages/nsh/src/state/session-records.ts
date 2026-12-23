@@ -1,3 +1,4 @@
+import type { Session } from "@/lib/opencode/model";
 import type { ChildStoreManager } from "@/sync/child-store";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 
@@ -13,6 +14,15 @@ export function sessionStartedAt(id: string): number | undefined {
     if (held) return held.time.created;
   }
   return useGlobalSessionsStore.getState().entityById.get(id)?.time.created;
+}
+
+export function childSessionsOf(parentId: string): Session[] {
+  const found = new Map<string, Session>();
+  const stores = [...(bridged?.children.values() ?? [])].map((store) => store.getState().session);
+  for (const sessions of [useGlobalSessionsStore.getState().entityById.values(), ...stores]) {
+    for (const session of sessions) if (session.parentID === parentId) found.set(session.id, session);
+  }
+  return [...found.values()];
 }
 
 export function subscribeSessionRecords(listener: () => void): () => void {

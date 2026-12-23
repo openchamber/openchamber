@@ -211,7 +211,7 @@ the bounded fallback releases the load for an empty or hidden sidebar.
   authority the row menu's Move to folder needs; the work carries Track, Mark
   done and the pinned-out-of-work item. `useSessionRowContext` is not bound
   yet: the row keeps its secondary meta for project, branch and place marks.
-  The global session status store follows the server's events. Until it knows
+  The global session status store follows the server's events. An open chat also marks its own subagents busy there from the active list it reads (`showRunningSubagents`), unless the store already heard of them; their later events and the active list read after a reconnect clear it. Until it knows
   a session, a row takes the native rows' busy flag (its parents
   as "subagent"), as the session switcher does (`switcher-status.ts`), and
   derives streaming, the status dot and work's streaming from it with React's

@@ -12,6 +12,7 @@ import {
   applyGlobalSessionStatusEvents,
   buildActiveListReconcileEvents,
   setSessionParentResolver,
+  useGlobalSessionStatusStore,
   watchGlobalSessionStatusWrites,
 } from "@/sync/global-session-status";
 import { applyGlobalBlockingRequestEvents, resetGlobalBlockingRequests } from "@/sync/global-blocking-requests";
@@ -62,6 +63,13 @@ export function applySessionEventNotices(notices: readonly SessionEventNotice[])
     applyGlobalSessionStatusEvents(directory, events);
     applyGlobalBlockingRequestEvents(directory, events);
   }
+}
+
+export function showRunningSubagents(directory: string, childIds: readonly string[]): void {
+  const { statusById, observedById } = useGlobalSessionStatusStore.getState();
+  applyGlobalSessionStatusEvents(directory, childIds.filter((id) => !statusById.has(id) && !observedById.has(id)).map((id): SyncEvent => (
+    { type: "session.status", properties: { sessionID: id, status: { type: "busy" } } }
+  )));
 }
 
 async function reconcileActiveSessions(listedDirectory: (sessionId: string) => string | null): Promise<void> {

@@ -1,0 +1,157 @@
+{
+ "session": {
+  "id": "ses_parent",
+  "title": "Subagents",
+  "directory": "/project"
+ },
+ "messages": [
+  {
+   "info": {
+    "id": "msg_01",
+    "sessionID": "ses_parent",
+    "role": "user",
+    "time": {
+     "created": 1796858577000
+    }
+   },
+   "parts": [
+    {
+     "id": "msg_01:text:0",
+     "sessionID": "ses_parent",
+     "messageID": "msg_01",
+     "type": "text",
+     "text": "Look around.",
+     "time": {
+      "start": 1796858576000,
+      "end": 1796858576000
+     }
+    }
+   ]
+  },
+  {
+   "info": {
+    "id": "msg_02",
+    "sessionID": "ses_parent",
+    "role": "assistant",
+    "time": {
+     "created": 1796858578000,
+     "firstToken": 1796858578000,
+     "streamed": 1796858578050,
+     "completed": 1796858578060
+    },
+    "agent": "build",
+    "providerID": "perf",
+    "modelID": "m",
+    "variant": "default",
+    "finish": "tool-calls",
+    "cost": 0,
+    "tokens": {
+     "input": 1,
+     "output": 1,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   },
+   "parts": [
+    {
+     "id": "task_running",
+     "sessionID": "ses_parent",
+     "messageID": "msg_02",
+     "type": "tool",
+     "callID": "task_running",
+     "tool": "subagent",
+     "state": {
+      "status": "completed",
+      "input": {
+       "description": "Keep going",
+       "agent": "explore",
+       "prompt": "Prompt of Keep going",
+       "background": true
+      },
+      "metadata": {
+       "status": "running",
+       "sessionID": "ses_running"
+      },
+      "time": {
+       "start": 1796858578000,
+       "end": 1796858578010
+      },
+      "output": "The subagent is running in the background."
+     },
+     "executed": false
+    },
+    {
+     "id": "task_left",
+     "sessionID": "ses_parent",
+     "messageID": "msg_02",
+     "type": "tool",
+     "callID": "task_left",
+     "tool": "subagent",
+     "state": {
+      "status": "completed",
+      "input": {
+       "description": "Left over",
+       "agent": "explore",
+       "prompt": "Prompt of Left over",
+       "background": true
+      },
+      "metadata": {
+       "status": "running",
+       "sessionID": "ses_left"
+      },
+      "time": {
+       "start": 1796858578000,
+       "end": 1796858578010
+      },
+      "output": "The subagent is running in the background."
+     },
+     "executed": false
+    }
+   ]
+  },
+  {
+   "info": {
+    "id": "msg_03",
+    "sessionID": "ses_parent",
+    "role": "assistant",
+    "time": {
+     "created": 1796858602000,
+     "firstToken": 1796858602000,
+     "streamed": 1796858602050,
+     "completed": 1796858602060
+    },
+    "agent": "build",
+    "providerID": "perf",
+    "modelID": "m",
+    "variant": "default",
+    "finish": "stop",
+    "cost": 0,
+    "tokens": {
+     "input": 1,
+     "output": 1,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   },
+   "parts": [
+    {
+     "id": "msg_03:text:0",
+     "sessionID": "ses_parent",
+     "messageID": "msg_03",
+     "type": "text",
+     "text": "Both are at work.",
+     "time": {
+      "start": 1796858601000,
+      "end": 1796858601000
+     }
+    }
+   ]
+  }
+ ]
+}

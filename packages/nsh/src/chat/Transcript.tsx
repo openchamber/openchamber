@@ -502,7 +502,7 @@ export function Transcript(props: {
       <If when={asGroup(row())}>{(r) => <GroupRow row={r} onToggle={() => toggleFold(r())} onMore={() => toggle({ ...r(), open: r().more?.open === true }, () => store.toggleGroupMore(r()))} />}</If>
       <If when={asTool(row())}>{(r) => (
         <ToolRow row={r} filePanelDirectory={props.filePanelDirectory} directory={() => store.session()?.directory ?? ""}
-          sessionID={() => store.session()?.id ?? ""} onToggle={() => toggle(r(), () => store.toggle(r()))} />
+          sessionID={() => store.session()?.id ?? ""} siblingCalls={() => store.siblingCalls(r().partId)} working={store.running} onToggle={() => toggle(r(), () => store.toggle(r()))} />
       )}</If>
       <If when={asReasoning(row())}>{(r) => <ReasoningRow row={r} onToggle={() => toggle(r(), () => store.toggle(r()))} />}</If>
       <If when={asText(row())}>{(r) => <TextRow row={r} phone={props.phone} tableExpansion={props.expandTables ? tableExpansion : undefined} search={store.search} onSelect={selection ? undefined : store.select} selected={selection} uiBlocks={uiBlocks}

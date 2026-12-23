@@ -10,9 +10,10 @@ import { carryingTurn, reuseRows, splitTurns, toolPart, turnRows, type Around, t
 import { finalMessage, footerMovesOn, isHiddenPrompt, keepShownReports, lastTurn, movesTurnBounds, subagentReports, timelineMessage } from "../chat/turns";
 import type { SubagentReport } from "../chat/subagent-outcome";
 import type { TranscriptMessage, TranscriptSource } from "../sources/transcript-source";
+import { opencodeClient } from "@/lib/opencode/client";
+import { showRunningSubagents } from "../state/session-events-bridge";
 import { sessionStartedAt, subscribeSessionRecords } from "../state/session-records";
 import { createTranscriptSearch } from "./transcript-search";
-import { opencodeClient } from "@/lib/opencode/client";
 import type { Message } from "@/lib/opencode/model";
 import { findSubagentCancellation } from "@/lib/opencode/subagent-run";
 import { isOperatorChildSession } from "@/lib/sessionOperatorChild";
@@ -54,13 +55,20 @@ export function createTranscriptStore(source: TranscriptSource) {
   // busy/idle times, which stay set for a turn the server no longer runs. A turn that is not running there
   // has ended, so its unfinished tool calls are interrupted, not waiting.
   const serverActive = signal<boolean | null>(null);
+  const unclaimed = new Set<string>();
+  let runningChildren: string[] = [];
   let activeRead = 0;
   const readServerActive = () => {
     const shell = session();
     if (!shell) return;
     const read = ++activeRead;
     void opencodeClient.getActiveSessionStatuses(shell.directory).then((statuses) => {
-      if (read === activeRead) serverActive.set(statuses ? shell.id in statuses : null);
+      if (read !== activeRead) return;
+      unclaimed.clear();
+      for (const id of Object.keys(statuses ?? {})) if (id !== shell.id) unclaimed.add(id);
+      serverActive.set(statuses ? shell.id in statuses : null);
+      claimChildren(untracked(rows));
+      showClaimed();
     }, () => {});
   };
   const askServerActive = () => {
@@ -171,8 +179,22 @@ export function createTranscriptStore(source: TranscriptSource) {
     const live = working && inWorkView && !finalMessage(turn);
     const expansion = { open: open(), closed: closed(), all: groupAll() };
     const fresh = reuseRows(cached ?? [], turnRows(turn, expansion, live, toolStates, live && turn.id === last, reasoningSettings(), inWorkView, around(turn)));
+    claimChildren(fresh);
     cache.set(turn.id, fresh);
     return fresh;
+  };
+
+  const claimChildren = (built: readonly Row[]) => {
+    if (unclaimed.size === 0) return;
+    for (const row of built) {
+      if (row.kind === "tool" && row.subagent && !row.subagent.label && unclaimed.delete(row.subagent.childId)) runningChildren.push(row.subagent.childId);
+    }
+  };
+  const showClaimed = () => {
+    if (runningChildren.length === 0) return;
+    const children = runningChildren;
+    runningChildren = [];
+    showRunningSubagents(untracked(session)?.directory ?? "", children);
   };
 
   const ownParts = (message: MessageShell) => {
@@ -205,6 +227,7 @@ export function createTranscriptStore(source: TranscriptSource) {
       if (!sameStrings(promptIds, prompts())) prompts.set(promptIds);
       publishPromptPreviews();
     });
+    showClaimed();
   };
 
   const publishChanged = (next: Row[], head = 0) => {
@@ -214,6 +237,7 @@ export function createTranscriptStore(source: TranscriptSource) {
     while (same < shorter && old[same] === next[same]) same += 1;
     if (same === old.length && same === next.length) {
       publishPromptPreviews();
+      showClaimed();
       return;
     }
     let tail = 0;
@@ -446,6 +470,7 @@ export function createTranscriptStore(source: TranscriptSource) {
     const opened = source.open();
     session.set(opened);
     serverActive.set(null);
+    unclaimed.clear();
     readServerActive();
     revert.set(opened.revert ?? null);
     messages = [...source.messages()];
@@ -499,6 +524,8 @@ export function createTranscriptStore(source: TranscriptSource) {
     revert,
     /** The message a part belongs to. */
     ownerOfPart,
+    siblingCalls: (partId: string) => (messages[index.get(ownerOfPart(partId) ?? "") ?? -1]?.parts ?? [])
+      .filter((part) => part.kind === "tool" && part.id !== partId).map((part) => toolPart(part, toolStates)),
     /** The newest delivered prompt or answer: read it under `rows()`, which changes with it. */
     lastConversationMessage: (): MessageShell | undefined =>
       messages.findLast((message) => (message.role === "user" && !message.waiting) || message.role === "assistant"),

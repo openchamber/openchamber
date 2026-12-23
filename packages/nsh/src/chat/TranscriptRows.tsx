@@ -37,6 +37,7 @@ import { Icon, type IconName } from "../ui/icon";
 import { PromptOriginLink } from "../ui/prompt-origin-link";
 import { ToolDuration } from "../ui/tool-duration";
 import { resolveToolIcon, TOOL_ICON_CLASS } from "../ui/tool-presentation";
+import type { ToolPart } from "@/lib/opencode/model";
 import { isExecuteTool, isFileChangeTool, isPatchTool, isShellTool, isSkillTool, isSubagentTool, isTodoWriteTool, subagentAgent, toolDescription } from "@/lib/opencode/tools";
 import { getToolMetadata } from "@/lib/toolHelpers";
 import { getRelativePath } from "@/components/chat/message/parts/toolRow/toolPaths";
@@ -54,6 +55,8 @@ import { pendingPromptText } from "./pending-prompts";
 import { activityLabels, foldTitle, readToolState } from "./activity-summary";
 import { ROW_TEXT, SEARCH_TOOLS, FETCH_TOOLS, shortDescription, ToolDetail, inputText, useBusyTitle, type ToolRowDetail } from "./tool-row-detail";
 import { toolPart } from "./rows";
+import { createSubagentCall } from "./subagent-call";
+import { SubagentStop } from "./subagent-stop";
 import type { Row, Summary } from "./rows";
 import { ExpandedShell } from "./ExpandedShell";
 import { FooterChangedFiles } from "./FooterChangedFiles";
@@ -419,6 +422,8 @@ export function GroupRow(props: { row: () => Of<"group">; onToggle: () => void; 
 export function ToolRow(props: {
   row: () => Of<"tool">;
   sessionID?: () => string;
+  siblingCalls?: () => readonly ToolPart[];
+  working?: () => boolean;
   directory: () => string;
   filePanelDirectory?: () => string;
   onToggle: () => void;
@@ -428,12 +433,8 @@ export function ToolRow(props: {
   const mobileActions = useMobileAppActions();
   const state = computed(() => readToolState(NativeTranscript.toolState, row().partId));
   const taskAgent = () => subagentAgent(state().input) ?? "subagent";
-  const taskSession = computed(() => {
-    if (!isSubagentTool(row().tool)) return null;
-    const metadata = state().metadata;
-    const id = metadata?.sessionID ?? metadata?.sessionId;
-    return typeof id === "string" && id.trim() ? id : null;
-  });
+  const subagent = createSubagentCall({ row, sessionID: props.sessionID, directory: props.directory, siblingCalls: props.siblingCalls, working: props.working });
+  const taskSession = subagent.session;
   const opensHere = ChildOpensHere();
   const openSubtask = (sessionId: string, label: string) => {
     const directory = props.directory();
@@ -632,6 +633,9 @@ export function ToolRow(props: {
             {(counts) => <DiffCount class={META} testID={`tool-counts-${row().partId}`} added={counts().added} removed={counts().removed ?? 0} hideZero={counts().removed === null} />}
           </If>
         </View></If>
+        <If when={subagent.canStop()}>
+          <SubagentStop testID={`tool-stop-${row().partId}`} onStop={subagent.stop} />
+        </If>
         </>}>
           {(entries) => <PatchedFilesLine lead={<>{glyph()}{title()}</>} entries={entries()} metadata={state().metadata} testID={`tool-files-${row().partId}`} />}
         </If>
