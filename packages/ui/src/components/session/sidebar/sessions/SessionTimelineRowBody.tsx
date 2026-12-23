@@ -13,7 +13,7 @@ function PlaceIcon({ mark, className }: { mark: RowPlaceMark; className: string 
   return mark.nodeId ? <MachineIcon nodeId={mark.nodeId} {...props} /> : <Icon name={mark.place === 'space' ? 'instance' : 'machine'} {...props} />;
 }
 
-type TimelineRowProject = {
+export type TimelineRowProject = {
   id: string;
   label?: string | null;
   path?: string | null;

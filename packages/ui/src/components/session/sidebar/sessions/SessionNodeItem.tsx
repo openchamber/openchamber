@@ -453,6 +453,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
                     updatedLabel={sessionUpdatedLabel}
                     compactUpdatedLabel={sessionCompactUpdatedLabel}
                     projectLabel={tooltipProjectLabel}
+                    project={timelineProject}
                     branchLabel={tooltipBranchLabel}
                     branchPlace={branchPlace}
                     machineName={machineName}
