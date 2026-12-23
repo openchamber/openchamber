@@ -820,6 +820,14 @@ HEAD and the files, as the VS Code runtime's do, and never get the second
 parent: agents read them with `git show`, and git's combined diff of a merge
 leaves out every file that matches one of its parents.
 
+#### Why the archive streams the snapshot tree
+
+`git ls-tree -r -z` lists every file even when the snapshot has no submodules.
+Buffering the listing can exceed the Git runner's output limit and send megabytes
+of file names to the client in an error. The archive keeps only gitlink paths
+and waits for the complete listing and a successful exit. A partial scan could
+miss a submodule whose only copy of uncommitted work lives in the checkout.
+
 #### Why submodule work goes to a separate bare repository
 
 Submodule commits have no place in the project's history. Fetched into the
