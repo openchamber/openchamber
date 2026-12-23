@@ -379,15 +379,17 @@ export function ProvidersPage(props: ProvidersPageProps) {
                   return (
                     <View testID={part(`model-${key}`)} class={`flex-row items-center gap-3 py-1.5 ${index() ? "border-t border-surface-subtle" : ""}`} style={{ opacity: hidden() ? 0.5 : 1 }}>
                       <Text class="min-w-0 flex-1 truncate text-[12.5px] leading-[18px] font-medium text-foreground">{model().name || key}</Text>
-                      <ModelBadges data={details()?.modelDetails?.get(key)} mobile={props.mobile} />
-                      <If when={canHide()}>
-                        <View role="button" focusable testID={part(`visibility-${key}`)} accessibilityLabel={iconLabel()} disabled={props.visibility?.saving}
-                          tooltip={<Text>{t(hidden() ? "settings.providers.page.models.actions.showModelInSelectors" : "settings.providers.page.models.actions.hideModelFromSelectors")}</Text>}
-                          class="size-6 items-center justify-center rounded text-muted-foreground hover:bg-interactive-hover/50 hover:text-foreground"
-                          onPress={() => update([key], hidden() ? "show" : "hide")}>
-                          <Icon name={hidden() ? "eye-off" : "eye"} class="size-3.5" />
-                        </View>
-                      </If>
+                      <View class="flex-row items-center gap-2 shrink-0">
+                        <ModelBadges data={details()?.modelDetails?.get(key)} mobile={props.mobile} />
+                        <If when={canHide()}>
+                          <View role="button" focusable testID={part(`visibility-${key}`)} accessibilityLabel={iconLabel()} disabled={props.visibility?.saving}
+                            tooltip={<Text>{t(hidden() ? "settings.providers.page.models.actions.showModelInSelectors" : "settings.providers.page.models.actions.hideModelFromSelectors")}</Text>}
+                            class="size-6 items-center justify-center rounded text-muted-foreground hover:bg-interactive-hover/50 hover:text-foreground"
+                            onPress={() => update([key], hidden() ? "show" : "hide")}>
+                            <Icon name={hidden() ? "eye-off" : "eye"} class="size-3.5" />
+                          </View>
+                        </If>
+                      </View>
                     </View>
                   );
                 }}
@@ -609,13 +611,17 @@ function ModelBadges(props: { data?: ProviderModelDetails; mobile?: boolean }) {
   const render = (mobile: boolean): JSX.Element => (
     <View class={mobile ? "gap-1.5" : "flex-row items-center gap-2 shrink-0"}>
       {tokenSummary() ? <Text class={mobile ? "font-medium" : "text-[12px] leading-[17px] text-muted-foreground bg-tile-inset rounded px-1.5 py-0.5"}>{tokenSummary()}</Text> : null}
-      {capabilities().map(({ icon, key }) => (
-        <View class={mobile ? "flex-row items-center gap-1.5" : "size-5 rounded items-center justify-center text-muted-foreground bg-tile-inset"} accessibilityLabel={t(key)}>
-          <Icon name={icon} class={mobile ? "size-3.5" : "size-3"} />
-          {mobile ? <Text>{t(key)}</Text> : null}
+      {capabilities().length > 0 ? (
+        <View class={mobile ? "gap-1.5" : "flex-row items-center gap-1 shrink-0"}>
+          {capabilities().map(({ icon, key }) => (
+            <View class={mobile ? "flex-row items-center gap-1.5" : "size-5 rounded items-center justify-center text-muted-foreground bg-tile-inset"} accessibilityLabel={t(key)}>
+              <Icon name={icon} class={mobile ? "size-3.5" : "size-3"} />
+              {mobile ? <Text>{t(key)}</Text> : null}
+            </View>
+          ))}
         </View>
-      ))}
+      ) : null}
     </View>
   );
-  return () => props.mobile ? (tokenSummary() || capabilities().length ? <SettingsInfoHint className="size-6">{render(true)}</SettingsInfoHint> : null) : render(false);
+  return () => !tokenSummary() && capabilities().length === 0 ? null : props.mobile ? <SettingsInfoHint className="size-6">{render(true)}</SettingsInfoHint> : render(false);
 }
