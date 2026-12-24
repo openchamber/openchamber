@@ -511,6 +511,7 @@ export function Transcript(props: {
   const linkChipsOf = props.contextsOf ? createPromptLinkChips(linkDirectory) : null;
   const promptText = ({ messageId, partIds }: { messageId: string; partIds: readonly string[] }) =>
     partIds.flatMap((partId) => pendingPromptText(partId) ?? []).join("\n") || (store.promptTexts().get(messageId) ?? "");
+  const gapBelow = (row: Row) => (row.gapBelow && !props.peek ? "pb-2" : "");
   const drawRow = (row: () => Row) => (
     <>
       <If when={asUser(row())}>
@@ -665,7 +666,7 @@ export function Transcript(props: {
                   follow.grew();
                   reportGeometry();
                 }}
-                class="w-full max-w-[720px] shrink-0"
+                class={`w-full max-w-[720px] shrink-0 ${gapBelow(row())}`}
                 onMouseEnter={props.renderActions ? () => {
                   const current = row();
                   if (current.kind === "user" || current.kind === "footer" || current.kind === "page" || (current.kind === "text" && current.depth === 0)) {
@@ -683,7 +684,7 @@ export function Transcript(props: {
               {(box) => (
                 <View class={`w-full items-center ${gutterClass()}`} style={[gutterStyle(), { pointerEvents: "none" }, box().style()]} accessibilityElementsHidden>
                   <Each of={box().rows} key={(left) => left.key}>
-                    {(left) => <View class="w-full max-w-[720px] shrink-0">{drawRow(left)}</View>}
+                    {(left) => <View class={`w-full max-w-[720px] shrink-0 ${gapBelow(left())}`}>{drawRow(left)}</View>}
                   </Each>
                 </View>
               )}

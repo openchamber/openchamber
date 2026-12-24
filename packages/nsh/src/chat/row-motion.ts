@@ -22,12 +22,16 @@ type RowMotionsDeps = {
 };
 
 const ESTIMATED_ROW = 28;
+const TURN_GAP = 8;
 const CLIPPED = { height: 0, overflow: "hidden" as const };
 
 const takeWhile = (rows: readonly Row[], member: (row: Row) => boolean): Row[] => {
   const stop = rows.findIndex((row) => !member(row));
   return stop < 0 ? [...rows] : rows.slice(0, stop);
 };
+
+const handedOver = (above: Row | undefined, last: Row): number =>
+  above && !above.gapBelow && above.turnId === last.turnId && (last.gapBelow || last.kind === "footer") ? TURN_GAP : 0;
 
 const runs = (rows: readonly Row[], member: (row: Row, index: number) => boolean): Row[][] => {
   const found: Row[][] = [];
@@ -207,7 +211,7 @@ export function createRowMotions(deps: RowMotionsDeps) {
     };
     const startOpening = (rows: readonly Row[], folds: boolean) => {
       const at = next.indexOf(rows[0]);
-      start(rows, { open: true, fold: folds, from: 0, beforeKey: next[at - 1]?.key ?? null });
+      start(rows, { open: true, fold: folds, from: folds ? 0 : handedOver(next[at - 1], rows[rows.length - 1]), beforeKey: next[at - 1]?.key ?? null });
     };
 
     const headerKey = asked ?? selfClosing(previous, next);

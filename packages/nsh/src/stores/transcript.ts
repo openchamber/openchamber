@@ -7,7 +7,7 @@ import { setStagedRevert } from "../chat/staged-reverts";
 import { findUnreadReply, type RowAnchor } from "../chat/open-position";
 import { promptPreviewsOf, samePromptPreviews, type PromptPreview } from "../chat/prompt-previews";
 import { carryingTurn, reuseRows, splitTurns, toolPart, turnRows, type Around, type Row, type Turn } from "../chat/rows";
-import { finalMessage, footerMovesOn, isHiddenPrompt, keepShownReports, lastTurn, movesTurnBounds, subagentReports, timelineMessage } from "../chat/turns";
+import { finalMessage, footerMovesOn, isHiddenPrompt, keepShownReports, lastTurn, lineFollows, movesTurnBounds, subagentReports, timelineMessage } from "../chat/turns";
 import { runningSubagentRuns, withRunningRuns } from "../chat/running-runs";
 import type { SubagentReport } from "../chat/subagent-outcome";
 import type { TranscriptMessage, TranscriptSource } from "../sources/transcript-source";
@@ -113,6 +113,7 @@ export function createTranscriptStore(source: TranscriptSource) {
   let promptsWereOwn = false;
   let unknownChildren: string[] = [];
   let movedFooters = new Set<string>();
+  let linesBelow = new Set<string>();
   // Built on first use and then kept in step with each change, never rebuilt per change: a new row
   // asks for its part's owner as it mounts, and a long session holds thousands of parts.
   let partOwners: Map<string, string> | null = null;
@@ -176,6 +177,7 @@ export function createTranscriptStore(source: TranscriptSource) {
 
   const around = (turn: Turn): Around => ({
     footerMovesOn: movedFooters.has(turn.id),
+    lineFollows: linesBelow.has(turn.id),
     runs: reports,
     active: useGlobalSessionStatusStore.getState().activeSessionIds,
     cancelled: (id) => findSubagentCancellation(notices, id),
@@ -268,6 +270,7 @@ export function createTranscriptStore(source: TranscriptSource) {
     carrying = carryingTurn(turns, running());
     const own = promptsWereOwn = promptsAreOwn();
     movedFooters = new Set(turns.filter((turn, at) => footerMovesOn(turn, turns[at + 1], own)).map((turn) => turn.id));
+    linesBelow = new Set(turns.filter((_, at) => lineFollows(turns[at + 1], own)).map((turn) => turn.id));
     const last = lastTurn(turns)?.id;
     const next: Row[] = [];
     starts = [];
@@ -294,9 +297,13 @@ export function createTranscriptStore(source: TranscriptSource) {
       if (at === undefined) continue;
       for (const index of [at - 1, at]) {
         const turn = turns[index];
-        if (!turn || footerMovesOn(turn, turns[index + 1], own) === movedFooters.has(turn.id)) continue;
-        if (!movedFooters.delete(turn.id)) movedFooters.add(turn.id);
-        all.add(turn.id);
+        if (!turn) continue;
+        const next = turns[index + 1];
+        for (const [known, now] of [[movedFooters, footerMovesOn(turn, next, own)], [linesBelow, lineFollows(next, own)]] as const) {
+          if (now === known.has(turn.id)) continue;
+          if (!known.delete(turn.id)) known.add(turn.id);
+          all.add(turn.id);
+        }
       }
     }
     return all;

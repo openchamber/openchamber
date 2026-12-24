@@ -26,14 +26,14 @@ export type ToolPhase = "explore" | "edit" | "run" | "other";
 
 export type LineCounts = { added: number; removed: number | null };
 
-export type Row =
+type RowContent =
   | { kind: "user"; key: string; turnId: string; messageId: string; partIds: string[]; origin?: PromptOrigin; blank: boolean; files: PartShell[]; created: number; steering: boolean }
   | { kind: "fold"; key: string; turnId: string; open: boolean; live: boolean; summary: Summary; hidden: number }
   | { kind: "group"; key: string; turnId: string; depth: number; open: boolean; live: boolean; summary: Summary; more?: { hidden: number; open: boolean } }
   | { kind: "text"; key: string; turnId: string; depth: number; partId: string; live: boolean; finalizedContent?: string; opensAnswer?: boolean }
   | ({ kind: "page"; key: string; turnId: string; partId: string; providerId: string | null; modelId: string | null } & NonNullable<ReturnType<typeof readShownPage>>)
   | { kind: "reasoning"; key: string; turnId: string; depth: number; partId: string; open: boolean; inline: boolean; live: boolean; preview: string }
-  | { kind: "notice"; key: string; turnId: string; depth: number; messageId: string; notice: MessageShell }
+  | { kind: "notice"; key: string; turnId: string; depth: number; messageId: string; notice: MessageShell; underPrompt: boolean }
   | {
       kind: "tool";
       key: string;
@@ -72,6 +72,8 @@ export type Row =
       error: { text: string; responseBody?: string } | null;
       changedFiles: TurnChangedFile[];
     };
+
+export type Row = RowContent & { gapBelow?: true };
 
 export type Summary = ActivityCounts;
 
@@ -208,6 +210,7 @@ export type Expansion = {
 
 export type Around = SubagentsAround & {
   footerMovesOn?: boolean;
+  lineFollows?: boolean;
 };
 
 const LIVE_ITEMS = 6;
@@ -242,8 +245,23 @@ function turnItems(turn: Turn, showReasoning: boolean): Item[] {
   });
 }
 
-function noticeRow(turnId: string, notice: MessageShell, depth = 0): Row {
-  return { kind: "notice", key: `n:${notice.id}`, turnId, depth, messageId: notice.id, notice };
+function endsWithLine(turn: Turn, last: Row, showReasoning: boolean): boolean {
+  const message = turn.assistant.at(-1);
+  if (!message) return !turn.user;
+  if (message.error != null) return false;
+  if (!message.parts.some((part) => isDrawn(part, showReasoning))) return true;
+  return (last.kind === "group" || last.kind === "fold") && message.finish !== "stop";
+}
+
+function withGapBelow(turn: Turn, rows: Row[], lineFollows: boolean, showReasoning: boolean): Row[] {
+  const last = rows.at(-1);
+  if (!last || last.kind === "footer") return rows;
+  if (lineFollows && endsWithLine(turn, last, showReasoning)) return rows;
+  return rows.with(-1, { ...last, gapBelow: true });
+}
+
+function noticeRow(turnId: string, notice: MessageShell, depth = 0, underPrompt = false): Row {
+  return { kind: "notice", key: `n:${notice.id}`, turnId, depth, messageId: notice.id, notice, underPrompt };
 }
 
 /**
@@ -267,7 +285,7 @@ export function turnRows(
       : undefined;
     rows.push({ kind: "user", key: `u:${turn.user.id}`, turnId, messageId: turn.user.id, partIds: texts.map((part) => part.id), origin, blank: texts.length === 0, files, created: turn.user.created, steering: turn.user.waiting === "steer" });
   }
-  for (const notice of turn.waiting ?? []) rows.push(noticeRow(turnId, notice));
+  for (const notice of turn.waiting ?? []) rows.push(noticeRow(turnId, notice, 0, turn.user !== null));
 
   const pages = new Map<string, Extract<Row, { kind: "page" }>>();
   for (const message of turn.assistant) {
@@ -359,7 +377,7 @@ export function turnRows(
       changedFiles: summarizeChanges(items.flatMap(({ part }) => (part?.kind === "tool" ? [part] : [])), states).files,
     });
   }
-  return rows;
+  return withGapBelow(turn, rows, around.lineFollows === true, reasoning.show);
 }
 
 function turnDurationMs(turn: Turn, last: MessageShell): number | null {

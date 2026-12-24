@@ -177,6 +177,21 @@ test("a removed prompt moves its answer under the turn before, also when the ans
   expect(texts(store.rows()).some((row) => row.partId === "a2:text:0")).toBe(true);
 });
 
+test("a compaction that arrives under a closed group takes the group's space away", () => {
+  const work = { ...assistant("a1", [part("one", "a1", "tool", "shell"), part("two", "a1", "tool", "shell")]), finish: "tool-calls" };
+  const compaction: MessageShell = {
+    id: "c1", role: "notice", created: 4, parts: [],
+    notice: JSON.stringify({ role: "compaction", status: "completed", reason: "manual", summary: "Short.", time: { created: 4 } }),
+  };
+  const live = source([user("u1"), work]);
+  const store = createTranscriptStore(live);
+  store.load();
+  const spaced = () => store.rows().flatMap((row) => (row.gapBelow ? [row.kind] : []));
+  expect(spaced()).toEqual(["group"]);
+  live.emit([{ kind: "message", message: compaction }]);
+  expect(spaced()).toEqual(["notice"]);
+});
+
 test("a new turn and a part change splice only what they changed", () => {
   const u1 = user("u1");
   const a1 = assistant("a1", [part("a1:text:0", "a1")]);

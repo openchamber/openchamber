@@ -168,7 +168,7 @@ export function NoticeRow(props: {
     );
   });
   return (
-    <View class="pb-2" style={{ paddingLeft: props.row().depth * 20 }}>
+    <View class={props.row().underPrompt ? "pb-2" : ""} style={{ paddingLeft: props.row().depth * 20 }}>
       <If when={subagentPart()}>
         {(part) => (
           <View testID={`transcript-notice-${message().id}`} class="group/subagent-run relative">

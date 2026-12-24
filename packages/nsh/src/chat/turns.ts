@@ -210,6 +210,9 @@ export function footerMovesOn(turn: Turn, next: Turn | undefined, promptsAreOwn:
   return last?.finish === "stop" && replierOf(last) === replierOf(next.assistant[0]);
 }
 
+export const lineFollows = (next: Turn | undefined, promptsAreOwn: boolean): boolean =>
+  next !== undefined && (!next.user || (!promptsAreOwn && Boolean(next.user.promptOriginSessionId)));
+
 const isWaitingTurn = (turn: Turn): boolean => turn.assistant.length === 0 && Boolean(turn.user?.waiting);
 
 const hasStepInFlight = (turn: Turn): boolean => {

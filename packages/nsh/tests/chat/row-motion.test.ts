@@ -151,6 +151,12 @@ describe("row motion", () => {
     expect(motions.closingAfter("a")[0].rows.map((row) => row.key)).toEqual(["b"]);
   });
 
+  test("a new last row takes the turn's space over from the row above, so nothing below jumps", () => {
+    const { motions } = list();
+    motions.plan([{ ...text("a"), gapBelow: true }], [text("a"), { ...text("b"), gapBelow: true }], true);
+    expect(motions.styleOf("b")?.height).toBe(8);
+  });
+
   test("a press on Worked, history above, a change that must land and a full preview do not move", () => {
     const { motions } = list();
     motions.intendStill();
