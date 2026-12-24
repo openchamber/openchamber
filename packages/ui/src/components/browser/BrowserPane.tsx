@@ -56,6 +56,7 @@ import {
   type BrowserViewport,
   viewportSize,
 } from '@/lib/browser/viewport';
+import { createActionQueue } from './actionQueue';
 import { BrowserEmptyState } from './BrowserEmptyState';
 import { BrowserFrame } from './BrowserFrame';
 import { useAnnotationAttach, useAnnotationOverlayLabels } from './useAnnotationAttach';
@@ -320,7 +321,8 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
     }
   }, []);
 
-  const withPageDrawn = usePageDrawn(stageRef, webviewRef, revealStage, waitForTwoFrames);
+  const [actionQueue] = React.useState(createActionQueue);
+  const withPageDrawn = usePageDrawn(stageRef, webviewRef, revealStage, waitForTwoFrames, actionQueue.deadline);
 
   const pageDriver = React.useMemo(() => createPageDriver({ drive: driveStep, withInput: withPageDrawn }), [driveStep, withPageDrawn]);
 
@@ -440,7 +442,7 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
     parameters: Record<string, unknown>,
     holdPageFocus: HoldPageFocus,
   ): Promise<unknown> => {
-    const webview = await waitForView();
+    const webview = await actionQueue.afterWait(waitForView());
     if (!webview) throw new Error('The browser panel is not ready');
 
     const applyViewportParameter = (): void => {
@@ -526,7 +528,7 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
       return settlePage(webview, budget.success ? budget.data : undefined);
     }
 
-    await waitForIdle();
+    await actionQueue.afterWait(waitForIdle());
 
     const page = pageActionParametersSchema.parse(parameters);
     if (action === 'browser.dialog') return pageDriver.answerDialog(page);
@@ -581,12 +583,12 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
         case 'browser.drag': result = await pageDriver.drag(page); break;
         case 'browser.type': result = await keyboardAction((expiresAt) => pageDriver.type(page, expiresAt)); break;
         case 'browser.press': result = await keyboardAction((expiresAt) => pageDriver.press(page, expiresAt)); break;
-        case 'browser.select': result = await pageDriver.select(page); break;
-        case 'browser.scroll': return pageDriver.scroll(page);
+        case 'browser.select': result = await pageDriver.select(page, actionQueue.deadline()); break;
+        case 'browser.scroll': return pageDriver.scroll(page, actionQueue.deadline());
         case 'browser.inspect': return pageDriver.inspect(page);
         case 'browser.upload': {
           if (!page.upload) throw new Error('The upload came without its files');
-          return pageDriver.upload(page, await stageUpload(page.upload));
+          return pageDriver.upload(page, await actionQueue.afterWait(stageUpload(page.upload)), actionQueue.deadline());
         }
         case 'browser.wait':
           return pageDriver.wait(page, (ms) => new Promise((resolve) => setTimeout(resolve, ms)), () => Date.now());
@@ -599,7 +601,7 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
     await new Promise((resolve) => setTimeout(resolve, 150));
     await waitForIdle();
     return { url: toDisplayUrl(webview.getURL()), ...result };
-  }, [loadUrl, pageDriver, settlePage, stageUpload, waitForIdle, waitForQuiet, waitForView, withPageDrawn]);
+  }, [actionQueue, loadUrl, pageDriver, settlePage, stageUpload, waitForIdle, waitForQuiet, waitForView, withPageDrawn]);
 
   React.useEffect(() => {
     if (!webviewElement || ownerSessionId === null) return;
@@ -649,15 +651,12 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
     return answer;
   }, [driveStep, ownerSessionId]);
 
-  const actionQueueRef = React.useRef<Promise<unknown>>(Promise.resolve());
-  const runControlAction = React.useCallback((action: string, parameters: Record<string, unknown>, actingSessionId: string | null) => {
+  const runControlAction = React.useCallback((action: string, parameters: Record<string, unknown>, actingSessionId: string | null, expiresAt: number | null) => {
     setAgentDriven(true);
-    const next = actionQueueRef.current.catch(() => undefined).then(() => guardAgentAction((holdPageFocus) => markAgentInput(action, actingSessionId, () => (
+    return actionQueue.run(expiresAt, () => guardAgentAction((holdPageFocus) => markAgentInput(action, actingSessionId, () => (
       answeringOwnDialogs(action, parameters.dialog === 'accept', () => performControlAction(action, parameters, holdPageFocus))
     ))));
-    actionQueueRef.current = next;
-    return next;
-  }, [answeringOwnDialogs, guardAgentAction, markAgentInput, performControlAction]);
+  }, [actionQueue, answeringOwnDialogs, guardAgentAction, markAgentInput, performControlAction]);
 
   const describeTab = React.useCallback(() => {
     const webview = webviewRef.current;

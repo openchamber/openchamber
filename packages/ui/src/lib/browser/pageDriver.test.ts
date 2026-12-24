@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
 import type { JsonValue } from '@openchamber/sdk';
@@ -66,6 +66,8 @@ const fakeStep = async (fake: Fake, op: string, args: JsonObject) => {
           fake.dialog = fake.opensDialog;
           return { dialog: fake.opensDialog };
         }
+        return {};
+      case 'setFiles':
         return {};
       case 'answerDialog': {
         const answered = fake.dialog;
@@ -190,6 +192,100 @@ describe('page driver', () => {
     await expect(driver.type({ selector: '#q', value: 'late' }, Date.now() - 1)).rejects.toThrow('did not take the input in time');
     await expect(driver.press({ selector: '#q', key: 'Enter' }, Date.now() - 1)).rejects.toThrow('did not take the input in time');
     expect(fake.steps.map((step) => step.op)).toEqual(['dialog', 'dialog']);
+  });
+
+  test('a click, hover or drag whose deadline passed while its target was being found does not reach the page', async () => {
+    const fake = twoFrames();
+    let now = 1_000;
+    const clock = spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const driver = createPageDriver({
+        withInput: (step) => step(2_000),
+        drive: async (op, args = {}) => {
+          const answer = z.json().parse(await fakeStep(fake, op, args));
+          // The page is slow to answer, and the agent stops waiting meanwhile.
+          if (op === 'evaluate') now = 2_500;
+          return answer;
+        },
+      });
+      for (const act of [
+        () => driver.click({ selector: '#save' }),
+        () => driver.hover({ selector: '#save' }),
+        () => driver.drag({ selector: '#save', toSelector: '#save' }),
+      ]) {
+        now = 1_000;
+        await expect(act()).rejects.toThrow('did not take the input in time');
+      }
+      expect(fake.steps.filter((step) => ['click', 'hover', 'drag'].includes(step.op))).toEqual([]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  test('a pointer drag whose deadline passed while its two ends were being found does not reach the page', async () => {
+    const fake = twoFrames();
+    let now = 1_000;
+    const clock = spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const driver = createPageDriver({
+        withInput: (step) => step(2_000),
+        drive: async (op, args = {}) => {
+          const answer = z.json().parse(await fakeStep(fake, op, args));
+          // Each answer takes 400 ms: the check, the drop end and the grab end leave the third past the deadline.
+          if (op === 'evaluate') now += 400;
+          return answer;
+        },
+      });
+      await expect(driver.drag({ selector: '#save', toSelector: '#save' })).rejects.toThrow('did not take the input in time');
+      expect(fake.steps.filter((step) => step.op === 'evaluate')).toHaveLength(3);
+      expect(fake.steps.filter((step) => step.op === 'drag')).toEqual([]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  test('a select, scroll or upload whose deadline passed while its target was being found does not reach the page', async () => {
+    const fake = twoFrames();
+    fake.frames[0].win.document.body.insertAdjacentHTML('beforeend', '<select id="size"><option>S</option><option>M</option></select><input id="file" type="file">');
+    const size = fake.frames[0].win.document.querySelector('#size');
+    let now = 1_000;
+    let slowStep = 'frames';
+    const clock = spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const driver = createPageDriver({
+        withInput: (step) => step(INPUT_DEADLINE),
+        drive: async (op, args = {}) => {
+          const answer = z.json().parse(await fakeStep(fake, op, args));
+          if (op === slowStep) now = 2_500;
+          return answer;
+        },
+      });
+      const select = (expiresAt: number) => driver.select({ selector: '#size', label: 'M' }, expiresAt);
+      const upload = (expiresAt: number) => driver.upload({ selector: '#file' }, ['/staged/report.txt'], expiresAt);
+      for (const act of [
+        () => select(2_000),
+        () => driver.scroll({ selector: '#size' }, 2_000),
+        () => driver.scroll({ direction: 'down' }, 2_000),
+      ]) {
+        now = 1_000;
+        await expect(act()).rejects.toThrow('did not take the input in time');
+      }
+      expect(fake.steps.filter((step) => step.op === 'evaluate')).toEqual([]);
+
+      for (slowStep of ['frames', 'evaluate']) {
+        now = 1_000;
+        await expect(upload(2_000)).rejects.toThrow('did not take the input in time');
+      }
+      expect(fake.steps.filter((step) => step.op === 'setFiles')).toEqual([]);
+
+      // An older server names no wait: the same slow page still gets its input.
+      slowStep = 'frames';
+      await select(Infinity);
+      expect(size).toMatchObject({ value: 'M' });
+      expect(await upload(Infinity)).toEqual({ uploaded: 1 });
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   test('a click that opens a dialog answers with it, and later actions refuse until it is answered', async () => {

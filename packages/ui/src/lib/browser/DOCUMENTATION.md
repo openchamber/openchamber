@@ -25,6 +25,7 @@ This folder is the UI half of the in-app browser and of agent browser control. T
 - Typing carries the target frame and an isolated-world expression for the field to the desktop driver, including its clear and submit keys. The driver checks focus before each input. A shell that predates those arguments still inserts the text once.
 - Dictation in an annotation goes through the app's binding in the overlay's isolated world. The page can neither start a recording nor answer in the app's place, and the overlay has no microphone without that world.
 - Only a client holding the server's grant touches a page. A refusal and a failed claim are normal outcomes for the client that lost the race.
+- The request carries how long the server waits for its answer (`timeoutMs`, parsed to `null` when a server older than the field sends none). The client turns it into the moment the server gives up, when the event arrives, and hands that moment to the controller as the fourth argument of `run`; `null` means no deadline. The steps `browser.open` runs in the view it created carry the same moment.
 - An action without `tabId` runs in the calling session's tab, or in the user's shown tab when it is in the session's project. Another session's tab is never chosen for it, and acting in a background tab does not switch the user to it.
 - `browser.close` removes only a tab the calling session opened. A null session owns no tab and is refused.
 - Session-to-tab memory is module state only. After a reload a session falls back to its newest registered tab.
@@ -156,6 +157,10 @@ A long list is harder to pick from than it is useful. Anything missing can be ty
 ### Why a request is claimed before it is served
 
 The server broadcasts a browser request to every connected client because it cannot know which one shows the panel. Deciding by whose result arrives first would be too late, since every client has already acted by then.
+
+### Why the request carries its wait and the client expires it, and not a cancel event
+
+The server tells the agent an action timed out while the client that claimed it may still hold it in its queue behind a slow one. Running it afterwards makes the failure text false, and the agent acts on that text. A cancel event reaches a client only while its stream is up, and has to be ordered against the claim; a duration in the request needs neither. It is a duration and not a clock time because a client behind a relay or a tunnel shares no clock with the server, so the client counts from the moment the event arrives and can trail the server by the transport latency. A server older than the field sends none, parsed as `null`, and the action then runs with no deadline as before. The panel checks the moment before it starts an action and before it dispatches input (`components/browser/DOCUMENTATION.md`).
 
 ### Why `browser.open` is handled without an attached view
 

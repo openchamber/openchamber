@@ -46,6 +46,7 @@ export const createBrowserClientEvents = <Client extends BrowserEventClient>({ c
         action: request.action,
         parameters: request.parameters,
         context: request.context,
+        timeoutMs: request.timeoutMs,
         preferredConnectionId: preferredClient.current(),
       },
     },

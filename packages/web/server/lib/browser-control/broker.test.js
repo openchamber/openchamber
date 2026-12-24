@@ -95,6 +95,19 @@ describe('browser control broker', () => {
     await expect(inflight).rejects.toThrow('No element matches #missing');
   });
 
+  test('tells the client how long it waits for the answer, within its bounds', async () => {
+    const { broker, emitted } = createBroker({ overrides: { setTimer: () => 1, clearTimer: () => {} } });
+    const inflight = [
+      broker.request('browser.snapshot', {}),
+      broker.request('browser.snapshot', {}, { timeoutMs: 5_000 }),
+      broker.request('browser.snapshot', {}, { timeoutMs: 999_999 }),
+    ];
+    expect(emitted.map((request) => request.timeoutMs)).toEqual([20_000, 5_000, 120_000]);
+
+    for (const { requestId } of emitted) broker.resolve(requestId, { ok: true, data: null });
+    await Promise.all(inflight);
+  });
+
   test('times out when the client accepted the request and never answered', async () => {
     let fire = null;
     const { broker } = createBroker({

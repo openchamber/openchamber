@@ -3,6 +3,7 @@ import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { ThemeSystemProvider } from '@/contexts/ThemeSystemContext';
+import * as controlClient from '@/lib/browser/controlClient';
 import { I18nProvider } from '@/lib/i18n';
 import { BrowserFrame } from './BrowserFrame';
 import { BrowserPane, type BrowserPaneProps } from './BrowserPane';
@@ -306,6 +307,107 @@ test('a machine preview the hub could not open shows the failure with a retry, n
   } finally {
     fetchStub.mockRestore();
     await act(async () => root.unmount());
+    await dom.happyDOM.close();
+    for (const key of Object.keys(globals)) {
+      const descriptor = descriptors[key];
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});
+
+test('an upload staged or matched to its input after the agent stopped waiting never reaches the page, and one staged in time does', async () => {
+  const dom = new Window({ url: 'http://localhost/' });
+  let now = 1_000;
+  let stagingMs = 0;
+  let lookupMs = 0;
+  const driven: string[] = [];
+  const invoke = async (command: string, args: { op?: string }) => {
+    if (command === 'desktop_browser_stage_upload') {
+      now += stagingMs;
+      return { paths: ['/staged/report.txt'] };
+    }
+    if (command !== 'desktop_browser_drive') return {};
+    driven.push(args.op ?? '');
+    if (args.op === 'frames') return [{ frameId: 'top', parentFrameId: null, url: 'http://localhost/' }];
+    if (args.op === 'evaluate') {
+      now += lookupMs;
+      return { value: { ok: true, multiple: false } };
+    }
+    return null;
+  };
+  const globals = {
+    window: Object.assign(dom, { __OPENCHAMBER_ELECTRON__: { runtime: 'desktop' }, __OPENCHAMBER_DESKTOP__: { invoke } }),
+    document: dom.document,
+    navigator: dom.navigator,
+    localStorage: dom.localStorage,
+    Element: dom.Element,
+    HTMLElement: dom.HTMLElement,
+    ResizeObserver: dom.ResizeObserver,
+    Blob: dom.Blob,
+    FileReader: dom.FileReader,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  const descriptors = Object.getOwnPropertyDescriptors(globalThis);
+  const register = spyOn(controlClient, 'registerBrowserController').mockImplementation(() => () => {});
+  const fetchStub = spyOn(globalThis, 'fetch').mockImplementation(async (input) => (
+    String(input instanceof Request ? input.url : input).includes('/api/browser-control/uploads/')
+      ? new Response('hello')
+      : new Response('{}', { status: 404 })
+  ));
+  Object.assign(globalThis, globals);
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  let clock: { mockRestore: () => void } | undefined;
+  try {
+    await act(async () => root.render(
+      <I18nProvider>
+        <ThemeSystemProvider>
+          <BrowserPane initialUrl="about:blank" directory="/fixture" siteDirectory="/fixture" tabID="upload-test" ownerSessionId={null} visible />
+        </ThemeSystemProvider>
+      </I18nProvider>,
+    ));
+    const webview = dom.document.querySelector('webview');
+    if (!webview) throw new Error('The pane rendered no webview');
+    Object.assign(webview, { isLoading: () => false, getWebContentsId: () => 7, getURL: () => 'http://localhost/', getTitle: () => 'Page' });
+    await act(async () => { webview.dispatchEvent(new dom.Event('dom-ready')); });
+    clock = spyOn(Date, 'now').mockImplementation(() => now);
+
+    const upload = async (expiresAt: number | null, takesMs: number) => {
+      now = 1_000;
+      stagingMs = takesMs;
+      driven.length = 0;
+      const controller = register.mock.calls.at(-1)?.[0];
+      if (!controller) throw new Error('The pane registered no controller');
+      let outcome = '';
+      await act(async () => {
+        outcome = await controller.run('browser.upload', {
+          selector: '#file',
+          upload: { token: 'ticket', files: [{ name: 'report.txt', size: 5 }] },
+        }, null, expiresAt).then((answer) => JSON.stringify(answer), String);
+      });
+      return outcome;
+    };
+
+    expect(await upload(21_000, 30_000)).toContain('did not start in time');
+    expect(driven).not.toContain('setFiles');
+
+    lookupMs = 30_000;
+    expect(await upload(21_000, 5_000)).toContain('did not take the input in time');
+    expect(driven).not.toContain('setFiles');
+    lookupMs = 0;
+
+    expect(await upload(21_000, 5_000)).toContain('"uploaded":1');
+    expect(driven).toContain('setFiles');
+
+    expect(await upload(null, 30_000)).toContain('"uploaded":1');
+    expect(driven).toContain('setFiles');
+  } finally {
+    clock?.mockRestore();
+    await act(async () => root.unmount());
+    register.mockRestore();
+    fetchStub.mockRestore();
     await dom.happyDOM.close();
     for (const key of Object.keys(globals)) {
       const descriptor = descriptors[key];

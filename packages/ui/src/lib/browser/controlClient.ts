@@ -19,6 +19,7 @@ type BrowserControlRequest = {
   readonly parameters: Record<string, unknown>;
   readonly context: BrowserControlRequestContext;
   readonly preferredConnectionId: string | null;
+  readonly expiresAt: number | null;
 };
 
 type BrowserTabOwnership = {
@@ -30,7 +31,12 @@ type BrowserController = BrowserTabOwnership & {
   readonly tabId: string;
   readonly describe: () => { title: string; url: string };
   readonly visible?: boolean;
-  readonly run: (action: string, parameters: Record<string, unknown>, actingSessionId: string | null) => Promise<unknown>;
+  readonly run: (
+    action: string,
+    parameters: Record<string, unknown>,
+    actingSessionId: string | null,
+    expiresAt: number | null,
+  ) => Promise<unknown>;
 };
 
 type SleepingBrowserTab = BrowserTabOwnership & {
@@ -410,14 +416,18 @@ const handleRequest = async (request: BrowserControlRequest): Promise<void> => {
         return;
       }
 
-      const resized = resize ? await attached.run('browser.resize', { viewport: requestedViewport }, caller.sessionId) : null;
+      const resized = resize
+        ? await attached.run('browser.resize', { viewport: requestedViewport }, caller.sessionId, request.expiresAt)
+        : null;
       const viewport = resized && typeof resized === 'object'
         ? (resized as { viewport?: unknown }).viewport ?? null
         : null;
       const budgetMs = Math.max(0, OPEN_ANSWER_BUDGET_MS - (Date.now() - openStartedAt));
       const settleParameters = request.parameters.dialog === 'accept' ? { budgetMs, dialog: 'accept' } : { budgetMs };
       const page = settle
-        ? settledPageSchema.safeParse(await attached.run('browser.settle', settleParameters, caller.sessionId).catch(() => null))
+        ? settledPageSchema.safeParse(
+          await attached.run('browser.settle', settleParameters, caller.sessionId, request.expiresAt).catch(() => null),
+        )
         : null;
       await answer(request, {
         ok: true,
@@ -455,7 +465,7 @@ const answerFromTab = async (
   }
   const view = await viewForTab(tab);
   await answer(request, view
-    ? await runAction(view, caller, request.action, parameters)
+    ? await runAction(view, caller, request.action, parameters, request.expiresAt)
     : { ok: false, error: unloadableTabError(tab.tabId) });
 };
 
@@ -464,10 +474,11 @@ const runAction = async (
   caller: Caller,
   action: string,
   parameters: BrowserControlRequest['parameters'],
+  expiresAt: number | null,
 ): Promise<ActionOutcome> => {
   activityListener?.(controller.directory, controller.tabId);
   try {
-    const data = await controller.run(action, parameters, caller.sessionId);
+    const data = await controller.run(action, parameters, caller.sessionId, expiresAt);
     if (action === 'browser.snapshot' && Object(data) === data) {
       return { ok: true, data: { ...Object(data), tabs: listTabs(caller) } };
     }
@@ -496,6 +507,7 @@ const ensureSubscribed = (): void => {
       parameters: event.parameters,
       context: event.context,
       preferredConnectionId: event.preferredConnectionId,
+      expiresAt: event.timeoutMs === null ? null : Date.now() + event.timeoutMs,
     });
   });
 };
