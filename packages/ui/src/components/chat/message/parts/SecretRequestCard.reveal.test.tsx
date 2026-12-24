@@ -31,7 +31,7 @@ let readCard: () => Promise<SecretCardRead | null> = async () => cardRead;
 let answer: () => Promise<void> = async () => undefined;
 let forget: () => Promise<SecretRunFields | null> = async () => null;
 let connection: SecretConnection | null = { canSendValues: true, route: () => true };
-let readConnection: () => Promise<SecretConnection | null> = async () => connection;
+let readConnection: (deadline?: number) => Promise<SecretConnection | null> = async () => connection;
 const answers: unknown[] = [];
 mock.module('@/lib/i18n', () => ({
   useI18n: () => ({ t: (key: string, params?: { machine?: string }) => (params?.machine ? `${key}:${params.machine}` : key) }),
@@ -48,7 +48,7 @@ mock.module('@/lib/secretRequestAnswer', () => ({
     return readCard();
   },
   forgetSavedSecret: async () => forget(),
-  readSecretConnection: async () => readConnection(),
+  readSecretConnection: async (deadline?: number) => readConnection(deadline),
 }));
 mock.module('@/components/ui', () => ({ toast: { error: () => undefined } }));
 mock.module('@/components/chat/lib/scroll/timelineScrollIntent', () => ({ dispatchPageWaiting: () => undefined }));
@@ -184,7 +184,9 @@ test('on a connection that may not carry a typed value, the fields stay in place
   waitOnCall();
   try {
     await renderCard(async (container) => {
-      expect(takesValue(container.querySelector<HTMLInputElement>('input[aria-label="chat.secretRequest.inputLabel"]')!)).toBe(false);
+      const field = container.querySelector<HTMLInputElement>('input[aria-label="chat.secretRequest.inputLabel"]')!;
+      expect(field.readOnly).toBe(true);
+      expect(field.disabled).toBe(false);
       expect(container.textContent).toContain('chat.secretRequest.insecureShort');
       expect(container.querySelectorAll('[data-secret-request-status="waiting"]').length).toBe(1);
       await act(async () => button(container, 'chat.secretRequest.decline')!.click());
@@ -194,7 +196,11 @@ test('on a connection that may not carry a typed value, the fields stay in place
     answers.length = 0;
     cardRead = freshKey;
     await renderCard(async (container) => {
-      expect(takesValue(container.querySelector<HTMLInputElement>('input[aria-label="API key"]')!)).toBe(false);
+      const field = container.querySelector<HTMLInputElement>('input[aria-label="API key"]')!;
+      expect(field.readOnly).toBe(true);
+      expect(field.disabled).toBe(false);
+      const keepTrigger = container.querySelector<HTMLButtonElement>('[aria-label="chat.secretRun.keepLabel"]')!;
+      expect(keepTrigger.disabled || keepTrigger.hasAttribute('data-disabled')).toBe(true);
       expect(container.textContent).toContain('chat.secretRequest.insecureShort');
       expect(button(container, 'chat.secretRun.submit')!.disabled).toBe(true);
       await act(async () => button(container, 'chat.secretRequest.decline')!.click());
@@ -331,6 +337,7 @@ test('a card keeps one status line under its actions in every connection state, 
       readConnection = judging;
       await renderCard(async (container) => {
         const unknown = card(container);
+        expect(unknown.line.className.split(/\s+/).some((name) => /^h-/.test(name))).toBe(true);
         expect(unknown.decline).toBe(true);
         expect(unknown.line.textContent).toBe('');
 
@@ -361,6 +368,153 @@ test('a card keeps one status line under its actions in every connection state, 
     readConnection = async () => connection;
     cardRead = null;
     resetGlobalBlockingRequests();
+  }
+});
+
+test('a value shown with the eye is hidden again as soon as its field locks, and stays hidden once the route answers, with the draft kept', async () => {
+  directory = '/project';
+  const input = (container: HTMLDivElement) => container.querySelector<HTMLInputElement>('input[aria-label="chat.secretRequest.inputLabel"]')!;
+  const eye = (container: HTMLDivElement) => container.querySelector<HTMLButtonElement>('button[aria-pressed]')!;
+  try {
+    for (const locking of [() => new Promise<SecretConnection | null>(() => undefined), async () => refused]) {
+      readConnection = async () => allowed;
+      await renderCard(async (container) => {
+        await typeInto(input(container), 'fixture-not-a-secret');
+        await act(async () => eye(container).click());
+        expect(input(container).type).toBe('text');
+
+        readConnection = locking;
+        await endpointChanged();
+        expect(input(container).type).toBe('password');
+
+        readConnection = async () => allowed;
+        await endpointChanged();
+        expect(takesValue(input(container))).toBe(true);
+        expect(input(container).type).toBe('password');
+        expect(eye(container).getAttribute('aria-pressed')).toBe('false');
+        expect(input(container).value).toBe('fixture-not-a-secret');
+      });
+    }
+  } finally {
+    readConnection = async () => connection;
+  }
+});
+
+test('a locked field ignores a value that replaces its draft, so a later send carries what the user typed', async () => {
+  directory = '/project';
+  answers.length = 0;
+  readConnection = async () => allowed;
+  const input = (container: HTMLDivElement) => container.querySelector<HTMLInputElement>('input[aria-label="chat.secretRequest.inputLabel"]')!;
+  try {
+    await renderCard(async (container) => {
+      await typeInto(input(container), 'fixture-typed');
+      readConnection = () => new Promise(() => undefined);
+      await endpointChanged();
+      await typeInto(input(container), 'fixture-filled-in');
+      expect(input(container).value).toBe('fixture-typed');
+
+      readConnection = async () => allowed;
+      await endpointChanged();
+      await submitForm(container);
+      expect(answers).toEqual([{ sessionId: 'ses-1', callId: 'call-1', value: 'fixture-typed' }]);
+    });
+  } finally {
+    readConnection = async () => connection;
+    answers.length = 0;
+  }
+});
+
+test('a typed value the server refuses takes the permission away at once, so a second click sends nothing while the connection read stalls, and Decline answers at once', async () => {
+  directory = '/project';
+  answers.length = 0;
+  waitOnCall();
+  cardRead = freshKey;
+  const cards = [
+    { element: <SecretRequestCard part={part} request={request} />, field: 'chat.secretRequest.inputLabel', action: 'chat.secretRequest.save', send: submitForm },
+    { element: <SecretRunCard part={part} run={deployRun} />, field: 'API key', action: 'chat.secretRun.submit', send: (container: HTMLDivElement) => act(async () => button(container, 'chat.secretRun.submit')!.click()) },
+  ];
+  try {
+    for (const { element, field, action, send } of cards) {
+      readConnection = async () => allowed;
+      await renderCard(async (container) => {
+        await typeInto(container.querySelector<HTMLInputElement>(`input[aria-label="${field}"]`)!, 'fixture-not-a-secret');
+        answer = async () => {
+          throw new Error('This window reaches OpenChamber over plain HTTP from another computer, so the secret was not sent.');
+        };
+        readConnection = () => new Promise(() => undefined);
+        await send(container);
+        expect(answers.length).toBe(1);
+        expect(takesValue(container.querySelector<HTMLInputElement>(`input[aria-label="${field}"]`)!)).toBe(false);
+        expect(button(container, action)!.disabled).toBe(true);
+        expect(button(container, 'chat.secretRequest.decline')!.disabled).toBe(false);
+
+        await send(container);
+        expect(answers.length).toBe(1);
+
+        answer = async () => undefined;
+        await act(async () => button(container, 'chat.secretRequest.decline')!.click());
+        expect(answers.at(-1)).toEqual({ sessionId: 'ses-1', callId: 'call-1', declined: true });
+      }, element);
+      answer = async () => undefined;
+      answers.length = 0;
+    }
+  } finally {
+    answer = async () => undefined;
+    readConnection = async () => connection;
+    cardRead = null;
+    answers.length = 0;
+    resetGlobalBlockingRequests();
+  }
+});
+
+test('failed answers while a connection read is under way wait for that read rather than start new ones, so its deadline holds', async () => {
+  directory = '/project';
+  answers.length = 0;
+  let reads = 0;
+  readConnection = () => {
+    reads += 1;
+    return new Promise(() => undefined);
+  };
+  try {
+    await renderCard(async (container) => {
+      expect(reads).toBe(1);
+      answer = async () => {
+        throw new Error('the server did not take it');
+      };
+      for (let click = 0; click < 3; click += 1) await act(async () => button(container, 'chat.secretRequest.decline')!.click());
+      expect(answers.length).toBe(3);
+      expect(reads).toBe(1);
+    });
+  } finally {
+    answer = async () => undefined;
+    readConnection = async () => connection;
+    answers.length = 0;
+  }
+});
+
+test('a server that answers its connection read in 9 seconds unlocks the card once later reads are given longer, and a new route starts again from the first deadline', async () => {
+  directory = '/project';
+  const deadlines: (number | undefined)[] = [];
+  readConnection = (deadline) => {
+    deadlines.push(deadline);
+    return new Promise((resolve) => {
+      setTimeout(() => resolve((deadline ?? 0) > 9_000 ? allowed : null), Math.min(deadline ?? 0, 9_000));
+    });
+  };
+  const input = (container: HTMLDivElement) => container.querySelector<HTMLInputElement>('input[aria-label="chat.secretRequest.inputLabel"]')!;
+  jest.useFakeTimers();
+  try {
+    await renderCard(async (container) => {
+      for (let step = 0; step < 30 && !takesValue(input(container)); step += 1) await advance(1_000);
+      expect(takesValue(input(container))).toBe(true);
+
+      const first = deadlines[0];
+      await endpointChanged();
+      expect(deadlines.at(-1)).toBe(first);
+    });
+  } finally {
+    jest.useRealTimers();
+    readConnection = async () => connection;
   }
 });
 
