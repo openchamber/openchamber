@@ -6,6 +6,7 @@ import type { MessageShell, PartShell, SessionShell, TranscriptChange } from "op
 import type { Session } from "@/lib/opencode/model";
 import { opencodeClient } from "@/lib/opencode/client";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
+import { applyGlobalSessionStatusEvents } from "@/sync/global-session-status";
 import { markSessionUnreadSeen } from "@/sync/session-unread";
 
 import { ChatColumn } from "../../src/app/chat/ChatColumn";
@@ -73,6 +74,12 @@ const record = (id: string, viewed: number): Session => ({
 opencodeClient.viewSession = () => Promise.resolve();
 useGlobalSessionsStore.getState().upsertSessions([record("main", setup.viewed), record("other", turnCompleted(TURNS))]);
 
+const startSubagent = () => {
+  const child = { ...record("child", 0), parentID: "main", time: { created: turnCompleted(TURNS) + 1000, updated: turnCompleted(TURNS) + 1000 } };
+  useGlobalSessionsStore.getState().upsertSessions([child]);
+  applyGlobalSessionStatusEvents(DIRECTORY, [{ type: "session.status", properties: { sessionID: "child", status: { type: "busy" } } }]);
+};
+
 const opened = signal<OpenedSession>({ session: "", loaded: false });
 const current = signal({ session: "main", directory: DIRECTORY });
 const listeners = new Set<(changes: TranscriptChange[]) => void>();
@@ -139,6 +146,7 @@ function ChatOpenApp() {
       <View class="flex-row gap-2 p-2">
         <Button testID="open-main" label="Main" onPress={() => current.set({ session: "main", directory: DIRECTORY })} />
         <Button testID="open-other" label="Other" onPress={() => current.set({ session: "other", directory: DIRECTORY })} />
+        <Button testID="start-subagent" label="Subagent" onPress={startSubagent} />
         <Button testID="open-main-elsewhere" label="Main elsewhere" onPress={() => current.set({ session: "main", directory: OTHER_DIRECTORY })} />
       </View>
       {rebuild ? <RebuiltColumn /> : <KeptColumn />}

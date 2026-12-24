@@ -152,4 +152,18 @@ describe("where the chat opens", () => {
     await settled(app, "main");
     expect(atBottom(app, "main")).toBe(true);
   });
+
+  test("a subagent's row that appears after the chat opened at its end is scrolled fully into view", async () => {
+    const app = await openChat("read");
+    await settled(app, "main");
+    expect(atBottom(app, "main")).toBe(true);
+    await app.press("id:start-subagent");
+    const subagent = rowId("n:subagent-run:child");
+    await app.waitFor(subagent, { timeout: 5000 });
+    await app.wait(1500);
+    const row = app.layout(subagent);
+    const list = app.layout("id:transcript");
+    if (!row || !list) throw new Error("no layout for the subagent's row");
+    expect(Math.abs(row.y + row.height - (list.y + list.height - TAIL_RESERVE))).toBeLessThanOrEqual(2);
+  });
 });

@@ -25,6 +25,7 @@ import { syncEventSessionID } from "@/lib/opencode/events";
 
 import { select } from "./bind";
 import { streamReconnects } from "./connection-bridge";
+import { sessionRecord } from "./session-records";
 import { noticeEvents } from "./session-event-notices";
 import { recoverRequestsAfterGap } from "./session-request-recovery";
 import { announceRequest } from "./session-request-toasts";
@@ -72,8 +73,29 @@ export function showRunningSubagents(directory: string, childIds: readonly strin
   )));
 }
 
-async function reconcileActiveSessions(listedDirectory: (sessionId: string) => string | null): Promise<void> {
+const markedActive = (sessionId: string): boolean => useGlobalSessionStatusStore.getState().activeSessionIds.has(sessionId);
+
+let reconciles = 0;
+
+async function showUnlistedChildren(ids: readonly string[], skip: (sessionId: string) => boolean, isCurrent: () => boolean): Promise<void> {
+  const revision = useGlobalSessionsStore.getState().mutationRevision;
+  const read = await Promise.all(ids.map((id) => opencodeClient.getSessionUnscoped(id).catch(() => null)));
+  if (!isCurrent()) return;
+  for (const child of read) {
+    const changed = child && (useGlobalSessionsStore.getState().mutationRevisionBySessionId.get(child.id) ?? 0) > revision;
+    if (!child?.parentID || (changed && !sessionRecord(child.id))) continue;
+    const running = markedActive(child.id);
+    const directory = resolveGlobalSessionDirectory(child);
+    if ((!running && skip(child.id)) || !directory || upstreamKeyOf(directory) !== "host") continue;
+    if (!sessionRecord(child.id)) useGlobalSessionsStore.getState().upsertSession(child);
+    if (!running) applyGlobalSessionStatusEvents(directory, [{ type: "session.status", properties: { sessionID: child.id, status: { type: "busy" } } }]);
+  }
+}
+
+export async function reconcileActiveSessions(listedDirectory: (sessionId: string) => string | null): Promise<void> {
   const runtimeKey = getRuntimeKey();
+  const reconcile = ++reconciles;
+  const isCurrent = () => runtimeKey === getRuntimeKey() && reconcile === reconciles;
   const writes = watchGlobalSessionStatusWrites();
   try {
     const active = await opencodeClient.getActiveSessionStatuses();
@@ -82,12 +104,15 @@ async function reconcileActiveSessions(listedDirectory: (sessionId: string) => s
     for (const { id, parent } of await Workspace.parentsOf([...activeIds])) linkedParents.set(id, parent);
     if (runtimeKey !== getRuntimeKey()) return;
     const directoryOf = (sessionId: string) => heldDirectory(sessionId) ?? listedDirectory(sessionId);
+    const skip = (sessionId: string) => writes.touched.has(sessionId) || hasPromptInFlight(sessionId);
+    const unlisted = [...activeIds].filter((id) => !sessionRecord(id) && (markedActive(id) || !skip(id)));
     const events = buildActiveListReconcileEvents(activeIds, {
-      skip: (sessionId) => writes.touched.has(sessionId) || hasPromptInFlight(sessionId),
+      skip,
       covers: (directory) => upstreamKeyOf(directory) === "host",
       resolveDirectory: (sessionId) => directoryOf(sessionId) ?? directoryOf(linkedParents.get(sessionId) ?? ""),
     });
     for (const [directory, payloads] of events) applyGlobalSessionStatusEvents(directory, payloads);
+    await showUnlistedChildren(unlisted, skip, isCurrent);
   } finally {
     writes.stop();
   }

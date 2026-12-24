@@ -236,7 +236,7 @@ there, unless the focus has moved since (`search-request.ts`).
   authority the row menu's Move to folder needs; the work carries Track, Mark
   done and the pinned-out-of-work item. `useSessionRowContext` is not bound
   yet: the row keeps its secondary meta for project, branch and place marks.
-  The global session status store follows the server's events. An open chat also marks its own subagents busy there from the active list it reads (`showRunningSubagents`), unless the store already heard of them; their later events and the active list read after a reconnect clear it. Until it knows
+  The global session status store follows the server's events. An open chat also marks its own subagents busy there from the active list it reads (`showRunningSubagents`), unless the store already heard of them; their later events and the active list read after a reconnect clear it. The active list can name a subagent the session list does not hold yet, often right after a page load. `reconcileActiveSessions` reads that session from the server, because without its record neither the parent's mark nor its row in the chat can be drawn, and nothing asks again. Until it knows
   a session, a row takes the native rows' busy flag (its parents
   as "subagent"), as the session switcher does (`switcher-status.ts`), and
   derives streaming, the status dot and work's streaming from it with React's

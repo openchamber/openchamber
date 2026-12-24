@@ -637,6 +637,7 @@ export function Transcript(props: {
     >
       {(row: () => Row) => {
         let height = 0;
+        let cellHeight = -1;
         const withheld = () => motions.withheld(row().key);
         effect(() => {
           const { key } = row();
@@ -656,7 +657,15 @@ export function Transcript(props: {
           if (before && now && before.row.key === now.row.key && before.parts !== now.parts) untracked(() => motions.regrow(now.row));
         });
         return (
-          <View class={`w-full ${props.rowClass ?? (props.selecting?.() ? "" : "bg-background")}`}>
+          <View
+            class={`w-full ${props.rowClass ?? (props.selecting?.() ? "" : "bg-background")}`}
+            onLayout={({ bounds }) => {
+              if (bounds.size.height === cellHeight) return;
+              cellHeight = bounds.size.height;
+              follow.grew();
+              reportGeometry();
+            }}
+          >
             <View class={`w-full items-center ${gutterClass()}`} style={[gutterStyle(), motions.styleOf(row().key)]}>
               <View
                 testID={`transcript-row-${row().key}`}
@@ -670,8 +679,6 @@ export function Transcript(props: {
                     height = bounds.size.height;
                     motions.measured(untracked(row).key, height);
                   }
-                  follow.grew();
-                  reportGeometry();
                 }}
                 class={`w-full max-w-[720px] shrink-0 ${gapBelow(row())}`}
                 onMouseEnter={props.renderActions ? () => {
