@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { installHookTestDom } from '@/components/session/sidebar/test-utils/testDom';
+import type { Session } from '@/lib/opencode/model';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { getSafeStorage } from '@/stores/utils/safeStorage';
@@ -126,4 +127,20 @@ test('turning cleanup on long after launch runs it right away', async () => {
   await fire('pointerdown');
   await act(async () => useUIStore.setState({ autoDeleteEnabled: true }));
   expect(run).toHaveBeenCalledTimes(1);
+});
+
+test('the count shown in Settings leaves out sessions of other machines', async () => {
+  const session = (id: string, directory: string, age: number): Session => ({
+    id, directory, projectID: 'project', title: id, cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created: now - 90 * day, updated: now - age * day },
+  });
+  const own = Array.from({ length: 6 }, (_, index) => session(`own-${index}`, '/project', 40 + index));
+  useGlobalSessionsStore.getState().applySnapshot(
+    [...own, session('other', '/nodes/0123456789ab/project', 60)], [],
+  );
+  useUIStore.setState({ autoDeleteEnabled: false, sessionRetentionOnlyArchived: false });
+  let counted: string[] = [];
+  const Count = () => { counted = useSessionAutoCleanup({ autoRun: false }).candidates; return null; };
+  await act(async () => root.render(<Count />));
+  expect(counted).toEqual(['own-5']);
 });

@@ -7,6 +7,7 @@ import { getBtwSessionID } from '@/lib/sessionBtwMetadata';
 import { isSessionInWork } from '@/lib/sessionWorkMetadata';
 import { useSessionPinnedStore } from '@/stores/useSessionPinnedStore';
 import { isSessionPinned, isSessionPinnedInMetadata } from '@/lib/sessionPins';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useUIStore, type SessionRetentionAction } from '@/stores/useUIStore';
 import { useSessionUIStore } from './session-ui-store';
@@ -112,6 +113,9 @@ const retentionTimestamp = (session: Session, onlyArchived: boolean): number => 
   onlyArchived ? session.time?.archived ?? 0 : session.time?.updated ?? session.time?.created ?? 0
 );
 const isArchived = (session: Session): boolean => Boolean(session.time?.archived);
+const isOnMachine = (session: Session | undefined): boolean => (
+  !!session && nodeIdOfLocation(resolveGlobalSessionDirectory(session)) !== null
+);
 
 const isOlderThanCutoff = (session: Session, cutoff: number, onlyArchived: boolean): boolean => {
   const timestamp = retentionTimestamp(session, onlyArchived);
@@ -149,11 +153,11 @@ export function buildSessionRetentionCandidates({
   if (!Number.isFinite(cutoffDays) || cutoffDays < 1) return [];
   const cutoff = retentionCutoff(now, cutoffDays, absences);
   const byId = new Map(sessions.map((session) => [session.id, session]));
-  const sorted = sessions.filter((session) => isArchived(session) === onlyArchived)
+  const sorted = sessions.filter((session) => isArchived(session) === onlyArchived && !isOnMachine(session))
     .sort((a, b) => retentionTimestamp(b, onlyArchived) - retentionTimestamp(a, onlyArchived));
   const protectedIds = new Set(sorted.slice(0, RETENTION_KEEP_RECENT).map((session) => session.id));
   for (const session of sessions) {
-    if (isArchived(session) !== onlyArchived || getBtwSessionID(session) || session.id === currentSessionId
+    if (isOnMachine(session) || isArchived(session) !== onlyArchived || getBtwSessionID(session) || session.id === currentSessionId
       || activeSessionIds.has(session.id) || isKept?.(session) || !isOlderThanCutoff(session, cutoff, onlyArchived)) {
       protectedIds.add(session.id);
     }
@@ -162,6 +166,9 @@ export function buildSessionRetentionCandidates({
     for (const id of protectedIds) {
       const parentId = byId.get(id)?.parentID;
       if (parentId) protectedIds.add(parentId);
+    }
+    for (const session of sessions) {
+      if (session.parentID && isOnMachine(byId.get(session.parentID))) protectedIds.add(session.id);
     }
   }
   const candidates = sorted.filter((session) => !protectedIds.has(session.id));
@@ -260,7 +267,7 @@ export async function runSessionRetentionCleanup({ force = false } = {}): Promis
       const state = useGlobalSessionsStore.getState();
       const session = state.entityById.get(id);
       if (!session) continue;
-      if (isArchived(session) !== onlyArchived || getBtwSessionID(session) || session.id === useSessionUIStore.getState().currentSessionId
+      if (isOnMachine(session) || isArchived(session) !== onlyArchived || getBtwSessionID(session) || session.id === useSessionUIStore.getState().currentSessionId
         || useGlobalSessionStatusStore.getState().activeSessionIds.has(id) || isSessionKeptByUser(session)
         || !isOlderThanCutoff(session, cutoff, onlyArchived)) continue;
       if (action === 'delete') {

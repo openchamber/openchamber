@@ -1524,6 +1524,14 @@ such a failure in memory for a day, so the retry comes at a later activity
 instead of looping while the app stays active. Turning cleanup off forgets the
 failure, and a run still in flight from before cannot bring it back.
 
+Cleanup touches only sessions of the host the window is on, because its
+settings belong to that host and each machine has its own. A session whose
+directory is a machine key (`/nodes/<id>/...`) is never a candidate, is checked
+again before it is archived or deleted, and takes none of the five recent places.
+As a child or parent it still protects its relative on this host where deleting
+is at stake. Sessions of isolated spaces stay in cleanup, because a space
+belongs to this host and has no cleanup settings of its own.
+
 The archived-only mode rechecks each session in the global list right before
 its delete, then deletes through the server's conditional route
 (`requestArchivedSessionDelete`), which deletes only a session still archived
