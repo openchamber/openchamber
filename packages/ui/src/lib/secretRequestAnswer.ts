@@ -1,8 +1,9 @@
 import { z } from 'zod';
 
+import { captureSecretRoute, type SecretRoute } from './environmentApi';
 import { nodeIdOfLocation } from './locations/location';
 import { getActiveRelayTunnel } from './relay/runtime-tunnel';
-import { buildRuntimeFetchUrl, runtimeFetch } from './runtime-fetch';
+import { buildRuntimeFetchUrl, runtimeFetch, type RuntimeFetchOptions } from './runtime-fetch';
 
 const errorSchema = z.object({ error: z.string().min(1) }).catch({ error: '' });
 
@@ -17,31 +18,46 @@ export const secretRoute = (directory: string | undefined, action: SecretAction)
 const LOOPBACK_HOST = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i;
 const ABSOLUTE_URL = /^[a-z][a-z\d+.-]*:\/\//i;
 
-const reachesHubSecurely = (path: string) => {
+const reachesServerSecurely = (path: string) => {
     if (getActiveRelayTunnel()) return true;
     const target = buildRuntimeFetchUrl(path);
     const url = ABSOLUTE_URL.test(target) ? new URL(target) : new URL(target, window.location.href);
     return url.protocol === 'https:' || LOOPBACK_HOST.test(url.hostname);
 };
 
-const INSECURE_ROUTE_ERROR = 'This window reaches the hub over plain HTTP from another computer, so the answer was not sent.';
+const CONNECTION_PATH = '/api/openchamber/secret/connection';
+const connectionSchema = z.object({ canSendValues: z.boolean() });
 
-const postSecret = (directory: string | undefined, action: Exclude<SecretAction, 'fields'>, body: string) => {
+export type SecretConnection = { canSendValues: boolean; route: SecretRoute };
+
+export async function readSecretConnection(): Promise<SecretConnection | null> {
+    const route = captureSecretRoute();
+    const response = await runtimeFetch(CONNECTION_PATH).catch(() => null);
+    if (!response) return null;
+    const answered = response.ok ? connectionSchema.safeParse(await response.json().catch(() => null)) : null;
+    return { canSendValues: answered?.success ? answered.data.canSendValues : reachesServerSecurely(CONNECTION_PATH), route };
+}
+
+const INSECURE_ROUTE_ERROR = 'This window reaches OpenChamber over plain HTTP from another computer, so the secret was not sent.';
+
+const postSecret = (directory: string | undefined, action: Exclude<SecretAction, 'fields'>, body: string, valueRoute?: SecretRoute) => {
     const route = secretRoute(directory, action);
-    if (route.onMachine && !reachesHubSecurely(route.path)) return Promise.reject(new Error(INSECURE_ROUTE_ERROR));
-    return runtimeFetch(route.path, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body,
-        directory: route.directory,
-    });
+    const request: RuntimeFetchOptions = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, directory: route.directory };
+    if (valueRoute) {
+        request.isCurrentVisit = valueRoute;
+        request.redirect = 'error';
+    }
+    return runtimeFetch(route.path, request);
 };
 
-export async function answerSecretRequest(
-    input: { sessionId: string; callId: string } & ({ value: string } | { values: Record<string, string>; remember: string[]; save: string[]; saveGlobally: string[]; saved: string[] } | { declined: true }),
-    directory: string | undefined,
-): Promise<void> {
-    const response = await postSecret(directory, 'answer', JSON.stringify(input));
+type SecretAnswer = { sessionId: string; callId: string } & ({ value: string } | { values: Record<string, string>; remember: string[]; save: string[]; saveGlobally: string[]; saved: string[] } | { declined: true });
+
+const carriesValue = (input: SecretAnswer) => 'value' in input || ('values' in input && Object.keys(input.values).length > 0);
+
+export async function answerSecretRequest(input: SecretAnswer, directory: string | undefined, connection: SecretConnection | null): Promise<void> {
+    const typed = carriesValue(input);
+    if (typed && !connection?.canSendValues) throw new Error(INSECURE_ROUTE_ERROR);
+    const response = await postSecret(directory, 'answer', JSON.stringify(input), typed ? connection?.route : undefined);
     if (response.ok) return;
     const payload = errorSchema.parse(await response.json().catch(() => null));
     throw new Error(payload.error || `The secret was not saved (${response.status})`);
@@ -95,7 +111,6 @@ export async function readSecretCard(
     directory: string | undefined,
 ): Promise<SecretCardRead | null> {
     const route = secretRoute(directory, 'fields');
-    if (route.onMachine && !reachesHubSecurely(route.path)) return MACHINE_ONLY;
     const query = new URLSearchParams({ sessionId: input.sessionId, callId: input.callId });
     const fetched = runtimeFetch(`${route.path}?${query.toString()}`, { directory: route.directory });
     if (!route.onMachine) return readSecretCardAnswer(await fetched, false);

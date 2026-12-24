@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useI18n } from '@/lib/i18n';
 import type { ToolPart } from '@/lib/opencode/model';
 import type { RequestedSecret, RequestedSecretRun } from '@/lib/opencode/tools';
+import { useSecretConnection } from '@/hooks/useSecretConnection';
 import { answerSecretRequest, forgetSavedSecret, readSecretCard, type SecretCardRead, type SecretRunFields } from '@/lib/secretRequestAnswer';
 import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { afterDelay } from '@/lib/timing/afterDelay';
@@ -76,6 +77,16 @@ function SecretCallRow({ part }: { part: ToolPart }) {
     const [expanded, setExpanded] = React.useState(false);
     const toggle = React.useCallback(() => setExpanded((current) => !current), []);
     return <ToolPartRow part={part} isExpanded={expanded} onToggle={toggle} isMobile={isMobile} animateTailText={false} />;
+}
+
+function InsecureConnectionNote() {
+    const { t } = useI18n();
+    return (
+        <div className="flex items-start gap-1.5 typography-meta" style={{ color: 'var(--status-warning)' }}>
+            <Icon name="error-warning" className="mt-0.5 size-3.5 shrink-0" />
+            <span className="min-w-0 flex-1">{t('chat.secretRequest.insecureNote')}</span>
+        </div>
+    );
 }
 
 function MachineOnlyNote({ machine, needsUpdate }: { machine: string | null; needsUpdate: boolean }) {
@@ -153,22 +164,24 @@ export function SecretRequestCard({ part, request }: { part: ToolPart; request: 
     const [sent, setSent] = React.useState(false);
     const listed = useIsCallWaiting(part.sessionID, part.callID);
     const { read, refresh } = useSecretCardRead(part, directory, { enabled: machine !== null && !sent, listed, untilCard: false });
+    const { connection, refreshConnection } = useSecretConnection(!sent);
+    const typable = connection?.canSendValues === true;
 
     const send = React.useCallback(async (answer: { value: string } | { declined: true }) => {
         if (isChatActionUnavailable()) return;
         setBusy(true);
         try {
-            await answerSecretRequest({ sessionId: part.sessionID, callId: part.callID, ...answer }, directory);
+            await answerSecretRequest({ sessionId: part.sessionID, callId: part.callID, ...answer }, directory, connection);
             setValue('');
             setSent(true);
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             toast.error(t('chat.secretRequest.saveFailed'), { description: message });
-            if (machine) await refresh();
+            await Promise.all([refreshConnection(), machine ? refresh() : undefined]);
         } finally {
             setBusy(false);
         }
-    }, [directory, machine, part.callID, part.sessionID, refresh, t]);
+    }, [connection, directory, machine, part.callID, part.sessionID, refresh, refreshConnection, t]);
 
     const answerable = machine === null || read?.kind === 'open';
     const blockRef = useWaitingIntoView(!sent && answerable);
@@ -180,22 +193,26 @@ export function SecretRequestCard({ part, request }: { part: ToolPart; request: 
         <div ref={blockRef} className="oc-tile my-2 rounded-xl p-4" data-secret-request-status="waiting" data-waiting-page={part.id}>
             <div className="typography-ui-label font-semibold text-foreground">{request.label}</div>
             <p className="mt-1 whitespace-pre-wrap break-words typography-markdown text-muted-foreground">{request.reason}</p>
-            <form
-                className="mt-3 flex items-center gap-2"
-                onSubmit={(event) => {
-                    event.preventDefault();
-                    if (value.trim() && !busy) void send({ value });
-                }}
-            >
-                <SecretInput
-                    value={value}
-                    onChange={setValue}
-                    placeholder={request.placeholder ?? t('chat.secretRequest.placeholder')}
-                    ariaLabel={t('chat.secretRequest.inputLabel')}
-                    disabled={busy}
-                />
-                <Button type="submit" disabled={busy || offline || !value.trim()}>{t('chat.secretRequest.save')}</Button>
-            </form>
+            {connection?.canSendValues === false ? (
+                <div className="mt-3"><InsecureConnectionNote /></div>
+            ) : (
+                <form
+                    className="mt-3 flex items-center gap-2"
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        if (value.trim() && !busy && typable) void send({ value });
+                    }}
+                >
+                    <SecretInput
+                        value={value}
+                        onChange={setValue}
+                        placeholder={request.placeholder ?? t('chat.secretRequest.placeholder')}
+                        ariaLabel={t('chat.secretRequest.inputLabel')}
+                        disabled={busy || !typable}
+                    />
+                    <Button type="submit" disabled={busy || offline || !typable || !value.trim()}>{t('chat.secretRequest.save')}</Button>
+                </form>
+            )}
             <div className="mt-2 flex items-center gap-1.5 typography-meta text-muted-foreground">
                 <Icon name="shield-check" className="size-3.5 shrink-0" />
                 <span className="min-w-0 flex-1">{machine ? t('chat.secretRequest.privacyOnMachine', { machine }) : t('chat.secretRequest.privacy')}</span>
@@ -232,6 +249,8 @@ export function SecretRunCard({ part, run }: { part: ToolPart; run: RequestedSec
     const waiting = useIsCallWaiting(part.sessionID, part.callID) && sent === null;
     const machine = useMachineNameOf(directory ?? '');
     const { read, card, applyCard, refresh } = useSecretCardRead(part, directory, { enabled: waiting, listed: waiting, untilCard: true });
+    const { connection, refreshConnection } = useSecretConnection(waiting);
+    const typable = connection?.canSendValues === true;
 
     const asking = waiting && card !== null && (card.fields.length > 0 || card.saved.length > 0);
     const blockRef = useWaitingIntoView(asking);
@@ -239,7 +258,7 @@ export function SecretRunCard({ part, run }: { part: ToolPart; run: RequestedSec
         () => (asking && card ? run.fields.filter((field) => card.fields.includes(field.env) && !card.saved.includes(field.env)) : []),
         [asking, card, run.fields],
     );
-    const complete = asking && asked.every((field) => values[field.env]?.trim());
+    const complete = asking && (asked.length === 0 || typable) && asked.every((field) => values[field.env]?.trim());
     const keepOptions = SECRET_KEEP_OPTIONS.filter((option) => (option !== 'project' || card?.canSave) && (option !== 'global' || card?.canSaveGlobally));
     const storing = asked.some((field) => {
         const option = keep[field.env];
@@ -264,17 +283,17 @@ export function SecretRunCard({ part, run }: { part: ToolPart; run: RequestedSec
         if (isChatActionUnavailable()) return;
         setBusy(true);
         try {
-            await answerSecretRequest({ sessionId: part.sessionID, callId: part.callID, ...answer }, directory);
+            await answerSecretRequest({ sessionId: part.sessionID, callId: part.callID, ...answer }, directory, connection);
             setValues({});
             setSent(outcome);
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             toast.error(t('chat.secretRun.sendFailed'), { description: message });
-            await refresh();
+            await Promise.all([refresh(), refreshConnection()]);
         } finally {
             setBusy(false);
         }
-    }, [directory, part.callID, part.sessionID, refresh, t]);
+    }, [connection, directory, part.callID, part.sessionID, refresh, refreshConnection, t]);
 
     if (waiting && read?.kind === 'machine-only') return <MachineOnlyNote machine={machine} needsUpdate={read.needsUpdate} />;
     if (!asking) {
@@ -325,7 +344,7 @@ export function SecretRunCard({ part, run }: { part: ToolPart; run: RequestedSec
                                         {t('chat.secretRun.forgetSaved')}
                                     </Button>
                                 </div>
-                            ) : (
+                            ) : connection?.canSendValues === false ? null : (
                                 <>
                                     <form className="flex" data-secret-field={field.env} onSubmit={submit}>
                                         <SecretInput
@@ -333,7 +352,7 @@ export function SecretRunCard({ part, run }: { part: ToolPart; run: RequestedSec
                                             onChange={(value) => setValues((current) => ({ ...current, [field.env]: value }))}
                                             placeholder={field.placeholder ?? t('chat.secretRequest.placeholder')}
                                             ariaLabel={field.label}
-                                            disabled={busy}
+                                            disabled={busy || !typable}
                                             enterKeyHint={missing(field) ? 'next' : undefined}
                                         />
                                     </form>
@@ -356,6 +375,7 @@ export function SecretRunCard({ part, run }: { part: ToolPart; run: RequestedSec
                         </div>
                     );
                 })}
+                {connection?.canSendValues === false && asked.length > 0 ? <InsecureConnectionNote /> : null}
                 {reusedLabels.length > 0 ? (
                     <div className="typography-meta text-muted-foreground">{t('chat.secretRun.reused', { labels: reusedLabels.join(', ') })}</div>
                 ) : null}
@@ -400,7 +420,7 @@ export function SecretForgetCard({ part }: { part: ToolPart }) {
         if (isChatActionUnavailable()) return;
         setBusy(true);
         try {
-            await answerSecretRequest({ sessionId: part.sessionID, callId: part.callID, ...answer }, directory);
+            await answerSecretRequest({ sessionId: part.sessionID, callId: part.callID, ...answer }, directory, null);
             setSent(true);
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
