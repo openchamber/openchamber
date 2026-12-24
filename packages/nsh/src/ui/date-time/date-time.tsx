@@ -7,6 +7,7 @@ import { DialogCollisionBoundary } from "../dialog/collision-boundary";
 import { DropdownTrigger } from "../dropdown-trigger/dropdown-trigger";
 import { FLOATING_SHADOW } from "../elevation";
 import { Edge } from "../edge";
+import { FOCUS_FILL } from "../focus";
 import { Icon } from "../icon";
 import { FieldEdges } from "../input/input";
 import { COLLISION_PADDING } from "../select";
@@ -242,7 +243,7 @@ export function TimePill(props: TimePillProps) {
   return (
     <View
       testID={props.testID}
-      class={`relative h-7 shrink-0 flex-row items-center gap-1 self-start rounded-[7px] bg-field-bg text-surface-elevated-foreground antialiased shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)] ${props.use24Hour ? "px-2" : "ps-2 pe-1"}`}
+      class={`group relative h-7 shrink-0 flex-row items-center gap-1 self-start rounded-[7px] bg-field-bg text-surface-elevated-foreground antialiased shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)] ${props.use24Hour ? "px-2" : "ps-2 pe-1"}`}
     >
       <FieldEdges radius={7} />
       <Input
@@ -353,7 +354,7 @@ export function TimePill(props: TimePillProps) {
           collisionPadding={COLLISION_PADDING}
           collisionBoundary={dialog?.() ?? undefined}
           trigger={
-            <View testID={partID("period")} class="ms-1 h-6 min-h-6 flex-row items-center gap-1.5 rounded-[7px] ps-2 pe-1 text-[13.5px] leading-[20px] whitespace-nowrap hover:bg-time-period-bg-hover">
+            <View testID={partID("period")} class={`ms-1 h-6 min-h-6 flex-row items-center gap-1.5 rounded-[7px] ps-2 pe-1 text-[13.5px] leading-[20px] whitespace-nowrap hover:bg-time-period-bg-hover ${FOCUS_FILL}`}>
               <Text testID={partID("period-value")} class="text-foreground">{parts().meridiem === "PM" ? props.pmLabel : props.amLabel}</Text>
               <Icon name="arrow-down-s" class="text-muted-foreground opacity-50" />
             </View>

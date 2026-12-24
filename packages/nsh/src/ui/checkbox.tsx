@@ -1,6 +1,7 @@
 import { cleanup, colorScheme, Image, keymap, signal, View } from "nsh";
 import { Checkbox as BaseCheckbox } from "nsh/base";
 
+import { FOCUS_FILL } from "./focus";
 import { icons } from "./icons";
 
 export type CheckboxProps = {
@@ -54,7 +55,7 @@ export function Checkbox(props: CheckboxProps) {
       onChange={({ checked }) => props.onChange(checked)}
       class={native
         ? `relative ${NATIVE_CHECKBOX} min-h-[13px] min-w-[13px] shrink-0 checked:active:bg-[#3793ff] dark:checked:active:bg-[#61a9ff] ${props.class ?? ""}`
-        : `${BOX} ${props.class ?? ""}`}
+        : `${BOX} ${FOCUS_FILL} ${props.class ?? ""}`}
       style={native && armed() && on() ? { backgroundColor: armedFill() } : undefined}
       indicatorClass={native
         ? `items-center justify-center ${on() ? "flex" : "hidden"} ${props.iconClass ?? ""}`

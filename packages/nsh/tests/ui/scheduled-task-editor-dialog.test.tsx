@@ -71,6 +71,55 @@ describe("ScheduledTaskEditorDialog", () => {
     });
   }
 
+  test("a select keeps the keyboard after its choice draws the form again", async () => {
+    const app = await open("sched-daily");
+    const fill = () => app.viewStyle("id:sched-daily-session-mode")?.backgroundColor;
+    const resting = app.viewStyle("id:sched-daily-timezone")?.backgroundColor;
+    await app.waitUntil(() => fill() !== resting);
+    await app.keyboard.press("space");
+    await app.waitFor("id:sched-daily-session-mode-item-existing");
+    await app.keyboard.press("down");
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => app.count("id:sched-daily-goal") === 0 && app.count("id:sched-daily-session-mode-item-existing") === 0);
+    expect(fill()).not.toBe(resting);
+    await app.keyboard.press("space");
+    await app.waitFor("id:sched-daily-session-mode-item-new");
+  });
+
+  test("the name keeps the keyboard while every letter changes the draft", async () => {
+    const app = await open("sched-daily");
+    const fill = (id: string) => app.viewStyle(`id:sched-daily-${id}`)?.backgroundColor;
+    await app.waitUntil(() => fill("session-mode") !== fill("timezone"));
+    await app.type("id:sched-daily-name >> label:Task name", "Two");
+    await app.keyboard.press("tab");
+    expect(fill("schedule-kind")).not.toBe(fill("timezone"));
+  });
+
+  test("Tab stops on a weekday's name after its checkbox, as on React's button", async () => {
+    const app = await open("sched-weekly");
+    const checked = (day: number) => app.accessibility(`id:sched-weekly-weekday-${day}`)?.checked;
+    expect([checked(1), checked(2)]).toEqual(["true", "false"]);
+    await app.waitUntil(() => app.viewStyle("id:sched-weekly-session-mode")?.backgroundColor !== app.viewStyle("id:sched-weekly-timezone")?.backgroundColor);
+    for (const key of ["tab", "tab", "tab", "space", "tab", "tab", "space"]) await app.keyboard.press(key);
+    expect([checked(1), checked(2)]).toEqual(["false", "true"]);
+  });
+
+  test("Tab skips the text beside the worktree checkbox", async () => {
+    const app = await open("sched-once");
+    const checked = (id: string) => app.accessibility(`id:sched-once-${id}`)?.checked;
+    await app.waitUntil(() => app.viewStyle("id:sched-once-session-mode")?.backgroundColor !== app.viewStyle("id:sched-once-timezone")?.backgroundColor);
+    for (const key of ["tab", "tab", "tab", "tab", "tab", "tab", "tab", "tab", "space"]) await app.keyboard.press(key);
+    expect([checked("worktree-toggle"), checked("use-defaults")]).toEqual(["true", "true"]);
+    for (const key of ["space", "tab", "space"]) await app.keyboard.press(key);
+    expect([checked("worktree-toggle"), checked("use-defaults")]).toEqual(["false", "false"]);
+  });
+
+  test("the name stops at 80 characters in the field too", async () => {
+    const app = await open("sched-daily");
+    await app.type("id:sched-daily-name >> label:Task name", "n".repeat(90));
+    expect(app.value("id:sched-daily-name >> label:Task name")).toBe(`Nightly triage${"n".repeat(66)}`);
+  });
+
   test("weekly shows the weekdays, once hides the times, cron flags an invalid expression", async () => {
     expect((await open("sched-weekly")).count("id:sched-weekly-weekdays")).toBe(1);
     expect((await open("sched-once")).count("id:sched-once-add-time")).toBe(0);
