@@ -1,12 +1,13 @@
 import { DateTimeFormat, dateToLocaleDateString, dateToLocaleString, dateToLocaleTimeString } from "./date-time-format";
+import { DisplayNames } from "./display-names";
 import { ListFormat } from "./list-format";
 import { NumberFormat, formatNumberToLocaleString } from "./number-format";
 import { PluralRules } from "./plural-rules";
 import { RelativeTimeFormat } from "./relative-time-format";
 
-export const Intl = { DateTimeFormat, NumberFormat, RelativeTimeFormat, ListFormat, PluralRules } as const;
+export const Intl = { DateTimeFormat, NumberFormat, RelativeTimeFormat, ListFormat, PluralRules, DisplayNames } as const;
 
-export { DateTimeFormat, ListFormat, NumberFormat, PluralRules, RelativeTimeFormat };
+export { DateTimeFormat, DisplayNames, ListFormat, NumberFormat, PluralRules, RelativeTimeFormat };
 export { dateToLocaleDateString, dateToLocaleString, dateToLocaleTimeString, formatNumberToLocaleString };
 export { setDefaultIntlTag } from "./locale-data";
 export type { DateTimeFormatOptions } from "./date-time-format";

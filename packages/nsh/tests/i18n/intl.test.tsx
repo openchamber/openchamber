@@ -1,6 +1,6 @@
 import { describe, expect, test } from "nsh/test";
 
-import { DateTimeFormat, dateToLocaleString, NumberFormat, RelativeTimeFormat } from "../../src/lib/i18n/intl";
+import { DateTimeFormat, dateToLocaleString, DisplayNames, NumberFormat, RelativeTimeFormat } from "../../src/lib/i18n/intl";
 
 const number = (locale: string, value: number, options?: ConstructorParameters<typeof NumberFormat>[1]) => new NumberFormat(locale, options).format(value);
 
@@ -35,6 +35,14 @@ describe("intl edge cases, as Electron's ICU writes them", () => {
   test("relative times", () => {
     expect(new RelativeTimeFormat("en-US", { numeric: "always" }).format(-0, "day")).toBe("0 days ago");
     expect(new RelativeTimeFormat("uk-UA").format(1.5, "hour")).toBe("через 1,5 години");
+  });
+
+  test("languages are named in the reader's language, and an unknown code stays as written", () => {
+    const name = (locale: string, code: string) => new DisplayNames([locale], { type: "language" }).of(code);
+    expect(name("en-US", "pt-BR")).toBe("Brazilian Portuguese");
+    expect(name("uk", "fr")).toBe("французька");
+    expect(name("ja", "uk")).toBe("ウクライナ語");
+    expect(name("en-US", "xx")).toBe("xx");
   });
 
   test("a range of days names what both ends share once", () => {

@@ -3,12 +3,14 @@ import type { InputRef, JSX, ViewRef } from "nsh";
 import { Input } from "nsh/base";
 
 import type { OpenChamberSection } from "@/components/sections/openchamber/types";
+import { useVoiceTab } from "@/components/sections/openchamber/voiceSettingsTabs";
 import type { NodeMark } from "@/lib/locations/nodes-store";
 import type { SettingsPageMeta, SettingsPageSlug } from "@/lib/settings/metadata";
 import { settingsPageTitleKey } from "@/lib/settings/pageTitle";
 import type { SettingsSearchResult } from "@/lib/settings/search";
 
 import { t, template } from "../lib/i18n";
+import { select } from "../state/bind";
 import { AboutSettings } from "./about-settings";
 import { AccountPage } from "./account-page";
 import { AgentsPage } from "./agents-page";
@@ -221,6 +223,7 @@ export function SettingsView(props: SettingsViewProps) {
   const split = computed(() => meta()?.kind === "split");
   const stage = signal<MobileStage>(props.initialMobileStage ?? "nav");
   const showing = computed(() => accountFallback() && mobile() ? "nav" : stage());
+  const voiceTab = select(useVoiceTab, (state) => state.tab);
   const query = signal("");
   const focus = signal(false);
   const composing = signal(false);
@@ -253,8 +256,15 @@ export function SettingsView(props: SettingsViewProps) {
   const ordered = computed(() => grouped().flat());
   const navMemory = () => mobile() && showing() === "nav"
     ? `settings-nav:${props.runtimeKey ?? "local"}${query().trim() ? `:search:${query().trim()}` : ""}` : null;
+  const voiceDetail = () => mobile() && showing() === "page-content" && slug() === "voice" && voiceTab() !== "voice"
+    ? voiceTab() === "recognition" ? "settings.voice.page.section.speechRecognition" as const : "settings.voice.page.assistant" as const
+    : null;
   const isDetail = () => mobile() && showing() === "page-content" && split();
-  const backLabel = () => t(isDetail() ? "settings.view.actions.back" : "settings.view.actions.backToSettings");
+  const voiceTitle = () => {
+    const key = voiceDetail();
+    return key ? t(key) : null;
+  };
+  const backLabel = () => t(isDetail() || voiceDetail() ? "settings.view.actions.back" : "settings.view.actions.backToSettings");
   const changeQuery = (value: string) => {
     selectionRequest += 1;
     query.set(value);
@@ -272,7 +282,8 @@ export function SettingsView(props: SettingsViewProps) {
     if (!props.isVSCode && !props.registerBackHandler && props.detailHistory?.page !== slug()) props.detailHistory?.push(slug());
   };
   const back = () => {
-    if (isDetail()) {
+    if (voiceDetail()) useVoiceTab.getState().setTab("voice");
+    else if (isDetail()) {
       if (!props.isVSCode && props.detailHistory?.page === slug()) props.detailHistory.back();
       else stage.set("page-sidebar");
     } else stage.set("nav");
@@ -530,7 +541,7 @@ export function SettingsView(props: SettingsViewProps) {
               </Button>
             ) : null}
             <View class="min-w-0 flex-1 flex-row items-center gap-2 px-1">
-              <Text class={`min-w-0 shrink truncate ${MOBILE_HEADER_TITLE_CLASS} max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]`}>{showing() === "nav" ? t("settings.view.home.title") : pageTitle(slug())}</Text>
+              <Text class={`min-w-0 shrink truncate ${MOBILE_HEADER_TITLE_CLASS} max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]`}>{showing() === "nav" ? t("settings.view.home.title") : voiceTitle() ?? pageTitle(slug())}</Text>
               {showing() !== "nav" && props.target?.machine && !props.isVSCode ? <SettingsMachineMark machine={props.target.machine} node={props.target.node} /> : null}
               {showing() === "nav" && hasNew() ? <SettingsBadge>{t("settings.view.badge.new")}</SettingsBadge> : null}
             </View>

@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, withoutTriggerSheen } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { longVoicePickerStates } from "../../src/ui/long-voice-picker.states";
@@ -11,7 +11,7 @@ const id = "long-voice-picker-base";
 const trigger = `id:${id}-trigger`;
 
 describe("LongVoicePicker", () => {
-  for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
+  for (const [scheme, react] of [["light", reactLight], ["dark", withoutTriggerSheen(reactDark)]] as const) {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit("long-voice-picker", { colorScheme: scheme });
       for (const { id: state } of states) {

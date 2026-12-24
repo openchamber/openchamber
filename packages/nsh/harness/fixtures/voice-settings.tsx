@@ -1,4 +1,8 @@
-import { host, signal, View } from "nsh";
+import "../../src/host/locale";
+
+import { cleanup, host, signal, View } from "nsh";
+import { useVoiceTab } from "@/components/sections/openchamber/voiceSettingsTabs";
+import { useLanguageVoices } from "@/lib/voice/languageVoices";
 import { useConfigStore } from "@/stores/useConfigStore";
 
 import { showLocale } from "../../src/lib/i18n";
@@ -11,10 +15,21 @@ export function VoiceSettingsFixture() {
   const state = voiceSettingsState(String(host.params.state ?? ""));
   const ready = signal(!state.locale);
   const committedAddress = signal(state.config.openaiCompatibleUrl ?? "");
-  const playing = signal<VoicePreview["provider"] | null>(state.preview ?? null);
+  const playing = signal<{ provider: VoicePreview["provider"]; language: string } | null>(state.preview ? { provider: state.preview, language: "" } : null);
+  useVoiceTab.setState({ tab: state.tab ?? "voice" });
+  useLanguageVoices.setState({ local: [], say: [] });
   useConfigStore.setState({ ...voiceConfigDefaults, ...state.config, refreshVoiceApiKeys: () => Promise.resolve() });
   if (state.locale) void showLocale(state.locale).then(() => ready.set(true));
-  const recordRequest = (kind: string) => (id: string, method: "POST" | "DELETE") => probe(`${kind}:${method}:${id}`)();
+  const speechModels = signal(state.ttsModels ?? []);
+  if (state.polling) {
+    const timer = setInterval(() => {
+      speechModels.update((models) => models.map((model) => ({ ...model })));
+      probe("polled")();
+    }, 100);
+    cleanup(() => clearInterval(timer));
+  }
+  const speechIds = new Set((state.ttsModels ?? []).map((model) => model.id));
+  const request = (id: string, method: "POST" | "DELETE", accepted = false) => probe(`${speechIds.has(id) ? "tts" : "stt"}:${method}:${id}${accepted ? ":accepted" : ""}`)();
   return () => (
     <View testID="fixture" class="self-start bg-background p-4 text-foreground">
       {ready() ? (
@@ -25,12 +40,13 @@ export function VoiceSettingsFixture() {
             browserVoices={state.browserVoices}
             sayStatus={state.sayStatus}
             openAiStatus={state.openAiStatus}
-            sttModels={{ models: state.models ?? [], activeModelId: state.activeModel ?? null, requestingId: state.requestingId ?? null, request: recordRequest("stt") }}
-            localTtsModels={{ models: state.ttsModels ?? [], requestingId: null, request: recordRequest("tts") }}
+            speechModels={{ models: speechModels(), recognition: state.models ?? [], activeModel: state.activeModel ?? null, requestingId: state.requestingId ?? null, request }}
+            openCodeModels={state.catalog ?? { status: "unsupported" }}
+            reloadOpenCodeModels={probe("reload-opencode")}
             preview={{
-              playing: playing(), localError: null,
-              play: (request) => { probe(`preview:${JSON.stringify(request)}`)(); playing.set(request.provider); },
-              stop: () => { probe(`stop:${playing()}`)(); playing.set(null); },
+              playing: playing(), localError: null, openCodeError: null, clearOpenCodeError: probe("clear-opencode-error"),
+              play: (request) => { probe(`preview:${JSON.stringify(request)}`)(); playing.set({ provider: request.provider, language: "language" in request ? request.language : "" }); },
+              stop: () => { probe(`stop:${playing()?.provider}`)(); playing.set(null); },
             }}
             voiceList={state.voices?.length ? { address: committedAddress().trim(), list: { kind: "listed", voices: state.voices.map((voice) => voice.id) } } : undefined}
             onCompatibleAddressCommitted={(address) => { committedAddress.set(address); probe(`tts-commit:${address}`)(); }}

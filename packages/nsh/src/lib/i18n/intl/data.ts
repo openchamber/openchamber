@@ -24,6 +24,7 @@ export type LocaleTable = {
   units: Record<string, PluralPatterns>;
   relative: Record<string, RelativeUnit>;
   list: Record<string, Record<string, ListPatterns>>;
+  languages: Record<string, string>;
   dates: string[][];
   ranges: Record<"day" | "month" | "year", string[]>[];
 };

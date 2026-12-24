@@ -3,6 +3,7 @@ import type { Accessor, JSX } from "nsh";
 import { useShallow } from "zustand/shallow";
 
 import { chatSettingsTabForSearchTarget, useChatSettingsTabStore } from "@/components/sections/openchamber/chatSettingsTabs";
+import { voiceTabForTarget, useVoiceTab } from "@/components/sections/openchamber/voiceSettingsTabs";
 import { themeVariantForSearchTarget, useThemeVariantTabStore } from "@/components/sections/openchamber/themeVariantTab";
 import { projectSettingsTabForSearchTarget, useProjectSettingsTabStore } from "@/components/sections/projects/projectSettingsTabs";
 import { useMachineSettingsSupport } from "@/hooks/useMachineSettingsSupport";
@@ -88,6 +89,8 @@ const nextUniqueName = (base: string, existing: Iterable<string>) => {
 export const openSettingsTabFor = (itemId: string) => {
   const chatTab = chatSettingsTabForSearchTarget(itemId);
   if (chatTab) useChatSettingsTabStore.getState().setTab(chatTab);
+  const voiceTab = voiceTabForTarget(itemId);
+  if (voiceTab) useVoiceTab.getState().setTab(voiceTab);
   const variant = themeVariantForSearchTarget(itemId);
   if (variant) useThemeVariantTabStore.getState().setVariant(variant);
 };

@@ -93,3 +93,13 @@ test("a page with a badge is announced with it", async () => {
   expect(app.accessibility("id:settings-view-nav-tunnel")).toMatchObject({ role: "button", name: "External tunnel beta" });
   expect(app.accessibility("id:settings-view-nav-about")?.name).toBe("About");
 });
+
+test("Back leaves a voice subpage on a phone before it leaves the page", async () => {
+  const app = await open("phone-voice");
+  const back = "id:settings-view-back";
+  expect(app.texts()).toContain(t("settings.voice.page.section.speechRecognition"));
+  expect(app.accessibility(back)?.name).toBe(t("settings.view.actions.back"));
+  await app.press(back);
+  expect(app.texts()).not.toContain(t("settings.voice.page.section.speechRecognition"));
+  expect(app.accessibility(back)?.name).toBe(t("settings.view.actions.backToSettings"));
+});

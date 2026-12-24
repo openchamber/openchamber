@@ -26,10 +26,138 @@ describe("VoiceSettings", () => {
     });
   }
 
+  test("each card leads to its own page and Voice leads back", async () => {
+    const app = await open("off");
+    const id = (part: string) => `id:voice-settings-off-${part}`;
+    await app.press(id("input-manage"));
+    expect(app.count(id("stt-provider"))).toBe(1);
+    await app.press(id("back"));
+    await app.press(id("output-manage"));
+    expect(app.count(id("tts-provider"))).toBe(1);
+    expect(app.count(id("stt-provider"))).toBe(0);
+    await app.press(id("back"));
+    expect(app.count(id("read-aloud"))).toBe(1);
+  });
+
+  test("the first page switches dictation and playback without opening a subpage", async () => {
+    const app = await open("off");
+    for (const part of ["dictation", "dictation-auto-send", "read-aloud", "auto-read-aloud"]) {
+      const control = `id:voice-settings-off-${part}`;
+      expect(String(app.accessibility(control)?.checked)).toBe("false");
+      await app.press(control);
+      expect(String(app.accessibility(control)?.checked)).toBe("true");
+    }
+  });
+
+  test("a voice can be given to one language, heard and removed", async () => {
+    const app = await open("languages");
+    const list = "id:voice-settings-languages-languages";
+    await app.press(`${list}-add-trigger`);
+    await app.press("text:French");
+    expect(app.count(`${list}-fr`)).toBe(1);
+    expect(app.count(`${list}-fr-preview`)).toBe(0);
+    await app.press(`${list}-fr-voice-trigger`);
+    await app.press("text:Siwis · Kokoro 1.0 · French");
+    await app.press(`${list}-fr-preview`);
+    const request = (app.storage()[PROBE_KEY]?.split("\n") ?? []).find((call) => call.startsWith("preview:"));
+    expect(request).toContain('"provider":"local"');
+    expect(request).toContain('"speakerId":2');
+    expect(request).toContain('"language":"fr"');
+    expect(request).toContain("J’ai trouvé le problème");
+    await app.press(`${list}-fr-remove`);
+    expect(app.count(`${list}-fr`)).toBe(0);
+  });
+
+  test("OpenCode is offered only when the runtime has it, and a new model brings its first voice", async () => {
+    const without = await open("browser");
+    expect(without.count("id:voice-settings-browser-tts-provider-chip-opencode")).toBe(0);
+    const app = await open("opencode");
+    const id = (part: string) => `id:voice-settings-opencode-${part}`;
+    expect(app.count(id("tts-provider-chip-opencode"))).toBe(1);
+    expect(app.count(id("opencode-voice-input"))).toBe(0);
+    await app.press(id("preview"));
+    const request = (app.storage()[PROBE_KEY]?.split("\n") ?? []).find((call) => call.startsWith("preview:"));
+    expect(request).toContain('"provider":"opencode"');
+    expect(request).toContain('"model":"atlas/tts"');
+    expect(request).toContain('"voice":"nova"');
+    await app.press(id("tts-opencode-model"));
+    await app.press(`${id("tts-opencode-model")}-item-lark/tts`);
+    expect(app.count(id("opencode-voice-input"))).toBe(1);
+    expect(probeCount(app, "clear-opencode-error")).toBe(1);
+  });
+
+  test("choosing a voice keeps the focus on its list", async () => {
+    const app = await open("browser");
+    for (let step = 0; step < 7; step += 1) await app.keyboard.press("tab");
+    await app.keyboard.press("space");
+    await app.press("text:English (en-GB)");
+    await app.waitUntil(() => app.count("text:Français (fr-FR)") === 0);
+    await app.keyboard.press("space");
+    expect(app.count("text:Français (fr-FR)")).toBe(1);
+  });
+
+  test("an open list keeps its search, and a button its focus, while a download is polled", async () => {
+    const app = await open("polling");
+    const polled = async () => {
+      const before = probeCount(app, "polled");
+      await app.waitUntil(() => probeCount(app, "polled") > before + 2);
+    };
+    const add = "id:voice-settings-polling-languages-add";
+    await app.press(`${add}-trigger`);
+    await app.type(`${add}-list-root`, "fre");
+    await polled();
+    expect(app.count("text:French")).toBe(1);
+    expect(app.count("text:Italian")).toBe(0);
+    await app.press("text:French");
+    await app.press("id:voice-settings-polling-output-manage");
+    await app.type("id:voice-settings-polling-tts-models-filter", "kok");
+    await app.keyboard.press("tab");
+    await app.keyboard.press("tab");
+    await app.keyboard.press("tab");
+    await polled();
+    await app.keyboard.press("space");
+    expect(probeCount(app, "tts:DELETE:kokoro-v1_0")).toBe(1);
+  });
+
+  test("a failed OpenCode list can be asked for again", async () => {
+    const app = await open("opencode-failed");
+    expect(app.enabled("id:voice-settings-opencode-failed-preview")).toBe(false);
+    await app.press("id:voice-settings-opencode-failed-tts-opencode-model-retry");
+    expect(probeCount(app, "reload-opencode")).toBe(1);
+  });
+
+  test("OpenCode transcription asks for a language and a prompt", async () => {
+    const app = await open("dictation-opencode");
+    expect(app.count("id:voice-settings-dictation-opencode-stt-opencode-model")).toBe(1);
+    expect(app.count("id:voice-settings-dictation-opencode-language")).toBe(1);
+    expect(app.count("id:voice-settings-dictation-opencode-prompt")).toBe(1);
+  });
+
+  test("Supertonic downloads only after its license is accepted", async () => {
+    const app = await open("local-models");
+    const model = "id:voice-settings-local-models-tts-models-supertonic-3";
+    await app.press(`${model}-download`);
+    expect(app.enabled(`${model}-download`)).toBe(false);
+    await app.press(`${model}-license-row`);
+    await app.press(`${model}-download`);
+    expect(probeCount(app, "tts:POST:supertonic-3:accepted")).toBe(1);
+  });
+
+  test("a row opens to its languages and stays open while the list is filtered", async () => {
+    const app = await open("local-models");
+    const list = "id:voice-settings-local-models-tts-models";
+    await app.press(`${list}-kokoro-v1_0-row`);
+    expect(app.accessibility(`${list}-kokoro-v1_0-row`)?.expanded).toBeTruthy();
+    await app.type(`${list}-filter`, "kok");
+    expect(app.accessibility(`${list}-kokoro-v1_0-row`)?.expanded).toBeTruthy();
+    expect(app.count(`${list}-atlas-row`)).toBe(0);
+  });
+
   test("configured speech and transcription paths render in separate controls", async () => {
-    const app = await open("narrow");
-    expect(app.value("id:voice-settings-narrow-tts-endpoint >> label:Endpoint path")).toBe("/speech/v2");
-    expect(app.value("id:voice-settings-narrow-stt-endpoint >> label:Endpoint path")).toBe("/transcribe/v2");
+    const speech = await open("custom");
+    expect(speech.value("id:voice-settings-custom-tts-endpoint >> label:Endpoint path")).toBe("/speech/v2");
+    const server = await open("dictation-server");
+    expect(server.value("id:voice-settings-dictation-server-stt-endpoint >> label:Endpoint path")).toBe("/transcribe/v2");
     const local = await open("dictation-local-empty");
     expect(local.count("id:voice-settings-dictation-local-empty-stt-endpoint")).toBe(0);
   });
@@ -68,21 +196,21 @@ describe("VoiceSettings", () => {
   });
 
   test("model controls hand the exact model and operation to the runtime", async () => {
-    const app = await open("dictation-local-models");
-    const prefix = "voice-settings-dictation-local-models-stt-model";
+    const app = await open("dictation-ready");
+    const prefix = "voice-settings-dictation-ready-stt-models";
     await app.press(`id:${prefix}-parakeet-tdt-0.6b-v2-int8-download`);
     await app.press(`id:${prefix}-whisper-tiny-int8-download`);
     expect(probeCount(app, "stt:DELETE:parakeet-tdt-0.6b-v2-int8")).toBe(1);
     expect(probeCount(app, "stt:POST:whisper-tiny-int8")).toBe(1);
-    expect(app.enabled(`id:${prefix}-qwen3-asr-0.6b-int8-download`)).toBe(false);
-    expect(app.texts()).toContain("Disk quota exceeded");
-    expect(app.texts()).toContain("38%");
+    const busy = await open("dictation-local-models");
+    expect(busy.enabled("id:voice-settings-dictation-local-models-stt-models-whisper-tiny-int8-download")).toBe(false);
+    expect(busy.texts()).toContain("Disk quota exceeded");
+    expect(busy.texts()).toContain("38%");
   });
 
   test("available local voice downloads can be filtered by description", async () => {
     const app = await open("local-models");
     const list = "id:voice-settings-local-models-tts-models";
-    await app.press(list);
     await app.type(`${list}-filter`, "tla");
     expect(app.texts()).toContain("Atlas");
     await app.type(`${list}-filter`, "x");
@@ -113,9 +241,9 @@ describe("VoiceSettings", () => {
   });
 
   for (const [name, state, from, to, tabsToTarget] of [
-    ["speech recognition provider", "dictation-local-empty", "stt-provider-chip-local", "stt-provider-chip-openai-compatible", 8],
-    ["voice provider", "browser", "tts-provider-chip-browser", "tts-provider-chip-local", 13],
-    ["spoken text", "browser", "input-mode-chip-sanitized", "input-mode-chip-raw", 22],
+    ["speech recognition provider", "dictation-local-empty", "stt-provider-chip-local", "stt-provider-chip-openai-compatible", 4],
+    ["voice provider", "browser", "tts-provider-chip-browser", "tts-provider-chip-local", 4],
+    ["spoken text", "browser", "input-mode-chip-sanitized", "input-mode-chip-raw", 10],
   ] as const) {
     test(`Space and Enter on a ${name} keep the focus on it`, async () => {
       const app = await open(state);

@@ -1,6 +1,6 @@
 'use strict';
 
-const { DATE_SKELETONS, RANGE_SKELETONS, LOCALE_TAGS, UNITS, CURRENCIES, RELATIVE_UNITS } = JSON.parse(process.argv[2]);
+const { DATE_SKELETONS, RANGE_SKELETONS, LOCALE_TAGS, UNITS, CURRENCIES, RELATIVE_UNITS, LANGUAGES } = JSON.parse(process.argv[2]);
 
 const NUMERIC = new Set(['integer', 'group', 'decimal', 'fraction']);
 
@@ -195,6 +195,11 @@ const listTable = (tag) => {
   return table;
 };
 
+const languageNames = (tag) => {
+  const display = new Intl.DisplayNames([tag], { type: 'language' });
+  return Object.fromEntries(LANGUAGES.map((code) => [code, display.of(code)]));
+};
+
 const PROBE = (month, day, hour, minute, second) => new Date(Date.UTC(2026, month, day, hour, minute, second));
 
 const pool = [];
@@ -318,6 +323,7 @@ for (const tag of LOCALE_TAGS) {
     units,
     relative: relativeTable(tag),
     list: listTable(tag),
+    languages: languageNames(tag),
     dates,
     ranges: RANGE_SKELETONS.map((skeleton) => ({
       day: rangePattern(tag, skeleton, 'day'),

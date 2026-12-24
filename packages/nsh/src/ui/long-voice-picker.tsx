@@ -1,7 +1,10 @@
 import { computed, signal, Text, View } from "nsh";
 import type { ViewRef } from "nsh";
 
+import { useUIStore } from "@/stores/useUIStore";
+
 import { t } from "../lib/i18n";
+import { select } from "../state/bind";
 import { Command } from "./command";
 import type { CommandListItem } from "./command";
 import { DropdownMenu } from "./dropdown-menu/dropdown-menu";
@@ -15,16 +18,23 @@ export type LongVoicePickerProps = {
   voices: readonly string[];
   value: string | null;
   onPick: (id: string) => void;
-  onPickCustom: () => void;
-  triggerRef: (node: ViewRef | null) => void;
+  onPickCustom?: () => void;
+  triggerRef?: (node: ViewRef | null) => void;
+  triggerLabel?: string;
+  triggerClass?: string;
+  accessibilityLabel?: string;
+  languagePicker?: boolean;
   isMobile?: boolean;
   testID?: string;
 };
 
 const VOICE_PREFIX = "voice:";
+const RIGHT_TO_LEFT = /^[^\p{L}]*[\p{Script=Arabic}\p{Script=Hebrew}]/u;
 const ITEM_CLASS = "flex-row items-center gap-2 rounded-lg px-2 py-1.5 text-[12.5px] leading-[18px] hover:bg-interactive-hover";
 
 export function LongVoicePicker(props: LongVoicePickerProps) {
+  const mobileSurface = select(useUIStore, (state) => state.isMobile);
+  const isMobile = () => props.isMobile ?? mobileSurface();
   const open = signal(false);
   const query = signal("");
 
@@ -43,28 +53,28 @@ export function LongVoicePicker(props: LongVoicePickerProps) {
     changeOpen(false);
   };
   const chooseCustom = () => {
-    props.onPickCustom();
+    props.onPickCustom?.();
     changeOpen(false);
   };
 
-  const label = () => t("settings.voice.page.field.voice");
+  const label = () => props.accessibilityLabel ?? t("settings.voice.page.field.voice");
   const customLabel = () => t("settings.voice.page.field.voiceCustom");
-  const searchLabel = () => t("settings.voice.page.voiceList.search");
-  const noMatchesLabel = () => t("settings.voice.page.voiceList.noMatches");
+  const searchLabel = () => t(props.languagePicker ? "settings.voice.page.field.selectLanguagePlaceholder" : "settings.voice.page.voiceList.search");
+  const noMatchesLabel = () => t(props.languagePicker ? "filesView.preview.find.noMatches" : "settings.voice.page.voiceList.noMatches");
   const part = (name: string) => (props.testID ? `${props.testID}-${name}` : undefined);
 
   const trigger = () => (
     <View
       testID={part("trigger")}
-      ref={(node) => props.triggerRef(node)}
+      ref={(node) => props.triggerRef?.(node)}
       role="button"
       accessibilityLabel={label()}
       accessibilityState={{ expanded: open() }}
-      onPress={props.isMobile ? () => changeOpen(true) : undefined}
-      class={`${dropdownTriggerVariants()} ${SETTINGS_SELECT_ROW_TRIGGER_CLASS} shrink-0`}
+      onPress={isMobile() ? () => changeOpen(true) : undefined}
+      class={`${dropdownTriggerVariants()} ${SETTINGS_SELECT_ROW_TRIGGER_CLASS} ${props.onPickCustom ? "shrink-0" : "min-w-0 shrink"} ${props.triggerClass ?? ""}`}
     >
       <DropdownTriggerEdges />
-      <Text testID={part("value")} class="min-w-0 truncate">{props.value ?? customLabel()}</Text>
+      <Text testID={part("value")} class="min-w-0 shrink truncate">{props.triggerLabel ?? props.value ?? customLabel()}</Text>
       <Icon name="arrow-down-s" class="size-4 opacity-50" />
     </View>
   );
@@ -80,9 +90,9 @@ export function LongVoicePicker(props: LongVoicePickerProps) {
         title={label()}
         onClose={() => changeOpen(false)}
         subheader={<MobileSheetSearch testID={part("search")} value={query()} onChange={changeQuery} placeholder={searchLabel()} />}
-        footer={
+        footer={props.onPickCustom ? (
           <MobileSheetRow testID={part("custom")} selected={props.value === null} onPress={chooseCustom} label={customLabel()} />
-        }
+        ) : undefined}
       >
         <View>
           {matches().length === 0 ? (
@@ -90,9 +100,9 @@ export function LongVoicePicker(props: LongVoicePickerProps) {
               {noMatchesLabel()}
             </Text>
           ) : null}
-          {matches().map((id) => (
-            <MobileSheetRow testID={part(`${VOICE_PREFIX}${id}`)} selected={id === props.value} onPress={() => choose(id)} label={id} />
-          ))}
+          <Each of={matches()} key={(id) => id}>{(id) => (
+            <MobileSheetRow testID={part(`${VOICE_PREFIX}${id()}`)} selected={id() === props.value} onPress={() => choose(id())} label={id()} />
+          )}</Each>
         </View>
       </MobileOverlayPanel>
     </>
@@ -105,7 +115,7 @@ export function LongVoicePicker(props: LongVoicePickerProps) {
       open={open()}
       onOpenChange={changeOpen}
       align="start"
-      contentClass="max-h-96 min-w-64 flex-col overflow-hidden p-0"
+      contentClass={`max-h-96 flex-col overflow-hidden p-0 ${props.onPickCustom ? "min-w-64" : "w-[368px]"}`}
       trigger={trigger()}
     >
       <View class="min-h-0 flex-1 flex-col">
@@ -125,12 +135,12 @@ export function LongVoicePicker(props: LongVoicePickerProps) {
           onSelect={(id) => choose(id.slice(VOICE_PREFIX.length))}
           renderItem={(item) => (
             <>
-              <Text class="min-w-0 flex-1 text-start" style={{ direction: "ltr" }}>{item.label}</Text>
+              <Text class="min-w-0 flex-1 text-start" style={{ direction: RIGHT_TO_LEFT.test(item.label) ? "rtl" : "ltr" }}>{item.label}</Text>
               {item.checked ? <Icon name="check" class="size-4 text-muted-foreground" /> : null}
             </>
           )}
         />
-        <View class="bg-surface-elevated">
+        {props.onPickCustom ? <View class="bg-surface-elevated">
           <View class="h-px bg-border" />
           <View class="p-1">
             <View
@@ -145,10 +155,10 @@ export function LongVoicePicker(props: LongVoicePickerProps) {
               {props.value === null ? <Icon name="check" class="size-4 text-muted-foreground" /> : null}
             </View>
           </View>
-        </View>
+        </View> : null}
       </View>
     </DropdownMenu>
   );
 
-  return <>{props.isMobile ? mobile() : desktop()}</>;
+  return <>{isMobile() ? mobile() : desktop()}</>;
 }

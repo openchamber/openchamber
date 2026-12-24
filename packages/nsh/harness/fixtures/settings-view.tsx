@@ -1,5 +1,7 @@
 import { host, signal, View } from "nsh";
 
+import { useVoiceTab } from "@/components/sections/openchamber/voiceSettingsTabs";
+
 import { t } from "../../src/lib/i18n";
 import { Button } from "../../src/ui/button";
 import { SettingsView } from "../../src/ui/settings-view";
@@ -9,6 +11,7 @@ import type { SettingsViewState } from "../../src/ui/settings-view.states";
 import { probe } from "../probe";
 
 const TUNNEL: SettingsViewState = { id: "tunnel", slug: "about", width: 820, props: { forceMobile: false, visiblePageSlugs: ["about", "tunnel"] } };
+const PHONE_VOICE: SettingsViewState = { id: "phone-voice", slug: "voice", width: 345, props: { forceMobile: true, initialMobileStage: "page-content", visiblePageSlugs: ["voice"] } };
 
 function SettingsFrame({ state }: { state: SettingsViewState }) {
   const voice = signal<typeof voiceCases[number]>(voiceCases[0]);
@@ -54,7 +57,8 @@ function SettingsFrame({ state }: { state: SettingsViewState }) {
 }
 
 export function SettingsViewFixture() {
-  const state = signal([...settingsViewStates, TUNNEL].find((item) => item.id === host.params.only) ?? settingsViewStates[0]);
+  if (host.params.only === PHONE_VOICE.id) useVoiceTab.setState({ tab: "recognition" });
+  const state = signal([...settingsViewStates, TUNNEL, PHONE_VOICE].find((item) => item.id === host.params.only) ?? settingsViewStates[0]);
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground">
       {host.params.only ? null : (
@@ -62,7 +66,7 @@ export function SettingsViewFixture() {
           {settingsViewStates.map((item) => <Button testID={`settings-case-${item.id}`} variant="outline" size="sm" label={item.id} onPress={() => state.set(item)} />)}
         </View>
       )}
-      {[...settingsViewStates, TUNNEL].map((item) => state() === item ? <SettingsFrame state={item} /> : null)}
+      {[...settingsViewStates, TUNNEL, PHONE_VOICE].map((item) => state() === item ? <SettingsFrame state={item} /> : null)}
     </View>
   );
 }

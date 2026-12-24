@@ -130,7 +130,7 @@ export function CompatibleVoiceField(props: CompatibleVoiceFieldProps) {
             }}
             options={[
               ...(voices() ?? []).map((entry) => ({ value: `${VOICE_ITEM_PREFIX}${entry}`, title: entry })),
-              { value: CUSTOM_VOICE_ITEM, title: t("settings.voice.page.field.voiceCustom") },
+              { value: CUSTOM_VOICE_ITEM, title: t("settings.voice.page.field.voiceCustom"), separated: true },
             ]}
             triggerClass={`${SETTINGS_SELECT_ROW_TRIGGER_CLASS} shrink-0`}
             renderValue={(option) => <Text class="min-w-0 shrink truncate">{option?.title}</Text>}

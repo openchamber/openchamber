@@ -1,6 +1,7 @@
 import { useLayoutEffect, useState } from "react";
 
 import { VoiceSettings } from "@/components/sections/openchamber/VoiceSettings";
+import { useVoiceTab } from "@/components/sections/openchamber/voiceSettingsTabs";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { I18nProvider, useI18nStore } from "@/lib/i18n";
 import { useConfigStore } from "@/stores/useConfigStore";
@@ -11,6 +12,7 @@ import { Tagger } from "./tag";
 function prepare(state: ReturnType<typeof voiceSettingsState>) {
   const config = { ...voiceConfigDefaults, ...state.config };
   useConfigStore.setState(config);
+  useVoiceTab.setState({ tab: state.tab ?? "voice" });
   if (state.isMobile) window.__OPENCHAMBER_SURFACE__ = "mobile";
   const speech = window.speechSynthesis;
   if (speech) {
@@ -28,6 +30,9 @@ function prepare(state: ReturnType<typeof voiceSettingsState>) {
         return Response.json(state.openAiStatus ?? { available: false, enterpriseMode: false });
       case "/api/tts/say/status":
         return Response.json(state.sayStatus ?? { available: false, voices: [] });
+      case "/api/voice/opencode/models":
+        return state.catalog?.status === "failed" || state.catalog?.status === "loading" ? new Response(null, { status: 503 })
+          : state.catalog ? Response.json(state.catalog) : new Response(null, { status: 404 });
       case "/api/voice/keys":
         return Response.json(config.voiceApiKeys);
       case "/api/tts/voices":
@@ -84,8 +89,7 @@ export function VoiceSettingsFixture() {
   useLayoutEffect(() => {
     if (!ready || !state.requestingId) return;
     const frame = document.querySelector(`[data-voice-settings-state="${state.id}"]`);
-    const card = Array.from(frame?.querySelectorAll('[role="radiogroup"] [role="button"]') ?? []).find((candidate) => candidate.textContent?.includes("Qwen"));
-    card?.parentElement?.querySelector<HTMLButtonElement>('button[aria-label="Download"]')?.click();
+    frame?.querySelector<HTMLButtonElement>('button[aria-label^="Download: Qwen"]')?.click();
   }, [ready, state]);
   return (
     <I18nProvider>

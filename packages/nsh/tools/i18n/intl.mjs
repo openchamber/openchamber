@@ -47,6 +47,7 @@ export const DATE_SKELETONS = BASE_SKELETONS.flatMap(hour12Variants);
 export const RANGE_SKELETONS = [{ year: 'numeric', month: 'short', day: 'numeric' }];
 export const UNITS = ['byte', 'kilobyte', 'megabyte', 'gigabyte', 'millisecond', 'second', 'minute', 'hour', 'day', 'week'];
 export const CURRENCIES = ['USD'];
+export const LANGUAGES = ('en-US en-GB pt-BR en zh de es ru ko fr ja pt tr pl ca nl ar sv it id hi fi vi he uk el ms cs ro da hu ta no th ur hr bg lt la mi ml cy sk te fa lv bn sr az sl kn et mk br eu is hy ne mn bs kk sq sw gl mr pa si km sn yo so af oc ka be tg sd gu am yi lo uz fo ht ps tk nn mt sa lb my bo tl mg as tt haw ln ha ba jw su yue fil').split(' ');
 export const RELATIVE_UNITS = ['second', 'minute', 'hour', 'day', 'week', 'month', 'quarter', 'year'];
 
 async function localeTags() {
@@ -77,7 +78,7 @@ export function runInElectron(script, args, env = {}) {
 }
 
 async function source() {
-  const input = { DATE_SKELETONS, RANGE_SKELETONS, LOCALE_TAGS: await localeTags(), UNITS, CURRENCIES, RELATIVE_UNITS };
+  const input = { DATE_SKELETONS, RANGE_SKELETONS, LOCALE_TAGS: await localeTags(), UNITS, CURRENCIES, RELATIVE_UNITS, LANGUAGES };
   const data = runInElectron(path.join(here, 'intl-extract.cjs'), [JSON.stringify(input)]);
   return [
     'import type { IntlData } from "./data";',
