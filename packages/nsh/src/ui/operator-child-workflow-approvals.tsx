@@ -7,7 +7,7 @@ import type { ChatWidth } from "@/stores/ui/types";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 
 import { t } from "../lib/i18n";
-import { WorkflowRunCard } from "./workflow-run-card";
+import { WorkflowRunCard, type WorkflowRunLook } from "./workflow-run-card";
 
 export type OperatorChildWorkflowApprovalsProps = {
   sessionId: string;
@@ -15,6 +15,8 @@ export type OperatorChildWorkflowApprovalsProps = {
   chatWidth?: ChatWidth;
   testID?: string;
 };
+
+const AWAITING_APPROVAL: WorkflowRunLook = { icon: "time", color: "var(--status-warning)", labelKey: "chat.workflow.state.awaitingApproval" };
 
 function collectOperatorChildren(rootId: string, sessions: readonly Session[]): Session[] {
   if (isOperatorChildSession(sessions.find((session) => session.id === rootId))) return [];
@@ -67,6 +69,7 @@ export function OperatorChildWorkflowApprovals(props: OperatorChildWorkflowAppro
                 sessionId={child.id}
                 runId={run.id}
                 run={run}
+                workflowRunLook={() => AWAITING_APPROVAL}
               />
             </View>
           )))}

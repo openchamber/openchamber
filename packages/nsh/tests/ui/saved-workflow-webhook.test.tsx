@@ -8,7 +8,9 @@ import {
 } from "../../src/ui/saved-workflow-webhook.states";
 import reactDark from "../../units/saved-workflow-webhook/react.dark.layout.json";
 import reactLight from "../../units/saved-workflow-webhook/react.light.layout.json";
+import { expectReactTexts } from "../helpers/react-text";
 import { openUnit, pressDisabled, probeCount } from "../helpers/open-unit";
+import { expectReactHeightAroundLines } from "../helpers/wrapped-text";
 
 const webhookParts = [
   "address", "address-copy", "direct", "direct-copy", "hint", "secret", "secret-value", "secret-toggle", "secret-copy",
@@ -19,6 +21,10 @@ const ids = [
   ...[...webhookTriggerLineStates, ...webhookWarningStates].flatMap(({ id }) => [id, `${id}-text`, `${id}-read-only`]),
   ...savedWorkflowWebhookStates.flatMap(({ id }) => [id, ...webhookParts.map((part) => `${id}-${part}`)]),
 ];
+
+const warnings = new Set(webhookWarningStates.map(({ id }) => id));
+const panels = new Set(savedWorkflowWebhookStates.map(({ id }) => id));
+const panelTexts = ["hint", "relay-error"];
 
 const RELAY = "saved-workflow-webhook-relay";
 const REGISTERED = "saved-workflow-webhook-registered";
@@ -33,17 +39,21 @@ describe("SavedWorkflowWebhook", () => {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
-        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
-          id, height: expected.bounds.height, fill: expected.background,
+        // Warnings, hints and errors wrap at 17 a line, and a panel grows by the ones in it.
+        const wraps = warnings.has(id.replace(/-text$/, "")) || panelTexts.some((part) => id.endsWith(`-${part}`));
+        const texts = panels.has(id) ? panelTexts.map((part) => `${id}-${part}`).filter((text) => react.nodes.some(({ testID }) => testID === text)) : [];
+        expectReactHeightAroundLines(app, react.nodes, id, {
+          lines: wraps ? [17] : [],
+          inside: texts.map((text) => expectReactHeightAroundLines(app, react.nodes, text, { lines: [17] })),
         });
+        expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: expected.background });
       }
     });
   }
 
   test("shows React's texts", async () => {
     const app = await openUnit("saved-workflow-webhook");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("the trigger line names the service and its events, and says when agents only read", async () => {

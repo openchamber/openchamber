@@ -5,7 +5,9 @@ import { t } from "../../src/lib/i18n";
 import { guestToolCardStates } from "../../src/ui/guest-tool-card.states";
 import reactDark from "../../units/guest-tool-card/react.dark.layout.json";
 import reactLight from "../../units/guest-tool-card/react.light.layout.json";
+import { expectReactTexts, inCapitals } from "../helpers/react-text";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactHeightAroundLines } from "../helpers/wrapped-text";
 
 const states = guestToolCardStates;
 const PARTS = ["header", "status", "body", "title", "field", "field-0", "field-1", "field-2", "link", "list", "row-0", "row-1", "row-2", "more"];
@@ -15,6 +17,34 @@ describe("GuestToolCard", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`every state and part is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit("guest-tool-card", { colorScheme: scheme });
+      const taller = new Map<string, number>();
+      for (const state of states) {
+        if (state.result.kind !== "card") continue;
+        const { title, fields } = state.result.card;
+        const bounds = (index: number) => react.nodes.find((node) => node.testID === `${state.id}-field-${index}`)?.bounds;
+        const check = (id: string, around: Parameters<typeof expectReactHeightAroundLines>[3]) => {
+          const difference = expectReactHeightAroundLines(app, react.nodes, id, around);
+          taller.set(id, difference);
+          return difference;
+        };
+        const parts = title === null ? [] : [check(`${state.id}-title`, { lines: [20] })];
+        if (fields.length > 0) {
+          const rows = new Map<number, { nsh: number; react: number }>();
+          fields.forEach((_, index) => {
+            const field = bounds(index);
+            if (!field) throw new Error(`React layout is missing field ${index} of ${state.id}`);
+            const difference = check(`${state.id}-field-${index}`, { lines: [18] });
+            const row = rows.get(field.y) ?? { nsh: 0, react: 0 };
+            rows.set(field.y, { nsh: Math.max(row.nsh, field.height + difference), react: Math.max(row.react, field.height) });
+          });
+          parts.push(check(`${state.id}-field`, { inside: [...rows.values()].map((row) => row.nsh - row.react) }));
+        }
+        if (parts.length > 0) check(state.id, { inside: [check(`${state.id}-body`, { inside: parts })] });
+      }
+      const heightOf = (id: string) => {
+        const height = app.layout(`id:${id}`)?.height;
+        return height == null ? height : height - (taller.get(id) ?? 0);
+      };
       for (const state of states) {
         const required = [state.id];
         if (state.withOpener && state.result.kind === "card") required.push(`${state.id}-open`);
@@ -26,7 +56,7 @@ describe("GuestToolCard", () => {
         for (const id of required) {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
           if (!expected) throw new Error(`React layout is missing ${id}`);
-          expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: expected.bounds.height });
+          expectReactBox({ id: id, height: heightOf(id) }, { id: id, height: expected.bounds.height });
         }
       }
       for (const id of states.flatMap((state) => PARTS.map((name) => `${state.id}-${name}`))) {
@@ -35,7 +65,7 @@ describe("GuestToolCard", () => {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
-        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
+        expectReactBox({ id, height: heightOf(id), fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }
@@ -44,9 +74,8 @@ describe("GuestToolCard", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("guest-tool-card");
-    const texts = app.texts();
-    expect(reactLight.nodes.some((node: { text?: string | null }) => Boolean(node.text))).toBe(true);
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    const labels = new Set(states.flatMap(({ result }) => (result.kind === "card" ? result.card.fields.map(({ label }) => label) : [])));
+    expectReactTexts(app, inCapitals(reactLight.nodes, [...labels]), []);
   });
 
   test("a card without a body has no divider under its header, a list says how many rows it hides", async () => {

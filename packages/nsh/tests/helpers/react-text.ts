@@ -14,12 +14,19 @@ export function expectReactText(runs: readonly string[], text: string) {
   expect(runs).toContain(text);
 }
 
+type TextOptions = {
+  /** Test ids of the fields whose value React's textContent joins with the texts around them. */
+  fields?: readonly string[];
+};
 type ReactNode = { testID: string | null; text?: string | null };
 type Named = { name?: string; description?: string; children?: readonly Named[] };
 
 /** The browser drops the spaces at both ends of a box, so they are not on screen in React either.
  * U+FFFC is where NSH keeps the place of a view inside a text; the view's own texts follow as runs. */
 const shown = (text: string) => text.replaceAll("\uFFFC", "").trim();
+
+/** A list marker is a text of its own here. The browser draws it outside textContent. */
+const LIST_MARKER = "•";
 
 /** Reads a run with views inside it, such as a sentence with links: each U+FFFC stands for the next run's text. */
 function withInlineViews(runs: readonly string[], at: number, wanted: string, from: number) {
@@ -98,7 +105,7 @@ export function inCapitals(nodes: readonly ReactNode[], headings: readonly strin
  * its value. `hidden` lists the words React draws for screen readers alone, such as a cross's
  * "Close" or a dialog's unseen description: each counts only when a view carries it as its
  * accessible name or description. */
-export function expectReactTexts(app: App, nodes: readonly ReactNode[], hidden: readonly string[] = ["Close"]) {
+export function expectReactTexts(app: App, nodes: readonly ReactNode[], hidden: readonly string[] = ["Close"], options: TextOptions = {}) {
   const runs = app.texts();
   const names: string[] = [];
   const collect = (node: Named | null) => {
@@ -108,6 +115,10 @@ export function expectReactTexts(app: App, nodes: readonly ReactNode[], hidden: 
     for (const child of node?.children ?? []) collect(child);
   };
   collect(app.accessibility());
+  for (const field of options.fields ?? []) {
+    const value = app.value(`id:${field}`);
+    if (value && !names.includes(value)) names.push(value);
+  }
   const texts = nodes.filter((node) => node.text && shown(node.text));
   expect(texts.length).toBeGreaterThan(0);
   // The test host stops a script that computes too long at a stretch, and a unit can hold a thousand texts.
@@ -119,7 +130,7 @@ export function expectReactTexts(app: App, nodes: readonly ReactNode[], hidden: 
   };
   for (const node of texts) {
     const text = node.text ?? "";
-    const elsewhere = (run: string) => holding(run).some((other) => other !== node);
+    const elsewhere = (run: string) => run === LIST_MARKER || holding(run).some((other) => other !== node);
     if (reactTextPieces(runs, text, names, elsewhere)) continue;
     if (node.testID && app.count(`id:${node.testID}`) === 1 && app.value(`id:${node.testID}`) === text) continue;
     expect({ missing: text, testID: node.testID, runs, names }).toBe(null);

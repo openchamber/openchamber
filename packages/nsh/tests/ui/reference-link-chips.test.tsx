@@ -5,7 +5,9 @@ import { referenceLinkChipsOf, withReferenceLinkChips } from "../../src/ui/refer
 import { referenceChips, referenceLinkChipsStates, referenceLinkStarts } from "../../src/ui/reference-link-chips.states";
 import reactDark from "../../units/reference-link-chips/react.dark.layout.json";
 import reactLight from "../../units/reference-link-chips/react.light.layout.json";
+import { expectReactTexts } from "../helpers/react-text";
 import { openUnit } from "../helpers/open-unit";
+import { expectReactHeightAroundLines } from "../helpers/wrapped-text";
 
 const ids = referenceLinkChipsStates.flatMap((state) => [
   state.id,
@@ -23,17 +25,16 @@ describe("referenceLinkChips", () => {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
-        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
-          id, height: expected.bounds.height, fill: expected.background,
-        });
+        // The text wraps at 22 a line; a chip keeps its own height.
+        expectReactHeightAroundLines(app, react.nodes, id, { lines: /-\d+$/.test(id) ? [] : [22] });
+        expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: expected.background });
       }
     });
   }
 
   test("shows React's texts", async () => {
     const app = await openUnit("reference-link-chips");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("a link with a chip becomes the chip; other links and text stay", () => {

@@ -5,6 +5,7 @@ import { t } from "../../src/lib/i18n";
 import { behaviorPageConciseInstructions, PROMPT } from "../../src/ui/behavior-page.states";
 import reactDark from "../../units/behavior-page/react.dark.layout.json";
 import reactLight from "../../units/behavior-page/react.light.layout.json";
+import { expectReactTexts } from "../helpers/react-text";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const BASE = "behavior-page-base";
@@ -24,8 +25,14 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
       expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: node?.background ?? null });
     }
     const text = t("settings.behavior.page.section.systemPrompt");
-    expect(reference.nodes.some((item: { text?: string }) => item.text === text)).toBe(true);
+    const page = reference.nodes.filter((item: { testID: string | null }) => item.testID === BASE);
+    expect(page[0]?.text).toContain(text);
     expect(app.texts()).toContain(text);
+    // The settings sidebar names the page: `namedBySidebar` leaves React's own heading out.
+    const title = t("settings.behavior.page.title");
+    expect(page[0]?.text?.startsWith(title)).toBe(true);
+    const untitled = page.map((node) => ({ ...node, text: node.text?.slice(title.length) }));
+    expectReactTexts(app, untitled, [], { fields: [`${BASE}-prompt-field`, `${BASE}-style-field`] });
   });
 }
 

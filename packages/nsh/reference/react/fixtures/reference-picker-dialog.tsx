@@ -1,5 +1,6 @@
-import { useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 
+import { loadMarkdownRendererModule } from "@/components/chat/markdownRendererLoader";
 import { ReferencePickerDialog } from "@/components/references/ReferencePickerDialog";
 import { OverlayContainerContext } from "@/components/ui/overlay-container";
 import { RuntimeAPIContext } from "@/contexts/runtimeAPIContext";
@@ -9,10 +10,15 @@ import { dict as arabic } from "@/lib/i18n/messages/ar";
 import { githubLikeDescriptor } from "@/lib/source-control/providers/descriptor.fixture";
 import { useSourceControlProviderRegistry } from "@/lib/source-control/providers/registry";
 import type { SourceControlBindingRead, SourceControlReadContext } from "@/lib/source-control/types";
+import { opencodeClient } from "@/lib/opencode/client";
+import { getRuntimeKey } from "@/lib/runtime-switch";
 import { linearLikeTrackerDescriptor } from "@/lib/trackers/descriptor.fixture";
 import { useTrackerRegistry } from "@/lib/trackers/registry";
 import { useTrackerAuthStore } from "@/stores/useTrackerAuthStore";
 import { useUIStore } from "@/stores/useUIStore";
+import { ChildStoreManager } from "@/sync/child-store";
+import { SessionMessageLoader } from "@/sync/session-message-loader";
+import { SyncRuntimeContext } from "@/sync/sync-runtime-context";
 import { createWebAPIs } from "../../../../web/src/api/index";
 
 import { failureMessage, pickerDirectory, pull, pullDetails, readError, referencePickerDialogStates, trackerDetails, tracks, type PickerState } from "../../../src/ui/reference-picker-dialog.states";
@@ -61,6 +67,18 @@ function fixtureApis(state: PickerState) {
   };
 }
 
+function syncRuntime() {
+  const childStores = new ChildStoreManager();
+  const runtimeKey = getRuntimeKey();
+  return {
+    childStores,
+    runtimeKey,
+    sdk: opencodeClient.getSdkClient(),
+    currentDirectory: { get: () => "", subscribe: () => () => undefined },
+    messageLoader: new SessionMessageLoader(childStores, { sdk: opencodeClient, runtimeKey }),
+  };
+}
+
 const keyMessage = (key: I18nKey) => formatMessage(useI18nStore.getState().dictionary, key);
 const mark = (element: Element | null | undefined, id: string) => element?.setAttribute("data-testid", id);
 
@@ -68,7 +86,7 @@ function tag(id: string) {
   const dialog = document.querySelector('[role="dialog"]');
   if (!dialog) return;
   mark(dialog, id);
-  mark(dialog.querySelector("input"), `${id}-search`);
+  mark(dialog.querySelector("input"), `${id}-search-input`);
   const buttons = [...dialog.querySelectorAll("button")];
   const name = (key: I18nKey) => buttons.find((button) => button.textContent?.trim() === keyMessage(key));
   const attach = keyMessage("references.picker.actions.attach");
@@ -89,6 +107,12 @@ function tag(id: string) {
 function Fixture({ state }: { state: PickerState }) {
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
   const [ready, setReady] = useState(false);
+  const [markdown, setMarkdown] = useState<"loading" | "ready" | "failed">("loading");
+  const [runtime] = useState(syncRuntime);
+  useEffect(() => () => runtime.messageLoader.dispose(), [runtime]);
+  useEffect(() => {
+    void loadMarkdownRendererModule().then(() => setMarkdown("ready"), () => setMarkdown("failed"));
+  }, []);
   const [open, setOpen] = useState(state.open);
   const [api] = useState(() => fixtureApis(state));
   const [confirmation] = useState(() => ({ count: 0 }));
@@ -102,7 +126,7 @@ function Fixture({ state }: { state: PickerState }) {
     const githubSeed = githubLikeDescriptor();
     const github = { ...githubSeed, features: { ...githubSeed.features, referenceSearch: true, referenceDetail: true } };
     const sc = { ordered: [github], byId: new Map([[github.id, github]]), status: "ready" as const, holdsList: true };
-    useTrackerRegistry.setState({ ordered: trackers, byId: new Map(trackers.map((entry) => [entry.id, entry])), status: "ready", holdsList: true });
+    useTrackerRegistry.setState({ served: trackers, ordered: trackers, byId: new Map(trackers.map((entry) => [entry.id, entry])), status: "ready", holdsList: true });
     useTrackerAuthStore.setState({ entries: { linear: {
       status: { connected: state.variant !== "disconnected" },
       isLoading: false, hasChecked: true,
@@ -117,12 +141,13 @@ function Fixture({ state }: { state: PickerState }) {
       if (state.variant === "translated") useI18nStore.setState(language);
     };
   }, [state]);
+  if (markdown === "failed") return <p>The Markdown renderer did not load</p>;
   return (
     <LogoProviders>
       <RuntimeAPIContext.Provider value={api}>
         <PortalsInFixture />
-        <div ref={setFrame} className="relative min-h-[580px] bg-background" data-testid={`${state.id}-frame`}>
-          {ready && frame ? <OverlayContainerContext.Provider value={frame}>
+        <div ref={setFrame} className="relative min-h-[580px] w-screen bg-background" data-testid={`${state.id}-frame`}>
+          {ready && frame && markdown === "ready" ? <SyncRuntimeContext.Provider value={runtime}><OverlayContainerContext.Provider value={frame}>
             <ReferencePickerDialog
               open={open}
               onOpenChange={setOpen}
@@ -137,7 +162,7 @@ function Fixture({ state }: { state: PickerState }) {
                 return state.variant === "partial" && confirmation.count === 1 ? { failedKeys: ["linear:APP-29"], message: failureMessage } : null;
               }}
             />
-          </OverlayContainerContext.Provider> : null}
+          </OverlayContainerContext.Provider></SyncRuntimeContext.Provider> : null}
         </div>
       </RuntimeAPIContext.Provider>
     </LogoProviders>

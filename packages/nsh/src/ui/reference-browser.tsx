@@ -38,7 +38,7 @@ import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { cx } from "./class-names";
 import { Icon } from "./icon";
-import { Input } from "./input/input";
+import { Input, InputEscapeAction } from "./input/input";
 import { ReferenceFilterPanel } from "./reference-filter-panel";
 import { ReferencePickerRow } from "./reference-picker-row";
 import { rowTooltip } from "./row-tooltip";
@@ -250,6 +250,8 @@ export function ReferenceBrowserSearch(props: ReferenceBrowserSearchProps) {
     browser().source === "repository" && !discussions() && browser().descriptor.features.advancedSearch ? ` · ${t("references.picker.search.advancedHint")}` : "";
   let input: InputRef | undefined;
   const focused = signal(false);
+  const closeLayer = InputEscapeAction();
+  const closesLayer = () => closeLayer !== null && !props.captureEscape;
   const key = (name: string, shiftKey = false) => props.onKeyDown?.({ key: name, shiftKey, preventDefault: () => undefined });
   effect(() => {
     if (!focused() || !props.onKeyDown) return;
@@ -260,8 +262,8 @@ export function ReferenceBrowserSearch(props: ReferenceBrowserSearchProps) {
       "ctrl+n": () => key("ArrowDown"),
       "shift+enter": () => key("Enter", true),
     }, { forFocus: true, when: "always", repeat: true });
-    const escape = keymap.bind("escape", () => key("Escape"), { forFocus: true, when: "always", passThrough: !props.captureEscape });
-    return () => { navigation(); escape(); };
+    const escape = closesLayer() ? null : keymap.bind("escape", () => key("Escape"), { forFocus: true, when: "always", passThrough: !props.captureEscape });
+    return () => { navigation(); escape?.(); };
   });
 
   return (
@@ -273,6 +275,7 @@ export function ReferenceBrowserSearch(props: ReferenceBrowserSearchProps) {
           value={browser().query}
           onChange={(value) => browser().setQuery(value)}
           onSubmit={() => key("Enter")}
+          onEscape={closesLayer() ? () => { key("Escape"); closeLayer?.(); } : undefined}
           onKeyPress={(event) => { if (event.key !== "Enter") key(event.key); }}
           onFocus={() => focused.set(true)}
           onBlur={() => focused.set(false)}

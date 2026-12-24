@@ -5,6 +5,7 @@ import { t } from "../../src/lib/i18n";
 import { newWorkflowFormStates } from "../../src/ui/new-workflow-form.states";
 import reactDark from "../../units/new-workflow-form/react.dark.layout.json";
 import reactLight from "../../units/new-workflow-form/react.light.layout.json";
+import { expectReactTexts } from "../helpers/react-text";
 import { openUnit, pressDisabled, probeCount } from "../helpers/open-unit";
 
 const states = [...newWorkflowFormStates];
@@ -28,8 +29,7 @@ describe("NewWorkflowForm", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("new-workflow-form");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes, [], { fields: states.map(({ id }) => `${id}-task`) });
   });
 
   test("a new workflow asks what it should do and when it runs; an edit asks only what should change", async () => {

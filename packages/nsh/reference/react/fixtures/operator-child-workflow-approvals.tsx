@@ -5,6 +5,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { I18nProvider, useI18nStore } from "@/lib/i18n";
 import { dict } from "@/lib/i18n/messages/uk";
 import { useWorkflowRunsStore } from "@/lib/workflows/store";
+import { buildGlobalSessionStructure } from "@/stores/globalSessionStructure";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useUIStore } from "@/stores/useUIStore";
 
@@ -28,7 +29,7 @@ function tag(root: HTMLElement) {
       const cardId = `${id}-${runId}-card`;
       card?.setAttribute("data-testid", cardId);
       card?.querySelector(":scope > div:first-child > button")?.setAttribute("data-testid", `${cardId}-name`);
-      card?.querySelector(":scope > div:first-child > span:last-child")?.setAttribute("data-testid", `${cardId}-status`);
+      card?.querySelector(":scope > div:first-child > span:last-child")?.setAttribute("data-testid", `${cardId}-state`);
       card?.querySelector(":scope > p")?.setAttribute("data-testid", `${cardId}-description`);
       const actions = card?.querySelectorAll(":scope > div:last-child button");
       actions?.[0]?.setAttribute("data-testid", `${cardId}-approve`);
@@ -54,11 +55,12 @@ export function OperatorChildWorkflowApprovalsFixture() {
   const [ready, setReady] = useState(false);
   const states = operatorChildWorkflowApprovalsStates;
   useLayoutEffect(() => {
-    const { activeSessions } = useGlobalSessionsStore.getState();
+    const { activeSessions, structure } = useGlobalSessionsStore.getState();
     const { bySession, load } = useWorkflowRunsStore.getState();
     const { agentWorkflowFeatureAvailable, agentWorkflowToolEnabled } = useUIStore.getState();
     const { locale, dictionary } = useI18nStore.getState();
-    useGlobalSessionsStore.setState({ activeSessions: states.flatMap((state) => state.sessions) });
+    const sessions = states.flatMap((state) => state.sessions);
+    useGlobalSessionsStore.setState({ activeSessions: sessions, structure: buildGlobalSessionStructure(sessions) });
     useWorkflowRunsStore.setState({
       bySession: Object.fromEntries(states.flatMap((state) =>
         Object.entries(approvalFixtureRuns(state)).map(([id, runs]) => [id, { runs, status: state.status }]),
@@ -69,7 +71,7 @@ export function OperatorChildWorkflowApprovalsFixture() {
     useI18nStore.setState({ locale: approvalFixtureLocale, dictionary: dict });
     setReady(true);
     return () => {
-      useGlobalSessionsStore.setState({ activeSessions });
+      useGlobalSessionsStore.setState({ activeSessions, structure });
       useWorkflowRunsStore.setState({ bySession, load });
       useUIStore.setState({ agentWorkflowFeatureAvailable, agentWorkflowToolEnabled });
       useI18nStore.setState({ locale, dictionary });

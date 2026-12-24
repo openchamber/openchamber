@@ -1,11 +1,12 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
-import { expectReactText } from "../helpers/react-text";
+import { expectReactTexts } from "../helpers/react-text";
 
 import { referenceCommentsSectionStates } from "../../src/ui/reference-comments-section.states";
 import reactDark from "../../units/reference-comments-section/react.dark.layout.json";
 import reactLight from "../../units/reference-comments-section/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactHeightAroundLines } from "../helpers/wrapped-text";
 
 const states = [...referenceCommentsSectionStates];
 const UNIT = "reference-comments-section";
@@ -22,9 +23,9 @@ describe("ReferenceCommentsSection", () => {
         expect({ id, inReact: expected !== undefined }).toEqual({ id, inReact: true });
         if (!expected) continue;
         compared += 1;
-        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
-          id, height: expected.bounds.height, fill: expected.background,
-        });
+        // Only the narrow column wraps a comment's body, 23 a line.
+        expectReactHeightAroundLines(app, react.nodes, id, { lines: id === `${UNIT}-narrow` ? [23] : [] });
+        expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: expected.background });
       }
       expect(compared).toBe(states.length);
     });
@@ -32,8 +33,7 @@ describe("ReferenceCommentsSection", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit(UNIT);
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("each render branch draws its own line", async () => {

@@ -5,6 +5,7 @@ import { operatorChildWorkflowApprovalsStates } from "../../src/ui/operator-chil
 import reactDark from "../../units/operator-child-workflow-approvals/react.dark.layout.json";
 import reactLight from "../../units/operator-child-workflow-approvals/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const base = "operator-child-workflow-approvals-base";
 const nested = "operator-child-workflow-approvals-nested";
@@ -22,8 +23,10 @@ describe("OperatorChildWorkflowApprovals", () => {
       for (const { id, hasColumn, shown } of operatorChildWorkflowApprovalsStates) {
         const column = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         expect(Boolean(column)).toBe(hasColumn);
-        expect(app.count(`id:${id}`)).toBe(Number(hasColumn));
-        const tags = [`${id}-frame`, ...(hasColumn ? [id] : []), ...shown.map((run) => `${id}-${run}-proposer`)];
+        // An empty column has no height, and NSH does not count a view without one.
+        const drawn = (column?.bounds.height ?? 0) > 0;
+        expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: Number(drawn) });
+        const tags = [`${id}-frame`, ...(drawn ? [id] : []), ...shown.map((run) => `${id}-${run}-proposer`)];
         for (const tag of tags) {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === tag);
           if (!expected) throw new Error(`Missing React layout node: ${tag}`);
@@ -38,7 +41,7 @@ describe("OperatorChildWorkflowApprovals", () => {
   test("shows React's texts", async () => {
     const app = await openFixture();
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
     expect(texts).toContain("Запропоновано в Сесія без назви");
     expect(texts).toContain("Огляд змін");
   });

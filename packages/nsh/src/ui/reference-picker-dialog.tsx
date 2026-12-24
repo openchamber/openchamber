@@ -15,8 +15,10 @@ import {
 import type { ReferenceBrowser } from "@/components/references/useReferenceBrowser";
 import type { RepositoryReferenceKind, TrackerItemSummary } from "@/lib/api/types";
 import { unknownProviderDescriptor } from "@/lib/source-control/providers/descriptor";
+import { readSourceControlProvider } from "@/lib/source-control/providers/registry";
 import { unknownTrackerDescriptor } from "@/lib/trackers/descriptor";
 import { trackerPresentation } from "@/lib/trackers/presentation";
+import { readTrackerDescriptor } from "@/lib/trackers/registry";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { t } from "../lib/i18n";
@@ -235,6 +237,8 @@ function ReferencePickerSurface(props: ReferencePickerDialogProps) {
       pullStatus={item?.source === "repository" ? current.pullStatusOf(item.reference, item.directory) : idle}
       trackerDetail={current.trackerDetail}
       repositoryDetail={current.repositoryDetail}
+      sourceControlProvider={readSourceControlProvider}
+      trackerDescriptor={(id) => id === current.tracker ? current.trackerDescriptor : readTrackerDescriptor(id)}
       purpose={props.purpose}
       pinned={!mobile()}
       includeDiff={key !== null && diffIncluded().has(key)}
@@ -317,7 +321,12 @@ function ReferencePickerSurface(props: ReferencePickerDialogProps) {
     </MobileOverlayPanel>
   ) : (
     <Dialog open onOpenChange={props.onOpenChange}>
-      <DialogContent testID={props.testID} class="max-w-6xl gap-0 overflow-hidden p-0" accessibilityLabel={title()} accessibilityDescription={hint()}>
+      <DialogContent
+        testID={props.testID}
+        class={`h-[${Math.min(windowSize().height * 0.9, 928)}px] w-[${Math.min(windowSize().width - 24, 1152)}px] max-w-6xl gap-0 overflow-hidden p-0`}
+        accessibilityLabel={title()}
+        accessibilityDescription={hint()}
+      >
         <View class="shrink-0 gap-3 border-b border-edge px-5 pb-3 pt-4">
           <View class="flex-row flex-wrap items-center gap-3 pe-8">
             <View role="header" class="shrink-0 flex-row items-center gap-2 text-[14px] leading-5 font-semibold">
@@ -329,7 +338,7 @@ function ReferencePickerSurface(props: ReferencePickerDialogProps) {
             {search()}
           </View>
         </View>
-        <View class="min-h-0 flex-1 flex-row" style={{ height: Math.max(0, Math.min(windowSize().height * 0.9, 928) - 100) }}>
+        <View class="min-h-0 flex-1 flex-row">
           <View class="min-h-0 min-w-0 border-e border-edge" style={{ width: "41.6667%" }}>
             <ScrollableOverlay outerClass="min-h-0 flex-1" disableHorizontal>{list()}</ScrollableOverlay>
           </View>

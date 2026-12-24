@@ -1,12 +1,12 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
-import { expectReactText } from "../helpers/react-text";
+import { expectReactTexts } from "../helpers/react-text";
 
 import { memorySectionStates } from "../../src/ui/memory-section.states";
 import reactDark from "../../units/memory-section/react.dark.layout.json";
 import reactLight from "../../units/memory-section/react.light.layout.json";
-import { expectHeightsAndFills } from "../helpers/reference-a";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactHeightAroundLines } from "../helpers/wrapped-text";
 
 const UNIT = "memory-section";
 const states = [...memorySectionStates];
@@ -21,18 +21,22 @@ describe("MemorySection", () => {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
-        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
-          id, height: expected.bounds.height, fill: expected.background,
-        });
       }
-      expectHeightsAndFills(app, react);
+      const height = (id: string, around?: Parameters<typeof expectReactHeightAroundLines>[3]) => expectReactHeightAroundLines(app, react.nodes, id, around);
+      const nodes = react.nodes.flatMap(({ testID, background }) => (testID ? [{ testID, background }] : []));
+      for (const { testID: id, background } of nodes) {
+        expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: background });
+        const cards = nodes.filter(({ testID }) => testID.startsWith(`${id}-card-`));
+        // A card wraps its body (18) and its type with the agent's warning (17), a list its tidy and docs rows (17).
+        if (cards.length > 0) height(id, { lines: [17, 17], inside: cards.map((card) => height(card.testID, { lines: [18, 17] })) });
+        else if (!/-card-[^-]+$/.test(id)) height(id);
+      }
     });
   }
 
   test("shows React's texts", async () => {
     const app = await openUnit(UNIT);
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("lists the project's memories with their badges and counts per scope", async () => {

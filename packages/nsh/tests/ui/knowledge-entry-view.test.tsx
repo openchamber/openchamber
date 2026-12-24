@@ -6,6 +6,7 @@ import { knowledgeEntryViewStates } from "../../src/ui/knowledge-entry-view.stat
 import interactions from "../../units/knowledge-entry-view/interactions.json";
 import reactDark from "../../units/knowledge-entry-view/react.dark.layout.json";
 import reactLight from "../../units/knowledge-entry-view/react.light.layout.json";
+import { expectReactTexts } from "../helpers/react-text";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const unit = "knowledge-entry-view";
@@ -52,8 +53,7 @@ describe("KnowledgeEntryView", () => {
           });
         }
       }
-      const texts = app.texts();
-      for (const node of nodes) if (node.text) expect(texts).toContain(node.text);
+      expectReactTexts(app, nodes);
     });
   }
 

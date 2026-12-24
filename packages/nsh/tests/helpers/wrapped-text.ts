@@ -1,4 +1,4 @@
-import { expect } from "nsh/test";
+import { type App, expect } from "nsh/test";
 
 /**
  * A box's height without its wrapped texts. The test host has no fonts and gives every letter one width, so a long text
@@ -9,4 +9,31 @@ export function heightAroundTexts(height: number | undefined, texts: readonly { 
     expect({ text, lines: text > 0 && Number.isInteger(text / line) }).toEqual({ text, lines: true });
   }
   return texts.reduce((rest, { height: text = 0 }) => rest - text, height ?? Number.NaN);
+}
+
+type Drawn = { testID: string | null; bounds: { height: number } };
+
+/** Whether the difference is whole lines: each line height is one text's, and every text is off the same way. */
+function isWholeLines(difference: number, lines: readonly number[]): boolean {
+  const [line, ...rest] = lines;
+  if (line === undefined) return Math.abs(difference) < 1;
+  return [0, 1, 2, 3].some((count) => isWholeLines(difference - count * line, rest));
+}
+
+/**
+ * How much taller than React's a view is, after checking that only wrapped texts explain it: `lines` has the line
+ * height of each text the view wraps itself, `inside` the differences already checked of the views in it.
+ */
+export function expectReactHeightAroundLines(
+  app: App,
+  nodes: readonly Drawn[],
+  id: string,
+  { lines = [], inside = [] }: { lines?: readonly number[]; inside?: readonly number[] } = {},
+) {
+  const height = app.layout(`id:${id}`)?.height;
+  const react = nodes.find(({ testID }) => testID === id)?.bounds.height;
+  const difference = (height ?? Number.NaN) - (react ?? Number.NaN);
+  const own = Math.abs(difference - inside.reduce((sum, part) => sum + part, 0));
+  expect({ id, height, react, inside, lines, explained: isWholeLines(own, lines) }).toEqual({ id, height, react, inside, lines, explained: true });
+  return difference;
 }

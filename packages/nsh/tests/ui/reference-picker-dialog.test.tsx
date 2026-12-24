@@ -43,6 +43,26 @@ test("Enter chooses only the highlighted item in single-select mode", async () =
   expect(probeCount(app, "confirm:linear:APP-11")).toBe(0);
 });
 
+test("Escape in the search field closes the dialog without confirming", async () => {
+  const app = await openUnit(unit);
+  await app.waitFor(row(unit, 11));
+  await app.keyboard.press("arrowdown");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => probeCount(app, "open:false") === 1);
+  expect(probeCount(app, "confirm:linear:APP-29")).toBe(0);
+});
+
+test("the preview names the tracker and keeps its links at the end of the header", async () => {
+  const app = await openUnit(unit);
+  const link = `id:${unit}-preview-host-link`;
+  await app.waitFor(link);
+  expect(app.accessibility(link)?.name).toBe("Linear");
+  const preview = app.layout(`id:${unit}-preview`);
+  const host = app.layout(link);
+  if (!preview || !host) throw new Error("The preview header is not drawn");
+  expect(host.x).toBeGreaterThan(preview.x + preview.width / 2);
+});
+
 test("Shift+Enter checks references; after partial failure only failed keys are retried", async () => {
   const alias = `${unit}-partial`;
   const app = await openUnit(alias);

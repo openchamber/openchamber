@@ -100,7 +100,7 @@ export function WebhookTriggerLine(props: WebhookTriggerLineProps) {
     return (
       <View testID={props.testID} class={`flex-row min-w-0 items-center gap-1.5 ${MICRO} text-muted-foreground`}>
         <Image src={icons["link"]} accessibilityElementsHidden class="tint-current size-3 shrink-0" />
-        <Text testID={part(props.testID, "text")} class="min-w-0 truncate" tooltip={<TooltipContent>{text}</TooltipContent>}>
+        <Text testID={part(props.testID, "text")} class="min-w-0 shrink truncate" tooltip={<TooltipContent>{text}</TooltipContent>}>
           {text}
         </Text>
         {readOnlyOf(props) ? (
@@ -283,7 +283,7 @@ function DeliveryLog(props: { log: WebhookView["log"]; testID?: string }) {
                   <Text testID={part(id, `entry-${index}-outcome`)} class={cx("shrink-0", tone)}>
                     {label}
                   </Text>
-                  {detail ? <Text class="min-w-0 truncate">{detail}</Text> : null}
+                  {detail ? <Text class="min-w-0 shrink truncate">{detail}</Text> : null}
                 </View>
               );
             })}

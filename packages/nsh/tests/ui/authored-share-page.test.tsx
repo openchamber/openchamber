@@ -5,32 +5,47 @@ import { t } from "../../src/lib/i18n";
 import { authoredSharePageStates, SHARE_SEND_FAILURE } from "../../src/ui/authored-share-page.states";
 import reactDark from "../../units/authored-share-page/react.dark.layout.json";
 import reactLight from "../../units/authored-share-page/react.light.layout.json";
+import { expectReactTexts } from "../helpers/react-text";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactHeightAroundLines } from "../helpers/wrapped-text";
 
 const PARTS = ["title", "text", "form", "reply", "field", "hint", "steps", "send", "send-status", "step-s1", "step-s2", "step-db", "step-s1-detail", "step-s1-add"];
+const LINES: readonly (readonly [RegExp, number])[] = [[/-title$/, 28], [/-hint$/, 20], [/-detail$/, 23], [/-step-[^-]+$/, 24]];
 const ids = authoredSharePageStates.flatMap((state) => [state.id, ...PARTS.map((name) => `${state.id}-${name}`)]);
 
 describe("AuthoredSharePage", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`every page and part is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit("authored-share-page", { colorScheme: scheme });
+      const drawn = (id: string) => react.nodes.some(({ testID }) => testID === id);
+      // Each text wraps at its own line height; a step grows by its title and detail, the steps and the page by what is in them.
+      const height = (id: string): number => {
+        const inside = authoredSharePageStates.some((state) => state.id === id) ? ["title", "hint", "steps"]
+          : id.endsWith("-steps") ? ["s1", "s2", "db"]
+          : /-step-[^-]+$/.test(id) ? ["detail"] : [];
+        const base = id.replace(/-steps$/, "-step");
+        const line = LINES.find(([name]) => name.test(id))?.[1];
+        return expectReactHeightAroundLines(app, react.nodes, id, {
+          lines: line ? [line] : [],
+          inside: inside.map((part) => `${base}-${part}`).filter(drawn).map(height),
+        });
+      };
       for (const id of ids) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
-        if (!expected) {
+        // React keeps an empty status line of no width; there is nothing to see, and NSH draws no box for it.
+        if (!expected || expected.bounds.width === 0) {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
-        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
-          id, height: expected.bounds.height, fill: expected.background,
-        });
+        height(id);
+        expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: expected.background });
       }
     });
   }
 
   test("shows React's texts", async () => {
     const app = await openUnit("authored-share-page");
-    const texts = app.texts().join("\n");
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("an empty reply cannot be sent; a reply is sent once with itself as the summary", async () => {
