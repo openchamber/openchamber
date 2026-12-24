@@ -44,7 +44,7 @@ export function DesktopMachineConnectionDialog(props: DesktopMachineConnectionDi
         if (!open && !props.importing) props.onClose();
       }}
     >
-      <DialogContent testID={props.testID} class="sm:max-w-lg" accessibilityDescription={t("settings.machines.description")}>
+      <DialogContent testID={props.testID} class="sm:max-w-lg" accessibilityDescription={t("settings.machines.description")} closeOnEscape={!props.importing} closeOnBackdropPress={!props.importing}>
         <DialogHeader>
           <DialogTitle>{t("settings.machines.add.title")}</DialogTitle>
         </DialogHeader>
@@ -53,7 +53,7 @@ export function DesktopMachineConnectionDialog(props: DesktopMachineConnectionDi
             testID={part("methods")}
             value={shown()}
             accessibilityLabel={t("settings.machines.add.method")}
-            options={methods.map((value) => ({ value, label: methodLabel(value), disabled: props.importing || props.saving }))}
+            options={methods.map((value) => ({ value, label: methodLabel(value), disabled: props.importing || props.saving, testID: part(`methods-${value}`) }))}
             onChange={(value: DesktopConnectionMethod) => {
               if (props.method !== value) props.onSelect(value);
             }}
