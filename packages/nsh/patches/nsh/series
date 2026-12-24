@@ -121,3 +121,4 @@ theme-font-lists.patch
 web-input-undo-steps.patch
 web-first-look-without-transition.patch
 web-measure-keeps-text-node.patch
+text-view-table-lines.patch

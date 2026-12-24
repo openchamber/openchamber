@@ -162,6 +162,7 @@ fn chat_parts((prose_size, prose_line): (f32, f32), code_size: f32, phone: bool,
     let heading = ink("foreground");
     let bold = ink("markdown-bold");
     let border = token("border");
+    let (table_frame, table_line) = (move || border().opacity(0.8), move || border().opacity(0.6));
     let code_bg = token("surface-elevated");
     let inline = token("markdown-inline-code");
     let chip = token("markdown-inline-code-chip");
@@ -211,13 +212,13 @@ fn chat_parts((prose_size, prose_line): (f32, f32), code_size: f32, phone: bool,
         .part(TextViewPart::Blockquote, move |s| s.text_color(quote).border_color(quote_border).ps(px(12.8)))
         // The grid clips its header row and cells to its 8 pt corners, as
         // React's table frame does (`overflow: hidden` on a rounded box).
-        .part(TextViewPart::TableGrid, move |s| s.rounded(px(8.0)).overflow_hidden().border_color(border).bg(code_bg))
+        .part(TextViewPart::TableGrid, move |s| s.rounded(px(8.0)).overflow_hidden().border_color(table_frame).bg(code_bg))
         .part(TextViewPart::TableHead, |s| s.bg(|| AdaptiveColor::TRANSPARENT))
         .part(TextViewPart::TableHeaderCell, move |s| {
             s.text_size(px(14.0)).line_height(px(23.0)).font_weight(FontWeight::SEMIBOLD).text_color(heading).px(px(16.0)).py(px(10.0))
         })
         .part(TextViewPart::TableCell, move |s| {
-            s.text_size(px(14.0)).line_height(px(23.0)).text_color(cell).border_color(border).px(px(16.0)).py(px(10.0))
+            s.text_size(px(14.0)).line_height(px(23.0)).text_color(cell).border_color(table_line).px(px(16.0)).py(px(10.0))
         });
     if !reasoning {
         return parts;
@@ -440,6 +441,7 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
         .table_word_floor(true)
         .unbroken_code(32u32)
         .defer_table_actions_while_streaming(true)
+        .render_table_expand(|expanded: &bool| table_expand(*expanded))
         .render_table_actions(move |table: &MarkdownTable| {
             table_actions(
                 table.clone(),
@@ -540,11 +542,12 @@ fn inline_code_texts(inlines: &[Inline], out: &mut Vec<String>) {
     }
 }
 
-/// Remix's `file-copy`, `download` and `check`, as the React chat's table
+/// Remix's `file-copy`, `download`, `check` and `expand-horizontal`, as the React chat's table
 /// toolbar draws them.
 const FILE_COPY: &str = r#"<path d="M6.9998 6V3C6.9998 2.44772 7.44752 2 7.9998 2H19.9998C20.5521 2 20.9998 2.44772 20.9998 3V17C20.9998 17.5523 20.5521 18 19.9998 18H16.9998V20.9991C16.9998 21.5519 16.5499 22 15.993 22H4.00666C3.45059 22 3 21.5554 3 20.9991L3.0026 7.00087C3.0027 6.44811 3.45264 6 4.00942 6H6.9998ZM5.00242 8L5.00019 20H14.9998V8H5.00242ZM8.9998 6H16.9998V16H18.9998V4H8.9998V6Z" fill="currentColor"/>"#;
 const DOWNLOAD: &str = r#"<path d="M3 19H21V21H3V19ZM13 13.1716L19.0711 7.1005L20.4853 8.51472L12 17L3.51472 8.51472L4.92893 7.1005L11 13.1716V2H13V13.1716Z" fill="currentColor"/>"#;
 const CHECK: &str = r#"<path d="M9.9997 15.1709L19.1921 5.97852L20.6063 7.39273L9.9997 17.9993L3.63574 11.6354L5.04996 10.2212L9.9997 15.1709Z" fill="currentColor"/>"#;
+const EXPAND: &str = r#"<path d="M0.5 12L5.44975 7.05029L6.86396 8.46451L4.32843 11H10V13H4.32843L6.86148 15.5331L5.44727 16.9473L0.5 12ZM14 13H19.6708L17.1358 15.535L18.55 16.9493L23.5 11.9996L18.5503 7.0498L17.136 8.46402L19.6721 11H14V13Z" fill="currentColor"/>"#;
 
 /// The popup and item classes of the app's dropdown menus
 /// (`src/ui/dropdown-menu`), opened below the trigger and lined up with its
@@ -552,7 +555,7 @@ const CHECK: &str = r#"<path d="M9.9997 15.1709L19.1921 5.97852L20.6063 7.39273L
 const MENU_POPUP_CLASS: &str = "min-w-[8rem] rounded-xl p-1 bg-dropdown-popup-bg text-surface-elevated-foreground antialiased backdrop-blur-[22px] dark:backdrop-blur-[26px] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.7),0_0_0_0.5px_rgba(0,0,0,0.14),0_1px_2px_-0.5px_rgba(0,0,0,0.08),0_4px_10px_-2px_rgba(0,0,0,0.11),0_14px_28px_-6px_rgba(0,0,0,0.12)] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04),inset_0_0_0_0.5px_rgba(255,255,255,0.08),0_0_0_0.5px_rgba(0,0,0,0.55),0_8px_16px_0_rgba(0,0,0,0.25),0_4px_8px_0_rgba(0,0,0,0.25)] transition duration-[251ms] ease-[cubic-bezier(0.26,0.2,0.13,1)] motion-reduce:transition-opacity origin-top-right rtl:origin-top-left";
 const MENU_POPUP_STARTING_CLASS: &str = "opacity-0 scale-95";
 const MENU_POPUP_ENDING_CLASS: &str = "opacity-0 scale-95 duration-[110ms] ease-in";
-const MENU_ITEM_CLASS: &str = "group relative flex-row gap-2 rounded-[9px] text-[13.5px] leading-[20px] hover:bg-interactive-hover focus:bg-interactive-hover items-center px-2 py-1 disabled:bg-transparent disabled:opacity-50";
+const MENU_ITEM_CLASS: &str = "group relative flex-row gap-2 rounded-[9px] text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] hover:bg-interactive-hover focus-visible:bg-interactive-hover items-center px-2 py-1 disabled:bg-transparent disabled:opacity-50";
 
 /// How long the copy button shows its check, as the React table's
 /// `useMarkdownCopyFeedback`.
@@ -640,9 +643,25 @@ fn table_actions(table: MarkdownTable, wrap: impl Fn() -> bool + Copy + 'static,
         .child(download)
 }
 
+/// What the engine's button that expands a table shows: the wrap button's
+/// look, pressed while the table is `expanded`.
+fn table_expand(expanded: bool) -> AnyElement {
+    let selection = token("interactive-selection");
+    table_button_face(
+        move || if expanded { selection() } else { AdaptiveColor::TRANSPARENT },
+        move || if expanded { selection() } else { token("interactive-hover")() },
+    )
+    .child(table_icon(EXPAND, token(if expanded { "interactive-selection-foreground" } else { "foreground" })))
+    .into_element()
+}
+
 /// A ghost xs button of the React chat (26 by 24, a 5 pt radius) on `bg`,
 /// `hover` under the pointer.
 fn table_button(bg: impl Fn() -> AdaptiveColor + Copy + 'static, hover: impl Fn() -> AdaptiveColor + Copy + 'static) -> View {
+    table_button_face(bg, hover).role(AccessibilityRole::Button)
+}
+
+fn table_button_face(bg: impl Fn() -> AdaptiveColor + Copy + 'static, hover: impl Fn() -> AdaptiveColor + Copy + 'static) -> View {
     view()
         .flex_none()
         .w(px(26.0))
@@ -652,7 +671,6 @@ fn table_button(bg: impl Fn() -> AdaptiveColor + Copy + 'static, hover: impl Fn(
         .justify_center()
         .bg(bg)
         .hover(move |s| s.bg(hover))
-        .role(AccessibilityRole::Button)
 }
 
 /// A 14 pt icon of the app's set in `color`: `paths` on a 24 unit grid.

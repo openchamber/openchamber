@@ -1,0 +1,189 @@
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -191,6 +191,10 @@
+     pub code_block_actions: Prop<Vec<TextViewCodeAction>>,
+     /// Content of the app's above each table (a copy or export button).
+     pub render_table_actions: Prop<Option<Renderer<Table>>>,
++    /// What the button that expands a table shows, given whether the table
++    /// is expanded now. It fills the button, so its size, background and
++    /// hover are the app's; without it the button shows an arrow.
++    pub render_table_expand: Prop<Option<Renderer<bool>>>,
+     /// Keep tables on the incremental rendering path while streaming by
+     /// showing the app's table actions only once the document settles.
+     #[prop(default)]
+@@ -1059,6 +1063,7 @@
+     render_code_block_action: Option<Renderer<TextViewCodeAction>>,
+     code_block_actions: Vec<TextViewCodeAction>,
+     render_table_actions: Option<Renderer<Table>>,
++    render_table_expand: Option<Renderer<bool>>,
+     render_math: Option<Renderer<TextViewMath>>,
+     render_image: Option<Renderer<InContext<Image, TextViewImageContext>>>,
+     plugins: Rc<MarkdownPlugins>,
+@@ -1150,6 +1155,7 @@
+             } else {
+                 props.render_table_actions.get()
+             },
++            render_table_expand: props.render_table_expand.get(),
+             render_math: props.render_math.get(),
+             render_image: props.render_image.get(),
+             plugins,
+@@ -2834,7 +2840,7 @@
+                 let mut name = String::new();
+                 super::document::inline_text(content, &mut name);
+                 let content = self.grid_content(content, &format!("{key}.{r}.{c}"), end, align(c));
+-                self.grid_cell(r, line, c, span)
++                self.grid_cell(r, line, c, span, columns)
+                     .label(name)
+                     .child(content)
+                     .into_element()
+@@ -2898,7 +2904,7 @@
+                     let cx = cx.clone();
+                     let text_key = format!("{key}.{r}.{c}");
+                     let alignment = align.get(c).copied().unwrap_or_default();
+-                    let cell = cx.grid_cell(r, line, c, 1);
++                    let cell = cx.grid_cell(r, line, c, 1, columns);
+                     cells.push(
+                         cell.child(dynamic(move || {
+                             item.with(|record| {
+@@ -2980,7 +2986,7 @@
+         }
+     }
+ 
+-    fn grid_cell(&self, r: usize, line: i16, c: usize, span: usize) -> View {
++    fn grid_cell(&self, r: usize, line: i16, c: usize, span: usize, columns: usize) -> View {
+         let head = r == 0;
+         let cell_parts: &[Part] = if head {
+             &[Part::TableCell, Part::TableHeaderCell]
+@@ -2988,8 +2994,9 @@
+             &[Part::TableCell]
+         };
+         // On the cell, so its classes can set another weight. Each
+-        // cell draws its right and bottom lines, the grid the top
+-        // and left ones: no line is drawn twice.
++        // cell draws the line above it and the one after it, the grid
++        // the frame around them all: no line is drawn twice, and the
++        // frame can have another color.
+         let cell = view()
+             .flex_col()
+             .justify_center()
+@@ -2999,8 +3006,8 @@
+             .col_end(i16::try_from(c + 1 + span).unwrap_or(i16::MAX))
+             .py(px(8.0))
+             .px(px(12.0))
+-            .border_r_1()
+-            .border_b_1()
++            .when(line > 1, |v| v.border_t_1())
++            .when(c + span < columns, |v| v.border_e(px(1.0)))
+             .border_color(move || theme().border)
+             // A table's cells are a table's to assistive technologies too:
+             // a header row's are column headers.
+@@ -3029,8 +3036,7 @@
+             .grid_template_columns(tracks)
+             .w_full()
+             .min_w(minimum)
+-            .border_t_1()
+-            .border_l_1()
++            .border_1()
+             .border_color(move || theme().border)
+             .when(fit, |v| v.__table_fit(self.table_cell_wrap, self.streaming))
+             .when(fit && !self.streaming, |v| v.whitespace_normal())
+@@ -3077,11 +3083,13 @@
+             let expand_label = self.table_expand_label.clone();
+             let fit_label = self.table_fit_label.clone();
+             let scope = self.scope;
++            let render_expand = self.render_table_expand.clone();
+             let toggle = dynamic(move || can_expand.get().then(|| {
+                 let expand_label = expand_label.clone();
+                 let fit_label = fit_label.clone();
+                 let key = key.clone();
+-                view()
++                let drawn = render_expand.clone().map(|r| (r, format!("table-expand:{key}")));
++                let button = view()
+                     .role(AccessibilityRole::Button)
+                     .label(move || if shown.get() { fit_label.get() } else { expand_label.get() })
+                     .accessibility_state(move || AccessibilityState {
+@@ -3090,16 +3098,21 @@
+                     })
+                     .on_press(move || {
+                         scope.emit(TextViewEvent::TableExpansionChange(key.clone(), !shown.get()));
+-                    })
+-                    .w(px(24.0))
+-                    .h(px(24.0))
+-                    .items_center()
+-                    .justify_center()
+-                    .rounded(px(5.0))
+-                    .hover(|s| s.bg(theme().foreground.opacity(0.08)))
+-                    .child(text("↔").text_size(px(16.0)).text_color(move || theme().foreground))
++                    });
++                match drawn {
++                    Some((r, name)) => button.child(dynamic(move || r.render(name.clone(), shown.get()))),
++                    None => button
++                        .w(px(24.0))
++                        .h(px(24.0))
++                        .items_center()
++                        .justify_center()
++                        .rounded(px(5.0))
++                        .hover(|s| s.bg(theme().foreground.opacity(0.08)))
++                        .child(text("↔").text_size(px(16.0)).text_color(move || theme().foreground)),
++                }
+             }));
+-            Some(view().w_full().flex_row().items_center().justify_end().gap(px(4.0))
++            // At the top: the app's actions can hold the space below them.
++            Some(view().w_full().flex_row().items_start().justify_end().gap(px(4.0))
+                 .child(toggle)
+                 .child(actions.map(|actions| actions.w(Length::Auto)))
+                 .on_layout(move |bounds: &Bounds<Points>| measured.set(bounds.size.width.0)))
+diff --git a/crates/nsh-base/src/text_view/parts.rs b/crates/nsh-base/src/text_view/parts.rs
+--- a/crates/nsh-base/src/text_view/parts.rs
++++ b/crates/nsh-base/src/text_view/parts.rs
+@@ -202,7 +202,7 @@
+     /// columns cannot shrink further.
+     table_scroll => TableScroll,
+     /// The grid of a table's cells, in its scroll view. It draws the
+-    /// table's top and left lines, each cell its right and bottom ones.
++    /// frame around them, each cell the lines between it and its neighbors.
+     table_grid => TableGrid,
+     /// The header row of a table, after `tableRow`.
+     table_head => TableHead,
+diff --git a/crates/nsh-core/src/core/layout_tree.rs b/crates/nsh-core/src/core/layout_tree.rs
+--- a/crates/nsh-core/src/core/layout_tree.rs
++++ b/crates/nsh-core/src/core/layout_tree.rs
+@@ -1762,6 +1762,7 @@
+         let mut headings = vec![0.0_f32; count];
+         let mut heading_max = vec![0.0_f32; count];
+         let mut has_body = false;
++        let mut rule = 0.0_f32;
+         let cells: Vec<_> = self.child_ids(node).collect();
+         for cell in cells {
+             let style = &self.node(cell).style;
+@@ -1778,6 +1779,7 @@
+             let col = start - 1;
+             let border = style.border.resolve_or_zero(None, |_, _| 0.0);
+             let edge = border.horizontal_axis_sum();
++            rule = rule.max(edge);
+             let max = self
+                 .compute_child_layout(cell, intrinsic(AvailableSpace::MaxContent), None)
+                 .size
+@@ -1785,7 +1787,10 @@
+             // Body widths come from a collapsed-border table. The first
+             // and last column each contribute half a shared internal rule.
+             let inset = edge * ((start == 1) as u8 + (start == count) as u8) as f32 * 0.5;
+-            let body_width = max - inset;
++            // A last cell without an end rule leaves the frame's to the
++            // grid, and still has its half of the rule before it.
++            let half = if count > 1 && start == count && edge == 0.0 { rule * 0.5 } else { 0.0 };
++            let body_width = max - inset + half;
+             if row == 1 {
+                 heading_max[col] = body_width;
+                 if matches!(fit, TableFit::Settled { .. }) {
+@@ -1848,7 +1853,8 @@
+             }
+         };
+         let border = original.border.resolve_or_zero(room, |_, _| 0.0);
+-        // The last column draws the frame's end rule. The grid is as wide as
++        // A grid that does not draw the frame's end rule leaves it to its
++        // last column. The grid is as wide as
+         // the frame its columns leave room for, so a second pass at the
+         // grid's own width fits the same columns and keeps their lines.
+         if let Some(last) = widths.last_mut() {
