@@ -80,7 +80,11 @@ operation contracts belong to the runtime APIs and source-control modules.
 - An unreadable repository shows Git's diagnostic and retry. Initialization is
   unavailable because failure to read a repository does not establish its
   absence. Home and disk roots also exclude initialization because a repository
-  there would cover every file.
+  there would cover every file. A readable nested repository the user picked
+  shows its own content even when the project root is unreadable, as a worktree
+  inside a bare clone does. An automatic selection keeps the root's diagnostic.
+  `repositoriesKnown` is true for such a pick once discovery has answered:
+  surfaces wait for it to open a file, and an unreadable root never answers.
 - Once a repository becomes readable again, recovery re-reads its binding so a
   `safe.directory` refusal cannot leave a stale blocker behind.
 - Failed durable-operation reads and writes retain the blocker. An immediate

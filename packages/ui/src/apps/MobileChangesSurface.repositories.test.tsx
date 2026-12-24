@@ -511,6 +511,32 @@ test('a link to a file opens it from the repository that holds it, whichever rep
   expect(readsOfTheFile(beforeTheWebLink).every((read) => read === '/web src/index.ts')).toBe(true);
 }, 120_000);
 
+test('a link to a file opens it from the picked repository under a root Git cannot read', async () => {
+  const root = '/phone-unreadable-root';
+  const web = `${root}/web`;
+  const webStatus = status('main', [changed('src/index.ts')]);
+  const unreadable = { error: 'no working tree', code: 'GIT_REPOSITORY_UNREADABLE' };
+  const view = await mountChanges({
+    root, nested: [web], statuses: [[root, status('main')], [web, webStatus]],
+    routes: ({ url, directory, body }) => {
+      if (url.pathname === '/api/git/status' && directory === root) return Response.json(unreadable, { status: 500 });
+      if (url.pathname !== '/api/git/status/batch') return undefined;
+      const lines = [body].flatMap((request) => ('directories' in request && Array.isArray(request.directories) ? request.directories : []))
+        .map((entry) => `${JSON.stringify(entry === web ? { directory: entry, isGitRepository: true, status: webStatus } : { directory: entry, ...unreadable })}\n`);
+      return new Response(lines.join(''), { headers: { 'content-type': 'application/x-ndjson' } });
+    },
+  });
+  await view.until(() => view.container.textContent?.includes('no working tree') === true);
+  const { useGitStore } = await import('@/stores/useGitStore');
+  await act(async () => useGitStore.getState().selectNestedRepo(root, web));
+  await view.until(() => view.buttonIn(web, STAGE) !== undefined || Boolean(view.button(STAGE)));
+
+  await view.openLink('web/src/index.ts');
+  await view.until(() => view.fileReads.includes('/web src/index.ts'));
+  expect(view.fileReads.every((read) => read === '/web src/index.ts')).toBe(true);
+  expect(view.container.querySelector('h2')?.parentElement?.textContent).toBe('index.tsweb/src');
+}, 120_000);
+
 test('a folder whose repositories are never picked automatically lists them and shows nothing bound to the folder until one is active', async () => {
   const root = '/phone-none-active';
   const [one, two] = [`${root}/.one/a`, `${root}/.two/b`];

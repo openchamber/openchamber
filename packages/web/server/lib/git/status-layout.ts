@@ -61,3 +61,17 @@ export const readPorcelainStatus = async (git: SimpleGit, args: string[] = []) =
   const conflicted = files.filter((file) => CONFLICT_CODES.has(file.index + file.working_dir)).map((file) => file.path);
   return { current, tracking, ahead: count(/ahead (\d+)/), behind: count(/behind (\d+)/), files, conflicted };
 };
+
+export class NoWorkTreeError extends Error {
+  readonly code = 'GIT_REPOSITORY_UNREADABLE';
+
+  constructor() {
+    super('This folder is a bare repository or a .git folder, so it has no working tree and no changes to show. Open one of its worktrees, or the folder that contains the repository.');
+  }
+}
+
+export const rejectNoWorkTree = async (runGit: (args: string[]) => Promise<GitCommandResult>, error: Error): Promise<never> => {
+  const probe = await runGit(['rev-parse', '--is-inside-work-tree']);
+  if (probe.success && probe.stdout.trim() === 'false') throw new NoWorkTreeError();
+  throw error;
+};
