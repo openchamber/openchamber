@@ -22,7 +22,7 @@
     "@opencode/server": "2.6.7",
     "@opencode/util": "2.6.7",
     "effect": "4.1.0",
-    "electron": "45.7.0",
+    "electron": "45.8.1",
     "electron-builder": "26.8.1",
     "node-abi": "4.43.0"
   },
