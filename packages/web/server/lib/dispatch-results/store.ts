@@ -38,8 +38,8 @@ interface Change {
 
 type SentMessage = Pick<DispatchEntry, 'sessionId' | 'parentSessionId' | 'remoteOwner' | 'dispatchedAt' | 'asked'>;
 
-const samePair = (left: SentMessage, right: SentMessage) =>
-  left.sessionId === right.sessionId && left.parentSessionId === right.parentSessionId && left.remoteOwner?.hub === right.remoteOwner?.hub;
+const samePair = (left: DispatchEntry, right: SentMessage) =>
+  !left.lastMessage && left.sessionId === right.sessionId && left.parentSessionId === right.parentSessionId && left.remoteOwner?.hub === right.remoteOwner?.hub;
 
 export function createDispatchResultStore({ filePath, entries, readFile, version, maxEntries, readRunning, busyHere }: StoreOptions) {
   const saved = new Map<string, DispatchEntry>();
@@ -140,11 +140,12 @@ export function createDispatchResultStore({ filePath, entries, readFile, version
   };
 
   const register = async (entry: DispatchEntry) => {
-    const foldsHere = Array.from(entries.values()).some((candidate) => candidate.follow && samePair(candidate, entry));
+    const takesPrompt = (candidate: DispatchEntry) => candidate.follow && samePair(candidate, entry);
+    const foldsHere = Array.from(entries.values()).some(takesPrompt);
     const readBefore = !foldsHere && entries.size >= maxEntries ? await readCanYield() : undefined;
     const registered = await enqueue(async () => {
       const claim = (canYield: CanYield | null | undefined) => update((latest, next) => {
-        const follower = Array.from(latest.values()).find((candidate) => candidate.follow && samePair(candidate, entry));
+        const follower = Array.from(latest.values()).find(takesPrompt);
         if (follower) {
           if (entries.has(follower.id)) return { follower, freed: [] };
           const asked = { ...follower, awaitingTurn: true as const };

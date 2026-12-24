@@ -326,11 +326,26 @@ message, each with its own body, so a failed turn still says it failed, and the 
 idle record it covers (`targetIdleId`); a retry after a crash resends exactly
 those turns under that id, so OpenCode's idempotent 200 acknowledges them, and newer
 turns follow under a new id in the same tick. An idle record whose records since the previous idle record hold a `compaction` and no `assistant`, `user` or `synthetic` record, whatever its outcome, is OpenCode compacting the idle session, not a turn of the child: it is not delivered, gets no status check-in and is no turn after the cursor. A compaction that also started a reply or took in input is a turn as any other, so a failed or stopped turn that took in input is still reported. An idle record with no older idle record in view is never treated as compaction-only. When the page of 50 ends before it shows what its oldest idle record ended, and an entry's cursor is not on that page, one older page is read and joined to it, so neither the compaction nor an answer behind it is misread; a failed read of that page retries the tick. Workflow steps and auto-review do the same with their own baseline (`withOlderRecords`). A compaction-only idle record stands for the newest idle record before it that is a turn (`realIdleId` in `turns.ts`): a report's `afterIdleId`, the newest idle record and a saved cursor are resolved that way where they are compared (the raw cursor still bounds history and retries), since the report tool records the compaction's id when a compaction came just before its turn. `readDispatchOutcome` looks past such records too, down to the caller's baseline, so a compaction neither uses up a one-answer entry nor ends a workflow or auto-review step, and an answer it followed is still found. When the link goes (the user
-took the session over) or the session is archived, the follower is dropped
-without sending what came after. An archived session starts no turn, so its
-`session.archived` event ticks it at once, and its entry leaves the file
-without waiting for a restart. A parent that answers 404 drops it too; a
-deleted session still reports that it stopped. A session record that does
+took the session over), the follower is dropped without sending what came
+after. An idle session sends no further status event, so its `session.archived`
+event ticks it at once. An archived session can still run again: after OpenCode
+alone restarts, OpenChamber posts its continuation into an interrupted session
+although it is archived. A turn that still runs, or ended and was not sent, reaches
+the parent in full once it ends, with the kept answers. The follower posts
+nothing into the session, though OpenChamber's restart recovery can. A `done`,
+`needs-decision` or `failed` status goes with them only when every unsent turn
+succeeded and the last one was reported; it carries `wakesLead` when one of
+those turns, or a kept one, answers the parent's own message. That message, or one of its own for an
+open wait, ends with `ARCHIVED_NOTICE`. A last turn with no idle record is waited
+for five minutes, since OpenChamber resumes an interrupted turn a minute after it
+restarts OpenCode; then it is reported as stopped (`cancelled`, with its last
+reply). That is what was observed, not proof that it cannot come back. An earlier
+unsent turn that failed keeps the message at `error`. `lastMessage` drops the
+entry, which would otherwise wait and send it again; a prompt sent before then
+gets its own entry. With nothing left to send the entry
+leaves the file. A one-answer entry is not made a follower there: its turn may
+not have started. A parent that answers 404 drops it too; a deleted session
+still reports that it stopped. A session record that does
 not parse is a failed read and retries, never a lost link. A hand-over
 registers the session whether or not it is running, without a baseline when
 the last idle record could not be read (then the time taken before the hand-over
@@ -343,7 +358,7 @@ the user talks to, keeps the one-answer entry.
 
 ## Children a hub on another machine owns
 
-A session a hub started here (`metadata.openchamber = { kind: 'operator-child', remoteOwner: { hub, hubLabel, sessionId } }`, no `parentID`) is followed the same way; its entry carries `remoteOwner: { hub, hubLabel }` and `parentSessionId` is the hub's session id. Its owner is compared by key (`remote:<hub>:<session>`), never as a local session id, so a local session with the same id deleted here drops nothing and a local delivery never reaches it. Only delivery differs: the minted message goes to the outbox (`../node-self/outbox.ts`) under the entry's `messageId`, with `recipient: { kind: 'session', sessionId }`, `wake` (not for a silent entry) and the hub's server id. The crash order is the local one: the follower persists the minted id and the exact outgoing message, then writes the outbox entry (a repeated id changes nothing), and only then advances its cursor and clears `outgoing`, so a server stopped before or after the outbox write sends the result once. A metadata change that removes the owner schedules reconciliation even when the session is idle. Take over writes one last `cancelled` entry marked `final`, then stops; archiving drops the follower without that notice. Registration happens before prompt admission, and a failed admission unregisters the follower. Known residual: when the user takes the child over and starts a turn at once, the busy turn postpones the takeover notice until that turn ends.
+A session a hub started here (`metadata.openchamber = { kind: 'operator-child', remoteOwner: { hub, hubLabel, sessionId } }`, no `parentID`) is followed the same way; its entry carries `remoteOwner: { hub, hubLabel }` and `parentSessionId` is the hub's session id. Its owner is compared by key (`remote:<hub>:<session>`), never as a local session id, so a local session with the same id deleted here drops nothing and a local delivery never reaches it. Only delivery differs: the minted message goes to the outbox (`../node-self/outbox.ts`) under the entry's `messageId`, with `recipient: { kind: 'session', sessionId }`, `wake` (not for a silent entry) and the hub's server id. The crash order is the local one: the follower persists the minted id and the exact outgoing message, then writes the outbox entry (a repeated id changes nothing), and only then advances its cursor and clears `outgoing`, so a server stopped before or after the outbox write sends the result once. A metadata change that removes the owner schedules reconciliation even when the session is idle. Take over writes one last `cancelled` entry marked `final`, also for an archived child still followed, then stops. Archiving sends no such notice: the follower delivers what is owed, as for a local child, in an entry that is not `final`, and is then dropped. Registration happens before prompt admission, and a failed admission unregisters the follower. Known residual: when the user takes the child over and starts a turn at once, the busy turn postpones the takeover notice until that turn ends.
 
 ### Why writers merge entry changes under a lock
 
@@ -793,6 +808,12 @@ reviews", goes idle, and gives its real answer in a later turn their reports
 start. With one entry per prompt that answer reached nobody. OpenCode 2.3
 reports every turn of its own `parentID` children to the parent for the same
 reason.
+
+### Why an archived session's answer is sent and not only a closing note
+
+The answer exists, and a one-answer entry already delivers it after archiving. A
+note alone would leave the parent to fetch it; the note ends the answer instead,
+so the parent does not wait for more.
 
 ## One result per run and parent
 
