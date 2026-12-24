@@ -155,7 +155,30 @@ function BoundFilesView(props: FilesViewProps & { bindings: FilesViewBindings })
     return <FileTablePreview args={tableArgs} />;
   });
   const artifacts = computed(() => useArtifactPreview({ ...tableArgs(), tableContent }));
-  const toolbar = computed(() => useFileToolbar({ ...b().toolbar, fileAssets: assets(), fileComments: comments, canvasState, isMobile: mobile(), t, testID: id("toolbar") }));
+  const toolbar = useFileToolbar({
+    get draft() { return b().toolbar.draft; },
+    get fileKinds() { return b().toolbar.fileKinds; },
+    get viewModes() { return b().toolbar.viewModes; },
+    get diagram() { return b().toolbar.diagram; },
+    get editor() { return b().toolbar.editor; },
+    get filePreviewModes() { return b().toolbar.filePreviewModes; },
+    get externalActions() { return b().toolbar.externalActions; },
+    get fileSaving() { return b().toolbar.fileSaving; },
+    get tabs() { return b().toolbar.tabs; },
+    get runtime() { return b().toolbar.runtime; },
+    get modeActions() { return b().toolbar.modeActions; },
+    get sourceActions() { return b().toolbar.sourceActions; },
+    get fileActions() { return b().toolbar.fileActions; },
+    get clipboard() { return b().toolbar.clipboard; },
+    get saveButtons() { return b().toolbar.saveButtons; },
+    get saveShortcut() { return b().toolbar.saveShortcut; },
+    get fileAssets() { return assets(); },
+    get isMobile() { return mobile(); },
+    fileComments: comments,
+    canvasState,
+    t,
+    testID: id("toolbar"),
+  });
   const sourceArgs = () => ({ ...b().source(comments, preview), filePreviewRendering: { blockWidgets: preview.blockWidgets() }, isMobile: mobile(), visible: visible(), t, testID: id("source") });
   const sourceEditor = computed(() => {
     void sourceKey();
@@ -204,7 +227,7 @@ function BoundFilesView(props: FilesViewProps & { bindings: FilesViewBindings })
       discardDialog={() => discardDialog}
       extensionNotice={() => renderFileExtensionNotice({ ...b().extension(canvas), t })}
       hasFile={hasFile}
-      toolbar={() => toolbar().renderFileToolbar()}
+      toolbar={() => toolbar.renderFileToolbar()}
       testID={id("viewer")}
     />
   );

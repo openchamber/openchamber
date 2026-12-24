@@ -87,16 +87,20 @@ export function ActionToolbar(props: {
   const width = signal(Infinity);
   const statusWidth = signal(0);
   const inlineWidth = signal(0);
+  const start = computed(() => props.start);
+  const status = computed(() => props.status);
+  const inline = computed(() => props.inline);
   const groups = computed(() => props.groups.map(actions).filter(group => group.length));
   const trailing = computed(() => actions(props.trailing ?? []));
   const only = computed(() => actions(props.menuOnly ?? []));
   const folded = computed(() => props.fold ? fitGroups(groups(), width(), [
-    ...(props.start !== undefined ? [0] : []),
-    ...(props.status ? [statusWidth()] : []),
-    ...(props.inline && inlineWidth() > 0 ? [inlineWidth()] : []),
+    ...(start() !== undefined ? [0] : []),
+    ...(status() ? [statusWidth()] : []),
+    ...(inline() && inlineWidth() > 0 ? [inlineWidth()] : []),
   ], trailing().length, only().length > 0) : new Set<string>());
   const compact = computed(() => groups().flat().filter(a => folded().has(a.id)));
-  const more = () => compact().length > 0 || only().length > 0;
+  const more = computed(() => compact().length > 0 || only().length > 0);
+  const hasEnd = computed(() => more() || trailing().length > 0);
   const button = (a: ToolbarAction) => a.menu ? <Tooltip side="bottom" sideOffset={6} content={<TooltipLabelWithShortcut label={a.label} shortcut={a.shortcut} />}>
     <DropdownMenu align="end" contentClass="w-56"
       onOpenChange={props.onMenuOpenChange} trigger={<ToolbarButton {...a} onSelect={undefined} />}>{a.menu()}</DropdownMenu>
@@ -104,13 +108,13 @@ export function ActionToolbar(props: {
     : <ToolbarTooltipButton {...a} />;
   return <View class={`min-w-0 flex-row items-center gap-2.5 ${props.class ?? ""}`}
     onLayout={e => width.set(e.bounds.size.width)}>
-    {props.start !== undefined ? <View class="min-w-0 flex-1 flex-row items-center">{props.start}</View> : null}
-    {props.status ? <View onLayout={e => statusWidth.set(e.bounds.size.width)}>{props.status}</View> : null}
-    {props.inline ? <View onLayout={e => inlineWidth.set(e.bounds.size.width)}>{props.inline}</View> : null}
+    {start() !== undefined ? <View class="min-w-0 flex-1 flex-row items-center">{start()}</View> : null}
+    {status() ? <View class="shrink-0 flex-row items-center" onLayout={e => statusWidth.set(e.bounds.size.width)}>{status()}</View> : null}
+    {inline() ? <View class="shrink-0 flex-row items-center" onLayout={e => inlineWidth.set(e.bounds.size.width)}>{inline()}</View> : null}
     {groups().map(group => group.filter(a => !folded().has(a.id))).filter(group => group.length).map(group => (
       <View class="shrink-0 flex-row items-center gap-0.5">{group.map(button)}</View>
     ))}
-    {more() || trailing().length ? <View class="shrink-0 flex-row items-center gap-0.5">
+    {hasEnd() ? <View class="shrink-0 flex-row items-center gap-0.5">
       {more() ? <Tooltip side="bottom" sideOffset={6} content={props.moreLabel}>
         <DropdownMenu align="end" contentClass="min-w-56 max-w-80" onOpenChange={props.onMenuOpenChange}
         trigger={<ToolbarButton id="toolbar-more" label={props.moreLabel} icon="more" />}>

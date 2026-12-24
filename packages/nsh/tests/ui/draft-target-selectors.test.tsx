@@ -45,7 +45,8 @@ describe("DraftTargetSelectors", () => {
     const popup = `id:${id("project")}-project-popup`;
     await app.waitFor(popup);
     expect(app.accessibility(popup)).toMatchObject({ role: "dialog", name: "Project" });
-    expect(app.count(`${popup} >> label:Search projects...`)).toBe(1);
+    const fields = (app.accessibility(popup)?.children ?? []).filter(({ role }) => role !== "listbox");
+    expect(fields.map(({ name }) => name)).toEqual(["Search projects..."]);
     expect(app.count(`${popup} >> label:Project`)).toBe(0);
   });
 });

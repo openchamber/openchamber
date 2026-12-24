@@ -1,4 +1,5 @@
-import { computed, effect, keymap, signal, Text, untracked, View } from "nsh";
+import { computed, effect, keymap, Overlay, signal, Text, untracked, View } from "nsh";
+import type { Point, ViewRef } from "nsh";
 import type { EditorPosition, EditorRef, EditorSelection } from "nsh/base";
 
 import { t } from "../lib/i18n";
@@ -45,11 +46,16 @@ const showSelection = (view: EditorRef, selection: EditorSelection) => {
   view.revealPosition(selection.head, true);
 };
 
+const samePlace = (a: EditorPosition, b: EditorPosition) => a.line === b.line && a.column === b.column;
+const sameSelection = (a: EditorSelection, b: EditorSelection) => samePlace(a.anchor, b.anchor) && samePlace(a.head, b.head);
+
 const moveSelectionToLine = (view: EditorRef, snapshot: CursorSnapshot, lineNumber: number) => {
   const length = snapshot.lineLengths[lineNumber - 1] ?? 0;
   const character = Math.max(1, Math.min(snapshot.character, length + 1));
   const position: EditorPosition = { line: lineNumber - 1, column: character - 1 };
-  showSelection(view, { anchor: position, head: position });
+  const selection = { anchor: position, head: position };
+  showSelection(view, selection);
+  return selection;
 };
 
 function part(testID: string | undefined, name: string) {
@@ -59,10 +65,17 @@ function part(testID: string | undefined, name: string) {
 export function GoToLineDialog(props: GoToLineDialogProps) {
   const inputValue = signal("");
   const snapshot = signal<CursorSnapshot | null>(null);
+  const described = signal<{ current: number; max: number } | null>(null);
+  const panel = signal<ViewRef | null>(null);
+  const input = signal<{ focus: () => void } | null>(null);
   let committed = false;
+  let placed: EditorSelection | null = null;
   let generation = 0;
-  const view = () => props.viewRef.current;
+  const view = computed(() => props.viewRef.current);
+  const isOpen = computed(() => props.open);
   const lineNumber = computed(() => resolveLineNumber(inputValue(), snapshot()));
+
+  const canSubmit = computed(() => Boolean(view()) && lineNumber() !== null);
 
   const restoreInitialSelection = () => {
     const current = view();
@@ -71,19 +84,23 @@ export function GoToLineDialog(props: GoToLineDialogProps) {
     showSelection(current, initial.selection);
   };
 
-  let wasOpen = props.open;
+  let wasOpen = untracked(isOpen);
   effect(() => {
-    const open = props.open;
+    const open = isOpen();
     const current = view();
     if (wasOpen && !open) restoreInitialSelection();
     wasOpen = open;
-    if (!open || !current) return;
-    committed = false;
-    inputValue.set("");
-    snapshot.set(null);
+    if (!current || (!open && props.variant === "inline")) return;
+    if (open) {
+      committed = false;
+      inputValue.set("");
+      snapshot.set(null);
+    }
     const loading = ++generation;
     void readSnapshot(current).then((next) => {
-      if (loading === generation && untracked(() => props.open)) snapshot.set(next);
+      if (loading !== generation) return;
+      described.set(next && { current: next.lineNumber, max: next.lineLengths.length });
+      if (open && untracked(isOpen)) snapshot.set(next);
     });
   });
 
@@ -91,9 +108,16 @@ export function GoToLineDialog(props: GoToLineDialogProps) {
     const line = lineNumber();
     const initial = snapshot();
     const current = view();
-    if (!props.open || !current || !initial) return;
+    if (!isOpen() || !current || !initial) return;
+    placed = line === null ? initial.selection : moveSelectionToLine(current, initial, line);
     if (line === null) showSelection(current, initial.selection);
-    else moveSelectionToLine(current, initial, line);
+  });
+
+  effect(() => {
+    const field = input();
+    if (!isOpen() || !field) return;
+    const frame = requestAnimationFrame(() => field.focus());
+    return () => cancelAnimationFrame(frame);
   });
 
   const handleOpenChange = (nextOpen: boolean) => {
@@ -112,30 +136,40 @@ export function GoToLineDialog(props: GoToLineDialogProps) {
     current.focus();
   };
 
+  const pressedOutside = async ({ pagePosition }: { pagePosition: Point }) => {
+    const box = await untracked(panel)?.measure();
+    if (!box || !untracked(isOpen)) return;
+    const { x, y } = box.pagePosition;
+    const { width, height } = box.bounds.size;
+    const inside = pagePosition.x >= x && pagePosition.x <= x + width && pagePosition.y >= y && pagePosition.y <= y + height;
+    if (inside) return;
+    const now = (await untracked(view)?.selections())?.at(-1);
+    if (now && placed && !sameSelection(now, placed)) committed = true;
+    if (untracked(isOpen)) handleOpenChange(false);
+  };
+  const outside = () => (isOpen() && panel() ? <Overlay anchor={panel()} onPressOutside={(event) => void pressedOutside(event)} class="pointer-events-none size-0" /> : null);
+
   effect(() => {
-    if (!props.open) return;
+    if (!isOpen()) return;
     return keymap.bind("escape", () => handleOpenChange(false), { when: "always" });
   });
 
   const helperText = () => {
     if (!view()) return t("goToLineDialog.helper.editorUnavailable");
     const line = lineNumber();
-    const initial = snapshot();
-    if (line === null) {
-      return initial
-        ? t("goToLineDialog.helper.currentLineRange", { current: initial.lineNumber, max: initial.lineLengths.length })
-        : "";
-    }
+    const cursor = described();
+    if (line === null) return cursor ? t("goToLineDialog.helper.currentLineRange", cursor) : "";
     return t("goToLineDialog.helper.goToLine", { line });
   };
 
   const field = (placeholder: string, classes: { class: string; inputClass: string }) =>
-    props.open ? (
+    isOpen() ? (
       <Input
         testID={part(props.testID, "input")}
         value={inputValue()}
         placeholder={placeholder}
         autoFocus
+        inputRef={(node) => input.set(node)}
         onChange={(value) => inputValue.set(value)}
         onSubmit={handleSubmit}
         class={classes.class}
@@ -155,11 +189,11 @@ export function GoToLineDialog(props: GoToLineDialogProps) {
 
   return () => {
     if (props.variant === "inline") {
-      if (!props.open) return null;
+      if (!isOpen()) return null;
       return (
-        <View testID={props.testID} class="ms-1 h-6 flex-row items-center gap-1">
+        <View ref={(node) => panel.set(node)} testID={props.testID} class="ms-1 h-6 flex-row items-center gap-1">
           {field(t("goToLineDialog.field.linePlaceholderShort"), {
-            class: "h-6 w-20 rounded-md bg-transparent px-2",
+            class: "h-6 w-20 rounded-md bg-transparent px-2 hover:bg-interactive-hover focus-within:hover:bg-transparent",
             inputClass: "text-[12.5px] leading-[18px]",
           })}
           <Tooltip side="bottom" sideOffset={6} content={t("filesView.editor.goToLine")} testID={part(props.testID, "tooltip")}>
@@ -170,32 +204,34 @@ export function GoToLineDialog(props: GoToLineDialogProps) {
                 size="xs"
                 label={t("goToLineDialog.actions.go")}
                 onPress={handleSubmit}
-                disabled={!view() || lineNumber() === null}
+                disabled={!canSubmit()}
                 class="h-6 px-2"
               />
             </View>
           </Tooltip>
+          {outside()}
         </View>
       );
     }
     return (
       <View
+        ref={(node) => panel.set(node)}
         testID={props.testID}
-       
         class={[
           "absolute start-3 end-3 top-3 z-40 max-w-[32rem] rounded-xl border border-interactive-border bg-surface-elevated/94 p-2.5 shadow-lg backdrop-blur-sm transition-all",
-          props.open ? "translate-y-0 opacity-100" : "pointer-events-none -translate-y-1 opacity-0",
+          isOpen() ? "translate-y-0 opacity-100" : "pointer-events-none -translate-y-1 opacity-0",
         ].join(" ")}
       >
         <View class="min-w-0">
           {field(t("goToLineDialog.field.linePlaceholder"), {
-            class: "h-8 w-full rounded-md bg-surface-elevated/60",
+            class: "h-8 w-full rounded-md bg-surface-elevated/60 dark:bg-linear-to-b dark:from-background/50 dark:to-background/50 hover:bg-surface-elevated/60 hover:bg-linear-to-b hover:from-interactive-hover hover:to-interactive-hover focus-within:hover:bg-surface-elevated/60 focus-within:hover:from-transparent focus-within:hover:to-transparent dark:focus-within:hover:from-background/50 dark:focus-within:hover:to-background/50",
             inputClass: "text-[13.5px] leading-[20px]",
           })}
           <View testID={part(props.testID, "helper")} class="mt-2 rounded-md bg-primary/15 px-3 py-1.5">
             <Text class="text-[13.5px] leading-[20px] text-foreground/95">{helperText()}</Text>
           </View>
         </View>
+        {outside()}
       </View>
     );
   };

@@ -2,13 +2,21 @@ import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
-import { goToLineDialogStates } from "../../src/ui/go-to-line-dialog.states";
+import { goToLineDialogStates, goToLineDocument } from "../../src/ui/go-to-line-dialog.states";
 import reactDark from "../../units/go-to-line-dialog/react.dark.layout.json";
 import reactLight from "../../units/go-to-line-dialog/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { heightAroundTexts } from "../helpers/wrapped-text";
 
 const OVERLAY = "go-to-line-dialog-overlay";
 const INLINE = "go-to-line-dialog-inline";
+
+const LINE = 20;
+const HELPER_PADDING = 12;
+
+/** The panel's height without the lines of its helper, which wraps at the panel's width. */
+const aroundHelper = (panel: number | undefined, helper: number | undefined) =>
+  heightAroundTexts(panel, [{ height: helper === undefined ? undefined : helper - HELPER_PADDING, line: LINE }]);
 
 const ready = (app: App) =>
   app.waitUntil(() => app.texts().includes("Current Line: 1. Type a line number between 1 and 120 to navigate to."), { timeout: 2000 });
@@ -24,8 +32,16 @@ describe("GoToLineDialog", () => {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
-        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
-          id, height: expected.bounds.height, fill: expected.background,
+        const helper = react.nodes.find((node: { testID: string | null }) => node.testID === `${id}-helper`);
+        const height = app.layout(`id:${id}`)?.height;
+        expectReactBox({
+          id,
+          height: helper ? aroundHelper(height, app.layout(`id:${id}-helper`)?.height) : height,
+          fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null,
+        }, {
+          id,
+          height: helper ? aroundHelper(expected.bounds.height, helper.bounds.height) : expected.bounds.height,
+          fill: expected.background,
         });
       }
     });
@@ -35,7 +51,19 @@ describe("GoToLineDialog", () => {
     const app = await openUnit("go-to-line-dialog");
     await ready(app);
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text && node.testID?.startsWith("go-to-line-dialog")) expect(texts).toContain(node.text);
+    const lines = goToLineDocument.split("\n");
+    for (const node of reactLight.nodes) {
+      if (!node.text || !node.testID?.startsWith("go-to-line-dialog")) continue;
+      if (!node.testID.endsWith("-editor")) {
+        expect(texts).toContain(node.text);
+        continue;
+      }
+      // React joins the numbers and the lines its editor keeps in the page; how many it keeps is its own choice.
+      const drawn = lines.filter((line) => node.text.includes(line));
+      const numbers = drawn.map((_, index) => String(index + 1));
+      expect(node.text).toBe([...numbers, ...drawn].join(""));
+      for (const text of [...numbers, ...drawn]) expect(texts).toContain(text);
+    }
   });
 
   test("the helper names the current line and the range, then the line a number goes to", async () => {
@@ -73,6 +101,18 @@ describe("GoToLineDialog", () => {
     await app.waitUntil(() => app.count(`id:${INLINE}`) === 0, { timeout: 1000 });
   });
 
+  test("an open field takes the focus once, although each focus hands it the same props again", async () => {
+    const app = await openUnit("go-to-line-dialog");
+    await ready(app);
+    await app.type(`id:${INLINE}-input`, "7");
+    await app.waitUntil(() => app.accessibility(`id:${INLINE}-go`)?.disabled === false, { timeout: 1000 });
+    const focuses = goToLineDialogStates.reduce((sum, { id }) => sum + probeCount(app, `focus:${id}`), 0);
+    const opened = goToLineDialogStates.filter(({ props }) => props.open).length;
+    expect(focuses).toBeGreaterThan(0);
+    // Its autoFocus and its own focus call, for each open dialog.
+    expect(focuses).toBeLessThanOrEqual(opened * 2);
+  });
+
   test("Enter in the field submits", async () => {
     const app = await openUnit("go-to-line-dialog");
     await ready(app);
@@ -82,11 +122,16 @@ describe("GoToLineDialog", () => {
     await app.waitUntil(() => probeCount(app, `open-change:${INLINE}:false`) === 1, { timeout: 1000 });
   });
 
-  test("Escape closes every open dialog", async () => {
+  test("Escape closes the open dialog, one press for each that the fixture has open", async () => {
     const app = await openUnit("go-to-line-dialog");
     await ready(app);
-    await app.keyboard.press("escape");
-    await app.waitUntil(() => probeCount(app, `open-change:${OVERLAY}:false`) === 1, { timeout: 1000 });
+    const opened = goToLineDialogStates.filter(({ props }) => props.open);
+    const closed = () => opened.filter(({ id }) => probeCount(app, `open-change:${id}:false`) === 1).length;
+    for (let count = 1; count <= opened.length; count++) {
+      await app.keyboard.press("escape");
+      await app.waitUntil(() => closed() === count, { timeout: 1000 });
+    }
+    expect(probeCount(app, `open-change:${OVERLAY}:false`)).toBe(1);
     expect(probeCount(app, `open-change:${INLINE}:false`)).toBe(1);
     await app.waitUntil(() => app.count(`id:${INLINE}`) === 0, { timeout: 1000 });
   });
@@ -99,7 +144,21 @@ describe("GoToLineDialog", () => {
 
   test("the field is labelled by its placeholder", async () => {
     const app = await openUnit("go-to-line-dialog");
-    expect(app.accessibility(`id:${OVERLAY}-input`)?.name ?? app.texts().find((text) => text === "Line number")).toBe("Line number");
+    expect(app.count(`id:${OVERLAY}-input >> label:Line number`)).toBe(1);
+    expect(app.count(`id:${INLINE}-input >> label:Line`)).toBe(1);
+  });
+
+  test("a press outside closes the dialog, a press in its field does not", async () => {
+    const app = await openUnit("go-to-line-dialog");
+    await ready(app);
+    const inlineClosed = () => probeCount(app, `open-change:${INLINE}:false`);
+    const pressDown = (selector: string) => app.dragAndHold(selector, { x: 0 }, { hold: 0 });
+    await pressDown(`id:${INLINE}-input`);
+    await app.waitUntil(() => probeCount(app, `open-change:${OVERLAY}:false`) === 1, { timeout: 1000 });
+    expect(inlineClosed()).toBe(0);
+    await pressDown(`id:${INLINE}-toolbar`);
+    await app.waitUntil(() => inlineClosed() === 1, { timeout: 1000 });
+    await app.waitUntil(() => app.count(`id:${INLINE}`) === 0, { timeout: 1000 });
   });
 
   test("hovering Go shows its hint", async () => {

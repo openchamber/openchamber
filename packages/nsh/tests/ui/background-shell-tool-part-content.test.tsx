@@ -5,6 +5,7 @@ import { COMMAND, DIRECTORY, FAILED, FINISHED, NOTICE, SESSION, SHELL, SHELL_DIR
 import reactDark from "../../units/background-shell-tool-part-content/react.dark.layout.json";
 import reactLight from "../../units/background-shell-tool-part-content/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const id = (name: string) => `id:${UNIT}-${name}`;
 const open = (state: string) => openUnit(`${UNIT}-${state}`);
@@ -21,8 +22,8 @@ describe("BackgroundShellToolPartContent", () => {
       const expected = react.nodes.find((node: { testID: string | null }) => node.testID === UNIT);
       expect(expected).toBeDefined();
       expectReactBox({ id: expected?.testID, height: app.layout(`id:${UNIT}`)?.height, fill: app.viewStyle(`id:${UNIT}`)?.backgroundColor ?? null }, { id: expected?.testID, height: expected?.bounds.height, fill: expected?.background });
-      expect(react.nodes.some((node: { text: string | null }) => node.text === "in background")).toBe(true);
-      expect(app.texts()).toContain("in background");
+      expect(expected?.text).toContain("in background");
+      expectReactTexts(app, react.nodes);
     });
   }
 

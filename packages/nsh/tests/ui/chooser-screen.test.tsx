@@ -8,34 +8,68 @@ import { CHOOSER_AVAILABLE_STATE } from "../../harness/fixtures/chooser-screen";
 import { chooserScreenStates } from "../../src/ui/chooser-screen.states";
 import reactDark from "../../units/chooser-screen/react.dark.layout.json";
 import reactLight from "../../units/chooser-screen/react.light.layout.json";
-import { expectHeightsAndFills } from "../helpers/reference-a";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { reactTextPieces } from "../helpers/react-text";
 
 const UNIT = "chooser-screen";
 const states = [...chooserScreenStates];
+
+type ReactNode = { testID: string; bounds: { height: number }; background: string | null };
+
+/** The texts that wrap: their line and what their box adds around them. The test font is wider than React's. */
+const WRAPPED = {
+  title: { line: 28, around: 0 },
+  description: { line: 20, around: 0 },
+  windows: { line: 20, around: 66 },
+  intro: { line: 22.75, around: 0 },
+  status: { line: 16, around: 0 },
+  "binary-helper": { line: 16, around: 0 },
+};
+
+/** A part's height without the lines of the wrapped texts in it. Each of those is a whole number of React's lines. */
+function heightAroundTexts(id: string, heightOf: (id: string) => number | undefined) {
+  const state = chooserScreenStates.find((entry) => id === entry.id || id === `${entry.id}-local`)?.id;
+  const wrapped = Object.entries(WRAPPED).filter(([name]) => (state
+    ? name !== "binary-helper" && (id === state || name !== "title" && name !== "description")
+    : id.endsWith(`-${name}`)));
+  return wrapped.reduce((rest, [name, { line, around }]) => {
+    const height = heightOf(state ? `${state}-${name}` : id);
+    if (height === undefined) return rest;
+    const lines = Math.round((height - around) / line);
+    expect({ id, name, whole: lines > 0 && Math.abs(height - around - lines * line) < 1 }).toEqual({ id, name, whole: true });
+    return rest - lines * line;
+  }, heightOf(id) ?? Number.NaN);
+}
 
 describe("ChooserScreen", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit(UNIT, { colorScheme: scheme });
       for (const { id } of states) {
-        const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
-        if (!expected) {
-          expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
-          continue;
-        }
-        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
-          id, height: expected.bounds.height, fill: expected.background,
-        });
+        if (!react.nodes.some((node: ReactNode) => node.testID === id)) expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
       }
-      expectHeightsAndFills(app, react);
+      const compare = (nodes: ReactNode[]) => {
+        for (const { testID: id, background } of nodes) {
+          const reactHeight = (part: string) => react.nodes.find((node: ReactNode) => node.testID === part)?.bounds.height;
+          expectReactBox({ id, height: heightAroundTexts(id, (part) => app.layout(`id:${part}`)?.height), fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
+            id, height: heightAroundTexts(id, reactHeight), fill: background,
+          });
+        }
+      };
+      // React measures the contents of a closed section too. NSH draws them once it is open.
+      const inSection = ({ testID }: ReactNode) => /-(?:binary|browse|apply|binary-helper)$/.test(testID);
+      const nodes: ReactNode[] = react.nodes.filter((node: { testID: string | null }) => node.testID !== null);
+      compare(nodes.filter((node) => !inSection(node)));
+      for (const { testID } of nodes) if (testID.endsWith("-advanced-summary")) await app.press(`id:${testID}`);
+      compare(nodes.filter(inSection));
     });
   }
 
   test("shows React's texts", async () => {
     const app = await openUnit(UNIT);
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    // NSH writes the markers of React's numbered list as texts.
+    const texts = app.texts().filter((text) => !/^\d+\. $/.test(text));
+    for (const { testID, text } of reactLight.nodes) if (text) expect({ testID, text, shown: reactTextPieces(texts, text) !== null }).toEqual({ testID, text, shown: true });
   });
 
   test("the local setup shows only when the local server is available, and a web page has no tabs", async () => {

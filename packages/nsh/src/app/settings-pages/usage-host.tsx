@@ -12,6 +12,7 @@ import { select, track } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { UsagePage } from "../../ui/usage-page";
 import { UsageSidebar } from "../../ui/usage-sidebar";
+import { usageDisplay } from "./usage-display";
 
 function useUsageModel() {
   const machine = useUsageMachine();
@@ -50,6 +51,7 @@ export function UsagePageHost(props: { testID?: string }) {
       applyDefaultSelections={(provider, names) => useQuotaStore.getState().applyDefaultSelections(provider, names)}
       persistSettings={persistSettings}
       timeFormatPreference={timeFormatPreference()}
+      display={usageDisplay(state(), timeFormatPreference())}
       onClaudeSignedIn={() => void useQuotaStore.getState().fetchProviderQuota("claude")}
       onRetryMachine={(machine) => {
         void retryMachine(machine).catch(() => undefined)

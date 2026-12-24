@@ -22,6 +22,11 @@ const SEARCH_LABELS = {
 function State(props: { state: GoToLineDialogState }) {
   const { id, width, direction, editor, props: values } = props.state;
   const open = signal(values.open);
+  const focusMoves = signal(0);
+  const isOpen = () => {
+    focusMoves();
+    return open();
+  };
   const view = signal<EditorRef | null>(null);
   const viewRef = {
     get current() {
@@ -31,7 +36,7 @@ function State(props: { state: GoToLineDialogState }) {
   const dialog = (
     <GoToLineDialog
       testID={id}
-      open={open()}
+      open={isOpen()}
       variant={values.variant}
       viewRef={viewRef}
       onOpenChange={(next) => {
@@ -41,7 +46,10 @@ function State(props: { state: GoToLineDialogState }) {
     />
   );
   return (
-    <View testID={`${id}-frame`} style={{ width, direction }}>
+    <View testID={`${id}-frame`} style={{ width, direction }} onFocusIn={() => {
+      probe(`focus:${id}`)();
+      focusMoves.update((count) => count + 1);
+    }}>
       <View testID={`${id}-toolbar`} class="h-8 flex-row items-center">
         {values.variant === "inline" ? dialog : null}
       </View>

@@ -78,3 +78,9 @@ test("an unavailable machine can be retried by its own identity", async () => {
   await app.press(retry);
   expect(probeCount(app, `usage-page:retry:${JSON.stringify(usageMachineID)}`)).toBe(1);
 });
+
+test("a window shows its value and a budget shows its reset date", async () => {
+  const app = await open("sources");
+  expect(app.shows(`${provider} >> text:25%`)).toBe(true);
+  expect(app.texts().some((text) => /^Resets .*\d/.test(text))).toBe(true);
+});

@@ -67,7 +67,7 @@ export type ConsoleBudgetsSectionProps = {
   testID?: string;
 };
 
-function BudgetRow(props: { budget: ConsoleBudget; workspace: string | null; owner: ConsoleBudgetsSectionProps; testID?: string }) {
+function BudgetRow(props: { budget: ConsoleBudget; workspace: string | null; owner: ConsoleBudgetsSectionProps; last: boolean; testID?: string }) {
   const display = () => props.owner.quotaDisplay ?? { displayMode: "usage", resetDisplay: "absolute" };
   const relative = () => display().resetDisplay === "relative";
   const tick = clockStep(relative, "second");
@@ -85,7 +85,7 @@ function BudgetRow(props: { budget: ConsoleBudget; workspace: string | null; own
     const left = Math.max(0, budget.limit - budget.spent);
     const percent = display().displayMode === "remaining" ? 100 - budget.usedPercent : budget.usedPercent;
     return (
-      <View testID={props.testID} class="py-3">
+      <View testID={props.testID} class={props.last ? "py-3" : "border-b border-surface-subtle py-3"}>
         <View class="flex-row items-center justify-between gap-3">
           <View class="min-w-0 flex-1 flex-col">
             <Text testID={part("label")} class="text-[13.5px] leading-[20px] text-foreground">
@@ -105,10 +105,10 @@ function BudgetRow(props: { budget: ConsoleBudget; workspace: string | null; own
         <View class="mt-2.5">
           <UsageProgressBar percent={percent} tonePercent={budget.usedPercent} class="h-1.5" />
           <View class="mt-1 flex-row items-center justify-between gap-3">
-            <Text testID={part("reset")} class="text-[12px] leading-[17px] text-muted-foreground">
+            <Text testID={part("reset")} class="min-w-0 shrink text-[12px] leading-[17px] text-muted-foreground">
               {resetText()}
             </Text>
-            <Text testID={part("spent")} class="text-[12px] leading-[17px] text-muted-foreground tabular-nums">
+            <Text testID={part("spent")} class="min-w-0 shrink text-[12px] leading-[17px] text-muted-foreground tabular-nums">
               {t("settings.usage.consoleBudgets.spentOf", { spent: formatUsd(budget.spent), limit: formatUsd(budget.limit) })}
             </Text>
           </View>
@@ -131,14 +131,13 @@ export function ConsoleBudgetsSection(props: ConsoleBudgetsSectionProps) {
     >
       <View class="flex-col">
         {props.consoleBudgets.budgets.map((budget, index) => (
-          <View class={index > 0 ? "border-t border-surface-subtle" : ""}>
-            <BudgetRow
-              testID={props.testID ? `${props.testID}-budget-${budget.id}` : undefined}
-              budget={budget}
-              workspace={props.consoleBudgets.workspace}
-              owner={props}
-            />
-          </View>
+          <BudgetRow
+            testID={props.testID ? `${props.testID}-budget-${budget.id}` : undefined}
+            budget={budget}
+            workspace={props.consoleBudgets.workspace}
+            owner={props}
+            last={index === props.consoleBudgets.budgets.length - 1}
+          />
         ))}
       </View>
     </SettingsSection>

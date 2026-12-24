@@ -1,4 +1,4 @@
-import { View } from "nsh";
+import { computed, View } from "nsh";
 import type { JSX } from "nsh";
 
 import type { useFileAssets } from "@/components/views/files/view/useFileAssets";
@@ -62,9 +62,22 @@ export type FileToolbarOptions = {
 const NO_CLIPBOARD: Clipboard = { copiedPath: false, copyPath: async () => {} };
 const NO_SAVE_BUTTONS: SaveButtons = { saveCanvas: async () => {}, saveDiagram: async () => {} };
 
+const NO_EDITOR = { current: null };
+
+function GoToLineField(props: { editor: () => FileToolbarOptions["editor"] }) {
+  return (
+    <GoToLineDialog
+      open={props.editor().isGoToLineOpen}
+      onOpenChange={(open) => props.editor().setIsGoToLineOpen(open)}
+      viewRef={props.editor().editorViewRef ?? NO_EDITOR}
+      variant="inline"
+    />
+  );
+}
+
 export function useFileToolbar(options: FileToolbarOptions) {
   const id = (part: string) => options.testID ? `${options.testID}-${part}` : part;
-  const renderFileToolbar = (): JSX.Element => {
+  const parts = computed(() => {
     const { fileAssets, draft, fileKinds, canvasState, viewModes, diagram, editor, fileSaving, tabs, fileComments, isMobile, runtime } = options;
     const { selectedFile } = tabs;
     if (!selectedFile) return null;
@@ -112,20 +125,32 @@ export function useFileToolbar(options: FileToolbarOptions) {
     const { searchAction, outlineAction, goToLineAction, symbolsAction, wrapAction, readAloudAction } = options.sourceActions ?? {};
     const named = (action: ToolbarAction | null | false | undefined) =>
       action && options.testID ? { ...action, id: id(action.id) } : action;
+    return {
+      moreLabel: tr("documentToolbar.moreActions"),
+      start: () => renderFileToolbarPath({ clipboard, fileKinds, copyPathLabel, pathLabelCopies, showsPathLabel }) ?? <View class="min-w-0 flex-1" />,
+      status,
+      groups: [[named(modeAction), named(annotateAction)], [named(searchAction), named(outlineAction), named(commentAction)]],
+      menuOnly: [named(goToLineAction), named(symbolsAction), named(wrapAction), named(readAloudAction), ...fileActions.map(named), named(autoSaveAction)],
+      goToLineEditor: hasSourceEditor ? editor.editorViewRef : undefined,
+    };
+  });
+  const hasFile = computed(() => parts() !== null);
+  const goToLineEditor = computed(() => parts()?.goToLineEditor);
+  const renderFileToolbar = (): JSX.Element => {
+    if (!hasFile()) return null;
+    const editor = () => options.editor;
     return (
       <View testID={options.testID} class="min-w-0 flex-1 flex-row">
         <ActionToolbar
           class="flex-1"
-          moreLabel={tr("documentToolbar.moreActions")}
-          start={renderFileToolbarPath({ clipboard, fileKinds, copyPathLabel, pathLabelCopies, showsPathLabel }) ?? <View class="min-w-0 flex-1" />}
-          status={status}
-          inline={hasSourceEditor && editor.editorViewRef ? (
-            <GoToLineDialog open={editor.isGoToLineOpen} onOpenChange={editor.setIsGoToLineOpen} viewRef={editor.editorViewRef} variant="inline" />
-          ) : null}
-          groups={[[named(modeAction), named(annotateAction)], [named(searchAction), named(outlineAction), named(commentAction)]]}
-          menuOnly={[named(goToLineAction), named(symbolsAction), named(wrapAction), named(readAloudAction), ...fileActions.map(named), named(autoSaveAction)]}
+          moreLabel={parts()?.moreLabel ?? ""}
+          start={parts()?.start()}
+          status={parts()?.status}
+          inline={goToLineEditor() ? <GoToLineField editor={editor} /> : null}
+          groups={parts()?.groups ?? []}
+          menuOnly={parts()?.menuOnly ?? []}
           fold
-          onMenuOpenChange={editor.handleToolbarDropdownOpenChange}
+          onMenuOpenChange={(open) => editor().handleToolbarDropdownOpenChange(open)}
         />
       </View>
     );

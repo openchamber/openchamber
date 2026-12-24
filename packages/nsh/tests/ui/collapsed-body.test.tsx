@@ -5,6 +5,7 @@ import { collapsedBodyStates } from "../../src/ui/collapsed-body.states";
 import reactDark from "../../units/collapsed-body/react.dark.layout.json";
 import reactLight from "../../units/collapsed-body/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const UNIT = "collapsed-body";
 
@@ -27,8 +28,12 @@ describe("CollapsedBody", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit(UNIT);
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    // NSH leaves out the lines below the cut until the body is expanded; React's page always holds them.
+    const isControl = (node: { testID: string | null }) => node.testID?.endsWith("-expand") === true;
+    expectReactTexts(app, reactLight.nodes.filter(isControl));
+    await app.setViewport(1280, 3000);
+    for (const { testID } of reactLight.nodes.filter(isControl)) await app.press(`id:${testID}`);
+    expectReactTexts(app, reactLight.nodes.filter((node: { testID: string | null }) => !isControl(node)));
   });
 
   test("offers no control for a body that fits under the cap", async () => {

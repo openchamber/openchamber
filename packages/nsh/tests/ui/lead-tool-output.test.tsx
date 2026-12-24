@@ -5,6 +5,7 @@ import { leadToolOutputStates } from "../../src/ui/lead-tool-output.states";
 import reactDark from "../../units/lead-tool-output/react.dark.layout.json";
 import reactLight from "../../units/lead-tool-output/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 describe("LeadToolOutput", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
@@ -20,8 +21,7 @@ describe("LeadToolOutput", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("lead-tool-output");
-    const texts = app.texts().join("\n");
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("a saved brief shows the brief text and its size", async () => {

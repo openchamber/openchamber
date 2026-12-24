@@ -1,5 +1,6 @@
 import { host, signal, View } from "nsh";
 
+import { usageDisplay } from "../../src/app/settings-pages/usage-display";
 import { Button } from "../../src/ui/button";
 import { UsagePage } from "../../src/ui/usage-page";
 import { usageFrameHeight, usageMachineID, usageMachineName, usageModelNames, usagePageStates, usageScope } from "../../src/ui/usage-page.states";
@@ -15,6 +16,7 @@ function UsageFrame({ state }: { state: UsagePageState }) {
   return (
     <View testID="usage-page-frame" style={{ width: state.width ?? 350, height: usageFrameHeight, direction: state.direction ?? "ltr" }}>
       <UsagePage testID="usage-page" usageMachine={machine} scope={usageScope(state)}
+        display={usageDisplay({ displayMode: "usage", resetDisplay: "absolute" }, "auto")}
         selectedProviderId={selected()} setSelectedProvider={selected.set}
         providers={state.result ? [{ id: state.result.providerId, name: state.result.providerName }] : []}
         dropdownProviderIds={dropdown()} setProviderInDropdown={(id, checked) => {

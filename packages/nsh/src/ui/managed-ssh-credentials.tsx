@@ -158,6 +158,17 @@ export function ManagedSshCredentials(props: ManagedSshCredentialsProps) {
   };
   const describeCredential = (credential: GitManagedSshCredential) =>
     [credential.label, credential.fingerprint, credentialReason(credential)].filter(Boolean).join(" · ");
+  const pickerOptions = () => {
+    const { credentials } = state();
+    const selected = props.selection.value;
+    const options = credentials.map((credential) => ({
+      value: credential.credentialId,
+      title: describeCredential(credential),
+      disabled: credential.capability.status !== "ready",
+    }));
+    if (selected && !options.some(({ value }) => value === selected)) options.push({ value: selected, title: selected, disabled: true });
+    return options;
+  };
   const controlsDisabled = () => disabled() || state().status === "loading" || !api();
   const statusLine = (): { text: string; tone: StatusTone } | null => {
     const current = state();
@@ -198,11 +209,7 @@ export function ManagedSshCredentials(props: ManagedSshCredentialsProps) {
       <View class="flex min-w-0 flex-row items-center gap-2">
         <Select
           testID={id("picker")}
-          options={state().credentials.map((credential) => ({
-            value: credential.credentialId,
-            title: describeCredential(credential),
-            disabled: credential.capability.status !== "ready",
-          }))}
+          options={pickerOptions()}
           value={props.selection.value}
           onValueChange={(value) => props.selection.onChange(value)}
           disabled={disabled() || state().status !== "ready"}

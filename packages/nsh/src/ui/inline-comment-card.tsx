@@ -1,4 +1,4 @@
-import { cleanup, computed, inputModality, platform, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, inputModality, keymap, platform, signal, Text, View } from "nsh";
 
 import { isWholeFileComment } from "@/components/comments/wholeFileComment";
 import type { InlineCommentDraft } from "@/stores/useInlineCommentDraftStore";
@@ -39,6 +39,9 @@ function CommentAction(props: {
   const visible = signal(false);
   let closeTimer: number | undefined;
   cleanup(() => clearTimeout(closeTimer));
+  effect(() => {
+    if (override() ?? visible()) return keymap.bind("escape", () => override.set(false), { when: "always", overFocused: true });
+  });
   return (
     <View
       testID={props.testID}
@@ -58,10 +61,6 @@ function CommentAction(props: {
       onMouseEnter={() => override.set(undefined)}
       onFocus={() => override.set(inputModality() === "keyboard" ? true : undefined)}
       onBlur={() => override.set(undefined)}
-      captureKeys={override() === true || (override() === undefined && visible()) ? ["escape"] : "none"}
-      onKeyDown={(event) => {
-        if (event.key === "Escape") override.set(false);
-      }}
       tooltip={
         <TooltipContent
           testID={props.testID && `${props.testID}-tooltip`}
@@ -147,7 +146,7 @@ export function InlineCommentCard(props: InlineCommentCardProps) {
             <CollapsibleTrigger
               testID={part("toggle")}
               accessibilityLabel={toggleLabel()}
-              class={`mt-1 h-6 justify-start gap-1.5 rounded-[6px] px-0 py-0 font-medium text-muted-foreground hover:text-foreground focus-visible:bg-interactive-hover focus-visible:ring-0 ${META}`}
+              class={`mt-1 h-6 gap-1.5 py-0 font-medium focus-visible:bg-interactive-hover focus-visible:ring-0 ${META}`}
             >
               <Icon name={expanded() ? "arrow-up-s" : "arrow-down-s"} class="me-1 size-3" />
               <Text>{toggleLabel()}</Text>

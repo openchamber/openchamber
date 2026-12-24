@@ -22,6 +22,7 @@ import { SettingsMachineUnavailable } from "./settings-machine-unavailable";
 import { SettingsPageLayout } from "./settings-page-layout";
 import { SettingsCheckboxRow, SettingsSection } from "./settings-section";
 import { UsageCard } from "./usage-card";
+import type { UsageCardProps } from "./usage-card";
 
 export type UsagePageProps = {
   testID?: string;
@@ -37,6 +38,7 @@ export type UsagePageProps = {
   applyDefaultSelections?: (provider: QuotaProviderId, modelNames: string[]) => void;
   persistSettings?: (settings: { usageDropdownProviders?: string[]; usageSelectedModels?: Record<string, string[]> }) => void;
   timeFormatPreference?: TimeFormatPreference;
+  display?: Required<Pick<UsageCardProps, "displayMode" | "resetDisplay" | "format">>;
   onClaudeSignedIn?: () => void;
   onRetryMachine?: (machine: string) => void;
 };
@@ -168,7 +170,7 @@ export function UsagePage(props: UsagePageProps) {
               const isShown = () => visibleModels().has(name);
               return (
                 <View class={index === 0 ? undefined : DIVIDER}>
-                  <UsageCard testID={part(props.testID, `model-${name}`)} title={title} subtitle={name} window={window} providerId={providerId} showToggle toggleEnabled={isShown()} toggleDisabled={isShown() && visibleModels().size === 1} onToggle={() => toggleModel(name)} />
+                  <UsageCard testID={part(props.testID, `model-${name}`)} title={title} subtitle={name} window={window} providerId={providerId} {...props.display} showToggle toggleEnabled={isShown()} toggleDisabled={isShown() && visibleModels().size === 1} onToggle={() => toggleModel(name)} />
                 </View>
               );
             })}
@@ -216,13 +218,21 @@ export function UsagePage(props: UsagePageProps) {
             <View>
               {windows.map(([title, window], index) => (
                 <View class={index === 0 ? undefined : DIVIDER}>
-                  <UsageCard testID={part(props.testID, `window-${title}`)} title={title} window={window} providerId={providerId} showGiftReset machine={target} />
+                  <UsageCard testID={part(props.testID, `window-${title}`)} title={title} window={window} providerId={providerId} {...props.display} showGiftReset machine={target} />
                 </View>
               ))}
             </View>
           </SettingsSection>
         ) : null}
-        {data?.consoleBudgets ? <ConsoleBudgetsSection testID={part(props.testID, "console-budgets")} consoleBudgets={data.consoleBudgets} /> : null}
+        {data?.consoleBudgets ? (
+          <ConsoleBudgetsSection
+            testID={part(props.testID, "console-budgets")}
+            consoleBudgets={data.consoleBudgets}
+            quotaDisplay={props.display}
+            formatResetLabel={(resetsAt) => props.display?.format.resetLabel(resetsAt, null) ?? null}
+            formatResetDuration={(resetsAt, now) => props.display?.format.resetDuration(resetsAt, now) ?? null}
+          />
+        ) : null}
         {models().length ? (
           <SettingsSection title={t("settings.usage.page.section.modelQuotas")} contentClass="space-y-3">
             {families().map((family) => {

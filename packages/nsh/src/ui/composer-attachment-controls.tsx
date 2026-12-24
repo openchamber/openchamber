@@ -103,6 +103,8 @@ export function ComposerAttachmentControls(props: ComposerAttachmentControlsProp
               <Tooltip testID={part(props.testID, "add-tooltip")} side="top" sideOffset={8} content={<Text>{t("chat.chatInput.actions.addAttachment")}</Text>}>
                 <View
                   testID={part(props.testID, "add")}
+                  role="button"
+                  focusable
                   accessibilityLabel={t("chat.chatInput.actions.addAttachment")}
                   class={props.footerIconButtonClass}
                 >

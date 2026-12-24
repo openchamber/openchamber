@@ -94,9 +94,9 @@ function WatchingDot() {
   return <View class={cx("absolute inset-0 rounded-full bg-primary-base", dim() && "opacity-40")} />;
 }
 
-function Disclosure(props: { title: string; open: boolean; onToggle: () => void; testID?: string; children: JSX.Element }) {
+function Disclosure(props: { title: string; open: boolean; onToggle: () => void; class?: string; testID?: string; children: JSX.Element }) {
   return (
-    <View testID={props.testID}>
+    <View testID={props.testID} class={props.class}>
       <View
         testID={part(props.testID, "summary")}
         role="button"
@@ -360,6 +360,7 @@ export function ChooserScreen(props: ChooserScreenProps) {
             <View class="mt-6 border-y border-edge">
               <Disclosure
                 testID={part(props.testID, "advanced")}
+                class="border-b border-edge"
                 title={t("onboarding.localSetup.advanced.title")}
                 open={advancedOpen()}
                 onToggle={() => advancedOpen.set(!advancedOpen())}
@@ -400,7 +401,6 @@ export function ChooserScreen(props: ChooserScreenProps) {
                   </Text>
                 </View>
               </Disclosure>
-              <View class="h-px bg-edge" />
               <Disclosure
                 testID={part(props.testID, "trouble")}
                 title={t("onboarding.localSetup.troubleshoot.title")}
@@ -421,7 +421,7 @@ export function ChooserScreen(props: ChooserScreenProps) {
               </Disclosure>
             </View>
 
-            <View class="mt-5 items-center">
+            <View class="mt-5 items-center pb-0.5 pt-1.5">
               <View
                 testID={part(props.testID, "docs")}
                 role="link"
