@@ -33,7 +33,7 @@ export type SecretConnection = { canSendValues: boolean; route: SecretRoute };
 export async function readSecretConnection(): Promise<SecretConnection | null> {
     const route = captureSecretRoute();
     const response = await runtimeFetch(CONNECTION_PATH).catch(() => null);
-    if (!response) return null;
+    if (!response || (!response.ok && response.status !== 404)) return null;
     const answered = response.ok ? connectionSchema.safeParse(await response.json().catch(() => null)) : null;
     return { canSendValues: answered?.success ? answered.data.canSendValues : reachesServerSecurely(CONNECTION_PATH), route };
 }
