@@ -35,7 +35,7 @@ describe("SidebarRefLinks", () => {
         [`${id}-frame`, id, ...items.map(({ key }) => `${id}-${key}`)]);
       for (const id of ids) {
         expect(react.nodes.some((node: ReferenceNode) => node.testID === id)).toBe(true);
-        expect(app.count(`id:${id}`)).toBe(1);
+        expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: id.startsWith(`${unit}-empty`) ? 0 : 1 });
       }
       expectHeightsAndFills(app, react, ids);
       const texts = app.texts();

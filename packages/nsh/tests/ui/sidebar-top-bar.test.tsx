@@ -23,9 +23,22 @@ describe("SidebarTopBar", () => {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === part);
           const actual = app.layout(`id:${part}`);
           expect(expected).toBeDefined();
-          expect(actual).not.toBeNull();
-          expectReactBox({ id: expected?.testID, part, height: actual?.height, width: actual?.width, fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null }, {
-            id: expected?.testID, part, height: expected?.bounds.height, width: expected?.bounds.width, fill: expected?.background,
+          // React lists the slot without actions as a 0 by 0 box. NSH keeps no layout for a box without an area.
+          if (expected?.bounds.width === 0 && expected.bounds.height === 0) {
+            expect({ part, drawn: actual }).toEqual({ part, drawn: null });
+            continue;
+          }
+          expect({ part, drawn: actual !== null }).toEqual({ part, drawn: true });
+          // Around a label the slot is as wide as the text, whose width depends on the font of each app.
+          const label = part === `${id}-actions` && action === "long-label";
+          if (label) expect(expected?.textBounds?.width).toBeGreaterThan(0);
+          const reactText = label ? expected?.textBounds?.width ?? NaN : 0;
+          const text = label ? app.layout(`text:${expected?.text}`)?.width ?? NaN : 0;
+          expectReactBox({
+            id: expected?.testID, part, height: actual?.height, width: (actual?.width ?? NaN) - text,
+            fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null,
+          }, {
+            id: expected?.testID, part, height: expected?.bounds.height, width: (expected?.bounds.width ?? NaN) - reactText, fill: expected?.background,
           });
         }
       }

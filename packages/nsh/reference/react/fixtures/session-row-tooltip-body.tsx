@@ -1,6 +1,11 @@
-import { SessionRowTooltipBody } from "@/components/session/sidebar/sessions/SessionRowTooltipBody";
-import { I18nProvider } from "@/lib/i18n";
+import { useLayoutEffect, useState } from "react";
 
+import { SessionRowTooltipBody } from "@/components/session/sidebar/sessions/SessionRowTooltipBody";
+import { RuntimeAPIContext } from "@/contexts/runtimeAPIContext";
+import { I18nProvider } from "@/lib/i18n";
+import { useGitStore } from "@/stores/useGitStore";
+
+import { createWebAPIs } from "../../../../web/src/api/index";
 import { sessionRowTooltipBodyStates } from "../../../src/ui/session-row-tooltip-body.states";
 import { Tag, Tagger } from "./tag";
 
@@ -26,8 +31,17 @@ function tagParts(root: HTMLElement) {
 }
 
 export function SessionRowTooltipBodyFixture() {
+  const [api] = useState(createWebAPIs);
+  const [ready, setReady] = useState(false);
+  useLayoutEffect(() => {
+    const { ensureStatus, ensureNestedRepos } = useGitStore.getState();
+    useGitStore.setState({ ensureStatus: async () => {}, ensureNestedRepos: async () => {} });
+    setReady(true);
+    return () => useGitStore.setState({ ensureStatus, ensureNestedRepos });
+  }, []);
+  if (!ready) return null;
   return (
-    <I18nProvider>
+    <RuntimeAPIContext.Provider value={api}><I18nProvider>
       <Tagger apply={tagParts} />
       <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 12, padding: 16 }}>
         {sessionRowTooltipBodyStates.map(({ id, width, direction, props }) => (
@@ -38,6 +52,6 @@ export function SessionRowTooltipBodyFixture() {
           </div>
         ))}
       </div>
-    </I18nProvider>
+    </I18nProvider></RuntimeAPIContext.Provider>
   );
 }
