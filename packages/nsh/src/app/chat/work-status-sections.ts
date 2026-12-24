@@ -1,4 +1,4 @@
-import { effect, signal, untracked } from "nsh";
+import { batch, effect, signal, untracked } from "nsh";
 import type { Accessor } from "nsh";
 import { useContext } from "react";
 
@@ -38,6 +38,8 @@ import { selectAvailableSkillsForDirectory, useSkillsStore } from "@/stores/useS
 import { useUIStore } from "@/stores/useUIStore";
 
 import { memo, select, track } from "../../state/bind";
+import { sameJson } from "../../state/same-json";
+import { KEPT_CHATS } from "../../stores/row-snapshot";
 import { useHook } from "../../state/hooks/use-hook";
 import type { WorkStatusSectionListProps } from "../../ui/work-status-section-list";
 import type { WorkStatusUsage } from "../../ui/work-status-usage-section";
@@ -100,17 +102,26 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
   const sessionCost = signal<number | null>(null);
   const knowledge = signal<SessionKnowledgeSummary>(EMPTY_KNOWLEDGE);
 
+  const recent = new Map<string, { records: readonly SessionRecord[]; cost: number | null; knowledge: SessionKnowledgeSummary }>();
+  const keep = (sessionId: string) => {
+    recent.delete(sessionId);
+    recent.set(sessionId, untracked(() => ({ records: records(), cost: sessionCost(), knowledge: knowledge() })));
+    for (const id of recent.keys()) if (recent.size > KEPT_CHATS) recent.delete(id);
+  };
   let shownSession: string | null = null;
   let workedSession: string | null = null;
   effect(() => {
     const sessionId = scope.sessionId();
     const directory = scope.directory();
     if (sessionId !== shownSession) {
+      if (shownSession) keep(shownSession);
       shownSession = sessionId;
-      untracked(() => {
-        records.set([]);
-        sessionCost.set(null);
-      });
+      const kept = sessionId ? recent.get(sessionId) : undefined;
+      untracked(() => batch(() => {
+        records.set(kept?.records ?? []);
+        sessionCost.set(kept?.cost ?? null);
+        knowledge.set(kept?.knowledge ?? EMPTY_KNOWLEDGE);
+      }));
     }
     const working = scope.working();
     if (working) workedSession = sessionId;
@@ -127,13 +138,15 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
     return () => { cancelled = true; };
   });
 
+  let known: { sessionId: string | null; directory: string | null } | null = null;
   effect(() => {
     const sessionId = scope.sessionId();
     const directory = scope.directory();
-    knowledge.set(EMPTY_KNOWLEDGE);
+    if (!sessionId || (known?.sessionId === sessionId && known.directory !== directory)) knowledge.set(EMPTY_KNOWLEDGE);
+    known = { sessionId, directory };
     let cancelled = false;
     void sources.knowledge(directory, sessionId)
-      .then((summary) => { if (!cancelled) knowledge.set(summary); })
+      .then((summary) => { if (!cancelled && !sameJson(untracked(knowledge), summary)) knowledge.set(summary); })
       .catch((error) => console.warn("[work-status] failed to read session knowledge", error));
     return () => { cancelled = true; };
   });
@@ -260,48 +273,48 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
     }
   });
 
-  return memo(() => {
-    const list = records();
-    const messages = list.map((record) => record.info);
+  const messages = memo(() => records().map((record) => record.info));
+  const contextLimit = memo(() => resolveContextLimits({
+    answeringModelKey: findAnsweringModelKey(messages()),
+    sessionModelKey: findSessionModelKey(sessionRecord()),
+    fallbackLimit: currentModelLimit(),
+    providers: providers(),
+  }).context);
+  const cost = memo(() => shownCost(costRollup(), sessionHeld(), sessionCost()), sameJson);
+  const loadedSkills = memo(() => {
     const partsById: Record<string, Part[] | undefined> = {};
-    for (const record of list) partsById[record.info.id] = record.parts;
-    const ownCost = sessionCost();
-    const idle = !scope.working();
-    return {
-      primary: {
-        gitStatus: gitStatus(),
-        projectLabel: projectLabel() ?? undefined,
-        sessionMessages: messages,
-        contextLimit: resolveContextLimits({
-          answeringModelKey: findAnsweringModelKey(messages),
-          sessionModelKey: findSessionModelKey(sessionRecord()),
-          fallbackLimit: currentModelLimit(),
-          providers: providers(),
-        }).context,
-        costRollup: shownCost(costRollup(), sessionHeld(), ownCost),
-        costSettings: costSettings(),
-      },
-      usage: { usage: usage() },
-      goal: goalSection,
-      telemetry: {
-        stats: turnStats(),
-        idle,
-        formatTelemetryDuration,
-        formatTelemetryTokens,
-        formatThroughputRate,
-      },
-      tasks: { todos: todos() },
-      subagents: {
-        rows: subagentRows(),
-        openSubagentsPanel,
-        openChildSession,
-      },
-      context: {
-        knowledge: knowledge(),
-        loadedSkills: selectLoadedSkills(messages, partsById),
-        skillCount: skillCount(),
-        mcpCount: mcpCount(),
-      },
-    };
-  });
+    for (const record of records()) partsById[record.info.id] = record.parts;
+    return selectLoadedSkills(messages(), partsById);
+  }, sameJson);
+  const usageSection = memo(() => usage(), sameJson);
+  const telemetry = memo(() => ({
+    stats: turnStats(),
+    idle: !scope.working(),
+    formatTelemetryDuration,
+    formatTelemetryTokens,
+    formatThroughputRate,
+  }), sameJson);
+  const context = memo(() => ({
+    knowledge: knowledge(),
+    loadedSkills: loadedSkills(),
+    skillCount: skillCount(),
+    mcpCount: mcpCount(),
+  }), sameJson);
+  const sections: WorkStatusSectionInputs = {
+    primary: {
+      get gitStatus() { return gitStatus(); },
+      get projectLabel() { return projectLabel() ?? undefined; },
+      get sessionMessages() { return messages(); },
+      get contextLimit() { return contextLimit(); },
+      get costRollup() { return cost(); },
+      get costSettings() { return costSettings(); },
+    },
+    get usage() { return { usage: usageSection() }; },
+    goal: goalSection,
+    get telemetry() { return telemetry(); },
+    get tasks() { return { todos: todos() }; },
+    get subagents() { return { rows: subagentRows(), openSubagentsPanel, openChildSession }; },
+    get context() { return context(); },
+  };
+  return () => sections;
 }

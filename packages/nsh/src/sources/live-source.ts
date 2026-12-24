@@ -36,7 +36,11 @@ export async function promptAttachment(attachment: Attachment): Promise<PromptAt
 
 export function liveSource(picks?: () => Picks): TranscriptSource {
   return {
-    open: () => Transcript.openLive(),
+    open: () => {
+      const shell = Transcript.openLive();
+      Transcript.refreshKept();
+      return shell;
+    },
     messages: () => Transcript.messages(),
     promptTexts: () => Transcript.promptTexts(),
     subscribe: (listener) => Transcript.subscribe(listener),

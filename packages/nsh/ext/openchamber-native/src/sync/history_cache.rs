@@ -11,6 +11,9 @@ use super::{HistoryPaging, KitTranscript, Message, Side, Store, model, with_stor
 use super::history_tail::Coverage;
 
 const IDLE_TTL: Duration = Duration::from_secs(5 * 60);
+/// The open sessions left last stay however long they wait: the web keeps their chats mounted
+/// (`KEPT_CHATS` in `row-snapshot.ts`, less the open one), and those have nothing to show without it.
+const KEPT: usize = if cfg!(target_arch = "wasm32") { 3 } else { 0 };
 // Match React's desktop and constrained cache budgets per directory.
 const LIMIT: usize = if cfg!(any(target_os = "ios", target_os = "android")) { 6 } else { 20 };
 
@@ -114,11 +117,14 @@ impl HistoryCache {
     ) -> HashSet<String> {
         let visible = |id: &str| main == Some(id) || side == Some(id);
         let mut dropped = HashSet::new();
+        let kept: HashSet<String> = self.entries.iter().rev()
+            .filter(|entry| entry.main.is_some() && !visible(&entry.id))
+            .take(KEPT).map(|entry| entry.id.clone()).collect();
         self.entries.retain_mut(|entry| {
             if entry.main.is_none() && entry.side.is_none() {
                 return false;
             }
-            if visible(&entry.id) {
+            if visible(&entry.id) || kept.contains(&entry.id) {
                 entry.idle_since = None;
                 return true;
             }

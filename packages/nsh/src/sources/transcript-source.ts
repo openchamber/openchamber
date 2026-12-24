@@ -15,7 +15,11 @@ export interface TranscriptSource {
 
 export function fixtureSource(options: { dir?: string; speed?: number } = {}): TranscriptSource {
   return {
-    open: () => Transcript.openFixture(options.dir),
+    open: () => {
+      const shell = Transcript.openFixture(options.dir);
+      Transcript.refreshKept();
+      return shell;
+    },
     messages: () => Transcript.messages(),
     promptTexts: () => Transcript.promptTexts(),
     subscribe: (listener) => Transcript.subscribe(listener),

@@ -9,7 +9,7 @@ import { TextSelectionMenu } from "../ui/text-selection-menu";
 
 import { select } from "../state/bind";
 import { subscribeRuntimeEndpointChanged } from "../state/runtime-switch";
-import type { TranscriptStore } from "../stores/transcript";
+import type { ShownTranscript } from "../stores/kept-transcript";
 import type { PartMatch } from "../stores/transcript-search";
 import { ChatHistoryHeader } from "../ui/chat-history-header";
 import type { ScrollGeometry } from "../ui/scroll-shadow";
@@ -72,7 +72,7 @@ export type TranscriptView = {
 };
 
 export function Transcript(props: {
-  store: TranscriptStore;
+  store: ShownTranscript;
   filePanelDirectory?: () => string;
   runRewind?: RunRewind;
   openSession?: (sessionId: string, directory: string | null) => void;
@@ -97,6 +97,7 @@ export function Transcript(props: {
   history?: { hasOlder: Accessor<boolean>; loading: Accessor<boolean>; loadOlder: () => void; testID?: string };
   /** Below the rows, scrolling with them (React's MessageList `listFooter`). */
   pinEnd?: boolean;
+  hidden?: () => boolean;
   footer?: () => JSX.Element;
   /** React's TextSelectionMenu over the answers' text (Comment, Ask, Add to chat), for the live chat. */
   selectionMenu?: boolean;
@@ -133,6 +134,7 @@ export function Transcript(props: {
   // always, the first prompt sat over the end of the first reply and hid it.
   const stickyPrompts = select(useUIStore, (state) => state.stickyUserHeader === true);
   const store = props.store;
+  const hidden = () => props.hidden?.() ?? false;
   const pageRuntimeGeneration = signal(0);
   cleanup(subscribeRuntimeEndpointChanged(() => pageRuntimeGeneration.update((value) => value + 1)));
   const history = props.history;
@@ -145,6 +147,7 @@ export function Transcript(props: {
   const shownSessionId = computed(() => store.session()?.id);
   effect(() => {
     shownSessionId();
+    props.hidden?.();
     untracked(() => selection?.forget());
   });
   const uiBlockSession = () => store.session()?.id ?? null;
@@ -300,10 +303,10 @@ export function Transcript(props: {
   let measuring = 0;
   // A list emptied while the session switches has no reading position: the last one stands.
   const track = () => {
-    if (store.rows().length === 0) return;
+    if (store.rows().length === 0 || untracked(hidden)) return;
     const ticket = ++measuring;
     void list?.measureScrollPosition().then((position) => {
-      if (ticket !== measuring || store.rows().length === 0) return;
+      if (ticket !== measuring || store.rows().length === 0 || untracked(hidden)) return;
       anchor = position ? store.anchorAt(position.index, -position.offset) : null;
       props.onTopTurn?.(position ? store.rows()[position.index]?.turnId ?? null : null);
     });

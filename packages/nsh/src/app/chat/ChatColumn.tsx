@@ -82,6 +82,7 @@ import { createSelectionImage } from "./selection-image";
 import { answerForkProject, resolveParentSession, resolvePromptSession } from "./chat-data";
 import type { ChatData } from "./chat-data";
 import { createEntryPosition } from "./entry-position";
+import { createKeptChats, type RowScope } from "./kept-chats";
 import { followLeadChat } from "./lead-history";
 import { createPromptNavigation } from "./prompt-navigation";
 import { createForkAt, createRunRewind } from "./run-rewind";
@@ -291,50 +292,42 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     }),
   });
 
-  // Browser List spares retain their row trees for reuse. Keep that pool within one opened session.
-  const transcriptOwners = () => {
-    if (platform.os !== "web") return ["native"];
-    const sessionId = transcript.session()?.id;
-    return sessionId ? [sessionId] : [];
-  };
-  const mountTranscript = () => {
-    let ownedView: TranscriptView | null = null;
-    cleanup(() => {
-      if (view !== ownedView) return;
-      entry.rememberPosition();
-      view = null;
-    });
-    const opensAtRemembered = untracked(entry.hasRememberedPosition);
-    return (
+  const chats = createKeptChats({
+    transcript, contextsOf, promptSession, promptReadOnly,
+    sessionId: () => props.sessionId,
+    directory: () => props.directory,
+    pins: () => pins(),
+    selecting: selection.active,
+    view: () => view,
+    showView: (next) => { view = next; },
+    showAtEnd: atEnd.set,
+    showScrolled: scrolledOffTop.set,
+    showTopTurn: (turnId) => promptNavigation.onTopTurn(turnId),
+    leaveView: () => { entry.rememberPosition(); view = null; },
+    draw: ({ store, scope, shown, ...own }) => (
       <Transcript
-        onUserScroll={entry.takeViewport}
-        store={transcript}
+        {...own}
+        store={store}
+        hidden={() => !shown()}
+        onUserScroll={() => { if (untracked(shown)) entry.takeViewport(); }}
         phone={phoneSurface()}
         expandTables={!phoneSurface()}
-        filePanelDirectory={() => props.directory ?? ""}
+        filePanelDirectory={() => scope.directory() ?? ""}
         openSession={props.openSession}
         gutterPx={() => phoneSurface() || windowSize().width < 1024 ? Math.max(12, Math.min(16, windowSize().width * 0.025)) : 24}
-        contextsOf={contextsOf}
-        initialScrollAtEnd={!opensAtRemembered}
-        onAtEndChange={atEnd.set}
-        onScrolledChange={scrolledOffTop.set}
+        initialScrollAtEnd={!untracked(entry.hasRememberedPosition)}
         floor={() => composer}
         tailReserve={composerTail.tailInset() + (panelClearance()?.tailReserve ?? 0)}
-        onView={(next) => {
-          ownedView = next;
-          view = next;
-        }}
-        onTopTurn={promptNavigation.onTopTurn}
         history={history}
         runRewind={runRewind()}
-        renderActions={data.messageActions ? renderActions : undefined}
-        selecting={selection.active}
-        selectionOf={selection.selectionOf}
+        renderActions={data.messageActions ? renderActions(scope) : undefined}
+        selecting={scope.selecting}
+        selectionOf={(unit) => (scope.selecting() ? selection.selectionOf(unit) : null)}
         selectionMenu
-        footer={column.footer}
+        footer={() => (shown() ? column.footer() : null)}
       />
-    );
-  };
+    ),
+  });
   const workStatus = createWorkStatusCard({
     sessionId: () => props.sessionId,
     directory: () => props.directory,
@@ -360,9 +353,12 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     if (!current || current !== props.sessionId || current === shown) return;
     shown = current;
     untracked(() => {
+      const place = chats.placeOf(current);
       entry.enter(current);
-      view?.resetPosition();
+      if (platform.os !== "web") view?.resetPosition();
       transcript.open();
+      if (platform.os === "web") view = place?.view ?? null;
+      if (place) entry.keepPlace();
     });
   });
   effect(() => {
@@ -599,16 +595,16 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     allowed: () => Boolean(data.messageActions) && !promptReadOnly() && !isReviewSession(promptSession()),
     canRevert: Boolean(data.messageActions?.revert), revertTo, forkAt,
   });
-  const renderActions = (row: Accessor<ActionRow>, visible: Accessor<boolean>) => () => {
+  const renderActions = (chat: RowScope) => (row: Accessor<ActionRow>, visible: Accessor<boolean>) => () => {
     const message = row();
-    if (!props.directory || !props.sessionId || (message.kind === "user" && !hasActionText(message) && !message.files.length)) return null;
+    if (!chat.directory() || !chat.sessionId() || (message.kind === "user" && !hasActionText(message) && !message.files.length)) return null;
     const prompt = message.kind === "user";
-    const review = () => isReviewSession(promptSession());
+    const review = () => isReviewSession(chat.promptSession());
     const showBranchExtras = () => !prompt && canUseProjectPlanActions && !review();
     const planProject = () => !prompt && canUseProjectPlanActions && !review()
-      ? answerForkProject(props.sessionId ?? "", props.directory ?? "")
+      ? answerForkProject(chat.sessionId() ?? "", chat.directory() ?? "")
       : null;
-    const pinned = () => pins().has(row().messageId);
+    const pinned = () => chat.pins().has(row().messageId);
     const onPin = async () => {
       const scope = actionScope();
       if (!scope) return;
@@ -625,9 +621,9 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
       timestamp={prompt && message.created > 0 ? formatMessageTimestamp(message.created, timeFormat()) : undefined}
       answerTimestamp={!prompt && message.timestamp > 0 ? () => formatMessageTimestamp(message.timestamp, timeFormat()) : undefined}
       visible={visible()}
-      selected={selection.active() ? false : null}
+      selected={chat.selecting() ? false : null}
       onSelect={() => selection.begin(prompt ? { kind: "prompt", messageId: row().messageId } : { kind: "answer", turnId: row().turnId })}
-      copyIdentity={JSON.stringify([props.sessionId, props.directory, row().messageId])}
+      copyIdentity={JSON.stringify([chat.sessionId(), chat.directory(), row().messageId])}
       onCopy={hasActionText(message) ? async (inline) => {
         const scope = actionScope();
         if (!scope) return false;
@@ -644,7 +640,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
           return false;
         }
       } : undefined}
-      onCopyLink={!prompt && isLinkIdentifier(props.sessionId) && isLinkIdentifier(message.messageId) ? () => {
+      onCopyLink={!prompt && isLinkIdentifier(chat.sessionId() ?? "") && isLinkIdentifier(message.messageId) ? () => {
         const scope = actionScope();
         if (scope) void copyMessageLink(scope.sessionId, row().messageId);
       } : undefined}
@@ -666,11 +662,11 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
       onSnippet={prompt && hasActionText(message) ? () => void withText(row(), (content) => { useSnippetsStore.getState().openQuickCreate({ content }); },
         () => t("settings.snippets.page.toast.saveFailed")) : undefined}
       pinned={pinned()} readAloud={message.kind === "footer" ? readAloud(message) : undefined}
-      onPin={row().created > 0 && !promptReadOnly() && (prompt || hasActionText(message)) ? onPin : undefined}
-      onRevert={prompt && !promptReadOnly() && !review() && data.messageActions?.revert
+      onPin={row().created > 0 && !chat.promptReadOnly() && (prompt || hasActionText(message)) ? onPin : undefined}
+      onRevert={prompt && !chat.promptReadOnly() && !review() && data.messageActions?.revert
         ? (files) => void revertTo(row().messageId, files) : undefined}
-      onFork={!promptReadOnly() && !review() ? () => forkAt(row().messageId, !prompt) : undefined}
-      onStartFromAnswer={!prompt && !promptReadOnly() && !review() && data.messageActions?.startFromAnswer
+      onFork={!chat.promptReadOnly() && !review() ? () => forkAt(row().messageId, !prompt) : undefined}
+      onStartFromAnswer={!prompt && !chat.promptReadOnly() && !review() && data.messageActions?.startFromAnswer
         ? () => {
           const scope = actionScope();
           if (!scope || answerForkPending()) return;
@@ -750,7 +746,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
               class={showsPlaceholder() || expandedInput() ? "hidden" : `relative min-h-0 flex-1 ${entry.findingPlace() ? "opacity-0" : ""}`}
               onLayout={({ bounds }) => timelineHasLayout.set(bounds.size.height > 0)}
             >
-              <Each of={transcriptOwners()} key={(owner) => owner}>{mountTranscript}</Each>
+              <Each of={chats.owners()} key={(owner) => owner}>{chats.mount}</Each>
               {() => scrolledOffTop() ? <ChatScrollFadeTop testID={part("fade-top")} /> : null}
               <ChatScrollFadeEnd
                 testID={part("fade-end")}

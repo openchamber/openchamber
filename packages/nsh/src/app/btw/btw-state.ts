@@ -109,7 +109,11 @@ function readPanel(
 export function btwTranscriptSource(boundaryMessageID: string | null, dropNotices: boolean): TranscriptSource {
   const { tail, keep } = createBtwTail(boundaryMessageID, dropNotices);
   return {
-    open: () => NativeTranscript.openSide(),
+    open: () => {
+      const shell = NativeTranscript.openSide();
+      NativeTranscript.refreshKept();
+      return shell;
+    },
     messages: () => tail(NativeTranscript.sideMessages()),
     subscribe: (listener) => NativeTranscript.subscribeSide((changes) => {
       const kept = changes.flatMap((change) => {

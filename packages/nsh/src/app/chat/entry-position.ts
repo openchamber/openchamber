@@ -200,6 +200,11 @@ export function createEntryPosition(input: {
       entry = { sessionId, key: sessionScrollKey(sessionId, input.directory()), decided: false };
       findingPlace.set(true);
     },
+    keepPlace() {
+      if (!entry || transcript.rows().length === 0 || peekMessageFocus(entry.sessionId)) return;
+      const row = data.sessions().find((candidate) => candidate.id === entry?.sessionId);
+      if (!transcript.unreadReply(readVisitBaseline(entry.sessionId), transcript.running() || row?.busy === true)) showRows();
+    },
     close() {
       leave();
       entry = null;

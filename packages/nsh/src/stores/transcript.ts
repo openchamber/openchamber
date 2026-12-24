@@ -1,5 +1,4 @@
 import { batch, computed, effect, signal, untracked } from "nsh";
-import type { ReadonlyListSource } from "nsh";
 import { Transcript as NativeTranscript, type MessageShell, type PartShell, type SessionShell, type TranscriptChange } from "openchamber-native";
 
 import { dropPendingPrompt, dropUnreadInboxPrompts, notePendingPromptDrawn, notePendingPromptsHidden, pendingPrompts } from "../chat/pending-prompts";
@@ -28,24 +27,9 @@ import { selectWorkflowsShown } from "@/lib/workflows/availability";
 import { useWorkflowRunsStore } from "@/lib/workflows/store";
 import { useGlobalSessionStatusStore } from "@/sync/global-session-status";
 import { subscribeStreamGap } from "@/sync/stream-gap";
+import { KEPT_CHATS, snapshotOf, spanBetween, type RowSnapshot, type Span } from "./row-snapshot";
 
 export type TranscriptStore = ReturnType<typeof createTranscriptStore>;
-
-type Span = readonly [at: number, removed: number, inserted: number];
-
-export type RowSnapshot = ReadonlyListSource<Row> & { readonly rows: readonly Row[]; readonly version: number };
-
-let versions = 0;
-
-function snapshotOf(rows: readonly Row[], previous: number | null, span: Span | null): RowSnapshot {
-  return {
-    rows,
-    version: (versions += 1),
-    length: rows.length,
-    at: (index) => rows[index],
-    spliceFrom: (prior) => (span !== null && previous !== null && "version" in prior && prior.version === previous ? span : undefined),
-  };
-}
 
 const sameNumbers = (a: readonly number[], b: readonly number[]) => a.length === b.length && a.every((value, at) => value === b[at]);
 const sameStrings = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((value, at) => value === b[at]);
@@ -114,6 +98,7 @@ export function createTranscriptStore(source: TranscriptSource) {
   let turnOf = new Map<string, string>();
   let starts: number[] = [];
   const cache = new Map<string, Row[]>();
+  const left = new Map<string, { rows: Map<string, Row[]>; open: ReadonlySet<string>; closed: ReadonlySet<string>; groupAll: ReadonlySet<string> }>();
   let awaitingPrompt = false;
   let carrying: string | undefined;
   let reports: ReadonlyMap<string, SubagentReport> = new Map();
@@ -281,18 +266,13 @@ export function createTranscriptStore(source: TranscriptSource) {
   };
 
   const publishChanged = (next: Row[], head = 0) => {
-    const old = rows();
-    let same = head;
-    const shorter = Math.min(old.length, next.length);
-    while (same < shorter && old[same] === next[same]) same += 1;
-    if (same === old.length && same === next.length) {
-      publishPromptPreviews();
-      showClaimed();
+    const span = spanBetween(rows(), next, head);
+    if (span) {
+      publish(next, span);
       return;
     }
-    let tail = 0;
-    while (tail < shorter - same && old[old.length - 1 - tail] === next[next.length - 1 - tail]) tail += 1;
-    publish(next, [same, old.length - same - tail, next.length - same - tail]);
+    publishPromptPreviews();
+    showClaimed();
   };
 
   const rebuildAll = (reset = false) => {
@@ -313,11 +293,11 @@ export function createTranscriptStore(source: TranscriptSource) {
     else publishChanged(next);
   };
 
-  // The server's answer about which sessions run arrives after the transcript is drawn: redraw every turn
-  // once it lands, so a turn it does not list stops reading as live.
+  // The server's answer about which sessions run arrives after the transcript is drawn: every turn is read
+  // again once it lands, so a turn it does not list stops reading as live. Rows it leaves alone stay drawn.
   effect(() => {
     serverActive();
-    untracked(() => { cache.clear(); rebuildAll(true); });
+    untracked(() => rebuildAll());
   });
 
   const withMovedFooters = (dirty: ReadonlySet<string>): ReadonlySet<string> => {
@@ -562,6 +542,19 @@ export function createTranscriptStore(source: TranscriptSource) {
   const openSnapshot = (initiallyOpen: Iterable<string> = []) => {
     hidePending();
     const opened = source.open();
+    batch(() => showOpened(opened, initiallyOpen));
+  };
+
+  const showOpened = (opened: ReturnType<TranscriptSource["open"]>, initiallyOpen: Iterable<string>) => {
+    const previous = untracked(session)?.id;
+    if (previous) {
+      left.delete(previous);
+      left.set(previous, { rows: new Map(cache), open: untracked(open), closed: untracked(closed), groupAll: untracked(groupAll) });
+    }
+    const kept = left.get(opened.id);
+    left.delete(opened.id);
+    for (const id of left.keys()) if (left.size >= KEPT_CHATS) left.delete(id);
+    scrollRequest.set(null);
     session.set(opened);
     serverActive.set(null);
     unclaimed.clear();
@@ -573,11 +566,12 @@ export function createTranscriptStore(source: TranscriptSource) {
     partOwners = null;
     reindex();
     cache.clear();
+    for (const [turn, drawn] of kept?.rows ?? []) cache.set(turn, drawn);
     busy.set(false);
-    const initial = new Set(initiallyOpen);
+    const initial = new Set([...(kept?.open ?? []), ...initiallyOpen]);
     open.set(initial);
-    closed.set(new Set());
-    groupAll.set(new Set([...initial].filter((key) => key.startsWith("g:"))));
+    closed.set(kept?.closed ?? new Set());
+    groupAll.set(new Set([...(kept?.groupAll ?? []), ...[...initial].filter((key) => key.startsWith("g:"))]));
     rebuildAll(true);
     noteLastConversation();
     placePending();

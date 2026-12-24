@@ -49,20 +49,20 @@ impl Transcript {
     /// Opens the live session the data layer has open, with its history in
     /// the store; later changes arrive from the engine.
     pub fn open_live() -> Result<SessionShell, String> {
-        let store = store();
-        let mut store = store.borrow_mut();
-        store.open(&LiveSource)?;
-        store.session().ok_or_else(|| "no session".to_owned())
+        store::open_in(Slot::Main, &LiveSource)
     }
 
     /// Opens the side session the data layer follows (`Data.followSide`)
     /// in the side store, with its history; later changes arrive from the
     /// engine. The open session's store is untouched.
     pub fn open_side() -> Result<SessionShell, String> {
-        let store = store_of(Slot::Side);
-        let mut store = store.borrow_mut();
-        store.open(&SideSource)?;
-        store.session().ok_or_else(|| "no session".to_owned())
+        store::open_in(Slot::Side, &SideSource)
+    }
+
+    /// Brings the text of the parts that views kept from an earlier visit still
+    /// read up to what the last `open_*` loaded. Call it right after opening.
+    pub fn refresh_kept(_cx: &mut ModuleCx) {
+        store::write_opened();
     }
 
     /// Every message of the side session, in order, without part bodies.
@@ -91,10 +91,7 @@ impl Transcript {
     pub fn open_fixture(dir: Option<String>) -> Result<SessionShell, String> {
         let dir = dir.map(PathBuf::from).or_else(default_fixture_dir);
         let source = FixtureSource::new(dir);
-        let store = store();
-        let mut store = store.borrow_mut();
-        store.open(&source)?;
-        store.session().ok_or_else(|| "no session".to_owned())
+        store::open_in(Slot::Main, &source)
     }
 
     /// Every message of the open session, in order, without part bodies.

@@ -6,6 +6,7 @@ import { opencodeClient } from "@/lib/opencode/client";
 import type { Metadata, TextPart } from "@/lib/opencode/model";
 
 import { memo } from "../state/bind";
+import { KEPT_CHATS } from "../stores/row-snapshot";
 import { dropPendingContexts, pendingContexts, pendingPrompts } from "./pending-prompts";
 
 export type ContextRecord = { id: string; text: string; metadata?: Metadata };
@@ -74,6 +75,7 @@ export function createMessageContexts(input: {
   const prompts = memo(input.prompts, sameIds);
   const newest = memo(() => prompts().at(-1) ?? null);
   const newestIsPending = memo(() => pendingPrompts().some((prompt) => prompt.message.id === newest()));
+  const recent = new Map<string, readonly ContextRecord[]>();
   let ticket = 0;
 
   effect(() => {
@@ -85,6 +87,9 @@ export function createMessageContexts(input: {
     void load(sessionId, untracked(input.directory))
       .then((records) => {
         if (mine !== ticket) return;
+        recent.delete(sessionId);
+        recent.set(sessionId, records);
+        for (const id of recent.keys()) if (recent.size > KEPT_CHATS) recent.delete(id);
         loaded.set({ sessionId, records });
         dropPendingContexts(new Set(records.map((record) => record.id)));
       })
@@ -98,7 +103,7 @@ export function createMessageContexts(input: {
     const current = loaded();
     const sessionId = input.sessionId();
     if (!sessionId) return null;
-    const records = current?.sessionId === sessionId ? current.records : [];
+    const records = current?.sessionId === sessionId ? current.records : recent.get(sessionId) ?? [];
     const known = new Set(records.map((record) => record.id));
     const pending = pendingContexts().filter((context) => context.sessionId === sessionId && !known.has(context.id));
     return records.length + pending.length > 0 ? contextsByPrompt(sessionId, [...records, ...pending], prompts()) : null;

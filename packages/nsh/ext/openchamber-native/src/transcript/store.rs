@@ -9,7 +9,7 @@
 
 use std::{
     cell::RefCell,
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     rc::Rc,
 };
 
@@ -189,6 +189,9 @@ pub struct Store {
     revert_cut: Option<String>,
     index: HashMap<String, usize>,
     parts: HashMap<String, Entry>,
+    /// The parts of the sessions left last, oldest first. Chats kept mounted behind the open one still read
+    /// them, and their signals serve the part again when its session comes back.
+    left: VecDeque<(String, HashMap<String, Entry>)>,
     owner: Option<Owner>,
     busy: bool,
     listeners: Vec<(u32, Callback<Vec<TranscriptChange>>)>,
@@ -240,7 +243,7 @@ pub fn part_signals(part_id: &str) -> Option<PartSignals> {
         let store = store_of(slot);
         let mut store = store.borrow_mut();
         let owner = store.owner();
-        let entry = store.parts.get_mut(part_id)?;
+        let entry = store.entry_mut(part_id)?;
         if entry.signals.is_none() {
             let part = &entry.part;
             entry.signals = Some(owner.run(|| PartSignals {
@@ -265,7 +268,7 @@ pub fn part(part_id: &str) -> Option<Part> {
 
 pub(super) fn with_part<T>(part_id: &str, read: impl Fn(&Part) -> T) -> Option<T> {
     for slot in [Slot::Main, Slot::Side] {
-        if let Some(entry) = store_of(slot).borrow().parts.get(part_id) {
+        if let Some(entry) = store_of(slot).borrow().entry(part_id) {
             return Some(read(&entry.part));
         }
     }
@@ -332,7 +335,21 @@ fn preview(text: &str) -> SharedString {
     cut.into()
 }
 
+/// Sessions besides the open one whose parts stay readable: `KEPT_CHATS` in `row-snapshot.ts`, less one.
+const LEFT_SESSIONS: usize = 3;
+
 impl Store {
+    fn entry_mut(&mut self, id: &str) -> Option<&mut Entry> {
+        match self.parts.get_mut(id) {
+            Some(entry) => Some(entry),
+            None => self.left.iter_mut().find_map(|(_, parts)| parts.get_mut(id)),
+        }
+    }
+
+    fn entry(&self, id: &str) -> Option<&Entry> {
+        self.parts.get(id).or_else(|| self.left.iter().find_map(|(_, parts)| parts.get(id)))
+    }
+
     fn shell_of_message(&self, message: &Message) -> MessageShell {
         MessageShell {
             id: message.id.clone().into(),
@@ -458,6 +475,21 @@ impl Store {
         true
     }
 
+    /// Gives a part the signals its views kept from the last visit, and writes what they should say now.
+    fn hand_back(&mut self, id: &str, signals: PartSignals) {
+        let Some(entry) = self.parts.get_mut(id) else { return };
+        entry.signals = Some(signals);
+        let (text, live) = (SharedString::from(entry.part.text.clone()), entry.part.live);
+        let tool = entry.part.tool.is_some();
+        self.writes.push(Box::new(move || {
+            signals.text.set(text);
+            signals.live.set(live);
+            if tool {
+                signals.revision.update(|n| *n += 1);
+            }
+        }));
+    }
+
     fn upsert_message(&mut self, mut message: Message) -> bool {
         if let Some(&at) = self.index.get(&message.id) {
             message.parts = std::mem::take(&mut self.messages[at].parts);
@@ -483,12 +515,17 @@ impl Store {
         let snapshot = source.load()?;
         self.mirrors_live_session = source.mirrors_live_session();
         self.following = None;
-        // The old parts' signals stay with the owner until it is replaced
-        // where the graph is entered (`follow`, a view); only one session
-        // opens per window for now.
         self.messages.clear();
         self.index.clear();
-        self.parts.clear();
+        let parts = std::mem::take(&mut self.parts);
+        if let Some(session) = &self.session {
+            self.left.retain(|(id, _)| *id != session.id);
+            self.left.push_back((session.id.clone(), parts));
+        }
+        let back = self.left.iter().position(|(id, _)| *id == snapshot.session.id).and_then(|at| self.left.remove(at));
+        while self.left.len() > LEFT_SESSIONS {
+            self.left.pop_front();
+        }
         self.busy = false;
         self.revert = snapshot.revert;
         self.revert_cut = snapshot.revert_cut;
@@ -497,6 +534,11 @@ impl Store {
             self.upsert_message(message);
             for part in parts {
                 self.insert_part(part);
+            }
+        }
+        for (id, entry) in back.map(|(_, parts)| parts).unwrap_or_default() {
+            if let Some(signals) = entry.signals {
+                self.hand_back(&id, signals);
             }
         }
         Ok(())
@@ -510,6 +552,8 @@ impl Store {
         self.messages.clear();
         self.index.clear();
         self.parts.clear();
+        self.left.clear();
+        self.writes.clear();
         self.busy = false;
         self.revert = None;
         self.revert_cut = None;
@@ -841,6 +885,26 @@ pub fn message_count(slot: Slot) -> usize {
     store_of(slot).borrow().messages.len()
 }
 
+/// Opens `source` in `slot`'s store. The signal writes wait for `write_opened`: a module call that answers
+/// JS at once runs outside the reactive graph.
+pub fn open_in(slot: Slot, source: &dyn TranscriptSource) -> Result<SessionShell, String> {
+    let store = store_of(slot);
+    let mut store = store.borrow_mut();
+    store.open(source)?;
+    store.session().ok_or_else(|| "no session".to_owned())
+}
+
+/// Writes the signals that opening a session held back, with the stores released.
+pub fn write_opened() {
+    let mut writes = store_of(Slot::Main).borrow_mut().take_writes();
+    writes.extend(store_of(Slot::Side).borrow_mut().take_writes());
+    batch(|| {
+        for write in writes {
+            write();
+        }
+    });
+}
+
 /// Applies `events` to the app's store, then writes the signals they
 /// changed in one batch, with the store released.
 pub fn apply(events: Vec<Event>) {
@@ -1085,6 +1149,38 @@ mod tests {
             write();
         }
         assert_eq!(signals.text.get_untracked().as_ref(), "NEW");
+    }
+
+    #[test]
+    fn a_left_sessions_parts_stay_readable_and_come_back_with_their_new_text() {
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let named = |id: &str, text: &str| {
+            let mut history = history();
+            history.0.session.id = id.into();
+            history.0.messages = vec![(assistant("msg_a"), vec![text_part("prt_a", "msg_a", text)])];
+            history
+        };
+        let mut store = Store::default();
+        store.open(&named("ses_a", "Old")).unwrap();
+        let owner = store.owner();
+        let signals = owner.run(|| PartSignals { text: signal(SharedString::from("Old")), live: signal(false), revision: signal(0_u32) });
+        store.parts.get_mut("prt_a").unwrap().signals = Some(signals);
+        let mut other = history();
+        other.0.session.id = "ses_b".into();
+        store.open(&other).unwrap();
+        assert_eq!(store.entry("prt_a").unwrap().part.text, "Old");
+        assert_eq!(store.messages().len(), 2);
+        store.open(&named("ses_a", "New")).unwrap();
+        for write in store.take_writes() {
+            write();
+        }
+        assert_eq!(signals.text.get_untracked().as_ref(), "New");
+        for id in ["ses_b", "ses_c", "ses_d", "ses_e"] {
+            other.0.session.id = id.into();
+            store.open(&other).unwrap();
+        }
+        assert!(store.entry("prt_a").is_none());
     }
 
     #[test]

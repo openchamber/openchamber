@@ -683,6 +683,16 @@ Not ported for this gate: icons (glyphs stand in), text slicing of long answers 
 
 **Sources.** `src/sources/transcript-source.ts` is the one interface both screens read (`open`, `messages`, `subscribe`, `send`); on the Rust side the store reads a `TranscriptSource` (`source.rs`). `FixtureSource` replays the recorded files. `LiveSource` loads the session the data layer has open and follows nothing itself: the engine mirrors each drain into the store, and `send` goes to `Data.prompt` with the session, text and files the composer was showing. A user message's files come from opencode-kit's `user_files`, so the transcript draws them after a send and after reopening the session. The diagnostic `DataScreen` still reads `Data`'s own row signal.
 
+### Why the last chats stay mounted
+
+Building a chat's rows is most of the cost of a switch, so on the web `src/app/chat/kept-chats.tsx` keeps the last `KEPT_CHATS` transcripts mounted and hidden (one on a phone). `tools/nsh-lab/loop/scenarios/switch.mjs` fails when going back to one is not immediate and whole. Each has its own `List`: a browser list keeps spare row trees for reuse, and that pool must belong to one session.
+
+- There is still one transcript store, on the open session. `src/stores/kept-transcript.ts` is one chat's view of it: it follows the store while its session is open and stands still otherwise. The props move to the next session before its history opens, so a row takes its session and directory from its chat's scope, never from `props`.
+- Opening runs in one `batch`: a kept view goes by the session id and must never see one session's id with another's rows. The store also keeps the rows and folds of the sessions it left, so an unchanged turn comes back as the same row object and is not drawn again.
+- Text lives in Rust signals. The Rust store keeps the parts of the last sessions it left, so a hidden chat can still read them, and hands their signals back when the session reopens. The parked histories of those sessions do not expire. `Transcript.open*` must answer JS at once, and so runs outside the reactive graph and cannot write them; each source calls `Transcript.refreshKept()` right after. A module function that takes `ModuleCx` returns a `Promise` when it has a value: never give one to an `open*`.
+- Whatever every row reads must keep its value across a switch. Wrap anything that depends on `shown` in a `memo`: an unwrapped flag recomputes every row of both chats and doubled the time of a switch.
+- The Session card remembers what the last chats showed, and each section has its own memo, so one changed value does not build the others again.
+
 ### Why live turns go through the transcript store
 
 The data layer's own rows are one per message with a single `MessageText`, enough for the diagnostic screen and too coarse for the chat: a turn hides its work behind a fold, groups tool calls and opens a tool's diff or output. Rendering those rows directly would either lose the native `Transcript` components or force a second row projection. Mapping opencode-kit's messages and parts into the store keeps one set of rows and part views for both recorded and live sessions. The cost is the synthetic id for a text or reasoning part, which opencode-kit does not carry; the id follows the part's index in its step, which OpenCode only appends to.

@@ -18,6 +18,8 @@ import type { SessionCostSettings } from "@/stores/useSessionCostSettingsStore";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { t, translate } from "../lib/i18n";
+import { memo } from "../state/bind";
+import { sameJson } from "../state/same-json";
 import { DiffCount } from "./diff-count/diff-count";
 import { PrChecksValue } from "./pr-checks-value";
 import {
@@ -130,8 +132,8 @@ export function WorkStatusPrimaryGroup(props: WorkStatusPrimaryGroupProps) {
     props.prDescriptor ? formatChangeRequestReference(props.prDescriptor, number) : `#${number}`;
 
   const messages = () => props.sessionMessages ?? NO_MESSAGES;
-  const contextUsage = computed(() => computeContextUsage(messages(), props.contextLimit ?? 0));
-  const lastReplyCacheHit = computed(() => computeLastReplyCacheHit(messages()));
+  const contextUsage = memo(() => computeContextUsage(messages(), props.contextLimit ?? 0), sameJson);
+  const lastReplyCacheHit = memo(() => computeLastReplyCacheHit(messages()), sameJson);
 
   const openSurface = (mode: "git" | "pr") => {
     const directory = props.directory;

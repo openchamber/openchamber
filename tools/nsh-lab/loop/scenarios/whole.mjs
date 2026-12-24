@@ -1,7 +1,7 @@
 // A Settings page appears whole. It is timed in the page, frame by frame.
 // The word motion here makes the apps play one after the other, so one does not slow the other down.
 /** Keeps what is drawn to the right of `left` in each frame that changed, from the next press on. */
-const watcher = `(() => {
+export const watcher = `(() => {
   const range = document.createRange()
   const look = (left) => {
     const items = new Map(), visible = new Map()
@@ -67,7 +67,7 @@ const watcher = `(() => {
   }
 })()`
 
-const watch = async (side, left, ms, action) => {
+export const watch = async (side, left, ms, action) => {
   await side.evaluate(`window.__arm(${left}, ${ms})`)
   await action()
   const seen = await side.evaluate("window.__seen")
@@ -76,7 +76,7 @@ const watch = async (side, left, ms, action) => {
 }
 
 /** When the page came, and what of it came or moved later. */
-const arrival = ({ frames }) => {
+export const arrival = ({ frames }) => {
   const before = frames[0][1].items, last = frames.at(-1)[1].items
   const settled = (name) => frames[frames.findLastIndex(([, { items }]) => items[name] !== last[name]) + 1][0]
   const parts = Object.keys(last).filter((name) => before[name] !== last[name]).map((name) => [name, settled(name)])
