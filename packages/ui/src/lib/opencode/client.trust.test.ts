@@ -270,7 +270,7 @@ describe("OpenCode folder trust in the client", () => {
   for (const [title, clientFolder, refused, pausesClientFolder] of [
     ["declining the folder a session sits in leaves the folder that asked for it open", "/repo/came-from", "/repo/moved-to", false],
     ["a session request about the client's own folder pauses that folder's spelling", "C:/repo/own", "C:\\repo\\own", true],
-    ["a session request about a folder on another machine pauses the client's name for it", "/nodes/node-1/home/u/repo", "/home/u/repo", true],
+    ["a session request about a folder on another machine pauses the client's name for it", "/nodes/0f0f0f0f0f0f/home/u/repo", "/home/u/repo", true],
   ] as const) test(title, async () => {
     const fetch = spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = new URL(input instanceof Request ? input.url : input.toString())
