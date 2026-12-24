@@ -435,7 +435,7 @@ export const AgentsPage: React.FC = () => {
 
   return (
     <SettingsPageLayout
-      title={isNewAgent ? t('settings.agents.page.title.new') : selectedAgent ? agentLabel(selectedAgent, t) : selectedAgentName}
+      title={isNewAgent ? t('settings.agents.page.title.new') : selectedAgent ? agentLabel(selectedAgent) : selectedAgentName}
       description={isNewAgent ? t('settings.agents.page.subtitle.new') : t('settings.agents.page.subtitle.edit')}
       onBlurCapture={autosave.onBlurCapture}
     >

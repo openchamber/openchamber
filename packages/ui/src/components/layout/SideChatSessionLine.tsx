@@ -5,7 +5,6 @@ import { HeaderPlaceMark } from '@/components/session/spaces/HeaderPlaceMark';
 import { useSessionPlace } from '@/components/session/useSessionPlace';
 import { agentLabelById } from '@/lib/agentLabel';
 import { isChatDirectoryPath } from '@/lib/chatDirectories';
-import { useI18n } from '@/lib/i18n';
 import { getProviderModelDisplayName } from '@/lib/modelDisplay';
 import { modelVariantNames } from '@/lib/modelVariants';
 import { findCatalogModel } from '@/lib/opencode/model';
@@ -15,7 +14,6 @@ import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useSession } from '@/sync/sync-context';
 
 export const SideChatSessionLine: React.FC<{ sessionId: string; directory: string | null }> = ({ sessionId, directory }) => {
-  const { t } = useI18n();
   const live = useSession(sessionId);
   const listed = useGlobalSessionsStore((state) => state.entityById.get(sessionId));
   const session = live ?? listed;
@@ -30,7 +28,7 @@ export const SideChatSessionLine: React.FC<{ sessionId: string; directory: strin
     activeProjectFallback: false,
   });
 
-  const agent = session?.agent ? agentLabelById(agents, session.agent, t) : null;
+  const agent = session?.agent ? agentLabelById(agents, session.agent) : null;
   const provider = providers.find((entry) => entry.id === session?.model?.providerID);
   const modelId = session?.model?.id;
   const modelName = modelId ? getProviderModelDisplayName(provider, modelId) || null : null;

@@ -119,10 +119,6 @@ import { tooltipsPanelI18n } from './tooltips-panel.i18n';
 import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict: LocaleDictionary = {
-  "agents.builtin.build": "Desenvolvemento",
-  "agents.builtin.plan": "Planificación",
-  "agents.builtin.general": "Xeneralista",
-  "agents.builtin.explore": "Exploración",
   "settings.appearance.font.system": "Fonte do sistema",
   "settings.appearance.font.systemMono": "Fonte monoespazo do sistema",
   "quota.family.zen": "Modelos Zen",

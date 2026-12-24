@@ -118,10 +118,6 @@ import { tooltipsPanelI18n } from './tooltips-panel.i18n';
 import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict = {
-  'agents.builtin.build': 'פיתוח',
-  'agents.builtin.plan': 'תכנון',
-  'agents.builtin.general': 'כללי',
-  'agents.builtin.explore': 'חקירה',
   'settings.appearance.font.system': 'גופן המערכת',
   'settings.appearance.font.systemMono': 'גופן המערכת ברוחב קבוע',
   'quota.family.zen': 'מודלי Zen',

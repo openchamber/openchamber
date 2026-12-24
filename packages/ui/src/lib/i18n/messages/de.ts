@@ -118,10 +118,6 @@ import { tooltipsPanelI18n } from './tooltips-panel.i18n';
 import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict = {
-  'agents.builtin.build': 'Entwicklung',
-  'agents.builtin.plan': 'Planung',
-  'agents.builtin.general': 'Allgemein',
-  'agents.builtin.explore': 'Erkundung',
   'settings.appearance.font.system': 'Systemschrift',
   'settings.appearance.font.systemMono': 'Nichtproportionale Systemschrift',
   'quota.family.zen': 'Zen-Modelle',

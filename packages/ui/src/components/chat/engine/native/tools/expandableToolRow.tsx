@@ -365,7 +365,7 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
             if (canQuickOpen && quick.parentElement !== titles) titles.append(quick);
             else if (!canQuickOpen) quick.remove();
             syncClass(titles, cn('flex items-center min-w-0 flex-1', canQuickOpen || subagentSessionId ? 'gap-1' : 'gap-2'));
-            agentLabel = subtaskAgentLabel(nextContext.agents, subagentAgent(toolInput), t);
+            agentLabel = subtaskAgentLabel(nextContext.agents, subagentAgent(toolInput));
             const subtaskLabel = subtaskSession ? t('chat.toolPart.openSubtask', { type: agentLabel }) : undefined;
             syncAttribute(subtask, 'aria-label', subtaskLabel);
             syncAttribute(subtask, 'data-row-tooltip', subtaskLabel);

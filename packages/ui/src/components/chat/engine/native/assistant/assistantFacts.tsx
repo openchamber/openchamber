@@ -125,7 +125,7 @@ export function createAssistantFacts(root: HTMLElement) {
                 syncChildren(model, []);
             }
             if (info.agentName) {
-                syncText(agentText, agentLabelById(context.agents, info.agentName, context.i18n.t));
+                syncText(agentText, agentLabelById(context.agents, info.agentName));
             }
             if (info.duration) {
                 syncText(durationText, info.duration);

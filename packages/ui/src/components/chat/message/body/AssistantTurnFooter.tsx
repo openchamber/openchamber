@@ -55,7 +55,7 @@ export const AssistantTurnFooter = ({
     const { t } = useI18n();
     const directory = useChatTranscriptDirectory();
     const agents = useConfigStore((state) => selectConfigAgentsForDirectory(state, directory));
-    const footerAgentLabel = footerAgentName ? agentLabelById(agents, footerAgentName, t) : undefined;
+    const footerAgentLabel = footerAgentName ? agentLabelById(agents, footerAgentName) : undefined;
     const facts = <>
         {footerModelName ? (
             <span className="flex min-w-0 shrink items-center gap-1.5">

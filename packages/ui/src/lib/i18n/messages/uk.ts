@@ -119,10 +119,6 @@ import { tooltipsPanelI18n } from './tooltips-panel.i18n';
 import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict: Record<I18nKey, string> = {
-  'agents.builtin.build': 'Розробка',
-  'agents.builtin.plan': 'Планування',
-  'agents.builtin.general': 'Універсальний',
-  'agents.builtin.explore': 'Дослідження',
   'settings.appearance.font.system': 'Системний',
   'settings.appearance.font.systemMono': 'Системний моноширинний',
   'quota.family.zen': 'Моделі Zen',
