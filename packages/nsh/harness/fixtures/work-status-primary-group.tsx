@@ -35,7 +35,7 @@ export function WorkStatusPrimaryGroupFixture() {
             leaveWorkStatus={probe(`${state.id}:leave`)}
             onPresenceChange={(present) => probe(`${state.id}:presence:${present}`)()}
             children={({ session, repository }) => (
-              <View class="w-full gap-2">
+              <View class="w-full gap-7">
                 {session}
                 {repository}
               </View>

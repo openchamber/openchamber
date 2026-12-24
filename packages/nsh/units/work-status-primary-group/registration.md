@@ -55,6 +55,10 @@ import { WorkStatusPrimaryGroupFixture } from "./work-status-primary-group";
 | `openExternalUrl?` | `openExternalUrl` (`lib/url`) | Nothing opens |
 | `onPresenceChange?: (present) => void` | `useReportWorkStatusPresence('session-repository', …)` (`components/chat/work-status/presenceContext`) | Not reported |
 
+## Space between the two sections
+
+React's section brings its own 20 px (`[&:not(:first-child)]:mt-5`). An NSH section has no margin: whoever stacks sections adds the 20 px, as `work-status-section-list.tsx` does with `gap-5`. React's fixture stacks the sections 8 px apart, so they stand 28 px apart there, and the NSH fixture uses `gap-7` for the same place.
+
 ## Needs from other units
 
 - work-status-primitives: `WorkStatusSection`, `WorkStatusRow`, `WorkStatusValue`, `WorkStatusPill`, `WorkStatusCallout`, `WorkStatusMeter`, `WorkStatusNote` with React's props plus `testID` on `WorkStatusSection` and `WorkStatusRow`; colors arrive as React's CSS strings (`var(--status-error)`, `var(--pr-open)`, `color-mix(…)`).
