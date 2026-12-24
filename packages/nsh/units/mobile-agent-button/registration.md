@@ -30,7 +30,7 @@ import { MobileAgentButtonAutoFixture, MobileAgentButtonEmptyFixture, MobileAgen
 ## `packages/nsh/DOCUMENTATION.md`
 
 ```markdown
-| MobileAgentButton | `components/chat/MobileAgentButton.tsx` | `src/ui/mobile-agent-button.tsx`: tap cycles the agent, a 500 ms hold opens the picker, and Auto hides the control | NSH handles the press gesture and shows the hint with its native desktop tooltip. The caller supplies session selection, availability and the resolved resting color |
+| MobileAgentButton | `components/chat/MobileAgentButton.tsx` | `src/ui/mobile-agent-button.tsx`: tap cycles the agent, a 500 ms hold opens the picker, and Auto hides the control | NSH handles the press gesture and shows the hint with its native desktop tooltip. The button reads the session's agent and its availability from the stores, and the caller supplies the resolved resting color |
 ```
 
 ## `packages/nsh/theme/derived.json`
@@ -46,8 +46,7 @@ Regenerate the theme files after applying the derived token so the comparison us
 | Prop | React source | When omitted |
 |---|---|---|
 | `currentSessionId` | `components/chat/chatColumnSession.ts`, `useChatSessionSelection` | Uses the shared session UI store's current session. A pinned column passes its own ID or `null`. |
-| `sessionAgentName` | `sync/selection-store.ts`, `getSessionAgentSelection` | Uses the current agent from the shared configuration store. |
-| `agentUnavailable` | `components/chat/agentAvailability.ts`, `useAgentMissingFromCatalog` | Shows no warning. The caller supplies the result for the current agent in the chat's directory once the catalog is known. |
+| `directory` | `components/chat/chatColumnSession.ts`, `useChatSessionSelection` | With no `currentSessionId` either, uses the shared session UI store's directory. Otherwise the active catalog decides whether the agent is available. |
 | `restingAgentColor` | `hooks/useAgentColors.ts`, `useAgentColors`, and `lib/agentColors.ts`, `restingAgentColor` | Uses the built-in Build resting tone. The caller supplies the resolved resting color for custom or palette-assigned colors. |
 
 ## Fixture coverage

@@ -22,6 +22,14 @@ describe("MobileAgentButton", () => {
       }
     });
 
+    test(`draws every label in React's color, ${scheme}`, async () => {
+      const app = await openUnit(unit, { colorScheme: scheme });
+      for (const { id } of mobileAgentButtonStates) {
+        const node = react.nodes.find((entry: { testID: string | null }) => entry.testID === id);
+        expect({ id, color: app.spanStyle(`id:${id} >> text:${node?.text}`).color }).toEqual({ id, color: node?.color });
+      }
+    });
+
     test(`takes React's hover fill, ${scheme}`, async () => {
       const app = await openUnit(unit, { colorScheme: scheme });
       await expectHoverFill(app, react, base);
@@ -98,7 +106,7 @@ describe("MobileAgentButton", () => {
   });
 
   test("Tab reaches the control, and Enter and Space preserve the pointer-only actions", async () => {
-    const app = await openUnit(unit);
+    const app = await openUnit(unit, { platform: "linux" });
     await app.keyboard.press("tab");
     expect(probeCount(app, `${base}:focus`)).toBe(1);
     await app.keyboard.press("enter");

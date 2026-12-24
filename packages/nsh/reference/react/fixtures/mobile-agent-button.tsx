@@ -8,6 +8,7 @@ import { formatMessage, I18nProvider, useI18n } from "@/lib/i18n";
 import { dict as arabic } from "@/lib/i18n/messages/ar";
 import { I18nContext } from "@/lib/i18n/react-context";
 import { getDefaultTheme } from "@/lib/theme/themes";
+import { createEmptyDirectoryScopedConfig } from "@/stores/config/directorySnapshots";
 import { useConfigStore } from "@/stores/useConfigStore";
 import { useSelectionStore } from "@/sync/selection-store";
 
@@ -18,6 +19,7 @@ import {
   mobileAgentButtonStates,
   type MobileAgentButtonState,
 } from "../../../src/ui/mobile-agent-button.states";
+import { usePhoneStyles } from "./phone";
 import { Tag, Tagger } from "./tag";
 
 const dark = new URLSearchParams(location.search).get("scheme") === "dark";
@@ -56,16 +58,19 @@ function AgentButtons({
   states: readonly MobileAgentButtonState[];
   mode: "manual" | "empty" | "auto";
 }) {
+  usePhoneStyles();
   const i18n = useI18n();
   const [ready, setReady] = useState(false);
   useLayoutEffect(() => {
     const config = useConfigStore.getState();
     const selection = useSelectionStore.getState();
+    const agents = mode === "empty" ? [] : mobileAgentButtonRoster;
+    const catalog = { ...createEmptyDirectoryScopedConfig([], agents), providersLoaded: true, agentsLoaded: true };
     useConfigStore.setState({
-      agents: mode === "empty" ? [] : mobileAgentButtonRoster,
+      agents,
       agentsLoaded: true,
       activeDirectoryKey: "/ready",
-      directoryScoped: {},
+      directoryScoped: { "/ready": catalog, "/": catalog },
       currentAgentName: undefined,
       currentProviderId: mode === "auto" ? "openchamber" : "",
       currentModelId: mode === "auto" ? "auto" : "",

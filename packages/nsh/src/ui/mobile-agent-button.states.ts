@@ -6,7 +6,7 @@ export type MobileAgentButtonState = {
   direction: "ltr" | "rtl";
   sessionAgentName?: string;
   noSession?: boolean;
-  restingAgentColor?: string;
+  agentColor?: string;
   catalog?: "pending" | "missing";
 };
 
@@ -19,7 +19,7 @@ export const mobileAgentButtonStates: readonly MobileAgentButtonState[] = [
   { id: "mobile-agent-button-base", width: 320, direction: "ltr" },
   { id: "mobile-agent-button-selected", width: 320, direction: "ltr", sessionAgentName: "build" },
   { id: "mobile-agent-button-pending", width: 320, direction: "ltr", sessionAgentName: "build", catalog: "pending" },
-  { id: "mobile-agent-button-custom", width: 320, direction: "ltr", sessionAgentName: "audit", restingAgentColor: "color-mix(in oklab, #a676e8 55%, var(--muted-foreground))" },
+  { id: "mobile-agent-button-custom", width: 320, direction: "ltr", sessionAgentName: "audit", agentColor: "#a676e8" },
   { id: "mobile-agent-button-new-draft", width: 320, direction: "ltr", sessionAgentName: "audit", noSession: true },
   { id: "mobile-agent-button-unavailable", width: 320, direction: "ltr", sessionAgentName: "review", catalog: "missing" },
   { id: "mobile-agent-button-narrow", width: 136, direction: "ltr", sessionAgentName: "révision des changements et des dépendances du projet", catalog: "missing" },

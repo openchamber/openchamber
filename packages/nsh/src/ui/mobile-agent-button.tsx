@@ -1,8 +1,10 @@
 import { computed, Image, Text, View } from "nsh";
 
+import { isAgentMissingForDirectory } from "@/components/chat/agentAvailability";
 import { getAgentDisplayName } from "@/components/chat/mobileControlsUtils";
 import { isAutoModel } from "@/lib/routing/autoModel";
 import { useConfigStore } from "@/stores/useConfigStore";
+import { useSelectionStore } from "@/sync/selection-store";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { t } from "../lib/i18n";
@@ -13,8 +15,7 @@ export type MobileAgentButtonProps = {
   onOpenAgentPanel: () => void;
   className?: string;
   currentSessionId?: string | null;
-  sessionAgentName?: string | null;
-  agentUnavailable?: boolean;
+  directory?: string | null;
   restingAgentColor?: string | ((name: string) => string);
   testID?: string;
 };
@@ -27,8 +28,16 @@ export function MobileAgentButton(props: MobileAgentButtonProps) {
     const sessionId = props.currentSessionId === undefined
       ? useSessionUIStore((state) => state.currentSessionId)
       : props.currentSessionId;
+    const sessionAgentName = useSelectionStore((state) => (sessionId ? state.getSessionAgentSelection(sessionId) : null));
     const currentAgentName = useConfigStore((state) => state.currentAgentName);
-    return (sessionId && props.sessionAgentName) || currentAgentName;
+    return sessionAgentName || currentAgentName;
+  });
+  const agentUnavailable = computed(() => {
+    const directory = props.currentSessionId === undefined
+      ? useSessionUIStore((state) => state.currentSessionDirectory)
+      : props.directory;
+    const name = agentName();
+    return useConfigStore((state) => isAgentMissingForDirectory(state, directory || undefined, name));
   });
   const label = computed(() => {
     const name = agentName();
@@ -37,7 +46,7 @@ export function MobileAgentButton(props: MobileAgentButtonProps) {
   });
   const unavailableText = computed(() => {
     const name = agentName();
-    return props.agentUnavailable && name ? t("chat.modelControls.agentUnavailable", { agent: name }) : undefined;
+    return agentUnavailable() && name ? t("chat.modelControls.agentUnavailable", { agent: name }) : undefined;
   });
   const restingColor = () => {
     const color = props.restingAgentColor;

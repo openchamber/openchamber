@@ -49,7 +49,7 @@ export function themeColor(color: string, theme: Theme): string {
   return typeof value === "string" ? value : color;
 }
 
-function restingColor(color: string, theme: Theme): string | undefined {
+export function restingColor(color: string, theme: Theme): string | undefined {
   const mixed = parseColor(`color-mix(in oklab, ${themeColor(color, theme)} 55%, ${theme.colors.surface.mutedForeground})`, theme.metadata.variant);
   return mixed ? colorHex(mixed) : undefined;
 }

@@ -7,6 +7,7 @@ import { listModelVariantIds } from "@/lib/modelVariants";
 import { opencodeClient } from "@/lib/opencode/client";
 import { isAutoModel } from "@/lib/routing/autoModel";
 import { isStaleAutoSelection, selectIsModelMissingFromCatalog, useConfigStore } from "@/stores/useConfigStore";
+import { useContextStore } from "@/stores/contextStore";
 import { selectAutoReady, useRoutingStore } from "@/stores/useRoutingStore";
 import { useSelectionStore } from "@/sync/selection-store";
 
@@ -138,6 +139,7 @@ export function createComposerChoices(
   const storeReady = select(useConfigStore, (state) => state.providersLoaded && state.agentsLoaded);
   const modelMissing = select(useConfigStore, (state) => selectIsModelMissingFromCatalog(state, undefined, state.currentProviderId, state.currentModelId));
   const storeAgents = select(useConfigStore, (state) => state.agents);
+  const contextHydrated = select(useContextStore, (state) => state.hasHydrated);
   const storeProviders = select(useConfigStore, (state) => state.providers);
   followModelEffort(() => {
     const current = scope();
@@ -290,7 +292,7 @@ export function createComposerChoices(
   effect(() => {
     const current = scope();
     const agentName = sessionRecord()?.agent?.trim();
-    if (!storeReady() || !current || current.startsWith("draft:") || !agentName) return;
+    if (!contextHydrated() || !current || current.startsWith("draft:") || !agentName) return;
     untracked(() => {
       if (!useSelectionStore.getState().followSessionAgent(current, agentName)) return;
       const config = useConfigStore.getState();

@@ -1,7 +1,10 @@
-import { cleanup, signal, View } from "nsh";
+import { cleanup, colorScheme, View } from "nsh";
 
+import { getDefaultTheme } from "@/lib/theme/themes";
 import { useConfigStore } from "@/stores/useConfigStore";
+import { useSelectionStore } from "@/sync/selection-store";
 
+import { restingColor } from "../../src/app/composer/model-picker-host";
 import { showLocale } from "../../src/lib/i18n";
 import { MobileAgentButton } from "../../src/ui/mobile-agent-button";
 import {
@@ -13,8 +16,8 @@ import {
 } from "../../src/ui/mobile-agent-button.states";
 import { probe } from "../probe";
 
-function AgentFrame({ id, width, direction, sessionAgentName, catalog, noSession, restingAgentColor }: MobileAgentButtonState) {
-  const agentName = signal(sessionAgentName);
+function AgentFrame({ id, width, direction, sessionAgentName, catalog, noSession, agentColor }: MobileAgentButtonState) {
+  const agentName = () => useSelectionStore((state) => state.getSessionAgentSelection(id));
   const cycleAgent = probe(`${id}:onCycleAgent`);
   return (
     <View testID={`${id}-frame`} class="flex-row items-center" style={{ width, direction }} onFocusIn={probe(`${id}:focus`)}>
@@ -22,12 +25,11 @@ function AgentFrame({ id, width, direction, sessionAgentName, catalog, noSession
         testID={id}
         className="px-0"
         currentSessionId={noSession ? null : id}
-        sessionAgentName={agentName()}
-        agentUnavailable={catalog === "missing" && agentName() !== "build"}
-        restingAgentColor={agentName() === sessionAgentName ? restingAgentColor : undefined}
+        directory={catalog === "pending" ? "/pending" : "/ready"}
+        restingAgentColor={agentColor && agentName() === sessionAgentName ? restingColor(agentColor, getDefaultTheme(colorScheme() === "dark")) : undefined}
         onCycleAgent={() => {
           cycleAgent();
-          agentName.set("build");
+          useSelectionStore.getState().saveSessionAgentSelection(id, "build");
         }}
         onOpenAgentPanel={probe(`${id}:onOpenAgentPanel`)}
       />
@@ -37,12 +39,19 @@ function AgentFrame({ id, width, direction, sessionAgentName, catalog, noSession
 
 function agentButtonFixture(states: readonly MobileAgentButtonState[], mode: "manual" | "empty" | "auto") {
   const config = useConfigStore.getState();
-  cleanup(() => useConfigStore.setState(config));
+  const selection = useSelectionStore.getState();
+  cleanup(() => { useConfigStore.setState(config); useSelectionStore.setState(selection); });
   useConfigStore.setState({
     agents: mode === "empty" ? [] : mobileAgentButtonRoster,
+    agentsLoaded: true,
+    activeDirectoryKey: "/ready",
+    directoryScoped: {},
     currentAgentName: undefined,
     currentProviderId: mode === "auto" ? "openchamber" : "",
     currentModelId: mode === "auto" ? "auto" : "",
+  });
+  useSelectionStore.setState({
+    sessionAgentSelections: new Map(states.flatMap(({ id, sessionAgentName }) => sessionAgentName ? [[id, sessionAgentName] as const] : [])),
   });
   void showLocale(mode === "manual" ? "ar" : "en");
   return (

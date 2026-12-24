@@ -938,7 +938,7 @@ export function ComposerHost(props: ComposerHostProps) {
             <MobileModelButton testID="composer-mobile-model" onOpenModel={() => mobilePanel.set("model")} className="min-w-0 px-0" />
             <MobileEffortButton onCycleThinking={() => { if (cycleThinkingVariant(props.sessionId)) markOutsideComposerPick(props.sessionId); }} onOpenThinking={() => mobilePanel.set("variant")} />
           </View>
-          <MobileAgentButton onOpenAgentPanel={() => mobilePanel.set("agent")} onCycleAgent={cycleAgent} restingAgentColor={modelControlsProps.restingAgentColor} className="shrink-0 px-0" />
+          <MobileAgentButton currentSessionId={props.sessionId} directory={props.sessionId ? props.directory : null} onOpenAgentPanel={() => mobilePanel.set("agent")} onCycleAgent={cycleAgent} restingAgentColor={modelControlsProps.restingAgentColor} className="shrink-0 px-0" />
         </>
       )}
     </View>
