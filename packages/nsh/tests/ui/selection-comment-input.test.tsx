@@ -64,5 +64,6 @@ describe("SelectionCommentInput", () => {
     const base = app.layout("id:selection-comment-input-base");
     expect((field?.height ?? 0) > (base?.height ?? 0)).toBe(true);
     expect((attach?.y ?? 0) - (field?.y ?? 0)).toBeGreaterThan(30);
+    expect(attach?.x).toBe(app.layout("id:selection-comment-input-base-attach")?.x);
   });
 });

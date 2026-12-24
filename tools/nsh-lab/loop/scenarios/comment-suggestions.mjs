@@ -31,6 +31,15 @@ export const scenarios = [{ name: "chat", run: async (side, tools) => {
   await suggest(side, "chat", tools)
   await side.press("Tab"); await wait(500); note("Tab without a snippet leaves the field", !(await inField(side)))
   note("the list closed", (await side.find({ contains: "Create #qq" })).length === 0)
+} }, { name: "long", run: async (side, { note, wait, shot }) => {
+  await side.waitText("пауза між повторами", { timeoutMs: 30_000 }); await wait(1500)
+  const line = (await side.find({ contains: "пауза між повторами" })).at(-1)
+  await side.drag({ x: line.x + 4, y: line.y + 8 }, { x: 120 }); await wait(1200)
+  await side.click({ text: "Comment" }); await wait(800)
+  const attach = async () => { const [field, send] = [await fieldBox(side), (await side.find({ label: "Attach" })).at(0)]; return send ? [Math.round((send.x - field[0]) / 4), Math.round((send.y - field[1]) / 4)] : null }
+  await side.type("One line"); await wait(700); note("attach from the field, one line", await attach())
+  await side.type(" that grows and grows until the text needs a second line"); await wait(900)
+  await shot("long"); note("attach from the field, wrapped", await attach())
 } }, { name: "file", run: async (side, tools) => {
   const { note, wait } = tools
   await side.waitText("3 files changed", { timeoutMs: 30_000 }); await wait(1500)

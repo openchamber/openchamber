@@ -169,6 +169,14 @@ describe("InlineCommentInput", () => {
     expect(probeCount(app, `${id("review-adding")}:review.add:Hold this for the review.:20-22`)).toBe(1);
   });
 
+  test("the floating field's Cancel sits on its top start corner, where React draws it", async () => {
+    const app = await openUnit(UNIT);
+    const cancel = `${id("floating-text")}-cancel`;
+    const react = reactLight.nodes.find((node: { testID: string | null }) => node.testID === cancel);
+    const shown = app.layout(`id:${cancel}`);
+    expect({ x: shown?.x, y: shown?.y }).toEqual({ x: react?.bounds.x, y: react?.bounds.y });
+  });
+
   test("a floating field with text offers Cancel and Comment and no footer", async () => {
     const app = await openUnit(UNIT);
     expect(app.count(`id:${id("floating-text")}-toolbar`)).toBe(0);

@@ -141,17 +141,14 @@ export function SelectionCommentInput(props: SelectionCommentInputProps) {
             buttonClassName="size-8 items-center justify-center rounded-full hover:bg-interactive-hover"
           />
         </View>
-        <Tooltip content={<Text>{t("chat.textSelection.comment.attach")}</Text>}>
+        <Tooltip triggerClass={cx("col-start-3 mb-0.5", commentSendRow(dictating(), stacked()))} content={<Text>{t("chat.textSelection.comment.attach")}</Text>}>
           <Button
             testID={part("attach")}
             role="button"
             onPress={attach}
             disabled={dictating()}
             accessibilityLabel={t("chat.textSelection.comment.attach")}
-            class={cx(
-              "col-start-3 mb-0.5 h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-base text-primary-foreground transition-opacity duration-150 hover:opacity-90 disabled:opacity-50",
-              commentSendRow(dictating(), stacked()),
-            )}
+            class="h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-base text-primary-foreground transition-opacity duration-150 hover:opacity-90 disabled:opacity-50"
           >
             <Icon name="attachment-2" class="h-4 w-4" />
           </Button>

@@ -214,6 +214,7 @@ export function InlineCommentInput(props: InlineCommentInputProps) {
 
   const cancelButton = (size: string, iconSize: string, floatingButton: boolean) => (
     <Tooltip
+      triggerClass={floatingButton ? "absolute -start-1 -top-1 z-10" : undefined}
       content={<TipLabel text={t("inlineComment.actions.cancel")} />}
       side="top"
       sideOffset={6}
@@ -229,7 +230,7 @@ export function InlineCommentInput(props: InlineCommentInputProps) {
         onPress={() => props.onCancel()}
         class={cx(
           floatingButton
-            ? "absolute -start-1 -top-1 z-10 rounded-full bg-oc-glass-popover text-muted-foreground hover:text-foreground disabled:opacity-0"
+            ? "rounded-full bg-oc-glass-popover text-muted-foreground hover:bg-oc-glass-popover hover:text-foreground disabled:opacity-0"
             : "shrink-0 text-muted-foreground",
           "transition duration-150",
           hasText() ? "scale-100 opacity-100" : floatingButton ? "scale-75 opacity-0" : "scale-90 opacity-0",
