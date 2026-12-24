@@ -1,0 +1,41 @@
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+index 8d2fab5..c5f16b1 100644
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -269,6 +269,9 @@ const FRAME_HELD_MS = 16;
+  * frames stop (a hidden tab). */
+ const ENTER_LATE_MS = 250;
+ 
++/** How long a modal comes and goes, by its motion, as `.nsh-modal` draws it. */
++const MODAL_MS = { slide: 350, fade: 150 };
++
+ /** View kinds whose frames, appearing and disappearing are navigation's. */
+ const NAVIGATED = new Set(["stack", "screen", "modal", "header", "accessory"]);
+ 
+@@ -535,7 +538,7 @@ a.nsh-link { color: inherit; text-decoration: none; outline: none; }
+ .nsh-page-header { z-index: 1; }
+ .nsh-screen { isolation: isolate; }
+ /* Modals: transparent layers over the root; what shows is the app's. */
+-.nsh-modal { transition: transform .35s cubic-bezier(.2,.8,.2,1), opacity .25s ease; z-index: 100; }
++.nsh-modal { transition: transform .35s cubic-bezier(.2,.8,.2,1), opacity .15s ease-out; z-index: 100; }
+ /* Overlays above the modals (layer="top", a toast over a dialog): over their layers and backdrops, under the
+    alerts' (.nsh-dialog-backdrop). */
+ .nsh-root > .nsh-top-layer { z-index: 200; }
+@@ -9792,7 +9795,7 @@ class Player {
+       el._showTimer = setTimeout(() => {
+         el._showTimer = 0;
+         this.event(el._id, "onShow");
+-      }, motion === "none" ? 0 : 350);
++      }, MODAL_MS[motion] ?? 0);
+     };
+     requestAnimationFrame(() => requestAnimationFrame(enter));
+     setTimeout(enter, ENTER_LATE_MS);
+@@ -9853,7 +9856,7 @@ class Player {
+         this.dropLeftWith(el);
+       }
+       if (!reported) this.event(el._id, "onDismiss");
+-    }, motion === "none" ? 0 : 350);
++    }, motion === "fade" ? 250 : MODAL_MS[motion] ?? 0);
+   }
+ 
+   /** Shows `el`, a child of the root, in the top layer over what is there
