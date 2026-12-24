@@ -86,6 +86,14 @@ describe("PermissionCard", () => {
 });
 
 describe("PermissionActions", () => {
+  test("denying from the card sends the typed reason, trimmed", async () => {
+    const app = await openUnit("permission-card");
+    await app.press("id:permission-card-bash-actions-add-note");
+    await app.type("id:permission-card-bash-actions-note-field", " Use a branch ");
+    await app.press("id:permission-card-bash-actions-deny");
+    expect(probeCount(app, "response:permission-card-bash:reject:Use a branch")).toBe(1);
+  });
+
   test("inline: allow once, always and deny each reply once with their value", async () => {
     const app = await openUnit("permission-card");
     for (const [name, reply] of [["once", "once"], ["always", "always"], ["deny", "reject"]] as const) {

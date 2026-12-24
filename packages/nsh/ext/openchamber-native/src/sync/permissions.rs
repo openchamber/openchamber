@@ -25,6 +25,10 @@ pub struct PermissionAsk {
     pub metadata: Option<String>,
     /// The server's note for the user.
     pub message: Option<String>,
+    /// The message holding the tool call that asked, absent for other sources.
+    pub source_message: Option<String>,
+    /// That tool call's id.
+    pub source_call: Option<String>,
     /// A reply is awaiting the server.
     pub responding: bool,
 }
@@ -44,10 +48,14 @@ struct WireAsk {
     metadata: Option<Value>,
     #[serde(default)]
     message: Option<String>,
+    #[serde(default)]
+    source: Option<Value>,
 }
 
 impl From<WireAsk> for PermissionAsk {
     fn from(wire: WireAsk) -> Self {
+        let tool = wire.source.filter(|source| source["type"] == "tool");
+        let source = |key: &str| tool.as_ref().and_then(|source| source[key].as_str()).map(str::to_owned);
         PermissionAsk {
             id: wire.id,
             session: wire.session,
@@ -56,6 +64,8 @@ impl From<WireAsk> for PermissionAsk {
             save: wire.save,
             metadata: wire.metadata.filter(|value| !value.is_null()).map(|value| value.to_string()),
             message: wire.message,
+            source_message: source("messageID"),
+            source_call: source("id"),
             responding: false,
         }
     }
@@ -166,7 +176,16 @@ fn gone(result: &Result<(), String>) -> bool {
     result.as_ref().is_err_and(|error| error.ends_with("http status: 404"))
 }
 
-pub(super) async fn respond(session: String, id: String, reply: String) -> Result<(), String> {
+/// The reply's body: only a refusal carries the user's note.
+fn reply_body(reply: &str, note: Option<&str>) -> Value {
+    let mut body = serde_json::json!({ "decision": reply });
+    if let Some(note) = note.map(str::trim).filter(|note| !note.is_empty() && reply == "reject") {
+        body["message"] = note.into();
+    }
+    body
+}
+
+pub(super) async fn respond(session: String, id: String, reply: String, note: Option<String>) -> Result<(), String> {
     if global::<Status>().with_untracked(|state| state.state != "open") {
         return Err("The server is offline".into());
     }
@@ -188,7 +207,7 @@ pub(super) async fn respond(session: String, id: String, reply: String) -> Resul
     let request = encode(&id);
     let owner = encode(&session);
     let route = format!("/api/session/{owner}/permission/{request}/reply");
-    let result = super::hub_write(server, "POST", route, Some(serde_json::json!({ "decision": reply }))).await.map(|_| ());
+    let result = super::hub_write(server, "POST", route, Some(reply_body(&reply, note.as_deref()))).await.map(|_| ());
     if followed(slot).is_some_and(|(followed, _, _)| followed == session) {
         if result.is_ok() || gone(&result) {
             advance(slot);
@@ -207,7 +226,7 @@ pub(super) async fn respond(session: String, id: String, reply: String) -> Resul
 
 #[cfg(test)]
 mod tests {
-    use super::{PermissionAsk, WireAsk, gone};
+    use super::{PermissionAsk, WireAsk, gone, reply_body};
 
     #[test]
     fn only_a_missing_request_is_gone() {
@@ -217,16 +236,25 @@ mod tests {
     }
 
     #[test]
+    fn only_a_refusal_carries_the_trimmed_note() {
+        assert_eq!(reply_body("reject", Some("  Use ./docs  ")), serde_json::json!({ "decision": "reject", "message": "Use ./docs" }));
+        assert_eq!(reply_body("reject", Some("  ")), serde_json::json!({ "decision": "reject" }));
+        assert_eq!(reply_body("once", Some("Use ./docs")), serde_json::json!({ "decision": "once" }));
+    }
+
+    #[test]
     fn a_listed_request_keeps_what_the_card_shows() {
         let wire: WireAsk = serde_json::from_value(serde_json::json!({
             "id": "per_1", "sessionID": "ses_fork", "action": "bash", "resources": ["git status"],
-            "save": ["git *"], "metadata": { "command": "git status" }, "message": "Run it?"
+            "save": ["git *"], "metadata": { "command": "git status" }, "message": "Run it?",
+            "source": { "type": "tool", "messageID": "msg_1", "id": "call_1" }
         }))
         .unwrap();
         let ask = PermissionAsk::from(wire);
         assert_eq!(ask.resources, ["git status"]);
         assert_eq!(ask.metadata.as_deref(), Some(r#"{"command":"git status"}"#));
         assert_eq!(ask.message.as_deref(), Some("Run it?"));
+        assert_eq!((ask.source_message.as_deref(), ask.source_call.as_deref()), (Some("msg_1"), Some("call_1")));
         let bare: WireAsk = serde_json::from_value(serde_json::json!({ "id": "per_2", "sessionID": "s", "action": "read" })).unwrap();
         let bare = PermissionAsk::from(bare);
         assert!(bare.resources.is_empty() && bare.metadata.is_none());

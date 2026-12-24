@@ -3,6 +3,7 @@ import type { Accessor } from "nsh";
 
 import { formDraftScope } from "@/components/chat/formDrafts";
 import { resolveFormDockMode, resolveFormsInChat } from "@/components/chat/formsInChat";
+import { formatPathForDisplay } from "@/lib/directoryDisplay";
 import { opencodeClient } from "@/lib/opencode/client";
 import type { FormRequest, PermissionRequest } from "@/lib/opencode/model";
 import { readWebSearchConsent } from "@/lib/opencode/websearch";
@@ -18,8 +19,10 @@ import type { FormCardProps } from "../../ui/form-card";
 import type { FormDockProps } from "../../ui/form-dock";
 import type { PermissionDockProps } from "../../ui/permission-dock";
 import { permissionRequestOf } from "../btw/btw-requests";
+import { filesystemHome } from "../../sources/filesystem-home";
 import { chatActionUnavailable } from "../connection/action-availability";
 import { liveForms } from "./live-forms";
+import { liveSourceCommands } from "./permission-source";
 
 type Prepare = (id: string, directory: string) => Promise<() => void>;
 
@@ -59,25 +62,23 @@ export function createChatRequests(input: ChatRequestsInput): ChatRequests {
   const shortcutsOf = livePermissionShortcuts();
   const ownAsks = () => pendingPermissions().items.filter((ask) => ask.session === input.sessionId());
   const permissions = computed(() => [...ownAsks().map(permissionRequestOf), ...childPermissions()]);
+  const sourceCommand = liveSourceCommands(permissions, input.directory);
   const forms = () => formDock.forms ?? [];
 
-  const respond = async (permission: PermissionRequest, reply: "once" | "always" | "reject") => {
-    try {
-      if (!untracked(permissions).some((item) => item.id === permission.id && item.sessionID === permission.sessionID)) return;
-      if (permission.sessionID !== input.sessionId()) {
-        try {
-          await opencodeClient.replyToPermission(permission.sessionID, permission.id, reply, { directory: input.directory() });
-        } finally {
-          refreshPermissions();
-        }
-        return;
+  const respond = async (permission: PermissionRequest, reply: "once" | "always" | "reject", note?: string) => {
+    if (!untracked(permissions).some((item) => item.id === permission.id && item.sessionID === permission.sessionID)) return;
+    if (permission.sessionID !== input.sessionId()) {
+      try {
+        await opencodeClient.replyToPermission(permission.sessionID, permission.id, reply, { directory: input.directory(), message: note });
+      } finally {
+        refreshPermissions();
       }
-      const action = untracked(() => permissionActions(permission.sessionID, permission.id));
-      if (!action || action.disabled) return;
-      await action.respond(reply);
-    } catch (error) {
-      console.error("[PermissionDock] Failed to respond to permission:", error);
+      return;
     }
+    const action = untracked(() => permissionActions(permission.sessionID, permission.id));
+    if (!action) return;
+    if (action.disabled) throw new Error("Permission response is unavailable");
+    await action.respond(reply, note);
   };
 
   return {
@@ -96,6 +97,8 @@ export function createChatRequests(input: ChatRequestsInput): ChatRequests {
         return { permission_allow_once: once, permission_allow_always: always, permission_deny: reject };
       },
       respond,
+      sourceCommand,
+      displayPath: (path) => formatPathForDisplay(path, filesystemHome()?.home),
       testID: "composer-live-permission",
     },
     formsInChat,

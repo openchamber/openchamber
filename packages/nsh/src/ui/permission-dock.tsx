@@ -1,7 +1,7 @@
 import { effect, signal, Text, untracked, View, windowSize } from "nsh";
 
 import type { PermissionReply, PermissionRequest } from "@/types/permission";
-import { canSavePermission, describeSavePatterns, isShellAction, permissionSummaryMetadataSchema, summarizePermission } from "@/components/chat/permissionSummary";
+import { canSavePermission, describeSavePatterns } from "@/components/chat/permissionSummary";
 import { shortcutRegistry } from "@/lib/shortcuts";
 import { t } from "../lib/i18n";
 import { memo } from "../state/bind";
@@ -10,6 +10,7 @@ import { ComposerFloatingPanel } from "./composer-floating-panel";
 import type { FloatingPanelClearance } from "./composer-floating-panel";
 import { Icon } from "./icon";
 import { PermissionActions, PermissionRequestContent, type PermissionShortcutHints } from "./permission-card";
+import { permissionContentOf } from "./permission-content";
 import { getPermissionToolPresentation } from "./permission-tool-presentation";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { TooltipContent } from "./tooltip";
@@ -20,7 +21,9 @@ export type PermissionDockProps = {
   hidden: boolean;
   permissions?: readonly PermissionRequest[];
   subscribeReveal?: (ids: readonly string[], onReveal: (id: string) => void) => () => void;
-  respond?: (permission: PermissionRequest, response: PermissionReply) => Promise<void>;
+  respond?: (permission: PermissionRequest, response: PermissionReply, note?: string) => Promise<void>;
+  sourceCommand?: (permission: PermissionRequest) => string | undefined;
+  displayPath?: (path: string) => string;
   offline?: boolean;
   shortcutHints?: (permission: PermissionRequest) => PermissionShortcutHints | undefined;
   isFromSubagent?: (sessionID: string) => boolean;
@@ -34,6 +37,8 @@ export function PermissionDock(props: PermissionDockProps) {
   const selectedId = signal<string | null>(null);
   const collapsed = signal(false);
   const responding = signal<ReadonlySet<string>>(new Set());
+  const denyReason = signal("");
+  const noteFocused = signal(false);
   const id = (part: string) => (props.testID ? `${props.testID}-${part}` : undefined);
 
   effect(() => {
@@ -48,6 +53,11 @@ export function PermissionDock(props: PermissionDockProps) {
 
   const currentIndex = () => Math.max(0, permissions().findIndex((permission) => permission.id === selectedId()));
   const current = () => permissions()[currentIndex()];
+  const currentKey = memo(() => JSON.stringify([props.hidden, current()?.sessionID, current()?.id]));
+  effect(() => {
+    currentKey();
+    untracked(() => denyReason.set(""));
+  });
   const title = () => t("chat.permissionCard.title");
   const toggleLabel = () => (collapsed() ? t("chat.permissionDock.expandAria") : t("chat.permissionDock.collapseAria"));
 
@@ -55,8 +65,12 @@ export function PermissionDock(props: PermissionDockProps) {
     if (props.offline || responding().has(permission.id) || !props.respond) return;
     if (response === "always" && !canSavePermission(permission.save)) return;
     responding.set(new Set([...responding(), permission.id]));
+    const answered = currentKey();
     try {
-      await props.respond(permission, response);
+      await props.respond(permission, response, response === "reject" ? denyReason().trim() || undefined : undefined);
+      if (currentKey() === answered) denyReason.set("");
+    } catch (error) {
+      console.error("[PermissionDock] Failed to respond to permission:", error);
     } finally {
       const next = new Set(responding());
       next.delete(permission.id);
@@ -70,7 +84,7 @@ export function PermissionDock(props: PermissionDockProps) {
     void respond(permission, reply);
     return true;
   };
-  const answersKeys = memo(() => Boolean(props.shortcutHints) && !props.hidden && !props.offline && Boolean(current()));
+  const answersKeys = memo(() => Boolean(props.shortcutHints) && !props.hidden && !props.offline && !noteFocused() && Boolean(current()));
   const savesKeys = memo(() => answersKeys() && canSavePermission(current()?.save));
   effect(() => {
     if (!answersKeys()) return;
@@ -168,24 +182,30 @@ export function PermissionDock(props: PermissionDockProps) {
                       <PermissionRequestContent
                         permission={permission()}
                         testID={id("content")}
-                        summary={summarizePermission(permission().action, permission().resources,
-                          permissionSummaryMetadataSchema.parse(permission().metadata ?? {}), Boolean(permission().metadata))}
-                        isShellAction={isShellAction(permission().action)}
+                        {...permissionContentOf(permission(), props.sourceCommand?.(permission()))}
+                        displayPath={props.displayPath}
                       />
                     )}
                   </Each>
                 </ScrollableOverlay>
-                <PermissionActions
-                  permission={permission()}
-                  isResponding={responding().has(permission().id)}
-                  onRespond={(response: PermissionReply) => void respond(permission(), response)}
-                  offline={props.offline}
-                  canSave={canSavePermission(permission().save ?? [])}
-                  savePatterns={describeSavePatterns(permission().action, permission().save ?? [])}
-                  shortcutHints={props.shortcutHints?.(permission())}
-                  testID={id("actions")}
-                  variant="dock"
-                />
+                <Each of={[currentKey()]}>
+                  {() => (
+                    <PermissionActions
+                      permission={permission()}
+                      isResponding={responding().has(permission().id)}
+                      onRespond={(response: PermissionReply) => void respond(permission(), response)}
+                      denyReason={denyReason()}
+                      onDenyReasonChange={(value) => denyReason.set(value)}
+                      onNoteFocusChange={(focused) => noteFocused.set(focused)}
+                      offline={props.offline}
+                      canSave={canSavePermission(permission().save ?? [])}
+                      savePatterns={describeSavePatterns(permission().action, permission().save ?? []).map((pattern) => props.displayPath?.(pattern) ?? pattern)}
+                      shortcutHints={props.shortcutHints?.(permission())}
+                      testID={id("actions")}
+                      variant="dock"
+                    />
+                  )}
+                </Each>
               </View>
             </If>
           </ComposerFloatingPanel>

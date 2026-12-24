@@ -24,8 +24,8 @@ const NO_PERMISSIONS: PermissionRequest[] = [];
 const formProps = () => ({ replyToForm, cancelForm });
 
 const permissionProps = (permission: PermissionRequest) => ({
-  onResponse: (response: "once" | "always" | "reject") => {
-    void respondToPermission(permission.sessionID, permission.id, response).catch(() => undefined);
+  onResponse: (response: "once" | "always" | "reject", note?: string) => {
+    void respondToPermission(permission.sessionID, permission.id, response, undefined, note).catch(() => undefined);
   },
 });
 

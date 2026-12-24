@@ -15,7 +15,10 @@ export function PermissionDockFixture() {
             directory={state.directory}
             hidden={state.hidden}
             permissions={state.permissions}
-            respond={(permission, response) => Promise.resolve(probe(`${state.id}:respond:${permission.id}:${response}`)())}
+            respond={(permission, response, note) => {
+              probe([state.id, "respond", permission.id, response, ...(note ? [note] : [])].join(":"))();
+              return host.params.failReplies ? Promise.reject(new Error("reply failed")) : Promise.resolve();
+            }}
             isFromSubagent={() => false}
           />
         </View>

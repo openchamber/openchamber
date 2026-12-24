@@ -1,5 +1,5 @@
-import { signal, Text, View } from "nsh";
-import type { JSX, TextStyle } from "nsh";
+import { cleanup, signal, Text, View } from "nsh";
+import type { InputRef, JSX, TextStyle } from "nsh";
 import { z } from "zod";
 
 import { getVisiblePermissionPatterns } from "@/components/chat/permissionCardPatterns";
@@ -9,11 +9,13 @@ import type { JsonValue, PermissionReply, PermissionRequest } from "@/lib/openco
 import { toolFileDiffs } from "@/lib/opencode/tools";
 import { safetyHoldOf } from "@/lib/permissionSafetyHold";
 import { t, translate } from "../lib/i18n";
+import { memo } from "../state/bind";
 import { Button } from "./button";
 import { DiffPreview, WritePreview } from "./chat-diff-preview";
 import { cx } from "./class-names";
 import { HighlightedCode } from "./highlighted-code";
 import { Icon } from "./icon";
+import { FIELD_SURFACE, FieldEdges, Input } from "./input/input";
 import { getPermissionToolPresentation, getToolDisplayName } from "./permission-tool-presentation";
 import { ScrollableOverlay } from "./scrollable-overlay";
 
@@ -40,6 +42,9 @@ export type PermissionActionsProps = {
   permission: PermissionRequest;
   isResponding: boolean;
   onRespond: (response: PermissionReply) => void;
+  denyReason?: string;
+  onDenyReasonChange?: (value: string) => void;
+  onNoteFocusChange?: (focused: boolean) => void;
   variant: "inline" | "dock";
   offline?: boolean;
   canSave?: boolean;
@@ -51,12 +56,12 @@ export type PermissionActionsProps = {
 export type PermissionResponseState = {
   isResponding: boolean;
   hasResponded: boolean;
-  respond: (response: PermissionReply) => void;
+  respond: (response: PermissionReply, note?: string) => void;
 };
 
 export type PermissionCardProps = {
   permission: PermissionRequest;
-  onResponse?: (response: "once" | "always" | "reject") => void;
+  onResponse?: (response: "once" | "always" | "reject", note?: string) => void;
   permissionResponse?: PermissionResponseState;
   isFromSubagent?: boolean;
   content?: Omit<PermissionRequestContentProps, "permission" | "testID">;
@@ -352,8 +357,80 @@ const alwaysLabelOf = (patterns: readonly string[]): AlwaysLabel => {
 const INLINE_ROW = "min-h-[32px] w-full flex-row items-center gap-1.5 rounded px-3 py-1.5 disabled:opacity-50 sm:min-h-0 sm:w-auto sm:gap-1 sm:px-2 sm:py-1";
 const INLINE_ICON = "h-3.5 w-3.5 flex-shrink-0 sm:h-3 sm:w-3";
 
+function DenyNote(props: Pick<PermissionActionsProps, "denyReason" | "onDenyReasonChange" | "onNoteFocusChange" | "testID"> & { disabled: boolean; autoFocus: boolean; inputRef: (node: InputRef) => void }) {
+  let input: InputRef | undefined;
+  cleanup(() => props.onNoteFocusChange?.(false));
+  return (
+    <View testID={part(props.testID, "note")} class={cx(FIELD_SURFACE, "h-[30px] w-full rounded-[9px]", props.disabled && "opacity-50")}>
+      <Input
+        bare
+        class="h-[30px] rounded-[9px] opacity-100"
+        inputClass="h-[18px] text-[12.5px]"
+        testID={part(props.testID, "note-field")}
+        inputRef={(node) => {
+          input = node;
+          props.inputRef(node);
+        }}
+        value={props.denyReason ?? ""}
+        placeholder={t("chat.permissionCard.denyReasonPlaceholder")}
+        autoFocus={props.autoFocus}
+        disabled={props.disabled}
+        onChange={props.onDenyReasonChange}
+        submitBehavior="submit"
+        onFocus={() => props.onNoteFocusChange?.(true)}
+        onBlur={() => props.onNoteFocusChange?.(false)}
+        onEscape={() => {
+          props.onDenyReasonChange?.("");
+          input?.blur();
+        }}
+      />
+      <FieldEdges radius={9} />
+    </View>
+  );
+}
+
 export function PermissionActions(props: PermissionActionsProps) {
+  const noteOpened = signal(false);
+  const showNote = memo(() => noteOpened() || Boolean(props.denyReason));
+  let note: InputRef | undefined;
+  let takesFocus = false;
+  const respond = (response: PermissionReply) => {
+    note?.blur();
+    props.onRespond(response);
+  };
   return () => {
+    const takesNote = props.onDenyReasonChange !== undefined;
+    const noteButton = takesNote && !showNote() ? (
+      <Button
+        testID={part(props.testID, "add-note")}
+        variant="ghost"
+        size="xs"
+        class="shrink-0 text-muted-foreground hover:text-foreground pointer-coarse:min-h-9 pointer-coarse:min-w-9"
+        accessibilityLabel={t("chat.uiBlock.note.add")}
+        tooltip={<Text>{t("chat.uiBlock.note.add")}</Text>}
+        disabled={props.isResponding || props.offline === true}
+        onPress={() => {
+          takesFocus = true;
+          noteOpened.set(true);
+        }}
+      >
+        <Icon name="sticky-note" class="size-3.5" />
+      </Button>
+    ) : null;
+    const noteInput = takesNote && showNote() ? (
+      <DenyNote
+        testID={props.testID}
+        denyReason={props.denyReason}
+        onDenyReasonChange={props.onDenyReasonChange}
+        onNoteFocusChange={(focused) => {
+          if (focused) takesFocus = false;
+          props.onNoteFocusChange?.(focused);
+        }}
+        disabled={props.isResponding || props.offline === true}
+        autoFocus={takesFocus}
+        inputRef={(node) => { note = node; }}
+      />
+    ) : null;
     const disabled = props.isResponding || props.offline === true;
     const always = alwaysLabelOf(props.savePatterns ?? []);
     const hasSave = always.full !== undefined;
@@ -369,23 +446,25 @@ export function PermissionActions(props: PermissionActionsProps) {
     if (props.variant === "dock") {
       return (
         <View testID={props.testID} class="flex-row flex-wrap items-center gap-1.5 px-3 pb-2 pt-1">
-          <Button testID={part(props.testID, "deny")} variant="ghost" size="xs" disabled={disabled} onPress={() => props.onRespond("reject")} class="text-status-error">
+          {noteInput}
+          <Button testID={part(props.testID, "deny")} variant="ghost" size="xs" disabled={disabled} onPress={() => respond("reject")} class="text-status-error hover:text-foreground">
             <Icon name="close" class="size-3.5" />
             <Text>{t("chat.permissionCard.deny")}</Text>
             {hint("permission_deny", "deny")}
           </Button>
+          {noteButton}
           {reason}
           <View class="min-w-0 flex-1" />
           {canSave ? (
             <View tooltip={always.full ? <Text>{always.full}</Text> : undefined}>
-              <Button testID={part(props.testID, "always")} variant="outline" size="xs" disabled={disabled} onPress={() => props.onRespond("always")}>
+              <Button testID={part(props.testID, "always")} variant="outline" size="xs" disabled={disabled} onPress={() => respond("always")}>
                 <Icon name="time" class="size-3.5" />
-                <Text class="max-w-[180px] truncate">{always.label}</Text>
+                <View class="max-w-[180px]"><Text class="truncate">{always.label}</Text></View>
                 {!hasSave ? hint("permission_allow_always", "always") : null}
               </Button>
             </View>
           ) : null}
-          <Button testID={part(props.testID, "once")} size="xs" disabled={disabled} onPress={() => props.onRespond("once")}>
+          <Button testID={part(props.testID, "once")} size="xs" disabled={disabled} onPress={() => respond("once")}>
             <Icon name={props.isResponding ? "loader-4" : "check"} class="size-3.5" />
             <Text>{t("chat.permissionCard.allowOnce")}</Text>
             {hint("permission_allow_once", "once")}
@@ -400,7 +479,7 @@ export function PermissionActions(props: PermissionActionsProps) {
         role="button"
         accessibilityState={{ disabled }}
         disabled={disabled}
-        onPress={() => props.onRespond(response)}
+        onPress={() => respond(response)}
         tooltip={tooltip ? <Text>{tooltip}</Text> : undefined}
         class={cx(INLINE_ROW, tone)}
       >
@@ -413,15 +492,19 @@ export function PermissionActions(props: PermissionActionsProps) {
     return (
       <View testID={props.testID} class="gap-1.5 border-t border-edge-muted px-2 pb-2 pt-1.5 sm:flex-row sm:flex-wrap sm:items-center sm:pb-1.5 sm:pt-1">
         {reason}
+        {noteInput}
         {row("once", "once", "bg-status-success/10 text-status-success hover:bg-status-success/20",
           "check", <Text class={cx(META, "font-medium text-status-success")}>{t("chat.permissionCard.allowOnce")}</Text>, hint("permission_allow_once", "once"))}
         {canSave
           ? row("always", "always", "bg-muted/50 text-muted-foreground hover:bg-muted/70",
-            "time", <Text class={cx(META, "max-w-[180px] truncate font-medium text-muted-foreground")}>{always.label}</Text>,
+            "time", <View class="max-w-[180px]"><Text class={cx(META, "truncate font-medium text-muted-foreground")}>{always.label}</Text></View>,
             !hasSave ? hint("permission_allow_always", "always") : null, always.full)
           : null}
-        {row("deny", "reject", "bg-status-error/10 text-status-error hover:bg-status-error/20",
-          "close", <Text class={cx(META, "font-medium text-status-error")}>{t("chat.permissionCard.deny")}</Text>, hint("permission_deny", "deny"))}
+        <View class="flex-row items-center gap-1.5">
+          {row("deny", "reject", "shrink bg-status-error/10 text-status-error hover:bg-status-error/20",
+            "close", <Text class={cx(META, "font-medium text-status-error")}>{t("chat.permissionCard.deny")}</Text>, hint("permission_deny", "deny"))}
+          {noteButton}
+        </View>
         {props.isResponding ? (
           <View testID={part(props.testID, "responding")} class="w-full items-center py-1 sm:ms-auto sm:w-auto sm:py-0">
             <View class="h-3 w-3 rounded-full border border-primary border-t-transparent" />
@@ -434,12 +517,13 @@ export function PermissionActions(props: PermissionActionsProps) {
 
 export function PermissionCard(props: PermissionCardProps) {
   const ownResponded = signal(false);
+  const denyReason = signal("");
   const response = (): PermissionResponseState => props.permissionResponse ?? {
     isResponding: false,
     hasResponded: ownResponded(),
-    respond: (reply) => {
+    respond: (reply, note) => {
       ownResponded.set(true);
-      props.onResponse?.(reply);
+      props.onResponse?.(reply, note);
     },
   };
   return () => {
@@ -469,7 +553,9 @@ export function PermissionCard(props: PermissionCardProps) {
               permission={props.permission}
               {...props.actions}
               isResponding={response().isResponding}
-              onRespond={(reply) => response().respond(reply)}
+              onRespond={(reply) => response().respond(reply, reply === "reject" ? denyReason().trim() || undefined : undefined)}
+              denyReason={denyReason()}
+              onDenyReasonChange={(value) => denyReason.set(value)}
               variant="inline"
               testID={part(props.testID, "actions")}
             />

@@ -20,7 +20,7 @@ function StateView(props: { state: PermissionCardState; kind: PermissionCardFixt
         <PermissionCard
           testID={state.id}
           permission={state.permission}
-          onResponse={(reply) => probe(`response:${state.id}:${reply}`)()}
+          onResponse={(reply, note) => probe(["response", state.id, reply, ...(note ? [note] : [])].join(":"))()}
           content={{ summary, isShellAction, visiblePatterns, filePreviews }}
           actions={actions}
         />

@@ -17,7 +17,7 @@ export type PermissionActionsState = {
   offlineLabel: string | null;
   always: { label: string; full?: string } | null;
   shortcuts: Record<PermissionReply, string>;
-  respond: (reply: PermissionReply) => Promise<void>;
+  respond: (reply: PermissionReply, note?: string) => Promise<void>;
 };
 
 const asks = await Data.permissions();
@@ -50,7 +50,7 @@ export function livePermissionActions() {
       offlineLabel: offline ? t("connection.unavailable.reconnectToSubmit") : null,
       always,
       shortcuts: shortcutsOf(ask.action, ask.save),
-      respond: (reply) => Data.respondPermission(session, id, reply),
+      respond: (reply, note) => Data.respondPermission(session, id, reply, note),
     };
   };
 }

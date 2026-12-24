@@ -1,20 +1,24 @@
-import { cleanup, effect, signal } from "nsh";
+import { cleanup, computed, effect, signal } from "nsh";
 import type { Accessor } from "nsh";
 import { Data } from "openchamber-native";
 import type { PermissionAsk } from "openchamber-native";
 import { z } from "zod";
 
 import { dropFormDraft, formDraftScope, loadFormDraft, saveFormDraft } from "@/components/chat/formDrafts";
-import { canSavePermission } from "@/components/chat/permissionSummary";
+import { canSavePermission, describeSavePatterns } from "@/components/chat/permissionSummary";
+import { formatPathForDisplay } from "@/lib/directoryDisplay";
 import { opencodeClient } from "@/lib/opencode/client";
 import type { FormRequest, PermissionRequest } from "@/lib/opencode/model";
 
 import { isFormRequestNotFoundError } from "@/sync/form-request-error";
 
 import { captureRuntimeInstance, getRuntimeKey } from "../../state/runtime-switch";
+import { filesystemHome } from "../../sources/filesystem-home";
 import { chatActionUnavailable } from "../connection/action-availability";
+import { liveSourceCommands } from "../composer/permission-source";
 import type { FormCardProps } from "../../ui/form-card";
 import type { PermissionCardProps } from "../../ui/permission-card";
+import { permissionContentOf } from "../../ui/permission-content";
 
 const sideAsks = await Data.sidePermissions();
 const sideForms = await Data.sideForms();
@@ -36,6 +40,7 @@ export function permissionRequestOf(ask: PermissionAsk): PermissionRequest {
   const metadata = ask.metadata ? metadataSchema.safeParse(ask.metadata).data : undefined;
   if (metadata) request.metadata = metadata;
   if (ask.message) request.message = ask.message;
+  if (ask.sourceMessage && ask.sourceCall) request.source = { type: "tool", messageID: ask.sourceMessage, id: ask.sourceCall };
   return request;
 }
 
@@ -52,25 +57,28 @@ export type BtwRequestCards = {
  */
 export function createBtwRequests(sessionId: string, directory: string): BtwRequestCards {
   const offline = chatActionUnavailable;
-  const permissions = () => sideAsks().items
+  const displayPath = (path: string) => formatPathForDisplay(path, filesystemHome()?.home);
+  const asks = computed(() => sideAsks().items
     .filter((ask) => ask.session === sessionId)
-    .map((ask) => ({
-      key: ask.id,
-      props: {
-        permission: permissionRequestOf(ask),
-        permissionResponse: {
-          isResponding: ask.responding,
-          hasResponded: false,
-          respond: (reply: "once" | "always" | "reject") => {
-            // React's usePermissionResponse logs a failed reply and shows nothing.
-            void Data.respondPermission(ask.session, ask.id, reply).catch((error: unknown) => {
-              console.error("[PermissionCard] Failed to respond to permission:", error);
-            });
-          },
+    .map((ask) => ({ ask, permission: permissionRequestOf(ask) })));
+  const sourceCommand = liveSourceCommands(() => asks().map(({ permission }) => permission), () => directory);
+  const permissions = () => asks().map(({ ask, permission }) => ({
+    key: ask.id,
+    props: {
+      permission,
+      content: { ...permissionContentOf(permission, sourceCommand(permission)), displayPath },
+      permissionResponse: {
+        isResponding: ask.responding,
+        hasResponded: false,
+        respond: (reply: "once" | "always" | "reject", note?: string) => {
+          void Data.respondPermission(ask.session, ask.id, reply, note).catch((error: unknown) => {
+            console.error("[PermissionCard] Failed to respond to permission:", error);
+          });
         },
-        actions: { offline: offline(), canSave: canSavePermission(ask.save), savePatterns: ask.save },
-      } satisfies PermissionCardProps,
-    }));
+      },
+      actions: { offline: offline(), canSave: canSavePermission(ask.save), savePatterns: describeSavePatterns(ask.action, ask.save).map(displayPath) },
+    } satisfies PermissionCardProps,
+  }));
 
   const listed = signal<readonly FormRequest[]>([]);
   const runtimeKey = getRuntimeKey();

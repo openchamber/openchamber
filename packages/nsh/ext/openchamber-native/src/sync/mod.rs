@@ -405,9 +405,10 @@ impl Data {
         side_forms()
     }
 
-    /// Replies to an outstanding request in the open or the side session.
-    pub async fn respond_permission(session: String, id: String, reply: String) -> Result<(), String> {
-        permissions::respond(session, id, reply).await
+    /// Replies to an outstanding request in the open or the side session;
+    /// `note` tells the agent why it was refused.
+    pub async fn respond_permission(session: String, id: String, reply: String, note: Option<String>) -> Result<(), String> {
+        permissions::respond(session, id, reply, note).await
     }
 
     /// Sends `text` and its `attachments` to session `session` as a prompt,

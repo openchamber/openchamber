@@ -4,7 +4,7 @@ import { describe, expect, test } from "nsh/test";
 import { permissionDockStates } from "../../src/ui/permission-dock.states";
 import reactDark from "../../units/permission-dock/react.dark.layout.json";
 import reactLight from "../../units/permission-dock/react.light.layout.json";
-import { openUnit } from "../helpers/open-unit";
+import { openUnit, probeCount } from "../helpers/open-unit";
 
 const states = [...permissionDockStates];
 const several = "permission-dock-several";
@@ -53,5 +53,66 @@ describe("PermissionDock", () => {
     expect(app.count(`id:${single}-body`)).toBe(0);
     await app.press(`id:${single}-toggle`);
     expect(app.shows(`id:${single}-body`)).toBe(true);
+  });
+});
+
+const dock = "permission-dock-single";
+const request = "per_single_shell";
+const REASON = "Use a branch";
+
+const openDock = () => openUnit("permission-dock", {}, { roomAbove: "480" });
+
+describe("a reason for refusing a permission", () => {
+  test("opens from the note button, which it replaces, and goes out trimmed with Deny", async () => {
+    const app = await openDock();
+    expect(app.count(`id:${dock}-actions-note-field`)).toBe(0);
+    await app.press(`id:${dock}-actions-add-note`);
+    expect(app.count(`id:${dock}-actions-add-note`)).toBe(0);
+    await app.type(`id:${dock}-actions-note-field`, ` ${REASON} `);
+    await app.press(`id:${dock}-actions-deny`);
+    expect(probeCount(app, `${dock}:respond:${request}:reject:${REASON}`)).toBe(1);
+    expect(app.value(`id:${dock}-actions-note-field`)).toBe("");
+  });
+
+  test("Enter in the field answers nothing and Escape empties it but leaves it open", async () => {
+    const app = await openDock();
+    await app.press(`id:${dock}-actions-add-note`);
+    await app.type(`id:${dock}-actions-note-field`, REASON);
+    await app.keyboard.press("enter");
+    expect(app.value(`id:${dock}-actions-note-field`)).toBe(REASON);
+    expect(probeCount(app, `${dock}:respond:${request}:reject:${REASON}`)).toBe(0);
+    await app.keyboard.press("escape");
+    expect(app.value(`id:${dock}-actions-note-field`)).toBe("");
+    expect(app.count(`id:${dock}-actions-note-field`)).toBe(1);
+  });
+
+  test("stays in the field when the reply fails, so Deny can be pressed again", async () => {
+    const app = await openUnit("permission-dock", {}, { roomAbove: "480", failReplies: "1" });
+    await app.press(`id:${dock}-actions-add-note`);
+    await app.type(`id:${dock}-actions-note-field`, REASON);
+    await app.press(`id:${dock}-actions-deny`);
+    expect(app.value(`id:${dock}-actions-note-field`)).toBe(REASON);
+    await app.press(`id:${dock}-actions-deny`);
+    expect(probeCount(app, `${dock}:respond:${request}:reject:${REASON}`)).toBe(2);
+  });
+
+  test("stays here when the request is allowed", async () => {
+    const app = await openDock();
+    await app.press(`id:${dock}-actions-add-note`);
+    await app.type(`id:${dock}-actions-note-field`, REASON);
+    await app.press(`id:${dock}-actions-once`);
+    expect(probeCount(app, `${dock}:respond:${request}:once`)).toBe(1);
+  });
+
+  test("survives collapsing the dock and does not follow to another request", async () => {
+    const app = await openDock();
+    await app.press(`id:${several}-actions-add-note`);
+    await app.type(`id:${several}-actions-note-field`, REASON);
+    await app.press(`id:${several}-toggle`);
+    await app.press(`id:${several}-toggle`);
+    expect(app.value(`id:${several}-actions-note-field`)).toBe(REASON);
+    await app.press(`id:${several}-step-1`);
+    expect(app.count(`id:${several}-actions-note-field`)).toBe(0);
+    expect(app.count(`id:${several}-actions-add-note`)).toBe(1);
   });
 });

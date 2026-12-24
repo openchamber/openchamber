@@ -30,7 +30,10 @@ const seed = (kind: PermissionCardFixtureKind) => {
 
 const tagActions = (root: Element, id: string, variant: "inline" | "dock") => {
   root.setAttribute("data-testid", id);
-  const buttons = [...root.querySelectorAll("button")];
+  const isNote = (button: Element) => button.querySelector("svg") !== null && button.textContent === "";
+  const all = [...root.querySelectorAll("button")];
+  all.find(isNote)?.setAttribute("data-testid", `${id}-add-note`);
+  const buttons = all.filter((button) => !isNote(button));
   const names = variant === "dock"
     ? ["deny", ...(buttons.length === 3 ? ["always"] : []), "once"]
     : ["once", ...(buttons.length === 3 ? ["always"] : []), "deny"];
