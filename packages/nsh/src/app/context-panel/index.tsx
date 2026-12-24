@@ -52,6 +52,8 @@ import { otherSideReserved } from "../other-side-zone";
 import { ChatSurface } from "./chat-surface";
 import { modeLabel, modeTabs, tabTexts } from "./panel-state";
 import { ContextSurface, NotesSurface } from "./surfaces";
+import { BranchPullTab } from "./branch-pull-tab";
+import { TrackerTab } from "./tracker-tab";
 import { BrowserTabIcon, browserFaviconFor, ChatTabIcon, GuestTabIcon, TrackerTabIcon } from "./tab-icons";
 
 export type ContextPanelScreenProps = {
@@ -293,6 +295,17 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
       case "terminal": return <TabDragOutContext.Provider value={(isOutside) => startDrag("terminal", isOutside)}><RegisterCloseTabContext.Provider value={registerCloseTab}>{terminalContent()}</RegisterCloseTabContext.Provider></TabDragOutContext.Provider>;
       case "file": return filesContent;
       case "browser": return <BrowserPanel directory={directory()} tabId={tab.id} inContextWindow={Boolean(props.variant)} />;
+      case "pr": return tab.targetPath ? (
+        <TrackerTab
+          testID={props.testID ? `${props.testID}-tracker` : undefined}
+          url={tab.targetPath}
+          directory={tab.targetDirectory ?? directory()}
+          panelDirectory={directory()}
+          tabId={tab.id}
+          foreign={Boolean(tab.targetDirectory)}
+          visible={isOpen()}
+        />
+      ) : <BranchPullTab testID={props.testID ? `${props.testID}-pull` : undefined} directory={directory()} />;
       case "context": return <ContextSurface visible={isOpen()} />;
       case "notes": return <NotesSurface visible={isOpen()} />;
       case "workflows": return <WorkflowsSurface directory={directory() || null} />;

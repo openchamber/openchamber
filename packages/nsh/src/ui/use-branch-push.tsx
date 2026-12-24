@@ -39,6 +39,7 @@ export type BranchPushDeps = {
 
 export function useBranchPush(directory: string | null, _branch: string | undefined, deps: BranchPushDeps = {}) {
   const run = async (failed: string, transfer?: (operation: BranchPushOperation) => Promise<BranchPushTransferResult>): Promise<boolean> => {
+    const { classifyFailure } = deps;
     const operation = deps.startOperation?.() ?? null;
     if (!operation) {
       toast.info(t("gitView.pr.toast.gitBusy"));
@@ -52,7 +53,7 @@ export function useBranchPush(directory: string | null, _branch: string | undefi
       await transfer(operation);
       return operation.isCurrent();
     } catch (caught) {
-      const failure = caught instanceof Error ? deps.classifyFailure?.(caught) : undefined;
+      const failure = caught instanceof Error ? classifyFailure?.(caught) : undefined;
       if (failure?.kind === "stale") return false;
       if (failure?.kind === "review-option-invalid") {
         toast.info(t("gitView.change.push.invalidOption"));

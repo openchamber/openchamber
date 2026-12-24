@@ -86,8 +86,7 @@ export function SourceBoardLabels(props: SourceBoardLabelsProps) {
   const project = () => ({ owner: props.reference.sourceRepo.owner, repo: props.reference.sourceRepo.repo });
 
   const commit = async (labels: string[]) => {
-    const reference = props.reference;
-    const sourceControl = props.sourceControl;
+    const { reference, sourceControl, onWritten, onChanged } = props;
     busy.set(true);
     const shown = reference.labels.map((label) => label.name);
     try {
@@ -104,7 +103,7 @@ export function SourceBoardLabels(props: SourceBoardLabelsProps) {
         else if (reference.kind === "discussion") await sourceControl.discussionSetLabels(payload);
         else await sourceControl.issueSetLabels(payload);
       }
-      props.onWritten?.(reference, labels.map((name) => (
+      onWritten?.(reference, labels.map((name) => (
         reference.labels.find((label) => label.name === name)
           ?? repositoryLabels.find((label) => label.name === name)
           ?? { name }
@@ -115,7 +114,7 @@ export function SourceBoardLabels(props: SourceBoardLabelsProps) {
       });
     } finally {
       busy.set(false);
-      props.onChanged();
+      onChanged();
     }
   };
 
@@ -161,7 +160,7 @@ export function SourceBoardReviewerPicker(props: SourceBoardReviewerPickerProps)
   const project = () => ({ owner: props.pull.sourceRepo.owner, repo: props.pull.sourceRepo.repo });
 
   const commit = async (ids: string[]) => {
-    const pull = props.pull;
+    const { pull, onChanged } = props;
     busy.set(true);
     try {
       await props.sourceControl?.changeRequestSetReviewers({
@@ -176,7 +175,7 @@ export function SourceBoardReviewerPicker(props: SourceBoardReviewerPickerProps)
       });
     } finally {
       busy.set(false);
-      props.onChanged();
+      onChanged();
     }
   };
 
@@ -194,10 +193,11 @@ export function SourceBoardReviewerPicker(props: SourceBoardReviewerPickerProps)
         selected={people.map((person) => person.id)}
         selectedChoices={people.map(reviewerChoice)}
         loadChoices={async () => {
+          const pull = props.pull;
+          const descriptor = descriptorFor(props, pull.provider);
           const listed = props.sourceControl ? await props.sourceControl.referenceReviewers(props.context, project()) : [];
-          const descriptor = descriptorFor(props, props.pull.provider);
           return listed
-            .filter((person) => descriptor.features.authorCanReview || person.login !== props.pull.author?.login)
+            .filter((person) => descriptor.features.authorCanReview || person.login !== pull.author?.login)
             .map(reviewerChoice);
         }}
         onCommit={(ids: string[]) => void commit(ids)}
@@ -233,7 +233,7 @@ export function SourceBoardBase(props: SourceBoardBaseProps) {
   let shown = { head: props.pull.head, base: props.pull.base };
 
   const commit = async (base: string) => {
-    const pull = props.pull;
+    const { pull, onChanged } = props;
     if (!claim(pull)) return;
     try {
       await props.sourceControl?.changeRequestSetBase({
@@ -242,7 +242,7 @@ export function SourceBoardBase(props: SourceBoardBaseProps) {
         target: { project: { owner: pull.sourceRepo.owner, name: pull.sourceRepo.repo }, number: pull.number, ...shown },
         base,
       });
-      await props.onChanged();
+      await onChanged();
     } catch (error) {
       toast.error(t("sourceBoard.base.failed", { reference: referenceNumberLabel(pull, descriptorFor(props, pull.provider)) }), {
         description: error instanceof Error ? error.message : String(error),
@@ -334,7 +334,7 @@ export function SourceBoardAssignees(props: SourceBoardAssigneesProps) {
   });
 
   const commit = async (ids: string[]) => {
-    const issue = props.issue;
+    const { issue, onChanged } = props;
     busy.set(true);
     try {
       await props.sourceControl?.issueSetAssignees({
@@ -349,7 +349,7 @@ export function SourceBoardAssignees(props: SourceBoardAssigneesProps) {
       });
     } finally {
       try {
-        await props.onChanged();
+        await onChanged();
       } finally {
         busy.set(false);
       }
@@ -378,8 +378,9 @@ export function SourceBoardAssignees(props: SourceBoardAssigneesProps) {
             selectedChoices={people.map(reviewerChoice)}
             loadChoices={async () => {
               const { owner, repo } = props.issue.sourceRepo;
+              const { onAssigneeCandidates } = props;
               const listed = props.sourceControl ? await props.sourceControl.referenceReviewers(props.context, { owner, repo }, "assignee") : [];
-              props.onAssigneeCandidates?.(listed);
+              onAssigneeCandidates?.(listed);
               return listed.map(reviewerChoice);
             }}
             onCommit={(ids: string[]) => void commit(ids)}

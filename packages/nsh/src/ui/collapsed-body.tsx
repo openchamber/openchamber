@@ -1,7 +1,8 @@
-import { signal, Text, View, windowSize } from "nsh";
-import type { JSX } from "nsh";
+import { context, signal, Text, View, windowSize } from "nsh";
+import type { Accessor, JSX, Modifiers } from "nsh";
 
 import type { SimpleMarkdownRendererProps } from "@/components/chat/MarkdownRendererImpl";
+import type { ReferenceLinks } from "@/components/references/referenceLinks";
 
 import { t } from "../lib/i18n";
 import { Button } from "./button";
@@ -14,6 +15,13 @@ const FADE_PX = 40;
 const CLIP_EPSILON = 1;
 
 export type ReferenceRepositoryLinks = SimpleMarkdownRendererProps["repositoryLinks"];
+export type ReferenceMarkdown = {
+  rewrite?: (markdown: string) => string;
+  links?: ReferenceLinks;
+  openLink?: (url: string, modifiers?: Modifiers) => void;
+};
+const NO_MARKDOWN: ReferenceMarkdown = {};
+export const ReferenceMarkdownContext = context<Accessor<ReferenceMarkdown>>(() => NO_MARKDOWN);
 export type ReferenceEmojiShortcodes = SimpleMarkdownRendererProps["emojiShortcodes"];
 
 export type ReferenceBodyProps = {
@@ -26,7 +34,11 @@ export type ReferenceBodyProps = {
 };
 
 export function ReferenceBody(props: ReferenceBodyProps) {
-  const shown = () => (props.rewrite ? props.rewrite(props.content) : props.content);
+  const around = ReferenceMarkdownContext();
+  const shown = () => {
+    const rewrite = props.rewrite ?? around().rewrite;
+    return rewrite ? rewrite(props.content) : props.content;
+  };
   return (
     <View testID={props.testID}>
       <SimpleMarkdownRenderer
@@ -35,10 +47,11 @@ export function ReferenceBody(props: ReferenceBodyProps) {
         enableFileReferences={false}
         allowRawHtml
         singleTilde
-        repositoryLinks={props.repositoryLinks}
+        repositoryLinks={props.repositoryLinks ?? around().links?.repository}
         emojiShortcodes={props.emojiShortcodes}
-        directory={props.directory}
+        directory={props.directory ?? around().links?.directory}
         hostsDiagramPreview
+        onLinkPress={around().openLink}
       />
     </View>
   );

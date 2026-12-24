@@ -1,4 +1,4 @@
-import { effect, signal, Text, token, untracked, View } from "nsh";
+import { effect, signal, Text, untracked, View } from "nsh";
 import type { RuntimeAPIs, TrackerItemSummary, TrackerWorkflowState } from "@/lib/api/types";
 import { isExtensionTrackerId } from "@/lib/trackers/extension";
 import { trackerStateCategoryRank, trackerStateGlyph } from "@/lib/trackers/stateLook";
@@ -33,16 +33,6 @@ const sameScope = (left: WorkflowScope, right: WorkflowScope) =>
   left.provider === right.provider && left.container === right.container && left.instance?.toLowerCase() === right.instance?.toLowerCase();
 
 const part = (id: string | undefined, name: string) => id ? `${id}-${name}` : undefined;
-
-function stateIcon(category: TrackerItemSummary["state"]) {
-  const look = trackerStateGlyph(category?.category);
-  switch (look.icon) {
-    case "record-circle": return { icon: look.icon, color: token("pr-open") };
-    case "checkbox-circle": return { icon: look.icon, color: token("pr-merged") };
-    case "close-circle": return { icon: look.icon, color: token("pr-closed") };
-    default: return { icon: "checkbox-blank-circle" as const, color: token("surface-muted-foreground") };
-  }
-}
 
 export function SourceBoardTrackerStatus(props: SourceBoardTrackerStatusProps) {
   const loaded = signal<Loaded | null>(null);
@@ -99,7 +89,7 @@ export function SourceBoardTrackerStatus(props: SourceBoardTrackerStatusProps) {
     const item = props.item;
     const label = item.state?.name;
     if (!label) return null;
-    const look = stateIcon(item.state);
+    const look = trackerStateGlyph(item.state?.category);
     const result = loaded();
     const current = item.state?.id;
     if (!result || !canUpdate() || result.tracker !== props.tracker || !sameScope(result.scope, scope()) || result.states.length === 0 || !current) {

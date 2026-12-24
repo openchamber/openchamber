@@ -1,5 +1,6 @@
 import { cleanup, signal, View } from "nsh";
-import type { SourceControlEmptyMutationResult, SourceControlMutationReceipt } from "@/lib/api/types";
+
+import type { ReferencePickerItem } from "@/components/references/referencePickerItems";
 
 import { probe } from "../probe";
 import { applyLocale, locale, showLocale, t } from "../../src/lib/i18n";
@@ -19,26 +20,49 @@ function Fixture({ state }: { state: TrackerViewState }) {
   }
   const failureCleared = signal(false);
   const retry = () => { probe("retry")(); failureCleared.set(true); };
-  const tracker = (): TrackerItemRead => ({
-    kind: "tracker", item: state.rtl ? { ...fixtureTrackerItem, title: "محاذاة عنوان الإعدادات مع الحفاظ على الإجراءات السريعة" } : fixtureTrackerItem,
-    refresh: async () => probe("tracker-refresh")(),
-    refreshFromHost: async () => probe("tracker-refresh-host")(),
-  });
-  const repository = (): TrackerItemRead => ({
-    kind: "repository",
-    reference: state.variant === "repository-linked" ? { ...fixturePull, linked: true } : fixturePull,
-    readDirectory: fixtureDirectory,
-    context: fixtureContext,
-    detail: { status: "ready", value: fixtureDetail },
-    refresh: async () => probe("repository-refresh")(),
-  });
-  const mutation = async (): Promise<SourceControlMutationReceipt<SourceControlEmptyMutationResult>> => ({
-    status: "succeeded",
-    actor: { provider: "github", instance: "github.com", providerAccountId: "fixture" },
-    target: { repositoryId: "fixture", bindingRevision: 1, primaryRemote: "origin", project: { id: "app", owner: "acme", name: "app" }, number: 42 },
-    replayed: false,
-    result: {},
-  });
+  const noop = () => {};
+  const idle = { status: "idle" } as const;
+  const tracker = (): TrackerItemRead => {
+    const value = state.rtl ? { ...fixtureTrackerItem, title: "محاذاة عنوان الإعدادات مع الحفاظ على الإجراءات السريعة" } : fixtureTrackerItem;
+    const item: ReferencePickerItem = { source: "tracker", provider: value.provider, item: value };
+    return { kind: "item", source: {
+      browser: { previewKey: "tracker" },
+      preview: {
+        item, directory: null, pullStatus: idle, trackerDetail: { status: "ready", value }, repositoryDetail: idle, now: Date.now(),
+        onRefresh: async () => probe("tracker-refresh-host")(),
+      },
+      controls: { actions: { item, project: null, context: null, onChanged: noop, worktreeAvailable: false }, trackerStatus: { item: value, onChanged: noop } },
+    } };
+  };
+  const repository = (): TrackerItemRead => {
+    const linked = state.variant === "repository-linked";
+    const reference = linked ? { ...fixturePull, linked: true as const } : fixturePull;
+    const item: ReferencePickerItem = { source: "repository", reference };
+    const context = linked ? { ...fixtureContext, linked: true as const } : fixtureContext;
+    const write = { context: fixtureContext, onChanged: noop };
+    return { kind: "item", source: {
+      browser: { previewKey: "repository" },
+      preview: {
+        item, directory: fixtureDirectory, pullStatus: idle, trackerDetail: idle, repositoryDetail: { status: "ready", value: fixtureDetail }, now: Date.now(),
+        onOpenStackLayer: noop, onRefresh: async () => probe("repository-refresh")(),
+        onSaveText: linked ? undefined : async () => {}, commentActions: linked ? undefined : { update: async () => {}, remove: async () => {} },
+      },
+      controls: {
+        actions: { item, project: null, context, onChanged: noop, worktreeAvailable: false, stack: null, branchWriteAccess: true },
+        checks: { pull: reference, context },
+        pullLinks: {
+          pull: reference, project: { id: "", path: fixtureDirectory }, repository: fixtureDirectory, context,
+          projectOwnsDirectory: () => state.variant !== "repository-foreign", currentDirectory: fixturePanel, writeAccess: true,
+        },
+        ...(linked ? undefined : {
+          stateMenu: { item, ...write, writeAccess: true },
+          labels: { reference, ...write },
+          reviewers: { pull: reference, detail: { status: "ready", value: fixtureDetail } as const, ...write },
+          reply: { reference, context: fixtureContext, onRefresh: noop },
+        }),
+      },
+    } };
+  };
   const read = (): TrackerItemRead => {
     switch (state.variant) {
       case "unknown": return { kind: "unavailable" };
@@ -56,22 +80,12 @@ function Fixture({ state }: { state: TrackerViewState }) {
       <View testID={`${state.id}-frame`} style={{ width: state.width, height: 560, direction: state.rtl ? "rtl" : "ltr" }}>
         {() => localized() ? <TrackerItemView
           testID={state.id}
-          directory={fixtureDirectory}
           panelDirectory={fixturePanel}
           tabId={fixtureTab}
           url={state.url}
-          foreign={state.variant === "repository-foreign"}
-          visible
           read={read()}
           openExternal={(url) => probe(`browser:${url}`)()}
           settleRequest={probe("settled")}
-          openTrackerItem={(url, directory) => probe(`item:${url}:${directory}`)()}
-          sourceControl={{
-            issueUpdate: mutation, changeRequestUpdate: mutation, discussionUpdate: mutation,
-            issueCommentUpdate: mutation, changeRequestCommentUpdate: mutation, discussionCommentUpdate: mutation,
-            issueCommentDelete: mutation, changeRequestCommentDelete: mutation, discussionCommentDelete: mutation,
-            refreshProviderReads: async (context, scope) => probe(`refresh:${context.provider}:${context.instance}:${"item" in scope ? scope.item.number : "lists"}`)(),
-          }}
         /> : null}
       </View>
     </View>

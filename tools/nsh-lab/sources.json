@@ -1352,6 +1352,10 @@
       "executable": false,
       "sha256": "76ed17f7036e39e2096b0734b9d2f7018a6329ac60c501f044a29b4771f8ceb5"
     },
+    "loop/scenarios/panel-tabs.mjs": {
+      "executable": false,
+      "sha256": "641656352f82a9ed146330428d4874f56e37cbf37a3b7dfbb406c2f1cbfe7e31"
+    },
     "loop/scenarios/permission-deny-reason.mjs": {
       "executable": false,
       "sha256": "6d2450d1cbb56d1856e2b99621fcc3f4a5d1f145fd9bde7fd894e35e7c6f339c"

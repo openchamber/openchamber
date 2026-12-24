@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { computed, Text, untracked, View } from "nsh";
 
 import type { GitStatus } from "@/lib/api/types";
 import { changeRequestCopy } from "@/lib/source-control/changeRequestCopy";
@@ -11,7 +11,6 @@ import { Icon } from "./icon";
 import { NestedRepoPicker } from "./nested-repo-picker";
 import { NestedRepoResolutionStates } from "./nested-repo-resolution-states";
 import { PullRequestSection } from "./pull-request-section";
-import { ScrollableOverlay } from "./scrollable-overlay";
 
 export type PullRequestViewProps = {
   currentDirectory?: string | null;
@@ -45,50 +44,57 @@ export function PullRequestView(props: PullRequestViewProps) {
       </View>
     );
   };
+  const mode = computed(() => {
+    if (!props.currentDirectory) return "empty";
+    if (props.unreadable) return "unreadable";
+    if (props.rootIsGitRepo === false && props.isGitRepo !== true) return "nested";
+    return props.status?.current ? "section" : "empty";
+  });
+  const root = () => props.currentDirectory ?? "";
+  const section = () => (
+    <View testID={props.testID} class="h-full min-h-0 flex-col">
+      {props.repositoryOptions ? (
+        <View testID={id("picker-row")} class="shrink-0 flex-row items-center border-b border-edge px-4 py-2">
+          <NestedRepoPicker
+            testID={id("picker")}
+            repositories={props.repositoryOptions}
+            selectedRepository={props.gitDirectory ?? null}
+            onSelectRepository={(repository: string) => props.selectNestedRepo?.(root(), repository)}
+            repositoryRoot={root()}
+          />
+        </View>
+      ) : null}
+      <View class="min-h-0 flex-1">
+        <PullRequestSection
+          {...props.sectionProps}
+          testID={id("section")}
+          scrollerID={id("scroller")}
+          directory={props.gitDirectory ?? root()}
+          branch={props.status?.current ?? ""}
+          baseBranch={props.baseBranch ?? ""}
+          trackingBranch={props.status?.tracking ?? undefined}
+          ahead={props.status?.ahead}
+          remoteBranches={props.remoteBranches ?? []}
+        />
+      </View>
+    </View>
+  );
   return () => {
-    const { currentDirectory, gitDirectory, rootIsGitRepo, isGitRepo, nestedRepos, unreadable, status } = props;
-    if (!currentDirectory) return empty();
-    if (unreadable) return <GitRepositoryUnreadableState {...props.unreadableProps} {...unreadable} testID={props.testID} />;
-    if (rootIsGitRepo === false && isGitRepo !== true) {
-      return (
+    switch (mode()) {
+      case "empty": return empty();
+      case "unreadable": return props.unreadable ? <GitRepositoryUnreadableState {...props.unreadableProps} {...props.unreadable} testID={props.testID} /> : null;
+      case "nested": return (
         <NestedRepoResolutionStates
           {...props.resolutionProps}
           testID={props.testID}
-          root={currentDirectory}
-          rootIsGitRepo={rootIsGitRepo}
-          resolvedIsGitRepo={isGitRepo ?? null}
-          nestedRepos={nestedRepos}
-          onRetryDiscovery={() => props.ensureNestedRepos?.(currentDirectory, { force: true })}
+          root={root()}
+          rootIsGitRepo={props.rootIsGitRepo ?? null}
+          resolvedIsGitRepo={props.isGitRepo ?? null}
+          nestedRepos={props.nestedRepos}
+          onRetryDiscovery={() => props.ensureNestedRepos?.(root(), { force: true })}
         />
       );
+      case "section": return untracked(section);
     }
-    if (!status?.current) return empty();
-    return (
-      <View testID={props.testID} class="h-full min-h-0 flex-col">
-        {props.repositoryOptions ? (
-          <View testID={id("picker-row")} class="shrink-0 flex-row items-center border-b border-edge px-4 py-2">
-            <NestedRepoPicker
-              testID={id("picker")}
-              repositories={props.repositoryOptions}
-              selectedRepository={gitDirectory ?? null}
-              onSelectRepository={(repository: string) => props.selectNestedRepo?.(currentDirectory, repository)}
-              repositoryRoot={currentDirectory}
-            />
-          </View>
-        ) : null}
-        <ScrollableOverlay frameTestID={id("scroller")} outerClass="h-full min-h-0 flex-1" class="h-full" disableHorizontal useScrollShadow>
-          <PullRequestSection
-            {...props.sectionProps}
-            testID={id("section")}
-            directory={gitDirectory ?? currentDirectory}
-            branch={status.current}
-            baseBranch={props.baseBranch ?? ""}
-            trackingBranch={status.tracking ?? undefined}
-            ahead={status.ahead}
-            remoteBranches={props.remoteBranches ?? []}
-          />
-        </ScrollableOverlay>
-      </View>
-    );
   };
 }

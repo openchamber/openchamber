@@ -129,9 +129,9 @@ function PanelBody(props: ContextPanelProps) {
       case "context":
         return props.retainedContent ?? <HeaderAwareContextContent />;
       case "pr":
-        return tab.targetPath ? (
-          <TrackerItemView url={tab.targetPath} directory={tab.targetDirectory ?? directory()} panelDirectory={directory()} tabId={tab.id} foreign={Boolean(tab.targetDirectory)} visible={props.open === true} />
-        ) : <PullRequestPanelContent directory={directory()} />;
+        return props.retainedContent ?? (tab.targetPath
+          ? <TrackerItemView url={tab.targetPath} panelDirectory={directory()} tabId={tab.id} />
+          : <PullRequestPanelContent directory={directory()} />);
       case "notes":
         return props.retainedContent ?? <ProjectContextPanel visible={props.open === true} />;
       case "workflows":

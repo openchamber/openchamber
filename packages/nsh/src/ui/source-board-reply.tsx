@@ -67,7 +67,8 @@ export function SourceBoardReply(props: SourceBoardReplyProps) {
 
   const comment = async () => {
     const current = body();
-    const api = props.sourceControl;
+    const { sourceControl: api, onRefresh } = props;
+    const reference = label();
     if (!current || busy() || !api) return;
     busy.set("comment");
     try {
@@ -76,10 +77,10 @@ export function SourceBoardReply(props: SourceBoardReplyProps) {
       else if (props.reference.kind === "discussion") await api.discussionComment(payload);
       else await api.issueComment(payload);
       text.set("");
-      toast.success(t("sourceBoard.reply.toast.commented", { reference: label() }));
-      props.onRefresh();
+      toast.success(t("sourceBoard.reply.toast.commented", { reference }));
+      onRefresh();
     } catch (error) {
-      toast.error(t("sourceBoard.reply.toast.commentFailed", { reference: label() }), { description: error instanceof Error ? error.message : String(error) });
+      toast.error(t("sourceBoard.reply.toast.commentFailed", { reference }), { description: error instanceof Error ? error.message : String(error) });
     } finally {
       busy.set(null);
     }
@@ -87,16 +88,17 @@ export function SourceBoardReply(props: SourceBoardReplyProps) {
 
   const startThread = async () => {
     const current = body();
-    const api = props.sourceControl;
+    const { sourceControl: api, onRefresh } = props;
+    const reference = label();
     if (!current || busy() || !canStartThread() || !api) return;
     busy.set("thread");
     try {
       await api.changeRequestStartThread({ ...props.context, idempotencyKey: mutationKey(), target: { project: project(), number: props.reference.number }, body: current });
       text.set("");
-      toast.success(t("sourceBoard.reply.toast.threadStarted", { reference: label() }));
-      props.onRefresh();
+      toast.success(t("sourceBoard.reply.toast.threadStarted", { reference }));
+      onRefresh();
     } catch (error) {
-      toast.error(t("sourceBoard.reply.toast.commentFailed", { reference: label() }), { description: error instanceof Error ? error.message : String(error) });
+      toast.error(t("sourceBoard.reply.toast.commentFailed", { reference }), { description: error instanceof Error ? error.message : String(error) });
     } finally {
       busy.set(null);
     }
@@ -107,7 +109,8 @@ export function SourceBoardReply(props: SourceBoardReplyProps) {
     const option = labels.model === "verdict" ? labels.labels[0]?.options.find((entry) => entry.verdict === verdict) : null;
     const pull = openPull();
     const current = body();
-    const api = props.sourceControl;
+    const { sourceControl: api, onRefresh } = props;
+    const reference = label();
     if (!pull || !canReview() || busy() || !option || (option.requiresBody && !current) || !api) return;
     busy.set(verdict);
     try {
@@ -121,15 +124,15 @@ export function SourceBoardReply(props: SourceBoardReplyProps) {
       const receipt = await api.changeRequestReview(input);
       const doneKey = verdict === "approve" ? "sourceBoard.reply.toast.approved" : "sourceBoard.reply.toast.changesRequested";
       if (current && !receipt.result.commented) {
-        toast.warning(t(doneKey, { reference: label() }), { description: t("sourceBoard.reply.toast.textNotPosted") });
+        toast.warning(t(doneKey, { reference }), { description: t("sourceBoard.reply.toast.textNotPosted") });
       } else {
         text.set("");
-        toast.success(t(doneKey, { reference: label() }));
+        toast.success(t(doneKey, { reference }));
       }
-      props.onRefresh();
+      onRefresh();
     } catch (error) {
-      toast.error(t("sourceBoard.reply.toast.reviewFailed", { reference: label() }), { description: error instanceof Error ? error.message : String(error) });
-      props.onRefresh();
+      toast.error(t("sourceBoard.reply.toast.reviewFailed", { reference }), { description: error instanceof Error ? error.message : String(error) });
+      onRefresh();
     } finally {
       busy.set(null);
     }
@@ -138,7 +141,8 @@ export function SourceBoardReply(props: SourceBoardReplyProps) {
   const sendVotes = async () => {
     const pull = openPull();
     const current = body();
-    const api = props.sourceControl;
+    const { sourceControl: api, onRefresh } = props;
+    const reference = label();
     if (!pull || !canReview() || busy() || review().model !== "votes" || Object.keys(votes()).length === 0 || !api) return;
     busy.set("vote");
     try {
@@ -152,15 +156,15 @@ export function SourceBoardReply(props: SourceBoardReplyProps) {
       const receipt = await api.changeRequestReview(input);
       votes.set({});
       if (current && !receipt.result.commented) {
-        toast.warning(t("sourceBoard.vote.toast.voted", { reference: label() }), { description: t("sourceBoard.reply.toast.textNotPosted") });
+        toast.warning(t("sourceBoard.vote.toast.voted", { reference }), { description: t("sourceBoard.reply.toast.textNotPosted") });
       } else {
         text.set("");
-        toast.success(t("sourceBoard.vote.toast.voted", { reference: label() }));
+        toast.success(t("sourceBoard.vote.toast.voted", { reference }));
       }
-      props.onRefresh();
+      onRefresh();
     } catch (error) {
-      toast.error(t("sourceBoard.vote.toast.failed", { reference: label() }), { description: error instanceof Error ? error.message : String(error) });
-      props.onRefresh();
+      toast.error(t("sourceBoard.vote.toast.failed", { reference }), { description: error instanceof Error ? error.message : String(error) });
+      onRefresh();
     } finally {
       busy.set(null);
     }

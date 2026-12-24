@@ -1,4 +1,5 @@
-import { signal } from "nsh";
+import { signal, untracked } from "nsh";
+import type { JSX } from "nsh";
 
 import { branchWriteAllowed } from "@/components/references/referenceControls";
 import { canChangeReferenceState } from "@/components/references/referencePickerItems";
@@ -17,9 +18,11 @@ import { SourceBoardLabels, SourceBoardReviewerPicker } from "./source-board-met
 import type { SourceBoardLabelsProps, SourceBoardReviewerPickerProps } from "./source-board-meta-editors";
 import { SourceBoardReply } from "./source-board-reply";
 import type { SourceBoardReplyProps } from "./source-board-reply";
+import type { SourceBoardWorktreeDialogProps } from "./source-board-view";
 
 type PreviewHost = Partial<Pick<ReferencePreviewProps, "commentAttachments" | "threadActions" | "commentActions" |
-  "onOpenStackLayer" | "sourceControlProvider" | "repositoryReadContext" | "referenceLinks" | "rewriteMarkdown">>;
+  "onOpenStackLayer" | "sourceControlProvider" | "repositoryReadContext" | "referenceLinks" | "onOpenLink" | "rewriteMarkdown" | "reviewWrites" |
+  "baseChange" | "trackerDescriptor" | "display" | "onDisplayChange" | "textDraft" | "onTextDraftChange">>;
 
 export type BranchPullRequestPreviewProps = {
   directory: string;
@@ -46,6 +49,7 @@ export type BranchPullRequestPreviewProps = {
   labels?: Omit<SourceBoardLabelsProps, "reference" | "context" | "onChanged">;
   reviewers?: Omit<SourceBoardReviewerPickerProps, "pull" | "detail" | "context" | "onChanged">;
   reply?: Omit<SourceBoardReplyProps, "reference" | "context" | "onRefresh" | "voteLabels" | "latestRevision" | "onLatestRevision">;
+  renderWorktreeDialog?: (props: SourceBoardWorktreeDialogProps) => JSX.Element;
   worktree?: Omit<Parameters<typeof NewWorktreeDialog>[0], "open" | "onOpenChange" | "project" | "initialSourceBranch" | "onWorktreeCreated">;
   testID?: string;
 };
@@ -82,11 +86,16 @@ export function BranchPullRequestPreview(props: BranchPullRequestPreviewProps) {
   const id = (part: string) => `${props.testID ?? "branch-pull"}-${part}`;
   const item = () => ({ source: "repository" as const, reference: props.reference });
   const linksProject = () => props.linksProject ?? { id: "", path: props.directory };
-  const refresh = async () => {
-    await Promise.all([props.refreshDetail?.(), props.onChanged()]);
+  const pinRefresh = () => {
+    const { refreshDetail, onChanged } = props;
+    return async () => { await Promise.all([refreshDetail?.(), onChanged()]); };
   };
-  const changed = () => { void refresh().catch(noAction); };
+  const pinChanged = () => {
+    const refresh = pinRefresh();
+    return () => { void refresh().catch(noAction); };
+  };
   const refreshFromHost = async () => {
+    const refresh = pinRefresh();
     await props.refreshProviderReads?.().catch(noAction);
     await refresh();
   };
@@ -103,32 +112,35 @@ export function BranchPullRequestPreview(props: BranchPullRequestPreviewProps) {
     return current.status === "ready" ? current.value.writeAccess : undefined;
   };
   const saveText = async (text: { title: string; body: string }) => {
+    const changed = pinChanged();
     await props.saveText?.(text);
     changed();
   };
+  const WorktreeDialog = untracked(() => props.renderWorktreeDialog) ?? NewWorktreeDialog;
+  const reply = <Each of={[key()]} key={(value) => value}>{() =>
+    <SourceBoardReply {...props.reply} testID={id("reply")} reference={props.reference} context={props.context} onRefresh={pinChanged()}
+      voteLabels={latestPull()?.voteLabels} latestRevision={latestPull()?.revisions?.at(-1)?.sha} onLatestRevision={revision() === null} />
+  }</Each>;
   return <>
     <ReferencePreview {...props.previewHost} testID={id("preview")} item={item()} directory={props.directory} pullStatus={idle}
       trackerDetail={idle} repositoryDetail={shownDetail()} purpose="attach" pinned includeDiff={false} onIncludeDiffChange={noAction}
       now={props.now ?? Date.now()} revisionChoice={revisions()} onOpenChecks={() => checks.set(true)}
       onRefresh={refreshFromHost} onSaveText={props.saveText ? saveText : undefined}
       footer={<SourceBoardActions {...props.actions} testID={id("actions")} item={item()} project={null} context={props.context}
-        onStartWorktree={noAction} onChanged={refresh} worktreeAvailable={false} stack={stack()}
+        onStartWorktree={noAction} onChanged={pinRefresh()} worktreeAvailable={false} stack={stack()}
         onStartOnTop={props.ownProject ? () => onTop.set(true) : undefined} submitRequirements={latestPull()?.submitRequirements}
         submitRequirementsUnreadable={latest().status === "error"} mergeable={props.changeRequest.mergeable ?? null} branchWriteAccess={branchWriteAllowed(detail())} />}
-      stateMenu={canChangeReferenceState(props.reference, detail()) ? <SourceBoardStateMenuItems item={item()} context={props.context} onChanged={changed}
+      stateMenu={canChangeReferenceState(props.reference, detail()) ? <SourceBoardStateMenuItems item={item()} context={props.context} onChanged={pinChanged()}
         runtime={props.actions?.runtime} capabilities={props.actions?.capabilities} /> : undefined}
-      labelsControl={<SourceBoardLabels {...props.labels} reference={props.reference} context={props.context} onChanged={changed} />}
-      reviewersControl={<SourceBoardReviewerPicker {...props.reviewers} pull={props.reference} detail={detail()} context={props.context} onChanged={changed} />}
-      reply={<Each of={[key()]} key={(value) => value}>{() =>
-        <SourceBoardReply {...props.reply} testID={id("reply")} reference={props.reference} context={props.context} onRefresh={changed}
-          voteLabels={latestPull()?.voteLabels} latestRevision={latestPull()?.revisions?.at(-1)?.sha} onLatestRevision={revision() === null} />
-      }</Each>}
+      labelsControl={<SourceBoardLabels {...props.labels} reference={props.reference} context={props.context} onChanged={pinChanged()} />}
+      reviewersControl={<SourceBoardReviewerPicker {...props.reviewers} pull={props.reference} detail={detail()} context={props.context} onChanged={pinChanged()} />}
+      reply={reply}
       pullLinks={<SourceBoardPullLinks {...props.links} testID={id("links")} pull={props.reference} project={linksProject()}
         repository={null} context={props.context} projectOwnsDirectory={() => true} currentDirectory={linksProject().path}
         revision={revision()} writeAccess={writable()} />} />
     <SourceBoardChecksDialog {...props.checks} testID={id("checks-dialog")} pull={props.reference} context={props.context}
       open={checks()} onOpenChange={checks.set} />
-    {props.ownProject ? <NewWorktreeDialog {...props.worktree} open={onTop()} onOpenChange={onTop.set}
+    {props.ownProject ? <WorktreeDialog {...props.worktree} open={onTop()} onOpenChange={onTop.set}
       project={props.ownProject} initialSourceBranch={props.reference.head} onWorktreeCreated={props.onWorktreeCreated} /> : null}
   </>;
 }

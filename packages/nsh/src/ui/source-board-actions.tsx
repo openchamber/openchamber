@@ -168,7 +168,10 @@ export function SourceBoardActions(props: SourceBoardActionsProps) {
     const descriptor = descriptorOf(runtime, pull?.provider);
     const openPull = pull && pull.state === "open" ? pull : null;
     const busy = props.busy ?? null;
-    const readBack = () => Promise.resolve(props.onChanged()).catch(() => undefined);
+    const pinReadBack = () => {
+      const { onChanged } = props;
+      return () => Promise.resolve(onChanged()).catch(() => undefined);
+    };
     const liveMerge = openPull && context ? props.liveMerge ?? null : null;
     const waitingMerge = liveMerge?.state === "open" && (liveMerge.isInMergeQueue || Boolean(liveMerge.autoMergeRequest));
     const waitingLabel = liveMerge?.isInMergeQueue
@@ -235,6 +238,7 @@ export function SourceBoardActions(props: SourceBoardActionsProps) {
 
     const merge = async () => {
       if (!openPull || !context || !mergeMethod || submitBlocked || !runtime?.sourceControl) return;
+      const readBack = pinReadBack();
       if (!claim(openPull, "confirm")) return;
       try {
         const methodNote = t(MERGE_METHOD_KEYS[mergeMethod], { base: openPull.base });
@@ -293,6 +297,7 @@ export function SourceBoardActions(props: SourceBoardActionsProps) {
     const changeBranch = async (action: "update" | "rebase") => {
       if (!openPull || !context || !runtime?.sourceControl) return;
       const label = referenceNumberLabel(openPull, descriptor);
+      const readBack = pinReadBack();
       if (!claim(openPull, action === "rebase" ? "confirm" : "branch")) return;
       try {
         if (action === "rebase") {
@@ -323,6 +328,7 @@ export function SourceBoardActions(props: SourceBoardActionsProps) {
 
     const cancelMerge = async () => {
       if (!openPull || !context || !runtime?.sourceControl) return;
+      const readBack = pinReadBack();
       if (!claim(openPull, "merge")) return;
       try {
         const receipt = await runtime.sourceControl.changeRequestMerge({
@@ -604,6 +610,7 @@ function DiscussionStateMenuItems(props: {
     const { discussion, runtime } = props;
     const label = referenceNumberLabel(discussion, descriptorOf(runtime, discussion.provider));
     const change = async (input: { state: "closed"; reason: DiscussionCloseReason } | { state: "open" }) => {
+      const { onChanged } = props;
       try {
         if (!runtime?.sourceControl) return;
         const base = {
@@ -617,7 +624,7 @@ function DiscussionStateMenuItems(props: {
       } catch (error) {
         runtime?.notify?.error(t(input.state === "closed" ? "sourceBoard.toast.closeFailed" : "sourceBoard.toast.reopenFailed", { reference: label }), error instanceof Error ? error.message : String(error));
       } finally {
-        props.onChanged();
+        onChanged();
       }
     };
     if (discussion.state !== "open") {
@@ -668,6 +675,7 @@ function ItemStateMenuItems(props: SourceBoardStateMenuItemsProps) {
 
     const changeState = async (reason?: IssueCloseReason) => {
       if (!nextState) return;
+      const { onChanged } = props;
       try {
         if (!runtime?.sourceControl) return;
         const payload: SetStateInput = { ...props.context, idempotencyKey: mutationKey(runtime), target, state: nextState };
@@ -678,12 +686,13 @@ function ItemStateMenuItems(props: SourceBoardStateMenuItemsProps) {
       } catch (error) {
         runtime?.notify?.error(t(nextState === "closed" ? "sourceBoard.toast.closeFailed" : "sourceBoard.toast.reopenFailed", { reference: label }), error instanceof Error ? error.message : String(error));
       } finally {
-        props.onChanged();
+        onChanged();
       }
     };
 
     const markDraft = async (draft: boolean) => {
       if (!openPull) return;
+      const { onChanged } = props;
       try {
         if (!runtime?.sourceControl) return;
         const payload = { ...props.context, idempotencyKey: mutationKey(runtime), target };
@@ -693,7 +702,7 @@ function ItemStateMenuItems(props: SourceBoardStateMenuItemsProps) {
       } catch (error) {
         runtime?.notify?.error(t(draft ? "sourceBoard.toast.markDraftFailed" : "sourceBoard.toast.markReadyFailed", { reference: label }), error instanceof Error ? error.message : String(error));
       } finally {
-        props.onChanged();
+        onChanged();
       }
     };
 

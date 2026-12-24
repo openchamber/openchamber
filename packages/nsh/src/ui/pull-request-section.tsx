@@ -29,8 +29,10 @@ import { Icon } from "./icon";
 import type { IconName } from "./icon";
 import { FieldEdges, FIELD_SURFACE, Input } from "./input/input";
 import { ReviewPushFields } from "./review-push-fields";
+import { ScrollableOverlay } from "./scrollable-overlay";
 import { Select } from "./select";
 import { SourceControlAccountControl } from "./source-control-account-control";
+import type { SourceControlAccountControlProps } from "./source-control-account-control";
 import { Spinner } from "./spinner";
 import { Textarea } from "./textarea";
 import { toast } from "./toast";
@@ -44,13 +46,13 @@ type StatusRead = {
   isLoading?: boolean;
   isInitialStatusResolved?: boolean;
 };
-type BindingRead = { status: "loading" | "ready" | "idle"; error?: unknown; readContext: SourceControlReadContext | null };
+type BindingRead = { status: "idle" | "loading" | "ready" | "stale" | "error"; error?: unknown; readContext: SourceControlReadContext | null };
 type CapabilityRead = "loading" | "available" | "unsupported" | "error";
 type UpstreamRead = { project: Project; branches: readonly string[] };
 type Draft = { title: string; body: string; draft: boolean; notes: string; base: string; baseChosen: boolean };
 type GenerateRequest = { directory: string; base: string; head: string; context?: string; descriptor?: ReturnType<SourceControlDescriptorOf> };
 type CreateRequest = Omit<CreateChangeRequestInput, "idempotencyKey">;
-type RangeOptions = { directory: string; base: string; head: string; preflight: boolean };
+type RangeOptions = { directory: string; base: string; head: string; target: string; preflight: boolean };
 type CreateReceipt = Awaited<ReturnType<SourceControlAPI["changeRequestCreate"]>>;
 type RefreshOptions = { force?: boolean; silent?: boolean; markInitialResolved?: boolean };
 type WalkthroughTarget = { directory: string; context: SourceControlReadContext; number: number; sourceRepo?: { owner: string; repo: string } };
@@ -68,6 +70,7 @@ export type PullRequestSectionHost = {
   onRangeChange?: (range: RangeOptions) => void;
   generate?: (request: GenerateRequest) => Promise<{ title?: string; body?: string }>;
   create?: (request: CreateRequest) => Promise<CreateReceipt>;
+  onCreated?: (receipt: CreateReceipt) => Promise<void>;
   addChangeId?: (directory: string, tip: string) => Promise<void>;
 };
 
@@ -97,7 +100,9 @@ export type PullRequestSectionProps = {
   branchPush?: BranchPushDeps;
   listedPull?: RepositoryChangeRequestReference | null;
   preview?: PullRequestPreviewInputs;
+  account?: Pick<SourceControlAccountControlProps, "status" | "descriptor" | "onSwitchAccount">;
   host?: PullRequestSectionHost;
+  scrollerID?: string;
   testID?: string;
 };
 
@@ -136,6 +141,24 @@ function Hint(props: { label: string; children: JSX.Element }) {
 
 type ScopeProps = { input: PullRequestSectionProps; directory: string; branch: string; scope: string };
 
+const statusProjectOf = (status: SourceControlStatus | null, identity: SourceControlIdentity | null) => {
+  if (status?.project) return status.project;
+  if (!status?.repo || !identity) return null;
+  return { ...identity, ...status.repo, name: status.repo.repo, id: joinProjectPath(status.repo.owner, status.repo.repo) };
+};
+
+export function liveChangeRequestOf(status: SourceControlStatus | null, identity: SourceControlIdentity | null): ChangeRequest | null {
+  const current = status?.changeRequest ?? status?.pr ?? null;
+  if (!current || current.state !== "open") return null;
+  if (status?.changeRequest?.state === "open") return status.changeRequest;
+  const repo = statusProjectOf(status, identity);
+  return repo && identity ? {
+    ...identity, ...current,
+    id: `${joinProjectPath(repo.owner, repo.name)}#${current.number}`,
+    project: { ...identity, id: repo.id, owner: repo.owner, name: repo.name, url: repo.url ?? "" },
+  } : null;
+}
+
 function ScopedPullRequest({ input, directory, branch, scope }: ScopeProps) {
   const initial = snapshots.get(scope);
   const form = signal<Draft>(initial ?? { title: branchTitle(branch), body: "", draft: input.preferDraft ?? false, notes: "", base: normalizeBranch(input.baseBranch), baseChosen: false });
@@ -167,7 +190,7 @@ function ScopedPullRequest({ input, directory, branch, scope }: ScopeProps) {
   const readContext = () => input.binding?.readContext ?? null;
   const descriptor = (provider?: string | null) => input.descriptorOf?.(provider) ?? unknownProviderDescriptor(provider ?? "");
   const hostDescriptor = () => descriptor(input.repositoryHost?.provider);
-  const byPush = () => hostDescriptor().features.createByPush;
+  const byPush = computed(() => hostDescriptor().features.createByPush);
   const text = (key: I18nKey, params?: I18nParams) => translate(changeRequestCopy(key, hostDescriptor().terminology.changeRequest), params);
   const canShow = () => Boolean(directory && branch && input.baseBranch && (branch !== input.baseBranch || input.detectedUpstream || byPush()));
   const read = () => input.branchStatus ?? NO_STATUS;
@@ -180,19 +203,13 @@ function ScopedPullRequest({ input, directory, branch, scope }: ScopeProps) {
   const provider = () => noticeIdentity() ? descriptor(noticeIdentity()?.provider).label : null;
   const upstream = () => input.detectedUpstream?.project ?? null;
   const remote = () => readContext()?.primaryRemote ?? null;
-  const project = computed(() => {
-    const current = status();
-    const owner = identity();
-    if (current?.project) return current.project;
-    if (!current?.repo || !owner) return null;
-    return { ...owner, ...current.repo, name: current.repo.repo, id: joinProjectPath(current.repo.owner, current.repo.repo) };
-  });
+  const project = computed(() => statusProjectOf(status(), identity()));
   const connected = () => Boolean(status()?.connected);
   const disconnected = () => Boolean((identity() && input.authChecked && status()?.connected === false)
     || (!readContext() && input.repositoryHost && input.binding?.status === "ready" && input.hostAuthChecked));
   const checks = () => status()?.ci?.summary ?? status()?.checks ?? null;
   const repoUrl = () => upstream()?.url || project()?.url || null;
-  const needsPush = () => byPush() ? status()?.localRevision?.uploadedAs === null : !input.trackingBranch || (input.ahead ?? 0) > 0;
+  const needsPush = computed(() => byPush() ? status()?.localRevision?.uploadedAs === null : !input.trackingBranch || (input.ahead ?? 0) > 0);
   const rangeBase = () => upstream()?.defaultBranchSha || (remote() ? `${remote()}/${form().base}` : form().base);
   const baseBranches = computed(() => {
     const selectedRemote = upstream() ? null : remote();
@@ -220,8 +237,9 @@ function ScopedPullRequest({ input, directory, branch, scope }: ScopeProps) {
   effect(() => {
     const base = rangeBase();
     const head = branch;
+    const target = form().base;
     const preflight = byPush() && canShow();
-    if (directory && head && base) untracked(() => input.host?.onRangeChange?.({ directory, base, head, preflight }));
+    if (directory && head && base) untracked(() => input.host?.onRangeChange?.({ directory, base, head, target, preflight }));
   });
   const setBase = (base: string) => form.update((previous) => ({ ...previous, base, baseChosen: true }));
   const draftKind = (draft: boolean) => {
@@ -229,9 +247,13 @@ function ScopedPullRequest({ input, directory, branch, scope }: ScopeProps) {
     input.host?.onDraftKindChange?.(draft);
   };
   const refresh = (options: RefreshOptions = {}) => input.host?.refresh?.(options) ?? Promise.resolve();
-  const refreshed = () => refresh({ force: true, silent: true, markInitialResolved: true });
+  const pinRefreshed = () => {
+    const host = input.host;
+    return () => host?.refresh?.({ force: true, silent: true, markInitialResolved: true }) ?? Promise.resolve();
+  };
   const manualRefresh = async () => {
-    if (refreshing() || read().isLoading || !input.host?.refresh) return;
+    const host = input.host;
+    if (refreshing() || read().isLoading || !host?.refresh) return;
     const current = pr();
     const owner = identity();
     const repo = status()?.repo;
@@ -239,7 +261,7 @@ function ScopedPullRequest({ input, directory, branch, scope }: ScopeProps) {
     refreshing.set(true);
     try {
       await refresh({ force: true });
-      if (current && repo && owner) await input.host.refreshProviderReads?.(owner, { owner: repo.owner, repo: repo.repo, number: current.number }).catch(() => undefined);
+      if (current && repo && owner) await host.refreshProviderReads?.(owner, { owner: repo.owner, repo: repo.repo, number: current.number }).catch(() => undefined);
     } finally {
       const remaining = 600 - (Date.now() - started);
       if (remaining > 0) await new Promise<void>((resolve) => setTimeout(resolve, remaining));
@@ -295,6 +317,7 @@ function ScopedPullRequest({ input, directory, branch, scope }: ScopeProps) {
       if (!mounted || getRuntimeKey() !== runtime || contextKey(readContext()) !== contextKey(context)) return;
       if (receipt.result.stacked === false) toast.warning(text("stacks.toast.createdNotStacked"), { description: text("stacks.toast.createdNotStackedDescription", { base: request.target.base }) });
       else toast.success(text(receipt.result.stacked ? "stacks.toast.createdStacked" : "gitView.pr.toast.prCreated"));
+      await input.host?.onCreated?.(receipt);
     } catch (error) {
       if (mounted) toast.error(text("gitView.pr.toast.createPrFailed"), { description: error instanceof Error ? error.message : String(error) });
     } finally {
@@ -518,19 +541,7 @@ function ScopedPullRequest({ input, directory, branch, scope }: ScopeProps) {
     {needsPush() && !byPush() ? <View class={`flex-row items-center gap-1.5 ${MICRO} text-status-warning`}><Icon name="arrow-up" class="size-3.5" /><Text>{unpushed()}</Text></View> : null}
     {createTools()}{branchPush.dialogs}{confirm.dialog}
   </View>;
-  const live = computed((): ChangeRequest | null => {
-    const current = pr();
-    if (!current || current.state !== "open") return null;
-    const authoritative = status()?.changeRequest;
-    if (authoritative?.state === "open") return authoritative;
-    const repo = project();
-    const owner = identity();
-    return repo && owner ? {
-      ...owner, ...current,
-      id: `${joinProjectPath(repo.owner, repo.name)}#${current.number}`,
-      project: { ...owner, id: repo.id, owner: repo.owner, name: repo.name, url: repo.url ?? "" },
-    } : null;
-  });
+  const live = computed(() => liveChangeRequestOf(status(), identity()));
   const referenceOf = (request: ChangeRequest): RepositoryChangeRequestReference => {
     const live = pullReferenceFromChangeRequest(request);
     const listed = input.listedPull;
@@ -542,54 +553,76 @@ function ScopedPullRequest({ input, directory, branch, scope }: ScopeProps) {
     const pull = { owner: reference.sourceRepo.owner, repo: reference.sourceRepo.repo, number: reference.number };
     await input.host?.refreshProviderReads?.(identity() ?? context, pull);
   };
-  const preview = (request: ChangeRequest, context: SourceControlReadContext) => {
-    const patchset = request.revisionNumber === undefined ? null : request.revisionNumber + 1;
-    const reference = referenceOf(request);
+  const preview = (shown: () => { request: ChangeRequest; context: SourceControlReadContext }) => {
+    const request = () => shown().request;
+    const reference = () => referenceOf(request());
+    const patchset = () => {
+      const revision = request().revisionNumber;
+      return revision === undefined ? null : revision + 1;
+    };
     return <View testID={input.testID} class="h-full min-h-0 flex-col">
       {byPush() && needsPush() ? <View class="shrink-0 flex-row items-center gap-2 border-b border-edge-muted px-4 py-2">
         <Icon name="arrow-up" class="size-3.5 text-status-warning" />
         <Text class={`min-w-0 flex-1 truncate ${MICRO}`}>{text("gitView.change.push.notUploaded")}</Text>
         <Hint label={text("contextTooltips.git.uploadPatchset")}>
-          <Button size="sm" testID={part("upload-patchset")} disabled={creating()} onPress={() => void pushReview({ target: request.base }, true)}>
+          <Button size="sm" testID={part("upload-patchset")} disabled={creating()} onPress={() => void pushReview({ target: request().base }, true)}>
             <Icon name={creating() ? "loader-4" : "upload-2"} class={creating() ? "animate-spin" : ""} />
-            <Text>{patchset === null ? text("gitView.change.push.uploadNew") : text("gitView.change.push.uploadPatchset", { number: patchset })}</Text>
+            <Text>{patchset() === null ? text("gitView.change.push.uploadNew") : text("gitView.change.push.uploadPatchset", { number: patchset() ?? 0 })}</Text>
           </Button>
         </Hint>
         {branchPush.dialogs}
       </View> : null}
-      <View class="min-h-0 flex-1"><BranchPullRequestPreview refreshProviderReads={refreshPreviewReads(reference, context)} {...input.preview}
-        directory={directory} context={context} changeRequest={request} reference={reference} onChanged={refreshed} statusStack={status()?.stack} /></View>
+      <View class="min-h-0 flex-1"><BranchPullRequestPreview refreshProviderReads={() => refreshPreviewReads(reference(), shown().context)()} {...input.preview}
+        directory={directory} context={shown().context} changeRequest={request()} reference={reference()} onChanged={pinRefreshed()} statusStack={status()?.stack} /></View>
     </View>;
   };
-  const body = () => {
-    if (!canShow()) return <View testID={input.testID} class="px-4 py-3">
-      <View class="flex-row items-center justify-between gap-2 pt-1">
-        <Text class={`min-w-0 ${META}`}>{text("gitView.pullRequest.availableOnFeatureBranches")}</Text>
-        {input.repositoryHost ? <SourceControlAccountControl identity={input.repositoryHost} directory={directory} /> : null}
-      </View>
-    </View>;
+  const shown = computed(() => {
+    const request = live();
     const context = readContext();
-    const active = live();
-    if (active && context) return preview(active, context);
+    return request && context ? [{ request, context }] : [];
+  });
+  const loading = computed(() => {
     const request = pr();
-    const loading = (Boolean(request && !historical()) || (!request && !read().isInitialStatusResolved))
-      && !statusError() && !disconnected() && (input.binding?.status === "loading" || context);
-    return <View testID={input.testID} class="px-4 py-3">
-      {request ? requestHeader(request) : null}
-      <View testID={part("body")} class="gap-3 py-3">
-        {notices()}
-        {loading ? <View testID={part("loading")} class={`flex-row items-center gap-2 ${MICRO}`}><Spinner /><Text>{text("gitView.pr.checkingStatus")}</Text></View> : creationForm()}
-      </View>
-    </View>;
+    return Boolean((Boolean(request && !historical()) || (!request && !read().isInitialStatusResolved))
+      && !statusError() && !disconnected() && (input.binding?.status === "loading" || readContext()));
+  });
+  const header = () => {
+    const request = pr();
+    return request ? requestHeader(request) : null;
   };
-  return () => body();
+  const page = () => <View testID={input.testID} class="px-4 py-3">
+    {header}
+    <View testID={part("body")} class="gap-3 py-3">
+      {notices()}
+      {() => loading() ? <View testID={part("loading")} class={`flex-row items-center gap-2 ${MICRO}`}><Spinner /><Text>{text("gitView.pr.checkingStatus")}</Text></View> : untracked(creationForm)}
+    </View>
+  </View>;
+  const unavailable = () => <View testID={input.testID} class="px-4 py-3">
+    <View class="flex-row items-center justify-between gap-2 pt-1">
+      <Text class={`min-w-0 ${META}`}>{text("gitView.pullRequest.availableOnFeatureBranches")}</Text>
+      {input.repositoryHost ? <SourceControlAccountControl {...input.account} identity={input.repositoryHost} directory={directory} /> : null}
+    </View>
+  </View>;
+  const mode = computed(() => !canShow() ? "unavailable" : shown().length > 0 ? "preview" : "page");
+  const scrolled = (content: () => JSX.Element) => input.scrollerID
+    ? <ScrollableOverlay frameTestID={input.scrollerID} outerClass="h-full" class="h-full" disableHorizontal useScrollShadow>{content()}</ScrollableOverlay>
+    : content();
+  const previews = () => <View class={`h-full min-h-0 ${input.scrollerID ? "pe-[6px]" : ""}`}>
+    <Each of={shown()} key={({ request }) => request.number}>{(entry) => preview(entry)}</Each>
+  </View>;
+  return () => {
+    switch (mode()) {
+      case "unavailable": return untracked(() => scrolled(unavailable));
+      case "preview": return untracked(previews);
+      case "page": return untracked(() => scrolled(page));
+    }
+  };
 }
 
 export function PullRequestSection(props: PullRequestSectionProps) {
+  const scope = computed(() => JSON.stringify([getRuntimeKey(), props.directory, props.branch]));
   return () => {
-    const directory = props.directory;
-    const branch = props.branch;
-    const scope = JSON.stringify([getRuntimeKey(), directory, branch]);
-    return <ScopedPullRequest input={props} directory={directory} branch={branch} scope={scope} />;
+    const key = scope();
+    return untracked(() => <ScopedPullRequest input={props} directory={props.directory} branch={props.branch} scope={key} />);
   };
 }

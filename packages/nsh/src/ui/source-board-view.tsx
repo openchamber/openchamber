@@ -69,6 +69,7 @@ type ActiveBoard = {
   retryPinnedDiscovery?: () => void;
   refreshList?: () => Promise<void>;
 };
+export type BoardPreviewSource = Pick<ActiveBoard, "preview" | "controls" | "canStartOnTop"> & { browser: Pick<Browser, "previewKey"> };
 export type SourceBoardProps = {
   open?: boolean;
   testID?: string;
@@ -160,6 +161,10 @@ function Scope(props: { board: SourceBoardProps; tracker: string | null; mobile:
       root={current().root} allAvailable={current().allAvailable} onSelect={props.board.onSelectRepository ?? NOOP} sheet={props.mobile}
     />
   ));
+  const pinContainerReset = () => {
+    const onSelect = container()?.onSelect;
+    return () => onSelect?.(null);
+  };
   return <>
     {project()}
     {repository()}
@@ -169,7 +174,7 @@ function Scope(props: { board: SourceBoardProps; tracker: string | null; mobile:
         provider={tracker} containers={container()?.entries ?? []} selectedContainerId={container()?.selected ?? null}
         projectMapping={container()?.projectMapping} multipleAccounts={container()?.multipleAccounts}
         connectedAccounts={container()?.connectedAccounts} activateAccount={container()?.activateAccount}
-        onSelectContainer={container()?.onSelect ?? NOOP} onAccountSwitched={() => container()?.onSelect(null)}
+        onSelectContainer={container()?.onSelect ?? NOOP} onAccountSwitched={pinContainerReset()}
       /> : null;
     }}
   </>;
@@ -271,9 +276,9 @@ function PinnedDiscoveryError(props: { retry?: () => void }) {
   </View>;
 }
 
-function BoardPreview(props: {
-  board: SourceBoardProps;
-  active: ActiveBoard;
+export function BoardPreview(props: {
+  board: Pick<SourceBoardProps, "projects" | "onLeave" | "testID">;
+  active: BoardPreviewSource;
   mobile: boolean;
   onOpenChecks: (key: string) => void;
   onStartWorktree: (request: WorktreeRequest) => void;
@@ -374,7 +379,7 @@ function BoardPreview(props: {
     revisionChoice={preview().revisionChoice} onSaveText={preview().onSaveText} sourceControlProvider={preview().sourceControlProvider}
     trackerDescriptor={preview().trackerDescriptor} display={preview().display} onDisplayChange={preview().onDisplayChange}
     repositoryReadContext={preview().repositoryReadContext} rewriteMarkdown={preview().rewriteMarkdown}
-    referenceLinks={preview().referenceLinks} textDraft={preview().textDraft} onTextDraftChange={preview().onTextDraftChange}
+    referenceLinks={preview().referenceLinks} onOpenLink={preview().onOpenLink} textDraft={preview().textDraft} onTextDraftChange={preview().onTextDraftChange}
     footer={footer()} purpose="attach" pinned={!props.mobile}
     includeDiff={false} onIncludeDiffChange={NOOP} testID={part(props.board.testID, "preview")}
     onOpenChecks={hasChecks() ? () => {
@@ -384,6 +389,20 @@ function BoardPreview(props: {
     trackerStateControl={trackerState()} stateMenu={stateMenu()} labelsControl={labels()} assigneesControl={assignees()}
     reviewersControl={reviewers()} reply={trackerReply() ?? repositoryReply()} pullLinks={pullLinks()}
   />;
+}
+
+export function boardChecksDialog(active: () => BoardPreviewSource, checksOpen: () => boolean, onOpenChange: (open: boolean) => void) {
+  return boardSlot(() => active().controls?.checks, (dialog) => {
+    const pull = computed(() => dialog().pull);
+    const context = computed(() => dialog().context);
+    const ensure = computed(() => dialog().ensure);
+    const scheduleRefresh = computed(() => dialog().scheduleRefresh);
+    return <SourceBoardChecksDialog
+      pull={pull()} context={context()} onAttachFailed={dialog().onAttachFailed} descriptor={dialog().descriptor}
+      entry={dialog().entry} ensure={ensure()} scheduleRefresh={scheduleRefresh()} testID={dialog().testID}
+      open={checksOpen()} onOpenChange={onOpenChange}
+    />;
+  });
 }
 
 function BoardBody(props: { board: SourceBoardProps; active: ActiveBoard; mobile: boolean; searchRef: (ref: InputRef) => void }) {
@@ -402,14 +421,15 @@ function BoardBody(props: { board: SourceBoardProps; active: ActiveBoard; mobile
     const active = props.active;
     if (!pending || !read || trackerOf(active.tab) !== pending.provider) return;
     const token = ++generation;
+    const { tab } = active;
     untracked(() => {
       active.browser.setQuery("");
       props.board.onTrackerFocusTaken?.(pending);
       const fallback = () => {
-        if (token === generation) props.active.browser.setQuery(pending.url);
+        if (token === generation && props.active.tab === tab) props.active.browser.setQuery(pending.url);
       };
       void read(pending).then((item) => {
-        if (token !== generation) return;
+        if (token !== generation || props.active.tab !== tab) return;
         if (item?.source === "tracker" && item.provider === pending.provider && item.item.instance === pending.instance) props.active.browser.openItem(item);
         else fallback();
       }, fallback);
@@ -514,17 +534,7 @@ function BoardBody(props: { board: SourceBoardProps; active: ActiveBoard; mobile
     )}</Each>;
   const previewKey = computed(() => browser().previewKey);
   const checksOpen = computed(() => checks() !== null && checks() === previewKey());
-  const checksDialog = boardSlot(() => props.active.controls?.checks, (dialog) => {
-    const pull = computed(() => dialog().pull);
-    const context = computed(() => dialog().context);
-    const ensure = computed(() => dialog().ensure);
-    const scheduleRefresh = computed(() => dialog().scheduleRefresh);
-    return <SourceBoardChecksDialog
-      pull={pull()} context={context()} onAttachFailed={dialog().onAttachFailed} descriptor={dialog().descriptor}
-      entry={dialog().entry} ensure={ensure()} scheduleRefresh={scheduleRefresh()} testID={dialog().testID}
-      open={checksOpen()} onOpenChange={(open) => checks.set(open ? previewKey() : null)}
-    />;
-  });
+  const checksDialog = boardChecksDialog(() => props.active, checksOpen, (open) => checks.set(open ? previewKey() : null));
   const dialogs = <>{worktreeDialog}{checksDialog()}</>;
   const scope = () => <Scope board={props.board} tracker={tracker()} mobile={props.mobile} />;
   const toggleIcon = () => {

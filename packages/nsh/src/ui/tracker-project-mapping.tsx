@@ -65,22 +65,26 @@ export function TrackerProjectMapping(props: TrackerProjectMappingProps) {
     for (const container of next.containers) {
       if (container.projectPath) containerProjectPaths[container.id] = container.projectPath;
     }
+    const { providerId, accountId, onSaveStateChange } = props;
+    const shown = () => props.providerId === providerId && props.accountId === accountId;
     isSaving.set(true);
-    props.onSaveStateChange?.("saving");
+    onSaveStateChange?.("saving");
     try {
       const saved = toView(
-        await props.trackers.mappingSet(props.providerId, { defaultProjectPath: next.defaultProjectPath ?? null, containerProjectPaths }),
+        await props.trackers.mappingSet(providerId, { defaultProjectPath: next.defaultProjectPath ?? null, containerProjectPaths }),
       );
       if (!saved) {
-        mapping.set(null);
-        props.onSaveStateChange?.("error");
+        if (shown()) mapping.set(null);
+        onSaveStateChange?.("error");
         return;
       }
-      mapping.set(saved);
-      loadFailed.set(false);
-      props.onSaveStateChange?.("saved");
+      if (shown()) {
+        mapping.set(saved);
+        loadFailed.set(false);
+      }
+      onSaveStateChange?.("saved");
     } catch {
-      props.onSaveStateChange?.("error");
+      onSaveStateChange?.("error");
     } finally {
       isSaving.set(false);
     }

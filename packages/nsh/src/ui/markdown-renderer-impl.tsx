@@ -1,5 +1,5 @@
 import { cleanup, colorScheme, computed, effect, ErrorBoundary, Image, openUrl, pixelRatio, signal, Text, untracked, Video, View } from "nsh";
-import type { JSX, Signal } from "nsh";
+import type { JSX, Modifiers, Signal } from "nsh";
 import { TextView } from "nsh/base";
 import type { TextViewBlock, TextViewCodeBlockLinks, TextViewCodePressEvent, TextViewCustomNode, TextViewDocument, TextViewImage, TextViewImageContext, TextViewImageNearEvent, TextViewInline, TextViewLinkPressEvent, TextViewRef } from "nsh/base";
 
@@ -60,7 +60,7 @@ export type MarkdownRendererProps = {
   enableFileReferences?: boolean;
   guestLinks?: readonly GuestLinkRule[] | null;
   directory?: string;
-  onLinkPress?: (url: string) => void;
+  onLinkPress?: (url: string, modifiers?: Modifiers) => void;
   mediaReaders?: MarkdownMediaReaders;
   fileReaders?: MarkdownFileReaders;
   testID?: string;
@@ -102,7 +102,7 @@ export type MarkdownContentProps = {
   svgFences?: boolean;
   literalText?: boolean;
   guestLinks?: readonly GuestLinkRule[] | null;
-  onLinkPress?: (url: string) => void;
+  onLinkPress?: (url: string, modifiers?: Modifiers) => void;
   /** The runtime reads behind the document's images and videos. Absent: remote images in a document and local-mode sources draw as they are; chat images and local files show their label. */
   mediaReaders?: MarkdownMediaReaders;
   /** The runtime side of file references in links. Absent: links open as links, no file opens in the app. */
@@ -579,7 +579,7 @@ export function MarkdownContent(props: MarkdownContentProps) {
   const pressLink = (files: ReturnType<typeof fileReferences>, event: TextViewLinkPressEvent) => {
     if (openDocumentLink(event)) return;
     const asLink = () => {
-      if (props.onLinkPress) props.onLinkPress(event.url);
+      if (props.onLinkPress) props.onLinkPress(event.url, event.modifiers);
       else if ((files || props.documentAssets) && !event.url.startsWith("#")) void openUrl(event.url);
     };
     if (files && fileNavigation() && files.openLink(event, asLink)) return;

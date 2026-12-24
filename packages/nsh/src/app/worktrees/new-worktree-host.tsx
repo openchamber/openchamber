@@ -26,7 +26,8 @@ import type { NewWorktreeDialogProps, NewWorktreeHost } from "../../ui/new-workt
 import { ReferencePickerDialog } from "../../ui/reference-picker-dialog";
 import type { ReferencePickerDialogProps } from "../../ui/reference-picker-dialog";
 import { liveProps } from "../live-props";
-import { attachBoardReference, nativeReferenceBrowser } from "../shell/source-board-body";
+import { nativeReferenceBrowser } from "../shell/source-board-body";
+import { attachBoardReference } from "../shell/source-item";
 
 export type NewWorktreeDialogHostProps = Pick<NewWorktreeDialogProps,
   "open" | "project" | "initialSelection" | "initialSourceBranch" | "onOpenChange" | "onWorktreeCreated" | "testID"

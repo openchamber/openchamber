@@ -1,4 +1,4 @@
-import { Clipboard, computed, effect, Image, openUrl, signal, Text, View } from "nsh";
+import { computed, effect, Image, openUrl, signal, Text, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 
 import type { ReferenceCommentActions, ReferenceThreadActions } from "@/components/references/ReferenceComments";
@@ -32,7 +32,8 @@ import type { TrackerDescriptor } from "@/lib/trackers/types";
 import { t, template } from "../lib/i18n";
 import { Button } from "./button";
 import { Checkbox } from "./checkbox";
-import { CollapsedBody, ReferenceBody } from "./collapsed-body";
+import { CollapsedBody, ReferenceBody, ReferenceMarkdownContext } from "./collapsed-body";
+import type { ReferenceMarkdown } from "./collapsed-body";
 import { DropdownMenu } from "./dropdown-menu/dropdown-menu";
 import { Icon } from "./icon";
 import { Input } from "./input/input";
@@ -42,6 +43,7 @@ import { PreviewRefreshButton } from "./preview-refresh-button";
 import { PullStackRows } from "./pull-stack-rows";
 import { ReferenceBranchRow } from "./reference-branch-row";
 import type { ReferenceBranchRowProps } from "./reference-branch-row";
+import { CopyReferenceLinkButton, HostLink } from "./reference-link-buttons";
 import { ReferenceCommentsSection } from "./reference-comments-section";
 import { ReferenceMarkdownEditor } from "./reference-markdown-editor";
 import { MetaRow, ReferenceAssigneesRow } from "./reference-meta-editors";
@@ -103,6 +105,7 @@ export type ReferencePreviewProps = {
   repositoryReadContext?: RepositoryReadContext;
   rewriteMarkdown?: (markdown: string) => string;
   referenceLinks?: ReferenceLinks;
+  onOpenLink?: ReferenceMarkdown["openLink"];
   textDraft?: TextDraft;
   onTextDraftChange?: (reference: RepositoryReference, draft: TextDraft | null) => void;
   testID?: string;
@@ -222,45 +225,6 @@ const previewChecks = (
   if (pullStatus.status === "ready" && pullStatus.value?.checks) return { status: "ready", value: pullStatus.value.checks };
   return mapDetail(detail, (value) => value.pull?.checks ?? null);
 };
-
-function CopyReferenceLinkButton(props: { url: string; class?: string; testID?: string }) {
-  const copy = () => {
-    void Clipboard.writeText(props.url).then((result) => {
-      if (result !== "failed") toast.success(t("references.link.copied"));
-      else toast.error(t("references.link.copyFailed"));
-    });
-  };
-  return (
-    <Tooltip side="bottom" sideOffset={6} content={<Text>{t("references.link.copy")}</Text>} triggerClass={props.class}>
-      <TooltipPressable
-        testID={props.testID}
-        role="button"
-        accessibilityLabel={t("references.link.copy")}
-        onPress={copy}
-        class={`size-6 shrink-0 items-center justify-center rounded-md hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring ${REFERENCE_META_TEXT}`}
-      >
-        <Icon name="link" class="size-3.5" />
-      </TooltipPressable>
-    </Tooltip>
-  );
-}
-
-function HostLink(props: { url: string; label: string; testID?: string }) {
-  return (
-    <Tooltip side="bottom" sideOffset={6} content={<Text>{t("contextTooltips.tracker.openOnHost", { host: props.label })}</Text>}>
-      <TooltipPressable
-        testID={props.testID}
-        role="link"
-        accessibilityLabel={props.label}
-        onPress={() => void openUrl(props.url)}
-        class={`shrink-0 flex-row items-center gap-1 rounded-md px-1.5 py-0.5 hover:bg-interactive-hover hover:text-foreground ${REFERENCE_META_TEXT}`}
-      >
-        <Text class={`text-[12.5px] leading-[18px] ${REFERENCE_META_TEXT}`}>{props.label}</Text>
-        <Icon name="external-link" class="size-3.5" />
-      </TooltipPressable>
-    </Tooltip>
-  );
-}
 
 function PreviewFrame(props: { pinned: boolean; header: JSX.Element; meta: JSX.Element; footer: JSX.Element; children: JSX.Element; testID?: string }) {
   const imagePreview = useReferenceImagePreview();
@@ -399,8 +363,8 @@ function RepositoryPreview(props: RepositoryPreviewProps) {
     if (allowed && shown !== url) replyShownFor.set(url);
     if (!allowed && shown !== null && (shown !== url || props.detail.status !== "loading")) replyShownFor.set(null);
   });
-  const canReply = () =>
-    canReplyToReference(props.reference, props.detail) || (props.detail.status === "loading" && replyShownFor() === props.reference.url);
+  const canReply = computed(() =>
+    canReplyToReference(props.reference, props.detail) || (props.detail.status === "loading" && replyShownFor() === props.reference.url));
 
   const comments = () =>
     mapDetail(props.detail, (value) => {
@@ -536,7 +500,7 @@ function RepositoryPreview(props: RepositoryPreviewProps) {
             collapseDescription: changes.referencePreviewCollapseDescription ?? display().collapseDescription,
           })} testID={part(props.testID, "display")} />
       </View>
-      {editing() ? (
+      {editing() !== null ? (
         <View testID={part(props.testID, "title-editor")} class="min-w-0 flex-1 flex-row items-center gap-2">
           <Input
             testID={part(props.testID, "title-input")}
@@ -690,7 +654,7 @@ function RepositoryPreview(props: RepositoryPreviewProps) {
         {stackSection()}
 
         <View testID={part(props.testID, "body")} class="min-w-0 flex-1">
-          {editing() ? (
+          {editing() !== null ? (
             <>
               <ReferenceMarkdownEditor
                 testID={part(props.testID, "body-editor")}
@@ -934,8 +898,9 @@ export function ReferencePreview(props: ReferencePreviewProps) {
     }
     return null;
   };
+  const markdown = (): ReferenceMarkdown => ({ rewrite: props.rewriteMarkdown, links: props.referenceLinks, openLink: props.onOpenLink });
   return (
-    <>
+    <ReferenceMarkdownContext.Provider value={markdown}>
       {other}
       <Each of={repositories()} key={referencePickerItemKey}>{(item) => {
         const descriptor = computed(() => providerOf(item().reference.provider));
@@ -963,6 +928,6 @@ export function ReferencePreview(props: ReferencePreviewProps) {
       />
         );
       }}</Each>
-    </>
+    </ReferenceMarkdownContext.Provider>
   );
 }

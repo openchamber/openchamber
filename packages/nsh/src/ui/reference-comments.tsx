@@ -22,6 +22,7 @@ import { useConfirmDialog } from "./confirm-dialog";
 import { DropdownMenu, DropdownMenuItem } from "./dropdown-menu/dropdown-menu";
 import { Icon } from "./icon";
 import { MarkdownSuggestionContext } from "./markdown-fences";
+import { ReferenceMarkdownContext } from "./collapsed-body";
 import { SimpleMarkdownRenderer } from "./markdown-renderer";
 import { ReferenceMarkdownEditor } from "./reference-markdown-editor";
 import { rowTooltip } from "./row-tooltip";
@@ -250,7 +251,12 @@ function Avatar(props: { author: string | null; avatarUrl: string | null; class:
 }
 
 function CommentBody(props: { comment: ReferenceCommentItem; shared: Shared; testID?: string }) {
-  const shown = () => (props.shared.rewriteMarkdown ? props.shared.rewriteMarkdown(props.comment.body) : props.comment.body);
+  const around = ReferenceMarkdownContext();
+  const links = () => (props.shared.links === NO_LINKS ? around().links ?? NO_LINKS : props.shared.links);
+  const shown = () => {
+    const rewrite = props.shared.rewriteMarkdown ?? around().rewrite;
+    return rewrite ? rewrite(props.comment.body) : props.comment.body;
+  };
   return () =>
     shown().trim() ? (
       <MarkdownSuggestionContext.Provider value={props.comment.location ? { excerpt: props.comment.excerpt ?? null } : null}>
@@ -261,9 +267,10 @@ function CommentBody(props: { comment: ReferenceCommentItem; shared: Shared; tes
           enableFileReferences={false}
           allowRawHtml
           singleTilde
-          repositoryLinks={props.shared.links.repository}
+          repositoryLinks={links().repository}
           emojiShortcodes={props.shared.emojiShortcodesOf?.(shown()) ?? null}
-          directory={props.shared.links.directory}
+          directory={links().directory}
+          onLinkPress={around().openLink}
         />
       </MarkdownSuggestionContext.Provider>
     ) : null;
@@ -378,10 +385,11 @@ function ThreadRest(props: {
   };
   const toggleResolved = async () => {
     const settle = actions()?.setResolved;
+    const { thread } = props;
     if (!settle || busy() || settling()) return;
     busy.set("resolve");
     try {
-      if (await settle(props.thread.id, !props.thread.resolved)) writtenOn.set(props.thread);
+      if (await settle(thread.id, !thread.resolved)) writtenOn.set(thread);
     } finally {
       busy.set(null);
     }
@@ -389,10 +397,11 @@ function ThreadRest(props: {
   const toggleAnswer = async () => {
     const answer = props.comment.answer;
     const setAnswer = actions()?.setAnswer;
+    const { thread } = props;
     if (!setAnswer || !answer || busy() || settling()) return;
     busy.set("answer");
     try {
-      if (await setAnswer(props.thread.id, !answer.chosen)) writtenOn.set(props.thread);
+      if (await setAnswer(thread.id, !answer.chosen)) writtenOn.set(thread);
     } finally {
       busy.set(null);
     }

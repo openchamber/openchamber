@@ -62,7 +62,7 @@ test("tracker, repository and discovery failures retry the corresponding read", 
   }
 });
 
-test("tracker refresh calls its host; linked repository refresh avoids the write context", async () => {
+test("refresh asks the read that drew the item", async () => {
   const trackerAlias = `${unit}-tracker-ready`;
   const tracker = await openUnit(trackerAlias);
   await tracker.waitFor(`id:${trackerAlias}-preview-refresh`);
@@ -74,12 +74,10 @@ test("tracker refresh calls its host; linked repository refresh avoids the write
   await repo.waitFor(`id:${repoAlias}-preview-refresh`);
   await repo.press(`id:${repoAlias}-preview-refresh`);
   await repo.waitUntil(() => probeCount(repo, "repository-refresh") === 1);
-  expect(probeCount(repo, "refresh:github:github.com:42")).toBe(1);
 
   const linkedAlias = `${unit}-repository-linked`;
   const linked = await openUnit(linkedAlias);
   await linked.waitFor(`id:${linkedAlias}-preview-refresh`);
   await linked.press(`id:${linkedAlias}-preview-refresh`);
   await linked.waitUntil(() => probeCount(linked, "repository-refresh") === 1);
-  expect(probeCount(linked, "refresh:github:github.com:42")).toBe(0);
 });

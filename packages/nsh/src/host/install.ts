@@ -5,6 +5,7 @@ import "./navigator";
 import "./send-records";
 import "./collator";
 import "./buffer";
+import "./structured-clone";
 import "./compression";
 import "./file-reader";
 import "./keyboard-event";

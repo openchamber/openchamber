@@ -312,13 +312,15 @@ export function SourceBoardContainerPicker(props: ContainerProps) {
   };
   const selectAccount = async (id: string) => {
     if (!current() || current()?.id === id || switching() || !props.activateAccount) return;
+    const { onAccountSwitched } = props;
+    const { copy } = presentation();
     switching.set(true);
     try {
       await props.activateAccount(props.provider, id);
-      props.onAccountSwitched();
-      toast.success(translate(presentation().copy.accountSwitched));
+      onAccountSwitched();
+      toast.success(translate(copy.accountSwitched));
     } catch (error) {
-      toast.error(translate(presentation().copy.accountSwitchFailed), { description: error instanceof Error ? error.message : String(error) });
+      toast.error(translate(copy.accountSwitchFailed), { description: error instanceof Error ? error.message : String(error) });
     } finally {
       switching.set(false);
     }
