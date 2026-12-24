@@ -97,7 +97,7 @@ Write `$home/config.json`: `ssh` (the command with its options, as a list), `hos
 - `LAB_STORES`: the lab's `integration` folder, for `--delta`
 - `CHROME_BINARY`: a Chrome wrapper that passes `--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2`. Without it headless Chrome reports no mouse and NSH draws its larger touch sizes.
 
-The worker keeps the last five builds and published generations, and three days of logs. Each run first clears its own browser profiles and test bundles. It drops its native debug cache when that passes 16 GiB (the next native check takes about two minutes longer), its whole Cargo cache when under 18 GiB is free and the cache holds at least 5 GiB (the next build takes about seven minutes), and under 35 GiB it runs both disk sweeps and waits for up to 15 minutes before it refuses to build.
+The worker keeps the last five builds and published generations, and three days of logs. Each run first clears its own browser profiles and test bundles. It drops its native debug cache when that passes 16 GiB (the next native check takes about two minutes longer), [all but the newest six versions of our Rust](#why-only-six-versions-of-our-rust-stay) in the other profiles, its whole Cargo cache when under 18 GiB is free and the cache holds at least 5 GiB (the next build takes about seven minutes), and under 35 GiB it runs both disk sweeps and waits for up to 15 minutes before it refuses to build.
 
 A change to the loop itself first runs `loop sh` in a copy the server has never seen, with the landed worker side and with `--own-kit`. If that fails and the landed loop works, it does not enter the queue: everybody runs the client of the newest commit at once. `--own-kit` still opens and mounts the place with the landed worker, so a change to that part, or to `land/build`, needs a look at the first commands after its base is sealed.
 
@@ -146,6 +146,10 @@ A build that does not open would otherwise be on the branch, and every other age
 ### Why the cache is dropped by its own size
 
 It used to be dropped whenever the disk had under 60 GiB free. Other work kept the disk below that all night, so every landing deleted 2 to 4 GiB and then spent 70 to 400 seconds compiling them again. A warm build needs about 2 GiB, so a nearly full disk is no reason to start cold.
+
+### Why only six versions of our Rust stay
+
+Every change of our Rust adds about 1.5 GiB to the `describe` and `web` profiles, and Cargo deletes nothing. In five days they took 18 GiB, of which the newest six versions of each package need 10. A round deletes the older ones unless compiled Rust waits beside it. The native debug profile has a limit of 16 GiB and starts again.
 
 ### Why only touched tests run
 

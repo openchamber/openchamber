@@ -11,6 +11,7 @@ import hashlib
 from importlib.machinery import SourceFileLoader
 import json
 import lzma
+import math
 import os
 from pathlib import Path
 import random
@@ -614,10 +615,12 @@ def room(place):
                 if enough():
                     break
                 if time.time() - waiting.began > 900:
-                    print("Too little disk to compile Rust. Close loop places you do not need. If you took a Rust edit back in this copy, "
+                    print(f"Too little disk to compile Rust: {math.ceil(need - left())} GiB are missing after 15 minutes of waiting. Nothing ran, so this says nothing "
+                          "about your change. Run it again later, or close loop places you do not need. If you took a Rust edit back in this copy, "
                           "loop close here helps too: the next command then uses the tip's build and compiles nothing.", flush=True)
                     sys.exit(NO_ROOM)
-                waiting.say("for disk", lambda: f"compiling takes up to {need} GiB, and {max(0, left()):.0f} are left above the {FLOOR} that landings need")
+                waiting.say("for disk", lambda: f"{math.ceil(need - left())} GiB are missing on the build server. Compiling Rust takes up to {need}, and "
+                            f"{FLOOR} stay free for landings, besides what others compile now")
                 time.sleep(10)
         # Others may have been let in meanwhile.
         if wait_for_memory("rust", place, disk=need, enough=enough):

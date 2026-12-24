@@ -422,7 +422,7 @@ class SavedTests(unittest.TestCase):
             self.free = 53
             self.w.room(mine)
         self.assertEqual((asked, len(slept)), ([("rust", 8), ("rust", 3)], 1))
-        self.assertIn("1 are left above the 50", said.getvalue())
+        self.assertIn("7 GiB are missing", said.getvalue())
 
     def test_compiling_takes_the_disk_of_a_place_at_rest_and_gives_up_in_the_end(self):
         rested, mine = self.filled("rested", 1), self.w.Place(self.make_place("mine"), "mine")
@@ -433,7 +433,7 @@ class SavedTests(unittest.TestCase):
                 contextlib.redirect_stderr(io.StringIO()) as said, self.assertRaises(SystemExit) as stopped:
             self.w.room(mine)
         self.assertEqual((stopped.exception.code, self.compiled(rested)), (self.w.NO_ROOM, False))
-        self.assertIn("Too little disk", said.getvalue())
+        self.assertIn("6 GiB are missing after 15 minutes", said.getvalue())
 
     def test_whoever_waited_for_memory_looks_at_the_disk_again(self):
         mine, frees = self.w.Place(self.make_place("mine"), "mine"), iter((60, 52, 60, 60))

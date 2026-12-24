@@ -191,6 +191,17 @@ run_round() {
   verify "$@"
 }
 
+# Every change of our Rust or the engine leaves its own copy of these packages, about 1.5 GiB in both profiles, and Cargo never
+# deletes one. The newest 6 stay. A change that is taken back later compiles again at worst.
+forget_old_rust() {
+  local profile package
+  for profile in "$@"; do
+    for package in "$profile"/{nsh-,openchamber-,ghostty-}*/; do
+      [[ -d $package ]] || continue
+      find "$package" -mindepth 2 -maxdepth 2 -name fingerprint -printf '%T@ %h\n' | sort -rn | tail -n +7 | cut -d' ' -f2- | xargs -r -d '\n' rm -rf
+    done
+  done
+}
 size_gib() { du -scBG "$@" 2>/dev/null | tail -1 | tr -dc 0-9; }
 
 step() {
@@ -392,6 +403,9 @@ verify() {
   if [[ -z ${NSH_LAND_ABOVE:-} && ! -d $L/warm/cache ]] && (($(size_gib "$CARGO_TARGET_DIR/debug" "$CARGO_BUILD_BUILD_DIR/debug") >= 16)); then
     echo "Dropping this worker's native debug cache: over 16 GiB"
     rm -rf "$CARGO_TARGET_DIR/debug" "$CARGO_BUILD_BUILD_DIR/debug"
+  fi
+  if [[ -z ${NSH_LAND_ABOVE:-} && ! -d $L/warm/cache ]]; then
+    forget_old_rust "$CARGO_BUILD_BUILD_DIR"/{describe,wasm32-unknown-unknown/web}/build || true
   fi
   if (($(free_gib) < 18 && $(size_gib "$CARGO_TARGET_DIR" "$CARGO_BUILD_BUILD_DIR") >= 5)); then
     echo "Under 18 GiB free: dropping this worker's Cargo cache, so this run compiles for about seven minutes"
