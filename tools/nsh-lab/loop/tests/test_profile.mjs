@@ -1,8 +1,8 @@
 // node --test tools/nsh-lab/loop/tests/test_profile.mjs
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { gunzipSync } from "node:zlib"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { gunzipSync, zstdCompressSync } from "node:zlib"
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -113,19 +113,20 @@ test("the engine's time is summed by crate and module", () => {
 })
 
 /** The command itself, for a page whose main module and side module ran for 1 ms each. */
-const command = (t, { main, side = { imports: ["__nsh_f4"], exports: { __nsh_f3: 1 }, bodies: [[...constant(7), ...call(0)]] }, given, samples = [1, 2, 3], kind = "nsh" }) => {
+const command = (t, { main, side = { imports: ["__nsh_f4"], exports: { __nsh_f3: 1 }, bodies: [[...constant(7), ...call(0)]] }, given, samples = [1, 2, 3], kind = "nsh", from = runtime, packed = false }) => {
   const folder = mkdtempSync(join(tmpdir(), "profile-")), site = join(folder, "site"), out = join(folder, "out")
   t.after(() => rmSync(folder, { recursive: true }))
   mkdirSync(site)
   mkdirSync(out)
-  writeFileSync(join(folder, "runtime.wasm"), wasm(runtime))
+  const linked = join(folder, packed ? "engine.wasm.zst" : "runtime.wasm")
+  writeFileSync(linked, packed ? zstdCompressSync(wasm(from)) : wasm(from))
   writeFileSync(join(site, "nsh.0123456789.wasm"), wasm(main))
   writeFileSync(join(site, "nsh-editor.0123456789.wasm"), wasm(side))
   const nodes = [frame(1, "wasm-function[1]", "http://x/nsh.0123456789.wasm"), frame(2, "wasm-function[1]", "http://x/nsh-editor.0123456789.wasm"), frame(3, "(idle)")]
   writeFileSync(join(out, `one.${kind}.cpuprofile`), JSON.stringify({ nodes, samples, timeDeltas: samples.map(() => 1000) }))
-  const done = spawnSync("node", [new URL("../profile.mjs", import.meta.url).pathname, out, join(folder, "runtime.wasm"), given ?? `${kind}=${site}`], { encoding: "utf8" })
+  const done = spawnSync("node", [new URL("../profile.mjs", import.meta.url).pathname, out, linked, given ?? `${kind}=${site}`], { encoding: "utf8" })
   assert.equal(done.status, 0, done.stderr)
-  return { said: done.stdout, shown: JSON.parse(gunzipSync(readFileSync(join(out, `one.${kind}.cpuprofile.gz`)))).nodes.map(({ callFrame }) => callFrame.functionName) }
+  return { left: readdirSync(folder).sort(), said: done.stdout, shown: JSON.parse(gunzipSync(readFileSync(join(out, `one.${kind}.cpuprofile.gz`)))).nodes.map(({ callFrame }) => callFrame.functionName) }
 }
 const cut = { imports: ["log"], exports: { start: 1 }, slots: [2], bodies: [[...call(4), ...call(3)], constant(9), [...constant(7), ...call(0)], [...constant(7), ...call(2)]] }
 
@@ -133,6 +134,24 @@ test("both files of a page get their names", (t) => {
   const { said, shown } = command(t, { main: cut })
   assert.deepEqual(shown, ["start", "layout", "(idle)"])
   assert.match(said, /5 of 5 functions in 2 wasm files have a name/)
+})
+
+test("the queue's compressed runtime gives the same names and leaves no unpacked file", (t) => {
+  const { shown, left } = command(t, { main: cut, packed: true })
+  assert.deepEqual(shown, ["start", "layout", "(idle)"])
+  assert.deepEqual(left, ["engine.wasm.zst", "out", "site"])
+})
+
+test("nine of ten functions have to agree with the runtime", (t) => {
+  // Function 1 calls all others, and the last `other` of them have other code.
+  const many = (other) => ({ imports: ["log"], exports: { start: 1 }, bodies: [Array.from({ length: 99 }, (_, at) => call(at + 2, true)).flat(), ...Array.from({ length: 99 }, (_, at) => constant(at < 99 - other ? 1 : 2))] })
+  const from = { ...many(0), symbols: { 1: "start", 2: "paint" } }
+  const side = { imports: [], exports: { __nsh_f2: 0 }, bodies: [constant(1)] }
+  for (const [other, first] of [[10, "start"], [11, "wasm-function[1]"]]) {
+    const { said, shown } = command(t, { main: many(other), side, from })
+    assert.equal(shown[0], first)
+    assert.equal(/NO NAMES for nsh\.0123456789\.wasm: it was cut from another runtime.*89 of 100/.test(said), other === 11)
+  }
 })
 
 test("an app with other Rust gets no names, however alike its files are", (t) => {

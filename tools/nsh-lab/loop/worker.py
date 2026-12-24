@@ -95,8 +95,10 @@ SHELL_MINUTES, STOPPED_LATE = 5, 124
 # The sweep ends itself after 80 minutes and gives way to others. No named command runs a test in an archive, or one of Rust.
 SHELL_LONGER = {"nsh-lab/loop/sweep.py": 90, "nsh-lab/loop/tests/run.py": 30, "cargo test": 30}
 OWN_KIT_VERBS = ("start", "show", "bundle", "test", "types", "lint", "gate", "pair", "probe", "probed", "ports", "sh", "recapture", "inspect", "close", "pictures", "recaptured")
-# In a sealed tip the queue's package, whose engine is optimized. In a place that package with the author's code, for `pair --timing`.
-TIMED = "timed"
+# In a sealed tip the queue's package, whose engine is optimized. In a place that package with the author's code, for `pair --timing`
+# and `--profile`. The runtime that the queue cut this engine from has the names. It lies in a folder of its own: no page serves it,
+# and `share` links only files in folders.
+TIMED, SYMBOLS, ENGINE = "timed", "symbols", "engine.wasm.zst"
 FOUND = 10  # `gate` found something in the change. Every other failure ends with another code, most with 1, and blames nobody.
 ARCHIVE = "packages/nsh/tools/test-layouts/react.jsonl.xz"
 # The web runtime as Cargo linked it, before NSH cuts it into the files of the site. It has the names of all functions.
@@ -1022,7 +1024,7 @@ def show(place, pages=True, proof=False):
                 shutil.rmtree(place.folder / "site")
             (stage / APP).rename(place.folder / "site")
             (place.folder / "template.html").unlink(missing_ok=True)
-            place.save(rust=rust_of(place))
+            place.save(rust=rust_of(place), level=build.PROFILE.get("CARGO_PROFILE_WEB_OPT_LEVEL"))
             remember_description(place)
             build.write(place.folder / "site/swarm-build.json", json.dumps({"version": str(time.time_ns())}))
             place.save(shown=place.read()["tree"], fast=False)
@@ -1679,6 +1681,37 @@ def keep_package(commit, stage):
         print(f"The queue's package was not kept for pair --timing: {error!r}", flush=True)
         for left in (TIMED, f".{TIMED}"):
             shutil.rmtree(stage / left, ignore_errors=True)
+    try:
+        copy_runtime(commit, stage / SYMBOLS)  # Without it --profile takes the loop's own engine and says so.
+    except OSError as error:
+        print(f"The queue's runtime was not kept for pair --profile: {error!r}", flush=True)
+        for left in (SYMBOLS, f".{SYMBOLS}"):
+            shutil.rmtree(stage / left, ignore_errors=True)
+
+
+def copy_runtime(commit, target):
+    """The compressed runtime of the queue's package, which has the names. False if the queue has none."""
+    kept, part = LAND / "builds" / commit / ENGINE, target.with_name(f".{target.name}")
+    if not kept.is_file():
+        return False
+    shutil.rmtree(part, ignore_errors=True)
+    part.mkdir()
+    try:
+        shutil.copyfile(kept, part / ENGINE)
+    except FileNotFoundError:  # The queue deleted it just now.
+        shutil.rmtree(part)
+        return False
+    shutil.rmtree(target, ignore_errors=True)
+    part.rename(target)
+    return True
+
+
+def kept_runtime(place):
+    tip = place.read()["tip"]
+    for folder in (place.folder / SYMBOLS, TIPS / tip / SYMBOLS):
+        if (folder / ENGINE).is_file():
+            return folder / ENGINE
+    return place.folder / SYMBOLS / ENGINE if copy_runtime(tip, place.folder / SYMBOLS) else None
 
 
 def timing_page(place):
@@ -1700,12 +1733,52 @@ def timing_page(place):
         return None
 
 
-def engine_of(place, site):
+def engine_of(site, level):
     """What the page has to run, for the player to check and the author to read."""
-    file, tip = page_app(site)["wasm"], place.read()["tip"]
+    file = page_app(site)["wasm"]
     content = (site / file).read_bytes()
+    return dict(file=file, sha256=hashlib.sha256(content).hexdigest(), megabytes=round(len(content) / 1e6, 1), level=level)
+
+
+def said(engine):
+    level = "opt-level not certain" if engine["level"] is None else f"opt-level {engine['level']}"
+    return f"Engine {engine['file']}, {engine['megabytes']} MB, {level}"
+
+
+def put_in_package(place, site):
+    """The author's code in the queue's package, and what the author has to know about it. None if the code does not bundle."""
+    tip = place.read()["tip"]
+    if place.read().get("timed") != place.read()["tree"]:
+        generation = f"r{time.time_ns() // 10**6:x}"
+        try:
+            place.quiet("bundle", f"{TOOLS}/live_bundle {NSH}/bundle.tsx {NSH}/.nsh/rust-describe/description.json {site}/{generation}", NSH)
+        except SystemExit as error:
+            if error.code != 1:
+                raise
+            return None
+        if not (site / PACKED).exists():  # publish() writes over what the package says it has.
+            build.write(site / PACKED, (site / "index.html").read_text())
+        lacks = new_parts(site, generation, PACKED)
+        publish(site, (site / "index.html").read_text(), generation)
+        place.save(timed=place.read()["tree"], lacks=lacks)
+    own, theirs = place.folder / "files/repo/packages/nsh", TIPS / tip / "files/repo/packages/nsh"
+
+    def edited(asset):
+        """A file that was edited back is here too, the same as the tip's."""
+        if not os.path.lexists(own / asset):
+            return False
+        return not ((own / asset).is_file() and (theirs / asset).is_file() and filecmp.cmp(own / asset, theirs / asset, shallow=False))
+
+    lacks = [*place.read().get("lacks", []), *filter(edited, page_app(site, PACKED)["assets"])]
     level = re.search(r"CARGO_PROFILE_WEB_OPT_LEVEL=(\w+)", landed("show", f"{tip}:packages/nsh/scripts/nsh"))
-    return dict(file=file, sha256=hashlib.sha256(content).hexdigest(), megabytes=round(len(content) / 1e6, 1), level=level[1] if level else None)
+    engine = engine_of(site, level[1] if level else None)
+    source = "set in packages/nsh/scripts/nsh for the queue" if level else "because packages/nsh/scripts/nsh does not name it"
+    print(f"On the build server. NSH is the landing queue's package of {tip[:9]} with the code of this copy.\n"
+          f"{said(engine)}, {source}\nsha256 {engine['sha256']}", flush=True)
+    if lacks:
+        print(f"NOT IN THESE TIMES: your code uses parts that the package lacks or has in an older version: {', '.join(lacks[:8])}"
+              f"{f' and {len(lacks) - 8} more' if len(lacks) > 8 else ''}. Steps that need them may show wrong times.", flush=True)
+    return engine
 
 
 def timing(place, arguments):
@@ -1725,36 +1798,9 @@ def timing(place, arguments):
         fit_description(place)
         wait_for_memory("pair", place)
         start_stands(place, sides, TIMED)
-        if place.read().get("timed") != place.read()["tree"]:
-            generation = f"r{time.time_ns() // 10**6:x}"
-            try:
-                place.quiet("bundle", f"{TOOLS}/live_bundle {NSH}/bundle.tsx {NSH}/.nsh/rust-describe/description.json {site}/{generation}", NSH)
-            except SystemExit as error:
-                if error.code != 1:
-                    raise
-                return UNBUILT
-            if not (site / PACKED).exists():  # publish() writes over what the package says it has.
-                build.write(site / PACKED, (site / "index.html").read_text())
-            lacks = new_parts(site, generation, PACKED)
-            publish(site, (site / "index.html").read_text(), generation)
-            place.save(timed=place.read()["tree"], lacks=lacks)
-        own, landed = place.folder / "files/repo/packages/nsh", TIPS / tip / "files/repo/packages/nsh"
-
-        def edited(asset):
-            """A file that was edited back is here too, the same as the tip's."""
-            if not os.path.lexists(own / asset):
-                return False
-            return not ((own / asset).is_file() and (landed / asset).is_file() and filecmp.cmp(own / asset, landed / asset, shallow=False))
-
-        lacks = [*place.read().get("lacks", []), *filter(edited, page_app(site, PACKED)["assets"])]
-        engine = engine_of(place, site)
+        if not (engine := put_in_package(place, site)):
+            return UNBUILT
         build.write(place.folder / "timing.json", json.dumps(engine))
-        level = f"opt-level {engine['level']}, set in packages/nsh/scripts/nsh for the queue" if engine["level"] else "opt-level unknown: packages/nsh/scripts/nsh does not name it"
-        print(f"On the build server. NSH is the landing queue's package of {tip[:9]} with the code of this copy.\n"
-              f"Engine {engine['file']}, {engine['megabytes']} MB, {level}\nsha256 {engine['sha256']}", flush=True)
-        if lacks:
-            print(f"NOT IN THESE TIMES: your code uses parts that the package lacks or has in an older version: {', '.join(lacks[:8])}"
-                  f"{f' and {len(lacks) - 8} more' if len(lacks) > 8 else ''}. Steps that need them may show wrong times.", flush=True)
         if lost := stands_ready(place, sides):
             return lost
         code = place.run(f"node {KIT}/play.mjs {place.folder}/scenario/{shlex.join(arguments)}", limits=timed(place))
@@ -1778,13 +1824,21 @@ def pair(place, arguments):
     stop_unit(f"{place.unit}-pages", *place.stands())
     place.size = {"pair": len(sides)}
     place.profiled = place.no_example = "--profile" in arguments
+    page, runtime, slow = optimized(place, sides) if place.profiled and set(sides) != {"react"} else (None, None, None)
+    sites, quick = {}, ""
+    if slow:
+        print(slow, flush=True)
     try:
-        stale = place.read().get("shown") != place.read()["tree"] or place.read().get("fast")
+        if page:
+            fit_description(place)
+        stale = not page and (place.read().get("shown") != place.read()["tree"] or place.read().get("fast"))
         # Cargo needs more memory than the servers leave, so it goes first and alone.
         compiles = stale and (rust_of(place) != tip_rust(place) or place.read().get("rust", tip_rust(place)) != rust_of(place) or not described(place))
         if not compiles:
             wait_for_memory("pair", place)
-            start_stands(place, sides)
+            start_stands(place, sides, *([TIMED] if page else []))
+        if page and not (engine := put_in_package(place, page)):
+            return UNBUILT
         if stale:
             try:
                 show(place, pages=False, proof=True)
@@ -1795,12 +1849,23 @@ def pair(place, arguments):
         if compiles:
             wait_for_memory("pair", place)
             start_stands(place, sides)
+        if slow:
+            sites, quick = quick_engines(place, sides)
+            print(quick, flush=True)
         if lost := stands_ready(place, sides):
             return lost
         build.write(place.folder / "compared", place.read()["tree"])
         code = place.run(f"node {KIT}/play.mjs {place.folder}/scenario/{shlex.join(arguments)}", limits=timed(place))
         if place.profiled and code != KILLED:
-            name_profile(place, arguments[0], sides)
+            if line.no_result(place):
+                print("THIS PROFILE DOES NOT COUNT: the machine ran out of memory and this command stood still for a while. Run the same command again.", flush=True)
+                return KILLED
+            if page:
+                name_profile(place, arguments[0], runtime, {"nsh": page}, f"NSH ran the landing queue's engine. {said(engine)}. "
+                             "It is the file of the preview, but a profile costs time itself: for how long something takes use --timing")
+            else:
+                name_profile(place, arguments[0], NSH / RUNTIME, sites, f"{slow}\n{quick}\nThe loop builds this engine to compile fast. "
+                             "The published app is optimized, so compare functions with each other here and not with the app")
         if code not in (0, KILLED) and (lost := lost_stand(place, sides)):
             # An app lost its server on the way, so every difference may come from that.
             return lost
@@ -1809,34 +1874,69 @@ def pair(place, arguments):
         stop_unit(*place.stands())
 
 
-def name_profile(place, file, sides):
-    """The names come from the runtime that Cargo linked for the Rust of this place. An app with other Rust gets none of them."""
-    state, rust = place.read(), rust_of(place)
-    given = []
+def optimized(place, sides):
+    """The queue's package and the runtime with its names for `pair --profile`, or why the loop's own engine has to do."""
+    tip, why = place.read()["tip"], None
+    if rust_of(place) != tip_rust(place):
+        why = "this copy changes our Rust or the engine, and only the landing queue builds an optimized one"
+    elif others := [side for side in sides if side not in ("react", "nsh")]:
+        why = f"only react and nsh can play on that one, not {' or '.join(others)}"
+    else:
+        why = f"the queue's package of this copy's base {tip[:9]} is gone or came without the names of its functions"
+        try:
+            if (runtime := kept_runtime(place)) and (page := timing_page(place)):
+                return page, runtime, None
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            why = f"the queue's package of this copy's base {tip[:9]} could not be copied here: {error}"
+        for left in (TIMED, SYMBOLS):
+            shutil.rmtree(place.folder / f".{left}", ignore_errors=True)
+        newest = current_tip()
+        helps = newest != tip and (TIPS / newest / SYMBOLS / ENGINE).is_file() and (TIPS / newest / TIMED).is_dir()
+        why += ". loop update moves the copy to a base that has both" if helps else ""
+    return None, None, f"UNOPTIMIZED ENGINE: this profile is of the loop's own engine and not of the one that people get, because {why}."
+
+
+def quick_engines(place, sides):
+    """Which app runs which of the loop's own engines: {app: its site, or None if its Rust is not that of this place}, and the same
+    to read. The names come from the runtime that Cargo linked for the Rust of this place. An app with other Rust gets none of them."""
+    state, rust, sites, lines = place.read(), rust_of(place), {}, []
     for side in sides:
         if side == "react":
             continue
+        of = place if side == "nsh" else None
         if side == "before":
             of = Place(WORK / state["reference"], state["reference"])
             site, made_of = of.folder / "site", of.read().get("rust", tip_rust(of))
         else:
             site = place.folder / "site" if side == "nsh" else TIPS / state["tip"] / "site"
             made_of = state.get("rust", tip_rust(place)) if side == "nsh" else tip_rust(place)
-        given.append(f"{side}={site if made_of == rust else ''}")
-    level = opt_level(place, rust)
-    print(f"\nThe loop compiles the engine to compile fast, {f'here with opt-level {level}' if level is not None else 'here as this base was built'}. "
-          "The published app is optimized, so compare functions with each other here and not with the app", flush=True)
-    if place.run(shlex.join(["node", f"{KIT}/profile.mjs", f"{place.folder}/out/{Path(file).stem}", f"{NSH}/{RUNTIME}", *given])):
+        engine = engine_of(site, opt_level(place, of, rust) if made_of == rust else None)
+        sites[side] = site if made_of == rust else None
+        lines.append(f"{side}: {said(engine)}")
+    return sites, "\n".join(lines)
+
+
+def name_profile(place, file, runtime, sites, about):
+    out = place.folder / "out" / Path(file).stem
+    silent = tuple(f"{side}: " for side in sites if not [*out.glob(f"*.{side}.cpuprofile")])
+    if len(silent) < len(sites):  # Nothing can be said of the engine of an app that did not play.
+        print("\n" + "\n".join(line for line in about.splitlines() if not line.startswith(silent)), flush=True)
+    given = [f"{side}={site or ''}" for side, site in sites.items()]
+    if place.run(shlex.join(["node", f"{KIT}/profile.mjs", str(out), str(runtime), *given])):
         print("The CPU profiles are there, but putting names into them failed", flush=True)
 
 
-def opt_level(place, rust):
-    """What the runtime of this place was built with, or None. The name of a layer has the settings of its build in it, so it tells
-    whether those of today are the same. Nothing tells it of Rust that the place compiled itself."""
-    if rust != tip_rust(place) or (place.folder / "files/repo/packages/nsh" / RUNTIME).exists():
+def opt_level(place, of, rust):
+    """What the engine of the place `of`, or of the tip itself without one, was built with, or None. Its Rust is that of `place`.
+    `show` notes it for Rust that a place compiled itself. The name of a layer has the settings of its build in it, so it tells
+    whether those of today are the same."""
+    state = (of or place).read()
+    if of and state.get("rust") == rust and "level" in state:
+        return state["level"]
+    if rust != tip_rust(of or place) or of and (of.folder / "files/repo/packages/nsh" / RUNTIME).exists():
         return None
     key = subprocess.run(place.inside("python3", "-B", str(KIT / "worker.py"), "--rust-key"), stdout=subprocess.PIPE, check=True).stdout.decode().strip()
-    layers = json.loads((TIPS / place.read()["tip"] / "layers.json").read_text())
+    layers = json.loads((TIPS / state["tip"] / "layers.json").read_text())
     return build.PROFILE.get("CARGO_PROFILE_WEB_OPT_LEVEL") if layers and layers[0].split("-")[0] == key[:12] else None
 
 

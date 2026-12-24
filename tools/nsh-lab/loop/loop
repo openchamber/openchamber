@@ -13,7 +13,7 @@
   loop types                    type-check
   loop pair SCENARIO [...]      play a scenario in React and NSH, print what is the same and what differs
   loop pair SCENARIO --held     the same on a held clock, for movements a busy server spoils; no landing receipt
-  loop pair SCENARIO --profile  a CPU profile of each app with the names of the engine's functions; no landing receipt
+  loop pair SCENARIO --profile  a CPU profile of each app with the names of the engine's functions, on the engine of the landing queue if your Rust is unchanged; no landing receipt
   loop pair SCENARIO --timing [--plays N]  how long React and NSH take, on the engine of the landing queue; no landing receipt
   loop probe start|'STEP'...|again|look|steps|drop [N]|save FILE|stop  take single steps in both apps and save them as a scenario
   loop recapture [--check] UNIT... [--all-fonts] [--allow-page-errors] [--replace-fonts]  read these units' React fixtures again and store what they measure now
@@ -695,7 +695,7 @@ def main():
         if held:
             sys.exit("--profile measures time and --held stops it. Use one of them.")
         if where == "second":
-            sys.exit("--profile needs the runtime with the names, which only the build server has")
+            sys.exit("--profile needs the engine and the runtime with the names, which only the build server has")
         where = "server"
     if verb == "pair":
         os.chdir(root)

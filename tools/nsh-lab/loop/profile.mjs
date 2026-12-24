@@ -1,16 +1,22 @@
 // Puts names into the CPU profiles of a pair, and prints where each app spent its time.
 //   node profile.mjs OUT RUNTIME KIND=SITE...
 // Without a SITE the wasm files of that app were compiled from other Rust than RUNTIME.
-// side.mjs left SCENARIO.KIND.cpuprofile in OUT. RUNTIME is what the checkout's wasm files were cut from (wasm-names.mjs).
+// side.mjs left SCENARIO.KIND.cpuprofile in OUT. RUNTIME is what the wasm files were cut from (wasm-names.mjs). The queue's is
+// compressed (.zst) and is unpacked only in memory.
 import { spawnSync } from "node:child_process"
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import process from "node:process"
 import { pathToFileURL } from "node:url"
-import { gzipSync } from "node:zlib"
+import { gzipSync, zstdDecompressSync } from "node:zlib"
 import { match, parse } from "./wasm-names.mjs"
 
 const TOP = 25, PARTS = 15
+// The least share of the main module that must agree with the runtime. In the few functions that drop values of JavaScript
+// wasm-bindgen writes the calls anew, and what only they call is not reached: 174 of 144,145 in the loop's engine on 24 December, and
+// 788 of 43,971 in the queue's, where each function holds more. With a runtime of other Rust at most 42 % of the loop's engine agreed,
+// also when the two runtimes differed by 4 bytes in size.
+const AGREE = 0.9
 const LIBRARY = /^(?:core|alloc|std|hashbrown|dlmalloc|compiler_builtins|__rustc)$/
 const MAIN = /^nsh\.[0-9a-f]+\.wasm$/
 const FUNCTION = /^wasm-function\[(\d+)\]$/
@@ -86,7 +92,7 @@ const main = ([out, runtimeFile, ...given]) => {
   let runtime
   const origins = (site) => (file) => {
     if (site === undefined) return { why: "it is no part of the engine" }
-    if (!site) return { why: "its engine was compiled from other Rust than this place has, whose names these would be" }
+    if (!site) return { why: "its engine was compiled from other Rust than the runtime here, whose names these would be" }
     const path = join(site, file), main = MAIN.test(file)
     // One runtime makes all files of a site, and the main module has by far the most to compare.
     if (!main) {
@@ -95,14 +101,13 @@ const main = ([out, runtimeFile, ...given]) => {
     }
     if (known.has(path)) return known.get(path)
     const found = (() => {
-      if (!existsSync(runtimeFile)) return { why: "this place does not have the runtime it was cut from" }
+      if (!existsSync(runtimeFile)) return { why: "the runtime it was cut from is not here" }
       if (!existsSync(path)) return { why: "it is not among the files of the site" }
       try {
-        runtime ??= parse(readFileSync(runtimeFile))
-        if (!runtime.symbols.size) return { why: "the runtime of this place has no names" }
+        runtime ??= parse(runtimeFile.endsWith(".zst") ? zstdDecompressSync(readFileSync(runtimeFile)) : readFileSync(runtimeFile))
+        if (!runtime.symbols.size) return { why: "the runtime has no names" }
         const { same, against, all } = match(runtime, parse(readFileSync(path)))
-        // wasm-bindgen writes a few functions of its own, 174 of 144,145 on 24 December. Of another runtime far more differ.
-        if (against || same.size < (main ? all * 0.98 : all)) return { why: `it was cut from another runtime than this place has (${same.size} of ${all} functions agree, ${against} contradict)` }
+        if (against || same.size < (main ? all * AGREE : all)) return { why: `it was cut from another runtime than the one here (${same.size} of ${all} functions agree, ${against} contradict)` }
         counted.set(path, [same.size, all])
         return { names: new Map([...same].map(([index, from]) => [index, runtime.symbols.get(from)])) }
       } catch (error) { return { why: `it could not be read: ${error.message}` } }

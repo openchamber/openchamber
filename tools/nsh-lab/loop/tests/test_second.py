@@ -404,6 +404,13 @@ class Machine(unittest.TestCase):
         self.assertIn(f".gone-{TIP}", removed)
         self.assertFalse((self.worker.TIPS / TIP).exists())
 
+    def test_the_queues_package_and_its_names_stay_here(self):
+        folder, other = self.worker.TIPS / TIP, mock.Mock()
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "layers.json").write_text("[]")
+        self.second.send_tip(other, TIP, dict(tips=[], layers=[], hosts=[]))
+        self.assertLessEqual({"--exclude=/timed", "--exclude=/symbols"}, set(other.copy.call_args[0]))
+
     def test_a_run_of_tests_needs_places_in_the_pool(self):
         pool = self.worker.ROOT / "test-pool"
         pool.mkdir(exist_ok=True)

@@ -653,12 +653,13 @@ class KilledTests(unittest.TestCase):
 
     def test_a_profile_is_marked_for_the_line_and_named_after_the_play(self):
         for arguments, named in ((("a.mjs", "--profile"), 1), (("a.mjs",), 0)):
-            with mock.patch.object(self.worker, "name_profile") as name:
+            with mock.patch.object(self.worker, "name_profile") as name, mock.patch.object(self.worker, "optimized", lambda *_: (None, None, "slow")), \
+                    mock.patch.object(self.worker, "quick_engines", lambda *_: ({}, "")), contextlib.redirect_stdout(self.said):
                 self.pair(arguments, wait_for_memory=lambda _, place: self.assertEqual(place.profiled, bool(named)))
             self.assertEqual(name.call_count, named)
 
-    def named(self, mine="mine", tip="mine", before=None, compiled="mine", key="a" * 64):
-        """What `name_profile` tells profile.mjs about each app, and what it prints."""
+    def named(self, mine="mine", tip="mine", before=None, compiled="mine", key="a" * 64, level=None):
+        """Which apps of a pair on the loop's own engines get names, and what it says of those engines."""
         reference, tips = "before_" + "0" * 32, self.worker.TIPS / ("0" * 40)
         tips.mkdir(parents=True, exist_ok=True)
         (tips / "tip.json").write_text(json.dumps({"rust": tip}))
@@ -667,13 +668,16 @@ class KilledTests(unittest.TestCase):
         other.folder.mkdir(exist_ok=True)
         other.state.unlink(missing_ok=True)
         other.save(tip="0" * 40, **({"rust": before} if before else {}))
-        self.place.save(reference=reference, rust=compiled)
-        ran = []
-        with mock.patch.object(self.worker, "rust_of", lambda _: mine), mock.patch.object(self.place, "run", lambda command: ran.append(command)), \
-                mock.patch.object(self.place, "inside", lambda *_: ["echo", key]), contextlib.redirect_stdout(io.StringIO()) as said:
-            self.worker.name_profile(self.place, "a.mjs", ["react", "before", "nsh", "tip"])
-        given = dict(part.split("=") for part in ran[0].split()[4:])
-        return [side for side, site in given.items() if site], said.getvalue()
+        self.place.state.unlink(missing_ok=True)
+        self.place.save(tip="0" * 40, reference=reference, rust=compiled, **({"level": level} if level else {}))
+        for folder in (tips, other.folder, self.place.folder):
+            (folder / "site").mkdir(exist_ok=True)
+            (folder / "site/index.html").write_text('<script id="nsh-app">{"wasm": "nsh.aa.wasm"}</script>')
+            (folder / "site/nsh.aa.wasm").write_text("engine")
+        with mock.patch.object(self.worker, "rust_of", lambda _: mine), mock.patch.object(self.place, "inside", lambda *_: ["echo", key]):
+            sites, said = self.worker.quick_engines(self.place, ["react", "before", "nsh", "tip"])
+        self.assertEqual(list(sites), ["before", "nsh", "tip"])
+        return [side for side, site in sites.items() if site], said
 
     def test_only_an_app_with_the_rust_of_the_place_is_given_to_be_named(self):
         self.assertEqual(self.named()[0], ["before", "nsh", "tip"])
@@ -684,12 +688,18 @@ class KilledTests(unittest.TestCase):
     def test_the_level_of_optimization_is_named_only_if_it_is_certain(self):
         self.assertIn("opt-level 0", self.named()[1])
         for case in (dict(key="c" * 64), dict(mine="edited", compiled="edited")):
-            self.assertNotIn("opt-level", self.named(**case)[1])
-            self.assertIn("as this base was built", self.named(**case)[1])
+            self.assertNotIn("opt-level 0", self.named(**case)[1])
+            self.assertIn("nsh: Engine nsh.aa.wasm, 0.0 MB, opt-level not certain", self.named(**case)[1])
+        self.assertIn("nsh: Engine nsh.aa.wasm, 0.0 MB, opt-level 0", self.named(mine="edited", compiled="edited", level="0")[1], "the place noted it when it compiled")
+        self.assertNotIn("opt-level 0", self.named(mine="edited", level="0")[1], "the note is of other Rust")
+        said = self.named(level="7", key="c" * 64)[1].splitlines()
+        self.assertEqual([line.split(", ")[-1] for line in said], ["opt-level not certain", "opt-level 7", "opt-level not certain"], "the note is of this place's own build")
+        said = self.named(level="7")[1].splitlines()
+        self.assertEqual([line.split(", ")[-1] for line in said], ["opt-level 0", "opt-level 7", "opt-level 0"])
         own = self.place.folder / "files/repo/packages/nsh" / self.worker.RUNTIME
         own.parent.mkdir(parents=True)
         own.write_text("")
-        self.assertNotIn("opt-level", self.named()[1])
+        self.assertIn("nsh: Engine nsh.aa.wasm, 0.0 MB, opt-level not certain", self.named()[1])
 
     def test_a_pair_whose_page_does_not_build_says_so(self):
         self.place.save(tree="new", shown="old")

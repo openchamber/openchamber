@@ -86,7 +86,51 @@ class Timing(unittest.TestCase):
             site = self.w.timing_page(self.of_place)
         self.assertEqual(sorted(path.name for path in site.iterdir()), sorted(path.name for path in kept.iterdir()))
 
-    def time(self, rust="tip", package=True, paused=None, uses=None):
+    def runtime(self, commit=TIP):
+        """What the queue is to keep beside its package."""
+        kept = self.w.LAND / "builds" / commit / "engine.wasm.zst"
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        kept.write_text("names")
+        return kept
+
+    def test_a_seal_keeps_the_names_beside_the_page_and_does_without(self):
+        self.package()
+        self.assertFalse([file for file in self.sealed()[0] if "engine" in file])
+        kept = self.runtime()
+        files, said = self.sealed()
+        self.assertEqual((said, [file for file in files if "engine" in file]), ("", ["symbols/engine.wasm.zst"]))
+        kept.unlink()
+        kept.mkdir()  # As good as unreadable.
+        with patch.object(self.w.Path, "is_file", lambda path: path == kept or path.exists() and not path.is_dir()):
+            files, said = self.sealed()
+        self.assertEqual([file for file in files if "engine" in file], [])
+        self.assertIn("timed/nsh.aa.wasm", files, "the package has nothing to do with it")
+        self.assertIn("runtime was not kept", said)
+
+    def test_tips_share_equal_names(self):
+        self.package()
+        self.runtime()
+        self.sealed("last")
+        self.sealed("next")
+        last, following = (self.w.TIPS / tip / "symbols/engine.wasm.zst" for tip in ("last", "next"))
+        self.assertFalse(following.samefile(last))
+        self.w.share(self.w.TIPS / "last", self.w.TIPS / "next")
+        self.assertTrue(following.samefile(last))
+
+    def test_a_place_reads_the_tips_names_then_takes_the_queues(self):
+        self.assertIsNone(self.w.kept_runtime(self.of_place))
+        kept = self.runtime()
+        own = self.w.kept_runtime(self.of_place)
+        self.assertEqual(own, self.of_place.folder / "symbols/engine.wasm.zst")
+        kept.unlink()
+        self.assertEqual(self.w.kept_runtime(self.of_place).read_text(), "names", "the queue may delete its own")
+        shutil.rmtree(own.parent)
+        tips = self.w.TIPS / TIP / "symbols/engine.wasm.zst"
+        tips.parent.mkdir(parents=True)
+        tips.write_text("names")
+        self.assertEqual(self.w.kept_runtime(self.of_place), tips)
+
+    def time(self, rust="tip", package=True, paused=None, uses=None, arguments=("--timing",), played=("react", "nsh")):
         """The real command around made-up servers. Returns its code, what it did and what it said."""
         w, did, said = self.w, [], io.StringIO()
         if package:
@@ -95,15 +139,25 @@ class Timing(unittest.TestCase):
         def quiet(place, name, command, *_):
             did.append(name)
             made = w.Path(command.split()[-1])
-            made.mkdir()
+            made.mkdir(parents=True)
             (made / "bundle.json").write_text(json.dumps(dict(chunks=[], entryChunks=[], nativeExports=uses or {}, watchFiles=[])))
             (made / "bundle.js").write_text("")
+
+        def run(place, command, **_):
+            did.append("play" if "play.mjs" in command else command.split("/out/look ")[1])
+            out = place.folder / "out/look"
+            shutil.rmtree(out, ignore_errors=True)
+            out.mkdir(parents=True)
+            for side in played:
+                (out / f"one.{side}.cpuprofile").touch()
+            return 0
         with contextlib.ExitStack() as patches, contextlib.redirect_stdout(said):
             for target, name, value in ((w, "rust_of", lambda _: rust), (w, "tip_rust", lambda _: "tip"), (w, "stop_unit", lambda *_: None), (w, "fit_description", lambda _: None),
-                                        (w, "wait_for_memory", lambda *_: did.append("wait")), (w, "start_stands", lambda _, sides, page: did.append((*sides, page))), (w, "stands_ready", lambda *_: None), (w.line, "no_result", lambda *_: paused),
-                                        (w, "landed", lambda *_: "export CARGO_PROFILE_WEB_OPT_LEVEL=1\n"), (w.Place, "quiet", quiet), (w.Place, "run", lambda *_, **__: did.append("play") or 0)):
+                                        (w, "wait_for_memory", lambda *_: did.append("wait")), (w, "start_stands", lambda _, sides, page="site": did.append((*sides, page))), (w, "stands_ready", lambda *_: None), (w.line, "no_result", lambda *_: paused),
+                                        (w, "landed", lambda *_: "export CARGO_PROFILE_WEB_OPT_LEVEL=1\n"), (w.Place, "quiet", quiet), (w, "show", lambda *_, **__: did.append("show")), (w, "quick_engines", lambda *_: ({"nsh": "site"}, "nsh: Engine nsh.bb.wasm, 9.0 MB, opt-level 0")),
+                                        (w.Place, "run", run)):
                 patches.enter_context(patch.object(target, name, value))
-            code = w.pair(self.of_place, ["look.mjs", "--timing"])
+            code = w.pair(self.of_place, ["look.mjs", *arguments])
         return code, did, said.getvalue()
 
     def test_the_page_is_the_package_with_the_authors_code(self):
@@ -118,6 +172,96 @@ class Timing(unittest.TestCase):
             self.assertIn(part, said)
         self.assertNotIn("shown", self.of_place.read(), "an ordinary pair still bundles its own page")
         self.assertEqual(self.time()[1], ["wait", ("react", "nsh", "timed"), "play"], "the same files are not bundled again")
+
+    def test_a_profile_plays_on_the_queues_engine_with_its_names(self):
+        self.runtime()
+        self.of_place.save(shown="other")
+        code, did, said = self.time(arguments=("--profile",), uses={"engine": ["blur"]})
+        folder = self.of_place.folder
+        self.assertEqual((code, did), (0, ["wait", ("react", "nsh", "timed"), "bundle", "play", f"{folder}/symbols/engine.wasm.zst nsh={folder}/timed"]))
+        self.assertEqual(said.count("Engine nsh.aa.wasm, 0.0 MB, opt-level 1"), 2, "before the play and beside the results")
+        self.assertIn("NOT IN THESE TIMES", said)
+        self.assertNotIn("UNOPTIMIZED", said)
+        self.assertNotIn("compile fast", said)
+        self.assertEqual(self.of_place.read()["shown"], "other", "an ordinary pair still bundles its own page")
+
+    def test_a_profile_on_the_loops_own_engine_says_so_twice_and_why(self):
+        self.runtime()
+        (self.w.TIPS / "current").parent.mkdir(parents=True, exist_ok=True)
+        (self.w.TIPS / "current").write_text("b" * 40)
+        for more, why, page in ((dict(rust="mine"), "changes our Rust", "show"), (dict(arguments=("--profile", "--sides", "react,nsh,tip")), "not tip", "show"),
+                                (dict(package=False), "without the names of its functions.", "show")):
+            shutil.rmtree(self.w.LAND / "builds" / TIP / self.w.APP, ignore_errors=True)
+            (self.w.LAND / "builds" / TIP / "web-files.sha256").unlink(missing_ok=True)
+            self.of_place.save(shown=None)
+            code, did, said = self.time(**{"arguments": ("--profile",), **more})
+            self.assertEqual((code, page in did, "bundle" in did), (0, True, False))
+            self.assertTrue(did[-1].endswith("nsh-browser.wasm nsh=site"), did)
+            first, results = said.split("nsh: Engine", 1)
+            for part in (first, results):
+                self.assertEqual(part.count("UNOPTIMIZED ENGINE"), 1)
+                self.assertIn(why, part)
+            self.assertIn("opt-level 0", results)
+            self.assertNotIn("loop update", said, "the newest base has no names either")
+
+    def test_the_results_name_only_engines_of_apps_that_played(self):
+        out, said = self.of_place.folder / "out/look", io.StringIO()
+        out.mkdir(parents=True)
+        (out / "one.nsh.cpuprofile").touch()
+        with patch.object(self.w.Place, "run", lambda *_, **__: 0), contextlib.redirect_stdout(said):
+            self.w.name_profile(self.of_place, "look.mjs", "runtime", {"nsh": "site", "tip": "site"}, "why\nnsh: Engine a\ntip: Engine b\nend")
+        self.assertEqual(said.getvalue(), "\nwhy\nnsh: Engine a\nend\n")
+
+    def test_a_profile_with_a_pause_in_it_does_not_count(self):
+        for names in (False, True):
+            if names:
+                self.runtime()
+            else:
+                (self.w.TIPS / "current").parent.mkdir(parents=True, exist_ok=True)
+                (self.w.TIPS / "current").write_text(TIP)
+            code, did, said = self.time(arguments=("--profile",), paused="it stood still")
+            self.assertEqual((code, did[-1]), (self.w.KILLED, "play"), "nothing is named")
+            self.assertIn("THIS PROFILE DOES NOT COUNT", said)
+        self.assertEqual(self.time(arguments=(), paused="it stood still")[0], 0, "an ordinary pair goes on as before")
+
+    def test_a_profile_does_without_a_package_that_cannot_be_copied(self):
+        self.runtime()
+        (self.w.TIPS / "current").parent.mkdir(parents=True, exist_ok=True)
+        (self.w.TIPS / "current").write_text(TIP)
+
+        def spoiled():
+            (self.package() / self.w.APP / "nsh.aa.wasm").write_text("other")
+
+        def full(_, target):
+            target.write_text("na")
+            raise OSError(28, "No space left on device")
+        for package, copy, why in ((spoiled, shutil.copyfile, "nsh.aa.wasm is not what the queue verified"), (self.package, full, "No space left")):
+            shutil.rmtree(self.of_place.folder / "symbols", ignore_errors=True)
+            package()
+            with patch.object(self.w.shutil, "copyfile", copy):
+                code, did, said = self.time(arguments=("--profile",), package=False)
+            self.assertEqual((code, did[0], did[2:4]), (0, "wait", ["show", "play"]))
+            self.assertIn(why, said.split("nsh: Engine")[0])
+            self.assertFalse([path.name for path in self.of_place.folder.iterdir() if path.name in (".timed", ".symbols", "timed")])
+
+    def test_nothing_is_said_of_an_engine_that_did_not_run(self):
+        self.runtime()
+        for arguments, played in ((("--profile", "--sides", "react"), ("react",)), (("--profile", "--only", "typo"), ()), (("--profile",), ("react",))):
+            said = self.time(arguments=arguments, played=played)[2]
+            self.assertNotIn("NSH ran", said, arguments)
+            self.assertNotIn("UNOPTIMIZED", said, arguments)
+        self.assertIn("NSH ran", self.time(arguments=("--profile",))[2])
+
+    def test_a_profile_without_names_asks_for_an_update_only_if_that_helps(self):
+        self.package()
+        newest = self.w.TIPS / ("b" * 40)
+        for folder in ("timed", "symbols"):
+            (newest / folder).mkdir(parents=True)
+        (self.w.TIPS / "current").write_text("b" * 40)
+        self.assertNotIn("loop update", self.time(arguments=("--profile",))[2])
+        (newest / "symbols/engine.wasm.zst").write_text("names")
+        self.assertIn("loop update", self.time(arguments=("--profile",))[2])
+        self.assertNotIn("loop update", self.time(arguments=("--profile",), rust="mine")[2])
 
     def test_what_the_package_lacks_is_named_every_time(self):
         self.assertNotIn("NOT IN THESE TIMES", self.time(uses={"engine": ["draw"]})[2])
