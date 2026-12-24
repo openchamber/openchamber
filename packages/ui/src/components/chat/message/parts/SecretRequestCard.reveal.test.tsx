@@ -19,6 +19,8 @@ Object.assign(globalThis, {
   Event: browser.Event,
   MutationObserver: browser.MutationObserver,
   getComputedStyle: browser.getComputedStyle.bind(browser),
+  requestAnimationFrame: browser.requestAnimationFrame.bind(browser),
+  cancelAnimationFrame: browser.cancelAnimationFrame.bind(browser),
   IS_REACT_ACT_ENVIRONMENT: true,
 });
 

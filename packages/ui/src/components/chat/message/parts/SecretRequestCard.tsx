@@ -6,6 +6,7 @@ import { Icon } from '@/components/icon/Icon';
 import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { SettingsInfoHint } from '@/components/sections/shared/SettingsInfoHint';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
@@ -83,12 +84,17 @@ function SecretCallRow({ part }: { part: ToolPart }) {
     return <ToolPartRow part={part} isExpanded={expanded} onToggle={toggle} isMobile={isMobile} animateTailText={false} />;
 }
 
-function InsecureConnectionNote() {
+function ConnectionStatusLine({ refused }: { refused: boolean }) {
     const { t } = useI18n();
     return (
-        <div className="flex items-start gap-1.5 typography-meta" style={{ color: 'var(--status-warning)', animation: 'oc-fade-in-only 160ms ease-out' }}>
-            <Icon name="error-warning" className="mt-0.5 size-3.5 shrink-0" />
-            <span className="min-w-0 flex-1">{t('chat.secretRequest.insecureNote')}</span>
+        <div data-secret-connection-status className="flex h-5 min-w-0 items-center typography-meta" style={{ color: 'var(--status-warning)' }}>
+            {refused ? (
+                <div className="flex min-w-0 items-center gap-1.5" style={{ animation: 'oc-fade-in-only 160ms ease-out' }}>
+                    <Icon name="error-warning" className="size-3.5 shrink-0" />
+                    <span className="min-w-0 truncate">{t('chat.secretRequest.insecureShort')}</span>
+                    <SettingsInfoHint>{t('chat.secretRequest.insecureNote')}</SettingsInfoHint>
+                </div>
+            ) : null}
         </div>
     );
 }
@@ -221,7 +227,7 @@ export function SecretRequestCard({ part, request }: { part: ToolPart; request: 
                     {t('chat.secretRequest.decline')}
                 </Button>
             </div>
-            {connection?.canSendValues === false ? <div className="mt-2"><InsecureConnectionNote /></div> : null}
+            <div className="mt-2"><ConnectionStatusLine refused={connection?.canSendValues === false} /></div>
             {offline ? <p className="typography-meta text-muted-foreground">{t('connection.unavailable.reconnectToSubmit')}</p> : null}
         </div>
     );
@@ -401,7 +407,7 @@ export function SecretRunCard({ part, run }: { part: ToolPart; run: RequestedSec
                     </Button>
                     <Button type="button" size="sm" disabled={busy || offline || !complete} onClick={() => submit()}>{t('chat.secretRun.submit')}</Button>
                 </div>
-                {connection?.canSendValues === false && asked.length > 0 ? <InsecureConnectionNote /> : null}
+                <ConnectionStatusLine refused={connection?.canSendValues === false && asked.length > 0} />
             </div>
         </div>
     );

@@ -2,7 +2,10 @@
 
 One directory per Settings page. `shared/` holds the page chrome and controls
 every page is built from; see `.agents/skills/settings-ui-patterns/SKILL.md` for
-which primitive to reach for.
+which primitive to reach for. `SettingsInfoHint` opens on a click, a tap or
+keyboard focus, and its text is also its button's description, a hidden copy the
+button names with `aria-describedby`: the tooltip opens in a portal, which a
+screen reader on the button never reaches.
 
 ## Saved machine windows
 
