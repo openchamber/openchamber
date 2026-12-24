@@ -1,4 +1,4 @@
-import { cleanup, effect, keymap, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, keymap, signal, Text, untracked, View } from "nsh";
 import type { JSX, ScrollRef } from "nsh";
 
 import { TooltipLabelWithShortcut } from "./action-toolbar/action-toolbar";
@@ -21,9 +21,9 @@ export type ComposerDictationEngine = {
   error: string | null;
   errorReason: string | null;
   subscribeLevel: (listener: DictationLevelListener) => () => void;
-  onTranscript: (listener: (text: string) => void) => () => void;
+  onTranscript?: (listener: (text: string) => void) => () => void;
   startDictation: () => void;
-  confirmDictation: () => void;
+  confirmDictation: (action: "insert" | "send") => void;
   cancelDictation: () => void;
   retryFailedDictation: () => void;
   acceptPartialTranscript: () => void;
@@ -101,10 +101,14 @@ const noLevels = () => () => undefined;
 
 export function ComposerDictation(props: ComposerDictationProps) {
   const owner: Owner = { composer: true };
+  const ownsRecording = () => {
+    recordingOwner ??= owner;
+    return recordingOwner === owner;
+  };
   let pendingAction: "insert" | "send" | null = null;
 
   const view = (): FieldRecordingView => props.dictation ?? IDLE_VIEW;
-  const status = () => view().status;
+  const status = computed(() => view().status);
   const supported = () => props.supported ?? props.dictation !== undefined;
   const dictationEnabled = () => props.dictationEnabled ?? false;
   const keyConfirmAction = () => (props.dictationAutoSend && !props.promptReadOnly && !props.selectingMessages ? "send" : "insert");
@@ -116,8 +120,7 @@ export function ComposerDictation(props: ComposerDictationProps) {
 
   effect(() => {
     const engine = props.dictation;
-    if (!engine) return;
-    return engine.onTranscript((text) => {
+    return engine?.onTranscript?.((text) => {
       const action = pendingAction;
       pendingAction = null;
       if (action === "send") props.onInsertAndSend(text);
@@ -136,13 +139,13 @@ export function ComposerDictation(props: ComposerDictationProps) {
     if (!supported() || !dictationEnabled() || props.disabled || recordingOwner || untracked(status) !== "idle") return;
     if (!props.dictation) return;
     recordingOwner = owner;
-    props.dictation?.startDictation();
+    props.dictation.startDictation();
   };
 
   const confirmWith = (action: "insert" | "send") => {
     pendingAction = action;
     if (action === "send") props.onSendStart?.();
-    props.dictation?.confirmDictation();
+    props.dictation?.confirmDictation(action);
   };
   const cancel = () => props.dictation?.cancelDictation();
   const retry = () => {
@@ -155,7 +158,7 @@ export function ComposerDictation(props: ComposerDictationProps) {
   };
   const discard = () => props.dictation?.discardFailedDictation();
 
-  let wasIdle = true;
+  let wasIdle = untracked(status) === "idle";
   effect(() => {
     const idle = status() === "idle";
     if (wasIdle && !idle) untracked(() => props.onStart?.());
@@ -182,18 +185,17 @@ export function ComposerDictation(props: ComposerDictationProps) {
 
   effect(() => {
     if (status() !== "recording" || props.selectingMessages) return;
-    const ours = () => recordingOwner === owner;
     const unbindEnter = keymap.bind(
       "enter",
       () => {
-        if (ours()) confirmWith(untracked(keyConfirmAction));
+        if (ownsRecording()) confirmWith(untracked(keyConfirmAction));
       },
       { when: "always", overFocused: true },
     );
     const unbindEscape = keymap.bind(
       "escape",
       () => {
-        if (ours()) cancel();
+        if (ownsRecording()) cancel();
       },
       { when: "always", overFocused: true },
     );

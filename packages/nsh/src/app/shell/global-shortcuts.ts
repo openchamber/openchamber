@@ -46,6 +46,7 @@ import { useHook } from "../../state/hooks/use-hook";
 import { dialogOpen } from "../../ui/dialog/open-dialogs";
 import { menuOpen } from "../../ui/dropdown-menu/menu-window-dismiss";
 import { markOutsideComposerPick } from "../composer/composer-choices";
+import { requestRecordingToggle } from "../composer/composer-recording";
 import { requestSidebarSessionSearch } from "../sidebar/search-request";
 
 export type HeldGlobalShortcut = { readonly id: ShortcutActionId; readonly reason: string };
@@ -53,7 +54,6 @@ export type HeldGlobalShortcut = { readonly id: ShortcutActionId; readonly reaso
 /** React's global shortcuts NSH leaves unregistered: no real behavior to run here yet. */
 export const HELD_GLOBAL_SHORTCUTS: readonly HeldGlobalShortcut[] = [
   { id: "new_mini_chat", reason: "React opens a mini chat window over Electron IPC (desktop_open_draft_mini_chat_window); the NSH test build has no mini chat windows (testbuild/wired.ts: not in this build)." },
-  { id: "toggle_dictation", reason: "React dispatches openchamber:dictation-toggle for ComposerDictation; NSH's ComposerDictation takes a toggleRequest prop that no host passes, so nothing would start dictation." },
 ];
 
 /** React's global shortcuts another NSH unit already registers; registering them again here would add a second handler. */
@@ -254,6 +254,10 @@ function globalShortcutHandlers(cycleTheme: ShortcutHandler): GlobalShortcutHand
       if (useUIStore.getState().isMobile) return false;
       useUIStore.getState().toggleExpandedInput();
     },
+    toggle_dictation: () => {
+      if (hasActiveBtwComposer() || hasOverlayOpen()) return false;
+      requestRecordingToggle();
+    },
   };
 }
 
@@ -285,6 +289,7 @@ export const GLOBAL_SHORTCUT_IDS = [
   "cycle_favorite_model_forward",
   "cycle_favorite_model_backward",
   "expand_input",
+  "toggle_dictation",
 ] as const satisfies readonly ShortcutActionId[];
 
 // React's cycle: light, dark, system, light.

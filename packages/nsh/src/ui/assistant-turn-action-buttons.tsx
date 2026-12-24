@@ -234,6 +234,7 @@ export function TranscriptRowActions(props: {
   onFork?: () => Promise<void>;
   onStartFromAnswer?: () => void;
   onRevert?: (files: boolean) => void;
+  readAloud?: { playing: boolean; toggle: () => void };
 }) {
   const menu = signal(false);
   const branch = signal(false);
@@ -271,7 +272,9 @@ export function TranscriptRowActions(props: {
     canUseProjectPlanActions: Boolean(props.onSaveAsPlan),
     currentProjectRef: props.planProjectAvailable,
     hasCopyableText: Boolean(props.onCopy),
-    isFooterTTSPlaying: false,
+    isFooterTTSPlaying: props.readAloud?.playing ?? false,
+    playFooterTTS: () => undefined,
+    stopFooterTTS: () => undefined,
     isMiniChatSurface: false,
     isReviewSessionView: false,
     onCopyLink: props.onCopyLink,
@@ -279,8 +282,9 @@ export function TranscriptRowActions(props: {
     imageExportTarget: props.image?.target,
     onSelectMessages: props.onSelect,
     handleSaveAsPlanClick: () => props.onSaveAsPlan?.(),
-    showMessageTTSButtons: false,
-  }).filter(({ onPointerRow }) => !onPointerRow);
+    showMessageTTSButtons: Boolean(props.readAloud),
+  }).filter(({ onPointerRow }) => !onPointerRow)
+    .map((action) => (action.id === "tts" ? { ...action, onSelect: () => props.readAloud?.toggle() } : action));
   const sheet = signal(false);
   const sheetAction = (icon: JSX.Element, label: string, run: () => void, disabled = false) => (
     <MobileSheetRow
@@ -364,6 +368,14 @@ export function TranscriptRowActions(props: {
                 />
               )}
             </Each>
+          ) : null}
+          {props.readAloud?.playing ? (
+            <Tooltip sideOffset={6} content={<Text>{t("chat.messageBody.tts.stopSpeaking")}</Text>}>
+              <Button variant="ghost" size="icon" class={ROW_ACTION}
+                accessibilityLabel={t("chat.messageBody.tts.stopSpeaking")} onPress={() => props.readAloud?.toggle()}>
+                <Icon name="volume-up" class="size-[13px] text-primary-text" />
+              </Button>
+            </Tooltip>
           ) : null}
           {!props.prompt && (props.onFork || props.onStartFromAnswer || props.onAskOtherModels || props.onMultiRun) ? (
             <DropdownMenu align="end" open={branch()} onOpenChange={branch.set}

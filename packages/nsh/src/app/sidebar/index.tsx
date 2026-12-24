@@ -1,5 +1,6 @@
 import { cleanup, Clipboard, effect, openUrl, signal, untracked } from "nsh";
 
+import { shortcutRegistry } from "@/lib/shortcuts/registry";
 import { closeNewFolderRequest, useNewFolderRequest } from "@/components/session/sidebar/folders/newFolderRequest";
 import { effectiveSearchScope, useSearchScopes } from "@/components/search/searchScopes";
 import { closePinListRequest, createPinListWithSection, useSidebarSectionsUiStore } from "@/components/session/sidebar/sections/sectionActions";
@@ -85,6 +86,8 @@ export function SidebarScreen(props: SidebarScreenProps) {
   const searchValue = () => untracked(query);
   const view = sidebarProjectView(() => projects().map(({ id }) => id));
   const actions = sidebarActions(props);
+  cleanup(shortcutRegistry.register("collapse_sessions_all", () => view.actions.collapseAll()));
+  cleanup(shortcutRegistry.register("expand_sessions_all", () => view.actions.expandAll()));
   const showPages = () => props.mobileVariant !== true;
   const pages = sidebarPages(showPages);
   const openDraft = (options: DraftOptions) => actions.openNewSessionDraft?.(options);

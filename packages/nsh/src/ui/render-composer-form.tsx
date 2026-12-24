@@ -122,6 +122,7 @@ export type ComposerFormProps = {
   btwPanel?: Omit<Parameters<typeof BtwPanel>[0], "parentSessionId" | "hidden" | "onExit">;
   selectionBar?: Omit<Parameters<typeof MessageSelectionBar>[0], "sessionId" | "directory" | "isMobile" | "radius">;
   mobileDictation?: Omit<Parameters<typeof ComposerDictation>[0], "isMobile" | "radius" | "renderTrigger" | "selectingMessages">;
+  desktopDictation?: Omit<Parameters<typeof ComposerDictation>[0], "isMobile" | "radius" | "renderTrigger" | "selectingMessages">;
   mobileModelControls?: Parameters<typeof ModelControls>[0];
   activeEditorFile?: Parameters<typeof ActiveEditorFileSuggestion>[0];
   isDragging?: boolean;
@@ -190,7 +191,8 @@ function ComposerForm(props: ComposerFormProps) {
     : !editorEnabled() ? t("chat.chatInput.placeholder.selectSession")
     : props.inputMode === "shell" ? t("chat.chatInput.placeholder.shell")
     : t(props.useCompactChatPlaceholder ? "chat.chatInput.placeholder.chatCompact" : "chat.chatInput.placeholder.chat");
-  const hideEditorRows = () => Boolean(props.desktopDictating && !props.isMobile && !props.isBtwActive);
+  const footerHeight = signal(0);
+  const hideEditorRows = () => Boolean((props.desktopDictating || (props.desktopDictation && props.recordingActive)) && !props.isMobile && !props.isBtwActive);
   const editorRowsHidden = () => hideEditorRows() || Boolean(props.mobileDictationVisible);
   const footerEscape = () => Boolean(props.isBtwActive && !props.hasOpenDropdown && !props.isEditorComposing);
   const composerVariant = () => selection() && !props.recordingActive ? null
@@ -347,7 +349,7 @@ function ComposerForm(props: ComposerFormProps) {
                         )}
                       </View>
                     </View>
-                    <View captureKeys={footerEscape() ? ["Escape"] : undefined} onKeyDown={(event) => {
+                    <View onLayout={({ bounds }) => footerHeight.set(bounds.size.height)} class={hideEditorRows() ? "pointer-events-none opacity-0" : ""} accessibilityElementsHidden={hideEditorRows()} captureKeys={footerEscape() ? ["Escape"] : undefined} onKeyDown={(event) => {
                       if (footerEscape() && event.key === "Escape") props.onExitBtw?.();
                     }}>
                       <ComposerFooter
@@ -393,7 +395,7 @@ function ComposerForm(props: ComposerFormProps) {
                         waitingForOpenCode={footer().waitingForOpenCode}
                         dictationSupported={footer().dictationSupported}
                         dictationShortcut={footer().dictationShortcut}
-                        dictationProps={footer().dictationProps}
+                        dictationProps={footer().dictationProps} dictationOverlayOutside={props.desktopDictation !== undefined}
                         modelControlsProps={modelControlsProps()}
                         goalProps={goalProps()}
                         sendLabel={footer().sendLabel}
@@ -401,6 +403,9 @@ function ComposerForm(props: ComposerFormProps) {
                     </View>
                     {props.mobileModelAgentRow}
                   </View>
+                  {!props.isMobile && !props.isBtwActive && props.desktopDictation ? (
+                    <ComposerDictation {...props.desktopDictation} footerHeight={footerHeight()} isMobile={false} radius={radius()} renderTrigger={false} selectingMessages={Boolean(selection())} />
+                  ) : null}
                    {!props.isDragging && props.isMobile ? (
                      <>
                       <TopLight testID={id("top-light")} radius={props.radius} class="bg-white/70 dark:top-[0.5px] dark:h-[0.5px] dark:bg-white/4" />

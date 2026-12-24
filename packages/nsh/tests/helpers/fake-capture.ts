@@ -16,3 +16,30 @@ export function installFakeCapture(): void {
     Object.defineProperty(globalThis, "AudioContext", { configurable: true, writable: true, value: class {} });
   }
 }
+
+const node = { connect: () => undefined, disconnect: () => undefined };
+
+class SpeakingContext {
+  readonly state = "running";
+  readonly sampleRate = 16000;
+  readonly destination = node;
+  createMediaStreamSource() { return node; }
+  createGain() { return { ...node, gain: { value: 1 } }; }
+  createScriptProcessor() {
+    const processor: typeof node & { onaudioprocess: ((event: { inputBuffer: { getChannelData: () => Float32Array } }) => void) | null } =
+      { ...node, onaudioprocess: null };
+    processor.connect = () => {
+      queueMicrotask(() => processor.onaudioprocess?.({ inputBuffer: { getChannelData: () => new Float32Array(16000).fill(0.2) } }));
+    };
+    return processor;
+  }
+  close() { return Promise.resolve(); }
+}
+
+export function installSpeakingCapture(): void {
+  const stream = { getTracks: () => [], getAudioTracks: () => [] };
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true, writable: true, value: { mediaDevices: { getUserMedia: () => Promise.resolve(stream) } },
+  });
+  Object.defineProperty(globalThis, "AudioContext", { configurable: true, writable: true, value: SpeakingContext });
+}

@@ -13,29 +13,14 @@ import { guestPackageIconSrc, resolveGuestIconName } from "@/lib/guests/icon";
 import { guardGuestPageLeave } from "@/lib/guests/page-dirty";
 import { runGuestSessionAction } from "@/lib/guests/session-action";
 import { useGuestsStore } from "@/lib/guests/store";
-import { showOpenCodeStatus } from "@/lib/openCodeStatus";
 import { openSessionLink } from "@/lib/router/openSessionFromRoute";
 import { opencodeClient } from "@/lib/opencode/client";
 import { getRuntimeUrlResolver } from "@/lib/runtime-url";
 import type { Session } from "@/lib/opencode/model";
-import {
-  addProject,
-  openArchive,
-  openNewWorktreeDialog,
-  openNotes,
-  openOverview,
-  openTodos,
-  pinCurrentSession,
-  showContextUsage,
-  toggleReasoningTraces,
-} from "@/lib/paletteCommands";
-import { restartOpenCodeWithFeedback } from "@/lib/restartOpenCode";
-import { machineProjectInView } from "@/lib/worktrees/machineProjectInView";
 import { GLOBAL_SESSIONS_FULL_REFRESH_INTERVAL_MS } from "@/hooks/useGlobalSessionsPolling";
 import { useSettingsRuntimeContext } from "@/hooks/useSettingsRuntimeContext";
 import { useTabletLayout } from "@/lib/device";
 import { getSettingsNavIcon, SETTINGS_PAGE_METADATA, type SettingsPageSlug, type SettingsRuntimeContext } from "@/lib/settings/metadata";
-import { createDraftQuickWorktree } from "../draft/quick-worktree";
 import { normalizeContextPanelDirectoryKey, useUIStore } from "@/stores/useUIStore";
 import {
   refreshGlobalSessionsWhenShown,
@@ -48,7 +33,6 @@ import { useFileSearchStore } from "@/stores/useFileSearchStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useSessionPinnedStore } from "@/stores/useSessionPinnedStore";
 import { useSessionOrderingStore } from "@/sync/session-ordering";
-import { openOrToggleLeadDraft } from "@/sync/session-lead";
 import { useSessionTurnActivity } from "@/sync/global-session-status";
 import { useHasSessionTurnDuration } from "@/sync/session-turn-duration";
 import { useInputStore } from "@/sync/input-store";
@@ -60,8 +44,6 @@ import { t } from "../../lib/i18n";
 import { memo, select, snapshot, track } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { CommandPalette as CommandPaletteView, type ViewMode } from "../../ui/command-palette/command-palette";
-import { appearanceCommands } from "../../ui/command-palette-appearance";
-import { createCommands } from "../../ui/command-palette-create-commands";
 import { GuestActionHosts } from "../../ui/guest-hosts";
 import type { IconName } from "../../ui/icon";
 import { icons } from "../../ui/icons";
@@ -69,13 +51,14 @@ import { MobileSessionSwitcher } from "../../ui/mobile-session-switcher";
 import { OpenCodeStatusDialog } from "../../ui/opencode-status/opencode-status-dialog";
 import type { HeapSnapshotState } from "../../ui/opencode-status/opencode-status.states";
 import { SessionSwitcherDropdown } from "../../ui/session-switcher-dropdown";
-import { copySessionLink } from "../../ui/session-menu-actions";
 import { toast } from "../../ui/toast";
 import type { SessionSwitcherSources } from "../../ui/session-switcher-dropdown";
 import { translateUi } from "../../lib/i18n/ui-translate";
+import { shellProjectActions } from "../shell/project-actions-runner";
 import { effectiveDirectory } from "../shell/shell-state";
 import { workspaceNative } from "../sidebar/native-source";
 import { openMessageHit, paletteMessageSearch } from "./palette-messages";
+import { paletteCommands } from "./palette-commands";
 import { paletteFileEntries, paletteGroups, settingsTitle, type PaletteCommand, type PaletteSettingsPage } from "./palette";
 import {
   buildSwitcherItems,
@@ -227,17 +210,6 @@ export function SessionSwitcher(props: SessionSwitcherProps) {
   };
 }
 
-const COMMAND_ICONS = new Map<string, IconName>([
-  ["new-session", "add"],
-  ["new-worktree", "flashlight"],
-  ["new-worktree-dialog", "worktree"],
-  ["new-lead", "lead"],
-  ["cycle-theme", "palette"],
-  ["toggle-reasoning-traces", "brain-ai-3"],
-]);
-
-const UNREACHABLE_COMMANDS = new Set(["cycle-theme"]);
-
 const isIconName = (name: string): name is IconName => name in icons;
 const touchDevice = () => platform.idiom === "phone" || platform.idiom === "pad";
 
@@ -255,171 +227,6 @@ function paletteSettingsPages(runtime: SettingsRuntimeContext): PaletteSettingsP
       searchText: `${settingsTitle(page.slug)} ${page.title} ${page.group} ${(page.keywords ?? []).join(" ")}`,
       icon: settingsPageIcon(page.slug),
     }));
-}
-
-function paletteCommands(isMobile: boolean, overviewAvailable: boolean): PaletteCommand[] {
-  const ui = () => snapshot(useUIStore);
-  const run = (fn: () => void | boolean | Promise<void>) => () => { void fn(); };
-  const withIcon = (entry: { id: string; title: string; shortcutId?: PaletteCommand["shortcutId"]; secondary?: boolean; onSelect: () => void }): PaletteCommand[] => {
-    const icon = COMMAND_ICONS.get(entry.id);
-    return icon && !UNREACHABLE_COMMANDS.has(entry.id) ? [{ ...entry, icon }] : [];
-  };
-
-  const created = createCommands({
-    t,
-    run,
-    startSession: () => {
-      guardGuestPageLeave(() => {
-        ui().setSessionSwitcherOpen(false);
-        snapshot(useSessionUIStore).openNewSessionDraft();
-      });
-    },
-    createWorktreeSession: () => createDraftQuickWorktree(machineProjectInView()),
-    openNewWorktreeDialog,
-    openOrToggleLeadDraft: () => openOrToggleLeadDraft(),
-  }).flatMap(withIcon);
-  const appearance = appearanceCommands(t, run, {
-    toggleReasoningTraces,
-  }).flatMap(withIcon);
-  const sidebarTitle = isMobile ? t("commandPalette.item.showSessionSwitcher") : t("commandPalette.item.toggleSidebar");
-
-  const currentSession = () => snapshot(useSessionUIStore).currentSessionId;
-  const copyCurrentSessionId = () => {
-    const sessionId = currentSession();
-    if (!sessionId) return;
-    void Clipboard.writeText(sessionId).catch(() => "failed" as const).then((result) => {
-      if (result === "failed") toast.error(t("sessions.sidebar.session.copyId.error"));
-      else toast.success(t("sessions.sidebar.session.copyId.success"));
-    });
-  };
-
-  return [
-    ...created,
-    {
-      id: "add-project",
-      title: t("commandPalette.item.addProject"),
-      icon: "folder-add",
-      shortcutId: "add_project",
-      onSelect: run(addProject),
-    },
-    {
-      id: "toggle-sidebar",
-      title: sidebarTitle,
-      icon: "layout-left",
-      shortcutId: "toggle_sidebar",
-      onSelect: () => {
-        if (isMobile) ui().setSessionSwitcherOpen(!ui().isSessionSwitcherOpen);
-        else ui().toggleSidebar();
-      },
-    },
-    {
-      id: "toggle-terminal",
-      title: t("commandPalette.item.toggleTerminal"),
-      icon: "terminal-box",
-      shortcutId: "toggle_terminal",
-      onSelect: () => {
-        const directory = snapshot(useDirectoryStore).currentDirectory;
-        if (directory) ui().openContextSurface(directory, "terminal");
-      },
-    },
-    {
-      id: "context-usage",
-      title: t("commandPalette.item.showContextUsage"),
-      icon: "pie-chart",
-      shortcutId: "show_context_usage",
-      onSelect: run(showContextUsage),
-    },
-    ...appearance,
-    {
-      id: "open-status",
-      secondary: true,
-      title: t("commandPalette.item.showOpenCodeStatus"),
-      icon: "pulse",
-      shortcutId: "show_opencode_status",
-      onSelect: () => { void showOpenCodeStatus(); },
-    },
-    {
-      id: "open-settings",
-      title: t("commandPalette.item.openSettings"),
-      icon: "settings-3",
-      shortcutId: "open_settings",
-      onSelect: () => ui().setSettingsDialogOpen(true),
-    },
-    ...(overviewAvailable ? [{
-      id: "open-overview",
-      secondary: true,
-      title: t("overview.title"),
-      icon: "compass-3" as const,
-      shortcutId: "open_overview" as const,
-      onSelect: run(openOverview),
-    }] : []),
-    {
-      id: "open-source-board",
-      secondary: true,
-      title: t("sourceBoard.title"),
-      icon: "git-pull-request",
-      shortcutId: "toggle_source_board",
-      onSelect: () => ui().setSourceBoardOpen(true),
-    },
-    {
-      id: "pin-session",
-      secondary: true,
-      title: t("commandPalette.item.pinSession"),
-      icon: "pushpin",
-      shortcutId: "pin_current_session",
-      onSelect: run(pinCurrentSession(translateUi)),
-    },
-    {
-      id: "copy-session-id",
-      secondary: true,
-      title: t("commandPalette.item.copySessionId"),
-      icon: "file-copy",
-      shortcutId: "copy_current_session_id",
-      onSelect: copyCurrentSessionId,
-    },
-    {
-      id: "copy-session-link",
-      secondary: true,
-      title: t("commandPalette.item.copySessionLink"),
-      icon: "link",
-      onSelect: () => {
-        const sessionId = currentSession();
-        if (sessionId) void copySessionLink(sessionId);
-      },
-    },
-    {
-      id: "open-archive",
-      secondary: true,
-      title: t("commandPalette.item.openArchive"),
-      icon: "archive",
-      shortcutId: "open_archive",
-      onSelect: run(openArchive),
-    },
-    {
-      id: "open-notes",
-      secondary: true,
-      title: t("commandPalette.item.openNotes"),
-      icon: "sticky-note",
-      shortcutId: "open_notes",
-      onSelect: run(openNotes),
-    },
-    {
-      id: "open-todos",
-      secondary: true,
-      title: t("commandPalette.item.openTodos"),
-      icon: "checkbox-circle",
-      shortcutId: "open_todos",
-      onSelect: run(openTodos),
-    },
-    {
-      id: "restart-opencode",
-      secondary: true,
-      title: t("commandPalette.item.restartOpenCode"),
-      icon: "restart",
-      shortcutId: "restart_opencode",
-      onSelect: () => { void restartOpenCodeWithFeedback(translateUi); },
-    },
-  ];
 }
 
 export type CommandPaletteProps = {
@@ -447,7 +254,15 @@ export function CommandPalette(props: CommandPaletteProps) {
     const key = directory() ? normalizeContextPanelDirectoryKey(directory()) : "";
     return key ? track(useUIStore).contextPanelByDirectory[key] : undefined;
   });
-  const commands = memo(() => paletteCommands(isMobile(), overviewAvailable()));
+  const currentDirectory = select(useDirectoryStore, (state) => state.currentDirectory);
+  const commands = memo(() => paletteCommands({
+    isMobile: isMobile(), overviewAvailable: overviewAvailable(), directory: currentDirectory(), projectActions: shellProjectActions(),
+  }));
+  const observeRuns = memo(() => shellProjectActions()?.observe);
+  effect(() => {
+    const observe = observeRuns();
+    if (open() && observe) return untracked(observe);
+  });
   const extensions = useHook(() => {
     const hasSession = useSessionUIStore((state) => Boolean(state.currentSessionId));
     const target = useComposerConfigDirectory(directory());

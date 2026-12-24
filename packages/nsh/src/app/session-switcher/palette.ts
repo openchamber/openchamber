@@ -41,7 +41,7 @@ const entryRanges = (ranges: Ranges): [number, number][] => ranges.map(([start, 
 export type PaletteCommand = {
   id: string;
   title: string;
-  icon?: IconName;
+  icon?: PaletteEntry["icon"];
   guestIcon?: PaletteEntry["guestIcon"];
   detail?: string;
   keywords?: string;

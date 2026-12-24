@@ -26,6 +26,9 @@ import {
 } from "../../chat/open-position";
 import { createMessageContexts } from "../../chat/message-contexts";
 import type { ChatRequests } from "../composer/chat-requests";
+import { composerRecording } from "../composer/composer-recording";
+import { createChatReadAloud } from "./chat-read-aloud";
+import { closeWhenLeft } from "./close-when-left";
 import { LeadStrip } from "../lead/lead-strip";
 import { isPromptMoving } from "../composer/stop-take-back";
 import { isLinkIdentifier, subscribeMessageFocus } from "../../chat/message-focus";
@@ -502,12 +505,8 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
       },
     });
   });
-  effect(() => {
-    const plan = answerPlan();
-    if (plan && !plan.scope.isCurrent()) answerPlan.set(null);
-    const comparison = answerComparison();
-    if (comparison && !comparison.scope.isCurrent()) answerComparison.set(null);
-  });
+  closeWhenLeft(answerPlan);
+  closeWhenLeft(answerComparison);
   const reverting = signal(false);
   const revertTo = async (messageId: string, files: boolean) => {
     const scope = actionScope();
@@ -528,10 +527,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
   const answerForkPending = signal(false);
   const answerForkCatalog = useHook(() => useRemoteCatalogDirectory(answerFork()?.scope.directory ?? null));
   const answerForkIsGitRepo = useHook(() => useIsGitRepo(answerFork()?.projectDirectory ?? null));
-  effect(() => {
-    const dialog = answerFork();
-    if (dialog && !dialog.scope.isCurrent()) answerFork.set(null);
-  });
+  closeWhenLeft(answerFork);
   const startFromAnswer = async (execution: ForkSessionExecution) => {
     const dialog = answerFork();
     const start = dialog?.scope.actions.startFromAnswer;
@@ -550,6 +546,10 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
   };
   const { readText: readActionText, readTexts } = createActionText(transcript);
   const answerImage = createAnswerImage(messageImage, actionScope, readTexts);
+  const readAloud = createChatReadAloud({
+    sessionId: () => props.sessionId, directory: () => props.directory, rows: transcript.rows, lastMessageId: () => transcript.lastConversationMessage()?.id,
+    loaded: () => loaded() && transcript.session()?.id === props.sessionId, working, scope: actionScope, readText: (scope, row) => readActionText(scope, row),
+  });
   const withText = async (row: ActionRow, useText: (text: string) => Promise<void> | void, errorMessage: () => string, wholeTurn = false) => {
     const scope = actionScope();
     if (!scope) return;
@@ -665,7 +665,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
       ) : undefined}
       onSnippet={prompt && hasActionText(message) ? () => void withText(row(), (content) => { useSnippetsStore.getState().openQuickCreate({ content }); },
         () => t("settings.snippets.page.toast.saveFailed")) : undefined}
-      pinned={pinned()}
+      pinned={pinned()} readAloud={message.kind === "footer" ? readAloud(message) : undefined}
       onPin={row().created > 0 && !promptReadOnly() && (prompt || hasActionText(message)) ? onPin : undefined}
       onRevert={prompt && !promptReadOnly() && !review() && data.messageActions?.revert
         ? (files) => void revertTo(row().messageId, files) : undefined}
@@ -794,7 +794,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
               userOwnsScroll={!atEnd()}
               promptReadOnly={promptReadOnly()}
               messageSelectionActive={selection.active()}
-              selectionBar={selection.bar}
+              selectionBar={selection.bar} recording={composerRecording()}
               currentSessionId={props.sessionId}
               directory={props.directory ?? undefined}
               isMobile={platform.idiom === "phone"}

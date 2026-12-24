@@ -134,7 +134,7 @@ import { createAttachmentPreview, imageSaveMode } from "./attachment-preview";
 import { prepareMentionAttachments } from "./mention-attachments";
 import { removeReceivedPageReference } from "./received-page-context";
 import { contextItems, moveComposerContext, takeComposerContext } from "./composer-context";
-import { createComposerDictationTrigger } from "./dictation-trigger";
+import { createComposerDictationHost } from "./composer-dictation-host";
 import { createModelPickerHost } from "./model-picker-host";
 import { createParallelRun } from "./parallel-run";
 import { createChatRequests } from "./chat-requests";
@@ -597,6 +597,7 @@ export function ComposerHost(props: ComposerHostProps) {
       const destinationKey = sessionKey(destination.sessionKey, context.runtimeKey);
       drafts.bind(destinationKey, createChatDraftIdentity(context.runtimeKey, destination.directory, destination.sessionKey));
       drafts.move(draftKey, destinationKey);
+      dictation.followMoved(sentDraft.draftId, createChatDraftIdentity(context.runtimeKey, destination.directory, destination.sessionKey));
     };
     const openCreated = (id: string, resolved: string) => {
       Data.openSession(id);
@@ -973,7 +974,6 @@ export function ComposerHost(props: ComposerHostProps) {
   const orderedProjects = useHook(() => useProjectsInSidebarOrder(target().projects, props.draft));
   const shortcutOverrides = select(useUIStore, (state) => state.shortcutOverrides);
   const shortcut = (action: string) => formatShortcutForDisplay(getEffectiveShortcutCombo(action, shortcutOverrides()), "");
-  const dictation = createComposerDictationTrigger({ isVSCode: false, shortcut: () => shortcut("toggle_dictation") });
   const permission = createPermissionControl({
     sessionId: () => props.sessionId,
     draft: () => props.draft,
@@ -1346,6 +1346,10 @@ export function ComposerHost(props: ComposerHostProps) {
   };
 
   const classes = IS_MOBILE ? composerFooterClasses.mobile : composerFooterClasses.desktop;
+  const dictation = createComposerDictationHost({
+    mobile: IS_MOBILE, classes, mobileShell, drafts, blocked, aside: btwActive, editor: () => composer, setText: setEditorText, shortcut: () => shortcut("toggle_dictation"),
+    place: () => ({ newSessionDraftId: props.draft ? newDraft().draftId : null, identity: draftIdentity() }),
+  });
   const controls = () => api()?.controls;
 
   const editor = (
@@ -1515,6 +1519,10 @@ export function ComposerHost(props: ComposerHostProps) {
     },
     isVSCode: false,
     mobileShell,
+    get recordingActive() { return dictation.active(); },
+    get mobileDictationVisible() { return dictation.overlayVisible(); },
+    get dictationContentHeight() { return dictation.contentHeight(); },
+    dictationHeightLimit: dictation.heightLimit, mobileDictation: IS_MOBILE ? dictation.overlay : undefined, desktopDictation: IS_MOBILE ? undefined : dictation.overlay,
     mobileModelControls: IS_MOBILE ? modelControlsProps : undefined,
     get mobileHolders() {
       return { controlsPanelOpen: mobilePanel() !== null, attachMenuOpen: picking(), draftPickerOpen: mobileDraftPicker() !== null };
@@ -1618,17 +1626,10 @@ export function ComposerHost(props: ComposerHostProps) {
         ...permission.footer(),
         // Escape twice in the composer stops a run (abort_run above); the Stop tooltip names it.
         escapeStops: !IS_MOBILE,
-        dictationActive: false,
         ...dictation.footer(),
         repositoryProvider: repositoryProvider() ?? undefined,
         onOpenGitHubPicker: () => controls()?.setNotice(t("common.unavailable")),
         onOpenAttachSheet: pickFiles,
-        onStartDictation: noop,
-        onDictationInsert: (text: string) => controls()?.insertText(text),
-        onDictationInsertAndSend: (text: string) => controls()?.insertText(text),
-        onDictationSendStart: noop,
-        onDictationStart: noop,
-        onDictationContentHeightChange: noop,
         btwSelection: btwSelection(),
         modelSessionId: btwComposerId(),
         waitingForOpenCode: false,
@@ -1653,7 +1654,6 @@ export function ComposerHost(props: ComposerHostProps) {
         stopIconSizeClass: classes.stopIconSizeClass,
         onOpenGitHubPicker: () => controls()?.setNotice(t("common.unavailable")),
         onOpenAttachSheet: pickFiles,
-        onStartDictation: noop,
         followUpBehavior: queue.followUp(),
         ...dictation.pill(),
       };

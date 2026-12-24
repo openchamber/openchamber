@@ -1,5 +1,6 @@
 import { computed, effect, keymap, signal, Text, untracked, View, windowSize } from "nsh";
 import type { JSX } from "nsh";
+import { ArrowsMerge } from "../arrows-merge";
 import { Command } from "../command";
 import type { CommandListItem } from "../command";
 import { Button } from "../button";
@@ -17,7 +18,7 @@ type Ranges = readonly (readonly [number, number])[];
 
 export type PaletteEntry = CommandListItem & {
   score: number;
-  icon?: IconName | "mcp";
+  icon?: IconName | "mcp" | "arrows-merge";
   guestIcon?: Pick<GuestIconProps, "icon" | "iconSrc">;
   filePath?: string;
   detail?: string;
@@ -185,10 +186,11 @@ function PaletteBody(props: Props) {
   );
 }
 
-function EntryIcon(props: { icon: IconName | "mcp" | undefined }) {
+function EntryIcon(props: { icon: PaletteEntry["icon"] }) {
   return () => {
     const icon = props.icon;
     if (icon === "mcp") return <McpIcon class="me-2 shrink-0 text-muted-foreground" />;
+    if (icon === "arrows-merge") return <ArrowsMerge class="me-2 size-4 shrink-0 text-muted-foreground" />;
     return icon ? <Icon name={icon} class="me-2 size-4 shrink-0 text-muted-foreground" /> : null;
   };
 }

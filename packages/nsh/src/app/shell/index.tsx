@@ -111,6 +111,7 @@ import { loadSurface } from "../load-surface";
 import { GlobalShortcuts } from "./global-shortcuts";
 import { OverviewHost } from "./overview";
 import { useProjectActionsRunner } from "./project-actions";
+import { shellProjectActions } from "./project-actions-runner";
 import type { ProjectActionScope } from "./project-actions";
 import { sessionMenuPlacements } from "./session-menu-placement";
 import { MachineWorkHost } from "./machine-work-host";
@@ -236,6 +237,8 @@ export function AppShell(props: AppShellProps) {
   }, (a, b) => a === b || Boolean(a && b && a.project.id === b.project.id && a.project.path === b.project.path
     && a.directory === b.directory && a.runtime === b.runtime));
   const actionRunner = useProjectActionsRunner(actionScope, () => hooked().effectiveDirectory);
+  effect(() => shellProjectActions.set(actionRunner()));
+  cleanup(() => shellProjectActions.set(null));
   const projectActionsDialogOpen = select(useUIStore, (state) => state.isProjectActionsDialogOpen);
   const actionTab = (state: ReturnType<typeof useTerminalStore.getState>, run: ProjectActionRun) =>
     state.getDirectoryState(run.directory)?.tabs.find((tab) => tab.id === run.tabId);

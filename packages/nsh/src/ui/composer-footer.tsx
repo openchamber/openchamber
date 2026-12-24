@@ -78,6 +78,7 @@ export type ComposerFooterProps = {
   dictationSupported?: boolean;
   dictationShortcut?: string;
   dictationProps?: Partial<ComposerDictationProps>;
+  dictationOverlayOutside?: boolean;
   /**
    * The host's model controls props (selection, catalog, readiness and the selection writes, see
    * `ModelControls`), passed to the main composer's controls; absent, they read and write the config
@@ -108,7 +109,9 @@ function OpenCodeStartupNote(props: { class?: string; testID?: string }) {
 
 export function ComposerFooter(props: ComposerFooterProps) {
   const dictationEnabled = select(useConfigStore, (state) => state.dictationEnabled);
-  const showDictation = () => dictationEnabled() && (props.dictationSupported ?? false);
+  const showDictation = computed(() => dictationEnabled() && (props.dictationSupported ?? false));
+  const dictationControl = computed(() => props.isBtw ? "none" : !props.dictationOverlayOutside ? "field" : showDictation() ? "button" : "none");
+  const mobileDictationShown = computed(() => !props.isBtw && showDictation());
   const partID = (part: string) => (props.testID ? `${props.testID}-${part}` : undefined);
 
   const mobileActionClass = () => `${props.footerIconButtonClass} w-6`;
@@ -188,6 +191,23 @@ export function ComposerFooter(props: ComposerFooterProps) {
     />
   );
 
+  const startDictation = () => (
+    <Tooltip side="top" content={<TooltipLabelWithShortcut label={t("chat.dictation.start")} shortcut={props.dictationShortcut ?? ""} />}>
+      <TooltipPressable
+        testID={partID("dictation-start")}
+        role="button"
+        accessibilityLabel={t("chat.dictation.start")}
+        accessibilityState={{ disabled: props.dictationActive }}
+        disabled={props.dictationActive}
+        focusable={false}
+        onPress={props.onStartDictation}
+        class={`rounded-md ${props.footerIconButtonClass}`}
+      >
+        <Icon name="mic" class={`${props.iconSizeClass} text-current`} />
+      </TooltipPressable>
+    </Tooltip>
+  );
+
   const mobileFooter = () => (
     <View class="w-full flex-row items-center justify-between gap-x-1.5">
       <View class="flex-row items-center gap-x-2 ps-1">
@@ -198,22 +218,7 @@ export function ComposerFooter(props: ComposerFooterProps) {
       <View class="min-w-0 flex-row items-center justify-end gap-x-1">
         {props.waitingForOpenCode ? <OpenCodeStartupNote testID={partID("waiting")} /> : null}
         <View class="shrink-0 flex-row items-center gap-x-1">
-          {!props.isBtw && showDictation() ? (
-            <Tooltip side="top" content={<TooltipLabelWithShortcut label={t("chat.dictation.start")} shortcut={props.dictationShortcut ?? ""} />}>
-              <TooltipPressable
-                testID={partID("dictation-start")}
-                role="button"
-                accessibilityLabel={t("chat.dictation.start")}
-                accessibilityState={{ disabled: props.dictationActive }}
-                disabled={props.dictationActive}
-                focusable={false}
-                onPress={props.onStartDictation}
-                class={`rounded-md ${props.footerIconButtonClass}`}
-              >
-                <Icon name="mic" class={`${props.iconSizeClass} text-current`} />
-              </TooltipPressable>
-            </Tooltip>
-          ) : null}
+          {mobileDictationShown() ? startDictation() : null}
           {actionButtons()}
         </View>
       </View>
@@ -301,7 +306,7 @@ export function ComposerFooter(props: ComposerFooterProps) {
         <View class={`min-w-0 flex-1 flex-row items-center justify-end ${props.isVSCode ? `${props.footerGapClass} md:gap-x-3` : "gap-x-2"}`}>
           {props.waitingForOpenCode ? <OpenCodeStartupNote testID={partID("waiting")} class="shrink-0" /> : null}
           {modelControls()}
-          {!props.isBtw ? (
+          {dictationControl() === "button" ? startDictation() : dictationControl() === "field" ? (
             <ComposerDictation
               {...(props.dictationProps ?? {})}
               radius={props.radius}
