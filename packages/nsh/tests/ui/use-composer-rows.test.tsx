@@ -12,9 +12,13 @@ describe("useComposerRows", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`matches the visible status and mobile rows in ${scheme}`, async () => {
       const app = await openUnit("use-composer-rows", { colorScheme: scheme });
-      for (const id of ["use-composer-rows-setup-setup", "use-composer-rows-space-space-wait", "use-composer-rows-mobile-mobile"]) {
-        const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
-        if (!expected) throw new Error(`Missing React layout for ${id}`);
+      for (const [id, reference] of [
+        ["use-composer-rows-setup-setup", "use-composer-rows-setup"],
+        ["use-composer-rows-space-space-wait", "use-composer-rows-space"],
+        ["use-composer-rows-mobile-mobile", "use-composer-rows-mobile-mobile"],
+      ] as const) {
+        const expected = react.nodes.find((node: { testID: string | null }) => node.testID === reference);
+        if (!expected) throw new Error(`Missing React layout for ${reference}`);
         expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });

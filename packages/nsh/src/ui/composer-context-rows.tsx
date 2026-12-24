@@ -673,7 +673,7 @@ export function ComposerContextRows(props: ComposerContextRowsProps) {
             <View
               testID={id("more")}
               role="button"
-              class="ms-1.5 self-start py-0.5 text-[12px] leading-[17px] text-muted-foreground transition-colors hover:text-foreground"
+              class="ms-1.5 mt-[3px] self-start py-0.5 text-[12px] leading-[17px] text-muted-foreground transition-colors hover:text-foreground"
               onPress={() => showAll.set(!showAll())}
             >
               <Text>{showAll() ? t("chat.chatInput.context.showLess") : t("chat.chatInput.context.more", { count: folded().hiddenCount })}</Text>
