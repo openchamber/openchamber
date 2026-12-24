@@ -13,6 +13,14 @@ test('turns the document into the new text, whatever the edit', () => {
   for (const [before, after] of cases) expect(changesToText(textOf(before), after).apply(textOf(before)).toString()).toBe(after);
 });
 
+test('Windows line breaks in the new text land as plain ones', () => {
+  const cases: Array<[string, string, string]> = [
+    ['a\nb\n', 'a\r\nb\r\n', 'a\nb\n'],
+    ['one\ntwo', 'one\r\ntwo\r\nthree', 'one\ntwo\nthree'],
+  ];
+  for (const [before, after, shown] of cases) expect(changesToText(textOf(before), after).apply(textOf(before)).toString()).toBe(shown);
+});
+
 test('leaves lines between two edits alone', () => {
   const before = 'one\ntwo\nthree\nfour\nfive\n';
   const changes = changesToText(textOf(before), 'ONE!\ntwo\nthree\nfour\nFIVE\n');

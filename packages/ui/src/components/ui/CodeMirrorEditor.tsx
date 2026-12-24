@@ -1,9 +1,9 @@
 import React from 'react';
 
 import type { Extension } from '@codemirror/state';
-import { Compartment, EditorState, MapMode, RangeSetBuilder, StateField, type StateEffect } from '@codemirror/state';
+import { Compartment, EditorState, MapMode, RangeSetBuilder, StateField, Transaction, type StateEffect } from '@codemirror/state';
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, WidgetType, gutters, keymap, lineNumbers } from '@codemirror/view';
-import { defaultKeymap, indentWithTab, history, historyKeymap } from '@codemirror/commands';
+import { defaultKeymap, indentWithTab, historyKeymap, redo, undo } from '@codemirror/commands';
 import { forceParsing, indentUnit } from '@codemirror/language';
 import { search, openSearchPanel, closeSearchPanel, searchPanelOpen, getSearchQuery } from '@codemirror/search';
 import { createPortal } from 'react-dom';
@@ -11,7 +11,7 @@ import { createPortal } from 'react-dom';
 import { AttachedOverlayScrollbar } from '@/components/ui/AttachedOverlayScrollbar';
 import { guardEditorLanguage } from '@/lib/codemirror/safeSyntaxParsing';
 import { searchPanelSpace } from '@/lib/codemirror/searchPanelSpace';
-import { changesToText } from '@/lib/codemirror/replaceText';
+import { changesToText, selectionAfter, touchesOwnEdits, undoHistory } from '@/lib/codemirror/replaceText';
 import { createVimModeExtensions } from '@/lib/codemirror/vimModeExtension';
 import { cn } from '@/lib/utils';
 import { searchKeymapWithFindShortcut } from '@/lib/codemirror/findShortcut';
@@ -162,6 +162,12 @@ const highlightLinesCompartment = new Compartment();
 const blockWidgetsCompartment = new Compartment();
 const searchCompartment = new Compartment();
 const vimCompartment = new Compartment();
+const historyCompartment = new Compartment();
+// external: https://github.com/microsoft/vscode/blob/main/src/vs/workbench/contrib/webview/browser/pre/index.html VS Code turns Ctrl or Cmd with Z or Y that leaves a webview into an Undo or Redo of the whole page.
+const historyKeys = [
+  ...historyKeymap.map((binding) => (binding.run === undo || binding.run === redo ? { ...binding, stopPropagation: true } : binding)),
+  { win: 'Ctrl-Shift-z', preventDefault: true, stopPropagation: true },
+];
 
 const createSearchExtensions = () => [search({ top: true }), searchPanelSpace(), searchKeymapWithFindShortcut()];
 
@@ -421,10 +427,10 @@ export function CodeMirrorEditor({
         ...(cspNonce ? [EditorView.cspNonce.of(cspNonce)] : []),
         gutters({ fixed: true }),
         lineNumbersCompartment.of(lineNumbers(lineNumbersConfig)),
-        history(),
+        historyCompartment.of(undoHistory()),
         indentUnit.of('  '),
         vimCompartment.of(createVimModeExtensions(vimMode)),
-        keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap]),
+        keymap.of([indentWithTab, ...defaultKeymap, ...historyKeys]),
         EditorView.updateListener.of((update) => {
           const widgetField = widgetFieldRef.current;
           if (widgetField?.isConnected && document.activeElement === document.body) {
@@ -603,7 +609,15 @@ export function CodeMirrorEditor({
     if (current !== value) {
       const changes = changesToText(view.state.doc, value);
       const scroll = view.scrollDOM.scrollTop > 0 && !detachedRef.current ? view.scrollSnapshot().map(changes) : undefined;
-      view.dispatch({ changes, effects: scroll });
+      const clear = touchesOwnEdits(view.state, changes) ? view.state.update({ effects: historyCompartment.reconfigure([]) }) : null;
+      const start = clear?.state ?? view.state;
+      const apply = start.update({
+        changes,
+        selection: selectionAfter(start, changes),
+        effects: [scroll, clear ? historyCompartment.reconfigure(undoHistory()) : undefined].filter((effect) => effect !== undefined),
+        annotations: Transaction.addToHistory.of(false),
+      });
+      view.dispatch(clear ? [clear, apply] : [apply]);
       forceParsing(view, view.state.doc.length, 300);
       view.requestMeasure();
       requestAnimationFrame(() => syncEditorCssVars(view));

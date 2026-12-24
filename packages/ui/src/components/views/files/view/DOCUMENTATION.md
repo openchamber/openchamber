@@ -76,16 +76,20 @@ functions.
   desktop option cannot silently narrow results without a way to change it.
 - A file's freshness baseline advances only after an observed read. Unsaved
   text or draw.io edits and failed reads leave it pending. A changed text file
-  of any size it can open is replaced in place, which keeps the editor, its undo
-  history and an open comment. Only a failed read of a file over 200,000 bytes
-  reloads it in full, so the error shows instead of old text. Text that becomes
-  binary takes the full reload path so binary guards run before rendering.
+  of any size it can open, SVG source included, is replaced in place, which
+  keeps the editor and an open comment. The undo history stays too, unless the
+  change touches the stretch from the first to the last of the user's own
+  edits. Only a failed read of a file over 200,000 bytes reloads it in full, so
+  the error shows instead of old text. Text that becomes binary takes the full
+  reload path so binary guards run before rendering.
 - Known binaries never load as UTF-8 because a later autosave could corrupt
   them. A text file the server reads in `unknown` encoding (`X-File-Encoding`)
   opens read-only with a notice, in the source editor and in a guest file
   editor alike, for the same reason: its unreadable characters would be saved
   as replacement characters. Every save sends the encoding the file was read
-  in, so the server refuses one that no longer matches the disk. Enterprise mode shows
+  in, so the server refuses one that no longer matches the disk. Every observed
+  read records its encoding, also when the text is unchanged, so a file
+  re-encoded on disk saves in its new encoding. Enterprise mode shows
   draw.io XML because its external frame would
   receive document contents.
 - Virtualized code-preview keys include worker readiness and row height. The

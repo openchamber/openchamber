@@ -1,7 +1,7 @@
 import React from 'react';
 import { createFileContentPoller } from '../../fileContentPoller';
 import { hasFileStatChanged, openFilePollStep } from '../../fileStatChange';
-import { isBinaryFile, isDrawioFile, isImageFile, looksLikeBinaryText } from '@/lib/toolHelpers';
+import { isBinaryFile, isDrawioFile, looksLikeBinaryText } from '@/lib/toolHelpers';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { subscribeToFileContentInvalidation } from '@/lib/fileContentInvalidation';
 import { isFilePathMoveInFlight } from '@/lib/filePathMoves';
@@ -79,7 +79,7 @@ export function useFileFreshness({ diagram, draft, fileDocument, fileSaving, sco
     );
     let readEncoding: FileTextEncoding | undefined;
     let readFailed = false;
-    const contentPoller = !isBinaryFile(selectedPath) && !isImageFile(selectedPath) && !contentDetectedBinary
+    const contentPoller = !isBinaryFile(selectedPath) && !contentDetectedBinary
       ? createFileContentPoller({
           readContent: async () => {
             readFailed = true;
@@ -98,7 +98,6 @@ export function useFileFreshness({ diagram, draft, fileDocument, fileSaving, sco
               return;
             }
             applyLoadedTextContent(content);
-            setLoadedFileEncoding(readEncoding);
           },
         })
       : null;
@@ -156,6 +155,7 @@ export function useFileFreshness({ diagram, draft, fileDocument, fileSaving, sco
             if (cancelled) return;
             if (observed) {
               lastLoadedFileStatRef.current = latestStat;
+              setLoadedFileEncoding(readEncoding);
               return;
             }
             const showsFailedRead = readFailed && latestStat.size > LARGE_CONTENT_BYTES;
