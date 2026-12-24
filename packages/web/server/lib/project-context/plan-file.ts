@@ -2,6 +2,7 @@ import { constants as fsConstants, type BigIntStats } from 'node:fs';
 import type fs from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import { hasErrorCode, PROJECT_PLAN_BODY_MAX_LENGTH } from './contracts.js';
+import { formatPlanMarkdown, parsePlanMarkdown } from './stored-inputs.js';
 
 export type PlanFiles = Pick<typeof fs, 'open' | 'lstat'>;
 
@@ -61,11 +62,21 @@ export const readPlanFile = (fsPromises: PlanFiles, filePath: string) => withPla
   return text;
 });
 
+const storedForm = (raw: string) => {
+  const { title, body } = parsePlanMarkdown(raw);
+  return formatPlanMarkdown(title, body);
+};
+
+const isExpectedText = (current: string, expectedRaw: string) => {
+  const stored = current.trimEnd();
+  return stored === expectedRaw.trimEnd() || stored === storedForm(expectedRaw).trimEnd();
+};
+
 export const writePlanFile = (fsPromises: PlanFiles, filePath: string, raw: string, expectedRaw: string | undefined) => (
   withPlanFile(fsPromises, filePath, 'write', async (handle) => {
     if (expectedRaw !== undefined) {
       const current = await readPlanHandle(handle);
-      if (!current.complete || current.text.trimEnd() !== expectedRaw.trimEnd()) return 'changed' as const;
+      if (!current.complete || !isExpectedText(current.text, expectedRaw)) return 'changed' as const;
     }
     await handle.truncate(0);
     await handle.writeFile(raw, 'utf8');

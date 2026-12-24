@@ -181,12 +181,13 @@ describe('conditional plan updates', () => {
     expect((await runtime.readPlan(PROJECT_ID, plan.id)).raw).toBe('# Legacy\n');
   });
 
-  test('ignores trailing newlines when comparing the expected text', async () => {
-    const { plan } = await runtime.createPlan(PROJECT_ID, { title: 'A', body: 'original' });
-    const stored = (await runtime.readPlan(PROJECT_ID, plan.id)).raw;
-    expect(stored.endsWith('\n')).toBe(false);
-    await runtime.updatePlan(PROJECT_ID, plan.id, { raw: '# B\n\nrevised\n' }, { expectedRaw: `${stored}\n` });
+  test('accepts the text a plan was created from as the expected text', async () => {
+    const text = '# A\r\n## Steps\r\n- [ ] one\r\n';
+    const { plan } = await runtime.createPlan(PROJECT_ID, parsePlanMarkdown(text));
+    expect((await runtime.readPlan(PROJECT_ID, plan.id)).raw).toBe('# A\n\n## Steps\n- [ ] one');
+    await runtime.updatePlan(PROJECT_ID, plan.id, { raw: '# B\n\nrevised\n' }, { expectedRaw: text });
     await runtime.updatePlan(PROJECT_ID, plan.id, { raw: '# C\n' }, { expectedRaw: '# B\n\nrevised' });
+    await expect(runtime.updatePlan(PROJECT_ID, plan.id, { raw: '# D\n' }, { expectedRaw: text })).rejects.toMatchObject({ status: 409 });
     expect((await runtime.readPlan(PROJECT_ID, plan.id)).raw).toBe('# C\n');
   });
 
