@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import type { Session } from '@/lib/opencode/model';
 import { resolveGoalObjective, routeMessage, useSessionUIStore } from '@/sync/session-ui-store';
 import { devtools } from 'zustand/middleware';
-import type { CreateMultiRunParams, CreateMultiRunResult, MultiRunGoal } from '@/types/multirun';
+import type { CreateMultiRunParams, CreateMultiRunResult, MultiRunFileAttachment, MultiRunGoal } from '@/types/multirun';
 import { opencodeClient } from '@/lib/opencode/client';
 import { clearSessionGoal, sessionGoalIntro, setSessionGoal } from '@/lib/sessionGoalActions';
 import { syncSessionKnowledge } from '@/lib/sessionKnowledgeApi';
@@ -103,7 +103,7 @@ export async function dispatchRunPrompt(input: {
   modelID: string;
   variant?: string;
   agent?: string;
-  files?: Array<{ type: 'file'; mime: string; filename: string; url: string }>;
+  files?: Array<MultiRunFileAttachment & { type: 'file' }>;
   goal?: MultiRunGoal;
 }): Promise<void> {
   input.assertCurrent();
@@ -370,13 +370,6 @@ export const useMultiRunStore = create<MultiRunStore>()(
             return null;
           }
 
-          const filesForMessage = files?.map((f) => ({
-            type: 'file' as const,
-            mime: f.mime,
-            filename: f.filename,
-            url: f.url,
-          }));
-
           void Promise.allSettled(createdRuns.map(async (run) => {
             try {
               await dispatchRunPrompt({
@@ -389,7 +382,7 @@ export const useMultiRunStore = create<MultiRunStore>()(
                 modelID: run.modelID,
                 variant: run.variant,
                 agent,
-                files: [...(filesForMessage ?? []), ...(run.files ?? []).map((f) => ({ type: 'file' as const, mime: f.mime, filename: f.filename, url: f.url }))],
+                files: [...(files ?? []), ...(run.files ?? [])].map((file) => ({ ...file, type: 'file' as const })),
                 goal: params.goal,
               });
             } catch (err) {

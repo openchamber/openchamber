@@ -6,13 +6,14 @@ import type { useComposerInlineContext } from './useComposerInlineContext';
 import type { useI18n } from '@/lib/i18n';
 import React from 'react';
 import { getChatDraftIdentityKey } from '@/lib/chatDraftPersistence';
-import { getUnsupportedAttachmentInputs, type AttachmentInputModality } from '@/sync/attachment-files';
+import { getUnsupportedAttachmentInputs, shownAttachments, type AttachmentInputModality } from '@/sync/attachment-files';
+import { canDeliverVideoDirectly, isDirectVideoModel } from '@/sync/model-attachment-paths';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { toast } from '@/components/ui';
 import { useComposerTextEffect } from '../state/composerText';
 
 const MAX_CHECKED_DRAFTS = 50;
-type CheckedDraft = { modelKey: string; modalitySignature: string; attachmentIds: Set<string> };
+type CheckedDraft = { modelKey: string; modalitySignature: string; attachmentSizes: Map<string, number> };
 
 type Dependencies = {
     selection: Pick<ReturnType<typeof useComposerSelection>, 'currentModelMetadata' | 'btwModelMetadata'>;
@@ -37,7 +38,8 @@ export function useComposerAttachmentCompatibility({
     useComposerTextEffect(draftText.composerText, (text) => {
         if (!selectionMatches) return;
         const checked = checkedDrafts.current;
-        const files = attachedFiles.length ? attachmentsToSend(text) : [];
+        const cited = attachedFiles.length ? attachmentsToSend(text) : [];
+        const files = cited.length > 1 ? shownAttachments(cited) : cited;
         if (!files.length) {
             checked.delete(draftKey);
             return;
@@ -46,22 +48,23 @@ export function useComposerAttachmentCompatibility({
         const inputModalities = model?.modalities?.input;
         if (!inputModalities) return;
         const modelKey = `${model.providerId}/${model.id}`;
-        const modalitySignature = inputModalities.slice().sort().join(',');
+        const modalitySignature = `${inputModalities.slice().sort().join(',')}:${isDirectVideoModel(model)}`;
         const previous = checked.get(draftKey);
         const filesToCheck = previous?.modelKey === modelKey && previous.modalitySignature === modalitySignature
-            ? files.filter((file) => !previous.attachmentIds.has(file.id))
+            ? files.filter((file) => previous.attachmentSizes.get(file.id) !== file.size)
             : files;
 
-        if (!filesToCheck.length && previous?.attachmentIds.size === files.length) return;
+        if (!filesToCheck.length && previous?.attachmentSizes.size === files.length) return;
         checked.delete(draftKey);
-        checked.set(draftKey, { modelKey, modalitySignature, attachmentIds: new Set(files.map((file) => file.id)) });
+        checked.set(draftKey, { modelKey, modalitySignature, attachmentSizes: new Map(files.map((file) => [file.id, file.size])) });
         if (checked.size > MAX_CHECKED_DRAFTS) {
             const oldest = checked.keys().next().value;
             if (oldest !== undefined) checked.delete(oldest);
         }
         if (!filesToCheck.length) return;
 
-        const unsupported = getUnsupportedAttachmentInputs(filesToCheck, inputModalities);
+        const unsupported = getUnsupportedAttachmentInputs(filesToCheck, inputModalities,
+            (file) => canDeliverVideoDirectly(model, file.size));
         const summarize = (filenames: string[]) => (filenames.length > 3
             ? `${filenames.slice(0, 3).join(', ')} (+${filenames.length - 3})`
             : filenames.join(', '));

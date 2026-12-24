@@ -6,6 +6,7 @@ import { isWaitingSteer } from '@/lib/opencode/model';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useSessionWorktreeStore } from './session-worktree-store';
+import { vscodeFileAttachment } from './input-store';
 import { expandSlashCommandGoalObjective, materializeOpenDraftSession, resolveSendSelection, routeMessage, useSessionUIStore } from './session-ui-store';
 import { ChildStoreManager } from './child-store';
 import { getAllSyncSessions, setSyncRefs } from './sync-refs';
@@ -575,6 +576,25 @@ describe('sendMessage captured target', () => {
     expect(calls[0].runtimeKey).toBe(getRuntimeKey());
     expect(calls[0].id).toBe('session-captured');
     expect(calls[0].directory).toBe('/captured/project');
+  });
+
+  test('uses the VS Code file size for direct video and keeps an unknown-size reference path-only', async () => {
+    const previous = useConfigStore.getState().getModelMetadata;
+    useConfigStore.setState({ getModelMetadata: (providerId, id) => ({ providerId, id, modalities: { input: ['text', 'video'] } }) });
+    try {
+      const attachments = [
+        vscodeFileAttachment('a', '/repo/known.mp4', 'known.mp4', 20 * 1024 * 1024),
+        vscodeFileAttachment('b', '/repo/unknown.mp4', 'unknown.mp4', 0),
+      ];
+      await useSessionUIStore.getState().sendMessage('Watch', 'google', 'gemini', undefined, attachments);
+      const [video, copy, path] = calls[0].files;
+      expect(calls[0].files).toHaveLength(3);
+      expect(video.url).toBe('file:///repo/known.mp4');
+      expect(atob(copy.url.split(',')[1])).toContain('20971520 bytes');
+      expect(atob(path.url.split(',')[1])).toContain('unknown.mp4');
+    } finally {
+      useConfigStore.setState({ getModelMetadata: previous });
+    }
   });
 
   // The send path defers a waiting question only after a plain prompt reached its session (#5391).

@@ -124,6 +124,9 @@ turn projection and scroll-follow policy.
   upload and its note have type `text/plain`. Check the path marker or the
   short prefix OpenCode retains before decoding a matching note, so the chat
   shows the text upload once and skips decoding its full contents.
+- Both transcript engines derive a sent video's size during display
+  normalization. Inline videos use the base64 length and padding. Path notes
+  carry the original byte count because the encoded note itself is tiny.
 - Message comparison includes assistant error identity, tool output, synthetic
   shell-action state, pending inbox state and compaction summaries, so
   error-only, delivery-only and streamed changes reach memoized rows.

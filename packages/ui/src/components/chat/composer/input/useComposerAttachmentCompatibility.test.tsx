@@ -7,7 +7,9 @@ import { I18nProvider, useI18n } from '@/lib/i18n';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { useInlineCommentDraftStore } from '@/stores/useInlineCommentDraftStore';
 import { getDeferredSafeStorage } from '@/stores/utils/safeStorage';
+import { PATH_NOTE_MEDIA_TYPE, SAVED_COPY_DETAIL, savedCopyNoteId, savedFileNoteText } from '@/sync/attachment-files';
 import { useDraftAttachedFiles, useInputStore } from '@/sync/input-store';
+import { MAX_DIRECT_VIDEO_BYTES } from '@/sync/model-attachment-paths';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useShownSessionSelection } from '../../useShownSessionSelection';
 import { createComposerText } from '../state/composerText';
@@ -28,7 +30,11 @@ const originalRaf = globalThis.requestAnimationFrame;
 
 type Props = { target: typeof a; model: string; pinned?: boolean; btwModel?: string };
 
-const metadata = (id: string) => ({ id, providerId: 'demo', name: id, modalities: { input: ['text', id] } });
+const metadata = (id: string) => {
+    const providerId = id === 'video' ? 'google' : id;
+    const video = ['google', 'github-copilot', 'openrouter', 'opencode-go'].includes(providerId);
+    return { id: video ? 'video' : id, providerId, name: id, modalities: { input: ['text', video ? 'video' : id] } };
+};
 
 function Probe({ target, model, pinned = false, btwModel }: Props) {
     const btw = Boolean(btwModel);
@@ -176,6 +182,25 @@ test('a pinned composer checks its own attachments independently of the main sel
     expect(warnings.length).toBe(1);
 });
 
+test('a cited clip is rechecked when its size or the provider changes', () => {
+    show(a, 'video');
+    attach();
+    const resize = (size: number) => act(() => {
+        useInputStore.setState(({ attachedFiles }) => ({ attachedFiles: attachedFiles.map((file) => ({ ...file, size })) }));
+    });
+    resize(MAX_DIRECT_VIDEO_BYTES);
+    expect(warnings).toEqual([]);
+    resize(MAX_DIRECT_VIDEO_BYTES + 1);
+    expect(warnings.length).toBe(1);
+    expect(warnings[0]).toContain('clip.mp4');
+    resize(MAX_DIRECT_VIDEO_BYTES);
+    show(a, 'github-copilot');
+    show(a, 'github-copilot');
+    show(a, 'openrouter');
+    show(a, 'opencode-go');
+    expect(warnings.length).toBe(3);
+});
+
 test('BTW checks attachment changes and Undo against the model selected for the question', () => {
     show(a, 'notes', b, { btwModel: 'video' });
     attach();
@@ -189,4 +214,36 @@ test('BTW checks attachment changes and Undo against the model selected for the 
     act(() => composerText.set(clip));
     expect(warnings.length).toBe(2);
     expect(warnings[1]).toContain('question');
+});
+
+test('a side question uses its own provider when both models list video', () => {
+    show(a, 'github-copilot', b, { btwModel: 'video' });
+    attach();
+    expect(warnings).toEqual([]);
+    show(a, 'video', b, { btwModel: 'openrouter' });
+    expect(warnings.length).toBe(1);
+    expect(warnings[0]).toContain('openrouter');
+});
+
+test('a clip restored with its saved copy after a failed send appears once in the warning', () => {
+    show(a, 'video');
+    attach();
+    const [file] = useInputStore.getState().attachedFiles;
+    const note = { ...file, id: savedCopyNoteId(file.id), mimeType: 'text/plain', dataUrl: `data:${PATH_NOTE_MEDIA_TYPE};base64,eA==` };
+    act(() => useInputStore.setState({ attachedFiles: [file, note] }));
+    show(a, 'notes');
+    expect(warnings.length).toBe(1);
+    expect(warnings[0].match(/clip\.mp4/g)).toHaveLength(1);
+});
+
+test('Edit and Fork restore independent IDs for the clip and its saved copy but warn once', () => {
+    show(a, 'video');
+    attach();
+    const note = savedFileNoteText('clip.mp4', '/tmp/clip.mp4', SAVED_COPY_DETAIL, { sizeBytes: 1 });
+    act(() => useInputStore.getState().addRestoredAttachment({
+        filename: 'clip.mp4', mimeType: 'text/plain', url: `data:text/plain;base64,${btoa(note)}`,
+    }));
+    show(a, 'notes');
+    expect(warnings.length).toBe(1);
+    expect(warnings[0].match(/clip\.mp4/g)).toHaveLength(1);
 });

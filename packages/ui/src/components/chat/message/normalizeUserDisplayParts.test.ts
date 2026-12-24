@@ -26,6 +26,28 @@ const filenameOf = (parts: Part[]): string | undefined => {
 const generic = (id: string | null | undefined) => unknownProviderDescriptor(id ?? '');
 
 describe('normalizeUserDisplayParts', () => {
+  test('sent video tiles use the original byte count for inline media and saved path notes', () => {
+    const file = { id: 'prt_1', sessionID: 'ses_1', messageID: 'msg_1', type: 'file' as const, filename: 'clip.mp4' };
+    const note = savedFileNoteText(file.filename, '/tmp/clip.mp4', 'Saved.', { sizeBytes: 35_119_281 });
+    const path = { ...file, mime: 'text/plain', url: `data:text/plain;base64,${btoa(note)}` };
+    const inline = { ...file, mime: 'video/mp4', url: `data:video/mp4;base64,${btoa('video')}` };
+    const disk = { ...file, mime: 'text/plain', url: 'file:///tmp/clip.mp4' };
+    expect(normalizeUserDisplayParts([path], generic)).toEqual([{ ...path, size: 35_119_281 }]);
+    expect(normalizeUserDisplayParts([inline], generic)).toEqual([{ ...inline, size: 5 }]);
+    expect(normalizeUserDisplayParts([disk, path], generic)).toEqual([{ ...disk, size: 35_119_281 }]);
+  });
+
+  test('disk videos with the same filename get their own byte counts', () => {
+    const disk = { id: 'a', sessionID: 's', messageID: 'm', type: 'file' as const, filename: 'clip.mp4', mime: 'text/plain', url: 'file:///a/clip.mp4' };
+    const other = { ...disk, id: 'b', url: 'file:///b/clip.mp4' };
+    const note = (id: string, sizeBytes: number) => ({
+      ...disk, id: `${id}-copy`, url: `data:text/plain;base64,${btoa(savedFileNoteText(disk.filename, `/${id}/clip.mp4`, 'Saved.', { sizeBytes }))}`,
+    });
+    expect(normalizeUserDisplayParts([disk, other, note('b', 200000), note('a', 100000)], generic)).toEqual([
+      { ...disk, size: 100000 }, { ...other, size: 200000 },
+    ]);
+  });
+
   test('labels a change-request chip by the provider the lookup holds', () => {
     const gitlab = gitlabLikeDescriptor();
     const parts = [contextPart({ kind: 'change-request', provider: gitlab.id, number: 12, title: 'Fix login', url: 'https://gitlab.com/g/r/-/merge_requests/12' })];

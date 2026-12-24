@@ -18,8 +18,7 @@ import { useProjectsStore } from "@/stores/useProjectsStore"
 import { useSessionDisplayStore } from "@/stores/useSessionDisplayStore"
 import { syncSessionKnowledge } from "@/lib/sessionKnowledgeApi"
 import { fetchResponseStyleInstruction } from "@/lib/responseStyle"
-import { attachmentWireName } from "@/lib/attachmentIdentity"
-import { filesForModel } from "./model-attachment-paths"
+import { attachmentFilePart, filesForModel } from "./model-attachment-paths"
 import { useGlobalSessionsStore, resolveGlobalSessionDirectory } from "@/stores/useGlobalSessionsStore"
 import { isDirectoryUnknown, useDirectoryStore } from "@/stores/useDirectoryStore"
 import { fileDraftSessionInFolder } from "./draft-folder-target"
@@ -1831,12 +1830,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
 
         markPendingUserSendAnimation(sessionId)
 
-        const files = attachments?.map((a) => ({
-          type: "file" as const,
-          mime: a.mimeType,
-          url: a.dataUrl,
-          filename: attachmentWireName(a),
-        }))
+        const files = attachments?.map(attachmentFilePart)
 
         try {
           const draftRoute = await routeMessage({
@@ -1860,12 +1854,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
             markBusy: false,
             additionalParts: draftParts?.map(({ attachments, ...part }) => ({
               ...part,
-              files: attachments?.map((a: AttachedFile) => ({
-                type: "file" as const,
-                mime: a.mimeType,
-                url: a.dataUrl,
-                filename: attachmentWireName(a),
-              })),
+              files: attachments?.map(attachmentFilePart),
             })),
           })
           if (draftRoute !== "shell" && options?.recordEffort && isCurrentRuntimeInstance()) {
@@ -1943,12 +1932,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
         markPendingUserSendAnimation(targetSessionId)
       }
 
-      const files = attachments?.map((a) => ({
-        type: "file" as const,
-        mime: a.mimeType,
-        url: a.dataUrl,
-        filename: attachmentWireName(a),
-      }))
+      const files = attachments?.map(attachmentFilePart)
 
       const knowledgeSync = inputMode !== "shell"
         ? fetchResponseStyleInstruction(currentSessionDirectory).catch(() => undefined).then((style) => syncSessionKnowledge(currentSessionDirectory, targetSessionId, style, capturedRuntimeKey))

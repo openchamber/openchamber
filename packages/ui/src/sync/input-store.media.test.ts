@@ -104,3 +104,10 @@ test("a TypeScript file the browser calls video still attaches as text", async (
   expect(attached.mimeType).toBe("text/plain")
   expect(attached.saveOnSend).toBeUndefined()
 })
+
+test("large TypeScript labeled as video stays held as text even for a video model", async () => {
+  const file = new File(["x".repeat(11 * 1024 * 1024)], "large.ts", { type: "video/mp2t" })
+  expect(await useInputStore.getState().addAttachedFile(file)).toBe(true)
+  const [attached] = useInputStore.getState().attachedFiles
+  expect([attached.mimeType, attached.saveOnSend, attached.dataUrl.length]).toEqual(["text/plain", true, 0])
+})

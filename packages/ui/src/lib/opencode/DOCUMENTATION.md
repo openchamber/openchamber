@@ -32,6 +32,10 @@ generic rendering.
 - Session media reads check the MIME type supplied by OpenCode before fetching
   blob bytes. Only raster images and video types can become preview URLs on
   the app's origin, including when the server runs in an isolated space.
+- A `file://` video has no inline bytes to count. When restoring a prompt,
+  `historyFilesForDraft` combines it with the next saved-copy note only when
+  the note matches its name, disk path and exact byte count. Edit and Fork
+  then restore one disk attachment. An unpaired reference keeps its unknown size.
 - `getToolContentMessage` is reserved for `completeToolContent`, which checks
   that the displayed transcript already holds the message and a shelled result.
   It projects the result into that transcript without changing other readers.

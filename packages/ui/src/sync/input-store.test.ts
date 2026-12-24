@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, mock, spyOn, test } from "bun:test"
 import { strToU8, zipSync } from "fflate"
-import { useInputStore } from "./input-store"
+import { restoredAttachedFile, useInputStore } from "./input-store"
 import { getChatDraftIdentityKey } from "@/lib/chatDraftPersistence"
 import { OpencodeApiError, opencodeClient } from "@/lib/opencode/client"
 import { toast } from "@/components/ui"
@@ -80,6 +80,19 @@ const attachMedia = async (name: string, type: string) => {
 const pngBytes = new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
 
 describe("input-store composer restore", () => {
+  test("Edit and Fork restore exact video bytes from both path note forms after OpenCode strips the marker", () => {
+    const filename = "clip.mp4"
+    const path = `/tmp/${filename}`
+    const video = { sizeBytes: 26_214_409, duration: 30.2, width: 1008, height: 2244, fps: 30, hasAudio: false }
+    for (const text of [fileReferenceNoteText(path, "25 MB", video), savedFileNoteText(filename, path, "Saved.", video)]) {
+      expect(text).toContain("25 MB, 30.2s, 1008x2244, 30 fps, no audio")
+      const url = `data:text/plain;base64,${btoa(text)}`
+      const restored = restoredAttachedFile({ url, filename, mimeType: "text/plain" })
+      expect(restored.size).toBe(video.sizeBytes)
+      expect(restored.dataUrl.startsWith("data:text/plain;x-openchamber=path-note;")).toBe(true)
+    }
+  })
+
   beforeEach(() => {
     useInputStore.setState({ pendingComposerRestore: null })
   })
