@@ -1,4 +1,4 @@
-import { batch, cleanup, effect, Overlay, safeAreaInsets, signal, Text, untracked, View, windowSize } from "nsh";
+import { batch, cleanup, computed, effect, Overlay, safeAreaInsets, signal, Text, untracked, View, windowSize } from "nsh";
 import type { Accessor, JSX, ViewRef } from "nsh";
 
 import { GUEST_ITEM_MESSAGE_TEXT_MAX, type GuestActionItem } from "@openchamber/sdk";
@@ -26,6 +26,7 @@ import { FOCUS_FILL } from "./focus";
 import { GuestIcon } from "./guest-rail-icon";
 import { Icon } from "./icon";
 import { rowTooltip } from "./row-tooltip";
+import { SelectionHighlight } from "./selection-highlight";
 import { SelectionReplyButtons, useSelectionReplies } from "./selection-reply-buttons";
 import { SelectionCommentInput } from "./selection-comment-input";
 import { Button } from "nsh/base";
@@ -60,6 +61,8 @@ export type NativeTextSelection = {
   measure: (container: ViewRef) => TextSelectionRect | null;
   hasSelection: (container: ViewRef) => boolean;
   clear: (container: ViewRef) => void;
+  hold?: () => void;
+  release?: () => void;
   lineRects?: (container: ViewRef) => readonly TextSelectionRect[] | null;
   captureAnchor?: (container: ViewRef) => ChatQuoteAnchor | null;
   boundary?: (container: ViewRef) => { top: number; bottom: number } | null;
@@ -192,8 +195,8 @@ export function TextSelectionMenu(props: TextSelectionMenuProps) {
   let activeAddToChatCleanup: (() => void) | null = null;
 
   const isMobile = () => useUIStore((state) => state.isMobile);
-  const newSessionDraftOpen = () => useSessionUIStore((state) => state.newSessionDraft?.open);
-  const sessionId = () => props.currentSessionId ?? null;
+  const newSessionDraftOpen = computed(() => useSessionUIStore((state) => state.newSessionDraft?.open));
+  const sessionId = computed(() => props.currentSessionId ?? null);
   const isReading = () => props.messageTTS?.isPlaying === true;
   const isCommentProtected = () => commentMode() && commentText().trim().length > 0;
   const container = () => props.containerRef();
@@ -214,7 +217,7 @@ export function TextSelectionMenu(props: TextSelectionMenuProps) {
       commentRects.set(pending?.rect ? [pending.rect] : null);
       return;
     }
-    commentRects.set(props.textSelection?.lineRects?.(node) ?? [pending.rect]);
+    commentRects.set(props.textSelection?.lineRects?.(node) ?? [anchorRect ?? pending.rect]);
   };
 
   const clearNativeSelection = () => {
@@ -226,6 +229,7 @@ export function TextSelectionMenu(props: TextSelectionMenuProps) {
     props.commentDictation?.closeDictation();
     const ended = pending;
     setPending(null);
+    props.textSelection?.release?.();
     anchorRect = null;
     releaseToolbar();
     commentRects.set(null);
@@ -383,6 +387,7 @@ export function TextSelectionMenu(props: TextSelectionMenuProps) {
       commentMode.set(true);
     });
     updateCommentRects();
+    props.textSelection?.hold?.();
     clearNativeSelection();
   };
 
@@ -663,21 +668,9 @@ export function TextSelectionMenu(props: TextSelectionMenuProps) {
     />
   );
 
-  const highlightOverlay = () => {
-    const rects = commentRects();
-    if (!commentMode() || !rects || rects.length === 0) return null;
-    return (
-      <View testID={part("highlight")} class="pointer-events-none absolute inset-0 z-[5]">
-        {rects.map((rect, index) => (
-          <View
-            testID={part(`highlight-${index}`)}
-            class="absolute bg-interactive-selection/35"
-            style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }}
-          />
-        ))}
-      </View>
-    );
-  };
+  const highlightOverlay = () => (
+    <SelectionHighlight testID={part("highlight")} rects={commentMode() ? commentRects() : null} />
+  );
 
   const mobileMenu = () => {
     const insets = safeAreaInsets();
@@ -890,33 +883,35 @@ export function TextSelectionMenu(props: TextSelectionMenuProps) {
     />
   );
 
-  return () => {
-    const current = position();
-    if (!current.show) return null;
-    if (isMobile()) {
-      return (
+  const desktopShown = computed(() => shown() && !isMobile());
+  const mobileShown = computed(() => shown() && isMobile());
+
+  return (
+    <>
+      <If when={mobileShown()}>
         <Overlay class="pointer-events-none absolute inset-0" onPressOutside={onPressOutside}>
-          {commentMode() ? highlightOverlay() : mobileMenu()}
+          <If when={commentMode()}>{highlightOverlay()}</If>
+          <If when={!commentMode()}>{mobileMenu()}</If>
         </Overlay>
-      );
-    }
-    const viewport = windowSize();
-    return (
-      <Overlay class="pointer-events-none absolute inset-0" onPressOutside={onPressOutside}>
-        {highlightOverlay()}
-        <View
-          testID={props.testID}
-          class="pointer-events-auto absolute z-50"
-          onLayout={({ bounds: { size } }) => onMenuLayout(size)}
-          style={{
-            left: current.x,
-            ...(current.placement === "above" ? { bottom: viewport.height - current.y } : { top: current.y }),
-            visibility: anchorVisible() ? "visible" : "hidden",
-          }}
-        >
-          {commentMode() ? commentInput() : desktopPill()}
-        </View>
-      </Overlay>
-    );
-  };
+      </If>
+      <If when={desktopShown()}>
+        <Overlay class="pointer-events-none absolute inset-0" onPressOutside={onPressOutside}>
+          {highlightOverlay()}
+          <View
+            testID={props.testID}
+            class="pointer-events-auto absolute z-50"
+            onLayout={({ bounds: { size } }) => onMenuLayout(size)}
+            style={{
+              left: position().x,
+              ...(position().placement === "above" ? { bottom: windowSize().height - position().y } : { top: position().y }),
+              visibility: anchorVisible() ? "visible" : "hidden",
+            }}
+          >
+            <If when={commentMode()}>{commentInput()}</If>
+            <If when={!commentMode()}>{desktopPill()}</If>
+          </View>
+        </Overlay>
+      </If>
+    </>
+  );
 }

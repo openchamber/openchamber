@@ -78,7 +78,7 @@ export function SelectionCommentInput(props: SelectionCommentInputProps) {
     else props.onChange(appendText(props.value, text));
   };
 
-  return () => (
+  return (
     <View
       testID={props.testID}
       class={cx(

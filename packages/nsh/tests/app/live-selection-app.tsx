@@ -47,6 +47,7 @@ mount(() => (
     <TextSelectionMenu {...liveSelectionMenuProps(() => "ses_1", () => "/work/app")} testID="menu" containerRef={box} readingKey="msg_answer" textSelection={selection.driver} />
     <Button testID="select" label="Select" onPress={() => selection.report("the quoted words", { left: 200, top: 300, width: 120, height: 20 })} />
     <Button testID="deselect" label="Deselect" onPress={() => selection.report("", { left: 0, top: 0, width: 0, height: 0 })} />
+    <Button testID="scroll" label="Scroll" onPress={() => selection.moveTo({ left: 200, top: 340, width: 120, height: 20 })} />
     <Button testID="shortcut" label="Add to chat shortcut" onPress={() => probe(invokeActiveSelectionAddToChat() ? "added" : "nothing")()} />
     <Text testID="quotes">{`quotes ${quotes()}`}</Text>
     <Text testID="pending">{`pending ${pendingText() ?? ""}`}</Text>

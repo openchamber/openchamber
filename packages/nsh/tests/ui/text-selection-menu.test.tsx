@@ -73,6 +73,23 @@ describe("TextSelectionMenu", () => {
     expect(app.count(`id:${id}`)).toBe(0);
   });
 
+  for (const [key, change] of [["f7", "the answer moves"], ["f8", "the same session is updated"]] as const) {
+    test(`a comment being typed stays in the same field when ${change}`, async () => {
+      const id = "text-selection-menu-desktop-session";
+      const app = await open(id);
+      await app.press(`id:${id}-comment`);
+      const field = `id:${id}-input-text-field-input`;
+      await app.type(field, "o");
+      const top = app.layout(`id:${id}`)?.y;
+      await app.keyboard.press("n");
+      await app.keyboard.press(key);
+      if (key === "f7") expect(app.layout(`id:${id}`)?.y).toBe((top ?? 0) + 5);
+      await app.keyboard.press("e");
+      expect(app.value(field)).toBe("one");
+      expect(probeCount(app, `${id}-field-built`)).toBe(1);
+    });
+  }
+
   test("Read aloud plays the selection once and closes the menu", async () => {
     const id = "text-selection-menu-desktop-session";
     const app = await open(id);

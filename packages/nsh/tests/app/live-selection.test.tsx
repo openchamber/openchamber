@@ -29,6 +29,18 @@ describe("the text selection menu on a live answer", () => {
     expect(app.count("id:menu-input")).toBe(0);
   });
 
+  test("an open comment and its highlight follow the answer when the chat scrolls", async () => {
+    const app = await openApp();
+    await app.press("id:select");
+    await app.press("id:menu-comment");
+    await app.type("id:menu-input-text-field-input", "one");
+    const before = { field: app.layout("id:menu")?.y ?? 0, highlight: app.layout("id:menu-highlight-0")?.y ?? 0 };
+    await app.press("id:scroll");
+    expect(app.layout("id:menu")?.y).toBe(before.field + 40);
+    expect(app.layout("id:menu-highlight-0")?.y).toBe(before.highlight + 40);
+    expect(app.value("id:menu-input-text-field-input")).toBe("one");
+  });
+
   test("the Add to chat shortcut appends the selection to the composer as a fenced quote, once", async () => {
     const app = await openApp();
     await app.press("id:shortcut");

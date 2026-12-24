@@ -37,6 +37,8 @@ export const wrapMarkdownSelectionForChat = (markdown: string): string => {
 export function createPartSelection(messageId: () => string | null) {
   let listener: ((event: TextSelectionEvent) => void) | null = null;
   let current: { text: string; rect: TextSelectionRect } | null = null;
+  let heldRect: TextSelectionRect | null = null;
+  let lastRect: TextSelectionRect | null = null;
   const driver: NativeTextSelection = {
     observe: (_container, _options, next) => {
       listener = next;
@@ -44,7 +46,7 @@ export function createPartSelection(messageId: () => string | null) {
         if (listener === next) listener = null;
       };
     },
-    measure: () => current?.rect ?? null,
+    measure: () => heldRect ?? current?.rect ?? null,
     hasSelection: () => current !== null,
     // The text view's own highlight goes too, as React's removeAllRanges(); the view then
     // reports an empty selection, which the menu reads as nothing selected.
@@ -52,17 +54,26 @@ export function createPartSelection(messageId: () => string | null) {
       current = null;
       container.clearSelection();
     },
+    hold: () => {
+      heldRect = current?.rect ?? lastRect;
+    },
+    release: () => {
+      heldRect = null;
+    },
   };
   const report = (text: string, rect: TextSelectionRect) => {
     current = text ? { text, rect } : null;
+    if (current) lastRect = rect;
     listener?.({ type: "selection", text, markdownText: text, rect, messageId: messageId() });
   };
   const moveTo = (rect: TextSelectionRect) => {
-    if (!current) return;
-    current = { ...current, rect };
+    if (heldRect) heldRect = rect;
+    else if (current) current = { ...current, rect };
+    else return;
+    lastRect = rect;
     listener?.({ type: "moved" });
   };
-  return { driver, report, moveTo };
+  return { driver, report, moveTo, rect: () => heldRect ?? current?.rect ?? null };
 }
 
 type SelectionChange = Parameters<NonNullable<ListProps<Row>["onSelectionChange"]>>[0];
@@ -73,34 +84,39 @@ type SelectedTranscript = {
   select: (text: string) => void;
 };
 
+type Ends = { anchor: string; focus: string };
 const NO_ROWS: number[] = [];
 const NO_RECT: TextSelectionRect = { left: 0, top: 0, width: 0, height: 0 };
 
 export function createTranscriptSelection(store: SelectedTranscript) {
-  const ends = signal<{ anchor: string; focus: string } | null>(null);
+  const ends = signal<Ends | null>(null);
+  const commented = signal<Ends | null>(null);
   const answer = signal<string | null>(null);
   const menu = createPartSelection(() => untracked(answer));
   const held = computed(() => {
-    const selected = ends();
-    if (!selected) return NO_ROWS;
-    const first = store.indexOfRowKey({ rowKey: selected.anchor });
-    const last = store.indexOfRowKey({ rowKey: selected.focus });
-    if (first === undefined || last === undefined) return NO_ROWS;
-    const from = Math.min(first, last);
-    return Array.from({ length: Math.abs(last - first) + 1 }, (_row, at) => from + at);
+    const rows = [ends(), commented()].flatMap((selected) => {
+      if (!selected) return NO_ROWS;
+      const first = store.indexOfRowKey({ rowKey: selected.anchor });
+      const last = store.indexOfRowKey({ rowKey: selected.focus });
+      if (first === undefined || last === undefined) return NO_ROWS;
+      const from = Math.min(first, last);
+      return Array.from({ length: Math.abs(last - first) + 1 }, (_row, at) => from + at);
+    });
+    return rows.length === 0 ? NO_ROWS : [...new Set(rows)].sort((a, b) => a - b);
   });
-  const answerOf = (selected: { anchor: string; focus: string }): string | null => {
+  const answerOf = (selected: Ends): string | null => {
     const messages = [selected.anchor, selected.focus].map((rowKey) => {
       const row = store.rows()[store.indexOfRowKey({ rowKey }) ?? -1];
       return row?.kind === "text" ? store.messageOfRow(row) : undefined;
     });
     return messages[0] !== undefined && messages[0] === messages[1] ? messages[0] : null;
   };
-  const anchorKey = computed(() => (answer() === null ? null : ends()?.anchor ?? null));
+  const anchorKey = computed(() => commented()?.anchor ?? (answer() === null ? null : ends()?.anchor ?? null));
   let anchorRow: { key: string; view: ViewRef } | null = null;
   let reported: TextSelectionRect | null = null;
   let placed: { view: ViewRef; rect: TextSelectionRect; y: number } | null = null;
   let reading = 0;
+  let last: { ends: Ends; answer: string | null; rect: TextSelectionRect | null } | null = null;
   let area: ViewRef | null = null;
   let edges: { top: number; bottom: number } | null = null;
   const readAnchor = (view: ViewRef, then: (y: number) => void) => {
@@ -129,18 +145,29 @@ export function createTranscriptSelection(store: SelectedTranscript) {
     if (!from) return;
     readAnchor(from.view, (y) => menu.moveTo({ ...from.rect, top: from.rect.top + y - from.y }));
   };
-  const forget = () => {
+  const dropAnchor = () => {
     reading += 1;
     placed = null;
     reported = null;
-    ends.set(null);
+    commented.set(null);
     answer.set(null);
+  };
+  const forget = () => {
+    const selected = untracked(ends);
+    if (selected) last = { ends: selected, answer: untracked(answer), rect: menu.rect() };
+    dropAnchor();
+    ends.set(null);
     store.select("");
     menu.report("", NO_RECT);
   };
   const observe = ({ text, anchor, focus, dragging, pageBounds }: SelectionChange) => {
+    const commenting = untracked(commented) !== null;
     if (!text) {
-      if (!dragging) forget();
+      if (dragging) return;
+      if (commenting) {
+        ends.set(null);
+        store.select("");
+      } else forget();
       return;
     }
     const previous = untracked(ends);
@@ -150,6 +177,7 @@ export function createTranscriptSelection(store: SelectedTranscript) {
     if (previous?.anchor !== start || previous.focus !== end) ends.set({ anchor: start, focus: end });
     if (dragging || !pageBounds) return;
     store.select(text);
+    if (commenting) return;
     const owner = untracked(() => answerOf({ anchor: start, focus: end }));
     answer.set(owner);
     const { origin, size } = pageBounds;
@@ -159,7 +187,24 @@ export function createTranscriptSelection(store: SelectedTranscript) {
     reported = owner === null ? null : rect;
     place();
   };
-  const driver: NativeTextSelection = { ...menu.driver, boundary: () => edges };
+  const driver: NativeTextSelection = {
+    ...menu.driver,
+    boundary: () => edges,
+    hold: () => {
+      menu.driver.hold?.();
+      const selected = untracked(ends);
+      if (!selected && last) {
+        answer.set(last.answer);
+        reported = last.rect;
+      }
+      commented.set(selected ?? last?.ends ?? null);
+      if (!placed) place();
+    },
+    release: () => {
+      menu.driver.release?.();
+      if (untracked(commented)) dropAnchor();
+    },
+  };
   const within = (view: ViewRef) => {
     area = view;
   };

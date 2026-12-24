@@ -142,8 +142,9 @@ export function Transcript(props: {
   };
   const guests = props.selectionMenu ? useGuestSelectionActions() : null;
   const selection = guests ? createTranscriptSelection(store) : undefined;
+  const shownSessionId = computed(() => store.session()?.id);
   effect(() => {
-    store.session()?.id;
+    shownSessionId();
     untracked(() => selection?.forget());
   });
   const uiBlockSession = () => store.session()?.id ?? null;

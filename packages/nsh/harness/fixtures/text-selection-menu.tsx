@@ -2,6 +2,7 @@ import { host, keymap, signal, View } from "nsh";
 import type { ViewRef } from "nsh";
 import { addTranslations, setLocale } from "nsh/i18n";
 
+import type { CommentImagePaste } from "@/components/comments/useCommentImagePaste";
 import type { MobileCommentScope } from "@/components/chat/composer/comment/mobileCommentDraft";
 import { useUIStore } from "@/stores/useUIStore";
 
@@ -29,6 +30,7 @@ export function TextSelectionMenuFixture() {
 
   const container = signal<ViewRef | null>(null);
   const reading = signal(state.reading);
+  const session = signal({ id: state.sessionId });
   const cleared = probe(`${state.id}-clear`);
   const nativeCleared = probe(`${state.id}-native-clear`);
   const focused = probe(`${state.id}-focus`);
@@ -41,6 +43,20 @@ export function TextSelectionMenuFixture() {
   const noted = probe(`${state.id}-note`);
   let offset = { x: 0, y: 0 };
   let selected = true;
+
+  const fieldBuilt = probe(`${state.id}-field-built`);
+  const noFilenames: ReadonlySet<string> = new Set();
+  const commentImagePaste: CommentImagePaste = {
+    takePastedImages: () => null,
+    attachCitedImages: () => Promise.resolve(),
+    discardPastedImages: () => undefined,
+    snapshotPastedImages: () => new Map(),
+    adoptPastedImages: () => undefined,
+    get pendingFilenames() {
+      fieldBuilt();
+      return noFilenames;
+    },
+  };
 
   const opened = probe(`${state.id}-mobile-comment`);
   const scope: MobileCommentScope = { runtimeKey: getRuntimeKey(), directory: TEXT_SELECTION_DIRECTORY, sessionKey: state.sessionId ?? "ses_selection_1" };
@@ -63,9 +79,18 @@ export function TextSelectionMenuFixture() {
         listener({ type: "selection", text: TEXT_SELECTION_TEXT, rect: pageRect(), frame: true, clear: cleared });
       });
       const unbind = keymap.bind("a", () => listener({ type: "typed", text: "a" }), { when: "notEditing", passThrough: true });
+      const anywhere = { forFocus: true, when: "always", overFocused: true } as const;
+      const unbindMove = keymap.bind("f7", () => {
+        selected = true;
+        offset = { ...offset, y: offset.y + 5 };
+        listener({ type: "moved" });
+      }, anywhere);
+      const unbindRefresh = keymap.bind("f8", () => session.set({ id: state.sessionId }), anywhere);
       return () => {
         live = false;
         unbind();
+        unbindMove();
+        unbindRefresh();
       };
     },
     measure: () => (selected ? pageRect() : null),
@@ -90,8 +115,9 @@ export function TextSelectionMenuFixture() {
         canReadAloud={state.canReadAloud}
         frameSelections
         textSelection={textSelection}
-        currentSessionId={state.sessionId}
+        currentSessionId={session().id}
         columnPinned
+        commentImagePaste={commentImagePaste}
         focusColumnInput={focused}
         setPendingInputText={quoted}
         requestBtwComposer={asked}
