@@ -27,7 +27,7 @@ import { toolOutputLanguage } from "./tool-output-language";
 const META = META_TEXT;
 const SCROLLED_META = TOOL_SURFACE_META_TEXT;
 const MICRO = "text-[12px] leading-[17px]";
-const PROSE = "text-[12.5px] leading-[20px] pointer-coarse:text-[14px] pointer-coarse:leading-[23px]";
+const PROSE = "text-[12.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[14px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 function QuestionBody(props: { partId: string; completed: boolean }) {
   const state = computed(() => readToolState(NativeTranscript.toolState, props.partId));

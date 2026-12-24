@@ -91,7 +91,7 @@ function StripButton(props: StripButtonProps) {
           <Text>{props.hint}</Text>
         </TooltipContent>
       }
-      class={`flex-row items-center justify-center whitespace-nowrap rounded-[7px] focus-visible:bg-interactive-hover ${TOUCH ? "h-9 min-w-9 text-[16px] leading-[24px]" : "h-7 text-[13.5px] leading-[20px]"} ${props.class}`}
+      class={`flex-row items-center justify-center whitespace-nowrap rounded-[7px] focus-visible:bg-interactive-hover h-7 text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:h-9 max-[1025px]:pointer-coarse:min-w-9 max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[24px] ${props.class}`}
     >
       {props.children ?? <Text>{props.label}</Text>}
     </View>
@@ -149,7 +149,7 @@ export function AutoReviewStrip(props: AutoReviewStripProps) {
 
     return (
       <View testID={props.testID} accessibilityLiveRegion="polite" class="min-w-0 border-b border-oc-edge">
-        <View class={`${ROW} ${running ? (TOUCH ? "h-[39px]" : "h-[31px]") : (TOUCH ? "h-10" : "h-8")}`}>
+        <View class={`${ROW} ${running ? "h-[31px] max-[1025px]:pointer-coarse:h-[39px]" : "h-8 max-[1025px]:pointer-coarse:h-10"}`}>
           {result ? (
             <View accessibilityElementsHidden class="size-3.5 shrink-0">
               <Icon name={result.icon} class={`size-3.5 ${result.class}`} />

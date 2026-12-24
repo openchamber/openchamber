@@ -84,7 +84,7 @@ export function Choice(props: ChoiceProps) {
         <If when={Boolean(current.label) || showToggle()}>
           <View class="flex items-center gap-1">
             {current.label ? (
-              <Text testID={part(props.testID, "label")} class="min-w-0 shrink text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] font-medium text-foreground">
+              <Text testID={part(props.testID, "label")} class="min-w-0 shrink text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium text-foreground">
                 {current.label}
               </Text>
             ) : null}
@@ -138,12 +138,12 @@ export function Choice(props: ChoiceProps) {
                       accessibilityLabel={option}
                     />
                   )}
-                  <Text class={`min-w-0 shrink text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] ${selected() ? "font-medium text-interactive-selection-foreground" : "text-foreground/80"}`}>
+                  <Text class={`min-w-0 shrink text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] ${selected() ? "font-medium text-interactive-selection-foreground" : "text-foreground/80"}`}>
                     {option}
                   </Text>
                 </View>
                 {description ? (
-                  <Text testID={part(props.testID, `option-${index}-description`)} class="ps-[22px] break-words text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-muted-foreground">
+                  <Text testID={part(props.testID, `option-${index}-description`)} class="ps-[22px] break-words text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
                     {description}
                   </Text>
                 ) : null}

@@ -219,7 +219,7 @@ export type SectionProps = {
 export function Section(props: SectionProps) {
   return () => (
     <View testID={props.testID} class="min-w-0 gap-0.5">
-      <Text class="text-[12px] leading-[17px] pointer-coarse:text-[14px] pointer-coarse:leading-[20px] font-medium text-muted-foreground">{props.label}</Text>
+      <Text class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[14px] max-[1025px]:pointer-coarse:leading-[20px] font-medium text-muted-foreground">{props.label}</Text>
       {props.children}
     </View>
   );

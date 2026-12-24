@@ -73,7 +73,7 @@ function groupLabel(heading: string, t: UpdateMessage) {
 
 function Markdown(props: { text: string; onLink?: NotesProps["onLink"] }) {
   const formatted = () => props.text.replace(/(^|[^a-zA-Z0-9])@([a-zA-Z0-9-]+)/g, "$1[@$2](https://github.com/$2)");
-  return <TextView class="text-[14px] leading-[23px] text-foreground pointer-coarse:text-[16px] pointer-coarse:leading-[26px]" markdown={formatted()} onLinkPress={({ url }) => props.onLink?.(url)} />;
+  return <TextView class="text-[14px] leading-[23px] text-foreground max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[26px]" markdown={formatted()} onLinkPress={({ url }) => props.onLink?.(url)} />;
 }
 
 function NotesButton(props: { label: string; expanded?: boolean; onPress: () => void }) {

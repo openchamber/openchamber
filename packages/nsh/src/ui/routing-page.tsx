@@ -436,7 +436,7 @@ export function RoutingPage(props: RoutingPageProps) {
                       onSubmit={addCategory}
                       placeholder={t("settings.routing.categories.addPlaceholder")}
                       label={t("settings.routing.categories.addLabel")}
-                      class="h-8 min-w-0 flex-1 rounded-md px-3 @xl:w-[226px] @xl:flex-none pointer-coarse:min-h-9"
+                      class="h-8 min-w-0 flex-1 rounded-md px-3 @xl:w-[226px] @xl:flex-none max-[1025px]:pointer-coarse:min-h-9"
                     />
                     <Button
                       testID={part("add-category")}

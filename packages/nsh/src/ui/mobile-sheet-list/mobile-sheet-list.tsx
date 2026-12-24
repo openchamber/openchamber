@@ -6,7 +6,7 @@ import type { IconName } from "../icon";
 import { Input } from "../input/input";
 
 export const PICKER_SECTION_HEADER_CLASS =
-  "flex-row items-center gap-2 px-2 py-1.5 text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] font-semibold uppercase tracking-wider text-muted-foreground";
+  "flex-row items-center gap-2 px-2 py-1.5 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-semibold uppercase tracking-wider text-muted-foreground";
 
 export type MobileSheetSectionProps = {
   title: string;
@@ -64,7 +64,7 @@ export function MobileSheetRow(props: MobileSheetRowProps) {
         accessibilityState={{ disabled: props.disabled === true, current: props.selected ? true : undefined }}
         disabled={props.disabled}
         onPress={props.onPress}
-        class="min-w-0 flex-1 flex-row items-center gap-2.5 self-stretch rounded-[7px] px-2 text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] font-medium active:bg-interactive-hover disabled:opacity-50"
+        class="min-w-0 flex-1 flex-row items-center gap-2.5 self-stretch rounded-[7px] px-2 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium active:bg-interactive-hover disabled:opacity-50"
       >
         {props.icon ? <Icon name={props.icon} class={`size-4 ${iconTone()}`} /> : props.leading}
         {props.content ? <View class="min-w-0 flex-1 flex-row items-center">{props.content}</View> : <Text class="min-w-0 flex-1 truncate text-start" style={props.labelDirection ? { writingDirection: props.labelDirection } : undefined}>{props.label}</Text>}
@@ -98,8 +98,8 @@ export function MobileSheetSearch(props: MobileSheetSearchProps) {
           onChange={props.onChange}
           label={props.placeholder}
           placeholder={props.placeholder}
-          class="rounded-none ps-8 pe-0 pointer-coarse:min-h-9"
-          inputClass="text-[12.5px] pointer-coarse:text-[16px]"
+          class="rounded-none ps-8 pe-0 max-[1025px]:pointer-coarse:min-h-9"
+          inputClass="text-[12.5px] max-[1025px]:pointer-coarse:text-[16px]"
         />
       </View>
       {props.actions}

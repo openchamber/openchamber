@@ -64,16 +64,16 @@ export function WalkthroughBlocker(props: WalkthroughBlockerProps) {
   return (
     <View testID={props.testID} class="flex-1 items-center justify-center gap-3 p-8">
       <Icon name={informational() ? "information" : "error-warning"} class="size-6 text-muted-foreground" />
-      <Text testID={part("title")} role="header" class="text-center text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] font-semibold text-foreground">
+      <Text testID={part("title")} role="header" class="text-center text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-semibold text-foreground">
         {text().title}
       </Text>
-      <Text testID={part("description")} class="max-w-md text-center text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-muted-foreground">
+      <Text testID={part("description")} class="max-w-md text-center text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
         {text().description}
       </Text>
 
       {canChooseModel() ? (
         <View testID={part("choose")} class="items-center gap-2 pt-2">
-          <Text class="text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-muted-foreground">{t("walkthrough.blocked.chooseModel")}</Text>
+          <Text class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("walkthrough.blocked.chooseModel")}</Text>
           <ModelSelector
             providerId={props.model?.providerID ?? ""}
             modelId={props.model?.modelID ?? ""}

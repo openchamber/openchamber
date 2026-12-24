@@ -44,14 +44,14 @@ export function PanelViewHeader<Id extends string>(props: PanelViewHeaderProps<I
               accessibilityLabel={translate(entry.labelKey)}
               accessibilityState={{ selected: entry.id === props.selected }}
               class={cx(
-                "h-7 shrink-0 flex-row items-center gap-1.5 rounded-md px-2 transition-colors focus-visible:bg-interactive-hover pointer-coarse:h-9",
+                "h-7 shrink-0 flex-row items-center gap-1.5 rounded-md px-2 transition-colors focus-visible:bg-interactive-hover max-[1025px]:pointer-coarse:h-9",
                 entry.id === props.selected ? "bg-interactive-selection text-interactive-selection-foreground" : "text-muted-foreground hover:text-foreground",
               )}
               onPress={() => props.onSelect(entry.id)}
             >
               <Icon name={entry.icon} class="size-3.5 shrink-0" />
               <If when={width() >= LABELS_WIDTH}>
-                <Text class="whitespace-nowrap text-[12.5px] leading-[18px] pointer-coarse:text-[14px] pointer-coarse:leading-[20px]">{translate(entry.labelKey)}</Text>
+                <Text class="whitespace-nowrap text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[14px] max-[1025px]:pointer-coarse:leading-[20px]">{translate(entry.labelKey)}</Text>
               </If>
             </View>
           </Tooltip>

@@ -171,7 +171,7 @@ export function ReceivedPagePanel(props: ReceivedPagePanelProps) {
           </View>
           {() => (props.canAddToChat !== false ? (
             width() >= WIDE_PX ? (
-              <Button testID={id("add")} size="xs" variant="ghost" class="shrink-0 text-muted-foreground" accessibilityLabel={t("chat.sharedPage.panel.addToChat")} onPress={addToChat}>
+              <Button testID={id("add")} size="xs" variant="ghost" class="shrink-0 pointer-coarse:h-9 text-muted-foreground" accessibilityLabel={t("chat.sharedPage.panel.addToChat")} onPress={addToChat}>
                 <Icon name="attachment-2" class="size-3.5" />
                 <Text>{t("chat.sharedPage.panel.addToChat")}</Text>
               </Button>
@@ -179,7 +179,7 @@ export function ReceivedPagePanel(props: ReceivedPagePanelProps) {
               <DropdownMenu
                 align="end"
                 trigger={(
-                  <Button testID={id("more")} size="xs" variant="ghost" class="shrink-0 text-muted-foreground" accessibilityLabel={t("chat.sharedPage.panel.moreActions")}>
+                  <Button testID={id("more")} size="xs" variant="ghost" class="shrink-0 pointer-coarse:size-9 text-muted-foreground" accessibilityLabel={t("chat.sharedPage.panel.moreActions")}>
                     <Icon name="more" class="size-3.5" />
                   </Button>
                 )}

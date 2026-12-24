@@ -49,8 +49,8 @@ function Intro(props: { testID?: string; title: string; body: string }) {
   return (
     <View class="flex-col items-center gap-2 text-center">
       <Icon name="flow-chart" class="size-7 text-muted-foreground" />
-      <Text testID={props.testID && `${props.testID}-title`} role="header" accessibilityLevel={2} class="text-[13.5px] leading-[20px] font-medium text-foreground pointer-coarse:text-[16px] pointer-coarse:leading-[23px]">{props.title}</Text>
-      <Text testID={props.testID && `${props.testID}-body`} class="max-w-sm text-[12.5px] leading-[18px] text-muted-foreground pointer-coarse:text-[16px] pointer-coarse:leading-[23px]">{props.body}</Text>
+      <Text testID={props.testID && `${props.testID}-title`} role="header" accessibilityLevel={2} class="text-[13.5px] leading-[20px] font-medium text-foreground max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">{props.title}</Text>
+      <Text testID={props.testID && `${props.testID}-body`} class="max-w-sm text-[12.5px] leading-[18px] text-muted-foreground max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">{props.body}</Text>
     </View>
   );
 }

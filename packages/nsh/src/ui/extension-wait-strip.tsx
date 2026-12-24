@@ -24,7 +24,7 @@ export type ExtensionWaitStripProps = {
 const NO_WAITS: readonly ExtensionWait[] = [];
 const MINUTE_MS = 60_000;
 const touch = platform.idiom === "phone" || platform.idiom === "pad";
-const ROW = cx("min-w-0 flex-row items-center gap-2 ps-3 pe-1.5", touch ? "h-10" : "h-8");
+const ROW = cx("min-w-0 flex-row items-center gap-2 ps-3 pe-1.5", "h-8 max-[1025px]:pointer-coarse:h-10");
 
 type WaitRow = { id: string; wait: ExtensionWait | null };
 
@@ -107,7 +107,7 @@ export function ExtensionWaitStrip(props: ExtensionWaitStripProps) {
       variant="ghost"
       size="sm"
       onPress={button.onPress}
-      class={cx("shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground focus-visible:bg-interactive-hover", touch && "min-h-9")}
+      class={cx("shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground focus-visible:bg-interactive-hover", "max-[1025px]:pointer-coarse:min-h-9")}
       label={button.label()}
     />
   );

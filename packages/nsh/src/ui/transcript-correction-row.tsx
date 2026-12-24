@@ -34,7 +34,7 @@ export function TranscriptCorrectionRow(props: TranscriptCorrectionRowProps = {}
       onChange={(checked: boolean) => useConfigStore.getState().setSttCorrectTranscript(checked)}
       class="min-h-7 py-0"
       label={
-        <Text testID={props.testID && `${props.testID}-label`} class="me-0.5 shrink text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] font-normal text-foreground">
+        <Text testID={props.testID && `${props.testID}-label`} class="me-0.5 shrink text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-normal text-foreground">
           {t("settings.voice.page.field.correctTranscript")}
         </Text>
       }

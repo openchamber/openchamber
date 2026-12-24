@@ -56,7 +56,7 @@ const OWN_ROWS: MobileSidebarRows = {
 
 const ROW_FOCUS = "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
-const SECTION_HEADER_CLASS = `min-h-10 pointer-coarse:min-h-9 min-w-0 flex-1 flex-row items-center gap-1.5 ps-2 pe-3 py-1.5 transition-colors ${ROW_FOCUS}`;
+const SECTION_HEADER_CLASS = `min-h-10 max-[1025px]:pointer-coarse:min-h-9 min-w-0 flex-1 flex-row items-center gap-1.5 ps-2 pe-3 py-1.5 transition-colors ${ROW_FOCUS}`;
 
 const LABEL = "text-[16px] leading-[23px]";
 
@@ -256,7 +256,7 @@ function TreeToggleRow(props: {
       accessibilityLabel={props.accessibilityLabel}
       accessibilityState={props.empty ? undefined : { expanded: props.expanded }}
       onPress={props.onPress}
-      class={`min-h-10 pointer-coarse:min-h-9 w-full flex-row items-center gap-0.5 py-1 pe-3 ${ROW_FOCUS}`}
+      class={`min-h-10 max-[1025px]:pointer-coarse:min-h-9 w-full flex-row items-center gap-0.5 py-1 pe-3 ${ROW_FOCUS}`}
       style={{ paddingStart: props.geometry.slotLeft(props.depth) }}
     >
       {props.empty ? <View class="size-3.5 shrink-0" /> : <FileTreeChevron expanded={props.expanded} />}

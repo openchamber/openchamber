@@ -1,4 +1,4 @@
-import { platform, signal, Text, View } from "nsh";
+import { platform, signal, Text, View, windowSize } from "nsh";
 import type { ViewRef } from "nsh";
 
 import { t } from "../lib/i18n";
@@ -26,8 +26,8 @@ export type RevertedMessagesStripProps = {
 
 const EMPTY: readonly RevertedMessage[] = [];
 const touch = platform.idiom === "phone" || platform.idiom === "pad";
-const rowHeight = touch ? 40 : 32;
-const ROW = `flex-row min-w-0 items-center gap-2 ps-3 pe-1.5 ${touch ? "h-10" : "h-8"}`;
+const rowHeight = () => (touch && windowSize().width <= 1024 ? 40 : 32);
+const ROW = `flex-row min-w-0 items-center gap-2 ps-3 pe-1.5 h-8 max-[1025px]:pointer-coarse:h-10`;
 const PREVIEW = "min-w-0 flex-1 truncate text-sm text-muted-foreground";
 
 export function RevertedMessagesStrip(props: RevertedMessagesStripProps) {
@@ -113,7 +113,7 @@ export function RevertedMessagesStrip(props: RevertedMessagesStripProps) {
                     <Text>{t(expanded() ? "contextTooltips.chat.revertedHide" : "contextTooltips.chat.revertedShow")}</Text>
                   </TooltipContent>
                 }
-                class={`flex-row min-w-0 flex-1 shrink items-center justify-start gap-2 rounded-[7px] text-sm font-normal text-muted-foreground hover:text-foreground ${touch ? "h-9" : "h-7"}`}
+                class={`flex-row min-w-0 flex-1 shrink items-center justify-start gap-2 rounded-[7px] text-sm font-normal text-muted-foreground hover:text-foreground h-7 max-[1025px]:pointer-coarse:h-9`}
               >
                 <Icon name={"arrow-go-back"} class="size-3.5 shrink-0" />
                 <Text class="min-w-0 shrink truncate text-start">{disclosureLabel()}</Text>
@@ -144,7 +144,7 @@ export function RevertedMessagesStrip(props: RevertedMessagesStripProps) {
                 disabled={restoring()}
                 accessibilityLabel={restoreLabel()}
                 onPress={() => void restore()}
-                class={`text-primary/80 hover:bg-transparent hover:text-primary ${restoring() ? "px-2" : ""} ${touch ? "h-9" : ""}`}
+                class={`text-primary/80 hover:bg-transparent hover:text-primary ${restoring() ? "px-2" : ""} max-[1025px]:pointer-coarse:h-9`}
               >
                 <If when={restoring()}>
                   <Icon name={"loader-4"} class="size-3 shrink-0 animate-spin" />
@@ -158,7 +158,7 @@ export function RevertedMessagesStrip(props: RevertedMessagesStripProps) {
           <ScrollableOverlay
             testID={id("list")}
             ref={(ref) => list.set(ref)}
-            outerClass={`h-[${Math.min(160, rowHeight * items().length)}px]`}
+            outerClass={`h-[${Math.min(160, rowHeight() * items().length)}px]`}
             disableHorizontal
           >
             <Each of={items()} key={(item) => item.id}>

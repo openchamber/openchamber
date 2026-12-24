@@ -17,7 +17,7 @@ export type PasskeySettingsProps = {
   testID?: string;
 };
 
-const META = "text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const MUTED_META = `${META} text-muted-foreground`;
 const GHOST = "font-normal text-muted-foreground hover:text-foreground focus-visible:bg-btn-ghost-bg-hover";
 
@@ -119,8 +119,8 @@ export function PasskeySettings(props: PasskeySettingsProps) {
               onPress={() => void model.register()}
               disabled={model.loading() || model.resetting()}
               class={model.registering()
-                ? "font-normal focus-visible:bg-btn-secondary-bg-hover pointer-coarse:gap-1.5 pointer-coarse:px-2.5 pointer-coarse:rounded-[7px]"
-                : "font-normal focus-visible:bg-btn-outline-bg-hover pointer-coarse:gap-1.5 pointer-coarse:px-2.5 pointer-coarse:rounded-[7px]"}
+                ? "font-normal focus-visible:bg-btn-secondary-bg-hover max-[1025px]:pointer-coarse:gap-1.5 max-[1025px]:pointer-coarse:px-2.5 max-[1025px]:pointer-coarse:rounded-[7px]"
+                : "font-normal focus-visible:bg-btn-outline-bg-hover max-[1025px]:pointer-coarse:gap-1.5 max-[1025px]:pointer-coarse:px-2.5 max-[1025px]:pointer-coarse:rounded-[7px]"}
               label={model.registering()
                 ? t("settings.openchamber.passkeys.actions.cancelSetup")
                 : t("settings.openchamber.passkeys.actions.add")}
@@ -131,7 +131,7 @@ export function PasskeySettings(props: PasskeySettingsProps) {
               size="xs"
               onPress={() => void model.reset()}
               disabled={model.loading() || model.registering() || model.resetting()}
-              class={`${GHOST} pointer-coarse:gap-1.5 pointer-coarse:px-2.5 pointer-coarse:rounded-[7px]`}
+              class={`${GHOST} max-[1025px]:pointer-coarse:gap-1.5 max-[1025px]:pointer-coarse:px-2.5 max-[1025px]:pointer-coarse:rounded-[7px]`}
               label={model.resetting()
                 ? t("settings.openchamber.passkeys.actions.signingOut")
                 : t("settings.openchamber.passkeys.actions.signOutEverywhere")}

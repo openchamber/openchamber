@@ -78,8 +78,8 @@ export type SessionGroupSectionProps = ReactGroupProps & {
   testID?: string;
 };
 
-const MICRO = "text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
-const LABEL = "text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
+const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const LABEL = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const EMPTY_FOLDERS: readonly FolderProjection[] = [];
 
 export function SessionGroupSection(props: SessionGroupSectionProps) {

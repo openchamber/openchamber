@@ -1,4 +1,4 @@
-import { Image, platform, signal, Text, View } from "nsh";
+import { Image, signal, Text, View } from "nsh";
 import type { ViewRef } from "nsh";
 
 import { changeRequestCopy } from "@/lib/source-control/changeRequestCopy";
@@ -32,10 +32,9 @@ const STATUS_LABEL = {
 } as const satisfies Record<PrWatch["status"], string | null>;
 
 const NO_WATCHES: readonly PrWatch[] = [];
-const touch = platform.idiom === "phone" || platform.idiom === "pad";
-const ROW = `flex-row min-w-0 items-center gap-2 ps-3 pe-1.5 ${touch ? "h-10" : "h-8"}`;
+const ROW = `flex-row min-w-0 items-center gap-2 ps-3 pe-1.5 h-8 max-[1025px]:pointer-coarse:h-10`;
 const BUTTON_COLOR = `text-muted-foreground hover:bg-transparent hover:text-foreground ${FOCUS_FILL}`;
-const STOP_BUTTON = `${BUTTON_COLOR} ${touch ? "min-h-9 text-[14px]" : ""}`;
+const STOP_BUTTON = `${BUTTON_COLOR} max-[1025px]:pointer-coarse:min-h-9`;
 
 function StopButton(props: { all?: boolean; testID?: string; disabled: boolean; onPress: () => void }) {
   return (
@@ -127,7 +126,7 @@ export function PullRequestWatchStrip(props: PullRequestWatchStripProps) {
                 accessibilityState={{ expanded: expanded() }}
                 accessibilityControls={expanded() ? list() : null}
                 onPress={() => expanded.update((value) => !value)}
-                class={`w-full min-w-0 flex-row items-center gap-2 rounded-[7px] text-sm font-normal ${BUTTON_COLOR} ${touch ? "h-9" : "h-7"}`}
+                class={`w-full min-w-0 flex-row items-center gap-2 rounded-[7px] text-sm font-normal ${BUTTON_COLOR} h-7 max-[1025px]:pointer-coarse:h-9`}
               >
                 <Image src={icons["git-pull-request"]} accessibilityElementsHidden class="size-3.5 shrink-0 tint-current" />
                 <Text class="min-w-0 flex-1 truncate text-start">{countLabel()}</Text>

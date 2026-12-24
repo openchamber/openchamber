@@ -33,7 +33,7 @@ declare module "nsh/types" {
   }
 }
 
-const LABEL = "text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
+const LABEL = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 const LIST_FADE = 12;
 

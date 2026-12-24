@@ -116,7 +116,7 @@ export function SessionFolderItem<TSessionNode>(props: SessionFolderItemProps<TS
         accessibilityLabel={t("sessions.sidebar.folderItem.namePlaceholder")}
         onChange={({ value }) => changeDraft(value)}
         onSubmit={saveRename}
-        class="min-w-0 flex-1 bg-transparent text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-foreground placeholder:text-muted-foreground"
+        class="min-w-0 flex-1 bg-transparent text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground placeholder:text-muted-foreground"
       />
       <View testID={partID("rename-save")} role="button" onPress={saveRename} class="shrink-0 text-muted-foreground hover:text-foreground">
         <Icon name="check" class="size-4" />
@@ -130,12 +130,12 @@ export function SessionFolderItem<TSessionNode>(props: SessionFolderItemProps<TS
   const label = () => (
     <View class="min-w-0 flex-1 flex-row items-center gap-1.5">
       <Tooltip testID={partID("name-tooltip")} content={name()} side="top" triggerClass="min-w-0 shrink">
-        <Text testID={partID("name")} class={`min-w-0 shrink truncate text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] font-medium ${dropTarget() ? "text-primary" : "text-oc-group-label"}`}>
+        <Text testID={partID("name")} class={`min-w-0 shrink truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium ${dropTarget() ? "text-primary" : "text-oc-group-label"}`}>
           {name()}
         </Text>
       </Tooltip>
-      <Text testID={partID("count")} class="shrink-0 text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-muted-foreground">{`• ${count()}`}</Text>
-      {props.projectLabel ? <Text class="min-w-0 shrink truncate text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-muted-foreground">{props.projectLabel}</Text> : null}
+      <Text testID={partID("count")} class="shrink-0 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{`• ${count()}`}</Text>
+      {props.projectLabel ? <Text class="min-w-0 shrink truncate text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{props.projectLabel}</Text> : null}
       {props.collapsedActivityState ? <CollapsedActivityIndicator state={props.collapsedActivityState} /> : null}
     </View>
   );
@@ -231,7 +231,7 @@ export function SessionFolderItem<TSessionNode>(props: SessionFolderItemProps<TS
             {props.sessions.length > 0 ? (
               props.children
             ) : props.subFolderItems ? null : (
-              <Text testID={partID("empty")} class="py-1 ps-1.5 text-start text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-muted-foreground">
+              <Text testID={partID("empty")} class="py-1 ps-1.5 text-start text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
                 {t("sessions.sidebar.folderItem.emptyFolder")}
               </Text>
             )}

@@ -6,9 +6,9 @@ import { NumberFormat } from "../lib/i18n/intl";
 import { cx } from "./class-names";
 import { Icon } from "./icon";
 
-export const LEAD_META = "text-[12.5px] leading-[18px] pointer-coarse:text-[14px] pointer-coarse:leading-[20px]";
-export const LEAD_MICRO = "text-[12px] leading-[17px] pointer-coarse:text-[13px] pointer-coarse:leading-[18px]";
-export const LEAD_LABEL = "text-[13.5px] leading-[20px] pointer-coarse:text-[14px]";
+export const LEAD_META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[14px] max-[1025px]:pointer-coarse:leading-[20px]";
+export const LEAD_MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[13px] max-[1025px]:pointer-coarse:leading-[18px]";
+export const LEAD_LABEL = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[14px]";
 export const AUTO = { writingDirection: "auto" } as const;
 
 const SECTIONS = {

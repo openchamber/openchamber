@@ -198,7 +198,7 @@ export function RecipientRow(props: RecipientRowProps) {
                   testID={id("actions")}
                   size="xs"
                   variant="ghost"
-                  class="shrink-0"
+                  class="shrink-0 pointer-coarse:size-9"
                   disabled={busy()}
                   accessibilityLabel={t("chat.sharePage.recipientActions", { label: recipient.label })}
                 >
@@ -264,7 +264,7 @@ function CopyButton(props: { icon: IconName; label: string; value: string; testI
     else copied.set(true);
   };
   return (
-    <Button testID={props.testID} size="sm" variant="outline" accessibilityLabel={props.label} onPress={() => { void copy(); }}>
+    <Button testID={props.testID} size="sm" variant="outline" class="pointer-coarse:h-9" accessibilityLabel={props.label} onPress={() => { void copy(); }}>
       <Icon name={copied() ? "check" : props.icon} class="size-3.5" />
       <Text>{props.label}</Text>
     </Button>

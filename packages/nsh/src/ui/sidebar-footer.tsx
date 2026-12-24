@@ -19,7 +19,7 @@ export type SidebarFooterProps = {
 };
 
 const DEFAULT_SETTINGS_SHORTCUT = platform.os === "macos" ? "⌘ + ," : "Ctrl + ,";
-const BUTTON_CLASS = "h-6 w-6 min-w-0 flex-row items-center justify-center rounded-[7px] pointer-coarse:min-h-9 pointer-coarse:min-w-9 focus-visible:ring-2 focus-visible:ring-ring";
+const BUTTON_CLASS = "h-6 w-6 min-w-0 flex-row items-center justify-center rounded-[7px] max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9 focus-visible:ring-2 focus-visible:ring-ring";
 const SETTINGS_CLASS = "text-muted-foreground hover:bg-interactive-hover/50 hover:text-foreground";
 const UPDATE_CLASS = "text-status-info hover:bg-status-info-background hover:text-status-info";
 const INSTANCE_CLASS = "ms-auto inline-flex h-6 min-w-0 max-w-[12rem] flex-row items-center gap-1.5 rounded-[7px] px-2 text-muted-foreground hover:bg-interactive-hover/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring";

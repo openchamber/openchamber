@@ -252,8 +252,8 @@ export function UpdateDialog(props: UpdateDialogProps) {
   );
 }
 
-const META = "text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
-const LABEL = "text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const LABEL = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 const ACTION = {
   primary: "bg-primary-base text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50",

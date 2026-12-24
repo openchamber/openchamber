@@ -306,13 +306,13 @@ export function ChangesPanel(props: ChangesPanelProps) {
             <Icon name="arrow-right-s" class={cx("size-3.5 transition-transform", isExpanded && "rotate-90 rtl:-rotate-90")} />
           </View>
           <Text
-            class="min-w-0 shrink truncate text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]"
+            class="min-w-0 shrink truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]"
             tooltip={<TooltipContent><Text>{directory.path}</Text></TooltipContent>}
           >
             {label}
           </Text>
           {isExpanded ? null : (
-            <Text class="shrink-0 text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] tabular-nums text-muted-foreground">{String(directory.files.length)}</Text>
+            <Text class="shrink-0 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] tabular-nums text-muted-foreground">{String(directory.files.length)}</Text>
           )}
         </View>
         <View class={cx("shrink-0 flex-row items-center gap-2 transition-opacity", !isDirectoryReverting && !props.isMobile && "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100")}>

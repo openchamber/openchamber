@@ -18,7 +18,7 @@ const defaultShortcut = platform.os === "macos" ? "⌘ + ⇧ + ⌥ + L" : "Ctrl 
 const touch = platform.idiom === "phone" || platform.idiom === "pad";
 const needsKeyboardHint = platform.os === "macos" || platform.os === "ios";
 const optionClass = (active: boolean) =>
-  `h-7 pointer-coarse:min-h-9 pointer-coarse:min-w-9 shrink-0 items-center justify-center whitespace-nowrap cursor-pointer rounded-sm px-0.5 transition-colors focus-visible:bg-interactive-hover ${active ? "text-foreground" : "text-muted-foreground hover:text-foreground"}`;
+  `h-7 max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9 shrink-0 items-center justify-center whitespace-nowrap cursor-pointer rounded-sm px-0.5 transition-colors focus-visible:bg-interactive-hover ${active ? "text-foreground" : "text-muted-foreground hover:text-foreground"}`;
 
 function DraftKindOptions(props: DraftKindToggleProps) {
   const lead = select(useSessionUIStore, (state) => state.newSessionDraft.lead === true);
@@ -42,7 +42,7 @@ function DraftKindOptions(props: DraftKindToggleProps) {
       testID={props.testID}
       role="group"
       accessibilityLabel={t("chat.draftKind.label")}
-      class={`flex-row shrink-0 items-center gap-0.5 px-1 ${props.compact ? "text-[16px] leading-[23px] font-medium" : "text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]"}`}
+      class={`flex-row shrink-0 items-center gap-0.5 px-1 ${props.compact ? "text-[16px] leading-[23px] font-medium" : "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]"}`}
     >
       <View
         testID={part("session")}

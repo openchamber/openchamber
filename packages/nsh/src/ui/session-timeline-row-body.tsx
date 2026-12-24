@@ -194,7 +194,7 @@ export function TimelineProjectName(props: TimelineProjectNameProps) {
         <Text
           testID={props.testID}
           class={cx(
-            "truncate text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-muted-foreground",
+            "truncate text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground",
             name.length > WHOLE_PROJECT_NAME_LENGTH ? "min-w-16 shrink-[999]" : "shrink-0",
           )}
           style={{ writingDirection: "auto" }}
@@ -202,7 +202,7 @@ export function TimelineProjectName(props: TimelineProjectNameProps) {
           {name}
         </Text>
         {props.separated ? (
-          <Text accessibilityElementsHidden class="shrink-0 text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-muted-foreground/50">
+          <Text accessibilityElementsHidden class="shrink-0 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground/50">
             {NAME_SEPARATOR}
           </Text>
         ) : null}
@@ -316,7 +316,7 @@ export function SessionTimelineRowBody(props: SessionTimelineRowBodyProps) {
     return { maskImage: `linear-gradient(${toInlineEnd}, #000 ${fadeStart}px, transparent ${fadeEnd}px)` };
   });
   const titleClass = () => cx(
-    "min-w-0 flex-1 truncate text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] font-normal",
+    "min-w-0 flex-1 truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-normal",
     props.titleClassName,
   );
   const titleDirection = (): "ltr" | "rtl" => {
@@ -359,7 +359,7 @@ export function SessionTimelineRowBody(props: SessionTimelineRowBodyProps) {
   );
 
   const branchText = () => (
-    <Text class="min-w-0 truncate text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-muted-foreground" style={{ writingDirection: "auto" }}>
+    <Text class="min-w-0 truncate text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground" style={{ writingDirection: "auto" }}>
       {props.branchLabel}
     </Text>
   );

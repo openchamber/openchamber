@@ -165,7 +165,7 @@ export function MobileShowControl(props: MobileShowControlProps) {
       class="min-h-9 flex-row items-center gap-2 py-1 pe-3 text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     >
       <Icon name={kind === "more" ? "arrow-down-s" : "arrow-up-s"} class="size-4" />
-      <Text class="text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]">{t(kind === "more" ? "sessions.sidebar.group.showMore" : "sessions.sidebar.group.showFewer")}</Text>
+      <Text class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">{t(kind === "more" ? "sessions.sidebar.group.showMore" : "sessions.sidebar.group.showFewer")}</Text>
       {kind === "more" ? <CollapsedSessionActivityIndicator nodes={props.hiddenNodes} /> : null}
     </View>
   );

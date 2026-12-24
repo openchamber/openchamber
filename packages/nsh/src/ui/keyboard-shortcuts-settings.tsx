@@ -17,7 +17,7 @@ import { Input } from "./input/input";
 import { SettingsChipGroup, SettingsFieldRow, SettingsSection } from "./settings-section";
 import { ShortcutRecordingDialog, updateShortcutRecordingState } from "./shortcut-recording-dialog";
 
-const ACTION_LABEL_CLASS = "min-w-0 truncate py-[3px] -my-[3px] text-[13.5px] leading-[16.1875px] pointer-coarse:text-[14px] pointer-coarse:leading-[16.796875px] font-normal text-foreground";
+const ACTION_LABEL_CLASS = "min-w-0 truncate py-[3px] -my-[3px] text-[13.5px] leading-[16.1875px] max-[1025px]:pointer-coarse:text-[14px] max-[1025px]:pointer-coarse:leading-[16.796875px] font-normal text-foreground";
 
 const CATEGORIES = ["session", "models", "panels", "navigation", "application"] as const;
 

@@ -40,8 +40,8 @@ export function PullRequestView(props: PullRequestViewProps) {
     return (
       <View testID={props.testID} class="h-full flex-col items-center justify-center gap-3 p-6">
         <Icon name="git-pull-request" class="size-12 text-muted-foreground/50" />
-        <Text testID={id("title")} class="text-center text-[14px] leading-[20px] text-foreground pointer-coarse:text-[16px] pointer-coarse:leading-[23px]">{t(changeRequestCopy("gitView.pullRequest.title", term), {})}</Text>
-        <Text testID={id("hint")} class="max-w-sm text-center text-[12px] leading-[17px] text-muted-foreground pointer-coarse:text-[16px] pointer-coarse:leading-[23px]">{t(changeRequestCopy("gitView.pullRequest.createHint", term), {})}</Text>
+        <Text testID={id("title")} class="text-center text-[14px] leading-[20px] text-foreground max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">{t(changeRequestCopy("gitView.pullRequest.title", term), {})}</Text>
+        <Text testID={id("hint")} class="max-w-sm text-center text-[12px] leading-[17px] text-muted-foreground max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">{t(changeRequestCopy("gitView.pullRequest.createHint", term), {})}</Text>
       </View>
     );
   };

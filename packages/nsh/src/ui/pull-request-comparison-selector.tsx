@@ -99,11 +99,11 @@ export function PullRequestComparisonSelector(props: PullRequestComparisonSelect
     return (
       <>
         {comparison.error ? (
-          <Text testID={partID("list-error")} class="px-3 py-2 text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-muted-foreground">{comparison.error}</Text>
+          <Text testID={partID("list-error")} class="px-3 py-2 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{comparison.error}</Text>
         ) : null}
         {!comparison.error && comparison.incompleteProjectIds.length > 0 ? (
           <View testID={partID("partial")} class="flex-row items-center justify-between gap-2 px-3 py-2">
-            <Text class="text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-muted-foreground">{copy("pullRequestComparison.partial")}</Text>
+            <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{copy("pullRequestComparison.partial")}</Text>
             {retryButton("partial-retry")}
           </View>
         ) : null}
@@ -156,8 +156,8 @@ export function PullRequestComparisonSelector(props: PullRequestComparisonSelect
             return (
               <View class={`flex-1 flex-row items-center gap-2 ${mobile() ? "min-h-11" : ""}`}>
                 <View class="min-w-0 flex-1">
-                  <Text class="truncate text-start text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]" tooltip={<Text>{pr.title}</Text>}>{item.label}</Text>
-                  <Text class="truncate text-start text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-muted-foreground" style={{ direction: "ltr" }}>
+                  <Text class="truncate text-start text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]" tooltip={<Text>{pr.title}</Text>}>{item.label}</Text>
+                  <Text class="truncate text-start text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground" style={{ direction: "ltr" }}>
                     {`${project} · ${pr.head} → ${pr.base}`}
                   </Text>
                 </View>
@@ -169,11 +169,11 @@ export function PullRequestComparisonSelector(props: PullRequestComparisonSelect
         {comparison.loading ? (
           <View testID={partID("loading")} class="flex-row items-center gap-2 p-4">
             <Spinner class="size-4 text-muted-foreground" />
-            <Text class="text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-muted-foreground">{copy("session.githubPrPicker.loading.pullRequests")}</Text>
+            <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{copy("session.githubPrPicker.loading.pullRequests")}</Text>
           </View>
         ) : blocked ? (
           <View testID={partID("error")} class="items-center gap-2 p-4">
-            <Text class="text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-muted-foreground">{comparison.error ?? ""}</Text>
+            <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{comparison.error ?? ""}</Text>
             {retryButton("retry")}
           </View>
         ) : (

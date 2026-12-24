@@ -111,7 +111,7 @@ export function MobileWalkthroughScreen(props: MobileWalkthroughScreenProps) {
         </View>
         <View class="min-w-0 flex-1 px-1">
           <Text role="header" accessibilityLevel={2} class={`truncate ${MOBILE_HEADER_TITLE_CLASS}`}>{t("contextPanel.mode.walkthrough")}</Text>
-          <Text testID={part("subtitle")} class="truncate text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-muted-foreground">{props.subtitle}</Text>
+          <Text testID={part("subtitle")} class="truncate text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{props.subtitle}</Text>
         </View>
         {view() ? <UnreviewedFilesToggle compact enabled={unreviewedOnly()} onChange={(enabled) => unreviewedOnly.set(enabled)} testID={part("filter")} /> : null}
         {() => {

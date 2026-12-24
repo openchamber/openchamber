@@ -1,4 +1,4 @@
-import { computed, platform, signal, Text, View } from "nsh";
+import { computed, signal, Text, View } from "nsh";
 
 import type { SessionStatus } from "@/lib/opencode/model";
 import { formatGoalTokens } from "@/lib/sessionGoalMetadata";
@@ -25,8 +25,7 @@ export type SessionGoalRowProps = {
   testID?: string;
 };
 
-const TOUCH = platform.idiom === "phone" || platform.idiom === "pad";
-const META = `${TOUCH ? "text-sm leading-5" : "text-[12.5px] leading-[18px]"} text-muted-foreground`;
+const META = `text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-sm max-[1025px]:pointer-coarse:leading-5 text-muted-foreground`;
 const statusClass = new Map([
   ["var(--status-info)", "text-status-info"],
   ["var(--surface-muted-foreground)", "text-muted-foreground"],
@@ -99,7 +98,7 @@ export function SessionGoalRow(props: SessionGoalRowProps) {
       testID={props.testID}
       role="group"
       accessibilityLabel={t("chat.goal.row.aria")}
-      class={`w-full flex-row min-w-0 items-center gap-2 border-b border-oc-edge ps-3 pe-1.5 ${TOUCH ? "h-10" : "h-8"}`}
+      class={`w-full flex-row min-w-0 items-center gap-2 border-b border-oc-edge ps-3 pe-1.5 h-8 max-[1025px]:pointer-coarse:h-10`}
       onLayout={({ bounds }) => wide.set(bounds.size.width >= 466)}
     >
       <View class="shrink-0" accessibilityElementsHidden>
@@ -150,7 +149,7 @@ export function SessionGoalRow(props: SessionGoalRowProps) {
             disabled={busy()}
             onPress={() => void toggle()}
             accessibilityLabel={t((action() ?? pause).label)}
-            class={`px-2 text-muted-foreground hover:bg-transparent hover:text-foreground focus-visible:bg-interactive-hover disabled:text-muted-foreground ${TOUCH ? "h-9 text-sm" : ""}`}
+            class={`px-2 text-muted-foreground hover:bg-transparent hover:text-foreground focus-visible:bg-interactive-hover disabled:text-muted-foreground max-[1025px]:pointer-coarse:h-9`}
           >
             <View class="shrink-0" accessibilityElementsHidden>
               <Icon name={(action() ?? pause).icon} class="size-3" />

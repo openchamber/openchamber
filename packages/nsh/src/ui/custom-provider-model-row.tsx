@@ -44,7 +44,7 @@ const PRICE_FIELDS = [
 
 const CAPABILITY_LISTS = ["inputCapabilities", "outputCapabilities"] as const;
 
-export const INLINE_FIELD_LABEL_CLASS = "-mb-px pt-px text-[13.5px] leading-[24px] pointer-coarse:text-[14px] font-normal text-foreground";
+export const INLINE_FIELD_LABEL_CLASS = "-mb-px pt-px text-[13.5px] leading-[24px] max-[1025px]:pointer-coarse:text-[14px] font-normal text-foreground";
 
 const META = "text-[12.5px] leading-[18px]";
 const FIELD_INPUT = "mt-1 h-8 rounded-md px-3";

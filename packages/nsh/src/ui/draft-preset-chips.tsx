@@ -24,7 +24,7 @@ export type DraftPresetChipsProps = {
 
 type Box = { x: number; y: number; width: number; height: number };
 
-const CHIP_CLASS = "group h-6 flex-row items-center gap-1.5 rounded-full px-2.5 text-[12.5px] leading-[18px] text-muted-foreground hover:bg-interactive-hover hover:text-foreground pointer-coarse:h-auto pointer-coarse:min-h-9 pointer-coarse:min-w-9 pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
+const CHIP_CLASS = "group h-6 flex-row items-center gap-1.5 rounded-full px-2.5 text-[12.5px] leading-[18px] text-muted-foreground hover:bg-interactive-hover hover:text-foreground max-[1025px]:pointer-coarse:h-auto max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9 max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const CORNER_CLASS = "absolute -top-1.5 hidden h-4 w-4 items-center justify-center rounded-full border border-interactive-border bg-surface-elevated text-muted-foreground shadow-sm hover:text-foreground group-hover:flex";
 const ROW_GAP = 6;
 const iconSources = new Map(Object.entries(icons));
@@ -154,7 +154,7 @@ function DraftPresetChipsContent(props: DraftPresetChipsProps) {
           testID={part(`chip-${index}`)}
           onLayout={({ bounds }) => setBox(item.id, { x: bounds.origin.x, y: bounds.origin.y, width: bounds.size.width, height: bounds.size.height })}
           accessibilityElementsHidden={hidden() ? true : undefined}
-          class={cx("group relative shrink-0 pb-0.5 pointer-coarse:pb-0", offset() && "z-10 opacity-60", hidden() && "absolute opacity-0")}
+          class={cx("group relative shrink-0 pb-0.5 max-[1025px]:pointer-coarse:pb-0", offset() && "z-10 opacity-60", hidden() && "absolute opacity-0")}
           style={offset() ? { transform: [{ translateX: offset()?.dx ?? 0 }, { translateY: offset()?.dy ?? 0 }] } : undefined}
         >
           <View

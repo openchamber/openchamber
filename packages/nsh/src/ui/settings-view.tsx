@@ -141,7 +141,7 @@ function SettingsPageNavItem(props: {
         {props.page.slug === "mcp" ? <McpIcon class="size-[18px] shrink-0 sm:size-4" />
           : props.page.icon ? <Image src={icons[props.page.icon]} class="size-[18px] shrink-0 tint-current sm:size-4" accessibilityElementsHidden /> : null}
         <View class="min-w-0 shrink flex-row items-center gap-1.5">
-          <Text class={`min-w-0 shrink truncate ${props.mobile ? "text-[16px] leading-[23px]" : "text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]"} font-normal ${props.selected ? "text-interactive-selection-foreground" : "text-foreground"}`}>{pageTitle(props.page.slug)}</Text>
+          <Text class={`min-w-0 shrink truncate ${props.mobile ? "text-[16px] leading-[23px]" : "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]"} font-normal ${props.selected ? "text-interactive-selection-foreground" : "text-foreground"}`}>{pageTitle(props.page.slug)}</Text>
           {props.page.slug === "tunnel" ? <SettingsBadge>{t("settings.view.badge.beta")}</SettingsBadge> : null}
           {props.isNew ? <SettingsBadge>{t("settings.view.badge.new")}</SettingsBadge> : null}
         </View>
@@ -380,9 +380,9 @@ export function SettingsView(props: SettingsViewProps) {
       onMouseMove={() => activeIndex.set(position(result()))}
       ref={(view) => { resultRefs.set(untracked(result).id, view); }}
       class={`w-full flex-col rounded-md px-2 text-start focus-visible:ring-2 focus-visible:ring-ring ${result().description ? "min-h-11 py-1.5" : "py-2"} ${position(result()) === activeIndex() ? "bg-interactive-selection" : "hover:bg-interactive-hover"}`}>
-      <Text class="truncate text-[13.5px] leading-[20px] text-foreground pointer-coarse:text-[16px] pointer-coarse:leading-[23px]">{result().title}</Text>
+      <Text class="truncate text-[13.5px] leading-[20px] text-foreground max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">{result().title}</Text>
       <If when={result().description}>
-        <Text class="line-clamp-2 text-[12px] leading-[17px] text-muted-foreground pointer-coarse:text-[16px] pointer-coarse:leading-[23px]">{result().description}</Text>
+        <Text class="line-clamp-2 text-[12px] leading-[17px] text-muted-foreground max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">{result().description}</Text>
       </If>
     </View>
   );
@@ -392,7 +392,7 @@ export function SettingsView(props: SettingsViewProps) {
       <Each of={grouped()} key={(group) => group[0].page}>
         {(group) => (
           <View class="gap-0.5">
-            <Text class="px-2 pb-0.5 pt-2 text-[12px] leading-[17px] font-medium text-muted-foreground pointer-coarse:text-[16px] pointer-coarse:leading-[23px]">{group()[0].pageTitle}</Text>
+            <Text class="px-2 pb-0.5 pt-2 text-[12px] leading-[17px] font-medium text-muted-foreground max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">{group()[0].pageTitle}</Text>
             {platform.os === "web"
               ? <Each of={group()} key={(result) => result.id}>{resultRow}</Each>
               : group().map((result) => resultRow(() => result))}
@@ -431,7 +431,7 @@ export function SettingsView(props: SettingsViewProps) {
             onFocus={() => focus.set(true)} onBlur={() => { focus.set(false); composing.set(false); }}
             onCompositionChange={({ composing: value }) => composing.set(value)}
             submitBehavior="submit" onSubmit={() => { const item = ordered()[activeIndex()]; if (item && !composing()) void selectResult(item); }}
-            class={`h-5 min-w-0 flex-1 bg-transparent text-foreground placeholder:text-muted-foreground ${mobile() ? "text-[12.5px]" : "text-[13.5px]"} pointer-coarse:text-[16px]`} />
+            class={`h-5 min-w-0 flex-1 bg-transparent text-foreground placeholder:text-muted-foreground ${mobile() ? "text-[12.5px]" : "text-[13.5px]"} max-[1025px]:pointer-coarse:text-[16px]`} />
           <If when={searching()}>
             <View testID={part(props.testID, "clear")} role="button" focusable onPress={() => changeQuery("")} accessibilityLabel={t("settings.view.search.clear")}
               class="size-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-interactive-hover hover:text-foreground sm:size-5">
@@ -504,7 +504,7 @@ export function SettingsView(props: SettingsViewProps) {
               </Button>
             ) : null}
             <View class="min-w-0 flex-1 flex-row items-center gap-2 px-1">
-              <Text class={`min-w-0 shrink truncate ${MOBILE_HEADER_TITLE_CLASS} pointer-coarse:text-[16px] pointer-coarse:leading-[23px]`}>{showing() === "nav" ? t("settings.view.home.title") : pageTitle(slug())}</Text>
+              <Text class={`min-w-0 shrink truncate ${MOBILE_HEADER_TITLE_CLASS} max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]`}>{showing() === "nav" ? t("settings.view.home.title") : pageTitle(slug())}</Text>
               {showing() !== "nav" && props.target?.machine && !props.isVSCode ? <SettingsMachineMark machine={props.target.machine} node={props.target.node} /> : null}
               {showing() === "nav" && hasNew() ? <SettingsBadge>{t("settings.view.badge.new")}</SettingsBadge> : null}
             </View>

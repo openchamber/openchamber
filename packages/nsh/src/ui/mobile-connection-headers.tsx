@@ -61,10 +61,10 @@ export function MobileConnectionHeaders(props: MobileConnectionHeadersProps) {
       accessibilityState={{ disabled: props.disabled === true }}
       class="min-w-0 gap-2"
     >
-      <Text testID={id("title")} class="px-1 text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-foreground">
+      <Text testID={id("title")} class="px-1 text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">
         {t("settings.remoteInstances.direct.headers.title")}
       </Text>
-      <Text testID={id("hint")} class="px-1 text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-muted-foreground">
+      <Text testID={id("hint")} class="px-1 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
         {t("mobile.connect.headers.hint")}
       </Text>
       <Each of={props.value} key={(header) => header.id}>

@@ -24,7 +24,7 @@ export function AppLinkSecuritySettings(props: AppLinkSecuritySettingsProps = {}
     >
       <View class="gap-1" testID={props.testID}>
         {trustedSchemes().length === 0 ? (
-          <Text testID={partID("empty")} class="text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-muted-foreground">
+          <Text testID={partID("empty")} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
             {t("settings.openchamber.appLinks.empty")}
           </Text>
         ) : trustedSchemes().map((scheme) => {
@@ -37,7 +37,7 @@ export function AppLinkSecuritySettings(props: AppLinkSecuritySettingsProps = {}
                 variant="ghost"
                 size="xs"
                 onPress={() => snapshot(useAppLinkTrustStore).removeTrustedScheme(scheme)}
-                class={`font-normal text-muted-foreground hover:text-foreground transition-colors duration-150 ease-out pointer-coarse:gap-1.5 pointer-coarse:px-2.5 pointer-coarse:rounded-[7px] ${FOCUS_FILL}`}
+                class={`font-normal text-muted-foreground hover:text-foreground transition-colors duration-150 ease-out max-[1025px]:pointer-coarse:gap-1.5 max-[1025px]:pointer-coarse:px-2.5 max-[1025px]:pointer-coarse:rounded-[7px] ${FOCUS_FILL}`}
                 accessibilityLabel={t("settings.openchamber.appLinks.removeAria", { scheme: label })}
                 label={t("settings.common.actions.delete")}
               />

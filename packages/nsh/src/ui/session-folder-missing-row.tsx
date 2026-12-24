@@ -1,4 +1,4 @@
-import { Image, platform, Text, View } from "nsh";
+import { Image, platform, Text, View, windowSize } from "nsh";
 
 import { t } from "../lib/i18n";
 import { Button } from "./button";
@@ -45,7 +45,7 @@ export function SessionFolderMissingRow(props: SessionFolderMissingRowProps) {
   const remote = () => props.moveHost?.nodeId === undefined ? props.directory.startsWith("/nodes/") : props.moveHost.nodeId !== null;
   const name = () => props.directoryName ?? (props.directory.split(/[\\/]/).filter(Boolean).at(-1) || "/");
   return (
-    <View testID={props.testID} role="group" class={`flex-row min-w-0 items-center gap-2 border-b border-edge ps-3 pe-1.5 ${touch() ? "h-10" : "h-8"}`}>
+    <View testID={props.testID} role="group" class={`flex-row min-w-0 items-center gap-2 border-b border-edge ps-3 pe-1.5 ${touch() && windowSize().width <= 1024 ? "h-10" : "h-8"}`}>
       <Image src={icons.alert} class="size-3.5 shrink-0 tint-current text-status-warning" accessibilityElementsHidden />
       <Text testID={props.testID ? `${props.testID}-text` : undefined}
         class="min-w-0 flex-1 truncate text-sm text-muted-foreground" tooltip={<TooltipContent><Text>{props.directory}</Text></TooltipContent>}>

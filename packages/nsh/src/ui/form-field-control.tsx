@@ -14,9 +14,9 @@ import { FormMarkdown } from "./form-markdown";
 import { Icon } from "./icon";
 import { Radio } from "./radio";
 
-const META = "text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
-const MICRO = "text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
-const FIELD = cx("w-full pointer-coarse:min-h-9 rounded border border-edge-muted bg-background/50 px-2 py-1 text-foreground focus:border-edge", META);
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const FIELD = cx("w-full max-[1025px]:pointer-coarse:min-h-9 rounded border border-edge-muted bg-background/50 px-2 py-1 text-foreground focus:border-edge", META);
 const TEXTAREA_PADDING = 10;
 const FOCUS = "focus-visible:ring-2 focus-visible:ring-interactive-focus-ring";
 
@@ -111,7 +111,7 @@ function OptionRow(props: {
       disabled={props.disabled}
       onPress={props.onToggle}
       class={cx(
-        "w-full rounded px-1.5 py-1 pointer-coarse:min-h-9 justify-center transition-colors hover:bg-interactive-hover/30",
+        "w-full rounded px-1.5 py-1 max-[1025px]:pointer-coarse:min-h-9 justify-center transition-colors hover:bg-interactive-hover/30",
         FOCUS,
         props.selected && "bg-interactive-selection/20",
         props.disabled && "opacity-60",
@@ -217,7 +217,7 @@ export function FormFieldControl(props: FormFieldControlProps) {
           accessibilityState={{ checked: value().boolean, disabled: props.isResponding }}
           disabled={props.isResponding}
           onPress={() => update({ boolean: !value().boolean })}
-          class={cx("w-fit self-start flex-row items-center gap-2 rounded px-1 py-1 pointer-coarse:min-h-9 transition-colors hover:bg-interactive-hover/30", FOCUS)}
+          class={cx("w-fit self-start flex-row items-center gap-2 rounded px-1 py-1 max-[1025px]:pointer-coarse:min-h-9 transition-colors hover:bg-interactive-hover/30", FOCUS)}
         >
           <Checkbox checked={value().boolean} onChange={() => update({ boolean: !value().boolean })} disabled={props.isResponding} />
           <Text class={cx("text-foreground/80", META)}>{t("chat.formCard.yes")}</Text>
@@ -276,7 +276,7 @@ export function FormFieldControl(props: FormFieldControlProps) {
               accessibilityState={{ checked: value().custom, disabled: props.isResponding }}
               disabled={props.isResponding}
               onPress={() => update({ custom: true, selected: multiple() ? value().selected : [] })}
-              class={cx("w-full rounded px-1.5 py-1 pointer-coarse:min-h-9 justify-center transition-colors hover:bg-interactive-hover/30", FOCUS, value().custom && "bg-interactive-selection/20")}
+              class={cx("w-full rounded px-1.5 py-1 max-[1025px]:pointer-coarse:min-h-9 justify-center transition-colors hover:bg-interactive-hover/30", FOCUS, value().custom && "bg-interactive-selection/20")}
             >
               <View class="flex-row items-center gap-2">
                 <Icon name="edit" class={cx("h-3.5 w-3.5", value().custom ? "text-primary" : "text-muted-foreground")} />

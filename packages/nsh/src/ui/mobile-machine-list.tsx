@@ -75,11 +75,11 @@ function MachineRow(props: {
   return (
     <View testID={props.testID} role="button" focusable accessibilityLabel={`${props.title} ${props.hint}`}
       disabled={props.disabled} onPress={props.onPress}
-      class="min-h-[31px] min-w-0 flex-row items-center gap-2.5 rounded-[7px] px-2 text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] font-medium pointer-coarse:min-h-11 active:bg-interactive-hover disabled:opacity-50">
+      class="min-h-[31px] min-w-0 flex-row items-center gap-2.5 rounded-[7px] px-2 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium pointer-coarse:min-h-11 active:bg-interactive-hover disabled:opacity-50">
       <Icon name={props.icon} class="size-4 text-muted-foreground" />
       <View class="min-w-0 flex-1 py-1.5">
         <Text class="min-w-0 truncate text-start" style={props.titleDirection ? { writingDirection: props.titleDirection, textAlign: getInlineStartSide(direction()) } : undefined}>{props.title}</Text>
-        <Text class={`text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] font-normal ${props.warning ? "text-status-warning" : "text-muted-foreground"} ${props.wrapHint ? "whitespace-normal" : "truncate"}`}>{props.hint}</Text>
+        <Text class={`text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-normal ${props.warning ? "text-status-warning" : "text-muted-foreground"} ${props.wrapHint ? "whitespace-normal" : "truncate"}`}>{props.hint}</Text>
       </View>
       {props.busy ? <Icon name="loader-4" class="size-4 animate-spin text-muted-foreground" /> : null}
     </View>

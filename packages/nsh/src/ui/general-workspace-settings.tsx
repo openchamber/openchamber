@@ -45,7 +45,7 @@ const MESSAGE_STREAM_TRANSPORT_OPTIONS: Array<{ id: "auto" | "ws" | "sse"; label
   { id: "sse", labelKey: "settings.openchamber.visual.option.messageTransport.sse.label", descriptionKey: "settings.openchamber.visual.option.messageTransport.sse.description" },
 ];
 
-const META = "text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 export type GeneralFilesAndTerminalSettingsProps = GeneralWorkspaceEnvironment & {
   directoryShowHidden?: boolean;

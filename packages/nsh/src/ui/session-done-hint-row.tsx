@@ -1,4 +1,4 @@
-import { cleanup, effect, keymap, platform, signal, Text, View } from "nsh";
+import { cleanup, effect, keymap, signal, Text, View } from "nsh";
 
 import type { Session, SessionStatus } from "@/lib/opencode/model";
 import { isDoneSuggested } from "@/lib/sessionWorkMetadata";
@@ -26,7 +26,6 @@ export type SessionDoneHintRowProps = {
   testID?: string;
 };
 
-const touch = platform.idiom === "phone" || platform.idiom === "pad";
 
 type DoneHintActionProps = {
   id?: string;
@@ -65,7 +64,7 @@ function DoneHintAction(props: DoneHintActionProps) {
         sideOffset={6}
         open={dismissed() ? false : focused() && !props.disabled ? true : undefined}
         onOpenChange={(open) => hovered.set(open)}
-        class={touch ? "text-[16px] leading-[23px]" : undefined}
+        class="max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]"
         content={<Text>{t("contextTooltips.chat.markDone")}</Text>}
       >
         <Button
@@ -77,7 +76,7 @@ function DoneHintAction(props: DoneHintActionProps) {
             if (focused() || hovered()) dismissed.set(true);
             props.onPress();
           }}
-          class={`shrink-0 text-status-success/80 hover:bg-transparent hover:text-status-success ${touch ? "min-h-9 min-w-9 text-[16px] leading-[23px]" : ""}`}
+          class={`shrink-0 text-status-success/80 hover:bg-transparent hover:text-status-success max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9 max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]`}
           label={t("chat.work.doneHint.action")}
         />
       </Tooltip>
@@ -119,7 +118,7 @@ export function SessionDoneHintRow(props: SessionDoneHintRowProps) {
   return () => visible() ? (
     <View
       testID={props.testID}
-      class={`w-full flex-row items-center gap-2 border-b border-oc-edge ps-3 pe-1.5 ${touch ? "h-10" : "h-8"}`}
+      class={`w-full flex-row items-center gap-2 border-b border-oc-edge ps-3 pe-1.5 h-8 max-[1025px]:pointer-coarse:h-10`}
     >
       <View class="shrink-0" accessibilityElementsHidden>
         <Icon name="check" testID={id("icon")} class="size-3.5 text-muted-foreground" />

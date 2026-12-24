@@ -28,7 +28,7 @@ export const SETTINGS_CONTROL_CLUSTER_CLASS = "w-full max-w-[24rem]";
 
 export const SETTINGS_NUMBER_STEPPER_ROW_CLASS = "flex flex-row w-full min-w-0 items-center gap-2";
 
-export const SETTINGS_NUMBER_UNIT_CLASS = "text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] shrink-0 text-muted-foreground tabular-nums";
+export const SETTINGS_NUMBER_UNIT_CLASS = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] shrink-0 text-muted-foreground tabular-nums";
 
 export const SETTINGS_FIELDS_STACK_CLASS = "flex flex-col gap-4";
 
@@ -36,21 +36,21 @@ export const SETTINGS_OPTION_STACK_CLASS = "flex flex-col gap-1.5";
 
 export const SETTINGS_PAGE_TITLE_CLASS = "text-[17px] leading-[1.25] font-semibold tracking-[-0.01em] text-muted-foreground";
 
-export const SETTINGS_SECTION_TITLE_CLASS = "text-[14px] leading-[1.2] font-semibold text-foreground";
+export const SETTINGS_SECTION_TITLE_CLASS = "text-[14px] leading-[1.2] max-[1025px]:pointer-coarse:text-[15px] font-semibold text-foreground";
 
-const SETTINGS_GROUP_TITLE_CLASS = "text-[13.5px] leading-[1.2] font-medium text-foreground";
+const SETTINGS_GROUP_TITLE_CLASS = "text-[13.5px] leading-[1.2] max-[1025px]:pointer-coarse:text-[14px] font-medium text-foreground";
 
-export const SETTINGS_FIELD_LABEL_CLASS = "text-[13.5px] leading-[1.2] pointer-coarse:text-[14px] font-normal text-foreground";
+export const SETTINGS_FIELD_LABEL_CLASS = "text-[13.5px] leading-[1.2] max-[1025px]:pointer-coarse:text-[14px] font-normal text-foreground";
 
-export const SETTINGS_DESCRIPTION_CLASS = "text-[12.5px] leading-[1.5] pointer-coarse:text-[14px] font-normal text-muted-foreground";
+export const SETTINGS_DESCRIPTION_CLASS = "text-[12.5px] leading-[1.5] max-[1025px]:pointer-coarse:text-[14px] font-normal text-muted-foreground";
 
-export const SETTINGS_HELPER_CLASS = "text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-muted-foreground";
+export const SETTINGS_HELPER_CLASS = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground";
 
-export const SETTINGS_CALLOUT_TITLE_CLASS = "text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] font-medium text-foreground";
+export const SETTINGS_CALLOUT_TITLE_CLASS = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium text-foreground";
 
-export const SETTINGS_BRAND_TITLE_CLASS = "text-[14px] leading-[1.2] pointer-coarse:text-[15px] font-semibold text-foreground";
+export const SETTINGS_BRAND_TITLE_CLASS = "text-[14px] leading-[1.2] max-[1025px]:pointer-coarse:text-[15px] font-semibold text-foreground";
 
-const RADIO_LABEL_CLASS = "text-[13.5px] leading-[1.2] pointer-coarse:text-[14px] font-normal text-foreground";
+const RADIO_LABEL_CLASS = "text-[13.5px] leading-[1.2] max-[1025px]:pointer-coarse:text-[14px] font-normal text-foreground";
 
 const isText = (node: JSX.Element): node is JSX.Element & (string | number) => Object(node) instanceof String || Object(node) instanceof Number;
 
@@ -457,7 +457,7 @@ export function SettingsCheckboxRow(props: SettingsCheckboxRowProps) {
         accessibilityState={{ pressed: props.checked, disabled }}
         disabled={disabled}
         onPress={toggle}
-        class={cx("group flex flex-row gap-2 py-0.5 focus-visible:bg-interactive-hover pointer-coarse:min-h-9", hasDescription ? "items-start" : "items-center", props.class, footer == null && anchor.highlightClass())}
+        class={cx("group flex flex-row gap-2 py-0.5 focus-visible:bg-interactive-hover max-[1025px]:pointer-coarse:min-h-9", hasDescription ? "items-start" : "items-center", props.class, footer == null && anchor.highlightClass())}
       >
         <View class={hasDescription ? "mt-0.5 self-start" : "self-center"}>
           <Checkbox testID={props.controlTestID ?? part(testID, "checkbox")} checked={props.checked} onChange={onChange} disabled={disabled} ariaLabel={ariaLabel} />
@@ -513,7 +513,7 @@ export function SettingsRadioOption(props: SettingsRadioOptionProps) {
         onPress={() => {
           if (!disabled) onSelect();
         }}
-        class={cx("flex flex-row gap-2 py-0.5 pointer-coarse:min-h-9", description != null ? "items-start" : "items-center", disabled && "opacity-60", props.class)}
+        class={cx("flex flex-row gap-2 py-0.5 max-[1025px]:pointer-coarse:min-h-9", description != null ? "items-start" : "items-center", disabled && "opacity-60", props.class)}
       >
         <View class={description != null ? "mt-0.5 self-start" : "self-center"}>
           <Radio testID={props.controlTestID ?? part(testID, "radio")} checked={selected} onChange={onSelect} disabled={disabled} accessibilityLabel={ariaLabel} />

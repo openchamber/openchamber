@@ -49,9 +49,9 @@ export interface BranchSelectorProps {
 type BranchEntry = CommandListItem & { section?: "recent" | "local" | "remote" };
 type CreateControl = "name" | "confirm" | "cancel";
 
-const CAPTION = "text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
-const LABEL = "text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
-const META = "text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
+const CAPTION = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const LABEL = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const COUNT = new NumberFormat("en", { useGrouping: false });
 
 function BlockedNotice(props: { notice: string; mobile?: boolean; testID?: string }) {

@@ -130,7 +130,7 @@ export function SyncActions(props: SyncActionsProps) {
           disabled={primaryDisabled()}
           onPress={activatePrimary}
           accessibilityLabel={primaryLabel()}
-          class={`h-7 flex-row items-center gap-1.5 px-2 text-[13.5px] leading-[20px] font-medium text-foreground pointer-coarse:h-9 pointer-coarse:min-w-9 pointer-coarse:text-[16px] pointer-coarse:leading-[23px] ${CONTROL_STATE}`}
+          class={`h-7 flex-row items-center gap-1.5 px-2 text-[13.5px] leading-[20px] font-medium text-foreground max-[1025px]:pointer-coarse:h-9 max-[1025px]:pointer-coarse:min-w-9 max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] ${CONTROL_STATE}`}
         >
           {spinning() ? <Spinner testID={id("spinner")} /> : <Icon name="refresh" />}
           {primaryText() ? (
@@ -158,7 +158,7 @@ export function SyncActions(props: SyncActionsProps) {
                 <Text>{moreLabel()}</Text>
               </TooltipContent>
             }
-            class={`h-7 w-6 items-center justify-center border-s border-interactive-border text-muted-foreground hover:text-foreground disabled:hover:text-muted-foreground pointer-coarse:h-9 pointer-coarse:w-9 pointer-coarse:min-w-9 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${CONTROL_STATE}`}
+            class={`h-7 w-6 items-center justify-center border-s border-interactive-border text-muted-foreground hover:text-foreground disabled:hover:text-muted-foreground max-[1025px]:pointer-coarse:h-9 max-[1025px]:pointer-coarse:w-9 max-[1025px]:pointer-coarse:min-w-9 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${CONTROL_STATE}`}
           >
             <Icon name="arrow-down-s" />
           </View>

@@ -62,7 +62,7 @@ type ExportableReview = Pick<WalkthroughControlsReview, "view" | "blocked" | "sh
 
 export type WalkthroughBlockedText = { title: string; description: string };
 
-const META = "text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const MENU_GROUP_LABEL_CLASS = `${META} font-normal text-muted-foreground`;
 
 const EXPORT_CHOICES = [
@@ -374,7 +374,7 @@ export function WalkthroughEmptyState(props: {
     return (
       <View testID={props.testID} class="flex-1 items-center justify-center gap-3 p-8">
         <Icon name="route" class="size-6 text-muted-foreground" />
-        <Text role="header" class="text-center text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] font-semibold text-foreground">{t("walkthrough.empty.title")}</Text>
+        <Text role="header" class="text-center text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-semibold text-foreground">{t("walkthrough.empty.title")}</Text>
         <Text class={cx(META, "max-w-md text-center text-muted-foreground")}>{t("walkthrough.empty.description")}</Text>
         <View class={cx("max-w-full flex-row items-center gap-2 pt-1", mobile ? "w-full max-w-xs" : "flex-wrap justify-center")}>
           <WalkthroughModelPicker testID={part("model")} review={props.review} class={mobile ? "min-w-0 flex-1" : "max-w-48"} />
@@ -419,7 +419,7 @@ export function WalkthroughExportMenu(props: {
               onSelect={() => { void runExport(props.onExport, choice.format); }}
             >
               <Icon name={choice.icon} class="size-4" />
-              <Text class="text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-foreground">{t(choice.labelKey)}</Text>
+              <Text class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">{t(choice.labelKey)}</Text>
             </DropdownMenuItem>
           ))}
         </DropdownMenu>

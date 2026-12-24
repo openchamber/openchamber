@@ -46,9 +46,9 @@ const CHOICE_VARIANTS = {
   disable: "ghost",
 } as const;
 
-const META = "text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
-const MICRO = "text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
+const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 export const consentFailure = (
   failure: { kind: "missing" } | { kind: "toast"; title: string; description?: string } | null | undefined,
@@ -134,7 +134,7 @@ export function WebSearchConsentDock(props: WebSearchConsentDockProps) {
       header={(
         <>
           <Icon name="global" class="size-3.5 shrink-0 text-primary" />
-          <Text class="min-w-0 flex-1 truncate text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-foreground">{consentTitle(props.consent)}</Text>
+          <Text class="min-w-0 flex-1 truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">{consentTitle(props.consent)}</Text>
           {props.isFromSubagent ? (
             <View class="shrink-0 rounded-[3px] bg-foreground/5 px-1.5 py-0.5">
               <Text class={`text-muted-foreground ${MICRO}`}>{t("chat.formCard.fromSubagent")}</Text>

@@ -90,7 +90,7 @@ export type OpenChamberToolOutputProps = OpenChamberToolOutputSupport & {
 
 type BodyProps = OpenChamberToolOutputSupport & { data: Data; call: OpenChamberCallInput; directory: string; isMobile: boolean };
 
-const META = "text-[12.5px] leading-[18px] pointer-coarse:text-[14px] pointer-coarse:leading-[20px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[14px] max-[1025px]:pointer-coarse:leading-[20px]";
 const MICRO = "text-[12px] leading-[17px]";
 
 const panels = (props: { panelsAvailable?: boolean; isMobile: boolean }) => props.panelsAvailable ?? !props.isMobile;

@@ -59,10 +59,10 @@ export type FormDockProps = {
   testID?: string;
 };
 
-const META = "text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
-const MICRO = "text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
-const HEADER = "pointer-coarse:min-h-9 flex-1 min-w-0 flex-row items-center gap-2 text-muted-foreground hover:text-foreground";
-const GLYPH = "pointer-coarse:min-h-9 pointer-coarse:min-w-9 justify-center rounded p-1 text-muted-foreground hover:bg-interactive-hover/30 hover:text-foreground";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const HEADER = "max-[1025px]:pointer-coarse:min-h-9 flex-1 min-w-0 flex-row items-center gap-2 text-muted-foreground hover:text-foreground";
+const GLYPH = "max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9 justify-center rounded p-1 text-muted-foreground hover:bg-interactive-hover/30 hover:text-foreground";
 const noForms: readonly FormRequest[] = [];
 const noRecovered: readonly RecoveredQuestion[] = [];
 const formTitle = (form: FormRequest) => form.title?.trim() || t("chat.formCard.inputNeeded");
@@ -86,7 +86,7 @@ function Pointer(props: FormDockProps & { first: FormRequest; waitingForms: read
     <ComposerFloatingPanel testID={props.testID} role="region" ariaLabel={title()} compact onClearanceChange={props.onClearanceChange} header={<>
       <View testID={`${props.testID ?? "form"}-reveal`} role="button" focusable accessibilityLabel={label()} class={HEADER} onPress={() => reveal(props.first)} tooltip={<Text>{label()}</Text>}>
         <Icon name="question" class="size-3.5 text-primary" /><Icon name="arrow-up-s" class="size-4" />
-        <Text class="min-w-0 shrink truncate text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-foreground">{title()}</Text>
+        <Text class="min-w-0 shrink truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">{title()}</Text>
       </View>
       <Waiting count={props.waitingForms.length - 1} />
     </>} />
@@ -238,7 +238,7 @@ function Panel(props: PanelProps) {
     <ComposerFloatingPanel testID={props.testID} role="dialog" ariaLabel={title()} compact={compact()} holdReserve={collapsed() === "reading"} onClearanceChange={props.onClearanceChange} header={<>
       <View testID={part("toggle")} role="button" focusable accessibilityLabel={toggleLabel()} accessibilityState={{ expanded: !compact() }} tooltip={<Text>{toggleLabel()}</Text>} class={HEADER} onPress={() => collapsed.set(compact() ? "open" : props.mode === "reading" ? "reading" : "user")}>
         <Icon name="question" class="size-3.5 text-primary" /><Icon name={compact() ? "arrow-up-s" : "arrow-down-s"} class="size-4" />
-        <Text class="min-w-0 shrink truncate text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-foreground">{title()}</Text>
+        <Text class="min-w-0 shrink truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">{title()}</Text>
         <If when={props.isFromSubagent?.(props.form.sessionID) ?? false}>
           <Text class={`${MICRO} shrink-0 rounded bg-foreground/5 px-1.5 py-0.5 text-muted-foreground`}>{t("chat.formCard.fromSubagent")}</Text>
         </If>
@@ -250,7 +250,7 @@ function Panel(props: PanelProps) {
             {(field, index) => {
               const name = () => stepTitle(field(), index());
               const selected = () => currentStep() === index();
-              return <View testID={part(`step-${index()}`)} role="tab" focusable accessibilityState={{ selected: selected() }} accessibilityLabel={t("chat.formDock.stepAria", { index: String(index() + 1), title: name() })} tooltip={<Text>{name()}</Text>} onPress={() => step.set(index())} class="size-4 pointer-coarse:min-h-9 pointer-coarse:min-w-9 items-center justify-center">
+              return <View testID={part(`step-${index()}`)} role="tab" focusable accessibilityState={{ selected: selected() }} accessibilityLabel={t("chat.formDock.stepAria", { index: String(index() + 1), title: name() })} tooltip={<Text>{name()}</Text>} onPress={() => step.set(index())} class="size-4 max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9 items-center justify-center">
                 <View class={`size-1.5 rounded-full ${selected() ? "bg-primary" : isFieldAnswered(field(), values()) ? "bg-primary/40" : "bg-foreground/15"}`} />
               </View>;
             }}

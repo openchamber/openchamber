@@ -100,7 +100,7 @@ const TOC_MIN_PANEL_WIDTH = 720;
 const TOC_MIN_WIDTH = 180;
 const EMPTY_PATHS = new Set<string>();
 const CENTER = "flex-1 items-center justify-center gap-3 p-8";
-const META = "text-center text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-muted-foreground";
+const META = "text-center text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground";
 
 const scopeLabel = (scope: WalkthroughWorkingTreeScope) => t(scope === "all" ? "walkthrough.scope.all" : scope === "staged" ? "walkthrough.scope.staged" : "walkthrough.scope.working");
 

@@ -300,7 +300,7 @@ export function TranscriptRowActions(props: {
           {(timestamp: () => string) => (
             <View class="mb-1 flex-row items-center gap-2.5 border-b border-oc-edge-muted px-2 pb-2 text-muted-foreground">
               <Icon name="time" class="size-4" />
-              <Text class="text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]">{timestamp()}</Text>
+              <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">{timestamp()}</Text>
             </View>
           )}
         </If>

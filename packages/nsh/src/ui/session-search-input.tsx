@@ -28,8 +28,8 @@ const FIELD_CLASS =
 const QUIET_REST_CLASS = "rounded-[7px] border border-transparent hover:bg-interactive-hover";
 const BARE_INPUT_CLASS = "h-6 min-w-0 flex-1 rounded-none ps-0 pe-0";
 const BARE_INPUT_TEXT_CLASS = "text-[13.5px] text-foreground";
-const MOBILE_INPUT_CLASS = "h-7 min-w-0 flex-1 rounded-none ps-0 pe-0 pointer-coarse:h-9";
-const MOBILE_INPUT_TEXT_CLASS = "h-[23px] text-[16px] pointer-coarse:h-9";
+const MOBILE_INPUT_CLASS = "h-7 min-w-0 flex-1 rounded-none ps-0 pe-0 max-[1025px]:pointer-coarse:h-9";
+const MOBILE_INPUT_TEXT_CLASS = "h-[23px] text-[16px] max-[1025px]:pointer-coarse:h-9";
 
 export function SessionSearchInput(props: SessionSearchInputProps) {
   const draft = signal(untracked(() => props.value));

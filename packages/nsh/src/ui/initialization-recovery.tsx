@@ -7,9 +7,9 @@ import { Button } from "./button";
 import { OutdatedServerNotice } from "./outdated-server-notice";
 import type { OutdatedServerNoticeProps } from "./outdated-server-notice";
 
-const TITLE = "text-[14px] leading-[20px] tracking-[-0.35px] font-normal pointer-coarse:text-[16px] pointer-coarse:tracking-[-0.4px]";
-const DESCRIPTION = "text-[14px] leading-[21px] font-normal pointer-coarse:text-[16px] pointer-coarse:leading-[24px]";
-const META = "text-[12.5px] leading-[18px] font-normal pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
+const TITLE = "text-[14px] leading-[20px] tracking-[-0.35px] font-normal max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:tracking-[-0.4px]";
+const DESCRIPTION = "text-[14px] leading-[21px] font-normal max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[24px]";
+const META = "text-[12.5px] leading-[18px] font-normal max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 export type InitialRecovery = {
   descriptionKey: ReturnType<typeof getInitRecoveryDescriptionKey>;

@@ -51,9 +51,9 @@ export interface WalkthroughStreamProps {
 }
 
 const UNCOVERED_STOP_ID = "__uncovered__";
-const LABEL = "text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
-const META = "text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
-const MICRO = "text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
+const LABEL = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const EMPTY_STOPS: ReadonlySet<string> = new Set();
 const EMPTY_OVERRIDES: ReadonlyMap<string, { path: string; expanded: boolean }> = new Map();
 const part = (root: string | undefined, name: string) => root ? `${root}-${name}` : undefined;
@@ -97,7 +97,7 @@ function StopHeader(props: {
           <View class={cx("h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5", MICRO, allReviewed() ? "bg-status-success/15 text-status-success" : "bg-tile-inset text-muted-foreground")}>
             {allReviewed() ? <Image src={icons.check} class="size-3 tint-current" accessibilityElementsHidden /> : <Text>{String(props.stopView.position)}</Text>}
           </View>
-          <Text role="header" accessibilityLevel={3} class={cx("min-w-0 truncate text-[14px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] font-semibold", allReviewed() ? "text-muted-foreground" : "text-foreground")}>{stop().title}</Text>
+          <Text role="header" accessibilityLevel={3} class={cx("min-w-0 truncate text-[14px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-semibold", allReviewed() ? "text-muted-foreground" : "text-foreground")}>{stop().title}</Text>
         </View>
         {stop().importance !== "normal" ? (
           <Tooltip

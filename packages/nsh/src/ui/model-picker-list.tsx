@@ -600,13 +600,13 @@ export function ModelPickerList(props: ModelPickerListProps) {
     });
 
   const captionClass = () =>
-    props.sheetCaptions ? "text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] font-semibold uppercase tracking-wider" : "text-[12.5px] leading-[18px] font-medium";
-  const headerClass = () => cx("text-muted-foreground flex-row items-center gap-2 px-2 py-1.5", captionClass(), props.sheetCaptions && "pointer-coarse:min-h-9", props.sectionHeaderClassName);
+    props.sheetCaptions ? "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-semibold uppercase tracking-wider" : "text-[12.5px] leading-[18px] font-medium";
+  const headerClass = () => cx("text-muted-foreground flex-row items-center gap-2 px-2 py-1.5", captionClass(), props.sheetCaptions && "max-[1025px]:pointer-coarse:min-h-9", props.sectionHeaderClassName);
 
   const rowHighlightClass = (isHighlighted: boolean) =>
     cx(
       "w-full flex-row items-center gap-2 rounded-md px-2 py-1.5 text-start pointer-coarse:min-h-11",
-      props.sheetCaptions ? "text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]" : "text-[12.5px] leading-[18px]",
+      props.sheetCaptions ? "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]" : "text-[12.5px] leading-[18px]",
       !props.disabled && (isHighlighted
         ? "bg-oc-selected text-interactive-selection-foreground"
         : "hover:bg-interactive-hover/50"),
@@ -767,13 +767,13 @@ export function ModelPickerList(props: ModelPickerListProps) {
             {name}
           </Text>
           {contextTokens ? (
-            <Text testID={part(testID, "context")} class={cx("shrink-0 text-[12px] leading-[17px]", props.sheetCaptions && "pointer-coarse:text-[16px] pointer-coarse:leading-[23px]", metaTone)}>
+            <Text testID={part(testID, "context")} class={cx("shrink-0 text-[12px] leading-[17px]", props.sheetCaptions && "max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]", metaTone)}>
               {contextTokens}
             </Text>
           ) : null}
         </View>
         {count > 0 ? (
-          <Text testID={part(testID, "count")} class={cx("shrink-0 text-[12px] leading-[17px]", props.sheetCaptions && "pointer-coarse:text-[16px] pointer-coarse:leading-[23px]", metaTone)}>
+          <Text testID={part(testID, "count")} class={cx("shrink-0 text-[12px] leading-[17px]", props.sheetCaptions && "max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]", metaTone)}>
             {`x${count}`}
           </Text>
         ) : null}
@@ -967,8 +967,8 @@ export function ModelPickerList(props: ModelPickerListProps) {
             label={props.labels.searchPlaceholder}
             placeholder={props.labels.searchPlaceholder}
             autoFocus={props.autoFocus !== false}
-            class="pointer-coarse:min-h-9 rounded-none ps-8 pe-0"
-            inputClass={cx("text-[12.5px]", props.sheetCaptions && "pointer-coarse:text-[16px] pointer-coarse:leading-[23px]")}
+            class="max-[1025px]:pointer-coarse:min-h-9 rounded-none ps-8 pe-0"
+            inputClass={cx("text-[12.5px]", props.sheetCaptions && "max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]")}
           />
         </View>
         {props.searchAction ? (
@@ -981,7 +981,7 @@ export function ModelPickerList(props: ModelPickerListProps) {
             onPress={() => props.searchAction?.onSelect()}
             class={cx(
               "min-w-0 flex-row items-center text-muted-foreground hover:text-foreground disabled:opacity-50",
-              props.searchAction.iconOnly ? "size-8 pointer-coarse:size-9 shrink-0 justify-center" : "max-w-[45%] gap-1 pe-1 text-[12px] leading-[17px]",
+              props.searchAction.iconOnly ? "size-8 max-[1025px]:pointer-coarse:size-9 shrink-0 justify-center" : "max-w-[45%] gap-1 pe-1 text-[12px] leading-[17px]",
             )}
           >
             <Icon name={props.searchAction.icon} class={cx("shrink-0", props.searchAction.iconOnly ? "size-4" : "size-3.5")} />

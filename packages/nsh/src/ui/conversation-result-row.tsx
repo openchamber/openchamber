@@ -102,11 +102,11 @@ export function ConversationResultRow(props: ConversationResultRowProps) {
         >
           <View class="flex-row w-full min-w-0 items-center gap-1.5">
             {props.leading}
-            <Text testID={part("title")} class="min-w-0 flex-1 truncate text-start text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]">
+            <Text testID={part("title")} class="min-w-0 flex-1 truncate text-start text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">
               <MatchHighlight segments={titleSegments()} />
             </Text>
             <If when={Boolean(props.age)}>
-              <Text testID={part("age")} class="shrink-0 text-[12px] leading-[17px] tabular-nums text-muted-foreground pointer-coarse:text-[16px] pointer-coarse:leading-[23px]">
+              <Text testID={part("age")} class="shrink-0 text-[12px] leading-[17px] tabular-nums text-muted-foreground max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">
                 {props.age}
               </Text>
             </If>
@@ -114,11 +114,11 @@ export function ConversationResultRow(props: ConversationResultRowProps) {
           <SearchMetaList
             testID={part("meta")}
             items={props.contextItems ?? []}
-            class={cx("mt-px text-muted-foreground pointer-coarse:text-[16px] pointer-coarse:leading-[23px]", mobile() ? "text-[12.5px] leading-[18px]" : "text-[12px] leading-[17px]")}
+            class={cx("mt-px text-muted-foreground max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]", mobile() ? "text-[12.5px] leading-[18px]" : "text-[12px] leading-[17px]")}
           />
         </View>
         <If when={Boolean(excerpt())}>
-          <View class={cx("flex-row min-w-0 gap-1.5 text-[12.5px] leading-[18px] text-muted-foreground pointer-coarse:text-[16px] pointer-coarse:leading-[23px]", mobile() ? "items-start" : "items-baseline")}>
+          <View class={cx("flex-row min-w-0 gap-1.5 text-[12.5px] leading-[18px] text-muted-foreground max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]", mobile() ? "items-start" : "items-baseline")}>
             <View
               testID={part("excerpt-action")}
               role="button"

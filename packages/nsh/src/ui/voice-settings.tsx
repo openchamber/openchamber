@@ -210,7 +210,7 @@ const UI_LABEL = "text-[13.5px] leading-5";
 const number = formatNumberToLocaleString;
 const decimal = (value: number) => number(value, undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
-const PHONE_MODEL_TYPE = "pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
+const PHONE_MODEL_TYPE = "max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 function RatingBar(props: { value: number; label: string }) {
   return (

@@ -45,7 +45,7 @@ function SuggestionAction(props: SuggestionActionProps) {
       accessible
       accessibilityLabel={props.label}
       testID={props.testID}
-      class={`group flex-row h-7 items-center text-muted-foreground hover:bg-transparent hover:text-foreground active:bg-transparent focus-visible:bg-interactive-hover ${props.apply ? "min-w-0 flex-1 shrink justify-start gap-1.5 rounded-[7px]" : "w-7 shrink-0 justify-center rounded-[9px]"} ${touch ? "min-h-9 min-w-9" : ""}`}
+      class={`group flex-row h-7 items-center text-muted-foreground hover:bg-transparent hover:text-foreground active:bg-transparent focus-visible:bg-interactive-hover ${props.apply ? "min-w-0 flex-1 shrink justify-start gap-1.5 rounded-[7px]" : "w-7 shrink-0 justify-center rounded-[9px]"} max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9`}
       onPress={() => {
         close();
         props.onPress();
@@ -104,7 +104,7 @@ export function SessionSuggestionChip(props: SessionSuggestionChipProps) {
   };
 
   return () => shown() ? (
-    <View testID={props.testID} class={`flex-row items-center gap-1 border-b border-oc-edge ps-3 pe-1.5 ${touch ? "h-10" : "h-8"}`}>
+    <View testID={props.testID} class={`flex-row items-center gap-1 border-b border-oc-edge ps-3 pe-1.5 h-8 max-[1025px]:pointer-coarse:h-10`}>
       <SuggestionAction
         apply
         testID={props.testID ? `${props.testID}-apply` : undefined}

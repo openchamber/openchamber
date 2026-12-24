@@ -29,7 +29,7 @@ const RAISED =
 
 export const dropdownTriggerSizeClass = {
   default: "h-7 min-h-7 px-2.5",
-  mobile: "h-8 min-h-8 px-3 pointer-coarse:h-9 pointer-coarse:min-h-9 pointer-coarse:text-[16px] pointer-coarse:leading-[23px]",
+  mobile: "h-8 min-h-8 px-3 max-[1025px]:pointer-coarse:h-9 max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]",
   touch: "h-11 min-h-11 px-3",
 } satisfies Record<DropdownTriggerSize, string>;
 

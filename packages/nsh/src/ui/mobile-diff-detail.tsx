@@ -72,7 +72,7 @@ export type MobileDiffDetailProps = {
 const HEADER_CLASS = "flex h-14 shrink-0 items-center gap-2 px-2";
 const HEADER_BUTTON_CLASS =
   "relative size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring active:bg-interactive-hover";
-const PHONE_TEXT = "pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
+const PHONE_TEXT = "max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const HEADER_TITLE_CLASS = `text-[13.5px] leading-[20px] font-medium text-foreground ${PHONE_TEXT}`;
 
 const part = (testID: string | undefined, suffix: string) => (testID ? `${testID}-${suffix}` : undefined);
@@ -136,8 +136,8 @@ export function MobileDiffDetail(props: MobileDiffDetailProps) {
       return (
         <View testID={part(props.testID, "error")} class="flex h-full items-center justify-center px-6">
           <View class="flex max-w-sm flex-col items-center gap-3">
-            <Text class="text-center text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] font-semibold text-foreground">{t("mobile.changes.diffDetail.loadFailed")}</Text>
-            <Text class="text-center text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-muted-foreground">{props.error}</Text>
+            <Text class="text-center text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-semibold text-foreground">{t("mobile.changes.diffDetail.loadFailed")}</Text>
+            <Text class="text-center text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{props.error}</Text>
             <Button testID={part(props.testID, "retry")} size="sm" variant="outline" onPress={() => props.onRetry?.()} label={t("diffView.actions.retry")} />
           </View>
         </View>
@@ -223,7 +223,7 @@ export function MobileDiffDetail(props: MobileDiffDetailProps) {
               </Text>
             ) : null}
             {location() && props.subtitle ? (
-              <Text accessibilityElementsHidden class="shrink-0 text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-muted-foreground opacity-60">
+              <Text accessibilityElementsHidden class="shrink-0 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground opacity-60">
                 ·
               </Text>
             ) : null}

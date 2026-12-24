@@ -67,7 +67,7 @@ export type ModelSelectorProps = {
   testID?: string;
 };
 
-const META = "text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 const EFFORT_TONE_CLASS = {
   default: "text-muted-foreground",

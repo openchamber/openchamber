@@ -26,7 +26,7 @@ export type ButtonProps = {
   class?: string;
 };
 
-const BASE = "relative flex-row items-center justify-center gap-2 shrink-0 whitespace-nowrap font-medium disabled:opacity-50 pointer-coarse:min-h-9 pointer-coarse:min-w-9";
+const BASE = "relative flex-row items-center justify-center gap-2 shrink-0 whitespace-nowrap font-medium disabled:opacity-50 max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9";
 
 const RAISED_BUTTON = "border shadow-[0_1px_1.5px_rgba(0,0,0,0.1)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.28)]";
 const RAISED = "inset-ring-[0.5px] inset-ring-foreground/16 shadow-[0_1px_1.5px_rgba(0,0,0,0.08)] dark:inset-ring-foreground/14 dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)]";
@@ -63,11 +63,11 @@ function withFocusFill(variant: ButtonVariant, own = "") {
 }
 
 const SIZE = {
-  default: "h-8 px-3 rounded-[7px] text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]",
-  sm: "h-7 gap-1.5 px-2.5 rounded-[7px] text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]",
-  xs: "h-6 gap-1 px-2 rounded-[5px] text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]",
-  lg: "h-9 px-4 rounded-[9px] text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]",
-  icon: "size-8 rounded-[7px] text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]",
+  default: "h-8 px-3 rounded-[7px] text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]",
+  sm: "h-7 gap-1.5 px-2.5 rounded-[7px] text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]",
+  xs: "h-6 gap-1 px-2 rounded-[5px] text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]",
+  lg: "h-9 px-4 rounded-[9px] text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]",
+  icon: "size-8 rounded-[7px] text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]",
 } satisfies Record<ButtonSize, string>;
 
 const ICON_PADDING = {

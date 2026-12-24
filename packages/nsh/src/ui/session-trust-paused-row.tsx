@@ -1,4 +1,4 @@
-import { Image, platform, Text, View } from "nsh";
+import { Image, Text, View } from "nsh";
 
 import { normalizePath } from "@/lib/pathNormalization";
 
@@ -14,7 +14,6 @@ export type SessionTrustPausedRowProps = {
   testID?: string;
 };
 
-const touch = platform.idiom === "phone" || platform.idiom === "pad";
 
 export function SessionTrustPausedRow(props: SessionTrustPausedRowProps) {
   const id = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
@@ -29,7 +28,7 @@ export function SessionTrustPausedRow(props: SessionTrustPausedRowProps) {
     <View
       testID={props.testID}
       role="group"
-      class={`flex-row min-w-0 items-center gap-2 border-b border-oc-edge ps-3 pe-1.5 ${touch ? "h-10" : "h-8"}`}
+      class={`flex-row min-w-0 items-center gap-2 border-b border-oc-edge ps-3 pe-1.5 h-8 max-[1025px]:pointer-coarse:h-10`}
     >
       <Image
         testID={id("icon")}
@@ -53,7 +52,7 @@ export function SessionTrustPausedRow(props: SessionTrustPausedRowProps) {
         variant="ghost"
         size="sm"
         onPress={() => void props.resumeFolder?.(props.directory)}
-        class={`shrink-0 text-primary/80 hover:bg-transparent hover:text-primary focus-visible:bg-interactive-hover ${touch ? "min-h-9 min-w-9 text-sm" : ""}`}
+        class={`shrink-0 text-primary/80 hover:bg-transparent hover:text-primary focus-visible:bg-interactive-hover max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9`}
         label={t("chat.trustPaused.action")}
       />
     </View>
