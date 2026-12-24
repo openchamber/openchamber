@@ -120,7 +120,9 @@ def call(name, arguments, data=b"", to=None, **how):
     # The worker names the place of an own kit itself, and decides what may be done there.
     where = [name[:-len(OWN_KIT)], "--own-kit"] if name.endswith(OWN_KIT) else [name]
     offer = f"NSH_LOOP_OFFER={shlex.quote(' '.join(OFFER))} " if OFFER and not to else ""
-    command = f"cd ~/{HOME} && {offer}exec python3 -B kit/worker.py {shlex.join([*where, *arguments])}"
+    # This client names the units that a reading left out. Without the word a kit stores nothing then.
+    partly = "NSH_LOOP_PARTLY=1 " if arguments[:1] == ["recapture"] else ""
+    command = f"cd ~/{HOME} && {offer}{partly}exec python3 -B kit/worker.py {shlex.join([*where, *arguments])}"
     return subprocess.run([*(to or WORKER), command], input=data, **how)
 
 
@@ -859,20 +861,27 @@ def recapture(root, arguments, own, where):
     fresh = sorted(str(path.relative_to(out / "files")) for path in (out / "files").rglob("*") if path.is_file())
     if (out / "differs").exists():
         fresh = (out / "differs").read_text().splitlines()
+    # Their reasons are above. The others are read in full, and nobody has to read them again for the sake of these.
+    unread = (out / "not-read").read_text().split() if (out / "not-read").exists() else []
     if any(not REFERENCES.fullmatch(path) for path in fresh):
         failed("Unexpected files in the download. Nothing was stored.")
-    if not fresh:
+    if not fresh and unread:
+        print("Nothing to store.")
+    elif not fresh:
         print("The stored layouts are up to date.")
     elif check:
         print("Not stored: --check only compares.")
-        sys.exit(1)
-    elif (out / "other-fonts").exists():
+    elif (out / "other-fonts").exists():  # Written by a kit of before 25 December.
         failed("Nothing was stored: see FONTS above.", 2)
     elif tree_now() != tree:
         failed("The checkout changed during the reading. Nothing was stored. Run it again.")
     else:
         store(root, out / "files", fresh)
         print("Run loop test for the tests that read these units. For these files alone your last pair still counts.")
+    if unread:
+        failed(f"LEFT OUT: {' '.join(unread)}. The reason stands above as FAILED or FONTS. {'Of the others you have the comparison' if check else 'The other units are done'}: name only these again.", 2)
+    if check and fresh:
+        sys.exit(1)
 
 
 def reading(root, asked, tree, own=None, to=None):
@@ -889,6 +898,8 @@ def reading(root, asked, tree, own=None, to=None):
                     tar.extract(entry, out)
         if not (out / "complete").is_file() or (out / "complete").read_text() != tree:
             failed("Incomplete download. Nothing was stored.")
+        if to and (out / "failed").exists():
+            sys.exit(2)  # A page can fail there because of that machine, so the server reads all of them.
         return out
     finally:
         forget(name, to)

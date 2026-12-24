@@ -9,6 +9,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import captures
@@ -39,7 +40,7 @@ class CapturesTests(unittest.TestCase):
             (self.reads / f"{item['unit']}.{item['scheme']}.png").write_bytes(b"new picture")
         said = io.StringIO()
         with contextlib.redirect_stdout(said):
-            captures.compare(self.reads, sorted({item["unit"] for item in samples}), captures.read(captures.ARCHIVE))
+            self.refused = captures.compare(self.reads, sorted({item["unit"] for item in samples}), captures.read(captures.ARCHIVE))
         return said.getvalue(), self.reads / "files" / captures.ARCHIVE
 
     def test_an_unchanged_unit_stores_nothing(self):
@@ -79,10 +80,33 @@ class CapturesTests(unittest.TestCase):
         self.assertFalse(archive.exists())
         files = sorted(path.name for path in (self.reads / "files").rglob("*") if path.is_file())
         self.assertEqual(files, ["react.dark.layout.json"])
-        self.assertFalse((self.reads / "other-fonts").exists())
+        self.assertEqual(self.refused, set())
         said, _ = self.compare(sample("button", "dark", face="NotoSans-Bold"), sample("button", "light"))
         self.assertIn("1 unchanged texts were read with other fonts", said)
-        self.assertTrue((self.reads / "other-fonts").exists())
+        self.assertEqual(self.refused, {"button"})
+
+    def record(self, unread, *samples, ends=True):
+        """What stays after a run in which the reader could not read `unread`."""
+        def reader(command, **_):
+            for item in samples:
+                if item["unit"] in command:
+                    (self.reads / f"{item['unit']}.{item['scheme']}.json").write_text(json.dumps(item))
+            if ends:
+                (self.reads / "unread.json").write_text(json.dumps([unit for unit in unread if unit in command]))
+        with mock.patch.object(captures.subprocess, "run", reader), contextlib.redirect_stdout(io.StringIO()):
+            captures.record(self.reads, sorted({item["unit"] for item in samples} | set(unread)))
+        left = self.reads / "not-read"
+        return captures.read(self.reads / "files" / captures.ARCHIVE), left.read_text().split() if left.exists() else []
+
+    def test_a_fixture_that_fails_keeps_nobody_else_from_being_stored(self):
+        higher = [sample("menu", scheme, height=33) for scheme in captures.SCHEMES]
+        lines, unread = self.record(["broken", "dialog"], *higher, sample("dialog", "dark", height=99))
+        self.assertEqual(unread, ["broken", "dialog"])
+        self.assertEqual(lines["menu", "light"], captures.line_of(higher[1]))
+        self.assertEqual(lines["dialog", "dark"], captures.line_of(self.stored[0]), "one theme alone is not stored")
+        with self.assertRaises(SystemExit) as stopped:
+            self.record([], *higher, ends=False)
+        self.assertEqual(stopped.exception.code, captures.UNREADABLE)
 
     def test_a_weight_the_old_fonts_lack_is_refused_only_when_it_is_new(self):
         lines = captures.read(captures.ARCHIVE)

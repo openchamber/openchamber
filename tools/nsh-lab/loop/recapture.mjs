@@ -23,7 +23,10 @@ const INDEX = join(FIXTURES, "index.ts")
 const NO_SERVER = "the runtime returned a web page instead of an API response"
 const SERVER = /^\/(api|auth|health)(\/|$)|^\/favicon\.ico$/
 
-const registries = new Map(units.map((unit) => [unit, registry(NSH, unit)]))
+const registries = new Map(), unregistered = new Map()
+for (const unit of units) {
+  try { registries.set(unit, registry(NSH, unit)) } catch (error) { unregistered.set(unit, error) }
+}
 const PART = /__loop_([a-z0-9-]+)\.ts$/
 const registrations = {
   name: "loop-registrations",
@@ -36,7 +39,7 @@ const registrations = {
   load: (id) => {
     if (PART.test(id)) return registries.get(PART.exec(id)[1])
     if (id !== INDEX) return undefined
-    const parts = units.map((unit) => `  "${unit}": () => import("./__loop_${unit}.ts"),`).join("\n")
+    const parts = [...registries.keys()].map((unit) => `  "${unit}": () => import("./__loop_${unit}.ts"),`).join("\n")
     return `const parts = {\n${parts}\n};\nexport const fixtures = (await parts[new URLSearchParams(location.search).get("unit")]()).fixtures;`
   },
 }
@@ -92,7 +95,8 @@ const complaints = async (unit) => {
   }
 }
 
-let failed = 0, opened
+const unread = []
+let opened
 try {
   await server.listen()
   browser = await startBrowser({ chrome: process.env.CHROME_BINARY })
@@ -108,6 +112,7 @@ try {
   }
   for (const unit of units) {
     try {
+      if (unregistered.has(unit)) throw unregistered.get(unit)
       for (const theme of ["dark", "light"]) {
         const { dir, meta } = await read(unit, theme)
         const errors = [...new Set(opened.consoleErrors)].filter((error) => !error.includes(NO_SERVER)).map((error) => `\n    ${error.slice(0, 400)}`).join("")
@@ -119,11 +124,14 @@ try {
         console.log(`read  ${unit} ${theme}: ${meta.unitNodes} elements in ${(meta.timings.total / 1000).toFixed(1)}s${meta.settled ? "" : ", still loading or moving after 15 s"}`)
       }
     } catch (error) {
-      failed += 1
-      console.log(`FAILED ${unit}: ${error.message}${error.message.includes("the page reported errors") ? "" : await complaints(unit).catch(() => "")}`)
+      console.log(`FAILED ${unit}: ${error.message}${error.message.includes("the page reported errors") || unregistered.has(unit) ? "" : await complaints(unit).catch(() => "")}`)
+      unread.push(unit)
     }
   }
+  // Without its browser every fixture seems to fail, and that says nothing about them.
+  if (unread.length) await (await browser.newPage()).dispose()
 } finally {
   await stop()
 }
-process.exitCode = failed ? 1 : 0
+// Only a run that came to its end says which units could not be read. Without this file nothing of it counts.
+writeFileSync(join(out, "unread.json"), JSON.stringify(unread))

@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -54,6 +55,19 @@ class Client(unittest.TestCase):
         for code in (0, 1):
             self.assertEqual(self.result(lambda to: code)[0], code)
         self.assertIn(f"offer {TIP} pair", self.asked[0])
+
+    def test_a_fixture_that_fails_there_is_read_by_the_server_too(self):
+        def reads(*left):
+            data = io.BytesIO()
+            with tarfile.open(fileobj=data, mode="w") as tar:
+                for name, text in (("complete", b"tree"), *((name, b"button\n") for name in left)):
+                    entry = tarfile.TarInfo(name)
+                    entry.size = len(text)
+                    tar.addfile(entry, io.BytesIO(text))
+            with mock.patch.object(loop, "send", return_value=0), mock.patch.object(loop, "forget"), mock.patch.object(loop, "call", return_value=SimpleNamespace(stdout=data.getvalue())):
+                return self.result(lambda to: loop.reading(Path("/copy"), ["recapture", "button"], "tree", to=to))[0]
+        self.assertIsNone(reads("not-read", "failed"))
+        self.assertTrue((reads("not-read") / "not-read").exists(), "other fonts are the same on both machines")
 
     def test_anything_else_goes_to_the_server(self):
         for problem in (SystemExit(loop.KILLED), SystemExit(95), SystemExit(255), SystemExit("moved"), OSError("gone"), ValueError("cut"),
@@ -401,6 +415,22 @@ class Machine(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as stopped:
             self.worker.room(None)
         self.assertEqual(stopped.exception.code, self.worker.ELSEWHERE)
+
+    def test_a_client_that_cannot_name_what_was_left_out_gets_nothing_to_store(self):
+        class Place:
+            folder = self.root / "reading"
+
+            def run(self, _):
+                (self.folder / "recapture/not-read").write_text("button\n")
+                return 0
+
+            def read(self):
+                return {"tree": "tree"}
+        Place.folder.mkdir(parents=True)
+        for known, code in (({}, 2), ({"NSH_LOOP_PARTLY": "1"}, 0)):
+            with mock.patch.object(self.worker, "wait_for_memory"), mock.patch.dict(os.environ, known), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(self.worker.recapture(Place(), ["button"]), code)
+            self.assertEqual((Place.folder / "recapture/complete").exists(), not code)
 
 
 if __name__ == "__main__":

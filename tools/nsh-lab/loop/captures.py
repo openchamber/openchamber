@@ -136,16 +136,24 @@ def record(folder, units, every_font=False, errors=False, replace_fonts=False):
     for unit in units:
         known = [old for scheme in SCHEMES if (old := stored(lines, unit, scheme))]
         groups[every_font or not known or any(map(all_fonts, known))].append(unit)
-    failed = 0
+    unread = set()
     for full, members in groups.items():
         if members:
             fonts = {} if full else {"FONTCONFIG_FILE": str(KIT / "basic-fonts.conf")}
-            failed |= subprocess.run(["node", str(KIT / "recapture.mjs"), str(folder), *(["--allow-page-errors"] if errors else []), *members], env={**os.environ, **fonts}, check=False).returncode
-    failed = [unit for unit in groups[False] if hidden(folder, unit, lines)] or failed
-    if failed:
-        print("Nothing was stored. A fixture that cannot be read needs a fix first, or leave it out.")
-        sys.exit(UNREADABLE)
-    compare(folder, units, lines, replace_fonts)
+            said = folder / "unread.json"
+            said.unlink(missing_ok=True)
+            subprocess.run(["node", str(KIT / "recapture.mjs"), str(folder), *(["--allow-page-errors"] if errors else []), *members], env={**os.environ, **fonts}, check=False)
+            if not said.exists():
+                print("The reader broke off, so nothing was stored.")
+                sys.exit(UNREADABLE)
+            unread |= set(json.loads(said.read_text()))
+    unread |= {unit for unit in groups[False] if unit not in unread and hidden(folder, unit, lines)}
+    if unread:
+        (folder / "failed").touch()
+    # The others are whole. Until 24 December one fixture that failed threw away the readings of all that were named with it.
+    unread |= compare(folder, [unit for unit in units if unit not in unread], lines, replace_fonts)
+    if unread:
+        (folder / "not-read").write_text("".join(f"{unit}\n" for unit in units if unit in unread))
 
 
 def hidden(folder, unit, lines):
@@ -159,9 +167,14 @@ def hidden(folder, unit, lines):
 
 
 def compare(folder, units, lines, replace_fonts=False):
-    """Says what each read changes. What the author has to store goes to `files`, under its path in the checkout."""
-    files, changed = folder / "files", 0
+    """Says what each read changes. What the author has to store goes to `files`, under its path in the checkout. Returns the units
+    that were read with other fonts, which are not stored."""
+    files, changed, refused = folder / "files", 0, set()
     for unit in units:
+        # Both themes or none: a new dark layout beside an old light one would mislead.
+        if not replace_fonts and any((unit, scheme) not in lines and (old := stored(lines, unit, scheme)) and other_fonts(old, json.loads((folder / f"{unit}.{scheme}.json").read_text()))
+                                     for scheme in SCHEMES):
+            refused.add(unit)
         for scheme in SCHEMES:
             sample = json.loads((folder / f"{unit}.{scheme}.json").read_text())
             old, tracked = stored(lines, unit, scheme), (unit, scheme) not in lines and layout(unit, scheme).is_file()
@@ -171,7 +184,9 @@ def compare(folder, units, lines, replace_fonts=False):
             if old and only_glyphs(old, sample):
                 print(f"same  {unit} {scheme}: only Chrome's glyph counts moved, kept what is stored ({len(sample['nodes'])} elements)")
                 continue
-            if tracked:
+            if unit in refused:
+                pass
+            elif tracked:
                 # This unit's reference is a file of its own in Git, mostly with a picture. The archive must not repeat it.
                 picture = layout(unit, scheme).with_name(f"react.{scheme}.png")
                 for path, read_as in ((layout(unit, scheme), "json"), *([(picture, "png")] if picture.is_file() else [])):
@@ -186,7 +201,6 @@ def compare(folder, units, lines, replace_fonts=False):
             found = differences(old, sample)
             if tracked and not replace_fonts and (count := other_fonts(old, sample)):
                 print(f"FONTS {unit} {scheme}: {count} unchanged texts were read with other fonts. Storing this reading needs --replace-fonts.")
-                (folder / "other-fonts").touch()
             print(f"DIFF  {unit} {scheme}: {len(found)} differences")
             for text in found[:SHOWN]:
                 print(f"        {text}")
@@ -195,6 +209,7 @@ def compare(folder, units, lines, replace_fonts=False):
     if changed:
         (files / ARCHIVE).parent.mkdir(parents=True, exist_ok=True)
         write(files / ARCHIVE, in_order(lines))
+    return refused
 
 
 def changed(old):

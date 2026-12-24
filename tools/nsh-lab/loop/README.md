@@ -141,6 +141,7 @@ Tests compare units with stored React measurements, `packages/nsh/tools/test-lay
 ```sh
 loop recapture --check timeline-dialog   # compare only, and look at the pictures in the folder it prints
 loop recapture timeline-dialog           # store the new measurements in your copy
+loop recapture timeline-dialog menu tabs # all units of your edit at once: one turn in the line and one start of React
 loop test                                # only the tests that import this unit
 loop pair SCENARIO                       # again before land submit: storing changed the tree
 ```
@@ -149,9 +150,9 @@ Until 23 December 2026 references were read with visible scrollbars, and a store
 
 It serves the fixtures of your copy with Vite on BB and reads each in light and dark with the reader of `ref.mjs unit`. Nothing is built, and only the named units are compiled. `same` means the stored bytes came out again. `DIFF` names each changed value. Exit 1 with `--check` is a difference, 2 a refused or unreadable fixture, 3 a failure of the command itself. Only units that differ change, so commit the reference with the fixture.
 
-114 units, such as `button` and `dialog`, keep their reference in Git as `units/UNIT/react.{dark,light}.layout.json` most with a picture beside it. For them `recapture` writes those files. Most were read elsewhere, with other fonts, so a first reading on BB moves nearly every text by a fraction of a pixel (`button`: 414 values). `recapture` then stores nothing until you add `--replace-fonts`.
+114 units, such as `button` and `dialog`, keep their reference in Git as `units/UNIT/react.{dark,light}.layout.json` most with a picture beside it. For them `recapture` writes those files. Most were read elsewhere, with other fonts, so a first reading on BB moves nearly every text by a fraction of a pixel (`button`: 414 values). `recapture` then stores nothing of that unit until you add `--replace-fonts`.
 
-A unit is found in `fixtures/index.ts` or in the React section of its `units/UNIT/registration.md`. A fixture that no longer renders is reported with the page's own error, for example a provider React now needs, and then nothing is stored. A fixture that draws but throws, logs an error or misses a file is refused too. Requests to a server do not count, since fixtures have none. If the error is part of what the fixture shows, `--allow-page-errors` stores the reading and still prints the error.
+A unit is found in `fixtures/index.ts` or in the React section of its `units/UNIT/registration.md`. A fixture that no longer renders is reported with the page's own error, for example a provider React now needs, and that unit is not stored. The other units of the call are, and the command ends with `LEFT OUT`, the names to read again, and exit 2. A fixture that draws but throws, logs an error or misses a file is refused too. Requests to a server do not count, since fixtures have none. If the error is part of what the fixture shows, `--allow-page-errors` stores the reading and still prints the error.
 
 To check many units, for example after React changed, use the sweep. It compares and stores nothing:
 

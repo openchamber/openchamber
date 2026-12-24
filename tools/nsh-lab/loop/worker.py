@@ -1540,6 +1540,9 @@ def recapture(place, arguments):
     code = place.run(f"python3 -B {KIT}/captures.py record {out} {shlex.join(arguments)}")
     for left in ("reads", "node_modules"):
         shutil.rmtree(out / left, ignore_errors=True)
+    if not code and (out / "not-read").exists() and not OWN and "NSH_LOOP_PARTLY" not in os.environ:
+        print("Your loop client is older than this kit and would not tell you which units were left out, so nothing was stored. Run loop update --latest, or name only the units that were read.", flush=True)
+        return 2
     if not code:
         build.write(out / "complete", place.read()["tree"])
     return code
