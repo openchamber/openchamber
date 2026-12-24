@@ -159,6 +159,7 @@ const freshKey: SecretCardRead = { kind: 'card', card: { fields: ['API_KEY'], re
 const savedKey: SecretCardRead = { kind: 'card', card: { fields: ['API_KEY'], reused: [], saved: ['API_KEY'], savedGlobally: [], savedInBoth: [], canSave: true, canSaveGlobally: false } };
 const allowed: SecretConnection = { canSendValues: true, route: () => true };
 const refused: SecretConnection = { canSendValues: false, route: () => true };
+const takesValue = (input: HTMLInputElement) => !input.disabled && !input.readOnly;
 const button = (container: HTMLDivElement, label: string) => [...container.querySelectorAll('button')].find((candidate) => candidate.textContent === label);
 const typeInto = (input: HTMLInputElement, value: string) => act(async () => {
   Object.getOwnPropertyDescriptor(globalThis.HTMLInputElement.prototype, 'value')!.set!.call(input, value);
@@ -181,7 +182,7 @@ test('on a connection that may not carry a typed value, the fields stay in place
   waitOnCall();
   try {
     await renderCard(async (container) => {
-      expect(container.querySelector<HTMLInputElement>('input[aria-label="chat.secretRequest.inputLabel"]')!.disabled).toBe(true);
+      expect(takesValue(container.querySelector<HTMLInputElement>('input[aria-label="chat.secretRequest.inputLabel"]')!)).toBe(false);
       expect(container.textContent).toContain('chat.secretRequest.insecureNote');
       expect(container.querySelectorAll('[data-secret-request-status="waiting"]').length).toBe(1);
       await act(async () => button(container, 'chat.secretRequest.decline')!.click());
@@ -191,7 +192,7 @@ test('on a connection that may not carry a typed value, the fields stay in place
     answers.length = 0;
     cardRead = freshKey;
     await renderCard(async (container) => {
-      expect(container.querySelector<HTMLInputElement>('input[aria-label="API key"]')!.disabled).toBe(true);
+      expect(takesValue(container.querySelector<HTMLInputElement>('input[aria-label="API key"]')!)).toBe(false);
       expect(container.textContent).toContain('chat.secretRequest.insecureNote');
       expect(button(container, 'chat.secretRun.submit')!.disabled).toBe(true);
       await act(async () => button(container, 'chat.secretRequest.decline')!.click());
@@ -230,7 +231,7 @@ test('a card comes up at once with its fields disabled, and Decline and a Run of
         cardRead = read;
         await renderCard(async (container) => {
           await advance(30_000);
-          if (field) expect(container.querySelector<HTMLInputElement>(`input[aria-label="${field}"]`)!.disabled).toBe(true);
+          if (field) expect(takesValue(container.querySelector<HTMLInputElement>(`input[aria-label="${field}"]`)!)).toBe(false);
           await act(async () => button(container, press)!.click());
           expect(answers).toEqual([{ sessionId: 'ses-1', callId: 'call-1', ...sent }]);
         }, card);
@@ -258,7 +259,7 @@ test('a new route takes the permission away at once, and a send that fails while
 
       readConnection = () => new Promise(() => undefined);
       await endpointChanged();
-      expect(input(container).disabled).toBe(true);
+      expect(takesValue(input(container))).toBe(false);
       expect(button(container, 'chat.secretRequest.save')!.disabled).toBe(true);
 
       readConnection = async () => allowed;
@@ -345,12 +346,12 @@ test('a connection read that gets no answer is read again, and the card takes a 
   jest.useFakeTimers();
   try {
     await renderCard(async (container) => {
-      expect(container.querySelectorAll('input:not([disabled])').length).toBe(0);
+      expect(container.querySelectorAll('input:not([disabled]):not([readonly])').length).toBe(0);
       connection = { canSendValues: true, route: () => true };
       await advance(1_999);
-      expect(container.querySelectorAll('input:not([disabled])').length).toBe(0);
+      expect(container.querySelectorAll('input:not([disabled]):not([readonly])').length).toBe(0);
       await advance(1);
-      expect(container.querySelector<HTMLInputElement>('input[aria-label="chat.secretRequest.inputLabel"]')!.disabled).toBe(false);
+      expect(takesValue(container.querySelector<HTMLInputElement>('input[aria-label="chat.secretRequest.inputLabel"]')!)).toBe(true);
     });
   } finally {
     jest.useRealTimers();

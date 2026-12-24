@@ -4,6 +4,7 @@ import { captureSecretRoute, type SecretRoute } from './environmentApi';
 import { nodeIdOfLocation } from './locations/location';
 import { getActiveRelayTunnel } from './relay/runtime-tunnel';
 import { buildRuntimeFetchUrl, runtimeFetch, type RuntimeFetchOptions } from './runtime-fetch';
+import { withDeadline } from './timing/withDeadline';
 
 const errorSchema = z.object({ error: z.string().min(1) }).catch({ error: '' });
 
@@ -30,12 +31,23 @@ const connectionSchema = z.object({ canSendValues: z.boolean() });
 
 export type SecretConnection = { canSendValues: boolean; route: SecretRoute };
 
+const CONNECTION_READ_DEADLINE_MS = 8_000;
+
+const judgeConnection = async (signal: AbortSignal): Promise<boolean | null> => {
+    const response = await runtimeFetch(CONNECTION_PATH, { signal });
+    if (response.status === 401) return null;
+    const answered = response.ok ? connectionSchema.safeParse(await response.json().catch(() => null)) : null;
+    return answered?.success ? answered.data.canSendValues : reachesServerSecurely(CONNECTION_PATH);
+};
+
 export async function readSecretConnection(): Promise<SecretConnection | null> {
     const route = captureSecretRoute();
-    const response = await runtimeFetch(CONNECTION_PATH).catch(() => null);
-    if (!response || response.status === 401) return null;
-    const answered = response.ok ? connectionSchema.safeParse(await response.json().catch(() => null)) : null;
-    return { canSendValues: answered?.success ? answered.data.canSendValues : reachesServerSecurely(CONNECTION_PATH), route };
+    const controller = new AbortController();
+    const canSendValues = await withDeadline(CONNECTION_READ_DEADLINE_MS, judgeConnection(controller.signal), 'The secret connection read').catch(() => {
+        controller.abort();
+        return null;
+    });
+    return canSendValues === null ? null : { canSendValues, route };
 }
 
 const INSECURE_ROUTE_ERROR = 'This window reaches OpenChamber over plain HTTP from another computer, so the secret was not sent.';

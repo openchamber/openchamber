@@ -25,7 +25,10 @@ export function useSecretConnection(enabled: boolean) {
     };
     loadRef.current = load;
     void load();
-    const unsubscribe = subscribeRuntimeEndpointChanged(() => void load());
+    const unsubscribe = subscribeRuntimeEndpointChanged(() => {
+      setConnection(null);
+      void load();
+    });
     return () => {
       current = false;
       loadRef.current = idleLoad;

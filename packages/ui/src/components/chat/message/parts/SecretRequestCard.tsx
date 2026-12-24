@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useI18n } from '@/lib/i18n';
+import { cn } from '@/lib/utils';
 import type { ToolPart } from '@/lib/opencode/model';
 import type { RequestedSecret, RequestedSecretRun } from '@/lib/opencode/tools';
 import { useSecretConnection } from '@/hooks/useSecretConnection';
@@ -21,12 +22,13 @@ import { useMachineNameOf } from '@/components/browser/previewPlaceHints';
 
 import ToolPartRow from './ToolPart';
 
-function SecretInput({ value, onChange, placeholder, ariaLabel, disabled, enterKeyHint }: {
+function SecretInput({ value, onChange, placeholder, ariaLabel, disabled, locked, enterKeyHint }: {
     value: string;
     onChange: (value: string) => void;
     placeholder: string;
     ariaLabel: string;
     disabled: boolean;
+    locked: boolean;
     enterKeyHint?: 'next';
 }) {
     const { t } = useI18n();
@@ -45,7 +47,9 @@ function SecretInput({ value, onChange, placeholder, ariaLabel, disabled, enterK
                 data-lpignore="true"
                 data-bwignore
                 disabled={disabled}
-                className="w-full pe-9"
+                readOnly={locked}
+                aria-disabled={locked || undefined}
+                className={cn('w-full pe-9', locked && 'pointer-events-none cursor-not-allowed opacity-50')}
             />
             <Button
                 type="button"
@@ -55,7 +59,7 @@ function SecretInput({ value, onChange, placeholder, ariaLabel, disabled, enterK
                 aria-label={t(revealed ? 'chat.secretRequest.hideSecret' : 'chat.secretRequest.showSecret')}
                 aria-pressed={revealed}
                 title={t(revealed ? 'chat.secretRequest.hideSecret' : 'chat.secretRequest.showSecret')}
-                disabled={disabled}
+                disabled={disabled || locked}
                 onClick={() => setRevealed((current) => !current)}
             >
                 <Icon name={revealed ? 'eye-off' : 'eye'} className="size-4" />
@@ -82,7 +86,7 @@ function SecretCallRow({ part }: { part: ToolPart }) {
 function InsecureConnectionNote() {
     const { t } = useI18n();
     return (
-        <div className="flex items-start gap-1.5 typography-meta" style={{ color: 'var(--status-warning)' }}>
+        <div className="flex items-start gap-1.5 typography-meta" style={{ color: 'var(--status-warning)', animation: 'oc-fade-in-only 160ms ease-out' }}>
             <Icon name="error-warning" className="mt-0.5 size-3.5 shrink-0" />
             <span className="min-w-0 flex-1">{t('chat.secretRequest.insecureNote')}</span>
         </div>
@@ -177,43 +181,39 @@ export function SecretRequestCard({ part, request }: { part: ToolPart; request: 
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             toast.error(t('chat.secretRequest.saveFailed'), { description: message });
-            await Promise.all([refreshConnection(), machine ? refresh() : undefined]);
+            void Promise.all([refreshConnection(), machine ? refresh() : undefined]);
         } finally {
             setBusy(false);
         }
     }, [connection, directory, machine, part.callID, part.sessionID, refresh, refreshConnection, t]);
 
     const answerable = machine === null || read?.kind === 'open';
-    const blockRef = useWaitingIntoView(!sent && answerable && connection !== null);
+    const blockRef = useWaitingIntoView(!sent && answerable);
     if (sent) return <SecretCallRow part={part} />;
     if (read?.kind === 'machine-only') return <MachineOnlyNote machine={machine} needsUpdate={read.needsUpdate} />;
     if (!answerable) return listed && read === null ? null : <SecretCallRow part={part} />;
-    if (connection === null) return null;
 
     return (
         <div ref={blockRef} className="oc-tile my-2 rounded-xl p-4" data-secret-request-status="waiting" data-waiting-page={part.id}>
             <div className="typography-ui-label font-semibold text-foreground">{request.label}</div>
             <p className="mt-1 whitespace-pre-wrap break-words typography-markdown text-muted-foreground">{request.reason}</p>
-            {connection?.canSendValues === false ? (
-                <div className="mt-3"><InsecureConnectionNote /></div>
-            ) : (
-                <form
-                    className="mt-3 flex items-center gap-2"
-                    onSubmit={(event) => {
-                        event.preventDefault();
-                        if (value.trim() && !busy && typable) void send({ value });
-                    }}
-                >
-                    <SecretInput
-                        value={value}
-                        onChange={setValue}
-                        placeholder={request.placeholder ?? t('chat.secretRequest.placeholder')}
-                        ariaLabel={t('chat.secretRequest.inputLabel')}
-                        disabled={busy || !typable}
-                    />
-                    <Button type="submit" disabled={busy || offline || !typable || !value.trim()}>{t('chat.secretRequest.save')}</Button>
-                </form>
-            )}
+            <form
+                className="mt-3 flex items-center gap-2"
+                onSubmit={(event) => {
+                    event.preventDefault();
+                    if (value.trim() && !busy && typable) void send({ value });
+                }}
+            >
+                <SecretInput
+                    value={value}
+                    onChange={setValue}
+                    placeholder={request.placeholder ?? t('chat.secretRequest.placeholder')}
+                    ariaLabel={t('chat.secretRequest.inputLabel')}
+                    disabled={busy}
+                    locked={!typable}
+                />
+                <Button type="submit" disabled={busy || offline || !typable || !value.trim()}>{t('chat.secretRequest.save')}</Button>
+            </form>
             <div className="mt-2 flex items-center gap-1.5 typography-meta text-muted-foreground">
                 <Icon name="shield-check" className="size-3.5 shrink-0" />
                 <span className="min-w-0 flex-1">{machine ? t('chat.secretRequest.privacyOnMachine', { machine }) : t('chat.secretRequest.privacy')}</span>
@@ -221,6 +221,7 @@ export function SecretRequestCard({ part, request }: { part: ToolPart; request: 
                     {t('chat.secretRequest.decline')}
                 </Button>
             </div>
+            {connection?.canSendValues === false ? <div className="mt-2"><InsecureConnectionNote /></div> : null}
             {offline ? <p className="typography-meta text-muted-foreground">{t('connection.unavailable.reconnectToSubmit')}</p> : null}
         </div>
     );
@@ -253,7 +254,7 @@ export function SecretRunCard({ part, run }: { part: ToolPart; run: RequestedSec
     const { connection, refreshConnection } = useSecretConnection(waiting);
     const typable = connection?.canSendValues === true;
 
-    const asking = waiting && card !== null && connection !== null && (card.fields.length > 0 || card.saved.length > 0);
+    const asking = waiting && card !== null && (card.fields.length > 0 || card.saved.length > 0);
     const blockRef = useWaitingIntoView(asking);
     const asked = React.useMemo(
         () => (asking && card ? run.fields.filter((field) => card.fields.includes(field.env) && !card.saved.includes(field.env)) : []),
@@ -290,7 +291,7 @@ export function SecretRunCard({ part, run }: { part: ToolPart; run: RequestedSec
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             toast.error(t('chat.secretRun.sendFailed'), { description: message });
-            await Promise.all([refresh(), refreshConnection()]);
+            void Promise.all([refresh(), refreshConnection()]);
         } finally {
             setBusy(false);
         }
@@ -345,7 +346,7 @@ export function SecretRunCard({ part, run }: { part: ToolPart; run: RequestedSec
                                         {t('chat.secretRun.forgetSaved')}
                                     </Button>
                                 </div>
-                            ) : connection?.canSendValues === false ? null : (
+                            ) : (
                                 <>
                                     <form className="flex" data-secret-field={field.env} onSubmit={submit}>
                                         <SecretInput
@@ -353,14 +354,15 @@ export function SecretRunCard({ part, run }: { part: ToolPart; run: RequestedSec
                                             onChange={(value) => setValues((current) => ({ ...current, [field.env]: value }))}
                                             placeholder={field.placeholder ?? t('chat.secretRequest.placeholder')}
                                             ariaLabel={field.label}
-                                            disabled={busy || !typable}
+                                            disabled={busy}
+                                            locked={!typable}
                                             enterKeyHint={missing(field) ? 'next' : undefined}
                                         />
                                     </form>
                                     <Select<SecretKeep>
                                         value={keep[field.env] ?? 'once'}
                                         onValueChange={(value) => setKeep((current) => ({ ...current, [field.env]: value }))}
-                                        disabled={busy}
+                                        disabled={busy || !typable}
                                     >
                                         <SelectTrigger aria-label={t('chat.secretRun.keepLabel')} className="h-7 w-fit px-2 typography-meta text-muted-foreground">
                                             <SelectValue>{t(SECRET_KEEP_LABEL_KEYS[keep[field.env] ?? 'once'])}</SelectValue>
@@ -376,7 +378,6 @@ export function SecretRunCard({ part, run }: { part: ToolPart; run: RequestedSec
                         </div>
                     );
                 })}
-                {connection?.canSendValues === false && asked.length > 0 ? <InsecureConnectionNote /> : null}
                 {reusedLabels.length > 0 ? (
                     <div className="typography-meta text-muted-foreground">{t('chat.secretRun.reused', { labels: reusedLabels.join(', ') })}</div>
                 ) : null}
@@ -400,6 +401,7 @@ export function SecretRunCard({ part, run }: { part: ToolPart; run: RequestedSec
                     </Button>
                     <Button type="button" size="sm" disabled={busy || offline || !complete} onClick={() => submit()}>{t('chat.secretRun.submit')}</Button>
                 </div>
+                {connection?.canSendValues === false && asked.length > 0 ? <InsecureConnectionNote /> : null}
             </div>
         </div>
     );
