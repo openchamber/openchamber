@@ -136,7 +136,8 @@ pub struct PartTextProps {
 /// 32 pt header (its language in 13/17.33 mono, its actions 24 pt ghost
 /// buttons with a 5 pt radius, 6 pt from the end), its lines numbered in a
 /// 44 pt column (each number 13 pt before its end), code 12/23 padded 12 by
-/// 10. Off the phone a 10 pt scrollbar has its room at the code's end. The
+/// 10. The phone's code is 14 pt, its code and table lines the prose's.
+/// Off the phone a 10 pt scrollbar has its room at the code's end. The
 /// text's own color is `PartText`'s, by variant.
 /// Colors are passed as closures: bound, they win over the text view's own
 /// bound colors (a link's primary, a quote's 80% foreground) and follow
@@ -151,13 +152,20 @@ fn prose_metrics(variant: &str, phone: bool) -> (f32, f32) {
     }
 }
 
-/// Inline code takes React's `--text-code`, which grows on the phone. Its
+/// Code takes React's `--text-code`, which grows on the phone. Inline code's
 /// line is the prose's, as in React, where the shorter span sits inside it.
-fn inline_code_size(phone: bool) -> f32 {
+fn code_size(phone: bool) -> f32 {
     if phone { 14.0 } else { 12.0 }
 }
 
+/// Lines of code blocks and tables. On the phone they inherit the prose's
+/// line, as in React.
+fn block_line(prose_line: f32, phone: bool) -> f32 {
+    if phone { prose_line } else { 23.0 }
+}
+
 fn chat_parts((prose_size, prose_line): (f32, f32), code_size: f32, phone: bool, reasoning: bool) -> TextViewParts {
+    let block_line = block_line(prose_line, phone);
     let ink = |normal| token(if reasoning { "surface-muted-foreground" } else { normal });
     let heading = ink("foreground");
     let bold = ink("markdown-bold");
@@ -196,11 +204,11 @@ fn chat_parts((prose_size, prose_line): (f32, f32), code_size: f32, phone: bool,
         })
         .part(TextViewPart::CodeBlockCode, move |s| {
             let end = if phone { 12.0 } else { 22.0 };
-            s.text_size(px(12.0)).line_height(px(23.0)).pl(px(12.0)).pr(px(end)).py(px(10.0))
+            s.text_size(px(code_size)).line_height(px(block_line)).pl(px(12.0)).pr(px(end)).py(px(10.0))
         })
         .part(TextViewPart::CodeBlockLineNumbers, |s| s.w(px(44.0)))
         .part(TextViewPart::CodeBlockLineNumber, move |s| {
-            s.text_size(px(12.0)).line_height(px(23.0)).pr(px(13.0)).mt(px(10.0)).text_color(line_number)
+            s.text_size(px(code_size)).line_height(px(block_line)).pr(px(13.0)).mt(px(10.0)).text_color(line_number)
         })
         .part(TextViewPart::Code, move |s| {
             s.text_color(inline).bg(chip).rounded(px(6.0)).text_size(px(code_size)).px(px(5.6)).py(px(1.6))
@@ -215,10 +223,10 @@ fn chat_parts((prose_size, prose_line): (f32, f32), code_size: f32, phone: bool,
         .part(TextViewPart::TableGrid, move |s| s.rounded(px(8.0)).overflow_hidden().border_color(table_frame).bg(code_bg))
         .part(TextViewPart::TableHead, |s| s.bg(|| AdaptiveColor::TRANSPARENT))
         .part(TextViewPart::TableHeaderCell, move |s| {
-            s.text_size(px(14.0)).line_height(px(23.0)).font_weight(FontWeight::SEMIBOLD).text_color(heading).px(px(16.0)).py(px(10.0))
+            s.text_size(px(14.0)).line_height(px(block_line)).font_weight(FontWeight::SEMIBOLD).text_color(heading).px(px(16.0)).py(px(10.0))
         })
         .part(TextViewPart::TableCell, move |s| {
-            s.text_size(px(14.0)).line_height(px(23.0)).text_color(cell).border_color(table_line).px(px(16.0)).py(px(10.0))
+            s.text_size(px(14.0)).line_height(px(block_line)).text_color(cell).border_color(table_line).px(px(16.0)).py(px(10.0))
         });
     if !reasoning {
         return parts;
@@ -303,7 +311,7 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
     let phone = props.phone.get_untracked();
     let kind = props.variant.get_untracked();
     let prose = prose_metrics(&kind, phone);
-    provide_context(chat_parts(prose, inline_code_size(phone), phone, kind.as_ref() == "reasoning"));
+    provide_context(chat_parts(prose, code_size(phone), phone, kind.as_ref() == "reasoning"));
     let has_link = |links: Prop<Vec<SharedString>>| move |href: &str| links.with(|links| links.iter().any(|link| link.as_ref() == href));
     let is_session = has_link(props.session_links);
     let is_reference = has_link(props.reference_links);
@@ -946,7 +954,7 @@ impl PartialEq for PartSignals {
 
 #[cfg(test)]
 mod tests {
-    use super::{inline_code_size, prose_metrics};
+    use super::{block_line, code_size, prose_metrics};
 
     #[test]
     fn transcript_prose_matches_desktop_and_mobile() {
@@ -956,7 +964,10 @@ mod tests {
         assert_eq!(prose_metrics("reasoning", false), (12.5, 20.0));
         assert_eq!(prose_metrics("user", true), (16.0, 26.0));
         assert_eq!(prose_metrics("user", false), (14.0, 23.0));
-        assert_eq!(inline_code_size(true), 14.0);
-        assert_eq!(inline_code_size(false), 12.0);
+        assert_eq!(code_size(true), 14.0);
+        assert_eq!(code_size(false), 12.0);
+        assert_eq!(block_line(prose_metrics("assistant", true).1, true), 26.0);
+        assert_eq!(block_line(prose_metrics("reasoning", true).1, true), 23.0);
+        assert_eq!(block_line(prose_metrics("assistant", false).1, false), 23.0);
     }
 }
