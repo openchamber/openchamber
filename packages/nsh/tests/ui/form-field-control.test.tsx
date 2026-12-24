@@ -33,18 +33,10 @@ describe("FormFieldControl", () => {
     test(`every state and control is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit("form-field-control", { colorScheme: scheme });
       let compared = 0;
-      for (const { id: state, field } of formFieldControlStates) {
+      for (const { id: state } of formFieldControlStates) {
         for (const suffix of parts) {
           const id = `${state}${suffix}`;
-          // React names the box around the "rtl" state like the "rtl-frame" state inside the next one, so the last is the state.
-          // React's checkbox carries a hidden 1 px input for form submission, which the reference names after the field.
-          const hiddenInput = (suffix === "-number" || suffix === "-text") && (field.type === "boolean" || field.type === "multiselect");
-          // The clash also leaves the answer field of "rtl-frame" unnamed in the reference; the state's own height covers it.
-          if (id === "form-field-control-rtl-frame-text") {
-            expect(app.layout(`id:${id}`)?.height).toBe(app.layout("id:form-field-control-text-text")?.height);
-            continue;
-          }
-          const expected = hiddenInput ? undefined : react.nodes.findLast((node: { testID: string | null }) => node.testID === id);
+          const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
           if (!expected) {
             expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
             continue;

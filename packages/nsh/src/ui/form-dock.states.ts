@@ -47,6 +47,7 @@ export const formDockStates: readonly FormDockState[] = [
   { ...OPEN, id: "dock-restored", step: 1, answer: "Restored note" },
   { ...OPEN, id: "dock-untitled", forms: [{ ...formNote, title: "" }] },
   { ...OPEN, id: "dock-narrow", width: 320, forms: [{ ...formChoice, title: "A title that has to fit beside the controls in a narrow composer" }] },
+  { ...OPEN, id: "dock-crowded", width: 390, forms: [{ ...formChoice, title: "A title that gives way to the steps", fields: [...formChoice.fields, ...["three", "four", "five"].map((key) => ({ key, type: "string" as const, title: key }))] }, formNote] },
   { ...OPEN, id: "dock-rtl", direction: "rtl" },
   { ...OPEN, id: "dock-uk", locale: "uk" },
 ];

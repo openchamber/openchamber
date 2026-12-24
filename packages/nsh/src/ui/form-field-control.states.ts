@@ -89,5 +89,5 @@ export const formFieldControlStates: readonly FormFieldControlState[] = [
     direction: "ltr",
     field: { key: "lang", type: "string", title: "اختر اللغة", options: [{ value: "ar", label: "العربية" }, { value: "he", label: "עברית" }] },
   },
-  { id: "form-field-control-rtl-frame", width: 420, direction: "rtl", field: { key: "summary", type: "string", title: "Summary" } },
+  { id: "form-field-control-direction-rtl", width: 420, direction: "rtl", field: { key: "summary", type: "string", title: "Summary" } },
 ];

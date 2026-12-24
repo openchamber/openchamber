@@ -1,5 +1,6 @@
 import type { Session } from "@/lib/opencode/model";
 import type { ChildStoreManager } from "@/sync/child-store";
+import { computeSubtreeIds } from "@/sync/scoped-blocking-requests";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 
 let bridged: ChildStoreManager | null = null;
@@ -25,6 +26,16 @@ export function childSessionsOf(parentId: string): Session[] {
     for (const session of sessions) if (session.parentID === parentId) found.set(session.id, session);
   }
   return [...found.values()];
+}
+
+export function descendantSessionsOf(rootId: string): Session[] {
+  const byId = new Map(useGlobalSessionsStore.getState().entityById);
+  for (const store of bridged?.children.values() ?? []) {
+    for (const session of store.getState().session) byId.set(session.id, session);
+  }
+  const sessions = [...byId.values()];
+  const inside = computeSubtreeIds(sessions, rootId);
+  return sessions.filter((session) => session.id !== rootId && inside.has(session.id));
 }
 
 export function subscribeSessionRecords(listener: () => void): () => void {

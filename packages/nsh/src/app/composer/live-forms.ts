@@ -18,6 +18,7 @@ import { LOCATION_SCOPED_FORM_SESSION_ID as globalId } from "@/sync/location-sco
 import { chatActionUnavailable } from "../connection/action-availability";
 import { sessions } from "../../sources/desktop-data";
 import { memo, select } from "../../state/bind";
+import { descendantSessionsOf, sessionRecord, subscribeSessionRecords } from "../../state/session-records";
 import { captureRuntimeInstance, getRuntimeKey } from "../../state/runtime-switch";
 import type { FormDockProps } from "../../ui/form-dock";
 
@@ -29,7 +30,9 @@ type Dock = Omit<FormDockProps, "sessionId" | "directory" | "hidden">;
 
 // A child may have a pending model or effort selection of its own. Never apply the parent's footer to it.
 async function prepareChild(id: string, directory: string, runtimeKey: string) {
-  const record = sessions().items.find(row => row.id === id);
+  const listed = sessions().items.find(row => row.id === id);
+  const held = listed ? undefined : sessionRecord(id);
+  const record = listed ?? (held && { agent: held.agent, model: held.model && `${held.model.providerID}/${held.model.id}`, variant: held.model?.variant });
   const picks = useSelectionStore.getState();
   const agent = picks.getSessionAgentPick(id) ?? undefined;
   const selected = picks.getSessionModelPick(id);
@@ -48,8 +51,20 @@ async function prepareChild(id: string, directory: string, runtimeKey: string) {
 export function liveForms(session: () => string | null, location: () => string, prepare: () => ((id: string, directory: string) => Promise<() => void>) | null, panel: Pick<FormDockProps, "mode" | "onClearanceChange">): { dock: Dock; childPermissions: () => readonly PermissionRequest[]; refreshPermissions: () => void; sendDismissable: () => ReadonlySet<string>; ownForms: () => readonly FormRequest[] } {
   const scope = computed(() => ({ id: session(), directory: location(), key: getRuntimeKey(), current: captureRuntimeInstance() }));
   const snapshot = signal<{ owner: ReturnType<typeof scope>; forms: readonly FormRequest[] } | null>(null);
-  const tree = computed(() => sessions().items.map(row => sessionOfNativeRow(row, location())).filter(row => !isBtwSession(row)));
-  const ids = computed(() => scope().id ? computeSubtreeIds(tree(), scope().id ?? "") : new Set<string>());
+  const recordChanges = signal(0);
+  cleanup(subscribeSessionRecords(() => recordChanges.update(count => count + 1)));
+  const descendants = memo(() => {
+    recordChanges();
+    const { id } = scope();
+    return id ? descendantSessionsOf(id) : [];
+  }, (previous, next) => previous.length === next.length && previous.every((session, index) => session === next[index]));
+  const tree = computed(() => {
+    const listed = sessions().items.map(row => sessionOfNativeRow(row, location()));
+    const known = new Set(listed.map(row => row.id));
+    return [...listed, ...descendants().filter(session => !known.has(session.id))].filter(row => !isBtwSession(row));
+  });
+  const ids = memo(() => scope().id ? computeSubtreeIds(tree(), scope().id ?? "") : new Set<string>(),
+    (previous, next) => previous.size === next.size && [...previous].every(id => next.has(id)));
   function grouped<T extends { sessionID: string }>(items: readonly T[]) {
     const result: Record<string, T[]> = Object.create(null);
     for (const item of items) (result[item.sessionID] ??= []).push(item);

@@ -109,4 +109,14 @@ describe("FormDock", () => {
     expect(app.count("id:dock-deferred")).toBe(0);
     expect(app.storage().reply).toBeUndefined();
   });
+
+  test("on a phone the crowded header keeps the toggle's 36 px, so no step covers its arrow", async () => {
+    const app = await openUnit("form-dock", { platform: "ios", width: 390, height: 844 }, { state: "dock-crowded" });
+    const toggle = app.layout("id:dock-crowded-toggle");
+    const step = app.layout("id:dock-crowded-step-0");
+    if (!toggle || !step) throw new Error("The crowded header is not drawn");
+    expect(toggle.width).toBe(36);
+    expect(step.x).toBeGreaterThanOrEqual(toggle.x + 36);
+    expect(app.texts()).toContain(t("chat.formDock.progress", { current: "1", total: "5" }));
+  });
 });

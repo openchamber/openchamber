@@ -1,13 +1,17 @@
 import { useState } from "react";
+import { OpenCode } from "@opencode/client";
 
 import { FormFieldControl } from "@/components/chat/FormFieldControl";
 import { initialFormValues, valueOf } from "@/components/chat/formCardState";
 import type { FormValues } from "@/components/chat/formCardState";
 import { I18nProvider } from "@/lib/i18n";
+import { SyncProvider } from "@/sync/sync-context";
 
 import { formFieldControlStates } from "../../../src/ui/form-field-control.states";
 import type { FormFieldControlState } from "../../../src/ui/form-field-control.states";
 import { Tag, Tagger } from "./tag";
+
+const sdk = OpenCode.make({ baseUrl: "http://form.test", fetch: () => new Promise<Response>(() => undefined) });
 
 const tagParts = (root: HTMLElement) => {
   for (const state of formFieldControlStates) {
@@ -22,7 +26,7 @@ const tagParts = (root: HTMLElement) => {
       if (field.custom) buttons[options.length]?.setAttribute("data-testid", `${state.id}-other`);
     }
     control.querySelector("a")?.setAttribute("data-testid", `${state.id}-link`);
-    control.querySelector("input")?.setAttribute("data-testid", `${state.id}-number`);
+    control.querySelector('input[type="number"]')?.setAttribute("data-testid", `${state.id}-number`);
     control.querySelector("textarea")?.setAttribute("data-testid", `${state.id}-text`);
   }
 };
@@ -48,13 +52,15 @@ function State({ state }: { state: FormFieldControlState }) {
 
 export function FormFieldControlFixture() {
   return (
-    <I18nProvider>
-      <Tagger apply={tagParts} />
-      <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 12, padding: 16 }}>
-        {formFieldControlStates.map((state) => (
-          <State key={state.id} state={state} />
-        ))}
-      </div>
-    </I18nProvider>
+    <SyncProvider sdk={sdk} directory="/work/form-field-control">
+      <I18nProvider>
+        <Tagger apply={tagParts} />
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 12, padding: 16 }}>
+          {formFieldControlStates.map((state) => (
+            <State key={state.id} state={state} />
+          ))}
+        </div>
+      </I18nProvider>
+    </SyncProvider>
   );
 }

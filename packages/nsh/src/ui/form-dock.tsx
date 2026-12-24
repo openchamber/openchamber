@@ -62,7 +62,7 @@ export type FormDockProps = {
 
 const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
-const HEADER = "max-[1025px]:pointer-coarse:min-h-9 flex-1 min-w-0 flex-row items-center gap-2 text-muted-foreground transition-colors hover:text-foreground";
+const HEADER = "max-[1025px]:pointer-coarse:min-h-9 flex-1 min-w-0 max-[1025px]:pointer-coarse:min-w-9 flex-row items-center gap-2 text-muted-foreground transition-colors hover:text-foreground";
 const GLYPH = "max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9 justify-center rounded p-1 text-muted-foreground transition-colors hover:bg-interactive-hover/30 hover:text-foreground";
 const noForms: readonly FormRequest[] = [];
 const noRecovered: readonly RecoveredQuestion[] = [];
