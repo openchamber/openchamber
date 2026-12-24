@@ -1,13 +1,14 @@
-import { platform, Scroll, signal, Storage, Text, UrlScheme, View } from "nsh";
+import { platform, Scroll, signal, Storage, Text, untracked, UrlScheme, View } from "nsh";
 import { Application } from "nsh/desktop";
 import { Data, SecureStore, type Status } from "openchamber-native";
 
 import { normalizePath } from "@/lib/pathNormalization";
 import { loadSelectedSidebarPreview } from "../app/sidebar/startup-preview";
-import { hasWebSessionRoute } from "../app/web-session-route";
+import { hasWebSessionRoute, readRoutedSessionAhead } from "../app/web-session-route";
 import { resolveWebConnection } from "../lib/web-connection";
 import { probeMobileServer } from "../app/mobile-connect/server-probe";
 import { readMobileSavedConnections } from "../app/mobile-connect/saved-connections";
+import { phoneSurface } from "../host/phone-surface";
 import { currentTitleBar, windowDragEnabled } from "../host/title-bar";
 import { status } from "../sources/desktop-data";
 import { switchRuntimeEndpoint } from "../state/runtime-switch";
@@ -114,6 +115,7 @@ export async function connectTestBuild(): Promise<void> {
     } else if (!(await connectOwnServer())) {
       await connectFirst();
     }
+    if (!untracked(phoneSurface)) readRoutedSessionAhead();
   } catch (error) {
     if (platform.os === "macos") console.error("[startup] Local server startup failed", error);
     discoveryError.set(String(error));

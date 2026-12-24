@@ -1,19 +1,42 @@
-import { effect, platform, untracked, UrlScheme, type Accessor } from "nsh";
+import { effect, platform, signal, untracked, UrlScheme, type Accessor } from "nsh";
+import { Data } from "openchamber-native";
 
 import { isSessionOpenRedirect, openSession, openSessionLink } from "@/lib/router/openSessionFromRoute";
 import { getFallbackProjectDirectory } from "@/stores/config/projectDefaults";
 import { parseRoute } from "@/lib/router/parseRoute";
 
-import { status } from "../sources/desktop-data";
+import { status, transcript as live } from "../sources/desktop-data";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
 
 const addressOf = (url: string | null | undefined) => url && URL.canParse(url) ? new URL(url) : null;
 
+const routedSession = (): string | null => {
+  const address = platform.os === "web" ? addressOf(UrlScheme.url()) : null;
+  return address && parseRoute(address.searchParams).sessionId;
+};
+
 export function hasWebSessionRoute(): boolean {
-  if (platform.os !== "web") return false;
-  const address = addressOf(UrlScheme.url());
-  return address !== null && parseRoute(address.searchParams).sessionId !== null;
+  return routedSession() !== null;
+}
+
+const readAhead = signal<string | null>(null);
+export const sessionReadAhead: Accessor<string | null> = readAhead;
+
+export function readRoutedSessionAhead(): void {
+  const id = routedSession();
+  if (!id) return;
+  readAhead.set(id);
+  Data.openSession(id);
+}
+
+export function claimSessionReadAhead(id: string, directory: string | null): void {
+  const ahead = untracked(readAhead);
+  if (!ahead) return;
+  readAhead.set(null);
+  const opened = untracked(live);
+  const elsewhere = directory !== null && directory !== untracked(status).project;
+  if (ahead === id && opened.session === id && (opened.failed || elsewhere)) Data.openSession(id);
 }
 
 export function watchWebSessionRoute(selectionCovered?: Accessor<boolean>) {

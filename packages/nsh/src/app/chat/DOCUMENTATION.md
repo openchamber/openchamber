@@ -55,6 +55,12 @@ The Rust engine owns the read (`ext/openchamber-native/src/sync`), with React's 
 - A history read during an answer returns the text published so far, and text events carry no position. `streamed_text.rs` keeps what the stream said meanwhile and joins it to the page where the two overlap; while the place is unclear the page's text stands and the next event settles it. A read sent before the stream opened, or before a gap, cannot be joined: its running step waits for one more read. If the stream starts exactly where the page ends and its first piece repeats the page's ending, that piece is missing until the text part ends.
 - An older page continues until it starts at a prompt, two extra pages at most.
 
+## Start on the web
+
+A page whose address names a session reads its history as soon as the server is connected (`readRoutedSessionAhead`, `app/web-session-route.ts`), while the shell still mounts. `AppRoot` doesn't show that session until the route or the reader selects it (`claimSessionReadAhead`), because only then is its directory known: scroll memory, permissions and prompt contexts are kept per directory. Claiming opens the session again if the early read failed, as it does behind the sign-in, or if the chat lives outside the connected project. The phone layout doesn't read ahead.
+
+The panels, dialogs and session switcher wait for `onFirstTranscriptFrame`. It fires two frames after the rows can be seen, so not while `findingPlace` hides them.
+
 ## Where a session opens
 
 On entry, once the history has arrived and the transcript has a viewport, `ChatColumn` (`entry-position.ts`) places it in React's order (`hooks/useChatTimelineScroll.ts`, the entry effect): a pending message-focus request (`lib/router/messageFocus`), then the first unread reply, then the remembered position, then the bottom. A scroll sent earlier can be consumed while the list is still empty or hidden behind the loading placeholder. Until the place is found and has held for two frames the rows are drawn but not shown (`findingPlace`), so the end never flashes first; 800 ms after the first rows they show wherever they are, as React's reveal gate does (`timelineRevealGate.ts`).

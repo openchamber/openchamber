@@ -413,7 +413,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
   let firstFrameReported = false;
   effect(() => {
     const notify = props.onFirstTranscriptFrame;
-    if (!notify || firstFrameReported || !loaded() || showsPlaceholder() || !timelineHasLayout()) return;
+    if (!notify || firstFrameReported || !loaded() || showsPlaceholder() || !timelineHasLayout() || (entry.findingPlace() && !empty())) return;
     let frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => {
         firstFrameReported = true;

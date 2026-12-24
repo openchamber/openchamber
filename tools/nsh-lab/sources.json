@@ -1332,6 +1332,10 @@
       "executable": false,
       "sha256": "9d9650487dc835d5cb346cba1ff977eb00a50c5b772ef5ef7f40b3858de3bd44"
     },
+    "loop/scenarios/start.mjs": {
+      "executable": false,
+      "sha256": "570e4b8bea91e35288736a325ba5f0c4eeabf905840f11d4c96c1875b8ba91d7"
+    },
     "loop/scenarios/tool-row.mjs": {
       "executable": false,
       "sha256": "1da2745507b980c83a8efd89cb5dd15b0bb8fe7fcb3262339c0540ae4d13bf6d"

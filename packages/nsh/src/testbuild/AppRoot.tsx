@@ -20,7 +20,7 @@ import { followActiveProject } from "../app/projects/follow-active-project";
 import { useWorktreeTopology } from "../app/worktrees/worktree-topology";
 import { SidebarScreen } from "../app/sidebar";
 import { AppShell } from "../app/shell";
-import { hasWebSessionRoute, watchWebSessionRoute } from "../app/web-session-route";
+import { claimSessionReadAhead, hasWebSessionRoute, sessionReadAhead, watchWebSessionRoute } from "../app/web-session-route";
 import { watchWebSettingsRoute } from "../app/web-settings-route";
 import { isLinkIdentifier, requestMessageFocus } from "../chat/message-focus";
 import { sessions as listed, status, transcript as live } from "../sources/desktop-data";
@@ -100,7 +100,10 @@ export function AppRoot(props: { onShowWired: () => void }) {
   const draft = () => draftState().open;
   // Both native signals notify on every write with a fresh object (the session list on each refresh),
   // so the values everything below reads are held here and pass on only when they change.
-  const sessionId = computed(() => live().session || null);
+  const sessionId = computed(() => {
+    const id = live().session;
+    return id && id !== sessionReadAhead() ? id : null;
+  });
   // The sidebar's session list is scoped to the active project, so a session opened from another
   // project is missing from it and the directory fell back to the active project's path (the work
   // status and Changes then listed that project's files). React resolves the same directory from the
@@ -127,6 +130,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
   const openSession = (id: string) => {
     if (draft()) useSessionUIStore.getState().closeNewSessionDraft();
     if (live().session !== id) Data.openSession(id);
+    claimSessionReadAhead(id, listed().items.find((item) => item.id === id)?.directory ?? heldDirectories().get(id)?.directory ?? null);
   };
   // The draft opens with what its caller asks, as React's: the sidebar's Chats '+' targets Chats,
   // a project's '+' its directory, and no options the store's own default.
@@ -171,6 +175,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
     const released = storeHeld !== null && id === null;
     storeHeld = id;
     if (id && untracked(() => live().session) !== id) untracked(() => Data.openSession(id));
+    if (id) claimSessionReadAhead(id, useSessionUIStore.getState().currentSessionDirectory);
     if (!panelPage && released && untracked(() => live().session) !== null && !untracked(draft)) untracked(() => openDraft());
   });
   // "Add project" anywhere (sidebar, draft target, projects settings) asks through sessionEvents,
