@@ -1,10 +1,25 @@
+import { useProjectsStore } from "@/stores/useProjectsStore";
 import { effect, host, keymap, signal, Text, View } from "nsh";
 
 import { SessionNodeItem } from "../../src/ui/session-node-item";
-import { childDirectory, fixtureExpansionKey, fixtureRowProps, rowID, rowWidth, sessionNodeItemStates } from "../../src/ui/session-node-item.states";
+import { childDirectory, fixtureExpansionKey, fixtureRowProps, rowContext, rowDirectory, rowID, rowWidth, sessionNodeItemStates } from "../../src/ui/session-node-item.states";
+import type { SessionNodeItemProps } from "../../src/ui/session-node-item";
 import type { RowState } from "../../src/ui/session-node-item.states";
 import { SettingsWindow } from "../../src/ui/settings-window";
 import { probe } from "../probe";
+
+const PROJECT = { id: "fixture", label: "Fixture", path: rowDirectory };
+
+function reactRowContext(state: RowState, meta: SessionNodeItemProps["secondaryMeta"]): SessionNodeItemProps["rowContext"] {
+  return {
+    timelineProject: rowContext(state) === "timeline-mixed" ? PROJECT : null,
+    tooltipProjectLabel: PROJECT.label,
+    tooltipBranchLabel: meta?.branchLabel ?? null,
+    branchPlace: meta?.place ?? null,
+    machineName: meta?.machineName ?? null,
+    refLines: [], branchPrIconColor: undefined, primaryRef: null, moreRefCount: 0, guestMarks: [],
+  };
+}
 
 function Row({ state }: { state: RowState }) {
   const props = fixtureRowProps(state);
@@ -21,7 +36,7 @@ function Row({ state }: { state: RowState }) {
   const failed = "failed" in state;
   return (
     <View testID={`${rowID(state)}-frame`} style={{ width: rowWidth(state), direction: "rtl" in state ? "rtl" : "ltr" }}>
-      <SessionNodeItem {...props} testID={rowID(state)}
+      <SessionNodeItem {...props} testID={rowID(state)} rowContext={reactRowContext(state, props.secondaryMeta)}
         expandedParents={new Set(expanded() ? [fixtureExpansionKey(state)] : [])} toggleParent={(key) => {
           probe(`expand:${key}`)();
           expanded.set(!expanded());
@@ -44,6 +59,9 @@ function Row({ state }: { state: RowState }) {
 
 export function SessionNodeItemFixture() {
   const settings = signal(false);
+  useProjectsStore.setState({
+    projects: host.params.projects === "2" ? [PROJECT, { id: "other", label: "Other", path: "/fixture/other" }] : [PROJECT],
+  });
   effect(() => {
     if (host.params.recent === "true") return keymap.bind("mod+,", () => settings.set(true));
   });

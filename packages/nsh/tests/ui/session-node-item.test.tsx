@@ -33,14 +33,15 @@ describe("SessionNodeItem", () => {
   });
 
   test("hover and keyboard focus fade the row's facts where its actions show, so they never overlap", async () => {
-    const row = "session-node-item-plain";
+    // The failed row has a mark at its end. The plain row has no facts, in React either, so its empty box is not in the tree.
+    const row = "session-node-item-failed";
     const hovered = await openUnit("session-node-item");
     expect(hovered.viewStyle(`id:${row}-body-meta`)?.effectiveOpacity).toBe(1);
     await hovered.hover(`id:${row}-main`);
     await hovered.waitUntil(() => hovered.viewStyle(`id:${row}-actions`)?.effectiveOpacity === 1);
     expect(hovered.viewStyle(`id:${row}-body-meta`)?.effectiveOpacity).toBe(0);
     const focused = await openUnit("session-node-item");
-    for (let step = 0; step < 10 && focused.viewStyle(`id:${row}-actions`)?.effectiveOpacity !== 1; step++) await focused.keyboard.press("tab");
+    for (let step = 0; step < 40 && focused.viewStyle(`id:${row}-actions`)?.effectiveOpacity !== 1; step++) await focused.keyboard.press("tab");
     expect(focused.viewStyle(`id:${row}-actions`)?.effectiveOpacity).toBe(1);
     expect(focused.viewStyle(`id:${row}-body-meta`)?.effectiveOpacity).toBe(0);
   });
@@ -108,8 +109,15 @@ describe("SessionNodeItem", () => {
     const app = await openUnit("session-node-item");
     expect(app.count("id:session-node-item-machine-expand")).toBe(1);
     expect(app.texts()).toContain("runner-branch");
-    expect(app.texts()).toContain("Fixture");
     expect(app.count("role:image[Machine: Fixture runner]")).toBeGreaterThan(0);
+    expect(app.count("id:session-node-item-machine-detailed-expand")).toBe(1);
+  });
+
+  test("a detailed row names its project only while there is more than one, as in React", async () => {
+    const alone = await openUnit("session-node-item");
+    expect(alone.texts()).not.toContain("Fixture");
+    const two = await openUnit("session-node-item", {}, { projects: "2" });
+    expect(two.texts().filter((text) => text === "Fixture")).toHaveLength(1);
   });
 
   test("the row around a chat's title is not a button of its own", async () => {
