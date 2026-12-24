@@ -36,6 +36,11 @@
       "allowedVersions": "<25"
     },
     {
+      "description": "@types/vscode follows the oldest VS Code we support (engines.vscode in packages/vscode); vsce refuses to package the extension with newer types. Lift both together",
+      "matchPackageNames": ["@types/vscode"],
+      "allowedVersions": "<=1.85.0"
+    },
+    {
       "description": "plugin-react majors track Vite majors (v6 needs Vite 8), so they land together",
       "matchPackageNames": ["vite", "@vitejs/plugin-react"],
       "matchUpdateTypes": ["major"],
