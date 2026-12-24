@@ -6,11 +6,13 @@ import { t } from "../../src/lib/i18n";
 import { handToLeadLeads, handToLeadMenuStates } from "../../src/ui/hand-to-lead-menu.states";
 import reactDark from "../../units/hand-to-lead-menu/react.dark.layout.json";
 import reactLight from "../../units/hand-to-lead-menu/react.light.layout.json";
+import { withoutFocusLayer } from "../helpers/focus-layer";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const reference = { light: reactLight, dark: reactDark };
 const OPEN = "hand-to-lead-menu-open";
 const CLOSED = "hand-to-lead-menu-closed";
+const RTL = "hand-to-lead-menu-rtl";
 const BEHAVIOR = "hand-to-lead-menu-behavior";
 
 type ReferenceNode = (typeof reactLight)["nodes"][number];
@@ -45,7 +47,8 @@ describe("HandToLeadMenu", () => {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit("hand-to-lead-menu", { colorScheme: scheme });
       await app.waitUntil(() => app.shows(id(OPEN)));
-      for (const node of react.nodes) {
+      await app.hover(id(RTL));
+      for (const node of withoutFocusLayer(react, [RTL]).nodes) {
         if (!node.testID || node.testID === "fixture") continue;
         expectReactBox({ id: node.testID, height: app.layout(id(node.testID))?.height, fill: fill(app, node.testID) }, {
           id: node.testID,

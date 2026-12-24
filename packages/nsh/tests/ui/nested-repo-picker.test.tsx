@@ -5,6 +5,7 @@ import { nestedRepoPickerStates } from "../../src/ui/nested-repo-picker.states";
 import interactions from "../../units/nested-repo-picker/interactions.json";
 import reactDark from "../../units/nested-repo-picker/react.dark.layout.json";
 import reactLight from "../../units/nested-repo-picker/react.light.layout.json";
+import { withoutFocusLayer } from "../helpers/focus-layer";
 import { openUnit, probeCount } from "../helpers/open-unit";
 import { expectReferenceBoxes } from "../helpers/react-reference";
 
@@ -28,7 +29,9 @@ describe("NestedRepoPicker", () => {
       const app = await openUnit(unit, { colorScheme: scheme });
       await app.waitFor("id:fixture");
       await app.waitFor(`id:${unit}-open-item-/src/tools/runner`);
-      expectReferenceBoxes(app, react);
+      for (const key of ["shift+tab", "escape", "enter"]) await app.keyboard.press(key);
+      await app.waitFor(`id:${unit}-open-item-/src/tools/runner`);
+      expectReferenceBoxes(app, withoutFocusLayer(react, [`${unit}-open-item-/src/tools`]));
     });
   }
 

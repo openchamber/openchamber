@@ -6,6 +6,7 @@ import { pinToLists, pinToMenuStates } from "../../src/ui/pin-to-menu.states";
 import interactions from "../../units/pin-to-menu/interactions.json";
 import reactDark from "../../units/pin-to-menu/react.dark.layout.json";
 import reactLight from "../../units/pin-to-menu/react.light.layout.json";
+import { oneLayer } from "../helpers/focus-layer";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 type ReferenceNode = {
@@ -53,6 +54,7 @@ describe("PinToMenu", () => {
   for (const scheme of ["light", "dark"] as const) {
     test(`every captured row has React's height, fill and text (${scheme})`, async () => {
       const app = await openUnit("pin-to-menu", { colorScheme: scheme });
+      await app.hover("id:pin-to-menu-rtl");
       for (const state of pinToMenuStates.filter((entry) => !entry.group)) {
         const { id } = state;
         const parts = [`${id}-frame`, `${id}-parent`];
@@ -68,7 +70,7 @@ describe("PinToMenu", () => {
           await app.waitFor(selector(part));
           const expected = referenceNode(scheme, part);
           expectReactBox({ id: part, height: app.layout(selector(part))?.height, fill: fill(app, part) }, {
-            id: part, height: expected.bounds.height, fill: expected.background,
+            id: part, height: expected.bounds.height, fill: part === "pin-to-menu-rtl" ? oneLayer(expected.background) : expected.background,
           });
         }
       }

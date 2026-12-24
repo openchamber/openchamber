@@ -132,13 +132,13 @@ export const DROPDOWN_MENU_ORIGIN = {
   left: { start: "origin-top-right", center: "origin-right", end: "origin-bottom-right" },
 } satisfies Record<Placement, Record<Align, string>>;
 
-const ROW = `relative flex-row gap-2 rounded-[9px] text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] hover:bg-interactive-hover focus-visible:bg-interactive-hover ${FOCUS_FILL}`;
+const ROW = "relative flex-row gap-2 rounded-[9px] text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] hover:bg-interactive-hover focus-visible:bg-interactive-hover";
 
-export const DROPDOWN_MENU_ITEM_CLASS = `group ${ROW} items-center px-2 py-1 disabled:bg-transparent disabled:opacity-50 data-destructive:text-destructive data-destructive:hover:bg-dropdown-item-destructive-hover data-destructive:focus-visible:bg-dropdown-item-destructive-hover`;
+export const DROPDOWN_MENU_ITEM_CLASS = `group ${ROW} ${FOCUS_FILL} items-center px-2 py-1 disabled:bg-transparent disabled:opacity-50 data-destructive:text-destructive data-destructive:hover:bg-dropdown-item-destructive-hover data-destructive:focus-visible:bg-dropdown-item-destructive-hover`;
 
 const CHECKABLE_ITEM_CLASS = `group ${ROW} items-start py-1 ps-2 pe-8 disabled:bg-transparent disabled:opacity-50`;
 
-export const DROPDOWN_MENU_SUB_TRIGGER_CLASS = `${ROW} items-center px-2 py-1`;
+export const DROPDOWN_MENU_SUB_TRIGGER_CLASS = `${ROW} ${FOCUS_FILL} items-center px-2 py-1`;
 
 export type DropdownMenuProps = {
   trigger: JSX.Element;

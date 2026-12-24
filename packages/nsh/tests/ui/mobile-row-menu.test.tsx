@@ -5,6 +5,7 @@ import { mobileRowMenuItems, mobileRowMenuStates } from "../../src/ui/mobile-row
 import interactions from "../../units/mobile-row-menu/interactions.json";
 import reactDark from "../../units/mobile-row-menu/react.dark.layout.json";
 import reactLight from "../../units/mobile-row-menu/react.light.layout.json";
+import { withoutFocusLayer } from "../helpers/focus-layer";
 import { headless, openUnit, probeCount } from "../helpers/open-unit";
 import { expectReactBox } from "../helpers/react-box";
 import { expectHeightsAndFills } from "../helpers/reference-a";
@@ -30,7 +31,7 @@ describe("MobileRowMenu", () => {
     test(`the fixtures have React's heights and fills (${scheme})`, async () => {
       const app = await openUnit(unit, { colorScheme: scheme });
       await app.waitFor(selector(`${opened}-rename`));
-      expectHeightsAndFills(app, react);
+      expectHeightsAndFills(app, withoutFocusLayer(react, [`${opened}-rename`]));
       for (const state of mobileRowMenuStates) {
         expect(app.shows(selector(`${state.id}-rename`))).toBe(state.defaultOpen === true);
       }

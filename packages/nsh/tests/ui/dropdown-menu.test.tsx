@@ -5,6 +5,8 @@ import type { App } from "nsh/test";
 import { openUnit, probeCount } from "../helpers/open-unit";
 import reactDark from "../../units/dropdown-menu/react.dark.layout.json";
 import reactLight from "../../units/dropdown-menu/react.light.layout.json";
+import { DROPDOWN_MENU_ITEM_CLASS, DROPDOWN_MENU_SUB_TRIGGER_CLASS } from "../../src/ui/dropdown-menu/dropdown-menu";
+import { FOCUS_FILL } from "../../src/ui/focus";
 
 const reference = { light: reactLight, dark: reactDark };
 const SUBMENU_ITEMS = new Set(["menu-sub-item", "menu-sub-item-2"]);
@@ -23,6 +25,11 @@ const lit = (app: App, id: string, color: string | null | undefined) =>
 const highlight = (scheme: "light" | "dark") => reference[scheme].nodes.find((node) => node.testID === "menu-item")?.states.hover.background;
 
 describe("DropdownMenu", () => {
+  test("an item and a submenu's row ask for React's second fill layer while focused, which the test host does not report", () => {
+    expect(DROPDOWN_MENU_ITEM_CLASS).toContain(FOCUS_FILL);
+    expect(DROPDOWN_MENU_SUB_TRIGGER_CLASS).toContain(FOCUS_FILL);
+  });
+
   test("is a menu of items, checkable items and a submenu, each with its role and state", async () => {
     const app = await openUnit("dropdown-menu");
     expect(app.accessibility("id:menu-trigger")?.expanded).toBe(true);

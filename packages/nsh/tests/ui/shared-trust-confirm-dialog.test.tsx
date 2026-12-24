@@ -4,9 +4,9 @@ import { SHARED_TRUST_OPEN, SHARED_TRUST_UNIT, sharedTrustConfirmDialogStates, s
 import interactions from "../../units/shared-trust-confirm-dialog/interactions.json";
 import reactDark from "../../units/shared-trust-confirm-dialog/react.dark.layout.json";
 import reactLight from "../../units/shared-trust-confirm-dialog/react.light.layout.json";
+import { oneLayer } from "../helpers/focus-layer";
 import { openUnit, probeCount } from "../helpers/open-unit";
 import { expectReactBox } from "../helpers/react-box";
-import { expectHoverFill } from "../helpers/reference-a";
 import type { ReferenceNode } from "../helpers/reference-a";
 
 type CapturedNode = ReferenceNode & { text?: string | null };
@@ -61,7 +61,14 @@ describe("SharedTrustConfirmDialog", () => {
         await app.waitFor(`id:${start}`);
         for (const step of interaction.steps) {
           if ("press" in step && step.press) await app.press(`id:${step.press}`);
-          if ("hover" in step) await expectHoverFill(app, references[scheme], step.hover);
+          if ("hover" in step) {
+            const node = references[scheme].nodes.find(({ testID }) => testID === step.hover);
+            await app.hover(`id:${step.hover}`);
+            const hover = node?.states?.hover?.background;
+            expectReactBox({ id: step.hover, hover: app.viewStyle(`id:${step.hover}`)?.backgroundColor ?? null }, {
+              id: step.hover, hover: step.hover?.endsWith("-skip") ? oneLayer(hover) : hover ?? null,
+            });
+          }
           if ("key" in step) await app.keyboard.press(step.key.toLowerCase());
           if ("waitFor" in step && step.waitFor) await app.waitFor(`id:${step.waitFor}`);
         }

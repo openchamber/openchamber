@@ -177,7 +177,7 @@ export function Select(props: SelectProps) {
       renderItem={(entry) => {
         const option = optionOf(entry.value);
         return (
-          <View testID={props.testID ? `${props.testID}-item-${entry.value}` : undefined} class="relative flex-1 flex-row items-center gap-2 rounded-[9px] py-1.5 pe-8 ps-2 group-hover:bg-interactive-hover group-focus:bg-interactive-hover group-disabled:opacity-50">
+          <View testID={props.testID ? `${props.testID}-item-${entry.value}` : undefined} class="relative flex-1 flex-row items-center gap-2 rounded-[9px] py-1.5 pe-8 ps-2 group-hover:bg-interactive-hover group-focus:bg-interactive-hover group-focus-visible:bg-linear-to-b group-focus-visible:from-interactive-hover group-focus-visible:to-interactive-hover group-disabled:opacity-50">
             <MenuTooltipScope.Provider value={tooltipScope}>
               {fitPopup() ? (
                 <View class="shrink-0 flex-row items-center gap-2" style={props.fitMaxWidth === undefined ? undefined : { maxWidth: props.fitMaxWidth - FIT_CONTENT_CHROME }} onLayout={({ bounds }) => measure(bounds.size.width)}>
