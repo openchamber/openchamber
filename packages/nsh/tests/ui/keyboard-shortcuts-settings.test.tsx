@@ -6,6 +6,7 @@ import { keyboardShortcutsSettingsStates } from "../../src/ui/keyboard-shortcuts
 import reactDark from "../../units/keyboard-shortcuts-settings/react.dark.layout.json";
 import reactLight from "../../units/keyboard-shortcuts-settings/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const states = [...keyboardShortcutsSettingsStates];
 const ID = "keyboard-shortcuts-settings";
@@ -32,8 +33,7 @@ describe("KeyboardShortcutsSettings", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("keyboard-shortcuts-settings");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("lists the five categories with each action's binding, overrides first-class", async () => {

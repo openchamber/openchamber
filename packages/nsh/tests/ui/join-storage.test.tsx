@@ -6,6 +6,7 @@ import { joinStorageJoinStorageStates, joinStorageStates } from "../../src/ui/jo
 import reactDark from "../../units/join-storage/react.dark.layout.json";
 import reactLight from "../../units/join-storage/react.light.layout.json";
 import { openUnit, pressDisabled, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const UNIT = "join-storage";
 const states = [...joinStorageStates, ...joinStorageJoinStorageStates];
@@ -29,6 +30,9 @@ function aroundWrapping(id: string, whole: Bounds, box: (part: string) => Bounds
   const rowHeight = Math.max(...row.map(({ y, height }) => y + height)) - Math.min(...row.map(({ y }) => y));
   return texts.reduce((rest, part) => rest - (box(part)?.height ?? 0), whole.height - rowHeight);
 }
+
+/** React's reading leaves out the waiting dots that are not lit yet; NSH keeps all three as text and makes the unlit ones transparent. */
+const withUnlitDots = (node: { testID: string; text?: string }) => ({ ...node, text: node.text?.replace(/\u00a0\.{1,3}(?= )/, "\u00a0...") });
 
 describe("EnrolmentCodePanel and JoinStorage", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
@@ -61,8 +65,7 @@ describe("EnrolmentCodePanel and JoinStorage", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit(UNIT);
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes.map(withUnlitDots));
   });
 
   test("groups the match code and the check code after three digits", async () => {

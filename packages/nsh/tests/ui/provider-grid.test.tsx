@@ -6,6 +6,7 @@ import { gridStates } from "../../src/ui/provider-grid.states";
 import reactDark from "../../units/provider-grid/react.dark.layout.json";
 import reactLight from "../../units/provider-grid/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const CATALOG = "provider-grid-catalog";
 const open = (only: string) => openUnit("provider-grid", { height: 800 }, { only });
@@ -22,8 +23,7 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
         id: testID, fill: node?.background ?? null,
       });
     }
-    expect(reference.nodes.some((node: { text?: string }) => node.text === "OpenCode Zen")).toBe(true);
-    expect(app.texts()).toContain("OpenCode Zen");
+    expectReactTexts(app, reference.nodes, ["Providers"]);
   });
 }
 

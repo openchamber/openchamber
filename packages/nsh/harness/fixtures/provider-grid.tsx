@@ -1,6 +1,5 @@
 import { host, signal, Text, View } from "nsh";
 
-import { t } from "../../src/lib/i18n";
 import { ProviderGrid } from "../../src/ui/provider-grid";
 import { BLOCKED, GRID_MODES, STATUSES, gridData, gridStates } from "../../src/ui/provider-grid.states";
 import type { GridMode } from "../../src/ui/provider-grid.states";
@@ -31,7 +30,7 @@ function GridFrame(props: { state: typeof gridStates[number]; mode: GridMode }) 
         }}
         classificationStatus={classification()}
         machineLock={machineLock}
-        toggleLockReason={lock ? t("settings.providers.enterpriseMode") : undefined}
+        toggleLockReason={lock ? "Locked by policy." : undefined}
         onSelect={(provider) => probe(`${id}:select:${provider}`)()}
         onConnect={probe(`${id}:connect`)}
         onOpenClassification={probe(`${id}:classification`)}

@@ -6,6 +6,7 @@ import { pluginsGridStates, pluginsID } from "../../src/ui/plugins-grid.states";
 import reactDark from "../../units/plugins-grid/react.dark.layout.json";
 import reactLight from "../../units/plugins-grid/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const open = (only: string) => openUnit("plugins-grid", {}, { only });
 const row = (mode: string, id: string) => `id:${pluginsID(mode)}-${id}`;
@@ -22,8 +23,7 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
         id: testID, fill: node?.background ?? null,
       });
     }
-    expect(reference.nodes.some((node: { text?: string }) => node.text === "memory")).toBe(true);
-    expect(app.texts()).toContain("memory");
+    expectReactTexts(app, reference.nodes, ["Plugins"]);
   });
 }
 

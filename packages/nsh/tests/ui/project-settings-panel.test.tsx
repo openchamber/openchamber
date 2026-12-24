@@ -5,6 +5,7 @@ import { PANEL, project, projectSettingsPanelStates } from "../../src/ui/project
 import reactDark from "../../units/project-settings-panel/react.dark.layout.json";
 import reactLight from "../../units/project-settings-panel/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const tabId = (tab: string) => `id:${PANEL}-tabs-${tab}`;
 
@@ -17,9 +18,8 @@ describe("ProjectSettingsPanel", () => {
         expect(expected).toBeDefined();
         expectReactBox({ id: expected?.testID, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id: expected?.testID, height: expected?.bounds.height, fill: expected?.background });
       }
-      const texts = react.nodes.filter((node: { text: string | null }) => node.text);
-      expect(texts.length).toBeGreaterThan(0);
-      for (const node of texts) expect(app.texts()).toContain(node.text);
+
+      expectReactTexts(app, react.nodes);
     });
   }
 

@@ -5,6 +5,7 @@ import { NEW_SPACE_FRAME, newSpaceDialogStates } from "../../src/ui/new-space-di
 import reactDark from "../../units/new-space-dialog/react.dark.layout.json";
 import reactLight from "../../units/new-space-dialog/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const states = [...newSpaceDialogStates];
 const frame = { width: NEW_SPACE_FRAME.width, height: NEW_SPACE_FRAME.height };
@@ -42,8 +43,7 @@ describe("NewSpaceDialog", () => {
 
   test("shows React's texts", async () => {
     const app = await ready();
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("opens with a generated name, the only place, the uncommitted changes and the current provider chosen", async () => {

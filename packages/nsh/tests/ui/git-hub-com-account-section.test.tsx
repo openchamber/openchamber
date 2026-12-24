@@ -5,7 +5,7 @@ import { gitHubComAccountSectionStates } from "../../src/ui/git-hub-com-account-
 import reactDark from "../../units/git-hub-com-account-section/react.dark.layout.json";
 import reactLight from "../../units/git-hub-com-account-section/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
-
+import { expectReactTexts } from "../helpers/react-text";
 const parts = ["use-account-two", "reauthenticate-account-two", "remove-account-one", "remove-account-two", "connect"];
 const ids = gitHubComAccountSectionStates.flatMap(({ id }) => [id, ...parts.map((part) => `${id}-${part}`)]);
 const BASE = "git-hub-com-account-section-base";
@@ -29,8 +29,7 @@ describe("GitHubComAccountSection", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("git-hub-com-account-section");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("a connected account shows its actions: a CLI account to use and to re-authenticate, an OAuth one to remove", async () => {

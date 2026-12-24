@@ -29,7 +29,7 @@ describe("ExtensionsPage", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("extensions-page");
-    expectReactTexts(app, reactLight.nodes);
+    expectReactTexts(app, reactLight.nodes, ["Extensions"]);
   });
 
   test("opening the page reloads the catalog once and lists every extension with its status", async () => {
