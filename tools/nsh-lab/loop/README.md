@@ -110,7 +110,9 @@ parallel-narrow-models   height                    88     118         src/ui/par
 It draws the unit's fixture in NSH, in light and dark, and names every part with an id of its own that is not drawn or differs in height, place, width, fill, fill under the pointer, opacity, or the color, size, weight or line height of its text. When a test fails, `loop test FILE` prints the same table for the units whose readings FILE imports, three at most, because a test stops at its first wrong box. Fix all lines, run it again, and play one pair at the end.
 
 - `+3` means that three more parts differ in the same way at the same line of the source.
-- The headless host has another font. Widths and left edges within 8% or 4 px are not named, nor a label's own width within 18%, and one just above may still come from the font.
+- The headless host has another font. Widths and left edges within 8% or 4 px are not named, nor a label's own width within 18%, and one just above may still come from the font. A part whose left edge is more than 4 px off within these 8% stands in the line `Look at these yourself` at the end: the table does not count it, so an empty table with this line is not proof.
+- A part that sticks out of the one it belongs to, such as a button on a corner, is placed by the part it covers most. One that touches nothing, such as an open menu, is placed on the fixture's page. The last line names parts whose place it could not compare.
+- React's reading includes `scale` and `translate`, NSH's does not. A part that both apps draw scaled or shifted, such as a hidden button, can stand in the table without a mistake.
 - `drawn at` is a guess from the part's id.
 - It does not see borders, corners, shadows, icons, motion, or what the fixture does not draw. Those need a pair.
 - An outdated reading shows up as a difference too. `loop recapture --check UNIT` tells.

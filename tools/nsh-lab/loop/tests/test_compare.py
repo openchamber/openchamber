@@ -38,6 +38,49 @@ class Differences(unittest.TestCase):
         nsh = [part(0, 0, 100, 100), part(0, 10, 50, 10), part(0, 36, 50, 10), part(0, 56, 50, 10)]
         self.assertEqual(differences(react, nsh), [("b", "top in frame", "30", "36")])
 
+    def test_a_button_that_sticks_out_of_its_field_has_a_place(self):
+        react = [node("field", 16, 100, 560, 42), node("cancel", 12, 96, 20, 20)]
+        self.assertEqual(differences(react, [part(16, 100, 560, 42), part(12, 96, 20, 20)]), [])
+        self.assertEqual(differences(react, [part(16, 100, 560, 42), part(28, 134, 20, 20)]), [("cancel", "top in field", "-4", "34"), ("cancel", "left in field", "-4", "12")])
+
+    def test_a_part_by_itself_is_placed_on_the_page(self):
+        react = [node("trigger", 16, 16, 100, 20), node("menu", 16, 44, 200, 90), node("next", 16, 150, 100, 20)]
+        self.assertEqual(differences(react, [part(16, 16, 100, 20), part(55, 40, 200, 90), part(16, 146, 100, 20)]),
+                         [("menu", "left on the page", "16", "55"), ("menu", "space below trigger", "8", "4")])
+
+    def test_no_place_is_skipped_without_a_word(self):
+        react = [node("field", 0, 0, 100, 40), node("field", 0, 0, 100, 40), node("save", 60, 10, 20, 20)]
+        unplaced = []
+        self.assertEqual(differences(react, [{"count": 2}, {"count": 2}, part(0, 10, 20, 20)], (), [], unplaced), [])
+        self.assertEqual(unplaced, ["save"])
+
+    def test_a_shift_that_nobody_named_excuses_no_other_part(self):
+        frame, drift = node("frame", 0, 0, 100, 400), 0.9
+        rows = [node(f"row{number}", 0, 20 * number, 50, 10) for number in range(1, 5)]
+        nsh = [part(0, 0, 100, 400), *(part(0, 20 * number + drift * number, 50, 10) for number in range(1, 5))]
+        self.assertEqual([name for name, *_ in differences([frame, *rows], nsh)], ["row2", "row4"])
+        unsure = []
+        react = [node("frame", 0, 0, 600, 40), node("a", 500, 10.1, 20, 20), node("b", 20, 10.3, 20, 20)]
+        self.assertEqual([row[0] for row in differences(react, [part(0, 0, 600, 40), part(530, 10, 20, 20), part(50, 10, 20, 20)], (), unsure)], ["b"])
+        self.assertEqual(unsure, [(30, "a")])
+
+    def test_a_scaled_part_keeps_its_middle(self):
+        react = [node("field", 0, 0, 100, 40), node("cancel", 2.5, 2.5, 15, 15)]
+        self.assertEqual([row[1] for row in differences(react, [part(0, 0, 100, 40), part(0, 0, 20, 20)])], ["height", "width"])
+
+    def test_what_is_below_an_open_menu_is_not_blamed_for_it(self):
+        react = [node("menu", 16, 44, 200, 90), node("next", 16, 150, 100, 20)]
+        self.assertEqual([row[0] for row in differences(react, [part(16, 40, 200, 90), part(16, 150, 100, 20)])], ["menu"])
+
+    def test_what_the_table_does_not_know_is_said_last(self):
+        react = [node("row", 0, 0, 600, 20), node("save", 500, 0, 20, 20), node("one", 0, 40, 50, 20), node("two", 60, 40, 50, 20)]
+        nsh = [part(0, 0, 600, 20), part(470, 0, 20, 20), part(0, 40, 50, 20), part(75, 40, 50, 20)]
+        lines, count = report("no-such-unit", dict(light=react, dark=react), {scheme: (nsh, []) for scheme in ("light", "dark")})
+        self.assertEqual(count, 0)
+        self.assertIn("1 parts are further left (-) or right than in React", lines[-2])
+        self.assertIn("save -30 px", lines[-2])
+        self.assertEqual(lines[-1], "Place not compared: 2 parts, because they share a row of the fixture's page or the part around them cannot be read: one, two")
+
     def test_text(self):
         span = dict(color="#000000ff", fontSize=14, fontWeight=500, lineHeight=17)
         react = [node("a", 0, 0, 50, 20, text="Save"), node("b", 0, 20, 50, 20, text="Close")]

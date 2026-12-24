@@ -102,15 +102,49 @@ def around(nodes, own):
     return best
 
 
+def beside(nodes, own):
+    """For a part that sticks out of what it belongs to, such as a button on a corner: the larger part that it covers most of."""
+    box, best, most = nodes[own]["bounds"], None, 0
+    for index, node in enumerate(nodes):
+        outer = node["bounds"]
+        if outer["width"] * outer["height"] <= box["width"] * box["height"]:
+            continue
+        wide, high = (min(outer[axis] + outer[size], box[axis] + box[size]) - max(outer[axis], box[axis]) for axis, size in (("x", "width"), ("y", "height")))
+        if wide > 0 and high > 0 and wide * high > most:
+            best, most = index, wide * high
+    return best
+
+
+def holder(nodes, own):
+    found = around(nodes, own)
+    return beside(nodes, own) if found is None else found
+
+
+def level(one, other):
+    """Whether two boxes stand in one row."""
+    return one["y"] < other["y"] + other["height"] and other["y"] < one["y"] + one["height"]
+
+
+def above(nodes, own, roots):
+    """The closest of the parts that stand by themselves on the fixture's page and end above this one."""
+    top = nodes[own]["bounds"]["y"]
+    ends = [(nodes[index]["bounds"]["y"] + nodes[index]["bounds"]["height"], index) for index in roots if index != own and nodes[index]["bounds"]["height"]]
+    return max((end for end in ends if end[0] <= top + 0.5), default=(0, None))[1]
+
+
 def alike(left, right):
     """The rule of react-box.ts for colors."""
     return left == right or stored(left) is not None and stored(left) == stored(right)
 
 
-def differences(nodes, parts, hover=()):
-    """[(part, property, React, NSH)] of one theme, in the order of the screen."""
+def differences(nodes, parts, hover=(), unsure=None, unplaced=None):
+    """[(part, property, React, NSH)] of one theme, in the order of the screen. `unsure` gets [(px, part)] of those further left or
+    right than the font explains for sure, and `unplaced` the parts whose place cannot be compared."""
+    unsure, unplaced = [] if unsure is None else unsure, [] if unplaced is None else unplaced
     rows, moved, ids = [], defaultdict(float), Counter(node["testID"] for node in nodes)
     order = sorted(range(len(nodes)), key=lambda index: (nodes[index]["bounds"]["y"], nodes[index]["bounds"]["x"]))
+    holders = [holder(nodes, index) for index in range(len(nodes))]
+    roots = [index for index, outer in enumerate(holders) if outer is None]
     for index in order:
         node, part = nodes[index], parts[index]
         name, react = node["testID"], node["bounds"]
@@ -148,17 +182,45 @@ def differences(nodes, parts, hover=()):
                 if wanted and found and abs(float(wanted) - float(found)) > 0.05:
                     add(what, number(float(wanted)), number(float(found)))
         # Place and width inside the part around it. What only follows an earlier part is not named again.
-        outer = around(nodes, index)
+        outer = holders[index]
         frame = parts[outer].get("box") if outer is not None else None
         if frame:
             given = nodes[outer]["bounds"]
             for what, axis, size in (("top", "y", "height"), ("left", "x", "width")):
                 wanted, found = react[axis] - given[axis], box[axis] - frame[axis]
                 key = outer, axis, round(react["y"]) if axis == "x" else None
-                off = found - wanted
-                if abs(off) >= (max(LETTER, FONT * wanted) if axis == "x" else ROUNDING) and abs(off - moved[key]) >= ROUNDING:
-                    add(f"{what} in {nodes[outer]['testID']}", number(wanted), number(found))
-                moved[key] = off
+                off, grown = found - wanted, box[size] - react[size]
+                if abs(grown) >= ROUNDING and abs(off + grown / 2) < ROUNDING:
+                    continue  # The size is named above, and the middle is where React has it, as in a part that is drawn scaled.
+                # `moved` holds only what the table names. Anything else must not excuse the next part.
+                if abs(off - moved[key]) >= ROUNDING:
+                    if abs(off) >= (max(LETTER, FONT * wanted) if axis == "x" else ROUNDING):
+                        add(f"{what} in {nodes[outer]['testID']}", number(wanted), number(found))
+                        moved[key] = off
+                    elif abs(off) > LETTER:
+                        unsure.append((off, name))
+                    else:
+                        moved[key] = 0
+        elif outer is not None:
+            unplaced.append(name)  # The part around it is not drawn or has no id of its own.
+        elif any(other != index and level(nodes[other]["bounds"], react) for other in roots):
+            unplaced.append(name)  # States that stand in one row are moved by the texts between them.
+        else:
+            # Both pages begin in the same corner.
+            off = box["x"] - react["x"]
+            if abs(off) >= max(LETTER, FONT * react["x"]):
+                add("left on the page", number(react["x"]), number(box["x"]))
+            elif abs(off) > LETTER:
+                unsure.append((off, name))
+            upper = above(nodes, index, roots)
+            last, own_last = (nodes[upper]["bounds"], parts[upper].get("box")) if upper is not None else (dict(y=0, height=0), dict(y=0, height=0))
+            if not own_last:
+                unplaced.append(name)
+            else:
+                wanted, found = (place["y"] - edge["y"] - edge["height"] for place, edge in ((react, last), (box, own_last)))
+                # At React's own height it is right, whatever an open menu above it does.
+                if abs(found - wanted) >= ROUNDING and abs(box["y"] - react["y"]) >= ROUNDING:
+                    add(f"space below {nodes[upper]['testID']}" if upper is not None else "top on the page", number(wanted), number(found))
         if abs(box["width"] - react["width"]) > max(LETTER, (HUGGED if hugs(node) else FONT) * react["width"]):
             add("width", number(react["width"]), number(box["width"]))
     return rows
@@ -201,9 +263,9 @@ def nearby(files):
 
 def report(unit, nodes, readings, everything=False):
     """The lines for the author and how many differences there are."""
-    themes = defaultdict(list)
+    themes, unsure, unplaced = defaultdict(list), [], []
     for scheme in SCHEMES:
-        for name, what, wanted, found in differences(nodes[scheme], *readings[scheme]):
+        for name, what, wanted, found in differences(nodes[scheme], *readings[scheme], *((unsure, unplaced) if scheme == "light" else ())):
             themes[name, what].append((scheme, wanted, found))
     files, react = sources(unit)
     lines = [f"# {unit}: {len(themes)} differences in {len({name for name, _ in themes})} of {len(nodes['light'])} parts",
@@ -226,6 +288,13 @@ def report(unit, nodes, readings, everything=False):
         lines += ["  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip() for row in shown]
     if len(table) > MOST and not everything:
         lines.append(f"{len(table) - MOST} more lines, all of them with: loop compare {unit} --all")
+    # Last, where they are read. An empty table must not hide what it does not know.
+    if unsure:
+        far = sorted(dict((name, off) for off, name in unsure).items(), key=lambda item: -abs(item[1]))
+        lines.append(f"Look at these yourself: {len(far)} parts are further left (-) or right than in React, which can be the other font of this host: "
+                     + ", ".join(f"{name} {off:+.0f} px" for name, off in (far if everything else far[:5])) + (" and more with --all" if len(far) > 5 and not everything else ""))
+    if unplaced:
+        lines.append(f"Place not compared: {len(unplaced)} parts, because they share a row of the fixture's page or the part around them cannot be read: {', '.join(unplaced if everything else unplaced[:5])}{' and more with --all' if len(unplaced) > 5 and not everything else ''}")
     return lines, len(themes)
 
 
