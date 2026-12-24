@@ -11,7 +11,7 @@ export const OVERVIEW_STALLED_AFTER_MS = 3 * 24 * 60 * 60 * 1000;
 export const OVERVIEW_STALE_WORKTREE_AFTER_MS = 14 * 24 * 60 * 60 * 1000;
 export const OVERVIEW_UNTRACKED_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
 
-export type OverviewActivity = 'running' | 'subagent' | 'shell' | 'image' | 'pullRequest' | 'extensionWait';
+export type OverviewActivity = 'running' | 'subagent' | 'shell' | 'image' | 'video' | 'pullRequest' | 'extensionWait';
 
 export type OverviewBlocking = 'permission' | 'question';
 

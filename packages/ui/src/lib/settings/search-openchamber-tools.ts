@@ -83,6 +83,13 @@ export const OPENCHAMBER_TOOLS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     isAvailable: (ctx) => !ctx.isVSCode,
   },
   {
+    id: 'sessions.agent-video-model',
+    page: 'general',
+    titleKey: 'settings.openchamber.tools.videoModel.label',
+    keywords: ['agent', 'video', 'generate', 'model', 'generate_video'],
+    isAvailable: (ctx) => !ctx.isVSCode,
+  },
+  {
     id: 'sessions.agent-image-model',
     page: 'general',
     titleKey: 'settings.openchamber.tools.imageModel.label',

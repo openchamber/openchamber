@@ -4,10 +4,11 @@ import type { Application } from '../shared/http-contracts.js';
 import type { createProjectDirectoryRuntime } from '../projects/project-directory-runtime.js';
 import { readConfigLayers } from './config-files.js';
 import { compactionUpdateSchema, parseWebSearchSelection, type ExperimentalConfigFlag } from './config-v2.js';
+import { videoModelUpdateSchema } from './video-model-config.js';
 import { applyExperimentalFlag } from './experimental-flag-apply.js';
 import { errorFields, isConfigObject, routeInputFields } from './route-inputs.js';
 import type { createSkillClientFactory } from './skill-body.js';
-import { getWebSearchSource, setCompactionSettings, setExperimentalFlag, setWarmingEnabled, setWebSearchSelection } from './websearch-config.js';
+import { getVideoModel, getWebSearchSource, setCompactionSettings, setExperimentalFlag, setVideoModel, setWarmingEnabled, setWebSearchSelection } from './websearch-config.js';
 
 export const registerBehaviorConfigRoutes = (
   app: Application,
@@ -96,6 +97,24 @@ export const registerBehaviorConfigRoutes = (
       }
     });
   }
+
+  app.get('/api/config/video-model', (_req, res) => {
+    try {
+      return res.json(getVideoModel());
+    } catch {
+      return res.status(500).json({ error: 'Failed to load the video model' });
+    }
+  });
+
+  app.put('/api/config/video-model', (req, res) => {
+    const parsed = videoModelUpdateSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: 'Expected a providerID/modelID or null' });
+    try {
+      return res.json({ success: true, ...setVideoModel(parsed.data.model) });
+    } catch {
+      return res.status(500).json({ error: 'Failed to save the video model' });
+    }
+  });
 
   app.put('/api/config/compaction', (req, res) => {
     const parsed = compactionUpdateSchema.safeParse(req.body ?? {});

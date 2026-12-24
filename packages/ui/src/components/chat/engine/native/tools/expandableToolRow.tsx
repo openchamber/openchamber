@@ -371,7 +371,7 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
             syncAttribute(subtask, 'data-row-tooltip', subtaskLabel);
             if (subtaskSession && subtask.parentElement !== titles) titles.append(subtask);
             else if (!subtaskSession) subtask.remove();
-            const showDuration = (script || isShellTool(tool) || isTaskTool || part.tool === 'openchamber_image') && !header?.durationUnknown;
+            const showDuration = (script || isShellTool(tool) || isTaskTool || part.tool === 'openchamber_image' || part.tool === 'generate_video') && !header?.durationUnknown;
             const durationNode = duration.update(showDuration ? start : undefined, end, isActive && !nextContext.toolRows?.clockPaused);
             const labelText = header?.label === 'stopped' ? t('chat.toolPart.background.stoppedLabel') : t('chat.toolPart.background.label');
             if (header?.label) label.sync(labelText, cn('flex-shrink-0 text-muted-foreground', TOOL_ROW_DESCRIPTION_CLASS));

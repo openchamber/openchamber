@@ -228,7 +228,7 @@ export function handleEvent(
     }
     if (payload.type === "server.connected") {
       if (expectedRuntimeKey === getRuntimeKey()) notifyServerConnect()
-      void runBackgroundNetworkTask(() => refreshBackgroundImages(() => opencodeClient.listRunningImageJobs()))
+      void runBackgroundNetworkTask(() => refreshBackgroundImages(() => opencodeClient.listRunningMediaJobs()))
         .catch(() => undefined)
       if (expectedRuntimeKey === getRuntimeKey() && claimFirstServerConnect(childStores, expectedRuntimeKey)) {
         childStores.retryFailedBootstraps()

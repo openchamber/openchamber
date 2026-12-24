@@ -575,7 +575,7 @@ export function SyncProvider(props: {
         }
         void useMessageQueueStore.getState().resync().catch(() => undefined)
         renewWatchedFiles()
-        void runBackgroundNetworkTask(() => refreshBackgroundImages(() => opencodeClient.listRunningImageJobs()))
+        void runBackgroundNetworkTask(() => refreshBackgroundImages(() => opencodeClient.listRunningMediaJobs()))
           .catch(() => undefined)
         useConfigStore.setState({
           isConnected: true,

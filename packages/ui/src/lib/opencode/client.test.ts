@@ -1889,6 +1889,17 @@ describe("messages and config", () => {
     expect(requests.some((request) => request.url.pathname === "/api/model")).toBe(false)
   }, 8_000)
 
+  test("the global video model setting uses the host catalog while a paired machine is selected", async () => {
+    opencodeClient.setDirectory("/nodes/f0f00f5875a1/home/me/app")
+    const location = { directory: "/repo/app" }
+    pluginList = () => json({ location, data: [] })
+    responses.push(json([]), json({ location, data: [{ id: "film", providerID: "studio", name: "Film" }] }))
+    expect(await opencodeClient.listMediaModels("video")).toEqual([{ value: "studio/film", name: "Film", providerID: "studio" }])
+    const read = requests.find(request => request.url.pathname === "/api/model")
+    expect(read?.url.search).toContain("video")
+    expect(read?.headers.has("x-opencode-directory")).toBe(false)
+  })
+
   test("lists only image models from a pluginless backend", async () => {
     const location = { directory: "/repo/app" }
     const model = { id: "image", modelID: "image-real-name", providerID: "openai", name: "Image" }
@@ -1896,7 +1907,7 @@ describe("messages and config", () => {
     responses.push((request: CapturedRequest) => request.url.pathname === "/api/debug/location" ? json([]) : json({}, 404))
     responses.push((request: CapturedRequest) => request.url.pathname === "/api/model" ? json({ location, data: [model] }) : json({}, 404))
 
-    expect(await opencodeClient.listImageModels()).toEqual([{ value: "openai/image", name: "Image", providerID: "openai" }])
+    expect(await opencodeClient.listMediaModels("image")).toEqual([{ value: "openai/image", name: "Image", providerID: "openai" }])
     expect(requests.find((request) => request.url.pathname === "/api/model")?.url.search).toContain("image")
   }, 8_000)
 

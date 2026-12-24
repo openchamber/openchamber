@@ -245,6 +245,7 @@ export function useOverviewData(): OverviewData {
   const activeSessionIds = useGlobalSessionStatusStore((state) => state.activeSessionIds);
   const shellSessionIds = useBackgroundShellsStore((state) => state.sessionIds);
   const imageSessionIds = useBackgroundImagesStore((state) => state.sessionIds);
+  const videoSessionIds = useBackgroundImagesStore((state) => state.videoSessionIds);
   const prWatches = usePrWatchStore((state) => state.bySession);
   const extensionWaits = useExtensionWaitsStore((state) => state.bySession);
   const blockingBySession = useGlobalBlockingRequestsStore((state) => state.bySession);
@@ -311,6 +312,10 @@ export function useOverviewData(): OverviewData {
       const root = rootOf(id, entityById);
       if (!map.has(root)) map.set(root, 'shell');
     }
+    for (const id of videoSessionIds) {
+      const root = rootOf(id, entityById);
+      if (!map.has(root)) map.set(root, 'video');
+    }
     for (const id of imageSessionIds) {
       const root = rootOf(id, entityById);
       if (!map.has(root)) map.set(root, 'image');
@@ -324,7 +329,7 @@ export function useOverviewData(): OverviewData {
       if (!map.has(root)) map.set(root, 'extensionWait');
     }
     return map;
-  }, [activeSessionIds, entityById, extensionWaits, imageSessionIds, prWatches, shellSessionIds]);
+  }, [activeSessionIds, entityById, extensionWaits, imageSessionIds, videoSessionIds, prWatches, shellSessionIds]);
 
   const asks = React.useMemo(() => {
     const map = new Map<string, OverviewAsk>();

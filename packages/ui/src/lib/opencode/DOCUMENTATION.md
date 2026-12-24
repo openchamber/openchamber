@@ -29,6 +29,9 @@ generic rendering.
   derived from the part ID. Chat previews lease browser URLs while mounted
   and revoke them on cleanup. Restoring a prompt to the composer or replaying
   it to another model encodes only those attachments at the destination.
+- Session media reads check the MIME type supplied by OpenCode before fetching
+  blob bytes. Only raster images and video types can become preview URLs on
+  the app's origin, including when the server runs in an isolated space.
 - `getToolContentMessage` is reserved for `completeToolContent`, which checks
   that the displayed transcript already holds the message and a shelled result.
   It projects the result into that transcript without changing other readers.

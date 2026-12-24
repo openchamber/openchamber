@@ -639,6 +639,8 @@ unavailable and a change is refused with `SWITCH_UNAVAILABLE`.
 
 ## OpenCode 2 config shapes
 
+The `api:config/video-model` bridge action accepts a provider/model pair or an explicit null. It shares validation and mutation with the web server. It writes the global config target through the atomic writer. The OpenChamber Tools section stays hidden in the extension.
+
 `opencodeConfig.ts` is the extension-host mirror of the web server's
 `packages/web/server/lib/opencode/*` entity modules. Both must write identical
 files, so all the shape logic lives in one place: `opencode-config-v2.ts` is a

@@ -253,16 +253,23 @@ const decodeComparablePath = (value: string) => {
   }
 };
 
-const savedImagePaths = (message: JsonObject) => {
+const exactPaths = (files: string[], count = '1') => (
+  files.length === Number(count) && files.every((file) => /^(?:\/|[a-z]:[\\/])/i.test(file)) ? new Set(files) : null
+);
+
+const savedMediaPaths = (message: JsonObject) => {
   const metadata = message.metadata;
   if (message.type !== 'synthetic' || !isJsonRecord(metadata) || metadata.state !== 'completed'
-    || (metadata.source !== 'generate_image' && metadata.source !== 'experimental_image_generate')
     || !isString(message.text)) return null;
+  if (metadata.source === 'generate_video') {
+    const video = /Saved (?:video|(\d+) videos): (.+)\.$/m.exec(message.text);
+    if (!video?.[2]) return null;
+    return exactPaths(video[1] ? video[2].split(', ') : [video[2]], video[1]);
+  }
+  if (metadata.source !== 'generate_image' && metadata.source !== 'experimental_image_generate') return null;
   const match = /Saved (?:image|(\d+)(?: of \d+)? images): (.+?) \([^()\r\n]+\)(?:\.$|; stopped at )/m.exec(message.text);
   if (!match?.[2]) return null;
-  const files = match[2].split(', ');
-  if (files.length !== Number(match[1] ?? 1) || !files.every((file) => /^(?:\/|[a-z]:[\\/])/i.test(file))) return null;
-  return new Set(files);
+  return exactPaths(match[2].split(', '), match[1]);
 };
 
 const comparablePath = (value: string) => {
@@ -355,7 +362,7 @@ export const registerMarkdownImageGrantRoutes = (app: Application, dependencies:
           buildOpenCodeUrl,
           getOpenCodeAuthHeaders,
         });
-        const saved = message && !callId ? savedImagePaths(message) : null;
+        const saved = message && !callId ? savedMediaPaths(message) : null;
         if (!message || message.id !== messageId || (message.type !== 'assistant' && !saved)) {
           return res.status(404).json({ error: 'Assistant message not found' });
         }

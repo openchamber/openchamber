@@ -84,6 +84,7 @@ import {
   type SectionKind,
   type WebSearchSelection,
 } from './opencode-config-v2';
+import { writeVideoModel } from '../../web/server/lib/opencode/video-model-config.js';
 
 const AGENT_DIR = path.join(OPENCODE_CONFIG_DIR, 'agents');
 const COMMAND_DIR = path.join(OPENCODE_CONFIG_DIR, 'commands');
@@ -1969,29 +1970,17 @@ export const getJsonWriteTarget = (
   return { config: userConfig, path: paths.userPath };
 };
 
-export const setWebSearchSelection = (selection: WebSearchSelection): { changed: boolean } => {
-  const layers = readConfigLayers();
-  const target = getJsonWriteTarget(layers, AGENT_SCOPE.USER);
-  const changed = writeWebSearchSelection(target.config, selection);
+const updateGlobalBehavior = (write: (config: Parameters<typeof writeVideoModel>[0]) => boolean) => {
+  const target = getJsonWriteTarget(readConfigLayers(), AGENT_SCOPE.USER);
+  const changed = write(target.config);
   if (changed) writeConfig(target.config, target.path);
   return { changed };
 };
 
-export const setWarmingEnabled = (enabled: boolean): { changed: boolean } => {
-  const layers = readConfigLayers();
-  const target = getJsonWriteTarget(layers, AGENT_SCOPE.USER);
-  const changed = writeWarmingEnabled(target.config, enabled);
-  if (changed) writeConfig(target.config, target.path);
-  return { changed };
-};
-
-export const setCompactionSettings = (update: CompactionUpdate) => {
-  const layers = readConfigLayers();
-  const target = getJsonWriteTarget(layers, AGENT_SCOPE.USER);
-  const changed = writeCompactionSettings(target.config, update);
-  if (changed) writeConfig(target.config, target.path);
-  return { changed };
-};
+export const setWebSearchSelection = (selection: WebSearchSelection) => updateGlobalBehavior(config => writeWebSearchSelection(config, selection));
+export const setWarmingEnabled = (enabled: boolean) => updateGlobalBehavior(config => writeWarmingEnabled(config, enabled));
+export const setVideoModel = (model: string | null) => updateGlobalBehavior(config => writeVideoModel(config, model));
+export const setCompactionSettings = (update: CompactionUpdate) => updateGlobalBehavior(config => writeCompactionSettings(config, update));
 
 const readConfigFileForSkillSwitch = (filePath: string) => {
   try {

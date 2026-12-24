@@ -43,6 +43,7 @@ test('the page sums up, lists what waits first, and asks before marking everythi
   const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
   const { useDirectoryStore } = await import('@/stores/useDirectoryStore');
   const { useUIStore } = await import('@/stores/useUIStore');
+  const { useBackgroundImagesStore } = await import('@/sync/background-images');
   const { useGlobalBlockingRequestsStore } = await import('@/sync/global-blocking-requests');
   const { useReceivedPagesStore } = await import('@/components/chat/sharePages/received/receivedPagesStore');
   const { useNodesStore, parseNodeMarks } = await import('@/lib/locations/nodes-store');
@@ -62,6 +63,7 @@ test('the page sums up, lists what waits first, and asks before marking everythi
     session('moved-here', 'Pointer left behind', read, inWork({ movedTo })),
     { ...session('moved-copy', 'Moved on', read, inWork()), directory: machineRepo },
     session('asking', 'Fix relay reconnect'),
+    session('rendering', 'Product preview', read, inWork()),
     session('finished', 'Usage stats', { idle: NOW - HOUR, viewed: 0 }, inWork()),
     session('done-a', 'Release notes', { idle: NOW - 2 * HOUR, viewed: NOW - 2 * HOUR }, hint),
     session('done-b', 'Tray icon states', { idle: NOW - 2 * HOUR, viewed: NOW - 2 * HOUR }, hint),
@@ -71,6 +73,11 @@ test('the page sums up, lists what waits first, and asks before marking everythi
       assist: { recap: 'Compared two options', forMessageID: 'msg_w', generatedAt: NOW },
     })),
   ], [], 'ready');
+  const originalMedia = useBackgroundImagesStore.getState();
+  const setVideoSessions = (...ids: string[]) => useBackgroundImagesStore.setState({
+    sessionIds: new Set(ids), videoSessionIds: new Set(ids),
+  });
+  setVideoSessions('rendering');
   useGlobalBlockingRequestsStore.setState({
     bySession: new Map([['asking', { directory: '/repo', permissions: [], forms: [{ id: 'f', sessionID: 'asking', title: 'Which branch?', fields: [{ key: 'branch', type: 'string' }] }], pages: [] }]]),
   });
@@ -89,6 +96,7 @@ test('the page sums up, lists what waits first, and asks before marking everythi
   cleanup = () => {
     act(() => root.unmount());
     globalThis.fetch = originalFetch;
+    useBackgroundImagesStore.setState(originalMedia);
     useGlobalBlockingRequestsStore.setState({ bySession: new Map() });
     useReceivedPagesStore.setState(originalPages);
     useNodesStore.getState().resetForRuntimeSwitch();
@@ -107,6 +115,9 @@ test('the page sums up, lists what waits first, and asks before marking everythi
   const text = container.textContent ?? '';
   expect(text).toContain('4 need you');
   expect(text).toContain('2 look done');
+  const videoRow = container.querySelector('[data-session-activity-indicator="video"]')?.closest('button');
+  expect(videoRow?.textContent).toContain('Product preview');
+  expect(videoRow?.textContent).toContain('Generating a video');
   // The question a session waits on is named under its title.
   expect(text).toContain('Which branch?');
   expect([...container.querySelectorAll('button')].filter((button) => button.textContent === 'Answer').length).toBe(1);
@@ -119,6 +130,16 @@ test('the page sums up, lists what waits first, and asks before marking everythi
   expect(waitsRow()?.textContent).toContain('Compared two options');
   expect(rowButtons()).toContain('Mark done');
   expect(text.indexOf('Pick a database')).toBeLessThan(text.indexOf('Usage stats'));
+  // A running video takes precedence over a guessed wait without clearing the sign.
+  await act(async () => setVideoSessions('rendering', 'waits'));
+  expect(waitsRow()?.querySelector('[data-session-activity-indicator="video"]')).not.toBeNull();
+  expect(waitsRow()?.textContent).toContain('Generating a video');
+  expect(container.textContent).not.toContain('seems to wait for you');
+  expect(rowButtons()).not.toContain('Mark done');
+  await act(async () => setVideoSessions('rendering'));
+  expect(waitsRow()?.textContent).toContain('seems to wait for you');
+  expect(rowButtons()).toContain('Mark done');
+  expect(container.querySelectorAll('[data-session-activity-indicator="video"]').length).toBe(1);
   // Without In work there is nothing to mark done.
   await act(async () => useUIStore.setState({ sessionWorkEnabled: false }));
   expect(waitsRow()?.textContent).toContain('seems to wait for you');

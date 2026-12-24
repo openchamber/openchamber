@@ -1,6 +1,6 @@
 import type { FilePart, Part } from "./model"
 
-const RASTER_IMAGE = /^image\/(?:png|jpe?g|gif|webp|avif|bmp|heic|heif|x-icon|vnd\.microsoft\.icon)$/i
+export const RASTER_IMAGE = /^image\/(?:png|jpe?g|gif|webp|avif|bmp|heic|heif|x-icon|vnd\.microsoft\.icon)$/i
 const BASE64_CHUNK = 64 * 1024
 
 function decodeChunk(encoded: string): Uint8Array<ArrayBuffer> {

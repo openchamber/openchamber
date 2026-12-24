@@ -21,7 +21,7 @@ import {
 } from "./model"
 import { projectInboxMessage, sessionParentID, structuredErrorText, toolAttachments, toolOutputText } from "./projection"
 import { runningShellFromWire, type RunningShell, type ShellEnd } from "./background-shell"
-import { imageJobUpdate, type ImageJobUpdate } from "./background-image"
+import { mediaJobUpdate, type MediaJobUpdate } from "./background-image"
 import type { CatalogKind } from "./catalog-kind"
 export type { CatalogKind } from "./catalog-kind"
 
@@ -100,7 +100,7 @@ export type SyncEvent =
   }
   | { type: "shell.started"; properties: { shell: RunningShell } }
   | { type: "shell.ended"; properties: { shellID: string; end: ShellEnd; endedAt: number } }
-  | { type: "image.job.updated"; properties: ImageJobUpdate }
+  | { type: "media.job.updated"; properties: MediaJobUpdate }
   | { type: "session.images.changed"; properties: { sessionID: string } }
   | { type: "vcs.branch.updated"; properties: { branch?: string } }
   | { type: "filesystem.changed"; properties: { file: string } }
@@ -748,13 +748,13 @@ export function translateWireEvent(event: OpenCodeEvent): SyncEvent[] {
       return []
     case "session.asset.added":
     case "session.asset.updated":
-      if (event.data.asset.type !== "image") return []
+      if (event.data.asset.type !== "image" && event.data.asset.type !== "video") return []
       return [{ type: "session.images.changed", properties: { sessionID: event.data.sessionID } }]
     case "session.asset.removed":
       return [{ type: "session.images.changed", properties: { sessionID: event.data.sessionID } }]
     case "experimental.job.updated": {
-      const update = imageJobUpdate(event.data?.info)
-      return update ? [{ type: "image.job.updated", properties: update }] : []
+      const update = mediaJobUpdate(event.data?.info)
+      return update ? [{ type: "media.job.updated", properties: update }] : []
     }
 
     case "tui.command.execute":
