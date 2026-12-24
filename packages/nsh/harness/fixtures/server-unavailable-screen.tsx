@@ -26,7 +26,7 @@ export function ServerUnavailableScreenFixture() {
   return (
     <View testID="fixture" class="relative self-start bg-background text-foreground" style={{ width: state.width ?? 650, height: 550, direction: state.direction ?? "ltr" }}>
       <Input testID="draft" multiline value={draft()} onChange={({ value }) => draft.set(value)} class="min-h-16 w-full" />
-      {serverList() ? <View testID="server-list" /> : null}
+      {serverList() ? <View testID="server-list" class="h-px w-full" /> : null}
       {ready() ? (
         <ServerUnavailableScreen
           testID="unavailable"

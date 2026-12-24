@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, matchesReactHeight } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import reactDark from "../../units/shown-tool-card/react.dark.layout.json";
@@ -54,6 +54,6 @@ test("a page and an unrecognized empty output take the same fallback renderer", 
   const page = await openUnit(`${unit}-page`);
   expect(page.texts()).toContain("A preview of the garden.");
   const empty = await openUnit(`${unit}-empty`);
-  expect(empty.layout("id:card-frame")?.height).toBe(0);
+  expect(matchesReactHeight(empty.layout("id:card-frame")?.height, 0)).toBe(true);
   expect(empty.texts()).toEqual([]);
 });

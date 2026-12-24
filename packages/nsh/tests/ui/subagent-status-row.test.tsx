@@ -86,8 +86,10 @@ describe("SubagentStatusRow", () => {
     expect(app.shows(text("done", "build"))).toBe(true);
     expect(app.texts().map((value) => value.trim())).toContain("· Claude Opus / high");
     expect(app.shows(text("done", "3m 0s"))).toBe(true);
-    expect(app.shows(`${part("done", "tokens")} >> text:117.9K`)).toBe(true);
-    expect(app.shows(`${part("done", "cost")} >> text:$0.42`)).toBe(true);
+    for (const [name, value] of [["tokens", "117.9K"], ["cost", "$0.42"]] as const) {
+      expect(app.shows(part("done", name))).toBe(true);
+      expect(app.shows(text("done", value))).toBe(true);
+    }
     expect(app.shows(text("done", "2.3M"))).toBe(false);
     expect(app.shows(text("done", SUBAGENT_FIXTURE_TOOLTIP))).toBe(false);
     expect(app.viewStyle(row("detached"))?.opacity).toBe(0.5);

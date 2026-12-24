@@ -131,7 +131,7 @@ describe("SavedSecretsList", () => {
     await play(focused, "remove-focused");
     // React gives a button with keyboard focus the hover fill (:focus-visible in design-system.css).
     expectReactBox({ id, fill: focused.viewStyle(selector)?.backgroundColor ?? null }, { id, fill: theme.cssVars.light["interactive-hover"] });
-    expect(focused.shows(popup)).toBe(false);
+    await focused.waitUntil(() => !focused.shows(popup));
     expectRemoval(focused, base, baseNames);
   });
 

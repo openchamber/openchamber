@@ -112,6 +112,6 @@ describe("ThemeAppearancePicker", () => {
 
   test("the import action is disabled while custom themes load", async () => {
     const app = await openUnit(unit);
-    expect(app.accessibility(target("import-loading", "import"))?.disabled).toBe(true);
+    expect(app.accessibility(target("import-loading", "import-button"))?.disabled).toBe(true);
   });
 });

@@ -1,6 +1,7 @@
 import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
+import { pressOrFocusInput } from "../../scripts/test-build/actions/nsh-driver";
 import { secretCardStates, syntheticInput } from "../../src/ui/secret-request-card.states";
 import reactDark from "../../units/secret-request-card/react.dark.layout.json";
 import reactLight from "../../units/secret-request-card/react.light.layout.json";
@@ -43,7 +44,7 @@ test("the reveal button toggles without losing the typed value and Enter submits
   await app.press(reveal);
   expect(app.accessibility(reveal)?.pressed).toBe("false");
   expect(app.accessibility(reveal)?.name).toBe(showLabel);
-  await app.press(input);
+  await pressOrFocusInput(app, input);
   await app.keyboard.press("enter");
   await app.waitUntil(() => probeCount(app, `${unit}-request:request:true`) === 1);
   expect(app.count(input)).toBe(0);

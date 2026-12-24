@@ -1,5 +1,6 @@
 import { host, platform, signal, View } from "nsh";
 
+import "../../src/host/buffer";
 import { locale, showLocale, t } from "../../src/lib/i18n";
 import { RemoteConnectionForm, type RemoteConnectionFormProps } from "../../src/ui/remote-connection-form";
 import {

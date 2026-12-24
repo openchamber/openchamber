@@ -3,6 +3,7 @@ import { describe, expect, test } from "nsh/test";
 
 import reactDark from "../../units/server-unavailable-screen/react.dark.layout.json";
 import reactLight from "../../units/server-unavailable-screen/react.light.layout.json";
+import { pressOrFocusInput } from "../../scripts/test-build/actions/nsh-driver";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const unit = "server-unavailable-screen";
@@ -53,7 +54,7 @@ describe("ServerUnavailableScreen", () => {
     expect(app.count(`id:composer-notice >> ${id("notice")}`)).toBe(1);
     expect(app.accessibility(id("status"))?.label).toContain("OpenChamber isn't answering");
     await app.press(id("options"));
-    await app.press("id:draft");
+    await pressOrFocusInput(app, "id:draft");
     await app.keyboard.press("mod+shift+u");
     await app.keyboard.press("x");
     expect(app.value("id:draft")).toBe("Unsent replyx");

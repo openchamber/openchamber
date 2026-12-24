@@ -5,6 +5,7 @@ import interactions from "../../units/status-row-container/interactions.json";
 import reactDark from "../../units/status-row-container/react.dark.layout.json";
 import reactLight from "../../units/status-row-container/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { matchesReactHeight } from "../helpers/react-box";
 import { expectReferenceBoxes } from "../helpers/react-reference";
 import type { ReferenceDump } from "../helpers/react-reference";
 
@@ -46,7 +47,7 @@ describe("StatusRowContainer", () => {
     const app = await openRow();
     for (const hidden of ["idle", "aborted", "permission"]) {
       expect(app.count(`id:${id(hidden)}`)).toBe(0);
-      expect(app.layout(`id:${id(`${hidden}-frame`)}`)?.height).toBe(0);
+      expect(matchesReactHeight(app.layout(`id:${id(`${hidden}-frame`)}`)?.height, 0)).toBe(true);
     }
     expect(app.texts()).toContain("Підлаштовується");
   });

@@ -26,7 +26,7 @@ describe("RemoteConnectionForm", () => {
   const reference = { light: reactLight, dark: reactDark } satisfies Record<"light" | "dark", ReferenceDump>;
   for (const scheme of ["light", "dark"] as const) {
     test(`every state draws at React's height and fill (${scheme})`, async () => {
-      const app = await openUnit(prefix, { colorScheme: scheme });
+      const app = await openUnit(prefix, { colorScheme: scheme, height: reference[scheme].root.height });
       const ids = remoteConnectionFormStates.flatMap(({ id }) => [id, `${id}-frame`]);
       await app.waitFor(control("import-failed", "error"));
       for (const id of ids) {
@@ -40,7 +40,7 @@ describe("RemoteConnectionForm", () => {
   }
 
   test("shows React's texts", async () => {
-    const app = await openUnit(prefix);
+    const app = await openUnit(prefix, { height: reactLight.root.height });
     await app.waitFor(control("import-failed", "error"));
     const texts = app.texts();
     const referenceText = reactLight.nodes.filter((node: { text: string | null }) => node.text);

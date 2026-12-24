@@ -32,9 +32,10 @@ export const shownToolCardStates: readonly Case[] = [
     inputs: [{ env: "PHOTO_KEY", label: "Photo service key" }],
   }) },
   { id: "secret-forget", tool: "openchamber_secret", state: running({ action: "secret.forget", saved: true }) },
-  { id: "page", tool: "openchamber_render", state: done("{}", {
-    title: "Garden preview", ui: 'root = Stack([body])\nbody = Text("A preview of the garden.")',
-  }) },
+  { id: "page", tool: "openchamber_render", state: {
+    ...done("{}", { title: "Garden preview", ui: 'root = Stack([body])\nbody = Text("A preview of the garden.")' }),
+    metadata: { openchamber: { ok: true } },
+  } },
   { id: "empty", tool: "openchamber_image", state: done(JSON.stringify({ ok: true, action: "image.generate", data: { images: [] } })) },
   { id: "narrow-rtl", tool: "openchamber_secret", state: running({
     action: "secret.request", label: "مفتاح خدمة الصور", reason: "تحتاج خدمة الصور إلى هذا المفتاح لعرض الرسوم التوضيحية في دليل الحديقة.",

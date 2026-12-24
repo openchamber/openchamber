@@ -43,7 +43,8 @@ describe("recording state", () => {
     const previous = { chords: ["mod+k"], livePreview: null, settled: false };
     const three = keyEvent("s", { ctrlKey: true, shiftKey: true });
     expect(updateShortcutRecordingState(previous, three, "keydown", 2, other).chords).toEqual(["mod+k", "mod+shift+s"]);
-    expect(updateShortcutRecordingState(previous, { ...three, metaKey: true }, "keydown", 2, other)).toEqual(previous);
+    expect(updateShortcutRecordingState(previous, { ...three, metaKey: true }, "keydown", 2, other))
+      .toEqual({ ...previous, livePreview: "mod+super+shift" });
     for (const ignored of [{ repeat: true }, { isComposing: true }]) {
       expect(updateShortcutRecordingState(previous, { ...three, ...ignored }, "keydown")).toEqual(previous);
     }

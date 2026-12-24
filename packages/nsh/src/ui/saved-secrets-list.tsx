@@ -20,7 +20,7 @@ export function SavedSecretsList(props: SavedSecretsListProps) {
     <View testID={props.testID} class="gap-2">
       <View class="flex-row items-center gap-1.5">
         <Text class={SETTINGS_FIELD_LABEL_CLASS}>{t("settings.environment.secrets.label")}</Text>
-        <SettingsInfoHint testID={id("hint")}>{t("settings.environment.secrets.info")}</SettingsInfoHint>
+        <SettingsInfoHint testID={id("hint")} triggerTestID={id("hint")}>{t("settings.environment.secrets.info")}</SettingsInfoHint>
       </View>
       <View testID={id("list")} role="list" class="w-full max-w-[512px] gap-1">
         {props.names.map((name, index) => (

@@ -20,7 +20,7 @@ export type ShownToolCardProps = {
 };
 
 export function ShownToolCard(props: ShownToolCardProps) {
-  const card = () => {
+  return () => {
     const { part, testID } = props;
     const { tool, state } = part;
     const runId = proposedWorkflowRunId(tool, state);
@@ -34,5 +34,4 @@ export function ShownToolCard(props: ShownToolCardProps) {
     if (requestedSecretForget(tool, state)) return <SecretForgetCard {...props.secretForget} part={part} />;
     return <ShownPage {...props.page} part={part} testID={testID} />;
   };
-  return <>{card()}</>;
 }

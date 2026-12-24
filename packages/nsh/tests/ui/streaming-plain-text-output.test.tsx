@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, matchesReactHeight } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { streamingPlainTextOutputStates } from "../../src/ui/streaming-plain-text-output.states";
@@ -34,7 +34,7 @@ describe("StreamingPlainTextOutput", () => {
   test("displays append, repeat, rewrite, shorten and clear updates on the mounted output", async () => {
     const app = await openUnit("streaming-plain-text-output", {}, { live: "true" });
     const selector = "id:streaming-plain-text-output-live";
-    expect(app.layout(selector)?.height).toBe(0);
+    expect(matchesReactHeight(app.layout(selector)?.height, 0)).toBe(true);
 
     for (const output of [
       "first\n",
@@ -49,7 +49,7 @@ describe("StreamingPlainTextOutput", () => {
     ]) {
       await app.host.send("streaming-plain-text-output:update", output);
       expect(app.texts().filter(Boolean)).toEqual(output ? [output] : []);
-      if (!output) expect(app.layout(selector)?.height).toBe(0);
+      if (!output) expect(matchesReactHeight(app.layout(selector)?.height, 0)).toBe(true);
     }
   });
 });

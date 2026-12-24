@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, matchesReactHeight } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { activityStates, contextStates } from "../../src/ui/subagent-live.states";
@@ -44,8 +44,8 @@ describe("SubagentLive", () => {
     expect(shows("empty", "explore · OpenCode")).toBe(true);
     expect(shows("quiet", "explore / high")).toBe(true);
     expect(shows("alerts-only", "explore / low")).toBe(true);
-    expect(app.layout("id:subagent-live-quiet-null")?.height).toBe(0);
-    expect(app.layout("id:subagent-live-no-identity")?.height).toBe(0);
+    expect(matchesReactHeight(app.layout("id:subagent-live-quiet-null")?.height, 0)).toBe(true);
+    expect(matchesReactHeight(app.layout("id:subagent-live-no-identity")?.height, 0)).toBe(true);
     expect(shows("thinking", "Réfléchit · explore · OpenCode")).toBe(true);
     expect(shows("writing", "Rédige")).toBe(true);
     expect(shows("tool", "git status --short · explore · OpenCode")).toBe(true);

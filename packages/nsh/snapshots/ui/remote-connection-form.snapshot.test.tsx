@@ -7,7 +7,7 @@ import { headless, openUnit } from "../../tests/helpers/open-unit";
 
 for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
   test(`remote-connection-form fixture, ${scheme}`, async () => {
-    const app = await openUnit("remote-connection-form", { platform: "linux", colorScheme: scheme }, { reportPlatform: "true" });
+    const app = await openUnit("remote-connection-form", { platform: "linux", colorScheme: scheme, height: react.root.height }, { reportPlatform: "true" });
     await app.waitFor("id:remote-connection-form-import-failed-error");
     const fixture = app.layout("id:fixture");
     expect(fixture).not.toBeNull();
