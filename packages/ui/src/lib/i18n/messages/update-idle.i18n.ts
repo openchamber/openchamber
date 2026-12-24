@@ -3,6 +3,7 @@ export const updateIdleI18n = {
   en: {
     'updateDialog.error.missingConfig': 'This build is missing app-update.yml. Rebuild or reinstall OpenChamber to enable updates.',
     'updateDialog.error.download': 'Couldn’t download the update.',
+    'updateDialog.error.packageInstall': 'The update wasn’t installed: {detail} Press Restart now to try again, or install it from a terminal: {command}',
     'updateDialog.whatsNew': "What's new in {version}",
     'updateDialog.actions.installWhenIdle': 'Install when idle',
     'updateDialog.actions.installNow': 'Update now',
@@ -25,6 +26,7 @@ export const updateIdleI18n = {
   de: {
     'updateDialog.error.missingConfig': 'In dieser Version fehlt app-update.yml. Erstelle OpenChamber neu oder installiere es erneut, um Updates zu aktivieren.',
     'updateDialog.error.download': 'Das Update konnte nicht heruntergeladen werden.',
+    'updateDialog.error.packageInstall': 'Das Update wurde nicht installiert: {detail} Klicken Sie auf „Jetzt neu starten“, um es erneut zu versuchen, oder installieren Sie es in einem Terminal: {command}',
     'updateDialog.whatsNew': 'Neu in {version}',
     'updateDialog.actions.installWhenIdle': 'Installieren, sobald nichts läuft',
     'updateDialog.actions.installNow': 'Jetzt aktualisieren',
@@ -47,6 +49,7 @@ export const updateIdleI18n = {
   fr: {
     'updateDialog.error.missingConfig': 'Le fichier app-update.yml manque dans cette version. Recompilez ou réinstallez OpenChamber pour activer les mises à jour.',
     'updateDialog.error.download': 'Impossible de télécharger la mise à jour.',
+    'updateDialog.error.packageInstall': 'La mise à jour n’a pas été installée : {detail} Cliquez sur « Redémarrer » pour réessayer, ou installez-la depuis un terminal : {command}',
     'updateDialog.whatsNew': 'Nouveautés de la version {version}',
     'updateDialog.actions.installWhenIdle': 'Installer quand tout est au repos',
     'updateDialog.actions.installNow': 'Mettre à jour maintenant',
@@ -69,6 +72,7 @@ export const updateIdleI18n = {
   nl: {
     'updateDialog.error.missingConfig': 'In deze versie ontbreekt app-update.yml. Bouw of installeer OpenChamber opnieuw om updates in te schakelen.',
     'updateDialog.error.download': 'De update kon niet worden gedownload.',
+    'updateDialog.error.packageInstall': 'De update is niet geïnstalleerd: {detail} Klik op ‘Nu herstarten’ om het opnieuw te proberen, of installeer de update vanuit een terminal: {command}',
     'updateDialog.whatsNew': 'Nieuw in {version}',
     'updateDialog.actions.installWhenIdle': 'Installeren zodra er niets draait',
     'updateDialog.actions.installNow': 'Nu updaten',
@@ -91,6 +95,7 @@ export const updateIdleI18n = {
   es: {
     'updateDialog.error.missingConfig': 'Falta app-update.yml en esta versión. Vuelve a compilar o instalar OpenChamber para activar las actualizaciones.',
     'updateDialog.error.download': 'No se pudo descargar la actualización.',
+    'updateDialog.error.packageInstall': 'La actualización no se instaló: {detail} Pulsa «Reiniciar ahora» para volver a intentarlo o instálala desde una terminal: {command}',
     'updateDialog.whatsNew': 'Novedades de {version}',
     'updateDialog.actions.installWhenIdle': 'Instalar cuando no haya nada en marcha',
     'updateDialog.actions.installNow': 'Actualizar ahora',
@@ -113,6 +118,7 @@ export const updateIdleI18n = {
   ja: {
     'updateDialog.error.missingConfig': 'このビルドには app-update.yml がありません。更新を有効にするには OpenChamber を再ビルドまたは再インストールしてください。',
     'updateDialog.error.download': '更新をダウンロードできませんでした。',
+    'updateDialog.error.packageInstall': '更新はインストールされませんでした: {detail} 「今すぐ再起動」を押してやり直すか、ターミナルからインストールしてください: {command}',
     'updateDialog.whatsNew': '{version} の新機能',
     'updateDialog.actions.installWhenIdle': '空いたらインストール',
     'updateDialog.actions.installNow': '今すぐインストール',
@@ -135,6 +141,7 @@ export const updateIdleI18n = {
   'pt-BR': {
     'updateDialog.error.missingConfig': 'Falta o arquivo app-update.yml nesta versão. Recompile ou reinstale o OpenChamber para ativar as atualizações.',
     'updateDialog.error.download': 'Não foi possível baixar a atualização.',
+    'updateDialog.error.packageInstall': 'A atualização não foi instalada: {detail} Clique em “Reiniciar agora” para tentar de novo ou instale-a por um terminal: {command}',
     'updateDialog.whatsNew': 'Novidades da versão {version}',
     'updateDialog.actions.installWhenIdle': 'Instalar quando estiver ocioso',
     'updateDialog.actions.installNow': 'Atualizar agora',
@@ -157,6 +164,7 @@ export const updateIdleI18n = {
   uk: {
     'updateDialog.error.missingConfig': 'У цій збірці бракує файлу app-update.yml. Щоб увімкнути оновлення, перезбери або перевстанови OpenChamber.',
     'updateDialog.error.download': 'Не вдалося завантажити оновлення.',
+    'updateDialog.error.packageInstall': 'Оновлення не встановлено: {detail} Натисніть «Перезапустити зараз», щоб спробувати ще раз, або встановіть його з термінала: {command}',
     'updateDialog.whatsNew': 'Що нового у {version}',
     'updateDialog.actions.installWhenIdle': 'Встановити, коли нічого не виконується',
     'updateDialog.actions.installNow': 'Оновити зараз',
@@ -179,6 +187,7 @@ export const updateIdleI18n = {
   ko: {
     'updateDialog.error.missingConfig': '이 빌드에 app-update.yml이 없습니다. 업데이트를 사용하려면 OpenChamber를 다시 빌드하거나 설치하세요.',
     'updateDialog.error.download': '업데이트를 다운로드하지 못했습니다.',
+    'updateDialog.error.packageInstall': '업데이트를 설치하지 못했습니다: {detail} 다시 시도하려면 ‘지금 재시작’을 누르거나 터미널에서 설치하세요: {command}',
     'updateDialog.whatsNew': '{version}의 새로운 기능',
     'updateDialog.actions.installWhenIdle': '한가할 때 설치',
     'updateDialog.actions.installNow': '지금 업데이트',
@@ -201,6 +210,7 @@ export const updateIdleI18n = {
   pl: {
     'updateDialog.error.missingConfig': 'W tej wersji brakuje pliku app-update.yml. Ponownie zbuduj lub zainstaluj OpenChamber, aby włączyć aktualizacje.',
     'updateDialog.error.download': 'Nie udało się pobrać aktualizacji.',
+    'updateDialog.error.packageInstall': 'Aktualizacja nie została zainstalowana: {detail} Kliknij „Uruchom ponownie”, aby spróbować jeszcze raz, albo zainstaluj ją w terminalu: {command}',
     'updateDialog.whatsNew': 'Co nowego w {version}',
     'updateDialog.actions.installWhenIdle': 'Zainstaluj, gdy nic nie działa',
     'updateDialog.actions.installNow': 'Zaktualizuj teraz',
@@ -223,6 +233,7 @@ export const updateIdleI18n = {
   'zh-CN': {
     'updateDialog.error.missingConfig': '此版本缺少 app-update.yml。请重新构建或安装 OpenChamber 以启用更新。',
     'updateDialog.error.download': '无法下载更新。',
+    'updateDialog.error.packageInstall': '更新未安装：{detail} 请点击“立即重启”重试，或在终端中安装：{command}',
     'updateDialog.whatsNew': '{version} 版新功能',
     'updateDialog.actions.installWhenIdle': '空闲时安装',
     'updateDialog.actions.installNow': '立即更新',
@@ -245,6 +256,7 @@ export const updateIdleI18n = {
   'zh-TW': {
     'updateDialog.error.missingConfig': '此版本缺少 app-update.yml。請重新建置或安裝 OpenChamber 以啟用更新。',
     'updateDialog.error.download': '無法下載更新。',
+    'updateDialog.error.packageInstall': '更新未安裝：{detail} 請按「立即重新啟動」再試一次，或在終端機中安裝：{command}',
     'updateDialog.whatsNew': '{version} 版新功能',
     'updateDialog.actions.installWhenIdle': '空閒時安裝',
     'updateDialog.actions.installNow': '立即更新',
@@ -267,6 +279,7 @@ export const updateIdleI18n = {
   tr: {
     'updateDialog.error.missingConfig': 'Bu derlemede app-update.yml eksik. Güncellemeleri etkinleştirmek için OpenChamber’ı yeniden derleyin veya yükleyin.',
     'updateDialog.error.download': 'Güncelleme indirilemedi.',
+    'updateDialog.error.packageInstall': 'Güncelleme kurulmadı: {detail} Yeniden denemek için “Şimdi yeniden başlat” düğmesine basın ya da güncellemeyi bir terminalden kurun: {command}',
     'updateDialog.whatsNew': '{version} sürümündeki yenilikler',
     'updateDialog.actions.installWhenIdle': 'Boşta olunca kur',
     'updateDialog.actions.installNow': 'Şimdi güncelle',
@@ -289,6 +302,7 @@ export const updateIdleI18n = {
   ar: {
     'updateDialog.error.missingConfig': 'ملف app-update.yml مفقود في هذه النسخة. أعد بناء OpenChamber أو تثبيته لتفعيل التحديثات.',
     'updateDialog.error.download': 'تعذّر تنزيل التحديث.',
+    'updateDialog.error.packageInstall': 'لم يُثبَّت التحديث: {detail} اضغط «إعادة التشغيل الآن» للمحاولة مجددًا، أو ثبّته من الطرفية: {command}',
     'updateDialog.whatsNew': 'الجديد في {version}',
     'updateDialog.actions.installWhenIdle': 'التثبيت عند الخمول',
     'updateDialog.actions.installNow': 'التحديث الآن',
@@ -311,6 +325,7 @@ export const updateIdleI18n = {
   he: {
     'updateDialog.error.missingConfig': 'הקובץ app-update.yml חסר בגרסה הזו. כדי להפעיל עדכונים יש לבנות או להתקין מחדש את OpenChamber.',
     'updateDialog.error.download': 'הורדת העדכון נכשלה.',
+    'updateDialog.error.packageInstall': 'העדכון לא הותקן: {detail} כדי לנסות שוב, יש ללחוץ על "הפעלה מחדש כעת", או להתקין אותו מהטרמינל: {command}',
     'updateDialog.whatsNew': 'מה חדש בגרסה {version}',
     'updateDialog.actions.installWhenIdle': 'התקנה כשאין עבודה',
     'updateDialog.actions.installNow': 'עדכן עכשיו',
@@ -333,6 +348,7 @@ export const updateIdleI18n = {
   it: {
     'updateDialog.error.missingConfig': 'In questa versione manca app-update.yml. Ricompila o reinstalla OpenChamber per attivare gli aggiornamenti.',
     'updateDialog.error.download': 'Impossibile scaricare l’aggiornamento.',
+    'updateDialog.error.packageInstall': 'L’aggiornamento non è stato installato: {detail} Premi «Riavvia ora» per riprovare oppure installalo da un terminale: {command}',
     'updateDialog.whatsNew': 'Novità della versione {version}',
     'updateDialog.actions.installWhenIdle': "Installa quando inattivo",
     "updateDialog.actions.installNow": "Aggiorna ora",
@@ -355,6 +371,7 @@ export const updateIdleI18n = {
   gl: {
     'updateDialog.error.missingConfig': 'Falta app-update.yml nesta versión. Volve compilar ou instalar OpenChamber para activar as actualizacións.',
     'updateDialog.error.download': 'Non se puido descargar a actualización.',
+    'updateDialog.error.packageInstall': 'A actualización non se instalou: {detail} Preme «Reiniciar agora» para tentalo de novo ou instálaa desde un terminal: {command}',
     'updateDialog.whatsNew': 'Novidades de {version}',
     "updateDialog.actions.installWhenIdle": "Instalar cando non haxa nada en marcha",
     "updateDialog.actions.installNow": "Actualizar agora",

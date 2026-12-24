@@ -18,6 +18,8 @@ export const installDownloadedDesktopUpdate = ({
   let backendStopped = false;
 
   state.updateInstallPending = true;
+  const packageInstall = isLinuxPackageInstall() ? { quit: new AbortController(), relaunch: false } : null;
+  state.packageInstall = packageInstall;
 
   const rollbackQuitState = () => {
     state.updateInstallPending = false;
@@ -33,17 +35,34 @@ export const installDownloadedDesktopUpdate = ({
     rollbackQuitState();
     log.error('[electron] update install failed', error);
     reject(error instanceof Error ? error : new Error(String(error)));
-    if (backendStopped) {
+    if (packageInstall?.quit.signal.aborted) {
+      void performConfirmedQuit();
+    } else if (backendStopped || packageInstall?.relaunch) {
       log.info('[electron] relaunching on the current version after the failed install');
       void performConfirmedQuit({ relaunch: true });
     }
   };
 
-  autoUpdater.on('error', fail);
+  if (!packageInstall) autoUpdater.on('error', fail);
 
   setImmediate(async () => {
     let shutdownTimer;
     try {
+      if (packageInstall) {
+        log.info('[electron] installing the downloaded package');
+        await installLinuxPackage({
+          packageType: readLinuxPackageType(),
+          file: state.pendingUpdate?.downloadedFile,
+          downgrade: state.pendingUpdate?.downgrade === true,
+          signal: packageInstall.quit.signal,
+        });
+        settled = true;
+        resolve(null);
+        log.info('[electron] package installed');
+        state.updateInstallPending = false;
+        void performConfirmedQuit({ relaunch: !packageInstall.quit.signal.aborted });
+        return;
+      }
       backendStopped = true;
       await Promise.race([
         shutdownBackgroundServices(),
@@ -63,21 +82,6 @@ export const installDownloadedDesktopUpdate = ({
         settled = true;
         autoUpdater.off('error', fail);
         resolve(null);
-        return;
-      }
-      if (isLinuxPackageInstall()) {
-        log.info('[electron] installing the downloaded package');
-        autoUpdater.off('error', fail);
-        await installLinuxPackage({
-          packageType: readLinuxPackageType(),
-          file: state.pendingUpdate?.downloadedFile,
-          downgrade: state.pendingUpdate?.downgrade === true,
-        });
-        settled = true;
-        resolve(null);
-        log.info('[electron] package installed; restarting into the new version');
-        state.updateInstallPending = false;
-        void performConfirmedQuit({ relaunch: true });
         return;
       }
       graceTimer = setTimeout(() => {

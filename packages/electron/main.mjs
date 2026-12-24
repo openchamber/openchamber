@@ -326,6 +326,7 @@ const state = {
   sshShutdownPromise: null,
   installingUpdate: false,
   updateInstallPending: false,
+  packageInstall: null,
   pendingUpdate: null,
   updaterChannel: null,
   updaterSource: null,
@@ -2214,9 +2215,7 @@ const createAllowedBrowserWindow = ({ label, restoreGeometry, url, runtimeConfig
     }
     if (!backgroundWindowClose.keepsApp() && BrowserWindow.getAllWindows().every((window) => window.__ocIdleUpdate)) {
       if (process.platform !== 'darwin') {
-        if (state.updateInstallPending && !systemShutdown.isActive()) {
-          log.info('[electron] last window closed while an update install is pending; leaving the exit to the installer');
-        } else if (state.installingUpdate) {
+        if (state.installingUpdate) {
           log.info('[electron] last window closed after the installer took over; quitting');
           app.quit();
         } else {
@@ -4914,10 +4913,6 @@ app.on('window-all-closed', () => {
   }
 
   if (process.platform !== 'darwin') {
-    if (state.updateInstallPending && !systemShutdown.isActive()) {
-      log.info('[electron] window-all-closed while an update install is pending; leaving the exit to the installer');
-      return;
-    }
     if (state.installingUpdate) {
       log.info('[electron] window-all-closed after the installer took over; quitting');
       app.quit();
