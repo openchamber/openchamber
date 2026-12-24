@@ -597,11 +597,33 @@ class Queue(unittest.TestCase):
     def test_late_replays_give_an_alarm(self):
         self.pairs()
         self.assertEqual([code for _, code in self.queue({"a": "new"}).values()], [0])
-        job = next((self.home / "replays").glob("*/job.json"))
-        job.write_text(json.dumps({**json.loads(job.read_text()), "at": time.time() - 4000}))
+        self.prepare_the_tip()
+        self.results(1)
+        # With no replays running: they would give it up.
+        job = self.home / "replays" / ("a" * 40) / "job.json"
+        job.parent.mkdir()
+        job.write_text(json.dumps({"commit": "a" * 40, "at": time.time() - 5500, "differed": ["a: b"]}))
+        said = subprocess.run([str(self.home / "land"), "status"], env=self.env, stdout=subprocess.PIPE, text=True).stdout
+        self.assertNotIn("ALARM", said)  # The cause may still be looked for.
+        job.write_text(json.dumps({"commit": "a" * 40, "at": time.time() - 5500}))
         for verb, times in (("news", 1), ("news", 0), ("status", 1)):
             said = subprocess.run([str(self.home / "land"), verb], env=self.env, stdout=subprocess.PIPE, text=True).stdout
-            self.assertEqual(said.count("ALARM: 1 landed changes wait for their replay, the oldest for 66 min"), times, f"{verb}: {said}")
+            self.assertEqual(said.count("ALARM: 1 landed changes wait for their replay, the oldest for 91 min"), times, f"{verb}: {said}")
+
+    def test_a_pair_that_waited_too_long_is_given_up(self):
+        self.pairs()
+        self.assertEqual([code for _, code in self.queue({"a": "new", "b": "new"}).values()], [0, 0])
+        for path in (self.home / "replays").glob("*/job.json"):
+            job = json.loads(path.read_text())
+            if job["message"].endswith("a"):
+                path.write_text(json.dumps({**job, "at": time.time() - 4000}))
+        self.prepare_the_tip()
+        found = self.results(2)
+        self.assertEqual((found["a"]["result"], found["b"]["result"]), ("dropped", "same"))
+        said = {verb: subprocess.run([str(self.home / "land"), verb], env=self.env, stdout=subprocess.PIPE, text=True).stdout for verb in ("news", "status")}
+        self.assertIn("NOT REPLAYED, given up", said["news"])
+        self.assertIn("NOT REPLAYED: 1 changes", said["status"])
+        self.assertNotIn("ALARM", said["status"])
 
     def test_a_scenario_that_cannot_be_kept_costs_nobody_the_answer(self):
         self.pairs()
