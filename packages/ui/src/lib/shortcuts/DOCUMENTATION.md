@@ -15,6 +15,7 @@ Commands that also have a palette entry share one function with that entry (`lib
 These commands are a web and desktop feature, and each runtime's root sets the boundary:
 
 - Web and desktop (Electron) mount `MainLayout`, so the palette handlers and the Shortcuts settings page both exist.
+- The separate Tools window mounts `ContextWindowLayout`, which registers only `usePanelPaletteShortcuts` from the same file: `find_in_files`, `show_context_usage`, `open_notes` and `open_todos`. The other palette commands open screens only the main window has, so registering the whole `usePaletteShortcuts` there would take keys and show nothing.
 - VS Code mounts `VSCodeApp` and `VSCodeLayout` and never imports `MainLayout` or `CommandPalette`, so the hook and `paletteCommands.ts` stay out of that bundle and the Shortcuts page is unavailable. `SessionSidebar` is shared, and its display handlers decline in VS Code.
 - Hosted mobile and Capacitor mount `MobileApp` through `renderMobileApp`, with no `MainLayout` and no Shortcuts page. Their `SessionSidebar` registers its handlers, and the palette commands do not exist there.
 

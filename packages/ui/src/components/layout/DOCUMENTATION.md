@@ -49,6 +49,12 @@ window. The rail and
 the zone header (`ContextZoneWindowButtons`) carry the control that detaches
 the panel; in the panel window the rail's control sends it back.
 
+- The panel window mounts its own command palette and find in files. The
+  palette lists files and the commands that open in the panel
+  (`PANEL_WINDOW_COMMAND_IDS`). Sessions, projects, messages, Settings and
+  extension commands stay in the main window, which has the chat, pages and
+  dialogs they open. A palette command added to that list also registers its
+  shortcut in `usePanelPaletteShortcuts`, or its hint names a dead key there.
 - The three zone cards in the panel window start at one top edge and share
   one header height: the center card takes no top gutter (the side cards
   have none), and without the desktop header the row is padded by the

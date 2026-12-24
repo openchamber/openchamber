@@ -1,5 +1,12 @@
 import type { Session } from '@/lib/opencode/model';
-import { resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
+import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+
+const EMPTY_SESSIONS: Session[] = [];
+
+export const usePaletteSessions = (listed: boolean) => ({
+  activeSessions: useGlobalSessionsStore((state) => (listed ? state.activeSessions : EMPTY_SESSIONS)),
+  archivedSessions: useGlobalSessionsStore((state) => (listed ? state.archivedSessions : EMPTY_SESSIONS)),
+});
 
 export function activeSearchMetadata(
   sessions: readonly Session[],
