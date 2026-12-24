@@ -63,7 +63,11 @@ OWN_KIT_IDLE = 3 * 3600
 AWAY = 12 * 3600
 # Layers of compiled Rust, 3 to 7 GiB each, that only places and archives on older bases hold. Rust lands twice an hour on a busy
 # day, and such layers once took 118 GiB. Under so many GiB of free disk each one goes that only resting places hold.
-MOST_OLD_LAYERS, TIGHT = 5, 60
+MOST_OLD_LAYERS, TIGHT = 5, 80
+# Copies at work leave their base too when all layers together take more GiB than this, or when it is so many seconds old and holds
+# layers that no newer one has. The client moves them before their next command, so layers go however many copies there are.
+CEILING, OLD_BASE = 60, 4 * 3600
+LEAVING = ROOT / "leaving.json"
 # A place that belongs to one command. Without its client nobody comes back for it.
 ONE_RUN = r"(?:before|bisect|replay|pair|recapture|test|types)_[a-f0-9]{32}"
 ONE_RUN_IDLE = 3600
@@ -646,15 +650,44 @@ def layers_under(tip):
     return set()
 
 
+def ready_layers():
+    """What the newest base and the next build stand on. `clean_up` in land/build bounds these by itself."""
+    ready = {"empty", build.BASE.read_text() if build.BASE.exists() else "empty"} | layers_under(current_tip())
+    for path in build.KEYS.glob("[!.]*"):
+        ready |= set(json.loads(path.read_text())["layers"])
+    return ready
+
+
+def layers_size():
+    """GiB of all layers together. They share files, so only one count over all is right. It takes a minute and layers don't change,
+    so it is done once for each set of them."""
+    known, names = ROOT / "layers-size.json", sorted(path.name for path in build.LAYERS.iterdir() if not path.name.startswith("."))
+    with contextlib.suppress(FileNotFoundError, ValueError, KeyError):
+        last = json.loads(known.read_text())
+        if last["layers"] == names:
+            return last["gib"]
+    counted = subprocess.run(["sudo", "-n", "nice", "du", "-sxk", str(build.LAYERS)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
+    gib = int(counted.split()[0]) / 2**20 if counted else 0
+    build.write(known, json.dumps(dict(layers=names, gib=round(gib, 1))))
+    return gib
+
+
+def bases_to_leave(size):
+    ready, leaving = ready_layers(), []
+    for tip in TIPS.glob("*/tip.json"):
+        if re.fullmatch(r"[0-9a-f]{40}", tip.parent.name) and layers_under(tip.parent.name) - ready and (size > CEILING or time.time() - tip.stat().st_mtime > OLD_BASE):
+            leaving.append(tip.parent.name)
+    return leaving
+
+
 def let_layers_go(say):
     """Keeps few older layers: archives and the places that rested longest leave them. An archive keeps its own files and shows
     the newest base under them. A place is closed as after a long rest, and its copy comes back on a base that is ready."""
     if MIRRORED.exists() or not (TIPS / "current").exists():
         return  # The second machine keeps what the build server tells it.
-    # `clean_up` in land/build bounds these by itself.
-    ready = {"empty", build.BASE.read_text() if build.BASE.exists() else "empty"} | layers_under(current_tip())
-    for path in build.KEYS.glob("[!.]*"):
-        ready |= set(json.loads(path.read_text())["layers"])
+    ready, size = ready_layers(), layers_size()
+    leaving = bases_to_leave(size)
+    build.write(LEAVING, json.dumps(leaving))
     held, resting = set(), []
     for tip in TIPS.glob("*/record.json"):
         held |= layers_under(tip.parent.name)
@@ -667,7 +700,7 @@ def let_layers_go(say):
                 resting.append((float("inf") if stored else idle, folder, under))
             else:
                 held |= under
-    most = MOST_OLD_LAYERS if shutil.disk_usage(ROOT).free >= TIGHT * 2**30 else 0
+    most = MOST_OLD_LAYERS if shutil.disk_usage(ROOT).free >= TIGHT * 2**30 and size <= CEILING else 0
     while True:
         layers = set().union(*(under for _, _, under in resting))
         # A layer goes only when all who rest on it leave. The one whose last user rested longest is first.
@@ -677,7 +710,8 @@ def let_layers_go(say):
         group = max(groups.values(), key=lambda rows: min(row[0] for row in rows))
         resting = [row for row in resting if row not in group]
         with contextlib.ExitStack() as locks:
-            names = {folder.parent.name if idle == float("inf") else folder.name for idle, folder, _ in group}
+            # An archive has a lock of its own: its copy's is taken while the copy works, and that has nothing to do with the archive.
+            names = {f"saved_{folder.parent.name}" if idle == float("inf") else folder.name for idle, folder, _ in group}
             free = all([locks.enter_context(build.locked(WORK / f".{name}.lock", fcntl.LOCK_EX | fcntl.LOCK_NB)) for name in sorted(names)])
             if not free or any(idle != float("inf") and rested(folder) < IDLE for idle, folder, _ in group):
                 held |= set().union(*(row[2] for row in group))  # Somebody came back just now.
@@ -2091,7 +2125,10 @@ def main():
         there = (WORK / name / "state.json").exists()
         if there and rest == ["here"]:
             (WORK / name / "used").touch()  # Its author works, perhaps only on the second machine.
-        print(json.dumps({"place": there, "sealed": [tip.parent.name for tip in sealed], "coming": coming.read_text().strip() if coming.exists() else current_tip(),
+        leaving = False
+        with contextlib.suppress(FileNotFoundError, ValueError, KeyError):
+            leaving = there and json.loads((WORK / name / "state.json").read_text())["tip"] in json.loads(LEAVING.read_text())
+        print(json.dumps({"place": there, "leave": leaving, "sealed": [tip.parent.name for tip in sealed], "coming": coming.read_text().strip() if coming.exists() else current_tip(),
                           "age": time.time() - coming.stat().st_mtime if coming.exists() else 0}))
         return 0
     WORK.mkdir(parents=True, exist_ok=True)
@@ -2111,7 +2148,7 @@ def main():
         if shutil.disk_usage(ROOT).free < LEAST * 2**30:
             print(f"Under {LEAST} GiB free after sweeping. Close unused loop copies.", file=sys.stderr, flush=True)
             sys.exit(NO_ROOM)
-    with build.locked(WORK / f".{name}.lock"):
+    with build.locked(WORK / f".{name}.lock"), contextlib.ExitStack() as archive_lock:
         place = Place(WORK / name, name)
         saved = ROOT / "saved" / name
         if verb == "saved":
@@ -2121,6 +2158,7 @@ def main():
                 if not re.fullmatch(r"[0-9a-f]{10}-[0-9]+", rest[0]):
                     sys.exit("Choose an id from loop saved")
                 place = Place(saved / rest[0], f"saved_{name}")
+                archive_lock.enter_context(build.locked(WORK / f".saved_{name}.lock"))
             if not place.state.exists():
                 sys.exit("No such place")
             if was := place.read().get("was"):

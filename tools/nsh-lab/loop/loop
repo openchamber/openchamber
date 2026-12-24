@@ -24,6 +24,7 @@ Run it inside a landing copy (`land copy NAME`). Every command first sends what 
 """
 
 import contextlib
+import fcntl
 import io
 import json
 import os
@@ -361,6 +362,8 @@ def alone(name, root, verb, arguments, to, tree):
 # The worker closes a place after 12 idle hours, or after 2 (IDLE there) if older layers have to go. So the client asks whether it
 # is still there when it has not used it for almost so long, and work on the second machine counts as use.
 AWAY, QUIET = 1.8 * 3600, 300
+# How often a copy at work asks whether its base has to go. See `bases_to_leave` in worker.py.
+STAYS = 600
 NO_ROOM = 75  # As in worker.py: the disk is too full, and nothing ran.
 
 
@@ -383,21 +386,96 @@ def place_there(root, quiet):
     return known
 
 
+# Every command holds this for as long as it runs, so that nothing moves the files of a copy under another command.
+WORKING = []
+
+
+def working(root):
+    lock = (Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{root.name}.lock").open("a")
+    fcntl.flock(lock, fcntl.LOCK_SH)
+    WORKING[:] = [lock]
+
+
+def nobody_else():
+    """Whether only this command works in the copy. Then nobody else starts until it is done with the move."""
+    try:
+        fcntl.flock(WORKING[0], fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except BlockingIOError:
+        fcntl.flock(WORKING[0], fcntl.LOCK_SH)
+        return False
+
+
+def plain(root):
+    """A landing copy with nothing but edits on a landed commit. Moving turns commits into edits, and a merge has to stay as it is."""
+    head, under = git("rev-parse", "HEAD"), git("merge-base", "HEAD", "origin/port/nsh", check=False)
+    return root.parent == Path.home() / ".openchamber-nsh/land/copies" and not git("symbolic-ref", "-q", "HEAD", check=False) \
+        and head == under and not git("ls-files", "-u") and not git("rev-parse", "--verify", "MERGE_HEAD", check=False)
+
+
+def leave_base(root, state):
+    """What was compiled for this copy's old base has to go from the server's disk. Its edits move as with `loop update`. Whether they did."""
+    known, stays = json.loads(state.read_text()), None
+    if not nobody_else():
+        return False
+    head = git("rev-parse", "HEAD")
+    try:
+        git("fetch", "-q", "origin", "port/nsh")
+        if known.get("shell", True):
+            stays = "loop sh may have made files in its place that are not here"
+        elif not plain(root):
+            stays = "it has commits or a merge of its own, or is no landing copy"
+        else:
+            base = update(root, False)
+            if not base or base == known.get("tip"):
+                return False  # Nothing newer is ready yet.
+            for last in (False, False, False, True):
+                code = call(root.name, ["advance", base, "--keep-own-kit"]).returncode
+                if not code or last:
+                    break
+                time.sleep(random.uniform(2, 8))
+            print("The old base of this copy had to make room on the build server, so its files moved to a newer one, with your edits. "
+                  "Read files again that you had open before: they may have changed.", flush=True)
+            if code:
+                sys.exit("The build server did not move its place yet. Run loop update, and then this command again.")
+            state.unlink()
+            return True
+    except SystemExit as error:
+        if git("rev-parse", "HEAD") != head:
+            raise
+        stays = error.code
+    finally:
+        fcntl.flock(WORKING[0], fcntl.LOCK_SH)
+    print(f"The base of this copy is old and should make room on the build server, but the copy stays: {stays}. This command goes on. "
+          "Please land it or run loop update soon.", flush=True)
+    return False
+
+
 def come_back(root, moves=True):
     """After a long rest the place is gone and often its base too. On a newer base all that landed in between would count as
     this copy's edit, and its Rust would be compiled here again. So the files move first, as with `loop update`. Whether the place was gone."""
-    known = place_there(root, AWAY)
+    folder = Path(git("rev-parse", "--absolute-git-dir"))
+    asked, state = folder / f"nsh-loop-{root.name}.asked", folder / f"nsh-loop-{root.name}.json"
+    rested = state.exists() and time.time() - state.stat().st_mtime >= AWAY
+    recent = asked.exists() and time.time() - asked.stat().st_mtime < STAYS
+    try:
+        known = place_there(root, AWAY if recent or not moves else 0)
+    except SystemExit:
+        if rested:
+            raise
+        known = None  # Its place is there. The next command asks again.
+    if known:
+        asked.touch()
     if not known or known.get("place", True):
-        return False
+        return bool(known and moves and known.get("leave")) and leave_base(root, state)
+    if not rested:
+        return False  # A landing closed it.
     print("This copy rested, so its place on the server was closed to make room.", flush=True)
     git("fetch", "-q", "origin", "port/nsh")
-    head, under = git("rev-parse", "HEAD"), git("merge-base", "HEAD", "origin/port/nsh", check=False)
-    if under not in known["sealed"]:
-        landing = root.parent == Path.home() / ".openchamber-nsh/land/copies" and not git("symbolic-ref", "-q", "HEAD", check=False)
+    if git("merge-base", "HEAD", "origin/port/nsh", check=False) not in known["sealed"]:
         if not moves:
             sys.exit("Its base is gone too, so nothing is checked here.")
-        # Moving turns commits into edits, and a merge has to stay as it is. Nobody asked for that.
-        if landing and head == under and not git("ls-files", "-u") and not git("rev-parse", "--verify", "MERGE_HEAD", check=False):
+        if plain(root):
             update(root, False)
             print("Read files again that you had open before: they may have changed.", flush=True)
         else:
@@ -559,6 +637,8 @@ def main():
         if where == "second":
             sys.exit("An unlanded kit runs only on the build server")
         where = "server"
+    if verb in ("show", "bundle", "test", "types", "view", "sh", "recapture", "pair", "bisect", "gate"):
+        working(root)
     if not own and (verb in ("show", "bundle", "test", "types", "view", "sh", "recapture") or verb in ("pair", "bisect") and arguments or verb == "gate" and not arguments):
         if come_back(root) and verb == "view" and (code := send(name, root, ["show"])):
             sys.exit(code)

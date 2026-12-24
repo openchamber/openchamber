@@ -146,6 +146,8 @@ class SavedTests(unittest.TestCase):
         self.w.sweep()  # Its day starts when the place goes and not with the last command there.
         self.assertEqual(len(list((self.root / "saved/shell").iterdir())), 1)
 
+    size = 10
+
     def layers(self, tips, current, keys=()):
         """Sealed tips, each a letter for a commit, with the names of the layers under them."""
         for tip, under in tips.items():
@@ -157,6 +159,11 @@ class SavedTests(unittest.TestCase):
         (slots / "base").write_text("base")
         (slots / "keys").mkdir()
         (slots / "keys/one").write_text(json.dumps({"layers": list(keys)}))
+        size = patch.object(self.w, "layers_size", lambda: self.size)
+        size.start()
+        self.addCleanup(size.stop)
+        for tip in tips:
+            (self.w.TIPS / (tip * 40) / "tip.json").touch()
         for name, path in (("BASE", slots / "base"), ("KEYS", slots / "keys")):
             change = patch.object(self.w.build, name, path)
             change.start()
@@ -196,6 +203,29 @@ class SavedTests(unittest.TestCase):
         os.utime(busy / "used", (time.time() - 3 * 3600,) * 2)
         self.go()
         self.assertEqual((short.exists(), busy.exists()), (False, False))
+
+    def test_copies_at_work_leave_old_bases_when_the_layers_take_too_much(self):
+        self.layers({"a": ["1", "2"], "b": ["7", "3"], "c": ["7"], "d": ["7"]}, "d")
+        leaving = lambda: sorted(tip[0] for tip in json.loads(self.w.LEAVING.read_text()))
+        rested = self.on(self.filled("rested", 3), "a")
+        self.go()
+        self.assertEqual((leaving(), rested.exists()), ([], True))
+        old = self.w.TIPS / ("b" * 40) / "tip.json"
+        os.utime(old, (time.time() - 5 * 3600,) * 2)
+        self.go()
+        self.assertEqual(leaving(), ["b"], "one with layers that no newer base has must not get old")
+        self.size = 70
+        self.go()
+        self.assertEqual((leaving(), rested.exists()), (["a", "b"], False))
+
+    def test_an_archive_goes_while_its_copy_works(self):
+        self.layers({"a": ["1", "2"], "d": ["7"]}, "d")
+        archive = self.on(self.make("chat", 1, shell=True), "a")
+        name = archive.parent.name
+        with patch.object(self.w, "MOST_OLD_LAYERS", 0), (self.w.WORK / f".{name}.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.go()
+        self.assertEqual(self.tip_of(archive), "d")
 
     def test_only_those_leave_whose_leaving_frees_a_layer(self):
         self.layers({"a": ["1", "2"], "b": ["3", "4"], "d": ["7"]}, "d")

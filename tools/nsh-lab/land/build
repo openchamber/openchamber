@@ -51,6 +51,8 @@ MEMORY_GIB = 34
 MEMORY_LIMITS = ("MemoryHigh=infinity", f"MemoryMax={MEMORY_GIB}G", "MemorySwapMax=1G")
 KEEP_KEYS, LOW_DISK_KEYS, LOW_DISK_GIB, KEEP_DECLARATIONS, MOST_LAYERS = 12, 2, 80, 12, 6
 # Part of the key, so that a change here starts new layers.
+# A program that nobody built for so long before the newest one is no part of a build any more.
+PROGRAM_AGE = 86400
 PROFILE = {"CARGO_PROFILE_DEV_DEBUG": "0"}
 if os.environ.get("NSH_LOOP_PROFILE"):
     PROFILE.update(CARGO_INCREMENTAL="1", CARGO_PROFILE_WEB_LTO="off", CARGO_PROFILE_WEB_CODEGEN_UNITS="64",
@@ -342,8 +344,45 @@ def drop_engine_records(output):
             shutil.rmtree(path, ignore_errors=True)
 
 
+def replaced(files):
+    """What Cargo left from builds that newer ones replaced. It never deletes any of it, and links keep it in every layer made of
+    others: one held 69 GiB, 50 of them for nobody. Each unit notes which units it was made from, so all that the newest programs
+    are made of is found from there. Without its unit a record for compiling a crate again in part serves nobody either."""
+    units, hashes, used = {}, {}, set()
+    for note in files.glob("build/**/fingerprint/*.json"):
+        with contextlib.suppress(OSError, ValueError, KeyError):
+            made, own, folder = json.loads(note.read_text()), note.with_suffix("").read_text().strip(), note.parents[1]
+            below = [int(unit[3]).to_bytes(8, "little").hex() for unit in made["deps"]]
+            units[note] = folder, (folder.parent, note.stem, made["target"], made["profile"], made["compile_kind"]), note.stat().st_mtime, below, own
+            hashes.setdefault(own, []).append(note)
+            used.update(below)
+    programs = {}
+    for note, (_, program, at, _, own) in units.items():
+        if own not in used:
+            programs[program] = max(programs.get(program, (0, note)), (at, note))
+    last = max((at for at, _ in programs.values()), default=0)
+    left, live = [note for at, note in programs.values() if at > last - PROGRAM_AGE], set()
+    while left:
+        if (note := left.pop()) not in live:
+            live.add(note)
+            left += [other for own in units[note][3] for other in hashes.get(own, [])]
+    keep, since = {units[note][0] for note in live}, {}
+    for note in live:
+        folder, _, at, *_ = units[note]
+        crate = folder.parents[2] / "incremental", folder.parent.name.replace("-", "_")
+        since[crate] = min(since.get(crate, at), at)
+    gone = {folder for folder, *_ in units.values()} - keep
+    for output in {folder.parents[2] for folder, *_ in units.values()}:
+        for record in (output / "incremental").glob("*"):
+            used_at = max((part.stat().st_mtime for part in record.iterdir()), default=0)
+            # Its last use is a little before the unit was finished.
+            if used_at < since.get((record.parent, record.name.rsplit("-", 1)[0]), float("inf")) - 900:
+                gone.add(record)
+    return gone
+
+
 def flatten(target, layers):
-    """One layer that shows what these show together, the newest first. All its files are links, so it takes no room and
+    """One layer that shows what these show together, the newest first, without what newer builds replaced. All its files are links, so it takes no room and
     a few seconds, and whoever has the old layers mounted keeps them. Runs as root, for the files of root."""
     def merge(target, folders):
         first = os.lstat(folders[0])
@@ -371,6 +410,8 @@ def flatten(target, layers):
         os.chmod(target, stat.S_IMODE(first.st_mode))
         os.utime(target, ns=(first.st_atime_ns, first.st_mtime_ns))
     merge(str(target), [str(layer) for layer in layers])
+    for folder in replaced(Path(target)):
+        shutil.rmtree(folder)
 
 
 def is_deleted(found):

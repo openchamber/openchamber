@@ -37,6 +37,33 @@ if [ "$1" = install ]; then mkdir -p node_modules/.bin; printf '#!/bin/sh\\necho
 """
 
 
+class Replaced(unittest.TestCase):
+    def test_only_what_the_newest_programs_are_made_of_stays(self):
+        with tempfile.TemporaryDirectory() as folder:
+            files, now, build = Path(folder), time.time(), runpy.run_path(str(HERE / "build"))
+            def unit(output, crate, own, hours, below=(), name="lib"):
+                note = files / "build" / output / "build" / crate / own / "fingerprint" / f"{name}.json"
+                note.parent.mkdir(parents=True)
+                number = lambda text: int.from_bytes(text.encode().ljust(8, b"."), "little")
+                note.write_text(json.dumps(dict(target=1, profile=1, compile_kind=0, deps=[[0, "x", False, number(other)] for other in below])))
+                note.with_suffix("").write_text(number(own).to_bytes(8, "little").hex())
+                os.utime(note, (now - hours * 3600,) * 2)
+            def record(output, name, hours):
+                part = files / "build" / output / "incremental" / name / "s-1"
+                part.mkdir(parents=True)
+                os.utime(part, (now - hours * 3600,) * 2)
+            unit("debug", "crc", "crc", 200)
+            unit("debug", "serde", "serde1", 200), unit("debug", "serde", "serde2", 200)
+            unit("debug", "nsh-core", "core1", 9, ["crc", "serde1"]), unit("debug", "nsh-core", "core2", 1, ["crc", "serde2"])
+            unit("debug", "app", "app1", 9, ["core1"]), unit("debug", "app", "app2", 1, ["core2"]), unit("debug", "app", "test1", 8, ["core2"], "test")
+            unit("debug", "tool", "tool", 200)
+            unit("web", "host", "host", 200), unit("wasm/web", "page", "page", 1, ["host"])
+            record("debug", "nsh_core-a", 9), record("debug", "nsh_core-b", 1.1), record("debug", "tool-a", 200)
+            gone = {str(path.relative_to(files / "build")) for path in build["replaced"](files)}
+        self.assertEqual(gone, {"debug/build/serde/serde1", "debug/build/nsh-core/core1", "debug/build/app/app1", "debug/build/tool/tool",
+                                "debug/incremental/nsh_core-a", "debug/incremental/tool-a"})
+
+
 @unittest.skipUnless(sys.platform == "linux", "needs overlay mounts")
 class Builds(unittest.TestCase):
     def setUp(self):

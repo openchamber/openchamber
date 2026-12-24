@@ -1,4 +1,5 @@
 import contextlib
+import fcntl
 import io
 import json
 import os
@@ -293,7 +294,12 @@ class UpdateTests(unittest.TestCase):
     def test_a_copy_whose_place_was_closed_moves_to_a_ready_base(self):
         Path("mine.ts").write_text("mine")
         gone = dict(place=False, sealed=[self.two])
+        self.assertEqual(self.come_back(1, codes=[1], **gone), (self.one, 1, 1), "no answer stops nobody whose place must still be there")
+        Path(".git/nsh-loop-chat.asked").touch()
         self.assertEqual(self.come_back(1, **gone), (self.one, 0, 1))
+        Path(".git/nsh-loop-chat.asked").unlink()
+        self.assertEqual(self.come_back(1, **gone), (self.one, 1, 1), "a landing closed its place")
+        self.assertEqual(self.come_back(1, moves=False, **gone), (self.one, 0, 1))
         self.assertEqual(self.come_back(13, place=True, sealed=[self.two]), (self.one, 1, 0))
         self.assertEqual(self.come_back(13, sealed=[self.two]), (self.one, 1, 0), "a worker that does not say so")
         self.assertEqual(self.come_back(13, place=False, sealed=[self.two, self.one]), (self.one, 1, None), "its base is still there")
@@ -303,6 +309,49 @@ class UpdateTests(unittest.TestCase):
             self.assertEqual((self.git("rev-parse", "HEAD"), self.state.exists()), (self.one, True))
         self.assertEqual(self.come_back(13, codes=[255, 255], **gone), (self.two, 3, None))
         self.assertEqual(Path("mine.ts").read_text(), "mine")
+
+    def leave(self, on=None, shell=False, code=0, **how):
+        self.git("checkout", "-q", "--detach", on or self.one)
+        Path(".git/nsh-loop-chat.asked").unlink(missing_ok=True)
+        self.state.write_text(json.dumps(dict(tip=self.one, shell=shell)))
+        asked = []
+
+        def call(name, rest, **_):
+            asked.append(rest)
+            return SimpleNamespace(returncode=code if rest[0] == "advance" else 0, stdout=json.dumps(dict(dict(place=True, leave=True, sealed=[self.two]), **how)))
+        with mock.patch.object(loop, "call", call), mock.patch.object(loop.time, "sleep"), contextlib.redirect_stdout(io.StringIO()) as out:
+            loop.working(Path.cwd())
+            moved = loop.come_back(Path.cwd())
+        loop.WORKING.pop().close()
+        return self.git("rev-parse", "HEAD"), moved, [rest for rest in asked if rest[0] == "advance"], out.getvalue()
+
+    def test_a_copy_at_work_leaves_a_base_that_has_to_go(self):
+        Path("mine.ts").write_text("mine")
+        head, moved, asked, said = self.leave()
+        self.assertEqual((head, moved, asked, self.state.exists()), (self.two, True, [["advance", self.two, "--keep-own-kit"]], False))
+        self.assertIn("Read files again", said)
+        self.assertEqual(Path("mine.ts").read_text(), "mine")
+        self.assertEqual(self.leave(sealed=[self.one])[:3], (self.one, False, []), "nothing newer is ready")
+        self.assertNotIn("Read files", self.leave(sealed=[self.one])[3])
+        with self.assertRaises(SystemExit) as stopped:
+            self.leave(code=255)
+        self.assertIn("Run loop update", str(stopped.exception.code))
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.two)
+
+    def test_a_copy_that_cannot_move_stays_and_says_why(self):
+        head, moved, asked, said = self.leave(shell=True)
+        self.assertEqual((head, moved, asked, "loop sh" in said), (self.one, False, [], True))
+        self.git("checkout", "-q", "--detach", self.one)
+        mine = self.commit("mine.ts")
+        head, moved, asked, said = self.leave(on=mine)
+        self.assertEqual((head, moved, asked, "commits" in said), (mine, False, [], True))
+        Path("b.ts").write_text("mine")
+        head, moved, asked, said = self.leave()
+        self.assertEqual((head, moved, asked, "Overlapping" in said, Path("b.ts").read_text()), (self.one, False, [], True, "mine"))
+        Path("b.ts").unlink()
+        with Path(".git/nsh-loop-chat.lock").open("a") as other:
+            fcntl.flock(other, fcntl.LOCK_SH)
+            self.assertEqual(self.leave(), (self.one, False, [], ""), "another command works in it")
 
     def test_commits_and_merges_of_a_copy_stay(self):
         self.git("checkout", "-q", "--detach", self.one)
