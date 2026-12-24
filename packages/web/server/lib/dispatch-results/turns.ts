@@ -98,10 +98,23 @@ export const readDispatchOutcome = (records: unknown[], dispatchedAt: number, af
   };
 };
 
+export const hasUnendedTurn = (records: unknown[]) => {
+  const newest = records
+    .map((record) => parsedData(recordTypeSchema.safeParse(record))?.type)
+    .find((type) => type === 'user' || type === 'assistant' || type === 'idle');
+  return newest === 'user' || newest === 'assistant';
+};
+
 export interface FollowedTurn {
   idleId: string;
   outcome: DispatchOutcome;
 }
+
+export const cutOffTurn = (records: unknown[], idleId: string): FollowedTurn[] => {
+  const end = { type: 'idle', id: 'cut-off', outcome: 'interrupted', time: { created: 0 } };
+  const outcome = readDispatchOutcome([end, ...records], 0, idleRecords(records)[0]?.id ?? null, { withText: true });
+  return outcome ? [{ idleId, outcome }] : [];
+};
 
 export const latestIdleId = (records: unknown[], idleId: string) => {
   const real = realIdleId(records, idleId);

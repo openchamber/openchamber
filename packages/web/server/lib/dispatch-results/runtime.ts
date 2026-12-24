@@ -62,6 +62,7 @@ const entrySchema = z.object({
   watching: z.literal(true).optional(),
   remoteOwner: remoteEntryOwnerSchema.optional(),
   closing: z.literal(true).optional(),
+  lastMessage: z.literal(true).optional(),
   chosenByAuto: z.literal(true).optional(),
   outgoing: z.object({
     text: z.string(),
@@ -247,7 +248,7 @@ export function createDispatchResultsRuntime({
       const active = new Set(Object.keys(statuses));
       if (statuses[sessionId]) {
         const session = await readRecord(sessionId);
-        return session ? { kind: 'running', title: session.title?.trim() ?? '', ownerId: ownerKeyOfSession(session), archived: Boolean(session.time?.archived), active, report: sessionReportMetadataSchema.safeParse(session.metadata).data ?? null } : null;
+        return session ? { kind: 'running', title: session.title?.trim() ?? '', ownerId: ownerKeyOfSession({ metadata: session.metadata }), archived: Boolean(session.time?.archived), active, report: sessionReportMetadataSchema.safeParse(session.metadata).data ?? null } : null;
       }
       let page = await readPage();
       const session = page && await readRecord(sessionId);
@@ -273,7 +274,7 @@ export function createDispatchResultsRuntime({
         readings.set(idleId, reading);
         return reading;
       };
-      return { kind: 'ended', title: session.title?.trim() ?? '', records, ownerId: ownerKeyOfSession(session), archived: Boolean(session.time?.archived), active, report, newestIdleId, context };
+      return { kind: 'ended', title: session.title?.trim() ?? '', records, ownerId: ownerKeyOfSession({ metadata: session.metadata }), archived: Boolean(session.time?.archived), active, report, newestIdleId, context };
     } catch (error) {
       if (hasStatus(error) && error.status === 404) return { kind: 'deleted' };
       return null;
@@ -389,7 +390,7 @@ export function createDispatchResultsRuntime({
     if (holdMs !== undefined) timers.poll(sessionId, holdMs);
   };
 
-  const reconcileFollowers = (sessionId: string, ownerId: string | null) => {
+  const reconcileFollowers = (sessionId: string, ownerId: string | null, archived: boolean) => {
     const changed: string[] = [];
     const kept = new Map<string, DispatchEntry>();
     const ordered = pendingFor(sessionId).sort((left, right) =>
@@ -405,6 +406,7 @@ export function createDispatchResultsRuntime({
         console.log(`[dispatch-results] ${sessionId} no longer reports to ${entry.parentSessionId}`);
         continue;
       }
+      if (entry.lastMessage) continue;
       const follower = kept.get(ownerKeyOf(entry));
       if (follower) {
         if (entry.asked) changed.push(follower.id);
@@ -414,6 +416,7 @@ export function createDispatchResultsRuntime({
         continue;
       }
       if (!entry.follow) {
+        if (archived) continue;
         entry.follow = true;
         changed.push(entry.id);
       }
@@ -444,7 +447,7 @@ export function createDispatchResultsRuntime({
       return 'sent' as const;
     }
     const cursor = entry.targetIdleId ?? turnsAfter(records, entry).at(-1)?.idleId;
-    if (entry.closing || result === 'parent-gone' || !cursor) {
+    if (entry.closing || entry.lastMessage || result === 'parent-gone' || !cursor) {
       entries.delete(entry.id);
     } else {
       entry.afterIdleId = cursor;
@@ -465,7 +468,12 @@ export function createDispatchResultsRuntime({
     if (!entry.messageId) {
       const turns = turnsAfter(watched.records, entry);
       const target = turns.at(-1);
-      const byStatus = await statusDelivery.decide(entry, watched, turns);
+      const byStatus = watched.archived ? await statusDelivery.mintArchived(entry, watched, turns) : await statusDelivery.decide(entry, watched, turns);
+      if (byStatus === 'nothing-owed') {
+        for (const map of [entries, nothingRunsSince]) map.delete(entry.id);
+        await persist([entry.id]);
+        return 'nothing';
+      }
       if (byStatus !== 'legacy' && byStatus !== 'minted') return byStatus;
       if (byStatus === 'legacy') {
         if (!target && !entry.held && !entry.watching) return 'nothing';
@@ -503,9 +511,9 @@ export function createDispatchResultsRuntime({
     return undefined;
   };
 
-  const releaseBeforeDropping = async (sessionId: string, { ownerId, title, archived }: Extract<WatchedSession, { kind: 'running' | 'ended' }>) => {
+  const releaseBeforeDropping = async (sessionId: string, { ownerId, title }: Extract<WatchedSession, { kind: 'running' | 'ended' }>) => {
     for (const entry of sendable(sessionId)) {
-      const takenOver = Boolean(entry.remoteOwner && entry.follow) && !archived;
+      const takenOver = Boolean(entry.remoteOwner && entry.follow);
       if ((!entry.held && !takenOver) || ownerKeyOf(entry) === ownerId) continue;
       if (!entry.messageId && takenOver) {
         entry.closing = true;
@@ -543,13 +551,14 @@ export function createDispatchResultsRuntime({
       if (watched.kind !== 'deleted') await releaseBeforeDropping(sessionId, watched);
       if (watched.kind !== 'deleted') {
         const following = new Set(pendingFor(sessionId).filter((entry) => entry.follow).map((entry) => entry.id));
-        await persist(reconcileFollowers(sessionId, watched.ownerId));
+        await persist(reconcileFollowers(sessionId, watched.ownerId, watched.archived));
         for (const entry of pendingFor(sessionId)) if (entry.follow && !following.has(entry.id)) void upgradeChild(entry);
       }
-      if (watched.kind === 'ended') for (const entry of sendable(sessionId)) await statusDelivery.sendSavedCheckIn(entry, watched);
+      if (watched.kind === 'ended' && !watched.archived) for (const entry of sendable(sessionId)) await statusDelivery.sendSavedCheckIn(entry, watched);
       let holdMs: number | undefined;
       if (watched.kind === 'running') {
-        for (const entry of sendable(sessionId)) {
+        if (watched.archived) for (const entry of pendingFor(sessionId)) nothingRunsSince.delete(entry.id);
+        for (const entry of watched.archived ? [] : sendable(sessionId)) {
           const held = await releaseWhileRunning(entry, watched);
           const wait = entry.follow && entries.has(entry.id) ? await statusDelivery.watchOpenTurn(entry, watched, () => sendFollowed(entry, watched.title, [])) : undefined;
           for (const left of [held, wait]) if (left !== undefined) holdMs = Math.min(holdMs ?? left, left);
