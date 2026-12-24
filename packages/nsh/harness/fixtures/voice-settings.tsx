@@ -18,7 +18,7 @@ export function VoiceSettingsFixture() {
   return () => (
     <View testID="fixture" class="self-start bg-background p-4 text-foreground">
       {ready() ? (
-        <View testID={`${state.id}-frame`} style={{ width: state.width ?? 650, direction: state.direction ?? "ltr" }}>
+        <View testID={`${state.id}-frame`} class="@container" style={{ width: state.width ?? 650, direction: state.direction ?? "ltr" }}>
           <VoiceSettings
             testID={state.id}
             isMobile={state.isMobile}

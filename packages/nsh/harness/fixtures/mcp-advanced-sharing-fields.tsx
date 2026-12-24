@@ -12,7 +12,7 @@ function Fields(props: { state: McpAdvancedSharingFieldsState }) {
   const cwd = signal(props.state.props.cwd);
   return (
     <View testID={`${id}-frame`} style={{ width, direction }}>
-      <View testID={id} class="flex-col">
+      <View testID={id} class="@container flex-col">
         <McpAdvancedSharingFields
           testID={id}
           mcpType={props.state.props.mcpType}

@@ -5,6 +5,7 @@ import { mcpAdvancedSharingFieldsStates } from "../../src/ui/mcp-advanced-sharin
 import reactDark from "../../units/mcp-advanced-sharing-fields/react.dark.layout.json";
 import reactLight from "../../units/mcp-advanced-sharing-fields/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const states = [...mcpAdvancedSharingFieldsStates];
 const id = "mcp-advanced-sharing-fields-local";
@@ -32,8 +33,7 @@ describe("McpAdvancedSharingFields", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("mcp-advanced-sharing-fields");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("each trigger shows the label of its value", async () => {

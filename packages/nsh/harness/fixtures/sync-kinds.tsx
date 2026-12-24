@@ -8,7 +8,7 @@ export function SyncKindsFixture() {
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground">
       {syncKindsStates.map((state) => (
-        <View testID={`${state.id}-frame`} style={{ width: state.width, direction: state.direction }}>
+        <View testID={`${state.id}-frame`} class="@container" style={{ width: state.width, direction: state.direction }}>
           <SyncKinds
             testID={state.id}
             sync={state.sync}

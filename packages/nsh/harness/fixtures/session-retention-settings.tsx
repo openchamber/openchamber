@@ -29,7 +29,7 @@ function RetentionFrame({ state }: { state: RetentionState }) {
   const candidates = Array.from({ length: state.eligible }, (_, index) => `retention-fixture-${index}`);
 
   return (
-    <View testID={`${id}-frame`} style={{ width, direction }}>
+    <View testID={`${id}-frame`} class="@container" style={{ width, direction }}>
       <SessionRetentionSettings
         testID={id}
         isMobile={state.mobile}

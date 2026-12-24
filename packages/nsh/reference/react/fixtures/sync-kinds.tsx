@@ -22,7 +22,11 @@ function tag(root: HTMLElement) {
       const block = blocks[index];
       block?.setAttribute("data-testid", `${state.id}-group-${group.title}`);
       const rows = block?.querySelectorAll('[role="button"][aria-pressed]');
-      group.kinds.forEach((kind, at) => rows?.[at]?.setAttribute("data-testid", `${state.id}-${kind}`));
+      group.kinds.forEach((kind, at) => {
+        const row = rows?.[at];
+        const withFooter = row?.nextElementSibling?.classList.contains("ps-6") ? row.parentElement : row;
+        withFooter?.setAttribute("data-testid", `${state.id}-${kind}`);
+      });
     });
   }
 }

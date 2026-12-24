@@ -60,7 +60,7 @@ export function ExtensionsPageFixture() {
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground">
       {extensionsPageStates.map(({ id, width, direction }) => (
-        <View testID={`${id}-frame`} style={{ width, height: 720, direction }}>
+        <View testID={`${id}-frame`} class="@container" style={{ width, direction }}>
           <ExtensionsPage testID={id} {...services(id)} />
         </View>
       ))}

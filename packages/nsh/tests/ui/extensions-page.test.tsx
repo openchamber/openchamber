@@ -5,6 +5,7 @@ import { extensionsPageStates } from "../../src/ui/extensions-page.states";
 import reactDark from "../../units/extensions-page/react.dark.layout.json";
 import reactLight from "../../units/extensions-page/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const states = [...extensionsPageStates];
 const ID = "extensions-page";
@@ -28,8 +29,7 @@ describe("ExtensionsPage", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("extensions-page");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("opening the page reloads the catalog once and lists every extension with its status", async () => {

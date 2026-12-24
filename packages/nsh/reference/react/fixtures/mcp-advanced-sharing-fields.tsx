@@ -15,7 +15,7 @@ function tagParts(root: HTMLElement) {
     const triggers = fields.querySelectorAll('[data-slot="select-trigger"], button[role="combobox"]');
     triggers[0]?.setAttribute("data-testid", `${id}-codemode`);
     triggers[1]?.setAttribute("data-testid", `${id}-pool`);
-    fields.querySelector("input")?.setAttribute("data-testid", `${id}-cwd`);
+    fields.querySelector('input:not([aria-hidden="true"])')?.setAttribute("data-testid", `${id}-cwd`);
   }
 }
 

@@ -4,13 +4,15 @@ import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
+import { sessionRetentionSettingsFixturePlugin } from "./fixtures/session-retention-settings-plugin.mjs";
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const packages = path.resolve(here, "../../..");
 
 export default defineConfig({
   root: here,
   logLevel: "warn",
-  plugins: [react()],
+  plugins: [react(), sessionRetentionSettingsFixturePlugin()],
   resolve: {
     alias: [
       { find: "@openchamber/sdk/schemas", replacement: path.join(packages, "sdk/src/schemas.ts") },

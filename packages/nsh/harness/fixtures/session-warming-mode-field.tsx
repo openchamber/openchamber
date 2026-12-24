@@ -18,7 +18,7 @@ function Fixture({ state }: { state: WarmingFixtureState }) {
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground antialiased">
       <View testID={`${SESSION_WARMING_FIELD_ID}-frame`} style={{ width: state.width ?? SESSION_WARMING_FRAME.width, direction: direction() }}>
-        <View testID={SESSION_WARMING_FIELD_ID} class="flex-col">
+        <View testID={SESSION_WARMING_FIELD_ID} class="@container flex-col">
           <SessionWarmingModeField
             testID={SESSION_WARMING_FIELD_ID}
             readConfig={() => readWarmingFixtureConfig(state)}

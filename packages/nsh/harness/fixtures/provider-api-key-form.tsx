@@ -32,7 +32,7 @@ export function ProviderApiKeyFormFixture() {
   return (
     <View testID="fixture" class="self-start items-start gap-6 bg-background p-4 text-foreground">
       {providerApiKeyFormStates.map((state) => (
-        <View testID={`${state.id}-frame`} style={{ width: state.width, direction: state.direction }}>
+        <View testID={`${state.id}-frame`} class="@container" style={{ width: state.width, direction: state.direction }}>
           <ProviderApiKeyForm
             testID={state.id}
             integrationId="cloudflare-ai-gateway"

@@ -6,6 +6,7 @@ import { syncKindsStates } from "../../src/ui/sync-kinds.states";
 import reactDark from "../../units/sync-kinds/react.dark.layout.json";
 import reactLight from "../../units/sync-kinds/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const ids = syncKindsStates.flatMap((state) => [state.id, ...Object.keys(state.sync.kinds).map((kind) => `${state.id}-${kind}`)]);
 
@@ -28,8 +29,7 @@ describe("SyncKinds", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("sync-kinds");
-    const texts = app.texts().join("\n");
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("each kind's state shows as its note", async () => {

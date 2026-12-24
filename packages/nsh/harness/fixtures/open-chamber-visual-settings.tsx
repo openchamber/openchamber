@@ -1,5 +1,7 @@
-import { signal, View } from "nsh";
+import { colorScheme, signal, View } from "nsh";
+import { ThemeSystemContext } from "@/contexts/theme-system-context";
 import { CUSTOM_FONT_ID, DEFAULT_MONO_FONT, DEFAULT_UI_FONT } from "@/lib/fontOptions";
+import { getDefaultTheme } from "@/lib/theme/themes";
 import { DEFAULT_EDITOR_FONT_SIZE, useUIStore } from "@/stores/useUIStore";
 
 import { label, showLocale, t } from "../../src/lib/i18n";
@@ -7,9 +9,17 @@ import { Button } from "../../src/ui/button";
 import { OpenChamberVisualSettings } from "../../src/ui/open-chamber-visual-settings";
 import { defaultInstallName, visualSettingStates } from "../../src/ui/open-chamber-visual-settings.states";
 import type { VisualFixtureRuntime } from "../../src/ui/open-chamber-visual-settings.states";
+import { themeContext } from "../../src/ui/theme-appearance-picker.states";
+import { provide, provideToEveryHook } from "../../src/state/hooks/use-hook";
 import { probe } from "../probe";
 
+const themes = [getDefaultTheme(false), getDefaultTheme(true)];
+
 export function OpenChamberVisualSettingsFixture() {
+  const theme = themeContext({
+    id: "visual-theme", width: 720, direction: "ltr", mode: colorScheme() === "dark" ? "dark" : "light", available: themes,
+  });
+  provideToEveryHook(provide(ThemeSystemContext, () => theme));
   const runtime = signal<VisualFixtureRuntime>("web");
   const blocked = signal(false);
   const activity = signal(false);
@@ -38,7 +48,7 @@ export function OpenChamberVisualSettingsFixture() {
         <Button testID="visual-hebrew" label={label("he")} onPress={() => void showLocale("he")} />
       </View>
       {visualSettingStates.map(({ id, width, dir, visibleSettings }) => (
-        <View testID={`${id}-frame`} style={{ width, direction: dir }}>
+        <View testID={`${id}-frame`} class="@container" style={{ width, direction: dir }}>
           <OpenChamberVisualSettings
             testID={id} visibleSettings={visibleSettings} isMobile={runtime() === "mobile" || undefined} isVSCode={runtime() === "vscode"}
             showWindowControlsPosition={runtime() === "desktop"} showPwaInstallName={web() && runtime() !== "pwa"} showPwaOrientation={web()}

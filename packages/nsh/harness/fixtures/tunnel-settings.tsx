@@ -17,7 +17,7 @@ function Frame(props: { state: TunnelFixtureState }) {
     if (Object.hasOwn(payload, "managedRemoteTunnelPresets")) probe(`${id}:presets-written`)();
   }, state.waitForRecovery ? recovery.promise : undefined);
   return (
-    <View testID={`${id}-frame`} style={{ width: state.short ? 350 : 640, direction: state.rtl ? "rtl" : "ltr" }}>
+    <View testID={`${id}-frame`} class="@container" style={{ width: state.short ? 350 : 640, direction: state.rtl ? "rtl" : "ltr" }}>
       {state.waitForRecovery ? <Button testID={`${id}-recover`} label="Release response" onPress={recovery.release} /> : null}
       <TunnelSettings testID={id} host={runtime} generateQr={async () => fixtureQr} pickConfigPath={async () => "/work/picked.yaml"} />
     </View>

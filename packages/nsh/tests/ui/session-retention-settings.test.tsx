@@ -36,7 +36,7 @@ async function play(name: string) {
 describe("SessionRetentionSettings", () => {
   for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`matches React's heights and fills in every state, ${scheme}`, async () => {
-      const app = await openUnit(unit, { colorScheme: scheme, height: 1100 });
+      const app = await openUnit(unit, { colorScheme: scheme, height: 1400 });
       await app.waitFor(`id:${retentionStateId("base")}`);
       for (const { id } of sessionRetentionSettingsStates) {
         for (const part of ["", "-frame", "-target", "-period", "-action", "-manual", "-eligible"]) {
@@ -48,7 +48,7 @@ describe("SessionRetentionSettings", () => {
   }
 
   test("shows the translated texts captured by React", async () => {
-    const app = await openUnit(unit, { height: 1100 });
+    const app = await openUnit(unit, { height: 1400 });
     await app.waitFor(`id:${retentionStateId("base")}`);
     const expected = reactLight.nodes
       .map((node: ReferenceNode & { text?: string }) => node.text)

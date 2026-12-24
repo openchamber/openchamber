@@ -5,6 +5,7 @@ import { providerConnectPickerStates } from "../../src/ui/provider-connect-picke
 import reactDark from "../../units/provider-connect-picker/react.dark.layout.json";
 import reactLight from "../../units/provider-connect-picker/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const states = [...providerConnectPickerStates];
 const picker = (key: string) => `provider-connect-picker-${key}`;
@@ -29,8 +30,7 @@ describe("ProviderConnectPicker", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("provider-connect-picker");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("before the list arrives it says loading, or that it could not load", async () => {
@@ -61,7 +61,7 @@ describe("ProviderConnectPicker", () => {
 
   test("Show all lists the other providers as rows", async () => {
     const app = await openUnit("provider-connect-picker");
-    expect(app.accessibility(`id:${picker("catalog")}-show-all`)?.name).toBe("Show all providers (5)");
+    expect(app.accessibility(`id:${picker("catalog")}-show-all`)?.name).toBe("Show all providers (6)");
     await app.press(`id:${picker("catalog")}-show-all`);
     await app.waitFor(`id:${picker("catalog")}-others`);
     expect(app.shows(`id:${picker("catalog")}-show-all`)).toBe(false);
