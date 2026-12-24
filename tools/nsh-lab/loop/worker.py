@@ -1721,6 +1721,64 @@ def kept_runtime(place):
     return place.folder / SYMBOLS / ENGINE if copy_runtime(tip, place.folder / SYMBOLS) else None
 
 
+def rust_digest(files):
+    """`files` as build.rust_files lists them."""
+    return hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
+
+
+def take_engine(place, own):
+    """The package that the queue compiled for this Rust before it landed (`land engine`), for this place. False if there is none."""
+    for kept in (LAND / "engines").glob("[0-9a-f]*"):
+        part = place.folder / ".engine"
+        shutil.rmtree(part, ignore_errors=True)
+        try:
+            if rust_digest(json.loads((kept / "rust.json").read_text())) != own:
+                continue
+            one = kept.stat().st_ino
+            shutil.copytree(kept, part)
+            if kept.stat().st_ino != one:
+                raise FileNotFoundError(kept)
+        except (OSError, ValueError, shutil.Error):  # The queue replaced it just now.
+            shutil.rmtree(part, ignore_errors=True)
+            continue
+        with contextlib.suppress(OSError):
+            os.utime(kept)  # The ones used last stay.
+        drop_package(place)
+        (place.folder / SYMBOLS).mkdir()
+        for name in (ENGINE, "description.json", "assets.json"):
+            (part / name).rename(place.folder / SYMBOLS / name)
+        (part / TIMED).rename(place.folder / TIMED)
+        shutil.rmtree(part)
+        place.save(package=own)
+        return True
+    return False
+
+
+def drop_package(place):
+    place.save(package=None, timed=None)  # First, or a kill in between would leave one package under the name of another.
+    for folder in (TIMED, SYMBOLS):
+        shutil.rmtree(place.folder / folder, ignore_errors=True)
+
+
+def ahead_of_landing(place):
+    """Whether this place times the engine that the queue compiled for its own Rust, and not the one of its tip."""
+    return place.read().get("package", "tip") != "tip"
+
+
+def queues_engine(place):
+    """Puts the queue's package with the engine of this place's Rust where it is timed. Why that cannot be, or None."""
+    own = rust_of(place)
+    if own != tip_rust(place) and (place.read().get("package") == own or take_engine(place, own)):
+        return None
+    if ahead_of_landing(place):
+        drop_package(place)
+        place.save(package="tip")
+    if why := own_scripts(place):
+        return (f"{why}. The queue can compile it before it lands: run ~/.openchamber-nsh/land/land engine in this copy, in the background, "
+                "and the same command again when it is ready. It takes minutes of 10 processors")
+    return None
+
+
 def timing_page(place):
     """The queue's package in this place, or None if nobody has it any more."""
     site, tip = place.folder / TIMED, place.read()["tip"]
@@ -1818,7 +1876,7 @@ def own_scripts(place):
 
 def scripts_of(place, site, html):
     """The queue's page with the engine's JavaScript of this copy, whose files go into the package."""
-    if rust_of(place) == tip_rust(place):
+    if ahead_of_landing(place) or rust_of(place) == tip_rust(place):
         return html
     own, runtime = place.folder / "site", page_app(place.folder / "site")["runtime"]
     script = (own / runtime).read_text()
@@ -1833,11 +1891,12 @@ def scripts_of(place, site, html):
 
 def put_in_package(place, site):
     """The author's code in the queue's package, and what the author has to know about it. None if the code does not bundle."""
-    tip = place.read()["tip"]
+    tip, ahead = place.read()["tip"], ahead_of_landing(place)
+    description = place.folder / SYMBOLS / "description.json" if ahead else f"{NSH}/.nsh/rust-describe/description.json"
     if place.read().get("timed") != place.read()["tree"]:
         generation = f"r{time.time_ns() // 10**6:x}"
         try:
-            place.quiet("bundle", f"{TOOLS}/live_bundle {NSH}/bundle.tsx {NSH}/.nsh/rust-describe/description.json {site}/{generation}", NSH)
+            place.quiet("bundle", f"{TOOLS}/live_bundle {NSH}/bundle.tsx {description} {site}/{generation}", NSH)
         except SystemExit as error:
             if error.code != 1:
                 raise
@@ -1849,19 +1908,26 @@ def put_in_package(place, site):
         place.save(timed=place.read()["tree"], lacks=lacks)
     own, theirs = place.folder / "files/repo/packages/nsh", TIPS / tip / "files/repo/packages/nsh"
 
+    packed = json.loads((place.folder / SYMBOLS / "assets.json").read_text()) if ahead else {}
+
     def edited(asset):
         """A file that was edited back is here too, the same as the tip's."""
         if not os.path.lexists(own / asset):
             return False
+        if ahead:
+            return not (own / asset).is_file() or hashlib.sha256((own / asset).read_bytes()).hexdigest() != packed.get(asset)
         return not ((own / asset).is_file() and (theirs / asset).is_file() and filecmp.cmp(own / asset, theirs / asset, shallow=False))
 
     lacks = [*place.read().get("lacks", []), *filter(edited, page_app(site, PACKED)["assets"])]
-    level = re.search(r"CARGO_PROFILE_WEB_OPT_LEVEL=(\w+)", landed("show", f"{tip}:packages/nsh/scripts/nsh"))
+    settings = (subprocess.run(place.inside("cat", f"{NSH}/scripts/nsh"), stdout=subprocess.PIPE, check=True).stdout.decode() if ahead
+                else landed("show", f"{tip}:packages/nsh/scripts/nsh"))
+    level = re.search(r"CARGO_PROFILE_WEB_OPT_LEVEL=(\w+)", settings)
     engine = engine_of(site, level[1] if level else None)
     source = "set in packages/nsh/scripts/nsh for the queue" if level else "because packages/nsh/scripts/nsh does not name it"
-    print(f"On the build server. NSH is the landing queue's package of {tip[:9]} with the code of this copy.\n"
+    package = "the engine that the landing queue compiled for the Rust of this copy" if ahead else f"the landing queue's package of {tip[:9]}"
+    print(f"On the build server. NSH is {package} with the code of this copy.\n"
           f"{said(engine)}, {source}\nsha256 {engine['sha256']}", flush=True)
-    if rust_of(place) != tip_rust(place):
+    if not ahead and rust_of(place) != tip_rust(place):
         print(f"The engine's JavaScript is this copy's own: {Path(page_app(site)['runtime']).name}. The Rust is the base's", flush=True)
     if lacks:
         print(f"NOT IN THESE TIMES: your code uses parts that the package lacks or has in an older version: {', '.join(lacks[:8])}"
@@ -1872,24 +1938,24 @@ def put_in_package(place, site):
 def timing(place, arguments):
     """Both apps several times in one reservation, NSH on the engine that the queue built for this tip."""
     tip = place.read()["tip"]
-    if not (site := timing_page(place)):
-        print(f"--timing cannot start: the queue's package of this copy's base {tip[:9]} is gone. Run loop update, then this command again.", flush=True)
-        return 2
     try:
-        why = own_scripts(place)
+        why = queues_engine(place)
     except SystemExit as error:
         if error.code != 1:
             raise
         return UNBUILT
     if why:
-        print(f"--timing cannot measure this copy: {why}. An edit of the engine's JavaScript alone can be measured. An ordinary loop pair works here, "
-              "and --timing works for the same TypeScript in a copy without the Rust edit, or once the Rust has landed.", flush=True)
+        print(f"--timing cannot measure this copy yet: {why}.", flush=True)
+        return 2
+    if not (site := timing_page(place)):
+        print(f"--timing cannot start: the queue's package of this copy's base {tip[:9]} is gone. Run loop update, then this command again.", flush=True)
         return 2
     sides = ["react", "nsh"]
     stop_unit(f"{place.unit}-pages", *place.stands())
     place.size, place.no_example = {"pair": len(sides)}, True
     try:
-        fit_description(place)
+        if not ahead_of_landing(place):  # Else it came with the package.
+            fit_description(place)
         wait_for_memory("pair", place)
         start_stands(place, sides, TIMED)
         if not (engine := put_in_package(place, site)):
@@ -1928,7 +1994,7 @@ def pair(place, arguments):
     if slow:
         print(slow, flush=True)
     try:
-        if page:
+        if page and not ahead_of_landing(place):
             fit_description(place)
         stale = not page and (place.read().get("shown") != place.read()["tree"] or place.read().get("fast"))
         # Cargo needs more memory than the servers leave, so it goes first and alone.
@@ -1961,7 +2027,7 @@ def pair(place, arguments):
                 return KILLED
             if page:
                 name_profile(place, arguments[0], runtime, {"nsh": page}, f"NSH ran the landing queue's engine. {said(engine)}. "
-                             "It is the file of the preview, but a profile costs time itself: for how long something takes use --timing")
+                             f"{'It was compiled for this copy' if ahead_of_landing(place) else 'It is the file of the preview'}, but a profile costs time itself: for how long something takes use --timing")
             else:
                 name_profile(place, arguments[0], NSH / RUNTIME, sites, f"{slow}\n{quick}\nThe loop builds this engine to compile fast. "
                              "The published app is optimized, so compare functions with each other here and not with the app")
@@ -1978,7 +2044,7 @@ def optimized(place, sides):
     tip, why = place.read()["tip"], None
     if others := [side for side in sides if side not in ("react", "nsh")]:
         why = f"only react and nsh can play on that one, not {' or '.join(others)}"
-    elif differs := own_scripts(place):
+    elif differs := queues_engine(place):
         why = f"this copy cannot use the landing queue's: {differs}"
     else:
         why = f"the queue's package of this copy's base {tip[:9]} is gone or came without the names of its functions"
@@ -1987,6 +2053,8 @@ def optimized(place, sides):
                 return page, runtime, None
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
             why = f"the queue's package of this copy's base {tip[:9]} could not be copied here: {error}"
+        if ahead_of_landing(place):  # Only half of it is here, so the next command takes it again.
+            drop_package(place)
         for left in (TIMED, SYMBOLS):
             shutil.rmtree(place.folder / f".{left}", ignore_errors=True)
         newest = current_tip()
@@ -2930,7 +2998,7 @@ def main():
         print(f"Shared {share(*map(Path, arguments[1:])) / 2**20:.0f} MiB with the last tip in {time.time() - started:.0f}s", flush=True)
         return 0
     if arguments[0] == "--rust":
-        print(hashlib.sha256(json.dumps(build.rust_files(REPO), sort_keys=True).encode()).hexdigest())
+        print(rust_digest(build.rust_files(REPO)))
         return 0
     if arguments[0] == "--engine-sources":
         print(json.dumps(engine_sources(REPO)))

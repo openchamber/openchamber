@@ -77,6 +77,12 @@ A copy takes about 320 MB, and 240 of them once left 5 GiB free. [tidy.py](tidy.
 
 The compile starts before the change is in the queue: `land finish` asks for it when its checks begin, with and without `--no-submit`, and `land submit` before its own checks. Whoever submits this Rust within 90 minutes finds it compiled. Changes that wait in the queue compile first. An early compile stops when a change with other Rust comes into the queue: once that lands, it would have to compile again anyway. Its request stays in `early`, one for each copy, and starts again after that landing. The newest request goes first and counts for 40 minutes. A finished early compile waits 20 minutes for its author before another one takes its place.
 
+Each compile keeps its package and the engine with the names of its functions in `engines/KEY` on the worker, about 100 MB, for `loop pair --timing` and `--profile` before the Rust lands. KEY is the Rust, as `rust_of` names it. The four used last stay. `land engine` asks only for that compile, without tests, checks or a pair, and waits for it:
+
+- It stands behind the queue and behind every request of `land finish`, also when it runs already, and then starts again. Among such requests the oldest goes first. A request counts for two hours from the last time it started, and a finished one keeps nobody waiting unless `land finish` has asked for the same Rust since.
+- It is refused if other Rust landed since the base of the copy, because the engine would have both. `loop update --latest` helps.
+- It takes about 80 CPU minutes for new Rust and starts only when somebody asks.
+
 The patched engine lies at one path (`nsh-patched-*/current`, `OPENCHAMBER_NSH_ONE_TREE`), so a patch compiles the crates it touches and what uses them. At a path of its own for every revision Cargo compiled the whole engine each time. Of those crates rustc compiles only the parts that change (`OPENCHAMBER_NSH_IN_PARTS` in `scripts/nsh`), and the web runtime has no link-time optimization, which would start over from the whole engine: a patch of `nsh-core` takes 28 CPU minutes, before it took 56.
 
 A change with Rust that the branch does not have (`packages/nsh/ext`, `patches`, `nsh.json`, `nsh-rust.lock`, `scripts/nsh*`) takes minutes to compile. It waits outside the rounds for that, and everything else goes on landing:

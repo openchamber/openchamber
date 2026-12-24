@@ -154,7 +154,7 @@ class Timing(unittest.TestCase):
                 (out / f"one.{side}.cpuprofile").touch()
             return 0
         with contextlib.ExitStack() as patches, contextlib.redirect_stdout(said):
-            patches.enter_context(patch.object(w.Place, "inside", lambda _, *command: ["echo", json.dumps(w.engine_sources(self.mine))]))
+            patches.enter_context(patch.object(w.Place, "inside", lambda _, *command: ["echo", "CARGO_PROFILE_WEB_OPT_LEVEL=7" if command[0] == "cat" else json.dumps(w.engine_sources(self.mine))]))
             patches.enter_context(patch.object(w, "landed_sources", lambda tip: w.engine_sources(self.root / tip)))
             for target, name, value in ((w, "rust_of", lambda _: rust), (w, "tip_rust", lambda _: "tip"), (w, "stop_unit", lambda *_: None), (w, "fit_description", lambda _: None),
                                         (w, "wait_for_memory", lambda *_: did.append("wait")), (w, "start_stands", lambda _, sides, page="site": did.append((*sides, page))), (w, "stands_ready", lambda *_: None), (w.line, "no_result", lambda *_: paused),
@@ -259,6 +259,53 @@ class Timing(unittest.TestCase):
         self.of_place.save(tree="edited back")
         self.assertNotIn("copy's own", self.time()[2])
         self.assertEqual(self.w.page_app(site)["runtime"], "./nsh.1111111111.js")
+
+    def ahead(self, rust, name="nsh.cc.wasm"):
+        """What `land engine` leaves for this Rust."""
+        kept = self.w.LAND / "engines" / f"{len(list((self.w.LAND / 'engines').glob('*'))):064x}"
+        (kept / "timed").mkdir(parents=True)
+        (kept / "timed/index.html").write_text(PAGE.replace("nsh.aa.wasm", name))
+        (kept / "timed" / name).write_text(name)
+        (kept / "timed/app.js").write_text("")
+        for file, text in {"rust.json": json.dumps(rust), "engine.wasm.zst": f"names of {name}", "description.json": "{}", "assets.json": json.dumps({"src/a.svg": hashlib.sha256(b"mine").hexdigest()})}.items():
+            (kept / file).write_text(text)
+        return kept
+
+    def test_rust_that_did_not_land_is_timed_on_the_engine_that_the_queue_compiled_for_it(self):
+        self.compiled()
+        one, two = {"ext/lib.rs": "one"}, {"ext/lib.rs": "two"}
+        place, folder = self.of_place, self.of_place.folder
+        self.sources({"src/lib.rs": "+fn faster()"})
+        code, did, said = self.time(rust=self.w.rust_digest(one))
+        self.assertEqual((code, did, "land engine in this copy" in said), (2, [], True), said)
+        self.ahead(two, name="nsh.dd.wasm")
+        kept = self.ahead(one)
+        picture = folder / "files/repo/packages/nsh/src/a.svg"
+        picture.parent.mkdir(parents=True)
+        picture.write_text("mine")
+        for option in ("--timing", "--profile"):
+            code, did, said = self.time(rust=self.w.rust_digest(one), arguments=(option,))
+            self.assertEqual((code, did[:2], "show" in did), (0, ["wait", ("react", "nsh", "timed")], False), said)
+            self.assertIn("compiled for the Rust of this copy", said)
+            self.assertIn("nsh.cc.wasm", said)
+            self.assertIn("opt-level 7", said, "as this copy sets it")
+            for wrong in ("NOT IN THESE TIMES", "JavaScript is this copy's own", "UNOPTIMIZED"):
+                self.assertNotIn(wrong, said)
+            self.assertEqual((folder / "symbols/engine.wasm.zst").read_text(), "names of nsh.cc.wasm")
+            shutil.rmtree(kept, ignore_errors=True)  # The queue needs it no more, and the place has its own.
+        picture.write_text("edited since")
+        self.assertIn("src/a.svg", self.time(rust=self.w.rust_digest(one))[2])
+        self.assertIn("nsh.dd.wasm", self.time(rust=self.w.rust_digest(two))[2], "other Rust, other engine")
+        self.assertIn("nsh.aa.wasm", self.time()[2], "edited back")
+        self.assertFalse((folder / "symbols").exists())
+        self.assertEqual(place.read()["package"], "tip")
+
+    def test_an_engine_that_goes_away_while_it_is_copied_is_none(self):
+        kept = self.ahead({"ext/lib.rs": "one"})
+        with patch.object(self.w.shutil, "copytree", side_effect=FileNotFoundError):
+            self.assertFalse(self.w.take_engine(self.of_place, self.w.rust_digest({"ext/lib.rs": "one"})))
+        self.assertEqual([path.name for path in self.of_place.folder.iterdir() if path.name.startswith(".engine")], [])
+        self.assertTrue(kept.exists())
 
     def test_another_compiled_engine_or_page_is_refused(self):
         for page, why in ((PAGE.replace("nsh.aa.wasm", "nsh.bb.wasm"), "other parts of the engine"), (PAGE + "<b>", "the page around the engine")):

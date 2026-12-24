@@ -30,7 +30,10 @@ if [ "$1" = warm ]; then
   cd "$NSH_LAND_ROOT/repo"
   ! git grep -q NOTRUST "$2" -- packages || { echo "FAILED native-check"; exit 65; }
   [ ! -e "$NSH_LAND_ROOT/warm-broken" ] || { echo "sudo: not today"; exit 1; }
+  mkdir -p "$NSH_LAND_ROOT/engines"
+  touch "$NSH_LAND_ROOT/engines/$(RUST_OF)"
 fi
+if [ "$1" = engine ]; then if [ -e "$NSH_LAND_ROOT/engines/$2" ]; then echo kept; else echo missing; fi; fi
 [ "$1" = verify ] || exit 0
 if [ -s "$NSH_LAND_ROOT/hung" ]; then sed -i.bak 1d "$NSH_LAND_ROOT/hung"; echo "The stand hangs"; exit 75; fi
 sleep "$(cat "$NSH_LAND_ROOT/delay" 2>/dev/null || echo 1)"
@@ -41,6 +44,11 @@ bad=$(git grep -l BAD "$2" -- packages | sed "s/^[^:]*://") || true
 ! git grep -q SILENT "$2" -- packages || { echo "FAILED smoke"; exit 1; }
 echo "verified $2"
 '''
+# As the real script names it, so that both sides are known to agree.
+REAL = (HERE / "worker.sh").read_text()
+LISTED = re.search(r"^RUST=\((.*)\)$", REAL, re.M)[1]
+RUST_OF = re.search(r"^rust_of\(\) \{ (.*); \}$", REAL, re.M)[1].replace('git -C "$L/repo"', "git").replace('"${RUST[@]}"', "$(bash -c 'echo " + LISTED + "')").replace('"$1"', '"$2"')
+WORKER = WORKER.replace("RUST_OF", RUST_OF)
 
 CLIENT = '''import os, subprocess, sys
 if sys.argv[1] in ("test", "pair"):
@@ -340,6 +348,82 @@ class Queue(unittest.TestCase):
         code, said, _ = self.finish_with("early", None, "--pair", "a.mjs")
         self.assertEqual(code, 0, said)
         self.assertEqual(len(self.calls("warm")), 1)
+
+    def engine(self, name, text=None):
+        copy = self.home / "copies" / name
+        if not copy.exists():
+            subprocess.run([str(self.home / "land"), "copy", name], env=self.env, check=True, stdout=subprocess.DEVNULL)
+        if text:
+            (copy / "packages/nsh/patches" / name).write_text(text + "\n")
+        return subprocess.Popen([str(self.home / "land"), "engine"], cwd=copy, env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+    def test_an_engine_for_timings_is_made_once_and_keeps_nobody_waiting(self):
+        self.pairs()
+        said, code = self.finish_one(self.engine("plain"))
+        self.assertEqual((code, "changes no Rust" in said), (0, True), said)
+        said, code = self.finish_one(self.engine("row", "rust"))
+        self.assertEqual((code, "for this Rust is ready" in said), (0, True), said)
+        self.assertEqual(list((self.home / "early").glob("*.json")), [])
+        said, code = self.finish_one(self.engine("row"))
+        self.assertEqual((code, len(self.calls("warm"))), (0, 1), said)
+        subprocess.run([str(self.home / "land"), "copy", "two"], env=self.env, check=True, stdout=subprocess.DEVNULL)
+        (self.home / "copies/two/packages/nsh/patches/two").write_text("rust\n")
+        self.assertEqual(self.finish_with("two", None, "--no-submit", "--pair", "a.mjs")[0], 0)
+        self.wait_for_calls("warm", 2)  # Not after the 20 minutes that a submit would get.
+
+    def test_an_engine_for_timings_gives_way_to_whoever_will_submit(self):
+        self.pairs()
+        (self.worker / "warm-delay").write_text("60")
+        waits = self.engine("row", "rust")
+        self.wait_for_calls("warm", 1)
+        (self.worker / "warm-delay").write_text("1")
+        subprocess.run([str(self.home / "land"), "copy", "two"], env=self.env, check=True, stdout=subprocess.DEVNULL)
+        (self.home / "copies/two/packages/nsh/patches/two").write_text("rust\n")
+        self.assertEqual(self.finish_with("two", None, "--no-submit", "--pair", "a.mjs")[0], 0)
+        self.wait_for_calls("warm", 2)
+        time.sleep(3)
+        self.assertEqual(len(self.calls("warm")), 2, "what is ready for a submit waits for its author")
+        self.assertEqual(self.finish_with("two", None, "--pair", "a.mjs")[0], 0)
+        self.assertEqual(len(self.calls("warm")), 2)
+        said, code = self.finish_one(waits)
+        self.assertEqual((code, "loop update --latest" in said), (1, True), said)
+        said, code = self.finish_one(self.engine("row"))
+        self.assertEqual((code, "Other Rust landed" in said), (1, True), said)
+
+    def test_a_submitter_takes_over_what_compiles_for_a_timing(self):
+        self.pairs()
+        (self.worker / "warm-delay").write_text("20")
+        waits = self.engine("row", "rust")
+        self.wait_for_calls("warm", 1)
+        (self.worker / "warm-delay").write_text("1")
+        for name in ("row", "two"):
+            if name == "two":
+                subprocess.run([str(self.home / "land"), "copy", name], env=self.env, check=True, stdout=subprocess.DEVNULL)
+                (self.home / "copies/two/packages/nsh/patches/two").write_text("rust\n")
+            self.assertEqual(self.finish_with(name, None, "--no-submit", "--pair", "a.mjs")[0], 0)
+        said, code = self.finish_one(waits)
+        self.assertEqual((code, "for this Rust is ready" in said), (0, True), said)
+        time.sleep(3)
+        self.assertEqual(len(self.calls("warm")), 1, "neither stopped nor replaced")
+        self.assertEqual(self.finish_with("row", None, "--pair", "a.mjs")[0], 0)
+        self.wait_for_calls("warm", 2)
+        self.assertEqual(len(self.landed()), 2)
+
+    def test_what_compiled_long_ago_for_a_timing_holds_up_nobody(self):
+        self.pairs()
+        self.assertEqual(self.finish_one(self.engine("row", "rust"))[1], 0)
+        path = self.home / "warm.json"
+        for _ in range(100):
+            if (note := json.loads(path.read_text()))["state"] == "ready":
+                break
+            time.sleep(0.1)
+        path.write_text(json.dumps({**note, "since": note["since"] - 7200, "ready": note["ready"] - 7200}))
+        self.assertEqual(self.finish_with("row", None, "--no-submit", "--pair", "a.mjs")[0], 0)
+        self.wait_for_calls("warm", 2)
+
+    def test_an_engine_that_does_not_compile_says_why(self):
+        said, code = self.finish_one(self.engine("row", "NOTRUST"))
+        self.assertEqual((code, "FAILED native-check" in said, "does not compile" in said), (1, True, True), said)
 
     def test_rust_gives_way_to_other_rust_only_once(self):
         (self.worker / "warm-delay").write_text("4")
