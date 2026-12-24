@@ -93,6 +93,11 @@ export function createDelegations({ directory, now = Date.now, logger = console 
     result: undefined,
   }));
 
+  const reopen = (nodeId: string, sessionId: string) => change((current) => ({
+    next: current.map((entry) => (entry.nodeId === nodeId && entry.sessionId === sessionId ? { ...entry, closedAt: null } : entry)),
+    result: undefined,
+  }));
+
   const enableDelivery = (nodeId: string, sessionId: string) => change((current) => ({
     next: current.map((entry) => {
       if (entry.nodeId !== nodeId || entry.sessionId !== sessionId || entry.closedAt !== null) return entry;
@@ -104,12 +109,17 @@ export function createDelegations({ directory, now = Date.now, logger = console 
 
   const find = (nodeId: string, sessionId: string) => open.get(`${nodeId}:${sessionId}`) ?? null;
 
+  const findClosed = (nodeId: string, sessionId: string) => items.find((entry) => entry.nodeId === nodeId && entry.sessionId === sessionId
+    && entry.closedAt !== null && now() - Date.parse(entry.closedAt) < CLOSED_KEEP_MS) ?? null;
+
   return {
     load,
     add,
     close,
+    reopen,
     enableDelivery,
     find,
+    findClosed,
     team: () => team,
     nodeOf: (sessionId: string) => items.findLast((entry) => entry.sessionId === sessionId)?.nodeId ?? null,
     openFor: (nodeId: string) => items.filter((entry) => entry.nodeId === nodeId && entry.closedAt === null && entry.returnResult !== false),

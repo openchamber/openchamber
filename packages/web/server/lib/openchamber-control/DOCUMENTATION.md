@@ -834,7 +834,11 @@ constructor retains its existing `Object.assign` behavior.
   restores just that child and registers result delivery again, unless
   `returnResult: false` or `wait: true` was supplied. The dispatch's pre-send
   idle record is the baseline for a new registration. A failed restore is
-  logged and leaves the send standing.
+  logged and leaves the send standing. For an archived child on another machine
+  that reports back, its machine reads before the send that the session was
+  archived and registers delivery again (`remote-children.ts`). When the parent
+  itself archived it, the hub does this for a week
+  (`../nodes/DOCUMENTATION.md`, *The registry*).
 - `session.create`, `session.send` and `session.fork` called from a session
   pass that session as `promptedBySessionId` (except a send to the caller
   itself). The session service records it on the prompt's message as

@@ -55,13 +55,22 @@ const createFakeMachine = ({ total = 1, promptDispatched = true, sendDispatched 
   const registered = [];
   const noted = [];
   const statusErrors = new Map();
+  const archived = new Set();
+  const takenOver = new Set();
+  const deleted = new Set();
+  const failing = new Set();
+  const refused = (statusCode, message) => Object.assign(new Error(message), { statusCode });
   const children = createRemoteChildren({
     reserveSlot: status.reserveSlot,
     register: async (entry) => { registered.push(entry); return { id: entry.sessionId }; },
     noteParentMessage: async (message) => { noted.push(message); },
     unregister: async () => {},
-    readSession: async (id) => ({ metadata: { openchamber: { kind: 'operator-child', remoteOwner: sessions.find((session) => session.id === id)?.options.remoteOwner } } }),
-    archive: async () => ({ failedIds: [] }),
+    readSession: async (id) => {
+      if (deleted.has(id)) throw refused(404, `Session not found: ${id}`);
+      const remoteOwner = takenOver.has(id) ? undefined : sessions.find((session) => session.id === id)?.options.remoteOwner;
+      return { metadata: { openchamber: { kind: 'operator-child', remoteOwner } }, time: { archived: archived.has(id) ? 1 : undefined } };
+    },
+    archive: async (id) => { archived.add(id); return { failedIds: [] }; },
   });
   const controlCalls = [];
   const handle = async (request) => {
@@ -79,7 +88,13 @@ const createFakeMachine = ({ total = 1, promptDispatched = true, sendDispatched 
     }
     try {
       if (body.action === 'session.send') {
-        const send = async () => ({ sessionId: body.input.sessionId, directory: '/srv/app', promptDispatched: sendDispatched, assignmentId: 'msg_sent1', baselineIdleRecordId: 'msg_idle' });
+        const send = async () => {
+          const { sessionId } = body.input;
+          if (deleted.has(sessionId)) throw refused(404, `Session not found: ${sessionId}`);
+          if (failing.has(sessionId)) throw refused(503, 'OpenCode is restarting');
+          archived.delete(sessionId);
+          return { sessionId, directory: '/srv/app', promptDispatched: sendDispatched, assignmentId: 'msg_sent1', baselineIdleRecordId: 'msg_idle' };
+        };
         const result = body.input.remoteOwner
           ? await children.run(body.action, body.input, { hub: 'hub-server-id-0123456789', hubLabel: 'Laptop' }, send)
           : await send();
@@ -96,7 +111,7 @@ const createFakeMachine = ({ total = 1, promptDispatched = true, sendDispatched 
       return answer(error.statusCode ?? 500, { error: error.message, code: error.code });
     }
   };
-  return { status, sessions, controlCalls, handle, projects, registered, noted, statusErrors };
+  return { status, sessions, controlCalls, handle, projects, registered, noted, statusErrors, archived, takenOver, deleted, failing };
 };
 
 const LIVE_STATUS = { v: 1, serverId: 'x', name: 'x', version: '1', platform: 'linux', capabilities: [], slots: { total: 1, busy: 0, free: 1 }, models: ['zai/glm'] };
@@ -286,8 +301,8 @@ describe('turning a scheduled task on from the hub', () => {
   });
 });
 
-const createHub = async ({ machines = { [ISLAND.id]: createFakeMachine() }, nodes = [ISLAND], local = { included: false, free: 0, total: 1, models: null }, reach = () => 'online', liveStatus = () => ({ ...LIVE_STATUS, capabilities: ['node.agent-tools.v1'] }), isBlocked = () => false, agentsOf } = {}) => {
-  const delegations = createDelegations({ directory: await makeDirectory() });
+const createHub = async ({ machines = { [ISLAND.id]: createFakeMachine() }, nodes = [ISLAND], local = { included: false, free: 0, total: 1, models: null }, reach = () => 'online', liveStatus = () => ({ ...LIVE_STATUS, capabilities: ['node.agent-tools.v1'] }), isBlocked = () => false, agentsOf, now } = {}) => {
+  const delegations = createDelegations({ directory: await makeDirectory(), now });
   const host = {
     known: async () => nodes,
     liveOf: (nodeId) => ({
@@ -457,6 +472,109 @@ describe('starting a session on a machine', () => {
     await send(silent.sessionId, {});
     expect(machine.registered).toHaveLength(2);
     expect(machine.noted).toHaveLength(1);
+  });
+
+  it('returns the answer to work its parent sends to an archived child, unless the send asks for none', async () => {
+    const machine = createFakeMachine({ sendDispatched: true });
+    const hub = await createHub({ machines: { [ISLAND.id]: machine } });
+    const child = await hub.work.route('session.create', { prompt: 'Fix it', ownWork: true, target: { kind: 'node', node: 'island' } }, hub.context, hub.here);
+    const send = (flags) => hub.work.route('session.send', { sessionId: child.sessionId, prompt: 'And this?', ...flags }, hub.context, hub.here);
+
+    // Archived by the parent itself: the hub closed its record, and the machine still knows the owner.
+    await hub.work.route('session.archive', { sessionId: child.sessionId }, hub.context, hub.here);
+    const resumed = await send({});
+    expect(resumed.resultDelivery?.status).toBe('pending');
+    expect(machine.registered[1]).toMatchObject({ parentSessionId: 'ses_parent', sessionId: child.sessionId, follow: true, afterIdleId: 'msg_idle', prompt: { id: 'msg_sent1' } });
+
+    // Archived on the machine, where the hub hears nothing of it.
+    machine.archived.add(child.sessionId);
+    expect((await send({})).resultDelivery?.status).toBe('pending');
+    expect(machine.registered).toHaveLength(3);
+
+    for (const flags of [{ returnResult: false }, { wait: true }]) {
+      machine.archived.add(child.sessionId);
+      expect(await send(flags)).not.toHaveProperty('resultDelivery');
+    }
+    expect(machine.registered).toHaveLength(3);
+  });
+
+  const archivedChild = async ({ now, ...flags } = {}) => {
+    const machine = createFakeMachine({ sendDispatched: true });
+    const hub = await createHub({ machines: { [ISLAND.id]: machine }, now });
+    const { sessionId } = await hub.work.route('session.create', { prompt: 'Fix it', ownWork: true, target: { kind: 'node', node: 'island' }, ...flags }, hub.context, hub.here);
+    await hub.work.route('session.archive', { sessionId }, hub.context, hub.here);
+    const send = (more, context = hub.context) => hub.work.route('session.send', { sessionId, prompt: 'And this?', ...more }, context, hub.here);
+    const wanted = () => hub.delegations.openFor(ISLAND.id).map((record) => record.sessionId);
+    return { machine, hub, sessionId, send, wanted };
+  };
+
+  it('stops wanting a machine for a child its parent archived, until the machine takes more work for it', async () => {
+    const { hub, sessionId, send, wanted } = await archivedChild();
+    expect(wanted()).toEqual([]);
+
+    expect((await send({})).resultDelivery?.status).toBe('pending');
+    expect(wanted()).toEqual([sessionId]);
+    expect(hub.delegations.ownedBy('ses_parent').map((record) => record.sessionId)).toEqual([sessionId]);
+  });
+
+  it('opens the record once when two sends arrive together', async () => {
+    const { hub, sessionId, send, wanted } = await archivedChild();
+    const answers = await Promise.all([send({}), send({ returnResult: true })]);
+    expect(answers.map((answer) => answer.resultDelivery?.status)).toContain('pending');
+    expect(wanted()).toEqual([sessionId]);
+    expect(hub.delegations.ownedBy('ses_parent')).toHaveLength(1);
+  });
+
+  it.each([{ returnResult: false }, { wait: true }])('owns an archived child again after a send with %o, without starting delivery', async (flags) => {
+    const { machine, hub, sessionId, send } = await archivedChild();
+    const answer = await send(flags);
+    expect(answer).not.toHaveProperty('resultDelivery');
+    expect(answer).not.toHaveProperty('remoteOwnerConfirmed');
+    expect(machine.registered).toHaveLength(1);
+    expect(hub.delegations.find(ISLAND.id, sessionId)).toMatchObject({ parentSessionId: 'ses_parent' });
+  });
+
+  it('starts delivery from an archived silent child only when the send asks for it', async () => {
+    const { send, wanted, sessionId } = await archivedChild({ returnResult: false });
+    await send({});
+    expect(wanted()).toEqual([]);
+    expect((await send({ returnResult: true })).resultDelivery?.status).toBe('pending');
+    expect(wanted()).toEqual([sessionId]);
+  });
+
+  it('leaves the record closed for a child taken over on the machine', async () => {
+    const { machine, hub, sessionId, send } = await archivedChild();
+    machine.takenOver.add(sessionId);
+    expect(await send({})).not.toHaveProperty('resultDelivery');
+    await expect(send({ returnResult: true })).rejects.toThrow('not owned by that session');
+    expect(hub.delegations.find(ISLAND.id, sessionId)).toBeNull();
+  });
+
+  it.each([['deleted', 'deleted'], ['refused by the machine', 'failing']])('leaves the record closed when the send fails: the child is %s', async (_, how) => {
+    const { machine, hub, sessionId, send } = await archivedChild();
+    machine[how].add(sessionId);
+    await expect(send({})).rejects.toThrow();
+    await expect(send({ returnResult: true })).rejects.toThrow();
+    expect(hub.delegations.find(ISLAND.id, sessionId)).toBeNull();
+  });
+
+  it('does not give an archived child to another parent', async () => {
+    const { machine, hub, sessionId, send } = await archivedChild();
+    const other = { ...hub.context, contextSessionId: 'ses_someone' };
+    await send({}, other);
+    expect(machine.controlCalls.at(-1).input).not.toHaveProperty('remoteOwner');
+    await expect(send({ returnResult: true }, other)).rejects.toMatchObject({ statusCode: 400 });
+    expect(hub.delegations.find(ISLAND.id, sessionId)).toBeNull();
+  });
+
+  it('forgets an archived child after a week: a send still goes through, without delivery', async () => {
+    let time = Date.parse('2026-01-01T00:00:00Z');
+    const { machine, hub, sessionId, send } = await archivedChild({ now: () => time });
+    time += 7 * 24 * 60 * 60_000;
+    expect(await send({})).toMatchObject({ sessionId, promptDispatched: true });
+    expect(machine.controlCalls.at(-1).input).not.toHaveProperty('remoteOwner');
+    await expect(send({ returnResult: true })).rejects.toMatchObject({ statusCode: 400 });
+    expect(hub.delegations.find(ISLAND.id, sessionId)).toBeNull();
   });
 
   it('closes a confirmed deletion and keeps a responding machine’s status failure distinct from unreachable', async () => {
