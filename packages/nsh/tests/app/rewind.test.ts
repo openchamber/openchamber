@@ -1,7 +1,8 @@
 import { expect, test } from "nsh/test";
 
 import { opencodeClient } from "@/lib/opencode/client";
-import type { Session } from "@/lib/opencode/model";
+import type { Session, SyntheticMessage } from "@/lib/opencode/model";
+import { useInputStore } from "@/sync/input-store";
 
 import { restoreReverted, revertToPrompt } from "../../src/app/chat/rewind";
 
@@ -98,6 +99,39 @@ test("a rewind with files takes a subagent back to its first prompt after the cu
   try {
     await revertToPrompt("ses_parent", "msg_parent", "/repo", true, false, () => true);
     expect(staged).toEqual(["ses_child:child_context", "ses_parent:msg_parent"]);
+  } finally {
+    Object.assign(opencodeClient, held);
+    globalThis.fetch = fetch;
+  }
+});
+
+test("a rewind to a subagent's run cuts before the run and leaves the composer alone", async () => {
+  const held = { ...real, getSessionMessage: opencodeClient.getSessionMessage, getSessionMessages: opencodeClient.getSessionMessages,
+    getActiveSessionStatuses: opencodeClient.getActiveSessionStatuses };
+  const run = (metadata: SyntheticMessage["metadata"]) => ({
+    info: { id: "msg_run", sessionID: "ses_parent", role: "synthetic" as const, time: { created: 5 }, text: "Done", metadata }, parts: [],
+  });
+  let target = run({ source: "subagent", childID: "ses_child", state: "completed" });
+  const staged: string[] = [];
+  opencodeClient.getSession = async (id) => session(id);
+  opencodeClient.listSessionsPage = async () => ({ sessions: [], cursor: {} });
+  opencodeClient.getSessionMessage = async () => target;
+  opencodeClient.getSessionMessages = async () => ({ items: [target], cursor: {} });
+  opencodeClient.getActiveSessionStatuses = async () => ({});
+  const { fetch } = globalThis;
+  globalThis.fetch = async (input, init) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (!url.includes("/revert/conversation-only")) return new Response("{}", { status: 404 });
+    staged.push(JSON.parse(input instanceof Request ? await input.text() : String(init?.body)).messageID);
+    return Response.json({ data: { messageID: "msg_run", partID: "openchamber:conversation-revert:v1" } });
+  };
+  useInputStore.setState({ pendingComposerRestore: null });
+  try {
+    expect(await revertToPrompt("ses_parent", "msg_run", "/repo", false, false, () => true)).toEqual({ filesUnchanged: false, text: "" });
+    expect(staged).toEqual(["msg_run"]);
+    expect(useInputStore.getState().pendingComposerRestore).toBeNull();
+    target = run({ source: "other" });
+    await expect(revertToPrompt("ses_parent", "msg_run", "/repo", false, false, () => true)).rejects.toThrow("not a prompt");
   } finally {
     Object.assign(opencodeClient, held);
     globalThis.fetch = fetch;

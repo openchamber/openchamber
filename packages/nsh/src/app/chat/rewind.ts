@@ -2,6 +2,7 @@ import { createChatDraftIdentity } from "@/lib/chatDraftPersistence";
 import { fileTreeChanges } from "@/lib/fileTreeChanges";
 import { opencodeClient } from "@/lib/opencode/client";
 import { findMessagePageItem } from "@/lib/opencode/messagePaging";
+import { readSubagentRun } from "@/lib/opencode/subagent-run";
 import type { FilePart, Message, Part } from "@/lib/opencode/model";
 import { sessionEvents } from "@/lib/sessionEvents";
 import { useInputStore } from "@/sync/input-store";
@@ -84,8 +85,8 @@ export const revertToPrompt = (
     const files = redoFrom === undefined ? withFiles : await readRevertMode(sessionId, directory, redoFrom);
     assertRuntime();
     const { info, parts } = await opencodeClient.getSessionMessage(sessionId, messageId, directory);
-    if (info.role !== "user") throw new Error("Revert target is not a prompt");
-    const draft = await promptDraftFromParts(parts);
+    if (info.role !== "user" && !readSubagentRun(info)) throw new Error("Revert target is not a prompt or a subagent run");
+    const draft = info.role === "user" ? await promptDraftFromParts(parts) : null;
     const target = createChatDraftIdentity(runtimeKey, directory, sessionId);
     if (!target) throw new Error("Revert target has no composer directory");
     const descendants = await sessionDescendants(sessionId, directory, assertRuntime);
@@ -117,12 +118,15 @@ export const revertToPrompt = (
     }
     assertRuntime();
     const staged = await stageRevertRemovingFolders(sessionId, boundary, revertTurns(messages, info.time.created), directory, assertRuntime, files, redoFrom);
-    useInputStore.setState({ pendingComposerRestore: { target, ...draft } });
-    restoreContextPartsToInput(contextCarriersForMessage(messages, messageId), { directory, sessionKey: sessionId });
-    if (!files) return { filesUnchanged: false, text: draft.text };
+    if (draft) {
+      useInputStore.setState({ pendingComposerRestore: { target, ...draft } });
+      restoreContextPartsToInput(contextCarriersForMessage(messages, messageId), { directory, sessionKey: sessionId });
+    }
+    const text = draft?.text ?? "";
+    if (!files) return { filesUnchanged: false, text };
     refreshRevertedFiles(directory);
     const filesUnchanged = await revertLeftFilesUnchanged(sessionId, staged, directory).catch(() => !staged.snapshot);
-    return { filesUnchanged, text: draft.text };
+    return { filesUnchanged, text };
   });
 };
 

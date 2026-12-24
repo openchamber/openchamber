@@ -302,6 +302,16 @@ fn shell_of_part(part: &Part, user: bool) -> PartShell {
 }
 
 /// `text` on one line, cut at 160 characters.
+/// The title of a subagent's report, empty when it has none, and `None` for any other notice.
+fn subagent_run_title(notice: &str) -> Option<String> {
+    let record: serde_json::Value = serde_json::from_str(notice).ok()?;
+    let text = |path: &str| record.pointer(path).and_then(serde_json::Value::as_str);
+    let run = text("/metadata/source") == Some("subagent")
+        && text("/metadata/childID").is_some_and(|child| !child.is_empty())
+        && matches!(text("/metadata/state"), Some("running" | "completed" | "error" | "cancelled"));
+    run.then(|| text("/description").unwrap_or_default().to_owned())
+}
+
 fn preview(text: &str) -> SharedString {
     let line: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut cut: String = line.chars().take(160).collect();
@@ -384,13 +394,15 @@ impl Store {
 
     fn revert_view(&self) -> Option<RevertView> {
         let id = self.revert.as_ref()?;
-        let prompts = self.messages[self.visible_end()..].iter().filter(|message| message.role == Role::User)
-            .map(|message| RevertedPrompt {
-                id: message.id.clone().into(),
-                text: message.parts.iter().filter_map(|part| self.parts.get(part))
+        let prompts = self.messages[self.visible_end()..].iter().filter_map(|message| {
+            let text = match message.role {
+                Role::User => message.parts.iter().filter_map(|part| self.parts.get(part))
                     .find(|entry| entry.part.kind == PartKind::Text)
                     .map(|entry| preview(&entry.part.text)).unwrap_or_default(),
-            }).collect();
+                _ => preview(&subagent_run_title(message.notice.as_deref()?)?),
+            };
+            Some(RevertedPrompt { id: message.id.clone().into(), text })
+        }).collect();
         Some(RevertView { message_id: id.clone().into(), prompts })
     }
 
@@ -904,6 +916,28 @@ mod tests {
         assert_eq!(texts.len(), 1);
         assert_eq!(texts[0].id.as_ref(), "msg_1");
         assert_eq!(texts[0].text.as_ref(), format!("{long}\ntail"));
+    }
+
+    #[test]
+    fn staged_revert_lists_subagent_reports_by_title_and_no_other_notice() {
+        let report = |source: &str| json!({ "text": "Done", "description": "Look at the parser",
+            "metadata": { "source": source, "childID": "ses_2", "state": "completed" } }).to_string();
+        let mut messages = history().0.messages;
+        for (id, source) in [("msg_3", "subagent"), ("msg_4", "shell")] {
+            let mut message = messages[1].0.clone();
+            message.id = id.into();
+            message.role = Role::Notice;
+            message.parts.clear();
+            message.notice = Some(report(source));
+            messages.push((message, Vec::new()));
+        }
+        let mut store = Store::default();
+        store.open(&history()).unwrap();
+        store.replace_messages(messages, false, Some("msg_3".into()), None, "replace");
+        let prompts = store.revert_view().unwrap().prompts;
+        assert_eq!(prompts.len(), 1);
+        assert_eq!(prompts[0].id.as_ref(), "msg_3");
+        assert_eq!(prompts[0].text.as_ref(), "Look at the parser");
     }
 
     #[test]

@@ -9,6 +9,7 @@ import { isOpencodeNotFound, opencodeClient } from "@/lib/opencode/client";
 import { isLocationNotFoundError } from "@/lib/opencode/location-errors";
 import { findMessagePageItem } from "@/lib/opencode/messagePaging";
 import type { Message, Part, Session } from "@/lib/opencode/model";
+import { readSubagentRun } from "@/lib/opencode/subagent-run";
 import { applyForkInheritance } from "@/lib/sessionForkInheritance";
 import { getSessionGoal } from "@/lib/sessionGoalMetadata";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
@@ -176,8 +177,8 @@ export function createNativeChatData(): ChatData {
           if (found) return info.role !== "synthetic";
           if (info.id !== messageId) return false;
           if (!after) {
-            if (info.role !== "user") throw new Error("Fork source is not a prompt");
-            prompt.parts = parts;
+            if (info.role === "user") prompt.parts = parts;
+            else if (!readSubagentRun(info)) throw new Error("Fork source is not a prompt or a subagent run");
           }
           found = true;
           return after;

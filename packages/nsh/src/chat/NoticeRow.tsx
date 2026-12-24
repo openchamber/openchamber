@@ -12,7 +12,7 @@ import { readDispatchedSessionResult } from "@/lib/opencode/dispatched-session";
 import { opencodeClient } from "@/lib/opencode/client";
 import type { Message } from "@/lib/opencode/model";
 import { readSessionNotice } from "@/lib/opencode/session-notices";
-import { readSubagentRun } from "@/lib/opencode/subagent-run";
+import { isRunningSubagentRunMessage, readSubagentRun } from "@/lib/opencode/subagent-run";
 import { readShareAnswer } from "@/lib/share-pages/answer";
 import { readWorkflowReport } from "@/lib/workflows/report";
 import { useHasPairedMachines } from "@/hooks/useMachines";
@@ -30,6 +30,7 @@ import { SessionNoticeBlock } from "../ui/session-notice-block";
 import ToolPart from "../ui/tool-part";
 import { META_TEXT, toolRowText } from "../ui/tool-row-text";
 import type { Row } from "./rows";
+import { RunActions, type RunRewind } from "./RunActions";
 import { timelineMessage } from "./turns";
 
 const LINE = "flex-row items-center gap-1.5 py-1.5 sm:py-1 ps-px";
@@ -132,6 +133,7 @@ export function NoticeRow(props: {
   sessionID: () => string;
   directory: () => string;
   filePanelDirectory?: () => string;
+  rewind?: RunRewind;
 }) {
   const opensHere = ChildOpensHere();
   const openSubtask = (sessionId: string, label: string) => {
@@ -169,10 +171,13 @@ export function NoticeRow(props: {
     <View class="pb-2" style={{ paddingLeft: props.row().depth * 20 }}>
       <If when={subagentPart()}>
         {(part) => (
-          <View testID={`transcript-notice-${message().id}`}>
+          <View testID={`transcript-notice-${message().id}`} class="group/subagent-run relative">
             <ToolPart part={part()} isExpanded={expanded()} onToggle={() => expanded.update((open) => !open)} isMobile={isMobile()} animateTailText={false}
               childSessionID={run()?.childSessionID} currentDirectory={props.directory()} openSubtask={openSubtask}
               stopSubagent={(request) => opencodeClient.stopSubagent({ ...request, sessionID: props.sessionID() })} />
+            <If when={isRunningSubagentRunMessage(message().id) ? undefined : props.rewind}>
+              {(rewind) => <RunActions messageId={message().id} rewind={rewind()} mobile={isMobile()} testID={`run-actions-${message().id}`} />}
+            </If>
           </View>
         )}
       </If>

@@ -75,6 +75,7 @@ import { answerForkProject, resolveParentSession, resolvePromptSession } from ".
 import type { ChatData } from "./chat-data";
 import { createEntryPosition } from "./entry-position";
 import { createPromptNavigation } from "./prompt-navigation";
+import { createForkAt, createRunRewind } from "./run-rewind";
 import { createSessionLoadState, keepSavedHistory } from "./saved-history";
 import { createColumnRequests } from "./column-requests";
 import { REVERT_REFUSALS } from "./revert-failure";
@@ -310,6 +311,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
         }}
         onTopTurn={promptNavigation.onTopTurn}
         history={history}
+        runRewind={runRewind()}
         renderActions={data.messageActions ? renderActions : undefined}
         isPromptSelected={(messageId) => selectedMessages()?.has(messageId) ?? false}
         promptSelectionMode={() => selectedMessages() !== null}
@@ -517,7 +519,6 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
   const answerForkPending = signal(false);
   const answerForkCatalog = useHook(() => useRemoteCatalogDirectory(answerFork()?.scope.directory ?? null));
   const answerForkIsGitRepo = useHook(() => useIsGitRepo(answerFork()?.projectDirectory ?? null));
-  let forkPending = false;
   effect(() => {
     const dialog = answerFork();
     if (dialog && !dialog.scope.isCurrent()) answerFork.set(null);
@@ -629,6 +630,11 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
       return "done" as const;
     },
   };
+  const forkAt = createForkAt(actionScope, (id, directory) => props.openSession(id, directory));
+  const runRewind = createRunRewind({
+    allowed: () => Boolean(data.messageActions) && !promptReadOnly() && !isReviewSession(promptSession()),
+    canRevert: Boolean(data.messageActions?.revert), revertTo, forkAt,
+  });
   const renderActions = (row: Accessor<ActionRow>, visible: Accessor<boolean>) => () => {
     const message = row();
     if (!props.directory || !props.sessionId || (message.kind === "user" && !hasActionText(message) && !message.files.length)) return null;
@@ -648,19 +654,6 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
           { id: messageId, createdAt: created, role: kind === "user" ? "user" : "assistant" }, !pinned());
       } catch {
         if (scope.isCurrent()) plainToast.error(t("chat.messageBody.actions.contextPinFailed"));
-      }
-    };
-    const onFork = async () => {
-      const scope = actionScope();
-      if (!scope || forkPending) return;
-      forkPending = true;
-      try {
-        const fork = await scope.actions.fork(scope.sessionId, row().messageId, scope.directory, !prompt, scope.isCurrent);
-        if (fork && scope.isCurrent()) props.openSession(fork.id, fork.directory || scope.directory);
-      } catch {
-        if (scope.isCurrent()) plainToast.error(t("chat.chatInput.toast.forkFailed"));
-      } finally {
-        forkPending = false;
       }
     };
     return <TranscriptRowActions
@@ -711,7 +704,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
       onPin={row().created > 0 && !promptReadOnly() && (prompt || hasActionText(message)) ? onPin : undefined}
       onRevert={prompt && !promptReadOnly() && !review() && data.messageActions?.revert
         ? (files) => void revertTo(row().messageId, files) : undefined}
-      onFork={!promptReadOnly() && !review() ? onFork : undefined}
+      onFork={!promptReadOnly() && !review() ? () => forkAt(row().messageId, !prompt) : undefined}
       onStartFromAnswer={!prompt && !promptReadOnly() && !review() && data.messageActions?.startFromAnswer
         ? () => {
           const scope = actionScope();

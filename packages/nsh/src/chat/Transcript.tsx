@@ -17,6 +17,7 @@ import { holdMatchInMiddle } from "./match-hold";
 import { ANCHOR_HOLD_MAX_FRAMES, ANCHOR_HOLD_STABLE_FRAMES } from "./open-position";
 import type { ListPosition, RowAnchor } from "./open-position";
 import { NoticeRow } from "./NoticeRow";
+import type { RunRewind } from "./RunActions";
 import { PageRow } from "./PageRow";
 import type { Row } from "./rows";
 import type { PromptContext } from "./message-contexts";
@@ -68,6 +69,7 @@ export type TranscriptView = {
 export function Transcript(props: {
   store: TranscriptStore;
   filePanelDirectory?: () => string;
+  runRewind?: RunRewind;
   openSession?: (sessionId: string, directory: string | null) => void;
   topInset?: number;
   tailReserve?: number;
@@ -531,7 +533,7 @@ export function Transcript(props: {
       <If when={asText(row())}>{(r) => <TextRow row={r} phone={props.phone} tableExpansion={props.expandTables ? tableExpansion : undefined} search={store.search} onSelect={selection ? undefined : store.select} selected={selection} uiBlocks={uiBlocks}
         selection={props.selectionOf && r().opensAnswer ? () => props.selectionOf?.({ kind: "answer", turnId: r().turnId }) ?? null : undefined} />}</If>
       <If when={asNotice(row())}>{(r) => <NoticeRow row={r} openSession={openNoticeSession} sessionID={() => store.session()?.id ?? ""}
-        directory={() => store.session()?.directory ?? ""} filePanelDirectory={props.filePanelDirectory} />}</If>
+        directory={() => store.session()?.directory ?? ""} filePanelDirectory={props.filePanelDirectory} rewind={props.runRewind} />}</If>
       <If when={asPage(row())}>{(r) => (
         <Each
           of={[{ key: JSON.stringify([pageRuntimeGeneration(), store.session()?.id, r().key]), row: r() }]}
