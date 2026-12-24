@@ -26,7 +26,7 @@ import { cx } from "./class-names";
 import { FadeInOnReveal } from "./fade-in-on-reveal";
 import { FrontmatterProperties } from "./frontmatter-properties";
 import { Icon } from "./icon";
-import { cardTableClasses, FIND_CLASSES, markdownClasses, PROSE, PROSE_COLOR, purposeClasses, QUIET_FIND_CLASSES } from "./markdown-classes";
+import { cardTableClasses, FIND_CLASSES, markdownClasses, PROSE, PROSE_COLOR, purposeClasses, QUIET_FIND_CLASSES, tableHeadingScale } from "./markdown-classes";
 import type { MarkdownVariant } from "./markdown-classes";
 import { createMarkdownFileReferences } from "./markdown-file-references";
 import type { MarkdownFind } from "./markdown-find";
@@ -635,6 +635,7 @@ export function MarkdownContent(props: MarkdownContentProps) {
                   classes={{ ...textClasses(), ...purposeClasses(purpose()), ...findClasses() }}
                   tableCellWrap={tableCellWrap()}
                   tableFill={props.cardTables}
+                  tableHeadingScale={tableHeadingScale(variant(), phoneSurface())}
                   tableBlockCells={props.tableCell !== undefined}
                   deferTableActionsWhileStreaming
                   renderTableActions={purpose() ? undefined : tableActions(props.tableCell)}

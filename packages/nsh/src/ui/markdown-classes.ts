@@ -51,13 +51,17 @@ export const cardTableClasses = (classes: TextViewClasses): TextViewClasses => (
   tableLastCell: "pe-0",
 });
 
+const PHONE_PROSE = { ...PROSE, assistant: "text-[16px] leading-[26px]", tool: "text-[14px] leading-[23px]" };
+const proseType = (variant: MarkdownVariant, phone: boolean) => (phone ? PHONE_PROSE : PROSE)[variant];
+
+export const tableHeadingScale = (variant: MarkdownVariant, phone: boolean) => Number.parseFloat(proseType(variant, phone).slice("text-[".length)) / 14;
+
 export function markdownClasses(variant: MarkdownVariant, phone = false, linkClassName?: string): TextViewClasses {
   const tight = variant !== "assistant";
   const codeType = phone ? CODE_BLOCK_TYPE.phone : CODE_BLOCK_TYPE.desktop;
   const color = EMPHASIS_COLOR[variant];
   const heading = variant === "reasoning" ? `${HEADING} text-surface-muted-foreground` : HEADING;
-  const phoneProse = { ...PROSE, assistant: "text-[16px] leading-[26px]", tool: "text-[14px] leading-[23px]" };
-  const prose = phone ? phoneProse[variant] : PROSE[variant];
+  const prose = proseType(variant, phone);
   const toolCodeType = phone ? "text-[14px] leading-[17.5px]" : "text-[12.5px] leading-[15.625px]";
   const inlineCodeType = variant === "tool" ? toolCodeType : "text-[12px] leading-[15px]";
   const tableLine = prose.slice(prose.indexOf("leading-"));

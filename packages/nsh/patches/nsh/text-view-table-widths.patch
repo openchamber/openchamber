@@ -1,0 +1,264 @@
+diff --git a/crates/nsh-core/src/core/layout_tree.rs b/crates/nsh-core/src/core/layout_tree.rs
+--- a/crates/nsh-core/src/core/layout_tree.rs
++++ b/crates/nsh-core/src/core/layout_tree.rs
+@@ -679,6 +679,10 @@
+         true
+     }
+ 
++    pub(crate) fn fills_table(&self, node: NodeId) -> bool {
++        matches!(self.nodes[key(node)].table_fit, Some(TableFit::Filled { .. }))
++    }
++
+     pub(crate) fn set_table_fit(&mut self, node: NodeId, fit: Option<TableFit>) {
+         let current = &mut self.nodes[key(node)].table_fit;
+         if *current != fit {
+@@ -1794,7 +1798,7 @@
+             let body_width = max - inset + half;
+             if row == 1 {
+                 heading_max[col] = body_width;
+-                if !matches!(fit, TableFit::Pending) {
++                if let TableFit::Settled { heading, .. } | TableFit::Filled { heading, .. } = fit {
+                     let min = self
+                         .compute_child_layout(cell, intrinsic(AvailableSpace::MinContent), None)
+                         .size
+@@ -1809,8 +1813,12 @@
+                     } else {
+                         inset
+                     };
+-                    headings[col] =
+-                        (max - inset).min(TABLE_MIN_COLUMN).max(min - inset).ceil() + 1.0;
++                    let sides = padding.horizontal_axis_sum() + edge;
++                    let scaled = |width: f32| {
++                        (width - sides) * f32::from(heading) / 1000.0 + sides - inset
++                    };
++                    let width = scaled(max).min(TABLE_MIN_COLUMN).max(scaled(min));
++                    headings[col] = (width - TABLE_SLACK).ceil() + 1.0;
+                 }
+             } else {
+                 has_body = true;
+@@ -1847,7 +1855,7 @@
+                 }
+                 fit_pending_columns(natural, &minimums, available)
+             }
+-            TableFit::Settled { wrap } | TableFit::Filled { wrap } => {
++            TableFit::Settled { wrap, .. } | TableFit::Filled { wrap, .. } => {
+                 // A browser spreads a table as wide as its room before the
+                 // columns are read: in proportion to the body's content.
+                 if let (TableFit::Filled { .. }, Some(room)) = (fit, room) {
+@@ -2727,7 +2735,7 @@
+         let own = tree.unrounded_layout(grid).size.width;
+         assert!(own.fract() > 0.0 && own.fract() < 0.5);
+         assert_eq!(layout_in(&mut tree, own), roomy);
+-        tree.set_table_fit(grid, Some(TableFit::Settled { wrap: true }));
++        tree.set_table_fit(grid, Some(TableFit::Settled { wrap: true, heading: 1000 }));
+         let settled = layout(&mut tree);
+         assert_eq!(settled, [259.0, 259.0, 201.0]);
+         assert_eq!(tree.unrounded_layout(grid).size.width, 720.0);
+@@ -2749,7 +2757,7 @@
+         let following = cell(&mut tree, 4.into(), 2, (90.0, 90.0));
+         tree.add_child(grid, long);
+         tree.add_child(grid, following);
+-        tree.set_table_fit(grid, Some(TableFit::Settled { wrap: false }));
++        tree.set_table_fit(grid, Some(TableFit::Settled { wrap: false, heading: 1000 }));
+         layout(&mut tree);
+         let long = tree.unrounded_layout(long);
+         let following = tree.unrounded_layout(following);
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -12175,6 +12175,22 @@
+         self.nodes[key as usize].inherits.align
+     }
+ 
++    /// Whether `key` is the text of a cell in a table that fills its room.
++    fn in_filled_table(&self, key: Key) -> bool {
++        let mut parent = self.nodes[key as usize].parent;
++        for _ in 0..3 {
++            if parent == NO_KEY {
++                return false;
++            }
++            let node = &self.nodes[parent as usize];
++            if node.layout.is_some_and(|layout| self.layout.fills_table(layout)) {
++                return true;
++            }
++            parent = node.parent;
++        }
++        false
++    }
++
+     /// `textIndent` in effect for `key`: its own, else the one it inherits.
+     fn inherited_text_indent(&self, key: Key) -> Option<Points> {
+         self.own_indent(key)
+@@ -12283,6 +12299,7 @@
+                 .map(|indent| indent * multiplier),
+         );
+         options.balance = wrap == WrapStyle::Balance && self.text_engine.scores_balanced_lines();
++        options.exact_width = self.in_filled_table(key);
+         let inserted = self.update_attachments(key);
+         let baselines = self.attachment_baselines(key);
+         let mut parts = TextAttachments {
+@@ -16288,7 +16305,8 @@
+     }
+     // Only wrapping, unclamped text can reuse its line breaks across widths.
+     let greedy = engine.breaks_lines_greedily() && cx.text.max_lines == 0 && !cx.text.no_wrap;
+-    let intrinsic_single_line = max_width.is_none() && (cx.text.no_wrap || cx.text.max_lines == 1);
++    let intrinsic_single_line = max_width.is_none()
++        && (cx.text.no_wrap || cx.text.max_lines == 1 || cx.options.exact_width);
+     let size = match cache.get(cx.layout_hash, typed) {
+         Some(size) => size,
+         None => {
+@@ -16700,6 +16718,7 @@
+     alignments.layout_hash(text).hash(&mut h);
+     options.indent.map(|indent| indent.0.to_bits()).hash(&mut h);
+     options.balance.hash(&mut h);
++    options.exact_width.hash(&mut h);
+     h.finish()
+ }
+ 
+diff --git a/crates/nsh-core/src/element/builder.rs b/crates/nsh-core/src/element/builder.rs
+--- a/crates/nsh-core/src/element/builder.rs
++++ b/crates/nsh-core/src/element/builder.rs
+@@ -1209,13 +1209,15 @@
+ 
+     /// Applies the TextView column fit to a regular table grid.
+     #[doc(hidden)]
+-    fn __table_fit(mut self, wrap: bool, streaming: bool, fill: bool) -> Self {
++    fn __table_fit(mut self, wrap: bool, streaming: bool, fill: bool, heading: f32) -> Self {
+         use crate::ops::TableFit;
++        // A column narrower than its drawn heading would break the word.
++        let heading = (heading * 1000.0).round().max(1000.0) as u16;
+         let fit = match (streaming, wrap) {
+             (true, true) => Some(TableFit::Pending),
+             (true, false) => None,
+-            (false, wrap) if fill => Some(TableFit::Filled { wrap }),
+-            (false, wrap) => Some(TableFit::Settled { wrap }),
++            (false, wrap) if fill => Some(TableFit::Filled { wrap, heading }),
++            (false, wrap) => Some(TableFit::Settled { wrap, heading }),
+         };
+         self.node().bind_attr(fit, |a, fit| {
+             if fit.is_some() || a.rare.is_some() {
+diff --git a/crates/nsh-core/src/text.rs b/crates/nsh-core/src/text.rs
+--- a/crates/nsh-core/src/text.rs
++++ b/crates/nsh-core/src/text.rs
+@@ -1502,6 +1502,9 @@
+     pub indent: Option<Points>,
+     /// Score soft line breaks across the paragraph when the engine supports it.
+     pub balance: bool,
++    /// Whether the text's width without a limit keeps its fraction: a table
++    /// that spreads its columns by their content reads it.
++    pub exact_width: bool,
+ }
+ 
+ impl TextOptions {
+diff --git a/crates/nsh-core/src/ops.rs b/crates/nsh-core/src/ops.rs
+--- a/crates/nsh-core/src/ops.rs
++++ b/crates/nsh-core/src/ops.rs
+@@ -3708,9 +3708,11 @@
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub enum TableFit {
+     Pending,
+-    Settled { wrap: bool },
++    /// `heading` is the size headings are measured at, in thousandths of the
++    /// size they are drawn at.
++    Settled { wrap: bool, heading: u16 },
+     /// Settled, and spread over the whole width there is.
+-    Filled { wrap: bool },
++    Filled { wrap: bool, heading: u16 },
+ }
+ 
+ /// A non-style property of a host node.
+diff --git a/crates/nsh-platform-web/src/text.rs b/crates/nsh-platform-web/src/text.rs
+--- a/crates/nsh-platform-web/src/text.rs
++++ b/crates/nsh-platform-web/src/text.rs
+@@ -326,6 +326,8 @@
+     ellipsize: EllipsizeMode,
+     no_wrap: bool,
+     balance: bool,
++    /// Keeps the fraction of the width without a limit.
++    exact_width: bool,
+     rtl: bool,
+     /// `textIndent`: how far the first line of each paragraph starts in.
+     indent: f32,
+@@ -1376,6 +1378,7 @@
+             ellipsize: text.ellipsize,
+             no_wrap: text.no_wrap,
+             balance,
++            exact_width: false,
+             rtl: text.writing_direction.unwrap_or(text.rtl),
+             indent,
+             links: text.links.iter().map(|l| (l.start, l.end)).collect(),
+@@ -1408,12 +1411,14 @@
+         alignments: &nsh_core::AttachmentAlignments,
+         options: &nsh_core::TextOptions,
+     ) -> Prepared {
+-        self.prepare_options(
++        let mut prepared = self.prepare_options(
+             text,
+             alignments,
+             options.indent.map_or(0.0, |indent| indent.0),
+             options.balance,
+-        )
++        );
++        prepared.exact_width = options.exact_width;
++        prepared
+     }
+ 
+     fn measure(&self, prepared: &Prepared, max_width: Option<Points>) -> Size<Points> {
+@@ -1458,7 +1463,9 @@
+             Some(max) => width.min(max),
+             None => width,
+         };
+-        let width = if max_width.is_none() && (prepared.no_wrap || prepared.max_lines == 1) {
++        let width = if max_width.is_none()
++            && (prepared.no_wrap || prepared.max_lines == 1 || prepared.exact_width)
++        {
+             // Flex uses the intrinsic advance; the core snaps the frame.
+             width
+         } else {
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -140,6 +140,11 @@
+     /// proportion to their content (a table that fills a card).
+     #[prop(default)]
+     pub table_fill: Prop<bool>,
++    /// The size a table's headings are measured at when its columns are
++    /// fitted, from the size they are drawn at. React measures them at the
++    /// prose's size.
++    #[prop(default = 1.0)]
++    pub table_heading_scale: Prop<f32>,
+     /// Enable fitted and expanded presentation for top-level tables.
+     #[prop(default)]
+     pub table_expand: Prop<bool>,
+@@ -1059,6 +1064,7 @@
+     table_scrollbar: bool,
+     table_block_cells: bool,
+     table_fill: bool,
++    table_heading_scale: f32,
+     table_expand: bool,
+     table_expand_width: Prop<f32>,
+     expanded_table_keys: Prop<Vec<SharedString>>,
+@@ -1147,6 +1153,7 @@
+             table_scrollbar: props.table_scrollbar.get(),
+             table_block_cells: props.table_block_cells.get(),
+             table_fill: props.table_fill.get(),
++            table_heading_scale: props.table_heading_scale.get(),
+             table_expand: props.table_expand.get(),
+             table_expand_width: props.table_expand_width.clone(),
+             expanded_table_keys: props.expanded_table_keys.clone(),
+@@ -3062,7 +3069,14 @@
+             .min_w(minimum)
+             .border_1()
+             .border_color(move || theme().border)
+-            .when(fit, |v| v.__table_fit(self.table_cell_wrap, self.streaming, self.table_fill))
++            .when(fit, |v| {
++                v.__table_fit(
++                    self.table_cell_wrap,
++                    self.streaming,
++                    self.table_fill,
++                    self.table_heading_scale,
++                )
++            })
+             .when(fit && !self.streaming, |v| v.whitespace_normal())
+             .when((!fit || self.streaming) && !self.table_cell_wrap, |v| v.whitespace_nowrap());
+         let grid = self.part(frame, Part::TableGrid).children(grid);

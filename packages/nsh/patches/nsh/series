@@ -126,3 +126,4 @@ text-view-table-lines.patch
 web-popup-looks-with-less-motion.patch
 text-view-table-fill.patch
 web-tracked-states-keep-hover.patch
+text-view-table-widths.patch

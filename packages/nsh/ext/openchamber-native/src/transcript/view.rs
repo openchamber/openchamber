@@ -445,6 +445,7 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
         .table_expand_label(move || props.table_expand_label.get())
         .table_fit_label(move || props.table_fit_label.get())
         .table_word_floor(true)
+        .table_heading_scale(prose.0 / 14.0)
         .unbroken_code(32u32)
         .defer_table_actions_while_streaming(true)
         .render_table_expand(move |expanded: &bool| table_expand(phone, *expanded))
