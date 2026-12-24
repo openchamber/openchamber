@@ -15,6 +15,7 @@ import {
   MIRRORED_KEYS,
   SETTINGS_KEYS,
 } from '@/lib/settings/registry';
+import { markHostSettingsApplied } from '@/lib/settings/appliedHostSettings';
 import {
   extractWritableSettingsFields,
   isSameSettingValue,
@@ -331,6 +332,7 @@ const applyServerSettings = (settings: DesktopSettings, source?: 'read'): void =
   _applyingServerSettings = true;
   try {
     applySettingsToStores(settings, source);
+    markHostSettingsApplied();
   } finally {
     _applyingServerSettings = false;
   }

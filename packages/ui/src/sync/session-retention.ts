@@ -1,7 +1,8 @@
 import { create } from 'zustand';
 import { z } from 'zod';
-import { getSafeStorage } from '@/stores/utils/safeStorage';
+import { getSafeStorage, listStorageKeys } from '@/stores/utils/safeStorage';
 import type { Session } from "@/lib/opencode/model"
+import { areHostSettingsApplied } from '@/lib/settings/appliedHostSettings';
 import { getRuntimeKey, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
 import { getBtwSessionID } from '@/lib/sessionBtwMetadata';
 import { isSessionInWork } from '@/lib/sessionWorkMetadata';
@@ -23,7 +24,8 @@ export const RETENTION_INTERVAL_MS = DAY_MS;
 
 export type RetentionAbsence = readonly [from: number, to: number];
 
-const RETENTION_CLOCK_KEY = 'openchamber.sessionRetention.clock';
+const SHARED_CLOCK_KEY = 'openchamber.sessionRetention.clock';
+const HOST_CLOCK_PREFIX = 'openchamber.sessionRetention.hostClock:';
 const timestampSchema = z.number().finite().positive();
 const retentionClockSchema = z.object({
   lastRunAt: timestampSchema.nullable(),
@@ -31,9 +33,9 @@ const retentionClockSchema = z.object({
 });
 type RetentionClock = { lastRunAt: number | null; absences: RetentionAbsence[] };
 
-const readRetentionClock = (): RetentionClock | null => {
+const readClock = (key: string): RetentionClock | null => {
   try {
-    const raw = getSafeStorage().getItem(RETENTION_CLOCK_KEY);
+    const raw = getSafeStorage().getItem(key);
     if (!raw) return null;
     const parsed = retentionClockSchema.safeParse(JSON.parse(raw));
     return parsed.success ? parsed.data : null;
@@ -42,9 +44,16 @@ const readRetentionClock = (): RetentionClock | null => {
   }
 };
 
+const readRetentionClock = (): RetentionClock | null => {
+  const own = readClock(`${HOST_CLOCK_PREFIX}${getRuntimeKey()}`);
+  if (own) return own;
+  const shared = readClock(SHARED_CLOCK_KEY);
+  return shared?.lastRunAt ? shared : null;
+};
+
 const writeRetentionClock = (clock: RetentionClock): void => {
   try {
-    getSafeStorage().setItem(RETENTION_CLOCK_KEY, JSON.stringify(clock));
+    getSafeStorage().setItem(`${HOST_CLOCK_PREFIX}${getRuntimeKey()}`, JSON.stringify(clock));
   } catch {
     return;
   }
@@ -75,7 +84,10 @@ const normalizeAbsences = (spans: readonly RetentionAbsence[], cutoffDays: numbe
 
 export function lastRetentionRunAt(storedLastRunAt: number | null): number | null {
   const clock = readRetentionClock();
-  return clock ? clock.lastRunAt : storedLastRunAt;
+  if (clock) return clock.lastRunAt;
+  const hasStoredClock = readClock(SHARED_CLOCK_KEY) !== null
+    || listStorageKeys(getSafeStorage()).some((key) => key.startsWith(HOST_CLOCK_PREFIX));
+  return hasStoredClock ? null : storedLastRunAt;
 }
 
 export function currentRetentionAbsences({ storedLastRunAt, cutoffDays, now }: {
@@ -83,9 +95,8 @@ export function currentRetentionAbsences({ storedLastRunAt, cutoffDays, now }: {
   cutoffDays: number;
   now: number;
 }): RetentionAbsence[] {
-  const clock = readRetentionClock();
-  const lastRunAt = clock ? clock.lastRunAt : storedLastRunAt;
-  const spans = [...clock?.absences ?? []];
+  const lastRunAt = lastRetentionRunAt(storedLastRunAt);
+  const spans = [...readRetentionClock()?.absences ?? []];
   if (lastRunAt && Number.isFinite(lastRunAt) && now - lastRunAt > RETENTION_INTERVAL_MS) {
     spans.push([lastRunAt + RETENTION_INTERVAL_MS, now]);
   }
@@ -209,7 +220,7 @@ export async function runSessionRetentionCleanup({ force = false } = {}): Promis
   if (useSessionRetentionRunStore.getState().isRunning) return { ...result, skippedReason: 'running' };
   if (!Number.isFinite(settings.autoDeleteAfterDays) || settings.autoDeleteAfterDays < 1
     || (!force && !settings.autoDeleteEnabled)) return { ...result, skippedReason: 'disabled' };
-  if (!force && useSessionUIStore.getState().isLoading) return { ...result, skippedReason: 'loading' };
+  if (!force && (!areHostSettingsApplied() || useSessionUIStore.getState().isLoading)) return { ...result, skippedReason: 'loading' };
   const now = Date.now();
   const lastRunAt = lastRetentionRunAt(settings.autoDeleteLastRunAt);
   if (!force && lastRunAt && now - lastRunAt < RETENTION_INTERVAL_MS) {

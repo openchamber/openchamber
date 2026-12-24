@@ -18,6 +18,8 @@ import {
 import { isSessionWorkAutoDoneDue, runSessionWorkAutoDone } from '@/sync/session-work-auto-done';
 import { useUIStore } from '@/stores/useUIStore';
 import { useSessionPinnedStore } from '@/stores/useSessionPinnedStore';
+import { areHostSettingsApplied, useAppliedHostSettingsStore } from '@/lib/settings/appliedHostSettings';
+import { isMiniChatWindow } from '@/lib/miniChatWindow';
 
 const EMPTY_SESSIONS: Session[] = [];
 const ACTIVE_USE_WINDOW_MS = 10 * 60_000;
@@ -25,6 +27,7 @@ const ACTIVITY_EVENTS = ['pointerdown', 'keydown', 'focus', 'visibilitychange'] 
 type CleanupOptions = { autoRun?: boolean; enabled?: boolean };
 
 const isRunDue = (storedLastRunAt: number | null) => {
+  if (isMiniChatWindow() || !areHostSettingsApplied()) return false;
   const lastRunAt = lastRetentionRunAt(storedLastRunAt);
   return lastRunAt === null || !Number.isFinite(lastRunAt) || Date.now() - lastRunAt >= RETENTION_INTERVAL_MS;
 };
@@ -40,11 +43,12 @@ export const useSessionAutoCleanup = ({ autoRun = true, enabled = true }: Cleanu
   const sessionWorkEnabled = useUIStore((state) => state.sessionWorkEnabled);
   const sessionWorkAutoDoneDays = useUIStore((state) => state.sessionWorkAutoDoneDays);
   const workAutoDoneActive = sessionWorkEnabled && sessionWorkAutoDoneDays > 0;
-  const needsGlobalSessions = enabled && (!autoRun || autoDeleteEnabled || workAutoDoneActive);
+  const needsGlobalSessions = enabled && (!autoRun || (autoDeleteEnabled && !isMiniChatWindow()) || workAutoDoneActive);
   const activeSessions = useGlobalSessionsStore((state) => needsGlobalSessions ? state.activeSessions : EMPTY_SESSIONS);
   const archivedSessions = useGlobalSessionsStore((state) => needsGlobalSessions ? state.archivedSessions : EMPTY_SESSIONS);
   const status = useGlobalSessionsStore((state) => state.status);
   const activeSessionIds = useGlobalSessionStatusStore((state) => state.activeSessionIds);
+  const settingsApplied = useAppliedHostSettingsStore((state) => state.isCurrent);
   const isRunning = useSessionRetentionRunStore((state) => state.isRunning);
   const pinnedIds = useSessionPinnedStore((state) => state.ids);
   const workKeeps = useUIStore(inWorkKeepsSessions);
@@ -74,7 +78,7 @@ export const useSessionAutoCleanup = ({ autoRun = true, enabled = true }: Cleanu
     if (!needsGlobalSessions) return;
     if (autoRun && !isRunDue(autoDeleteLastRunAt) && !(workAutoDoneActive && isSessionWorkAutoDoneDue())) return;
     void ensureGlobalSessionsLoaded();
-  }, [needsGlobalSessions, autoRun, autoDeleteLastRunAt, workAutoDoneActive, activityTick]);
+  }, [needsGlobalSessions, autoRun, autoDeleteLastRunAt, workAutoDoneActive, activityTick, settingsApplied]);
 
   const holdsEveryChild = enabled && !autoRun && status === 'ready';
   const childrenHeld = useHeldChildren(holdsEveryChild ? null : false);
@@ -111,7 +115,7 @@ export const useSessionAutoCleanup = ({ autoRun = true, enabled = true }: Cleanu
       backoff.failedAt = Date.now();
       console.error('[SessionRetention] Cleanup failed', error);
     });
-  }, [enabled, autoRun, autoDeleteEnabled, autoDeleteAfterDays, isLoading, status, isRunning, autoDeleteLastRunAt, activityTick]);
+  }, [enabled, autoRun, autoDeleteEnabled, autoDeleteAfterDays, isLoading, status, isRunning, autoDeleteLastRunAt, activityTick, settingsApplied]);
 
   React.useEffect(() => {
     if (!enabled || !autoRun || !workAutoDoneActive || isLoading || status !== 'ready') return;
