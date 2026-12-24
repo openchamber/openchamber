@@ -1,10 +1,11 @@
-import { Scroll, signal, Text, View } from "nsh";
+import { computed, Scroll, signal, Text, View } from "nsh";
 
 import type { getInitRecoveryDescriptionKey, StartupDiagnostics } from "@/lib/startupDiagnostics";
 
 import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { OutdatedServerNotice } from "./outdated-server-notice";
+import type { OutdatedServerNoticeProps } from "./outdated-server-notice";
 
 const TITLE = "text-[14px] leading-[20px] tracking-[-0.35px] font-normal pointer-coarse:text-[16px] pointer-coarse:tracking-[-0.4px]";
 const DESCRIPTION = "text-[14px] leading-[21px] font-normal pointer-coarse:text-[16px] pointer-coarse:leading-[24px]";
@@ -20,6 +21,7 @@ export type InitialRecovery = {
 export function InitializationRecovery(props: {
   recovery?: InitialRecovery;
   retry?: () => Promise<void>;
+  serverUpdate?: Pick<OutdatedServerNoticeProps, "checkConnectedServerForUpdates" | "webUpdate">;
   testID?: string;
 }) {
   const busy = signal(false);
@@ -32,15 +34,18 @@ export function InitializationRecovery(props: {
       busy.set(false);
     }
   };
+  const outdated = computed(() => props.recovery?.outdatedServerVersion ?? null);
   const id = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
   return (
     <Scroll testID={props.testID} class="h-full bg-background" contentClass="min-h-full items-center justify-center px-6 py-6">
       {() => {
-        const { outdatedServerVersion, diagnostics, failureMessage, descriptionKey } = props.recovery ?? {};
+        const outdatedServerVersion = outdated();
+        const recovery = outdatedServerVersion ? undefined : props.recovery;
+        const { diagnostics, failureMessage, descriptionKey } = recovery ?? {};
         const issue = diagnostics ? null : failureMessage;
         return (
           <View class="w-full max-w-xl shrink-0 items-center gap-4">
-            {outdatedServerVersion ? <OutdatedServerNotice version={outdatedServerVersion} /> : (
+            {outdatedServerVersion ? <OutdatedServerNotice version={outdatedServerVersion} checkConnectedServerForUpdates={props.serverUpdate?.checkConnectedServerForUpdates} webUpdate={props.serverUpdate?.webUpdate} testID={id("outdated")} /> : (
               <>
                 <View class="items-center gap-2">
                   <Text testID={id("title")} role="header" accessibilityLevel={1} class={`${TITLE} text-center text-foreground`}>{t("startup.initRecovery.title")}</Text>

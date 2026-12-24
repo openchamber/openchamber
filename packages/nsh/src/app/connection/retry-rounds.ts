@@ -21,3 +21,20 @@ export async function retryRound({ attempt, succeeded, current, wait = pause }: 
   }
   return current() && !succeeded();
 }
+
+type ProjectAttempt = {
+  initialize: () => Promise<void>;
+  withoutCatalog: () => boolean;
+  lateProject: () => Promise<boolean>;
+  current: () => boolean;
+  failed: () => boolean;
+  reopen: () => void;
+};
+
+export async function attemptWithProject({ initialize, withoutCatalog, lateProject, current, failed, reopen }: ProjectAttempt): Promise<void> {
+  await initialize();
+  if (!current() || !withoutCatalog()) return;
+  if (!await lateProject() || !current()) return;
+  await initialize();
+  if (current() && failed()) reopen();
+}

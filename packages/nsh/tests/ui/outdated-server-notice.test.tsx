@@ -27,7 +27,7 @@ const installLabel = "Оновити зараз";
 const dialogLabel = "Оновлення доступне";
 
 async function openNotice(scheme: "light" | "dark" = "light") {
-  const app = await openUnit("outdated-server-notice", { colorScheme: scheme });
+  const app = await openUnit("outdated-server-notice", { colorScheme: scheme, height: 1400 });
   await app.waitFor(target("rtl-command"));
   return app;
 }

@@ -11,7 +11,6 @@ import { loadDesktopSettings, updateDesktopSettings } from "@/lib/persistence";
 import { isCapacitorApp } from "@/lib/platform";
 import type { UpdateInfo } from "@/lib/desktop";
 import { getUpdateCheckErrorMessage } from "@/lib/updateCheckError";
-import { installWebUpdate, waitForUpdateApplied } from "@/lib/web-update";
 import { captureRuntimeInstance } from "@/lib/runtime-switch";
 import { parseCanaryVersion } from "@/lib/updateChannel";
 import type { UpdateChannel } from "@/lib/updateChannel";
@@ -23,6 +22,7 @@ import { select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { AboutSettings } from "../../ui/about-settings";
 import type { AboutCodeUpgrade, AboutUpdate } from "../../ui/about-settings";
+import { webUpdate } from "../web-update";
 
 export type AboutServerInfo = {
   version: string | null;
@@ -63,56 +63,6 @@ function openCodeUpgrade(): Accessor<AboutCodeUpgrade> {
     phase.set({ kind: "idle" });
   };
   return computed(() => ({ status: status(), phase: phase(), refresh: () => void refresh(), upgrade, reload }));
-}
-
-type WebUpdateState = "idle" | "updating" | "restarting" | "reconnecting" | "error" | "failed";
-type WebUpdate = {
-  webState: WebUpdateState;
-  webError: string | null;
-  unwritableDirectory?: string;
-  stillRunningVersion?: string;
-};
-
-const IDLE_WEB_UPDATE: WebUpdate = { webState: "idle", webError: null };
-const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-function webUpdate(info: Accessor<UpdateInfo | null>, onApplied: () => void) {
-  const state = signal<WebUpdate>(IDLE_WEB_UPDATE);
-  let run = 0;
-  const start = async () => {
-    const mine = ++run;
-    const current = captureRuntimeInstance();
-    const live = () => mine === run && current();
-    const previousVersion = untracked(info)?.currentVersion;
-    state.set({ webState: "updating", webError: null });
-    const result = await installWebUpdate();
-    if (!live()) return;
-    if (!result.success) {
-      state.set({ webState: "error", webError: result.error || t("updateDialog.error.updateFailed"), unwritableDirectory: result.unwritableDirectory ?? undefined });
-      return;
-    }
-    if (result.autoRestart) {
-      state.set({ webState: "restarting", webError: null });
-      await pause(2000);
-      if (!live()) return;
-    }
-    state.set({ webState: "reconnecting", webError: null });
-    const applied = await waitForUpdateApplied(result.target, previousVersion);
-    if (!live()) return;
-    if (applied.status === "applied") {
-      state.set(IDLE_WEB_UPDATE);
-      onApplied();
-    } else if (applied.status === "install-failed" || applied.status === "unchanged") {
-      state.set({ webState: "failed", webError: null, stillRunningVersion: applied.currentVersion || previousVersion || "" });
-    } else {
-      state.set({ webState: "error", webError: applied.status === "failed" ? applied.error : t("updateDialog.error.takingLonger") });
-    }
-  };
-  const reset = () => {
-    run += 1;
-    state.set(IDLE_WEB_UPDATE);
-  };
-  return { state, start, reset };
 }
 
 async function loadServerUpdateChannel(serverVersion: string): Promise<UpdateChannel | null> {
@@ -181,8 +131,8 @@ export function AboutPageHost(props: { testID?: string; isMobile: boolean; serve
     void untracked(serverUpdate).check();
     untracked(openCode).refresh();
   };
-  const mainWebUpdate = webUpdate(() => store().info, afterServerUpdate);
-  const remoteWebUpdate = webUpdate(() => serverUpdate().info, afterServerUpdate);
+  const mainWebUpdate = webUpdate(() => store().info, () => { mainWebUpdate.reset(); afterServerUpdate(); });
+  const remoteWebUpdate = webUpdate(() => serverUpdate().info, () => { remoteWebUpdate.reset(); afterServerUpdate(); });
   return () => {
     const update = store();
     return (

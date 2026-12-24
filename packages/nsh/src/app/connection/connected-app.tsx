@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, platform, signal, untracked, View } from "nsh";
+import { cleanup, Clipboard, computed, effect, openUrl, platform, signal, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 
 import { startConnectionRecoveryWatch } from "@/components/connection/watchConnectionRecovery";
@@ -8,7 +8,9 @@ import { pageWindow } from "@/lib/pageWindow";
 import { useServerAvailabilityStore } from "@/lib/serverAvailability";
 import { fetchConnectedServerVersion, isServerBeforeOpenCode2 } from "@/lib/serverCompatibility";
 import { fetchStartupDiagnostics, getInitRecoveryDescriptionKey, type StartupDiagnostics } from "@/lib/startupDiagnostics";
+import type { UpdateInfo } from "@/lib/desktop";
 import { useConfigStore } from "@/stores/useConfigStore";
+import { checkConnectedServerForUpdates } from "@/stores/useUpdateStore";
 
 import { status } from "../../sources/desktop-data";
 import { bridgeTheme } from "../../state/app-bridges";
@@ -19,6 +21,7 @@ import { previewConnectedProject } from "../../testbuild/TestBuild";
 import { InitializationRecovery } from "../../ui/initialization-recovery";
 import { OpenCodeCompatibilityGate } from "../../ui/open-code-compatibility-gate";
 import { SessionAuthGate } from "../../ui/session-auth-gate";
+import { webUpdate } from "../web-update";
 import { ServerOutage } from "./server-outage";
 import { initRetryExhausted, retryInitialization } from "./startup-initialization";
 import { webSessionAuth } from "./web-session-auth";
@@ -61,6 +64,17 @@ function LiveInitializationRecovery() {
   void fetchConnectedServerVersion(controller.signal).then((version) => {
     if (current()) outdatedServerVersion.set(version && isServerBeforeOpenCode2(version) ? version : null);
   }, () => undefined);
+  const offered = signal<UpdateInfo | null>(null);
+  const restart = () => {
+    if (platform.os === "ios" || platform.os === "android") void retryInitialization();
+    else pageWindow().location.reload();
+  };
+  const install = webUpdate(offered, restart);
+  const check = async () => {
+    const info = await checkConnectedServerForUpdates();
+    offered.set(info);
+    return info;
+  };
   return (
     <InitializationRecovery
       testID="init-recovery"
@@ -71,6 +85,19 @@ function LiveInitializationRecovery() {
         outdatedServerVersion: outdatedServerVersion(),
       }}
       retry={retryInitialization}
+      serverUpdate={{
+        checkConnectedServerForUpdates: check,
+        webUpdate: {
+          webState: install.state().webState,
+          error: install.state().webError,
+          unwritableDirectory: install.state().unwritableDirectory,
+          stillRunningVersion: install.state().stillRunningVersion,
+          onWebUpdate: () => void install.start(),
+          onOpenExternal: (url) => void openUrl(url),
+          onCopyCommand: async (command) => await Clipboard.writeText(command) !== "failed",
+          onClosed: install.reset,
+        },
+      }}
     />
   );
 }

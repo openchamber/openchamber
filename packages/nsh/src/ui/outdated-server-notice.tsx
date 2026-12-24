@@ -16,15 +16,15 @@ type UpdateOffer =
   | { kind: "available"; info: UpdateInfo }
   | { kind: "manual"; info: UpdateInfo | null; error: string | null };
 
-type WebUpdate = Pick<UpdateDialogProps,
+export type ServerWebUpdate = Pick<UpdateDialogProps,
   "webState" | "error" | "unwritableDirectory" | "stillRunningVersion" | "onWebUpdate" | "onOpenExternal" | "onCopyCommand"
->;
+> & { onClosed?: () => void };
 
 export type OutdatedServerNoticeProps = {
   version: string;
   initialOffer?: UpdateOffer;
   checkConnectedServerForUpdates?: (signal: AbortSignal) => Promise<UpdateInfo>;
-  webUpdate?: WebUpdate;
+  webUpdate?: ServerWebUpdate;
   testID?: string;
 };
 
@@ -34,18 +34,25 @@ const dialogText: UpdateMessage = (key, values) => isMessage(key) ? translate(ke
 const nothing = () => {};
 
 export function OutdatedServerNotice(props: OutdatedServerNoticeProps) {
-  const offer = signal<UpdateOffer>(props.initialOffer ?? { kind: "idle" });
-  const request = signal(0);
-  resource(() => request() || false, async (_, { signal: abort }) => {
+  const resting = signal<UpdateOffer>(props.initialOffer ?? { kind: "idle" });
+  const request = signal<number | null>(null);
+  let requests = 0;
+  const answer = resource(request, async (run, { signal: abort }): Promise<{ run: number; offer: UpdateOffer }> => {
     try {
-      const info = await props.checkConnectedServerForUpdates?.(abort) ?? { available: false, currentVersion: props.version };
-      if (!abort.aborted) {
-        offer.set(info.available && !info.installBlocked ? { kind: "available", info } : { kind: "manual", info, error: null });
-      }
+      const info = props.checkConnectedServerForUpdates
+        ? await props.checkConnectedServerForUpdates(abort)
+        : { available: false, currentVersion: props.version };
+      return { run, offer: info.available && !info.installBlocked ? { kind: "available", info } : { kind: "manual", info, error: null } };
     } catch (error) {
-      if (!abort.aborted) offer.set({ kind: "manual", info: null, error: error instanceof Error ? error.message : null });
+      return { run, offer: { kind: "manual", info: null, error: error instanceof Error ? error.message : null } };
     }
   });
+  const offer = (): UpdateOffer => {
+    const run = request();
+    if (run === null) return resting();
+    const latest = answer();
+    return latest?.run === run ? latest.offer : { kind: "checking" };
+  };
 
   const id = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
   const checking = () => offer().kind === "checking";
@@ -64,10 +71,10 @@ export function OutdatedServerNotice(props: OutdatedServerNoticeProps) {
   return (
     <View testID={props.testID} class="w-full items-center gap-3">
       <View class="max-w-full gap-2">
-        <Text testID={id("title")} role="header" accessibilityLevel={1} class="text-[14px] leading-[20px] tracking-[-0.35px] text-foreground">
+        <Text testID={id("title")} role="header" accessibilityLevel={1} class="text-[14px] leading-[20px] tracking-[-0.35px] text-center text-foreground">
           {t("startup.serverOutdated.title")}
         </Text>
-        <Text testID={id("description")} class="text-[14px] leading-[21px] text-muted-foreground">
+        <Text testID={id("description")} class="text-[14px] leading-[21px] text-center text-muted-foreground">
           {t("startup.serverOutdated.description", { version: props.version })}
         </Text>
       </View>
@@ -78,8 +85,8 @@ export function OutdatedServerNotice(props: OutdatedServerNoticeProps) {
         accessibilityLabel={buttonLabel()}
         onPress={() => {
           if (checking()) return;
-          offer.set({ kind: "checking" });
-          request.set(request() + 1);
+          requests += 1;
+          request.set(requests);
         }}
       >
         <>
@@ -123,7 +130,12 @@ export function OutdatedServerNotice(props: OutdatedServerNoticeProps) {
       ) : null}
       <UpdateDialog
         open={available() !== null}
-        onOpenChange={(open) => { if (!open) offer.set({ kind: "idle" }); }}
+        onOpenChange={(open) => {
+          if (open) return;
+          resting.set({ kind: "idle" });
+          request.set(null);
+          props.webUpdate?.onClosed?.();
+        }}
         info={available()}
         t={dialogText}
         locale={currentIntlLocale()}
