@@ -1063,12 +1063,9 @@ describe('lead', () => {
     const original = instructionEntries.held.get(KNOWLEDGE_ENTRY_KEYS.lead);
     const autonomyRule = ' It does not count as agreeing models the user has not yet agreed.';
     for (const rule of [
-      'before the first agent starts, a subagent included',
-      'an explicit model request counts as approval for the work it covers',
-      'No agent starts before the answer, even when the dispatch omits model',
+      'No agent starts before the answer, even when the dispatch omits model, except a subagent for a quick lookup;',
       'Approving the plan, answering "execute", urgency, autonomy, a default model or asking you to delegate does not approve a model.',
-      'A narrower approval, one model for one piece, does not widen to the rest.',
-      'A workflow run, its approval and automatic approval use agreed models only and approve none.',
+      'Approving a workflow run, by hand or automatically, approves no model.',
       autonomyRule,
     ]) expect(original).toContain(rule);
     enabled = false;

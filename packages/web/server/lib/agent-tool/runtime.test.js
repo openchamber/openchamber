@@ -8,7 +8,7 @@ import express from 'express';
 import request from 'supertest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { createAgentToolRuntime, managedPermissionRules } from './runtime.js';
+import { buildAgentToolEntries, createAgentToolRuntime, managedPermissionRules } from './runtime.js';
 import { createOpenChamberControlService } from '../openchamber-control/service.js';
 import { createPoolServer } from '../pools/server.js';
 import { report as strictV1Report } from '../pools/contracts.js';
@@ -107,17 +107,13 @@ describe('agent tool action allowlist', () => {
     expect(workName.description).toContain("in the user's latest language");
   });
 
-  // A wake turn is not labeled as one, so the action itself has to say which
-  // turns stay in Activity until published (issue #9209).
-  it('names the wake that makes a turn a background turn', () => {
-    const publish = OPENCHAMBER_CONTROL_ACTION_DEFINITIONS.find(({ action }) => action === 'lead.publish');
-    expect(publish.description).toContain('<background-result>');
-    expect(publish.description).toContain('<subagent>');
-    expect(publish.description).toContain('schedule');
-    expect(publish.description).toContain('another session');
-    // The examples count only inside the rule that calls such a turn a background one.
-    const rule = publish.description.match(/A turn started by .*? is a background turn: its text stays in Activity\. Call without arguments as your last tool on every background turn/)?.[0];
-    expect(rule).toContain("an OpenChamber wake notice carrying another session's result (a child's report, a watch batch, an escalated child status report)");
+  // The schema is the same whether or not leads ask about models, so it may
+  // not tell a lead that a model needs approval.
+  it('demands no model approval in the model parameter every lead gets', () => {
+    const options = Object.fromEntries(['Control', 'Schedule', 'Web', 'Memory', 'Knowledge', 'Notify', 'Render', 'Share', 'Image', 'Secret', 'Usage', 'Terminal', 'Actions', 'Workflow'].map((name) => [`include${name}`, name === 'Control']));
+    const model = buildAgentToolEntries(options).control.match(/provider\/model\. Leads:[^"]*/)?.[0];
+    expect(model).toContain('keep to the models the user named and any limits they set');
+    expect(model).not.toMatch(/approv/i);
   });
 
   it('refuses a misspelled field before dispatch for every agent action', async () => {

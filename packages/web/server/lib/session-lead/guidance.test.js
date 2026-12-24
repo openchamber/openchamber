@@ -18,4 +18,11 @@ describe('lead guidance on background turns', () => {
     expect(rule).toContain("so is an OpenChamber wake notice carrying another session's result (a child's report, a watch batch, an escalated child status report). Your reply to a background turn stays in Activity.");
     expect(rule).toContain('unless you call lead.publish');
   });
+
+  // With the setting off the user asked not to be asked about models.
+  it('keeps the model approval rules out when the user turned the question off', () => {
+    const guidance = leadGuidance(false);
+    expect(guidance).not.toMatch(/Models and spend|approve a model|Agree the models|before the answer/);
+    expect(guidance).toContain('a limit the user set on models');
+  });
 });

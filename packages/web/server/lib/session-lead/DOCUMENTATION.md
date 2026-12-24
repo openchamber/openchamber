@@ -646,12 +646,16 @@ compaction. Later tasks reuse it. The agreement is due before the first
 agent starts, not before anything happens: a duty that needs no agent, and
 the design itself, go on without it, so a user with a small duty is not
 asked to choose models for work that uses none; models the user already
-named need no card. In live trials a lead that was only told to agree on
+named need no card, and hold for every later task. Within the set the lead
+chooses by the kind of work and remaining quota, not price: on a
+subscription the cheapest model means little. In live trials a lead that was only told to agree on
 models dispatched immediately, so the rule says no agent starts before the
 answer. A plan approval such as "execute", autonomy, urgency, a default
 model, a request to delegate, a workflow approval or a dispatch with
-`model` omitted is not an answer to the card, and a subagent is an agent
-for this rule. Nothing here is enforced in code: a Squad checks its roles
+`model` omitted is not an answer to the card. A subagent for a quick lookup
+may start before the answer, so the lead can size the work meanwhile. The
+`model` parameter description is shared by both modes, so it names the
+user's models and limits and no approval. Nothing here is enforced in code: a Squad checks its roles
 against a list the lead itself writes.
 
 ### Why authority comes first and constraints carry their scope
@@ -738,7 +742,7 @@ what the lead alone knows: what is reached and what comes next.
 
 ### Why the rule names the wake instead of stamping messages
 
-The lead rules are sent once, and an unchanged entry is never sent again, so a wake turn has to recognize itself from the message that started it. Naming those messages in the rule is one edit. Stamping each wake as a background turn would touch every producer, and OpenCode builds the `<background-result>` and `<subagent>` reports itself, where OpenChamber cannot add the stamp.
+The lead rules are sent once, and an unchanged entry is never sent again, so a wake turn has to recognize itself from the message that started it. Naming those messages in the rule is one edit. Stamping each wake as a background turn would touch every producer, and OpenCode builds the `<background-result>` and `<subagent>` reports itself, where OpenChamber cannot add the stamp. The list lives in the rules alone: a copy in the `lead.publish` description left out Squad wakes and read as the full definition.
 
 ### Why the lead decides on every background turn whether to publish
 
