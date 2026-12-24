@@ -17,6 +17,7 @@ import { bridgeI18n } from "../../src/state/i18n-bridge";
 import { installComposerSync } from "./composer-sync";
 import { Button } from "../../src/ui/button";
 import { Input } from "../../src/ui/input/input";
+import { answerRecord, promptRecord } from "./message-records";
 
 const DIRECTORY = "/work/app";
 installComposerSync(DIRECTORY);
@@ -101,6 +102,12 @@ const twoTurnRecords: SessionRecord[] = [
   },
 ] as never;
 
+const selectionRecords = [
+  promptRecord("child", "m1", "Read the app"),
+  answerRecord("child", "m2-early", "m1", "I read the source."),
+  answerRecord("child", "m2", "m1", "Done"),
+];
+
 let transcriptListener: ((changes: TranscriptChange[]) => void) | null = null;
 
 // As over HTTP in the test build: the session's data arrives after the card has mounted.
@@ -156,6 +163,7 @@ const data: ChatData = {
     },
   },
   workStatus: workStatusSources,
+  readRecords: async () => selectionRecords,
   messageActions: scenario === "message-actions" ? {
     readText: async (_session, message) => message === "m1" ? "Read the app" : message === "m2-early" ? "I read the source." : "Done",
     setPin: async (session, _directory, message, pinned) => { probe(`message.pin:${session}:${message.id}:${pinned}`)(); },

@@ -60,6 +60,7 @@ import { RevertedMessagesStrip } from "../../ui/reverted-messages-strip";
 import { TranscriptRowActions } from "../../ui/assistant-turn-action-buttons";
 import { AskOtherModelsDialog } from "../../ui/ask-other-models-dialog";
 import { ComposerSlot } from "../connection/connected-composer-slot";
+import { drawnWidth } from "../../host/view-image";
 import { copyMessageLink } from "../../ui/copy-message-link-button";
 import type { FloatingPanelClearance } from "../../ui/composer-floating-panel";
 import { ReturnToParentButton } from "../../ui/return-to-parent-button";
@@ -72,6 +73,9 @@ import { openParallelComposer } from "../composer/parallel-run";
 import { answerRunActions } from "../multirun/real-modules";
 import { createActionText, type ActionRow } from "./action-text";
 import { createAnswerImage } from "./answer-image";
+import { createMessageImage } from "./message-image";
+import { createMessageSelection } from "./message-selection";
+import { createSelectionImage } from "./selection-image";
 import { answerForkProject, resolveParentSession, resolvePromptSession } from "./chat-data";
 import type { ChatData } from "./chat-data";
 import { createEntryPosition } from "./entry-position";
@@ -134,7 +138,6 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
   const pressedInside = signal(false);
   const atEnd = signal(true);
   const scrolledOffTop = signal(false);
-  const selectedMessages = signal<ReadonlySet<string> | null>(null);
   const timeFormat = select(useUIStore, (state) => state.timeFormatPreference);
   const snippets = select(useSnippetsStore, (state) => state.snippets);
   const timelineHasLayout = signal(false);
@@ -270,6 +273,21 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     paintSearchHighlights: transcript.search.paint,
   };
 
+  const messageImage = createMessageImage();
+  const selection = createMessageSelection({
+    transcript,
+    sessionId: () => props.sessionId,
+    directory: () => props.directory,
+    readRecords: data.readRecords,
+    image: createSelectionImage(messageImage, () => {
+      for (const row of transcript.rows()) {
+        const width = drawnWidth(`transcript-row-${row.key}`);
+        if (width) return width;
+      }
+      return null;
+    }),
+  });
+
   // Browser List spares retain their row trees for reuse. Keep that pool within one opened session.
   const transcriptOwners = () => {
     if (platform.os !== "web") return ["native"];
@@ -307,10 +325,8 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
         history={history}
         runRewind={runRewind()}
         renderActions={data.messageActions ? renderActions : undefined}
-        isPromptSelected={(messageId) => selectedMessages()?.has(messageId) ?? false}
-        promptSelectionMode={() => selectedMessages() !== null}
-        onTogglePromptSelection={toggleSelection}
-        selectionOf={selectionOf}
+        selecting={selection.active}
+        selectionOf={selection.selectionOf}
         selectionMenu
         footer={column.footer}
       />
@@ -360,7 +376,6 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
   effect(() => {
     props.sessionId;
     search.set(null);
-    selectedMessages.set(null);
   });
   if (tracing("chat-focus")) {
     effect(() => trace("chat-focus", "column-focused", { focused: focused(), t: Date.now() }));
@@ -534,7 +549,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     }
   };
   const { readText: readActionText, readTexts } = createActionText(transcript);
-  const answerImage = createAnswerImage(actionScope, readTexts);
+  const answerImage = createAnswerImage(messageImage, actionScope, readTexts);
   const withText = async (row: ActionRow, useText: (text: string) => Promise<void> | void, errorMessage: () => string, wholeTurn = false) => {
     const scope = actionScope();
     if (!scope) return;
@@ -579,48 +594,6 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     const session = record() ?? nativeSidebarLists().sessions.find(({ id }) => id === props.sessionId);
     return new Set(getContextObligatoryMessages(session).map(({ id }) => id));
   });
-  const toggleSelection = (messageId: string) => {
-    const keys = new Set(selectedMessages());
-    if (keys.has(messageId)) keys.delete(messageId);
-    else keys.add(messageId);
-    selectedMessages.set(keys);
-  };
-  // The answer a turn's selection checkbox stands for: the turn's footer row names the assistant
-  // message React's message selection keys on.
-  const answerMessageByTurn = memo(() => {
-    const byTurn = new Map<string, string>();
-    for (const row of transcript.rows()) if (row.kind === "footer") byTurn.set(row.turnId, row.messageId);
-    return byTurn;
-  });
-  const selectionOf = (unit: { kind: "prompt"; messageId: string } | { kind: "answer"; turnId: string }) => {
-    const keys = selectedMessages();
-    if (keys === null) return null;
-    const messageId = unit.kind === "prompt" ? unit.messageId : answerMessageByTurn().get(unit.turnId) ?? null;
-    if (!messageId) return null;
-    return { selected: keys.has(messageId), toggle: () => toggleSelection(messageId) };
-  };
-  const selectionBar = {
-    get selectedCount() { return selectedMessages()?.size ?? 0; },
-    copyOnly: true,
-    onEnd: () => selectedMessages.set(null),
-    exportSelection: async () => {
-      const scope = actionScope();
-      const keys = selectedMessages();
-      if (!scope || !keys?.size) return "stale" as const;
-      const chosen = transcript.rows().filter((row): row is ActionRow =>
-        (row.kind === "user" || row.kind === "footer") && keys.has(row.messageId));
-      const texts = await Promise.all(chosen.map((row) => readActionText(scope, row, true)));
-      if (!scope.isCurrent() || selectedMessages() !== keys) return "stale" as const;
-      const stillPresent = new Set(chosen.flatMap((row, index) => texts[index] ? [row.messageId] : []));
-      if (stillPresent.size !== keys.size) {
-        selectedMessages.set(stillPresent);
-        return "missing" as const;
-      }
-      if (await Clipboard.writeText(texts.join("\n\n---\n\n")) === "failed") return "copyFailed" as const;
-      if (scope.isCurrent() && selectedMessages() === keys) selectedMessages.set(null);
-      return "done" as const;
-    },
-  };
   const forkAt = createForkAt(actionScope, (id, directory) => props.openSession(id, directory));
   const runRewind = createRunRewind({
     allowed: () => Boolean(data.messageActions) && !promptReadOnly() && !isReviewSession(promptSession()),
@@ -652,8 +625,8 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
       timestamp={prompt && message.created > 0 ? formatMessageTimestamp(message.created, timeFormat()) : undefined}
       answerTimestamp={!prompt && message.timestamp > 0 ? () => formatMessageTimestamp(message.timestamp, timeFormat()) : undefined}
       visible={visible()}
-      selected={selectedMessages()?.has(row().messageId) ?? null}
-      onSelect={() => toggleSelection(row().messageId)}
+      selected={selection.active() ? false : null}
+      onSelect={() => selection.begin(prompt ? { kind: "prompt", messageId: row().messageId } : { kind: "answer", turnId: row().turnId })}
       copyIdentity={JSON.stringify([props.sessionId, props.directory, row().messageId])}
       onCopy={hasActionText(message) ? async (inline) => {
         const scope = actionScope();
@@ -675,7 +648,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
         const scope = actionScope();
         if (scope) void copyMessageLink(scope.sessionId, row().messageId);
       } : undefined}
-      image={prompt ? undefined : answerImage.action(row)}
+      image={prompt ? undefined : answerImage(row)}
       planProjectAvailable={Boolean(planProject())}
       onSaveAsPlan={!prompt && canUseProjectPlanActions && !review() ? () => {
         const scope = actionScope();
@@ -716,7 +689,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
   const composerInput: ChatComposerInput = {
     sessionId: () => props.sessionId ?? "",
     directory: () => props.directory,
-    active: () => active() && selectedMessages() === null,
+    active: () => active() && !selection.active(),
     working,
     scrollToBottomOnSend: goTo("sent"),
     send: (message) => {
@@ -820,8 +793,8 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
               onResumeToLatest={goTo("toEnd")}
               userOwnsScroll={!atEnd()}
               promptReadOnly={promptReadOnly()}
-              messageSelectionActive={selectedMessages() !== null}
-              selectionBar={selectionBar}
+              messageSelectionActive={selection.active()}
+              selectionBar={selection.bar}
               currentSessionId={props.sessionId}
               directory={props.directory ?? undefined}
               isMobile={platform.idiom === "phone"}
@@ -886,7 +859,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
               ) : null;
             }}
             {workStatus.overlay()}
-            {() => answerImage.view()}
+            {() => messageImage.view()}
             <TimelineDialog
               testID={part("timeline-dialog")}
               open={timelineOpen()}

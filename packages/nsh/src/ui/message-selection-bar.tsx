@@ -1,17 +1,24 @@
 import { effect, keymap, signal, Text, untracked, View } from "nsh";
+import { selectionImageExportLabelKey } from "@/components/chat/message/imageExportTarget";
 import type { DictationStatusActions, FieldRecordingView } from "@/lib/dictation/fieldDictation";
+import type { I18nKey } from "@/lib/i18n";
+import type { ImageExportTarget } from "@/stores/useUIStore";
 
-import { t } from "../lib/i18n";
+import { t, translate } from "../lib/i18n";
 import { Button } from "./button";
 import { cx } from "./class-names";
 import { DictationStatusControls } from "./dictation-status-controls";
+import { dialogOpen } from "./dialog/open-dialogs";
+import { menuOpen } from "./dropdown-menu/menu-window-dismiss";
 import { Icon } from "./icon";
 import { plainToast as toast } from "./toast";
 import { Tooltip } from "./tooltip";
 
 export type MessageSelectionExportKind = "image" | "markdown";
 
-export type MessageSelectionExportOutcome = "done" | "canceled" | "missing" | "stale" | "copyFailed";
+export type MessageSelectionImageToast = { key: I18nKey; tone: "success" | "warning" | "error" };
+
+export type MessageSelectionExportOutcome = "done" | "canceled" | "missing" | "stale" | "copyFailed" | MessageSelectionImageToast;
 
 export type MessageSelectionRecording = { view: FieldRecordingView; actions: DictationStatusActions | null | undefined };
 
@@ -24,6 +31,7 @@ export type MessageSelectionBarProps = {
   onEnd?: () => void;
   exportSelection?: (kind: MessageSelectionExportKind) => Promise<MessageSelectionExportOutcome>;
   copyOnly?: boolean;
+  imageTarget?: ImageExportTarget;
   recording?: MessageSelectionRecording | null;
   testID?: string;
 };
@@ -46,7 +54,7 @@ export function MessageSelectionBar(props: MessageSelectionBarProps) {
   const part = (name: string) => (props.testID ? `${props.testID}-${name}` : undefined);
 
   effect(() => {
-    if (!props.onEnd) return;
+    if (!props.onEnd || dialogOpen() || menuOpen()) return;
     return keymap.bind("escape", end);
   });
 
@@ -58,6 +66,7 @@ export function MessageSelectionBar(props: MessageSelectionBarProps) {
       if (outcome === "missing") toast.error(t("chat.messageSelection.toast.missing"));
       else if (outcome === "copyFailed") toast.error(t("chat.messageSelection.toast.copyFailed"));
       else if (outcome === "done") toast.success(t(kind === "markdown" ? "chat.messageSelection.toast.copied" : "chat.messageBody.toast.imageSaved"));
+      else if (outcome !== "canceled" && outcome !== "stale") toast[outcome.tone](translate(outcome.key));
     } catch {
       toast.error(t(kind === "image" ? "chat.messageBody.toast.generateImageFailed" : "chat.messageSelection.toast.copyFailed"));
     } finally {
@@ -67,6 +76,8 @@ export function MessageSelectionBar(props: MessageSelectionBarProps) {
 
   const buttonSize = () => (props.isMobile ? "lg" : "default");
   const iconOnly = () => props.isMobile && Boolean(props.recording);
+  const imageTarget = () => props.imageTarget ?? "file";
+  const truncateImageLabel = () => props.isMobile && imageTarget() !== "file" && !iconOnly();
   const countLabel = () => t("chat.messageSelection.count", { count: count() });
 
   return (
@@ -116,13 +127,13 @@ export function MessageSelectionBar(props: MessageSelectionBarProps) {
         testID={part("image")}
         variant="default"
         size={iconOnly() ? "icon" : buttonSize()}
-        class={cx("shrink-0", iconOnly() && "size-9")}
-        accessibilityLabel={t(props.isMobile && !iconOnly() ? "chat.messageSelection.saveImageShort" : "chat.messageSelection.saveImage")}
+        class={cx(truncateImageLabel() ? "min-w-0" : "shrink-0", iconOnly() && "size-9")}
+        accessibilityLabel={translate(selectionImageExportLabelKey(imageTarget(), props.isMobile && !iconOnly()))}
         disabled={nothingSelected() || busy() !== null}
         onPress={() => void runExport("image")}
       >
-        {busy() === "image" ? <Icon name="loader-4" class="size-4 animate-spin" /> : <Icon name="image-download" class="size-4" />}
-        {iconOnly() ? null : <Text>{t(props.isMobile ? "chat.messageSelection.saveImageShort" : "chat.messageSelection.saveImage")}</Text>}
+        {busy() === "image" ? <Icon name="loader-4" class="size-4 animate-spin" /> : <Icon name={imageTarget() === "clipboard" ? "file-copy" : "image-download"} class="size-4" />}
+        {iconOnly() ? null : <Text class={truncateImageLabel() ? "min-w-0 truncate" : undefined}>{translate(selectionImageExportLabelKey(imageTarget(), props.isMobile))}</Text>}
       </Button>}
     </View>
   );

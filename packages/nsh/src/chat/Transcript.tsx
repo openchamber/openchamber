@@ -24,6 +24,7 @@ import type { PromptContext } from "./message-contexts";
 import { createPromptLinkChips } from "./prompt-link-chips";
 import { pendingPromptText } from "./pending-prompts";
 import { FoldRow, FooterRow, GroupRow, ReasoningRow, TextRow, ToolRow, UserRow } from "./TranscriptRows";
+import type { RowSelection } from "./TranscriptRows";
 import type { TranscriptTableExpansion } from "./part-text";
 import { createRowMotions } from "./row-motion";
 import { browserFrame, createEndFollow, type EndGeometry } from "./follow-end";
@@ -44,6 +45,8 @@ const ANSWER_TOP = 4;
 export const TAIL_RESERVE = 208;
 /** The rows' width (`max-w-[720px]` below): the message column, whatever the chat width setting says. */
 export const MESSAGE_COLUMN_WIDTH = 720;
+const SELECTION_COLUMN_WIDTH = 768;
+const SELECTION_GUTTER = 40;
 const HISTORY_REACH_VIEWPORTS = 2;
 const ALIGNED_WITHIN = 1;
 const SCROLLED_OFF_TOP = 1;
@@ -106,12 +109,9 @@ export function Transcript(props: {
   peek?: boolean;
   testID?: string;
   contextsOf?: (messageId: string) => readonly PromptContext[];
-  isPromptSelected?: (messageId: string) => boolean;
-  /** Whether the transcript is selecting messages: a press on a prompt toggles it, as React's click capture does. */
-  promptSelectionMode?: () => boolean;
-  onTogglePromptSelection?: (messageId: string) => void;
+  selecting?: () => boolean;
   /** React's gutter checkbox per selectable row: null while the transcript is not selecting messages. */
-  selectionOf?: (unit: { kind: "prompt"; messageId: string } | { kind: "answer"; turnId: string }) => { selected: boolean; toggle: () => void } | null;
+  selectionOf?: (unit: { kind: "prompt"; messageId: string } | { kind: "answer"; turnId: string }) => RowSelection | null;
   renderActions?: (row: Accessor<Extract<Row, { kind: "user" | "footer" }>>, visible: Accessor<boolean>) => JSX.Element;
 }) {
   const viewportWidth = signal(0);
@@ -507,7 +507,16 @@ export function Transcript(props: {
   };
 
   const gutterClass = () => (props.gutterPx ? "" : props.gutter ?? "px-6");
-  const gutterStyle = () => (props.gutterPx ? { paddingHorizontal: props.gutterPx() } : undefined);
+  const gutterStyle = () => {
+    if (!props.gutterPx) return undefined;
+    const usual = props.gutterPx();
+    const width = viewportWidth();
+    if (!props.selecting?.() || width === 0) return { paddingHorizontal: usual };
+    const outside = Math.max(0, (width - SELECTION_COLUMN_WIDTH) / 2);
+    const start = Math.max(usual, Math.min(SELECTION_GUTTER, SELECTION_GUTTER + SELECTION_COLUMN_WIDTH / 2 - width / 2));
+    return { paddingStart: outside + start, paddingEnd: outside + usual };
+  };
+  const leftOut = (row: Row) => props.selecting?.() === true && !(row.kind === "user" ? !row.blank : row.kind === "text" && row.depth === 0 && !row.turnId.startsWith("head:"));
   const linkDirectory = () => props.filePanelDirectory?.() || store.session()?.directory || "";
   const linkChipsOf = props.contextsOf ? createPromptLinkChips(linkDirectory) : null;
   const promptText = ({ messageId, partIds }: { messageId: string; partIds: readonly string[] }) =>
@@ -524,9 +533,6 @@ export function Transcript(props: {
             linkChips={() => linkChipsOf?.(props.contextsOf?.(r().messageId) ?? NO_CONTEXTS, () => promptText(r())) ?? null}
             search={store.search}
             onExpand={follow.expand}
-            selected={() => props.isPromptSelected?.(r().messageId) ?? false}
-            selecting={props.promptSelectionMode}
-            onToggleSelection={() => props.onTogglePromptSelection?.(r().messageId)}
             selection={props.selectionOf ? () => props.selectionOf?.({ kind: "prompt", messageId: r().messageId }) ?? null : undefined}
             actions={props.peek ? <View class="h-3" /> : props.renderActions?.(r, () => hovered()?.key === r().key)}
           />
@@ -540,7 +546,7 @@ export function Transcript(props: {
       )}</If>
       <If when={asReasoning(row())}>{(r) => <ReasoningRow row={r} onToggle={() => toggle(r(), () => store.toggle(r()))} />}</If>
       <If when={asText(row())}>{(r) => <TextRow row={r} phone={props.phone} tableExpansion={props.expandTables ? tableExpansion : undefined} search={store.search} onSelect={selection ? undefined : store.select} selected={selection} uiBlocks={uiBlocks}
-        selection={props.selectionOf && r().opensAnswer ? () => props.selectionOf?.({ kind: "answer", turnId: r().turnId }) ?? null : undefined} />}</If>
+        selection={props.selectionOf ? () => (r().depth === 0 ? props.selectionOf?.({ kind: "answer", turnId: r().turnId }) ?? null : null) : undefined} />}</If>
       <If when={asNotice(row())}>{(r) => <NoticeRow row={r} openSession={openNoticeSession} sessionID={() => store.session()?.id ?? ""}
         directory={() => store.session()?.directory ?? ""} filePanelDirectory={props.filePanelDirectory} rewind={props.runRewind} />}</If>
       <If when={asPage(row())}>{(r) => (
@@ -582,7 +588,7 @@ export function Transcript(props: {
     <List
       keptIndices={selection?.held()}
       onLayout={({ bounds }) => {
-        if (props.expandTables) viewportWidth.set(bounds.size.width);
+        if (props.expandTables || props.selecting) viewportWidth.set(bounds.size.width);
         viewportHeight = bounds.size.height;
         follow.grew();
         reportGeometry();
@@ -650,7 +656,7 @@ export function Transcript(props: {
           if (before && now && before.row.key === now.row.key && before.parts !== now.parts) untracked(() => motions.regrow(now.row));
         });
         return (
-          <View class={`w-full ${props.rowClass ?? "bg-background"}`}>
+          <View class={`w-full ${props.rowClass ?? (props.selecting?.() ? "" : "bg-background")}`}>
             <View class={`w-full items-center ${gutterClass()}`} style={[gutterStyle(), motions.styleOf(row().key)]}>
               <View
                 testID={`transcript-row-${row().key}`}
@@ -678,7 +684,7 @@ export function Transcript(props: {
                   if (hovered()?.key === row().key) hovered.set(null);
                 } : undefined}
               >
-                <If when={!withheld()}>{drawRow(row)}</If>
+                <If when={!withheld()}><View style={leftOut(row()) ? { opacity: 0.4, pointerEvents: "none" } : undefined}>{drawRow(row)}</View></If>
               </View>
             </View>
             <Each of={motions.closingAfter(row().key)} key={(box) => box.key}>

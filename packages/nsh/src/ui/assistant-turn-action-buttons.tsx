@@ -244,7 +244,7 @@ export function TranscriptRowActions(props: {
   // Selecting messages moves each row's checkbox into the column's gutter (Transcript's
   // SelectionMark); the row's own actions give way to it, as React's [data-message-selecting]
   // CSS hides them.
-  const selecting = props.selected !== null;
+  const selecting = () => props.selected !== null;
   // React's row copy holds its check for two seconds and never touches the row's reveal state
   // (`userActions.tsx`), so copying writes no signal this row reads, and the list its button mounts
   // from follows only the row's message, not a rebuilt `onCopy` from the parent's next render.
@@ -293,8 +293,8 @@ export function TranscriptRowActions(props: {
   const sheetRow = (icon: IconName, label: string, run: () => void, disabled = false) =>
     sheetAction(<Icon name={icon} class="size-4" />, label, run, disabled);
   if (phoneSurface() || (!props.prompt && touch)) return (
-    <View class={props.prompt ? "h-8 flex-row items-center justify-end pt-2" : "min-w-0 shrink-0 flex-row items-center"}>
-      {selecting ? null : (
+    <View class={props.prompt ? "h-8 flex-row items-center justify-end pt-2" : "min-h-7 min-w-0 shrink-0 flex-row items-center"}>
+      {selecting() ? null : (
         <Button variant="ghost" size="icon" class="h-7 w-7 shrink-0 text-muted-foreground" accessibilityLabel={t("chat.messageBody.actions.moreActions")} onPress={() => sheet.set(true)}>
           <Icon name="more" class="h-3.5 w-3.5" />
         </Button>
@@ -332,8 +332,8 @@ export function TranscriptRowActions(props: {
     </View>
   );
   return (
-    <View class={props.prompt ? "h-8 flex-row items-center justify-end pt-2" : "min-w-0 shrink-0 flex-row items-center"}>
-      {selecting ? null : (
+    <View class={props.prompt ? "h-8 flex-row items-center justify-end pt-2" : "min-h-[26px] min-w-0 shrink-0 flex-row items-center"}>
+      {selecting() ? null : (
         <View
           class={cx("flex-row items-center gap-1.5 transition-opacity duration-150", shown() ? "opacity-100" : "opacity-0")}
           accessibilityElementsHidden={!shown()}

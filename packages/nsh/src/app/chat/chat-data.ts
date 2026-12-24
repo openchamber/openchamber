@@ -12,6 +12,7 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 import type { LoadContexts } from "../../chat/message-contexts";
 import type { TranscriptSource } from "../../sources/transcript-source";
 import type { ForkSessionExecution } from "../../ui/fork-session-dialog";
+import type { ReadSelectionRecords } from "./message-selection";
 import type { persistedTranscript } from "./persisted-transcript";
 import type { WorkStatusSources } from "./work-status-sections";
 
@@ -32,6 +33,7 @@ export type ChatData = {
   source: TranscriptSource;
   contexts?: LoadContexts;
   workStatus?: WorkStatusSources;
+  readRecords?: ReadSelectionRecords;
   messageActions?: {
     readText: (sessionId: string, messageId: string, directory: string) => Promise<string>;
     readSession?: (sessionId: string, directory: string) => Promise<Session>;

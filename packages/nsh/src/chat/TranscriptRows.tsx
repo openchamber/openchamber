@@ -1,5 +1,5 @@
 import { computed, effect, signal, Text, untracked, View } from "nsh";
-import type { JSX, ViewRef } from "nsh";
+import type { JSX, PressEvent, ViewRef } from "nsh";
 import { Transcript as NativeTranscript } from "openchamber-native";
 
 import { formatShellCommandPreview } from "@/components/chat/message/parts/toolRow/shellCommandPreview";
@@ -75,18 +75,22 @@ import { ToolScrollableSection } from "../ui/tool-scrollable-section";
 type Of<K extends Row["kind"]> = Extract<Row, { kind: K }>;
 
 /** A row's selection state while the transcript selects messages; null outside that mode. */
-export type RowSelection = { selected: boolean; toggle: () => void };
+export type RowSelection = { selected: boolean; toggle: (event?: PressEvent) => void };
 
 /**
  * React's MessageSelectionMark (`components/chat/messageSelection`): the checkbox stands in a
  * gutter at the start of the message column, offset from the column's content edge by the
  * gutter's width minus a quarter rem, so it never moves the message it belongs to.
  */
-function SelectionMark(props: { kind: "prompt" | "answer"; selection?: () => RowSelection | null }) {
+function SelectionMark(props: { kind: "prompt" | "answer"; selection?: () => RowSelection | null; showCheckbox?: () => boolean }) {
   return () => {
     const selection = props.selection?.() ?? null;
     if (!selection) return null;
+    const cover = <View class="absolute inset-0 z-10 cursor-pointer" role="none" focusable={false} accessibilityElementsHidden onPress={selection.toggle} />;
+    if (props.showCheckbox?.() === false) return cover;
     return (
+      <>
+      {cover}
       <View class={`absolute -start-9 z-10 size-5 items-center justify-center ${props.kind === "prompt" ? "top-[15px]" : "top-[3px]"}`}>
         <Checkbox
           checked={selection.selected}
@@ -95,8 +99,20 @@ function SelectionMark(props: { kind: "prompt" | "answer"; selection?: () => Row
           class="size-4 min-h-4 min-w-4"
           iconClass="scale-[1.2]"
         />
+        <View class="absolute inset-0 cursor-pointer" role="none" focusable={false} accessibilityElementsHidden onPress={selection.toggle} />
       </View>
+      </>
     );
+  };
+}
+
+function SelectionTint(props: { class: string; group: "prompt" | "answer"; selection?: () => RowSelection | null }) {
+  return () => {
+    const selection = props.selection?.() ?? null;
+    if (!selection) return null;
+    const hover = props.group === "prompt" ? "group-hover/prompt-unit:bg-interactive-hover" : "group-hover/answer-unit:bg-interactive-hover";
+    return <View accessibilityElementsHidden style={{ pointerEvents: "none" }}
+      class={`absolute transition-colors duration-[120ms] ease-out ${props.class} ${selection.selected ? "bg-interactive-selection" : hover}`} />;
   };
 }
 
@@ -187,10 +203,6 @@ export function UserRow(props: {
   linkChips?: () => PromptLinkChips | null;
   search?: PartSearchStore;
   actions?: JSX.Element;
-  selected?: () => boolean;
-  /** Whether the transcript is selecting messages: a press on the bubble toggles this prompt. */
-  selecting?: () => boolean;
-  onToggleSelection?: () => void;
   /** The gutter checkbox while the transcript selects messages. */
   selection?: () => RowSelection | null;
   /** The collapsed prompt is about to open. */
@@ -247,10 +259,6 @@ export function UserRow(props: {
     measuredHeights.set(untracked(measuredHeights) + 1);
   };
   const expandFromText = () => {
-    if (props.selecting?.()) {
-      props.onToggleSelection?.();
-      return;
-    }
     if (collapsed() && truncated()) setExpanded(true);
   };
   const textLines = () => (!showsText() ? 0 : naturalHeight() > userLineHeight() * 1.5 ? 2 : 1);
@@ -266,7 +274,7 @@ export function UserRow(props: {
 
   return (
     <View class={`items-end ${phoneSurface() ? "pt-2" : "pt-4"}`}>
-      <View class={`relative w-full items-end transition-[opacity,transform] duration-300 ease-out ${entering() ? "opacity-0 translate-y-2" : "opacity-100 translate-y-0"}`}>
+      <View class={`group/prompt-unit relative w-full items-end transition-[opacity,transform] duration-300 ease-out ${entering() ? "opacity-0 translate-y-2" : "opacity-100 translate-y-0"}`}>
         <SelectionMark kind="prompt" selection={props.selection} />
       <If when={props.row().files.length > 0}>
         <View class="mb-2 flex-row flex-wrap justify-end gap-1.5">
@@ -275,7 +283,8 @@ export function UserRow(props: {
           </Each>
         </View>
       </If>
-      <View onLayout={({ bounds }) => bubble.set({ ...BUBBLE_CORNERS, width: bounds.size.width, height: bounds.size.height })} class={`max-w-[85%] rounded-xl rounded-br-sm border ${waits() ? "border-transparent" : "border-primary/5"} bg-chat-user-message-bg px-5 py-3 ${props.selected?.() ? "bg-linear-to-b from-interactive-selection to-interactive-selection" : ""}`}>
+      <View onLayout={({ bounds }) => bubble.set({ ...BUBBLE_CORNERS, width: bounds.size.width, height: bounds.size.height })} class={`max-w-[85%] rounded-xl rounded-br-sm border ${waits() ? "border-transparent" : "border-primary/5"} bg-chat-user-message-bg px-5 py-3`}>
+        <SelectionTint group="prompt" class="inset-0 rounded-xl rounded-br-sm" selection={props.selection} />
         <If when={waits()}>
           <View class="absolute size-px select-none overflow-hidden opacity-0" accessibilityLiveRegion="polite"><Text>{t("chat.messageBody.status.waitingForAgent")}</Text></View>
           <SteerWaitOutline testID={id("waiting")} roundedBox={bubble()} />
@@ -325,26 +334,11 @@ export function UserRow(props: {
               accessibilityState={{ expanded: expanded() }}
               class={`shrink-0 text-muted-foreground ${phoneSurface() ? "text-[16px] leading-[23px]" : MICRO} ${USER_BUBBLE_TEXT_LINK_CLASS}`}
               style={INLINE_TEXT_LINK_STYLE}
-              onPress={() => {
-                if (props.selecting?.()) {
-                  props.onToggleSelection?.();
-                  return;
-                }
-                setExpanded(!expanded());
-              }}
+              onPress={() => setExpanded(!expanded())}
             >
               {toggleLabel()}
             </Text>
           </View>
-        </If>
-        <If when={props.selecting?.()}>
-          <View
-            class="absolute inset-0 z-10 rounded-xl rounded-br-sm"
-            role="none"
-            focusable={false}
-            accessibilityElementsHidden
-            onPress={() => props.onToggleSelection?.()}
-          />
         </If>
       </View>
       </View>
@@ -726,8 +720,9 @@ export function TextRow(props: {
     return source ? parseGeneratedJsonResult(source) : null;
   });
   return (
-    <View ref={(node: ViewRef) => view.set(node)} class={result() ? "relative my-4" : "relative my-1"} style={indent(props.row().depth)}>
-      <SelectionMark kind="answer" selection={props.selection} />
+    <View ref={(node: ViewRef) => view.set(node)} class={`group/answer-unit relative ${result() ? "my-4" : "my-1"}`} style={indent(props.row().depth)}>
+      <SelectionTint group="answer" class="-inset-x-2.5 -bottom-1.5 -top-1 rounded-xl" selection={props.selection} />
+      <SelectionMark kind="answer" selection={props.selection} showCheckbox={() => props.row().opensAnswer === true} />
       <If when={result()} else={
         <ChatPartText
           partId={props.row().partId}

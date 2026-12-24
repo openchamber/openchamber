@@ -55,7 +55,7 @@ describe("the chat screen", () => {
     await app.press("label:Select prompt");
     await app.press("label:Select answer");
     await app.press("label:Copy Markdown");
-    await app.waitUntil(() => app.clipboard() === "Read the app\n\n---\n\nI read the source.\n\nDone");
+    await app.waitUntil(() => app.clipboard() === "**User**\n\nRead the app\n\n---\n\n**Assistant**\n\nI read the source.\n\nDone");
   });
 
   test("Copy answer joins the assistant records in the turn", async () => {

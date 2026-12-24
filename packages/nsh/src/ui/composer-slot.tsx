@@ -53,20 +53,22 @@ export type ComposerSlotProps = Omit<ComponentProps<typeof ReactComposerSlot>,
   streamingModel?: { providerId: string; modelId: string } | null;
   permissionDock?: Omit<PermissionDockProps, "sessionId" | "directory" | "hidden">;
   formDock?: Omit<FormDockProps, "sessionId" | "directory" | "hidden">;
-  selectionBar?: Pick<MessageSelectionBarProps, "selectedCount" | "onEnd" | "exportSelection" | "copyOnly">;
+  selectionBar?: Pick<MessageSelectionBarProps, "selectedCount" | "onEnd" | "exportSelection" | "copyOnly" | "imageTarget">;
   testID?: string;
+};
+
+const inputColumnPadding = (slotWidth: number) => {
+  const viewport = windowSize().width;
+  return viewport >= 1024
+    ? Math.max(16, Math.min(24, slotWidth * 0.03))
+    : Math.max(12, Math.min(16, viewport * 0.025));
 };
 
 function ComposerRiders(props: ComposerSlotProps) {
   cleanup(() => props.onStatusOverlayNode?.(null));
   const shadowOffset = () => (props.floatingPanelClearance ?? 0) + 8;
   const ridersWidth = signal(0);
-  const columnPadding = () => {
-    const viewport = windowSize().width;
-    return viewport >= 1024
-      ? Math.max(16, Math.min(24, ridersWidth() * 0.03))
-      : Math.max(12, Math.min(16, viewport * 0.025));
-  };
+  const columnPadding = () => inputColumnPadding(ridersWidth());
   const pageModel = () => {
     const page = props.waitingPageStatus;
     return page?.providerId && page.modelId ? { providerId: page.providerId, modelId: page.modelId } : null;
@@ -161,6 +163,7 @@ function ReadOnlyComposer(props: ComposerSlotProps) {
 
 export function ComposerSlot(props: ComposerSlotProps) {
   cleanup(() => props.attachComposerSlot?.(null));
+  const slotWidth = signal(0);
   const draftCentered = () => !props.isDesktopExpandedInput && props.draftLayoutVisible && !props.useCompactDraftLayout;
   const connectionHost = () => props.active && !props.pinned;
   const selectionVisible = () => (props.promptReadOnly || Boolean(props.selectionBar)) && props.messageSelectionActive && props.currentSessionId !== null;
@@ -168,7 +171,10 @@ export function ComposerSlot(props: ComposerSlotProps) {
     <View
       testID={props.testID}
       ref={(node) => props.attachComposerSlot?.(node)}
-      onLayout={props.onLayout}
+      onLayout={(event) => {
+        slotWidth.set(event.bounds.size.width);
+        props.onLayout?.(event);
+      }}
       class={[
         "z-10 min-h-0 shrink",
         props.floatingComposer ? "absolute inset-x-0 bottom-0" : "relative",
@@ -182,10 +188,11 @@ export function ComposerSlot(props: ComposerSlotProps) {
       {props.showRiders ? <ComposerRiders {...props} /> : null}
       {connectionHost() ? props.connectionNotice ?? null : null}
       {selectionVisible() && props.currentSessionId ? (
-        <View class="mx-auto w-full max-w-[768px] px-4 pb-4" style={props.inputColumnStyle}>
+        <View class="mx-auto w-full max-w-[768px] pb-4" style={props.inputColumnStyle ?? { paddingHorizontal: inputColumnPadding(slotWidth()) }}>
           <MessageSelectionBar
             selectedCount={props.selectionBar?.selectedCount}
             copyOnly={props.selectionBar?.copyOnly}
+            imageTarget={props.selectionBar?.imageTarget}
             onEnd={props.selectionBar?.onEnd}
             exportSelection={props.selectionBar?.exportSelection}
             sessionId={props.currentSessionId}

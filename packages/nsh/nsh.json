@@ -75,6 +75,8 @@
       "@openchamber/sdk/schemas$": "../sdk/src/schemas.ts",
       "@openchamber/sdk$": "../sdk/src/index.ts",
       "@openchamber/account-core$": "../account-core/src/index.ts",
+      "remark-parse$": "../ui/node_modules/remark-parse/index.js",
+      "unified$": "../ui/node_modules/unified/index.js",
       "cron-parser$": "../../node_modules/.bun/cron-parser@5.10.1/node_modules/cron-parser/dist/CronExpressionParser.js",
       "decode-named-character-reference$": "../../node_modules/.bun/decode-named-character-reference@1.3.0/node_modules/decode-named-character-reference/index.js",
       "zustand/react/shallow": "./src/state/zustand-shallow.ts",
