@@ -34,17 +34,17 @@ function SecretInput({ value, onChange, placeholder, ariaLabel, disabled, locked
 }) {
     const { t } = useI18n();
     const [revealed, setRevealed] = React.useState(false);
-    const [blankWhileLocked, setBlankWhileLocked] = React.useState(false);
+    const [hiddenOnLock, setHiddenOnLock] = React.useState(false);
     if (locked && revealed) {
         setRevealed(false);
-        setBlankWhileLocked(true);
+        setHiddenOnLock(true);
     }
-    if (!locked && blankWhileLocked) setBlankWhileLocked(false);
+    if (!locked && hiddenOnLock) setHiddenOnLock(false);
     return (
         <div className="relative min-w-0 flex-1">
             <Input
-                type={revealed || blankWhileLocked ? 'text' : 'password'}
-                value={blankWhileLocked ? '' : value}
+                type={revealed ? 'text' : 'password'}
+                value={value}
                 onChange={(event) => {
                     if (!locked) onChange(event.target.value);
                 }}
@@ -56,7 +56,7 @@ function SecretInput({ value, onChange, placeholder, ariaLabel, disabled, locked
                 data-lpignore="true"
                 data-bwignore
                 disabled={disabled}
-                readOnly={locked}
+                readOnly={locked && !hiddenOnLock}
                 aria-disabled={locked || undefined}
                 className={cn('w-full pe-9', locked && 'pointer-events-none cursor-not-allowed opacity-50')}
             />
