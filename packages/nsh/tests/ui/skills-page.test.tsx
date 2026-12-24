@@ -1,5 +1,6 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
+import type { App } from "nsh/test";
 import { expectReactText } from "../helpers/react-text";
 
 import { skillsPageStates } from "../../src/ui/skills-page.states";
@@ -9,6 +10,7 @@ import { openUnit, probeCount } from "../helpers/open-unit";
 
 const id = (state: string) => `skills-page-${state}`;
 const target = (state: string, part: string) => `id:${id(state)}-${part}`;
+const focusEditor = (app: App, editor: string) => app.drag(editor, { x: 1, y: 0 });
 const openState = (state: string) => {
   const entry = skillsPageStates.find((frame) => frame.id === id(state));
   if (!entry) throw new Error(`Unknown skills page state ${state}`);
@@ -35,7 +37,7 @@ describe("SkillsPage", () => {
     const app = await openState("installed");
     await app.waitFor(target("installed", "instructions"));
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text.trim());
   });
 
   test("refresh preserves the newest text while autosave drains and a late read never replaces a new draft", async () => {
@@ -44,8 +46,7 @@ describe("SkillsPage", () => {
     const editor = target(state, "editor");
     await app.waitFor(editor);
     const write = async (instructions: string) => {
-      await app.press(editor);
-      await app.keyboard.press("mod+a");
+      await app.clear(editor);
       await app.paste(editor, { text: `---\ndescription: one\n---\n\n${instructions}` });
       await app.keyboard.press("mod+enter");
     };
@@ -110,7 +111,7 @@ describe("SkillsPage", () => {
       expect(app.count(target(state, "file-dialog"))).toBe(0);
       await app.press(target(state, "file-0"));
       const editor = target(state, "file-editor");
-      await app.press(editor);
+      await focusEditor(app, editor);
       await app.keyboard.press("mod+home");
       await app.paste(editor, { text: "new " });
       await app.press(target(state, "file-close"));

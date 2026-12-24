@@ -44,8 +44,13 @@ export function SettingsMachineUnavailable(props: SettingsMachineUnavailableProp
     <Scroll testID={props.testID} class="h-full min-h-0 flex-1" contentClass="grow flex-col">
       {props.reason === "checkout" ? (
         <SettingsProjectSelector
-          {...props.projectSelector}
           area={props.area}
+          target={props.projectSelector?.target}
+          projectChoices={props.projectSelector?.projectChoices}
+          activeCheckout={props.projectSelector?.activeCheckout}
+          theme={props.projectSelector?.theme}
+          isVSCode={props.projectSelector?.isVSCode}
+          desktopTriggerGlyphClass={props.projectSelector?.desktopTriggerGlyphClass}
           onSelectTarget={props.onSelectTarget}
           className="w-56 max-w-full px-4 pt-3"
           testID={part("project")}

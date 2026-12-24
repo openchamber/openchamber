@@ -62,7 +62,7 @@ function fixture(state: State) {
           probe(`open:${next}`)();
           open.set(next);
         }}
-        renderInOverlay={overlay() ? (content) => <View testID="settings-overlay-host">{content}</View> : undefined}
+        renderInOverlay={overlay() ? (content) => <View testID="settings-overlay-host" class="absolute h-px w-px">{content}</View> : undefined}
         onOverlayClosed={() => {
           if (overlay()) probe("clear-overlay")();
           overlay.set(false);

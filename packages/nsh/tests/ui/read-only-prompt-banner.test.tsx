@@ -90,13 +90,13 @@ describe("ReadOnlyPromptBanner", () => {
     expect(app.texts().filter((text) => text === "Reconnect to stop")).toHaveLength(1);
     expect(app.accessibility(stop)).toMatchObject({ role: "button", name: "Stop generating", disabled: true });
     await expect(app.press(stop)).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
-    await app.keyboard.press("tab");
-    await app.keyboard.press("enter");
-    expect(probeCount(app, `${offline}:onStop`)).toBe(0);
     expect(app.count(stop)).toBe(1);
     expect(app.count(`id:${unit}-offline-idle-stop`)).toBe(0);
     expect(app.count(`id:${unit}-offline-idle-reconnect`)).toBe(0);
-    await app.press(`id:${unit}-connection-toggle`);
+    await app.keyboard.press("tab");
+    await app.keyboard.press("enter");
+    expect(probeCount(app, `${offline}:onStop`)).toBe(0);
+    expect(app.accessibility(`id:${unit}-connection-toggle`)?.name).toBe("Disconnect");
     expect(app.shows(`id:${enabled}-stop`)).toBe(true);
     expect(app.enabled(`id:${enabled}-stop`)).toBe(true);
   });

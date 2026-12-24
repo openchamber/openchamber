@@ -71,7 +71,7 @@ function CatalogBehaviorFixture(props: { count: number }) {
           )}
         />
       </Scroll>
-      <View testID={`skills-catalog-rows-offset-${Math.round(scrollY())}`} />
+      <View testID={`skills-catalog-rows-offset-${Math.round(scrollY())}`} class="absolute h-px w-px" />
     </View>
   );
 }

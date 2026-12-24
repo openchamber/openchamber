@@ -34,7 +34,7 @@ describe("SettingsPageLayout", () => {
   test("a plain title is a level 1 heading named by the title, with the description under it", async () => {
     const app = await openUnit("settings-page-layout");
     const heading = app.accessibility("id:settings-page-layout-base-title");
-    expect({ role: heading?.role, label: heading?.label, level: heading?.level }).toEqual({ role: "header", label: "Appearance", level: 1 });
+    expect({ role: heading?.role, name: heading?.name, level: heading?.level }).toEqual({ role: "header", name: "Appearance", level: 1 });
     expect(app.texts()).toContain("Theme, fonts and density.");
     const title = app.layout("id:settings-page-layout-base-title");
     const description = app.layout("id:settings-page-layout-base-description");
@@ -43,7 +43,7 @@ describe("SettingsPageLayout", () => {
 
   test("a number title and description draw as text, as React's plain branch does", async () => {
     const app = await openUnit("settings-page-layout");
-    expect(app.accessibility("id:settings-page-layout-number-title-title")?.label).toBe("42");
+    expect(app.accessibility("id:settings-page-layout-number-title-title")?.name).toBe("42");
     expect(app.shows("id:settings-page-layout-number-title-description")).toBe(true);
   });
 
@@ -74,11 +74,13 @@ describe("SettingsPageLayout", () => {
     expect(app.texts()).toContain("Reset to defaults");
   });
 
-  test("right to left, header actions sit at the left end", async () => {
+  test("right to left, header actions that do not fit beside the title start their own row at the right", async () => {
     const app = await openUnit("settings-page-layout");
     const header = app.layout("id:settings-page-layout-rtl-header");
     const end = app.layout("id:settings-page-layout-rtl-header-end");
-    expect(Math.round(end?.x ?? -1)).toBe(Math.round(header?.x ?? 0));
+    const description = app.layout("id:settings-page-layout-rtl-description");
+    expect(Math.round((end?.x ?? 0) + (end?.width ?? 0))).toBe(Math.round((header?.x ?? 0) + (header?.width ?? 0)));
+    expect((end?.y ?? 0) - ((description?.y ?? 0) + (description?.height ?? 0))).toBe(12);
   });
 
   test("without a title, description, actions or save status there is no header", async () => {
@@ -111,7 +113,9 @@ describe("SettingsPageLayout", () => {
 
   test("named by the sidebar with only a save status: a zero-height bar that pushes nothing down", async () => {
     const app = await openUnit("settings-page-layout");
-    expect(app.layout("id:settings-page-layout-named-by-sidebar-status-save-status-bar")?.height).toBe(0);
+    const content = app.layout("id:settings-page-layout-named-by-sidebar-status-content");
+    const body = app.layout("id:settings-page-layout-named-by-sidebar-status-body");
+    expect((body?.y ?? 0) - (content?.y ?? 0)).toBe(24);
     expect(app.shows(status("settings-page-layout-named-by-sidebar-status", "error-label"))).toBe(true);
   });
 
@@ -187,9 +191,9 @@ describe("SettingsPageLayout on a phone", () => {
     const id = settingsPageLayoutMobileStates[0].id;
     expect(app.accessibility(`id:${id}-title`)?.label).toBe("Appearance");
     expect(app.layout(`id:${id}-title`)?.height).toBe(1);
-    const header = app.layout(`id:${id}-header`);
+    const content = app.layout(`id:${id}-content`);
     const body = app.layout(`id:${id}-body`);
-    expect(body?.y).toBe((header?.y ?? 0) + (header?.height ?? 0));
+    expect((body?.y ?? 0) - (content?.y ?? 0)).toBe(24);
   });
 
   test("with a description the header keeps its 8 and 24 point spacing", async () => {

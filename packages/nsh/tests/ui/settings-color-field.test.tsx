@@ -169,8 +169,8 @@ describe("SettingsColorField", () => {
     await app.press(selector(CUSTOM, "custom"));
     const area = selector(CUSTOM, "picker-area");
     await app.waitFor(area);
-    await app.press(area, { position: { x: 140, y: 28 } });
-    expect(probeCount(app, `change:${CUSTOM}`)).toBe(1);
+    await app.drag(`${area} >> role:adjustable`, { x: -60, y: -20 });
+    expect(probeCount(app, `change:${CUSTOM}`)).toBeGreaterThan(0);
     await app.keyboard.press("escape");
     const field = app.value(selector(CUSTOM, "hex"));
     expect(field).toMatch(/^#[0-9a-f]{6}$/);

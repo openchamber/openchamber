@@ -1,4 +1,4 @@
-import { colorScheme, signal, View } from "nsh";
+import { colorScheme, computed, signal, View } from "nsh";
 
 import type { DraftTargetProject } from "@/components/chat/composer/state/useDraftTarget";
 import type { SettingsTargetArea, useSettingsTarget } from "@/lib/settings/machine-target";
@@ -34,7 +34,7 @@ const GLOBAL_PROJECT_ID = "machine-only";
 export function SettingsProjectSelector(props: SettingsProjectSelectorProps) {
   const mobile = select(useUIStore, (state) => state.isMobile);
   const open = signal(false);
-  const hasTarget = () => !props.isVSCode && Boolean(props.target?.directories.length || props.target?.directory);
+  const hasTarget = computed(() => !props.isVSCode && Boolean(props.target?.directories.length || props.target?.directory));
   const global = () => ({ id: GLOBAL_PROJECT_ID, path: "", label: t("settings.common.scope.global") });
   const projects = (): readonly DraftTargetProject[] => [global(), ...(props.projectChoices ?? [])];
   const active = () => {
@@ -55,45 +55,49 @@ export function SettingsProjectSelector(props: SettingsProjectSelectorProps) {
     return project ? <View class="max-w-[24rem] shrink">{projectLabel(project)}</View> : null;
   };
 
-  return hasTarget() ? (
-    <View class={props.className ?? ""} tooltip={t("settings.shared.projectSelector.switchProjectTitle")}>
-      {mobile() ? (
-        <>
-          <DropdownTrigger
-            testID={props.testID}
-            accessibilityLabel={label()}
-            size="touch"
-            onPress={() => open.set(true)}
-            class={`w-full min-w-0 ${FOCUS_FILL}`}
-            expanded={open()}
-          >
-            <View class="min-w-0 flex-1 font-medium">{projectLabel(active())}</View>
-          </DropdownTrigger>
-          <ProjectPickerSheet
-            testID={props.testID}
-            open={open()}
-            onClose={() => open.set(false)}
-            projects={projects()}
-            selectedProjectId={active().id}
-            onSelectProject={choose}
-            theme={theme()}
-            title={t("settings.shared.projectSelector.sheetTitle")}
-            searchPlaceholder={t("settings.shared.projectSelector.searchPlaceholder")}
-          />
-        </>
-      ) : (
-        <Select
-          testID={props.testID}
-          label={label()}
-          options={options()}
-          value={active().id}
-          onValueChange={choose}
-          fitContent
-          triggerClass="w-full"
-          renderValue={() => <ProjectLabel project={active()} theme={theme()} glyphClass={props.desktopTriggerGlyphClass} />}
-          renderOption={renderOption}
-        />
-      )}
-    </View>
-  ) : null;
+  return (
+    <>
+      {hasTarget() ? (
+        <View class={props.className ?? ""} tooltip={t("settings.shared.projectSelector.switchProjectTitle")}>
+          {mobile() ? (
+            <>
+              <DropdownTrigger
+                testID={props.testID}
+                accessibilityLabel={label()}
+                size="touch"
+                onPress={() => open.set(true)}
+                class={`w-full min-w-0 ${FOCUS_FILL}`}
+                expanded={open()}
+              >
+                <View class="min-w-0 flex-1 font-medium">{projectLabel(active())}</View>
+              </DropdownTrigger>
+              <ProjectPickerSheet
+                testID={props.testID ? `${props.testID}-sheet` : undefined}
+                open={open()}
+                onClose={() => open.set(false)}
+                projects={projects()}
+                selectedProjectId={active().id}
+                onSelectProject={choose}
+                theme={theme()}
+                title={t("settings.shared.projectSelector.sheetTitle")}
+                searchPlaceholder={t("settings.shared.projectSelector.searchPlaceholder")}
+              />
+            </>
+          ) : (
+            <Select
+              testID={props.testID}
+              label={label()}
+              options={options()}
+              value={active().id}
+              onValueChange={choose}
+              fitContent
+              triggerClass="w-full"
+              renderValue={() => <ProjectLabel project={active()} theme={theme()} glyphClass={props.desktopTriggerGlyphClass} />}
+              renderOption={renderOption}
+            />
+          )}
+        </View>
+      ) : null}
+    </>
+  );
 }

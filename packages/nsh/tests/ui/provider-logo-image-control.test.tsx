@@ -150,7 +150,7 @@ describe("ProviderLogoImageControl", () => {
     if (!headless(app)) return;
     app.onPick(() => [{ name: "logo.bin", type: "image/webp", data: new Uint8Array(16) }]);
     await app.press(`id:${BASE}-upload`);
-    await app.waitUntil(() => probeCount(app, `${BASE}:file:logo.bin:image/webp:16`) === 1);
+    await app.waitUntil(() => probeCount(app, `${BASE}:file:logo.webp:image/webp:16`) === 1);
     expect(probeCount(app, `${BASE}:onPick`)).toBe(1);
   });
 

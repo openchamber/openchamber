@@ -27,7 +27,7 @@ export function ProviderIcon(props: ProviderIconProps) {
     const sprite = providerSpriteName(props.descriptor, variant);
     if (sprite) {
       const native = nativeIcon(sprite);
-      if (native) return <Icon testID={props.testID} name={native} class={props.className} />;
+      if (native) return <Icon testID={props.testID} name={native} class={props.className} accessibilityElementsHidden />;
       return (
         <Image
           testID={props.testID}
@@ -40,7 +40,7 @@ export function ProviderIcon(props: ProviderIconProps) {
     const path = props.descriptor.icon.path;
     if (!path) {
       const fallback = nativeIcon(PROVIDER_FALLBACK_ICON);
-      if (fallback) return <Icon testID={props.testID} name={fallback} class={props.className} />;
+      if (fallback) return <Icon testID={props.testID} name={fallback} class={props.className} accessibilityElementsHidden />;
       return (
         <Image
           testID={props.testID}

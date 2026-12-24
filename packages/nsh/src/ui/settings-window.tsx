@@ -1,4 +1,4 @@
-import { effect, keymap, signal, View, windowSize } from "nsh";
+import { effect, keymap, signal, untracked, View, windowSize } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 import { Dialog } from "nsh/base";
 
@@ -50,6 +50,15 @@ export function SettingsWindow(props: SettingsWindowProps) {
     if (!props.open || !register || !view) return;
     return register({ close, area: view, priority: 1 });
   });
+  let shown = false;
+  effect(() => {
+    if (props.open) {
+      shown = true;
+    } else if (shown) {
+      shown = false;
+      untracked(() => props.onOverlayClosed?.());
+    }
+  });
   const popup = () => (
     <DialogRootContext.Provider value={root}>
       <Dialog
@@ -63,7 +72,6 @@ export function SettingsWindow(props: SettingsWindowProps) {
         closeOnSwipe={!props.floatingMenuOpen}
         onOpen={() => { if (props.focusSettingsSearch && !props.focusSettingsSearch()) area()?.focus(); }}
         onOpenChange={close}
-        onClose={() => { if (!props.open) props.onOverlayClosed?.(); }}
         testID={props.testID ? `${props.testID}-dialog` : undefined}
         backdropTestID={props.testID ? `${props.testID}-backdrop` : undefined}
         class="flex-1 items-center justify-center pointer-events-none"

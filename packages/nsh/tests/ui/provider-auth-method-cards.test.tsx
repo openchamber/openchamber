@@ -53,7 +53,7 @@ describe("ProviderAuthMethodCards", () => {
 
   test("a provider with accounts offers to add another instead of the form", async () => {
     const app = await openUnit(P);
-    await app.press(`id:${P}-accounts-oauth`);
+    await app.press(`id:${P}-accounts-oauth-trigger`);
     await app.waitFor(`id:${P}-accounts-oauth-add`);
     expect(app.accessibility(`id:${P}-accounts-oauth-add`)?.name).toBe(t("settings.providers.accounts.add"));
   });

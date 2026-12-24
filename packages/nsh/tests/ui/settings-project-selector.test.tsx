@@ -8,6 +8,8 @@ import { expectHeightsAndFills } from "../helpers/reference-a";
 
 const trigger = `id:${PROJECT_SELECTOR}`;
 const frame = `${PROJECT_SELECTOR}-frame`;
+const sheet = "role:dialog[Project]";
+const sheetRow = (id: string) => `id:${PROJECT_SELECTOR}-sheet-project-${id}`;
 const item = (id: string) => `id:${PROJECT_SELECTOR}-item-${id}`;
 
 for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] as const) {
@@ -23,12 +25,15 @@ test("the desktop selector opens by keyboard, chooses a project, and Escape leav
   const app = await openUnit(PROJECT_SELECTOR);
   expect(app.accessibility(trigger)?.label).toBe("Switch project");
   expect(app.accessibility(trigger)?.role).toBe("combobox");
-  await app.press(trigger);
+  for (let step = 0; step < 12 && app.count(item("project-1")) === 0; step++) {
+    await app.keyboard.press("tab");
+    await app.keyboard.press("arrowdown");
+  }
   expect(app.count(item("project-1"))).toBe(1);
   await app.keyboard.press("escape");
-  expect(app.count(item("project-1"))).toBe(0);
+  await app.waitFor(item("project-1"), { state: "gone" });
   await app.keyboard.press("enter");
-  expect(app.count(item("project-1"))).toBe(1);
+  await app.waitFor(item("project-1"));
   await app.press(item("project-1"));
   expect(probeCount(app, JSON.stringify(["opencode", null, "/projects/1", "project-0"]))).toBe(1);
   expect(app.texts()).toContain("Project 01");
@@ -40,27 +45,29 @@ test("the mobile sheet lists all 55 projects in sidebar order and changes only t
   expect(app.accessibility(trigger)?.role).toBe("button");
   expect(app.accessibility(trigger)?.expanded).toBe(false);
   await app.press(trigger);
-  expect(app.accessibility(`id:${PROJECT_SELECTOR}-sheet`)?.role).toBe("dialog");
+  await app.waitFor(sheet);
   expect(app.accessibility(trigger)?.expanded).toBe(true);
   const labels = app.texts().filter((text) => /^Project \d\d$/.test(text));
   const rows = labels.slice(-55);
   expect(rows).toEqual(Array.from({ length: 55 }, (_, index) => `Project ${String(index).padStart(2, "0")}`));
-  await app.press(item("project-54"));
+  await app.scrollTo?.(sheetRow("project-54"));
+  await app.press(sheetRow("project-54"));
   expect(probeCount(app, JSON.stringify(["opencode", null, "/projects/54", "project-0"]))).toBe(1);
-  expect(app.count(`id:${PROJECT_SELECTOR}-sheet`)).toBe(0);
+  await app.waitFor(sheet, { state: "gone" });
   expect(app.texts()).toContain("Project 54");
   await app.press(`id:${PROJECT_SELECTOR}-state-none`);
-  expect(app.count(trigger)).toBe(0);
+  await app.waitFor(trigger, { state: "gone" });
 });
 
 test("mobile search filters projects and Escape closes the sheet without selecting", async () => {
   const app = await openUnit(PROJECT_SELECTOR, {}, { state: "mobile" });
   await app.press(trigger);
-  await app.type(`id:${PROJECT_SELECTOR}-search`, "Project 54");
-  expect(app.count(item("project-54"))).toBe(1);
-  expect(app.count(item("project-1"))).toBe(0);
+  expect(app.count(sheetRow("project-1"))).toBe(1);
+  await app.type("label:Search projects...", "Project 54");
+  await app.waitFor(sheetRow("project-1"), { state: "gone" });
+  expect(app.count(sheetRow("project-54"))).toBe(1);
   await app.keyboard.press("escape");
-  expect(app.count(`id:${PROJECT_SELECTOR}-sheet`)).toBe(0);
+  await app.waitFor(sheet, { state: "gone" });
   expect(probeCount(app, JSON.stringify(["opencode", null, "/projects/54", "project-0"]))).toBe(0);
   expect(app.texts()).toContain("Project 00");
 });

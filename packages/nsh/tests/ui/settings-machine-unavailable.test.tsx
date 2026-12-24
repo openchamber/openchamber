@@ -72,6 +72,7 @@ describe("SettingsMachineUnavailable", () => {
     await app.waitFor(`role:option[${availableCheckout.label}]`);
     await app.press(`role:option[${availableCheckout.label}]`);
     await app.waitUntil(() => probeCount(app, `opencode:null:${availableCheckout.path}`) === 1);
+    await app.waitFor(`role:option[${availableCheckout.label}]`, { state: "gone" });
     expect(app.accessibility("id:machine-local-checkout-project")?.expanded).toBe(false);
     await app.keyboard.press("tab");
     await app.keyboard.press("enter");

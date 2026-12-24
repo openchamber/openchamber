@@ -77,24 +77,24 @@ describe("ProviderIcon", () => {
     expect(toggle(app, "provider-icon-github-muted-tint-toggle")?.pressed).toBe("true");
   });
 
-  test("Enter and Space toggle the focused control, Return leaves it", async () => {
+  test("Return, Enter and Space each toggle the focused control", async () => {
     const app = await openUnit("provider-icon");
     await app.keyboard.press("tab");
     await app.keyboard.press("return");
-    expect(mark(app, "provider-icon-github-line")).toBe("#oc-github");
-    await app.keyboard.press("enter");
     expect(mark(app, "provider-icon-github-line")).toBe("#oc-github-fill");
-    await app.keyboard.press("space");
+    await app.keyboard.press("enter");
     expect(mark(app, "provider-icon-github-line")).toBe("#oc-github");
+    await app.keyboard.press("space");
+    expect(mark(app, "provider-icon-github-line")).toBe("#oc-github-fill");
   });
 
-  test("Space switches the focused tint, Return leaves it", async () => {
+  test("Return and Space each switch the focused tint", async () => {
     const app = await openUnit("provider-icon");
     for (let step = 0; step < 4; step += 1) await app.keyboard.press("tab");
     await app.keyboard.press("return");
-    expect(toggle(app, "provider-icon-github-muted-tint-toggle")?.pressed).toBe("true");
-    await app.keyboard.press("space");
     expect(toggle(app, "provider-icon-github-muted-tint-toggle")?.pressed).toBe("false");
+    await app.keyboard.press("space");
+    expect(toggle(app, "provider-icon-github-muted-tint-toggle")?.pressed).toBe("true");
   });
 });
 
