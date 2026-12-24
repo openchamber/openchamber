@@ -1,7 +1,9 @@
 import { describe, expect, open, test } from "nsh/test";
 
 const INPUT = "id:composer-input";
-const PANEL = "id:composer-form-history";
+const HISTORY = "id:composer-form-history";
+const PANEL = `${HISTORY}-panel`;
+const MENTIONS = "text:↑↓ navigate • Enter select • Esc close";
 
 const openComposer = (scenario = "session") =>
   open("./composer-history-app.tsx", { platform: "macos", width: 1280, height: 800, host: { params: { case: scenario } } });
@@ -114,8 +116,8 @@ describe("the composer's prompt history", () => {
     await app.waitFor(INPUT);
     await app.type(INPUT, "");
     await app.keyboard.press("mod+up");
-    await app.waitFor(`${PANEL}-row-0`);
-    await app.press(`${PANEL}-row-0`);
+    await app.waitFor(`${HISTORY}-row-0`);
+    await app.press(`${HISTORY}-row-0`);
     await app.waitUntil(() => app.count(PANEL) === 0);
     expect(app.value(INPUT)).toBe("Read the retry helper");
   });
@@ -125,8 +127,8 @@ describe("the composer's prompt history", () => {
     await app.waitFor(INPUT);
     await app.type(INPUT, "");
     await app.keyboard.press("mod+up");
-    await app.waitFor(`${PANEL}-close`);
-    await app.press(`${PANEL}-close`);
+    await app.waitFor(`${HISTORY}-close`);
+    await app.press(`${HISTORY}-close`);
     await app.waitUntil(() => app.count(PANEL) === 0);
     await app.keyboard.press("x");
     await app.waitUntil(() => app.value(INPUT) === "x");
@@ -155,11 +157,11 @@ describe("the composer's prompt history", () => {
     const app = await openComposer("autocomplete");
     await app.waitFor(INPUT);
     await app.type(INPUT, "@");
-    await app.waitFor("id:suggestions");
+    await app.waitFor(MENTIONS);
     await app.keyboard.press("mod+up");
     expect(app.count(PANEL)).toBe(0);
     await app.keyboard.press("escape");
-    await app.waitUntil(() => app.count("id:suggestions") === 0);
+    await app.waitUntil(() => app.count(MENTIONS) === 0);
     await app.keyboard.press("mod+up");
     await app.waitFor(PANEL);
   });
@@ -171,6 +173,8 @@ describe("the composer's prompt history", () => {
     await app.waitFor("id:composer-form-paste-choice");
     await app.keyboard.press("mod+up");
     expect(app.count(PANEL)).toBe(0);
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => app.value(INPUT)?.startsWith("log line 0") === true);
   });
 
   test("the open search reports its height to the chat column and withdraws it once closed", async () => {

@@ -9,6 +9,7 @@ import { createInputHistoryIdentity, createInputHistorySubmission, useInputHisto
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { ComposerHost } from "../../src/app/composer/ComposerHost";
+import { ShortcutBridge } from "../../src/host/shortcut-bridge";
 import { getRuntimeKey } from "../../src/state/runtime-switch";
 import { installComposerContextProviders } from "./composer-context-providers";
 import { installComposerSync } from "./composer-sync";
@@ -80,7 +81,9 @@ const clearance = signal("none");
 const session = signal(SESSION);
 
 mount(() => (
-  <View class="flex-1 bg-background">
+  // The composer stands low, as in the app: what opens over it needs the room above.
+  <View class="flex-1 justify-end bg-background">
+    <ShortcutBridge />
     <ComposerHost sessionId={draft ? null : session()} directory={DIRECTORY} draft={draft} testID="composer-host"
       onFloatingPanelClearance={(value) => clearance.set(value ? String(value.clearance > 0) : "none")} />
     {/* Another chat takes the composer over, and the composer keeps the focus. */}

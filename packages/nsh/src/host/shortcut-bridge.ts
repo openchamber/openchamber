@@ -211,7 +211,7 @@ export function installShortcutBridge(): () => void {
     }
     const field = focusedField();
     const passThrough = field !== null;
-    if (field?.keepsEscape && !dialogOpen()) bindings.escape ??= () => undefined;
+    if (field?.keepsEscape && !dialogOpen() && !captured?.has("escape")) bindings.escape ??= () => undefined;
     const consumed = (keystroke: string) => firesInTextField(keystroke) || (keystroke === "escape" && field?.keepsEscape === true);
     const groups: { when: "always" | "auto"; bindings: Record<string, () => void> }[] = [
       { when: "always", bindings: {} },

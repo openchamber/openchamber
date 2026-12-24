@@ -662,7 +662,7 @@ export function Composer(props: ComposerProps) {
   };
   const recallsAt = (edge: "start" | "end") => activeFocus() && !composing() && recalls.takesKey(edge);
   const recall = recallOncePromptsLoad({ history, draft, focused: activeFocus, takesUp: () => recallsAt("start"), recall: (step) => applyRecalled(history.step(step, shownDraft()), step === -1 ? "start" : "end") });
-  const { enterSends, listTakesKeys } = bindEditorKeys({
+  const { enterSends, listTakesKeys, ownedChords } = bindEditorKeys({
     focused: activeFocus,
     mobile: () => props.mobile === true,
     expanded,
@@ -712,9 +712,9 @@ export function Composer(props: ComposerProps) {
     }
   };
 
-  // React's editor takes Ctrl+P/Ctrl+N while a completion popup is open (its preventDefault
-  // keeps them from the window dispatcher); the field owns those chords here the same way.
-  useShortcutChordCapture(() => (listTakesKeys() ? ["mod+p", "ctrl+p", "mod+n", "ctrl+n"] : null));
+  // React's editor takes Ctrl+P/Ctrl+N while a completion popup is open, and Escape while it closes or leaves
+  // something (its preventDefault keeps them from the window dispatcher); the field owns those chords the same way.
+  useShortcutChordCapture(ownedChords);
 
   const complete = (completion: ComposerCompletion) => {
     applyCompletion(completion);

@@ -5,6 +5,8 @@ import { useUIStore } from "@/stores/useUIStore";
 
 import { select } from "../../state/bind";
 
+const LIST_CHORDS = ["mod+p", "ctrl+p", "mod+n", "ctrl+n"];
+
 type ListKey = "ArrowUp" | "ArrowDown" | "Enter" | "Tab" | "Escape";
 type HostList = { onKey: (key: ListKey) => boolean | void; takesKeys: () => boolean };
 
@@ -113,5 +115,6 @@ export function bindEditorKeys(options: EditorKeysOptions) {
     }, { when: "always", forFocus: true, overFocused: true, repeat: true });
   });
 
-  return { enterSends, listTakesKeys };
+  const ownedChords = () => [...(listTakesKeys() ? LIST_CHORDS : []), ...(escape() || options.choiceOffered() ? ["escape"] : [])];
+  return { enterSends, listTakesKeys, ownedChords };
 }
