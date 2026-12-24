@@ -35,8 +35,8 @@ describe("ProviderFormFields", () => {
 
   test("a field is labelled by its title, or its key without one, with its description", async () => {
     const app = await openUnit("provider-form-fields");
-    expect(app.shows("id:provider-form-fields-text-apiKey-label >> text:API key")).toBe(true);
-    expect(app.shows("id:provider-form-fields-text-baseUrl-label >> text:baseUrl")).toBe(true);
+    expect(app.accessibility("id:provider-form-fields-text-apiKey-label")?.name).toBe("API key");
+    expect(app.accessibility("id:provider-form-fields-text-baseUrl-label")?.name).toBe("baseUrl");
     expect(app.shows(`id:${SELECT}-region-description`)).toBe(true);
     expect(app.count("id:provider-form-fields-text-apiKey-description")).toBe(0);
   });

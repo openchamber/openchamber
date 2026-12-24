@@ -53,6 +53,6 @@ export const providerFormFieldsStates: readonly ProviderFormFieldsState[] = [
   { id: "provider-form-fields-multiselect", width: 420, direction: "ltr", fields: [scopes], values: { scopes: "read" } },
   { id: "provider-form-fields-external", width: 420, direction: "ltr", fields: [externalConsole], values: {} },
   { id: "provider-form-fields-long", width: 420, direction: "ltr", fields: [longDescription], values: {} },
-  { id: "provider-form-fields-narrow", width: 200, direction: "ltr", fields: [region, apiKey], values: { region: "eu-west-1" } },
+  { id: "provider-form-fields-narrow", width: 240, direction: "ltr", fields: [region, apiKey], values: { region: "eu-west-1" } },
   { id: "provider-form-fields-rtl", width: 420, direction: "rtl", fields: [region, streaming, externalConsole], values: { region: "us-east-1", streaming: false } },
 ];
