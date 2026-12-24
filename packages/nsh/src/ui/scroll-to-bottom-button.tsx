@@ -1,4 +1,4 @@
-import { signal, Text, View, windowSize } from "nsh";
+import { computed, signal, Text, View, windowSize } from "nsh";
 import type { JSX } from "nsh";
 
 import { BackgroundWorkButton } from "./background-work-button";
@@ -43,8 +43,10 @@ function ScrollAction(props: { onClick: () => void; testID?: string; children?: 
 }
 
 function WorkingPillBody(props: { onClick: () => void; label: string | null; canBackground: boolean; onBackgroundWork?: () => void; testID?: string }) {
+  const labelled = computed(() => Boolean(props.label));
+  const canBackground = computed(() => props.canBackground);
   return () => {
-    if (!props.label) return <ScrollAction testID={part(props.testID, "bottom")} onClick={props.onClick} />;
+    if (!labelled()) return <ScrollAction testID={part(props.testID, "bottom")} onClick={props.onClick} />;
     return (
       <>
         <ScrollAction testID={part(props.testID, "bottom")} onClick={props.onClick}>
@@ -55,7 +57,7 @@ function WorkingPillBody(props: { onClick: () => void; label: string | null; can
             {props.label}
           </Text>
         </ScrollAction>
-        {props.canBackground ? (
+        {canBackground() ? (
           <BackgroundWorkButton onClick={() => props.onBackgroundWork?.()} className="me-0.5 h-6 w-6" />
         ) : null}
       </>
@@ -64,6 +66,7 @@ function WorkingPillBody(props: { onClick: () => void; label: string | null; can
 }
 
 export default function ScrollToBottomButton(props: ScrollToBottomButtonProps) {
+  const pill = computed(() => props.working === true && props.visible);
   const parentWidth = signal(0);
   const columnPadding = () => {
     const viewport = windowSize().width;
@@ -90,7 +93,7 @@ export default function ScrollToBottomButton(props: ScrollToBottomButtonProps) {
               props.visible ? "pointer-events-auto" : "pointer-events-none",
             )}
           >
-            {props.working && props.visible ? (
+            {pill() ? (
               <WorkingPillBody
                 testID={props.testID}
                 onClick={props.onClick}

@@ -52,6 +52,7 @@ function retryLabel(info: NonNullable<WorkingPlaceholderProps["retryInfo"]>, cou
 export function WorkingPlaceholder(props: WorkingPlaceholderProps) {
   const displayed = signal<ShownStatus | null>(null);
   const countdown = signal<number | null>(null);
+  const providerId = computed(() => props.providerId ?? null);
   const retryNext = computed(() => props.retryInfo?.next);
   const retryAttempt = computed(() => props.retryInfo?.attempt);
   let shownAt = 0;
@@ -148,10 +149,10 @@ export function WorkingPlaceholder(props: WorkingPlaceholderProps) {
         accessibilityLiveRegion={!props.retryInfo && displayed()?.permission ? "assertive" : "polite"}
       >
         {() => {
-          const providerId = props.providerId;
-          return providerId ? (
+          const provider = providerId();
+          return provider ? (
             <SettingsProviderLogo
-              providerId={providerId}
+              providerId={provider}
               alt=""
               fallback={null}
               class="h-4 w-4 shrink-0 p-[1.3px] me-1.5"

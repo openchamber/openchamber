@@ -1,5 +1,5 @@
 import { expectReactBox } from "../helpers/react-box";
-import { describe, expect, test } from "nsh/test";
+import { describe, expect, open, test } from "nsh/test";
 
 import { scrollToBottomButtonStates } from "../../src/ui/scroll-to-bottom-button.states";
 import reactDark from "../../units/scroll-to-bottom-button/react.dark.layout.json";
@@ -55,4 +55,15 @@ describe("ScrollToBottomButton", () => {
     expect(probeCount(app, "scroll-bottom-working-quiet:bottom")).toBe(1);
     expect(app.count("id:scroll-bottom-working-quiet-label")).toBe(0);
   });
+});
+
+test("the working pill keeps the keyboard focus when its label changes", async () => {
+  const app = await open("./scroll-to-bottom-label-app.tsx", { platform: "web" });
+  await app.keyboard.press("tab");
+  await app.keyboard.press("Enter");
+  await app.waitFor("text:clicks:1");
+  await app.keyboard.press("f7");
+  await app.waitFor("text:Sonnet is composing");
+  await app.keyboard.press("Enter");
+  await app.waitFor("text:clicks:2");
 });
