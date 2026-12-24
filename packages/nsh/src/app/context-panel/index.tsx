@@ -36,7 +36,8 @@ import { GuestModePane } from "../../ui/guest-mode-pane";
 import { Icon } from "../../ui/icon";
 import { toast } from "../../ui/toast";
 import { useContextFileTabDrafts } from "../../ui/use-context-file-tab-drafts";
-import { ReceivedPagesSurface, SubagentsSurface, WorkflowsSurface } from "../surfaces";
+import { LeadSurface } from "../lead/lead-panel";
+import { ReceivedPagesSurface, WorkflowsSurface } from "../surfaces";
 import { guestTabsOf, keptGuestPanes, seenGuestTabs } from "./guest-panes";
 import { BrowserPanel } from "../browser";
 import { RegisterFileTabClose, type CloseFileTabs } from "../files/tab-close";
@@ -246,7 +247,7 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
       case "context": return <ContextSurface visible={isOpen()} />;
       case "notes": return <NotesSurface visible={isOpen()} />;
       case "workflows": return <WorkflowsSurface directory={directory() || null} />;
-      case "subagents": return <SubagentsSurface directory={directory() || null} />;
+      case "subagents": return <LeadSurface directory={directory() || null} />;
       case "pages": return <ReceivedPagesSurface directory={directory() || null} receivedId={tab.targetPath} />;
       default: return undefined;
     }

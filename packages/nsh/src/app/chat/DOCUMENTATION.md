@@ -5,7 +5,7 @@
 What sits where, top to bottom, as in `ChatContainer`:
 
 - `ReturnToParentButton` for a subagent's session (its parent from the listed sessions, else from `useGlobalSessionsStore`, which holds a child the native lists miss).
-- `LeadDigestRow`, a fresh one per session, as React keys it by the session id, so a half-made reply stays with its session. It reads the session record from `useGlobalSessionsStore`.
+- `LeadStrip` over a lead's chat (`src/app/lead/DOCUMENTATION.md`).
 - The session placeholder (`resolveSessionPlaceholder`) or the native `Transcript`. The transcript reports whether it rests within 40 pt of its end (React's `AT_END_BAND_PX` in `engine/transcriptList.ts`); away from the end the scroll-to-bottom pill shows and the status row fades, as React's `userOwnsScroll` does.
 - **Load older messages.** The transcript reserves the same 48 pt header as React. The button appears within two viewport heights of the start when `Data.transcript()` reports `hasOlder`. The keyed NSH list keeps a visible row in place as history is prepended; registering its start-reach event enables this anchoring even at offset zero. That event exposes the control, and a press starts the request.
 - Following a reply as it grows (`src/chat/follow-end.ts`), with the rules and the glide of React's `useChatTimelineScroll` and `components/chat/lib/scroll`: the end is followed until the reader scrolls up, opens a row, or the reply is taller than the screen, where it stops at the reply's first line; the pill or a scroll back to the end follows again. A send follows its turn. Where React reads the DOM, it measures the list, the rows' end and the reply's cell, and a gesture discards a reading under way. `Transcript`'s `pinEnd` (the /btw panel) keeps the end at once instead, with no glide or stop, as React's `useBtwTranscriptFollow`.
@@ -126,7 +126,6 @@ Wired as React wires them; `check-imports` reports them until the admission swee
 
 | Module | Export | For |
 |---|---|---|
-| `sync/session-lead` | `sendLeadReply`, `dismissLeadSuggestions` | the lead digest's replies. Their `session-actions` steps (`commitStagedRevert`, `patchSessionMetadata`, `mirrorSessionIntoLiveStores`, `findLiveSession`) read the action refs only where an unset ref returns empty, and the digest always passes the session's directory, so `dirStoreForSession` is never reached; `tests/app/chat-lead-actions.test.ts` holds this with no `setActionRefs` |
 | `sync/session-unread` | `readVisitBaseline`, `beginSessionVisit`, `endSessionVisitSoon` | the unread reply's visit baseline on entry |
 | `lib/router/messageFocus` | `peekMessageFocus`, `markMessageFocusShown`, `settleMessageFocus` | a message-focus request ahead of the unread reply on entry |
 | `lib/messageSearch` | `searchMessages`, `isSearchableQuery`, `MIN_QUERY_TERM_LENGTH` | the chat search bar's results and highlight terms (`toHighlightTerms` is copied: `components/chat/search/chatSearchHighlight` is not admitted) |
@@ -139,10 +138,8 @@ Wired as React wires them; `check-imports` reports them until the admission swee
 | `lib/smallModel`, `stores/useProjectContextStore` | `summarizeSelectionForNotes`, `createNote` | the selection menu's Add to notes, as React's menu calls them |
 | `lib/btw` | `BTW_BOUNDARY_INSTRUCTION`, `buildBtwInFlightNote`, `btwSessionTitle` | the /btw notes and the fork's title, byte for byte React's; its session actions are not called (`app/btw/btw-actions.ts` runs the steps) |
 | `sync/session-actions` | `patchSessionMetadata` | the /btw marker, link and permission mode writes, always with the session's directory |
-| `components/chat/column/leadDigestDraft` | `EMPTY_DIGEST_DRAFT`, `isDecided`, `keepDigestItems`, `sendsOnLastChoice` | the lead digest's draft rules |
 
 ## Not wired yet
 
-- The lead digest's replies and children: React reads them from the session's messages (`useLeadReplies`) and the child sessions' status (`useLeadChildren`), which the native transcript does not hand to TSX. The row shows every news item, and its tracks without their state or the state summary (`countTrackStates` would count only empty states, and `leadTracks` reaches the sync hot path through its hooks).
 - The read-only cases that need folder state: a session whose folder is outside the projects or gone, a space archive, a moved session (`useColumnPromptReadOnly`'s `isSessionDirectoryAdmitted`, `useSelectedNestedSessionFolder`, `useWatchedFolderGone`, `useSpaceArchiveOf`, `movedToOf`).
 - Selection image export, the connection notice's content (React portals it into the host; nothing in NSH fills it), the prompt navigator rail, the load-older button and the chat font size scale.

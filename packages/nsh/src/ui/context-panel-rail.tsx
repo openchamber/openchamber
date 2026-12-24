@@ -37,6 +37,7 @@ export type ContextPanelRailProps = {
   workflowsShown?: boolean;
   receivedPagesShown?: boolean;
   subagentsShown?: boolean;
+  lead?: { waiting: number } | null;
   guestSurfaces?: readonly ContextSurfaceDescriptor[];
   trackerDescriptor?: SourceControlProviderDescriptor | null;
   changedFilesCount?: number;
@@ -89,7 +90,7 @@ function ContextPanelRailItem(props: RailItemProps) {
   const marker = () => {
     if (props.showOrderNumber && props.orderNumber <= 10) return "number";
     if (props.listening) return "listening";
-    if (hasBadge() && props.surface.id === "pages") return "pages";
+    if (hasBadge() && (props.surface.id === "pages" || props.surface.id === "subagents")) return "count";
     if (hasBadge()) return "badge";
     return null;
   };
@@ -132,7 +133,7 @@ function ContextPanelRailItem(props: RailItemProps) {
             <If when={marker() === "listening"}>
               <View testID={part("listening")} accessibilityElementsHidden class="absolute end-1 top-1 h-1.5 w-1.5 rounded-full bg-status-error" />
             </If>
-            <If when={marker() === "pages"}>
+            <If when={marker() === "count"}>
               <WaitingReceivedPagesBadge testID={part("pages")} count={props.badgeCount ?? 0} class="end-0 top-0" />
             </If>
             <If when={marker() === "badge"}>
@@ -158,6 +159,7 @@ export function ContextPanelRail(props: ContextPanelRailProps) {
   const isSurfacesDialogOpen = signal(false);
 
   const shownModes = computed(() => shownContextModes(props.panelState, zones()));
+  const isLead = computed(() => Boolean(props.lead));
   const surfaces = computed(() =>
     getVisibleContextRailSurfaces({
       railOrder: props.railOrder ?? [],
@@ -170,7 +172,10 @@ export function ContextPanelRail(props: ContextPanelRailProps) {
       receivedPagesShown: props.receivedPagesShown,
       subagentsShown: props.subagentsShown,
       extras: props.guestSurfaces ?? [],
-    }).map((surface) => (surface.id === "pr" ? { ...surface, ...trackerRailIcon(tracker()) } : surface)),
+    }).map((surface) => {
+      if (isLead() && surface.id === "subagents") return { ...surface, labelKey: "overview.title" as const, icon: "lead" as const };
+      return surface.id === "pr" ? { ...surface, ...trackerRailIcon(tracker()) } : surface;
+    }),
   );
   const groups = computed(() => {
     const runs: ContextSurfaceDescriptor[][] = [];
@@ -196,8 +201,13 @@ export function ContextPanelRail(props: ContextPanelRailProps) {
     const gitChangedCount = () => surface.id === "git" ? props.changedFilesCount ?? 0 : 0;
     const guestBadgeCount = () => plugin && !shownModes().has(surface.mode) ? props.guestBadges?.[plugin] ?? 0 : 0;
     const pagesBadgeCount = () => surface.id === "pages" ? props.waitingPagesCount ?? 0 : 0;
-    const badgeCount = () => gitChangedCount() || guestBadgeCount() || pagesBadgeCount() || null;
-    const pagesBadgeDescription = () => pagesBadgeCount() > 0 ? t("chat.sharedPage.list.waitingCount", { count: pagesBadgeCount() }) : null;
+    const leadWaiting = () => surface.id === "subagents" ? props.lead?.waiting ?? 0 : 0;
+    const badgeCount = () => gitChangedCount() || guestBadgeCount() || pagesBadgeCount() || leadWaiting() || null;
+    const waitingDescription = () => {
+      const waiting = leadWaiting();
+      if (waiting > 0) return waiting === 1 ? t("chat.leadDigest.needsYouOne") : t("chat.leadDigest.needsYouMany", { count: waiting });
+      return pagesBadgeCount() > 0 ? t("chat.sharedPage.list.waitingCount", { count: pagesBadgeCount() }) : null;
+    };
     const listening = () => plugin !== null && (props.guestListening?.[plugin] ?? 0) > 0;
     const countKey = () => guestBadgeCount() > 0
       ? (badgeCount() === 1 ? "contextRail.surface.plugin.badgeAriaSingle" : "contextRail.surface.plugin.badgeAriaPlural")
@@ -208,14 +218,14 @@ export function ContextPanelRail(props: ContextPanelRailProps) {
     const badgeAriaLabel = () => {
       if (listening()) return t("contextRail.surface.plugin.listeningAria", { label: label() });
       const count = badgeCount();
-      const pages = pagesBadgeDescription();
-      if (pages) return `${label()} · ${pages}`;
+      const waiting = waitingDescription();
+      if (waiting) return `${label()} · ${waiting}`;
       return count === null ? null : translate(countKey(), { label: label(), count });
     };
     const badgeDescription = () => {
       if (listening()) return t("contextRail.surface.plugin.listeningTooltip");
       const count = badgeCount();
-      return pagesBadgeDescription() ?? (count === null ? null : translate(tooltipKey(), { count }));
+      return waitingDescription() ?? (count === null ? null : translate(tooltipKey(), { count }));
     };
     const orderNumber = orderOf(surface);
     return (

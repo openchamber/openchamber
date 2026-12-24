@@ -25,7 +25,7 @@ export type SimpleMarkdownRendererProps = SimpleProps & LoadProps & SurfaceProps
 let loadedModule: RendererModule | undefined;
 let pendingModule: Promise<RendererModule> | undefined;
 
-function loadRenderer() {
+export function loadMarkdownRenderer() {
   pendingModule ??= import("./markdown-renderer-impl").then((module: RendererModule) => {
     loadedModule = module;
     return module;
@@ -43,7 +43,7 @@ function renderWhenLoaded(
 ) {
   if (!load && loadedModule) return render(loadedModule);
 
-  const module = resource(load ?? loadRenderer);
+  const module = resource(load ?? loadMarkdownRenderer);
   return () => {
     if (module.state() === "errored") throw module.error();
     const renderer = module();

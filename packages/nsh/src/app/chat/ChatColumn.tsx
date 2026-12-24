@@ -3,7 +3,6 @@ import type { Accessor, JSX, ViewRef } from "nsh";
 
 import { resolveChatPromptReadOnly } from "@/components/chat/chatPromptReadOnly";
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
-import { EMPTY_DIGEST_DRAFT, isDecided, keepDigestItems, sendsOnLastChoice } from "@/components/chat/column/leadDigestDraft";
 import { MULTIRUN_EXECUTION_FORK_PROMPT_META_TEXT } from "@/lib/messages/executionMeta";
 import { suggestPlanTitleFromText } from "@/lib/messages/messageText";
 import { getMultiRunIdentity } from "@/lib/multirun/identity";
@@ -21,7 +20,6 @@ import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useGitStore, useIsGitRepo } from "@/stores/useGitStore";
 import { useSnippetsStore } from "@/stores/useSnippetsStore";
 import { useUIStore } from "@/stores/useUIStore";
-import { dismissLeadSuggestions, sendLeadReply } from "@/sync/session-lead";
 
 import {
   readSessionScrollPosition,
@@ -30,6 +28,7 @@ import {
 } from "../../chat/open-position";
 import { createMessageContexts } from "../../chat/message-contexts";
 import type { ChatRequests } from "../composer/chat-requests";
+import { LeadStrip } from "../lead/lead-strip";
 import { isPromptMoving } from "../composer/stop-take-back";
 import { isLinkIdentifier, subscribeMessageFocus } from "../../chat/message-focus";
 import { useProjectContextStore } from "../../chat/project-context";
@@ -64,7 +63,6 @@ import { AskOtherModelsDialog } from "../../ui/ask-other-models-dialog";
 import { ComposerSlot } from "../connection/connected-composer-slot";
 import { copyMessageLink } from "../../ui/copy-message-link-button";
 import type { FloatingPanelClearance } from "../../ui/composer-floating-panel";
-import { LeadDigestRow } from "../../ui/lead-digest-row";
 import { ReturnToParentButton } from "../../ui/return-to-parent-button";
 import { resolveSessionPlaceholder } from "../../ui/session-placeholder";
 import { SaveProjectPlanDialog } from "../../ui/save-project-plan-dialog";
@@ -106,6 +104,7 @@ export type ChatColumnProps = {
   onFirstTranscriptFrame?: () => void;
   registerParentSessionBack?: (handler: (() => void) | null) => void;
   renderComposer?: (input: ChatComposerInput) => JSX.Element;
+  standalone?: boolean;
   testID?: string;
 };
 
@@ -114,8 +113,6 @@ type ActionRow = Extract<Row, { kind: "user" | "footer" }>;
 const hasActionText = (row: ActionRow) => row.kind === "user" ? row.partIds.length > 0 : row.hasText;
 
 type SearchScrollNode = NonNullable<ChatSearchBarProps["scrollNode"]>;
-
-const digestRules = { empty: EMPTY_DIGEST_DRAFT, isDecided, keepDigestItems, sendsOnLastChoice };
 
 export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
   const data = props.data;
@@ -788,20 +785,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
               openSession={props.openSession}
               registerParentSessionBack={props.registerParentSessionBack}
             />
-            {() => {
-              const sessionId = props.sessionId;
-              return untracked(() => (
-                <LeadDigestRow
-                  testID={part("lead-digest")}
-                  sessionId={sessionId}
-                  directory={props.directory ?? undefined}
-                  session={record() ?? null}
-                  draftRules={digestRules}
-                  sendLeadReply={sendLeadReply}
-                  dismissLeadSuggestions={dismissLeadSuggestions}
-                />
-              ));
-            }}
+            <LeadStrip testID={part("lead-overview")} sessionId={props.sessionId} directory={props.directory} standalone={props.standalone} />
             {showsPlaceholder() && !expandedInput() ? placeholder() : null}
             <View
               testID={part("timeline")}

@@ -6,7 +6,7 @@ import type { FormRequest, PermissionRequest } from "@/lib/opencode/model";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { t } from "../lib/i18n";
-import { select } from "../state/bind";
+import { memo, select } from "../state/bind";
 import { Button } from "./button";
 import { cx } from "./class-names";
 import { FormCard } from "./form-card";
@@ -124,37 +124,41 @@ export function SubagentsPanel(props: SubagentsPanelProps) {
     toggled.set(next);
   };
 
-  return () => !sessionId() || rows().length === 0 ? (
+  const empty = memo(() => !sessionId() || rows().length === 0);
+
+  return () => empty() ? (
     <Text testID={props.testID} class={`${META} px-4 py-6 text-muted-foreground`}>{t("subagents.panel.empty")}</Text>
   ) : (
     <View testID={props.testID} class="h-full min-h-0">
       <ScrollableOverlay outerClass="min-h-0 flex-1" contentClass="px-3 py-3" disableHorizontal>
-        {rows().map((row) => {
-          const { child } = row;
-          const label = () => child.title?.trim() || t("chat.workStatus.subagent.untitled");
-          const open = () => (row.blocked || row.asked) !== toggled().has(child.id);
-          const id = props.testID ? `${props.testID}-${child.id}` : undefined;
-          return (
-            <>
-              <SubagentStatusRow
-                activityStartedAt={props.rowPresentation?.activityStartedAt?.(child)}
-                sessionReadDirectory={props.rowPresentation?.sessionReadDirectory?.(child)}
-                formattedTelemetryTokens={props.rowPresentation?.formattedTelemetryTokens?.(child)}
-                subagentRowLook={props.rowPresentation?.subagentRowLook?.(row)}
-                subagentElapsedMs={props.rowPresentation?.subagentElapsedMs?.(child)}
-                row={row} directory={props.directory} testID={id} onClick={() => toggle(child.id)} ariaLabel={label()} expanded={open()} showActivity />
-              {open() ? (
-                <Details
-                  testID={id}
-                  row={row}
-                  directory={props.directory}
-                  details={props.detailsBySession?.get(child.id)}
-                  openSession={props.directory ? () => props.openChildSession?.(child.id, label(), child.directory) : undefined}
-                />
-              ) : null}
-            </>
-          );
-        })}
+        <Each of={rows()} key={(row) => row.child.id}>
+          {(row) => {
+            const child = () => row().child;
+            const label = () => child().title?.trim() || t("chat.workStatus.subagent.untitled");
+            const open = () => (row().blocked || row().asked) !== toggled().has(child().id);
+            const id = props.testID ? `${props.testID}-${child().id}` : undefined;
+            return (
+              <>
+                <SubagentStatusRow
+                  activityStartedAt={props.rowPresentation?.activityStartedAt?.(child())}
+                  sessionReadDirectory={props.rowPresentation?.sessionReadDirectory?.(child())}
+                  formattedTelemetryTokens={props.rowPresentation?.formattedTelemetryTokens?.(child())}
+                  subagentRowLook={props.rowPresentation?.subagentRowLook?.(row())}
+                  subagentElapsedMs={props.rowPresentation?.subagentElapsedMs?.(child())}
+                  row={row()} directory={props.directory} testID={id} onClick={() => toggle(child().id)} ariaLabel={label()} expanded={open()} showActivity />
+                <If when={open()}>
+                  <Details
+                    testID={id}
+                    row={row()}
+                    directory={props.directory}
+                    details={props.detailsBySession?.get(child().id)}
+                    openSession={props.directory ? () => props.openChildSession?.(child().id, label(), child().directory) : undefined}
+                  />
+                </If>
+              </>
+            );
+          }}
+        </Each>
       </ScrollableOverlay>
       <View testID={props.testID ? `${props.testID}-summary` : undefined} class="shrink-0 flex-row flex-wrap items-center gap-x-1.5 border-t border-oc-edge px-3 py-2 text-muted-foreground">
         <Text class={`${MICRO} tabular-nums`} style={{ writingDirection: "auto" }}>{t("subagents.panel.summary", { done: finished(), total: rows().length })}</Text>

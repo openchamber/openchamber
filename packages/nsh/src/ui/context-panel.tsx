@@ -225,7 +225,7 @@ export function ContextPanel(props: ContextPanelProps) {
   };
   const multiInstance = computed(() => MULTI_INSTANCE_MODES.has(mode() ?? ""));
   const toolbar = createContextPanelHeaderSlot();
-  const headerSlot = () => !multiInstance() && !props.headerToolbar && mode() !== "subagents" ? toolbar : null;
+  const headerSlot = () => !multiInstance() && !props.headerToolbar ? toolbar : null;
   const modeTabs = () => props.tabs?.filter(({ tab }) => tab.mode === mode()) ?? [];
   const menuTabs = () => modeTabs().map(({ tab }) => tab.id);
   const menuTarget = () => modeTabs().find(({ tab }) => tab.id === menu()?.id);

@@ -4,7 +4,7 @@ import { Dialog } from "nsh/base";
 
 import type { MobileChangesCommitRequest } from "@/apps/mobileChangesCommitRequest";
 import type { MobileChangesInitialDiff } from "@/hooks/useMobileChangesNavigation";
-import { orderMobileWorkspaceTabs, stripMobileWorkspaceTabs, withReceivedPagesTab, withWorkflowsTab } from "@/lib/mobileWorkspaceTabs";
+import { orderMobileWorkspaceTabs, stripMobileWorkspaceTabs, withLeadTab, withReceivedPagesTab, withWorkflowsTab } from "@/lib/mobileWorkspaceTabs";
 import type { MobileWorkspaceTab } from "@/lib/mobileWorkspaceTabs";
 import type { ProjectRef } from "@/lib/projectContextApi";
 import { subscribeRuntimeEndpointWillChange } from "@/lib/runtime-switch";
@@ -24,6 +24,7 @@ import { MobileFilesSurface } from "./mobile-files-surface";
 import { fullWindowDialogTopInset, MOBILE_HEADER_BUTTON_CLASS, MOBILE_HEADER_CLASS, MOBILE_HEADER_TITLE_CLASS } from "./mobile-header/mobile-header";
 import { MobileStatusPane } from "./mobile-status-pane";
 import { MobileWorkflowsPanel } from "./mobile-workflows-panel";
+import { MobileWorkspacePanel } from "./mobile-workspace-panel";
 import { PauseClock } from "./pause-clock";
 import { ProjectContextPanel } from "./right-sidebar-tabs";
 import { SharedPagesList } from "./shared-pages-list";
@@ -63,6 +64,8 @@ export type MobileWorkspaceDrawerProps = {
   receivedPagesShown?: boolean;
   waitingPagesCount?: number;
   workflowsShown?: boolean;
+  lead?: boolean;
+  renderLead?: (panel: { directory: () => string | null; onLeave: () => void }) => JSX.Element;
   directory?: string | null;
   reportKnowledgePanelOpen?: (open: boolean) => void;
   onOpenSession?: (sessionId: string) => void;
@@ -137,7 +140,8 @@ export function MobileWorkspaceDrawer(props: MobileWorkspaceDrawerProps) {
   const tabs = () => {
     const ordered = stripMobileWorkspaceTabs(props.tabOrder ?? [], props.hiddenTabs ?? [], props.tab, extensions());
     const pages = props.receivedPagesShown || props.tab === "pages" ? withReceivedPagesTab(ordered) : ordered;
-    return props.workflowsShown || props.tab === "workflows" ? withWorkflowsTab(pages) : pages;
+    const workflows = props.workflowsShown || props.tab === "workflows" ? withWorkflowsTab(pages) : pages;
+    return props.lead ? withLeadTab(workflows) : workflows;
   };
   const reorder = (active: string, over: string) => {
     const all = orderMobileWorkspaceTabs(props.tabOrder ?? [], extensions());
@@ -257,6 +261,9 @@ export function MobileWorkspaceDrawer(props: MobileWorkspaceDrawerProps) {
       </ErrorBoundary></Scroll> : null}
       {(panel() ? props.open : visible()) && !props.covered && props.tab === "workflows" ? <View class="h-full"><ErrorBoundary>
         <MobileWorkflowsPanel {...props.workflowsProps} directory={props.directory ?? null} onLeave={props.onClose} />
+      </ErrorBoundary></View> : null}
+      {(panel() ? props.open : visible()) && !props.covered && props.lead && props.tab === "lead" ? <View class="h-full"><ErrorBoundary>
+        <MobileWorkspacePanel>{props.renderLead?.({ directory: () => props.directory ?? null, onLeave: () => props.onClose() })}</MobileWorkspacePanel>
       </ErrorBoundary></View> : null}
       <Each of={(props.guestTabs ?? []).filter((guest) => visited().has(guest.mode))} key={(guest) => `${untracked(runtimeGeneration)}:${guest.mode}`}>{(guest) =>
         <View class={`h-full${hide(guest().mode)}`}><ErrorBoundary>

@@ -72,7 +72,7 @@ export function markdownClasses(variant: MarkdownVariant, phone = false, linkCla
     codeBlockCode: cx("font-mono px-3 py-2.5 text-foreground", codeType),
     codeBlockLineNumbers: "w-11 border-e border-border/70",
     codeBlockLineNumber: cx("font-mono mt-2.5 pe-3 text-markdown-code-line-number", codeType),
-    strong: cx(variant === "reasoning" ? "font-normal" : "font-semibold", color.strong),
+    strong: cx(variant === "reasoning" ? "font-normal" : "font-bold", color.strong),
     emphasis: cx("italic", color.emphasis),
     strikethrough: cx("line-through", color.strikethrough),
     link: cx("no-underline", linkClassName ?? color.link),

@@ -1,4 +1,5 @@
 import { expectReactBox } from "../helpers/react-box";
+import { expectReactText } from "../helpers/react-text";
 import { describe, expect, test } from "nsh/test";
 
 import { leadTrackRowStates } from "../../src/ui/lead-track-row.states";
@@ -25,8 +26,7 @@ describe("LeadTrackRow", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("lead-track-row");
-    const texts = app.texts().join("\n");
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(app.texts(), node.text);
   });
 
   test("backticks are dropped from the track's text", async () => {

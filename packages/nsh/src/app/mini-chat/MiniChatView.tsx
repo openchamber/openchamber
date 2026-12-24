@@ -110,6 +110,7 @@ export function MiniChatView(props: MiniChatViewProps & { data: MiniChatData }) 
         body={(
           <ChildOpensHere.Provider value={(id) => sessionId.set(id)}>
             <ChatColumn
+              standalone
               data={data}
               testID={part(props.testID, "chat")}
               sessionId={sessionId()}

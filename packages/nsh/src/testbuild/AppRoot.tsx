@@ -45,6 +45,7 @@ import { memo, select, track } from "../state/bind";
 import { useHook } from "../state/hooks/use-hook";
 import { subscribeRuntimeEndpointChanged } from "../state/runtime-switch";
 import { FireworksProvider } from "../ui/fireworks-context";
+import { loadMarkdownRenderer } from "../ui/markdown-renderer";
 import { Toaster } from "../ui/sonner";
 import { OpenCodeUpdateToast } from "../ui/open-code-update-toast";
 import { OPENCODE_UPDATE_HOST } from "./opencode-update-host";
@@ -72,6 +73,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
   const settings = loadSurface(settingsOpen, () => import("./settings-surface"), () => useUIStore.getState().setSettingsDialogOpen(false));
   const dialogs = loadSurface(chromeReady, () => import("./dialog-surfaces"));
   const multirun = loadSurface(chromeReady, () => import("../app/multirun/MultirunScreen"));
+  loadSurface(chromeReady, loadMarkdownRenderer);
   effect(() => {
     if (chromeReady()) return;
     // Keep navigation reachable on failed or declined links and stalled history.

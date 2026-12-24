@@ -41,7 +41,7 @@ import { ChatContainerFixture } from "./chat-container";
 
 ## Needs from other units
 
-- `ChatEmptyState` receives the lifted initialization error. `ChatViewport`, `ComposerSlot`, `ChatQuoteHighlightLayer`, `ChatSearchBar`, `TimelineDialog`, `WorkStatusPanel`, `ReturnToParentButton`, `LeadDigestRow`, `session-placeholder` and the reply-start action retain their own interactions.
+- `ChatEmptyState` receives the lifted initialization error. `ChatViewport`, `ComposerSlot`, `ChatQuoteHighlightLayer`, `ChatSearchBar`, `TimelineDialog`, `WorkStatusPanel`, `ReturnToParentButton`, `LeadStrip`, `session-placeholder` and the reply-start action retain their own interactions.
 - Browser `ChatColumnProviders`, composer owner, form dock mode context, scroll shadow observer and search pointer ownership are not transplanted. The shell still needs column-scoped providers, a form-dock-mode bridge, native scrollbar shadows, and pointer-only search routing; the present shortcut is scoped to focus within the column.
 - `useSessionRecordRefresh`, `useColumnAutoReadAloud`, linked-message handling and scope-demand subscriptions are host effects. Their browser hooks are not copied into this unit.
 - Both fixtures select `host.params.state` / `?state=<id>` due to shared selection and auth stores. The default fixture compares the empty chat layout; the other states require runtime proof. Draft exit animation, stopped-space state, right-slot and overlay placement, pinned navigation and quote navigation are not paired in this fixture.

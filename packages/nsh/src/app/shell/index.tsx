@@ -61,6 +61,7 @@ import { memo, select, snapshot, track } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { AccountConsentHost } from "./account-consent-host";
 import { syncGuestScope } from "./guest-scope";
+import { currentLead } from "../lead/lead-view";
 import { workStatusContextUsage } from "../chat/work-status-card";
 import { WorkStatusColumn } from "./work-status-column";
 import { chatAreaWidth } from "../chat/work-status-placement";
@@ -283,6 +284,7 @@ export function AppShell(props: AppShellProps) {
   });
   const receivedPagesShown = useHook(() => useSharedPagesSurfaceShown());
   const subagentsShown = useHook(() => useSubagentsSurfaceShown());
+  const lead = currentLead();
   const guestBadges = select(useGuestBadgeStore, (state) => state.countByGuest);
   const workflowsAvailable = select(useUIStore, selectWorkflowsSurfaceAvailable);
   const switcher = loadSurface(() => props.chromeReady?.() !== false, () => import("../session-switcher"));
@@ -308,6 +310,7 @@ export function AppShell(props: AppShellProps) {
     trackerDescriptor: trackerDescriptor(),
     receivedPagesShown: receivedPagesShown(),
     subagentsShown: subagentsShown(),
+    lead: lead(),
     workflowsShown: workflowsAvailable() && Boolean(hooked().effectiveDirectory),
     guestSurfaces: guestSurfaces(),
     guestBadges: guestBadges(),

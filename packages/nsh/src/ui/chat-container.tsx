@@ -15,7 +15,6 @@ import { ChatQuoteHighlightLayer } from "./chat-quote-highlight-layer";
 import { ChatSearchBar } from "./chat-search-bar";
 import { ChatViewport } from "./chat-viewport";
 import { ComposerSlot } from "./composer-slot";
-import { LeadDigestRow } from "./lead-digest-row";
 import { ReturnToParentButton } from "./return-to-parent-button";
 import { resolveSessionPlaceholder } from "./session-placeholder";
 import { TimelineDialog } from "./timeline-dialog";
@@ -205,7 +204,6 @@ export function ChatContainer(props: ChatContainerProps) {
           onFocusIn={() => focused.set(true)} onFocusOut={() => focused.set(false)}>
           <ReturnToParentButton sessionId={id} directory={path} hidden={pinned() && id === props.pinnedSession?.sessionId}
             openSession={props.openSession ?? noop} registerParentSessionBack={props.registerParentSessionBack} />
-          {!pinned() && !draft() ? <LeadDigestRow sessionId={id} directory={path} /> : null}
           <ChatViewport {...props.viewportBindings} renderTimeline={props.renderTimeline} registerList={props.viewportBindings?.registerList ?? noop} captureOutgoingPosition={props.viewportBindings?.captureOutgoingPosition ?? noop} placeholder={placeholder} currentSessionId={id ?? ""} currentSessionKey={sessionKey}
             isDesktopExpandedInput={expanded} isMobile={mobile} formsInChat={formsInChat} tableExpansion={!pinned()}
             floatingComposer={floating} statusRowClearance={working ? props.composerOverlayHeight ?? 0 : 0}

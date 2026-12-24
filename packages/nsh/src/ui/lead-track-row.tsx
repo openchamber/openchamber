@@ -24,6 +24,8 @@ export type LeadTrackRowProps = {
 const MINUTE_MS = 60_000;
 const ROW = "w-full min-w-0 flex-row items-center gap-2 rounded-md px-2 py-0.5 text-[12.5px] leading-[18px]";
 
+const AUTO = { writingDirection: "auto" } as const;
+
 const plain = (text: string) => text.replace(/`/g, "");
 
 function TrackMark(props: { sessionId: string; state: TrackState; activity?: LeadTrackRowProps["turnActivity"] }) {
@@ -87,15 +89,10 @@ export function LeadTrackRow(props: LeadTrackRowProps) {
       <View class="h-5 w-3 shrink-0 items-center justify-center">
         {props.child && state() ? <TrackMark sessionId={props.child.session.id} state={state() ?? { kind: "done" }} activity={props.turnActivity} /> : null}
       </View>
-      <Text
-        testID={part("text")}
-        tooltip={[title(), line()].filter(Boolean).join("\n")}
-        class="min-w-0 flex-1 truncate text-start"
-      >
-        {title() ? <Text class="text-foreground">{title()}</Text> : null}
-        {title() && line() ? " " : null}
-        {line() ? <Text class={title() ? "text-muted-foreground" : "text-foreground"}>{line()}</Text> : null}
-      </Text>
+      <View testID={part("text")} class="min-w-0 flex-1">
+        {title() ? <Text class="text-foreground" style={AUTO}>{title()}</Text> : null}
+        {line() ? <Text class={title() ? "text-muted-foreground" : "text-foreground"} style={AUTO}>{line()}</Text> : null}
+      </View>
       {props.child && state() ? (
         <View testID={part("state")} class="max-w-[45%] shrink-0 flex-row items-center tabular-nums text-muted-foreground">
           <TrackStateText sessionId={props.child.session.id} state={state() ?? { kind: "done" }} now={props.now} />

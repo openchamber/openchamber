@@ -46,6 +46,8 @@ import { MultirunScreen } from "../multirun/MultirunScreen";
 import { SettingsApp } from "../settings";
 import type { SettingsPageRegistry } from "../settings/registry";
 import { WorkflowsSurface } from "../surfaces/workflows";
+import { LeadSurface } from "../lead/lead-panel";
+import { leadKey } from "../lead/lead-view";
 import { syncGuestScope } from "../shell/guest-scope";
 import { OverviewHost } from "../shell/overview";
 import type { DraftOptions } from "../sidebar/actions";
@@ -110,6 +112,12 @@ export function MobileShellView(props: MobileShellViewProps) {
   const extensionTabs = memo(() => guestTabs().map((guest) => guest.mode));
   const tabs = () => shownMobileWorkspaceTabs(order(), hidden(), extensionTabs());
   const tab = signal<MobileWorkspaceTab>(tabs()[0] ?? "status");
+  const workspaceDirectory = () => (props.workspaceDirectory === undefined ? props.directory : props.workspaceDirectory);
+  const leadOwner = leadKey(() => props.sessionId);
+  const lead = memo(() => Boolean(leadOwner() && workspaceDirectory()));
+  effect(() => {
+    if (!lead() && tab() === "lead") tab.set(tabs()[0] ?? "status");
+  });
   const id = (part: string) => (props.testID ? `${props.testID}-${part}` : undefined);
   let previewBack: (() => boolean) | null = null;
   let settingsBack: (() => boolean) | null = null;
@@ -132,7 +140,7 @@ export function MobileShellView(props: MobileShellViewProps) {
   const openSettings = (stage: MobileSettingsStage) => { settingsStage.set(stage); active.set("settings"); };
   const openWorkspace = () => {
     const current = tab();
-    if (!tabs().some((entry) => entry === current) && current !== "workflows" && current !== "pages") tab.set(tabs()[0] ?? "status");
+    if (!tabs().some((entry) => entry === current) && current !== "workflows" && current !== "pages" && !(current === "lead" && lead())) tab.set(tabs()[0] ?? "status");
     workspaceOpen.set(true);
   };
   const openFiles = () => { changes.set(null); tab.set("files"); workspaceOpen.set(true); };
@@ -249,8 +257,9 @@ export function MobileShellView(props: MobileShellViewProps) {
       pendingChangesDiff={request && "diff" in request ? request.diff : null} pendingChangesCommit={request && "commit" in request ? request.commit : null}
       onOpenPlan={plan.set} onOpenReceivedPage={received.set} variant="drawer" covered={Boolean(plan() || received() || active())}
       tabOrder={order()} hiddenTabs={hidden()} setTabOrder={(next) => snapshot(useUIStore).setMobileWorkspaceTabOrder(next)}
-      workflowsShown={workflowsAvailable() && Boolean(props.workspaceDirectory === undefined ? props.directory : props.workspaceDirectory)}
-      directory={props.workspaceDirectory === undefined ? props.directory : props.workspaceDirectory} onOpenSession={props.onSelectSession}
+      workflowsShown={workflowsAvailable() && Boolean(workspaceDirectory())} lead={lead()}
+      renderLead={({ directory, onLeave }) => <LeadSurface testID={id("lead")} directory={directory()} onLeave={onLeave} />}
+      directory={workspaceDirectory()} onOpenSession={props.onSelectSession}
       filesProps={{ files: props.workspaceFiles, draftSpace: props.workspaceDraftSpace, renderEditor: props.renderWorkspaceEditor }}
       renderChanges={props.renderWorkspaceChanges} renderTerminal={props.renderWorkspaceTerminal}
       workflowsProps={{ renderPanel: ({ directory, onLeave }) => <WorkflowsSurface directory={directory()} onLeave={onLeave} /> }}

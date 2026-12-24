@@ -29,8 +29,9 @@ const permissionProps = (permission: PermissionRequest) => ({
   },
 });
 
-export function SubagentsSurface(props: SurfaceProps) {
-  const sessionId = select(useSessionUIStore, (state) => state.currentSessionId);
+export function SubagentsSurface(props: SurfaceProps & { sessionId?: string }) {
+  const selected = select(useSessionUIStore, (state) => state.currentSessionId);
+  const sessionId = () => props.sessionId ?? selected();
   const rows = useHook(() => useSubagentRows(sessionId(), props.directory));
   const directoryState = useHook(() => useDirectorySync((state: State) => state, props.directory ?? undefined));
   const tokensById = computed(() => new Map(rows().map((row) => [row.child.id, formatTelemetryTokens(row.tokens)])));
