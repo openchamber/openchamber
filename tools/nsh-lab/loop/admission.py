@@ -2,11 +2,12 @@
 
 Room is what the running commands leave of the memory and the processors right now, less what they will still take. How much
 a command takes is learned from the last ones of its kind and from its own copy. A command that fits passes one that does not
-fit yet, for a while; after that room is kept for the one that waits. Every machine decides for itself.
+fit yet; only after five minutes room is kept for the one that waits. Every machine decides for itself.
 
 `python3 -B admission.py [HOURS]` prints how long commands waited here."""
 
 import atexit
+import bisect
 import collections
 import contextlib
 import fcntl
@@ -21,11 +22,11 @@ import time
 USUAL = dict(pair=(2.8, 2, 60), recapture=(2.5, 2, 120), rust=(5, 2, 300), bundle=(1.5, 2, 20), types=(3, 4, 30), types_ui=(6, 2, 60), gate=(4, 3, 40),
              test=(1.5, 1.5, 60), pages=(0.8, 1, 30), record=(8, 4, 600), tip=(4, 4, 30), seal=(8, 12, 300))
 KNOWN, ENOUGH = 60, 5
-# Seconds in which a smaller command may pass one that does not fit. After that the room that becomes free is kept for it.
-PATIENCE = 60
-# Most type checks and tests need no more GiB than this and are over in less than a minute. A compiler that needs 6 would not have
-# started in their room, so they may pass it for longer. Not without end: one after another they could keep it out.
-SMALL, PATIENCE_WITH_SMALL = 2, 300
+# Seconds in which others may pass one that does not fit. With a minute, on 24 December, commands of 3 GiB stood behind a compiler
+# of 6 while half of the memory was free. Not without end: one after another they could keep it out.
+PATIENCE = 300
+# Ends of the parts of a command's curve, in seconds since its start.
+PARTS = 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 300, 420, 600, 900, 1200
 # How much of what the running commands may still take counts. They peak one after another, hardly ever together.
 # All of it counted left half of the memory empty while a dozen commands waited.
 TOGETHER = 0.5
@@ -169,9 +170,8 @@ class Line:
         """Whether `mine` starts now. Those ahead that fit are about to start. Everybody finds the same answer."""
         (gib, cores, running), stand, now = room, [], time.time()
         for row in [*ahead, mine]:
-            patience = PATIENCE_WITH_SMALL if row["need"] <= SMALL else PATIENCE
             # Nobody passes a new tip that compiles nothing: it takes half a minute, and everybody works on an old one until then.
-            first = [other for other in stand if other.get("kind") == "tip" or now - other["since"] > patience]
+            first = [other for other in stand if other.get("kind") == "tip" or now - other["since"] > PATIENCE]
             memory, processors = gib - sum(other["need"] for other in first), cores - sum(other["cores"] for other in first)
             # Alone it needs nothing spare for others: open pages can hold the rest for hours. A few always run, whoever keeps the
             # machine busy.
@@ -230,7 +230,7 @@ class Line:
                             ticket.unlink(missing_ok=True)
                             self.note(mine, waiting.began, len(tickets), looks)
                             return True
-                        looks.append((1 - self.busy() / os.cpu_count(), room[0] < mine["need"]))
+                        looks.append((1 - self.busy() / os.cpu_count(), room[0] < mine["need"], room[1] < mine["cores"]))
                     if offer:
                         with contextlib.suppress(FileNotFoundError):
                             (self.moved / name).unlink()
@@ -246,15 +246,16 @@ class Line:
 
     def note(self, mine, began, waiting, looks, moved=False):
         """What stands here proves that the line works, or that it does not."""
-        waited, memory = time.time() - began, sum(short for _, short in looks)
-        idle = sum(idle for idle, _ in looks) / max(1, len(looks))
+        waited, memory = time.time() - began, sum(short for _, short, _ in looks)
+        turn = sum(not short and not slow for _, short, slow in looks)
+        idle = sum(idle for idle, *_ in looks) / max(1, len(looks))
         if waited >= 2 and not moved:
             print(f"Started after {waited:.0f}s of waiting, {100 * memory / max(1, len(looks)):.0f}% of it for memory and the rest for processors or a turn", flush=True)
         with contextlib.suppress(FileNotFoundError):
             if self.log.stat().st_size > 5e6:
                 self.log.replace(self.log.with_name("waits-old.jsonl"))
         with self.log.open("a") as log:
-            log.write(json.dumps(dict(t=round(time.time(), 1), kind=mine["kind"], place=mine["place"], waited=round(waited, 1), memory=round(memory / max(1, len(looks)), 2), line=waiting, idle=round(idle, 2), size=mine["size"], need=round(mine["need"], 2), **({"moved": True} if moved else {}))) + "\n")
+            log.write(json.dumps(dict(t=round(time.time(), 1), kind=mine["kind"], place=mine["place"], waited=round(waited, 1), memory=round(memory / max(1, len(looks)), 2), turn=round(turn / max(1, len(looks)), 2), line=waiting, idle=round(idle, 2), size=mine["size"], need=round(mine["need"], 2), **({"moved": True} if moved else {}))) + "\n")
 
     def reserve(self, place, mine, units):
         self.reserved.mkdir(parents=True, exist_ok=True)
@@ -291,6 +292,10 @@ class Line:
             if memory > row["peak"] * 1.1:
                 row["at"] = row["seconds"]
             row["peak"] = max(row["peak"], memory)
+            part = bisect.bisect(PARTS, row["seconds"])
+            curve = row.setdefault("curve", [])
+            curve += [0] * (part + 1 - len(curve))
+            curve[part] = max(curve[part], memory)
             with contextlib.suppress(OSError):  # A full disk must not end the measuring.
                 self.build.write(path, json.dumps(dict(peak=round(row["peak"], 2), using=round(row["using"], 2))))
 
@@ -308,6 +313,7 @@ class Line:
                 rows = self.past(row["kind"])[1 - KNOWN:]
                 self.build.write(self.history / f"{row['kind']}.json", json.dumps([*rows, dict(
                     place=row["place"], peak=round(row["peak"], 2), at=round(row.get("at", 0)), cores=round(row["total"] / row["seconds"], 2), size=row["size"],
+                    need=round(row["need"], 2), seconds=round(row["seconds"]), curve=[round(most, 2) for most in row["curve"]],  # The most in each of PARTS.
                     **({"sides": row["size"]} if row["kind"] == "pair" else {}))]))  # Kits of 24 December read this name.
         path.unlink(missing_ok=True)
         (self.live / path.name).unlink(missing_ok=True)

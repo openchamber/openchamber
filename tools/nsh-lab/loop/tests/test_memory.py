@@ -72,23 +72,16 @@ class MemoryTests(unittest.TestCase):
                 self.assertAlmostEqual(real.beyond_limit(), free - (13.07 if limit == 34 else float("inf")), 1)
                 self.assertEqual(real.spare(), 7 if limit == "max" and free > 35 else min(7, (free if limit == "max" else limit) / 5))
 
-    def test_a_small_command_passes_a_big_one_for_a_minute(self):
-        big, small = self.row(6), self.row(2.1)
+    def test_others_pass_a_big_command_for_five_minutes(self):
+        big, small = self.row(6, waited=290), self.row(3)
         self.assertTrue(self.turn(4, 9, big, small))
-        big["since"] -= 61
-        self.assertFalse(self.turn(4, 9, big, small))
-        self.assertTrue(self.turn(9, 9, big, small))
+        # The next one in the line stays too, and holds nobody up whom the first one lets pass.
+        self.assertTrue(self.turn(4, 9, big, self.row(5, waited=200), small))
         # One that fits starts in a moment, so its room is gone.
-        self.assertFalse(self.turn(4, 9, self.row(3), small))
-
-    def test_a_test_or_type_check_passes_it_for_longer(self):
-        big, small = self.row(6, waited=290), self.row(2)
-        self.assertTrue(self.turn(4, 9, big, small))
-        # The next one in the line is no small one. It stays, and holds nobody up whom the first one lets pass.
-        self.assertTrue(self.turn(4, 9, big, self.row(3, waited=200), small))
-        self.assertFalse(self.turn(4, 9, big, self.row(2), self.row(1), self.row(1.5)))
+        self.assertFalse(self.turn(4, 9, big, self.row(2), small))
         big["since"] -= 11
         self.assertFalse(self.turn(4, 9, big, small))
+        self.assertTrue(self.turn(9, 9, big, small))
 
     def test_nobody_passes_a_new_tip(self):
         self.assertFalse(self.turn(4, 9, dict(self.row(6), kind="tip"), self.row(2)))
@@ -201,6 +194,8 @@ class MemoryTests(unittest.TestCase):
             self.line.leave(place)
         [row] = self.line.past("types")
         self.assertEqual((row["place"], row["peak"], round(row["cores"])), ("chat", 1.5, 3))
+        # Two measurements at least: one before the second second is over and one after it.
+        self.assertEqual((row["curve"][:2], row["seconds"] >= 2, row["need"]), ([1.5, 1.5], True, 3))
         self.assertEqual((self.line.running(), list(self.line.live.iterdir())), ([], []))
 
     def test_what_is_still_to_come(self):
@@ -333,7 +328,7 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(said.count("not hung: number 1 of 1; this needs 6.0 GiB and"), 3, said)
         self.assertIn("Started after 70s of waiting, 100% of it for memory", said)
         row = json.loads(self.line.log.read_text())
-        self.assertEqual((row["waited"], row["memory"], row["idle"], row["line"]), (70, 1, 1, 1))
+        self.assertEqual((row["waited"], row["memory"], row["turn"], row["idle"], row["line"]), (70, 1, 0, 1, 1))
 
     def test_a_wait_ends_when_nobody_reads_it(self):
         self.left = -7
