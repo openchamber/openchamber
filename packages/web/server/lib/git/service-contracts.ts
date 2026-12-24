@@ -13,6 +13,7 @@ export interface GitOptions {
   stallTimeoutMs?: number;
   optionalLocks?: boolean;
   extraEnv?: NodeJS.ProcessEnv;
+  network?: boolean;
 }
 export interface GitCommandOptions {
   env?: NodeJS.ProcessEnv;
@@ -20,6 +21,7 @@ export interface GitCommandOptions {
   input?: string | Uint8Array;
   indexFile?: string;
   local?: boolean;
+  network?: boolean;
   signal?: AbortSignal;
 }
 export interface GitCommandResult {

@@ -35,6 +35,7 @@ import {
   WORKTREE_ARCHIVE_REF_PREFIX, assertWorktreeArchiveId, formatWorktreeArchiveMessage, parseArchivedSubmodules, parseWorktreeArchiveMessage, sessionIdListSchema,
 } from './worktree-archive-record.js';
 import { overlayEnvironment } from '../environment/variables.js';
+import { withoutNoglob } from './network-env.js';
 import { primaryWorktreeRootFromGitDir, unsupportedRepositoryRootReason } from './repository-root.js';
 import { createRemoteRefRefresher } from './refresh-remote-ref.js';
 import { pinCheckedOutBranch } from './checked-out-branch.js';
@@ -486,9 +487,7 @@ export const buildGitEnv = async (directory: string, withSshAgent = true) => {
   const variables = await directoryEnvironmentForGit(directory);
   const env = variables ? overlayEnvironment(inherited, variables) : inherited;
   for (const name of Object.keys(env)) if (PATHSPEC_MODE_ENV_NAMES.has(name.toUpperCase())) delete env[name];
-  if (process.platform === 'win32') {
-    env.MSYS = [env.MSYS, 'noglob'].filter(Boolean).join(' ');
-  }
+  if (process.platform === 'win32') env.MSYS = [env.MSYS, 'noglob'].filter(Boolean).join(' ');
   if (withSshAgent && (!env.SSH_AUTH_SOCK || !env.SSH_AUTH_SOCK.trim())) {
     const resolved = await resolveSshAuthSock();
     if (resolved) {
@@ -512,12 +511,11 @@ const simpleGitEnvOptions = (env: NodeJS.ProcessEnv) => {
   return { allowEnvironment: Object.keys(env), unsafe };
 };
 
-const createGit = async (directory: string, { stallTimeoutMs = 0, optionalLocks = true, extraEnv }: GitOptions = {}) => {
+const createGit = async (directory: string, { stallTimeoutMs = 0, optionalLocks = true, extraEnv, network = false }: GitOptions = {}) => {
   await directoryReachability.assertReachable(directory);
-  const env = { ...(await buildGitEnv(directory)), ...extraEnv };
-  if (!optionalLocks) {
-    env.GIT_OPTIONAL_LOCKS = '0';
-  }
+  const gitEnv = await buildGitEnv(directory);
+  const env = { ...(network ? withoutNoglob(gitEnv) : gitEnv), ...extraEnv };
+  if (!optionalLocks) env.GIT_OPTIONAL_LOCKS = '0';
   const spawnOptions = { windowsHide: true };
   const timeout = stallTimeoutMs > 0 ? { block: stallTimeoutMs } : undefined;
   const binary = getGitBinary();
@@ -1064,11 +1062,12 @@ const isMissingDirectoryError = <Failure>(error: Failure) => {
   return /directory that does not exist|does not exist|no such file or directory/i.test(text);
 };
 
-export const runGitCommand = async (cwd: string, args: string[], { env: envOverride, timeoutMs = 0, input, indexFile, local = false, signal }: GitCommandOptions = {}): Promise<GitCommandResult> => {
+export const runGitCommand = async (cwd: string, args: string[], { env: envOverride, timeoutMs = 0, input, indexFile, local = false, network = false, signal }: GitCommandOptions = {}): Promise<GitCommandResult> => {
   const readsEnd = Date.now() + timeoutMs;
   try {
     await directoryReachability.assertReachable(cwd);
-    const env = envOverride || await buildGitEnv(cwd, !local);
+    const gitEnv = envOverride || await buildGitEnv(cwd, !local);
+    const env = network ? withoutNoglob(gitEnv) : gitEnv;
     const options: GitExecOptions & { encoding?: BufferEncoding } = {
       cwd,
       env: indexFile === undefined ? env : { ...env, GIT_INDEX_FILE: indexFile },
@@ -4010,12 +4009,12 @@ async function getRemoteDefaultBranches(git: SimpleGit) {
 const REMOTE_HEADS_TTL_MS = 30_000;
 const remoteHeadsCache = new Map<string, { at: number; localKey: string; heads: Promise<Set<string>> }>();
 
-const readRemoteHeads = (git: SimpleGit, directory: string, remote: RemoteWithRefs, localRefs: string[]) => {
+const readRemoteHeads = (directory: string, remote: RemoteWithRefs, localRefs: string[]) => {
   const key = `${directory}\0${remote.name}\0${remote.refs?.fetch ?? ''}`;
   const localKey = localRefs.join('\n');
   const cached = remoteHeadsCache.get(key);
   if (cached && cached.localKey === localKey && Date.now() - cached.at < REMOTE_HEADS_TTL_MS) return cached.heads;
-  const heads = git.raw(['ls-remote', '--heads', '--', remote.name]).then((output) => {
+  const heads = createGit(directory, { network: true }).then((git) => git.raw(['ls-remote', '--heads', '--', remote.name])).then((output) => {
     const names = new Set<string>();
     for (const line of output.trim().split('\n')) {
       if (line.includes('\trefs/heads/')) names.add((line.split('\t')[1] ?? '').replace('refs/heads/', ''));
@@ -4038,7 +4037,7 @@ async function filterActiveRemoteBranches(git: SimpleGit, directory: string, rem
     await Promise.all(remotes.map(async (remote) => {
       try {
         const localRefs = remoteBranches.filter((branch) => branch.startsWith(`remotes/${remote.name}/`));
-        branchesByRemote.set(remote.name, await readRemoteHeads(git, directory, remote, localRefs));
+        branchesByRemote.set(remote.name, await readRemoteHeads(directory, remote, localRefs));
       } catch {
         unreachableRemotes.add(remote.name);
       }
@@ -4092,7 +4091,7 @@ const gitRefExists = async (git: SimpleGit, ref: string) => {
   }
 };
 
-const resolveBranchCheckoutTarget = async (git: SimpleGit, branchName: string) => {
+const resolveBranchCheckoutTarget = async (git: SimpleGit, repoRoot: string, branchName: string) => {
   const requested = String(branchName || '').trim();
   if (!requested) {
     throw new Error('Branch name is required');
@@ -4118,7 +4117,7 @@ const resolveBranchCheckoutTarget = async (git: SimpleGit, branchName: string) =
 
   if (!(await gitRefExists(git, `refs/remotes/${remoteRef}`))) {
     try {
-      await git.fetch(remote.name, localBranch);
+      await (await createGit(repoRoot, { network: true })).fetch(remote.name, localBranch);
     } catch (error) {
       throw new Error(`Failed to fetch ${localBranch} from ${remote.name}: ${errorField(error, 'message') || error}`);
     }
@@ -4132,10 +4131,10 @@ const resolveBranchCheckoutTarget = async (git: SimpleGit, branchName: string) =
 };
 
 export async function checkoutBranch(directory: string, branchName: string) {
-  const { git } = await createRepositoryGitContext(directory);
+  const { git, repoRoot } = await createRepositoryGitContext(directory);
 
   try {
-    const target = await resolveBranchCheckoutTarget(git, branchName);
+    const target = await resolveBranchCheckoutTarget(git, repoRoot, branchName);
     if (target.branch.startsWith('-')) throw new Error(`Invalid branch name: ${target.branch}`);
     await git.raw(target.remoteRef
       ? ['checkout', '-b', target.branch, '--track', target.remoteRef]
@@ -5159,7 +5158,7 @@ const fetchRemoteBranchRef = async (primaryWorktree: string, remoteName: string,
   }
 
   const refspec = `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`;
-  const result = await runGitCommand(primaryWorktree, ['fetch', '--', remote, refspec], { timeoutMs: SOURCE_BRANCH_FETCH_TIMEOUT_MS });
+  const result = await runGitCommand(primaryWorktree, ['fetch', '--', remote, refspec], { network: true, timeoutMs: SOURCE_BRANCH_FETCH_TIMEOUT_MS });
   if (result.timedOut) throw new Error(`Fetching ${remote}/${branch} did not finish within ${SOURCE_BRANCH_FETCH_TIMEOUT_MS / 1000} seconds`);
   if (!result.success) throw new Error(result.message || `Failed to fetch ${remote}/${branch}`);
 };

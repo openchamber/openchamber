@@ -5,6 +5,7 @@ import path from 'node:path';
 import { directoryReachability } from '../directory-reachability/index.js';
 import { REMOTE_MACHINES_BLOCKED_ERROR, areRemoteMachinesBlocked } from '../enterprise-mode.js';
 import { GIT_LAUNCH_DIRECTORY, gitArgsIn } from '../git/git-launch.js';
+import { withoutNoglob } from '../git/network-env.js';
 import { redactGitText } from '../git/redaction.js';
 import { createRemoteCredentials, type ManagedGitAccounts, type RemoteCredential } from '../git/remote-credential.js';
 import { buildGitEnv, getGitBinary, getRemotes, resolveWorktreeTopLevel, runGitCommand } from '../git/service.js';
@@ -30,7 +31,7 @@ export const configureSatelliteCredentials = (accounts: ManagedGitAccounts, read
 };
 
 const noninteractiveGitEnv = async (cwd: string) => {
-  const env = await buildGitEnv(cwd);
+  const env = withoutNoglob(await buildGitEnv(cwd));
   const configured = env.GIT_SSH_COMMAND || (await runGitCommand(cwd, ['config', '--get', 'core.sshCommand'], { env, timeoutMs: 2_000 })).stdout.trim();
   const ssh = configured || (env.GIT_SSH ? `'${env.GIT_SSH.replace(/'/g, "'\\''")}'` : 'ssh');
   return Object.assign(env, {

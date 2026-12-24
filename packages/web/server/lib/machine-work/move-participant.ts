@@ -274,7 +274,7 @@ export function createMoveParticipant(journal: MovedSessions, { openCode, assert
           if (!state.onRemote) {
             if (!state.branch) throw new IntakeError('commit_not_pushed', 'The session runs on a commit that is not on the remote; push it first');
             if (!input.push) throw new IntakeError('push_required', `${state.branch} is not on the remote yet; push it first`);
-            const pushed = await runGitCommand(state.checkout, ['push', '-u', 'origin', state.branch]);
+            const pushed = await runGitCommand(state.checkout, ['push', '-u', 'origin', state.branch], { network: true });
             if (!pushed.success) throw new IntakeError('push_failed', `Pushing ${state.branch} failed: ${pushed.stderr.trim()}`);
           }
           const seal = await createMachineFileSeal(hubServerId, hubKey);
