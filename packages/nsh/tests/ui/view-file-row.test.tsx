@@ -58,11 +58,19 @@ describe("FileRow", () => {
 
   test("deeper rows start further in, by React's indent", async () => {
     const app = await openUnit("view-file-row");
-    const top = app.layout("id:view-file-row-file-name");
+    const top = app.layout("id:view-file-row-folder-name");
     const nested = app.layout("id:view-file-row-folder-open-name");
-    const frameTop = app.layout("id:view-file-row-file-frame");
+    const frameTop = app.layout("id:view-file-row-folder-frame");
     const frameNested = app.layout("id:view-file-row-folder-open-frame");
     expect(top && nested && frameTop && frameNested ? nested.x - frameNested.x - (top.x - frameTop.x) : null).toBe(24);
+  });
+
+  test("a name wider than the pane widens its row, so the tree can scroll to its end", async () => {
+    const app = await openUnit("view-file-row");
+    const row = app.layout("id:view-file-row-long-name-row")!;
+    const name = app.layout("id:view-file-row-long-name-name")!;
+    expect(row.width).toBeGreaterThan(app.layout("id:view-file-row-long-name-frame")!.width);
+    expect(name.x + name.width).toBeLessThanOrEqual(row.x + row.width);
   });
 
   test("the menu button is hidden with a fine pointer", async () => {

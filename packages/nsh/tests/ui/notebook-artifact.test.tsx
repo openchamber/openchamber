@@ -5,6 +5,7 @@ import { notebookArtifactStates } from "../../src/ui/notebook-artifact.states";
 import reactDark from "../../units/notebook-artifact/react.dark.layout.json";
 import reactLight from "../../units/notebook-artifact/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
+import { reactTextPieces } from "../helpers/react-text";
 
 const states = [...notebookArtifactStates];
 const base = "notebook-artifact-base";
@@ -25,8 +26,13 @@ describe("NotebookArtifact", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("notebook-artifact");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    // React draws line numbers with CSS and each code line as its own element, so its text has neither numbers nor breaks.
+    const runs = app.texts().flatMap((text) => text.split("\n")).filter((text) => !/^\d+$/.test(text) || text === "255");
+    const nodes = reactLight.nodes.filter((node: { text: string | null }) => node.text?.trim());
+    expect(nodes.length).toBeGreaterThan(0);
+    for (const { testID, text } of nodes) {
+      expect({ testID, text, found: reactTextPieces(runs, text, [], () => true) !== null }).toEqual({ testID, text, found: true });
+    }
   });
 
   test("the meta bar counts the cells and gives the size", async () => {
@@ -44,7 +50,7 @@ describe("NotebookArtifact", () => {
 
   test("outputs keep their text without terminal colors, and an error shows its traceback", async () => {
     const app = await openUnit("notebook-artifact");
-    expect(app.texts()).toContain("255\n");
+    expect(app.texts()).toContain("255");
     expect(app.texts()).toContain("KeyError Traceback (most recent call last)\nKeyError: 'mar'");
     expect(app.texts()).toContain("{'jan': 120, 'feb': 135}");
     expect(app.shows(`id:${base}-cell-3-output-0`)).toBe(true);
@@ -55,7 +61,8 @@ describe("NotebookArtifact", () => {
     const app = await openUnit("notebook-artifact");
     const id = "notebook-artifact-outputs";
     expect(app.texts()).toContain("ErrorException: boom");
-    for (const cell of [0, 1, 2, 3]) expect(app.count(`id:${id}-cell-${cell}-output-0`)).toBe(1);
+    for (const cell of [0, 1, 2]) expect(app.count(`id:${id}-cell-${cell}-output-0`)).toBe(1);
+    expect(app.shows(`id:${id}-cell-3-output-0`)).toBe(false);
     expect(app.texts().some((entry) => entry.includes("4 cells"))).toBe(true);
   });
 });

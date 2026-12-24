@@ -18,7 +18,7 @@ import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { createFileTreeDisclosure, FileTreeDisclosureBlock } from "./file-tree-disclosure";
 import type { FileTreeDisclosureSegment } from "./file-tree-disclosure";
-import { FileTreeIndentGuides } from "./file-tree-row-parts";
+import { FileTreeIndentGuides, useFileTreePane } from "./file-tree-row-parts";
 import { Icon } from "./icon";
 import { Tooltip } from "./tooltip";
 import { FileRow } from "./view-file-row";
@@ -124,23 +124,28 @@ export function useFileTreeRendering(args: FileTreeRenderingArgs) {
     : renderNode(entry.node, entry.depth, null, true);
 
   function renderErrorRow(path: string, depth: number, error: string): JSX.Element {
+    return <ErrorRow path={path} depth={depth} error={error} />;
+  }
+
+  function ErrorRow(props: { path: string; depth: number; error: string }) {
+    const pane = useFileTreePane();
     return (
       <View
-        testID={args.testID ? `${args.testID}-${path}-error` : undefined}
-        class={`relative flex-row items-center gap-2 py-1 pe-2 text-muted-foreground ${META}`}
-        style={{ paddingLeft: paddingFor(depth + 1) }}
+        testID={args.testID ? `${args.testID}-${props.path}-error` : undefined}
+        class={`sticky start-0 flex-row items-center gap-2 py-1 pe-2 text-muted-foreground ${META}`}
+        style={{ paddingLeft: paddingFor(props.depth + 1), width: pane()?.width || undefined }}
       >
-        <FileTreeIndentGuides depth={depth + 1} />
-        <View class="min-w-0 flex-1" tooltip={error}>
-          <Text class="truncate text-status-error">{error}</Text>
+        <FileTreeIndentGuides depth={props.depth + 1} />
+        <View class="min-w-0 flex-1" tooltip={props.error}>
+          <Text class="truncate text-status-error">{props.error}</Text>
         </View>
         <Tooltip sideOffset={6} content={<Text>{t("contextTooltips.files.retryFolder")}</Text>}>
           <Button
-            testID={args.testID ? `${args.testID}-${path}-retry` : undefined}
+            testID={args.testID ? `${args.testID}-${props.path}-retry` : undefined}
             variant="ghost"
             size="xs"
             class="h-6 gap-1"
-            onPress={() => void args.fileDirectory.refreshDirectory(path)}
+            onPress={() => void args.fileDirectory.refreshDirectory(props.path)}
           >
             <Icon name="refresh" class="size-3.5" />
             <Text>{t("filesView.tree.actions.refreshTitle")}</Text>

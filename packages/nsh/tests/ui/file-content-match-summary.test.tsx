@@ -9,7 +9,7 @@ import { openUnit } from "../helpers/open-unit";
 
 type ReferenceNode = {
   testID: string;
-  bounds: { height: number };
+  bounds: { width: number; height: number };
   background: string | null;
   text: string | null;
 };
@@ -26,6 +26,10 @@ describe("FileContentMatchSummary", () => {
           const selector = `id:${testID}`;
           const expected = nodes.find((node) => node.testID === testID);
           expect(expected?.testID).toBe(testID);
+          if (expected && (expected.bounds.width === 0 || expected.bounds.height === 0)) {
+            expect({ testID, shown: app.shows(selector) }).toEqual({ testID, shown: false });
+            continue;
+          }
           expect(app.count(selector)).toBe(1);
           expectReactBox({ id: expected?.testID, height: app.layout(selector)?.height }, { id: expected?.testID, height: expected?.bounds.height });
           expectReactBox({ id: testID, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {

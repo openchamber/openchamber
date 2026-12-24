@@ -879,7 +879,7 @@ export function ScheduledTaskEditorDialog(props: ScheduledTaskEditorDialogProps)
         >
           <View class="shrink-0 px-4 pt-5 pb-3 sm:px-6">
             <View class="mx-auto w-full max-w-2xl">
-              <DialogTitle testID={part("title")} class="items-start font-medium">{title}</DialogTitle>
+              <DialogTitle testID={part("title")} class="items-start font-medium" textClass="text-[13.5px] leading-none max-[1025px]:pointer-coarse:text-[16px]">{title}</DialogTitle>
               <DialogDescription testID={part("description")} class="mt-0.5 items-start">{description}</DialogDescription>
             </View>
           </View>

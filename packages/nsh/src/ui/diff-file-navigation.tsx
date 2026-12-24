@@ -11,7 +11,7 @@ import { cx } from "./class-names";
 import { formatDiffTotals } from "./diff-data";
 import { FileReviewedButton } from "./file-reviewed-button";
 import { createFileTreeDisclosure, FileTreeDisclosureBlock } from "./file-tree-disclosure";
-import { FileTreeChevron, FileTreeIndentGuides, FileTreeRowEnd, FileTreeStatusLetter } from "./file-tree-row-parts";
+import { FileTreeChevron, FileTreeIndentGuides, FileTreeRowEnd, fileTreeRowEndFill, FileTreeStatusLetter } from "./file-tree-row-parts";
 import { FileTypeIcon } from "./file-type-icon";
 import { Icon } from "./icon";
 import { ReviewFileMark } from "./review-file-mark";
@@ -139,12 +139,12 @@ export function FileTree(props: FileTreeProps) {
             accessibilityLabel={t(expanded() ? "diffView.fileTree.collapseDirectoryAria" : "diffView.fileTree.expandDirectoryAria", { path: row.path })}
             onPress={() => toggle(row.path)}
             tooltip={rowTooltip(<Text>{row.path}</Text>)}
-            class={`w-full flex-row items-center gap-1 rounded-md py-1 text-muted-foreground hover:bg-interactive-hover hover:text-foreground ${FOCUS}`}
+            class={`group w-full flex-row items-center gap-1 rounded-md py-1 text-muted-foreground hover:bg-interactive-hover hover:text-foreground ${FOCUS}`}
             style={{ paddingStart: padding }}
           >
             <FileTreeChevron expanded={expanded()} />
             <Text class={`min-w-0 flex-1 truncate ${META}`}>{row.label}</Text>
-            <FileTreeRowEnd className="pe-2" />
+            <FileTreeRowEnd className="pe-2" fillClass={fileTreeRowEndFill(false)} />
           </View>
         </View>
       );
@@ -163,7 +163,7 @@ export function FileTree(props: FileTreeProps) {
           accessibilityDescription={reviewed() ? t("diffView.reviewed.label") : undefined}
           accessibilityState={{ selected: active() }}
           onPress={() => props.onSelectFile(file.path)}
-          class={cx("w-full flex-row items-center gap-1.5 rounded-md py-1", FOCUS, active() ? ACTIVE : "text-foreground/90 group-hover:bg-interactive-hover group-hover:text-foreground")}
+          class={cx("group w-full flex-row items-center gap-1.5 rounded-md py-1", FOCUS, active() ? ACTIVE : "text-foreground/90 group-hover:bg-interactive-hover group-hover:text-foreground")}
           style={{ paddingStart: padding }}
           tooltip={rowTooltip(<Text>{file.path}</Text>)}
         >
@@ -171,7 +171,7 @@ export function FileTree(props: FileTreeProps) {
           <Text class={cx(`min-w-0 flex-1 truncate ${META}`, reviewed() && !active() && "text-muted-foreground")} style={{ writingDirection: direction() }}>
             {row.name}
           </Text>
-          <FileTreeRowEnd className="pe-2">
+          <FileTreeRowEnd className="pe-2" fillClass={fileTreeRowEndFill(active())}>
             <ReviewFileMark {...props.reviewFileMark?.(file.path)} path={file.path} />
             <FileTreeStatusLetter code={descriptor.code} color={descriptor.color} label={translate(descriptor.descriptionKey)} />
             <View class="w-6 shrink-0" />

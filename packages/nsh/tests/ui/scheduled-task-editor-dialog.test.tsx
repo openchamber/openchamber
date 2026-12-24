@@ -6,6 +6,7 @@ import { scheduledTaskEditorDialogStates } from "../../src/ui/scheduled-task-edi
 import reactDark from "../../units/scheduled-task-editor-dialog/react.dark.layout.json";
 import reactLight from "../../units/scheduled-task-editor-dialog/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const PARTS = ["", "-title", "-name", "-prompt", "-footer", "-auto-accept", "-cancel", "-save"];
 
@@ -32,8 +33,7 @@ describe("ScheduledTaskEditorDialog", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("scheduled-task-editor-dialog");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes, ["Close", t("sessions.scheduledTasks.editor.description")]);
   });
 
   test("every state opens with the edit title", async () => {

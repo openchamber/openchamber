@@ -16,7 +16,7 @@ import { cx } from "./class-names";
 import { ContextMenu, ContextMenuItem, ContextMenuSeparator } from "./context-menu";
 import { DropdownMenu, DropdownMenuItem, DropdownMenuSeparator } from "./dropdown-menu/dropdown-menu";
 import type { FileTreeDroppedFiles } from "./file-tree-drop";
-import { FileTreeChevron, FileTreeFileMarkers, FileTreeFolderBadge, FileTreeIndentGuides, FileTreeRowEnd } from "./file-tree-row-parts";
+import { FileTreeChevron, FileTreeFileMarkers, FileTreeFolderBadge, FileTreeIndentGuides, FileTreeRowEnd, fileTreeRowEndFill } from "./file-tree-row-parts";
 import { FileTypeIcon } from "./file-type-icon";
 import { GuestIcon } from "./guest-rail-icon";
 import { Icon } from "./icon";
@@ -179,7 +179,7 @@ function FileRow(props: FileRowProps) {
   };
 
   const rowClass = () => cx(
-    "w-full flex-row items-center gap-1.5 rounded-md py-1 text-start",
+    "group w-full flex-row items-center gap-1.5 rounded-md py-1 text-start",
     props.isDropTarget ? DROP_TARGET_CLASS : reactOnlyClasses(fileTreeRowStateClassName(props.isActive)),
     !props.isDropTarget && !props.isActive && "focus-visible:bg-interactive-hover focus-visible:text-foreground",
     props.isDragSource && "opacity-50",
@@ -196,7 +196,7 @@ function FileRow(props: FileRowProps) {
         <>
           <FileTreeIndentGuides depth={props.depth} />
           <FileDropZone
-            class="w-full"
+            class="w-max min-w-full shrink-0"
             onFiles={({ files }) => {
               if (acceptsFiles()) props.onDropFiles(uploadDirectory(), files);
               else props.onSetDropTarget(null);
@@ -223,12 +223,17 @@ function FileRow(props: FileRowProps) {
                 <FileTypeIcon filePath={props.node.path} extension={props.node.extension} class="ms-0.5 size-3.5" />
               )}
               <Text
-                class="flex-1 whitespace-nowrap text-[12.5px] leading-[18px]"
+                class="shrink-0 grow whitespace-nowrap text-[12.5px] leading-[18px]"
+                style={{ width: "max-content" }}
                 tooltip={<TooltipContent testID={sub(props.testID, "path")}><Text>{props.node.path}</Text></TooltipContent>}
               >
                 {props.node.name}
               </Text>
-              <FileTreeRowEnd className="pe-2">
+              <FileTreeRowEnd
+                className="pe-2"
+                fillClass={fileTreeRowEndFill(props.isActive || props.isDropTarget === true)}
+                ringClass={props.isDropTarget ? "border-primary" : undefined}
+              >
                 {!isDir() ? <FileTreeFileMarkers isOpen={props.isOpen} status={props.status} /> : null}
                 {isDir() && props.badge ? <FileTreeFolderBadge badge={props.badge} /> : null}
               </FileTreeRowEnd>

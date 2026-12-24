@@ -35,6 +35,7 @@ import { createFileTreeMoveGesture } from "./file-tree-move-gesture";
 import { FileTreeFallbackList } from "./file-tree-fallback-list";
 import { FileTreeMoveDialog } from "./file-tree-move-dialog";
 import { FileTreeSearchField, type FileTreeSearchFieldProps, type FileTreeSearchMode } from "./file-tree-search-field";
+import { createFileTreeSideways } from "./file-tree-sideways";
 import { FileTreeToolbar } from "./file-tree-toolbar";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { MemoizedFileRow } from "./sidebar-files-tree-file-row";
@@ -195,6 +196,7 @@ function SidebarFilesTreeContent(props: SidebarFilesTreeProps & { scope: Sidebar
     moveTargetFor: (source, over) => props.dragDrop?.moveTargetFor?.(source, over) ?? null,
     setMoveDropTarget: (target) => props.dragDrop?.setMoveDropTarget(target),
   });
+  const sideways = createFileTreeSideways({ onScroll: () => moveGesture.treeScrolled() });
   const searchInputRef: FileTreeSearchFieldProps["inputRef"] = { current: null };
   const handleRevealPath = (path: string) => {
     void files()?.revealPath?.(path).catch(() => toast.error(t("sidebarFilesTree.toast.revealFailed")));
@@ -306,7 +308,7 @@ function SidebarFilesTreeContent(props: SidebarFilesTreeProps & { scope: Sidebar
       const error = () => (rowProps.row.kind === "error" ? rowProps.row : first);
       return (
         <View>
-          <FileTreeErrorRow depth={error().depth} message={error().message} directory={error().directory} onRefresh={(directory: string) => tree().listing.refreshDirectory(directory)} />
+          <FileTreeErrorRow depth={error().depth} message={error().message} directory={error().directory} onRefresh={(directory: string) => tree().listing.refreshDirectory(directory)} viewportWidth={sideways.paneWidth() || undefined} />
         </View>
       );
     }
@@ -403,13 +405,16 @@ function SidebarFilesTreeContent(props: SidebarFilesTreeProps & { scope: Sidebar
             onRefreshRoot={() => tree().listing.refreshRoot()}
           />
           {showsTree() ? (
-            <View testID={part("tree")} class="relative min-w-full">
-              <Each of={tree().segments} key={(segment) => (segment.kind === "row" ? rowKey(segment.row) : `block:${segment.id}`)}>
-                {(segment) => <TreeSegment segment={segment()} />}
-              </Each>
-            </View>
+            <sideways.Tree>
+              <View testID={part("tree")} class="relative">
+                <Each of={tree().segments} key={(segment) => (segment.kind === "row" ? rowKey(segment.row) : `block:${segment.id}`)}>
+                  {(segment) => <TreeSegment segment={segment()} />}
+                </Each>
+              </View>
+            </sideways.Tree>
           ) : null}
         </ScrollableOverlay>
+        <sideways.Bar />
       </FileDropZone>
       <FileTreeDropIndicator
         uploadTarget={tree().dropIndicatorTarget}

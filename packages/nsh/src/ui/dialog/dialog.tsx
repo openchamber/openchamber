@@ -304,14 +304,14 @@ function textAlign(sheet: boolean) {
   return sheet ? "items-start" : "items-center sm:items-start";
 }
 
-export function DialogTitle(props: DialogTextProps & { icon?: IconName }) {
+export function DialogTitle(props: DialogTextProps & { icon?: IconName; textClass?: string }) {
   const surface = SurfaceContext();
   effect(() => surface.setTitle(props.children));
   const layout = () => (props.icon ? "flex-row items-center gap-2" : textAlign(surface.sheet));
   return (
     <View testID={props.testID} role="header" class={`${layout()} font-semibold text-foreground ${props.class ?? ""}`}>
       {props.icon ? <Icon name={props.icon} class="size-5" /> : null}
-      <Text class="text-[14px] leading-none max-[1025px]:pointer-coarse:text-[16px]">{props.children}</Text>
+      <Text class={props.textClass ?? "text-[14px] leading-none max-[1025px]:pointer-coarse:text-[16px]"}>{props.children}</Text>
     </View>
   );
 }

@@ -1,4 +1,4 @@
-import { Scroll, Text, View } from "nsh";
+import { Text, View } from "nsh";
 import type { InputRef, JSX, ViewRef } from "nsh";
 import { Input as NativeInput } from "nsh/base";
 
@@ -13,6 +13,7 @@ import type { useFileUploads } from "@/components/views/files/view/useFileUpload
 
 import { t } from "../lib/i18n";
 import { Button } from "./button";
+import { createFileTreeSideways } from "./file-tree-sideways";
 import { FileTypeIcon } from "./file-type-icon";
 import { GitignoredToggleButton } from "./gitignored-toggle-button";
 import { Icon } from "./icon";
@@ -133,6 +134,7 @@ function FileTreePanel(props: RenderFileTreePanelProps) {
   const id = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
   const tr = props.t ?? t;
   const refresh = () => { void props.fileDirectory.refreshRoot(); };
+  const sideways = createFileTreeSideways();
   const open = (dialog: "createFile" | "createFolder") =>
     props.operations.handleOpenDialog(dialog, { path: props.scope.currentDirectory, type: "directory" });
   const content = () => {
@@ -175,7 +177,7 @@ function FileTreePanel(props: RenderFileTreePanelProps) {
         )}
       </View>
     );
-    return showsTree ? <Scroll horizontal scrollbar={false} class="w-full">{list}</Scroll> : list;
+    return showsTree ? <sideways.Tree>{list}</sideways.Tree> : list;
   };
   return () => props.scope.treeEnabled ? (
     <View testID={props.testID} web={{ element: "section" }} class="h-full min-h-0 w-full overflow-hidden bg-background">
@@ -205,9 +207,12 @@ function FileTreePanel(props: RenderFileTreePanelProps) {
         />
         <TreeAction testID={id("refresh")} label={tr("filesView.tree.actions.refreshTitle")} icon="refresh" onPress={refresh} />
       </View>
-      <ScrollableOverlay memoryKey={props.memoryKey} memoryReady={props.memoryReady} outerClass="min-h-0 flex-1" contentClass="px-3 py-2">
-        {content}
-      </ScrollableOverlay>
+      <View class="relative min-h-0 flex-1">
+        <ScrollableOverlay memoryKey={props.memoryKey} memoryReady={props.memoryReady} outerClass="min-h-0 flex-1" contentClass="px-3 py-2">
+          {content}
+        </ScrollableOverlay>
+        <sideways.Bar />
+      </View>
     </View>
   ) : null;
 }

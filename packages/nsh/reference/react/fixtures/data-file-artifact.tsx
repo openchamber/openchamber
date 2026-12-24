@@ -8,7 +8,7 @@ import { I18nProvider, useI18n } from "@/lib/i18n";
 
 import { dataFileArtifactCases, dataFileArtifactColumns, dataFileCsv } from "../../../src/ui/data-file-artifact.states";
 import type { DataFileArtifactState } from "../../../src/ui/data-file-artifact.states";
-import { Tag, Tagger } from "./tag";
+import { Tagger } from "./tag";
 
 const cases = () => dataFileArtifactCases(new URLSearchParams(location.search).get("case") ?? undefined);
 
@@ -70,15 +70,13 @@ function FixtureFile({ state }: { state: DataFileArtifactState }) {
     <div ref={root} className="flex min-h-0 flex-1 flex-col">
       <Button data-testid={`${id}-replace`} variant="ghost" size="xs" onClick={() => setPath("/workspace/replacement.csv")}>Switch file</Button>
       <div className="min-h-0 flex-1">
-        <Tag id={id}>
-          <DataFileArtifact
-            name={state.name}
-            path={path}
-            sizeBytes={state.sizeBytes}
-            loadBytes={loadBytes}
-            actions={<Button data-testid={`${id}-download`} size="xs">Download file</Button>}
-          />
-        </Tag>
+        <DataFileArtifact
+          name={state.name}
+          path={path}
+          sizeBytes={state.sizeBytes}
+          loadBytes={loadBytes}
+          actions={<Button data-testid={`${id}-download`} size="xs">Download file</Button>}
+        />
       </div>
     </div>
   );
@@ -88,7 +86,8 @@ function TagActions() {
   const { t } = useI18n();
   return <Tagger apply={(root) => {
     for (const { id } of cases()) {
-      const view = root.querySelector(`[data-testid="${id}"]`);
+      const view = root.querySelector(`[data-testid="${id}-replace"]`)?.nextElementSibling?.firstElementChild;
+      view?.setAttribute("data-testid", id);
       const textarea = view?.querySelector("textarea");
       textarea?.setAttribute("data-testid", `${id}-query-field`);
       const labels = [

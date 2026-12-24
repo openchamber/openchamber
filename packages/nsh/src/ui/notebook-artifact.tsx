@@ -38,18 +38,21 @@ export type NotebookArtifactProps = {
 
 const PRE_CLASS = "font-mono text-[12.5px] leading-[18px] whitespace-pre-wrap";
 
+function OutputText(props: { text: string; class: string; testID?: string }) {
+  const shown = () => stripAnsi(props.text).replace(/\n$/, "");
+  return <View testID={props.testID}>{shown() ? <Text class={`${PRE_CLASS} ${props.class}`}>{shown()}</Text> : null}</View>;
+}
+
 const stripAnsi = (value: string): string => value.replace(new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*[A-Za-z]`, "g"), "");
 
 function OutputBlock(props: { value: Output; htmlOutputDocument?: (html: string) => string; testID?: string }) {
   const value = props.value;
   if (value.output_type === "error") {
     return (
-      <Text testID={props.testID} class={`${PRE_CLASS} text-status-error`}>
-        {stripAnsi((value.traceback ?? [`${value.ename}: ${value.evalue}`]).join("\n"))}
-      </Text>
+      <OutputText testID={props.testID} class="text-status-error" text={(value.traceback ?? [`${value.ename}: ${value.evalue}`]).join("\n")} />
     );
   }
-  if (value.text !== undefined) return <Text testID={props.testID} class={`${PRE_CLASS} text-foreground`}>{stripAnsi(value.text)}</Text>;
+  if (value.text !== undefined) return <OutputText testID={props.testID} class="text-foreground" text={value.text} />;
   const data = value.data ?? {};
   const image = data["image/png"] || data["image/jpeg"];
   if (image) {
@@ -66,7 +69,7 @@ function OutputBlock(props: { value: Output; htmlOutputDocument?: (html: string)
   if (html) {
     return <WebView testID={props.testID} html={props.htmlOutputDocument ? props.htmlOutputDocument(html) : html} allowNavigation={[]} class="h-64 w-full rounded bg-white" />;
   }
-  return <Text testID={props.testID} class={`${PRE_CLASS} text-foreground`}>{stripAnsi(data["text/plain"] ?? "")}</Text>;
+  return <OutputText testID={props.testID} class="text-foreground" text={data["text/plain"] ?? ""} />;
 }
 
 export function NotebookArtifact(props: NotebookArtifactProps) {

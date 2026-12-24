@@ -8,7 +8,7 @@ import { direction, t, template } from "../lib/i18n";
 import type { LayoutDirection } from "../lib/i18n";
 import { cx } from "./class-names";
 import { FileReviewedButton } from "./file-reviewed-button";
-import { FileTreeChevron, FileTreeIndentGuides, FileTreeRowEnd, FileTreeStatusLetter } from "./file-tree-row-parts";
+import { FileTreeChevron, FileTreeIndentGuides, FileTreeRowEnd, fileTreeRowEndFill, FileTreeStatusLetter } from "./file-tree-row-parts";
 import { FileTypeIcon } from "./file-type-icon";
 import { FOCUS_FILL } from "./focus";
 import { Icon } from "./icon";
@@ -136,7 +136,7 @@ export function ChangesTreeFileRow(props: ChangesTreeFileRowProps) {
         onFocus={() => focused.set(true)}
         onBlur={() => focused.set(false)}
         class={cx(
-          "w-full flex-row items-center gap-1.5 rounded-s-md py-1",
+          "group w-full flex-row items-center gap-1.5 rounded-s-md py-1",
           FOCUS_FILL,
           props.isSelected ? "bg-interactive-selection text-interactive-selection-foreground" : cx("text-foreground/90", GROUP_HOVER_ROW),
         )}
@@ -146,13 +146,13 @@ export function ChangesTreeFileRow(props: ChangesTreeFileRowProps) {
         <FileTypeIcon filePath={props.file.path} class="size-3.5 shrink-0" />
         <Text class={cx("flex-1 whitespace-nowrap text-[12.5px] leading-[18px]", reviewed() && !props.isSelected && "text-muted-foreground")}>{name()}</Text>
         {reviewed() ? (
-          <FileTreeRowEnd className={REVIEWED_ROW_END_CLASSNAME}>
+          <FileTreeRowEnd className={REVIEWED_ROW_END_CLASSNAME} fillClass={fileTreeRowEndFill(props.isSelected)}>
             <View class="size-6 items-center justify-center text-status-success">
               <Icon name="checkbox-circle" class="size-3.5" />
             </View>
           </FileTreeRowEnd>
         ) : (
-          <FileTreeRowEnd className={ROW_END_CLASSNAME} />
+          <FileTreeRowEnd className={ROW_END_CLASSNAME} fillClass={fileTreeRowEndFill(props.isSelected)} />
         )}
       </View>
       <ActionLane testID={part("lane")} actions={props.actions} isActive={props.isSelected} laneEndInset={props.laneEndInset} layoutDirection={props.layoutDirection} />
@@ -192,7 +192,7 @@ export function ChangesTreeDirectoryRow(props: ChangesTreeDirectoryRowProps) {
       >
         <FileTreeChevron expanded={props.expanded} />
         <Text class="flex-1 whitespace-nowrap text-[12.5px] leading-[18px]">{props.label}</Text>
-        <FileTreeRowEnd className={ROW_END_CLASSNAME}>
+        <FileTreeRowEnd className={ROW_END_CLASSNAME} fillClass={fileTreeRowEndFill(false)}>
           {props.expanded ? null : (
             <Text testID={part("count")} class="text-[12px] leading-[17px] tabular-nums text-muted-foreground transition-opacity group-hover:opacity-0 group-focus-visible:opacity-0">
               {String(props.fileCount)}

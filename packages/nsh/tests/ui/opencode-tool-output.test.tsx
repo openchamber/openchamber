@@ -7,6 +7,7 @@ import { opencodeToolOutputStates } from "../../src/ui/opencode-tool-output.stat
 import reactDark from "../../units/opencode-tool-output/react.dark.layout.json";
 import reactLight from "../../units/opencode-tool-output/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const unit = "opencode-tool-output";
 const rawLabel = "Show the raw answer";
@@ -43,12 +44,9 @@ describe("OpencodeToolOutput", () => {
 
   test("shows React's text, including adjacent text from a single measured box", async () => {
     const app = await openUnit(unit, viewport);
-    const compact = (text: string) => text.replace(/\s+/g, "");
-    const actual = compact(app.texts().join(""));
     const nodes: ReferenceNode[] = reactLight.nodes;
-    const texts = nodes.flatMap((node) => node.text ? [node.text] : []);
-    expect(texts).toContain(rawLabel);
-    for (const text of texts) expect(actual).toContain(compact(text));
+    expect(nodes.some((node) => node.text === rawLabel)).toBe(true);
+    expectReactTexts(app, nodes);
   });
 
   test("shows values from the parsed result and each list's actual rows", async () => {

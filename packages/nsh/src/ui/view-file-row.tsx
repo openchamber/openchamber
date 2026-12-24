@@ -13,7 +13,7 @@ import { Button } from "./button";
 import { cx } from "./class-names";
 import { ContextMenu, ContextMenuItem, ContextMenuSeparator } from "./context-menu";
 import { DropdownMenu, DropdownMenuItem, DropdownMenuSeparator } from "./dropdown-menu/dropdown-menu";
-import { FileTreeChevron, FileTreeFileMarkers, FileTreeFolderBadge, FileTreeIndentGuides, FileTreeRowEnd } from "./file-tree-row-parts";
+import { FileTreeChevron, FileTreeFileMarkers, FileTreeFolderBadge, FileTreeIndentGuides, FileTreeRowEnd, fileTreeRowEndFill } from "./file-tree-row-parts";
 import { FileTypeIcon } from "./file-type-icon";
 import { GuestIcon } from "./guest-rail-icon";
 import { Icon } from "./icon";
@@ -225,7 +225,7 @@ export function FileRow(props: FileRowProps) {
             accessibilityState={{ selected: props.isActive, expanded: isDir() ? props.isExpanded : undefined }}
             onPress={handleInteraction}
             class={cx(
-              "flex w-full items-center gap-1.5 rounded-md py-1 text-start transition-colors duration-150",
+              "group flex w-max min-w-full shrink-0 items-center gap-1.5 rounded-md py-1 text-start transition-colors duration-150",
               props.isActive
                 ? "bg-interactive-selection text-interactive-selection-foreground"
                 : "text-foreground/90 hover:bg-interactive-hover hover:text-foreground",
@@ -240,11 +240,12 @@ export function FileRow(props: FileRowProps) {
             <Text
               testID={part(props.testID, "name")}
               class="shrink-0 grow whitespace-nowrap text-[12.5px] leading-[18px]"
+              style={{ width: "max-content" }}
               tooltip={<TooltipContent><Text>{props.node.path}</Text></TooltipContent>}
             >
               {props.node.name}
             </Text>
-            <FileTreeRowEnd className="pe-2">
+            <FileTreeRowEnd className="pe-2" fillClass={fileTreeRowEndFill(props.isActive)}>
               {!isDir() ? <FileTreeFileMarkers isOpen={props.isOpen} status={props.status} /> : null}
               {isDir() && props.badge ? <FileTreeFolderBadge badge={props.badge} /> : null}
             </FileTreeRowEnd>

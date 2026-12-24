@@ -58,11 +58,18 @@ describe("FilePositionEditor", () => {
 
     for (const state of filePositionEditorStates) {
       if (state.detached || !state.value) continue;
-      const lines = referenceNodes.filter(node => node.testID.startsWith(`${state.id}-line-`) && node.text?.trim());
-      expect(lines.length).toBeGreaterThan(0);
-      for (const { text } of lines) {
-        await app.waitUntil(() => probeCount(app, `${state.id}:line:${text}`) === 1);
+      // CodeMirror redraws some lines without the ids the fixture gave them. Their text is then the editor's own.
+      const lines = referenceNodes.filter(node => node.testID.startsWith(`${state.id}-line-`));
+      let drawn = lines.length > 0
+        ? lines.map(({ text }) => text ?? "").join("")
+        : referenceNodes.find(node => node.testID === state.id)?.text ?? "";
+      expect(drawn).toBeTruthy();
+      for (const line of state.value.split("\n")) {
+        expect({ id: state.id, line, next: drawn.slice(0, line.length) }).toEqual({ id: state.id, line, next: line });
+        drawn = drawn.slice(line.length);
+        await app.waitUntil(() => probeCount(app, `${state.id}:line:${line}`) === 1);
       }
+      expect(drawn).toBe("");
     }
   });
 

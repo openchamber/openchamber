@@ -1,5 +1,5 @@
-import { Image, Text, View } from "nsh";
-import type { JSX } from "nsh";
+import { context, Image, signal, Text, token, untracked, View } from "nsh";
+import type { Accessor, JSX } from "nsh";
 
 import { FILE_TREE_BASE_PADDING_PX, FILE_TREE_INDENT_PX } from "@/components/views/files/fileTreeRow";
 import type { FileTreeGitStatus } from "@/components/views/files/fileTreeRow";
@@ -12,7 +12,7 @@ import { icons } from "./icons";
 import { TooltipContent } from "./tooltip";
 
 const MICRO = "text-[12px] leading-[17px]";
-const ROW_END_FADE_WIDTH = 16;
+export const ROW_END_FADE_WIDTH = 16;
 const COUNT_FORMAT = { useGrouping: false, maximumFractionDigits: 20 } as const;
 
 const GIT_STATUS_LETTERS = {
@@ -51,17 +51,26 @@ export function FileTreeChevron(props: { expanded: boolean; testID?: string }) {
   );
 }
 
+const LETTER_COLORS = new Map([
+  ["var(--status-warning)", "text-status-warning"],
+  ["var(--status-success)", "text-status-success"],
+  ["var(--status-error)", "text-status-error"],
+  ["var(--status-info)", "text-status-info"],
+  ["var(--muted-foreground)", "text-muted-foreground"],
+]);
+
 export function FileTreeStatusLetter(props: {
   code: string;
   label: string;
   testID?: string;
 } & ({ color: string; colorClass?: never } | { color?: never; colorClass: string })) {
+  const colorClass = () => props.colorClass ?? LETTER_COLORS.get(props.color);
   return (
     <Text
       testID={props.testID}
       role="text"
-      class={cx("w-3 shrink-0 text-center font-semibold uppercase", MICRO, props.colorClass)}
-      style={props.color === undefined ? undefined : { color: props.color }}
+      class={cx("w-3 shrink-0 text-center font-semibold uppercase", MICRO, colorClass())}
+      style={colorClass() ? undefined : { color: props.color }}
       accessibilityLabel={props.label}
       tooltip={props.label ? <TooltipContent><Text>{props.label}</Text></TooltipContent> : undefined}
     >
@@ -100,51 +109,66 @@ type FileTreeRowEndProps = {
   className?: string;
   children?: JSX.Element;
   testID?: string;
-  paneFill?: string;
-  rowFill?: string;
-  rowFocusFill?: string;
-  rowRing?: string;
-  fadeWidth?: number;
+  fillClass?: string;
+  ringClass?: string;
 };
 
+const ROW_FOCUS_FILL = "group-focus-visible:bg-linear-to-b group-focus-visible:from-interactive-hover group-focus-visible:to-interactive-hover";
+
+export const fileTreeRowEndFill = (selected: boolean) =>
+  `${selected ? "bg-interactive-selection" : "group-hover:bg-interactive-hover"} ${ROW_FOCUS_FILL}`;
+
+export type FileTreePane = { width: number; fade: number };
+
+const Pane = context<Accessor<FileTreePane | null>>(() => null);
+
+export function FileTreePaneProvider(props: { value: FileTreePane | null; children: JSX.Element }) {
+  return <Pane.Provider value={() => props.value}>{props.children}</Pane.Provider>;
+}
+
+export const useFileTreePane = () => Pane();
+
 export function FileTreeRowEnd(props: FileTreeRowEndProps) {
-  const paneFill = () => props.paneFill ?? "var(--background)";
+  const pane = useFileTreePane();
   const rtl = () => direction() === "rtl";
   const mask = () => {
-    const width = Math.max(0, Math.min(ROW_END_FADE_WIDTH, props.fadeWidth ?? ROW_END_FADE_WIDTH));
-    const start = ROW_END_FADE_WIDTH - width;
-    return `linear-gradient(to ${rtl() ? "left" : "right"}, transparent ${start}px, #000 ${ROW_END_FADE_WIDTH}px)`;
+    const width = pane()?.fade ?? ROW_END_FADE_WIDTH;
+    return `linear-gradient(to ${rtl() ? "left" : "right"}, transparent ${ROW_END_FADE_WIDTH - width}px, #000 ${ROW_END_FADE_WIDTH}px)`;
   };
-  const overlay = () => {
-    const fill = props.rowFill ?? "transparent";
-    const focus = props.rowFocusFill ?? "transparent";
-    return `linear-gradient(${focus}, ${focus}), linear-gradient(${fill}, ${fill})`;
-  };
-  return (
-    <View testID={props.testID} class={cx("sticky end-0 z-[1] -my-1 shrink-0 self-stretch flex-row items-center gap-1.5", props.className)}>
+  const laneWidth = signal(0);
+  const lane = (place: string, flow?: "ltr" | "rtl") => (
+    <View
+      testID={props.testID}
+      onLayout={({ bounds }) => laneWidth.set(bounds.size.width)}
+      class={cx("z-[1] shrink-0 self-stretch flex-row items-center gap-1.5", place, props.className)}
+      style={flow && { direction: flow }}
+    >
       <View
         accessibilityElementsHidden
-        class="pointer-events-none absolute inset-0"
-        style={{
-          backgroundColor: paneFill(),
-          boxShadow: `${rtl() ? -6 : 6}px 0 ${paneFill()}, ${rtl() ? -12 : 12}px 0 ${paneFill()}`,
-        }}
+        class="pointer-events-none absolute inset-0 bg-background"
+        style={{ boxShadow: `${rtl() ? -6 : 6}px 0 ${token("background")}, ${rtl() ? -12 : 12}px 0 ${token("background")}` }}
       />
       <View
         accessibilityElementsHidden
-        class="pointer-events-none absolute inset-y-0 end-0 rounded-e-[7px]"
-        style={{
-          start: -ROW_END_FADE_WIDTH,
-          backgroundColor: paneFill(),
-          backgroundImage: overlay(),
-          borderWidth: 2,
-          borderStartWidth: 0,
-          borderColor: props.rowRing ?? "transparent",
-          maskImage: mask(),
-        }}
-      />
+        class="pointer-events-none absolute inset-y-0 end-0 overflow-hidden rounded-e-[7px] bg-background"
+        style={{ start: -ROW_END_FADE_WIDTH, maskImage: mask() }}
+      >
+        <View class={cx("absolute inset-0", props.fillClass)} />
+        {props.ringClass ? <View class={cx("absolute inset-0 rounded-e-[7px] border-2", props.ringClass)} style={{ borderStartWidth: 0 }} /> : null}
+      </View>
       {props.children}
     </View>
+  );
+  if (!untracked(pane)) return lane("relative -my-1");
+  return (
+    <>
+      <View class="shrink-0" style={{ width: laneWidth() }} />
+      <View class="absolute inset-0" style={{ direction: "ltr", pointerEvents: "box-none" }}>
+        <View class={cx("sticky h-full flex-row", rtl() ? "justify-start" : "justify-end")} style={{ left: 0, width: pane()?.width, pointerEvents: "box-none" }}>
+          {lane("relative", direction())}
+        </View>
+      </View>
+    </>
   );
 }
 

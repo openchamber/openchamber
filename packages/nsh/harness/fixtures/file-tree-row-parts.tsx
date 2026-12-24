@@ -14,8 +14,6 @@ import {
 import { fileTreeRowPartsStates, statusLabelKey } from "../../src/ui/file-tree-row-parts.states";
 import { probe } from "../probe";
 
-const SELECTION = "var(--interactive-selection)";
-
 export function FileTreeRowPartsFixture() {
   if (host.params.reportPlatform) probe(`platform:${platform.os}`)();
   void showLocale("ar");
@@ -32,7 +30,7 @@ export function FileTreeRowPartsFixture() {
             <FileTreeIndentGuides testID={`${id}-guide`} depth={depth} />
             {expanded !== undefined && <FileTreeChevron testID={`${id}-chevron`} expanded={expanded} />}
             <Text testID={`${id}-name`} class="grow shrink-0 whitespace-nowrap text-start text-[12.5px] leading-[18px]">{name}</Text>
-            <FileTreeRowEnd testID={`${id}-end`} className="pe-2" rowFill={selected ? SELECTION : undefined}>
+            <FileTreeRowEnd testID={`${id}-end`} className="pe-2" fillClass={selected ? "bg-interactive-selection" : undefined}>
               {end.kind === "markers" && <FileTreeFileMarkers testID={`${id}-markers`} isOpen={end.isOpen} status={end.status} />}
               {end.kind === "badge" && <FileTreeFolderBadge testID={`${id}-badge`} badge={end} />}
               {end.kind === "status" && <FileTreeStatusLetter testID={`${id}-status`} code={end.code} color={end.color} label={t(statusLabelKey)} />}
