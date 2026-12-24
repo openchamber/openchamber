@@ -1,8 +1,9 @@
 import * as React from 'react';
 
-import { isVideoSource } from '@/components/chat/markdown/markdownVideo';
+import { isBareVideoUrl, isVideoSource } from '@/components/chat/markdown/markdownVideo';
 import type { RepositoryReference } from '@/lib/api/types';
-import { isRelayModeActive } from '@/lib/relay/runtime-tunnel';
+import { runtimeAssetsNeedFetch } from '@/lib/runtime-asset';
+import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { acquireRuntimeUrlAuthToken, refreshRuntimeUrlAuthToken } from '@/lib/runtime-auth';
 import { getRuntimeUrlResolver } from '@/lib/runtime-url';
 import { useSourceControlProvider } from '@/lib/source-control/providers/registry';
@@ -14,7 +15,8 @@ import { joinProjectPath } from '@/lib/source-control/projectPath';
 const UPLOAD_PATH = String.raw`\/uploads\/[0-9a-f]{32}\/[^\s)"'<>]+`;
 const MEDIA_UPLOAD_RE = new RegExp(String.raw`(!\[[^\]]*\]\(\s*<?|\bsrc=["'])(${UPLOAD_PATH})`, 'g');
 const LINKED_UPLOAD_RE = new RegExp(String.raw`(\]\(\s*<?|\bhref=["'])(${UPLOAD_PATH})`, 'g');
-const ABSOLUTE_MEDIA_RE = /(!\[([^\]]*)\]\(\s*<?|<(img|video|source)\b[^>]*?\ssrc=["'])(https:\/\/[^\s)"'<>]+)/gi;
+const ABSOLUTE_MEDIA_RE = /(!\[[^\]]*\]\(\s*<?|<(?:img|video|source)\b[^>]*?\ssrc=["'])(https:\/\/[^\s)"'<>]+)/gi;
+const BARE_CLIP_RE = /^(https:\/\/[^\s<>"']+)$/gim;
 const CODE_RE = /(^|\n)(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n\2[^\n]*(?=\n|$)|$)|`+[^`\n]*`+/g;
 
 const GITHUB_COM = 'github.com';
@@ -25,7 +27,7 @@ const SERVED_IMAGE_EXTENSION_RE = /\.(?:png|jpe?g|gif|webp|avif)$/i;
 type ProjectUploadUrls = {
     media: (path: string) => string;
     link: (path: string) => string;
-    absolute?: (url: URL, video: boolean) => string | null;
+    absolute?: (url: URL) => string | null;
 };
 
 const hostOf = (instance: string): string => instance.replace(/^https?:\/\//i, '').replace(/\/.*$/, '').toLowerCase();
@@ -48,13 +50,13 @@ const base64Url = (value: string): string => {
 
 const sameName = (left: string, right: string) => left.toLowerCase() === right.toLowerCase();
 
-const gitHubMediaPath = (url: URL, video: boolean, instance: string, project: RepositoryReference['sourceRepo']): string | null => {
+const gitHubMediaPath = (url: URL, instance: string, project: RepositoryReference['sourceRepo']): string | null => {
     if (url.protocol !== 'https:' || url.username || url.password || url.port || url.hash) return null;
-    if (isRelayModeActive() && (video || isVideoSource(url.toString()))) return null;
     const host = hostOf(instance);
     const urlHost = url.hostname.toLowerCase();
     const ownFile = (owner: string | undefined, repo: string | undefined) => Boolean(owner && repo
-        && sameName(owner, project.owner) && sameName(repo, project.repo) && SERVED_IMAGE_EXTENSION_RE.test(url.pathname));
+        && sameName(owner, project.owner) && sameName(repo, project.repo)
+        && (SERVED_IMAGE_EXTENSION_RE.test(url.pathname) || (runtimeAssetsNeedFetch() && isVideoSource(url.pathname))));
     const attachment = /^\/user-attachments\/assets\/[\w-]+\/?$/.test(url.pathname);
     const blob = /^\/([^/]+)\/([^/]+)\/(blob|raw)\/.+$/.exec(url.pathname);
     const repositoryFile = Boolean(blob && (blob[3] === 'raw' || url.searchParams.get('raw') === 'true') && ownFile(blob[1], blob[2]));
@@ -88,15 +90,21 @@ export const rewriteProjectUploads = (markdown: string, urls: ProjectUploadUrls)
                 .replace(MEDIA_UPLOAD_RE, (match, lead: string, path: string) => (isSafeUploadPath(path) ? `${lead}${urls.media(path)}` : match))
                 .replace(LINKED_UPLOAD_RE, (match, lead: string, path: string) => (isSafeUploadPath(path) ? `${lead}${urls.link(path)}` : match));
         }
-        return text.replace(ABSOLUTE_MEDIA_RE, (match, lead: string, alt: string | undefined, tag: string | undefined, source: string) => {
-            let url: URL;
+        const uploadPath = (source: string) => {
             try {
-                url = new URL(source);
+                return absolute(new URL(source));
             } catch {
-                return match;
+                return null;
             }
-            const path = absolute(url, tag === undefined ? isVideoSource(source, alt ?? '') : tag.toLowerCase() !== 'img');
+        };
+        const media = text.replace(ABSOLUTE_MEDIA_RE, (match, lead: string, source: string) => {
+            const path = uploadPath(source);
             return path ? `${lead}${urls.media(path)}` : match;
+        });
+        if (!runtimeAssetsNeedFetch()) return media;
+        return media.replace(BARE_CLIP_RE, (source: string) => {
+            const path = isBareVideoUrl(source) && uploadPath(source);
+            return path ? `<video src="${urls.media(path)}"></video>` : source;
         });
     };
     let result = '';
@@ -128,16 +136,17 @@ export const uploadUrls = (
     };
     return {
         media: (path) => {
-            if (isRelayModeActive()) {
-                if (isVideoSource(path)) return link(path);
+            if (runtimeAssetsNeedFetch()) {
                 const asset = new URL(route(path), 'http://openchamber.local');
-                for (const [key, value] of Object.entries(query)) asset.searchParams.set(key, String(value));
+                for (const [key, value] of Object.entries(query)) {
+                    if (value !== undefined) asset.searchParams.set(key, String(value));
+                }
                 return `${asset.pathname}${asset.search}`;
             }
             return new URL(getRuntimeUrlResolver().authenticatedAsset(route(path), query), window.location.href).toString();
         },
         link,
-        absolute: absoluteProjectUploads ? (url, video) => gitHubMediaPath(url, video, context.instance, project) : undefined,
+        absolute: absoluteProjectUploads ? (url) => gitHubMediaPath(url, context.instance, project) : undefined,
     };
 };
 
@@ -146,25 +155,27 @@ export function useProjectUploadRewrite(directory: string | null, reference: Rep
     const uploads = provider.features.projectUploads;
     const absoluteUploads = provider.features.absoluteProjectUploads;
     const context = useReferenceReadContext(uploads ? directory : null, reference?.linked ? reference.url : null);
-    const [tokenChecked, setTokenChecked] = React.useState(false);
+    const resolver = React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeUrlResolver, getRuntimeUrlResolver);
+    const needsFetch = runtimeAssetsNeedFetch();
+    const [checkedResolver, setCheckedResolver] = React.useState<typeof resolver>();
     React.useEffect(() => {
-        if (!uploads) return undefined;
+        if (!uploads || needsFetch) return undefined;
         let live = true;
         const release = acquireRuntimeUrlAuthToken();
         void refreshRuntimeUrlAuthToken().catch(() => undefined).finally(() => {
-            if (live) setTokenChecked(true);
+            if (live) setCheckedResolver(resolver);
         });
         return () => {
             live = false;
             release();
         };
-    }, [uploads]);
+    }, [uploads, needsFetch, resolver]);
     const project = reference?.sourceRepo;
     return React.useMemo(() => {
-        if (!uploads || !project || !context || context === 'missing' || context.provider !== reference?.provider || !tokenChecked) return null;
+        if (!uploads || !project || !context || context === 'missing' || context.provider !== reference?.provider || (!needsFetch && checkedResolver !== resolver)) return null;
         const urls = uploadUrls(context, project, absoluteUploads);
         return (markdown: string) => rewriteProjectUploads(markdown, urls);
-    }, [absoluteUploads, context, project, reference?.provider, tokenChecked, uploads]);
+    }, [absoluteUploads, context, project, reference?.provider, checkedResolver, resolver, needsFetch, uploads]);
 }
 
 export const ReferenceMarkdownRewriteContext = React.createContext<((markdown: string) => string) | null>(null);

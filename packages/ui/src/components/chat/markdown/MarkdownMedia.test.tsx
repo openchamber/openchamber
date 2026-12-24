@@ -14,6 +14,8 @@ import { setRuntimeUrlAuthToken } from '@/lib/runtime-auth';
 import { adoptRelayTunnel, deactivateRelayTunnel } from '@/lib/relay/runtime-tunnel';
 import type { RelayTunnelClient } from '@/lib/relay/tunnel-client';
 import { I18nProvider } from '@/lib/i18n';
+import { uploadUrls } from '@/components/references/projectUploads';
+import { MAX_OPEN_FILE_BYTES } from '@/lib/fileOpenLimits';
 
 const png = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]);
 const originalFetch = globalThis.fetch;
@@ -428,6 +430,22 @@ describe('React-owned Markdown media', () => {
 
       await act(async () => observers[0]?.enter()); await flush(); await flush();
       expect(reads()).toEqual(['/repo/docs/wide.png', '/repo/docs/fallback.png', '/repo/docs/far.png']);
+
+      Object.assign(window, { Capacitor: { isNativePlatform: () => true } });
+      await act(async () => switchRuntimeEndpoint({ apiBaseUrl: 'https://proxy.test', requestHeaders: { 'X-Proxy': 'fixture' } }));
+      requests = []; observers.length = 0;
+      await act(async () => root.render(<Document><MarkdownVideo src="./far.mp4" /></Document>)); await flush();
+      expect(reads()).toEqual([]);
+      expect(observers.map((observer) => [observer.options?.root, observer.options?.rootMargin])).toEqual([[host, '100% 0px']]);
+      await act(async () => observers[0]?.enter()); await flush();
+      expect(reads()).toEqual(['/repo/docs/far.mp4']);
+      expect(host.querySelector('video')?.src.startsWith('blob:')).toBe(true);
+
+      await act(async () => switchRuntimeEndpoint({ apiBaseUrl: 'https://runtime.test', clientToken: null, requestHeaders: {} }));
+      observers.length = 0;
+      await act(async () => root.render(<Document><MarkdownVideo src="./direct.mp4" /></Document>)); await flush();
+      expect(observers).toHaveLength(0);
+      expect(host.querySelector('video')?.src).toContain('path=%2Frepo%2Fdocs%2Fdirect.mp4');
     } finally { Object.defineProperty(window, 'IntersectionObserver', { configurable: true, value: previous }); }
   });
   test('a picture source of the other theme is read only once the theme switches to it', async () => {
@@ -495,6 +513,8 @@ describe('React-owned Markdown media', () => {
     expect(host.textContent).toContain('clip.mp4');
     expect(host.querySelector('[data-oc-media-state="loading"]')).not.toBeNull();
     const video = host.querySelector('video');
+    expect(video?.src).toContain('/api/fs/raw?path=%2Frepo%2Fclip.mp4');
+    expect(requests.some((url) => url.includes('/api/fs/raw'))).toBe(false);
     expect(video?.hidden).toBe(true);
     await act(async () => video?.dispatchEvent(new window.Event('loadedmetadata')));
     expect(host.querySelector('video')?.hidden).toBe(false);
@@ -503,6 +523,267 @@ describe('React-owned Markdown media', () => {
     await act(async () => root.render(<Chat id="bridge-video"><MarkdownVideo src="clip.mp4" /></Chat>)); await flush();
     expect(host.querySelector('video')).toBeNull(); expect(requests).toEqual([]);
     expect(host.querySelector('[data-oc-media-state="failed"]')?.getAttribute('title')).toBe('Preview unavailable');
+  });
+  test('Relay preserves chat grants and owns each video URL until source change, disconnect or unmount', async () => {
+    const reads: string[] = [];
+    const tunnel: RelayTunnelClient = {
+      fetch: async (input) => {
+        const url = String(input);
+        reads.push(url);
+        if (url.includes('markdown-image-grants')) return Response.json({ results: [
+          { source: 'clip.mp4', status: 'ready', path: '/tmp/clip.mp4', outsideFileGrant: 'fixture' },
+        ] });
+        return new Response('clip', { headers: { 'content-type': 'video/mp4' } });
+      },
+      openWebSocket() { throw new Error('unused'); },
+      getStatus: () => ({ state: 'connected' }),
+      subscribeStatus: () => () => undefined,
+      retry: () => undefined,
+      close: () => undefined,
+    };
+    adoptRelayTunnel({ relayUrl: 'wss://relay.example/ws', serverId: 'srv_test', hostEncPubJwk: { kty: 'EC', crv: 'P-256', x: 'eA', y: 'eQ' } }, tunnel);
+    const upload = '/api/source-control/gitlab/uploads/66dbcd21ec5d24ed6ea225176098d52b/clip.mp4?owner=team';
+    let created = 0;
+    Object.assign(URL, { createObjectURL: () => `blob:clip-${++created}` });
+    try {
+      await act(async () => root.render(<Chat><MarkdownVideo src="clip.mp4" /></Chat>));
+      expect(host.querySelector('video')?.src).toBe('blob:clip-1');
+      expect(reads[1]).toContain('path=%2Ftmp%2Fclip.mp4');
+      expect(reads[1]).toContain('outsideFileGrant=fixture');
+      expect(host.innerHTML).not.toContain('fixture');
+      const show = (src: string) => act(async () => root.render(<Document><MarkdownVideo src={src} /></Document>));
+      await show('./one.mp4');
+      await show('./two.mp4');
+      expect(reads.at(-1)).toContain('path=%2Frepo%2Fdocs%2Ftwo.mp4');
+      expect(revoked).toEqual(['blob:clip-1', 'blob:clip-2']);
+      await act(async () => root.render(<MarkdownMediaProvider content="body" mode="document" directory="/repo" settled><MarkdownVideo src={upload} /></MarkdownMediaProvider>));
+      expect(reads.at(-1)).toBe(upload);
+      expect(host.querySelector('video')?.src).toBe('blob:clip-4');
+      expect(requests).toEqual([]);
+      await act(async () => switchRuntimeEndpoint({ apiBaseUrl: 'https://other.test', runtimeKey: 'other' }));
+      expect(revoked).toEqual(['blob:clip-1', 'blob:clip-2', 'blob:clip-3', 'blob:clip-4']);
+      expect(host.querySelector('video')?.src.startsWith('blob:')).not.toBe(true);
+    } finally {
+      deactivateRelayTunnel();
+      await act(async () => root.render(null));
+      switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null });
+    }
+  });
+  test('switching a protected source cancels its pending body and a denied video never retries directly', async () => {
+    Object.assign(window, { Capacitor: { isNativePlatform: () => true } });
+    let cancelled = false;
+    globalThis.fetch = async (input) => {
+      requests.push(String(input));
+      if (String(input).includes('pending.mp4')) return new Response(new ReadableStream({ cancel() { cancelled = true; } }));
+      return new Response(null, { status: 403 });
+    };
+    try {
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://proxy.test', requestHeaders: { 'X-Proxy': 'fixture' } });
+      await act(async () => root.render(<Document><MarkdownVideo src="pending.mp4" /></Document>));
+      await act(async () => root.render(<Document><MarkdownVideo src="denied.mp4" /></Document>));
+      expect(cancelled).toBe(true);
+      expect(host.querySelector('video')).toBeNull();
+      expect(host.querySelector('[data-oc-media-state="failed"]')?.textContent).toBe('denied.mp4');
+      expect(requests.filter((url) => url.includes('/api/fs/raw'))).toHaveLength(2);
+    } finally {
+      await act(async () => root.render(null));
+      switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null });
+    }
+  });
+  test('linked private clips stay labels and never fetch the video as an image', async () => {
+    Object.assign(window, { Capacitor: { isNativePlatform: () => true } });
+    const upload = '/api/source-control/github/uploads/0123456789abcdef/demo.mp4?owner=team';
+    try {
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://proxy.test', requestHeaders: { 'X-Proxy': 'fixture' } });
+      await act(async () => root.render(
+        <MarkdownMediaProvider content="body" mode="document" directory="/repo" settled>
+          <a href="https://example.test/"><MarkdownMediaLinkContext.Provider value>
+            <MarkdownImage src={upload} alt="demo" />
+            <MarkdownImage src={upload.replace('demo.mp4', 'asset')} alt="clip.mp4" />
+          </MarkdownMediaLinkContext.Provider></a>
+        </MarkdownMediaProvider>,
+      ));
+      expect(requests.filter((url) => url.includes('/uploads/'))).toEqual([]);
+      expect(host.querySelector('img,video,button')).toBeNull();
+      expect(host.querySelectorAll('a [data-oc-media-label]')).toHaveLength(2);
+    } finally {
+      await act(async () => root.render(null));
+      switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null });
+    }
+  });
+  test('the image reader cancels a video response even when an upload has no extension', async () => {
+    const owner = new MarkdownMediaOwner({ directory: '/repo', mode: 'document' });
+    let cancelled = false;
+    globalThis.fetch = async () => new Response(new ReadableStream({
+      cancel() { cancelled = true; },
+    }), { headers: { 'content-type': 'video/webm' } });
+    try {
+      const pending = owner.resolve('/api/source-control/github/uploads/0123456789abcdef/asset?owner=team');
+      await expect(pending).rejects.toThrow();
+      expect(cancelled).toBe(true);
+    } finally {
+      owner.dispose();
+    }
+  });
+  test('protected document video stops at the declared preview limit, offers Download and resets on source change', async () => {
+    Object.assign(window, { Capacitor: { isNativePlatform: () => true } });
+    let cancelled = false;
+    globalThis.fetch = async (input, init) => {
+      requests.push(String(input));
+      if (new Headers(init?.headers).get('x-proxy') !== 'fixture') return new Response(null, { status: 403 });
+      if (String(input).includes('large.mp4')) {
+        return new Response(new ReadableStream({ cancel: () => { cancelled = true; } }), {
+          headers: { 'Content-Length': String(MAX_OPEN_FILE_BYTES + 1), 'Content-Type': 'video/mp4' },
+        });
+      }
+      return new Response('clip', { headers: { 'Content-Type': 'video/mp4' } });
+    };
+    try {
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://proxy.test', requestHeaders: { 'X-Proxy': 'fixture' } });
+      await act(async () => root.render(<Document><MarkdownVideo src="large.mp4" /></Document>));
+      expect(cancelled).toBe(true);
+      expect(host.textContent).toContain('10 MB');
+      expect(host.querySelector('button')?.textContent).toContain('Download');
+      expect(host.querySelector('video')).toBeNull();
+      await act(async () => root.render(<Document><MarkdownVideo src="small.mp4" /></Document>));
+      expect(host.textContent).not.toContain('10 MB');
+      expect(host.querySelector('video')?.src.startsWith('blob:')).toBe(true);
+      await act(async () => root.render(null));
+      expect(revoked).toHaveLength(1);
+    } finally {
+      await act(async () => switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null }));
+    }
+  });
+  test('a linked document picture is drawn even when its alt text names a video', async () => {
+    await act(async () => root.render(<Document><a href="https://example.com/demo.mp4"><MarkdownMediaLinkContext.Provider value>
+      <MarkdownImage src="./thumb.png" alt="demo.mp4" />
+    </MarkdownMediaLinkContext.Provider></a></Document>));
+    await flush();
+    expect(host.querySelector('a > img')?.getAttribute('src')).toBe('blob:document-image');
+    expect(host.querySelector('[data-oc-media-label]')).toBeNull();
+  });
+  describe('uploads read through the runtime', () => {
+    const clip = 'https://github.com/acme/app/blob/main/demo.mp4?raw=true';
+    const context = { instance: 'github.com', directory: '/repo', repositoryId: 'id', accountId: 'account', bindingRevision: 1, provider: 'github', primaryRemote: 'origin' };
+    const project = { owner: 'acme', repo: 'app', source: 'origin' } as const;
+    const show = async (src: string) => {
+      await act(async () => root.render(<MarkdownMediaProvider content="body" mode="document" directory="/repo" settled><MarkdownVideo src={src} /></MarkdownMediaProvider>));
+      await flush();
+    };
+    const failVideo = () => act(async () => { host.querySelector('video')?.dispatchEvent(new window.Event('error')); });
+    const githubRoute = () => {
+      const urls = uploadUrls(context, project, true);
+      return urls.media(urls.absolute?.(new URL(clip)) ?? '');
+    };
+    const oversized = async () => new Response('x', { headers: { 'Content-Length': String(MAX_OPEN_FILE_BYTES + 1), 'Content-Type': 'video/mp4' } });
+    beforeEach(() => {
+      Object.assign(window, { Capacitor: { isNativePlatform: () => true } });
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://proxy.test', clientToken: 'client-secret', requestHeaders: { 'X-Proxy': 'fixture' } });
+    });
+    afterEach(async () => {
+      await act(async () => root.render(null));
+      switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null });
+    });
+
+    test('a public oversized clip plays from its host without client credentials', async () => {
+      globalThis.fetch = oversized;
+      await show(githubRoute());
+      expect(host.querySelector('video')?.getAttribute('src')).toBe(clip);
+      await act(async () => host.querySelector('video')?.dispatchEvent(new window.Event('loadedmetadata')));
+      expect(host.querySelector('video')?.hidden).toBe(false);
+      expect(host.querySelector('button')).toBeNull();
+      for (const secret of ['client-secret', 'fixture', 'oc_url_token', 'accountId']) expect(host.innerHTML).not.toContain(secret);
+    });
+    test('a private oversized clip shows the limit with Download once the host refuses it', async () => {
+      globalThis.fetch = oversized;
+      await show(githubRoute());
+      await failVideo();
+      expect(host.querySelector('video')).toBeNull();
+      expect(host.textContent).toContain('10 MB');
+      expect(host.querySelector('button')?.textContent).toContain('Download');
+    });
+    test('an oversized clip keeps its Download when no later source plays', async () => {
+      const answered = globalThis.fetch;
+      let later = 404;
+      globalThis.fetch = async (input, init) => {
+        const url = String(input);
+        if (url.includes('url-token')) return answered(input, init);
+        return url.includes('large.mp4') || url.includes('/uploads/') ? oversized() : new Response('clip', { status: later });
+      };
+      const showSources = async (first: string, second: string, files: boolean) => {
+        const video = <MarkdownVideo><source src={first} /><source src={second} /></MarkdownVideo>;
+        await act(async () => root.render(files ? <Document>{video}</Document>
+          : <MarkdownMediaProvider content="body" mode="document" directory="/repo" settled>{video}</MarkdownMediaProvider>));
+        await flush();
+      };
+      await showSources('large.mp4', 'missing.webm', true);
+      expect(host.querySelector('bdi')?.textContent).toBe('large.mp4');
+      expect(host.querySelector('button')?.textContent).toContain('Download');
+
+      await showSources(githubRoute(), 'https://cdn.test/missing.webm', false);
+      expect(host.querySelector('video')?.getAttribute('src')).toBe(clip);
+      await failVideo();
+      expect(host.querySelector('video')?.getAttribute('src')).toBe('https://cdn.test/missing.webm');
+      expect(host.querySelector('button')).toBeNull();
+      await failVideo();
+      expect(host.querySelector('bdi')?.textContent).toBe('demo.mp4');
+      expect(host.querySelector('button')?.textContent).toContain('Download');
+
+      later = 200;
+      await showSources('large.mp4', 'small.webm', true);
+      expect(host.querySelector('video')?.src.startsWith('blob:')).toBe(true);
+      expect(host.querySelector('button')).toBeNull();
+    });
+    test('a failed read of a GitHub or GitLab clip tries the host and then links to it', async () => {
+      globalThis.fetch = async () => new Response(null, { status: 403 });
+      const path = '/uploads/66dbcd21ec5d24ed6ea225176098d52b/clip%20one.mp4';
+      const gitlab = uploadUrls({ ...context, provider: 'gitlab', instance: 'https://gitlab.test/code' }, { ...project, owner: 'group/team' });
+      for (const [route, address] of [[githubRoute(), clip], [gitlab.media(path), `https://gitlab.test/code/group/team/app${path}`]]) {
+        await show(route);
+        expect(host.querySelector('video')?.getAttribute('src')).toBe(address);
+        await failVideo();
+        expect(host.querySelector('a')?.getAttribute('href')).toBe(address);
+        expect(host.querySelector('button')).toBeNull();
+      }
+    });
+    test('a route that names no web address stays a plain label', async () => {
+      globalThis.fetch = async () => new Response(null, { status: 403 });
+      await show(`/api/source-control/github/uploads/${Buffer.from('javascript:alert(document.domain)').toString('base64url')}/demo.mp4?owner=acme`);
+      expect(host.querySelector('video,a,button')).toBeNull();
+      expect(host.textContent).toBe('demo.mp4');
+    });
+  });
+  test('a clip that hits the read deadline offers Download, while a denied or abandoned read does not', async () => {
+    Object.assign(window, { Capacitor: { isNativePlatform: () => true } });
+    const originalSetTimeout = globalThis.setTimeout;
+    let expire: (() => void) | undefined;
+    globalThis.setTimeout = Object.assign((run: () => void, ms?: number) => {
+      if (ms === 30_000) expire = run;
+      return originalSetTimeout(run, ms);
+    }, originalSetTimeout);
+    const answered = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      if (String(input).includes('url-token')) return answered(input, init);
+      if (String(input).includes('denied.mp4')) return new Response(null, { status: 403 });
+      return new Response(new ReadableStream({}), { headers: { 'Content-Type': 'video/mp4' } });
+    };
+    try {
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://proxy.test', requestHeaders: { 'X-Proxy': 'fixture' } });
+      await act(async () => root.render(<Document><MarkdownVideo src="slow.mp4" /></Document>)); await flush();
+      expect(host.querySelector('[data-oc-media-state="loading"]')).not.toBeNull();
+      await act(async () => expire?.()); await flush();
+      expect(host.textContent).toContain('Preview unavailable');
+      expect(host.textContent).not.toContain('10 MB');
+      expect(host.querySelector('button')?.textContent).toContain('Download');
+      await act(async () => root.render(<Document><MarkdownVideo src="abandoned.mp4" /></Document>)); await flush();
+      await act(async () => root.render(<Document><MarkdownVideo src="denied.mp4" /></Document>)); await flush();
+      expect(host.querySelector('button')).toBeNull();
+      expect(host.querySelector('[data-oc-media-state="failed"]')?.textContent).toBe('denied.mp4');
+    } finally {
+      globalThis.setTimeout = originalSetTimeout;
+      await act(async () => root.render(null));
+      switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null });
+    }
   });
   test('uses original safe source metadata when sanitation removed src and isolates failed media', async () => {
     globalThis.fetch = async (input, init) => {

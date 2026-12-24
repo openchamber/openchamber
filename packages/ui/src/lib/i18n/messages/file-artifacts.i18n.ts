@@ -1,6 +1,7 @@
 /** File viewer artifact strings (media, fonts, tables, images, binaries) — merged into each locale's main dictionary. */
 export const fileArtifactsI18n = {
   en: {
+    'filesView.artifact.media.tooLarge': 'This file exceeds the {limit} preview limit.',
     'filesView.artifact.image.fit': 'Fit',
     'filesView.artifact.image.fitTitle': 'Fit the image to the panel',
     'filesView.artifact.image.actualTitle': 'Show the image at its actual size',
@@ -91,6 +92,7 @@ export const fileArtifactsI18n = {
     'diffView.document.noContentChange': 'The content of this document did not change.',
   },
   nl: {
+    'filesView.artifact.media.tooLarge': 'Dit bestand is groter dan de limiet van {limit} voor de voorvertoning.',
     'filesView.artifact.image.fit': 'Passen',
     'filesView.artifact.image.fitTitle': 'De afbeelding in het paneel passen',
     'filesView.artifact.image.actualTitle': 'De afbeelding op werkelijke grootte tonen',
@@ -181,6 +183,7 @@ export const fileArtifactsI18n = {
     'diffView.document.noContentChange': 'De inhoud van dit document is niet gewijzigd.',
   },
   de: {
+    'filesView.artifact.media.tooLarge': 'Diese Datei überschreitet die Vorschaugrenze von {limit}.',
     'filesView.artifact.image.fit': 'Einpassen',
     'filesView.artifact.image.fitTitle': 'Bild in das Panel einpassen',
     'filesView.artifact.image.actualTitle': 'Bild in Originalgröße anzeigen',
@@ -271,6 +274,7 @@ export const fileArtifactsI18n = {
     'diffView.document.noContentChange': 'Der Inhalt dieses Dokuments hat sich nicht geändert.',
   },
   es: {
+    'filesView.artifact.media.tooLarge': 'Este archivo supera el límite de {limit} para la vista previa.',
     'filesView.artifact.image.fit': 'Ajustar',
     'filesView.artifact.image.fitTitle': 'Ajustar la imagen al panel',
     'filesView.artifact.image.actualTitle': 'Mostrar la imagen a tamaño real',
@@ -361,6 +365,7 @@ export const fileArtifactsI18n = {
     'diffView.document.noContentChange': 'El contenido de este documento no cambió.',
   },
   fr: {
+    'filesView.artifact.media.tooLarge': 'Ce fichier dépasse la limite de {limit} pour l’aperçu.',
     'filesView.artifact.image.fit': 'Ajuster',
     'filesView.artifact.image.fitTitle': 'Ajuster l\'image au panneau',
     'filesView.artifact.image.actualTitle': 'Afficher l\'image à sa taille réelle',
@@ -451,6 +456,7 @@ export const fileArtifactsI18n = {
     'diffView.document.noContentChange': 'Le contenu de ce document n\'a pas changé.',
   },
   ja: {
+    'filesView.artifact.media.tooLarge': 'このファイルはプレビューの上限（{limit}）を超えています。',
     'filesView.artifact.image.fit': 'フィット',
     'filesView.artifact.image.fitTitle': '画像をパネルに合わせる',
     'filesView.artifact.image.actualTitle': '画像を実際のサイズで表示',
@@ -541,6 +547,7 @@ export const fileArtifactsI18n = {
     'diffView.document.noContentChange': 'このドキュメントの内容は変更されていません。',
   },
   ko: {
+    'filesView.artifact.media.tooLarge': '이 파일은 미리보기 용량 제한({limit})을 초과합니다.',
     'filesView.artifact.image.fit': '맞춤',
     'filesView.artifact.image.fitTitle': '이미지를 패널에 맞춤',
     'filesView.artifact.image.actualTitle': '이미지를 실제 크기로 표시',
@@ -631,6 +638,7 @@ export const fileArtifactsI18n = {
     'diffView.document.noContentChange': '이 문서의 내용은 변경되지 않았습니다.',
   },
   pl: {
+    'filesView.artifact.media.tooLarge': 'Ten plik przekracza limit rozmiaru podglądu ({limit}).',
     'filesView.artifact.image.fit': 'Dopasuj',
     'filesView.artifact.image.fitTitle': 'Dopasuj obraz do panelu',
     'filesView.artifact.image.actualTitle': 'Pokaż obraz w rzeczywistym rozmiarze',
@@ -721,6 +729,7 @@ export const fileArtifactsI18n = {
     'diffView.document.noContentChange': 'Treść tego dokumentu się nie zmieniła.',
   },
   'pt-BR': {
+    'filesView.artifact.media.tooLarge': 'Este arquivo excede o limite de {limit} para a pré-visualização.',
     'filesView.artifact.image.fit': 'Ajustar',
     'filesView.artifact.image.fitTitle': 'Ajustar a imagem ao painel',
     'filesView.artifact.image.actualTitle': 'Mostrar a imagem no tamanho real',
@@ -811,6 +820,7 @@ export const fileArtifactsI18n = {
     'diffView.document.noContentChange': 'O conteúdo deste documento não mudou.',
   },
   tr: {
+    'filesView.artifact.media.tooLarge': 'Bu dosya {limit} önizleme sınırını aşıyor.',
     'filesView.artifact.image.fit': 'Sığdır',
     'filesView.artifact.image.fitTitle': 'Görseli panele sığdır',
     'filesView.artifact.image.actualTitle': 'Görseli gerçek boyutunda göster',
@@ -901,6 +911,7 @@ export const fileArtifactsI18n = {
     'diffView.document.noContentChange': 'Bu belgenin içeriği değişmedi.',
   },
   uk: {
+    'filesView.artifact.media.tooLarge': 'Розмір файлу перевищує обмеження для попереднього перегляду ({limit}).',
     'filesView.artifact.image.fit': 'Вписати',
     'filesView.artifact.image.fitTitle': 'Вписати зображення в панель',
     'filesView.artifact.image.actualTitle': 'Показати зображення у справжньому розмірі',
@@ -991,6 +1002,7 @@ export const fileArtifactsI18n = {
     'diffView.document.noContentChange': 'Вміст цього документа не змінився.',
   },
   'zh-CN': {
+    'filesView.artifact.media.tooLarge': '此文件超过了 {limit} 的预览大小限制。',
     'filesView.artifact.image.fit': '适应',
     'filesView.artifact.image.fitTitle': '将图片适应面板大小',
     'filesView.artifact.image.actualTitle': '以实际大小显示图片',
@@ -1081,6 +1093,7 @@ export const fileArtifactsI18n = {
     'diffView.document.noContentChange': '此文档的内容没有变化。',
   },
   'zh-TW': {
+    'filesView.artifact.media.tooLarge': '此檔案超過 {limit} 的預覽大小限制。',
     'filesView.artifact.image.fit': '適應',
     'filesView.artifact.image.fitTitle': '將圖片適應面板大小',
     'filesView.artifact.image.actualTitle': '以實際大小顯示圖片',
@@ -1171,6 +1184,7 @@ export const fileArtifactsI18n = {
     'diffView.document.noContentChange': '此文件的內容沒有變更。',
   },
   ar: {
+    'filesView.artifact.media.tooLarge': 'يتجاوز حجم هذا الملف الحد الأقصى للمعاينة وهو {limit}.',
     'filesView.artifact.image.fit': 'ملاءمة',
     'filesView.artifact.image.fitTitle': 'ملاءمة الصورة مع اللوحة',
     'filesView.artifact.image.actualTitle': 'عرض الصورة بحجمها الفعلي',
@@ -1261,6 +1275,7 @@ export const fileArtifactsI18n = {
     'diffView.document.noContentChange': 'لم يتغير محتوى هذا المستند.',
   },
   he: {
+    'filesView.artifact.media.tooLarge': 'גודל הקובץ חורג מהמגבלה של {limit} לתצוגה מקדימה.',
     'filesView.artifact.image.fit': 'התאם',
     'filesView.artifact.image.fitTitle': 'התאם את התמונה לחלונית',
     'filesView.artifact.image.actualTitle': 'הצג את התמונה בגודלה האמיתי',
@@ -1351,6 +1366,7 @@ export const fileArtifactsI18n = {
     'diffView.document.noContentChange': 'תוכן המסמך לא השתנה.',
   },
   it: {
+    'filesView.artifact.media.tooLarge': 'Questo file supera il limite di {limit} per l’anteprima.',
     'filesView.artifact.image.fit': "Adatta",
     'filesView.artifact.image.fitTitle': "Adatta l'immagine al pannello",
     'filesView.artifact.image.actualTitle': "Mostra l'immagine alle sue dimensioni reali",
@@ -1441,6 +1457,7 @@ export const fileArtifactsI18n = {
     'diffView.document.noContentChange': "Il contenuto di questo documento non è cambiato.",
   },
   gl: {
+    'filesView.artifact.media.tooLarge': 'Este ficheiro supera o límite de {limit} para a vista previa.',
     "filesView.artifact.image.fit": "Axustar",
     "filesView.artifact.image.fitTitle": "Axustar a imaxe ao panel",
     "filesView.artifact.image.actualTitle": "Amosar a imaxe a tamaño real",

@@ -3,6 +3,7 @@ import React from 'react';
 import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
 import { ContentState } from '@/components/ui/content-state';
 import { useI18n } from '@/lib/i18n';
+import { MAX_OPEN_FILE_BYTES } from '@/lib/fileOpenLimits';
 import { ArtifactMetaBar } from './ArtifactMetaBar';
 import { formatArtifactDimensions, formatArtifactDuration, formatArtifactSize } from './artifactMeta';
 
@@ -15,12 +16,13 @@ export const MediaArtifact: React.FC<{
   name: string;
   sizeBytes: number | null;
   download?: React.ReactNode;
+  tooLarge?: boolean;
 }> = (props) => {
   const identity = props.src.replace(/([?&]oc_url_token=)[^&#]*/g, '$1');
   return <MediaPlayer key={identity} {...props} />;
 };
 
-const MediaPlayer = ({ kind, src, renewSrc, name, sizeBytes, download }: React.ComponentProps<typeof MediaArtifact>) => {
+const MediaPlayer = ({ kind, src, renewSrc, name, sizeBytes, download, tooLarge }: React.ComponentProps<typeof MediaArtifact>) => {
   const { t } = useI18n();
   const [duration, setDuration] = React.useState<number | null>(null);
   const [dimensions, setDimensions] = React.useState<{ width: number; height: number } | null>(null);
@@ -66,11 +68,11 @@ const MediaPlayer = ({ kind, src, renewSrc, name, sizeBytes, download }: React.C
           formatArtifactSize(sizeBytes),
         ]}
       />
-      {failed ? (
+      {failed || tooLarge ? (
         <ContentState
           icon={<FileTypeIcon filePath={name} className="size-10" />}
           title={name}
-          description={t('filesView.artifact.media.unplayable')}
+          description={tooLarge ? t('filesView.artifact.media.tooLarge', { limit: formatArtifactSize(MAX_OPEN_FILE_BYTES) }) : t('filesView.artifact.media.unplayable')}
           actions={download}
         />
       ) : kind === 'video' ? (

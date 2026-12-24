@@ -2,8 +2,9 @@ import React from 'react';
 import type { ShowToolPopup, ToolPopupContent } from '../message/types';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { fetchBypassingRuntimeBridge, runtimeFetch } from '@/lib/runtime-fetch';
-import { runtimeAssetsNeedFetch } from '@/lib/runtime-asset';
-import { getRuntimeKey } from '@/lib/runtime-switch';
+import { AssetTooLargeError, readAssetBlob, runtimeAssetsNeedFetch } from '@/lib/runtime-asset';
+import { MAX_OPEN_FILE_BYTES } from '@/lib/fileOpenLimits';
+import { getRuntimeKey, MOBILE_DISCONNECTED_RUNTIME_KEY } from '@/lib/runtime-switch';
 import { refreshRuntimeUrlAuthToken } from '@/lib/runtime-auth';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { getRuntimeUrlResolver, type RuntimeUrlQuery } from '@/lib/runtime-url';
@@ -18,8 +19,18 @@ export type MarkdownDocumentAssets = {
   colorScheme: 'light' | 'dark';
 };
 
-const PROJECT_UPLOAD_ROUTE_RE = /^\/api\/source-control\/[^/?#]+\/uploads\/[A-Za-z0-9_-]{16,}\/[^/?#]+\?/;
-const DOCUMENT_IMAGE_TIMEOUT_MS = 30_000;
+const PROJECT_UPLOAD_ROUTE_RE = /^\/api\/source-control\/[\w-]+\/uploads\/[A-Za-z0-9_-]{16,}\/(?!(?:\.|%2e){1,2}\?)[^\\/?#\s]+\?/i;
+const MEDIA_READ_TIMEOUT_MS = 30_000;
+
+type VideoTarget = {
+  route: string;
+  query?: { path: string; directory?: string; allowOutsideWorkspace?: string; outsideFileGrant?: string };
+};
+export class VideoPreviewLimit extends Error {
+  constructor(readonly target: VideoTarget, readonly reason: 'size' | 'deadline') {
+    super('Video preview stopped at its limit');
+  }
+}
 
 type GalleryImage = { source: string; filename: string; element: HTMLElement; resolve: () => Promise<string>; load: (signal?: AbortSignal) => Promise<Blob> };
 const galleries = new Map<string, Set<GalleryImage>>();
@@ -87,7 +98,7 @@ export class MarkdownMediaOwner {
     if (signal.aborted || this.disposed || this.runtimeKey !== getRuntimeKey() || this.resolver !== getRuntimeUrlResolver()) throw new DOMException('Media owner changed', 'AbortError');
   }
 
-  async resolve(source: string, video = false, refresh = false): Promise<string> {
+  async resolve(source: string, video = false, refresh = false, playback?: AbortSignal): Promise<string> {
     const signal = this.controller.signal;
     this.check(signal);
     const { mode, directory, sessionId, messageId, documentAssets } = this.options;
@@ -102,9 +113,11 @@ export class MarkdownMediaOwner {
       return source;
     }
     if (/^data:/i.test(source)) return resolveMarkdownImageSource(source, signal);
+    if (video && this.runtimeKey === MOBILE_DISCONNECTED_RUNTIME_KEY) throw new Error('Runtime disconnected');
     if (mode === 'document') {
       if (!documentAssets) {
-        if (video || !PROJECT_UPLOAD_ROUTE_RE.test(source)) return source;
+        if (!PROJECT_UPLOAD_ROUTE_RE.test(source)) return source;
+        if (video) return runtimeAssetsNeedFetch() ? this.readVideo({ route: source }, signal, playback) : source;
         const read = this.readDocumentImage(source, source, undefined, signal);
         void read.catch(() => { if (this.documentUrls.get(source) === read) this.documentUrls.delete(source); });
         return read;
@@ -115,6 +128,7 @@ export class MarkdownMediaOwner {
       const query = { path, directory: workspace || undefined, allowOutsideWorkspace: workspace && isFilePathWithinDirectory(path, workspace) ? undefined : 'true' };
       if (video) {
         if (isVSCodeRuntime()) throw new Error('Video bridge is unavailable');
+        if (runtimeAssetsNeedFetch()) return this.readVideo({ route: '/api/fs/raw', query }, signal, playback);
         await refreshRuntimeUrlAuthToken();
         this.check(signal);
         return getRuntimeUrlResolver().authenticatedAsset('/api/fs/raw', query);
@@ -147,7 +161,15 @@ export class MarkdownMediaOwner {
     const prepared = (await this.batch).get(source);
     this.check(signal);
     if (prepared?.status !== 'ready') throw new Error('Image is unavailable');
-    if (!video && runtimeAssetsNeedFetch()) {
+    if (runtimeAssetsNeedFetch()) {
+      if (video) return this.readVideo({
+        route: '/api/fs/raw',
+        query: {
+          path: prepared.path, directory,
+          allowOutsideWorkspace: prepared.outsideFileGrant ? 'true' : undefined,
+          outsideFileGrant: prepared.outsideFileGrant,
+        },
+      }, signal, playback);
       const url = await loadPreparedImageAsDataUrl(prepared, directory, signal);
       this.check(signal);
       return url;
@@ -157,16 +179,48 @@ export class MarkdownMediaOwner {
     return getPreparedMarkdownImageUrl(prepared, directory);
   }
 
+  private async readVideo(target: VideoTarget, owner: AbortSignal, playback?: AbortSignal): Promise<string> {
+    const lifetime = linkAbortSignals(playback ? [owner, playback] : [owner]);
+    const deadline = new AbortController();
+    const cancelDeadline = afterDelay(MEDIA_READ_TIMEOUT_MS, () => deadline.abort());
+    const read = linkAbortSignals([lifetime.signal, deadline.signal]);
+    try {
+      this.check(read.signal);
+      const response = await runtimeFetch(target.route, { query: target.query, signal: read.signal });
+      if (!response.ok) throw new Error(`Video read failed (${response.status})`);
+      const blob = await readAssetBlob(response, MAX_OPEN_FILE_BYTES, read.signal);
+      this.check(read.signal);
+      const url = URL.createObjectURL(blob);
+      lifetime.signal.addEventListener('abort', () => URL.revokeObjectURL(url), { once: true });
+      return url;
+    } catch (error) {
+      lifetime.dispose();
+      if (error instanceof AssetTooLargeError) throw new VideoPreviewLimit(target, 'size');
+      if (deadline.signal.aborted) {
+        this.check(lifetime.signal);
+        throw new VideoPreviewLimit(target, 'deadline');
+      }
+      throw error;
+    } finally {
+      cancelDeadline();
+      read.dispose();
+    }
+  }
+
   private readDocumentImage(key: string, path: string, query: RuntimeUrlQuery | undefined, signal: AbortSignal): Promise<string> {
     const cached = this.documentUrls.get(key);
     if (cached) return cached;
     const pending = (async () => {
       const deadline = new AbortController();
-      const cancelDeadline = afterDelay(DOCUMENT_IMAGE_TIMEOUT_MS, () => deadline.abort(new DOMException('Image read timed out', 'TimeoutError')));
+      const cancelDeadline = afterDelay(MEDIA_READ_TIMEOUT_MS, () => deadline.abort(new DOMException('Image read timed out', 'TimeoutError')));
       const linked = linkAbortSignals([signal, deadline.signal]);
       try {
         const response = await runtimeFetch(path, { query, signal: linked.signal });
         if (!response.ok) throw new Error(`Image read failed (${response.status})`);
+        if (response.headers.get('content-type')?.toLowerCase().startsWith('video/')) {
+          await response.body?.cancel();
+          throw new Error('Video cannot be displayed as an image');
+        }
         const blob = await response.blob();
         if (blob.size > 25 * 1024 * 1024) throw new Error('Image too large for preview');
         this.check(signal);

@@ -57,6 +57,22 @@ afterEach(async () => {
 });
 
 describe('MediaArtifact', () => {
+  test('offers a download for an oversized clip and clears the limit on the next video', async () => {
+    let downloads = 0;
+    const show = (src: string) => showPlayer(
+      <MediaArtifact kind="video" name="clip.mp4" src={src} renewSrc={async () => src} sizeBytes={null}
+        tooLarge={!src} download={<button onClick={() => { downloads++; }}>Download</button>} />,
+    );
+    await show('');
+    expect(container?.textContent).toContain('10 MB');
+    expect(container?.querySelector('video')).toBeNull();
+    container?.querySelector('button')?.click();
+    expect(downloads).toBe(1);
+    await show('blob:next');
+    expect(container?.textContent).not.toContain('10 MB');
+    expect(container?.querySelector('video')?.src).toBe('blob:next');
+  });
+
   test('switching from a broken video clears its failure, metadata, saved position and retry limit', async () => {
     const renewed: string[] = [];
     const show = (src: string) => showPlayer(
