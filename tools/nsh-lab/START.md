@@ -44,6 +44,8 @@ For lab edits [refresh the inventory](DOCUMENTATION.md#update-the-inventory) bef
 
 `submit` first makes the checks of `loop gate`, unless this tree passed them already, and refuses a change with a finding. The queue then checks your change together with the others, builds, opens the app in Chrome and pushes. A failed check leaves your edits in place. After any edit, repeat the affected checks.
 
+**Do not wait for the landing.** Run `submit` in the background and start the next task at once, in another copy. It prints how long the last changes took from this command to the branch, usually minutes, and `land status` shows the same. A change with new Rust takes longer, because it [compiles first](land/README.md#new-rust). The command ends with the landed commit or with what to fix.
+
 **One pair is enough while the drawing stays the same.** Your last pair counts for the landing if you changed only tests, docs or whole comment lines of TypeScript, JavaScript or Rust after it, for example after a review. Do not repeat it for that. For other edits that do not change what is drawn, such as a rename, a type or a comment behind code, add `--same-drawing "reason"`: the reason and the files go into the commit message. After an edit that does change it, run the pair again. The pair plays on the branch after the landing in any case, and a change whose later edits did change the drawing is [taken back](land/README.md#replays-after-the-landing).
 
 Use `--accept-diff "reason"` only for a verified, expected difference. A closed queue means keep the copy and send the owner its name and evidence.

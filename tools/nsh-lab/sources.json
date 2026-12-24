@@ -14,7 +14,7 @@
     },
     "START.md": {
       "executable": false,
-      "sha256": "e763cd4d8e0368673769a991654e7f9032b169e11bdcb3711e84b1d67a7a5628"
+      "sha256": "6e6e0215e5c0cf06e3a2a3e39499d205135dfc6c96542d9d1b36516fa64cd2aa"
     },
     "adapters.md": {
       "executable": false,
@@ -950,7 +950,7 @@
     },
     "land/README.md": {
       "executable": false,
-      "sha256": "164e96d4d62ad93abe8fd400cd271b203e5ee3b4b472c500699c251491f438bb"
+      "sha256": "6503816bd893cf8b5c3c5f84cfb2d0a1fe706829c6c1b0304463c2928c95dc5e"
     },
     "land/build": {
       "executable": true,
@@ -974,11 +974,11 @@
     },
     "land/land.py": {
       "executable": true,
-      "sha256": "04a8f129bdba4aca2b860b32678748853ca8a81eda87c802d1361ce9367ebd94"
+      "sha256": "576b43db4114a43adfe82f3c0a2dc6586b329fb927eeaa65fb2f6c9fdfcd9819"
     },
     "land/queue_test.py": {
       "executable": false,
-      "sha256": "d1092220ea627dbd1516c533ba63c1efb82b80163d577d9c56a1701b357d2096"
+      "sha256": "64402b16a682db8655c011af701504c6bec531a8be6ce7d50ae8fff594302dc9"
     },
     "land/real-preview.mjs": {
       "executable": false,
@@ -1062,7 +1062,7 @@
     },
     "live/checks/view-ui-check.mjs": {
       "executable": false,
-      "sha256": "f41ffdd4fc6db3244584f137ad49485516b9f5c564003fe0628aa0272dd9af42"
+      "sha256": "53f1ce437c80a90d1d7d06dc30787839149a1e69ecd3f205658b36a77067b7f8"
     },
     "live/compiler-check.mjs": {
       "executable": false,
@@ -1106,7 +1106,7 @@
     },
     "live/form.mjs": {
       "executable": false,
-      "sha256": "f29fd2d0dd6704e2fd975c796d6296759564ed3b7dd45cf1a0e0f38ebfb5b51d"
+      "sha256": "8f4747b6aeac2eceb8ff860eab0fae02665c0116f07ee518dafaf121d054774f"
     },
     "live/host.mjs": {
       "executable": false,
@@ -1162,7 +1162,7 @@
     },
     "live/scenario.mjs": {
       "executable": false,
-      "sha256": "6aa0a4fcf3e730baa1ffa58cfbd7315f0ca3b47fe0b69808d085ddb4ee467a4a"
+      "sha256": "4de48e48241a1b022369f48db4ed2b146349c11e7b1a9308f72069df0e0edf48"
     },
     "live/scope.mjs": {
       "executable": false,

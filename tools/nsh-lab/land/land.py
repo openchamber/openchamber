@@ -337,7 +337,7 @@ class Ticket:
         ticket.hold = part.open("w")
         fcntl.flock(ticket.hold, fcntl.LOCK_EX)
         json.dump({"base": base, "change": change, "merged": merged, "check": args.check, "message": args.message or "check",
-                   "source": SOURCE, "at": time.time(), "proof": args.proof,
+                   "source": SOURCE, "at": time.time(), "began": getattr(args, "began", None), "proof": args.proof,
                    "session": os.environ.get("OPENCODE_SESSION_ID")}, ticket.hold)
         ticket.hold.flush()
         part.replace(ticket.path)
@@ -350,7 +350,7 @@ class Ticket:
                 try:
                     fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
-                    self.__dict__.update({"merged": None, "proof": None, **json.load(file)})
+                    self.__dict__.update({"merged": None, "proof": None, "began": None, **json.load(file)})
                 else:
                     self.remove()
                     return False
@@ -1124,7 +1124,7 @@ def lead(_):
             ticket.save(running=0, commit=None, **({"compiles": 0} if outcome == "failed" else {}))
     with (ROOT / "rounds.jsonl").open("a") as history:
         history.write(json.dumps({"started": started, "ended": time.time(), "outcome": outcome, "commit": head,
-                                  "changes": [{"at": ticket.at, "message": ticket.message.split("\n")[0],
+                                  "changes": [{"at": ticket.at, "began": ticket.began, "message": ticket.message.split("\n")[0],
                                                "answered": ticket.result_path.exists(), "new_rust": ticket.state["new_rust"]} for ticket in members]}) + "\n")
     for old in sorted(log.parent.glob("*.log"), key=lambda path: path.stat().st_mtime)[:-50]:
         old.unlink()
@@ -1250,6 +1250,7 @@ def earlier_pair(copy, base, change, reason):
 
 
 def submit(args):
+    args.began = time.time()
     closed = ROOT / "closed"
     if closed.exists() and closed.read_text().strip() != os.environ.get("OPENCODE_SESSION_ID"):
         raise Refused("Landings are paused. Your edits and loop commands still work.")
@@ -1276,6 +1277,8 @@ def submit(args):
         with (ROOT / "paired.tsv").open("a") as log:
             log.write(f"{time.time()}\t{tree}\t{json.dumps(proof)}\t{json.dumps(args.accept_diff)}\n")
     landing = rebase(base, change, git("rev-parse", TIP))
+    if not args.check:
+        do_not_wait(rust(landing) != rust(TIP))
     if args.proof and not merged:
         copy = Path(args.copy or ".").resolve()
         alone(git("rev-parse", "--show-toplevel", cwd=copy), git("rev-parse", f"{change}^{{tree}}"))
@@ -1430,6 +1433,29 @@ def landed_since(at):
     return sum(len(one["changes"]) for one in rounds if one["outcome"] == "landed" and one["ended"] >= at)
 
 
+def typical(new_rust):
+    """How long the last changes took from the start of `land submit` to the branch, in words; None when too few are known."""
+    path = ROOT / "rounds.jsonl"
+    rounds = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+    took = [(one["ended"], one["ended"] - change["began"]) for one in rounds if one["outcome"] == "landed" for change in one["changes"]
+            if change.get("began") and bool(change.get("new_rust")) == new_rust]
+    # A busy hour differs from a quiet one, so only the last hours count when they have enough.
+    last = [seconds for ended, seconds in took if ended > time.time() - 3 * 3600]
+    last = sorted(last if len(last) >= 10 else [seconds for _, seconds in took[-20:]])
+    if len(last) < 3:
+        return None
+
+    def minutes(part):
+        return max(1, round(last[min(len(last) - 1, int(len(last) * part))] / 60))
+    return f"half of the last {len(last)} such changes were on the branch within {minutes(0.5)} min, nine of ten within {minutes(0.9)} min"
+
+
+def do_not_wait(new_rust):
+    kind = "New Rust compiles first, beside the rounds" if new_rust else "From here to the branch"
+    print(f"{kind}: {typical(new_rust) or 'usually minutes'}. You need not wait for it: leave this command running in the background and "
+          "start your next task now, in another copy. It ends with the landed commit or with what to fix.")
+
+
 def status(_):
     tip = fetch()
     result = worker("status", output=subprocess.PIPE)
@@ -1446,6 +1472,9 @@ def status(_):
     print(f"Rate:    {landed_since(time.time() - 3600)} changes landed in the last hour; {len(ordinary)} wait"
           + (f", the oldest for {int(time.time() - min(ticket.at for ticket in ordinary)) // 60} min" if ordinary else "")
           + (f"; {len(line) - len(ordinary)} more with new Rust" if len(line) > len(ordinary) else ""))
+    for new_rust, kind in ((False, "Landing"), (True, "New Rust")):
+        if text := typical(new_rust):
+            print(f"{kind + ':':9} {text}, counted from `land submit`")
     waits, hour, day = owed(), replayed(time.time() - 3600), replayed(time.time() - 24 * 3600)
     print(f"Replays: {len(waits)} wait" + (f", the oldest for {int(time.time() - waits[0]['at']) // 60} min" if waits else "")
           + f"; in the last hour {sum(note['result'] in ('same', 'flaky') for note in hour)} of {len(hour)} were the same")

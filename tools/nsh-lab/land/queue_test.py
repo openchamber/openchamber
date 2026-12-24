@@ -508,6 +508,22 @@ class Queue(unittest.TestCase):
         self.assertIn("fix: a (", said.stdout)
         self.assertRegex(said.stdout, "Queue: .*fix: b")
 
+    def test_submit_tells_how_long_landings_take(self):
+        first = self.queue({"a": "new"})["a"][0]
+        self.assertIn("You need not wait for it", first)
+        history = self.home / "rounds.jsonl"
+        self.assertGreater(json.loads(history.read_text())["changes"][0]["at"], json.loads(history.read_text())["changes"][0]["began"])
+        now = time.time()
+        with history.open("a") as rounds:
+            for outcome, began, new_rust in [("landed", 240, False)] * 6 + [("landed", 600, False)] * 4 + [("failed", 9000, False)] + [("landed", 1800, True)] * 3:
+                rounds.write(json.dumps({"started": now, "ended": now, "outcome": outcome, "commit": "", "changes": [
+                    {"at": now, "began": now - began, "message": "m", "answered": True, "new_rust": new_rust}]}) + "\n")
+            rounds.write(json.dumps({"started": now, "ended": now, "outcome": "landed", "commit": "", "changes": [{"at": now, "message": "m"}]}) + "\n")
+        said = subprocess.run([str(self.home / "land"), "status"], env=self.env, stdout=subprocess.PIPE, text=True).stdout
+        self.assertIn("Landing:  half of the last 11 such changes were on the branch within 4 min, nine of ten within 10 min", said)
+        self.assertIn("New Rust: half of the last 3 such changes were on the branch within 30 min", said)
+        self.assertIn("within 30 min", self.queue({"x": ("fine", "../patches/x")})["x"][0])
+
     def test_a_receipt_ends_with_its_landing(self):
         self.pairs()
         self.assertEqual(self.edited_after_its_pair("a", {}).returncode, 0)

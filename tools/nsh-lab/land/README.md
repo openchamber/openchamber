@@ -22,7 +22,7 @@ A touched test file is compared with what it did before. That comes from the rep
 
 A warm round takes about a minute and a half whatever the batch touches (TypeScript, `packages/ui`, Rust). A changed engine patch rebuilds the engine crates and takes several minutes more.
 
-`rounds.jsonl` in the client's folder has one line per round: when each change entered the queue, when the round started and ended, and how it ended. `queue/rounds/` has the last fifty reports.
+`rounds.jsonl` in the client's folder has one line per round: when the author of each change started `land submit` (`began`), when it entered the queue (`at`), when the round started and ended, and how it ended. `queue/rounds/` has the last fifty reports.
 
 `python3 -B tools/nsh-lab/land/queue_test.py` runs the queue against a local stand-in for GitHub and the worker. Run it after every change to `land.py`.
 
