@@ -1342,7 +1342,7 @@
     },
     "loop/scenarios/start.mjs": {
       "executable": false,
-      "sha256": "f77b5547467d17030f75349c90619a154b13ebaf35b27206b79da2fe3046ed00"
+      "sha256": "a94a39fd327e791f94ad0e0724993b8564c2b7ca4853b0956191b09baf46472d"
     },
     "loop/scenarios/tool-row.mjs": {
       "executable": false,

@@ -31,6 +31,8 @@ mod timing;
 mod workspace;
 mod control_sync;
 #[cfg(target_arch = "wasm32")]
+mod leaving;
+#[cfg(target_arch = "wasm32")]
 pub(crate) mod page_fetch;
 
 use std::cell::RefCell;
@@ -550,6 +552,8 @@ fn connect_to(server: Option<String>, project: Option<String>, token: Option<Str
         status.set(Status { state: "idle".into(), error: format!("no server: set {SERVER_ENV}"), ..Status::default() });
         return;
     }
+    #[cfg(target_arch = "wasm32")]
+    leaving::watch();
     status.set(Status { state: "connecting".into(), server: server.clone(), project: project.clone(), error: String::new() });
     let client = if sidecar {
         match sidecar_client(&server) {
@@ -1189,6 +1193,8 @@ async fn pump(inbox: Receiver<Incoming>, notify: Arc<Notify>) {
             });
         }
         if disconnected {
+            #[cfg(target_arch = "wasm32")]
+            if leaving::leaving() { return; }
             global::<Status>().update(|s| s.state = "down".into());
             return;
         }
@@ -1297,6 +1303,8 @@ impl Drain {
                     s.error.clear();
                 });
             }
+            #[cfg(target_arch = "wasm32")]
+            Incoming::StreamDown(_) | Incoming::Unanswered(_) if leaving::leaving() => {}
             Incoming::StreamDown(e) | Incoming::Unanswered(e) => {
                 // The web socket says on its return whether it replays what was missed.
                 #[cfg(not(target_arch = "wasm32"))]

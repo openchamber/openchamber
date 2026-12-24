@@ -3,6 +3,7 @@ import { mkdirSync } from "node:fs"
 import { join } from "node:path"
 
 const ANSWER = "пауза між повторами"
+const DRAFT = "typed before the reload"
 const REPLY_END = "restored from the saved return address"
 
 const api = async (state, method, path, body, directory = state.project) => {
@@ -124,5 +125,43 @@ export const scenarios = [{
     note("the chat opens after signing in", answered)
     note("the same chat stays open", await selected(side) === state.sessions.main)
     await shot("signed in")
+  },
+}, {
+  name: "leave and come back",
+  expectedConsole: (line) => /^\[event-pipeline\] stream failed/.test(line),
+  run: async (side, { state, net, note, shot, wait }) => {
+    await side.waitText(ANSWER)
+    await wait(5000)
+    const { client } = side.page
+    const field = (await side.find({ sel: "textarea, [contenteditable=true], [role=textbox]" })).find(({ cx }) => cx > 330)
+    await side.click({ x: field.cx, y: field.cy })
+    await side.type(DRAFT)
+    await wait(1500) // NSH loses text typed less than about a second before leaving.
+    // Redrawing the page being left as offline makes the next one wait. Its last changes are counted for the next page.
+    await side.evaluate(`(() => {
+      let leaving = false, changes = 0
+      new MutationObserver((list) => { if (leaving) changes += list.length }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true })
+      addEventListener("pagehide", () => { leaving = true }, { capture: true })
+      document.addEventListener("visibilitychange", () => Promise.resolve().then(() => sessionStorage.setItem("changes", String(changes))))
+    })()`)
+    await client.send("Page.reload")
+    await wait(1000)
+    await side.waitText(ANSWER)
+    const changes = Number(await side.evaluate(`sessionStorage.getItem("changes") ?? "NaN"`))
+    if (!(changes < 200)) throw Error(`the page was redrawn while it was left: ${changes} changes`)
+    note("the typed text is kept", await side.waitText(DRAFT).then(() => true, () => false))
+    await shot("reloaded")
+    const address = await side.evaluate("location.href")
+    await client.send("Page.navigate", { url: new URL("/health", address).href })
+    await wait(500)
+    await side.evaluate("history.back()").catch(() => undefined)
+    await side.waitText(ANSWER)
+    note("the same chat is back", await side.evaluate("location.href") === address)
+    await wait(3000)
+    const { count } = await net.cut(3)
+    note("the connection was cut", count > 0)
+    await api(state, "POST", `/${state.sessions.main}/prompt`, { text: "Prompt while offline" })
+    note("the reply sent meanwhile arrives", await side.waitText(REPLY_END, { timeoutMs: 60_000 }).then(() => true, () => false))
+    await shot("reconnected")
   },
 }]
