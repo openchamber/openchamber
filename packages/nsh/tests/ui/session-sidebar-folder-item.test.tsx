@@ -15,7 +15,19 @@ type ReferenceNode = {
   text?: string | null;
 };
 
-const selector = (id: string, part?: string) => `id:${id}${part ? `-${part}` : ""}`;
+// The unit's steps use the part names of its React fixture. NSH draws this row with SessionFolderItem, which names them so.
+const nshParts = [
+  ["-toggle", "-header"],
+  ["-title", "-name"],
+  ["-tooltip", "-name-tooltip"],
+  ["-new", "-new-session"],
+  ["-rename", "-rename-start"],
+] as const;
+const selector = (id: string, part?: string) => {
+  const full = `id:${id}${part ? `-${part}` : ""}`;
+  const renamed = nshParts.find(([react]) => full.endsWith(react));
+  return renamed ? `${full.slice(0, -renamed[0].length)}${renamed[1]}` : full;
+};
 const fullId = (state: string) => `${unit}-${state}`;
 
 describe("SessionSidebarFolderItem", () => {

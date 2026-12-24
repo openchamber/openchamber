@@ -59,7 +59,9 @@ describe("SidebarHeader", () => {
     const app = await openUnit("sidebar-header");
     expect(app.count("id:sidebar-header-search-only-customize")).toBe(0);
     expect(app.count("id:sidebar-header-search-only-display")).toBe(0);
-    expect(app.count("id:sidebar-header-search-only-match-count >> text:3")).toBe(1);
+    const matchCount = app.accessibility("id:sidebar-header-search-only-match-count");
+    expect(matchCount?.label).toBe("3 matches");
+    expect(app.layout("id:sidebar-header-search-only-match-count")).toEqual(app.layout("text:3"));
     expect(app.accessibility("id:sidebar-header-search-one-match-count")?.label).toBe("1 match");
     expect(app.count("id:sidebar-header-search-empty-match-count")).toBe(0);
   });

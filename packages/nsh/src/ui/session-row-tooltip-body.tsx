@@ -52,7 +52,7 @@ export function SessionRowTooltipBody(props: SessionRowTooltipBodyProps) {
         <Text testID={part("title")} class="min-w-0 shrink truncate font-medium text-foreground">
           {props.sessionTitle}
         </Text>
-        <Text testID={part("updated")} accessibilityHint={props.updatedLabel} class="shrink-0 text-muted-foreground">
+        <Text testID={part("updated")} accessibilityDescription={props.updatedLabel} class="shrink-0 text-muted-foreground">
           {props.compactUpdatedLabel}
         </Text>
       </View>

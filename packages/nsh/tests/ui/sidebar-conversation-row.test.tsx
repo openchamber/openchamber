@@ -16,6 +16,9 @@ const picker = `id:${row}-result-more-matches`;
 const matches = `id:${row}-matches`;
 const pager = `${matches}-more`;
 
+// Opening the match list pushes the controls below the fixture's first height, and headless presses need them on screen.
+const openTall = () => openUnit("sidebar-conversation-row", { height: 1200 });
+
 async function play(app: App, suffix: string) {
   const scene = interactions.find((entry) => entry.id === id(suffix));
   if (!scene) throw new Error(`Missing interaction: ${suffix}`);
@@ -108,7 +111,7 @@ describe("SidebarConversationRow", () => {
   });
 
   test("expanded results are scoped by session and author, omit the excerpt, and page to an older message", async () => {
-    const app = await openUnit("sidebar-conversation-row");
+    const app = await openTall();
     await play(app, "matches-expanded");
     expect(probeCount(app, "matches:ses_match:composer:user:all:20")).toBeGreaterThan(0);
     expect(app.count(`${matches}-hit-msg_1`)).toBe(0);
@@ -124,7 +127,7 @@ describe("SidebarConversationRow", () => {
   });
 
   test("changing author, policy, or runtime closes the old actionable matches without reopening them", async () => {
-    const app = await openUnit("sidebar-conversation-row");
+    const app = await openTall();
     for (const control of ["author", "enabled", "scope", "runtime"]) {
       await play(app, "matches-expanded");
       const scope = probeCount(app, "matches:ses_match:composer:user:all:20");
@@ -155,7 +158,7 @@ describe("SidebarConversationRow", () => {
   }
 
   test("a failed page keeps old hits, offers retry, then clears the error", async () => {
-    const app = await openUnit("sidebar-conversation-row");
+    const app = await openTall();
     await play(app, "matches-page-failed");
     expect(app.count(`${matches}-hit-msg_2`)).toBe(1);
     expect(app.enabled(pager)).toBe(true);
@@ -166,7 +169,7 @@ describe("SidebarConversationRow", () => {
   });
 
   test("loading another page disables the pager without hiding earlier hits", async () => {
-    const app = await openUnit("sidebar-conversation-row");
+    const app = await openTall();
     await play(app, "matches-page-pending");
     expect(app.enabled(pager)).toBe(false);
     expect(app.count(`${matches}-hit-msg_2`)).toBe(1);

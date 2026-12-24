@@ -91,14 +91,15 @@ describe("useWorkingHeaderControls controls", () => {
     expect(app.count(`id:${base}-scope-staged`)).toBe(0);
     await app.press(`id:${base}-scope-turn`);
     expect(probeCount(app, `${base}:scope:turn`)).toBe(1);
-    expect(app.count(`id:${base}-scope-turn`)).toBe(0);
+    // The menu leaves after its closing fade.
+    await app.waitUntil(() => app.count(`id:${base}-scope-turn`) === 0);
   });
 
   test("Escape closes the scope menu without a scope change", async () => {
     const app = await openUnit("use-working-header-controls");
     await app.press(`id:${base}-scope`);
     await app.keyboard.press("escape");
-    expect(app.count(`id:${base}-scope-turn`)).toBe(0);
+    await app.waitUntil(() => app.count(`id:${base}-scope-turn`) === 0);
     expect(probeCount(app, `${base}:scope:turn`)).toBe(0);
   });
 

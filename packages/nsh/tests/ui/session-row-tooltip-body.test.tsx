@@ -73,6 +73,6 @@ describe("SessionRowTooltipBody", () => {
   test("the updated time carries the full label for assistive technology", async () => {
     const app = await openUnit("session-row-tooltip-body");
     expect(app.texts()).toContain("2h");
-    expect(JSON.stringify(app.accessibility("id:session-row-tooltip-body-base-updated"))).toContain("Updated March 12, 2026 at 14:05");
+    expect(app.accessibility("id:session-row-tooltip-body-base-updated")?.description).toBe("Updated March 12, 2026 at 14:05");
   });
 });

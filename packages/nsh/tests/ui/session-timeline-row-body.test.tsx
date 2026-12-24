@@ -33,6 +33,14 @@ const inside = (app: App, child: string, parent: string) => {
   return c.x >= p.x - 0.5 && c.y >= p.y - 0.5 && c.x + c.width <= p.x + p.width + 0.5 && c.y + c.height <= p.y + p.height + 0.5;
 };
 
+// The marks are 17 px tall and the second line 16 px: React centres them, so they stick out by half a pixel on each side.
+const centredIn = (app: App, child: string, line: string) => {
+  const c = box(app, child);
+  const l = box(app, line);
+  const offset = Math.abs(c.y + c.height / 2 - (l.y + l.height / 2));
+  return c.x >= l.x - 0.5 && c.x + c.width <= l.x + l.width + 0.5 && offset <= 0.5;
+};
+
 describe("SessionTimelineRowBody", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
@@ -71,8 +79,8 @@ describe("SessionTimelineRowBody", () => {
   test("an extension mark rides in the first line until something else opens the second", async () => {
     const app = await openUnit("session-timeline-row-body");
     expect(inside(app, "timeline-row-marks-only-marks", "timeline-row-marks-only-first-line")).toBe(true);
-    expect(inside(app, "timeline-row-slots-marks", "timeline-row-slots-second-line")).toBe(true);
-    expect(inside(app, "timeline-row-slots-marks", "timeline-row-slots-first-line")).toBe(false);
+    expect(centredIn(app, "timeline-row-slots-marks", "timeline-row-slots-second-line")).toBe(true);
+    expect(centredIn(app, "timeline-row-slots-marks", "timeline-row-slots-first-line")).toBe(false);
     const order = ["goal", "pr", "marks", "badges"].map((slot) => box(app, `timeline-row-slots-${slot}`).x);
     expect(order).toEqual([...order].sort((a, b) => a - b));
     const compact = ["goal", "pr", "marks", "badges", "status"].map((slot) => box(app, `timeline-row-compact-${slot}`).x);

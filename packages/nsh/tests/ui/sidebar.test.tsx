@@ -109,7 +109,8 @@ describe("Sidebar", () => {
 
   test("peeking keeps layout width zero and forwards real pointer entry and exit", async () => {
     const app = await openUnit("sidebar");
-    expect(app.layout("id:sidebar-peek-in")?.width).toBe(0);
+    // Headless leaves a view without width out of the layout.
+    expect(app.layout("id:sidebar-peek-in")?.width ?? 0).toBe(0);
     expect(app.layout("id:sidebar-peek-in-pane")?.width).toBe(280);
     await play(app, "sidebar-peek-left");
     expect(probeCount(app, "sidebar-peek-in:enter")).toBe(1);

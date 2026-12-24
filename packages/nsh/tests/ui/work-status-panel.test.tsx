@@ -33,12 +33,18 @@ describe("WorkStatusPanel", () => {
     expect(app.accessibility(trigger)?.role).toBe("button");
     expect(app.accessibility(trigger)?.name).toBe("Choose sections");
     expect(app.shows("id:work-panel-closed-choose")).toBe(false);
-    for (let index = 0; index < 5; index++) await app.keyboard.press("tab");
+    // Four fixture buttons, the turn stats, then the trigger. React reaches the trigger before the
+    // sections; NSH walks siblings in their z order and the trigger lies above them.
+    for (let index = 0; index < 6; index++) await app.keyboard.press("tab");
     await app.keyboard.press("enter");
-    expect(app.texts()).toContain("Panel sections");
+    await app.waitFor("role:dialog[Panel sections]");
     expect(probeCount(app, "todos:work-panel-docked")).toBe(1);
     await app.keyboard.press("escape");
-    expect(app.texts()).not.toContain("Panel sections");
+    await app.waitUntil(() => app.count("role:dialog[Panel sections]") === 0);
+    // The floating panel beside it leaves this Escape to the dialog and takes the next one.
+    expect(probeCount(app, "overlay:dismiss")).toBe(0);
+    await app.keyboard.press("escape");
+    expect(probeCount(app, "overlay:dismiss")).toBe(1);
   });
 
   test("the all-hidden state keeps the column and offers a second named trigger", async () => {
@@ -95,7 +101,6 @@ describe("WorkStatusPanel", () => {
     await app.press(mode);
     await app.waitFor(full);
     await app.press(full);
-    await app.waitUntil(() => app.count(full) === 0);
     expect(probeCount(app, "popup:dismiss")).toBe(0);
     await app.press("id:work-panel-popup-outside");
     await app.waitUntil(() => probeCount(app, "popup:dismiss") === 1);
@@ -121,8 +126,9 @@ describe("WorkStatusPanel", () => {
     const y = Math.max(top + 2, card.y + card.height + 2);
     if (y >= bottom - 1) throw new Error(`the menu (${top}..${bottom}) does not reach below the card (${JSON.stringify(card)})`);
     const x = last.x + last.width / 2;
-    // Choosing an option closes the menu; its rect stays registered but inactive.
+    // A choice leaves the menu open, as React's does; Escape closes the menu alone. Its rect stays registered but inactive.
     await app.press(full);
+    await app.keyboard.press("escape");
     await app.waitUntil(() => app.count(full) === 0);
     expect(probeCount(app, "popup:dismiss")).toBe(0);
     await app.press("id:work-panel-popup-surface", { position: { x: x - surface.x, y: y - surface.y } });
@@ -146,7 +152,7 @@ describe("WorkStatusPanel", () => {
     await app.waitUntil(() => probeCount(app, "popup:field-blur") === 1);
     await app.keyboard.press("escape");
     await app.waitUntil(() => app.count("role:dialog[Panel sections]") === 0);
-    expect(app.value("id:work-panel-popup-field >> role:textbox")).toBe("draft");
+    expect(app.value("id:work-panel-popup-field")).toBe("draft");
     expect(probeCount(app, "popup:dismiss")).toBe(0);
   });
 });

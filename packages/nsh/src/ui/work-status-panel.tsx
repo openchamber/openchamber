@@ -10,6 +10,7 @@ import { selectSessionTodosOn, useSessionTodosStore } from "@/stores/useSessionT
 import { useUIStore } from "@/stores/useUIStore";
 
 import { Button } from "./button";
+import { dialogOpen } from "./dialog/open-dialogs";
 import { FLOATING_SHADOW } from "./elevation";
 import { Icon } from "./icon";
 import { panelSpringLayout, panelSpringTiming } from "./motion/panel-spring";
@@ -152,12 +153,12 @@ export function WorkStatusPanel(props: WorkStatusPanelProps) {
 
   effect(() => {
     if (!overlay() || !props.visible || sectionsDialogOpen()) return;
-    const stopKey = keymap.bind("escape", dismiss, { when: "always", overFocused: true });
-    const stopOutside = props.observeOutsidePress?.(dismiss);
-    return () => {
-      stopKey();
-      stopOutside?.();
-    };
+    return props.observeOutsidePress?.(dismiss);
+  });
+
+  effect(() => {
+    if (!overlay() || !props.visible || sectionsDialogOpen() || dialogOpen()) return;
+    return keymap.bind("escape", dismiss, { when: "always", overFocused: true });
   });
 
   const recordScroll = (event: ScrollEvent) => {

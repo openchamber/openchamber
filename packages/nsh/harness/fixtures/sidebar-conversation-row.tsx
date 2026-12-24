@@ -62,18 +62,20 @@ export function SidebarConversationRowFixture() {
               onOpened={probe(`opened:${state.id}`)}
               messageMatches={(request) => {
                 probe(`matches:${request.sessionId}:${request.query}:${request.role ?? "any"}:${request.lifecycle}:${request.limit}`)();
-                const hits = [hit(sidebarFirstHit), hit(sidebarOtherRoleHit), { ...hit(sidebarFirstHit), id: sidebarMatchResult.messageId }];
-                const current = page();
-                const search: SidebarMessageMatchesState = state.searchResponse === "pending" || state.searchResponse === "error"
-                  ? { status: state.searchResponse === "pending" ? "loading" : "error", hits: [] }
-                  : state.searchResponse ? { status: state.searchResponse }
-                    : {
-                      status: "ready", hits: current === "second" ? [...hits, hit(sidebarSecondHit)] : hits,
-                      next: current === "second" ? null : sidebarMatchCursor,
-                      loadingMore: current === "pending", pageError: current === "failed",
-                    };
+                const search = (): SidebarMessageMatchesState => {
+                  if (state.searchResponse === "pending") return { status: "loading", hits: [] };
+                  if (state.searchResponse === "error") return { status: "error", hits: [] };
+                  if (state.searchResponse) return { status: state.searchResponse };
+                  const hits = [hit(sidebarFirstHit), hit(sidebarOtherRoleHit), { ...hit(sidebarFirstHit), id: sidebarMatchResult.messageId }];
+                  const current = page();
+                  return {
+                    status: "ready", hits: current === "second" ? [...hits, hit(sidebarSecondHit)] : hits,
+                    next: current === "second" ? null : sidebarMatchCursor,
+                    loadingMore: current === "pending", pageError: current === "failed",
+                  };
+                };
                 return {
-                  state: search,
+                  get state() { return search(); },
                   loadMore: () => {
                     probe(`page:${state.id}:${sidebarMatchCursor}`)();
                     const mode = pageMode();
