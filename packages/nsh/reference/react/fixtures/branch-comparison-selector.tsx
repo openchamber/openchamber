@@ -10,6 +10,21 @@ import { branchComparisonSelectorStates } from "../../../src/ui/branch-compariso
 
 type Frame = (typeof branchComparisonSelectorStates)[number][number];
 
+function ignoreReaderWindowSize() {
+  const swallow = (event: Event) => event.stopImmediatePropagation();
+  const matchMedia = window.matchMedia;
+  window.addEventListener("resize", swallow, true);
+  window.matchMedia = (query) => {
+    const list = matchMedia.call(window, query);
+    if (query.includes("orientation")) list.addEventListener("change", swallow);
+    return list;
+  };
+  return () => {
+    window.removeEventListener("resize", swallow, true);
+    window.matchMedia = matchMedia;
+  };
+}
+
 function SelectorFrame({ state, openPreviews }: { state: Frame; openPreviews: boolean }) {
   const { id, width, direction = "ltr", offerAutomatic, props } = state;
   const { defaultOpen, tabletLayout, ...selectorProps } = props;
@@ -85,12 +100,14 @@ export function BranchComparisonSelectorFixture() {
     const root = fixture.current;
     const keepMenusOpen = (event: FocusEvent) => event.stopPropagation();
     root?.addEventListener("focusout", keepMenusOpen, true);
+    const stopIgnoringWindowSize = ignoreReaderWindowSize();
     const { locale, dictionary } = useI18nStore.getState();
     useI18nStore.setState({ locale: "ar", dictionary: arabic });
     const direction = document.body.dir;
     document.body.dir = "ltr";
     return () => {
       root?.removeEventListener("focusout", keepMenusOpen, true);
+      stopIgnoringWindowSize();
       document.body.dir = direction;
       useI18nStore.setState({ locale, dictionary });
     };

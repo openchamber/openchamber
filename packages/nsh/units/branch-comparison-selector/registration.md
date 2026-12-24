@@ -35,6 +35,10 @@ import { BranchComparisonSelectorFixture } from "./branch-comparison-selector";
 
 - `tabletLayout?: Pick<TabletLayout, "enabled">` supplies the value read from `useTabletLayout` in `@/lib/device`. By default, the native picker stays anchored on tablets and when the window's short side is at least 600 points. Otherwise `mobile` uses a sheet.
 
+## Reference fixture
+
+The page reader sets its window size after the rows mount. The fixture ignores that change: rows that read the window again would all become tablets, and the phone sheet would be stored as an anchored popup.
+
 ## Needs from other units
 
 - `src/ui/command.tsx` needs the equivalent of unlabelled `CommandGroup` boundaries to preserve the space between Automatic and the branch results. The selector uses its flat `items` API.
