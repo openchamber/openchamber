@@ -552,16 +552,48 @@ next wheel or pinch event measures the width, and the point under the pointer
 or fingers stays put: the page under it is found from the rounded page heights
 the stack lays out, and the scroller moves by screen-space deltas. The page
 keeps its last bitmap stretched over the new box until the render for the
-settled width lands, so a gesture never blanks it. A page repaints at the new
-width, and the canvas is capped at eight million device pixels or 8192 pixels
-on the long side, so a deep zoom, or fit on a wide high-density pane, stretches
-a smaller bitmap instead of allocating one the WebView refuses. The percentage
-and actual size use 96 CSS pixels per inch, the unit a PDF viewer's 100% uses;
-because every page is drawn at one width the percentage follows the first page.
-`hooks/usePdfZoom.ts` holds the zoom state and the wheel and touch gestures.
+settled width lands, so a gesture never blanks it. A button step or a wheel
+notch is settled at once and repaints at the new width. A pinch is settled when
+the fingers lift: while two fingers are down the pages keep the bitmap drawn at
+the width the pinch started from, and each near page redraws once at the width
+the pinch ends on. The canvas is capped at eight million device pixels or 8192
+pixels on the long side, so a deep zoom, or fit on a wide high-density pane,
+stretches a smaller bitmap instead of allocating one the WebView refuses. The
+percentage and actual size use 96 CSS pixels per inch, the unit a PDF viewer's
+100% uses; because every page is drawn at one width the percentage follows the
+first page. `hooks/usePdfZoom.ts` holds the zoom state and the wheel and touch
+gestures.
 PDFs that need pdf.js's CMap,
 standard font or wasm data (CJK text without embedded fonts, JPEG 2000 images)
 may lose that text or image.
+
+### Why a pinch draws the pages once, when the fingers lift
+
+Every move of a pinch that changes the distance between the fingers changes the
+page width. Drawing each near page at every width restarted its pdf.js render
+on every move, and all but the last of those draws served a width the next move
+replaced. On the Android 17 emulator, with WebView 145, an 8-page PDF and a
+20-move pinch at about 7 moves per second, that was 40 to 45 render starts and
+185 to 244 million canvas pixels, with the canvas size written 290 to 322
+times. Those pinches had 6 to 16 long tasks and 7 to 17 frames over 50 ms.
+
+`usePdfZoom` publishes `rasterWidth` next to `pageWidth`. While two fingers are
+down it holds the width the pinch started from, `PdfPageCanvas` draws at it, and
+the box follows the fingers. The hold ends when a finger lifts, a third finger
+lands, the touch is cancelled or the view unmounts, and each near page then
+draws once at the width the pinch ended on. A page that comes near during the
+pinch draws once at the held width, so it is not left blank. A button step and a
+wheel notch hold nothing and still repaint per step. A timer that waits for the
+fingers to pause would draw in every pause and hold the sharp page back after
+the lift, so the hold ends on the touch events. A finger that started outside
+the page list, on the toolbar, can lift without the list hearing of it, so a
+move that shows any other number of fingers than two ends the hold as well.
+
+With the hold, the same pinches started 0 or 1 renders and wrote the canvas
+size 16 to 18 times. A pinch-out had at most one long task, 60 ms, and no pinch
+had more than 3 frames over 50 ms. After the lift, 2 or 3 draws totalling 4 to
+16 million pixels made the text sharp within 131 ms; six of twelve pinch-outs
+had one long task of 52 to 70 ms in that time.
 
 ### Why a changed PDF keeps its place
 

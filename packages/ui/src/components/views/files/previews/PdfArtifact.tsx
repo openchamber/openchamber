@@ -33,9 +33,10 @@ const PdfPageCanvas: React.FC<{
   pageNumber: number;
   size: PageSize;
   width: number;
+  rasterWidth: number;
   scroller: HTMLElement | null;
   label: string;
-}> = ({ doc, pageNumber, size, width, scroller, label }) => {
+}> = ({ doc, pageNumber, size, width, rasterWidth, scroller, label }) => {
   const boxRef = React.useRef<HTMLDivElement | null>(null);
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
   const [near, setNear] = React.useState(false);
@@ -54,7 +55,7 @@ const PdfPageCanvas: React.FC<{
   React.useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    if (!near || width <= 0) {
+    if (!near || rasterWidth <= 0) {
       canvas.width = 0;
       canvas.height = 0;
       return;
@@ -65,7 +66,7 @@ const PdfPageCanvas: React.FC<{
     void doc.getPage(pageNumber).then((page) => {
       if (cancelled) return;
       const ratio = window.devicePixelRatio || 1;
-      const viewport = page.getViewport({ scale: pageRenderScale(width, size, ratio) });
+      const viewport = page.getViewport({ scale: pageRenderScale(rasterWidth, size, ratio) });
       buffer.width = Math.floor(viewport.width);
       buffer.height = Math.floor(viewport.height);
       task = page.render({ canvas: buffer, viewport });
@@ -80,7 +81,7 @@ const PdfPageCanvas: React.FC<{
       cancelled = true;
       task?.cancel();
     };
-  }, [doc, pageNumber, near, width, size]);
+  }, [doc, pageNumber, near, rasterWidth, size]);
 
   return (
     <div
@@ -113,7 +114,7 @@ const PdfPages: React.FC<{
   const [fitWidth, setFitWidth] = React.useState(0);
   const pdfPositionKey = positionKey ? `${positionKey}:pdf` : null;
   const sizes = state.status === 'ready' ? state.sizes : null;
-  const { zoom, pageWidth, referenceWidth, ceiling, zoomAtCenter } = usePdfZoom(scroller, sizes, fitWidth, pdfPositionKey);
+  const { zoom, pageWidth, rasterWidth, referenceWidth, ceiling, zoomAtCenter } = usePdfZoom(scroller, sizes, fitWidth, pdfPositionKey);
   const { setScroller: rememberScroller } = useFilePreviewScrollPosition(pdfPositionKey, sizes !== null && pageWidth > 0);
   const bindScroller = React.useCallback((node: HTMLElement | null) => {
     setScroller(node);
@@ -243,6 +244,7 @@ const PdfPages: React.FC<{
                 pageNumber={index + 1}
                 size={size}
                 width={pageWidth}
+                rasterWidth={rasterWidth}
                 scroller={scroller}
                 label={t('filesView.artifact.pdf.pageLabel', { page: index + 1, name })}
               />
