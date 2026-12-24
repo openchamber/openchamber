@@ -129,3 +129,4 @@ web-tracked-states-keep-hover.patch
 text-view-table-widths.patch
 text-attachment-percent-width.patch
 web-modal-fade-timing.patch
+text-view-code-block-slots.patch

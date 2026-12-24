@@ -375,6 +375,27 @@ impl Store {
         }
     }
 
+    /// Every message this store holds, in order, bodies included: the
+    /// reply-command lookup reads its synthetic and shell rows.
+    pub(super) fn reply_messages(&self) -> &[Message] {
+        &self.messages
+    }
+
+    /// Whether this store holds the message `id`.
+    pub(super) fn holds_message(&self, id: &str) -> bool {
+        self.index.contains_key(id)
+    }
+
+    /// Whether this store shows the session `id`.
+    pub(super) fn shows(&self, id: &str) -> bool {
+        self.session.as_ref().is_some_and(|session| session.id == id)
+    }
+
+    /// A part's record, while the store holds it.
+    pub(super) fn reply_part(&self, part_id: &str) -> Option<&Part> {
+        self.parts.get(part_id).map(|entry| &entry.part)
+    }
+
     /// The session, if one is open.
     pub fn session(&self) -> Option<SessionShell> {
         let session = self.session.as_ref()?;

@@ -156,6 +156,7 @@ export function Transcript(props: {
     sessionId: uiBlockSession,
     directory: uiBlockDirectory,
     messageOf: store.ownerOfPart,
+    revision: store.revision,
     answers: createUiBlockAnswers({ sessionId: uiBlockSession, directory: uiBlockDirectory, busy: store.busy, revert: store.revert }),
   };
   const initialScrollAtEnd = props.initialScrollAtEnd ?? true;
@@ -548,7 +549,7 @@ export function Transcript(props: {
           sessionID={() => store.session()?.id ?? ""} siblingCalls={() => store.siblingCalls(r().partId)} working={store.running} onToggle={() => toggle(r(), () => store.toggle(r()))} />
       )}</If>
       <If when={asReasoning(row())}>{(r) => <ReasoningRow row={r} onToggle={() => toggle(r(), () => store.toggle(r()))} />}</If>
-      <If when={asText(row())}>{(r) => <TextRow row={r} phone={props.phone} tableExpansion={props.expandTables ? tableExpansion : undefined} search={store.search} onSelect={selection ? undefined : store.select} selected={selection} uiBlocks={uiBlocks}
+      <If when={asText(row())}>{(r) => <TextRow row={r} phone={props.phone} peek={props.peek} tableExpansion={props.expandTables ? tableExpansion : undefined} search={store.search} onSelect={selection ? undefined : store.select} selected={selection} uiBlocks={uiBlocks}
         selection={props.selectionOf ? () => (r().depth === 0 ? props.selectionOf?.({ kind: "answer", turnId: r().turnId }) ?? null : null) : undefined} />}</If>
       <If when={asNotice(row())}>{(r) => <NoticeRow row={r} openSession={openNoticeSession} sessionID={() => store.session()?.id ?? ""}
         directory={() => store.session()?.directory ?? ""} filePanelDirectory={props.filePanelDirectory} rewind={props.runRewind} />}</If>

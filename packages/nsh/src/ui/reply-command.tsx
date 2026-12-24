@@ -61,6 +61,7 @@ function ReplyCommandButton(props: { command: ReplyCommand; testID?: string }) {
         testID={props.testID}
         variant="ghost"
         size="xs"
+        class="w-6 !p-1 max-[1025px]:pointer-coarse:w-9 max-[1025px]:pointer-coarse:h-9"
         disabled={props.command.starting}
         accessibilityLabel={label()}
         onPress={() => (props.command.running ? props.command.stop() : props.command.start())}
@@ -116,6 +117,7 @@ function ReplyTerminalButton(props: {
           testID={props.testID}
           variant="ghost"
           size="xs"
+          class="w-6 !p-1 max-[1025px]:pointer-coarse:w-9 max-[1025px]:pointer-coarse:h-9"
           disabled={starting()}
           accessibilityLabel={label}
           onPress={() => void start()}

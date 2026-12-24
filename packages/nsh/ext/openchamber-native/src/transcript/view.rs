@@ -4,8 +4,8 @@
 //! the row and the id changes, they follow it.
 
 use nsh_base::{
-    MarkdownOptions, TextViewClasses, TextViewCodePressEvent, TextViewCodeAction, TextViewCodeActionEvent, TextViewPart, TextViewParts, TextViewSearch,
-    TextViewSearchMatch, TextViewSelectionEvent,
+    MarkdownOptions, TextViewClasses, TextViewCodeBlockSlot, TextViewCodePressEvent, TextViewCodeAction, TextViewCodeActionEvent, TextViewPart,
+    TextViewParts, TextViewSearch, TextViewSearchMatch, TextViewSelectionEvent,
     text_view, theme,
 };
 use nsh_core::element::ImageSrc;
@@ -109,6 +109,14 @@ pub struct PartTextProps {
     pub render_ui_block: Prop<Option<Renderer<PartUiBlock>>>,
     /// Draws a `diff` fence as a change (React's `MarkdownDiff`).
     pub render_diff: Prop<Option<Renderer<PartUiBlock>>>,
+    /// Draws the app's content in each settled code block's header just
+    /// before its actions (`renderCodeBlockBeforeActions` of `TextView`).
+    #[prop(default)]
+    pub render_code_block_before_actions: Prop<Option<Renderer<TextViewCodeBlockSlot>>>,
+    /// Draws the app's content inside each settled code block below its
+    /// code (`renderCodeBlockBelow` of `TextView`).
+    #[prop(default)]
+    pub render_code_block_below: Prop<Option<Renderer<TextViewCodeBlockSlot>>>,
     /// The inline code that names a file TSX confirmed (React's
     /// `useConfirmedInlineFile`): drawn as a link and reported when
     /// pressed (`onCodePress`).
@@ -197,7 +205,10 @@ fn chat_parts((prose_size, prose_line): (f32, f32), code_size: f32, phone: bool,
         .part(TextViewPart::ListMarker, |s| s.w(px(28.0)))
         .part(TextViewPart::CodeBlock, move |s| s.rounded(px(16.0)).border_1().border_color(border).bg(code_bg))
         .part(TextViewPart::CodeBlockHeader, |s| s.h(px(32.0)).pl(px(12.0)).pr(px(6.0)))
-        .part(TextViewPart::CodeBlockAction, |s| s.rounded(px(5.0)))
+        .part(TextViewPart::CodeBlockAction, move |s| {
+            let size = if phone { 36.0 } else { 24.0 };
+            s.min_w(px(size)).h(px(size)).rounded(px(5.0))
+        })
         .part(TextViewPart::CodeBlockLanguage, move |s| {
             // 1 pt above the header's middle, where React's label line sits.
             s.font_family(mono_font).text_size(px(13.0)).line_height(px(13.0 * 4.0 / 3.0)).mb(px(2.0)).text_color(heading)
@@ -426,6 +437,18 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
             ]
         })
         .render_code_block_action(|action: &TextViewCodeAction| icon(if action.id.as_ref() == "wrap" { TEXT_WRAP } else { "" }))
+        .render_code_block_before_actions(move |slot: &TextViewCodeBlockSlot| {
+            match props.render_code_block_before_actions.get() {
+                Some(render) => render.render(format!("before:{}", slot.key), slot.clone()).into_element(),
+                None => view().into_element(),
+            }
+        })
+        .render_code_block_below(move |slot: &TextViewCodeBlockSlot| {
+            match props.render_code_block_below.get() {
+                Some(render) => render.render(format!("below:{}", slot.key), slot.clone()).into_element(),
+                None => view().into_element(),
+            }
+        })
         .on_code_block_action(move |event: &TextViewCodeActionEvent| {
             if event.id.as_ref() == "wrap" {
                 cx.emit(PartTextEvent::CodeWrapChange(!props.code_wrap.get_untracked()));

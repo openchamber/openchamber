@@ -1,7 +1,8 @@
-import { computed } from "nsh";
+import { computed, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 import { PartText } from "openchamber-native";
 
+import { isRunnableLanguage } from "@/lib/opencode/reply-command";
 import { phoneSurface } from "../host/phone-surface";
 import { t } from "../lib/i18n";
 import { codeBlockLineWrap, setCodeBlockLineWrap, setTableCellWrap, tableCellWrap } from "../stores/chat-wrap";
@@ -9,6 +10,7 @@ import type { PartSearchStore } from "../stores/transcript-search";
 import { MarkdownProposal } from "../ui/markdown-fences";
 import type { TextSelectionRect } from "../ui/text-selection-menu";
 import { createPartFileLinks } from "./file-readers";
+import { ChatReplyCommand } from "./reply-command-chat";
 import { LiveUiBlock, type LiveUiBlocks } from "./live-ui-block";
 
 const NO_TERMS: string[] = [];
@@ -23,6 +25,7 @@ export function ChatPartText(props: {
   partId: string;
   variant: "user" | "assistant" | "reasoning";
   phone?: boolean;
+  peek?: boolean;
   tableExpansion?: TranscriptTableExpansion;
   search?: PartSearchStore;
   clip?: () => ViewRef | undefined;
@@ -36,6 +39,26 @@ export function ChatPartText(props: {
     ? createPartFileLinks({ partId: () => props.partId, directory: uiBlocks.blocks.directory, settled: uiBlocks.settled })
     : null;
   const search = computed(() => props.search?.partSearch(props.partId) ?? null);
+  const replySlot = (slot: "actions" | "output") => (block: { key: string; language?: string | null; code: string }) => {
+    const blocks = uiBlocks?.blocks;
+    const sessionId = blocks?.sessionId() ?? "";
+    const messageId = blocks?.messageOf(props.partId) ?? "";
+    if (!blocks || !sessionId || !messageId || props.peek || !isRunnableLanguage(block.language ?? "") || block.code.trim().length === 0) {
+      return <View class="w-0 h-0" />;
+    }
+    return (
+      <ChatReplyCommand
+        reply={{ sessionId, messageId }}
+        directory={blocks.directory() ?? ""}
+        language={block.language ?? ""}
+        source={block.code}
+        blockKey={block.key}
+        slot={slot}
+        revision={blocks.revision}
+        peek={props.peek}
+      />
+    );
+  };
   const reportLayout = (top: number, height: number) => {
     const order = search()?.current ?? null;
     if (order === null) return;
@@ -83,6 +106,8 @@ export function ChatPartText(props: {
           <LiveUiBlock code={block.code} complete={block.complete} partId={props.partId} settled={uiBlocks.settled()} blocks={uiBlocks.blocks} />
         )
         : undefined}
+      renderCodeBlockBeforeActions={props.variant === "assistant" && uiBlocks ? replySlot("actions") : undefined}
+      renderCodeBlockBelow={props.variant === "assistant" && uiBlocks ? replySlot("output") : undefined}
       sessionLinks={props.linkChips?.sessionLinks ?? NO_TERMS}
       referenceLinks={props.linkChips?.referenceLinks ?? NO_TERMS}
       renderLinkChip={props.variant === "user" ? (link: { href: string }) => <>{props.linkChips?.chip(link.href)}</> : undefined}

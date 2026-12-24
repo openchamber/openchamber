@@ -1,0 +1,183 @@
+diff -ruN a/crates/nsh-base/src/lib.rs b/crates/nsh-base/src/lib.rs
+--- a/crates/nsh-base/src/lib.rs	2026-12-24 10:09:40
++++ b/crates/nsh-base/src/lib.rs	2026-12-24 10:09:40
+@@ -264,7 +264,7 @@
+     text_view::{
+         CodeHighlighter, MarkdownExtension, MarkdownOptions, MarkdownPlugin, MarkdownPlugins,
+         TextSelectionFormat, TextSelectionOptions, TextView, TextViewApi, TextViewClasses,
+-        TextViewCodeAction, TextViewCodeActionEvent, TextViewCodeBlockLinks, TextViewCodePressEvent,
++        TextViewCodeAction, TextViewCodeActionEvent, TextViewCodeBlockLinks, TextViewCodeBlockSlot, TextViewCodePressEvent,
+         TextViewCodeRange, TextViewContextMenuSelectEvent,
+         TextViewElement, TextViewEvent, TextViewImageContext, TextViewImageLink,
+         TextViewLinkPressEvent, TextViewLinks, TextViewMath, TextViewMenuItem, TextViewPart,
+diff -ruN a/crates/nsh-base/src/text_view/mod.rs b/crates/nsh-base/src/text_view/mod.rs
+--- a/crates/nsh-base/src/text_view/mod.rs	2026-12-24 09:58:40
++++ b/crates/nsh-base/src/text_view/mod.rs	2026-12-24 09:59:21
+@@ -40,7 +40,7 @@
+     selection::{TextSelectionFormat, TextSelectionOptions},
+     view::{
+         CodeHighlighter, TextView, TextViewApi, TextViewCodeAction, TextViewCodeActionEvent,
+-        TextViewContextMenuSelectEvent, TextViewElement, TextViewEvent, TextViewImageContext,
++        TextViewCodeBlockSlot, TextViewContextMenuSelectEvent, TextViewElement, TextViewEvent, TextViewImageContext,
+         TextViewImageLink, TextViewLinkPressEvent, TextViewLinks, TextViewMath, TextViewMenuItem,
+         TextViewProps, TextViewSelectionEvent, TextViewTaskPressEvent, text_view,
+     },
+diff -ruN a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+--- a/crates/nsh-base/src/text_view/view.rs	2026-12-24 09:58:40
++++ b/crates/nsh-base/src/text_view/view.rs	2026-12-24 09:59:21
+@@ -189,6 +189,14 @@
+     /// desktops, always on touch screens.
+     #[prop(default)]
+     pub code_block_actions: Prop<Vec<TextViewCodeAction>>,
++    /// Content the app places in each code block's header just before its
++    /// actions (`renderCodeBlockBeforeActions`), given the block. Not drawn
++    /// while the document streams (`MarkdownOptions::streaming`).
++    pub render_code_block_before_actions: Prop<Option<Renderer<TextViewCodeBlockSlot>>>,
++    /// Content the app places below each code block's code, inside its
++    /// frame (`renderCodeBlockBelow`), given the block. Not drawn while
++    /// the document streams (`MarkdownOptions::streaming`).
++    pub render_code_block_below: Prop<Option<Renderer<TextViewCodeBlockSlot>>>,
+     /// Content of the app's above each table (a copy or export button).
+     pub render_table_actions: Prop<Option<Renderer<Table>>>,
+     /// What the button that expands a table shows, given whether the table
+@@ -624,6 +632,19 @@
+     pub code: CodeBlock,
+ }
+ 
++/// A code block as the app's code block slots get it
++/// (`renderCodeBlockBeforeActions`, `renderCodeBlockBelow`).
++#[derive(Debug, Clone, Default, PartialEq, JsObject)]
++pub struct TextViewCodeBlockSlot {
++    /// What names the block among the document's: stable while its place
++    /// stays.
++    pub key: SharedString,
++    /// Its language (the info string's first word), if named.
++    pub language: Option<SharedString>,
++    /// Its code, without a final line break.
++    pub code: SharedString,
++}
++
+ /// A document of Markdown, HTML or the app's own blocks (`markdown`,
+ /// `html` or `document`), shown with texts, views and images: headings,
+ /// paragraphs, emphasis, links, lists and task lists, quotes and alerts,
+@@ -1062,6 +1083,8 @@
+     render_code_block: Option<Renderer<CodeBlock>>,
+     render_code_block_action: Option<Renderer<TextViewCodeAction>>,
+     code_block_actions: Vec<TextViewCodeAction>,
++    render_code_block_before_actions: Option<Renderer<TextViewCodeBlockSlot>>,
++    render_code_block_below: Option<Renderer<TextViewCodeBlockSlot>>,
+     render_table_actions: Option<Renderer<Table>>,
+     render_table_expand: Option<Renderer<bool>>,
+     render_math: Option<Renderer<TextViewMath>>,
+@@ -1148,6 +1171,8 @@
+             render_code_block: props.render_code_block.get(),
+             render_code_block_action: props.render_code_block_action.get(),
+             code_block_actions: props.code_block_actions.get(),
++            render_code_block_before_actions: props.render_code_block_before_actions.get(),
++            render_code_block_below: props.render_code_block_below.get(),
+             render_table_actions: if props.defer_table_actions_while_streaming.get()
+                 && props.options.with(|options| options.streaming)
+             {
+@@ -2313,25 +2338,54 @@
+         // shown, the language at its start.
+         let hover = is_desktop() && !self.code_header;
+         let actions = || {
+-            self.code_block_actions
+-                .iter()
+-                .enumerate()
+-                .map(|(i, action)| self.code_action(action, code.clone(), &format!("{key}.{i}")))
+-                .collect::<Vec<_>>()
++            view()
++                .flex_row()
++                .items_center()
++                .gap(px(2.0))
++                .children(
++                    self.code_block_actions
++                        .iter()
++                        .enumerate()
++                        .map(|(i, action)| self.code_action(action, code.clone(), &format!("{key}.{i}"))),
++                )
+         };
++        // A code block slot: the app's content for this block, not drawn
++        // while the document streams (only settled replies are runnable).
++        let slot = |renderer: Option<&Renderer<TextViewCodeBlockSlot>>, at: &str| -> Option<AnyElement> {
++            if self.streaming { return None; }
++            let renderer = renderer?;
++            let block = code();
++            Some(
++                renderer
++                    .render(
++                        format!("{at}:{key}"),
++                        TextViewCodeBlockSlot {
++                            key: SharedString::from(format!("code:{key}")),
++                            language: block.language.map(SharedString::from),
++                            code: SharedString::from(block.code),
++                        },
++                    )
++                    .into_element(),
++            )
++        };
++        let before_actions = || slot(self.render_code_block_before_actions.as_ref(), "before");
++        let below = || slot(self.render_code_block_below.as_ref(), "below");
+         let header = if self.code_header {
+             let language = code().language.map(|l| l.trim().to_owned()).filter(|l| !l.is_empty());
+             let row = self
+                 .chrome(view())
+                 .flex_row()
+                 .items_center()
+-                .gap(px(2.0))
+                 .child(language.map(|l| self.part(text(l), Part::CodeBlockLanguage)))
+-                .child(view().flex_1())
+-                .children(actions());
++                .child(view().flex_1());
++            let row = match before_actions() {
++                Some(before) => row.child(before),
++                None => row,
++            };
++            let row = row.child(actions());
+             Some(self.part(row, Part::CodeBlockHeader))
+         } else {
+-            (!self.code_block_actions.is_empty()).then(|| {
++            (!self.code_block_actions.is_empty() || self.render_code_block_before_actions.is_some()).then(|| {
+                 let header = self
+                     .chrome(view())
+                     .absolute()
+@@ -2339,14 +2393,18 @@
+                     .right(px(6.0))
+                     .flex_row()
+                     .items_center()
+-                    .gap(px(2.0))
+                     .when(hover, |h| {
+                         h.opacity(0.0)
+                             .group_hover(|s| s.opacity(1.0))
+                             .transition_opacity()
+                             .duration(150.0)
+                     });
+-                self.part(header, Part::CodeBlockHeader).children(actions())
++                let header = match before_actions() {
++                    Some(before) => header.child(before),
++                    None => header,
++                };
++                let header = header.child(actions());
++                self.part(header, Part::CodeBlockHeader)
+             })
+         };
+         // Where each line starts, from the code's own layout: a number sits
+@@ -2511,11 +2569,12 @@
+         };
+         // A header row first; floating actions last, drawn over the code.
+         let (top, floating) = if self.code_header { (header, None) } else { (None, header) };
+-        self.part(block, Part::CodeBlock)
+-            .child(top)
+-            .child(content)
+-            .child(floating)
+-            .into_element()
++        let block = self.part(block, Part::CodeBlock).child(top).child(content);
++        let block = match below() {
++            Some(below) => block.child(below),
++            None => block,
++        };
++        block.child(floating).into_element()
+     }
+ 
+     /// A code block in a terminal: a band as wide as its longest line and

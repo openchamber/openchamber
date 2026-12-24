@@ -699,6 +699,7 @@ export function TextRow(props: {
   row: () => Of<"text">;
   /** The phone transcript: the answer takes the mobile web's 16/26 prose. */
   phone?: boolean;
+  peek?: boolean;
   tableExpansion?: TranscriptTableExpansion;
   search?: PartSearchStore;
   onSelect?: (text: string) => void;
@@ -728,6 +729,7 @@ export function TextRow(props: {
           partId={props.row().partId}
           variant="assistant"
           phone={props.phone === true}
+          peek={props.peek}
           tableExpansion={props.row().depth === 0 ? props.tableExpansion : undefined}
           search={props.search}
           uiBlocks={props.uiBlocks ? { blocks: props.uiBlocks, settled: () => !props.row().live } : undefined}

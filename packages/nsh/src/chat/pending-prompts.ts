@@ -18,6 +18,8 @@ export type PendingContext = { sessionId: string; id: string; text: string; meta
 const ECHO_GRACE_MS = 10_000;
 
 const pending = signal<readonly PendingPrompt[]>([]);
+const inbox = signal<{ sessionId: string; items: readonly InboxPrompt[] }>({ sessionId: "", items: [] });
+export const inboxPrompts = inbox;
 const contexts = signal<readonly PendingContext[]>([]);
 const working = signal<ReadonlySet<string>>(new Set());
 const texts = new Map<string, string>();
@@ -86,6 +88,7 @@ const isContext = ({ notice }: InboxPrompt): boolean =>
   notice != null && Boolean(readContextPart({ type: "text", metadata: noticeRecord.parse(JSON.parse(notice)).metadata ?? undefined }));
 
 export function syncInboxPrompts(sessionId: string, items: readonly InboxPrompt[]): void {
+  inbox.set({ sessionId, items });
   const listed = new Map(items.map((item) => [item.id, item]));
   for (const { sessionId: owner, message, inbox } of untracked(pending)) {
     if (owner === sessionId && inbox && !listed.has(message.id)) dropPendingPrompt(message.id);

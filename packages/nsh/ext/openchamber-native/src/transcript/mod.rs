@@ -4,6 +4,7 @@
 
 pub mod link_chips;
 pub mod model;
+pub mod reply_command;
 pub mod source;
 pub mod store;
 pub mod stream_commit;
@@ -19,6 +20,7 @@ use nsh_core::prelude::*;
 pub use link_chips::PartLinkChip;
 pub use store::{MessageShell, PartShell, PromptText, SessionShell, TranscriptChange};
 pub use tool_diff::{PatchDiff, ToolDiff};
+pub use reply_command::{PartReplyCommandCompletion, PartReplyCommandNote, PartReplyCommandRun};
 pub use ui_blocks::PartUiBlock;
 pub use view::{PartImage, PartText, ToolOutput};
 
@@ -126,6 +128,24 @@ impl Transcript {
     /// or not.
     pub fn count_matches(part_id: SharedString, terms: Vec<SharedString>) -> u32 {
         view::count_matches(&part_id, terms)
+    }
+
+    /// The run of the reply command `command` in reply message
+    /// `reply_message_id` of session `session_id`, open or beside it (React's `findReplyCommandRun`): the newest note
+    /// naming it, its shell row and completion, and whether the agent
+    /// already continued from it. None while no shell row exists.
+    pub fn reply_command_run(session_id: SharedString, reply_message_id: SharedString, command: SharedString, extras: SharedString) -> Option<PartReplyCommandRun> {
+        [Slot::Main, Slot::Side].into_iter().find_map(|slot| {
+            let store = store_of(slot);
+            let store = store.borrow();
+            store.shows(&session_id).then(|| reply_command::find(&store, &reply_message_id, &command, &extras)).flatten()
+        })
+    }
+
+    /// A command's output as a terminal drew it (React's
+    /// `renderTerminalOutput`).
+    pub fn render_terminal_output(raw: SharedString) -> String {
+        terminal_output::render(&raw).into_owned()
     }
 
     /// A tool part's call as the server sent it, `{"callID": …, "status": …,

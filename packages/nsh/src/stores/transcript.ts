@@ -16,6 +16,7 @@ import { opencodeClient } from "@/lib/opencode/client";
 import { showRunningSubagents } from "../state/session-events-bridge";
 import { leadActivity, leadChatOf, sameLeadChat, type LeadChat } from "../state/lead-chat";
 import { sessionStartedAt, subscribeSessionRecords } from "../state/session-records";
+import { dropReplyCommandRows } from "../chat/reply-command-state";
 import { createTranscriptSearch } from "./transcript-search";
 import type { Message } from "@/lib/opencode/model";
 import { findSubagentCancellation } from "@/lib/opencode/subagent-run";
@@ -40,6 +41,7 @@ const toolStates = (partId: string) => NativeTranscript.toolState(partId);
 export function createTranscriptStore(source: TranscriptSource) {
   const session = signal<SessionShell | null>(null);
   const revert = signal<SessionShell["revert"]>(null);
+  const revision = signal(0);
   const busy = signal(false);
   // React's directory bootstrap reads the server's active sessions and treats every other session as
   // idle (sync/session-actions.ts, sync/materialization.ts): a native row's busy comes from the session's
@@ -179,7 +181,7 @@ export function createTranscriptStore(source: TranscriptSource) {
     runs = readRuns();
     const drawn = projection?.messages ?? messages;
     const shown = reports.size === 0 ? drawn : keepShownReports(drawn, partOf, sessionStartedAt);
-    turns = splitTurns(withRunningRuns(shown, runs));
+    turns = splitTurns(withRunningRuns(dropReplyCommandRows(shown), runs));
     turnAt = new Map(turns.map((turn, at) => [turn.id, at]));
     turnOf = new Map();
     for (const turn of turns) {
@@ -423,6 +425,7 @@ export function createTranscriptStore(source: TranscriptSource) {
   };
 
   const apply = (changes: TranscriptChange[]) => batch(() => {
+    revision.update((value) => value + 1);
     liftWaiting(changes);
     applyChanges(changes);
     const id = session()?.id;
@@ -556,6 +559,7 @@ export function createTranscriptStore(source: TranscriptSource) {
     for (const id of left.keys()) if (left.size >= KEPT_CHATS) left.delete(id);
     scrollRequest.set(null);
     session.set(opened);
+    revision.update((value) => value + 1);
     serverActive.set(null);
     unclaimed.clear();
     readServerActive();
@@ -627,6 +631,7 @@ export function createTranscriptStore(source: TranscriptSource) {
   return {
     session,
     revert,
+    revision,
     /** The message a part belongs to. */
     ownerOfPart,
     siblingCalls: (partId: string) => (messages[index.get(ownerOfPart(partId) ?? "") ?? -1]?.parts ?? [])

@@ -11,6 +11,7 @@ export type LiveUiBlocks = {
   sessionId: Accessor<string | null>;
   directory: Accessor<string | null>;
   messageOf: (partId: string) => string | undefined;
+  revision: Accessor<number>;
   answers: UiBlockAnswers;
 };
 
