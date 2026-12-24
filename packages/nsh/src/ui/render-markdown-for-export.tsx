@@ -63,11 +63,28 @@ function bareVideo(nodes: readonly TextViewInline[]): TextViewInline | undefined
   if (isBareVideoUrl(label.text)) return mediaLabel(label.text);
 }
 
+function isImageParagraph(block: TextViewBlock | undefined): block is Extract<TextViewBlock, { type: "paragraph" }> {
+  return block?.type === "paragraph" && block.content.length === 1 && block.content[0].type === "image";
+}
+
+function joinImageParagraphs(blocks: readonly TextViewBlock[]): TextViewBlock[] {
+  const joined: TextViewBlock[] = [];
+  blocks.forEach((block, index) => {
+    const last = joined.at(-1);
+    if (last?.type === "paragraph" && isImageParagraph(block) && isImageParagraph(blocks[index - 1])) {
+      joined[joined.length - 1] = { ...last, content: [...last.content, { type: "text", text: "\n" }, ...block.content] };
+    } else {
+      joined.push(block);
+    }
+  });
+  return joined;
+}
+
 function exportBlocks(blocks: readonly TextViewBlock[], options: MarkdownExportOptions): TextViewBlock[] {
   const cells = (row: TextViewTable["head"]) =>
     row.map((cell) => ({ ...cell, content: exportInline(cell.content) }));
 
-  return blocks.flatMap((block): TextViewBlock[] => {
+  return joinImageParagraphs(blocks).flatMap((block): TextViewBlock[] => {
     switch (block.type) {
       case "paragraph": {
         const video = bareVideo(block.content);
@@ -107,6 +124,12 @@ function exportBlocks(blocks: readonly TextViewBlock[], options: MarkdownExportO
   });
 }
 
+function exportPlainText(document: TextViewDocument): string {
+  const spaced: TextViewDocument = JSON.parse(JSON.stringify(document), (_key, value) =>
+    value?.type === "break" ? { type: "text", text: "\n\n" } : value);
+  return TextView.plainText(spaced);
+}
+
 export async function renderMarkdownForExport(text: string, options: MarkdownExportOptions): Promise<MarkdownExport> {
   const imageReply = options.purpose === "image" && !options.prompt;
   if (imageReply && needsProgramCheck(text)) await loadProgramCheck().catch(() => undefined);
@@ -117,7 +140,7 @@ export async function renderMarkdownForExport(text: string, options: MarkdownExp
   };
   return {
     document: exportedDocument,
-    text: TextView.plainText(exportedDocument),
+    text: exportPlainText(exportedDocument),
     width: options.width || 720,
     theme: options.theme,
     syntaxStyle: options.syntaxStyle,

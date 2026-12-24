@@ -71,13 +71,19 @@ describe("renderMarkdownForExport", () => {
       ]);
 
       const media = byId(`${purpose}-media`);
-      expect(media.text).toBe("Remote\n\nLocal\n\nVideo\n\nclip.mp4");
-      expect(media.document.blocks).toMatchObject(
-        ["Remote", "Local", "Video", "clip.mp4"].map((text) => ({ type: "paragraph", content: [{ type: "text", text }] })),
-      );
+      expect(media.text).toBe("Remote\nLocal\nVideo\n\nclip.mp4");
+      expect(media.document.blocks).toEqual([["Remote", "\n", "Local", "\n", "Video"], ["clip.mp4"]].map((texts) => ({
+        type: "paragraph", content: texts.map((text) => ({ type: "text", text })),
+      })));
       expect(JSON.stringify(media)).not.toContain("oc_url_token");
       expect(JSON.stringify(media)).not.toContain("oc_client_token");
     }
+
+    const narrow = byId("narrow");
+    expect(narrow.text).toBe("Le document conserve\n\nles mots de la réponse\n\nquand la colonne\n\ndevient plus étroite.");
+    const [narrowParagraph] = narrow.document.blocks;
+    if (narrowParagraph.type !== "paragraph") throw new Error("Missing narrow paragraph");
+    expect(narrowParagraph.content.filter((node) => node.type === "break")).toHaveLength(3);
 
     expect(codeBlocks(byId("mermaid-copy"))).toMatchObject([{ language: "mermaid", code: mermaidSource }]);
     expect(byId("mermaid-copy").text).toBe(mermaidSource);
