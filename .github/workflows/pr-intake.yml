@@ -343,7 +343,7 @@ jobs:
                 body: () => [
                   "This PR changes UI, and its description has no screenshot. Please add before and after screenshots of what changed (a GIF for motion). " + howToAttach,
                   "",
-                  "Review starts once the description has them. If the change really shows nothing on screen, say why in the description and the maintainer will lift the label.",
+                  "Review starts once the description has them. If the change really shows nothing on screen, say why in the description and a maintainer will lift the label.",
                 ],
               },
               {

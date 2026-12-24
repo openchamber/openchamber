@@ -26,7 +26,7 @@ paragraph and can save you the whole pull request.
 
 The people listed in
 [`.github/trusted-contributors`](.github/trusted-contributors) agree features
-with me outside GitHub, so their pull requests need no feature request.
+with the team outside GitHub, so their pull requests need no feature request.
 
 Maintainers review everything by hand. Small, focused PRs get reviewed first;
 a PR that mixes unrelated fixes waits for the largest of them.
@@ -313,7 +313,7 @@ Choose evidence based on the affected behavior:
 Evidence must represent the current pull request HEAD. After implementation
 changes that can affect the demonstrated behavior, refresh the evidence or
 state why it remains valid. If a UI change genuinely shows nothing on screen,
-say why in the description; the maintainer then lifts the label by hand.
+say why in the description; a maintainer then lifts the label by hand.
 Deleting the evidence section is not an exemption.
 
 ### Review enforcement
