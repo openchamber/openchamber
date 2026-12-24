@@ -202,13 +202,17 @@ when that config is what sets the prefix.
 Windows keeps the plain global install. Its probes and updates go through
 `cmd.exe`, which expands percent signs in a prefix even inside double quotes.
 
-### Why a repeated package-manager detection runs no command
+### Why package-manager detection does not hold up the server
 
-The probes run with `spawnSync`, and the server answers no request while one runs. Every update check asks for the package manager: 3 s after each page load, then on a timer (hourly by default), and on each check the user starts. `detectPackageManager()` answers these checks from the first detection. With npm each repeat took 0.75 to 0.95 s, long enough for a delete made then to be lost when the page reloaded.
+The probes run with `spawnSync`, and the server answers no request while one runs on its main thread. Every update check asks for the package manager: 3 s after each page load, then on a timer (hourly by default), and on each check the user starts. These checks take the package manager from the first detection. With npm each repeat took 0.75 to 0.95 s, long enough for a delete made then to be lost when the page reloaded.
 
 `POST /api/openchamber/update-install` asks `detectPackageManagerDetails()`, which returns a copy of the same first detection. The global root and the resolved executable in it are a snapshot for the update log. `getUpdateCommand()` resolves the executable again and `getNpmUpdatePermissionError()` checks the directories again at install time, so the install takes only the package manager name from the first detection.
 
-The first detection after the server starts still runs its probes synchronously.
+If the detection cache is empty, an update check runs the probes in a worker so the server can keep answering requests. Concurrent checks share that detection. The first result to enter the cache wins, even if it comes from the main thread while the worker is running.
+
+The worker uses the server's `process.argv[1]` to detect the install path. `SHARE_ENV` gives it startup environment changes and preserves case-insensitive environment lookup under Node on Windows.
+
+Detection runs on the main thread if the worker fails, exits without a result, or takes more than two minutes. Bun before 1.4 always detects on the main thread because it lacks `SHARE_ENV` support. The desktop runtime reports Electron directly.
 
 ### Why DO_NOT_TRACK drops the install ID and keeps the update check
 
