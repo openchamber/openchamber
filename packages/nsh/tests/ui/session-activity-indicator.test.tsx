@@ -126,7 +126,10 @@ describe("SessionActivityIndicator", () => {
 
   test("pressing the hovered mark dismisses its tooltip and reaches the row once", async () => {
     const app = await openUnit(unit, { platform: "linux", clock: {} });
-    await play(app, "tooltip-press");
+    await app.hover(narrow);
+    await app.waitFor(tooltip);
+    // `app.press` presses the row, the nearest view that hears presses. The mouse button goes down on the mark itself.
+    await app.drag(narrow, { x: 0, y: 0 });
     await app.waitFor(tooltip, { state: "gone" });
     expect(probeCount(app, `press:${unit}-narrow`)).toBe(1);
   });

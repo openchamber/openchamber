@@ -48,6 +48,10 @@ import icon_download from "./download.svg";
 - `settingsShortcut` is the result of `formatShortcutForDisplay(getEffectiveShortcutCombo("open_settings", shortcutOverrides), "")` from `@/lib/shortcuts`. `shortcutOverrides` comes from `@/stores/useUIStore`, which is admitted, but the formatter and resolver are not. Omit the prop for the platform's default Mod+comma hint. Pass `""` for an explicitly unassigned shortcut.
 - `desktopInstanceMenuProps` forwards the caller's inputs to the separate `DesktopInstanceMenu` port. The footer sets the trigger's `className`.
 
+## Keyboard focus
+
+React lays the keyboard focus fill over the hover fill. In NSH the hover fill replaces a focus background, so under the pointer the button takes `FOCUS_FILL`, a layer of its own.
+
 ## Needs from other units
 
 - `desktop-instance-menu` owns the trigger, menu and host switching. For the footer fixture, the child needs a way to draw its local desktop trigger via `isDesktopApp: true` and to put `testID` on the trigger itself. The desktop fixture uses this seam; the other fixtures pass `isDesktopApp: false` as on the web.

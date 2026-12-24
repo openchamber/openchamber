@@ -42,41 +42,41 @@
   {
     "id": "session-ai-rename-menu-item-checking-hint",
     "from": "session-ai-rename-menu-item-checking",
-    "steps": [{ "hover": "session-ai-rename-menu-item-checking-hint-trigger" }]
+    "steps": [{ "hover": "session-ai-rename-menu-item-checking" }]
   },
   {
     "id": "session-ai-rename-menu-item-ready-hint",
     "from": "session-ai-rename-menu-item-ready",
-    "steps": [{ "hover": "session-ai-rename-menu-item-ready-hint-trigger" }]
+    "steps": [{ "hover": "session-ai-rename-menu-item-ready" }]
   },
   {
     "id": "session-ai-rename-menu-item-empty-hint",
     "from": "session-ai-rename-menu-item-empty",
-    "steps": [{ "hover": "session-ai-rename-menu-item-empty-hint-trigger" }]
+    "steps": [{ "hover": "session-ai-rename-menu-item-empty" }]
   },
   {
     "id": "session-ai-rename-menu-item-error-hint",
     "from": "session-ai-rename-menu-item-error",
-    "steps": [{ "hover": "session-ai-rename-menu-item-error-hint-trigger" }]
+    "steps": [{ "hover": "session-ai-rename-menu-item-error" }]
   },
   {
     "id": "session-ai-rename-menu-item-pending-hint",
     "from": "session-ai-rename-menu-item-pending",
-    "steps": [{ "hover": "session-ai-rename-menu-item-pending-hint-trigger" }]
+    "steps": [{ "hover": "session-ai-rename-menu-item-pending" }]
   },
   {
     "id": "session-ai-rename-menu-item-unsupported-hint",
     "from": "session-ai-rename-menu-item-unsupported",
-    "steps": [{ "hover": "session-ai-rename-menu-item-unsupported-hint-trigger" }]
+    "steps": [{ "hover": "session-ai-rename-menu-item-unsupported" }]
   },
   {
     "id": "session-ai-rename-menu-item-missing-directory-hint",
     "from": "session-ai-rename-menu-item-missing-directory",
-    "steps": [{ "hover": "session-ai-rename-menu-item-missing-directory-hint-trigger" }]
+    "steps": [{ "hover": "session-ai-rename-menu-item-missing-directory" }]
   },
   {
     "id": "session-ai-rename-menu-item-no-small-model-hint",
     "from": "session-ai-rename-menu-item-no-small-model",
-    "steps": [{ "hover": "session-ai-rename-menu-item-no-small-model-hint-trigger" }]
+    "steps": [{ "hover": "session-ai-rename-menu-item-no-small-model" }]
   }
 ]

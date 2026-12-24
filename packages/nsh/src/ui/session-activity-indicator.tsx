@@ -113,7 +113,9 @@ export function SessionActivityIndicator(props: SessionActivityIndicatorProps) {
         >
           <Text>{label()}</Text>
         </TooltipContent>
-      ) : label()}
+      ) : (
+        <TooltipContent delay={500}><Text>{label()}</Text></TooltipContent>
+      )}
     >
       {animated()
         ? <Spinner testID={id("spinner")} class="size-3 text-status-info" />

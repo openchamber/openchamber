@@ -4,6 +4,7 @@ import type { Point } from "nsh";
 import { t } from "../lib/i18n";
 import { TooltipLabelWithShortcut } from "./action-toolbar/action-toolbar";
 import { DesktopInstanceMenu } from "./desktop-instance-menu";
+import { FOCUS_FILL } from "./focus";
 import { icons } from "./icons";
 import { TooltipContent } from "./tooltip";
 
@@ -22,7 +23,7 @@ const DEFAULT_SETTINGS_SHORTCUT = platform.os === "macos" ? "⌘ + ," : "Ctrl + 
 const BUTTON_CLASS = "h-6 w-6 min-w-0 flex-row items-center justify-center rounded-[7px] max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9 focus-visible:ring-2 focus-visible:ring-ring";
 const SETTINGS_CLASS = "text-muted-foreground hover:bg-interactive-hover/50 hover:text-foreground";
 const UPDATE_CLASS = "text-status-info hover:bg-status-info-background hover:text-status-info";
-const INSTANCE_CLASS = "ms-auto inline-flex h-6 min-w-0 max-w-[12rem] flex-row items-center gap-1.5 rounded-[7px] px-2 text-muted-foreground hover:bg-interactive-hover/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring";
+const INSTANCE_CLASS = `ms-auto inline-flex h-6 min-w-0 max-w-[12rem] flex-row items-center gap-1.5 rounded-[7px] px-2 text-muted-foreground hover:bg-interactive-hover/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring ${FOCUS_FILL}`;
 
 function FooterAction(props: {
   testID?: string;
@@ -32,6 +33,7 @@ function FooterAction(props: {
   onPress: () => void;
 }) {
   const hint = signal<"hover" | "focus" | "touch" | null>(null);
+  const underPointer = signal(false);
   let holdTimer: ReturnType<typeof setTimeout> | undefined;
   let hideTimer: ReturnType<typeof setTimeout> | undefined;
   let start: Point | undefined;
@@ -66,7 +68,9 @@ function FooterAction(props: {
       testID={props.testID}
       role="button"
       accessibilityLabel={props.label}
-      class={`${BUTTON_CLASS} ${props.kind === "settings" ? SETTINGS_CLASS : UPDATE_CLASS}`}
+      class={`${BUTTON_CLASS} ${props.kind === "settings" ? SETTINGS_CLASS : UPDATE_CLASS} ${underPointer() ? FOCUS_FILL : "focus-visible:bg-interactive-hover"}`}
+      onMouseEnter={() => underPointer.set(true)}
+      onMouseLeave={() => underPointer.set(false)}
       onPress={() => {
         if (suppressPress) {
           suppressPress = false;
