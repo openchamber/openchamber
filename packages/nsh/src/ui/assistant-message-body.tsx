@@ -128,15 +128,6 @@ export function AssistantMessageBody(props: AssistantMessageBodyProps) {
   const splitActions = select(useUIStore, (state) => state.showSplitAssistantMessageActions);
   const ttsEnabled = select(useConfigStore, (state) => state.showMessageTTSButtons);
   const standalone = () => splitActions() && canCopy() && !peek() && !hasFooter();
-  const continuationSpacing = () => {
-    const from = props.slice?.from;
-    if (!from?.offset) return "";
-    const first = visibleParts().find((entry) => entry.id === from.partId);
-    if (first?.type !== "text") return "";
-    const text = first.text.slice(from.offset);
-    if (isInvisibleText(text)) return "";
-    return /^ {0,3}#{1,6} /.test(text) ? "pt-5" : "pt-[10.4px]";
-  };
   const errorFollowsText = () => {
     const parts = visibleParts();
     const from = props.slice?.from;
@@ -187,7 +178,7 @@ export function AssistantMessageBody(props: AssistantMessageBodyProps) {
             sourceSessionId={props.sessionId ?? null} worktreeProjectDirectory={props.sessionProjectRef?.path ?? null}
             submitting={props.fork.submitting} onConfirm={props.fork.onConfirm} />
         ) : null}
-        <View class={`overflow-hidden text-foreground/90 ${continuationSpacing()}`}>
+        <View class="overflow-hidden text-foreground/90">
           {renderedParts()}
           {props.errorMessage && isSliceEnd() ? <ErrorContent errorMessage={props.errorMessage} errorResponseBody={props.errorResponseBody} onShowPopup={props.onShowPopup} testID={props.testID} afterText={errorFollowsText()} /> : null}
         </View>

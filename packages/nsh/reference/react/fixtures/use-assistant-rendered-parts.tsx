@@ -54,6 +54,7 @@ function Samples() {
       <Tagger apply={(root) => {
         for (const { id } of assistantPartSamples) {
           const frame = root.querySelector(`[data-testid="${id}"]`);
+          frame?.querySelector("iframe")?.parentElement?.parentElement?.setAttribute("data-testid", `${id}-page-shown`);
           const buttons = [...frame?.querySelectorAll('[role="button"],button') ?? []];
           buttons.find((button) => button.textContent?.includes("change.ts"))?.setAttribute("data-testid", `${id}-edit-tool-header`);
           buttons.find((button) => button.textContent?.includes("Check the edge"))?.setAttribute("data-testid", `${id}-thought-reasoning`);
@@ -61,7 +62,7 @@ function Samples() {
             ?.setAttribute("data-testid", `${id}-first-select`);
         }
       }} />
-      <div className="flex flex-col items-start gap-3 bg-background p-4 text-foreground">
+      <div className="flex flex-col items-start gap-3 bg-background py-4 pe-4 ps-12 text-foreground">
         <div className="flex flex-wrap gap-2">
           <button type="button" data-testid="assistant-reasoning" onClick={() => setReasoning(!reasoning)}>Toggle reasoning</button>
           <button type="button" data-testid="assistant-inline"

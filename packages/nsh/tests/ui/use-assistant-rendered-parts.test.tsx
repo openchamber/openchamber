@@ -15,7 +15,13 @@ describe("useAssistantRenderedParts", () => {
       for (const { id } of assistantPartSamples) {
         const expected = reference.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) throw new Error(`Missing React assistant parts fixture ${id}`);
-        expectReactBox({ id: expected?.testID, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id: expected?.testID, height: expected.bounds.height, fill: expected.background });
+        // The test host does not lay out a shown page, so its card is left out on both sides.
+        const card = `${id}-page-shown`;
+        const cardInReact = reference.nodes.find((node: { testID: string | null }) => node.testID === card)?.bounds.height ?? 0;
+        const cardHeight = app.count(`id:${card}`) ? app.layout(`id:${card}`)?.height ?? Number.NaN : 0;
+        expect({ id, card: cardHeight > 0 }).toEqual({ id, card: cardInReact > 0 });
+        const height = app.layout(`id:${id}`)?.height;
+        expectReactBox({ id: expected?.testID, height: height === undefined ? undefined : height - cardHeight, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id: expected?.testID, height: expected.bounds.height - cardInReact, fill: expected.background });
       }
     });
   }

@@ -116,10 +116,11 @@ describe("UserContextPart", () => {
 
   test("Tab reaches the first quote with a body and Space expands it", async () => {
     const app = await openUnit(P);
-    const body = `id:${P}-code-comment-body`;
-    const clamped = app.layout(body)?.height ?? 0;
+    // Its four lines fit the collapsed quote, so only the state tells them apart.
+    const quote = `id:${P}-code-comment-quote`;
+    expect(app.accessibility(quote)?.expanded).toBe(false);
     await app.keyboard.press("tab");
     await app.keyboard.press("space");
-    await app.waitUntil(() => (app.layout(body)?.height ?? 0) > clamped);
+    await app.waitUntil(() => app.accessibility(quote)?.expanded === true);
   });
 });

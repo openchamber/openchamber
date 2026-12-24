@@ -1,4 +1,4 @@
-import { signal, View } from "nsh";
+import { signal, Text, View } from "nsh";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { label, showLocale, t } from "../../src/lib/i18n";
@@ -25,7 +25,11 @@ function Sample(props: {
     messageId: assistantMessageId,
     sessionId: assistantSessionId,
     slice,
-    messageActionButtons: <Button testID={`${id}-copy`} label="Copy answer" onPress={() => probe(`copy:${id}`)()} />,
+    messageActionButtons: (
+      <View testID={`${id}-copy`} role="button" accessibilityLabel="Copy answer" onPress={() => probe(`copy:${id}`)()} class="h-6 justify-center">
+        <Text>Copy answer</Text>
+      </View>
+    ),
     answerSelectionKey: "answer:fixture-turn",
     effectiveStreamPhase: streaming ? "streaming" : "completed",
     turnGroupingContext: grouping,
@@ -67,7 +71,7 @@ export function AssistantRenderedPartsFixture() {
   const selected = signal<boolean | null>(null);
   useUIStore.setState({ collapsibleThinkingBlocks: true });
   return (
-    <View testID="fixture" class="items-start gap-3 bg-background p-4 text-foreground">
+    <View testID="fixture" class="items-start gap-3 bg-background py-4 pe-4 ps-12 text-foreground">
       <View class="flex-row flex-wrap gap-2">
         <Button testID="assistant-reasoning" label="Toggle reasoning" onPress={() => reasoning.set(!reasoning())} />
         <Button testID="assistant-inline" label="Toggle inline reasoning"

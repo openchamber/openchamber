@@ -2,6 +2,8 @@ import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
+import { DROPDOWN_MENU_SUB_TRIGGER_CLASS } from "../../src/ui/dropdown-menu/dropdown-menu";
+import { FOCUS_FILL } from "../../src/ui/focus";
 import { sessionMenuSlotsStates } from "../../src/ui/session-menu-slots.states";
 import interactions from "../../units/session-menu-slots/interactions.json";
 import reactDark from "../../units/session-menu-slots/react.dark.layout.json";
@@ -14,6 +16,13 @@ type LayoutNode = {
   background: string | null;
   text?: string | null;
 };
+
+/** A translucent fill painted over itself. */
+function twice(fill: string | undefined) {
+  if (!fill) return null;
+  const alpha = Number.parseInt(fill.slice(7), 16) / 255;
+  return `${fill.slice(0, 7)}${Math.round((1 - (1 - alpha) ** 2) * 255).toString(16).padStart(2, "0")}`;
+}
 
 const selector = (id: string) => `id:${id}`;
 const keys = new Map([
@@ -29,14 +38,31 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
       const expected = [
         state.id,
         `${state.id}-trigger`,
-        ...(state.open ? ["rename", "copy", "separator", "sub"].map((part) => `${state.id}-${part}`) : []),
         ...(state.subOpen ? ["inner", "inner-next"].map((part) => `${state.id}-${part}`) : []),
+        ...(state.open ? ["rename", "copy", "separator", "sub"].map((part) => `${state.id}-${part}`) : []),
       ];
+      let shown = app;
+      if (state.kind === "context" && state.open) {
+        // React's fixture opens this menu with a right click too. A menu opened without the pointer selects its first item.
+        shown = await openUnit("session-menu-slots", { colorScheme }, { state: state.id });
+        await shown.rightClick(selector(`${state.id}-trigger`));
+      }
+      const focusedSub = shown === app ? null : `${state.id}-sub`;
       for (const id of expected) {
         const node = nodes.find((entry) => entry.testID === id);
         expect(node).toBeDefined();
-        expect(app.count(selector(id))).toBe(1);
-        expectReactBox({ id, height: app.layout(selector(id))?.height, fill: app.viewStyle(selector(id))?.backgroundColor ?? null }, {
+        expect(shown.count(selector(id))).toBe(1);
+        if (id === focusedSub) {
+          // React's fixture leaves the keyboard on this row, which tints it twice: the highlight and the shared focus fill.
+          // The test host does not report the second layer, a gradient, so its class is required by name.
+          expect(DROPDOWN_MENU_SUB_TRIGGER_CLASS).toContain(FOCUS_FILL);
+          expect(shown.layout(selector(id))?.height).toBe(node?.bounds.height);
+          await shown.keyboard.press("down");
+          await shown.keyboard.press("down");
+          expectReactBox({ id, fill: twice(shown.viewStyle(selector(id))?.backgroundColor) }, { id, fill: node?.background });
+          continue;
+        }
+        expectReactBox({ id, height: shown.layout(selector(id))?.height, fill: shown.viewStyle(selector(id))?.backgroundColor ?? null }, {
           id, height: node?.bounds.height, fill: node?.background,
         });
       }
@@ -55,7 +81,8 @@ function expectItem(app: App, id: string, name: string, disabled = false) {
 
 for (const { id, from, steps } of interactions) {
   test(id, async () => {
-    const app = await openUnit("session-menu-slots", {}, { state: from });
+    // The test host gives focus to a pressed view on Linux only.
+    const app = await openUnit("session-menu-slots", { platform: "linux" }, { state: from });
     const part = (name: string) => selector(`${from}-${name}`);
     const calls = (name: string) => probeCount(app, `${from}-${name}`);
     for (const step of steps) {

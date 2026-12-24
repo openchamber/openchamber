@@ -104,7 +104,7 @@ function RecoveryScreen(props: {
             <Icon name="external-link" class="size-3" />
           </View>
           <View class="mt-3 w-full" desktop={{ windowDrag: false }}>
-            {props.showDesktopSwitcher === false ? null : <DesktopHostSwitcherInline testID={part("switch-machine")} />}
+            {props.showDesktopSwitcher === false ? null : <DesktopHostSwitcherInline isDesktopShell={props.showDesktopSwitcher} testID={part("switch-machine")} />}
           </View>
         </View>
       </ScrollableOverlay>

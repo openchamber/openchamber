@@ -146,7 +146,6 @@ export function useWholeFileComment(options: WholeFileCommentOptions) {
           initialText={untracked(() => controller.commentText)}
           isMobile={TOUCH}
           enterSubmits={!TOUCH}
-          autoFocus
           onTextChange={controller.setCommentText}
           onSave={(text: string) => controller.saveComment(text, WHOLE_FILE_RANGE)}
           onCancel={controller.cancel}

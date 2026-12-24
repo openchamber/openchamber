@@ -70,6 +70,11 @@ function PreviewFrames() {
           labelled(t("references.link.copy"), "copy-link");
           labelled(t("references.picker.preview.revision.label"), "revision");
           labelled(t("references.picker.preview.display.label"), "display");
+          if (referencePreviewStates.find((state) => state.id === id)?.props.item?.source === "repository") {
+            const sends = (["issue", "pull", "discussion"] as const).flatMap((kind) => [t(`references.picker.preview.sends.${kind}`), t(`references.picker.preview.worktree.${kind}`)]);
+            [...preview.querySelectorAll("p, span, div")].find((node) => node.children.length === 0 && sends.includes(node.textContent ?? ""))
+              ?.setAttribute("data-testid", `${id}-sends`);
+          }
           for (const button of preview.querySelectorAll("button")) {
             const label = button.textContent?.trim();
             if (label === t("sourceBoard.edit.save")) button.dataset.testid = `${id}-save`;

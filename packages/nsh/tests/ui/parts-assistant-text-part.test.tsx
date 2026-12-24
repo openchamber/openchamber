@@ -5,6 +5,7 @@ import { assistantTextPartStates } from "../../src/ui/parts-assistant-text-part.
 import reactDark from "../../units/parts-assistant-text-part/react.dark.layout.json";
 import reactLight from "../../units/parts-assistant-text-part/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
+import { expectReactText } from "../helpers/react-text";
 
 const states = [...assistantTextPartStates];
 
@@ -30,8 +31,9 @@ describe("AssistantTextPart", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("parts-assistant-text-part");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    // React's captions are capitals by style only.
+    const texts = app.texts().filter((text) => text !== "•").map((text) => text.toLowerCase());
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text.replaceAll("\n", "").toLowerCase());
   });
 
   test("invisible text draws nothing", async () => {
@@ -42,7 +44,7 @@ describe("AssistantTextPart", () => {
   test("a finished reply that is a generated commit message is drawn as its card, not as markdown", async () => {
     const app = await openUnit("parts-assistant-text-part");
     expect(app.texts()).toContain("fix(build): align zod versions");
-    expect(app.texts().some((text) => text.includes('"subject"'))).toBe(false);
+    expect(app.count("id:parts-assistant-text-part-commit >> text:Generated commit message")).toBe(1);
   });
 
   test("while streaming, only the committed blocks show, in a text part and in reasoning during cooldown", async () => {
@@ -84,13 +86,13 @@ describe("AssistantTextPart", () => {
     expect(app.count("id:parts-assistant-text-part-other-type")).toBe(0);
   });
 
-  test("a continued range drops the top margin React drops", async () => {
+  test("a continued range keeps the gap above its paragraph, as React does", async () => {
     const app = await openUnit("parts-assistant-text-part");
     const first = app.layout("id:parts-assistant-text-part-range");
     const frame = app.layout("id:parts-assistant-text-part-range-frame");
     const continued = app.layout("id:parts-assistant-text-part-range-continues");
     const continuedFrame = app.layout("id:parts-assistant-text-part-range-continues-frame");
     expect(first && frame ? first.y - frame.y : null).toBe(4);
-    expect(continued && continuedFrame ? continued.y - continuedFrame.y : null).toBe(0);
+    expect(Math.round(continued && continuedFrame ? continued.y - continuedFrame.y : Number.NaN)).toBe(10);
   });
 });

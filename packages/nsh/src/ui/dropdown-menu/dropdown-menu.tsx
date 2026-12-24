@@ -4,6 +4,7 @@ import { Menu, MenuItem, MenuSeparator, Popover, Submenu } from "nsh/base";
 import type { Align, MenuProps, OpenChangeReason, Placement } from "nsh/base";
 
 import { FLOATING_SHADOW } from "../elevation";
+import { FOCUS_FILL } from "../focus";
 import { Icon } from "../icon";
 import type { IconName } from "../icon";
 import { Input, type InputProps } from "../input/input";
@@ -131,7 +132,7 @@ export const DROPDOWN_MENU_ORIGIN = {
   left: { start: "origin-top-right", center: "origin-right", end: "origin-bottom-right" },
 } satisfies Record<Placement, Record<Align, string>>;
 
-const ROW = "relative flex-row gap-2 rounded-[9px] text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] hover:bg-interactive-hover focus-visible:bg-interactive-hover";
+const ROW = `relative flex-row gap-2 rounded-[9px] text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] hover:bg-interactive-hover focus-visible:bg-interactive-hover ${FOCUS_FILL}`;
 
 export const DROPDOWN_MENU_ITEM_CLASS = `group ${ROW} items-center px-2 py-1 disabled:bg-transparent disabled:opacity-50 data-destructive:text-destructive data-destructive:hover:bg-dropdown-item-destructive-hover data-destructive:focus-visible:bg-dropdown-item-destructive-hover`;
 

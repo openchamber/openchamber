@@ -9,6 +9,7 @@ import interactions from "../../units/preview-domain-field/interactions.json";
 import reactDark from "../../units/preview-domain-field/react.dark.layout.json";
 import reactLight from "../../units/preview-domain-field/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { heightAroundTexts } from "../helpers/wrapped-text";
 
 const unit = "preview-domain-field";
 const empty = `${unit}-empty`;
@@ -38,8 +39,17 @@ describe("PreviewDomainField", () => {
         for (const target of ids) {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === target);
           if (!expected) throw new Error(`Missing React layout for ${target}`);
-          expectReactBox({ id: target, height: app.layout(selector(target))?.height, fill: app.viewStyle(selector(target))?.backgroundColor ?? null }, {
-            id: target, height: expected.bounds.height, fill: expected.background,
+          // Without fonts a message beside the 32 px button takes other lines than in React, so both frames are compared around it.
+          const messages = ids.filter((name) => name !== id && name !== `${id}-frame`);
+          const ofReact = (name: string) => react.nodes.find((node: { testID: string | null }) => node.testID === name)?.bounds.height;
+          const comparable = (heightOf: (name: string) => number | undefined) => {
+            const height = heightOf(target);
+            if (messages.includes(target)) return heightAroundTexts(height, [{ height, line: 18 }]);
+            if (target === id || messages.length === 0) return height;
+            return (height ?? Number.NaN) - Math.max(32, ...messages.map((name) => heightOf(name) ?? Number.NaN));
+          };
+          expectReactBox({ id: target, height: comparable((name) => app.layout(selector(name))?.height), fill: app.viewStyle(selector(target))?.backgroundColor ?? null }, {
+            id: target, height: comparable(ofReact), fill: expected.background,
           });
         }
       }

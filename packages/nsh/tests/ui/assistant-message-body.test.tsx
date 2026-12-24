@@ -30,6 +30,9 @@ for (const [colorScheme, react] of [["light", reactLight], ["dark", reactDark]] 
 test("only the final slice renders error details, the attachment and footer", async () => {
   const first = await openState("slice-start");
   const last = await openState("slice-end");
+  const body = last.layout(`id:${unit}-slice-end`);
+  const text = last.layout(`id:${unit}-slice-end >> text:${assistantMessageText.slice(10)}`);
+  expect(Math.round((text?.y ?? Number.NaN) - (body?.y ?? Number.NaN))).toBe(10);
   expect(first.count(`id:${unit}-slice-start-footer`)).toBe(0);
   expect(first.count(`id:${unit}-slice-start-details-trigger`)).toBe(0);
   expect(first.texts()).not.toContain("report.txt");

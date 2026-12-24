@@ -153,7 +153,7 @@ function SelectionCase({ state, index }: { state: State; index: number }) {
   return (
     <div ref={frameHost} data-testid={`${id}-frame`} dir={state.direction ?? "ltr"} style={{ position: "absolute", ...frame }}>
       {(state.id === "open" || state.id === "narrow") && (
-        <div className="absolute bottom-0 flex gap-1">
+        <div className="absolute top-0 flex gap-1">
           {selectionActions.filter((action) => state.id === "open"
             ? action.id === "scope" || action.id === "file" || action.id === "outside"
             : action.id !== "scope" && action.id !== "file" && action.id !== "outside").map((action) => (
@@ -169,7 +169,7 @@ function SelectionCase({ state, index }: { state: State; index: number }) {
         </div>
       )}
       {state.id === "rtl" && (
-        <Button data-testid={`${id}-${locale === "ar" ? "translated" : "language"}`} size="xs" variant="ghost" onClick={() => void setLocale("ar")}>
+        <Button data-testid={`${id}-${locale === "ar" ? "translated" : "language"}`} size="xs" variant="ghost" className="absolute -top-3 end-0" onClick={() => void setLocale("ar")}>
           {label("ar")}
         </Button>
       )}

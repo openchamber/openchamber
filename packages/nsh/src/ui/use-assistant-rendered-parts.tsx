@@ -3,7 +3,6 @@ import type { Accessor, JSX, ViewRef } from "nsh";
 import { isToolRowShown } from "@/components/chat/lib/turns/activityRows";
 import type { MessageSlice } from "@/components/chat/lib/turns/timelineRows";
 import type { TurnGroupingContext } from "@/components/chat/lib/turns/types";
-import { INLINE_MESSAGE_ACTIONS_CLASS_NAME } from "@/components/chat/message/body/messageBodyStyles";
 import { isExpandableTool } from "@/components/chat/message/parts/toolRenderUtils";
 import type { StreamPhase, ToolPopupContent } from "@/components/chat/message/types";
 import { isInvisibleText } from "@/lib/invisibleText";
@@ -74,6 +73,7 @@ function ExportText(props: {
   anchor: TextAnchor;
   register?: AssistantRenderedPartsProps["messageTextContentRef"];
   testID?: string;
+  class?: string;
   children?: JSX.Element;
 }) {
   const node = signal<ViewRef | null>(null);
@@ -85,14 +85,30 @@ function ExportText(props: {
     untracked(() => register(ref, anchor));
     return () => register(null, anchor);
   });
-  return <View testID={props.testID} ref={(ref) => node.set(ref)}>{props.children}</View>;
+  return <View testID={props.testID} class={props.class} ref={(ref) => node.set(ref)}>{props.children}</View>;
 }
 
 export function useAssistantRenderedParts(props: AssistantRenderedPartsProps): JSX.Element {
   const rows = () => visibleSlice(props.visibleParts, props.slice);
   const firstText = () => props.visibleParts.find((part) => part.type === "text")?.id;
   const idOf = (id: string, suffix: string) => props.testID ? `${props.testID}-${id}-${suffix}` : undefined;
+  const hasEnded = (part: Extract<Part, { type: "reasoning" }>) =>
+    part.time?.end !== undefined || (props.effectiveStreamPhase !== "streaming" && props.effectiveStreamPhase !== "cooldown");
   const thinking = () => useUIStore((state) => state.collapsibleThinkingBlocks);
+
+  const isShown = (part: Part) => {
+    if (part.type === "text") return true;
+    if (part.type === "tool") return Boolean(props.sessionNoticeOf?.(part) || props.sessionReportOf?.(part)) || isToolRowShown(part);
+    return part.type === "reasoning" && props.showReasoningTraces && !((hasEnded(part) || !thinking()) && isInvisibleText(part.text));
+  };
+  const drawsText = (part: Part) => part.type === "text" || part.type === "reasoning" && !thinking() && isShown(part);
+  const drawsPage = (part: Part) => part.type === "tool" && isShown(part) && isShownInPlace(part.tool, part.state);
+  const overlap = (part: Part, index: number) => {
+    const before = rows().filter((row) => row.index < index && isShown(row.part)).at(-1)?.part;
+    if (!before) return undefined;
+    if (drawsPage(part) && drawsPage(before)) return "-mt-2";
+    return drawsText(part) && (drawsText(before) || drawsPage(before)) || drawsPage(part) && drawsText(before) ? "-mt-1" : undefined;
+  };
 
   return (
     <Each of={rows()} key={({ part }: IndexedPart) => part.id}>
@@ -106,7 +122,7 @@ export function useAssistantRenderedParts(props: AssistantRenderedPartsProps): J
           return (
             <>
               <ExportText anchor={{ partId: part.id, selectionKey: props.answerSelectionKey }} register={props.messageTextContentRef}
-                testID={idOf(part.id, "text")}>
+                testID={idOf(part.id, "text")} class={overlap(part, index)}>
                 <MessageSelectionMark testID={idOf(part.id, "select")} sessionId={props.sessionId} unitKey={props.answerSelectionKey} kind="answer"
                   selected={props.answerSelected} onToggle={props.onToggleAnswer}
                   showCheckbox={Boolean(props.turnGroupingContext?.opensAnswerText) && part.id === firstText() && start === 0} />
@@ -114,7 +130,7 @@ export function useAssistantRenderedParts(props: AssistantRenderedPartsProps): J
                   onShowPopup={props.onShowPopup} range={start > 0 || end !== undefined ? { start, end } : undefined} />
               </ExportText>
               {props.shouldShowStandaloneMessageActions && index === props.lastRenderableTextPartIndex && end === undefined ? (
-                <View testID={idOf(part.id, "actions")} class={`${INLINE_MESSAGE_ACTIONS_CLASS_NAME} flex-row`}>
+                <View testID={idOf(part.id, "actions")} class="mb-1 mt-1 flex-row items-center justify-start gap-1.5">
                   <View class="flex-row items-center gap-1.5">{props.messageActionButtons}</View>
                 </View>
               ) : null}
@@ -123,13 +139,14 @@ export function useAssistantRenderedParts(props: AssistantRenderedPartsProps): J
         }
         if (part.type === "reasoning") {
           const phase = props.effectiveStreamPhase;
-          const ended = part.time?.end !== undefined || (phase !== "streaming" && phase !== "cooldown");
-          if (!props.showReasoningTraces || (ended && isInvisibleText(part.text))) return null;
+          if (!isShown(part)) return null;
           return thinking() ? (
             <ReasoningPart testID={idOf(part.id, "reasoning")} part={part} messageId={props.messageId} streamPhase={phase} />
           ) : (
-            <AssistantTextPart testID={idOf(part.id, "reasoning")} part={part} sessionId={props.sessionId}
-              messageId={props.messageId} streamPhase={phase} onShowPopup={props.onShowPopup} />
+            <View class={overlap(part, index)}>
+              <AssistantTextPart testID={idOf(part.id, "reasoning")} part={part} sessionId={props.sessionId}
+                messageId={props.messageId} streamPhase={phase} onShowPopup={props.onShowPopup} />
+            </View>
           );
         }
         if (part.type !== "tool") return null;
@@ -147,7 +164,9 @@ export function useAssistantRenderedParts(props: AssistantRenderedPartsProps): J
         );
         if (!isToolRowShown(part)) return null;
         if (isShownInPlace(part.tool, part.state)) return (
-          <ShownToolCard part={part} onShowPopup={props.onShowPopup} testID={idOf(part.id, "shown")} />
+          <View class={overlap(part, index)}>
+            <ShownToolCard part={part} onShowPopup={props.onShowPopup} testID={idOf(part.id, "shown")} />
+          </View>
         );
         const toolName = part.tool.toLowerCase();
         if (isExpandableTool(toolName)) return (

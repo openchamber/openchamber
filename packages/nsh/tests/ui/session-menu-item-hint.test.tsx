@@ -5,6 +5,7 @@ import { sessionMenuItemHintStates } from "../../src/ui/session-menu-item-hint.s
 import reactDark from "../../units/session-menu-item-hint/react.dark.layout.json";
 import reactLight from "../../units/session-menu-item-hint/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
+import { heightAroundTexts } from "../helpers/wrapped-text";
 
 const states = [...sessionMenuItemHintStates];
 
@@ -12,13 +13,17 @@ describe("SessionMenuItemHint", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit("session-menu-item-hint", { colorScheme: scheme });
-      for (const { id } of states) {
+      for (const { id, props } of states) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
-        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
+        // Only the text wraps here, and without fonts the test host can wrap it into more lines than React.
+        const long = id === "session-menu-item-hint-children-long";
+        const text = app.layout(`id:${id} >> text:${props.children}`)?.height;
+        const height = app.layout(`id:${id}`)?.height;
+        expectReactBox({ id, height: long ? heightAroundTexts(height, [{ height: text, line: 24 }]) + 48 : height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }

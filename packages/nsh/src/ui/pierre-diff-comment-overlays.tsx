@@ -38,7 +38,6 @@ export interface PierreDiffCommentOverlaysProps {
   fallbackMaxWidth?: number;
   selectedLineColor?: string;
   isMobile?: boolean;
-  autoFocus?: boolean;
   testID?: string;
 }
 
@@ -70,7 +69,6 @@ export function PierreDiffCommentOverlays(props: PierreDiffCommentOverlaysProps)
             isEditing
             isMobile={props.isMobile}
             enterSubmits={!props.isMobile}
-            autoFocus={props.autoFocus}
             onSave={props.onSave}
             onCancel={props.onCancel}
             maxWidth={maxWidth}
@@ -101,7 +99,6 @@ export function PierreDiffCommentOverlays(props: PierreDiffCommentOverlaysProps)
             isEditing={false}
             isMobile={props.isMobile}
             enterSubmits={!props.isMobile}
-            autoFocus={props.autoFocus}
             onSave={props.onSave}
             onCancel={props.onCancel}
             maxWidth={maxWidth}

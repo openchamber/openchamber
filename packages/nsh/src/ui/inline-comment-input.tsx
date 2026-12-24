@@ -46,7 +46,6 @@ export type InlineCommentInputProps = {
     suggestionCode?: () => string;
   };
   isMobile?: boolean;
-  autoFocus?: boolean;
   enterSubmits?: boolean;
   lineActions?: readonly GuestActionEntry[];
   runGuestAction?: (entry: GuestActionEntry, request: GuestDiffActionRequest) => void;
@@ -226,7 +225,7 @@ export function InlineCommentInput(props: InlineCommentInputProps) {
         <Textarea
           testID={sub(props.testID, "text")}
           simple
-          autoFocus={props.autoFocus}
+          autoFocus
           value={text()}
           onChange={handleTextChange}
           placeholder={isMobile() ? t("inlineComment.input.placeholderShort") : t("inlineComment.input.placeholder", { shortcut: SAVE_SHORTCUT })}

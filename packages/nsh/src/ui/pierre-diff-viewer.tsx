@@ -499,7 +499,6 @@ export function PierreDiffViewer(props: PierreDiffViewerProps) {
         testID={part("comment")}
         annotationTarget={{ id }}
         isMobile={TOUCH}
-        autoFocus
         drafts={drafts()}
         selection={commentSelection()}
         editingDraftId={editingDraft()}

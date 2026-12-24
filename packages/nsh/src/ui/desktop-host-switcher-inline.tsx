@@ -1,3 +1,4 @@
+import { isDesktopShell } from "@/lib/desktop";
 import { signal, Text } from "nsh";
 
 import { t } from "../lib/i18n";
@@ -20,7 +21,7 @@ export function DesktopHostSwitcherInline(props: DesktopHostSwitcherInlineProps)
   };
   const label = () => t("desktopHostSwitcher.actions.switchInstance");
 
-  return () => props.isDesktopShell ? (
+  return () => props.isDesktopShell ?? isDesktopShell() ? (
     <>
       <Button
         testID={props.testID}

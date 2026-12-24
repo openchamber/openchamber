@@ -10,6 +10,7 @@ import interactions from "../../units/use-code-selection-comment/interactions.js
 import reactDark from "../../units/use-code-selection-comment/react.dark.layout.json";
 import reactLight from "../../units/use-code-selection-comment/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { heightAroundTexts } from "../helpers/wrapped-text";
 
 const unit = "use-code-selection-comment";
 function target(id: string) {
@@ -60,6 +61,7 @@ describe("useCodeSelectionComment", () => {
       const app = await openUnit(unit, { colorScheme: scheme });
       for (const state of codeSelectionCases) {
         const id = selectionTestID(state.id);
+        if (state.open && state.text) await app.type(selector(`${state.id}-input`), state.text);
         const shown = state.quote && !state.unanchored;
         const visibleIDs = [`${id}-frame`, ...(shown ? [id, `${id}-${state.open ? "attach" : "comment"}`] : [])];
         for (const testID of visibleIDs) {
@@ -69,8 +71,12 @@ describe("useCodeSelectionComment", () => {
           // The popup is a frame around its glass surface. React has one node for both, or two that share an id.
           const surface = testID === id ? `id:${id}-${state.open ? "field-field" : "pill"}` : query;
           const glass = react.nodes.find((node) => node.testID === testID && node.background) ?? expected;
-          expectReactBox({ testID, height: app.layout(query)?.height, fill: app.viewStyle(surface)?.backgroundColor ?? null }, {
-            testID, height: expected.bounds.height, fill: glass.background,
+          // A typed text wraps into other lines without fonts, so the field is compared around it.
+          const typed = testID === id && state.open && state.text ? react.nodes.find((node: { testID: string }) => node.testID === `${id}-input`) : undefined;
+          const around = (height: number | undefined, text: number | undefined) =>
+            typed ? heightAroundTexts(height, [{ height: text === undefined ? undefined : text - 12, line: 20 }]) : height;
+          expectReactBox({ testID, height: around(app.layout(query)?.height, typed && app.layout(target(`${id}-input`))?.height), fill: app.viewStyle(surface)?.backgroundColor ?? null }, {
+            testID, height: around(expected.bounds.height, typed?.bounds.height), fill: glass.background,
           });
           if (expected.text) expect(app.texts()).toContain(expected.text);
         }
@@ -116,7 +122,7 @@ describe("useCodeSelectionComment", () => {
     expect(app.accessibility(selector("open-attach"))).toMatchObject({ role: "button", label: "Comment", disabled: true });
     await expect(app.press(selector("open-attach"))).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
     expect(probeCount(app, selectionTestID("open-attach"))).toBe(0);
-    expect(app.shows(selector("open-cancel"))).toBe(false);
+    expect(app.viewStyle(selector("open-cancel"))?.opacity).toBe(0);
     await app.type(selector("refused-input"), "keep me");
     await play(app, "refused-save");
     expectDraft(app, "refused", "keep me");
@@ -161,7 +167,7 @@ describe("useCodeSelectionComment", () => {
 
   test("the editor scrollbar preserves even an empty field", async () => {
     const app = await openUnit(unit);
-    await play(app, "scrollbar");
+    await app.drag(selector("open-scrollbar"), { y: 4 });
     expect(app.value(selector("open-input"))).toBe("");
   });
 

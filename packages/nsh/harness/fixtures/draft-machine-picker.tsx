@@ -68,7 +68,7 @@ export function DraftMachinePickerFixture() {
           {draftMachinePickerStates.slice(6).map((state) => renderDesktop(state))}
         </View>
       </View>
-      <View class="flex-row gap-3">
+      <View class="flex-row items-start gap-3">
         {draftMachinePickerMobileDraftMachineSheetStates.map(({ id, width, direction, props, auto }) => (
           <View testID={`${id}-frame`} style={{ width, direction }} class="items-start">
             {props.options.length ? (

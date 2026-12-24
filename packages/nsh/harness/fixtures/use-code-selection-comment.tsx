@@ -96,7 +96,7 @@ function SelectionCase(props: { state: State; index: number }) {
   return (
     <View testID={`${id}-frame`} class="absolute" style={{ ...selectionFrame(state, index), direction: state.direction ?? "ltr" }}>
       {(state.id === "open" || state.id === "narrow") && (
-        <View class="absolute bottom-0 flex-row gap-1">
+        <View class="absolute top-0 flex-row gap-1">
           {selectionActions.filter((action) => state.id === "open"
             ? action.id === "scope" || action.id === "file" || action.id === "outside"
             : action.id !== "scope" && action.id !== "file" && action.id !== "outside").map((action) => (
@@ -112,7 +112,7 @@ function SelectionCase(props: { state: State; index: number }) {
         </View>
       )}
       {state.id === "rtl" && (
-        <Button testID={`${id}-${locale() === "ar" ? "translated" : "language"}`} size="xs" variant="ghost" label={label("ar")} onPress={() => void showLocale("ar")} />
+        <Button testID={`${id}-${locale() === "ar" ? "translated" : "language"}`} size="xs" variant="ghost" class="absolute -top-3 end-0" label={label("ar")} onPress={() => void showLocale("ar")} />
       )}
       {selection.menu}
     </View>

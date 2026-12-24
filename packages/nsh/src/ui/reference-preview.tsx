@@ -364,7 +364,7 @@ function PullDetailRows(props: {
                   <Icon name="arrow-right-s" class="size-3.5 opacity-60" />
                 </Button>
               ) : (
-                <View testID={part(props.testID, "checks")} class="flex-row items-center gap-1.5">
+                <View testID={part(props.testID, "checks")} class="flex-row items-center gap-1.5 pb-[3px]">
                   <ChecksSummaryLine checks={checks.value} />
                 </View>
               )}
@@ -634,7 +634,7 @@ function RepositoryPreview(props: RepositoryPreviewProps) {
   const footer = () =>
     props.footer ?? (
       <View class="flex-col gap-2">
-        <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{sendsLabel(props.reference.kind, props.purpose)}</Text>
+        <Text testID={part(props.testID, "sends")} class="text-[12.5px] leading-[18px] text-muted-foreground">{sendsLabel(props.reference.kind, props.purpose)}</Text>
         {props.reference.kind === "pull" ? (
           <View class="flex-row items-center gap-2">
             <Checkbox
@@ -664,7 +664,7 @@ function RepositoryPreview(props: RepositoryPreviewProps) {
                   testID={part(props.testID, "state-menu")}
                   role="button"
                   accessibilityLabel={t("references.picker.preview.stateMenuAria", { state: template(look().labelKey) })}
-                  class="shrink-0 rounded-full hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring"
+                  class="shrink-0 rounded-full pb-px hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <StatePill
                     icon={look().icon}
@@ -1039,7 +1039,7 @@ function TrackerPreview(props: {
       <>
         <View testID={part(props.testID, "body")} class="min-w-0 flex-1">
           {props.detail.status === "loading" || props.detail.status === "idle" ? (
-            <View class="flex-row items-center gap-2">
+            <View class="flex-row items-center gap-2 pb-1 pt-0.5">
               <Icon name="loader-4" class="size-3.5 animate-spin text-muted-foreground" />
               <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{t("references.picker.loading")}</Text>
             </View>

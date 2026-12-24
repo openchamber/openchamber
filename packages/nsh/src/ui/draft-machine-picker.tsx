@@ -122,6 +122,7 @@ function MachineSelect(props: DraftMachinePickerProps) {
   };
   const highlight = (value: string | null) => {
     active.set(value);
+    if (autoFocused) listRef()?.focus();
     if (value !== null) nodes.get(value)?.reveal({ vertical: "nearest", animated: false });
   };
   const typeahead = (event: KeyEvent) => {
@@ -178,7 +179,7 @@ function MachineSelect(props: DraftMachinePickerProps) {
       (navigationKey === "n" || navigationKey === "p")
       ? DROPDOWN_NAVIGATION_KEYS[`ctrl+${navigationKey}`] : undefined;
     const options = props.options;
-    const index = options.findIndex((option) => option.id === active());
+    const index = autoFocused ? -1 : options.findIndex((option) => option.id === active());
     if (key === "Escape") close("keyboard");
     else if (key === "Tab") {
       if (!modifiers.shift && !autoFocused && showAuto()) autoButton?.focus();
@@ -215,7 +216,7 @@ function MachineSelect(props: DraftMachinePickerProps) {
         lastTyped = 0;
         highlight(nextHighlight ?? selectedOption()?.id ?? null);
         nextHighlight = null;
-        listRef()?.focus();
+        (showAuto() ? autoButton : listRef())?.focus();
       }}
       onClose={() => {
         search = "";
@@ -294,7 +295,7 @@ function MachineSelect(props: DraftMachinePickerProps) {
                 onFocus={() => { autoFocused = true; }}
                 onBlur={() => { autoFocused = false; }}
                 onPress={() => auto("pointer")}
-                class={`flex-row w-full items-center gap-2 rounded-[7px] px-2 py-1.5 ${LABEL} hover:bg-interactive-hover`}
+                class={`flex-row w-full items-center gap-2 rounded-[7px] px-2 py-1.5 ${LABEL} hover:bg-interactive-hover focus-visible:bg-interactive-hover`}
               >
                 <Icon name="shuffle" class="size-4 text-muted-foreground" />
                 <Text>{t("chat.chatInput.machines.auto")}</Text>
@@ -311,7 +312,10 @@ function MachineSelect(props: DraftMachinePickerProps) {
                 accessibilityState={{ selected: option.id === props.selectedValue }}
                 focusable={false}
                 onPress={() => pick(option, "pointer")}
-                onMouseEnter={() => active.set(option.id)}
+                onMouseEnter={() => {
+                  active.set(option.id);
+                  if (autoFocused) listRef()?.focus();
+                }}
                 onMouseLeave={() => { if (active() === option.id) active.set(null); }}
                 class={`relative min-h-[34px] max-w-[20rem] flex-row items-center gap-1.5 rounded-[9px] py-1.5 pe-8 ps-2 ${LABEL} hover:bg-interactive-hover ${active() === option.id ? "bg-interactive-hover" : ""}`}
               >

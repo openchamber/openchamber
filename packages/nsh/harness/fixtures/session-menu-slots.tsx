@@ -51,7 +51,7 @@ const TRIGGER_CLASS = "h-7 w-[132px] items-center justify-center rounded-lg bg-m
 const TRIGGER_TEXT = "text-[13.5px] leading-[20px]";
 
 function MenuState({ state }: { state: SessionMenuSlotsState }) {
-  const open = signal(state.open ?? false);
+  const open = signal(state.kind === "dropdown" && state.open === true);
   const onOpenChange = (next: boolean) => {
     open.set(next);
     probe(`${state.id}-${next ? "opened" : "closed"}`)();
@@ -75,7 +75,7 @@ function MenuState({ state }: { state: SessionMenuSlotsState }) {
           open={state.open || open()}
           onOpenChange={onOpenChange}
           trigger={
-            <View testID={`${state.id}-trigger`} role="button" accessibilityLabel={title()} class={TRIGGER_CLASS}>
+            <View testID={`${state.id}-trigger`} role="button" focusable accessibilityLabel={title()} class={TRIGGER_CLASS}>
               <Text class={TRIGGER_TEXT}>{title()}</Text>
             </View>
           }

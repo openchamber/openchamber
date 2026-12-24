@@ -17,8 +17,9 @@ export function expectReactText(runs: readonly string[], text: string) {
 type ReactNode = { testID: string | null; text?: string | null };
 type Named = { name?: string; children?: readonly Named[] };
 
-/** The browser drops the spaces at both ends of a box, so they are not on screen in React either. */
-const shown = (text: string) => text.trim();
+/** The browser drops the spaces at both ends of a box, so they are not on screen in React either.
+ * U+FFFC is where NSH keeps the place of a view inside a text; the view's own texts follow as runs. */
+const shown = (text: string) => text.replaceAll("\uFFFC", "").trim();
 
 /** Splits `text` into complete runs in screen order. A run may be passed over only when `skippable`
  * says React reports it under another test id. A `hidden` name stands for text React keeps for

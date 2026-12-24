@@ -52,7 +52,7 @@ export interface ComposerEditorHandle {
   getScrollDOM(): null;
 }
 
-export type ComposerEditorKey = "enter" | "shift+enter" | "mod+enter" | "alt+enter" | "escape" | "tab" | "shift+tab" | "up" | "down";
+export type ComposerEditorKey = "enter" | "shift+enter" | "mod+enter" | "ctrl+enter" | "alt+enter" | "escape" | "tab" | "shift+tab" | "up" | "down";
 
 export type ComposerAutoCorrect = "on" | "off";
 
@@ -84,8 +84,8 @@ export interface ComposerEditorProps {
   testID?: string;
 }
 
-const DEFAULT_KEYS: readonly ComposerEditorKey[] = ["enter", "shift+enter", "mod+enter", "alt+enter", "escape"];
-const NEWLINE_KEYS = new Set<ComposerEditorKey>(["enter", "shift+enter", "mod+enter", "alt+enter"]);
+const DEFAULT_KEYS: readonly ComposerEditorKey[] = ["enter", "shift+enter", "mod+enter", "ctrl+enter", "alt+enter", "escape"];
+const NEWLINE_KEYS = new Set<ComposerEditorKey>(["enter", "shift+enter", "mod+enter", "ctrl+enter", "alt+enter"]);
 const DEFAULT_LINE_HEIGHT = 21;
 const CHIP_FONT_SIZE = 14;
 const DECORATED = /[@`[*_!#>~$¥￥＄+/-]|[0-9][.)]/;
@@ -94,6 +94,7 @@ const KEY_NAMES = {
   enter: "Enter",
   "shift+enter": "Enter",
   "mod+enter": "Enter",
+  "ctrl+enter": "Enter",
   "alt+enter": "Enter",
   escape: "Escape",
   tab: "Tab",
@@ -106,7 +107,7 @@ const keyEvent = (keystroke: ComposerEditorKey): ComposerKeyEvent => {
   const event: ComposerKeyEvent = {
     key: KEY_NAMES[keystroke],
     shiftKey: keystroke.startsWith("shift+"),
-    ctrlKey: false,
+    ctrlKey: keystroke === "ctrl+enter",
     metaKey: keystroke === "mod+enter",
     altKey: keystroke === "alt+enter",
     defaultPrevented: false,

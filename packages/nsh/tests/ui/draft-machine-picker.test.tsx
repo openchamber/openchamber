@@ -16,7 +16,14 @@ const sheet = `${unit}-sheet`;
 const branches = `${unit}-branches`;
 const autoLabel = "Least busy machine";
 const id = (value: string) => `id:${value}`;
-const open = () => openUnit(unit);
+/** One sample starts open, and React's open list takes the first press elsewhere to close itself.
+ * The test host gives a view its keys on Linux only. */
+async function open() {
+  const app = await openUnit(unit, { platform: "linux" });
+  await app.keyboard.press("escape");
+  await app.waitFor(id("draft-machine-picker-open-popup"), { state: "gone" });
+  return app;
+}
 
 function expectControl(app: App, value: string, role: string, name: string) {
   expect(app.accessibility(id(value))).toMatchObject({ role, name });
@@ -102,16 +109,25 @@ describe("DraftMachinePicker", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`draws React's heights and fills in ${scheme}`, async () => {
       const app = await openUnit(unit, { colorScheme: scheme });
-      expect(app.layout(id("draft-machine-picker-empty-frame"))?.height ?? 0).toBe(0);
+      for (const frame of ["draft-machine-picker-empty-frame", `${sheet}-empty-frame`]) expect(app.layout(id(frame))?.height ?? 0).toBe(0);
       // Without machines both apps draw nothing, and a box of no height has no style to read.
-      expectReferenceBoxes(app, react, ["draft-machine-picker-empty-frame"]);
+      expectReferenceBoxes(app, react, ["draft-machine-picker-empty-frame", `${sheet}-empty-frame`]);
     });
   }
 
   test("shows React's texts", async () => {
-    const app = await open();
+    const app = await openUnit(unit);
     const texts = app.texts().join("").toLowerCase();
     for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text.toLowerCase());
+  });
+
+  test("Enter picks the machine under the pointer, not the button that had the focus", async () => {
+    const app = await openUnit(unit, { platform: "linux" });
+    const list = "draft-machine-picker-open";
+    await app.hover(id(`${list}-item-studio`));
+    await app.keyboard.press("enter");
+    expectCalls(app, `${list}:select:studio`);
+    expect(probeCount(app, `${list}:auto`)).toBe(0);
   });
 
   test("each trigger has the machine's name even when its visible label is folded", async () => {
