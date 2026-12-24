@@ -14,7 +14,7 @@ import { assertPromptResponse } from '../opencode/prompt-response.js';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { attachmentHint } from '../routing/runtime.js';
 import { buildGoalIntroText, createSessionGoal } from '../session-goal/create.js';
-import { parseAttachment, toPublicAttachment, type PublicQueuedAttachment, type QueuedAttachment } from './attachments.js';
+import { attachmentWireName, parseAttachment, toPublicAttachment, type PublicQueuedAttachment, type QueuedAttachment } from './attachments.js';
 import { createQueuedSkills, parseQueuedSkills, parseSkillInstructions, type SkillInstruction } from './skills.js';
 import { parseScheduledProvenance, scheduledPromptMetadata } from './scheduled-provenance.js';
 import { resolveQueuedSlashCommand } from './slash-command.js';
@@ -503,10 +503,9 @@ export function createMessageQueueRuntime({
 
   const queuedSkills = createQueuedSkills({ openCodeFetch, persist, now });
 
-  const toPromptFile = (attachment: QueuedAttachment) => {
-    const file: PromptFile = { uri: attachment.dataUrl };
-    if (attachment.agentPath || attachment.filename) file.name = attachment.agentPath || attachment.filename;
-    return file;
+  const toPromptFile = (attachment: QueuedAttachment): PromptFile => {
+    const name = attachmentWireName(attachment);
+    return name ? { uri: attachment.dataUrl, name } : { uri: attachment.dataUrl };
   };
 
   const toContextMessages = (part: QueuedContextPart) => {

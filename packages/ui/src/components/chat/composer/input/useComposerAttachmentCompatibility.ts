@@ -7,7 +7,7 @@ import type { useI18n } from '@/lib/i18n';
 import React from 'react';
 import { getChatDraftIdentityKey } from '@/lib/chatDraftPersistence';
 import { getUnsupportedAttachmentInputs, shownAttachments, type AttachmentInputModality } from '@/sync/attachment-files';
-import { canDeliverVideoDirectly, isDirectVideoModel } from '@/sync/model-attachment-paths';
+import { canDeliverVideoDirectly, isDirectVideoModel, MAX_DIRECT_VIDEO_BYTES } from '@/sync/model-attachment-paths';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { toast } from '@/components/ui';
 import { useComposerTextEffect } from '../state/composerText';
@@ -78,7 +78,19 @@ export function useComposerAttachmentCompatibility({
             }), { id: `image-paths:${modelKey}` });
         }
 
-        const incompatibleFiles = unsupported.filter(({ modality }) => modality !== 'image');
+        const directVideo = isDirectVideoModel(model);
+        const isOversizedVideo = ({ attachment, modality }: (typeof unsupported)[number]) =>
+            directVideo && modality === 'video' && attachment.size > MAX_DIRECT_VIDEO_BYTES;
+        const oversizedVideos = unsupported.filter(isOversizedVideo);
+        if (oversizedVideos.length > 0) {
+            toast.info(t('chat.chatInput.toast.videoOverDirectLimit', {
+                model: modelName,
+                limit: MAX_DIRECT_VIDEO_BYTES / (1024 * 1024),
+                files: summarize(oversizedVideos.map(({ attachment }) => attachment.filename)),
+            }), { id: `video-over-limit:${modelKey}` });
+        }
+
+        const incompatibleFiles = unsupported.filter((entry) => entry.modality !== 'image' && !isOversizedVideo(entry));
         if (incompatibleFiles.length === 0) return;
 
         const unsupportedModalities = Array.from(new Set(incompatibleFiles.map(({ modality }) => modality)));
