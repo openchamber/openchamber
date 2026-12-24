@@ -87,9 +87,9 @@ def worker(*args, output=None):
     root = shlex.quote(settings["root"])
     script = git("rev-parse", f"{SOURCE}:{WORKER}")
     body = git("cat-file", "blob", script)
-    # The limit keeps a hung build from holding the turn; a cold build with a changed engine patch fits in it.
+    # The limit keeps a hung build from holding the turn; a wait for disk and a cold build with a changed engine patch fit in it.
     start = (f'set -e; export NSH_LAND_ROOT="$HOME"/{root}; mkdir -p "$NSH_LAND_ROOT/bin"; f="$NSH_LAND_ROOT/bin/{script}"; '
-             f'cat > "$f.$$"; mv "$f.$$" "$f"; exec timeout -k 30 45m bash "$f" {shlex.join(args)}')
+             f'cat > "$f.$$"; mv "$f.$$" "$f"; exec timeout -k 30 60m bash "$f" {shlex.join(args)}')
     return subprocess.run([*settings["ssh"], settings["host"], start], input=body.encode() + b"\n",
                           stdout=output, stderr=None if output in (None, subprocess.PIPE, subprocess.DEVNULL) else subprocess.STDOUT)
 
@@ -1085,10 +1085,12 @@ def submit(args):
             args.message += f"\n\nEdited after the pair without changing what is drawn: {shown}. Why: {args.same_drawing.strip()}"
         with (ROOT / "paired.tsv").open("a") as log:
             log.write(f"{time.time()}\t{tree}\t{json.dumps(proof)}\t{json.dumps(args.accept_diff)}\n")
-    rebase(base, change, git("rev-parse", TIP))
+    landing = rebase(base, change, git("rev-parse", TIP))
     if args.proof and not merged:
         copy = Path(args.copy or ".").resolve()
         alone(git("rev-parse", "--show-toplevel", cwd=copy), git("rev-parse", f"{change}^{{tree}}"))
+    if not args.check and git("diff", "--name-only", base, change, "--", "tools/nsh-lab/loop", ":!tools/nsh-lab/loop/scenarios", ":!*.md"):
+        for_real(commit_tree(landing, git("rev-parse", TIP), "loop"))
     ticket, ticket_at = Ticket.create(base, change, merged, args), time.time()
     try:
         gave_up, said = [], None
@@ -1127,6 +1129,50 @@ def alone(copy, tree):
         raise Refused("Your change does not pass its own checks, so it did not enter the queue. Fix what is named above and submit again.")
     if code:
         print("These checks did not finish, which says nothing about your change. The round makes them.")
+
+
+def for_real(change):
+    """A real command with the changed loop in a copy the server has never seen. Unit tests replace the calls between the
+    machines, so a client that crashed in every new copy once passed them, and everybody runs the client of the tip.
+    What the server does before it hands over to a copy's own kit stays the landed code."""
+    print("The loop itself changed, so one real command with it runs in a new copy")
+
+    def works(commit, *own):
+        # The server accepts such a name and sweeps it up after an hour, should this end too early to close it.
+        name = f"test_{uuid.uuid4().hex}"
+        with tempfile.TemporaryDirectory() as folder:
+            copy = Path(folder) / name
+            git("worktree", "add", "-q", "--detach", str(copy), commit)
+            try:
+                running = subprocess.Popen([sys.executable, "-B", str(copy / "tools/nsh-lab/loop/loop"), *own, "sh", "echo it-$((40 + 2))-works"], cwd=copy,
+                                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+                worked = False
+                try:
+                    for line in running.stdout:
+                        print(f"  {line}", end="", flush=True)
+                        worked |= "it-42-works" in line
+                    return not running.wait() and worked
+                finally:
+                    running.kill()
+            finally:
+                forget(name, ["close"])
+                git("worktree", "remove", "--force", str(copy))
+
+    def stop(number, _):
+        raise SystemExit(128 + number)
+    before = {number: signal.signal(number, stop) for number in (signal.SIGTERM, signal.SIGHUP)}
+    try:
+        # First with the server's side as it is now, which agents have until the next base, then with the changed one.
+        for own in ([], ["--own-kit"]):
+            if works(change, *own):
+                continue
+            print("That failed. The same with the landed loop tells whether the server is at fault")
+            if works(git("rev-parse", TIP), *own):
+                raise Refused(f"`loop {' '.join([*own, 'sh'])}` fails in a new copy with your change and works without it. The change did not enter the queue.")
+            raise Refused("The server cannot run a loop command now, with your change or without it, so this says nothing about your change. Submit again later.")
+    finally:
+        for number, handler in before.items():
+            signal.signal(number, handler)
 
 
 def refresh(copy, change, commit):

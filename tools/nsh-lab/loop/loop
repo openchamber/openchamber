@@ -27,6 +27,7 @@ import io
 import json
 import os
 from pathlib import Path
+import random
 import re
 import shlex
 import shutil
@@ -131,6 +132,10 @@ def base_with_rust(root, tip):
     # One wait for the whole command, and none for a seal that takes suspiciously long.
     while time.time() - WAITED["since"] < 1200:
         asked = call(root.name, ["tips"], stdout=subprocess.PIPE)
+        if asked.returncode == 255:
+            # The server resets connections when many come at once. Giving up here would compile that Rust in this place.
+            time.sleep(random.uniform(2, 8))
+            continue
         if asked.returncode:
             break
         known = json.loads(asked.stdout)
@@ -147,7 +152,7 @@ def base_with_rust(root, tip):
         if told == began or time.time() - told >= 30:
             told = time.time()
             print(f"Waiting for {time.time() - began:.0f}s, not hung: Rust that landed with {under[:9]} is being compiled for everybody. It starts by itself.", flush=True)
-        time.sleep(10)
+        time.sleep(random.uniform(10, 20))
     return tip or under
 
 

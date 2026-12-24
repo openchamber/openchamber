@@ -25,6 +25,27 @@ app='OpenChamber NSH Test'
 
 free_gib() { df --output=avail -BG "$L" | tail -1 | tr -dc 0-9; }
 
+# Frees what can be made again and waits, because a round that ends here loses its turn for something nobody in it did.
+wait_for_disk() {
+  local least=$1 free left end=$((SECONDS + ${DISK_WAIT:-900})) began=$SECONDS told=-30 swept=-120
+  while free=$(free_gib) && [[ -n $free ]] && ((free < least)); do
+    left=$((end - SECONDS))
+    ((left > 0)) || break
+    if ((SECONDS - told >= 30)); then
+      told=$SECONDS
+      echo "Waiting for disk for $((SECONDS - began))s, not hung: $free GiB are free and a landing needs $least. It starts by itself."
+    fi
+    if ((SECONDS - swept >= 120)); then
+      swept=$SECONDS
+      # It sweeps the loop too. Without the lock of this round: what a sweep starts would keep it.
+      [[ ! -s $L/disk_sweep.args ]] || timeout "$left" python3 "$L/disk_sweep.py" "@$L/disk_sweep.args" 9>&- || true
+      continue
+    fi
+    sleep 5
+  done
+  [[ -n $free ]] && ((free >= least)) || { echo "Under $least GiB free on the worker after $((SECONDS - began))s; nothing was built"; exit 75; }
+}
+
 size_gib() { du -scBG "$@" 2>/dev/null | tail -1 | tr -dc 0-9; }
 
 step() {
@@ -223,7 +244,7 @@ verify() {
     rm -rf "$CARGO_TARGET_DIR" "$CARGO_BUILD_BUILD_DIR"
   fi
   # Sealing a tip with new Rust writes 13.5 GiB right after the round. Loop places stop compiling well above this.
-  (($(free_gib) >= 35)) || { echo "Under 35 GiB free on the worker; nothing was built"; exit 75; }
+  wait_for_disk 35
   cd "$L/repo"
   git checkout -q -f --detach "$commit"
   git clean -fdq

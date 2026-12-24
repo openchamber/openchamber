@@ -473,6 +473,39 @@ class Queue(unittest.TestCase):
         self.assertEqual(answers["b"][1], 0, answers)
         self.assertIn("says nothing about your change", answers["b"][0])
 
+    def test_a_changed_loop_has_to_run_a_command_in_a_new_copy(self):
+        self.pairs()
+        source = self.git("show", "port/nsh:tools/nsh-lab/loop/loop", cwd=self.hub)
+        log, away = self.top / "tried", self.top / "away"
+        works = f"""import os, sys
+if "sh" in sys.argv:
+    open({str(log)!r}, "a").write(os.path.basename(os.getcwd())[:5] + " " + " ".join(sys.argv[1:-2]) + "\\n")
+    sys.exit(BROKEN or os.path.exists({str(away)!r}) or print("it-42-works"))
+"""
+        def submit(name, broken):
+            subprocess.run([str(self.home / "land"), "copy", name], env=self.env, check=True, stdout=subprocess.DEVNULL)
+            copy = self.home / "copies" / name
+            (copy / "tools/nsh-lab/loop/loop").write_text(works.replace("BROKEN", broken) + f"# {name}\n" + source)
+            self.git("add", "-A", cwd=copy)
+            tree = self.git("write-tree", cwd=copy).strip()
+            self.git("reset", "-q", cwd=copy)
+            (self.home / "pairs" / f"{tree}.json").write_text(json.dumps(dict(
+                tree=tree, tip="0" * 40, scenarios=["a"], sides=["react", "nsh"], arguments=["a.mjs"], pictures=str(self.top / "pictures"), rule="same loop")))
+            done = subprocess.run([str(self.home / "land"), "submit", "-m", "fix: loop"], cwd=copy, env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            tried = log.read_text().splitlines()
+            log.unlink()
+            return done.returncode, done.stdout, tried
+        self.assertEqual(submit("good", "None")[::2], (0, ["test_ ", "test_ --own-kit"]))
+        code, said, tried = submit("broken", '"boom"')
+        self.assertEqual((code, tried), (1, ["test_ ", "test_ "]), said)
+        self.assertIn("works without it", said)
+        self.assertIn("boom", said)
+        away.touch()
+        code, said, tried = submit("unlucky", "None")
+        self.assertEqual((code, tried), (1, ["test_ ", "test_ "]), said)
+        self.assertIn("says nothing about your change", said)
+        self.assertNotIn("test_", self.git("worktree", "list", cwd=self.home / "repo"))
+
     def merge_by_hand(self, seed, edits):
         """Commits `seed` files, then one copy per edit, and gives the answers of the queue."""
         root = self.top / "seed"

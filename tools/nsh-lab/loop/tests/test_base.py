@@ -184,7 +184,10 @@ class LandedRustTests(unittest.TestCase):
             # What `call` really passes on, because subprocess refuses some of it together.
             self.assertNotIn("stdin", how)
             self.asked.append(command[-1])
-            sealed, coming = next(answers)
+            answer = next(answers)
+            if not answer:
+                return SimpleNamespace(returncode=255, stdout=b"")
+            sealed, coming = answer
             return SimpleNamespace(returncode=0, stdout=json.dumps(dict(sealed=sealed, coming=coming, age=age)))
         real = subprocess.run
         run = lambda command, **how: worker(command, **how) if command[0] == "worker" else real(command, **how)
@@ -210,6 +213,9 @@ class LandedRustTests(unittest.TestCase):
 
     def test_it_waits_for_the_tip_that_is_being_sealed(self):
         self.assertEqual(self.base(self.rust, self.old, ([self.old], self.rust), ([self.rust, self.old], self.rust)), self.rust)
+
+    def test_a_lost_connection_is_no_answer(self):
+        self.assertEqual(self.base(self.rust, self.old, None, ([self.old], self.rust), None, ([self.rust, self.old], self.rust)), self.rust)
 
     def test_a_seal_that_hangs_is_not_waited_for(self):
         self.assertEqual(self.base(self.rust, self.old, ([self.old], self.rust), age=2000), self.old)

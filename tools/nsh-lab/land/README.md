@@ -82,7 +82,9 @@ Write `$home/config.json`: `ssh` (the command with its options, as a list), `hos
 - `LAB_STORES`: the lab's `integration` folder, for `--delta`
 - `CHROME_BINARY`: a Chrome wrapper that passes `--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2`. Without it headless Chrome reports no mouse and NSH draws its larger touch sizes.
 
-The worker keeps the last five builds and published generations, and three days of logs. Each run first clears its own browser profiles and test bundles. It drops its native debug cache when that passes 16 GiB (the next native check takes about two minutes longer), its whole Cargo cache when under 18 GiB is free and the cache holds at least 5 GiB (the next build takes about seven minutes), and under 15 GiB it refuses to build.
+The worker keeps the last five builds and published generations, and three days of logs. Each run first clears its own browser profiles and test bundles. It drops its native debug cache when that passes 16 GiB (the next native check takes about two minutes longer), its whole Cargo cache when under 18 GiB is free and the cache holds at least 5 GiB (the next build takes about seven minutes), and under 35 GiB it runs both disk sweeps and waits for up to 15 minutes before it refuses to build.
+
+A change to the loop itself first runs `loop sh` in a copy the server has never seen, with the landed worker side and with `--own-kit`. If that fails and the landed loop works, it does not enter the queue: everybody runs the client of the newest commit at once. `--own-kit` still opens and mounts the place with the landed worker, so a change to that part, or to `land/build`, needs a look at the first commands after its base is sealed.
 
 ### Disk
 
@@ -132,7 +134,7 @@ It used to be dropped whenever the disk had under 60 GiB free. Other work kept t
 
 ### Why only touched tests run
 
-All of `nsh test` had not finished after 13 minutes and 23 GB, and some files never end on the worker. A touched file gets 90 seconds and then counts as failed, and a whole run gets 45 minutes. Tests that open the shared harness (`tests/helpers/open-unit.ts`) draw an empty screen on the worker, so a changed test file is compared with its result on the parent commit. A new one has to pass: give it its own small app, as `tests/chat/list-scroll-anchor-app.tsx` does.
+All of `nsh test` had not finished after 13 minutes and 23 GB, and some files never end on the worker. A touched file gets 90 seconds and then counts as failed, and a whole run gets an hour, with up to 15 minutes of waiting for disk. Tests that open the shared harness (`tests/helpers/open-unit.ts`) draw an empty screen on the worker, so a changed test file is compared with its result on the parent commit. A new one has to pass: give it its own small app, as `tests/chat/list-scroll-anchor-app.tsx` does.
 
 ### Why the real-data preview is a local proxy
 
