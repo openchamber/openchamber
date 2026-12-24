@@ -1447,13 +1447,18 @@ own row once the machine is reachable here, or on that machine.
   directory's git status is known. A draft without a project icon, branch or
   attachment mark uses one line.
 - In a zone, once the user has more than one project
-  (`useZoneProjectNames`), the project's name follows its icon on that line
+  (`useZoneProjectNames`: the registered ones plus those only a shown machine
+  has; a machine's copy of a registered project is the same project), the
+  project's name follows its icon on that line
   (`TimelineProjectName`): `icon name · branch`. The dot stands only before
   a session's branch, which has no icon of its own; a
   worktree mark, a space's mark, a run's mark, a draft's pen and the phone's
   branch icon already set the name apart. The icon then drops its tooltip and
   accessible name, which would repeat the printed one. Sessions, runs,
-  worktree works and drafts all print it, on the desktop and on the phone.
+  worktree works and drafts all print it, on the desktop and on the phone. A
+  project only a machine has gets the folder icon and the name that machine
+  reports for it (`useTimelineRowProject`, `useWorktreeWork`), never the
+  machine's name.
   One-line zone rows stay as they are: the whole-row tooltip names the project.
   A worktree work named by its branch ("Name worktrees by branch") leaves its
   task's name off that line once the project's name is there: the user chose

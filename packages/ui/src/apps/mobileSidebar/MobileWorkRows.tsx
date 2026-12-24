@@ -10,6 +10,7 @@ import { useCollapsedSessionActivityState } from '@/components/session/sidebar/s
 import { DirectoryActionIndicator } from '@/components/session/sidebar/sessions/DirectoryActionIndicator';
 import { TimelineProjectName } from '@/components/session/sidebar/sessions/SessionTimelineRowBody';
 import { useZoneProjectNames } from '@/components/session/sidebar/sessions/useZoneProjectNames';
+import { useTimelineRowProject } from '@/components/session/sidebar/sessions/useTimelineRowProject';
 import { useRunWork } from '@/components/session/sidebar/sessions/useRunWork';
 import { isPinnedZoneRowKey, type SessionSidebarRow } from '@/components/session/sidebar/sessionSidebarRowModel';
 import { useSessionDraftRow } from '@/components/session/sidebar/works/useSessionDraftRow';
@@ -28,7 +29,6 @@ import { useI18n } from '@/lib/i18n';
 import { refTintStyle } from '@/lib/source-control/prVisualState';
 import { cn } from '@/lib/utils';
 import { useGitBranchLabel } from '@/stores/useGitStore';
-import { useProjectsStore } from '@/stores/useProjectsStore';
 import { MobileProjectIcon } from '../MobileProjectIcon';
 import { MobileRunProviderLogos } from '../MobileRunProviderLogos';
 import { MobileSessionRenameForm } from '../MobileSessionRenameForm';
@@ -40,11 +40,6 @@ import { useMobileRowSwipe, useMobileSidebarActions, useMobileSidebarRowsStore }
 import { MOBILE_ACTIVE_ROW_CLASS, MOBILE_ACTIVE_TITLE_CLASS, MobileRowChevron, MobileSlotChevron, MobileSlotMark, MobileSwipeAction, MobileTwoLineLayout } from './mobileRowParts';
 
 const ONE_LINE_ROW_CLASS = 'flex h-9 min-w-0 flex-1 items-center gap-2.5 pe-3.5 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring';
-
-const useMixedRowProject = (projectId: string | null, shown: boolean) => useProjectsStore(React.useCallback(
-  (state) => (shown && projectId ? state.projects.find((entry) => entry.id === projectId) ?? null : null),
-  [projectId, shown],
-));
 
 export const MobileWorktreeRow: React.FC<{
   row: Extract<SessionSidebarRow, { kind: 'group-header' }>;
@@ -59,7 +54,7 @@ export const MobileWorktreeRow: React.FC<{
   const guestMarks = useWorkRowGuestMarks({ space: Boolean(space) || Boolean(row.group.machine), projectId: project?.id ?? row.projectId ?? null, projectPath: project?.path ?? null, directory: work.directory, branch });
   const marks = <MobileGuestMarks marks={guestMarks} onOpenRow={() => work.open()} />;
   const projectNamed = useZoneProjectNames();
-  const mixedProject = useMixedRowProject(row.projectId, row.mixed && row.detailed);
+  const mixedProject = row.mixed && row.detailed ? project : null;
   const expandable = !row.empty;
   const expanded = !row.collapsed;
   const toggle = expandable ? () => onToggle(row.groupKey) : undefined;
@@ -337,7 +332,7 @@ export const MobileRunRow: React.FC<{
   const activityState = useCollapsedSessionActivityState({ nodes: activityNodes, blockingSessionIds: row.blockingSessionIds });
   const activity = activityState ? <CollapsedActivityIndicator state={activityState} /> : null;
   const projectNamed = useZoneProjectNames();
-  const mixedProject = useMixedRowProject(row.projectId, row.detailed && row.renderContext === 'timeline-mixed');
+  const mixedProject = useTimelineRowProject(row.detailed && row.renderContext === 'timeline-mixed', row.projectId);
   const expanded = row.expanded;
   const toggle = row.laneNodes.length > 0 ? () => toggleParent(row.expansionKey) : undefined;
   const laneCount = run.lanes.length;
@@ -457,7 +452,7 @@ export const MobileDraftRow: React.FC<{
   const { revealed } = useMobileRowSwipe(row.key);
   const { selected, firstLine, attachmentCount, label, open, discard } = useSessionDraftRow(draft, actions.close);
   const projectNamed = useZoneProjectNames();
-  const mixedProject = useMixedRowProject(draft.projectId ?? null, row.detailed && row.mixed);
+  const mixedProject = useTimelineRowProject(row.detailed && row.mixed, row.projectId);
   const branch = useGitBranchLabel(row.detailed ? draft.directory : null);
   const setRevealed = (next: boolean) => useMobileSidebarRowsStore.getState().setRevealed(row.key, next);
   const select = () => {

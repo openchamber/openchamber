@@ -227,6 +227,32 @@ test('a two-line row of a session on another machine puts the server mark before
   }
 });
 
+test('a two-line row names a project that only another machine has', async () => {
+  const originalProjects = useProjectsStore.getState();
+  useProjectsStore.setState({ projects: [{ id: 'project-a', path: '/project-a' }, { id: 'project-b', path: '/project-b' }] });
+  // SAFETY: the project icon reads the theme only for a custom image, which this project does not have.
+  const theme = {} as React.ContextType<typeof ThemeSystemContext>;
+  try {
+    const onMachine = node({ ...session('ses_parent'), directory: '/nodes/f0f00f5875a1/srv/app' });
+    await act(async () => root.render(
+      <I18nProvider>
+        <ThemeSystemContext.Provider value={theme}>
+          <SyncRuntimeContext.Provider value={runtime}>
+            <MobileSidebarActionsProvider value={actions}>
+              <MobileSessionRow row={{ ...row(undefined, onMachine), projectId: 'machine-project', renderContext: 'timeline-mixed', secondaryMeta: { projectLabel: 'mh-proj', machineName: 'Studio', place: 'machine' } }} geometry={MOBILE_TREE_GEOMETRY} toggleParent={() => undefined} />
+            </MobileSidebarActionsProvider>
+          </SyncRuntimeContext.Provider>
+        </ThemeSystemContext.Provider>
+      </I18nProvider>,
+    ));
+    const mark = host.querySelector('[aria-label="Machine: Studio"]');
+    const name = Array.from(host.querySelectorAll('span[dir="auto"]')).find((entry) => entry.textContent === 'mh-proj');
+    expect(mark && name ? mark.compareDocumentPosition(name) & Node.DOCUMENT_POSITION_FOLLOWING : 0).toBeTruthy();
+  } finally {
+    await act(async () => useProjectsStore.setState(originalProjects, true));
+  }
+});
+
 test('a request settled while the stream was down clears once the directory store has re-read it (#6802)', async () => {
   await askPermissionOn('ses_parent');
   await render(row());

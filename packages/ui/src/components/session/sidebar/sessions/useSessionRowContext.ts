@@ -10,6 +10,7 @@ import { resolveTooltipBranchLabel } from './sessionNodeItemUtils';
 import type { SecondaryMeta } from './sessionNodeItemProps';
 import { useSessionRowGuestMarks } from './useRowGuestMarks';
 import { useSessionRefLines } from './useSessionRefLines';
+import { useTimelineRowProject } from './useTimelineRowProject';
 import { useMachineBranch } from '@/hooks/useMachineBranch';
 
 type SessionRowContextInput = {
@@ -44,12 +45,7 @@ export function useSessionRowContext({
       return project.label?.trim() || formatDirectoryName(normalizePath(project.path) ?? project.path, null) || project.path;
     }, [sessionProjectId, secondaryMeta?.projectLabel]),
   );
-  const timelineProject = useProjectsStore(
-    React.useCallback((state) => {
-      if (renderContext !== 'timeline-mixed' || !projectId) return null;
-      return state.projects.find((entry) => entry.id === projectId) ?? null;
-    }, [renderContext, projectId]),
-  );
+  const timelineProject = useTimelineRowProject(renderContext === 'timeline-mixed', projectId ?? null, secondaryMeta);
   const tooltipProjectLabel = secondaryMeta?.projectLabel
     ?? (projectLabelFromStore ? formatProjectLabel(projectLabelFromStore) : null);
   const branchPlace = secondaryMeta?.place ?? null;

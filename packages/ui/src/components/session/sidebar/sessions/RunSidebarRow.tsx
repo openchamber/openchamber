@@ -22,12 +22,12 @@ import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { handleSessionRenameKeyDown } from '@/components/session/sessionRenameKeyboard';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
-import { useProjectsStore } from '@/stores/useProjectsStore';
 import type { MultiRunSummary } from '@/lib/multirun/runs';
 import type { SessionNode } from '../types';
 import { CollapsedActivityIndicator } from './collapsedActivityIndicator';
 import { useCollapsedSessionActivityState } from './collapsedActivityState';
 import { SessionTimelineRowBody } from './SessionTimelineRowBody';
+import { useTimelineRowProject } from './useTimelineRowProject';
 import { useRunWork } from './useRunWork';
 import { isRowBoxClick } from './rowBoxClick';
 import { sessionDetailedRowPaddingLeft, sessionTreeRowPaddingLeft } from './sessionTreeGeometry';
@@ -86,9 +86,7 @@ function RunSidebarRowComponent({
   const { t } = useI18n();
   const work = useRunWork(run, laneNodes, NO_NAVIGATION);
   const { isActive, sessionWorkEnabled, inWork, busy } = work;
-  const project = useProjectsStore(React.useCallback((state) => (
-    detailed && mixed && projectId ? state.projects.find((entry) => entry.id === projectId) ?? null : null
-  ), [detailed, mixed, projectId]));
+  const project = useTimelineRowProject(detailed && mixed, projectId);
   const laneCount = run.lanes.length;
   const laneCountLabel = laneCount === 1
     ? t('sessions.sidebar.run.laneCountSingle', { count: laneCount })
