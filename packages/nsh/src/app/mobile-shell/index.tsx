@@ -23,6 +23,7 @@ import { getRuntimeKey, subscribeRuntimeEndpointChanged } from "../../state/runt
 import { MobileToaster } from "../../ui/mobile-toaster";
 import { SharedTrustConfirmHost } from "../../ui/shared-trust-confirm-dialog";
 import { SpacePreparing } from "../../ui/space-preparing";
+import { onceTrue, UpdatePolling } from "../app-update";
 import { bootLikeReact } from "../boot";
 import { ChatScreen } from "../chat/ChatScreen";
 import { ComposerHost } from "../composer/ComposerHost";
@@ -31,7 +32,7 @@ import { BoundEditor } from "../files";
 import { installPluginPaneHost } from "../guests";
 import { lastSessionRestore } from "../last-session-restore";
 import { refreshIntegrationRegistries } from "../settings-pages/integration-registries";
-import { SETTINGS_PAGE_REGISTRY } from "../settings-pages/pages";
+import { MobileUpdatePage, SETTINGS_PAGE_REGISTRY } from "../settings-pages/pages";
 import { AppQuestions } from "../shell/app-questions";
 import { SpaceAccessDialogHost } from "../spaces/space-access-dialog-host";
 import { connectSpacesJourney } from "../spaces/spaces-journey";
@@ -68,6 +69,8 @@ export function MobileShell(props: MobileShellProps) {
   refreshIntegrationRegistries(memo(() => readableServer() === null ? null : getRuntimeKey()));
   syncSessionList(() => readableServer() !== null);
   useHook(() => useAgentMemorySync(useDirectoryStore((state) => state.currentDirectory) || null));
+  const connected = computed(() => readableServer() !== null);
+  const checksUpdates = onceTrue(connected);
   const restore = lastSessionRestore();
   let firstConnect = true;
   effect(() => subscribeRuntimeEndpointChanged(() => queueMicrotask(() => {
@@ -132,6 +135,7 @@ export function MobileShell(props: MobileShellProps) {
 
   return (
     <View class="flex-1 bg-background">
+      {() => checksUpdates() ? <UpdatePolling /> : null}
       <MobileShellView
         testID={props.testID}
         sessionId={draft() ? null : sessionId()}
@@ -152,6 +156,7 @@ export function MobileShell(props: MobileShellProps) {
         onSessionsDrawerVisibilityChange={platform.os === "web" ? sessionsDrawerVisible.set : undefined}
         onSelectSession={openSession}
         settingsPages={SETTINGS_PAGE_REGISTRY}
+        renderUpdate={() => <MobileUpdatePage />}
         // Made again only when it switches between the draft and the chat, and the draft screen only
         // for a new draft: as in the test build's AppRoot, rebuilding on every draft or transcript
         // write re-seeded a picked Chat and overwrote the remembered scroll position.

@@ -14,6 +14,7 @@ import { useGuestBadgeStore } from "@/lib/guests/badge-store";
 import type { DraftSpaceTarget } from "@/lib/spaces/space-creation-requests";
 import { isPluginContextPanelMode } from "@/lib/surfaces/modes";
 import { useUIStore } from "@/stores/useUIStore";
+import { useUpdateStore } from "@/stores/useUpdateStore";
 import { selectWorkflowsSurfaceAvailable } from "@/lib/workflows/availability";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
@@ -21,6 +22,7 @@ import { direction, translate } from "../../lib/i18n";
 import type { I18nKey } from "../../lib/i18n";
 import { bindParentSessionBack } from "../../mobile/native-chrome";
 import { memo, select, snapshot } from "../../state/bind";
+import { ScrollableOverlay } from "../../ui/scrollable-overlay";
 import { useHook } from "../../state/hooks/use-hook";
 import { ArchiveSessionsView } from "../../ui/archive-view";
 import { ErrorBoundary } from "../../ui/error-boundary/error-boundary";
@@ -59,7 +61,7 @@ import { MobileShellHeader } from "./header";
 import { RUN_MODULES } from "./run-modules";
 import { mobileSessionsData } from "./sessions-sheet";
 
-type Surface = "archive" | "board" | "overview" | "scheduled" | "settings" | "usage";
+type Surface = "archive" | "board" | "overview" | "scheduled" | "settings" | "update" | "usage";
 type Received = { receivedId: string; title: string };
 type ChangeRequest = { diff: MobileChangesInitialDiff } | { commit: MobileChangesCommitRequest };
 type ChangesOptions = Parameters<MobileAppActions["openChanges"]>[0];
@@ -84,12 +86,13 @@ export type MobileShellViewProps = {
   onNewSession?: (options: DraftOptions) => void;
   onProjectChange?: (projectId: string, path: string) => void;
   settingsPages?: SettingsPageRegistry;
+  renderUpdate?: () => JSX.Element;
   native?: SidebarNative;
   testID?: string;
 };
 
 const SURFACES = {
-  archive: "sessions.archivePage.title", board: "sourceBoard.title", overview: "overview.title", scheduled: "sessions.scheduledTasks.dialog.title", settings: "mobile.menu.settings", usage: "usageStats.title",
+  archive: "sessions.archivePage.title", board: "sourceBoard.title", overview: "overview.title", scheduled: "sessions.scheduledTasks.dialog.title", settings: "mobile.menu.settings", update: "mobile.menu.update", usage: "usageStats.title",
 } satisfies Record<Surface, I18nKey>;
 
 export function MobileShellView(props: MobileShellViewProps) {
@@ -201,6 +204,7 @@ export function MobileShellView(props: MobileShellViewProps) {
   useHook(() => useOnMachineCheckoutReveal(() => { closeSurface(); sessionsOpen.set(true); }));
   effect(() => { snapshot(useUIStore).setIsMobile(true); });
 
+  const updateOffered = select(useUpdateStore, (state) => state.available && (state.runtimeType === "desktop" || state.runtimeType === "web"));
   const footer = () => ({
     instanceLabel: null,
     onOpenSettings: () => openSettings("nav"),
@@ -209,6 +213,7 @@ export function MobileShellView(props: MobileShellViewProps) {
     onOpenArchive: () => active.set("archive"),
     onOpenOverview: overviewAvailable() ? () => active.set("overview") : undefined,
     onOpenSourceBoard: actions.openSourceBoard,
+    onOpenUpdate: updateOffered() ? () => active.set("update") : undefined,
   });
 
   const surface = (name: Surface) => {
@@ -226,6 +231,7 @@ export function MobileShellView(props: MobileShellViewProps) {
         visiblePageSlugs: [...MOBILE_SETTINGS_PAGES], onClose: closeSurface,
       }} />;
       case "overview": return <OverviewHost mobile={{ onLeave: leave }} />;
+      case "update": return <ScrollableOverlay outerClass="h-full" contentClass="px-5 py-4" disableHorizontal>{props.renderUpdate?.()}</ScrollableOverlay>;
       case "archive": return <ArchiveSessionsView layout="mobile" onLeave={leave} />;
     }
   };

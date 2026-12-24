@@ -11,6 +11,7 @@ import type { ShortcutActionId } from "@/lib/shortcuts/schema";
 import { useDirectoryStore } from "@/stores/useDirectoryStore";
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { normalizeContextPanelDirectoryKey, useUIStore } from "@/stores/useUIStore";
+import { useUpdateStore } from "@/stores/useUpdateStore";
 import { isSessionUnread } from "@/sync/session-unread";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 import type { ThemeMode } from "@/types/theme";
@@ -20,10 +21,11 @@ import { invokeActiveSelectionAddToChat } from "../app/chat/selection-toolbar";
 import { configureDesktopMenu, desktopBridgeFor, localServerSupported } from "../desktop";
 import { linkRuntimeKey } from "../desktop/links";
 import { invokeShortcutAction } from "../host/shortcut-bridge";
-import { locale } from "../lib/i18n";
+import { locale, t } from "../lib/i18n";
 import { select } from "../state/bind";
 import { useHook } from "../state/hooks/use-hook";
 import { sessions as listed, status } from "../sources/desktop-data";
+import { toast } from "../ui/toast";
 import { registeredMenuShortcutIds } from "./menu-actions";
 import { ownServer, realOpencodeData, setOwnServer, setRealOpencodeData } from "./own-server";
 
@@ -76,12 +78,26 @@ const STORE_MENU_ACTIONS = {
     if (key) useUIStore.getState().openContextSurface(key, "file");
   },
 } as const satisfies Record<string, () => void>;
+let checkingForUpdates = false;
+async function checkForUpdatesFromMenu(): Promise<void> {
+  if (checkingForUpdates) return;
+  checkingForUpdates = true;
+  try {
+    await useUpdateStore.getState().checkForUpdates();
+    const { available, error } = useUpdateStore.getState();
+    if (error) toast.error(t("sessions.sidebar.updateCheck.errorTitle"), { description: error });
+    else if (!available) toast.success(t("sessions.sidebar.updateCheck.latestVersion"));
+  } finally {
+    checkingForUpdates = false;
+  }
+}
+
 const storeMenuActions = new Map<string, () => void>(Object.entries(STORE_MENU_ACTIONS));
 
 function offeredMenuActions(): ReadonlySet<string> {
   const registered = new Set<ShortcutActionId>([...GLOBAL_SHORTCUT_IDS, ...registeredMenuShortcutIds()]);
   const byShortcut = Object.entries(SHORTCUT_FOR_MENU_ACTION).filter(([, id]) => registered.has(id)).map(([action]) => action);
-  return new Set([...byShortcut, ...Object.keys(STORE_MENU_ACTIONS), ...Object.keys(THEME_FOR_MENU_ACTION)]);
+  return new Set([...byShortcut, ...Object.keys(STORE_MENU_ACTIONS), "check-for-updates", ...Object.keys(THEME_FOR_MENU_ACTION)]);
 }
 
 function serverLabel(server: string): string {
@@ -163,10 +179,13 @@ export function useTestBuildDesktopShell(props: TestBuildDesktopShell): void {
       storeMenuActions.get(action)?.();
     };
     const onNewSession = () => invokeShortcutAction("new_chat");
+    const onCheckForUpdates = () => void checkForUpdatesFromMenu();
     window.addEventListener("openchamber:menu-action", onMenuAction);
+    window.addEventListener("openchamber:check-for-updates", onCheckForUpdates);
     window.addEventListener("openchamber:open-draft-session", onNewSession);
     return () => {
       window.removeEventListener("openchamber:menu-action", onMenuAction);
+      window.removeEventListener("openchamber:check-for-updates", onCheckForUpdates);
       window.removeEventListener("openchamber:open-draft-session", onNewSession);
     };
   });

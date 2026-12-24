@@ -1,4 +1,4 @@
-import { effect, signal, Text, untracked, View } from "nsh";
+import { computed, effect, signal, Text, untracked, View } from "nsh";
 import type { InputRef, JSX } from "nsh";
 
 import type { ContentSearchStatus } from "@/hooks/useConversationSearch";
@@ -19,7 +19,8 @@ import { SidebarFooter } from "./sidebar-footer";
 import { SidebarHeader } from "./sidebar-header";
 import { SidebarSearchEmptyState } from "./sidebar-search-empty-state";
 import { toast } from "./toast";
-import { UpdateDialog, type UpdateDialogProps } from "./update-dialog";
+import type { UpdateDialogProps } from "./update-dialog";
+import { LiveUpdateDialog } from "./update-dialog/live";
 
 type Collection = Parameters<typeof SessionProjectCollection>[0];
 type Header = Parameters<typeof SidebarHeader>[0];
@@ -83,7 +84,7 @@ export type SessionSidebarProps = {
     onOpenChange: (open: boolean, project?: Worktree["project"]) => void;
     render?: (props: Worktree) => JSX.Element;
   };
-  update?: Omit<UpdateDialogProps, "open" | "onOpenChange"> & { available: boolean; checkForUpdates: () => Promise<UpdateCheck> };
+  update?: Omit<UpdateDialogProps, "open" | "onOpenChange"> & { available: boolean; checkForUpdates: () => Promise<UpdateCheck>; onClosed?: () => void };
   projectEdit?: Omit<Edit, "open" | "onOpenChange" | "project" | "onSave">;
   pinList?: Parameters<typeof NewPinListDialog>[0];
   folder?: Parameters<typeof NewFolderDialog>[0];
@@ -203,6 +204,7 @@ export function SessionSidebar(props: SessionSidebarProps) {
     if (props.worktreeDialog) props.worktreeDialog.onOpenChange(open, project);
     else localWorktreeOpen.set(open);
   };
+  const hasUpdate = computed(() => Boolean(props.update));
   const openUpdate = async () => {
     const update = props.update;
     if (!update || checkingUpdate()) return;
@@ -340,8 +342,13 @@ export function SessionSidebar(props: SessionSidebarProps) {
       {collection()}
       <SidebarFooter testID={part("footer")} onOpenSettings={openSettings} onOpenUpdate={() => void openUpdate()} showRuntimeButtons={!isVSCode()} showUpdateButton={showUpdate()} />
       {() => {
-        const update = props.update;
-        return update ? <UpdateDialog {...update} open={updateOpen()} onOpenChange={updateOpen.set} /> : null;
+        const update = hasUpdate() ? untracked(() => props.update) : undefined;
+        if (!update) return null;
+        const state = (): UpdateDialogProps => {
+          const live = props.update ?? update;
+          return { ...live, open: updateOpen(), onOpenChange: (open) => { updateOpen.set(open); if (!open) live.onClosed?.(); } };
+        };
+        return <LiveUpdateDialog state={state} />;
       }}
       <ProjectEditDialog
         {...props.projectEdit}

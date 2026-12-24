@@ -780,6 +780,10 @@ Two consequences for a child that reports to its parent from an effect, as `User
 - The parent's handler runs inside the child's effect, so a signal it reads there is followed by that effect. If the effect's cleanup writes the same signal, the effect restarts itself forever ("potential infinite loop"). Write with `signal.update((current) => …)`, which does not track, as React's `setState` updater. In the effect, put the reported index and callback in a `const`: the cleanup must take back what was reported, and `props` can already hold another value.
 - A child made again by the state its report changes reports again. Rows that report go in an `Each` keyed by their position in the full list, hidden rows included, as React keys them (the same part twice keeps two rows), and a popup that holds an input reads its changing snapshot in props below an `If` accessor (`CodeSelectionCommentMenu`), never in a function around the input: a moved anchor would make the field again, empty.
 
+### Why update checks and dialogs outlive the state they read
+
+`src/app/app-update.tsx` starts the checks at the first connection and keeps them through dropped event streams (`onceTrue`): each restart checks again after 3 s, and one failed check would hide the Update button. `ui/update-dialog/live.tsx` reads each field on its own, because every check writes the update store: a dialog drawn from the whole state would be made again and forget whether it was open. The dialog binds Escape itself while it is open, since the button that had the focus can disappear when an install starts, and the focus leaves the dialog with it.
+
 ### Host modules
 
 | packages/ui module | In NSH |

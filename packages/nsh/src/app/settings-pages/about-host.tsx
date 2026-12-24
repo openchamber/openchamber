@@ -15,13 +15,13 @@ import { captureRuntimeInstance } from "@/lib/runtime-switch";
 import { parseCanaryVersion } from "@/lib/updateChannel";
 import type { UpdateChannel } from "@/lib/updateChannel";
 import { reloadOpenCodeConfiguration } from "@/stores/useAgentsStore";
-import { checkConnectedServerForUpdates, useUpdateStore } from "@/stores/useUpdateStore";
+import { checkConnectedServerForUpdates } from "@/stores/useUpdateStore";
 
 import { t } from "../../lib/i18n";
-import { select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { AboutSettings } from "../../ui/about-settings";
 import type { AboutCodeUpgrade, AboutUpdate } from "../../ui/about-settings";
+import { appUpdate } from "../app-update";
 import { webUpdate } from "../web-update";
 
 export type AboutServerInfo = {
@@ -86,8 +86,7 @@ function connectedServerUpdate(enabled: Accessor<boolean>): Accessor<AboutUpdate
   return computed(() => ({ ...state(), check }));
 }
 
-export function AboutPageHost(props: { testID?: string; isMobile: boolean; server: Accessor<AboutServerInfo>; onServerUpdated: () => void }) {
-  const store = select(useUpdateStore, (state) => state);
+export function AboutPageHost(props: { testID?: string; isMobile: boolean; initialUpdateDialogOpen?: boolean; server: Accessor<AboutServerInfo>; onServerUpdated: () => void }) {
   const isDesktopRemote = useHook(() => useDesktopRemoteHostActive());
   const desktopAppVersion = signal<string | null>(null);
   effect(() => {
@@ -127,57 +126,39 @@ export function AboutPageHost(props: { testID?: string; isMobile: boolean; serve
   const serverUpdate = connectedServerUpdate(isDesktopRemote);
   const afterServerUpdate = () => {
     props.onServerUpdated();
-    void untracked(store).checkForUpdates();
+    void untracked(app.store).checkForUpdates();
     void untracked(serverUpdate).check();
     untracked(openCode).refresh();
   };
-  const mainWebUpdate = webUpdate(() => store().info, () => { mainWebUpdate.reset(); afterServerUpdate(); });
+  const app = appUpdate(afterServerUpdate);
   const remoteWebUpdate = webUpdate(() => serverUpdate().info, () => { remoteWebUpdate.reset(); afterServerUpdate(); });
-  return () => {
-    const update = store();
-    return (
-      <AboutSettings
-        testID={props.testID}
-        isMobile={props.isMobile}
-        isDesktopRemote={isDesktopRemote()}
-        openChamberVersion={props.server().version}
-        instanceServiceUrls={props.server().serviceUrls}
-        fetchReleaseNotes={fetchReleaseNotes}
-        desktopAppVersion={desktopAppVersion()}
-        update={{ info: update.info, checking: update.checking, available: update.available, error: update.error, check: async () => { await update.checkForUpdates(); } }}
-        dialog={{
-          downloading: update.downloading,
-          downloaded: update.downloaded,
-          installing: update.installing,
-          idlePhase: update.idlePhase,
-          idleReason: update.idleReason,
-          idleRemainingMs: update.idleRemainingMs,
-          progress: update.progress,
-          runtimeType: update.runtimeType,
-          onDownload: () => void update.downloadUpdate(),
-          onRestart: () => void update.restartToUpdate(),
-          onInstallWhenIdle: update.queueIdleInstall,
-          onCancelIdleInstall: () => void update.cancelIdleInstall(),
-          ...mainWebUpdate.state(),
-          onWebUpdate: () => void mainWebUpdate.start(),
-          onClosed: mainWebUpdate.reset,
-        }}
-        connectedServerUpdate={serverUpdate()}
-        remoteDialog={{
-          downloading: false,
-          downloaded: false,
-          progress: null,
-          onDownload: () => undefined,
-          onRestart: () => undefined,
-          runtimeType: "web",
-          ...remoteWebUpdate.state(),
-          onWebUpdate: () => void remoteWebUpdate.start(),
-          onClosed: remoteWebUpdate.reset,
-        }}
-        updateChannel={channel()}
-        saveUpdateChannel={saveUpdateChannel}
-        openCode={openCode()}
-      />
-    );
-  };
+  return (
+    <AboutSettings
+      testID={props.testID}
+      isMobile={props.isMobile}
+      initialUpdateDialogOpen={props.initialUpdateDialogOpen}
+      isDesktopRemote={isDesktopRemote()}
+      openChamberVersion={props.server().version}
+      instanceServiceUrls={props.server().serviceUrls}
+      fetchReleaseNotes={fetchReleaseNotes}
+      desktopAppVersion={desktopAppVersion()}
+      update={{ info: app.store().info, checking: app.store().checking, available: app.store().available, error: app.store().error, check: async () => { await untracked(app.store).checkForUpdates(); } }}
+      dialog={app.dialog()}
+      connectedServerUpdate={serverUpdate()}
+      remoteDialog={{
+        downloading: false,
+        downloaded: false,
+        progress: null,
+        onDownload: () => undefined,
+        onRestart: () => undefined,
+        runtimeType: "web",
+        ...remoteWebUpdate.state(),
+        onWebUpdate: () => void remoteWebUpdate.start(),
+        onClosed: remoteWebUpdate.reset,
+      }}
+      updateChannel={channel()}
+      saveUpdateChannel={saveUpdateChannel}
+      openCode={openCode()}
+    />
+  );
 }

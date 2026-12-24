@@ -1,5 +1,5 @@
-import { effect, Scroll, signal, Text, View } from "nsh";
-import type { JSX } from "nsh";
+import { effect, keymap, Scroll, signal, Text, View } from "nsh";
+import type { JSX, ViewRef } from "nsh";
 import { Dialog } from "nsh/base";
 
 import { formatCanaryBuild, parseCanaryVersion } from "@/lib/updateChannel";
@@ -298,6 +298,16 @@ function UpdatePanel(props: {
   children?: JSX.Element;
 }) {
   const root = dialogRoot(() => props.open, (open) => props.onOpenChange(open));
+  let box: ViewRef | null = null;
+  effect(() => {
+    if (!props.open) return;
+    const frame = requestAnimationFrame(() => box?.focus());
+    return () => cancelAnimationFrame(frame);
+  });
+  effect(() => {
+    if (!props.open || !props.dismissible) return;
+    return keymap.bind({ escape: () => props.onOpenChange(false) }, { when: "always", forFocus: true, overFocused: true });
+  });
   return (
     <Dialog
       testID="update-modal"
@@ -313,7 +323,9 @@ function UpdatePanel(props: {
       style={{ pointerEvents: "box-none" }}
     >
       <View
+        ref={(node) => { box = node; }}
         testID="update-dialog"
+        focusable
         class={`relative max-h-full w-full max-w-[896px] ${WINDOW_CORNERS} bg-background text-foreground antialiased ${FLOATING_CAST_SHADOW}`}
       >
         <SurfaceEdges radius={WINDOW_RADIUS} />

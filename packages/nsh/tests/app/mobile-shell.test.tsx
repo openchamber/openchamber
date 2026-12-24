@@ -60,3 +60,13 @@ test("the header's workspace button opens the workspace drawer", async () => {
   await app.waitFor("id:ms-workspace-dialog");
   await app.waitFor("id:ms-workspace-close");
 });
+
+test("a found update adds the sessions sheet button, which opens the update page", async () => {
+  const app = await open("./mobile-shell-app.tsx");
+  await app.press("id:offer-update");
+  await app.press("id:ms-header-sessions");
+  await app.waitFor("id:ms-sessions-update");
+  await app.press("id:ms-sessions-update");
+  await app.waitFor("id:ms-surface-update");
+  expect(app.count("id:update-page")).toBe(1);
+});

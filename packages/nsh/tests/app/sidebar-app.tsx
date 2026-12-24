@@ -6,6 +6,7 @@ import type { ProjectEntry } from "@/lib/api/types";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useSessionDisplayStore } from "@/stores/useSessionDisplayStore";
 import { useUIStore } from "@/stores/useUIStore";
+import { useUpdateStore } from "@/stores/useUpdateStore";
 import { getDeferredSafeStorage } from "@/stores/utils/safeStorage";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
@@ -168,6 +169,7 @@ function App() {
       <Text>{`log:${log().join("|")}`}</Text>
       {worktreeInWork ? <Text>{`archives:${archived().entries.flatMap((entry) => entry.items.map((item) => item.title)).join(",")}`}</Text> : null}
       <Button id="seed" onPress={() => useProjectsStore.setState({ projects: PROJECTS })} />
+      <Button id="offer-update" onPress={() => useUpdateStore.setState({ available: true, runtimeType: "desktop", info: { available: true, version: "2.4.0", currentVersion: "2.3.0" }, downloadUpdate: async () => note("update:download") })} />
       <Button id="disconnect" onPress={() => connection.set(null)} />
       <Button id="connect" onPress={() => connection.set("http://fixture")} />
       <Button id="seed-relay" onPress={() => useProjectsStore.setState({ projects: [RELAY_DESK], activeProjectId: RELAY_DESK.id })} />

@@ -182,3 +182,19 @@ test("a project lists as many sessions as the Settings batch size asks before Sh
   expect(app.texts()).toContain("Beta third");
   expect(app.texts()).not.toContain("Beta fourth");
 });
+
+test("a found update adds the footer button, which opens the dialog and starts the download", async () => {
+  const app = await open("./sidebar-app.tsx", { height: 1400 });
+  expect(app.count("id:sb-footer-update")).toBe(0);
+  await app.press("id:offer-update");
+  await app.waitFor("id:sb-footer-update");
+  await app.press("id:sb-footer-update");
+  await app.waitFor("id:update-dialog");
+  expect(app.texts().join("\n")).toContain("2.4.0");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => app.count("id:update-dialog") === 0);
+  await app.press("id:sb-footer-update");
+  await app.waitFor("id:update-dialog");
+  await app.press("id:update-download");
+  await app.waitUntil(() => line(app.texts(), "log:").includes("update:download"));
+});

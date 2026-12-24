@@ -1,4 +1,4 @@
-import { cleanup, effect, signal, untracked } from "nsh";
+import { cleanup, Clipboard, effect, openUrl, signal, untracked } from "nsh";
 
 import { closeNewFolderRequest, useNewFolderRequest } from "@/components/session/sidebar/folders/newFolderRequest";
 import { effectiveSearchScope, useSearchScopes } from "@/components/search/searchScopes";
@@ -13,6 +13,9 @@ import { useLeadAvatarPicks } from "@/sync/lead-avatar-picks";
 import { pickLeadAvatar } from "@/sync/session-lead";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
+import { currentIntlLocale, translate } from "../../lib/i18n";
+import { dict } from "@/lib/i18n/messages/en";
+import type { I18nKey } from "../../lib/i18n";
 import { closeLeadAppearance, useLeadAppearanceRequest } from "../../ported/components/session/leadAppearanceRequest";
 import { useProjectsInSidebarOrder } from "../../ported/components/session/sidebar/list/useProjectsInSidebarOrder";
 import { useSessionSearchEffects } from "../../ported/components/session/sidebar/shell/useSessionSearchEffects";
@@ -22,7 +25,9 @@ import { memo, select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { shallow } from "../../state/zustand-shallow";
 import { LeadAppearanceHost, type LeadAppearanceRequest } from "../../ui/lead-appearance";
+import type { UpdateMessage } from "../../ui/update-dialog";
 import { SessionSidebar, type SessionSidebarProps } from "../../ui/session-sidebar";
+import { appUpdate } from "../app-update";
 import { WorktreeCreator } from "../projects/lazy-dialogs";
 import { projectSettingsSupport } from "../projects/project-settings-support";
 import { sidebarActions } from "./actions";
@@ -47,6 +52,9 @@ export type SidebarScreenProps = {
   listControlsSlot?: SessionSidebarProps["listControlsSlot"];
   testID?: string;
 };
+
+const isMessage = (key: string): key is I18nKey => Object.hasOwn(dict, key);
+const updateText: UpdateMessage = (key, values) => isMessage(key) ? translate(key, values) : key;
 
 const sidebarProject = (project: ProjectEntry): SidebarProject | null => {
   const normalizedPath = normalizePath(project.path);
@@ -127,6 +135,7 @@ export function SidebarScreen(props: SidebarScreenProps) {
     setSessionSwitcherOpen: (open: boolean) => actions.setSessionSwitcherOpen?.(open),
     openNewSessionDraft: openDraft,
   });
+  const app = appUpdate();
   const header = sidebarHeader({ pages, projects, showPages, draftMatchCount: sidebar.draftMatchCount });
   const sidebarView = {
     get activeProjectId() { return activeProjectId(); },
@@ -148,6 +157,17 @@ export function SidebarScreen(props: SidebarScreenProps) {
         onSessionSelected={props.onSelectSession}
         listControlsSlot={props.listControlsSlot}
         header={header()}
+        update={{
+          ...app.dialog(),
+          available: app.store().available,
+          info: app.store().info,
+          error: app.store().error || app.dialog().webError,
+          t: updateText,
+          locale: currentIntlLocale(),
+          checkForUpdates: app.check,
+          onOpenExternal: (url) => void openUrl(url),
+          onCopyCommand: async (command) => await Clipboard.writeText(command) !== "failed",
+        }}
         topology={sidebar.topology()}
         view={sidebarView}
         collection={{

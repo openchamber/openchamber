@@ -8,6 +8,7 @@ import type { ProjectEntry } from "@/lib/api/types";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useUIStore } from "@/stores/useUIStore";
+import { useUpdateStore } from "@/stores/useUpdateStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { MobileShellView } from "../../src/app/mobile-shell/MobileShellView";
@@ -90,6 +91,7 @@ function App() {
       <Text>{`log:${log().join("|")}`}</Text>
       <Text>{flags()}</Text>
       <View testID="open-settings" role="button" accessibilityLabel="open-settings" onPress={() => useUIStore.getState().setSettingsDialogOpen(true)}><Text>open-settings</Text></View>
+      <View testID="offer-update" role="button" accessibilityLabel="offer-update" onPress={() => useUpdateStore.setState({ available: true, runtimeType: "web" })}><Text>offer-update</Text></View>
       <View testID="seed-sessions" role="button" accessibilityLabel="seed-sessions" onPress={() => sessions.set(SESSIONS)}><Text>seed-sessions</Text></View>
       <MobileShellView
         testID="ms"
@@ -99,6 +101,7 @@ function App() {
         onSelectSession={(id) => note(`host:select:${id}`)}
         onNewSession={(options) => note(`host:new:${options?.directoryOverride ?? options?.selectedProjectId ?? "-"}`)}
         onProjectChange={(id, path) => note(`host:project:${id}:${path}`)}
+        renderUpdate={() => <Text testID="update-page">update page</Text>}
         center={() => <Text testID="center">center</Text>}
       />
     </View>

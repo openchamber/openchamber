@@ -289,6 +289,11 @@ function AboutPage(props: SettingsPageComponentProps) {
   );
 }
 
+export function MobileUpdatePage() {
+  const server = serverInfo();
+  return <AboutPageHost isMobile initialUpdateDialogOpen server={server.info} onServerUpdated={server.reload} />;
+}
+
 export const SETTINGS_PAGES = {
   general: OpenChamberSectionPage("general"),
   appearance: OpenChamberSectionPage("visual"),

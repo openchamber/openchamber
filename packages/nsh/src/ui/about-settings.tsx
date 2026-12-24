@@ -1,4 +1,5 @@
-import { cleanup, Clipboard, effect, openUrl, signal, Text, untracked, View } from "nsh";
+import { cleanup, Clipboard, computed, effect, openUrl, signal, Text, untracked, View } from "nsh";
+import type { Signal } from "nsh";
 
 import { dict } from "@/lib/i18n/messages/en";
 import type { OpenCodeUpgradeStatus } from "@/components/update/openCodeUpgrade";
@@ -20,7 +21,7 @@ import { ScrollableOverlay } from "./scrollable-overlay";
 import { SettingsChipGroup, SettingsFieldRow, SettingsSection, SETTINGS_BRAND_TITLE_CLASS } from "./settings-section";
 import { Spinner } from "./spinner";
 import { toast } from "./toast";
-import { UpdateDialog } from "./update-dialog";
+import { LiveUpdateDialog } from "./update-dialog/live";
 import type { UpdateDialogProps } from "./update-dialog";
 import { currentIntlLocale, t, translate } from "../lib/i18n";
 import type { I18nKey } from "../lib/i18n";
@@ -225,7 +226,16 @@ export function AboutSettings(props: AboutSettingsProps) {
     return <AboutReleaseNotes version={offered || installed} since={offered && !leavesCanary ? installed : null} owner={owner} describeVersion={describeVersion} fetchReleaseNotes={props.fetchReleaseNotes} />;
   };
 
-  return () => {
+  const dialogState = (dialog: () => DialogState | undefined, info: () => AboutUpdate, open: Signal<boolean>, runtimeType: () => UpdateDialogProps["runtimeType"]) => (): UpdateDialogProps => {
+    const state = dialog();
+    return {
+      ...state, t: dialogText, locale: currentIntlLocale(), open: open(), info: info().info, error: info().error || state?.webError, runtimeType: runtimeType(),
+      onOpenChange: (next) => { open.set(next); if (!next) dialog()?.onClosed?.(); },
+      onDownload: state?.onDownload ?? noop, onRestart: state?.onRestart ?? noop, onOpenExternal: external, onCopyCommand: copy,
+    };
+  };
+  const hasRemote = computed(() => remote() !== null);
+  const page = () => {
     const mobile = props.isMobile ?? false;
     const current = update();
     const remoteUpdate = remote();
@@ -257,12 +267,6 @@ export function AboutSettings(props: AboutSettingsProps) {
     const checkButton = <Button testID={part("check")} size="sm" variant={mobile ? "outline" : "ghost"} disabled={isChecking} onPress={checkAll}>
       {mobile && isChecking ? <Spinner class="size-4" /> : <Icon name="refresh" class="size-4" />}<Text>{checkLabel}</Text>
     </Button>;
-    const dialogs = <>
-      <UpdateDialog {...props.dialog} t={dialogText} locale={currentIntlLocale()} open={updateOpen()} onOpenChange={(open: boolean) => { updateOpen.set(open); if (!open) props.dialog?.onClosed?.(); }} info={current.info} error={current.error || props.dialog?.webError}
-        onDownload={props.dialog?.onDownload ?? noop} onRestart={props.dialog?.onRestart ?? noop} runtimeType={native() ? "web" : props.dialog?.runtimeType} onOpenExternal={external} onCopyCommand={copy} />
-      {remoteUpdate ? <UpdateDialog {...props.remoteDialog} t={dialogText} locale={currentIntlLocale()} open={remoteOpen()} onOpenChange={(open: boolean) => { remoteOpen.set(open); if (!open) props.remoteDialog?.onClosed?.(); }} info={remoteUpdate.info} error={remoteUpdate.error || props.remoteDialog?.webError}
-        onDownload={props.remoteDialog?.onDownload ?? noop} onRestart={props.remoteDialog?.onRestart ?? noop} runtimeType="web" onOpenExternal={external} onCopyCommand={copy} /> : null}
-    </>;
     const releaseNotes = <>
       {android() ? renderReleaseNotes(local().info?.currentVersion, local().available ? local().info?.version : null, "app") : null}
       {renderReleaseNotes(installed, offered, android() ? "server" : "installed")}
@@ -313,7 +317,7 @@ export function AboutSettings(props: AboutSettingsProps) {
           {errors}
           <View class="items-center gap-3"><View class="flex-row gap-5">{links(true)}</View>{links(true, true)}</View>
           <Text class="text-center text-muted-foreground">{t("aboutDialog.footerNote")}</Text>
-          {releaseNotes}{dialogs}
+          {releaseNotes}
         </View>
       );
     }
@@ -352,8 +356,15 @@ export function AboutSettings(props: AboutSettingsProps) {
           </View>
           {currentNotice || remoteNotice || code?.note || errors.length ? <View class="gap-3">{currentNotice}{remoteNotice}{code?.note}{errors}</View> : null}
         </SettingsSection>
-        {releaseNotes}{dialogs}
+        {releaseNotes}
       </View>
     );
   };
+  return (
+    <>
+      {page}
+      <LiveUpdateDialog state={dialogState(() => props.dialog, update, updateOpen, () => native() ? "web" : props.dialog?.runtimeType)} />
+      {() => hasRemote() ? <LiveUpdateDialog state={dialogState(() => props.remoteDialog, server, remoteOpen, () => "web")} /> : null}
+    </>
+  );
 }

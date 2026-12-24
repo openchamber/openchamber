@@ -18,6 +18,7 @@ import { useDirectoryStore } from "@/stores/useDirectoryStore";
 import { syncSessionList } from "../app/session-list-sync";
 import { followActiveProject } from "../app/projects/follow-active-project";
 import { useWorktreeTopology } from "../app/worktrees/worktree-topology";
+import { onceTrue, UpdatePolling } from "../app/app-update";
 import { SidebarScreen } from "../app/sidebar";
 import { followNativeLists } from "../app/sidebar/native-loads";
 import { workspaceNative, type SidebarNative } from "../app/sidebar/native-source";
@@ -233,6 +234,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
     followActiveProject();
     useHook(() => useWorktreeTopology());
   }
+  const checksUpdates = onceTrue(() => !panelPage && readableServer() !== null);
   effect(() => registerMenuActions({ switchProject: (path) => Data.switchProject(path) }));
 
   const openShellSession = (target: ShellSession) => {
@@ -336,6 +338,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
     <FireworksProvider>
     <CommentsProvider>
     <View class="flex-1 bg-background">
+      {() => checksUpdates() ? <UpdatePolling /> : null}
       <AppShell
         testID="shell"
         chromeReady={chromeReady}
