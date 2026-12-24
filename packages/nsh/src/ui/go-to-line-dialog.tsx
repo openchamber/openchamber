@@ -151,7 +151,7 @@ export function GoToLineDialog(props: GoToLineDialogProps) {
 
   effect(() => {
     if (!isOpen()) return;
-    return keymap.bind("escape", () => handleOpenChange(false), { when: "always" });
+    return keymap.bind("escape", () => handleOpenChange(false), { when: "always", overFocused: true, passThrough: true });
   });
 
   const helperText = () => {

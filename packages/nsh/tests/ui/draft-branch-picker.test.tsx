@@ -133,6 +133,7 @@ describe("DraftBranchPicker", () => {
     await app.keyboard.press("enter");
     expect(probeCount(app, `branch-picker-list-select:${longDraftBranchWorktrees[59].value}`)).toBe(1);
     await app.press("id:branch-picker-list");
+    await app.waitFor(search);
     await app.type(search, "branch-449");
     await app.keyboard.press("enter");
     expect(probeCount(app, `branch-picker-list-select:${longDraftBranchWorktrees[449].value}`)).toBe(1);

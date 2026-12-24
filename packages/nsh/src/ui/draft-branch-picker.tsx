@@ -1,5 +1,5 @@
-import { computed, effect, keymap, List, Scroll, signal, Text, View, windowSize } from "nsh";
-import type { ListRef, ViewRef } from "nsh";
+import { cleanup, computed, effect, keymap, List, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
+import type { InputRef, JSX, ListRef, ViewRef } from "nsh";
 import { Input as BaseInput } from "nsh/base";
 
 import type { MachineTargetOption, MachineWorktreeOption } from "@/components/chat/composer/state/machineTargetOptions";
@@ -19,6 +19,7 @@ const ACTION_CLASS = "w-full flex-row items-center gap-2 rounded-md px-2 py-1.5 
 const META = "text-[12.5px] leading-[18px]";
 const ROW_HEIGHT = 32;
 const MAX_LIST_HEIGHT = 600;
+const FULLY_SHOWN = { itemVisibleThreshold: 1 };
 const POPUP_OFFSET = 4;
 const POPUP_PADDING = 5;
 
@@ -222,7 +223,11 @@ function BranchPickerPanel(props: BranchPickerPanelProps) {
   const activeValue = signal<string | null>(props.selectedValue);
   const searchFocused = signal(false);
   const composing = signal(false);
+  let searchField: InputRef | undefined;
+  const focusing = requestAnimationFrame(() => searchField?.focus());
+  cleanup(() => cancelAnimationFrame(focusing));
   let virtualList: ListRef | undefined;
+  let fullyShown: readonly { index: number; key: string }[] = [];
 
   const rows = computed((): Row[] => {
     const q = query();
@@ -273,7 +278,14 @@ function BranchPickerPanel(props: BranchPickerPanelProps) {
   };
   const indexOf = (value: string | null) => items().findIndex((item) => item.kind === "row" && item.row.value === value);
   const listHeight = () => Math.min(MAX_LIST_HEIGHT, windowSize().height - 160);
-  const virtual = () => items().length * ROW_HEIGHT > MAX_LIST_HEIGHT;
+  const virtual = computed(() => items().length * ROW_HEIGHT > MAX_LIST_HEIGHT);
+  const reveal = (index: number) => {
+    const list = items();
+    const shown = fullyShown.filter((row) => list[row.index]?.key === row.key);
+    if (shown.some((row) => row.index === index)) return;
+    const last = shown.at(-1)?.index ?? -1;
+    virtualList?.scrollToIndex({ index, animated: false, viewPosition: last >= 0 && last < index ? 1 : 0 });
+  };
 
   const move = (delta: 1 | -1) => {
     const list = rows();
@@ -283,19 +295,27 @@ function BranchPickerPanel(props: BranchPickerPanelProps) {
     if (!next) return;
     activeValue.set(next.value);
     const rowIndex = indexOf(next.value);
-    if (virtual() && rowIndex >= 0) virtualList?.scrollToIndex({ index: rowIndex, animated: false, viewPosition: 0.5 });
+    if (virtual() && rowIndex >= 0) reveal(rowIndex);
   };
 
-  effect(() => searchFocused() && !composing() ? keymap.bind({
-    down: () => move(1),
-    up: () => move(-1),
-    "ctrl+n": () => move(1),
-    "ctrl+p": () => move(-1),
-    enter: () => {
+  effect(() => {
+    if (!searchFocused() || composing()) return;
+    const options = { when: "always", forFocus: true, overFocused: true } as const;
+    const releaseMoves = keymap.bind({
+      down: () => move(1),
+      up: () => move(-1),
+      "ctrl+n": () => move(1),
+      "ctrl+p": () => move(-1),
+    }, { ...options, repeat: true });
+    const releaseEnter = keymap.bind("enter", () => {
       const value = activeRow();
       if (value !== null) props.onPick(value);
-    },
-  }, { when: "always", forFocus: true, overFocused: true }) : undefined);
+    }, options);
+    return () => {
+      releaseMoves();
+      releaseEnter();
+    };
+  });
 
   const runAction = (action: () => void) => () => props.onAction(action);
   const renderItem = (item: ListItem, index: number) => item.kind === "heading" ? (
@@ -314,34 +334,34 @@ function BranchPickerPanel(props: BranchPickerPanelProps) {
     />
   );
 
-  return () => {
+  const search = () => (
+    <View class={cx("h-8 flex-row items-center gap-2 px-3", props.searchAtBottom ? "border-t border-border" : "border-b border-border")}>
+      <Icon name="search" class="size-4 shrink-0 opacity-50" />
+      <BaseInput
+        testID={part("search")}
+        role="combobox"
+        autoFocus
+        ref={(node: InputRef) => { searchField = node; }}
+        onFocus={() => searchFocused.set(true)}
+        onBlur={() => { searchFocused.set(false); composing.set(false); }}
+        onCompositionChange={({ composing: next }) => composing.set(next)}
+        accessibilityLabel={t("chat.chatInput.draftPicker.searchBranches")}
+        placeholder={t("chat.chatInput.draftPicker.searchBranches")}
+        value={query()}
+        onChange={({ value }) => {
+          query.set(value);
+          activeValue.set(null);
+          if (virtual()) virtualList?.scrollToIndex({ index: 0, animated: false });
+        }}
+        class={cx("h-8 min-w-0 flex-1 bg-transparent py-2 placeholder:text-muted-foreground", META)}
+      />
+    </View>
+  );
+  const actions = () => {
     const remote = props.remote;
     const remoteRoot = remote?.root ?? null;
     const createOnMachine = remote && remoteRoot && remote.onCreateWorktree && !remote.unavailable ? remote.onCreateWorktree : null;
-    const list = items();
-    const search = (
-      <View class={cx("h-8 flex-row items-center gap-2 px-3", props.searchAtBottom ? "border-t border-border" : "border-b border-border")}>
-        <Icon name="search" class="size-4 shrink-0 opacity-50" />
-        <BaseInput
-          testID={part("search")}
-          role="combobox"
-          autoFocus
-          onFocus={() => searchFocused.set(true)}
-          onBlur={() => { searchFocused.set(false); composing.set(false); }}
-          onCompositionChange={({ composing: next }) => composing.set(next)}
-          accessibilityLabel={t("chat.chatInput.draftPicker.searchBranches")}
-          placeholder={t("chat.chatInput.draftPicker.searchBranches")}
-          value={query()}
-          onChange={({ value }) => {
-            query.set(value);
-            activeValue.set(null);
-            if (virtual()) virtualList?.scrollToIndex({ index: 0, animated: false });
-          }}
-          class={cx("h-8 min-w-0 flex-1 bg-transparent py-2 placeholder:text-muted-foreground", META)}
-        />
-      </View>
-    );
-    const actions = !remote || createOnMachine ? (
+    return !remote || createOnMachine ? (
       <View class="px-1 pt-1">
         {remote && createOnMachine && remoteRoot ? (
           <WorktreeCreateActions
@@ -359,32 +379,36 @@ function BranchPickerPanel(props: BranchPickerPanelProps) {
         )}
       </View>
     ) : null;
-    const listView = virtual() ? (
-      <List
-        ref={(node) => { virtualList = node; }}
-        each={list}
-        testID={part("list")}
-        role="listbox"
-        accessibilityLabel={t("chat.chatInput.branch")}
-        estimatedItemSize={ROW_HEIGHT}
-        initialScrollIndex={Math.max(0, indexOf(activeRow()))}
-        keyExtractor={(item) => item.key}
-        class={`h-[${listHeight()}px] min-h-0 shrink`}
-        contentClass="p-1"
-      >
-        {(item, index) => renderItem(item(), index())}
-      </List>
-    ) : (
-      <Scroll testID={part("list")} role="listbox" accessibilityLabel={t("chat.chatInput.branch")} class={`max-h-[${listHeight()}px] min-h-0 shrink p-1`}>
-        {list.length === 0 ? (
-          <View testID={part("empty")} accessibilityLiveRegion="polite" class="px-3 py-6">
-            <Text class="text-center text-[13.5px] leading-[20px] text-muted-foreground">{t("chat.chatInput.draftPicker.noBranchesFound")}</Text>
-          </View>
-        ) : list.map(renderItem)}
-      </Scroll>
-    );
+  };
+  const listView = () => virtual() ? (
+    <List
+      ref={(node) => { virtualList = node; }}
+      each={items()}
+      testID={part("list")}
+      role="listbox"
+      accessibilityLabel={t("chat.chatInput.branch")}
+      estimatedItemSize={ROW_HEIGHT}
+      initialScrollIndex={untracked(() => Math.max(0, indexOf(activeRow())))}
+      viewabilityConfig={FULLY_SHOWN}
+      onViewableItemsChange={({ viewableItems }) => { fullyShown = viewableItems; }}
+      keyExtractor={(item) => item.key}
+      class={`h-[${listHeight()}px] min-h-0 shrink`}
+      contentClass="p-1"
+    >
+      {(item, index) => <ListCell draw={() => renderItem(item(), index())} />}
+    </List>
+  ) : (
+    <Scroll testID={part("list")} role="listbox" accessibilityLabel={t("chat.chatInput.branch")} class={`max-h-[${listHeight()}px] min-h-0 shrink p-1`}>
+      {items().length === 0 ? (
+        <View testID={part("empty")} accessibilityLiveRegion="polite" class="px-3 py-6">
+          <Text class="text-center text-[13.5px] leading-[20px] text-muted-foreground">{t("chat.chatInput.draftPicker.noBranchesFound")}</Text>
+        </View>
+      ) : items().map(renderItem)}
+    </Scroll>
+  );
+  const space = () => {
     const onCreateSpace = props.onCreateSpace;
-    const space = !remote && onCreateSpace ? (
+    return !props.remote && onCreateSpace ? (
       <View class="px-1 pb-1">
         <View testID={part("new-space")} role="button" focusable onPress={runAction(onCreateSpace)} class={ACTION_CLASS}>
           <Icon name="add" class="size-4 shrink-0 text-muted-foreground" />
@@ -392,21 +416,26 @@ function BranchPickerPanel(props: BranchPickerPanelProps) {
         </View>
       </View>
     ) : null;
-    return (
-      <View
-        testID={props.testID}
-        role="dialog"
-        accessibilityLabel={t("chat.chatInput.branch")}
-        class={cx("min-h-0 w-full flex-col overflow-hidden rounded-xl text-surface-elevated-foreground", props.heightClass)}
-      >
-        {props.searchAtBottom ? space : search}
-        {props.searchAtBottom ? null : actions}
-        {listView}
-        {props.searchAtBottom ? actions : space}
-        {props.searchAtBottom ? search : null}
-      </View>
-    );
   };
+  const searchAtBottom = computed(() => props.searchAtBottom);
+  return (
+    <View
+      testID={props.testID}
+      role="dialog"
+      accessibilityLabel={t("chat.chatInput.branch")}
+      class={cx("min-h-0 w-full flex-col overflow-hidden rounded-xl text-surface-elevated-foreground", props.heightClass)}
+    >
+      {searchAtBottom() ? space() : search()}
+      {searchAtBottom() ? null : actions()}
+      {listView()}
+      {searchAtBottom() ? actions() : space()}
+      {searchAtBottom() ? search() : null}
+    </View>
+  );
+}
+
+function ListCell(props: { draw: () => JSX.Element }) {
+  return () => props.draw();
 }
 
 function BranchRow(props: {

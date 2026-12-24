@@ -134,7 +134,8 @@ describe("DraftKindToggle", () => {
   test("offers no action or keyboard stop in VS Code", async () => {
     const app = await openUnit(`${unit}-vscode`);
     const hidden = `id:${unit}-hidden`;
-    expect(app.count(`${hidden}-frame`)).toBe(1);
+    expect(app.count("id:fixture")).toBe(1);
+    expect(app.texts()).toEqual([]);
     expect(app.count(hidden)).toBe(0);
     expect(app.count(`${hidden}-session`)).toBe(0);
     expect(app.count(`${hidden}-lead`)).toBe(0);

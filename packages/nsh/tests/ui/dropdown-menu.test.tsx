@@ -161,7 +161,6 @@ describe("DropdownMenu", () => {
     await app.keyboard.press("escape");
     await closed(app);
     expect(probeCount(app, "open-change:false:cancel")).toBe(1);
-    await app.keyboard.press("tab");
     await app.keyboard.press("enter");
     expect(isOpen(app)).toBe(true);
     expectReactBox({ id: "menu-item", hover: fill(app, "menu-item") }, { id: "menu-item", hover: highlight("light") });

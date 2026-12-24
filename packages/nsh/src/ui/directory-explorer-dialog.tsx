@@ -1,6 +1,5 @@
 import { computed, effect, keymap, platform, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import type { InputRef, JSX, ScrollRef } from "nsh";
-import { Input as BaseInput } from "nsh/base";
 
 import {
   browseListMemory,
@@ -43,7 +42,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./dialog/
 import { GitOperationStatus } from "./git-operation-status";
 import { IdentityDropdown } from "./git-header";
 import { Icon } from "./icon";
-import { Input } from "./input/input";
+import { Input, NativeInput } from "./input/input";
 import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { toast } from "./toast";
@@ -759,7 +758,7 @@ export function DirectoryExplorerDialog(props: DirectoryExplorerDialogProps) {
             </Button>
           </Tooltip>
           <View class="relative min-w-0 flex-1">
-            <BaseInput
+            <NativeInput
               testID={part(props.testID, "path")}
               autoFocus={props.open && !isMobile()}
               ref={(ref) => { pathInput = ref; }}
