@@ -15,6 +15,7 @@ export type SelectedLineRange = {
 export interface FilesViewProps {
   visible?: boolean;
   onCloseFile?: (path: string) => void;
+  onFileDeleted?: () => void;
 }
 
 export type TextViewMode = 'view' | 'edit';

@@ -256,7 +256,8 @@ The sidebar tree and the phone browser re-list folders when the agent changed
 them, with no watcher and no timer: an idle client sends nothing. OpenCode 2.x
 has no file events (`filesystem.changed` covers the repository HEAD only), so
 `lib/fileTreeChanges.ts` derives changes from what the event stream already
-carries, fed from `sync-context` and the revert actions:
+carries, fed from `sync-context` and the revert actions, and takes the app's own
+changes from the open file's menu:
 
 - a finished `write` or `patch` names its files, so only their parent folders
   change (`toolListingChanges` in `lib/opencode/tools.ts`; `edit` never
@@ -267,15 +268,20 @@ carries, fed from `sync-context` and the revert actions:
   list (snapshots off, not a Git repository, a failed step) is an unknown
   change. The snapshot skips Git-ignored files and untracked files over 2 MB;
 - a finished user shell command, staging a revert and clearing one are
-  unknown changes.
+  unknown changes;
+- a rename or delete confirmed from the open file's menu names its paths (old
+  and new for a rename). The desktop `FilesView` has no tree of its own to
+  refresh, so `useFileOperations` reports the change here and the sidebar tree
+  re-lists the parent folder.
 
 `useFileTreeChanges` collects changes for two seconds after the first one and
 delivers them as one batch, so a surface re-lists at most once per two seconds
 however fast the agent works; it holds the batch while the window is hidden.
 A folder whose last listing had more than 1000 entries
-(`AUTO_RELIST_MAX_ENTRIES`) is never re-listed on its own, because each
-re-list resends the whole listing; the refresh button and expanding it still
-read it. While a tree is hidden (a closed panel or tab, the phone drawer) it
+(`AUTO_RELIST_MAX_ENTRIES`) is never re-listed for the agent's changes, because
+each re-list resends the whole listing; the refresh button and expanding it still
+read it, and so does the user's own rename or delete (`byUser`), which happens
+once and must show. While a tree is hidden (a closed panel or tab, the phone drawer) it
 holds the changes and delivers them when it shows again; the phone browser
 keeps the listing if that reload fails. Reopening the sidebar tree re-lists
 nothing else unless it stayed hidden for 30 seconds or more
@@ -1278,7 +1284,9 @@ otherwise, in the line endings the file was loaded with. It takes one snapshot
 and marks its version saved after the write; `markSaved` clears the dirty flag
 at once and the frame's answer to `file-saved` sets it again when edits landed
 during the write. A canvas that went away with its extension clears the flag
-instead of keeping autosave writing. The frame's `edited` notices hold
+instead of keeping autosave writing, and so does one whose editor unmounts:
+its edits are gone with the frame, and a flag left behind would mark the next
+file unsaved and write it back. The frame's `edited` notices hold
 autosave's timer back until the canvas has been quiet for the full delay.
 
 A canvas never mounts over a draft it cannot take (`shouldShowFileCanvas`): a

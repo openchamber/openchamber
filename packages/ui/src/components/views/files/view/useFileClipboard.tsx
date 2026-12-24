@@ -45,8 +45,8 @@ export function useFileClipboard({ fileDocument, fileKinds, t }: {
       }, 1200);
     };
 
-    const copyPath = async (announce: boolean) => {
-      const result = await copyTextToClipboard(displaySelectedPath);
+    const copyPath = async (announce: boolean, path = displaySelectedPath) => {
+      const result = await copyTextToClipboard(path);
       if (!result.ok) {
         toast.error(t('filesView.toast.copyFailed'));
         return;

@@ -608,9 +608,14 @@ re-renders every row.
 The Files editor's row (`renderFileToolbar`, an `ActionToolbar`) has the actions
 the open file's type allows, the same in every mode. The row itself keeps save
 state, the mode toggle (and HTML annotation), find and comment on the file;
-go to line, symbols, line wrap, read aloud, the file's own actions
-(open in app, copy contents, copy path, download) and auto-save live in "More
-actions". With every action on the row it ran to a dozen icons, most of them
+go to line, symbols, line wrap, read aloud, the exports and auto-save live in
+"More actions". The menu has two parts separated by a line: what depends on the
+file's type (go to line, symbols, line wrap, read aloud, the exports, auto
+save), then what every file has (open in desktop app, reveal in the file
+manager, copy path, copy file contents, save file, rename, delete).
+Rename and delete open the same dialogs as the file tree, because a file the
+tree does not list, such as a gitignored one, has only this menu. With every
+action on the row it ran to a dozen icons, most of them
 rarely used (maintainer, 2026-10-28). A tool the current mode cannot run opens
 the source editor first: go to line from a preview switches to the editor and
 opens the field there. Find in a Markdown preview searches the preview. A

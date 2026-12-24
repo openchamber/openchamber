@@ -49,9 +49,8 @@ export const GuestFileEditor = React.forwardRef<FileCanvasHandle, GuestFileEdito
 
     const [mounted] = React.useState(() => ({ contentKind, path, readOnly }));
     React.useEffect(() => {
-      if (mounted.contentKind !== 'binary') return;
       let cancelled = false;
-      void eventsRef.current.loadBytes().then((bytes) => {
+      if (mounted.contentKind === 'binary') void eventsRef.current.loadBytes().then((bytes) => {
         if (cancelled) return;
         if (bytes.byteLength > GUEST_FILE_EDITOR_CONTENT_MAX) {
           eventsRef.current.onTooLarge();
@@ -61,7 +60,10 @@ export const GuestFileEditor = React.forwardRef<FileCanvasHandle, GuestFileEdito
       }, () => {
         if (!cancelled) eventsRef.current.onLoadFailed();
       });
-      return () => { cancelled = true; };
+      return () => {
+        cancelled = true;
+        eventsRef.current.onDirtyChange(false);
+      };
     }, [mounted, openChannel]);
 
     React.useImperativeHandle(ref, () => ({
