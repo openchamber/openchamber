@@ -1,0 +1,135 @@
+diff --git a/crates/nsh-base/src/popup.rs b/crates/nsh-base/src/popup.rs
+index f1dd1d4..4b58121 100644
+--- a/crates/nsh-base/src/popup.rs
++++ b/crates/nsh-base/src/popup.rs
+@@ -111,7 +111,8 @@ impl OpenState {
+     /// runs (the popup emits `OpenChange`), then its own state follows when
+     /// the app does not control it. Reported first: the lifecycle
+     /// ([`lifecycle`]) emits `Open` / `Close` as what is shown changes, at
+-    /// once where the popup has no motion (no ending look, reduced motion),
++    /// once where the popup has no motion (no ending look, or reduced motion
++    /// outside a browser),
+     /// and the app hears `onOpenChange` before them.
+     pub(crate) fn request(self, open: bool, report: impl FnOnce()) {
+         if self.asked.get().unwrap_or_else(|| self.get_untracked()) == open {
+@@ -268,6 +269,13 @@ pub(crate) struct StateLooks {
+     pub(crate) ending_style: Prop<Style>,
+ }
+ 
++/// A popup comes and goes at once for a user who asked for less motion. Not
++/// in a browser: there the opacity of its transition still runs (nsh.js,
++/// `.nsh-reduce`).
++fn at_once_for_less_motion() -> bool {
++    reduce_motion() && nsh_core::element::os() != nsh_core::platform::Os::Web
++}
++
+ impl StateLooks {
+     fn has_starting(self) -> bool {
+         self.starting_class.with_untracked(|c| c.is_some())
+@@ -309,7 +317,7 @@ pub(crate) fn note_focus_origin(open: impl Fn() -> bool + 'static, trigger: Elem
+ /// [`ElementRef::transition_time`]; two seconds at most), then goes.
+ /// Opened again on its way out, it is taken back (its transitions run
+ /// back). Without a look for a state, or when the user
+-/// asked for less motion, it skips that state: a popup with no ending look
++/// asked for less motion outside a browser, it skips that state: a popup with no ending look
+ /// goes at once, as one with no motion did.
+ #[derive(Clone, Copy)]
+ pub(crate) struct PopupPresence {
+@@ -374,7 +382,7 @@ impl PopupPresence {
+             }
+             let generation = self.next_change();
+             let at_once = self.at_once.replace(false);
+-            let starting = !reduce_motion() && !at_once && self.looks.has_starting();
++            let starting = !at_once_for_less_motion() && !at_once && self.looks.has_starting();
+             self.status.set(if starting {
+                 Status::Starting
+             } else {
+@@ -396,7 +404,7 @@ impl PopupPresence {
+             }
+         } else if self.mounted.get_untracked() && status != Status::Ending {
+             let generation = self.next_change();
+-            if reduce_motion() || !self.looks.has_ending() {
++            if at_once_for_less_motion() || !self.looks.has_ending() {
+                 self.mounted.set(false);
+                 self.status.set(Status::Open);
+                 return;
+diff --git a/crates/nsh-base/tests/base/popups.rs b/crates/nsh-base/tests/base/popups.rs
+index fabced0..448365f 100644
+--- a/crates/nsh-base/tests/base/popups.rs
++++ b/crates/nsh-base/tests/base/popups.rs
+@@ -2,7 +2,7 @@
+ //! `Tooltip`: opened, a popup has its starting look in its first frame;
+ //! closed, it stays with its ending look for as long as its transitions
+ //! then run, and `onClose` comes after; opened again on its way out it is
+-//! taken back; with reduced motion, or no ending look, it goes at once and
++//! taken back; with reduced motion outside a browser, or no ending look, it goes at once and
+ //! nothing more is sent. On its way out it takes no keys: the focus is the
+ //! trigger's again as a menu or popover closes, so Return during its exit
+ //! chooses nothing in it and opens it again, its keys working as before, and Escape
+@@ -257,6 +257,30 @@ fn with_reduced_motion_a_popover_goes_at_once() {
+     app.app.wait_for("Life: open close").unwrap();
+ }
+ 
++#[test]
++fn with_reduced_motion_a_browser_still_plays_a_popovers_looks() {
++    let mut app = start_on(
++        nsh_testing::windowed_root_with::<PopoverScreen>(|| PopoverProps {
++            looks: true,
++            low: false,
++        }),
++        true,
++        Os::Web,
++        Idiom::Desktop,
++    );
++    app.app.press("id:trigger").unwrap();
++    app.app.wait_for("Body").unwrap();
++    assert_eq!(app.popup_styles("body").first(), Some(&0.0), "its starting look");
++    app.app.run_for(Duration::from_millis(50)).unwrap();
++    assert_eq!(app.popup_opacity("body"), 1.0);
++    app.app.press("id:trigger").unwrap();
++    app.app.run_for(Duration::from_millis(100)).unwrap();
++    assert!(app.app.shows("Body"), "kept while it goes");
++    assert_eq!(app.popup_opacity("body"), 0.0, "with its ending look");
++    app.app.run_for(Duration::from_millis(1000)).unwrap();
++    assert!(!app.app.shows("Body"));
++}
++
+ #[test]
+ fn a_popover_without_looks_goes_at_once_and_sends_nothing_more() {
+     let mut app = popover_app(false, false);
+diff --git a/crates/nsh-platform-web/src/encode.rs b/crates/nsh-platform-web/src/encode.rs
+index 2067f2f..e8be4f8 100644
+--- a/crates/nsh-platform-web/src/encode.rs
++++ b/crates/nsh-platform-web/src/encode.rs
+@@ -603,6 +603,8 @@ pub(crate) fn view_css(s: &ViewStyle) -> (String, Option<String>) {
+         }
+         if p.has(TransitionProps::OPACITY) {
+             props.push("opacity");
++            // What is left of it with reduced motion (nsh.js, `.nsh-reduce`).
++            css.push_str("--nsh-fade:opacity;");
+         }
+         if p.has(TransitionProps::TRANSFORM) {
+             props.push("transform");
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+index a14d414..5b7709f 100644
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -333,10 +333,14 @@ const KEYFRAMES = `
+ @keyframes nsh-spinner { to { transform: rotate(360deg); } }
+ @keyframes nsh-bar-y { from { transform: translateY(var(--nsh-bar-from)); } to { transform: translateY(var(--nsh-bar-to)); } }
+ @keyframes nsh-bar-x { from { transform: translateX(var(--nsh-bar-from)); } to { transform: translateX(var(--nsh-bar-to)); } }
+-/* Reduced motion: style transitions and keyframes do not run, as on the
+-   native backends; nor does the drawn scroll bar's fade (showBar). A thumb
+-   on a scroll timeline keeps its animation: that is its place. */
+-.nsh-reduce .nsh-v, .nsh-reduce .nsh-bar > div:not(.nsh-bar-tl) { transition: none !important; animation: none !important; }
++/* Reduced motion: of a view's transitions only its opacity's runs (\`--nsh-fade\`,
++   from view_css): a fade moves nothing. Its keyframes do not run, nor does the
++   drawn scroll bar's fade (showBar). A thumb on a scroll timeline keeps its
++   animation: that is its place. */
++@property --nsh-fade { syntax: "*"; inherits: false; }
++/* One class strong, so that \`.nsh-painting\` still wins. */
++:where(.nsh-reduce) .nsh-v { transition-property: var(--nsh-fade, none) !important; animation: none !important; }
++.nsh-reduce .nsh-bar > div:not(.nsh-bar-tl) { transition: none !important; animation: none !important; }
+ .nsh-reduce .nsh-bar > .nsh-bar-tl { transition: none !important; }
+ /* Touches pan only scroll views (the page neither scrolls, zooms nor
+    refreshes under the app, and pans and presses get no pointercancel);

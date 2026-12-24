@@ -19,7 +19,7 @@ import { direction, t } from "../lib/i18n";
 import { select } from "../state/bind";
 import { Button } from "./button";
 import { cx } from "./class-names";
-import { DROPDOWN_MENU_POPUP_ENDING_CLASS, DROPDOWN_MENU_POPUP_STARTING_CLASS } from "./dropdown-menu/dropdown-menu";
+import { DROPDOWN_MENU_ORIGIN, DROPDOWN_MENU_POPUP_ENDING_CLASS, DROPDOWN_MENU_POPUP_STARTING_CLASS } from "./dropdown-menu/dropdown-menu";
 import { FLOATING_SHADOW } from "./elevation";
 import { Icon } from "./icon";
 import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel";
@@ -227,7 +227,7 @@ export function LeadAppearanceHost(props: LeadAppearanceHostProps) {
         align="start"
         offset={6}
         margin={8}
-        popupClass="transition duration-[251ms]"
+        popupClass={`transition duration-[251ms] ease-[cubic-bezier(0.26,0.2,0.13,1)] motion-reduce:transition-opacity ${DROPDOWN_MENU_ORIGIN[anchor.side === "bottom" ? "bottom" : direction() === "rtl" ? "left" : "right"].start}`}
         popupStartingClass={DROPDOWN_MENU_POPUP_STARTING_CLASS}
         popupEndingClass={DROPDOWN_MENU_POPUP_ENDING_CLASS}
       >

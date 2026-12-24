@@ -7,7 +7,7 @@ import { matchesRankQuery, rankByQuery } from "@/lib/search/fuzzySearch";
 
 import { t } from "../lib/i18n";
 import { useHook } from "../state/hooks/use-hook";
-import { MenuPopover } from "./dropdown-menu/dropdown-menu";
+import { DROPDOWN_MENU_ORIGIN, MenuPopover } from "./dropdown-menu/dropdown-menu";
 import { DROPDOWN_NAVIGATION_KEYS } from "./dropdown-menu/dropdown-navigation";
 import { FLOATING_SHADOW } from "./elevation";
 import { Icon } from "./icon";
@@ -225,7 +225,7 @@ function MachineSelect(props: DraftMachinePickerProps) {
         else if (closeFocus !== "outside") trigger.current?.focus();
       }}
       onPosition={({ available }) => availableHeight.set(available.height)}
-      popupClass="overflow-visible transition duration-[251ms] ease-out"
+      popupClass={`overflow-visible transition duration-[251ms] ease-[cubic-bezier(0.26,0.2,0.13,1)] motion-reduce:transition-opacity ${DROPDOWN_MENU_ORIGIN[props.popupSide ?? "bottom"].start}`}
       popupStartingClass="opacity-0 scale-95"
       popupEndingClass="opacity-0 scale-95 duration-[110ms] ease-in"
       trigger={

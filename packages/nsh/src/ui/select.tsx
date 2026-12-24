@@ -2,6 +2,7 @@ import { platform, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Popover, Select as BaseSelect } from "nsh/base";
 
+import { DROPDOWN_MENU_ORIGIN } from "./dropdown-menu/dropdown-menu";
 import { MenuTooltipScope, useMenuTooltipScope } from "./dropdown-menu/menu-window-dismiss";
 import { FLOATING_SHADOW } from "./elevation";
 import { Icon } from "./icon";
@@ -79,7 +80,7 @@ export function Select(props: SelectProps) {
         align={props.align ?? "start"}
         offset={props.sideOffset ?? 4}
         margin={8}
-        popupClass={`relative rounded-xl bg-oc-glass-popover pr-1.5 text-surface-elevated-foreground antialiased backdrop-blur-[22px] dark:backdrop-blur-[26px] transition duration-[251ms] ease-out ${FLOATING_SHADOW} ${props.popupClass ?? ""}`}
+        popupClass={`relative rounded-xl bg-oc-glass-popover pr-1.5 text-surface-elevated-foreground antialiased backdrop-blur-[22px] dark:backdrop-blur-[26px] transition duration-[251ms] ease-[cubic-bezier(0.26,0.2,0.13,1)] motion-reduce:transition-opacity ${FLOATING_SHADOW} ${DROPDOWN_MENU_ORIGIN[props.side ?? "bottom"][props.align ?? "start"]} ${props.popupClass ?? ""}`}
         popupStyle={{ minWidth: Math.max(155, triggerWidth() + 30) }}
         trigger={
           <SelectTrigger
@@ -153,7 +154,7 @@ export function Select(props: SelectProps) {
         ownOpen.set(open);
         props.onOpenChange?.(open);
       }}
-      popupClass={`relative rounded-xl bg-oc-glass-popover pr-1.5 text-surface-elevated-foreground antialiased backdrop-blur-[22px] dark:backdrop-blur-[26px] transition duration-[251ms] ease-out ${FLOATING_SHADOW} ${props.popupClass ?? ""}`}
+      popupClass={`relative rounded-xl bg-oc-glass-popover pr-1.5 text-surface-elevated-foreground antialiased backdrop-blur-[22px] dark:backdrop-blur-[26px] transition duration-[251ms] ease-[cubic-bezier(0.26,0.2,0.13,1)] motion-reduce:transition-opacity ${FLOATING_SHADOW} ${DROPDOWN_MENU_ORIGIN[props.side ?? "bottom"][props.align ?? "center"]} ${props.popupClass ?? ""}`}
       popupStyle={props.fitContent
         ? (fitPopup() && contentWidth() > 0 ? { width: fitWidth(), maxWidth: fitWidth() } : undefined)
         : { minWidth: Math.max(POPUP_MIN_WIDTH, triggerWidth() + 6) }}

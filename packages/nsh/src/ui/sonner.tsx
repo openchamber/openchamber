@@ -146,7 +146,7 @@ function ToastItem(props: {
       accessibilityLabel={[content().title, content().description].filter(Boolean).join(". ")}
       onDismissRequest={close}
       swipeDirection="right"
-      class={`relative w-full flex-row items-start gap-2 rounded-xl bg-surface-elevated text-foreground antialiased transition duration-[400ms] ${
+      class={`relative w-full flex-row items-start gap-2 rounded-xl bg-surface-elevated text-foreground antialiased transition duration-[400ms] motion-reduce:transition-none ${
         banner() ? "py-2.5 ps-3.5 pe-2" : "flex-wrap px-3.5 py-3"
       } shadow-[0_1px_2px_-0.5px_rgba(0,0,0,0.08),0_4px_8px_-2px_rgba(0,0,0,0.08),0_12px_20px_-4px_rgba(0,0,0,0.08)] dark:shadow-[0_1px_1px_-0.5px_rgba(0,0,0,0.22),0_3px_3px_-1.5px_rgba(0,0,0,0.20),0_6px_6px_-3px_rgba(0,0,0,0.16)]`}
       startingClass="opacity-0 translate-y-full"

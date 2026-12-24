@@ -123,7 +123,7 @@ export const DROPDOWN_MENU_SUB_ALIGN_OFFSET = 4;
 export const DROPDOWN_MENU_POPUP_STARTING_CLASS = "opacity-0 scale-95";
 export const DROPDOWN_MENU_POPUP_ENDING_CLASS = "opacity-0 scale-95 duration-[110ms] ease-in";
 
-const ORIGIN = {
+export const DROPDOWN_MENU_ORIGIN = {
   bottom: { start: "origin-top-left rtl:origin-top-right", center: "origin-top", end: "origin-top-right rtl:origin-top-left" },
   top: { start: "origin-bottom-left rtl:origin-bottom-right", center: "origin-bottom", end: "origin-bottom-right rtl:origin-bottom-left" },
   right: { start: "origin-top-left", center: "origin-left", end: "origin-bottom-left" },
@@ -192,7 +192,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
       collisionBoundary={props.constrainToMain ? main?.() ?? undefined : undefined}
       collisionSide={props.collisionSide}
       onPosition={props.onPosition ? ({ placement, bounds, available }) => props.onPosition?.({ placement, bounds, available }) : undefined}
-      popupClass={[DROPDOWN_MENU_POPUP_CLASS, ORIGIN[side()][align()], props.contentClass].filter(Boolean).join(" ")}
+      popupClass={[DROPDOWN_MENU_POPUP_CLASS, DROPDOWN_MENU_ORIGIN[side()][align()], props.contentClass].filter(Boolean).join(" ")}
       popupStartingClass={DROPDOWN_MENU_POPUP_STARTING_CLASS}
       popupEndingClass={DROPDOWN_MENU_POPUP_ENDING_CLASS}
       trigger={props.trigger}

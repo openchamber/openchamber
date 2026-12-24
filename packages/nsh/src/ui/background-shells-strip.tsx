@@ -11,6 +11,7 @@ import type { TrackedShell } from "@/sync/background-shells";
 import { t, translate } from "../lib/i18n";
 import { Button } from "./button";
 import { clockStep } from "./clock";
+import { DROPDOWN_MENU_ORIGIN } from "./dropdown-menu/dropdown-menu";
 import { Icon } from "./icon";
 import { mouseRest } from "./mouse-rest";
 import { longPressTooltip } from "./row-tooltip";
@@ -141,7 +142,7 @@ function CommandDetails(props: { id?: string; command: string }) {
       placement="top"
       offset={6}
       openDelay={Infinity}
-      popupClass="transition duration-[251ms] ease-out"
+      popupClass={`transition duration-[251ms] ease-[cubic-bezier(0.26,0.2,0.13,1)] motion-reduce:transition-opacity ${DROPDOWN_MENU_ORIGIN.top.center}`}
       popupStartingClass="opacity-0 scale-95"
       popupEndingClass="opacity-0 scale-95 duration-[110ms] ease-in"
       trigger={
