@@ -8,6 +8,7 @@ import {
 } from '@/components/chat/attachmentCitations';
 import { buildImagePasteInsertion, withInlineInsertionBoundaries } from '@/components/chat/composer/text';
 import { useI18n } from '@/lib/i18n';
+import { heldCommentImageNames, type CommentImages } from '@/lib/unfinishedComments';
 import { useInputStore } from '@/sync/input-store';
 import { readComposerAttachmentTarget } from '@/hooks/useComposerAddress';
 import type { ChatDraftIdentity } from '@/lib/chatDraftPersistence';
@@ -30,10 +31,10 @@ interface CommentImageInsertion {
   insertion: string;
 }
 
-export const useCommentImagePaste = () => {
+export const useCommentImagePaste = (initialImages?: CommentImages) => {
   const { t } = useI18n();
-  const pendingRef = React.useRef(new Map<string, File>());
-  const pendingFilenamesRef = React.useRef(new Set<string>());
+  const pendingRef = React.useRef(new Map<string, File>(initialImages));
+  const pendingFilenamesRef = React.useRef(new Set<string>(initialImages?.keys()));
 
   const takePastedImages = React.useCallback((
     clipboardData: DataTransfer,
@@ -46,6 +47,7 @@ export const useCommentImagePaste = () => {
     const filenames = assignImageAttachmentFilenames(images, [
       ...useInputStore.getState().attachedFiles.map((file) => file.filename),
       ...pendingRef.current.keys(),
+      ...heldCommentImageNames(),
     ]);
     filenames.forEach((filename, index) => {
       pendingRef.current.set(filename, renameFileForAttachmentCitation(images[index], filename));
@@ -79,9 +81,9 @@ export const useCommentImagePaste = () => {
     pendingFilenamesRef.current.clear();
   }, []);
 
-  const snapshotPastedImages = React.useCallback((): ReadonlyMap<string, File> => new Map(pendingRef.current), []);
+  const snapshotPastedImages = React.useCallback((): CommentImages => new Map(pendingRef.current), []);
 
-  const adoptPastedImages = React.useCallback((images: ReadonlyMap<string, File>) => {
+  const adoptPastedImages = React.useCallback((images: CommentImages) => {
     for (const [filename, file] of images) {
       pendingRef.current.set(filename, file);
       pendingFilenamesRef.current.add(filename);

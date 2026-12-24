@@ -8,6 +8,8 @@ import { opencodeClient } from '@/lib/opencode/client';
 import { readTempFileSource } from '@/lib/opencode/temp-files';
 import { useInputStore, type AddAttachedFileOptions } from '@/sync/input-store';
 import { useUIStore } from '@/stores/useUIStore';
+import { getRuntimeKey } from '@/lib/runtime-switch';
+import { fileCommentKey, fileCommentStore } from '@/lib/unfinishedComments';
 import { attachmentsCitedIn } from '@/lib/attachmentIdentity';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { getChatDraftIdentityKey, type ChatDraftIdentity } from '@/lib/chatDraftPersistence';
@@ -614,6 +616,18 @@ describe('useComposerFileIntake', () => {
             await act(async () => { useUIStore.getState().setAttachmentSaveMode('pasted-images'); });
             await act(async () => { await intake?.attachFilesWithCitation([png()], 'look'); });
         };
+
+        test('a pasted image skips the name of an image in an unfinished file comment', async () => {
+            const place = { runtimeKey: getRuntimeKey(), path: '/repo/a.ts', kind: 'whole-file' as const };
+            const fresh = { selection: { start: 0, end: 0 }, text: 'see [image-1.png]', images: new Map([['image-1.png', png()]]) };
+            fileCommentStore.setState({ fields: { [fileCommentKey(place)]: { place, fresh, edits: {} } } });
+            try {
+                await paste();
+                expect(attached).toEqual(['image-2.png']);
+            } finally {
+                fileCommentStore.setState({ fields: {} });
+            }
+        });
 
         test('a model that reads images gets the image held with a copy to save at Send; nothing is written now', async () => {
             modelInput = ['text', 'image'];

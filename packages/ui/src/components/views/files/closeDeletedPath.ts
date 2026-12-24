@@ -1,5 +1,6 @@
 import { discardFileDraftsUnder } from '@/lib/fileDrafts';
 import { rebaseMovedPath } from '@/lib/filePathMoves';
+import { discardFileCommentsUnder } from '@/lib/unfinishedComments';
 import { resolveZoneActiveTab, zoneOfMode } from '@/lib/workspace/zones';
 import { useFilesViewTabsStore } from '@/stores/useFilesViewTabsStore';
 import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUIStore';
@@ -8,6 +9,7 @@ export const isPathAtOrUnder = (path: string, parent: string): boolean => rebase
 
 export const closeDeletedPath = (directories: { tabs: string; files: string }, deletedPath: string): void => {
   discardFileDraftsUnder(deletedPath);
+  discardFileCommentsUnder(deletedPath);
 
   const filesStore = useFilesViewTabsStore.getState();
   const selectedPath = filesStore.byRoot[directories.files]?.selectedPath;

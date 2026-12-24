@@ -258,9 +258,14 @@ edge, or past it, the editor scrolls and the range follows. The click that
 ends a drag lands on whatever the pointer ended over, so each view's
 click-outside handler skips it (`isDragReleaseClick`) and the range stays.
 
+`FilesView` keeps unfinished line, whole-file and selected-code comments per
+file until Attach or Cancel, also after the view closes. Lifetime and chat
+scoping are described in [comments](../comments/DOCUMENTATION.md).
+
 A text selection in the `FilesView` editor gets a Comment action from
 `comments/useCodeSelectionComment.tsx`: `useFileComments` passes the Files
-view's visibility as the scope that closes the action when it changes.
+view's visibility as the scope that closes the action when it changes, and no
+path while the view is hidden, so a waiting comment does not reopen over it.
 `useFileEditorExtensions` adds the stable extension to the editor, so a scope
 change does not reconfigure the editor.
 
