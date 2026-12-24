@@ -4,8 +4,9 @@ import type { Bounds, JSX, ScrollEvent, ViewRef } from "nsh";
 import { stopElementId } from "@/components/views/walkthrough/stopElementId";
 import type { DiffFindWordRequest, PierreDiffViewerHandle } from "@/components/views/PierreDiffViewer";
 import type { WalkthroughFindRevealRequest } from "@/components/views/walkthrough/useWalkthroughFind";
+import { fileDiffFromPatch } from "@/lib/diff/patchFileDiff";
 import type { DiffCommentOrigin } from "@/lib/diffCommentOrigin";
-import { groupHunksByFile, hasReadableName, walkthroughFileIdentity } from "@/lib/walkthrough/model";
+import { groupHunksByFile, hasReadableName, mergeRunPatch, walkthroughFileIdentity } from "@/lib/walkthrough/model";
 import type { WalkthroughStopView, WalkthroughView } from "@/lib/walkthrough/model";
 import type { WalkthroughHunk } from "@/lib/walkthrough/types";
 import type { ChangeRequestReview } from "@/components/review/useChangeRequestReview";
@@ -163,24 +164,26 @@ function FileRun(props: {
     get fileLabel() { return props.run.path; },
     get origin() { return props.stream.commentOrigin; },
   });
+  const fileDiff = computed(() => {
+    const patch = mergeRunPatch(props.run.hunks);
+    return patch ? fileDiffFromPatch(props.run.path, patch) : undefined;
+  });
   return (
     <View testID={props.testID}>
       <View class={props.expanded ? "sticky top-0 z-10 border-b border-interactive-border/35 bg-surface-elevated/80 backdrop-blur-md" : "relative border-b border-interactive-border/20"}>
-        <View class="group flex-row items-center px-4 py-1.5 hover:bg-interactive-hover/50">
-          <View
-            testID={part(props.testID, "toggle")}
-            role="button"
-            accessibilityState={{ expanded: props.expanded }}
-            accessibilityLabel={props.run.path}
-            class={cx("min-w-0 flex-1 flex-row items-center gap-1.5", props.reviewed ? "text-muted-foreground" : "text-foreground")}
-            onPress={props.onExpand}
-          >
-            <View class="size-5 shrink-0 items-center justify-center text-muted-foreground group-hover:text-foreground">
-              <Chevron expanded={props.expanded} />
-            </View>
-            <FileTypeIcon filePath={props.run.path} class="size-3.5 shrink-0" />
-            <ChangedPathLabel path={props.run.path} class={cx(META, "min-w-0 flex-1 font-mono", props.reviewed && "text-muted-foreground")} />
+        <View
+          testID={part(props.testID, "toggle")}
+          role="button"
+          accessibilityState={{ expanded: props.expanded }}
+          accessibilityLabel={props.run.path}
+          class={cx("group flex-row items-center gap-1.5 px-4 py-1.5 hover:bg-interactive-hover/50", props.reviewed ? "text-muted-foreground" : "text-foreground")}
+          onPress={props.onExpand}
+        >
+          <View class="size-5 shrink-0 items-center justify-center text-muted-foreground group-hover:text-foreground">
+            <Chevron expanded={props.expanded} />
           </View>
+          <FileTypeIcon filePath={props.run.path} class="size-3.5 shrink-0" />
+          <ChangedPathLabel path={props.run.path} class={cx(META, "min-w-0 flex-1 font-mono", props.reviewed && "text-muted-foreground")} />
           <WholeFileCommentButton testID={part(props.testID, "comment")} active={comment.isOpen} onClick={comment.toggle} />
           {props.onReview ? <FileReviewedButton testID={part(props.testID, "review")} reviewed={props.reviewed} onToggle={props.onReview} /> : null}
         </View>
@@ -193,6 +196,7 @@ function FileRun(props: {
           <WalkthroughHunkRun
             path={props.run.path}
             hunks={props.run.hunks}
+            fileDiff={fileDiff()}
             renderSideBySide={props.stream.renderSideBySide}
             wrapLines={props.stream.wrapLines}
             commentOrigin={props.stream.commentOrigin}
