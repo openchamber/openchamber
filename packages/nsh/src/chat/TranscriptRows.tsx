@@ -64,7 +64,7 @@ import { FooterChangedFiles } from "./FooterChangedFiles";
 import { McpAppRow } from "./McpAppRows";
 import { TranscriptToolDetails } from "./TranscriptToolDetails";
 import { patchedFiles, PatchedFilesLine, patchedPath } from "./patched-files";
-import { useToolDiffMode, ToolDiffActions, ApplyPatchBody, ToolDiffBody } from "./tool-diff-rows";
+import { useToolDiffMode, ToolDiffActions, ApplyPatchBody, ToolDiffBody, toolDiffEntries } from "./tool-diff-rows";
 import { Disclosure } from "../ui/motion/disclosure";
 import { prefersReducedMotion } from "../ui/motion/height-motion";
 import { BlockBody } from "../ui/tool-block-line";
@@ -490,9 +490,12 @@ export function ToolRow(props: {
     else ui.openContextFile(panelDirectory, path);
     mobileActions()?.openFiles();
   };
+  let shownDiffs: { partId: string; entries: ReturnType<typeof toolDiffEntries> } | undefined;
   const diffFiles = computed(() => {
     const current = row();
-    return current.open && current.hasDiff ? NativeTranscript.diffFiles(current.partId) : [];
+    if (!current.hasDiff) return [];
+    if (current.open) shownDiffs = { partId: current.partId, entries: toolDiffEntries(NativeTranscript.diffFiles(current.partId)) };
+    return shownDiffs?.partId === current.partId ? shownDiffs.entries : [];
   });
   const description = computed(() => {
     const current = row();
@@ -563,11 +566,11 @@ export function ToolRow(props: {
       <BlockBody onToggle={props.onToggle}>
         <If when={fileGroups()} else={
           <If when={row().hasDiff} else={<TranscriptToolDetails row={row()} directory={props.directory()} />}>
-            <ToolDiffBody partId={row().partId} file={diffFiles()[0]} mode={mode()} />
+            <ToolDiffBody partId={row().partId} entry={diffFiles()[0]} mode={mode()} />
           </If>
         }>
           {(files) => <ApplyPatchBody partId={row().partId} directory={props.directory()}
-            filePanelDirectory={props.filePanelDirectory?.()} files={files()} />}
+            filePanelDirectory={props.filePanelDirectory?.()} entries={files()} />}
         </If>
       </BlockBody>
     }>

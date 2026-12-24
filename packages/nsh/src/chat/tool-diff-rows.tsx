@@ -1,7 +1,8 @@
 import { computed, effect, signal, View } from "nsh";
 import type { JSX } from "nsh";
-import { ToolDiff, Transcript as NativeTranscript } from "openchamber-native";
+import { PatchDiff, ToolDiff, Transcript as NativeTranscript } from "openchamber-native";
 
+import { extractFirstChangedLineFromDiff, getDiffPatchEntries } from "@/components/chat/message/parts/toolDiffUtils";
 import { getRelativePath } from "@/components/chat/message/parts/toolRow/toolPaths";
 import { directoryKeyOn, locationOf } from "@/lib/locations/location";
 import { toAbsoluteFilePath } from "@/lib/path-utils";
@@ -18,6 +19,24 @@ import { CHAT_LINE_HEIGHT, PlainDiffFallback } from "../ui/plain-diff-fallback";
 import { ToolScrollableSection } from "../ui/tool-scrollable-section";
 
 type ToolDiffFile = ReturnType<typeof NativeTranscript.diffFiles>[number];
+export type ToolDiffEntry = ToolDiffFile & { id: string; title?: string; patch?: string; text?: boolean };
+
+export function toolDiffEntries(files: ToolDiffFile[]): ToolDiffEntry[] {
+  return files.flatMap((file) => {
+    if (!file.loose) return [{ ...file, id: `${file.index}` }];
+    const unnamed = `File ${file.index + 1}`;
+    const stored = { files: [{ patch: file.loose, relativePath: file.path || unnamed }] };
+    return getDiffPatchEntries(stored, undefined, (path) => path).map((entry, part) => ({
+      ...file,
+      id: `${file.index}-${part}`,
+      path: file.path || (entry.title === unnamed ? "" : entry.title),
+      title: entry.title,
+      line: extractFirstChangedLineFromDiff(entry.patch) ?? file.line,
+      patch: entry.patch,
+      text: entry.renderMode === "text",
+    }));
+  });
+}
 
 export function useToolDiffMode() {
   const preferredMode = computed<DiffViewMode>(() =>
@@ -29,7 +48,7 @@ export function useToolDiffMode() {
 
 export function ToolDiffActions(props: {
   partId: string;
-  file?: ToolDiffFile;
+  file?: ToolDiffEntry;
   directory: string;
   filePanelDirectory?: string;
   mode: DiffViewMode;
@@ -61,7 +80,7 @@ export function ToolDiffActions(props: {
   );
   return (
     <>
-      <If when={!props.file?.oversized}>
+      <If when={!props.file?.text}>
         <DiffViewToggle testID={`tool-diff-${props.partId}-${props.file?.index ?? 0}-mode`}
           mode={props.mode} onModeChange={props.onModeChange} iconClassName="size-3.5" />
       </If>
@@ -79,26 +98,39 @@ function DiffScroll(props: { children: JSX.Element }) {
   return <View class="-me-1.5"><ToolScrollableSection>{props.children}</ToolScrollableSection></View>;
 }
 
-export function ApplyPatchBody(props: { partId: string; directory: string; filePanelDirectory?: string; files: ToolDiffFile[] }) {
+function EntryDiff(props: { partId: string; entry: ToolDiffEntry; mode: DiffViewMode }) {
+  const split = () => props.mode === "side-by-side";
+  return (
+    <If when={props.entry.patch} else={<ToolDiff partId={props.partId} fileIndex={props.entry.index} split={split()} />}>
+      {(patch) => (
+        <If when={props.entry.text} else={<PatchDiff patch={patch()} split={split()} />}>
+          <PlainDiffFallback diff={patch()} lineHeight={CHAT_LINE_HEIGHT} />
+        </If>
+      )}
+    </If>
+  );
+}
+
+export function ApplyPatchBody(props: { partId: string; directory: string; filePanelDirectory?: string; entries: ToolDiffEntry[] }) {
   const mode = useToolDiffMode();
   return (
     <DiffScroll>
       <View class="min-w-0 gap-3">
-        <Each of={props.files} key={(file) => file.index}>
-          {(file) => {
+        <Each of={props.entries} key={(entry) => entry.id}>
+          {(entry) => {
             const workspace = () => locationOf(props.directory);
-            const absolute = () => toAbsoluteFilePath(workspace().path, file().path);
-            const relative = () => file().path ? getRelativePath(absolute(), workspace().path) : `File ${file().index + 1}`;
+            const relative = () => {
+              const name = entry().title ?? entry().path;
+              return name ? getRelativePath(toAbsoluteFilePath(workspace().path, name), workspace().path) : `File ${entry().index + 1}`;
+            };
             return (
               <View class="min-w-0">
                 <View class="mb-1 min-h-8 min-w-0 flex-row items-center gap-1 py-1">
                   {renderPathLikeGitChanges(relative())}
-                  <ToolDiffActions partId={props.partId} file={file()} directory={props.directory}
+                  <ToolDiffActions partId={props.partId} file={entry()} directory={props.directory}
                     filePanelDirectory={props.filePanelDirectory} mode={mode()} onModeChange={mode.set} />
                 </View>
-                <If when={file().oversized} else={<ToolDiff partId={props.partId} fileIndex={file().index} split={mode() === "side-by-side"} />}>
-                  {(patch) => <PlainDiffFallback diff={patch()} lineHeight={CHAT_LINE_HEIGHT} />}
-                </If>
+                <EntryDiff partId={props.partId} entry={entry()} mode={mode()} />
               </View>
             );
           }}
@@ -108,11 +140,11 @@ export function ApplyPatchBody(props: { partId: string; directory: string; fileP
   );
 }
 
-export function ToolDiffBody(props: { partId: string; file?: ToolDiffFile; mode: DiffViewMode }) {
+export function ToolDiffBody(props: { partId: string; entry?: ToolDiffEntry; mode: DiffViewMode }) {
   return (
     <DiffScroll>
-      <If when={props.file?.oversized} else={<ToolDiff partId={props.partId} split={props.mode === "side-by-side"} />}>
-        {(patch) => <PlainDiffFallback diff={patch()} lineHeight={CHAT_LINE_HEIGHT} />}
+      <If when={props.entry}>
+        {(entry) => <EntryDiff partId={props.partId} entry={entry()} mode={props.mode} />}
       </If>
     </DiffScroll>
   );

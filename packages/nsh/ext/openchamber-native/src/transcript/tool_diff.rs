@@ -31,13 +31,41 @@ pub struct ToolDiffFile {
     pub path: SharedString,
     pub line: u32,
     pub deleted: bool,
-    /// The patch, when it is too large to draw as rows.
-    pub oversized: Option<SharedString>,
+    /// The patch, when it cannot be drawn as stored: too large, or not one well-formed change.
+    pub loose: Option<SharedString>,
 }
 
 /// React's `TOOL_DIFF_PREVIEW_MAX_LINES` and `TOOL_DIFF_PREVIEW_MAX_CHARS`.
 fn is_oversized(patch: &str) -> bool {
     patch.lines().count() > 2_000 || patch.encode_utf16().count() > 256 * 1024
+}
+
+/// Whether the diff view draws all of `patch`: one file, and hunks whose lines are as many as their headers count.
+fn is_well_formed(patch: &str) -> bool {
+    let (mut files, mut hunks, mut old_left, mut new_left) = (0, 0, 0_u32, 0_u32);
+    for line in patch.lines() {
+        let (old, new) = match line.as_bytes().first() {
+            Some(b'\\') => continue,
+            _ if old_left == 0 && new_left == 0 => {
+                if line.starts_with("@@") {
+                    let Some(hunk) = hunk_header(line) else { return false };
+                    (old_left, new_left) = (hunk.old_len, hunk.new_len);
+                    hunks += 1;
+                } else if hunks > 0 && !line.is_empty() || line.starts_with("*** ") {
+                    return false;
+                }
+                files += u32::from(line.starts_with("diff --git "));
+                continue;
+            }
+            Some(b' ') | None => (1, 1),
+            Some(b'-') => (1, 0),
+            Some(b'+') => (0, 1),
+            _ => return false,
+        };
+        let (Some(old), Some(new)) = (old_left.checked_sub(old), new_left.checked_sub(new)) else { return false };
+        (old_left, new_left) = (old, new);
+    }
+    files < 2 && hunks > 0 && old_left == 0 && new_left == 0
 }
 
 fn file_patch(file: &Value) -> Option<&str> {
@@ -57,7 +85,7 @@ fn files_of(tool: &ToolCall) -> Vec<ToolDiffFile> {
         path: SharedString::from(path.to_owned()),
         line: first_changed_line(patch),
         deleted,
-        oversized: is_oversized(patch).then(|| SharedString::from(patch.to_owned())),
+        loose: (is_oversized(patch) || !is_well_formed(patch)).then(|| SharedString::from(patch.to_owned())),
     };
     let files: Vec<_> = tool.files().enumerate().filter_map(|(index, entry)| {
         let path = ["file", "movePath", "filePath", "relativePath"].into_iter()
@@ -105,22 +133,20 @@ struct Hunk {
 }
 
 fn hunks(patch: &str) -> Vec<Hunk> {
+    patch.lines().filter_map(hunk_header).collect()
+}
+
+fn hunk_header(line: &str) -> Option<Hunk> {
     let range = |part: &str| -> Option<(u32, u32)> {
-        let mut it = part[1..].splitn(2, ',');
+        let mut it = part.splitn(2, ',');
         let start = it.next()?.parse().ok()?;
         let len = it.next().map_or(Some(1), |l| l.parse().ok())?;
         Some((start, len))
     };
-    patch
-        .lines()
-        .filter_map(|line| {
-            let rest = line.strip_prefix("@@ ")?;
-            let mut parts = rest.split_whitespace();
-            let (old_start, old_len) = range(parts.next()?)?;
-            let (new_start, new_len) = range(parts.next()?)?;
-            Some(Hunk { old_start, old_len, new_start, new_len })
-        })
-        .collect()
+    let mut parts = line.strip_prefix("@@ ")?.split_whitespace();
+    let (old_start, old_len) = range(parts.next()?.strip_prefix('-')?)?;
+    let (new_start, new_len) = range(parts.next()?.strip_prefix('+')?)?;
+    parts.next()?.starts_with("@@").then_some(Hunk { old_start, old_len, new_start, new_len })
 }
 
 /// The lines a separator collapses, as the React row counts them from the
@@ -246,8 +272,9 @@ pub fn ToolDiff(props: ToolDiffProps) -> impl IntoElement {
         with_part(&props.part_id.get(), |part| {
             let tool = part.tool.as_ref()?;
             if let Some(index) = index {
-                let file = tool.files().nth(index as usize)?;
-                return file_patch(file).map(|patch| SharedString::from(patch.to_owned()));
+                if let Some(patch) = tool.files().nth(index as usize).and_then(file_patch) {
+                    return Some(SharedString::from(patch.to_owned()));
+                }
             }
             tool.patch().map(SharedString::from)
         }).flatten()
@@ -336,6 +363,30 @@ mod tests {
     }
 
     #[test]
+    fn only_one_file_whose_hunks_count_their_lines_is_well_formed() {
+        for patch in [
+            "--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@ fn a\n same\n-old\n+new\n",
+            "diff --git a/x b/x\nindex 1..2\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n\\ No newline at end of file\n+new\n@@ -9 +9 @@\n-b\n+c",
+            "@@ -1,3 +1,3 @@\n-old\n+new\n \n \n",
+        ] {
+            assert!(is_well_formed(patch), "{patch}");
+        }
+        for patch in [
+            "Unexpected output",
+            "@@ -1,3 +1,3 @@\n-old\n+new\n",
+            "@@ -1 +1 @@\n-old\n+new\n+more\n",
+            "@@ -1,2 +1,2 @@\nsame\n-old\n+new\n",
+            "@@ -4,3 +4,3 @@\n x\n-old\n+new\n\t\n",
+            "diff --git a/x b/x\nold mode 1\nnew mode 2\ndiff --git a/y b/y\n--- a/y\n+++ b/y\n@@ -1 +1 @@\n-a\n+b\n",
+            "@@ \u{e9} @@\n-old\n",
+            "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n--- a/y\n+++ b/y\n@@ -1 +1 @@\n-a\n+b\n",
+            "*** Begin Patch\n*** Update File: x\n@@ -1 +1 @@\n-a\n+b\n",
+        ] {
+            assert!(!is_well_formed(patch), "{patch}");
+        }
+    }
+
+    #[test]
     fn a_patch_without_files_is_one_file_and_each_file_has_its_own_limit() {
         let tool = |metadata: Value| ToolCall {
             call_id: String::new(),
@@ -348,11 +399,11 @@ mod tests {
         let large = format!("@@ -1 +1,2001 @@\n{}", "+a\n".repeat(2_001));
         let alone = files_of(&tool(serde_json::json!({ "diff": large })));
         assert_eq!(alone.len(), 1);
-        assert!(alone[0].path.is_empty() && alone[0].oversized.is_some());
+        assert!(alone[0].path.is_empty() && alone[0].loose.is_some());
         let two = files_of(&tool(serde_json::json!({ "files": [
             { "file": "a", "patch": large }, { "file": "b", "patch": "@@ -1 +1 @@\n-a\n+b\n" },
         ] })));
-        assert_eq!(two.iter().map(|file| file.oversized.is_some()).collect::<Vec<_>>(), [true, false]);
+        assert_eq!(two.iter().map(|file| file.loose.is_some()).collect::<Vec<_>>(), [true, false]);
         assert!(files_of(&tool(Value::Null)).is_empty());
     }
 
