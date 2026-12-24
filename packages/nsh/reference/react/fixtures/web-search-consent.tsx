@@ -31,7 +31,7 @@ export function WebSearchConsentFixture() {
       <Tagger apply={tagButtons} />
       <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 12, padding: 16 }}>
         {webSearchConsentStates.map(({ id, width, direction, kind, consent }) => (
-          <div key={id} dir={direction} data-testid={`${id}-frame`} style={{ width }} data-composer-bound="">
+          <div key={id} dir={direction} data-testid={`${id}-frame`} style={{ position: "relative", width }} data-composer-bound="">
             <Tag id={id}>
               {kind === "card"
                 ? <WebSearchConsentCard form={webSearchConsentForm(id)} consent={consent} />

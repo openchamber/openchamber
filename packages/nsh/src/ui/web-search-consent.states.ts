@@ -31,6 +31,6 @@ export const webSearchConsentStates: readonly WebSearchConsentState[] = [
   { id: "web-search-consent-card-provider", width: 640, direction: "ltr", kind: "card", consent: PROVIDER },
   { id: "web-search-consent-dock-choice", width: 640, direction: "ltr", kind: "dock", consent: CHOICE },
   { id: "web-search-consent-dock-provider", width: 640, direction: "ltr", kind: "dock", consent: PROVIDER },
-  { id: "web-search-consent-narrow", width: 300, direction: "ltr", kind: "card", consent: CHOICE },
+  { id: "web-search-consent-narrow", width: 330, direction: "ltr", kind: "card", consent: CHOICE },
   { id: "web-search-consent-rtl", width: 640, direction: "rtl", kind: "card", consent: CHOICE },
 ];

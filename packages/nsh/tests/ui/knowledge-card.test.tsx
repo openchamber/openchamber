@@ -57,7 +57,7 @@ describe("KnowledgeCard", () => {
   test("a card with menu items opens its context menu on a right click", async () => {
     const app = await openUnit("knowledge-card");
     await app.rightClick("id:knowledge-card-base");
-    await app.chooseMenuItem("Cancel");
+    await app.press("text:Cancel");
     expect(probeCount(app, "knowledge-card-base:menu:delete")).toBe(1);
     expect(probeCount(app, "knowledge-card-base:onOpen")).toBe(0);
   });

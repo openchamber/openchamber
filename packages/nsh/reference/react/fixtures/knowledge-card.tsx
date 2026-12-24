@@ -31,7 +31,7 @@ function CardFrame({ state }: { state: KnowledgeCardState }) {
               </button>
             ) : undefined}
             menuItems={state.menu ? [{ id: "delete", label: t("dialog.common.actions.cancel"), onSelect: () => undefined }] : undefined}
-            footer={state.footer ? <span className="typography-micro text-muted-foreground">{state.footer}</span> : undefined}
+            footer={state.footer ? <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 typography-micro text-muted-foreground">{state.footer}</span> : undefined}
           >
             {state.body ? <p className="typography-meta text-muted-foreground">{state.body}</p> : undefined}
           </KnowledgeCard>

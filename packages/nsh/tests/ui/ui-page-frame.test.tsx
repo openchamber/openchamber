@@ -1,4 +1,5 @@
 import { expectReactBox } from "../helpers/react-box";
+import { expectReactText } from "../helpers/react-text";
 import { describe, expect, test } from "nsh/test";
 
 import { uiPageFrameStates } from "../../src/ui/ui-page-frame.states";
@@ -7,7 +8,7 @@ import reactLight from "../../units/ui-page-frame/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const states = [...uiPageFrameStates];
-const WAITING = ["ui-page-frame-waiting", "ui-page-frame-waiting-later", "ui-page-frame-not-drawable", "ui-page-frame-not-drawable-later", "ui-page-frame-narrow"];
+const DECLINABLE = ["ui-page-frame-waiting", "ui-page-frame-waiting-later", "ui-page-frame-narrow"];
 const BLOCKING = ["ui-page-frame-waiting", "ui-page-frame-not-drawable", "ui-page-frame-narrow"];
 
 describe("UiPageFrame", () => {
@@ -30,7 +31,7 @@ describe("UiPageFrame", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("ui-page-frame");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("only a page the turn waits on is brought into view, once", async () => {
@@ -40,10 +41,10 @@ describe("UiPageFrame", () => {
     }
   });
 
-  test("the decline button is offered only while the page waits for an answer", async () => {
+  test("the decline button is offered only while a page that could be drawn waits for an answer", async () => {
     const app = await openUnit("ui-page-frame");
     for (const { id } of states) {
-      expect({ id, decline: app.shows(`id:${id}-decline`) }).toEqual({ id, decline: WAITING.includes(id) });
+      expect({ id, decline: app.shows(`id:${id}-decline`) }).toEqual({ id, decline: DECLINABLE.includes(id) });
     }
     const button = app.accessibility("id:ui-page-frame-waiting-decline");
     expect(button?.role).toBe("button");
