@@ -70,6 +70,16 @@ class BaselineTests(unittest.TestCase):
             self.assertLessEqual(set(rows), own(source("page2")))
             # Our Rust is under every test.
             self.assertLessEqual(set(rows), own(source("page1"), "packages/nsh/ext/a.rs"))
+            # Many components do not push out each other's tests, nor those that stand for our Rust.
+            many = [f"part{number}" for number in range(60)]
+            for name in many:
+                (ui / f"{name}.tsx").write_text("")
+                for file in (test(name), f"packages/nsh/snapshots/ui/{name}.snapshot.test.tsx"):
+                    rows[file] = dict(results=[dict(name="case")], deps=[source(name)])
+            files = set(rows)
+            found = own(*map(source, many), "packages/nsh/ext/a.rs")
+            self.assertLessEqual({file for file in files if "/part" in file}, found)
+            self.assertGreaterEqual(len(found), 120 + len(texts) - 1)
 
     def test_failures_are_per_case_and_cause_with_multiplicity(self):
         previous = [failure("clicked"), failure("error", "[file]")]

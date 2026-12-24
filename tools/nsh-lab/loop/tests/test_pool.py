@@ -309,10 +309,31 @@ class LostTests(unittest.TestCase):
     def test_a_skipped_tip_starts_no_full_run_without_a_verdict(self):
         rows = {"packages/nsh/a.test.ts": dict(results=[dict(name="press", status="Passed", failure=None)], deps=[])}
         for landed, changes, code in ((["bun.lock"], ["bun.lock"], 4), (["bun.lock"], ["packages/nsh/other.ts"], 0), (["packages/nsh/ext/a.rs"], ["packages/nsh/other.ts"], 0)):
-            found, text = self.play(arguments=("--affected",), baseline=rows, landed=landed, changes=changes)
+            found, text = self.play(arguments=("--affected", "--wide"), baseline=rows, landed=landed, changes=changes)
             self.assertEqual(found, code, landed)
             self.assertEqual("run loop update" in text, code == 4)
         self.assertEqual(self.play("bad", baseline=rows, landed=["bun.lock"])[0], 1)
+
+    def test_an_edit_that_reaches_every_test_runs_the_closest_of_them_whatever_landed(self):
+        # A change with Rust once ran nothing at all, because other Rust had landed since the last record.
+        rows = {"packages/nsh/a.test.ts": dict(results=[dict(name="press", status="Passed", failure=None)], deps=[])}
+        for state in ("skipped", "record.json"):
+            for ending, code in (("passed", 0), ("bad", 1)):
+                found, text = self.play(ending, arguments=("--affected",), baseline=rows, landed=["packages/nsh/ext/a.rs"], changes=["packages/nsh/ext/b.rs"], state=state)
+                self.assertEqual((found, "Running 1 of 1 files" in text), (code, True))
+
+    def test_a_test_that_only_a_landing_leads_to_runs(self):
+        self.addCleanup(os.chdir, os.getcwd())
+        with tempfile.TemporaryDirectory() as folder:
+            os.chdir(folder)
+            lib = Path("packages/ui/src/lib")
+            lib.mkdir(parents=True)
+            (lib / "format.ts").write_text('import { pad } from "./newhelper";')
+            (lib / "newhelper.ts").write_text("")
+            rows = {"packages/nsh/a.test.ts": dict(results=[dict(name="press", status="Passed", failure=None)], deps=[str(lib / "format.ts")])}
+            for edit, ran in (("newhelper.ts", True), ("nobody.ts", False)):
+                code, text = self.play(*["passed"] * ran, arguments=("--affected",), baseline=rows, landed=[str(lib / "format.ts")], changes=[str(lib / edit)])
+                self.assertEqual((code, "Running 1 of 1 files" in text), (0, ran), text)
 
     def test_a_tip_whose_record_is_still_to_come_borrows_too(self):
         file = "packages/nsh/a.test.ts"
@@ -323,7 +344,7 @@ class LostTests(unittest.TestCase):
         self.assertIn("has no record yet. Comparing with bbbbbbbbbb", text)
         self.assertIn(f"\nKNOWN {file}", text)
         self.assertEqual(self.play("bad", baseline=rows, landed=["packages/nsh/read.ts"], state="record.json")[0], 1)
-        code, text = self.play(arguments=("--affected",), baseline=rows, landed=["bun.lock"], state="record.json", changes=["bun.lock"])
+        code, text = self.play(arguments=("--affected", "--wide"), baseline=rows, landed=["bun.lock"], state="record.json", changes=["bun.lock"])
         self.assertEqual(code, 4)
         self.assertIn("or wait. Its record has not started yet", text)
         self.assertNotIn("run loop update", text)

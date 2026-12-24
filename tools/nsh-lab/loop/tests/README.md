@@ -2,7 +2,7 @@
 
 From a landing copy, run `loop test` for the tests of your edit, `loop test tests/ui/button.test.tsx` for one file, `loop test --wide` for every affected file or `loop test --all` for a full run. The command says how many files it left out. The next record of the branch runs those.
 
-`loop test` without a name runs the own tests of each component you edited: they have its name. If a part of a component has no test, it runs those of the files that import it. A source that more than five files import is shared code, and so are our Rust, patches and themes. For these it runs the closest of all affected files, 40 at most.
+`loop test` without a name runs the own tests of each component you edited, 200 files at most: they have its name. If a part of a component has no test, it runs those of the files that import it. A source that more than five files import is shared code, and so are our Rust, patches and themes. For these it runs the closest of all affected files, 40 together with the own tests, and at least 20 beside many components. That holds also when the last record is older than something every test depends on: the closest files run, and the clean base answers for those that fail. If nothing could be chosen, the command says `NO TEST RAN` and why, and `land finish` stops until you name files with `--test`. An edit that no test reads, such as one of the lab, passes with the same words.
 
 Paths may also start with `packages/nsh/`. While the tip has no baseline yet, `loop test` [compares with the last record before it](#a-tip-without-a-record).
 
@@ -54,7 +54,7 @@ With `--sure`, `UNKNOWN` and exit 1 are left for more than 40 such files, for a 
 
 `loop test` without files also runs the tests of a landed source in which the name of an edited file stands, because the older record doesn't know what that source imports now. A new import that leads to the edit through a third file escapes this; the record after your landing runs those tests. It adds tests that the record doesn't have too. Landed Rust, engine patches or data select no further tests, but can leave no old verdict standing, so every failure is asked on the clean base. Only `.rs` files under `ext/openchamber-native/src/sync` and `src/transcript` are narrower: tests whose bundle doesn't import `openchamber-native` keep their verdicts. A test file that only you added is judged as usual.
 
-The command ends with 4 and asks for `loop update`, or to wait for the record, which can take over three hours while many copies work, when there is no earlier record, and without files also when both your edit and something landed reach every test, such as `bun.lock` or the translations: the whole suite would run without a verdict. Named files still run then.
+The command ends with 4 and asks for `loop update`, or to wait for the record, which can take over three hours while many copies work, when there is no earlier record, and with `--wide` also when both your edit and something landed reach every test, such as `bun.lock` or the translations: the whole suite would run without a verdict. The closest tests and named files still run then.
 
 ## A test in an archived place
 

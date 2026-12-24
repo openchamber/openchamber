@@ -90,6 +90,8 @@ RUNNER = {f"tools/nsh-lab/loop/tests/{name}" for name in ("baseline.py", "engine
 SAMPLE = 48
 # How many files `loop test` runs by itself. In 22 of 27 landings that broke a test, one of these 40 showed it.
 CLOSEST = 40
+# The own tests of edited components are not cut to that: 48 files took 6 seconds. Only an edit of the whole app has more than this.
+OWN_TESTS = 200
 # A source that more files than this import is shared code. Nineteen of twenty components have fewer.
 IMPORTERS = 5
 IMPORT = re.compile(r"""(?:from|import)\s*\(?\s*["'](\.[^"']+)["']""")
@@ -157,7 +159,7 @@ def closest(files, baseline, changes, number=CLOSEST):
         for file in found:
             weight[file] += 1 / len(found)
     stem = lambda path: Path(path).name.split(".")[0]
-    turns = [sorted(found, key=lambda file: (file != path, stem(file) != stem(path), -round(weight[file], 6), len(deps[file]), file))
+    turns = [sorted(found, key=lambda file: (file != path, stem(file) != stem(path), "/snapshots/" in file, -round(weight[file], 6), len(deps[file]), file))
              for path, found in sorted(readers.items(), key=lambda item: (len(item[1]), item[0]))]
     order = dict.fromkeys(row[place] for place in range(max(map(len, turns), default=0)) for row in turns if place < len(row))
     # Some changes, such as our Rust, reach tests that don't name them.
@@ -166,7 +168,10 @@ def closest(files, baseline, changes, number=CLOSEST):
     if any(path.startswith("packages/") and path.endswith(SCRIPTS) and path not in readers for path in others):
         rest |= files - baseline.keys()  # What landed since the record may be the only reader.
     order.update(dict.fromkeys(spread(rest - order.keys(), number)))
-    return set(list(order)[:number])
+    named = set().union(*own.values())
+    mine = [file for file in order if file in named][:OWN_TESTS]
+    # Shared code and Rust keep a part of their places beside many components.
+    return {*mine, *[file for file in order if file not in named][:max(number - len(mine), number // 2)]}
 
 
 def affected(files, baseline, changes):

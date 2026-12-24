@@ -1283,7 +1283,9 @@ def test(place, files):
         if not isinstance(files, list):
             return files
         if not files:
-            print("Your edit reaches no NSH test", flush=True)
+            edited = json.loads((place.folder / "changes.json").read_text())
+            print(f"NO TEST RAN: no NSH test reads what you changed ({', '.join(edited[:5])}{f' and {len(edited) - 5} more' if len(edited) > 5 else ''}). "
+                  "If one checks it all the same, name it: loop test FILE, or land finish --test FILE", flush=True)
             finished(place, 0)
             return 0
     elif not files or files == ["--wide"]:

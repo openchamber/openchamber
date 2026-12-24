@@ -1993,8 +1993,9 @@ def finish(args):
                 raise Refused("A test fails now and then, or failed in every run here while the clean commit passes sometimes. Nothing was submitted. Run its file several times "
                               "and compare how often it fails. If your edit is not the cause, go on with this command and name the other files with --test. If there is no other, use `land submit`.")
             if code == 4:
-                print("Nothing says yet which tests this change reaches, so none ran. The record after the landing runs them.", flush=True)
-            elif code:
+                raise Refused("NO TEST RAN: nothing says yet which tests this change reaches. Nothing was submitted. Run loop update and the same command again, "
+                              "or name the tests of what you changed: land finish --test FILE...")
+            if code:
                 raise Refused("The test did not finish, which says nothing about your change. Nothing was submitted. Run the same command again.")
             else:
                 remember(tests)

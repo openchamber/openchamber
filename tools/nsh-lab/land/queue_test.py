@@ -841,13 +841,17 @@ if "sh" in sys.argv:
         for _ in range(2):
             self.assertIn("test shelled.test.ts", self.finish_with("whole", None, *both, "shelled.test.ts")[2])
 
-    def test_without_a_record_the_tests_wait_and_do_not_count_as_passed(self):
+    def test_finish_stops_when_nothing_could_say_which_tests_to_run(self):
         self.pairs()
         (self.home / "no-record").touch()
         pair = ["--no-submit", "--pair", "a.mjs"]
         code, said, steps = self.finish_with("whole", "new", *pair)
-        self.assertEqual((code, steps), (0, ["gate", "pair a.mjs", "test"]), said)
-        self.assertEqual(self.finish_with("whole", None, *pair)[2], ["gate", "test"])
+        self.assertEqual(code, 1, said)
+        self.assertIn("NO TEST RAN", said)
+        self.assertIn("test", steps)
+        (self.home / "no-record").unlink()
+        code, said, steps = self.finish_with("whole", None, *pair)
+        self.assertEqual((code, "test" in steps), (0, True), said)
 
     def test_a_pair_with_all_sides_counts_for_any_machine(self):
         self.pairs()

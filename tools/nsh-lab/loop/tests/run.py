@@ -16,7 +16,7 @@ import time
 import subprocess
 from collections import Counter, defaultdict
 
-from baseline import RUNNER, affected, borrow, category, cause, check_coverage, classify, clean_rate, closest, disagree, fixed, incomplete, judge, lost, observe, outcome, pack, publish, racy, read, recall, recorded_ways, save, unpack, unsettled, write
+from baseline import RUNNER, affected, borrow, category, cause, check_coverage, classify, clean_rate, closest, disagree, fixed, incomplete, judge, lost, naming, observe, outcome, pack, publish, racy, read, recall, recorded_ways, save, unpack, unsettled, write
 from engine import COMPILER, HOST, NSH, ROOT, TOOLS, run
 from pool import LANDING, RECORD, Pool
 
@@ -484,7 +484,8 @@ def main():
     if recorded:
         baseline, reached, unknown = borrow(files, recorded, set(nearest["changes"]), changes)
         state = f"{tip[:10]} has no record yet" if waiting else f"{tip[:10]} was never recorded"
-        if args.affected and not baseline and reached == files:
+        # The closest tests still run then: the old record knows what each of them reads, and the clean base answers for those that fail.
+        if args.wide and not baseline and reached == files:
             say(f"{state}, and since the last record, {nearest['commit'][:10]}, something landed that every test depends on. "
                   "The whole suite would run and give no verdict: " + (f"name the test files of what you changed, or wait. {progress(tip)}" if waiting else "run loop update"), flush=True)
             return 4
@@ -520,8 +521,12 @@ def main():
         settle(complete, report, baseline, args, folder, reports)
         finish(folder, args, complete, report, baseline, files)
         return 0
-    if args.affected and not args.wide and len(near := closest(selected, recorded or baseline, changes)) < len(selected):
-        if near:
+    if args.affected and not args.wide:
+        near = closest(selected, recorded or baseline, changes)
+        if not near and recorded:
+            # Only something that landed since the record leads from the edit to a test.
+            near = closest(selected, recorded, naming(set(nearest["changes"]), changes))
+        if near and len(near) < len(selected):
             say(f"Your edit reaches {len(selected)} files. This runs {len(near)}: the own tests of the components you edited, and for shared code the closest ones. "
                 "The next record runs the others. To run them all now: loop test --wide", flush=True)
         selected = near
@@ -584,8 +589,10 @@ def main():
             note_races(runs, files, baseline, changes, directory)
     if asks and not gone and not killed:
         asked = questions(report, unknown | {file for file, row in baseline.items() if lost(row)}, recorded, racy(folder, reports)[0])
-        if len(asked) > REPEATED:
-            print(f"{len(asked)} files failed of which nobody knows how they end on the clean base. More than {REPEATED} do not run there, so they stay UNKNOWN: "
+        # An edit of many components runs up to five times as many files, and as many more of them may fail without it.
+        most = max(REPEATED, len(report) // 2)
+        if len(asked) > most:
+            print(f"{len(asked)} files failed of which nobody knows how they end on the clean base. More than {most} do not run there, so they stay UNKNOWN: "
                   "the edit breaks something general, or name fewer files", flush=True)
         elif asked:
             write(directory / "ask.json", asked)
