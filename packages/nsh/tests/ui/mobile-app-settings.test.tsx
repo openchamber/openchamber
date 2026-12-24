@@ -21,6 +21,35 @@ function expectSelection(app: App, value: Mode, frame: string = mobileAppSetting
   }
 }
 
+type Box = { y: number; width: number };
+
+const CHIP_GAP = 2;
+const CHIP_LINE = 28 + CHIP_GAP;
+
+function heightAddedByWrapping(frame: string, boundsOf: (target: string) => Box | null | undefined) {
+  const bounds = (part: string) => {
+    const found = boundsOf(`${frame}-${part}`);
+    if (!found) throw new Error(`${frame}-${part} has no box`);
+    return found;
+  };
+  const chips = Object.keys(OPTIONS).map(bounds);
+  const room = bounds("choices").width - 2 * CHIP_GAP;
+  let line = 0;
+  let used = 0;
+  const expected = chips.map(({ width }, index) => {
+    if (index > 0 && used + CHIP_GAP + width > room) {
+      line += 1;
+      used = width;
+    } else {
+      used += index > 0 ? CHIP_GAP + width : width;
+    }
+    return line;
+  });
+  const top = chips[0]?.y ?? NaN;
+  expect({ frame, lines: chips.map(({ y }) => Math.round((y - top) / CHIP_LINE)) }).toEqual({ frame, lines: expected });
+  return line * CHIP_LINE;
+}
+
 async function play(app: App, name: string) {
   const interaction = interactions.find(({ id }) => id === `${mobileAppSettingsUnit}-${name}`);
   if (!interaction) throw new Error(`Unknown mobile app settings interaction: ${name}`);
@@ -44,7 +73,23 @@ describe("MobileAppSettings", () => {
         }
         expect(reference.nodes.some((node) => node.testID === id)).toBe(true);
       }
-      expectReferenceBoxes(app, reference);
+      const wrapping: string[] = [];
+      for (const { id } of mobileAppSettingsStates[0].frames) {
+        const extra = heightAddedByWrapping(id, (target) => app.layout(`id:${target}`));
+        const reactExtra = heightAddedByWrapping(id, (target) => reference.nodes.find(({ testID }) => testID === target)?.bounds);
+        if (extra === reactExtra) continue;
+        for (const target of [id, `${id}-frame`, `${id}-row`, `${id}-choices`]) {
+          const node = reference.nodes.find(({ testID }) => testID === target);
+          const style = app.viewStyle(`id:${target}`);
+          expectReactBox(
+            { id: target, height: (app.layout(`id:${target}`)?.height ?? NaN) - extra, fill: style?.backgroundColor ?? null },
+            { id: target, height: (node?.bounds.height ?? NaN) - reactExtra, fill: node?.background ?? null },
+          );
+          expect({ target, opacity: style?.effectiveOpacity }).toEqual({ target, opacity: node?.effectiveOpacity });
+          wrapping.push(target);
+        }
+      }
+      expectReferenceBoxes(app, reference, wrapping);
 
       await play(app, "hover-chip");
       const working = `${mobileAppSettingsUnit}-working`;

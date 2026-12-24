@@ -31,6 +31,7 @@ export type ClassifierTestButtonProps = {
   initialTestState?: ClassifierTestState;
   direction?: LayoutDirection;
   testID?: string;
+  buttonTestID?: string;
 };
 
 function describe(state: ClassifierTestState, names: ClassifierTestButtonProps["classifierSourceNames"]): string {
@@ -83,7 +84,7 @@ export function ClassifierTestButton(props: ClassifierTestButtonProps) {
   return (
     <View testID={props.testID} style={{ direction: props.direction }} class="min-w-0 flex-col gap-1.5">
       <Button
-        testID={props.testID ? `${props.testID}-button` : undefined}
+        testID={props.buttonTestID ?? (props.testID ? `${props.testID}-button` : undefined)}
         size="sm"
         variant="outline"
         class="self-start focus-visible:bg-btn-outline-bg-hover"

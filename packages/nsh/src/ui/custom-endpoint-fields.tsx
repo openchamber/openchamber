@@ -250,7 +250,8 @@ export function CustomEndpointFields(props: CustomEndpointFieldsProps) {
               <If when={error()}><Text testID={id("error")} class={SETTINGS_DESCRIPTION_CLASS}>{error()}</Text></If>
               <SettingsFieldRow testID={id("test-row")} label={null}>
                 <ClassifierTestButton
-                  testID={id("test")}
+                  testID={id("test-field")}
+                  buttonTestID={id("test")}
                   disabled={testDisabled()}
                   savedCustom={testsSaved()}
                   draft={testsSaved() ? undefined : draftEndpoint}
