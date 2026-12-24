@@ -1,6 +1,6 @@
 import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
-import { workingEntryKey } from "@/components/views/git/workingEntry";
+import { workingEntryKey, workingFileHeaderTestId } from "@/components/views/git/workingEntry";
 
 import { firstPath, nestedPath, nestedRoot, secondPath, workingRoot } from "../../src/ui/unified-working-changes-body.states";
 import reactDark from "../../units/unified-working-changes-body/react.dark.layout.json";
@@ -10,6 +10,7 @@ import { openUnit, probeCount } from "../helpers/open-unit";
 const unit = "unified-working-changes-body";
 const open = (state: string) => openUnit(unit, {}, { state });
 const keyOf = (path: string, repository = workingRoot) => workingEntryKey({ repository, section: "unstaged", path });
+const header = (path: string) => `id:${workingFileHeaderTestId(path, false)}`;
 const row = (path: string, repository = workingRoot) => `id:changes-body-${keyOf(path, repository)}`;
 
 for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDark]] as const) {
@@ -52,7 +53,7 @@ test("a requested reviewed file reopens its folded repository and clears the fil
   expect(app.count(row(nestedPath, nestedRoot))).toBe(0);
   await app.press("id:focus-fixture");
   expect(app.count(row("src/app.ts", nestedRoot))).toBe(1);
-  expect(app.accessibility(`${row(nestedPath, nestedRoot)}-header`)?.expanded).toBe(true);
+  expect(app.accessibility(`${row(nestedPath, nestedRoot)} >> ${header(`web/${nestedPath}`)}`)?.expanded).toBe(true);
   expect(probeCount(app, "filter:false")).toBe(1);
   expect(probeCount(app, `selected:${nestedRoot}:${nestedPath}`)).toBe(1);
 });
@@ -68,15 +69,15 @@ test("an unstaged-only repository omits the Changes group header and stages all 
 
 test("a refreshed row shows new counts and calls its latest handler with the current file", async () => {
   const app = await open("refresh");
-  expect(app.texts()).toContain("+5");
+  expect(app.count(`${row(firstPath)} >> text:+5 −1`)).toBe(1);
   await app.press("id:refresh-fixture");
-  expect(app.texts()).toContain("+9");
-  expect(app.texts()).toContain("+2");
+  expect(app.count(`${row(firstPath)} >> text:+9 −1`)).toBe(1);
+  expect(app.count(`${row(secondPath)} >> text:+2 −1`)).toBe(1);
   expect(app.accessibility(`${row(secondPath)}-stage`)?.label).toBe(`Stage ${secondPath}`);
   await app.press(`${row(secondPath)}-stage`);
   expect(probeCount(app, `stage:new:${workingRoot}:${secondPath}`)).toBe(1);
   expect(probeCount(app, `stage:old:${workingRoot}:${secondPath}`)).toBe(0);
-  await app.press(`${row(firstPath)}-header`);
+  await app.press(`${row(firstPath)} >> ${header(firstPath)}`);
   expect(probeCount(app, `expanded:new:${keyOf(firstPath)}:true`)).toBe(1);
   expect(probeCount(app, `selected:${workingRoot}:${firstPath}`)).toBe(1);
 });

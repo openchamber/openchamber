@@ -44,13 +44,14 @@ const comparisonFor = (state: PullRequestComparisonSelectorState): PullRequestCo
 };
 
 export function PullRequestComparisonSelectorFixture() {
+  const cases = pullRequestComparisonSelectorStates.map((state) => ({ state, comparison: comparisonFor(state) }));
   if (host.params.reportPlatform === "true") probe(`platform:${platform.os}`)();
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground antialiased">
-      {pullRequestComparisonSelectorStates.map((state) => (
+      {cases.map(({ state, comparison }) => (
         <View testID={`${state.id}-frame`} style={{ width: state.width, direction: state.direction }}>
           <View testID={state.id} class="flex-row items-center">
-            <PullRequestComparisonSelector testID={`${state.id}-selector`} comparison={comparisonFor(state)} mobile={state.mobile} filterChoices={state.data.filterChoices} />
+            <PullRequestComparisonSelector testID={`${state.id}-selector`} comparison={comparison} mobile={state.mobile} filterChoices={state.data.filterChoices} />
           </View>
         </View>
       ))}

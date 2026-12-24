@@ -81,9 +81,7 @@ function StackedDiffRow(props: StackedDiffRowProps) {
       if (keep !== null) keepEntry.set(keep);
     },
     headerRef: (node) => {
-      if (!node || !requestedFocus) return;
-      requestedFocus = false;
-      node.focus();
+      if (node && requestedFocus) queueMicrotask(() => node.focus());
     },
   };
 
@@ -121,10 +119,12 @@ function StackedDiffRow(props: StackedDiffRowProps) {
       class="w-full"
       onLayout={(event) => props.onRowLayout?.(props.file.path, event.bounds)}
       onFocusIn={() => {
+        requestedFocus = !untracked(live);
         focused.set(true);
         props.onRowFocus?.(props.file.path, true);
       }}
       onFocusOut={() => {
+        if (requestedFocus) return;
         focused.set(false);
         props.onRowFocus?.(props.file.path, false);
       }}
@@ -139,7 +139,6 @@ function StackedDiffRow(props: StackedDiffRowProps) {
             accessibilityLabel={props.file.path}
             accessibilityState={{ expanded: props.expanded }}
             class="h-9 w-full justify-center px-3 pointer-coarse:min-h-11"
-            onFocus={() => { requestedFocus = true; }}
             onPress={activate}
           >
             <Text

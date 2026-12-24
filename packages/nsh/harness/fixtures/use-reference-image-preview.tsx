@@ -73,7 +73,7 @@ export function ReferenceImagePreviewFixture() {
             ));
           })()}
           {state.id === "pending" ? <Button testID={referencePreviewImageId("load-picture")} label="Finish picture load" onPress={() => pictureLoaded.set(true)} /> : null}
-          {state.id === "pending" && pictureLoaded() ? <View testID={referencePreviewImageId("picture-loaded")} /> : null}
+          {state.id === "pending" && pictureLoaded() ? <View testID={referencePreviewImageId("picture-loaded")} class="absolute top-0 inset-s-0 size-px" /> : null}
         </View>
       ) : null}
       {preview.viewer()}

@@ -18,7 +18,7 @@ function Case(props: { state: StackedDiffWindowState }) {
   const renderEntry = (file: FileEntry, handles: StackedEntryHandles) => (
     <View
       ref={handles.headerRef}
-      testID={`${id}-entry-${files.indexOf(file)}`}
+      testID={`${id}-entry-${files.findIndex(({ path }) => path === file.path)}`}
       focusable
       class="h-9 w-full flex-row items-center px-3"
     >

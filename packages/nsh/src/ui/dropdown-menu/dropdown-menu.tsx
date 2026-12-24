@@ -249,6 +249,7 @@ export type DropdownMenuItemProps = {
   inset?: boolean;
   disabled?: boolean;
   closeOnSelect?: boolean;
+  expanded?: boolean;
   onSelect?: () => void;
   accessibilityLabel?: string;
   testID?: string;
@@ -278,7 +279,7 @@ export function DropdownMenuItem(props: DropdownMenuItemProps) {
         accessibilityLabel={props.accessibilityLabel ?? props.label}
         // React's Base UI marks the highlighted row with `data-highlighted`; NSH's highlight is the
         // row's focus, so the focused item reports itself as the selected one for assistive tech.
-        accessibilityState={{ selected: tracked.hasFocus() }}
+        accessibilityState={{ selected: tracked.hasFocus(), expanded: props.expanded }}
         class={[DROPDOWN_MENU_ITEM_CLASS, props.inset ? "ps-8" : "", props.class].filter(Boolean).join(" ")}
       >
         {props.icon ? <Icon name={props.icon} class="size-3.5 text-muted-foreground group-data-destructive:text-destructive" /> : null}

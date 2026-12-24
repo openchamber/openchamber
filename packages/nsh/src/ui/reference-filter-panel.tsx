@@ -200,7 +200,7 @@ function DesktopLabelChoices(props: LabelChoicesProps & { tall: boolean }) {
     () => props.onDismiss(),
   );
   const byID = computed(() => new Map(props.shown.map((label) => [labelItemID(label.name), label])));
-  const height = (touch: boolean) => 32 + Math.min(items().length * (touch ? 44 : 30), props.tall ? (touch ? 308 : 224) : 192);
+  const height = (touch: boolean) => 32 + Math.min(props.shown.length * (touch ? 44 : props.tall ? 32 : 30) + (props.applied.length > 0 ? (touch ? 44 : 30) : 0), props.tall ? (touch ? 308 : 224) : 192);
   return () => (
     <>
     <View class={`min-h-0 shrink-0 flex-col h-[${height(false)}px] pointer-coarse:h-[${height(true)}px]`} onFocusIn={keys.onFocusIn} onFocusOut={keys.onFocusOut}>
@@ -262,15 +262,6 @@ function DesktopLabelChoices(props: LabelChoicesProps & { tall: boolean }) {
   );
 }
 
-function LabelDot(props: { color: string | null }) {
-  return () => (
-    <View
-      class={cx("size-1.5 shrink-0 rounded-full", props.color ? "" : "bg-surface-muted-foreground")}
-      style={props.color ? { backgroundColor: props.color } : undefined}
-    />
-  );
-}
-
 function MobileLabelChoices(props: LabelChoicesProps) {
   return () => (
     <>
@@ -285,8 +276,8 @@ function MobileLabelChoices(props: LabelChoicesProps) {
       {props.shown.map((label) => (
         <MobileSheetRow
           testID={props.ids(`labels-${labelItemID(label.name)}`)}
-          label={label.name}
-          leading={<LabelDot color={label.color} />}
+          accessibilityLabel={label.name}
+          label={<ReferenceLabelChips labels={[label]} mobile />}
           selected={props.applied.includes(label.name)}
           disabled={props.applied.length >= props.max && !props.applied.includes(label.name)}
           onPress={() => props.onChange(toggledLabel(props.applied, label.name))}
@@ -313,21 +304,25 @@ function ProviderLabelSection(props: {
   onDismiss: () => void;
 }) {
   const query = signal("");
+  const available = computed(() => props.choices !== undefined && props.choices.status !== "unsupported");
+  const choices = (): ReferenceFilterLabelChoices => props.choices ?? { status: "unsupported" };
+  const shown = computed(() => {
+    const current = choices();
+    return shownLabels(current.status === "ready" ? current.items : [], props.section.applied, query());
+  });
+  const body = {
+    get ids() { return props.ids; },
+    get choices() { return choices(); },
+    get applied() { return props.section.applied; },
+    get shown() { return shown(); },
+    get query() { return query(); },
+    get max() { return props.max; },
+    onQueryChange: (next: string) => query.set(next),
+    onChange: (labels: string[]) => props.section.onChange(labels),
+    onDismiss: () => props.onDismiss(),
+  };
   return () => {
-    const current = props.choices;
-    if (!current || current.status === "unsupported") return null;
-    const listed = current.status === "ready" ? current.items : [];
-    const body: LabelChoicesProps = {
-      ids: props.ids,
-      choices: current,
-      applied: props.section.applied,
-      shown: shownLabels(listed, props.section.applied, query()),
-      query: query(),
-      max: props.max,
-      onQueryChange: (next) => query.set(next),
-      onChange: props.section.onChange,
-      onDismiss: props.onDismiss,
-    };
+    if (!available()) return null;
     const label = t("references.picker.filter.group.labels");
     if (props.mobile) {
       return (
@@ -362,35 +357,39 @@ function LocalLabelSection(props: {
     query.set("");
     if (expanded()) section?.reveal({ vertical: props.mobile ? "start" : "end", animated: false });
   };
+  const choices = computed((): ReferenceFilterLabelChoices => ({ status: "ready", items: props.section.choices }));
+  const shown = computed(() => shownLabels(props.section.choices, props.section.applied, query()));
+  const body = {
+    get ids() { return props.ids; },
+    get choices() { return choices(); },
+    get applied() { return props.section.applied; },
+    get shown() { return shown(); },
+    get query() { return query(); },
+    get max() { return props.max; },
+    onQueryChange: (next: string) => query.set(next),
+    onChange: (labels: string[]) => props.section.onChange(labels),
+    onDismiss: () => props.onDismiss(),
+  };
+  const hasApplied = computed(() => props.section.applied.length > 0);
+  const appliedChips = computed(() => {
+    const applied = props.section.applied;
+    return withApplied(props.section.choices, applied).filter((entry) => applied.includes(entry.name));
+  });
   return () => {
     const label = t("references.picker.filter.group.labels");
-    const applied = props.section.applied;
-    const body: LabelChoicesProps = {
-      ids: props.ids,
-      choices: { status: "ready", items: props.section.choices },
-      applied,
-      shown: shownLabels(props.section.choices, applied, query()),
-      query: query(),
-      max: props.max,
-      onQueryChange: (next) => query.set(next),
-      onChange: props.section.onChange,
-      onDismiss: props.onDismiss,
-    };
-    const chips =
-      applied.length > 0 ? (
-        <ReferenceLabelChips labels={withApplied(props.section.choices, applied).filter((entry) => applied.includes(entry.name))} max={2} />
-      ) : null;
+    const chips = () => hasApplied() ? <ReferenceLabelChips labels={appliedChips()} max={2} mobile={props.mobile} /> : null;
     if (props.mobile) {
       return (
         <View ref={sectionRef} testID={props.ids("labels-section")} role="group" accessibilityLabel={label} class="pt-2 first:pt-0">
           <MobileSheetRow
             testID={props.ids("labels-toggle")}
+            expanded={expanded()}
             icon={expanded() ? "arrow-down-s" : "arrow-right-s"}
             label={label}
             onPress={toggle}
-            action={chips ? <View class="max-w-[45vw] flex-row justify-end overflow-hidden">{chips}</View> : undefined}
+            action={hasApplied() ? <View class="max-w-[45vw] flex-row justify-end overflow-hidden">{chips()}</View> : undefined}
           />
-          {expanded() ? <MobileLabelChoices {...body} /> : null}
+          {() => expanded() ? <MobileLabelChoices {...body} /> : null}
         </View>
       );
     }
@@ -399,15 +398,16 @@ function LocalLabelSection(props: {
         <DropdownMenuSeparator />
         <DropdownMenuItem
           testID={props.ids("labels-toggle")}
+          expanded={expanded()}
           closeOnSelect={false}
           onSelect={toggle}
           class="w-full font-medium text-muted-foreground hover:bg-transparent hover:text-foreground focus:bg-transparent focus:text-foreground"
         >
           <Icon name={expanded() ? "arrow-down-s" : "arrow-right-s"} class="size-3.5 text-current" />
           <Text class="shrink-0">{label}</Text>
-          {chips ? <View class="ms-auto min-w-0 flex-row justify-end overflow-hidden">{chips}</View> : null}
+          {() => hasApplied() ? <View class="ms-auto min-w-0 flex-row justify-end overflow-hidden">{chips()}</View> : null}
         </DropdownMenuItem>
-        {expanded() ? <DesktopLabelChoices {...body} tall /> : null}
+        {() => expanded() ? <DesktopLabelChoices {...body} tall /> : null}
       </View>
     );
   };

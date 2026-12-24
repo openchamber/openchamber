@@ -1,7 +1,8 @@
 import { computed } from "nsh";
 
 import { REPOSITORY_PEOPLE, REPOSITORY_PEOPLE_LABEL_KEYS } from "@/components/references/referencePickerItems";
-import type { PullRequestFilter, PullRequestStatusFilter, pullRequestFilterChoices } from "@/components/views/git/pullRequestFilter";
+import { pullRequestFilterChoices } from "@/components/views/git/pullRequestFilter";
+import type { PullRequestFilter, PullRequestStatusFilter } from "@/components/views/git/pullRequestFilter";
 import type { PullRequestComparison } from "@/components/views/git/pullRequestSelection";
 
 import { t } from "../lib/i18n";
@@ -42,11 +43,7 @@ const anyOf = (values: readonly string[]) => [
 export function PullRequestFilterButton(props: PullRequestFilterButtonProps) {
   const panel = computed(() => {
     const { filter, stateQualifier, peopleQualifier } = props.comparison;
-    const { repositories, authors, labels } = props.filterChoices ?? {
-      repositories: filter.repository ? [filter.repository] : [],
-      authors: filter.author ? [filter.author] : [],
-      labels: [],
-    };
+    const { repositories, authors, labels } = props.filterChoices ?? pullRequestFilterChoices(props.comparison.prs, filter);
     const update = (patch: Partial<PullRequestFilter>) => {
       const { filter, setFilter } = props.comparison;
       setFilter({ ...filter, ...patch });

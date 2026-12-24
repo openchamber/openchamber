@@ -15,6 +15,7 @@ import { joinProjectPath } from "@/lib/source-control/projectPath";
 import { unknownProviderDescriptor } from "@/lib/source-control/providers/descriptor";
 import type { SourceControlDescriptorOf } from "@/lib/source-control/providers/registry";
 import { formatChangeRequestLabel } from "@/lib/source-control/providers/terminology";
+import { isExternalHttpUrl } from "@/lib/url";
 import { trackerPresentation } from "@/lib/trackers/presentation";
 import { remoteDefaultBranches, splitBranchList } from "@/lib/worktrees/branchSearch";
 import type { CreateWorktreeArgs, ProjectRef } from "@/lib/worktrees/worktreeManager";
@@ -26,6 +27,7 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 import { t, translate } from "../lib/i18n";
 import type { I18nKey } from "../lib/i18n";
 import { select } from "../state/bind";
+import { useAppLinkConfirm } from "./app-link-confirm-dialog";
 import { Button } from "./button";
 import { useConfirmDialog } from "./confirm-dialog";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "./dialog/dialog";
@@ -138,6 +140,7 @@ export function NewWorktreeDialog(props: NewWorktreeDialogProps) {
   const creating = signal(false);
   const part = (name: string) => props.testID ? `${props.testID}-${name}` : undefined;
   const trust = useConfirmDialog({ cancel: t("dialog.common.actions.cancel") }, part("trust"));
+  const appLink = useAppLinkConfirm(part("app-link"));
   const currentDraft = () => mode() === "from-item" ? itemDraft : newDraft;
   const branch = () => mode() === "existing-branch" ? existing().branch : currentDraft()().branch;
   const folder = () => mode() === "existing-branch" ? existing().folder : currentDraft()().folder;
@@ -373,7 +376,7 @@ export function NewWorktreeDialog(props: NewWorktreeDialogProps) {
         : <ProviderIcon descriptor={descriptor()} className="size-4 text-muted-foreground" />}
       <Text class="shrink-0 text-[12px] leading-[17px] text-muted-foreground">{label}</Text>
       <Text class="min-w-0 flex-1 truncate text-[13.5px] leading-[20px] text-foreground">{selected.title}</Text>
-      <LinkedItemOpenControl url={selected.url} testID={part("open-item")} />
+      <LinkedItemOpenControl url={selected.url} isExternalHttpUrl={isExternalHttpUrl(selected.url)} openAppLinkWithConfirmation={appLink.open} testID={part("open-item")} />
       <View tooltip={<TooltipContent>{t("session.newWorktree.actions.unlink")}</TooltipContent>}>
         <Button testID={part("unlink")} variant="ghost" size="xs" class="size-5 px-0" disabled={mode() !== "from-item"}
           accessibilityLabel={t("session.newWorktree.actions.unlink")} onPress={() => {
@@ -473,5 +476,6 @@ export function NewWorktreeDialog(props: NewWorktreeDialogProps) {
     <GuestAttachDialog guestId={guestPicker()} onOpenChange={(open: boolean) => { if (!open) guestPicker.set(null); }}
       onAttach={pickGuest} onSessionStarted={() => props.onOpenChange(false)} />
     {trust.dialog}
+    {appLink.dialog}
   </>;
 }

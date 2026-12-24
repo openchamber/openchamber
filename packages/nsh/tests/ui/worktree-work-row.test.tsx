@@ -105,7 +105,7 @@ describe("WorktreeWorkRow", () => {
   }
 
   test("a link mark opens only the link, and a panel mark opens the work and its panel", async () => {
-    const alias = `${UNIT}-marks`;
+    const alias = `${UNIT}-marks-detailed`;
     const app = await openUnit(alias);
     await app.waitFor("label:Deploy Log: Preview is up");
     await app.press("label:Deploy Log: Preview is up");

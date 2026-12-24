@@ -16,8 +16,10 @@ const created = `created:${WORKTREE_PATH}`;
 const setup = `setup:${WORKTREE_PROJECT.id}:trusted-project-setup`;
 const creation = (branch: string, folder: string, start = "remotes/origin/main") => `create:${WORKTREE_PROJECT.id}:new:${branch}:${folder}:${start}`;
 
+const focus = (app: App, field: string) => app.type(field, "");
+
 async function replace(app: App, selector: string, value: string) {
-  await app.press(selector);
+  await focus(app, selector);
   if (headless(app)) {
     for (const _character of app.value(selector) ?? "") await app.keyboard.press("backspace");
   } else {
@@ -61,7 +63,7 @@ for (const state of ["desktop", "mobile"]) {
   for (const field of [branchInput, folderInput]) {
     test(`${state}: Enter in ${field} creates once`, async () => {
       const app = await openState(state);
-      await app.press(field);
+      await focus(app, field);
       await app.keyboard.press("enter");
       expect(probeCount(app, creation("artful-aardvark", "artful-aardvark"))).toBe(1);
       expect(probeCount(app, created)).toBe(1);
@@ -141,7 +143,7 @@ test("custom folder names stop following the branch until reset", async () => {
 test("blurring a field validates its names once and shows the authoritative collision", async () => {
   const app = await openState("validation-error");
   await replace(app, folderInput, "used-folder");
-  await app.press(branchInput);
+  await focus(app, branchInput);
   await app.waitFor("text:This worktree folder is already used");
   expect(probeCount(app, "validate:artful-aardvark:used-folder")).toBe(1);
   expect(app.enabled(create)).toBe(false);
@@ -150,10 +152,13 @@ test("blurring a field validates its names once and shows the authoritative coll
 test("the linked item exposes a web link and guards the app link", async () => {
   const web = await openState("issue");
   expect(web.accessibility(part("open-item"))?.role).toBe("link");
+  await web.press(part("open-item"));
+  expect(web.openedUrls()).toHaveLength(1);
   const app = await openState("app-link");
   expect(app.accessibility(part("open-item"))?.role).toBe("button");
   await app.press(part("open-item"));
   expect(app.texts().join(" ")).toContain("obsidian://open");
+  expect(app.openedUrls()).toHaveLength(0);
   await app.keyboard.press("escape");
   expect(app.count(create)).toBe(1);
 });

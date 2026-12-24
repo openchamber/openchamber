@@ -1,4 +1,4 @@
-import { effect, signal, Text, untracked, View } from "nsh";
+import { effect, signal, Text, untracked, View, windowSize } from "nsh";
 
 import type { I18nKey } from "@/lib/i18n";
 import { changeRequestCopy } from "@/lib/source-control/changeRequestCopy";
@@ -38,10 +38,14 @@ export type PullRequestComparisonSelectorProps = {
 
 const revisionSuffix = (source: PullRequestSource) => (source.revision ? ` @${source.revision.slice(0, 7)}` : "");
 
+const SEARCH_HEIGHT = 32;
+const POPUP_MAX_HEIGHT = 512;
+
 const prKey = (pr: ChangeRequest) => `${joinProjectPath(pr.project.owner, pr.project.name)}#${pr.number}`;
 
 export function PullRequestComparisonSelector(props: PullRequestComparisonSelectorProps) {
   const open = signal(false);
+  const footerHeight = signal(0);
   const partID = (part: string) => (props.testID ? `${props.testID}-${part}` : undefined);
   const descriptor = () => props.descriptor ?? unknownProviderDescriptor(props.comparison.provider ?? "");
   const copy = (key: I18nKey) => template(changeRequestCopy(key, descriptor().terminology.changeRequest));
@@ -122,6 +126,12 @@ export function PullRequestComparisonSelector(props: PullRequestComparisonSelect
     );
   };
 
+  const maxListHeight = () => {
+    const { height } = windowSize();
+    const list = mobile() ? Math.min(height * 0.45, 384) : POPUP_MAX_HEIGHT - SEARCH_HEIGHT;
+    return Math.floor(Math.max(0, Math.min(list, height - 160) - footerHeight()));
+  };
+
   const picker = () => {
     const comparison = props.comparison;
     const placeholder = copy("session.githubPrPicker.searchPlaceholder");
@@ -133,7 +143,9 @@ export function PullRequestComparisonSelector(props: PullRequestComparisonSelect
         <Command
           testID={partID("command")}
           class="min-h-0"
-          listClass={mobile() ? "max-h-[24rem]" : ""}
+          fitContent
+          searchClass="h-8 py-2 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:py-1 max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]"
+          listClass={`py-1 pl-1 pr-2.5 max-h-[${maxListHeight()}px]`}
           shouldFilter={false}
           autoFocus={!sheet()}
           query={comparison.query}
@@ -178,7 +190,7 @@ export function PullRequestComparisonSelector(props: PullRequestComparisonSelect
             {retryButton("retry")}
           </View>
         ) : (
-          footer()
+          <View onLayout={({ bounds }) => footerHeight.set(bounds.size.height)}>{footer()}</View>
         )}
       </View>
     );

@@ -1,4 +1,4 @@
-import { computed, resource, Scroll, signal, Text, View } from "nsh";
+import { computed, effect, keymap, resource, Scroll, signal, Text, View } from "nsh";
 import type { JSX, ScrollRef } from "nsh";
 
 import { DOCUMENT_DATA_URL } from "@/components/views/files/documentVersions";
@@ -119,6 +119,18 @@ function SheetChanges(props: SheetChangesProps) {
     </View>
   );
 
+  const focused = signal(false);
+  const pan = (step: number) => {
+    offset = Math.max(0, Math.min(tableWidth() - viewport(), offset + step));
+    scroll?.scrollTo({ x: offset, animated: false });
+  };
+  effect(() => {
+    if (!focused() || !overflows()) return;
+    const options = { when: "always", overFocused: true, repeat: true } as const;
+    const unbind = [keymap.bind("left", () => pan(-40), options), keymap.bind("right", () => pan(40), options)];
+    return () => unbind.forEach((stop) => stop());
+  });
+
   return (
     <View testID={props.testID} class="min-w-0 flex-col gap-1">
       {() => props.showName
@@ -134,13 +146,8 @@ function SheetChanges(props: SheetChangesProps) {
         testID={part("scroll")}
         horizontal
         focusable={overflows()}
-        captureKeys={overflows() ? ["ArrowLeft", "ArrowRight"] : undefined}
-        onKeyDown={({ key, modifiers }) => {
-          if (modifiers.alt || modifiers.control || modifiers.platform || modifiers.shift) return;
-          if (key !== "ArrowLeft" && key !== "ArrowRight") return;
-          offset = Math.max(0, Math.min(tableWidth() - viewport(), offset + (key === "ArrowRight" ? 40 : -40)));
-          scroll?.scrollTo({ x: offset, animated: false });
-        }}
+        onFocus={() => focused.set(true)}
+        onBlur={() => focused.set(false)}
         onScroll={({ offset: position }) => { offset = position.x; }}
         onLayout={({ bounds }) => viewport.set(bounds.size.width)}
         class="w-full"

@@ -35,6 +35,7 @@ export type MobileSheetRowProps = {
   selected?: boolean;
   destructive?: boolean;
   disabled?: boolean;
+  expanded?: boolean;
   onPress?: () => void;
   label?: JSX.Element;
   content?: JSX.Element;
@@ -61,7 +62,7 @@ export function MobileSheetRow(props: MobileSheetRowProps) {
         testID={props.testID}
         role="button"
         accessibilityLabel={props.accessibilityLabel}
-        accessibilityState={{ disabled: props.disabled === true, current: props.selected ? true : undefined }}
+        accessibilityState={{ disabled: props.disabled === true, current: props.selected ? true : undefined, expanded: props.expanded }}
         disabled={props.disabled}
         onPress={props.onPress}
         class="min-w-0 flex-1 flex-row items-center gap-2.5 self-stretch rounded-[7px] px-2 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium active:bg-interactive-hover disabled:opacity-50"

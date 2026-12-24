@@ -91,7 +91,7 @@ function Changes(props: { state: UseMobileWorkingChangesFixtureState }) {
                 <View testID={`${state.id}-file-${groupIndex}-${entryIndex}-view`} role="button" focusable accessibilityLabel={`view ${entry.path}`} onPress={() => group.onViewDiff(entry.path)}>
                   <Text class="text-[12px] leading-[17px]">diff</Text>
                 </View>
-                {group.showRevertActions ? <View testID={`${state.id}-file-${groupIndex}-${entryIndex}-revert`} role="button" focusable accessibilityLabel={`revert ${entry.path}`} onPress={() => group.onRevertFile(entry.path)}>
+                {group.showRevertActions !== false ? <View testID={`${state.id}-file-${groupIndex}-${entryIndex}-revert`} role="button" focusable accessibilityLabel={`revert ${entry.path}`} onPress={() => group.onRevertFile(entry.path)}>
                   <Text class="text-[12px] leading-[17px]">{group.reverting?.paths.has(entry.path) ? "…" : "revert"}</Text>
                 </View> : null}
               </View>

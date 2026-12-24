@@ -183,7 +183,11 @@ describe("NewWorktreeBranchPicker", () => {
     const last = "id:branch-many-command-remotes/origin/branch-449";
     expect(app.texts()).not.toContain("Next");
     expect(app.layout(last)?.clipped ?? true).toBe(true);
-    await app.scroll(root, 100000);
+    const later = "id:branch-many-command-remotes/origin/branch-060";
+    expect(app.layout(later)?.clipped ?? true).toBe(true);
+    await app.scroll("role:listbox", 1800);
+    await app.waitUntil(() => app.layout(later)?.clipped === false);
+    await app.keyboard.press("end");
     await app.waitUntil(() => app.layout(last)?.clipped === false);
     await app.type(root, "branch-449");
     await app.waitFor(last);

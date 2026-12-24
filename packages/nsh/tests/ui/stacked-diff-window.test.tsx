@@ -121,6 +121,7 @@ describe("StackedDiffWindow", () => {
 
   test("no files draw nothing", async () => {
     const app = await openUnit("stacked-diff-window");
-    expect(app.layout("id:stacked-diff-empty-frame")?.height).toBe(0);
+    expect(app.count("id:stacked-diff-empty-row-0")).toBe(0);
+    expect(app.layout("id:stacked-diff-empty-frame")?.height ?? 0).toBe(0);
   });
 });

@@ -17,7 +17,20 @@ const mobile = `${unit}-mobile`;
 const stale = `${unit}-stale`;
 const taken = `${unit}-both-taken`;
 const limit = `${unit}-limit`;
-const id = (value: string) => `id:${value}`;
+const searchLabels = "Search labels";
+const partNames: readonly (readonly [RegExp, string])[] = [
+  [/^.*-mobile-close$/, "id:panel-close"],
+  [/^(.*-mobile)-panel$/, "id:$1-sheet"],
+  [/^.*-panel$/, "role:menu"],
+  [/^(.*)-labels$/, "id:$1-labels-toggle"],
+  [/^(.*)-labels-search$/, `id:$1-labels-root >> label:${searchLabels}`],
+  [/^.*-label-([^-]+)$/, "role:option[$1]"],
+  [/^.*-labels-clear$/, "role:option[Clear]"],
+];
+const id = (value: string) => {
+  const renamed = partNames.find(([name]) => name.test(value));
+  return renamed ? value.replace(renamed[0], renamed[1]) : `id:${value}`;
+};
 const openFrame = (state: string) => openUnit(unit, {}, { state });
 const node = (app: App, value: string) => app.accessibility(id(value));
 
@@ -150,7 +163,7 @@ describe("PullRequestFilterButton", () => {
         case "labels-expanded":
           expectChoices(app, network, [statusNames, peopleNames, ["All", "upstream/project", "fork/project"], ["All", "nebula", "octocat"]], "menuitemradio");
           expect(node(app, `${network}-labels`)).toMatchObject({ role: "menuitem", name: "Labels", expanded: true });
-          expect(node(app, `${network}-labels-search`)?.name).toBe("Search labels");
+          expect(app.count(id(`${network}-labels-search`))).toBeGreaterThan(0);
           expect(node(app, `${network}-label-bug`)).toMatchObject({ role: "option", name: "bug" });
           expect(node(app, `${network}-label-docs`)).toMatchObject({ role: "option", name: "docs" });
           expect(app.layout(id(`${network}-label-bug`))?.y).toBeLessThan(app.layout(id(`${network}-label-docs`))?.y ?? 0);
