@@ -345,7 +345,7 @@ class MemoryTests(unittest.TestCase):
                 self.assertEqual(stopped.exception.code, self.worker.KILLED)
 
     def test_the_limit_comes_back_after_a_restart(self):
-        for found, set_again in ((None, True), ("max", True), (str(34 * 2**30), False)):
+        for found, set_again in ((None, True), ("max", True), (str(34 * 2**30), True), (str(self.worker.build.MEMORY_GIB * 2**30), False)):
             folder = self.root / f"slice-{found}"
             if found:
                 folder.mkdir()
@@ -353,6 +353,12 @@ class MemoryTests(unittest.TestCase):
             with mock.patch.object(self.worker, "slice_folder", lambda: folder), mock.patch.object(self.worker.build, "limit_memory") as limit:
                 self.worker.keep_limit()
             self.assertEqual(limit.called, set_again, found)
+
+    def test_a_smaller_machine_keeps_the_limit_of_its_unit_file(self):
+        for total, calls in ((31.3, 0), (47.6, 1)):
+            with mock.patch.object(self.worker.build, "free_memory", lambda name: total), mock.patch.object(self.worker.build.subprocess, "run") as run:
+                self.worker.build.limit_memory()
+            self.assertEqual(run.call_count, calls, total)
 
 
 class KilledTests(unittest.TestCase):

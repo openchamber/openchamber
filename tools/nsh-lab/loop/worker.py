@@ -746,9 +746,9 @@ def memory_of(group):
 
 
 def keep_limit():
-    """After a restart of the machine nothing limits the slice until somebody builds."""
+    """After a restart of the machine nothing limits the slice until somebody builds, and a landing may change the limit."""
     with contextlib.suppress(FileNotFoundError):
-        if (slice_folder() / "memory.max").read_text().strip() != "max":
+        if (slice_folder() / "memory.max").read_text().strip() == str(build.MEMORY_GIB * 2**30):
             return
     build.limit_memory()
 
