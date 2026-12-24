@@ -3,6 +3,7 @@ import { expect, test } from "nsh/test";
 
 import reactDark from "../../units/mobile-sessions-sheet/react.dark.layout.json";
 import reactLight from "../../units/mobile-sessions-sheet/react.light.layout.json";
+import { mobileSessionsStates } from "../../src/ui/mobile-sessions-sheet.states";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const id = (part: string) => `id:mobile-sessions-${part}`;
@@ -44,14 +45,18 @@ test("the sidebar toggles its search and the drawer starts with search visible",
 });
 
 test("manual reordering is keyboard-operated and submits the source project indexes", async () => {
-  const app = await openUnit("mobile-sessions-sheet");
+  const app = await openUnit("mobile-sessions-sheet", { platform: "linux" });
   await app.press(id("display"));
   expect(app.accessibility(id("mark-read"))?.disabled).toBe(true);
   await app.press(id("reorder"));
   expect(app.count(id("order"))).toBe(1);
   const handle = id("drag-fixture-a");
   expect(app.accessibility(handle)?.role).toBe("button");
-  await app.press(handle);
+  const tabStopsBeforeHandle = [...mobileSessionsStates, "done"];
+  for (const _ of tabStopsBeforeHandle) await app.keyboard.press("tab");
+  await app.keyboard.press("tab");
+  await app.keyboard.press("enter");
+  expect(app.accessibility(handle)?.pressed).toBe("true");
   await app.keyboard.press("arrowdown");
   await app.keyboard.press("enter");
   expect(probeCount(app, "reorder:0:1")).toBe(1);

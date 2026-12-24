@@ -47,8 +47,11 @@ test("activity and projects controls expand and collapse the right section", asy
 
 test("the project toggle and the new session button have separate actions", async () => {
   const app = await openUnit(unit);
-  await app.waitFor(`${base}-project-control-0`);
-  await app.press(`${base}-project-control-0`);
+  const toggle = `${base}-project-control-0-toggle`;
+  await app.waitFor(toggle);
+  expect(app.accessibility(toggle)).toMatchObject({ role: "button", name: "Collapse Chamber", expanded: true });
+  await app.press(toggle);
+  expect(app.accessibility(toggle)).toMatchObject({ name: "Expand Chamber", expanded: false });
   expect(probeCount(app, `${unit}-base:project:chamber`)).toBe(1);
   const create = `${base}-project-control-2`;
   expect(app.accessibility(create)).toMatchObject({ role: "button", name: "New session in Chamber" });

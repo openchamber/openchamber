@@ -12,6 +12,7 @@ import { useUpdateStore } from "@/stores/useUpdateStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { MobileShellView } from "../../src/app/mobile-shell/MobileShellView";
+import { syncOpenSession } from "../../src/app/mobile-shell/session-sync";
 import type { SidebarNative } from "../../src/app/sidebar";
 import type { SidebarSessionRow, SidebarSessions } from "../../src/app/sidebar/native-source";
 import { bridgePackagesUi } from "../../src/state/app-bridges";
@@ -79,6 +80,7 @@ function App() {
       useSessionUIStore.setState({ currentSessionId: id });
     },
   });
+  syncOpenSession({ nativeSession: () => "a1", nativeDirectory: () => "/work/alpha", openNative: (id) => note(`host:open:${id}`) });
   useUIStore.setState({
     isSettingsDialogOpen: false,
     isMobile: false,

@@ -27,7 +27,8 @@ test("pressing a session in the sheet selects it in the session store and tells 
   await app.waitFor("text:Beta first");
   await app.press("text:Beta first");
   expect(line(app.texts(), "log:")).toContain("store:select:b1");
-  expect(line(app.texts(), "log:")).toContain("host:select:b1");
+  expect(line(app.texts(), "log:")).toContain("host:open:b1");
+  await app.waitUntil(() => app.count("id:ms-sessions-drawer") === 0);
 });
 
 test("a half-typed name in the sheet survives new sessions arriving", async () => {
