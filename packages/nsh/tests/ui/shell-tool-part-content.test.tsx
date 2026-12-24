@@ -5,11 +5,14 @@ import { t } from "../../src/lib/i18n";
 import { shellFixtureDirectory, shellFixtureFinal, shellFixtureOutput, shellToolPartContentStates, shellFixtureTracked } from "../../src/ui/shell-tool-part-content.states";
 import reactDark from "../../units/shell-tool-part-content/react.dark.layout.json";
 import reactLight from "../../units/shell-tool-part-content/react.light.layout.json";
-import { openUnit, probeCount } from "../helpers/open-unit";
+import { headless, openUnit, probeCount } from "../helpers/open-unit";
 
 const unit = "shell-tool-part-content";
 const target = (part: string) => `id:${unit}-${part}`;
 type ReferenceRow = { testID?: string; bounds: { height: number }; background?: string | null; text?: string | null };
+
+// Headless text has approximate glyph widths, so the command takes one 22 px line where a browser, in both apps, takes two.
+const HEADLESS_SHORTER = new Map([["live", 22], ["interrupted", 22]]);
 
 describe("Shell tool content", () => {
   for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDark]] as const) {
@@ -18,7 +21,7 @@ describe("Shell tool content", () => {
       for (const name of ["collapsed", "live", "interrupted"]) {
         const expected: ReferenceRow | undefined = reference.nodes.find((node: ReferenceRow) => node.testID === `${unit}-${name}`);
         expect(expected).toBeDefined();
-        expectReactBox({ id: expected?.testID, height: app.layout(target(name))?.height }, { id: expected?.testID, height: expected?.bounds.height });
+        expectReactBox({ id: expected?.testID, height: app.layout(target(name))?.height }, { id: expected?.testID, height: (expected?.bounds.height ?? 0) - (headless(app) ? (HEADLESS_SHORTER.get(name) ?? 0) : 0) });
         expectReactBox({ id: `${unit}-${name}`, fill: app.viewStyle(target(name))?.backgroundColor ?? null }, {
           id: `${unit}-${name}`, fill: expected?.background,
         });

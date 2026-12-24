@@ -94,7 +94,8 @@ type ScrollOptions = {
 const META = META_TEXT;
 const SCROLLED_META = TOOL_SURFACE_META_TEXT;
 const MICRO = "text-[12px] leading-[17px]";
-const INPUT = "self-start font-mono text-[12px] leading-[18px] text-muted-foreground";
+const INPUT = "self-start font-mono text-[12px] leading-[22px] text-muted-foreground";
+const CALL_NAME = "self-start font-mono text-[12px] leading-[18px] text-muted-foreground";
 const TOOL_INPUT = "rounded-xl bg-syntax-background";
 const TRANSPARENT_CODE: TextStyle = { backgroundColor: "transparent", padding: 0, lineHeight: 22 };
 const OVERSIZED_PATCH_HUNK = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/m;
@@ -355,7 +356,7 @@ export function ToolExpandedContent(props: ToolExpandedContentProps) {
             <View role="list" class="gap-0.5">
               {calls.map((call, index) => (
                 <View testID={partId(props.testID, `call-${index}`)} class="min-w-0 flex-row items-baseline gap-2">
-                  <Text class={cx(INPUT, "shrink-0", call.status === "error" && "text-status-error")}>{call.tool}</Text>
+                  <Text class={cx(CALL_NAME, "shrink-0", call.status === "error" && "text-status-error")}>{call.tool}</Text>
                   {call.status && call.status !== "completed" && call.status !== "error" ? <Text class={cx(MICRO, "shrink-0 text-muted-foreground")}>{call.status}</Text> : null}
                   {call.input ? <Text class={cx(SCROLLED_META, "truncate text-muted-foreground")}>{call.input}</Text> : null}
                 </View>
