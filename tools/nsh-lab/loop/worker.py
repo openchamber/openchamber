@@ -36,6 +36,7 @@ LAND = ROOT.parent / "nsh-land"
 APP = "OpenChamber NSH Test"
 MOVED = 93
 ELSEWHERE = 95  # This machine cannot do it and the build server can.
+TAKEN = 96  # It still waited here, and the second machine keeps room for it now.
 IDLE = 2 * 3600
 # Archives hold what an update moved aside. Without a shell in the place every edit in it came from the Mac.
 SAVED_AGE = 24 * 3600
@@ -700,12 +701,27 @@ def spare():
 line = admission.Line(build, lambda: memory_left(), lambda: spare(), lambda name: unit_memory(name), lambda name: unit_seconds(name))
 
 
+ASKING = []
+
+
+def ask_second():
+    """Asks the second machine for everybody in the line who may go there, without holding up this command."""
+    if not ASKING or ASKING[-1].poll() is not None:
+        ASKING[:] = [subprocess.Popen([sys.executable, "-B", str(KIT / "second.py"), "ask"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)]
+
+
 def wait_for_memory(kind, place, **more):
     """Without this all big commands start at once, and the kernel then kills a hundred processes of everybody. Test files have a
     pool of their own. Says why it waits on stderr, because `ports` prints for the client."""
     units = [f"{place.unit}{part}" for part in {"pair": ("_command", *(f"-stand-{side}" for side in SIDES)), "pages": ("-pages",)}.get(kind, ("_command",))]
+    # The client says what it would ask the second machine for, if its command may run there: "TIP KIND FILES".
+    offer = os.environ.get("NSH_LOOP_OFFER", "").split()
+    if len(offer) == 3 and offer[1] == kind and not OWN and (ROOT / "second.json").exists():
+        more.update(offer=offer, ask=ask_second)
     with contextlib.redirect_stdout(sys.stderr):
         started = line.enter(kind, place, units, **more)
+    if started is None:
+        sys.exit(TAKEN)
     if started:
         arrived(kind, place)
     return started

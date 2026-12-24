@@ -55,6 +55,8 @@ class Line:
         self.build, self.left, self.spare, self.held, self.used = build, left, spare, held, used
         self.reserved, self.waiting, self.history = build.SLOTS / "memory-reserved", build.LINE / "room", build.SLOTS / "used"
         self.live, self.load, self.log = build.SLOTS / "memory-live", build.SLOTS / "load.json", build.SLOTS / "waits.jsonl"
+        # Tickets that the second machine has room for, each a file with the ticket's name.
+        self.moved = build.LINE / "moved"
 
     def locked(self):
         return self.build.locked(self.build.SLOTS / "room.lock")
@@ -184,14 +186,15 @@ class Line:
         with self.locked():
             return self.turn(self.room(), [*(row for _, row in self.tickets()), *(self.row(other) for other in promised if other in USUAL)], self.row(kind, name))
 
-    def enter(self, kind, place, units, disk=0, enough=lambda: True):
+    def enter(self, kind, place, units, disk=0, enough=lambda: True, offer=None, ask=lambda: None):
         """Waits for room and takes it until this process ends or asks for something else. Not when the `disk` GiB it was let in
-        for are no longer `enough`: then it gives its turn up and returns False."""
+        for are no longer `enough`: then it gives its turn up and returns False. With an `offer`, what to ask the second machine
+        for, it returns None once that has room. Only the first such command in the line calls `ask`, which asks for all."""
         # Its last step is over. Commands that kept their part while they wait here could all wait for each other.
         self.leave(place)
         # A pair waits for its bundle and then for its apps. It keeps its turn, or it would go through the whole line twice.
         place.since = getattr(place, "since", None) or time.time()
-        mine, waiting, looks = self.row(kind, place.name, place.since), self.build.Waiting(), []
+        mine, waiting, looks = {**self.row(kind, place.name, place.since), "offer": offer}, self.build.Waiting(), []
         name = f"{mine['rank']}-{place.since:017.3f}-{os.getpid()}"
         self.waiting.mkdir(parents=True, exist_ok=True)
         ticket, part = self.waiting / name, self.waiting / f".{name}"
@@ -214,23 +217,30 @@ class Line:
                             self.note(mine, waiting.began, len(tickets), looks)
                             return True
                         looks.append((1 - self.busy() / os.cpu_count(), room[0] < mine["need"]))
+                    if offer:
+                        with contextlib.suppress(FileNotFoundError):
+                            (self.moved / name).unlink()
+                            self.note(mine, waiting.began, len(tickets), looks, moved=True)
+                            return None
+                        if next(other for other, row in tickets if row.get("offer")) == name:
+                            ask()
                     waiting.say("for memory and processors", lambda: f"number {len(ahead) + 1} of {len(tickets)}; this needs {mine['need']:.1f} GiB and {mine['cores']:.1f} "
                                 f"processors, and {max(0, room[0]):.1f} and {max(0, room[1]):.1f} are free. An open page that you no longer need takes memory until loop close")
                     time.sleep(1 + len(ahead) / 20)
             finally:
                 ticket.unlink(missing_ok=True)
 
-    def note(self, mine, began, waiting, looks):
+    def note(self, mine, began, waiting, looks, moved=False):
         """What stands here proves that the line works, or that it does not."""
         waited, memory = time.time() - began, sum(short for _, short in looks)
         idle = sum(idle for idle, _ in looks) / max(1, len(looks))
-        if waited >= 2:
+        if waited >= 2 and not moved:
             print(f"Started after {waited:.0f}s of waiting, {100 * memory / max(1, len(looks)):.0f}% of it for memory and the rest for processors or a turn", flush=True)
         with contextlib.suppress(FileNotFoundError):
             if self.log.stat().st_size > 5e6:
                 self.log.replace(self.log.with_name("waits-old.jsonl"))
         with self.log.open("a") as log:
-            log.write(json.dumps(dict(t=round(time.time(), 1), kind=mine["kind"], place=mine["place"], waited=round(waited, 1), memory=round(memory / max(1, len(looks)), 2), line=waiting, idle=round(idle, 2))) + "\n")
+            log.write(json.dumps(dict(t=round(time.time(), 1), kind=mine["kind"], place=mine["place"], waited=round(waited, 1), memory=round(memory / max(1, len(looks)), 2), line=waiting, idle=round(idle, 2), **({"moved": True} if moved else {}))) + "\n")
 
     def reserve(self, place, mine, units):
         self.reserved.mkdir(parents=True, exist_ok=True)
@@ -300,7 +310,8 @@ def main(hours):
     for kind, some in sorted(kinds.items()):
         waits, held_up = [row["waited"] for row in some], [row for row in some if row["waited"] >= 2]
         idle = sum(row["idle"] * row["waited"] for row in held_up) / max(1, sum(row["waited"] for row in held_up))
-        print(f"{kind:10} {len(some):5} started, {len(held_up):4} waited, median {share(waits, 0.5):.0f} s, p90 {share(waits, 0.9):.0f} s, longest {max(waits):.0f} s, "
+        moved = sum(row.get("moved", False) for row in some)
+        print(f"{kind:10} {len(some):5} started, {moved:4} of them on the second machine, {len(held_up):4} waited, median {share(waits, 0.5):.0f} s, p90 {share(waits, 0.9):.0f} s, longest {max(waits):.0f} s, "
               f"at most {max(row['line'] for row in some)} in line, processors {100 * idle:.0f}% idle while they waited")
 
 

@@ -1,7 +1,9 @@
 """A second machine for comparisons, recaptures, type checks and named test files.
 
   second.py mirror            on the build server: bring the sealed tips over there
-  second.py offer TIP KIND [FILES]  on the second machine: whether it can start a pair, a recapture, tests or types on this tip now
+  second.py ask               on the build server: offer over there for the commands that wait here, and tell those that got one
+  second.py offer TIP KIND [FILES|replay]  on the second machine: whether it can start a pair, a recapture, tests or types on this tip now
+  second.py offers JSON       the same for a list of [TIP, KIND, FILES], the first in the line first: prints which of them can
   second.py close NAME        on the second machine: stop what runs in this place and delete it
   second.py looks|tips|adopt TIP|keep CURRENT TIP...   on the second machine, for the mirror
 
@@ -38,6 +40,11 @@ INCOMING, UNFIT, PROMISES = ROOT / "incoming", ROOT / "unfit", worker.PROMISES
 COMMIT = re.compile(r"[0-9a-f]{40}")
 # From an offer until the command reserves its memory: it opens a place, sends files and bundles first.
 PROMISE = 45
+# So long after the line of the build server was refused room of a kind here, nobody else gets it: the line asks every few seconds,
+# and who comes later or replays a landed pair must not pass it.
+WANTED, LINE_FIRST = ROOT / "wanted", 10
+# Except one replay after so many seconds without any.
+REPLAYED, REPLAY_WAITS = ROOT / "replayed", 600
 # Copies nobody touched since then get no tip there. Their next command runs on the server and starts this time again.
 RECENT = 24 * 3600
 
@@ -62,9 +69,9 @@ class Other:
         settings = json.loads(SETTINGS.read_text())
         self.ssh, self.host = settings["ssh"], settings["host"]
 
-    def ask(self, *command):
+    def ask(self, *command, timeout=None):
         line = shlex.join(["sudo", "-n", "-u", os.environ.get("USER") or Path.home().name, "-H", "python3", "-B", str(ROOT / "kit/second.py"), *command])
-        return subprocess.run([*self.ssh, self.host, line], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, check=True).stdout.decode().strip()
+        return subprocess.run([*self.ssh, self.host, line], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, check=True, timeout=timeout).stdout.decode().strip()
 
     def copy(self, source, target, *options):
         """A folder to the same machine-wide path or into `incoming`. As root there, because the files of a site are root's."""
@@ -244,6 +251,49 @@ def keep(current, *others):
     build.clean_up()
 
 
+def ask():
+    """Runs as long as one question. The first in the line starts the next one."""
+    line = worker.line
+    with build.locked(ROOT / "ask.lock", fcntl.LOCK_EX | fcntl.LOCK_NB) as free:
+        if not free or not SETTINGS.exists():
+            return
+        line.moved.mkdir(parents=True, exist_ok=True)
+        for path in line.moved.iterdir():
+            with contextlib.suppress(FileNotFoundError):  # Its command takes it away.
+                if time.time() - path.stat().st_mtime > PROMISE:
+                    path.unlink()  # That one started here meanwhile, or is gone.
+        with line.locked():
+            waiting = [(name, row["offer"]) for name, row in line.tickets() if row.get("offer") and not (line.moved / name).exists()]
+        if not waiting:
+            return
+        try:
+            given = json.loads(Other().ask("offers", json.dumps([offer for _, offer in waiting]), timeout=20))
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            build.write(ROOT / "ask-failed", f"{time.strftime('%F %T')} {error!r}\n")  # They go on waiting here.
+            return
+        for number in given:
+            if (line.waiting / waiting[number][0]).exists():
+                (line.moved / waiting[number][0]).touch()
+
+
+def offers(waiting):
+    """For the line of the build server."""
+    WANTED.mkdir(exist_ok=True)
+    given = []
+    for number, (tip, kind, files) in enumerate(json.loads(waiting)):
+        if room_for(tip, kind, files):
+            given.append(number)
+        elif (TIPS / tip / "tip.json").exists():
+            (WANTED / kind).touch()
+    print(json.dumps(given))
+
+
+def line_first(kind):
+    with contextlib.suppress(FileNotFoundError):
+        return time.time() - (WANTED / kind).stat().st_mtime < LINE_FIRST
+    return False
+
+
 def offer(tip, kind):
     """Commands that come at the same moment must not all get the same room, so each offer counts until its command reserves."""
     room = False
@@ -259,12 +309,12 @@ def offer(tip, kind):
             room = worker.fits(kind, promised=[*promised, "test"] if kind in ("pair", "recapture") else promised)
             if room:
                 (PROMISES / f"{time.time_ns()}-{kind}").touch()
-    print(json.dumps({"room": room}))
+    return room
 
 
 def places(count):
-    """Whether so many more test files find a place at once, and keeps them for the run that asks. The pool itself would let 16
-    in, as many as the server carries."""
+    """Whether so many more test files find a place at once, and keeps them for the run that asks: the file that says so, or None.
+    The pool itself would let 16 in, as many as the server carries."""
     tickets, kept = [], ROOT / "promised-places"
     kept.mkdir(exist_ok=True)
     with build.locked(ROOT / "places.lock"):
@@ -285,9 +335,10 @@ def places(count):
             else:
                 held += promised
         if held + count > POOL:
-            return False
-        (kept / f"{time.time_ns()}-{count}").touch()
-        return True
+            return None
+        promise = kept / f"{time.time_ns()}-{count}"
+        promise.touch()
+        return promise
 
 
 def judges():
@@ -297,12 +348,25 @@ def judges():
     return False
 
 
-def asked(tip, kind, files="1"):
+def room_for(tip, kind, files):
     """An offer for a run of so many test files, or for anything else."""
-    if kind == "test" and not (judges() and places(min(int(files), worker.LENT_JOBS))):
-        print(json.dumps({"room": False}))
-    else:
-        offer(tip, kind)
+    if kind != "test":
+        return offer(tip, kind)
+    promise = places(min(int(files), worker.LENT_JOBS)) if judges() else None
+    if not promise:
+        return False
+    if not (room := offer(tip, kind)):
+        promise.unlink(missing_ok=True)  # Or a line that asks every few seconds would keep the whole pool for nobody.
+    return room
+
+
+def asked(tip, kind, files="1"):
+    replay = files == "replay"
+    overdue = replay and not (REPLAYED.exists() and time.time() - REPLAYED.stat().st_mtime < REPLAY_WAITS)
+    room = room_for(tip, kind, files) if overdue or not line_first(kind) else False
+    if room and replay:
+        REPLAYED.touch()
+    print(json.dumps({"room": room}))
 
 
 def close(name):
@@ -330,13 +394,13 @@ def close(name):
 
 def main():
     verb, *arguments = sys.argv[1:]
-    if verb not in ("mirror", "looks") and SETTINGS.exists():
+    if verb not in ("mirror", "looks", "ask") and SETTINGS.exists():
         # `keep` here would take the compiler away from everybody.
         sys.exit("This is the build server. Only the second machine does that.")
     if verb == "looks":
         print(looks())
     else:
-        {"mirror": mirror, "fit": fit, "ready": ready, "records": records, "tips": tips, "adopt": adopt, "keep": keep, "offer": asked, "close": close}[verb](*arguments)
+        {"mirror": mirror, "fit": fit, "ready": ready, "records": records, "tips": tips, "adopt": adopt, "keep": keep, "ask": ask, "offer": asked, "offers": offers, "close": close}[verb](*arguments)
 
 
 if __name__ == "__main__":

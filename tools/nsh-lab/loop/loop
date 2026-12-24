@@ -47,6 +47,7 @@ MOVED = 93
 KILLED = 3  # The worker took the command down for memory.
 STOPPED = 12  # The server of the pages stopped by itself.
 UNBUILT = 13  # The page did not build.
+TAKEN = 96  # The command waited on the build server until the second machine had room for it.
 # What a new React reading may write in the checkout.
 REFERENCES = re.compile(r"packages/nsh/(tools/test-layouts/react\.jsonl\.xz|units/[a-z0-9-]+/react\.(dark|light)\.(layout\.json|png))")
 
@@ -100,10 +101,21 @@ def package(root, before, after, extra, tip, reference=None):
     return data.getvalue(), changed, gone
 
 
+class Taken(BaseException):
+    """The second machine keeps room for this command now. No Exception, because nothing failed that anybody has to handle."""
+
+
+# What the command that waits on the build server may ask the second machine for.
+OFFER = []
+# The base that the second machine has room on. The author can move the copy to another one while the command waits.
+OFFERED = []
+
+
 def call(name, arguments, data=b"", to=None, **how):
     # The worker names the place of an own kit itself, and decides what may be done there.
     where = [name[:-len(OWN_KIT)], "--own-kit"] if name.endswith(OWN_KIT) else [name]
-    command = f"cd ~/{HOME} && exec python3 -B kit/worker.py {shlex.join([*where, *arguments])}"
+    offer = f"NSH_LOOP_OFFER={shlex.quote(' '.join(OFFER))} " if OFFER and not to else ""
+    command = f"cd ~/{HOME} && {offer}exec python3 -B kit/worker.py {shlex.join([*where, *arguments])}"
     return subprocess.run([*(to or WORKER), command], input=data, **how)
 
 
@@ -170,7 +182,7 @@ def send(name, root, arguments, extra=None, version=None, reference=None, to=Non
                 known, tip = {}, None
         before = known.get("tree") or ""
         if not tip or not before or git("cat-file", "-t", before, check=False) is None:
-            base = on or base_of(root)
+            base = on or (OFFERED[0] if to and OFFERED else base_of(root))
             started = call(name, ["start", *([base] if base else [])], to=to, stdout=subprocess.PIPE)
             if started.returncode:
                 sys.exit(started.returncode)
@@ -199,6 +211,8 @@ def send(name, root, arguments, extra=None, version=None, reference=None, to=Non
         if code != MOVED:
             # The worker took the files before it ran anything, so also after a failed test.
             state.write_text(json.dumps({"tree": after, "tip": tip, "shell": known.get("shell", True) or arguments[0] == "sh"}))
+            if code == TAKEN and OFFER:
+                raise Taken
             return code
         known = {}
     sys.exit("The worker's copy keeps changing; is another session using this checkout?")
@@ -225,7 +239,28 @@ def has_room(base, kind, *places):
         return False
 
 
-def on_second(kind, root, where, work, places=()):
+def either(kind, root, where, there, here, places=()):
+    """What `there` returns on the second machine, or `here` on the build server. A command that finds no room there waits in
+    the line of the server and still goes over as soon as there is some."""
+    if where or not os.access(SECOND[0], os.X_OK):
+        found = on_second(kind, root, where, there, places)
+        return here() if found is None else found
+    base = base_of(root)
+    if not has_room(base, kind, *places):
+        OFFER[:] = [base or "", kind, *(map(str, places or [1]))]
+        try:
+            return here()
+        except Taken:
+            pass
+        finally:
+            OFFER.clear()
+    OFFERED[:] = [base]
+    # What breaks off there is done here, and does not go over once more.
+    found = on_second(kind, root, where, there, places, promised=True)
+    return here() if found is None else found
+
+
+def on_second(kind, root, where, work, places=(), promised=False):
     """What `work` returns after the second machine did it, or None: then the build server has to. Only a finished
     comparison or reading counts there. After anything else the server starts from nothing, so a machine that is down,
     full or broken costs time and never decides anything."""
@@ -233,7 +268,7 @@ def on_second(kind, root, where, work, places=()):
         if where == "second":
             sys.exit("There is no second machine")
         return None
-    if not has_room(base_of(root), kind, *places):
+    if not promised and not has_room(base_of(root), kind, *places):
         if where == "second":
             sys.exit("The second machine has no room now, does not have this copy's base, or does not answer")
         return None
@@ -285,9 +320,9 @@ def shelled(name):
         state.write_text(json.dumps({**json.loads(state.read_text()), "shell": True}))
 
 
-def alone(name, root, verb, arguments, to):
+def alone(name, root, verb, arguments, to, tree):
     """Tests or types in a place of their own on the second machine. The reports come here, because the place goes."""
-    isolated, tree = f"{verb}_{uuid.uuid4().hex}", tree_now()
+    isolated = f"{verb}_{uuid.uuid4().hex}"
     try:
         code = send(isolated, root, [verb, *arguments], version=tree, to=to)
         if code not in (0, 1, 5):
@@ -409,7 +444,7 @@ def replay(tree, tip, name, machine, proof):
         print("The saved scenario is gone")
         sys.exit(75)
     to = SECOND if machine == "second" else None
-    if to and not has_room(tip, "pair"):
+    if to and not has_room(tip, "pair", "replay"):
         sys.exit(14)
     extra = {path.name: path for path in folder.glob("*.mjs")}
     code = send(name, Path.cwd(), ["pair", *args], extra, tree, to=to, on=tip)
@@ -539,29 +574,23 @@ def main():
         if "--sides" in arguments:
             sys.exit("--before already selects react,before,nsh")
         arguments += ["--sides", "react,before,nsh"]
-        code = on_second("pair", root, where, lambda to: apart(name, root, arguments, extra, tree, receipt, to, version))
-        if code is not None:
-            sys.exit(code)
-        reference = "before_" + uuid.uuid4().hex
-        try:
-            code = send(reference, root, ["reference"], version=version)
-            if code:
-                sys.exit(code)
-            return compare(name, root, arguments, extra, tree, receipt, reference)
-        finally:
-            forget(reference)
+        def here():
+            reference = "before_" + uuid.uuid4().hex
+            try:
+                return send(reference, root, ["reference"], version=version) or compare(name, root, arguments, extra, tree, receipt, reference)
+            finally:
+                forget(reference)
+        sys.exit(either("pair", root, where, lambda to: apart(name, root, arguments, extra, tree, receipt, to, version), here))
     if verb == "pair":
         if "--sides" in arguments and "before" in arguments[arguments.index("--sides") + 1].split(","):
             sys.exit("Use --before NAME to compare a fixed version")
-        code = on_second("pair", root, where, lambda to: apart(name, root, arguments, extra, tree, receipt, to))
-        if code is not None:
-            sys.exit(code)
-        return compare(name, root, arguments, extra, tree, receipt)
+        sys.exit(either("pair", root, where, lambda to: apart(name, root, arguments, extra, tree, receipt, to),
+                        lambda: compare(name, root, arguments, extra, tree, receipt)))
     if verb in ("test", "types"):
         kind = "types_ui" if verb == "types" and any(path.startswith("packages/ui/") for path in changed or []) else verb
-        code = on_second(kind, root, where, lambda to: alone(name, root, verb, arguments, to), [len(arguments)] if verb == "test" else [])
-        if code is not None:
-            sys.exit(code)
+        tree = tree_now()  # Once: the author goes on editing while this waits.
+        sys.exit(either(kind, root, where, lambda to: alone(name, root, verb, arguments, to, tree), lambda: send(name, root, [verb, *arguments], version=tree),
+                        [len(arguments)] if verb == "test" else []))
     sys.exit(send(name, root, [verb, *arguments], extra))
 
 
@@ -593,7 +622,7 @@ def recapture(root, arguments, own, where):
     tree = tree_now()
     # The worker lets an own kit only compare, and wants to hear that this is all it is asked for.
     asked = ["recapture", *(["--check"] if own else []), *options, *units]
-    out = on_second("recapture", root, where, lambda to: reading(root, asked, tree, to=to)) or reading(root, asked, tree, own)
+    out = either("recapture", root, where, lambda to: reading(root, asked, tree, to=to), lambda: reading(root, asked, tree, own))
     print(f"Pictures: {out}")
     fresh = sorted(str(path.relative_to(out / "files")) for path in (out / "files").rglob("*") if path.is_file())
     if (out / "differs").exists():

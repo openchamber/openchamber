@@ -92,6 +92,46 @@ class Client(unittest.TestCase):
         self.assertEqual(len(forget.call_args_list), 2)
 
 
+    def either(self, here, there=lambda to: 0, where=None):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return loop.either("test", Path("/copy"), where, there, here, [3])
+
+    def test_a_command_that_waits_on_the_server_still_goes_over(self):
+        self.answer, seen = SimpleNamespace(returncode=0, stdout=b'{"room": false}'), []
+        def here():
+            seen.append(list(loop.OFFER))
+            if loop.OFFER:
+                raise loop.Taken
+            return 7
+        self.assertEqual(self.either(here, lambda to: 1), 1)
+        self.assertEqual((seen, len(self.asked)), ([[TIP, "test", "3"]], 1), "the room is kept, so nobody asks again")
+        self.assertEqual(loop.OFFERED, [TIP])
+        # What breaks off there goes back, and stays.
+        self.assertEqual(self.either(here, mock.Mock(side_effect=SystemExit(255))), 7)
+        self.assertEqual(seen[1:], [[TIP, "test", "3"], []])
+        self.answer = SimpleNamespace(returncode=0, stdout=b'{"room": true}')
+        self.assertEqual(self.either(here, mock.Mock(side_effect=SystemExit(loop.UNBUILT))), 7)
+        self.assertEqual(seen.pop(), [], "it had room and broke, so it does not go there again")
+        self.assertEqual(self.either(here, where="server"), 7)
+        self.assertEqual(seen[3:], [[]])
+
+    def test_it_starts_there_on_the_base_it_was_offered_on(self):
+        self.addCleanup(loop.OFFERED.clear)
+        loop.OFFERED[:] = ["b" * 40]
+        for to, base in ((["second"], "b" * 40), (None, TIP)):
+            with mock.patch.object(loop, "git", return_value="/nowhere"), mock.patch.object(loop, "call", return_value=SimpleNamespace(returncode=5)) as call, \
+                    self.assertRaises(SystemExit):
+                loop.send("types_1", Path("/copy"), ["types"], version="tree", to=to)
+            self.assertEqual(call.call_args[0][1], ["start", base])
+
+    def test_only_the_server_hears_what_may_go_over(self):
+        self.addCleanup(loop.OFFER.clear)
+        loop.OFFER[:] = [TIP, "pair", "1"]
+        loop.call("chat", ["pair"])
+        loop.call("pair_1", ["pair"], to=["second"])
+        self.assertEqual(["NSH_LOOP_OFFER" in command for command in self.asked], [True, False])
+
+
 class Routing(unittest.TestCase):
     """Which tests and type checks may leave the server."""
 
@@ -142,15 +182,15 @@ class Routing(unittest.TestCase):
                     entry.size = len(text)
                     tar.addfile(entry, io.BytesIO(text.encode()))
             return SimpleNamespace(stdout=data.getvalue())
-        with mock.patch.object(loop, "tree_now", return_value="tree"), mock.patch.object(loop, "send") as send, \
+        with mock.patch.object(loop, "send") as send, \
                 mock.patch.object(loop, "call") as call, mock.patch.object(loop, "forget") as forget, contextlib.redirect_stdout(io.StringIO()) as said:
-            run = lambda: loop.alone("chat", Path("/copy"), "test", ["a"], ["second"])
+            run = lambda: loop.alone("chat", Path("/copy"), "test", ["a"], ["second"], "tree")
             send.return_value, call.return_value = 5, answer(tree="tree", code=5, files=["/there/17"])
             self.assertEqual(run(), 5)
             report = Path(said.getvalue().split(": ")[1].strip())
             self.assertEqual((report / "results.json.gz").read_text(), "report")
             call.return_value = answer(tree="tree", code=5, files=[])
-            self.assertEqual(loop.alone("chat", Path("/copy"), "types", [], ["second"]), 5)
+            self.assertEqual(loop.alone("chat", Path("/copy"), "types", [], ["second"], "tree"), 5)
             for wrong in (dict(tree="other", code=5, files=[]), dict(tree="tree", code=0, files=[])):
                 call.return_value = answer(**wrong)
                 with self.assertRaises(ValueError):
@@ -180,9 +220,12 @@ class Machine(unittest.TestCase):
         self.worker.MIRRORED.write_text("[]")
 
     def room(self, tip=TIP, kind="pair"):
+        return self.second.offer(tip, kind)
+
+    def asked(self, *arguments):
         said = io.StringIO()
         with contextlib.redirect_stdout(said):
-            self.second.offer(tip, kind)
+            self.second.asked(TIP, *arguments)
         return json.loads(said.getvalue())["room"]
 
     def test_offers_count_until_the_command_reserves(self):
@@ -199,6 +242,58 @@ class Machine(unittest.TestCase):
             for kind, left in (("bundle", ["pair", "pair", "test"]), ("pair", ["pair", "test"]), ("pair", ["pair", "test"])):
                 self.worker.wait_for_memory(kind, pair)
                 self.assertEqual(kinds(), left)
+
+    def offers(self, *waiting):
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            self.second.offers(json.dumps(waiting))
+        return json.loads(said.getvalue())
+
+    def test_the_line_of_the_server_comes_before_a_later_command(self):
+        pair = (TIP, "pair", "1")
+        self.assertEqual(self.offers(pair, pair, ("b" * 40, "types", "1"), pair, pair, (TIP, "recapture", "1")), [0, 1, 3])
+        for path in self.second.PROMISES.iterdir():
+            path.unlink()
+        # The line was refused a pair and will ask again. Nobody refused it types here: that tip is not here at all.
+        self.assertEqual([self.asked("pair"), self.asked("types")], [False, True])
+        os.utime(self.second.WANTED / "pair", (1, 1))
+        self.assertTrue(self.asked("pair"))
+
+    def test_a_replay_passes_the_line_once_in_ten_minutes(self):
+        self.second.WANTED.mkdir()
+        (self.second.WANTED / "pair").touch()
+        self.assertEqual([self.asked("pair", "replay") for _ in range(2)], [True, False])
+        os.utime(self.second.REPLAYED, (1, 1))
+        self.assertTrue(self.asked("pair", "replay"))
+
+    def test_a_refused_run_of_tests_keeps_no_place(self):
+        self.second.JUDGES.touch()
+        self.left = 0
+        for _ in range(3):
+            self.assertEqual(self.offers((TIP, "test", "4")), [])
+        self.assertEqual(list((self.worker.ROOT / "promised-places").iterdir()), [])
+        self.left = 25
+        self.assertEqual(self.offers((TIP, "test", "4")), [0])
+
+    def test_the_server_asks_for_its_line_and_tells_who_may_go(self):
+        line, other = self.worker.line, mock.Mock()
+        self.second.SETTINGS.write_text("{}")
+        rows = [("a", dict(offer=[TIP, "pair", "1"])), ("b", dict(offer=None)), ("c", {}), ("d", dict(offer=[TIP, "test", "2"]))]
+        line.waiting.mkdir(parents=True)
+        (line.waiting / "d").touch()
+        line.moved.mkdir(parents=True)
+        (line.moved / "old").touch()
+        os.utime(line.moved / "old", (1, 1))
+        with mock.patch.object(line, "tickets", lambda: rows), mock.patch.object(self.second, "Other", return_value=other):
+            other.ask.return_value = "[1]"
+            self.second.ask()
+            self.assertEqual(json.loads(other.ask.call_args[0][1]), [[TIP, "pair", "1"], [TIP, "test", "2"]])
+            self.assertEqual([path.name for path in line.moved.iterdir()], ["d"])
+            other.ask.side_effect = subprocess.TimeoutExpired("ssh", 20)
+            self.second.ask()
+            self.assertEqual(json.loads(other.ask.call_args[0][1]), [[TIP, "pair", "1"]])
+        self.assertEqual([path.name for path in line.moved.iterdir()], ["d"])
+        self.assertIn("TimeoutExpired", (self.worker.ROOT / "ask-failed").read_text())
 
     def test_memory_decides_too(self):
         self.left = 5 + 5
@@ -247,9 +342,9 @@ class Machine(unittest.TestCase):
                 fcntl.flock(file, fcntl.LOCK_EX)
                 file.write(json.dumps({"want": want, "held": 0}))
                 file.flush()
-            self.assertEqual([self.second.places(count) for count in (4, 2)], [False, True])
+            self.assertEqual([bool(self.second.places(count)) for count in (4, 2)], [False, True])
             # The second ticket came after that promise, so the run that got it has begun.
-            self.assertEqual([self.second.places(count) for count in (4, 3, 1)], [False, True, False])
+            self.assertEqual([bool(self.second.places(count)) for count in (4, 3, 1)], [False, True, False])
         kept = self.worker.ROOT / "promised-places"
         for path in list(kept.iterdir()):
             path.rename(kept / f"1-{path.name.split('-')[1]}")
@@ -257,7 +352,7 @@ class Machine(unittest.TestCase):
 
     def test_no_tests_before_the_records_came_or_long_after(self):
         said = io.StringIO()
-        with contextlib.redirect_stdout(said), mock.patch.object(self.second, "offer") as offer:
+        with contextlib.redirect_stdout(said), mock.patch.object(self.second, "offer", return_value=True) as offer:
             self.second.asked(TIP, "test", "1")
             self.second.records("[]")
             self.second.asked(TIP, "test", "1")
@@ -270,12 +365,12 @@ class Machine(unittest.TestCase):
     def test_a_large_run_asks_for_no_more_than_it_gets(self):
         said = io.StringIO()
         self.second.records("[]")
-        with contextlib.redirect_stdout(said), mock.patch.object(self.second, "offer") as offer:
+        with contextlib.redirect_stdout(said), mock.patch.object(self.second, "offer", return_value=True) as offer:
             self.second.asked(TIP, "test", "40")
             self.second.asked(TIP, "test", "3")
             self.second.asked(TIP, "types")
         self.assertEqual([call.args for call in offer.call_args_list], [(TIP, "test"), (TIP, "types")])
-        self.assertEqual(json.loads(said.getvalue()), {"room": False})
+        self.assertEqual([json.loads(line)["room"] for line in said.getvalue().splitlines()], [True, False, True])
 
     def test_marks_of_records_come_and_go_and_start_nothing(self):
         mark = self.worker.TIPS / TIP / "record.json"

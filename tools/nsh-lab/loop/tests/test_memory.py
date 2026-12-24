@@ -242,6 +242,27 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(self.line.tickets(), [])
         self.assertEqual(len(self.line.log.read_text().splitlines()), 5)
 
+    def test_a_command_leaves_the_line_for_the_second_machine(self):
+        self.left, asked = -7, []
+        (self.worker.ROOT / "second.json").write_text("{}")
+        def ask():
+            asked.extend(row["offer"] for _, row in self.line.tickets())
+            if len(asked) == 3:
+                self.line.moved.mkdir()
+                (self.line.moved / self.line.tickets()[0][0]).touch()
+        place = SimpleNamespace(name="chat", unit="nsh-loop-chat")
+        with mock.patch.object(self.worker, "ask_second", ask), mock.patch.object(self.worker.admission.time, "sleep", lambda _: None), \
+                mock.patch.dict(self.worker.os.environ, NSH_LOOP_OFFER="tip pair 1"):
+            with self.assertRaises(SystemExit) as gone:
+                self.worker.wait_for_memory("pair", place)
+            self.assertEqual((gone.exception.code, asked), (self.worker.TAKEN, [["tip", "pair", "1"]] * 3))
+            self.assertEqual((self.line.tickets(), self.line.running(), list(self.line.moved.iterdir())), ([], [], []))
+            self.assertTrue(json.loads(self.line.log.read_text())["moved"])
+            # Only the step that the offer is for may go: this one has a compiler here and none there.
+            self.left = 20
+            self.assertTrue(self.worker.wait_for_memory("rust", place))
+        self.assertEqual(len(asked), 3)
+
     def test_a_wait_tells_why_every_30_s_and_at_its_end(self):
         self.left, now = -7, [1000.0]
         def tick(_):
