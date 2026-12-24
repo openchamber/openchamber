@@ -70,6 +70,8 @@ export const isNativeWindowVisible = (window) => Boolean(
 export const attachWindowEvents = (window, emit, platform = process.platform, desktop) => {
   const reportVisibility = () => emit(window, 'openchamber:window-visibility', isNativeWindowVisible(window));
   for (const event of ['show', 'hide', 'minimize', 'restore']) window.on(event, reportVisibility);
+  window.on('focus', () => emit(window, 'openchamber:window-focus', true));
+  window.on('blur', () => emit(window, 'openchamber:window-focus', false));
 
   if (desktop && (process.platform === 'darwin' || supportsAcrylic() || desktop.windowBlur?.supported)) attachWindowTransparency(window, desktop);
   if (desktop && platform === 'linux') answerTransparencyFailure(window.webContents, desktop.isLocalSender);
