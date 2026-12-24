@@ -72,6 +72,7 @@ interface MachineRowProps {
 export function MachineRow({ machine, controls = [], listedOnOtherServer, onChange, onSetUpAccount, onPairAgain, accountWindow, accountLink, account, accountPending = false }: MachineRowProps) {
   const { t } = useI18n();
   const { isMobile } = useDeviceInfo();
+  const addressLabelId = React.useId();
   const [dialog, setDialog] = React.useState<'rename' | 'remove' | 'remove-connection' | 'slots' | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [name, setName] = React.useState('');
@@ -288,10 +289,15 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
                 </DropdownMenuSub>
               )
             )}
-            {controls.map((entry) => (
+            {controls.map((entry, index) => (
               <React.Fragment key={entry.address}>
-                {controls.length > 1 && <DropdownMenuLabel dir="ltr" className="truncate typography-micro text-muted-foreground">{entry.address}</DropdownMenuLabel>}
-                <DropdownMenuItem onClick={entry.switchTo}>{t('settings.machines.window.switch')}</DropdownMenuItem>
+                {controls.length > 1 && (
+                  <DropdownMenuLabel id={`${addressLabelId}-${index}`} dir="ltr" className="flex min-w-0 items-center gap-2 typography-micro text-muted-foreground">
+                    <span className="min-w-0 truncate" title={entry.address}>{entry.address}</span>
+                    {entry.isCurrent && <span dir="auto" className="shrink-0 text-foreground">{' '}{t('desktopHostSwitcher.header.current')}</span>}
+                  </DropdownMenuLabel>
+                )}
+                <DropdownMenuItem onClick={entry.switchTo} aria-describedby={controls.length > 1 ? `${addressLabelId}-${index}` : undefined}>{t('settings.machines.window.switch')}</DropdownMenuItem>
                 <DropdownMenuItem onClick={entry.openWindow}>{t('settings.machines.open')}</DropdownMenuItem>
                 {entry.connection && (
                   <DropdownMenuItem onClick={entry.connection.toggle}>

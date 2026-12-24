@@ -169,6 +169,37 @@ test("on this computer's server keeps a saved connection's menu open when its ma
   expect(menuItems().map((item) => item.textContent)).toContain('Rename');
 });
 
+for (const currentId of ['lan', 'vpn']) {
+  test(`marks the current address on a machine with LAN and VPN connections (${currentId})`, async () => {
+    const lan = 'http://192.0.2.20:3000/';
+    const vpn = 'http://198.51.100.20:3000/';
+    host = { id: 'lan', label: 'Workshop', url: lan, nodeId: 'node-1', serverId: 'server-1' };
+    otherHosts = [{ ...host, id: 'vpn', url: vpn }];
+    defaultHostId = 'lan';
+    directStatus = 'ok';
+    Object.assign(globalThis, {
+      fetch: async (input: RequestInfo | URL) => {
+        const { pathname } = new URL(input instanceof Request ? input.url : input, 'http://localhost/');
+        if (pathname === '/api/fs/home') return Response.json({ home: '/home/test' });
+        return pathname === '/api/openchamber/nodes'
+          ? Response.json({ nodes: [machine('node-1', 'Workshop', 'server-1')] })
+          : Response.json({}, { status: 404 });
+      },
+    });
+    switchRuntimeEndpoint({ apiBaseUrl: currentId === 'lan' ? lan : vpn, runtimeKey: `host:${currentId}` });
+
+    await render();
+    const switchActions = (await openMenu('Workshop')).filter((item) => item.textContent === 'Switch this window to it');
+
+    const labels = [...document.querySelectorAll('[data-slot="dropdown-menu-label"]')];
+    expect(switchActions.map((action) => document.getElementById(action.getAttribute('aria-describedby') ?? ''))).toEqual(labels);
+    const currentAddress = currentId === 'lan' ? lan : vpn;
+    const otherAddress = currentId === 'lan' ? vpn : lan;
+    expect(labels.find((label) => label.textContent?.startsWith(currentAddress))?.textContent).toContain('Current');
+    expect(labels.find((label) => label.textContent?.startsWith(otherAddress))?.textContent).toBe(otherAddress);
+  });
+}
+
 test("on another computer's server lists each computer once, marks that server, and removes from one list at a time", async () => {
   let machines = [machine('there-1', 'Lab', 'server-3'), machine('there-2', 'Workshop', 'server-2')];
   const answer = async (input: RequestInfo | URL, init?: RequestInit) => {
