@@ -1,7 +1,7 @@
 import { expect, jest, test } from 'bun:test';
 
-import { configureRuntimeUrlResolver } from './runtime-url';
-import { answerSecretRequest, forgetSavedSecret, readSecretCard, readSecretCardAnswer, readSecretConnection, secretRoute } from './secretRequestAnswer';
+import { configureRuntimeUrlResolver, setRuntimeUrlResolver } from './runtime-url';
+import { answerSecretRequest, forgetSavedSecret, readSecretCard, readSecretCardAnswer, readSecretConnection, rememberedRefusal, secretRoute } from './secretRequestAnswer';
 
 const MACHINE_DIRECTORY = '/nodes/a1b2c3d4e5f6/home/me/app';
 const json = (status: number, body: string) => new Response(body, { status, headers: { 'content-type': 'application/json' } });
@@ -45,10 +45,35 @@ test('a machine card read that fails is no answer and is read again: an unreacha
   }
 });
 
-test('a hub older than these routes shows the machine-only note instead of reading forever', async () => {
+test('a hub older than these routes shows the machine-only note on its 404 instead of reading forever, and a 403 or 409 brings the note on its status alone', async () => {
   expect(await readSecretCardAnswer(json(404, JSON.stringify({ error: 'Not Found' })), true)).toEqual({ kind: 'machine-only', needsUpdate: false });
-  expect(await readSecretCardAnswer(new Response('<!doctype html><title>OpenCode</title>', { status: 200, headers: { 'content-type': 'text/html' } }), true)).toEqual({ kind: 'machine-only', needsUpdate: false });
-  expect(await readSecretCardAnswer(json(200, JSON.stringify({ sessions: {} })), true)).toEqual({ kind: 'machine-only', needsUpdate: false });
+  expect(await readSecretCardAnswer(new Response('Cannot GET /api/openchamber/nodes/a1b2c3d4e5f6/secret/fields', { status: 404, headers: { 'content-type': 'text/html' } }), true)).toEqual({ kind: 'machine-only', needsUpdate: false });
+  expect(await readSecretCardAnswer(new Response('<!doctype html><title>Forbidden</title>', { status: 403, headers: { 'content-type': 'text/html' } }), true)).toEqual({ kind: 'machine-only', needsUpdate: false });
+  expect(await readSecretCardAnswer(json(409, '{}'), true)).toEqual({ kind: 'machine-only', needsUpdate: false });
+});
+
+const breaksOff = (status: number) => new Response(new ReadableStream({
+  start(controller) {
+    controller.enqueue(new TextEncoder().encode('{"card":'));
+    controller.error(new TypeError('The network connection was lost.'));
+  },
+}), { status, headers: { 'content-type': 'application/json' } });
+
+test('a machine card read is no answer, read again, unless the hub sends its reply, a 403, a 404 or a 409: any other status, a 204, a body that is not its reply or one that breaks off never bring the machine-only note', async () => {
+  const read: Array<[string, unknown]> = [];
+  const replies: Array<[string, () => Response]> = [
+    ['400', () => json(400, JSON.stringify({ error: 'Name the session and the call' }))],
+    ['425', () => json(425, JSON.stringify({ error: 'too early' }))],
+    ['413', () => json(413, JSON.stringify({ error: 'too large' }))],
+    ['204', () => new Response(null, { status: 204 })],
+    ['200 html', () => new Response('<!doctype html><title>OpenCode</title>', { status: 200, headers: { 'content-type': 'text/html' } })],
+    ['200 another reply', () => json(200, JSON.stringify({ sessions: {} }))],
+    ['200 broken', () => breaksOff(200)],
+    ['404 broken', () => breaksOff(404)],
+  ];
+  for (const [label, reply] of replies) read.push([label, await readSecretCardAnswer(reply(), true)]);
+  expect(read).toEqual(replies.map(([label]) => [label, null]));
+  expect(await readSecretCardAnswer(breaksOff(200), false)).toBeNull();
 });
 
 test('the server says whether this window may send a typed value, and a server older than that answer is judged by the window\'s address', async () => {
@@ -78,7 +103,7 @@ test('the server says whether this window may send a typed value, and a server o
   }
 });
 
-test('a connection read that fails is no answer, and only a 404 or an answer without the server\'s verdict, an older server handing the read to OpenCode, is judged by the window\'s address', async () => {
+test('a connection read that fails or whose body breaks off is no answer, and only a 404 or an answer without the server\'s verdict, an older server handing the read to OpenCode, is judged by the window\'s address', async () => {
   const realFetch = globalThis.fetch;
   let answer = () => json(200, '{}');
   globalThis.fetch = Object.assign(async () => answer(), realFetch);
@@ -91,13 +116,16 @@ test('a connection read that fails is no answer, and only a 404 or an answer wit
     }
     expect(read).toEqual([[401, null], [403, null], [500, null], [502, null], [503, null]]);
 
-    answer = () => json(200, JSON.stringify({ canSendValues: false }));
-    expect(await readSecretConnection(8_000)).toMatchObject({ canSendValues: false, judged: true });
     answer = () => json(404, JSON.stringify({ error: 'Not Found' }));
     expect(await readSecretConnection(8_000)).toMatchObject({ canSendValues: true, judged: false });
     answer = () => new Response('<!doctype html><title>OpenCode</title>', { status: 200, headers: { 'content-type': 'text/html' } });
     expect(await readSecretConnection(8_000)).toMatchObject({ canSendValues: true, judged: false });
+    answer = () => breaksOff(200);
+    expect(await readSecretConnection(8_000)).toBeNull();
+    answer = () => json(200, JSON.stringify({ canSendValues: false }));
+    expect(await readSecretConnection(8_000)).toMatchObject({ canSendValues: false, judged: true });
     configureRuntimeUrlResolver({ apiBaseUrl: 'http://192.168.1.36:3631' });
+    answer = () => new Response('<!doctype html><title>OpenCode</title>', { status: 200, headers: { 'content-type': 'text/html' } });
     expect(await readSecretConnection(8_000)).toMatchObject({ canSendValues: false, judged: false });
   } finally {
     globalThis.fetch = realFetch;
@@ -267,6 +295,77 @@ test('a typed value leaves only on the connection the server allowed it on, and 
       '/api/openchamber/nodes/a1b2c3d4e5f6/secret/forget-saved',
       '/api/openchamber/nodes/a1b2c3d4e5f6/secret/answer',
     ]);
+  } finally {
+    globalThis.fetch = realFetch;
+    configureRuntimeUrlResolver({});
+  }
+});
+
+test('once the server refuses a typed value on a route, by its verdict or by refusing the value itself, no later answer without its verdict lets one through there; only its own allow does, a route the window comes back to keeps what it said, and another route starts over', async () => {
+  const realFetch = globalThis.fetch;
+  const posts: unknown[] = [];
+  const html = () => new Response('<!doctype html><title>OpenCode</title>', { status: 200, headers: { 'content-type': 'text/html' } });
+  const notFound = () => json(404, JSON.stringify({ error: 'Not Found' }));
+  let connectionReply: () => Response = notFound;
+  let answerReply = () => json(403, JSON.stringify({ error: 'This connection is plain HTTP', code: 'insecure_connection' }));
+  globalThis.fetch = Object.assign(async (url: string | URL | Request, init?: RequestInit) => {
+    if (String(url).includes('/secret/connection')) return connectionReply();
+    posts.push(JSON.parse(String(init?.body)));
+    return answerReply();
+  }, realFetch);
+  const typed = { sessionId: 'ses_1', callId: 'call_1', value: 'fixture-not-a-secret' };
+  const declined = { sessionId: 'ses_1', callId: 'call_1', declined: true as const };
+  try {
+    const hub = configureRuntimeUrlResolver({ apiBaseUrl: 'https://hub.example.com' });
+    const byAddress = await readSecretConnection(8_000);
+    expect(byAddress).toMatchObject({ canSendValues: true, judged: false });
+    expect(rememberedRefusal()).toBeNull();
+
+    for (const where of ['/home/me/app', MACHINE_DIRECTORY]) {
+      await expect(answerSecretRequest(typed, where, byAddress)).rejects.toThrow('This connection is plain HTTP');
+    }
+    expect(posts.length).toBe(2);
+    expect(rememberedRefusal()).toMatchObject({ canSendValues: false, judged: true });
+    for (const where of ['/home/me/app', MACHINE_DIRECTORY]) {
+      await expect(answerSecretRequest(typed, where, byAddress)).rejects.toThrow('plain HTTP from another computer');
+    }
+    expect(posts.length).toBe(2);
+
+    const read: unknown[] = [];
+    for (const reply of [notFound, html, () => json(200, '{}')]) {
+      connectionReply = reply;
+      read.push(await readSecretConnection(8_000));
+    }
+    expect(read).toMatchObject([{ canSendValues: false, judged: true }, { canSendValues: false, judged: true }, { canSendValues: false, judged: true }]);
+    connectionReply = () => {
+      throw new TypeError('Failed to fetch');
+    };
+    expect(await readSecretConnection(8_000)).toBeNull();
+    expect(rememberedRefusal()).toMatchObject({ canSendValues: false });
+
+    answerReply = () => json(200, '{}');
+    await answerSecretRequest(declined, '/home/me/app', null);
+    expect(posts.at(-1)).toEqual(declined);
+
+    connectionReply = () => json(200, JSON.stringify({ canSendValues: true }));
+    const allowed = await readSecretConnection(8_000);
+    expect(allowed).toMatchObject({ canSendValues: true, judged: true });
+    expect(rememberedRefusal()).toBeNull();
+    await answerSecretRequest(typed, '/home/me/app', allowed);
+    expect(posts.at(-1)).toEqual(typed);
+
+    connectionReply = () => json(200, JSON.stringify({ canSendValues: false }));
+    expect(await readSecretConnection(8_000)).toMatchObject({ canSendValues: false, judged: true });
+    connectionReply = html;
+    expect(await readSecretConnection(8_000)).toMatchObject({ canSendValues: false, judged: true });
+
+    configureRuntimeUrlResolver({ apiBaseUrl: 'https://other-hub.example.com' });
+    expect(rememberedRefusal()).toBeNull();
+    expect(await readSecretConnection(8_000)).toMatchObject({ canSendValues: true, judged: false });
+
+    setRuntimeUrlResolver(hub);
+    expect(rememberedRefusal()).toMatchObject({ canSendValues: false });
+    expect(await readSecretConnection(8_000)).toMatchObject({ canSendValues: false, judged: true });
   } finally {
     globalThis.fetch = realFetch;
     configureRuntimeUrlResolver({});
