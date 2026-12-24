@@ -4,6 +4,7 @@ import type { JSX } from "nsh";
 import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { ComposerFloatingPanel, type FloatingPanelClearance } from "./composer-floating-panel";
+import { FOCUS_FILL } from "./focus";
 import { FormCard } from "./form-card";
 import { Icon, type IconName } from "./icon";
 import { MessageList } from "./message-list";
@@ -102,11 +103,11 @@ export function BtwPanel(props: BtwPanelProps) {
         header={<>
           {toggle ? (
             <Tooltip side="top" sideOffset={6} content={label}>
-              <Button testID={id("toggle")} variant="ghost" accessibilityLabel={label} onPress={toggle}
-                class="h-auto min-w-0 gap-2 rounded-none bg-transparent p-0 text-muted-foreground hover:bg-transparent hover:text-foreground">
+              <View testID={id("toggle")} role="button" accessibilityLabel={label} accessibilityState={{ disabled: false }} onPress={toggle}
+                class={`min-w-0 flex-row items-center justify-center gap-2 text-muted-foreground hover:text-foreground pointer-coarse:min-h-9 pointer-coarse:min-w-9 ${FOCUS_FILL}`}>
                 {collapsed && props.collapsedBusy ? <Spinner class="size-3.5" /> : <Icon name="chat-ai-3" class="size-3.5" />}
                 <Icon name={collapsed ? "arrow-up-s" : "arrow-down-s"} class="size-4" />
-              </Button>
+              </View>
             </Tooltip>
           ) : (
             <View class="min-w-0 flex-row items-center gap-2 text-muted-foreground">

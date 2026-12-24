@@ -37,7 +37,7 @@ export type EndFollowOptions = {
   now?: () => number;
 };
 
-const browserFrame = (run: (time: number) => void) => {
+export const browserFrame = (run: (time: number) => void) => {
   const frame = requestAnimationFrame(run);
   return () => cancelAnimationFrame(frame);
 };

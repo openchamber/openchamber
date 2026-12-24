@@ -12,6 +12,7 @@ import { Icon } from "../../ui/icon";
 import { PauseClock } from "../../ui/pause-clock";
 import { PermissionCard } from "../../ui/permission-card";
 import { SessionErrorNotice } from "../../ui/session-error-notice";
+import { fadeMask, scrollEdges, type ScrollEdges, type ScrollGeometry } from "../../ui/scroll-shadow";
 import { Spinner } from "../../ui/spinner";
 import { createBtwRequests, type BtwRequestCards } from "./btw-requests";
 import { claimSideSession, createSideTranscript } from "./side-session";
@@ -19,6 +20,9 @@ import { claimSideSession, createSideTranscript } from "./side-session";
 const BODY_MAX = 520;
 const BODY_SHARE_OF_WINDOW = 0.55;
 const BODY_PADDING = 12;
+const SCROLLBAR_STRIP = 6;
+const EDGE_PADDING = 4;
+const FADE = 32;
 const FILL_GUTTER = 16;
 
 /**
@@ -74,6 +78,11 @@ export function BtwMessages(props: {
   const store = props.store;
   const requests = props.requests;
   const contentHeight = signal<number | null>(null);
+  const edges = signal<ScrollEdges>({ before: false, after: false }, { equals: (a, b) => a.before === b.before && a.after === b.after });
+  const scrolled = (geometry: ScrollGeometry) => {
+    contentHeight.set(geometry.content);
+    edges.set(geometry.content <= maxHeight() ? { before: false, after: false } : scrollEdges(geometry, 0));
+  };
   const width = signal(0);
   const columnPadding = () => windowSize().width >= 1024
     ? Math.min(24, Math.max(16, width() * 0.03))
@@ -100,7 +109,7 @@ export function BtwMessages(props: {
   const empty = computed(() => store.rows().length === 0);
 
   const footer = () => (
-    <View testID={part("footer")}>
+    <View testID={part("footer")} class={props.fill ? undefined : "px-3 pt-2"}>
       {blocked() ? (
         <View testID={part("requests")} style={{ paddingHorizontal: props.fill ? FILL_GUTTER : columnPadding() }}>
           <Each of={requests.forms()} key={(entry) => entry.key}>{(entry) => <FormCard {...entry().props} testID={part(`form-${entry().key}`)} />}</Each>
@@ -137,19 +146,19 @@ export function BtwMessages(props: {
       {props.fill ? null : <Text class="text-sm">{t("chat.btw.loading")}</Text>}
     </View>
   )) : untracked(() => (
-    <View testID={part("body")} onLayout={({ bounds }) => width.set(bounds.size.width - BODY_PADDING * 2)} class={`relative w-full flex-col overflow-hidden ${props.fill ? "min-h-0 flex-1" : "px-3 py-1"}`} style={{ height: props.fill ? undefined : height() }}>
+    <View testID={part("body")} onLayout={({ bounds }) => width.set(bounds.size.width - SCROLLBAR_STRIP - BODY_PADDING * 2)} class={`relative w-full flex-col overflow-hidden ${props.fill ? "min-h-0 flex-1" : "pr-[6px]"}`} style={props.fill ? undefined : { height: height(), maskImage: fadeMask(edges(), FADE, "vertical", height()) }}>
       <Transcript
         store={store}
         testID={part("transcript")}
-        topInset={props.fill ? 48 : 0}
-        tailReserve={0}
-        gutterPx={props.fill ? () => FILL_GUTTER : columnPadding}
+        topInset={props.fill ? 48 : EDGE_PADDING}
+        tailReserve={props.fill ? 0 : EDGE_PADDING}
+        gutterPx={() => props.fill ? FILL_GUTTER : BODY_PADDING + columnPadding()}
         peek={!props.fill}
         rowClass=""
         footer={footer}
         pinEnd
         filePanelDirectory={props.filePanelDirectory}
-        onContentHeight={contentHeight.set}
+        onScrollGeometry={scrolled}
       />
     </View>
   ));

@@ -760,7 +760,7 @@ export function FooterRow(props: { row: () => Of<"footer">; directory?: () => st
           testID={`transcript-turn-${props.row().messageId}`}
         />
       )}</If>
-      {props.errorOnly ? null : <View class="mt-2 mb-1 select-none pb-2">
+      {props.errorOnly ? (props.turn?.().turnId ? <View class="h-2" /> : null) : <View class="mt-2 mb-1 select-none pb-2">
         {/* React's footer keeps its changed-files row mounted under the facts row, so its column
             always spends the 1.5 gap on it; with no row here the footer would stand 6px shorter. */}
         <View class="mb-1.5 min-w-0 flex-row items-center gap-3">

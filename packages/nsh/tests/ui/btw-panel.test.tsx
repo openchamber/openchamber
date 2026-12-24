@@ -43,6 +43,7 @@ test("the toggle expands and collapses the parent panel, and collapsed Escape is
   const app = await openUnit("btw-panel-collapsed-idle");
   const toggle = "id:btw-toggle";
   expect(app.accessibility(toggle)).toMatchObject({ role: "button", name: "Expand the btw panel", disabled: false });
+  expect(app.layout(toggle)).toMatchObject({ width: 38, height: 16 });
   await app.keyboard.press("escape");
   expect(probeCount(app, "exit")).toBe(0);
   await app.press(toggle);

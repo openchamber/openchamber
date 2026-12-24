@@ -12,6 +12,7 @@ import { subscribeRuntimeEndpointChanged } from "../state/runtime-switch";
 import type { TranscriptStore } from "../stores/transcript";
 import type { PartMatch } from "../stores/transcript-search";
 import { ChatHistoryHeader } from "../ui/chat-history-header";
+import type { ScrollGeometry } from "../ui/scroll-shadow";
 import { holdMatchInMiddle } from "./match-hold";
 import { ANCHOR_HOLD_MAX_FRAMES, ANCHOR_HOLD_STABLE_FRAMES } from "./open-position";
 import type { ListPosition, RowAnchor } from "./open-position";
@@ -22,7 +23,7 @@ import type { PromptContext } from "./message-contexts";
 import { FoldRow, FooterRow, GroupRow, ReasoningRow, TextRow, ToolRow, UserRow } from "./TranscriptRows";
 import type { TranscriptTableExpansion } from "./part-text";
 import { createRowMotions } from "./row-motion";
-import { createEndFollow, type EndGeometry } from "./follow-end";
+import { browserFrame, createEndFollow, type EndGeometry } from "./follow-end";
 import type { LiveUiBlocks } from "./live-ui-block";
 import { createUiBlockAnswers } from "./ui-block-answers";
 
@@ -80,7 +81,7 @@ export function Transcript(props: {
   /** Whether the list has scrolled off its top, as React's `useScrollShadow` decides it (more than 1 pt), for the top fade. */
   onScrolledChange?: (scrolled: boolean) => void;
   /** The rows' laid-out height with the insets, for a host that sizes the list to its content (the btw panel). */
-  onContentHeight?: (height: number) => void;
+  onScrollGeometry?: (geometry: ScrollGeometry) => void;
   onView?: (view: TranscriptView | null) => void;
   /** The reader started a wheel or drag scroll: a pending entry position must not move the view afterwards. */
   onUserScroll?: () => void;
@@ -183,7 +184,7 @@ export function Transcript(props: {
   cleanup(motions.finishAll);
   const startPadding = () => props.topInset ?? (history ? 0 : 48);
   const endPadding = () => props.tailReserve ?? TAIL_RESERVE;
-  const readEnd = async (replyKey: string | null): Promise<EndGeometry | null> => {
+  const readEnd = async (replyKey: string | null): Promise<(EndGeometry & { content: number }) | null> => {
     if (!list || !contentStart || !rowsEnd || !contentEnd || untracked(store.rows).length === 0) return null;
     const reply = replyKey === null ? undefined : [...cells].find((cell) => untracked(cell.row).key === replyKey);
     const [view, start, rows, end, floor, box] = await Promise.all([
@@ -198,6 +199,7 @@ export function Transcript(props: {
     return {
       scroll: view.pagePosition.y - top,
       end: Math.max(0, bottom - top - viewport),
+      content: bottom - top,
       viewport,
       footer: bottom - rows.pagePosition.y,
       hiddenBelow: rows.pagePosition.y - visibleEnd,
@@ -205,6 +207,26 @@ export function Transcript(props: {
         ? { key: replyKey, top: box.pagePosition.y + ANSWER_TOP - top, bottom: box.pagePosition.y + box.bounds.size.height - top }
         : null,
     };
+  };
+  let geometryFrame: (() => void) | null = null;
+  let geometryAsked = 0;
+  let geometryReported = 0;
+  cleanup(() => {
+    geometryFrame?.();
+    geometryReported = Infinity;
+  });
+  const reportGeometry = () => {
+    const report = props.onScrollGeometry;
+    if (!report || geometryFrame || geometryReported === Infinity) return;
+    geometryFrame = browserFrame(() => {
+      geometryFrame = null;
+      const ticket = ++geometryAsked;
+      void readEnd(null).catch(() => null).then((read) => {
+        if (!read || ticket < geometryReported) return;
+        geometryReported = ticket;
+        report({ at: read.scroll, content: read.content, viewport: read.viewport });
+      });
+    });
   };
   const follow = createEndFollow({
     read: (replyKey) => readEnd(replyKey).catch(() => null),
@@ -474,7 +496,7 @@ export function Transcript(props: {
     reportScrolled(event);
     selection?.scrolled();
     if (history) nearStart.set(event.offset.y < event.size.height * HISTORY_REACH_VIEWPORTS);
-    props.onContentHeight?.(event.contentSize.height);
+    reportGeometry();
     if (props.onView && store.rows().length > 0) track();
     logScroll?.(event);
   };
@@ -552,6 +574,7 @@ export function Transcript(props: {
         if (props.expandTables) viewportWidth.set(bounds.size.width);
         viewportHeight = bounds.size.height;
         follow.grew();
+        reportGeometry();
       }}
       ref={(node: ListRef) => {
         list = node;
@@ -586,13 +609,13 @@ export function Transcript(props: {
         </View>
       )}
       footer={() => (
-        <View>
+        <View onLayout={reportGeometry}>
           <View ref={(node: ViewRef) => { rowsEnd = node; }} />
           {props.footer?.()}
           <View ref={(node: ViewRef) => { contentEnd = node; }} />
         </View>
       )}
-      class="flex-1 bg-background"
+      class={props.peek ? "flex-1" : "flex-1 bg-background"}
       contentStyle={{ paddingTop: startPadding(), paddingBottom: endPadding() }}
     >
       {(row: () => Row) => {
@@ -631,6 +654,7 @@ export function Transcript(props: {
                     motions.measured(untracked(row).key, height);
                   }
                   follow.grew();
+                  reportGeometry();
                 }}
                 class="w-full max-w-[720px] shrink-0"
                 onMouseEnter={props.renderActions ? () => {

@@ -32,10 +32,11 @@ test("the btw panel insets rows and cards as React's columns do and shows no mod
     return box;
   };
   const panel = await reach("id:btw-body");
+  expect(app.viewStyle("id:btw-transcript")?.backgroundColor ?? null).toBe(null);
   const card = await reach("id:btw-form-frm_long");
-  expect([card.x - panel.x, panel.width - card.width]).toEqual([28, 56]);
+  expect([card.x - panel.x, panel.width - card.width]).toEqual([28, 62]);
   await reach("id:transcript-row-t:msg_25d1e0528001rs94CF2CqLhan0:text:0");
   expect(app.layout("id:transcript-row-f:msg_25d1e0528001rs94CF2CqLhan0")?.height ?? 0).toBe(0);
   const prompt = await reach("id:transcript-row-u:msg_25d1dff2a00185IIPL5wglGYdG");
-  expect([prompt.x - panel.x, panel.width - prompt.width]).toEqual([28, 56]);
+  expect([prompt.x - panel.x, panel.width - prompt.width]).toEqual([28, 62]);
 });
