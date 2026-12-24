@@ -1,0 +1,157 @@
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+index 029f6c4..407c145 100644
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -4339,7 +4339,7 @@ class Player {
+       img.className = "nsh-fill nsh-fit-cover";
+       img.addEventListener("load", () => this.imageLoaded(el, img));
+       img.addEventListener("error", () => this.imageFailed(el));
+-      el.append(img);
++      // In the view once it draws (`showImage`): a mask draws an icon.
+       el._img = img;
+       el.classList.add("nsh-clip");
+     }
+@@ -5064,6 +5064,7 @@ class Player {
+     if (!el) return;
+     const listened = el === this.root && el._events?.has("onBackPress");
+     el._events = new Set(events);
++    if (el._masked) this.loadMasked(el);
+     if (el === this.root && listened !== el._events.has("onBackPress")) {
+       // The app started or stopped hearing the back button: its entry
+       // (`holdsBack`) comes or goes.
+@@ -5648,7 +5649,7 @@ class Player {
+     if (ph && !el._ph) {
+       el._ph = document.createElement("img");
+       el._ph.draggable = false;
+-      el.insertBefore(el._ph, img);
++      el.insertBefore(el._ph, el.firstChild);
+     }
+     if (el._ph) {
+       el._ph.className = el._imgClass + (el._ph.classList.contains("nsh-hidden") ? " nsh-hidden" : "");
+@@ -5687,18 +5688,30 @@ class Player {
+       return;
+     }
+     el._src = src;
++    el._uri = uri;
+     el._failed = false;
+     if (el._ph) {
+       clearTimeout(el._phTimer);
+       el._ph.classList.remove("nsh-hidden");
+     }
+     if (!src) {
++      el._masked = false;
+       img.removeAttribute("src");
+       this.applyTint(el);
+       return;
+     }
+     // After the batch: its events may come after its props.
+     queueMicrotask(() => el._events.has("onLoadStart") && this.event(id, "onLoadStart"));
++    if (this.maskDraws(el)) {
++      el._masked = true;
++      img.remove();
++      // The source before may still be loading, or be about to fade in.
++      img.removeAttribute("src");
++      img.style.transition = img.style.opacity = "";
++      this.applyTint(el);
++      return;
++    }
++    this.showImage(el);
+     // Shown when it loaded: faded in over the placeholder, or at once.
+     img.style.transition = "";
+     img.style.opacity = fade > 0 ? "0" : "";
+@@ -5759,8 +5772,33 @@ class Player {
+     }
+   }
+ 
++  /** Whether the mask of `el`'s tint (`applyTint`) is all there is to its
++   * image: no fade, placeholder or event waits for an `<img>` to load, so
++   * the view does without one. Apps draw their icons this way, and each
++   * would hold a second element and a second load. */
++  maskDraws(el) {
++    return !!el._tint && !!el._src && !el._ph && !(el._fade > 0) && !LOAD_EVENTS.some((name) => el._events.has(name));
++  }
++
++  /** The `<img>` of `el` is in the view, over its placeholder and under
++   * its children. */
++  showImage(el) {
++    el._masked = false;
++    if (el._img.parentNode === el) return;
++    el.insertBefore(el._img, el._ph ? el._ph.nextSibling : el.firstChild);
++  }
++
++  /** The `<img>` that a mask stood in for (`maskDraws`) loads after all:
++   * the tint went, or the app waits for it to load. */
++  loadMasked(el) {
++    if (!el._masked || this.maskDraws(el)) return;
++    this.showImage(el);
++    this.setImageSource(el._img, el._uri, el._src);
++  }
++
+   applyTint(el) {
+     if (!el._img) return;
++    this.loadMasked(el);
+     if (el._tint && el._src) {
+       el._img.classList.add("nsh-hidden");
+       const fit = el._fit;
+@@ -14551,6 +14589,9 @@ class Player {
+   }
+ }
+ 
++/** The events of an image's loading. */
++const LOAD_EVENTS = ["onLoadStart", "onLoad", "onLoadEnd", "onError"];
++
+ /** The method that applies each kind of mount item, by the item's name
+  * (`["f", …]` is `op_f`'s): the names of `Player`'s `op_` methods, made once, so a
+  * batch builds no string per item. `apply` still looks the method up on the
+diff --git a/crates/nsh-platform-web/web/nsh.test.mjs b/crates/nsh-platform-web/web/nsh.test.mjs
+index e2e19e7..3f44625 100644
+--- a/crates/nsh-platform-web/web/nsh.test.mjs
++++ b/crates/nsh-platform-web/web/nsh.test.mjs
+@@ -8188,6 +8188,8 @@ function fakeElement(tag, attributes = {}) {
+     style: { value: { cssText: attributes.style ?? "" } },
+     childNodes: { value: [] },
+     append: { value(...nodes) { this.childNodes.push(...nodes); } },
++    insertBefore: { value(node) { this.childNodes.unshift(node); } },
++    remove: { value() {}, writable: true },
+     replaceWith: { value() {} },
+     listeners: { value: [] },
+     addEventListener: { value(type, listener) { this.listeners.push([type, listener]); } },
+@@ -8331,6 +8333,38 @@ test("a tinted image clears its mask and follows its resize mode", async (t) =>
+       assert.equal(el.classList.contains("nsh-old-tint"), false);
+       assert.equal(el._tintClass, null);
+     });
++    await t.test("a mask draws an icon without an image until the tint goes or the app waits for it", () => {
++      const { player } = fakePlayer();
++      const loads = [];
++      player.setImageSource = (img, uri) => loads.push(uri);
++      const uri = "https://example.test/icon.svg";
++      const shown = (change) => {
++        const el = imageView(null);
++        player.views = new Map([[8, el]]);
++        player.op_img([, 8, uri, "contain", null, 0, 0, "", null]);
++        assert.ok(el._tintClass);
++        assert.deepEqual([loads.length, el.childNodes.length], [0, 0]);
++        change(el);
++        const result = [loads.splice(0), el.childNodes.includes(el._img)];
++        player.op_img([, 8, null, "contain", null, 0, 0, "", null]);
++        assert.deepEqual(loads, []);
++        return result;
++      };
++      assert.deepEqual(shown((el) => { el._tint = null; player.applyTint(el); }), [[uri], true]);
++      // A source from before, still loading to fade in, neither fails nor hides the one after it.
++      const before = imageView(null);
++      before._tint = null;
++      player.views = new Map([[8, before]]);
++      player.setImageSource = (img, source) => { loads.push(source); img.setAttribute("src", source); };
++      player.op_img([, 8, "https://example.test/before.png", "contain", null, 0, 200, "", null]);
++      assert.equal(before._img.style.opacity, "0");
++      before._tint = "rgb(255, 0, 0)";
++      player.op_img([, 8, uri, "contain", null, 0, 0, "", null]);
++      assert.deepEqual([before._img.getAttribute("src"), before._img.style.opacity], [null, ""]);
++      loads.length = 0;
++      assert.deepEqual(shown((el) => { el._events.add("onLoad"); player.loadMasked(el); }), [[uri], true]);
++      assert.deepEqual(shown((el) => { el._events.add("onPress"); player.loadMasked(el); }), [[], false]);
++    });
+     await t.test("the same source follows a new resize mode", () => {
+       const { player } = fakePlayer();
+       const el = imageView(null);
