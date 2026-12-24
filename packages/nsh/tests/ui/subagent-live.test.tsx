@@ -1,4 +1,5 @@
 import { expectReactBox, matchesReactHeight } from "../helpers/react-box";
+import { expectReactTexts } from "../helpers/react-text";
 import { describe, expect, test } from "nsh/test";
 
 import { activityStates, contextStates } from "../../src/ui/subagent-live.states";
@@ -33,8 +34,7 @@ describe("SubagentLive", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("subagent-live");
     await app.waitFor("id:subagent-live-thinking");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("shows recent progress, keeps the last call, and respects quiet and alerts-only rows", async () => {

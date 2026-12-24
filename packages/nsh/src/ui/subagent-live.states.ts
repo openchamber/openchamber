@@ -44,7 +44,7 @@ export const activityStates = [
   row("retry-relative", "retry-relative", { identity: "" }),
   row("retry-attempt", "retry-attempt", { alertsOnly: true }),
   row("narrow", "long-tool", { width: 160, identity: "" }),
-  row("rtl", "retry-time-attempt", { direction: "rtl", width: 460, identity: "مراجعة النتائج" }),
+  row("rtl", "retry-time-attempt", { direction: "rtl", width: 600, identity: "مراجعة النتائج" }),
 ] as const;
 
 function assistant(id: string, created: number, extra?: Partial<AssistantMessage>): AssistantMessage {

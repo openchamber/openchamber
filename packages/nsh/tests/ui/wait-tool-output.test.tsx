@@ -1,6 +1,6 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
-import { expectReactText } from "../helpers/react-text";
+import { expectReactTexts } from "../helpers/react-text";
 
 import { t } from "../../src/lib/i18n";
 import { waitToolOutputStates } from "../../src/ui/wait-tool-output.states";
@@ -32,8 +32,7 @@ describe("WaitToolOutput", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("wait-tool-output");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("a script wait shows its code", async () => {

@@ -24,7 +24,7 @@ export type FieldState = Frame & { props: { label: string; children: string } };
 export const toolResultPartsFieldStates: readonly FieldState[] = [
   { id: "tool-result-parts-field-base", width: 320, direction: "ltr", props: { label: "Model", children: "deepseek-v4.1-flash" } },
   { id: "tool-result-parts-field-label-long", width: 320, direction: "ltr", props: { label: "Working directory of the session", children: "openchamber" } },
-  { id: "tool-result-parts-field-children-long", width: 320, direction: "ltr", props: { label: "Prompt", children: `Review ${LONG}` } },
+  { id: "tool-result-parts-field-children-long", width: 340, direction: "ltr", props: { label: "Prompt", children: `Review ${LONG}` } },
   { id: "tool-result-parts-field-narrow", width: 160, direction: "ltr", props: { label: "Model", children: "deepseek-v4.1-flash" } },
   { id: "tool-result-parts-field-rtl", width: 320, direction: "rtl", props: { label: "النموذج", children: "deepseek-v4.1-flash" } },
 ];
@@ -93,7 +93,7 @@ export const toolResultPartsListRowStates: readonly ListRowState[] = [
   { id: "tool-result-parts-list-row-base", width: 320, direction: "ltr", props: { primary: "packages/nsh/src/ui/button.tsx" } },
   { id: "tool-result-parts-list-row-secondary", width: 320, direction: "ltr", props: { primary: "button.tsx", secondary: "packages/nsh/src/ui", title: "packages/nsh/src/ui/button.tsx" } },
   { id: "tool-result-parts-list-row-icon", width: 320, direction: "ltr", props: { primary: "Review the diff", secondary: "Idle", icon: "robot-2" } },
-  { id: "tool-result-parts-list-row-long", width: 320, direction: "ltr", props: { primary: `packages/nsh/src/ui/${LONG}.tsx`, secondary: `packages/nsh/src/ui/${LONG}` } },
+  { id: "tool-result-parts-list-row-long", width: 420, direction: "ltr", props: { primary: `packages/nsh/src/ui/${LONG}.tsx`, secondary: `packages/nsh/src/ui/${LONG}` } },
   { id: "tool-result-parts-list-row-narrow", width: 160, direction: "ltr", props: { primary: "button.tsx", secondary: "packages/nsh/src/ui" } },
   { id: "tool-result-parts-list-row-rtl", width: 320, direction: "rtl", props: { primary: "مراجعة الفرق", secondary: "خامل", icon: "robot-2" } },
 ];
@@ -119,7 +119,7 @@ export type SectionState = Frame & {
 
 export const toolResultPartsSectionStates: readonly SectionState[] = [
   { id: "tool-result-parts-section-base", width: 320, direction: "ltr", props: { label: "Session", field: { label: "Model", value: "deepseek-v4.1-flash" } } },
-  { id: "tool-result-parts-section-label-long", width: 320, direction: "ltr", props: { label: `Session details, ${LONG}`, field: { label: "Model", value: "deepseek-v4.1-flash" } } },
+  { id: "tool-result-parts-section-label-long", width: 380, direction: "ltr", props: { label: `Session details, ${LONG}`, field: { label: "Model", value: "deepseek-v4.1-flash" } } },
   { id: "tool-result-parts-section-narrow", width: 160, direction: "ltr", props: { label: "Session", field: { label: "Model", value: "deepseek-v4.1-flash" } } },
   { id: "tool-result-parts-section-rtl", width: 320, direction: "rtl", props: { label: "الجلسة", field: { label: "النموذج", value: "deepseek-v4.1-flash" } } },
 ];

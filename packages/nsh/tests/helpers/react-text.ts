@@ -17,8 +17,10 @@ export function expectReactText(runs: readonly string[], text: string) {
 type TextOptions = {
   /** Test ids of the fields whose value React's textContent joins with the texts around them. */
   fields?: readonly string[];
+  /** Says which runs React draws from its styles, such as list numbers, so its texts leave them out. */
+  styled?: (run: string) => boolean;
 };
-type ReactNode = { testID: string | null; text?: string | null };
+type ReactNode = { testID: string | null; text?: string | null; bounds?: { width: number } };
 type Named = { name?: string; description?: string; children?: readonly Named[] };
 
 /** The browser drops the spaces at both ends of a box, so they are not on screen in React either.
@@ -104,9 +106,10 @@ export function inCapitals(nodes: readonly ReactNode[], headings: readonly strin
  * leaves out those under a nested test id; NSH lists each on its own and keeps an input's text in
  * its value. `hidden` lists the words React draws for screen readers alone, such as a cross's
  * "Close" or a dialog's unseen description: each counts only when a view carries it as its
- * accessible name or description. */
+ * accessible name or description. A React box 0 px wide shows no text. */
 export function expectReactTexts(app: App, nodes: readonly ReactNode[], hidden: readonly string[] = ["Close"], options: TextOptions = {}) {
   const runs = app.texts();
+  const lines = runs.flatMap((run) => run.split("\n"));
   const names: string[] = [];
   const collect = (node: Named | null) => {
     for (const said of [node?.name, node?.description]) {
@@ -119,7 +122,7 @@ export function expectReactTexts(app: App, nodes: readonly ReactNode[], hidden: 
     const value = app.value(`id:${field}`);
     if (value && !names.includes(value)) names.push(value);
   }
-  const texts = nodes.filter((node) => node.text && shown(node.text));
+  const texts = nodes.filter((node) => node.text && shown(node.text) && node.bounds?.width !== 0);
   expect(texts.length).toBeGreaterThan(0);
   // The test host stops a script that computes too long at a stretch, and a unit can hold a thousand texts.
   const holders = new Map<string, ReactNode[]>();
@@ -130,8 +133,8 @@ export function expectReactTexts(app: App, nodes: readonly ReactNode[], hidden: 
   };
   for (const node of texts) {
     const text = node.text ?? "";
-    const elsewhere = (run: string) => run === LIST_MARKER || holding(run).some((other) => other !== node);
-    if (reactTextPieces(runs, text, names, elsewhere)) continue;
+    const elsewhere = (run: string) => run === LIST_MARKER || options.styled?.(run) === true || holding(run).some((other) => other !== node);
+    if (reactTextPieces(runs, text, names, elsewhere) || reactTextPieces(lines, text, names, elsewhere)) continue;
     if (node.testID && app.count(`id:${node.testID}`) === 1 && app.value(`id:${node.testID}`) === text) continue;
     expect({ missing: text, testID: node.testID, runs, names }).toBe(null);
   }

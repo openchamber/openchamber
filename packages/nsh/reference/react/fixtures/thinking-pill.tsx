@@ -32,7 +32,7 @@ function StateRow({ state }: { state: ThinkingPillState }) {
 
     if (state.initiallyOpen) {
       trigger.focus();
-      trigger.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      trigger.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, detail: 1 }));
     }
     return () => observer.disconnect();
   }, [state]);

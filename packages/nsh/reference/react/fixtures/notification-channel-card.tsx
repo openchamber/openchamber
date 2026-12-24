@@ -45,7 +45,7 @@ export function NotificationChannelCardFixture() {
         <Tagger apply={tagParts} />
         <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 12, padding: 16 }}>
           {notificationChannelCardStates.map(({ id, width, direction, channel }) => (
-            <div key={id} dir={direction} data-testid={`${id}-frame`} style={{ width }}>
+            <div key={id} dir={direction} data-testid={`${id}-frame`} className="@container" style={{ width }}>
               <NotificationChannelCard channel={channel} guest={null} onChanged={async () => {}} />
             </div>
           ))}

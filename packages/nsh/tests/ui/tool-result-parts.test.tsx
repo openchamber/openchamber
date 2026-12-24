@@ -1,6 +1,6 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
-import { expectReactText } from "../helpers/react-text";
+import { expectReactTexts } from "../helpers/react-text";
 
 import {
   toolResultPartsActionsStates,
@@ -48,8 +48,7 @@ describe("ToolResultParts", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("tool-result-parts");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("a warning without text draws nothing", async () => {

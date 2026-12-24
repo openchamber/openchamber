@@ -13,12 +13,19 @@ import { SyncRuntimeContext } from "@/sync/sync-runtime-context";
 import { activitySample, activityStates, contextProviders, contextStates, fixtureDirectory, fixtureLocale } from "../../../src/ui/subagent-live.states";
 import { Tag } from "./tag";
 
+function useProvidersAgainAfterStoreStartReset(loadedLocale: string) {
+  useLayoutEffect(() => {
+    useConfigStore.setState({ providers: contextProviders });
+  }, [loadedLocale]);
+}
+
 export function SubagentActivityTextFixture() {
-  const ready = useI18nStore((state) => state.locale === fixtureLocale);
+  const locale = useI18nStore((state) => state.locale);
+  const ready = locale === fixtureLocale;
+  useProvidersAgainAfterStoreStartReset(locale);
   const [live, setLive] = useState(false);
   useLayoutEffect(() => {
     const previous = useConfigStore.getState().providers;
-    useConfigStore.setState({ providers: contextProviders });
     void useI18nStore.getState().setLocale(fixtureLocale);
     return () => useConfigStore.setState({ providers: previous });
   }, []);

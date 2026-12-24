@@ -17,7 +17,7 @@ import {
   toolResultPartsStates,
   toolResultPartsWebLinkRowStates,
 } from "../../../src/ui/tool-result-parts.states";
-import { Tag } from "./tag";
+import { Tag, Tagger, tagTextsWithoutRoom } from "./tag";
 
 const noop = () => undefined;
 
@@ -36,11 +36,19 @@ function Frame({ id, width, direction, children }: { id: string; width: number; 
   );
 }
 
+function tag(root: HTMLElement) {
+  for (const { id } of toolResultPartsListStates) {
+    root.querySelectorAll(`[data-testid="${id}"] > ul > li`).forEach((row, index) => row.setAttribute("data-testid", `${id}-row-${index}`));
+  }
+  tagTextsWithoutRoom(root);
+}
+
 export function ToolResultPartsFixture() {
   return (
     <I18nProvider>
       <ChatColumnActionsContext.Provider value={columnActions}>
         <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 12, padding: 16 }}>
+          <Tagger apply={tag} />
           {toolResultPartsStates.map(({ id, width, direction, props }) => (
             <Frame key={id} id={id} width={width} direction={direction}>
               <Tag id={id}>
@@ -118,11 +126,7 @@ export function ToolResultPartsFixture() {
             <Frame key={id} id={id} width={width} direction={direction}>
               <Tag id={id}>
                 <List count={props.count} more={props.more}>
-                  {props.rows.map((row, index) => (
-                    <Tag key={row} id={`${id}-row-${index}`}>
-                      <ListRow primary={row} />
-                    </Tag>
-                  ))}
+                  {props.rows.map((row) => <ListRow key={row} primary={row} />)}
                 </List>
               </Tag>
             </Frame>

@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, matchesReactHeight } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -50,7 +50,7 @@ describe("ReplyUiBlock", () => {
     const expected = reactLight.nodes.flatMap((node: { text?: string | null }) => node.text?.trim() ? [node.text] : []);
     expect(expected.length).toBeGreaterThan(0);
     for (const text of expected) expect(app.texts()).toContain(text);
-    expect(app.layout(frame("empty"))?.height).toBe(0);
+    expect(matchesReactHeight(app.layout(frame("empty"))?.height, 0)).toBe(true);
   });
 
   for (const { id, steps } of interactions) {

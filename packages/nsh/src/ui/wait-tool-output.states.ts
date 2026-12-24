@@ -30,7 +30,7 @@ export const waitToolOutputStates: readonly WaitToolOutputState[] = [
   { id: "wait-tool-output-listed-sources-only", body: "listed", width: 420, direction: "ltr", data: { waiting: [], sources: [{ source: "script", title: "Script" }, { source: "deploy/finished", extension: "Deploys", title: "Deploy finishes" }] } },
   { id: "wait-tool-output-started-pr-wait", body: "started", width: 420, direction: "ltr", data: { waiting: { waitId: "w8", source: "pr", title: "#45 Ship the reply editor", label: "open", args: { url: "https://github.com/acme/app/pull/45" } } } },
   { id: "wait-tool-output-started-pr-unknown-label", body: "started", width: 420, direction: "ltr", data: { waiting: { waitId: "w9", source: "pr", title: "#46 Label that is no status", label: "reviewing", args: { url: "https://github.com/acme/app/pull/46" } } } },
-  { id: "wait-tool-output-watched-number", body: "watched", width: 420, direction: "ltr", data: { watching: { url: "https://github.com/acme/app/pull/47", number: 47 } } },
+  { id: "wait-tool-output-watched-number", body: "watched", width: 420, direction: "ltr", data: { watching: { url: "https://github.com/acme/app/pull/47", number: 47, status: "waking" } } },
   {
     id: "wait-tool-output-watched-long", body: "watched", width: 240, direction: "ltr",
     data: { watching: { url: "https://github.com/acme/app/pull/48", number: 48, title: "Keep the composer focused after pasting a long block of text from another window", status: "waking" } },

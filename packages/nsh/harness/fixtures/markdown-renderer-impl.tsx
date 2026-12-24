@@ -38,6 +38,7 @@ function Markdown(props: { state: MarkdownRendererImplState }) {
       testID={state.id}
       content={state.content}
       variant={state.variant}
+      mode={state.isStreaming ? "streaming" : "static"}
       isStreaming={state.isStreaming}
       allowRawHtml={state.allowRawHtml}
       onLinkPress={onLinkPress}

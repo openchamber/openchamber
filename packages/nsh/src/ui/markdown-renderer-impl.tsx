@@ -28,6 +28,7 @@ import { FrontmatterProperties } from "./frontmatter-properties";
 import { Icon } from "./icon";
 import { cardTableClasses, FIND_CLASSES, markdownClasses, PROSE, PROSE_COLOR, purposeClasses, QUIET_FIND_CLASSES, tableHeadingScale } from "./markdown-classes";
 import type { MarkdownVariant } from "./markdown-classes";
+import { drawnAlertTitle, mayHaveAlerts, withAlertTitles } from "./markdown-alerts";
 import { createMarkdownFileReferences } from "./markdown-file-references";
 import type { MarkdownFind } from "./markdown-find";
 import { fenceExtensions, renderFence } from "./markdown-fences";
@@ -453,8 +454,8 @@ export function MarkdownContent(props: MarkdownContentProps) {
   };
 
   const renderCustom = (node: TextViewCustomNode, media: MediaDocument): JSX.Element => {
-    const cell = drawnTableCell(node, props.tableCell);
-    if (cell) return cell;
+    const drawn = drawnTableCell(node, props.tableCell) ?? drawnAlertTitle(node);
+    if (drawn) return drawn;
     if (node.name === IMAGE_ROW) {
       const images = Array.isArray(node.data) ? (node.data as TextViewImage[]) : [];
       return <MarkdownImageRow media={media} images={images} class={cx(PROSE_COLOR[variant()], markdownClasses(variant()).paragraph)} />;
@@ -532,15 +533,16 @@ export function MarkdownContent(props: MarkdownContentProps) {
     streaming: isStreaming(),
   });
   const mediaDocumentBlocks = computed((): TextViewDocument | null => {
-    if (purpose()) return null;
-    const mode = mediaMode();
+    const mode = purpose() ? null : mediaMode();
     const text = markdownText();
     const rows = mode === "assistant" && (props.settled ?? !isStreaming()) && (text.match(/!\[|<img\b/gi)?.length ?? 0) > 1;
     const videos = mode === "document" && text.includes("://");
-    if (!rows && !videos) return null;
+    const alerts = mayHaveAlerts(text);
+    if (!rows && !videos && !alerts) return null;
     const parsed = TextView.parse(text, markdownOptions(), [...extensions()]);
-    const blocks = mediaBlocks(parsed.blocks, rows, videos);
-    return blocks ? { ...parsed, blocks } : null;
+    const media = mediaBlocks(parsed.blocks, rows, videos);
+    const document = media ? { ...parsed, blocks: media } : parsed;
+    return alerts ? withAlertTitles(document) : media && document;
   });
 
   const shownDocument = computed((): TextViewDocument =>

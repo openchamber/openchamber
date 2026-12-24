@@ -1,4 +1,5 @@
 import { expectReactBox } from "../helpers/react-box";
+import { expectReactTexts } from "../helpers/react-text";
 import { describe, expect, test } from "nsh/test";
 
 import { themeAppearancePickerStates } from "../../src/ui/theme-appearance-picker.states";
@@ -27,8 +28,7 @@ describe("ThemeAppearancePicker", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("theme-appearance-picker");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("mode radios display their names and activate once", async () => {

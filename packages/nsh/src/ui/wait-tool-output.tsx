@@ -51,6 +51,7 @@ function WaitRow(props: { wait: WaitEntry; testID?: string }) {
     }
     return (
       <ListRow
+        testID={props.testID}
         icon={<Icon name="timer" class="size-3.5 shrink-0 text-muted-foreground" />}
         primary={waitSubject(wait, translate)}
         secondary={waitOrigin(wait)}

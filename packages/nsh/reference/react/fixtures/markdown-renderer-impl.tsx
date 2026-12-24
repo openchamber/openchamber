@@ -13,7 +13,7 @@ function Markdown({ state }: { state: MarkdownRendererImplState }) {
   if (state.render === "simple") {
     return <SimpleMarkdownRenderer content={state.content} allowRawHtml={state.allowRawHtml} frontmatter={state.frontmatter} />;
   }
-  return <MarkdownContent content={state.content} variant={state.variant} isStreaming={state.isStreaming} allowRawHtml={state.allowRawHtml} />;
+  return <MarkdownContent content={state.content} variant={state.variant} mode={state.isStreaming ? "streaming" : "static"} isStreaming={state.isStreaming} allowRawHtml={state.allowRawHtml} />;
 }
 
 function tag(root: HTMLElement) {
@@ -23,6 +23,7 @@ function tag(root: HTMLElement) {
     if (!content) continue;
     content.setAttribute("data-testid", id);
     content.querySelector("[data-oc-streamdown]")?.setAttribute("data-testid", `${id}-document`);
+    content.querySelectorAll(".katex").forEach((formula, index) => formula.setAttribute("data-testid", `${id}-formula-${index}`));
   }
 }
 

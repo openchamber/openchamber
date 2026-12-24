@@ -83,7 +83,7 @@ export function markdownClasses(variant: MarkdownVariant, phone = false, linkCla
     taskCheckmark: "border-black/75",
     blockquote: cx("first:mt-[10.4px] border-s-2 border-markdown-blockquote-border ps-[12.8px]", color.quote),
     alert: cx("flex-col gap-[10.4px] rounded-none border-0 border-s-2 bg-transparent ps-[12.8px] pe-0 py-0", variant !== "reasoning" && "text-foreground"),
-    alertIcon: "my-[3.5px]",
+    alertIcon: "hidden",
     alertNote: "border-status-info",
     alertTip: "border-status-success",
     alertImportant: "border-status-info",

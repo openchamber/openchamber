@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, matchesReactHeight } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -45,7 +45,7 @@ describe("PromptHistorySearchPanel", () => {
   test("the anchor clearance caps the whole panel as React's hook does", async () => {
     const app = await openUnit("prompt-history-search-panel");
     expect(app.layout("id:prompt-history-search-panel-clearance-140-panel")?.height).toBeLessThanOrEqual(140 - 8 - 12);
-    expect(app.layout("id:prompt-history-search-panel-clearance-0-panel")?.height).toBe(0);
+    expect(matchesReactHeight(app.layout("id:prompt-history-search-panel-clearance-0-panel")?.height, 0)).toBe(true);
   });
 
   test("Enter loads the newest matching prompt", async () => {

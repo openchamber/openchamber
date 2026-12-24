@@ -1,4 +1,5 @@
 import { expectReactBox } from "../helpers/react-box";
+import { expectReactTexts } from "../helpers/react-text";
 import { describe, expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -32,8 +33,7 @@ describe("WaitingAnswersSection", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("waiting-answers-list");
-    const texts = app.texts().join("\n");
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("the section is a region named by its caption, each page a tile with its title, session and sending time", async () => {

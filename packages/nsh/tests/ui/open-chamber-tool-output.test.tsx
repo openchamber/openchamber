@@ -35,7 +35,7 @@ describe("OpenChamberToolOutput", () => {
   test("each action renders its own body, with the raw toggle where React shows one", async () => {
     const app = await openUnit("open-chamber-tool-output");
     const texts = app.texts();
-    for (const text of ["Working", "Preference · Global · Replaced", "Build finished", "812 of 2400 px", "Kept the name it had", "audit-routes"]) {
+    for (const text of ["Working", "Preference · Every project · Replaced an earlier entry", "Build finished", "812 of 2400 px", "Kept the name it had", "audit-routes"]) {
       expect(texts.some((entry) => entry.includes(text))).toBe(true);
     }
     expect(app.count("id:open-chamber-tool-output-unknown-raw")).toBe(0);

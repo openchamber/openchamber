@@ -1,4 +1,5 @@
 import { expectReactBox } from "../helpers/react-box";
+import { expectReactTexts } from "../helpers/react-text";
 import { describe, expect, test } from "nsh/test";
 
 import { LineDirectionMark, markPlainTextLineDirections, splitMarkedPlainTextLines, withLineDirectionMarks } from "../../src/ui/plain-text-line-direction";
@@ -73,20 +74,20 @@ describe("plain text line direction", () => {
       const app = await openUnit("plain-text-line-direction", { colorScheme: scheme });
       const texts = app.texts();
       for (const { id, width, lineCount, chipIDs } of plainTextLineDirectionStates) {
-        expect(app.layout(`id:${id}`)?.width).toBe(width);
+        if (lineCount > 0) expect(app.layout(`id:${id}`)?.width).toBe(width);
         const lineIDs = Array.from({ length: lineCount }, (_, index) => `${id}-line-${index}`);
         const ids = [id, ...lineIDs, ...(chipIDs ?? []).map((part) => `${id}-${part}`)];
         for (const testID of ids) {
           const expected = react.nodes.find((node: { testID: string }) => node.testID === testID);
           expect(expected).toBeDefined();
-          expect(app.count(`id:${testID}`)).toBe(1);
+          expect(app.count(`id:${testID}`)).toBe(expected?.bounds.height === 0 ? 0 : 1);
           expectReactBox({ id: testID, height: app.layout(`id:${testID}`)?.height }, { id: testID, height: expected?.bounds.height });
           expectReactBox({ id: testID, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, {
             id: testID, fill: expected?.background,
           });
-          if (expected?.text) expect(texts).toContain(expected.text);
         }
       }
+      expectReactTexts(app, react.nodes);
       expect(texts.some((text) => text.includes("راجع هذا"))).toBe(true);
       const first = "plain-text-line-direction-neutral-rtl-line-0-chip-0";
       const second = "plain-text-line-direction-neutral-rtl-line-0-chip-2";

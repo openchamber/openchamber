@@ -1,6 +1,6 @@
 import { expectReactBox } from "../helpers/react-box";
+import { expectReactTexts } from "../helpers/react-text";
 import { describe, expect, test } from "nsh/test";
-
 import { markdownRendererImplStates } from "../../src/ui/markdown-renderer-impl.states";
 import reactDark from "../../units/markdown-renderer-impl/react.dark.layout.json";
 import reactLight from "../../units/markdown-renderer-impl/react.light.layout.json";
@@ -36,8 +36,9 @@ describe("MarkdownRendererImpl", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("markdown-renderer-impl");
-    const texts = app.texts().join("\n");
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    const drawnByStyles = (run: string) => /^(?:[•◦▪▸]|\d+\.?)\s*$/u.test(run);
+    const written = reactLight.nodes.filter((node: { testID: string | null }) => !node.testID?.includes("-formula-"));
+    expectReactTexts(app, written, [], { styled: drawnByStyles });
   });
 
   test("renders headings, list items, quotes, code and table cells as text", async () => {

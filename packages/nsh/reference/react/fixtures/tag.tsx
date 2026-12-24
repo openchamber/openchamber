@@ -9,6 +9,13 @@ export function Tag({ id, last, children }: { id: string; last?: boolean; childr
   );
 }
 
+export function tagTextsWithoutRoom(root: HTMLElement) {
+  for (const text of root.querySelectorAll<HTMLElement>(".truncate")) {
+    const row = text.closest("[data-testid]");
+    if (row && row !== text && text.clientWidth === 0) text.setAttribute("data-testid", `${row.getAttribute("data-testid")}-no-room`);
+  }
+}
+
 export function Tagger({ apply }: { apply: (root: HTMLElement) => void }) {
   React.useLayoutEffect(() => {
     const root = document.getElementById("fixture");

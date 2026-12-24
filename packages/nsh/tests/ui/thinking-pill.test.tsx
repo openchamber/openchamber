@@ -27,7 +27,8 @@ const disabledId = "thinking-pill-disabled";
 const translatedDefault = "Défaut";
 const selector = (id: string) => `id:${id}`;
 const fill = (app: App, id: string) => app.viewStyle(selector(id))?.backgroundColor ?? null;
-const choiceColor = (app: App, id: string, label: string) => app.spanStyle(`${selector(id)} >> text:${label}`).color;
+const capitalized = (text: string) => text.replace(/(^|\s)\p{L}/gu, (start) => start.toUpperCase());
+const choiceColor = (app: App, id: string, label: string) => app.spanStyle(`${selector(id)} >> text:${capitalized(label)}`).color;
 
 const keys = new Map([
   ["Escape", "escape"],
@@ -87,9 +88,9 @@ describe("ThinkingPill", () => {
         expectReactBox({ id, height: app.layout(selector(id))?.height, fill: fill(app, id) }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
-        if (expected.text) expect(app.texts()).toContain(expected.text);
+        if (expected.text) expect(app.texts()).toContain(capitalized(expected.text));
       }
-      expect(app.viewStyle(selector(disabledId))?.opacity).toBe(0.6);
+      expect(app.viewStyle(selector(disabledId))?.opacity).toBe(Math.fround(0.6));
     });
 
     test(`hover has React's fill and leaves the menu closed in ${scheme}`, async () => {
