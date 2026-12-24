@@ -198,6 +198,40 @@ test('on a connection that may not carry a typed value, the note takes the place
   }
 });
 
+test('a card comes up only once its connection is judged, so a late refusal moves no Decline and opens no keep selector early, and a new route keeps its layout while it is judged again', async () => {
+  directory = '/project';
+  let judge: (next: SecretConnection | null) => void = () => undefined;
+  readConnection = () => new Promise((resolve) => { judge = resolve; });
+  const run: RequestedSecretRun = { reason: 'Needed for the test run', command: 'deploy', program: 'deploy', fields: [{ env: 'API_KEY', label: 'API key', placeholder: undefined }] };
+  cardRead = { kind: 'card', card: { fields: ['API_KEY'], reused: [], saved: [], savedGlobally: [], savedInBoth: [], canSave: true, canSaveGlobally: false } };
+  useGlobalBlockingRequestsStore.setState({
+    bySession: new Map([[part.sessionID, { directory, permissions: [], forms: [], pages: [{ id: part.callID, sessionID: part.sessionID, title: 'deploy' }] }]]),
+  });
+  const declines = (container: HTMLDivElement) => [...container.querySelectorAll('button')].filter((button) => button.textContent === 'chat.secretRequest.decline').length;
+  try {
+    for (const card of [<SecretRequestCard part={part} request={request} />, <SecretRunCard part={part} run={run} />]) {
+      await renderCard(async (container) => {
+        expect(container.querySelectorAll('button, input').length).toBe(0);
+        await act(async () => judge({ canSendValues: false, route: () => true }));
+        expect(container.textContent).toContain('chat.secretRequest.insecureNote');
+        expect(declines(container)).toBe(1);
+
+        await act(async () => {
+          browser.dispatchEvent(new browser.CustomEvent('openchamber:runtime-endpoint-changed', { detail: {} }));
+        });
+        expect(container.textContent).toContain('chat.secretRequest.insecureNote');
+        expect(declines(container)).toBe(1);
+        await act(async () => judge({ canSendValues: false, route: () => true }));
+        expect(container.textContent).toContain('chat.secretRequest.insecureNote');
+      }, card);
+    }
+  } finally {
+    readConnection = async () => connection;
+    cardRead = null;
+    resetGlobalBlockingRequests();
+  }
+});
+
 test('a connection read that gets no answer is read again, and the card takes a value once it is answered', async () => {
   directory = '/project';
   connection = null;
