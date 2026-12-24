@@ -102,6 +102,11 @@ preferences are inputs to these owners.
 - File intake reserves a citation before inserting its text, follows converted
   filenames, and cites rejected files only after successful attachment. Sends
   and queue writes wait for current intake to settle.
+- Attaching inserts after a selection and never replaces it: attached, dropped
+  and pasted files, mentions dropped from Files, and linked references. Opening
+  a saved draft selects all of its text, so replacing the selection wiped the
+  draft and left its files attached but uncited. Typing and text pastes still
+  replace a selection, including a large paste kept as a file.
 - Text and attached comments determine which files leave with a send, with
   annotation screenshots included. Deleting a citation omits its file while
   undo can bring it back; names survive reload as unavailable chips.
