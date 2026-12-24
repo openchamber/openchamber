@@ -1,5 +1,8 @@
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
+
+import { isolateInsertedText } from "@/lib/i18n/textDirection";
+
 import { literal } from "../helpers/selector";
 
 import { archivedWorktreeRowStates } from "../../src/ui/archived-worktree-row.states";
@@ -62,9 +65,10 @@ describe("ArchivedWorktreeRow", () => {
       const meta = archive.branch && archive.branch !== label ? `${archive.branch} · ${dateLabel}` : dateLabel;
       expect(app.accessibility(`id:${id}-meta`)?.name).toBe(meta);
       expect(app.count(`id:${id}-spinner`)).toBe(busy ? 1 : 0);
+      const spoken = isolateInsertedText(label, false);
       for (const [action, name] of [
-        ["restore", `Restaurer le worktree ${label}`],
-        ["delete", `Supprimer le worktree archivé ${label}`],
+        ["restore", `Restaurer le worktree ${spoken}`],
+        ["delete", `Supprimer le worktree archivé ${spoken}`],
       ] as const) {
         const control = `id:${id}-${action}`;
         expect(app.accessibility(control)).toMatchObject({ role: "button", name, disabled: busy });
