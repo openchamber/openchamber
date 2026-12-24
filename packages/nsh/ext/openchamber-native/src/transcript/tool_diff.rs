@@ -31,7 +31,8 @@ pub struct ToolDiffFile {
     pub path: SharedString,
     pub line: u32,
     pub deleted: bool,
-    /// The patch, when it cannot be drawn as stored: too large, or not one well-formed change.
+    /// The patch, when it cannot be drawn as stored (too large, or not one well-formed change), or when only its
+    /// own header can name the file.
     pub loose: Option<SharedString>,
 }
 
@@ -85,7 +86,7 @@ fn files_of(tool: &ToolCall) -> Vec<ToolDiffFile> {
         path: SharedString::from(path.to_owned()),
         line: first_changed_line(patch),
         deleted,
-        loose: (is_oversized(patch) || !is_well_formed(patch)).then(|| SharedString::from(patch.to_owned())),
+        loose: (path.is_empty() || is_oversized(patch) || !is_well_formed(patch)).then(|| SharedString::from(patch.to_owned())),
     };
     let files: Vec<_> = tool.files().enumerate().filter_map(|(index, entry)| {
         let path = ["file", "movePath", "filePath", "relativePath"].into_iter()
@@ -401,6 +402,8 @@ mod tests {
         let alone = files_of(&tool(serde_json::json!({ "diff": large })));
         assert_eq!(alone.len(), 1);
         assert!(alone[0].path.is_empty() && alone[0].loose.is_some());
+        let named_by_its_header = "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n";
+        assert!(files_of(&tool(serde_json::json!({ "diff": named_by_its_header })))[0].loose.is_some());
         let two = files_of(&tool(serde_json::json!({ "files": [
             { "file": "a", "patch": large }, { "file": "b", "patch": "@@ -1 +1 @@\n-a\n+b\n" },
         ] })));
