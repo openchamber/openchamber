@@ -25,7 +25,7 @@ import type { ActiveSessionStatuses, RunningSessionJob, SessionActivityOptions }
 import { isRecord } from '../shared/guards.js';
 import { sessionWalkParentId } from '../session-lineage.js';
 import { hasErrorMessage } from './contracts.js';
-import type { PromptAdmission, SyntheticMessage, WorkflowRuntimeOptions } from './contracts.js';
+import type { PromptAdmission, SyntheticMessage, WorkflowRuntimeOptions, WorkflowTurnOutcome } from './contracts.js';
 import type { WorkflowClientFactory, WorkflowSessionClient, WorkflowSessionRequest } from './opencode-client.js';
 
 const POLL_MS = 5_000;
@@ -61,6 +61,7 @@ const statusEventSchema = z.object({
   properties: z.object({ sessionID: z.string().min(1), status: z.object({ type: z.string().min(1) }) }),
 });
 const recordSchema = z.object({ id: z.string().min(1), type: z.string() });
+const idleTimeSchema = z.object({ id: z.string(), type: z.literal('idle'), time: z.object({ created: z.number() }) });
 const permissionRuleSchema = z.object({ action: z.string(), resource: z.string(), effect: z.enum(['allow', 'deny', 'ask']) });
 const sessionSchema = z.object({
   id: z.string().min(1),
@@ -293,8 +294,9 @@ export const createWorkflowAgentSessions = ({
     }
   };
 
-  const cancelJob = async (client: WorkflowSessionClient, job: RunningSessionJob, noted: Set<string>) => {
+  const cancelJob = async (client: WorkflowSessionClient, job: RunningSessionJob, noted: Set<string>, directory?: string) => {
     const again = noted.has(job.id);
+    const shell = directory ? { id: job.id, location: { directory } } : { id: job.id };
     if (!again) {
       noted.add(job.id);
       await postSynthetic(job.sessionID, {
@@ -309,9 +311,9 @@ export const createWorkflowAgentSessions = ({
     try {
       await client.experimental.job.cancel({ id: job.id, quiet: true }).catch((error) => {
         if (job.kind !== 'shell') throw error;
-        return client.shell.remove({ id: job.id });
+        return client.shell.remove(shell);
       });
-      if (again && job.kind === 'shell') await client.shell.remove({ id: job.id });
+      if (again && job.kind === 'shell') await client.shell.remove(shell);
       return true;
     } catch (error) {
       console.warn(`[workflows] could not stop background job ${job.id} of ${job.sessionID}, so its squad claim stays held:`, hasErrorMessage(error) ? error.message ?? error : error);
@@ -345,6 +347,7 @@ export const createWorkflowAgentSessions = ({
     const cancelled = new Set<string>();
     const checked = new Map<string, number>();
     const ended = new Set<string>();
+    const homes = new Map<string, string>();
 
     const isLost = async (job: RunningSessionJob) => {
       if (lost.has(job.id) || cancelled.has(job.id)) return true;
@@ -355,7 +358,9 @@ export const createWorkflowAgentSessions = ({
       let shell: Awaited<ReturnType<typeof readShell>> = 'gone';
       for (const place of new Set([owner?.directory ?? home, home])) {
         shell = await readShell(job.id, place);
-        if (shell !== 'gone') break;
+        if (shell === 'gone') continue;
+        if (shell) homes.set(job.id, place);
+        break;
       }
       if (!shell) return false;
       checked.set(job.id, Date.now());
@@ -373,7 +378,7 @@ export const createWorkflowAgentSessions = ({
     };
 
     const stopJobs = (jobs: RunningSessionJob[]) => Promise.all(jobs.map(async (job) => {
-      const stopped = await cancelJob(client, job, noted);
+      const stopped = await cancelJob(client, job, noted, homes.get(job.id));
       if (!stopped) return;
       if (job.kind === 'shell') checked.delete(job.id);
       else cancelled.add(job.id);
@@ -421,12 +426,14 @@ export const createWorkflowAgentSessions = ({
         }
         if (stopping || reported?.() || hasFinalReport(records, afterIdleId) || readReport(text).success) return false;
         if (inGrace(idleId)) return true;
-        if (!lost.size) return false;
-        const commands = [...lost.values()].map(({ id, command }) => `- ${command?.slice(0, 300) ?? 'command'} (ID: ${id})`).join('\n');
-        return tellOnce(JSON.stringify([...lost.keys()].sort()),
+        const baseline = records.map((record) => idleTimeSchema.safeParse(record).data).find((record) => record?.id === afterIdleId);
+        const mine = [...lost.values()].filter(({ startedAt }) => startedAt >= (baseline?.time.created ?? 0));
+        if (!mine.length) return false;
+        const commands = mine.map(({ id, command }) => `- ${command?.slice(0, 300) ?? 'command'} (ID: ${id})`).join('\n');
+        return tellOnce(JSON.stringify(mine.map(({ id }) => id).sort()),
           `OpenCode restarted, and that ended your background work. Its result will not arrive:\n${commands}\nCheck what it finished and start it again if you still need it. Then send your final report with ${REPORT_TOOL}.`, records);
       },
-      cutShort: async (records: unknown[], reported?: () => boolean): Promise<DispatchOutcome | null> => {
+      cutShort: async (records: unknown[], reported?: () => boolean): Promise<WorkflowTurnOutcome | null> => {
         const jobs = await runningJobs();
         const stopping = released.has(sessionId);
         if (jobs === null || jobs?.length) {
@@ -437,11 +444,13 @@ export const createWorkflowAgentSessions = ({
         const newest = records.map((record) => recordSchema.safeParse(record).data).find((record) => record?.type === 'assistant' || record?.type === 'idle');
         const key = `cut:${newest?.id ?? ''}`;
         if (inGrace(key, stopping ? REPORT_GRACE_MS : CUT_TURN_GRACE_MS)) return null;
-        if (stopping) return { state: 'cancelled', text: '', errorMessage: 'The worker was stopped' };
-        if (reported?.() || hasFinalReport(records, afterIdleId)) return { state: 'completed', text: '', errorMessage: '' };
+        const idleId = records.map((record) => recordSchema.safeParse(record).data).find((record) => record?.type === 'idle')?.id;
+        const seen = idleId ? { idleId } : {};
+        if (stopping) return { state: 'cancelled', text: '', errorMessage: 'The worker was stopped', ...seen };
+        if (reported?.() || hasFinalReport(records, afterIdleId)) return { state: 'completed', text: '', errorMessage: '', ...seen };
         if (await tellOnce(key,
           `OpenCode restarted in the middle of your turn. Continue from where you left off without repeating finished work. Background commands you started before the restart may have ended with it. Then send your final report with ${REPORT_TOOL}.`, records)) return null;
-        return { state: 'error', text: '', errorMessage: 'OpenCode restarted in the middle of the worker\'s turn, and the worker did not continue. What should it do next?' };
+        return { state: 'error', text: '', errorMessage: 'OpenCode restarted in the middle of the worker\'s turn, and the worker did not continue. What should it do next?', ...seen };
       },
     };
   };

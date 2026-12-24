@@ -359,3 +359,32 @@ it.each([
     expect((await act('squad.status')).tasks).toMatchObject(tasks);
     expect(prompts).toHaveLength(prompted);
   }));
+
+it('leaves the checked work to the owner when they cancel a stuck check', () => runSquad([
+  { key: 'build', brief: 'Build package' }, { key: 'check', brief: 'Test package', verifies: 'build' },
+  { key: 'ship', brief: 'Ship package', dependsOn: ['build'] },
+], async ({ prompts, act, report, idle, tick, notes }) => {
+  await report(prompts[0], 'Package ready');
+  await idle(prompts[0]);
+  leaveCommand(prompts[1], 'running');
+  await idle(prompts[1]);
+  await act('squad.resolve', { key: 'check', attempt: 1, decision: 'cancel', reason: 'Stuck' });
+  for (let i = 0; i < 20; i++) await tick();
+  expect((await act('squad.status')).tasks).toMatchObject([{ state: 'done' }, { state: 'cancelled' }, { state: 'queued' }]);
+  expect(notes.at(-1).text).toContain('squad.accept');
+  await act('squad.accept', { key: 'build', reason: 'Checked by hand' });
+  await tick();
+  expect((await act('squad.status')).tasks[2]).toMatchObject({ state: 'running' });
+}));
+
+it('keeps the accepted report when the owner finishes a task whose worker session is gone', () => runSquad(chain,
+  async ({ prompts, act, report, idle, tick }) => {
+    const [worker] = prompts;
+    leaveCommand(worker, 'running');
+    await report(worker, 'Package ready');
+    await idle(worker);
+    await act('squad.resolve', { key: 'build', attempt: 1, decision: 'finish', reason: 'Stuck' });
+    worker.session.state.deleted = true;
+    for (let i = 0; i < 20; i++) await tick();
+    expect((await act('squad.status')).tasks[0]).toMatchObject({ state: 'done', summary: 'Package ready' });
+  }));

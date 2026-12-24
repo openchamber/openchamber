@@ -880,6 +880,30 @@ describe('a pool worker turn that ends while its background command runs', () =>
     });
   });
 
+  it('removes a surviving command where its session lives, not where the task path points', async () => {
+    const opencode = createFakeOpenCode();
+    Object.assign(opencode.state, { jobs: [opencode.job()], staleJobs: true });
+    opencode.options.getSessionDirectoryCanonicalizer = () => async (directory) => directory.replace('/repo', '/real/repo');
+    opencode.endTurn('Waiting');
+    const { sessions } = follow(opencode);
+    await poll();
+    await sessions.interrupt('/repo', 'ses_worker');
+    await minutes(1);
+    expect(opencode.state.shellPlaces).toEqual(['/real/repo']);
+  });
+
+  it('does not tell a reused worker about a command lost before its current task', async () => {
+    const opencode = createFakeOpenCode();
+    Object.assign(opencode.state, { jobs: [opencode.job()], shells: { job_1: 'gone' }, staleJobs: true });
+    await minutes(1);
+    opencode.reportTurn();
+    const { seen } = follow(opencode, 'pool_1', opencode.state.records[0].id);
+    opencode.endTurn('Nothing to report');
+    await minutes(1);
+    expect(seen.outcome).toMatchObject({ text: 'Nothing to report' });
+    expect(opencode.state.notes).toEqual([]);
+  });
+
   it('continues a turn the restart cut short once, then asks for a decision', async () => {
     const opencode = createFakeOpenCode();
     opencode.state.records.unshift({ id: 'msg_cut', type: 'assistant', content: [], time: { created: Date.now() } });

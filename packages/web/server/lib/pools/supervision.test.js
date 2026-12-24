@@ -15,6 +15,7 @@ async function exercise(check) {
   const sent = [];
   const events = createGlobalMessageStreamHub({});
   const delivery = { offline: false, attempts: [] };
+  const machine = { answers: true, starts: [] };
   const emit = (sessionID, nodeId = null, type = 'session.usage.updated', spaceId = null) => {
     events.injectEvent({ nodeId, spaceId, directory: dataDir, payload: { type, data: { sessionID } } });
     events.flushPending();
@@ -33,7 +34,12 @@ async function exercise(check) {
   };
   const machines = () => ({
     candidates: async () => [{ name: 'Linux', nodeId, directory: `/nodes/${nodeId}/project` }],
-    call: async (_node, { action }) => action === 'workflow-agent.start' ? { sessionId: 'ses_remote', afterIdleId: null } : {},
+    call: async (_node, { action, ...input }) => {
+      if (action !== 'workflow-agent.start') return {};
+      machine.starts.push(JSON.stringify(input).match(/msg_\w+/)?.[0]);
+      if (!machine.answers) throw new Error('Connection lost');
+      return { sessionId: 'ses_remote', afterIdleId: null };
+    },
     drain() {},
   });
   const open = () => createPoolRuntime({ dataDir, local, machines, events, enabled: async () => true,
@@ -62,7 +68,7 @@ async function exercise(check) {
     };
     const restart = async () => { runtime.shutdown(); runtime = open(); runtime.wake(); await tick(0); };
     const status = squadId => runtime.executeAction('squad.status', { squadId }, 'owner');
-    await check({ create, sent, emit, report, restart, status, delivery });
+    await check({ machine, resolve: (squadId, squad) => runtime.executeAction('squad.resolve', { squadId, squad }, 'owner'), create, sent, emit, report, restart, status, delivery });
   } finally {
     runtime.shutdown();
     vi.useRealTimers();
@@ -161,4 +167,15 @@ it('limits an untimed wait and clears the deadline when the worker resumes or se
     for (const key of ['job', 'tests']) await report(key, { state: 'done', summary: 'Passed', evidence: ['Log'] });
     await tick(240);
     expect(sent.map(note => note.metadata.kind)).toEqual(['stall', 'stall', 'result']);
+  }));
+
+it('starts no second worker while a stopped one may run on a machine that never answered', () =>
+  exercise(async ({ create, machine, resolve, status }) => {
+    machine.answers = false;
+    const id = await create([{ key: 'remote', role: 'remote' }]);
+    await tick(1);
+    await resolve(id, { key: 'remote', attempt: 1, decision: 'retry', reason: 'Lost' });
+    await tick(5);
+    expect(new Set(machine.starts).size).toBe(1);
+    expect((await status(id)).tasks[0]).toMatchObject({ state: 'running', attempts: 1, stopping: 'retry' });
   }));

@@ -2,7 +2,7 @@ import { expect, vi } from 'vitest';
 
 /** An OpenCode answering only at the fetch boundary, with one worker session whose turns and jobs a test sets. */
 export const createFakeOpenCode = ({ sessionId = 'ses_worker', metadata } = {}) => {
-  const state = { active: false, records: [], jobs: [], jobReads: 0, deleted: false, usageFails: false, cancelFails: false, olderReads: 0, olderFails: 0, removeFails: false, interrupts: 0, prompts: 0, cancelled: [], removed: [], notes: [], children: {}, interrupted: [], shells: {} };
+  const state = { active: false, records: [], jobs: [], jobReads: 0, deleted: false, usageFails: false, cancelFails: false, olderReads: 0, olderFails: 0, removeFails: false, interrupts: 0, prompts: 0, cancelled: [], removed: [], notes: [], children: {}, interrupted: [], shells: {}, shellPlaces: [] };
   const usage = { cost: 0.5, tokens: { input: 10, output: 5, reasoning: 1, cache: { read: 100, write: 4 } } };
   state.metadata = metadata;
   let idles = 0;
@@ -28,6 +28,7 @@ export const createFakeOpenCode = ({ sessionId = 'ses_worker', metadata } = {}) 
       if (status === 'unreadable') return new Response('{}', { status: 503 });
       return Response.json({ data: { id: shell[1], status, file: '/tmp/out' } });
     }
+    if (method === 'DELETE' && pathname.startsWith('/api/shell/')) state.shellPlaces.push(new URL(String(url)).searchParams.get('location[directory]'));
     const cancel = /^\/api\/experimental\/job\/([^/]+)\/cancel$/.exec(pathname);
     const remove = method === 'DELETE' && /^\/api\/shell\/([^/]+)$/.exec(pathname);
     if (cancel || remove) {

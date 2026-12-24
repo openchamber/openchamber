@@ -41,7 +41,7 @@ export function createWorkerAccess({ store, wake, status, changed, postSynthetic
       const owner = !remote && pool?.owner === session;
       const open = pool?.state === 'running' || pool?.state === 'paused';
       if (!remote && !owner && pool?.tasks.some(t => t.attempt?.report && t.attempt.sessionId === session && t.attempt.fence === poolFence)) {
-        throw new OpenChamberControlError('Your final report for this attempt is already accepted, so your access to the squad has ended. End your turn.', 403);
+        throw new OpenChamberControlError('Your final report for this attempt is already accepted, so this claim has ended. End your turn.', 403);
       }
       if (!pool || (!owner && (!task || !open))) throw new OpenChamberControlError('Squad not found. Access requires the owner or a current claim', 403);
       if (action === 'squad.status' || action === 'squad.result') {

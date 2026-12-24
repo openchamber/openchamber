@@ -23,10 +23,13 @@ export function projection(pool: Pool) {
     blocked: count('blocked'), questions: tasks.flatMap(t => t.question ? [{ key: t.key, question: t.question }] : []) };
 }
 
+const verifierOf = (pool: Pool, key: string) => pool.tasks.find(t => t.verifies === key && t.state !== 'cancelled');
+
 export function dependenciesFor(pool: Pool, item: Item) {
   const keys = new Set(item.dependsOn);
   if (item.verifies) keys.add(item.verifies);
   for (const verifier of pool.tasks) {
+    if (verifier.state === 'cancelled') continue;
     if (verifier.verifies && keys.has(verifier.key)) keys.add(verifier.verifies);
     if (verifier.verifies && verifier.verifies !== item.verifies && keys.has(verifier.verifies)) keys.add(verifier.key);
   }
@@ -34,7 +37,7 @@ export function dependenciesFor(pool: Pool, item: Item) {
 }
 
 function canAnalyze(pool: Pool, task: Item) {
-  return !task.requireAcceptance && !task.verifies && !pool.tasks.some(t => t.verifies === task.key)
+  return !task.requireAcceptance && !task.verifies && !verifierOf(pool, task.key)
     && task.history?.at(-1)?.report?.state !== 'failed';
 }
 
@@ -76,7 +79,7 @@ function validate(pool: Pool) {
     for (const key of Object.keys(item.dependencyConditions ?? {})) {
       if (!item.dependsOn.includes(key)) throw new Error(`List ${key} in dependsOn before setting its condition`);
     }
-    if (item.verifies && pool.tasks.some(t => t !== item && t.verifies === item.verifies)) throw new Error(`Use one verifier for ${item.verifies}`);
+    if (item.verifies && item.state !== 'cancelled' && pool.tasks.some(t => t !== item && t.state !== 'cancelled' && t.verifies === item.verifies)) throw new Error(`Use one verifier for ${item.verifies}`);
     if (item.verifies && byKey.get(item.verifies)?.verifies) throw new Error('Verify the original work directly');
     if (item.phases && new Set(item.phases.map(p => p.name)).size !== item.phases.length) throw new Error('Phase names must be unique');
     visit(item.key);
@@ -109,7 +112,7 @@ export function enqueue(pool: Pool, tasks: Task[], source?: string) {
       const item = pool.tasks.find(t => t.key === key);
       if (!item || item.state !== 'done' || item.question || dependencyMet(pool, queued, key)) continue;
       if (item.outcome === 'fail' || item.outcome === 'partial') requestCorrection(pool, item);
-      else if (item.requireAcceptance && !pool.tasks.some(t => t.verifies === key && !t.accepted)) requestAcceptance(pool, item);
+      else if (item.requireAcceptance && !pool.tasks.some(t => t.verifies === key && t.state !== 'cancelled' && !t.accepted)) requestAcceptance(pool, item);
     }
   }
 }
@@ -194,7 +197,7 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
       return;
     }
     if (action === 'squad.accept') {
-      if (item.outcome !== 'pass' || pool.tasks.some(t => t.verifies === key && !t.accepted)) {
+      if (item.outcome !== 'pass' || pool.tasks.some(t => t.verifies === key && t.state !== 'cancelled' && !t.accepted)) {
         throw new Error('Acceptance requires passing evidence and all required checks');
       }
       item.accepted = true;
@@ -208,7 +211,7 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
     } else {
       const author = item.verifies ? pool.tasks.find(t => t.key === item.verifies) : item;
       if (!author) throw new Error('Missing author task');
-      const verifier = pool.tasks.find(t => t.verifies === author.key);
+      const verifier = verifierOf(pool, author.key);
       if (author.state !== 'done' || (verifier && verifier.state !== 'done' && verifier.state !== 'queued') ||
         pool.tasks.some(t => t !== verifier && t.state !== 'queued' && t.state !== 'cancelled' &&
           ((t.dependsOn.includes(author.key) && t.dependencyConditions?.[author.key] !== 'result') || (verifier && t.dependsOn.includes(verifier.key))))) {
@@ -459,7 +462,7 @@ function requestAcceptance(pool: Pool, item: Item) {
 function requestCorrection(pool: Pool, item: Item, acceptance = false) {
   const author = item.verifies ? pool.tasks.find(t => t.key === item.verifies) : item;
   if (!author) throw new Error('Missing task for verification');
-  const verifier = pool.tasks.find(t => t.verifies === author.key);
+  const verifier = verifierOf(pool, author.key);
   const exhausted = (author.reworks ?? 0) >= (verifier?.maxRework ?? author.maxRework ?? 2);
   item.escalated = exhausted;
   const instruction = exhausted
@@ -508,6 +511,8 @@ export function settle(pool: Pool, item: Item, text: string, failure?: string, u
     if (decision === 'cancel') {
       item.state = 'cancelled';
       readdressPending(pool, item);
+      const author = item.verifies && pool.tasks.find(t => t.key === item.verifies);
+      if (author && author.outcome === 'pass') requestAcceptance(pool, author);
       cancelBranch(pool, item, reason);
       return;
     }
@@ -576,7 +581,7 @@ export function settle(pool: Pool, item: Item, text: string, failure?: string, u
     return;
   }
   item.state = 'done';
-  item.accepted = item.outcome === 'pass' && !item.requireAcceptance && !pool.tasks.some(t => t.verifies === item.key);
+  item.accepted = item.outcome === 'pass' && !item.requireAcceptance && !verifierOf(pool, item.key);
   const author = item.verifies && pool.tasks.find(t => t.key === item.verifies);
   if (author) {
     author.accepted = item.accepted && !author.requireAcceptance;
@@ -587,7 +592,7 @@ export function settle(pool: Pool, item: Item, text: string, failure?: string, u
   }
   if (item.outcome !== 'pass' && (author || pool.tasks.some(t => dependenciesFor(pool, t).includes(item.key) && !dependencyMet(pool, t, item.key)))) {
     requestCorrection(pool, item);
-  } else if (item.requireAcceptance && item.outcome === 'pass' && !pool.tasks.some(t => t.verifies === item.key)) {
+  } else if (item.requireAcceptance && item.outcome === 'pass' && !verifierOf(pool, item.key)) {
     requestAcceptance(pool, item);
   }
   if (author && author.requireAcceptance && item.accepted) {

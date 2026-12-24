@@ -4,7 +4,7 @@ import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { formatSyntheticConflictWarning, sendSyntheticWithConflictRecovery } from '../opencode/synthetic-conflict.js';
 import type { JsonValue } from '../shared/json-values.js';
 import { WORKFLOW_PARKED } from '../workflows/agent-session.js';
-import type { DeliveredTurn, SyntheticMessage, WorkflowAgentSessions } from '../workflows/contracts.js';
+import type { DeliveredTurn, SyntheticMessage, WorkflowAgentSessions, WorkflowTurnOutcome } from '../workflows/contracts.js';
 import { agentTurnKey, createWorkflowAgentRouter, type MachineAgentPort } from '../workflows/machine-agents.js';
 import { createInput, readWorkerReport, type Attempt, type Item, type Pool, type Report, type Usage } from './contracts.js';
 import { claim, create, eligibleTasks, enqueue, heldResources, mutate, projection, resourcesFor, settle, validateReport } from './queue.js';
@@ -199,7 +199,7 @@ export function createPoolRuntime(options: Options) {
       return started.outcome;
     };
     const settled = execute().finally(() => closed ? undefined : readSpend().catch(() => undefined));
-    void settled.then(result => {
+    void settled.catch((error): WorkflowTurnOutcome => ({ state: 'error', text: '', errorMessage: reason(error) || 'Worker failed' })).then(result => {
       if (closed) return;
       const state = store.get(poolId);
       const finishing = state && current(state)?.attempt?.resolution?.decision === 'finish';
@@ -272,9 +272,10 @@ export function createPoolRuntime(options: Options) {
         }
         if (stopping) {
           later();
-          if (!attempt.sessionId || (attempt.placed && !attempt.admitted && !attempt.report && !attempt.delivered)) {
+          const unanswered = attempt.placed && !attempt.admitted && !attempt.report && !attempt.delivered;
+          if (pool.state === 'stopping' ? !attempt.sessionId || unanswered : !attempt.sessionId && !attempt.placed) {
             live.get(attempt.fence)?.abort();
-          } else void agents.interrupt(attempt.placed?.directory ?? pool.directory, attempt.sessionId);
+          } else if (attempt.sessionId) void agents.interrupt(attempt.placed?.directory ?? pool.directory, attempt.sessionId);
         }
       }
       if (started) options.changed(pool.owner, projection(pool));

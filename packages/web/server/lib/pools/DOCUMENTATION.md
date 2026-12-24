@@ -72,12 +72,16 @@ OpenCode restart the list keeps the rows of commands that ended with it, and
 only while the shell route of its session's directory knows it as running, asked
 at most once a minute. An unreadable route keeps the claim. Any other job counts
 as ended once a cancel succeeded and the next read still lists it.
+OpenCode has no liveness read for a video or Code Mode job, so one lost in a
+restart holds its claim until the owner resolves the task.
 
 `squad.resolve` with `attempt` ends a running task at any time. `retry` queues a
 new attempt, `cancel` drops the task and the work that depends on it, `finish`
 settles on the final report already accepted. The decision is stored on the
 attempt and applied only when the worker is idle and its commands have ended, so
 it never lets a second writer in. An unreachable machine therefore delays it.
+Cancelling a check drops that requirement and asks the owner to accept the
+checked work, and a new check may take its place.
 
 `blockers` is the only rule for what may be claimed: `eligibleTasks` yields the
 queued tasks without one, and `squad.status` shows the same list as `waitingFor`.
