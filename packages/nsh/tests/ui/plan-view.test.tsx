@@ -1,5 +1,5 @@
 import { expectReactBox } from "../helpers/react-box";
-import { describe, expect, test } from "nsh/test";
+import { describe, expect, open, test } from "nsh/test";
 
 import { PLAN_TARGET } from "../../src/ui/plan-view.states";
 import reactDark from "../../units/plan-view/react.dark.layout.json";
@@ -121,5 +121,16 @@ describe("PlanView", () => {
     await app.press("id:no-git-implement");
     expect(app.accessibility("id:no-git-implement-worktree")?.disabled).toBe(true);
     await expect(app.press("id:no-git-implement-worktree")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+  });
+
+  test("a plan hidden and shown again keeps what was saved since it was first read", async () => {
+    const app = await open("./plan-view-hidden-app.tsx", { platform: "macos", width: 700, height: 500 });
+    await app.waitFor("text:Saved later");
+    await app.host.send("toggle", null);
+    await app.waitFor("text:hidden");
+    await app.host.send("toggle", null);
+    await app.waitFor("text:shown");
+    expect(app.texts()).toContain("Saved later");
+    expect(app.texts()).not.toContain("First read");
   });
 });

@@ -89,6 +89,8 @@ const HEADER_DRAG_DISTANCE = 8;
 const CLOSE_SLACK_MS = 200;
 const touch = platform.idiom === "phone" || platform.idiom === "pad";
 const MULTI_INSTANCE_MODES = new Set(["file", "chat", "browser", "pr", "pages"]);
+const staysMounted = (tab: ContextPanelTab | null | undefined) =>
+  tab?.mode === "context" || tab?.mode === "pr" || tab?.mode === "notes" || (tab?.mode === "pages" && !tab.targetPath);
 function MenuRow(props: { icon: IconName; label: string; disabled?: boolean; onSelect: () => void }) {
   return (
     <ContextMenuItem accessibilityLabel={props.label} disabled={props.disabled} onSelect={props.onSelect}>
@@ -121,7 +123,7 @@ function PanelBody(props: ContextPanelProps) {
   return () => {
     const tab = shown();
     if (!tab) return null;
-    if (!props.exposed && props.exposed !== undefined && (tab.mode === "workflows" || tab.mode === "subagents")) return null;
+    if ((tab.mode === "workflows" || tab.mode === "subagents") && !props.exposed && props.exposed !== undefined) return null;
     switch (tab.mode) {
       case "context":
         return props.retainedContent ?? <HeaderAwareContextContent />;
@@ -190,7 +192,13 @@ export function ContextPanel(props: ContextPanelProps) {
   const animated = () => layoutAnimations() && !center();
   const slides = () => animated() && !reduceMotion();
   const kept = signal(untracked(open));
-  const cardShown = computed(() => open() || kept());
+  const cardLive = computed(() => open() || kept());
+  const opened = signal(untracked(open));
+  effect(() => {
+    if (open()) opened.set(true);
+    else if (!props.activeTab) opened.set(false);
+  });
+  const cardShown = computed(() => cardLive() || (opened() && staysMounted(props.activeTab)));
   const reducedFade = createMotion();
   const moving = signal(false);
   let movingTimer: ReturnType<typeof setTimeout> | undefined;
@@ -276,6 +284,11 @@ export function ContextPanel(props: ContextPanelProps) {
 
   const menu = signal<{ id: string; point: Point } | null>(null);
   let card: ViewRef | undefined;
+  const cardRef = signal<ViewRef | null>(null);
+  effect(() => {
+    const shownCard = open() ? cardRef() : null;
+    untracked(() => props.onCardRef?.(shownCard));
+  });
   const openMenu = async (id: string, point: Point) => {
     const frame = await card?.measure();
     if (!frame || !open()) return;
@@ -371,8 +384,8 @@ export function ContextPanel(props: ContextPanelProps) {
       {cardShown() ? (
         <View
           testID={id("card")}
-          ref={(ref) => { card = ref; props.onCardRef?.(ref); }}
-          class={`relative z-10 mb-2 min-h-0 shrink-0 overflow-hidden rounded-[12px] bg-background ${RAISED_SHADOW} ${vertical() && !center() ? "mt-2" : "flex-1"} ${slides() ? "transition-opacity" : ""}`}
+          ref={(ref) => { card = ref; cardRef.set(ref); }}
+          class={`relative z-10 mb-2 min-h-0 shrink-0 overflow-hidden rounded-[12px] bg-background ${RAISED_SHADOW} ${vertical() && !center() ? "mt-2" : "flex-1"} ${slides() ? "transition-opacity" : ""} ${cardLive() ? "" : "invisible"}`}
           style={{
             opacity: animated() && reduceMotion() ? reducedFade.opacity : Number(open()),
             ...(slides() ? panelFade(Math.abs(cardSize() - closedSize()), open()) : undefined),
@@ -452,7 +465,7 @@ export function ContextPanel(props: ContextPanelProps) {
           </View>
           <View class="relative min-h-0 flex-1 overflow-hidden">
             <ContextPanelHeaderSlotProvider value={headerSlot()}>
-              <PanelBody {...props} open={open()} exposed={cardShown() && props.exposed !== false} />
+              <PanelBody {...props} open={open()} exposed={cardLive() && props.exposed !== false} />
               {props.keptContent}
             </ContextPanelHeaderSlotProvider>
           </View>

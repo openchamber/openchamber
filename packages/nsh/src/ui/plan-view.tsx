@@ -117,6 +117,7 @@ export function PlanView(props: PlanViewProps = {}) {
   const pending = signal<PendingSend | null>(null);
   const submitting = signal(false);
   let active: OpenDocument | null = null;
+  let lastRead: string | null = null;
 
   const target = () => props.savedProjectPlan ?? null;
   const loaded = computed(() => props.document?.status === "ready");
@@ -169,13 +170,15 @@ export function PlanView(props: PlanViewProps = {}) {
         return;
       }
       if (active?.key === document.key) {
-        if (visible && active.savedRevision === active.revision) {
+        if (visible && document.raw !== lastRead && active.savedRevision === active.revision) {
+          lastRead = document.raw;
           active.raw = document.raw;
           content.set(document.raw);
         }
         return;
       }
       void save();
+      lastRead = document.raw;
       active = { key: document.key, target: target(), write: props.savePlan, raw: document.raw, revision, savedRevision: revision };
       saveError.set(null);
       heldForMove.set(false);

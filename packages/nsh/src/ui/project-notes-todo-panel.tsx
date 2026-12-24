@@ -211,25 +211,25 @@ export function ProjectNotesTodoPanel(props: ProjectNotesTodoPanelProps) {
   };
   const pin = (kind: "note" | "plan", id: string, pinned: boolean) => props.toggleSessionPin?.(kind, id, pinned) ?? Promise.resolve(false);
 
-  const renderTab = (id: KnowledgeTab, showLabel: boolean, interactive: boolean, unseen: number) => {
-    const active = activeTab() === id;
+  const renderTab = (id: KnowledgeTab, showLabel: () => boolean, interactive: boolean) => {
+    const active = () => activeTab() === id;
     const spec = SECTIONS[id];
-    const number = new NumberFormat("en", { useGrouping: false }).format(count(id));
-    const label = t(spec.label);
-    const tooltip = t(spec.tooltip);
-    const unseenTitle = unseen ? t("rightSidebar.contextNotesTodo.memory.unseenTitle", { count: unseen }) : "";
+    const number = computed(() => new NumberFormat("en", { useGrouping: false }).format(count(id)));
+    const label = () => t(spec.label);
+    const highlighted = () => id === "memory" ? unseen() : 0;
+    const unseenTitle = () => highlighted() ? t("rightSidebar.contextNotesTodo.memory.unseenTitle", { count: highlighted() }) : "";
     const tab = (
       <TooltipPressable testID={interactive ? part(`tab-${id}`) : undefined} role={interactive ? "button" : undefined} focusable={interactive}
-        accessibilityLabel={interactive ? [label, number, unseenTitle].filter(Boolean).join(" ") : undefined} accessibilityState={{ selected: active }}
+        accessibilityLabel={interactive ? [label(), number(), unseenTitle()].filter(Boolean).join(" ") : undefined} accessibilityState={{ selected: active() }}
         onPress={interactive ? () => switchTab(id) : undefined}
-        class={`shrink-0 flex-row items-center gap-1.5 rounded-md px-2 focus-visible:ring-2 focus-visible:ring-ring ${phoneSurface() ? "h-9 min-w-9" : "h-7"} ${active ? "bg-interactive-selection text-interactive-selection-foreground" : "text-muted-foreground hover:text-foreground"}`}>
+        class={`shrink-0 flex-row items-center gap-1.5 rounded-md px-2 focus-visible:ring-2 focus-visible:ring-ring ${phoneSurface() ? "h-9 min-w-9" : "h-7"} ${active() ? "bg-interactive-selection text-interactive-selection-foreground" : "text-muted-foreground hover:text-foreground"}`}>
         <Icon name={spec.icon} class="size-3.5" />
-        {showLabel ? <Text class={`whitespace-nowrap ${phoneSurface() ? "text-[16px] leading-[23px]" : META}`}>{label}</Text> : null}
-        <Text class={`${phoneSurface() ? "text-[16px] leading-[23px]" : MICRO} opacity-70`}>{number}</Text>
-        {unseen > 0 ? <Text accessibilityLabel={unseenTitle} class={`rounded-full bg-status-success/15 px-1 ${MICRO} font-medium leading-4 text-status-success-text`}>{`+${unseen}`}</Text> : null}
+        {showLabel() ? <Text class={`whitespace-nowrap ${phoneSurface() ? "text-[16px] leading-[23px]" : META}`}>{label()}</Text> : null}
+        <Text class={`${phoneSurface() ? "text-[16px] leading-[23px]" : MICRO} opacity-70`}>{number()}</Text>
+        {highlighted() > 0 ? <Text accessibilityLabel={unseenTitle()} class={`rounded-full bg-status-success/15 px-1 ${MICRO} font-medium leading-4 text-status-success-text`}>{`+${highlighted()}`}</Text> : null}
       </TooltipPressable>
     );
-    return interactive ? <Tooltip content={<View><Text>{tooltip}</Text>{unseen ? <Text class="text-muted-foreground">{unseenTitle}</Text> : null}</View>} side="bottom" sideOffset={6}>{tab}</Tooltip> : tab;
+    return interactive ? <Tooltip content={<View><Text>{t(spec.tooltip)}</Text>{highlighted() ? <Text class="text-muted-foreground">{unseenTitle()}</Text> : null}</View>} side="bottom" sideOffset={6}>{tab}</Tooltip> : tab;
   };
 
   const planMenus = PlanActions(moved);
@@ -253,16 +253,15 @@ export function ProjectNotesTodoPanel(props: ProjectNotesTodoPanelProps) {
   const unseen = computed(() => countHighlightedMemories(memory("global"), viewedAt()[memoryViewKey("global", null)] ?? 0)
     + countHighlightedMemories(memory("project"), viewedAt()[memoryViewKey("project", projectPath())] ?? 0));
   const labels = computed(() => fullWidth() <= navWidth() ? "all" : activeOnlyWidth() <= navWidth() ? "active" : "none");
-  const unseenIn = (id: KnowledgeTab) => id === "memory" ? unseen() : 0;
 
   const toolbar = () => (
     <View class="relative min-w-0 flex-1 flex-row items-center gap-1 pe-1">
       <Scroll horizontal class="min-w-0 flex-1" accessibilityLabel={t("rightSidebar.contextNotesTodo.sections.label")} onLayout={({ bounds }) => navWidth.set(bounds.size.width)}>
-        <View class="flex-row items-center gap-1">{visibleTabs().map((id) => renderTab(id, activeTab() === id ? labels() !== "none" : !isMobile() && labels() === "all", true, unseenIn(id)))}</View>
+        <View class="flex-row items-center gap-1">{visibleTabs().map((id) => renderTab(id, () => activeTab() === id ? labels() !== "none" : !isMobile() && labels() === "all", true))}</View>
       </Scroll>
       <View accessibilityElementsHidden class="pointer-events-none absolute start-0 top-0 h-0 w-0 overflow-hidden opacity-0">
-        <View class="w-max flex-row items-center gap-1" onLayout={({ bounds }) => fullWidth.set(bounds.size.width)}>{visibleTabs().map((id) => renderTab(id, true, false, unseenIn(id)))}</View>
-        <View class="w-max flex-row items-center gap-1" onLayout={({ bounds }) => activeOnlyWidth.set(bounds.size.width)}>{visibleTabs().map((id) => renderTab(id, id === activeTab(), false, unseenIn(id)))}</View>
+        <View class="w-max flex-row items-center gap-1" onLayout={({ bounds }) => fullWidth.set(bounds.size.width)}>{visibleTabs().map((id) => renderTab(id, () => true, false))}</View>
+        <View class="w-max flex-row items-center gap-1" onLayout={({ bounds }) => activeOnlyWidth.set(bounds.size.width)}>{visibleTabs().map((id) => renderTab(id, () => id === activeTab(), false))}</View>
       </View>
       <Tooltip side="bottom" sideOffset={6} content={searchOpen() ? t("chat.search.close") : searchLabel()}>
         <Button testID={part("search")} variant="ghost" size="sm" class={`size-7 shrink-0 p-0 ${searchOpen() ? "bg-interactive-selection text-interactive-selection-foreground" : ""}`}

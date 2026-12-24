@@ -49,3 +49,13 @@ test("a rail icon dropped after another session was opened opens its panel in th
   await app.drop();
   await app.waitFor("text:tabs /repo:git+terminal");
 });
+
+test("a closed panel that stays mounted leaves its whole edge free to drop on", async () => {
+  const app = await open("./zone-drag-app.tsx", { platform: "macos", width: 1200, height: 700, host: { params: { surface: "notes" } } });
+  await app.waitFor("id:rail-surface-git");
+  await app.host.send("close-panel", null);
+  await app.waitUntil(() => app.layout("id:panel")?.width === 6);
+  expect(app.texts()).toContain("git left");
+  await app.drag("id:rail-surface-git", { x: -120 });
+  await app.waitFor("text:git right");
+});

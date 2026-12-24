@@ -1,4 +1,4 @@
-import { host, mount, signal, Text, View } from "nsh";
+import { cleanup, host, mount, signal, Text, View } from "nsh";
 
 import { zoneOfMode } from "@/lib/workspace/zones";
 import { normalizeContextPanelDirectoryKey, useUIStore } from "@/stores/useUIStore";
@@ -13,11 +13,14 @@ import { ZoneDropOverlay } from "../../src/ui/zone-drop-overlay";
 const layoutDirection = host.params.rtl === "true" ? "rtl" : "ltr";
 
 const key = normalizeContextPanelDirectoryKey("/repo");
-useUIStore.setState({ contextPanelByDirectory: {}, contextSurfaceZones: {} });
-useUIStore.getState().openContextSurface(key, "git");
+const surface = host.params.surface === "notes" ? "notes" : "git";
+useUIStore.setState({ contextPanelByDirectory: {}, contextSurfaceZones: surface === "notes" ? { git: "left" } : {} });
+useUIStore.getState().openContextSurface(key, surface);
 const railKey = signal(key);
 
 function App() {
+  const panelOpen = signal(true);
+  cleanup(host.on("close-panel", () => panelOpen.set(false)));
   const zoneDrag = createZoneDragSurface({ centre: false, layoutDirection });
   const placement = select(useUIStore, (state) => state.contextSurfaceZones);
   const order = select(useUIStore, (state) => state.contextRailOrder);
@@ -33,7 +36,7 @@ function App() {
         <View class="min-h-0 flex-1 flex-row">
           <View ref={zoneDrag.setRow} class="min-w-0 flex-1 flex-row">
             <View ref={zoneDrag.setChat} testID="chat" class="min-w-0 flex-1" />
-            <ContextPanel testID="panel" layoutDirection={layoutDirection} zone="right" open availableSize={1150} size={400} activeTab={panel()?.tabs[0]} tabs={[]} directoryKey={key} onClose={() => useUIStore.getState().closeContextZone(key, "right")}
+            <ContextPanel testID="panel" layoutDirection={layoutDirection} zone="right" open={panelOpen()} retainedContent={surface === "notes" ? <View /> : undefined} availableSize={1150} size={400} activeTab={panel()?.tabs[0]} tabs={[]} directoryKey={key} onClose={() => useUIStore.getState().closeContextZone(key, "right")}
               onCardRef={(ref) => zoneDrag.setCard("right", ref)}
               onHeaderDragOut={() => {
                 const gesture = zoneDrag.start({ mode: "git", label: "Changes", from: "right" }, () => true);

@@ -30,3 +30,18 @@ test("a closed panel drops its contents at once with less motion", async () => {
   await app.clock!.runFor(20);
   expect(app.texts()).toContain("mounted 0");
 });
+
+test("a closed panel keeps Project knowledge mounted, out of sight and reach", async () => {
+  const app = await start(false);
+  await app.host.send("notes", null);
+  const built = app.texts().find((text) => text.startsWith("built "));
+  await app.host.send("toggle", null);
+  await app.clock!.runFor(1000);
+  expect(app.texts()).toContain("mounted 1");
+  expect(app.count("id:panel-close")).toBe(0);
+  await app.host.send("toggle", null);
+  await app.clock!.runFor(1000);
+  expect(app.texts()).toContain("mounted 1");
+  expect(app.count("id:panel-close")).toBe(1);
+  expect(app.texts()).toContain(built!);
+});
