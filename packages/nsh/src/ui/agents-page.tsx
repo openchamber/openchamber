@@ -788,7 +788,7 @@ export function AgentsPage(props: AgentsPageProps) {
                 placeholder={runtimeSystem() || t("settings.agents.page.field.systemPromptPlaceholder")}
                 accessibilityLabel={t("settings.agents.page.section.systemPrompt")}
                 disabled={!formReady()}
-                class="w-full font-mono text-[12.5px] leading-[18px] min-h-[120px] bg-transparent"
+                fieldHeight={154} fieldMinHeight={120} class="w-full font-mono text-[12.5px] leading-[18px] bg-transparent"
               />
             </View>
           </SettingsSection>

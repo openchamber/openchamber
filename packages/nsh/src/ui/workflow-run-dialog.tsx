@@ -45,9 +45,6 @@ const PROBLEM_KEYS = {
 
 const EMPTY_DRAFT: WorkflowArgDraft = { text: {}, flags: {} };
 
-// Four 21 px lines, the field's 10 px top padding and the 30 px below it.
-const TEXT_AREA_HEIGHT = 124;
-
 type ArgFieldProps = {
   name: string;
   spec: WorkflowArgSpec;
@@ -88,7 +85,6 @@ function ArgLabel(props: { name: string; spec: WorkflowArgSpec }) {
 
 function ArgField(props: ArgFieldProps) {
   const text = () => props.draft.text[props.name] ?? "";
-  const areaHeight = signal(TEXT_AREA_HEIGHT);
   const label = () => [
     props.name,
     isOptional(props.spec) ? t("workflows.panel.args.optional") : "",
@@ -128,8 +124,7 @@ function ArgField(props: ArgFieldProps) {
           testID={sub(props.testID, "control")}
           accessibilityLabel={label()}
           resizeLabel={t("textarea.resizeHandleAria")}
-          resizedHeight={areaHeight()}
-          onResizeHeightChange={(height) => areaHeight.set(height)}
+          fieldMinHeight={94}
           value={text()}
           onChange={(next) => props.onText(next)}
           placeholder={props.spec.type === "array" ? t("workflows.panel.args.lineHint") : undefined}

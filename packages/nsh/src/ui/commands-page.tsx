@@ -436,7 +436,9 @@ export function CommandsPage(props: CommandsPageProps) {
           onChange={(value) => template.set(value)}
           placeholder={t("settings.commands.page.field.templatePlaceholder")}
           accessibilityLabel={t("settings.commands.page.section.template")}
-          class="min-h-[160px] w-full bg-transparent font-mono text-[12.5px] leading-[18px]"
+          fieldHeight={226}
+          fieldMinHeight={160}
+          class="w-full bg-transparent font-mono text-[12.5px] leading-[18px]"
           />
         </View>
         <Text testID={id("template-hint")} class="mt-2 text-[12.5px] leading-[18px] text-muted-foreground">

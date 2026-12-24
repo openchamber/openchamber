@@ -38,7 +38,7 @@ import { Select } from "./select";
 import type { SelectOption } from "./select";
 import { SettingsStackedField } from "./settings-section";
 import { SnippetAutocomplete } from "./snippet-autocomplete";
-import { Textarea } from "./textarea";
+import { promptFieldHeight, ScheduledTaskPromptField } from "./scheduled-task-prompt-field";
 import { toast } from "./toast";
 import { TooltipContent } from "./tooltip";
 
@@ -249,6 +249,7 @@ export function ScheduledTaskEditorDialog(props: ScheduledTaskEditorDialogProps)
   const commandQuery = signal("");
   const showSnippetAutocomplete = signal(false);
   const snippetQuery = signal("");
+  const promptHeight = promptFieldHeight(() => props.open);
 
   const projectPath = selectStore(useProjectsStore, (state) => state.projects.find((entry) => entry.id === projectId())?.path ?? null);
   const update = (change: (prev: ScheduledTaskDraft) => ScheduledTaskDraft) => draft.set(change(draft()));
@@ -734,16 +735,14 @@ export function ScheduledTaskEditorDialog(props: ScheduledTaskEditorDialogProps)
         <View class="flex-col gap-1">
           <FieldLabel required>{t("sessions.scheduledTasks.editor.prompt.label")}</FieldLabel>
           <View class="relative">
-            <Textarea
+            <ScheduledTaskPromptField
               testID={part("prompt")}
               value={execution.prompt}
               onChange={(nextPrompt: string) => {
                 setPromptValue(nextPrompt);
                 updateAutocompleteState(nextPrompt, nextPrompt.length);
               }}
-              accessibilityLabel={t("sessions.scheduledTasks.editor.prompt.label")}
-              placeholder={t("sessions.scheduledTasks.editor.prompt.placeholder")}
-              class={cx(META, "min-h-[120px] max-h-[300px]")}
+              height={promptHeight}
             />
             {showCommandAutocomplete() ? (
               <CommandAutocomplete

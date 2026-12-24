@@ -26,6 +26,7 @@ export type TextareaProps = {
   autoFocus?: boolean;
   rows?: number;
   maxLength?: number;
+  fieldHeight?: number;
   fieldMinHeight?: number;
   resizedHeight?: number | null;
   onResizeHeightChange?: (height: number) => void;
@@ -139,7 +140,7 @@ export function Textarea(props: TextareaProps) {
           autoCorrect={false}
           autoCapitalize="none"
           onLayout={({ bounds }) => frame.set({ ...frame(), field: bounds.size.height })}
-          style={{ height: rowsFieldHeight(), minHeight: props.fieldMinHeight }}
+          style={{ height: rowsFieldHeight(), minHeight: stored() === null ? props.fieldHeight ?? props.fieldMinHeight : props.fieldMinHeight }}
           class={`w-full flex-1 bg-transparent ps-3 pt-2.5 text-[14px] leading-[21px] pe-2.5 ${rows() === undefined ? "h-0 min-h-[82px]" : "min-h-0"} ${
             props.disabled
               ? "text-field-text-disabled placeholder:text-field-text-disabled"

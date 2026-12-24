@@ -153,6 +153,7 @@ export function NewWorkflowForm(props: NewWorkflowFormProps) {
               onChange={(task) => setDraft({ task })}
               placeholder={t(props.edit ? "workflows.panel.new.changePlaceholder" : "workflows.panel.new.taskPlaceholder")}
               accessibilityLabel={t(props.edit ? "workflows.panel.new.change" : "workflows.panel.new.task")}
+              fieldMinHeight={115}
             />
           </View>
           {props.edit ? null : (
