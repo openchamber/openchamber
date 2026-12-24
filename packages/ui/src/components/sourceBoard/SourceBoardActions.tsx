@@ -538,7 +538,7 @@ export const SourceBoardPullLinks: React.FC<PullLinkProps> = (props) => {
     const mobile = useMobileAppActions();
     const diffServing = useChangeRequestDiffServing(props.context.provider);
     const open = useOpenPull(props);
-    if (diffServing === 'not-served') return null;
+    if (diffServing === 'not-served' || !props.context.primaryRemote) return null;
     return (
         <span className="inline-flex items-center gap-1">
             <Tooltip>

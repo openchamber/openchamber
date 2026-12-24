@@ -7,6 +7,7 @@ import { pullWriteAccess } from '@/components/references/referenceControls';
 import {
     forgetRepositoryPullStatus,
     useRepositoryPullStatuses,
+    useReferenceReadContext,
     useRepositoryReadContext,
     useRepositoryReferenceDetail,
     useRepositoryReferenceList,
@@ -19,7 +20,7 @@ import { SourceBoardAssignees, SourceBoardLabels, SourceBoardReviewerPicker } fr
 import { SourceBoardReply } from '@/components/sourceBoard/SourceBoardReply';
 import { SourceBoardTrackerStatus } from '@/components/sourceBoard/SourceBoardTrackerStatus';
 import { TrackerReply } from '@/components/references/TrackerReply';
-import { isSameRepositoryItemLink, settleTrackerItemRequest, trackerTargetOfUrl, useShowTrackerItem, wasTrackerItemRequested } from '@/components/sourceBoard/openTrackerItem';
+import { closeUnavailableTrackerItem, isSameRepositoryItemLink, settleTrackerItemRequest, trackerTargetOfUrl, useShowTrackerItem, wasTrackerItemRequested } from '@/components/sourceBoard/openTrackerItem';
 import { useLinkRepository } from '@/components/sourceBoard/boardRepository';
 import { usePullAttachments } from '@/components/sourceBoard/pullAttachments';
 import { useThreadActions } from '@/components/sourceBoard/threadActions';
@@ -39,7 +40,6 @@ import { useTrackerUrlMatcher } from '@/lib/trackers/matchTrackerUrl';
 import { useTrackerSourceStatus } from '@/lib/trackers/sources';
 import { openExternalUrl } from '@/lib/url';
 import { useProjectsStore } from '@/stores/useProjectsStore';
-import { useUIStore } from '@/stores/useUIStore';
 
 const NO_FOLLOWED: TrackedItem[] = [];
 
@@ -61,7 +61,7 @@ export const TrackerItemView: React.FC<TrackerItemViewProps> = (props) => {
     const fallBack = React.useCallback(() => {
         if (!wasTrackerItemRequested(panelDirectory, tabId)) return;
         void openExternalUrl(url);
-        useUIStore.getState().closeContextPanelTab(panelDirectory, tabId);
+        closeUnavailableTrackerItem(panelDirectory, tabId);
     }, [panelDirectory, tabId, url]);
     const settle = React.useCallback(() => settleTrackerItemRequest(panelDirectory, tabId), [panelDirectory, tabId]);
 
@@ -135,14 +135,16 @@ const RepositoryTrackerItem: React.FC<TrackerItemViewProps & { kind: RepositoryR
     const bound = useLinkItem({ enabled: linkRepository.status === 'ready', directory: readDirectory, url, kind, linked: false });
 
     const linkHost = urls.match(url);
-    const sameHost = boundContext !== null && linkHost?.provider === boundContext.provider && linkHost.instance === boundContext.instance;
+    const linkRead = useReferenceReadContext(readDirectory, url);
+    const linkContext = linkRead === 'missing' ? null : linkRead;
+    const sameHost = linkContext !== null && linkHost?.provider === linkContext.provider && linkHost.instance === linkContext.instance;
     const boundGaveUp = linkRepository.status === 'ready' && !bound.reference
         && (bound.missing || (bound.lookup.status === 'error' && !linkRepository.owned));
     const outside = useLinkItem({ enabled: boundGaveUp && sameHost, directory: readDirectory, url, kind, linked: true });
     const reference = bound.reference ?? outside.reference;
     const lookup = bound.reference || !boundGaveUp ? bound.lookup : outside.lookup;
     const linked = reference?.linked === true;
-    const context = React.useMemo(() => (boundContext && linked ? { ...boundContext, linked: true as const } : boundContext), [boundContext, linked]);
+    const context = linked ? linkContext : boundContext;
     const writeContext = linked ? null : context;
     const followed = React.useMemo(
         () => lookup.followed.filter((item) => !isTrackedWorkItem(item) && item.number === reference?.number),
@@ -150,7 +152,7 @@ const RepositoryTrackerItem: React.FC<TrackerItemViewProps & { kind: RepositoryR
     );
     useTrackedItems(visible ? followed : NO_FOLLOWED);
 
-    const unavailable = boundGaveUp && !reference && (!sameHost || outside.missing || outside.lookup.status === 'error');
+    const unavailable = boundGaveUp && linkRead !== null && !reference && (!sameHost || outside.missing || outside.lookup.status === 'error');
     React.useEffect(() => {
         if (unavailable) onUnavailable();
     }, [onUnavailable, unavailable]);

@@ -36,7 +36,7 @@ Target: Gerrit 3.8 or newer, verified against live 3.8.9 and 3.10.9 (see *Verifi
 - Tracking refs strip the full configured remote name. A remote name can contain slashes, so splitting the tracking ref on its first slash can select the wrong target branch.
 - Branch collections must be complete. Branch lists have no continuation marker, so a full page requires another read; reaching the collection bound fails the read because a capped list cannot claim completeness.
 - Live summaries omit changes that cannot be read, leaving their state unknown. A 401 fails the whole read so the account is reconciled.
-- A linked read may select a project outside the binding's primary project. Ordinary bound reads must reject that selector.
+- A linked read may select a project outside the binding's primary project, and needs no Git remote when it names one. Ordinary bound reads must reject that selector.
 - A change represents one commit, so its timeline always describes the current patchset, even when the diff shows an older revision.
 - Published messages and inline comments retain their ids but cannot be edited or deleted through this provider. Only the viewer's own drafts may change; Gerrit exposes no other viewer's drafts.
 - Discarding a review deletes draft comments individually because Gerrit has no whole-draft deletion call. A failure leaves the remaining comments available for another discard.

@@ -190,7 +190,7 @@ describe('repositoryUrlOfItemLink', () => {
 
 describe('resolveBoardTab', () => {
   const tab = (overrides: Partial<Parameters<typeof resolveBoardTab>[0]>) => resolveBoardTab({
-    chosen: 'repository', hasRepository: false, repositoryStatus: 'ready', trackers: { connected: [], pending: false }, ...overrides,
+    chosen: 'repository', hasRepository: false, opensLink: false, repositoryStatus: 'ready', trackers: { connected: [], pending: false }, ...overrides,
   });
   const linear = { connected: ['linear'], pending: false };
 
@@ -205,6 +205,13 @@ describe('resolveBoardTab', () => {
     expect(tab({ chosen: 'tracker:linear', trackers: linear })).toBe('tracker:linear');
     expect(tab({ chosen: 'tracker:linear', hasRepository: true })).toBe('repository');
     expect(tab({ chosen: 'tracker:jira', trackers: linear })).toBe('tracker:linear');
+  });
+
+  test('shows the repository tab for an opened link when the project has no repository of its own', () => {
+    expect(tab({ opensLink: true })).toBe('repository');
+    expect(tab({ opensLink: true, trackers: linear })).toBe('repository');
+    expect(tab({ opensLink: true, chosen: 'tracker:linear', trackers: linear })).toBe('tracker:linear');
+    expect(tab({ opensLink: true, repositoryStatus: 'pending' })).toBeNull();
   });
 
   test('waits for a chosen tracker whose status is still out instead of flashing the repository', () => {

@@ -41,7 +41,7 @@ import { repositoryOfApiUrl } from './api-host.js';
 import { readAssignablePeople } from './people.js';
 import { fetchPullStack } from './pull-stack.js';
 import { referencesField } from './references.js';
-import { parseReferenceLink } from './reference-links.js';
+import { searchLinkedReference } from './linked-reference.js';
 import { selectRequestedRepository } from './repo/requested-repository.js';
 import { fetchReviewState } from './review-draft.js';
 import { readPullContextParts } from './pull-context-reads.js';
@@ -176,9 +176,9 @@ export function createGitHubResources({
   async function resolveRepoForRequest(octokit: Octokit, directory: string, requestedRepo: null, remoteName: string): Promise<DiscoveryRepository>;
   async function resolveRepoForRequest(octokit: Octokit, directory: string, requestedRepo: DiscoveryRepository | null, remoteName: string, options?: { linked?: boolean | undefined }): Promise<DiscoveryRepository | null>;
   async function resolveRepoForRequest(octokit: Octokit, directory: string, requestedRepo: DiscoveryRepository | null, remoteName: string, { linked = false }: { linked?: boolean | undefined } = {}) {
+    if (linked && requestedRepo) return requestedRepo;
     const { repo } = await resolveRepo(directory, remoteName);
     if (!repo) throw new Error(`Unable to resolve GitHub repo from git remote "${remoteName}"`);
-    if (linked && requestedRepo) return requestedRepo;
     const network = requireGitHubRepoNetwork(await resolveNetwork(octokit, directory, remoteName, { strictErrors: true }), repo);
     return selectRequestedRepository(repo, network, requestedRepo);
   }
@@ -677,22 +677,15 @@ export function createGitHubResources({
     references: ({ session, context, directory, remote, kind, state, people, query, labels = [], cursor }: ResourceInput<'references'> & { labels?: string[] }) => pickerRead(async () => {
       const { octokit } = accountOf(session);
       const { rateLimit } = await load();
+      if (context?.linked) {
+        if (rateLimit.isGitHubRateLimited(session.instance)) throw responseError(503, { error: 'GitHub rate limited' });
+        return searchLinkedReference({
+          octokit, instance: session.instance, link: query ?? '', kind, state: readReferenceState(state), people: readReferencePeople(people),
+        });
+      }
       const { repo } = await resolveRepo(directory, remote);
       if (rateLimit.isGitHubRateLimited(repo?.host)) throw responseError(503, { error: 'GitHub rate limited' });
       if (!repo) return { connected: true, repo: null, items: [], cursor: null, hasMore: false, total: 0 };
-      if (context?.linked) {
-        const link = parseReferenceLink(query ?? '', repo.host || GITHUB_COM);
-        if (!link) return { connected: true, repo, items: [], cursor: null, hasMore: false, total: 0 };
-        return { connected: true, repo, ...(await searchGitHubReferences({
-          octokit,
-          repos: [{ owner: retainedEntry([link.owner], 0), repo: retainedEntry([link.repo], 0), source: 'origin' }],
-          kind,
-          state: readReferenceState(state),
-          people: readReferencePeople(people),
-          text: `#${link.number}`,
-          cursor: null,
-        })) };
-      }
       const network = requireGitHubRepoNetwork(await resolveNetwork(octokit, directory, remote, { strictErrors: true }), repo);
       const page = await searchGitHubReferences({
         octokit,
@@ -797,8 +790,8 @@ export function createGitHubResources({
       const requestedHost = String(host ?? '').trim().toLowerCase();
       const octokit = requestedHost ? await github.getOctokitOrNull(requestedHost) : accountOf(session).octokit;
       if (!octokit) return { connected: false };
-      const { repo: checkoutRepo } = await resolveRepo(directory, remote);
-      if (rateLimit.isGitHubRateLimited(requestedHost || checkoutRepo?.host)) throw responseError(503, { error: 'GitHub rate limited' });
+      const checkoutRepo = context?.linked && !requestedHost ? null : (await resolveRepo(directory, remote)).repo;
+      if (rateLimit.isGitHubRateLimited(requestedHost || (checkoutRepo ? checkoutRepo.host : session.instance))) throw responseError(503, { error: 'GitHub rate limited' });
       let repo;
       if (requestedHost) {
         if (!checkoutRepo) throw notInProject();
@@ -836,15 +829,20 @@ export function createGitHubResources({
         if (!refsByHost.has(refHost)) refsByHost.set(refHost, []);
         refsByHost.get(refHost)?.push(ref);
       }
-      const { repo } = await resolveRepo(directory, remote);
-      if (rateLimit.isGitHubRateLimited(repo?.host)) throw responseError(503, { error: 'GitHub rate limited' });
-      if (!repo) throw notInProject();
-      const checkoutHost = String(repo.host ?? '').trim().toLowerCase() || GITHUB_COM;
-      const checkoutOctokit = await github.getOctokitOrNull(checkoutHost);
-      if (!checkoutOctokit) return { connected: false };
-      const network = requireGitHubRepoNetwork(await resolveNetwork(checkoutOctokit, directory, remote, { strictErrors: true }), repo)
-        ?? [{ ...repo, source: 'origin' }];
-      if (!context?.linked && !(refsByHost.get(checkoutHost) ?? []).every((ref) => network.some((entry) => isNetworkRepository(entry, ref)))) throw notInProject();
+      if (context?.linked) {
+        if (rateLimit.isGitHubRateLimited(context.instance)) throw responseError(503, { error: 'GitHub rate limited' });
+        if (!await github.getOctokitOrNull(context.instance)) return { connected: false };
+      } else {
+        const { repo } = await resolveRepo(directory, remote);
+        if (rateLimit.isGitHubRateLimited(repo?.host)) throw responseError(503, { error: 'GitHub rate limited' });
+        if (!repo) throw notInProject();
+        const checkoutHost = String(repo.host ?? '').trim().toLowerCase() || GITHUB_COM;
+        const checkoutOctokit = await github.getOctokitOrNull(checkoutHost);
+        if (!checkoutOctokit) return { connected: false };
+        const network = requireGitHubRepoNetwork(await resolveNetwork(checkoutOctokit, directory, remote, { strictErrors: true }), repo)
+          ?? [{ ...repo, source: 'origin' }];
+        if (!(refsByHost.get(checkoutHost) ?? []).every((ref) => network.some((entry) => isNetworkRepository(entry, ref)))) throw notInProject();
+      }
       const statuses = [];
       for (const [refHost, hostRefs] of refsByHost) {
         if (rateLimit.isGitHubRateLimited(refHost)) continue;

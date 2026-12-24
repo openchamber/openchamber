@@ -249,7 +249,9 @@ with no new-session or worktree actions; attaching it to the session on screen
 stays. A link its project cannot read, the host not knowing it or no account
 reading it, opens in the browser and its tab closes, but only for the click
 that just opened the tab and before it ever showed the item
-(`wasTrackerItemRequested`). A tab restored on launch, or one that showed its
+(`wasTrackerItemRequested`). The panel closes with the tab when that click
+opened it and the tab is still the one on screen
+(`closeUnavailableTrackerItem`). A tab restored on launch, or one that showed its
 item before, says it cannot read it with a button to the browser, and a
 failed read shows Retry. A tracker answers a missing item and a failed read
 the same way, so a tracker item's tab, for every tracker, falls back only on
