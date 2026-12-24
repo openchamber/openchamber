@@ -133,6 +133,7 @@ const PierreDiffViewerBody: React.FC<
     selection,
     setSelection,
     commentText,
+    commentImages,
     setCommentText,
     editingDraftId,
     startEdit,
@@ -344,6 +345,7 @@ const PierreDiffViewerBody: React.FC<
       selection={selection}
       editingDraftId={editingDraftId}
       commentText={commentText}
+      commentImages={commentImages}
       onTextChange={setCommentText}
       fileLabel={commentLabel ?? fileName ?? ''}
       onSave={handleSaveComment}
@@ -353,12 +355,12 @@ const PierreDiffViewerBody: React.FC<
       reviewField={reviewField}
       excerptOf={excerptOf}
       onEdit={(draft) => {
+        startEdit(draft);
         applySelection({
           start: draft.startLine,
           end: draft.endLine,
           side: draft.side === 'original' ? 'deletions' : 'additions',
         });
-        startEdit(draft);
       }}
       onDelete={deleteDraft}
     />

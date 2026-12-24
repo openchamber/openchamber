@@ -62,7 +62,7 @@ test('the open file\'s menu lists the actions every file has, in order, and each
       fileSaving: { isDirty: false, saveDraft: asyncNoop },
       markdownPreview: { mdPreviewFindOpen: false, mdPreviewOutlineOpen: false, setMdPreviewFindFocusNonce: noop, setMdPreviewFindOpen: noop, setMdPreviewOutlineOpen: noop },
       tabs: { selectedFile: { name: 'a.zip', path: '.tmp/a.zip', type: 'file', extension: 'zip' }, selectedFileReadOptions: { allowOutsideWorkspace: false, directory: undefined }, selectedFileIsOutsideWorkspace: false },
-      fileComments: { wholeFileComment: { isOpen: false, toggle: noop, cards: null, editor: null } },
+      fileComments: { wholeFileComment: { isOpen: false, hasUnfinished: false, toggle: noop, cards: null, editor: null } },
       files: { downloadFile: async () => {} },
       isMobile: false,
       runtime: { isVSCode: false },

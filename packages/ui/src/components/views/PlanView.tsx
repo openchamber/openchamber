@@ -215,7 +215,6 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
   const [startsEmpty, setStartsEmpty] = React.useState(false);
   const viewMode = startsEmpty ? 'edit' : mdViewMode;
 
-  const [lineSelection, setLineSelection] = React.useState<SelectedLineRange | null>(null);
   const editorViewRef = React.useRef<EditorView | null>(null);
   const editorWrapperRef = React.useRef<HTMLDivElement | null>(null);
   const previewRef = React.useRef<HTMLDivElement | null>(null);
@@ -278,10 +277,12 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
 
   const {
     drafts: planFileDrafts,
+    selection: lineSelection,
+    setSelection: setLineSelection,
     commentText,
+    commentImages,
     setCommentText,
     editingDraftId,
-    setSelection: setCommentSelection,
     saveComment,
     cancel,
     reset,
@@ -297,27 +298,15 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
   });
 
   React.useEffect(() => {
-    setLineSelection(null);
     reset();
   }, [content, reset]);
-
-  React.useEffect(() => {
-    setCommentSelection(lineSelection);
-  }, [lineSelection, setCommentSelection]);
-
-  const handleCancelComment = React.useCallback(() => {
-    setLineSelection(null);
-    cancel();
-  }, [cancel]);
 
   const handleSaveComment = React.useCallback((textToSave: string, rangeOverride?: { start: number; end: number }) => {
     if (rangeOverride) {
       setLineSelection(rangeOverride);
     }
-    const saved = saveComment(textToSave, rangeOverride ?? lineSelection ?? undefined);
-    if (saved) setLineSelection(null);
-    return saved;
-  }, [lineSelection, saveComment]);
+    return saveComment(textToSave, rangeOverride ?? lineSelection ?? undefined);
+  }, [lineSelection, saveComment, setLineSelection]);
 
   React.useEffect(() => {
     if (!lineSelection) return;
@@ -341,7 +330,6 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
       if (target.closest('[data-sonner-toast]') || target.closest('[data-sonner-toaster]')) return;
 
       if (!commentText.trim()) {
-        setLineSelection(null);
         cancel();
       }
     };
@@ -684,6 +672,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
       drafts: planFileDrafts,
       editingDraftId,
       commentText,
+      commentImages,
       onTextChange: setCommentText,
       selection: lineSelection,
       isDragging,
@@ -691,14 +680,11 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
       newWidgetId: 'plan-new-comment-input',
       mapDraftToRange: (draft) => ({ start: draft.startLine, end: draft.endLine }),
       onSave: handleSaveComment,
-      onCancel: handleCancelComment,
-      onEdit: (draft) => {
-        startEdit(draft);
-        setLineSelection({ start: draft.startLine, end: draft.endLine });
-      },
+      onCancel: cancel,
+      onEdit: startEdit,
       onDelete: deleteDraft,
     });
-  }, [commentText, deleteDraft, editingDraftId, handleCancelComment, handleSaveComment, isDragging, lineSelection, planFileDrafts, planFileLabel, setCommentText, startEdit]);
+  }, [cancel, commentImages, commentText, deleteDraft, editingDraftId, handleSaveComment, isDragging, lineSelection, planFileDrafts, planFileLabel, setCommentText, startEdit]);
 
   const handleRunOnSeveralModels = React.useCallback(async () => {
     if (!savedPlanProjectRef || !savedPlanId || isManagedChatPlan) return;

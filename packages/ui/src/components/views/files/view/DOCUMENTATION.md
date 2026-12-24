@@ -48,6 +48,10 @@ functions.
 - Mobile line comments collapse native text selection while the comment bar is
   open because the system copy/paste toolbar would cover it. The line-range
   decoration preserves the selected range; desktop keeps native selection.
+- Unfinished comments of every kind belong to the file, not to `FilesView`:
+  `useFileComments` reads them from `lib/unfinishedComments` by runtime and
+  path, so they survive a file switch, a closed tab and an unmounted view, and
+  follow a rename. Changing the workspace root does not touch them.
 - Git gutters accept an empty baseline only for a status-listed new file.
   Ignored and untracked-by-HEAD files can also return an empty original and must
   not appear wholly added. Refetch keys include the file's own status and branch,

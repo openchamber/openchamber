@@ -84,8 +84,9 @@ search results of another folder or query, a failed search, and a cleared
 search's rows still on screen are not the list. The context panel passes actual
 visibility, including the panel's open state, its active tab, and the editor
 toggle, to each file surface.
-Hidden surfaces retain drafts, loaded content and scroll state. They stop
-directory and file metadata polling; reopening checks freshness once before
+Hidden surfaces retain drafts, loaded content and scroll state. Unfinished
+comments outlive the surface itself (`lib/unfinishedComments.ts`). Hidden
+surfaces stop directory and file metadata polling; reopening checks freshness once before
 normal polling resumes. The visible open file is watched by OpenCode
 (`lib/watchedFiles.ts`, OpenCode 2.2): its `filesystem.changed` event starts
 the same freshness check at once, and the check otherwise runs every 30

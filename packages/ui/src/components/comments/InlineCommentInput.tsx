@@ -22,10 +22,12 @@ import { useGuestActions } from '@/hooks/useGuestSurfaces';
 import { guestActionsWhere } from '@/lib/guests/actions';
 import { runGuestAction } from '@/lib/guests/run-action';
 import { useChatGuestScope } from '@/lib/guests/machine-scope-context';
+import type { CommentImages } from '@/lib/unfinishedComments';
 
 export interface InlineCommentInputProps {
   initialText?: string;
-  onTextChange?: (text: string) => void;
+  initialImages?: CommentImages;
+  onTextChange?: (text: string, images: CommentImages) => void;
   onSave: (text: string, range?: { start: number; end: number; side?: 'additions' | 'deletions' }) => boolean | void;
   onCancel: () => void;
   fileLabel?: string;
@@ -49,6 +51,7 @@ const baseName = (path: string) => path.split('/').pop() || path;
 
 export function InlineCommentInput({
   initialText = '',
+  initialImages,
   onTextChange,
   onSave,
   onCancel,
@@ -79,7 +82,7 @@ export function InlineCommentInput({
   const handleTextChange = (value: string) => {
     setText(value);
     if (!value.trim()) setCloseTooltipOpen(false);
-    onTextChange?.(value);
+    onTextChange?.(value, imagePaste.snapshotPastedImages());
   };
 
   useFittedCommentField(textareaRef, text);
@@ -119,7 +122,7 @@ export function InlineCommentInput({
     if (isMobile) textarea.scrollIntoView({ behavior: 'auto', block: 'nearest' });
   }, [isMobile]);
 
-  const imagePaste = useCommentImagePaste();
+  const imagePaste = useCommentImagePaste(initialImages);
   const pendingCaretRef = useRef<number | null>(null);
   React.useLayoutEffect(() => {
     const caret = pendingCaretRef.current;

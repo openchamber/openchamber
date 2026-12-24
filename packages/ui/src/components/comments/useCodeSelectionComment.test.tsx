@@ -58,6 +58,8 @@ const { useInlineCommentDraftStore } = await import('@/stores/useInlineCommentDr
 const { loadEmojiTable } = await import('@/lib/emoji/shortcodes');
 const { readCodeSelectionQuote } = await import('./codeSelectionComments');
 const { useCodeSelectionComment } = await import('./useCodeSelectionComment');
+const { beginFilePathMove } = await import('@/lib/filePathMoves');
+const { fileCommentStore } = await import('@/lib/unfinishedComments');
 
 const directory = '/repo';
 const DOC = ['function greet(name) {', '\tconst a = 1;   ', '  const b = 1;', '}'].join('\n');
@@ -113,12 +115,13 @@ describe('comment on a code selection', () => {
   const { addDraft } = useInlineCommentDraftStore.getState();
   const sdk = OpenCode.make({ baseUrl: 'http://comments.test', fetch: () => new Promise<Response>(() => undefined) });
 
-  const Host = ({ filePath, scope, value = DOC }: { filePath: string; scope: string; value?: string }) => {
+  type HostProps = { filePath: string | null; scope: string; value?: string; loading?: boolean };
+  const Host = ({ filePath, scope, value = DOC, loading = false }: HostProps) => {
     const { extension, menu } = useCodeSelectionComment({ filePath, scope });
     const extensions = React.useMemo(() => [State.allowMultipleSelections.of(true), extension], [extension]);
     return (
       <>
-        <CodeMirrorEditor
+        {loading ? null : <CodeMirrorEditor
           value={value}
           onChange={() => {}}
           extensions={extensions}
@@ -134,13 +137,13 @@ describe('comment on a code selection', () => {
             Object.defineProperty(ready.scrollDOM, 'getBoundingClientRect', { value: () => ({ ...layout.box, width: layout.box.right - layout.box.left, height: layout.box.bottom - layout.box.top }) });
             view = ready;
           }}
-        />
+        />}
         {menu}
       </>
     );
   };
 
-  const render = async (props: { filePath: string; scope: string; value?: string } = { filePath: 'src/a.ts', scope: 'docked' }) => {
+  const render = async (props: HostProps = { filePath: 'src/a.ts', scope: 'docked' }) => {
     await act(async () => root.render(
       <I18nProvider>
         <SyncProvider sdk={sdk} directory={directory}>
@@ -193,6 +196,7 @@ describe('comment on a code selection', () => {
     useSessionUIStore.setState({ currentSessionId: 'ses_1', currentSessionDirectory: directory });
     useInputStore.setState({ composerAddress: { inline: { directory, sessionKey: 'ses_1' }, attachments: null } });
     useInlineCommentDraftStore.setState({ drafts: {} });
+    fileCommentStore.setState({ fields: {} });
   });
   afterEach(async () => {
     await act(async () => root.unmount());
@@ -381,6 +385,137 @@ describe('comment on a code selection', () => {
     expect(closeButton?.disabled).toBe(false);
     await act(async () => closeButton?.click());
     expect(document.body.querySelector('textarea')).toBeNull();
+  });
+
+  // Files shows a loading state between two files, so each file gets a new editor.
+  const openFile = async (filePath: string, value = DOC) => {
+    await render({ filePath, scope: 'docked', value, loading: true });
+    const editor = await render({ filePath, scope: 'docked', value });
+    await settle();
+    return editor;
+  };
+  const field = () => document.body.querySelector('textarea');
+  const commentOn = async (editor: EditorView, from: number, to: number, text: string) => {
+    await select(editor, Selection.single(from, to));
+    await act(async () => commentButton()?.click());
+    if (text) await write(text);
+  };
+  const reopenView = async () => {
+    await act(async () => root.unmount());
+    root = createRoot(container);
+  };
+
+  test('a typed comment waits for its file across a switch and a closed view, and an empty field does not', async () => {
+    let editor = await render();
+    await commentOn(editor, offset(editor.state, 3, 0), editor.state.doc.length, 'why b?');
+    editor = await openFile('src/b.ts', 'other();');
+    expect(field()).toBeNull();
+    await commentOn(editor, 0, 5, '');
+    expect(field()).not.toBeNull();
+
+    await openFile('src/a.ts');
+    expect(field()?.value).toBe('why b?');
+    await openFile('src/b.ts', 'other();');
+    expect(field()).toBeNull();
+
+    await reopenView();
+    await openFile('src/a.ts');
+    await writeAndAttach('why b now?');
+    expect(drafts().map(({ startLine, endLine, code, text }) => ({ startLine, endLine, code, text })))
+      .toEqual([{ startLine: 3, endLine: 4, code: '  const b = 1;\n}', text: 'why b now?' }]);
+    await openFile('src/b.ts', 'other();');
+    await openFile('src/a.ts');
+    expect(field()).toBeNull();
+  });
+
+  test('a waiting comment reopens at the nearest copy of its quote, or at its old line once the quote is gone', async () => {
+    const doc = ['dup', 'x', 'dup', 'y', 'z'].join('\n');
+    const editor = await render({ filePath: 'src/a.ts', scope: 'docked', value: doc });
+    await commentOn(editor, 6, 9, 'the second one');
+    await openFile('src/b.ts', 'other();');
+
+    const grown = `a\n${doc}`;
+    layout.coordsAtPos = (pos) => at(pos === 8 || pos === 11 ? 140 : 500);
+    await openFile('src/a.ts', grown);
+    expect(grown.slice(8, 11)).toBe('dup');
+    expect(popup()?.style.top).toBe('132px');
+    await openFile('src/b.ts', 'other();');
+
+    const gone = ['one', 'two', 'three', 'four'].join('\n');
+    layout.coordsAtPos = (pos) => at(pos === gone.indexOf('three') ? 100 : 500);
+    await openFile('src/a.ts', gone);
+    expect(popup()?.style.top).toBe('92px');
+    expect(field()?.value).toBe('the second one');
+  });
+
+  test('a comment reopened before its document loads finds its quote once the text arrives', async () => {
+    const editor = await render();
+    await commentOn(editor, offset(editor.state, 3, 0), editor.state.doc.length, 'early');
+    await openFile('src/b.ts', 'other();');
+    await openFile('src/a.ts', '');
+    layout.coordsAtPos = (pos) => at(pos === DOC.indexOf('  const b') ? 140 : 500);
+    await render({ filePath: 'src/a.ts', scope: 'docked' });
+    await settle();
+    expect(popup()?.style.top).toBe('132px');
+  });
+
+  test('a typed comment waits while its view is hidden, and Cancel and Escape end it', async () => {
+    const editor = await render();
+    await commentOn(editor, 9, 14, 'drop me');
+    await render({ filePath: null, scope: 'hidden' });
+    expect(field()).toBeNull();
+    await render();
+    await settle();
+    expect(field()?.value).toBe('drop me');
+    await act(async () => document.body.querySelector<HTMLButtonElement>('button[aria-label="Cancel"]')?.click());
+    expect(fileCommentStore.getState().fields).toEqual({});
+
+    await commentOn(await openFile('src/a.ts'), 9, 14, 'drop me too');
+    await act(async () => { field()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+    await openFile('src/b.ts', 'other();');
+    await openFile('src/a.ts');
+    expect(field()).toBeNull();
+  });
+
+  test('a rename keeps the open field and its text under the new path', async () => {
+    const editor = await render();
+    await commentOn(editor, 9, 14, 'follow me');
+    beginFilePathMove('src/a.ts').commit('src/renamed.ts');
+    await render({ filePath: 'src/renamed.ts', scope: 'docked' });
+    await settle();
+    expect(field()?.value).toBe('follow me');
+    await writeAndAttach('follow me');
+    expect(drafts()[0]).toMatchObject({ fileLabel: 'src/renamed.ts', code: 'greet' });
+  });
+
+  test('a pasted image waits with its comment, keeps its name reserved and is attached on Attach', async () => {
+    const attachedNames: string[] = [];
+    const { addAttachedFile } = useInputStore.getState();
+    useInputStore.setState({ attachedFiles: [], addAttachedFile: async (file: File) => { attachedNames.push(file.name); return true; } });
+    const paste = () => act(async () => {
+      const data = new dom.DataTransfer();
+      data.items.add(new dom.File(['png'], 'image.png', { type: 'image/png' }));
+      const event = new dom.Event('paste', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'clipboardData', { value: data });
+      // @ts-expect-error happy-dom events are not the DOM library's.
+      field()?.dispatchEvent(event);
+    });
+    try {
+      const editor = await render();
+      await commentOn(editor, 9, 14, 'see ');
+      await paste();
+      expect(field()?.value).toContain('[image-1.png]');
+
+      await commentOn(await openFile('src/b.ts', 'other();'), 0, 5, 'and ');
+      await paste();
+      expect(field()?.value).toContain('[image-2.png]');
+
+      await openFile('src/a.ts');
+      await writeAndAttach(field()?.value ?? '');
+      expect(attachedNames).toEqual(['image-1.png']);
+    } finally {
+      useInputStore.setState({ addAttachedFile });
+    }
   });
 
   test('a narrowed window places the open field inside it again', async () => {

@@ -461,7 +461,7 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
     const [actionsArmed, setActionsArmed] = React.useState(false);
     const armActions = React.useCallback(() => setActionsArmed(true), []);
     const contextExpanding = contextExpansion !== null && diffData?.contextMode !== 'full';
-    const keepMounted = actionsPinned || Boolean(wholeFileComment.cards) || hasUnsavedComment || contextExpanding || hunkAction !== null;
+    const keepMounted = actionsPinned || Boolean(wholeFileComment.cards) || wholeFileComment.hasUnfinished || hasUnsavedComment || contextExpanding || hunkAction !== null;
     React.useImperativeHandle(retentionRef, () => keepMounted, [keepMounted]);
     const [fileActionsElement, setFileActionsElement] = React.useState<HTMLSpanElement | null>(null);
     React.useLayoutEffect(() => {

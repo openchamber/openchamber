@@ -39,8 +39,30 @@ to [review](../review/DOCUMENTATION.md).
   through subsequent moves; a rewrite must not replace it with unrelated code.
   Saving an edit replaces old neighbouring context and clears its changed-code
   mark, including when replacement context is unavailable.
-- Whole-file comments have start and end 0. Switching files cancels an open
-  whole-file editor because the files view reuses its hook instance.
+- Whole-file comments have start and end 0. A diff viewer closes its open
+  whole-file editor when it shows another file; the files view keeps one per
+  file.
+- Unfinished comments in the files view live in `lib/unfinishedComments.ts`,
+  keyed by runtime, file path and field kind (line, whole file, selected code).
+  An entry holds the text, the range, the code anchor and the pasted image
+  files, and is written while the user types, so a file switch or an unmounted
+  view loses nothing. It never enters the composer draft store before Attach.
+  Attach, Cancel and Escape remove it. Leaving the file closes a new field
+  with no text; an edit whose text was cleared is still an unsaved edit.
+- An edit belongs to the composer target it started in. It is hidden while
+  another target is current or its file is not shown, and leaves that chat free
+  for a new comment. It ends when its own target's drafts no longer contain the
+  comment. A send or queue attempt takes the comment out before it is accepted;
+  if the attempt fails and `restoreDrafts` returns the same draft object, the
+  edit returns with it. The store holds such an edit weakly by that object, so
+  an accepted send frees it without a signal. This holds for callers without `kept` too: their fields
+  live in a store of their own and end with the view. `hasUnfinished` counts
+  hidden edits, so a virtualized row that holds one stays mounted.
+- A move carries unfinished comments to the new path and relabels the saved
+  comment of an unsaved edit in that edit's target. `closeDeletedPath` drops
+  everything under a deleted path. Both work with no files view mounted.
+  A code selection field whose document changes updates only an entry that still
+  exists, so a closing view cannot write a moved or deleted one back.
 - Comment shortcuts wait for IME composition to finish because Enter and Escape
   also confirm or abandon candidates. Mobile submission follows the prompt's
   Return key setting; desktop keeps the field's Enter preference.
@@ -52,7 +74,9 @@ to [review](../review/DOCUMENTATION.md).
 - Pasted images remain local until the comment attaches. Only images still
   cited in the saved text join composer attachments, so cancelling leaves no
   attachments behind. Clipboard file and file-item entries can describe the
-  same image and require deduplication.
+  same image and require deduplication. A reopened field gets its images back,
+  and a new image in a comment field, the composer or an annotated picture skips
+  names held by unfinished comments (`heldCommentImageNames`).
 - A gutter drag follows the pointer on the window so selection survives leaving
   the gutter or editor. Its config retains identity to avoid rebuilding the
   gutter. Edge scrolling inside the editor starts only after the range grows,
@@ -65,7 +89,9 @@ to [review](../review/DOCUMENTATION.md).
   editing. The quote is the selected text of the editor's current document,
   unsaved edits and whitespace included, and a range that stops at the start
   of a line ends on the line before. The quote is captured when the field
-  opens, and a new file or host scope closes the menu. While the field is
+  opens. A new file, a hidden view or a closed editor closes the menu; a field
+  with text reopens with its quote at the copy nearest its old place, or at its
+  old line once the quote is gone. While the field is
   open, edits to the document move only where the quote is drawn, and a
   refresh that replaces the whole document finds the quoted text again, the
   copy nearest its old place; once the quoted text is gone, the field keeps
@@ -117,7 +143,7 @@ selection.
 The editor reports every selection change, many per drag. Its extension writes
 to a store that only the menu subscribes to, so a drag re-renders the menu
 alone; state in the host would re-render the whole files view each time. The
-menu is keyed by the host's scope, and its unsubscribe closes the store, so a
+menu is keyed by the host's scope, and its unsubscribe closes the menu, so a
 hidden editor or an unmounted host leaves no menu or
 document listener behind.
 
@@ -160,6 +186,13 @@ longer path to truncate.
 
 Opening the editor while scrolled down keeps it visible below the header.
 Saved cards stay under that header so the file's diff does not move.
+
+### Why unfinished file comments live outside the view
+
+A phone's Back unmounts the files view, so hook state would lose the text there,
+and a move or delete can happen while no view is mounted. The composer draft
+store was rejected because everything in it is already attached to a message.
+Like `lib/fileDrafts`, the store lasts until the page reloads.
 
 ### Why soft Send drops deferred Shift and not hardware Shift
 

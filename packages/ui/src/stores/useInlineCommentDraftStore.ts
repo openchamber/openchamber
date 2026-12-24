@@ -55,7 +55,7 @@ interface InlineCommentDraftState {
 interface InlineCommentDraftActions {
   addDraft: (target: InlineCommentDraftTarget | InlineCommentDraftOwner, draft: NewInlineCommentDraft, options?: { written?: boolean }) => string | null;
   restoreWrittenDraft: (owner: InlineCommentDraftOwner, draft: NewInlineCommentDraft) => string | null;
-  updateDraft: (target: InlineCommentDraftTarget, draftId: string, updates: Partial<Omit<InlineCommentDraft, 'id' | 'createdAt' | 'sessionKey'>>) => boolean;
+  updateDraft: (target: InlineCommentDraftTarget | InlineCommentDraftOwner, draftId: string, updates: Partial<Omit<InlineCommentDraft, 'id' | 'createdAt' | 'sessionKey'>>) => boolean;
   migrateCommitDraftLabels: (target: InlineCommentDraftOwner, hash: string, legacyPaths: ReadonlyMap<string, string>) => void;
   removeDraft: (target: InlineCommentDraftTarget, draftId: string) => void;
   clearDrafts: (target: InlineCommentDraftTarget) => void;
@@ -304,7 +304,7 @@ export const useInlineCommentDraftStore = create<InlineCommentDraftStore>()(
         },
         restoreWrittenDraft: (owner, draft) => get().addDraft(owner, draft, { written: true }),
         updateDraft: (target, draftId, updates) => {
-          const key = getCurrentKey(target);
+          const key = getOwnerKey(target);
           if (!key) return false;
           let accepted = false;
           set((state) => {

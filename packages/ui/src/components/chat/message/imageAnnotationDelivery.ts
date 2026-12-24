@@ -3,6 +3,7 @@ import { useMobileCommentComposerController } from '@/components/chat/composer/c
 import { readComposerAttachmentTarget } from '@/hooks/useComposerAddress';
 import { citedAttachmentKeys } from '@/lib/attachmentIdentity';
 import { createChatDraftIdentity, getChatDraftIdentityKey, readChatDraft } from '@/lib/chatDraftPersistence';
+import { heldCommentImageNames } from '@/lib/unfinishedComments';
 import { useInputStore } from '@/sync/input-store';
 import { assignImageAttachmentFilenames, buildAttachmentCitationText, renameFileForAttachmentCitation } from '../attachmentCitations';
 import { usePendingMachineCompose } from '../composer/pendingMachineCompose';
@@ -21,6 +22,7 @@ export function useAnnotationDelivery() {
             const [name] = assignImageAttachmentFilenames([file], [
                 ...store.getAttachedFiles(target).map(item => item.filename),
                 ...citedAttachmentKeys(readChatDraft(target).text),
+                ...heldCommentImageNames(),
             ]);
             return store.addAttachedFile(renameFileForAttachmentCitation(file, name), target, landed => {
                 const citation = buildAttachmentCitationText(landed.map(item => item.filename));

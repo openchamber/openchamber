@@ -70,7 +70,7 @@ export const FilesView: React.FC<FilesViewProps> = ({ visible = true, onCloseFil
   const closeState = useFileCloseState();
   const navigationRequests = useFileNavigationRequests();
   const externalActions = useFileExternalActions({ scope });
-  const fileComments = useFileComments({ draft, editor, fileDocument, tabs, isMobile, visible });
+  const fileComments = useFileComments({ draft, editor, fileDocument, scope, tabs, isMobile, visible });
   const fileDirectory = useFileDirectory({ fileDocument, layout, scope, tabs, files });
   const uploads = useFileUploads({ fileDirectory, scope });
   const operations = useFileOperations({ fileDirectory, fileDocument, layout, scope, tabs, files, isMobile, onFileDeleted, t });
