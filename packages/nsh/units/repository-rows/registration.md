@@ -54,7 +54,7 @@ import icon_git_repository from "./git-repository.svg";
 ### packages/nsh/DOCUMENTATION.md (Units table row)
 
 ```md
-| repository-rows | `components/views/git/RepositoryRows.tsx` | `src/ui/repository-rows.tsx` | A row's block size `calc(max(1lh, 1rem) + 0.5rem)` at 12.5/18 is `h-[26px]`. `[@media(hover:hover)]` is a desktop idiom (`platform.idiom`): there the stage-all button sits over the count at the row's end and shows on hover or focus, as React does; on touch it stays in the row. `group-has-[:focus-visible]` is `group-focus-within`. `title` and `data-row-tooltip` are `TooltipContent`s; `dir="ltr"` on names and branches is `writingDirection: "ltr"`; the active row's `aria-current` is `accessibilityState.selected` on its pick button. `RepositoryPickList`'s `overflow-y-auto` box is a `Scroll`. |
+| repository-rows | `components/views/git/RepositoryRows.tsx` | `src/ui/repository-rows.tsx` | A row's block size `calc(max(1lh, 1rem) + 0.5rem)` at 12.5/18 is `h-[26px]`. `[@media(hover:hover)]` is a desktop idiom (`platform.idiom`): there the stage-all button sits over the count at the row's end and shows on hover or focus, as React does; on touch it stays in the row. `group-has-[:focus-visible]` is `group-focus-within`. `title` and `data-row-tooltip` are `TooltipContent`s; `dir="ltr"` on names and branches is `writingDirection: "ltr"`; the active row's `aria-current` is `accessibilityState.selected` on its pick button. `RepositoryPickList`'s `overflow-y-auto` box is a `Scroll` with `flex-auto`: under a parent without a set height CSS sizes `flex-1` by its content, while NSH starts it from 0. |
 ```
 
 ## Lifted props

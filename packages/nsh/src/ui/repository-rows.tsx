@@ -273,7 +273,7 @@ export function RepositoryListEnd(props: { listing: RepositoryListing; testID?: 
 
 export function RepositoryPickList(props: { listing: RepositoryListing; testID?: string }) {
   return () => (
-    <Scroll testID={props.testID} class="min-h-0 flex-1 px-2.5 pt-1">
+    <Scroll testID={props.testID} class="min-h-0 flex-auto px-2.5 pt-1">
       {props.listing.shown.map((repository, index) => (
         <RepositoryRow
           testID={part(props.testID, `row-${index}`)}
