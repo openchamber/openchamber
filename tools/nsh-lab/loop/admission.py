@@ -399,7 +399,8 @@ class Line:
         thread.join(5)
         if row.get("stood"):
             self.go_on(row["units"])
-        if row["peak"] and row.get("seconds", 0) >= 2 and not row.get("stood"):  # A pause is no part of a curve.
+        # A pause is no part of a curve, and a profile takes more than the pairs that would reserve by it.
+        if row["peak"] and row.get("seconds", 0) >= 2 and not row.get("stood") and not (row["kind"] == "pair" and getattr(place, "profiled", False)):
             self.history.mkdir(parents=True, exist_ok=True)
             with self.locked():
                 rows = self.past(row["kind"])[1 - KNOWN:]

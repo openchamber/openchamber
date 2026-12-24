@@ -230,6 +230,15 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual((row["curve"][:2], row["seconds"] >= 2, row["need"]), ([1.5, 1.5], True, 3))
         self.assertEqual((self.line.running(), list(self.line.live.iterdir())), ([], []))
 
+    def test_a_profiled_pair_is_not_remembered(self):
+        for profiled, remembered in ((True, 0), (False, 1)):
+            place = SimpleNamespace(name="chat", unit="nsh-loop-chat", profiled=profiled)
+            with mock.patch.object(self.worker, "unit_memory", lambda _: 5):
+                self.worker.wait_for_memory("pair", place)
+                place.reserved[2].update(peak=5, seconds=9, total=9, curve=[5])
+                self.line.leave(place)
+            self.assertEqual((len(self.line.past("pair")), self.line.running()), (remembered, []))
+
     def test_what_is_still_to_come(self):
         """All that is left of the reservation in the first seconds, a part of it later, and always the most that one may take."""
         held = {}
@@ -641,6 +650,46 @@ class KilledTests(unittest.TestCase):
             self.pair(("a.mjs", "--sides", "react,../nsh"))
         with self.assertRaises(SystemExit):
             self.pair(("a.mjs", "--sides", "react,react"))
+
+    def test_a_profile_is_marked_for_the_line_and_named_after_the_play(self):
+        for arguments, named in ((("a.mjs", "--profile"), 1), (("a.mjs",), 0)):
+            with mock.patch.object(self.worker, "name_profile") as name:
+                self.pair(arguments, wait_for_memory=lambda _, place: self.assertEqual(place.profiled, bool(named)))
+            self.assertEqual(name.call_count, named)
+
+    def named(self, mine="mine", tip="mine", before=None, compiled="mine", key="a" * 64):
+        """What `name_profile` tells profile.mjs about each app, and what it prints."""
+        reference, tips = "before_" + "0" * 32, self.worker.TIPS / ("0" * 40)
+        tips.mkdir(parents=True, exist_ok=True)
+        (tips / "tip.json").write_text(json.dumps({"rust": tip}))
+        (tips / "layers.json").write_text(json.dumps(["a" * 12 + "-1", "b" * 12 + "-2"]))
+        other = self.worker.Place(self.worker.WORK / reference, reference)
+        other.folder.mkdir(exist_ok=True)
+        other.state.unlink(missing_ok=True)
+        other.save(tip="0" * 40, **({"rust": before} if before else {}))
+        self.place.save(reference=reference, rust=compiled)
+        ran = []
+        with mock.patch.object(self.worker, "rust_of", lambda _: mine), mock.patch.object(self.place, "run", lambda command: ran.append(command)), \
+                mock.patch.object(self.place, "inside", lambda *_: ["echo", key]), contextlib.redirect_stdout(io.StringIO()) as said:
+            self.worker.name_profile(self.place, "a.mjs", ["react", "before", "nsh", "tip"])
+        given = dict(part.split("=") for part in ran[0].split()[4:])
+        return [side for side, site in given.items() if site], said.getvalue()
+
+    def test_only_an_app_with_the_rust_of_the_place_is_given_to_be_named(self):
+        self.assertEqual(self.named()[0], ["before", "nsh", "tip"])
+        self.assertEqual(self.named(mine="edited", compiled="edited")[0], ["nsh"])
+        self.assertEqual(self.named(before="older")[0], ["nsh", "tip"])
+        self.assertEqual(self.named(mine="edited", compiled="edited", before="edited")[0], ["before", "nsh"])
+
+    def test_the_level_of_optimization_is_named_only_if_it_is_certain(self):
+        self.assertIn("opt-level 0", self.named()[1])
+        for case in (dict(key="c" * 64), dict(mine="edited", compiled="edited")):
+            self.assertNotIn("opt-level", self.named(**case)[1])
+            self.assertIn("as this base was built", self.named(**case)[1])
+        own = self.place.folder / "files/repo/packages/nsh" / self.worker.RUNTIME
+        own.parent.mkdir(parents=True)
+        own.write_text("")
+        self.assertNotIn("opt-level", self.named()[1])
 
     def test_a_pair_whose_page_does_not_build_says_so(self):
         self.place.save(tree="new", shown="old")

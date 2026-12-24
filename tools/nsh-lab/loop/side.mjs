@@ -12,7 +12,7 @@ import { launch, MARK, oneLine, openSide, readState, wait } from "./driver.mjs"
 import { summarize } from "./motion.mjs"
 
 const [file, kind, given] = process.argv.slice(2)
-const { theme, touch, out, now, held } = JSON.parse(given)
+const { theme, touch, out, now, held, profile } = JSON.parse(given)
 const state = readState()
 const CHAT = { react: { sel: '[data-scrollbar="chat"]' }, nsh: { sel: "#transcript, [data-testid=transcript]" } }
 
@@ -83,7 +83,7 @@ for (const name of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(name, () => { voi
 
 const play = async (scenario, { attempt, done, alone }, fresh) => {
   const notes = new Map(), motions = {}, films = {}, messages = []
-  let error, stopped
+  let error, stopped, profiling = false
   const { side, close } = await openSide(chrome.port, kind)
   const note = (key, value) => { notes.set(key, value); return value }
   const shot = async (label) => attempt > 1 && label !== "error" ? undefined : side.shot(join(out, `${scenario.name}.${label}.${kind}.png`))
@@ -117,12 +117,22 @@ const play = async (scenario, { attempt, done, alone }, fresh) => {
     await scenario.setup?.({ state, sessions: state.sessions, kind, net })
     await side.prepare({ theme: scenario.theme ?? theme, viewport: { width: scenario.width ?? 1454, height: scenario.height ?? 841, deviceScaleFactor: 1 }, now, connection: state, touch: scenario.touch, locale: scenario.locale, reducedMotion: scenario.reducedMotion, held })
     await side.open(state, scenario.query ? scenario.query({ sessions: state.sessions, kind, state }) : `?session=${state.sessions.main}`)
+    if (profile && attempt === 1) {
+      await side.page.client.send("Profiler.enable")
+      await side.page.client.send("Profiler.setSamplingInterval", { interval: 200 })
+      await side.page.client.send("Profiler.start")
+      profiling = true
+    }
     await scenario.run(side, { sessions: state.sessions, state, kind, note, shot, motion, net, wait: (ms) => side.pause(ms), react: kind === "react" })
   } catch (failure) {
     error = String(failure.message).slice(0, 500)
     stopped = { at: place(failure), here: await side.here(failure.wanted).catch(() => undefined) }
     await shot("error").catch(() => undefined)
   } finally {
+    if (profiling) {
+      const taken = await side.page.client.send("Profiler.stop").catch((failure) => { console.error(`  no CPU profile of ${kind}: ${failure.message}`) })
+      if (taken) writeFileSync(join(out, `${scenario.name}.${kind}.cpuprofile`), JSON.stringify(taken.profile))
+    }
     await net.clear().catch(() => undefined)
     const unexpected = side.errors.filter((message) => !scenario.expectedConsole?.(message))
     if (unexpected.length || side.exceptions.length) messages.push(...[...new Set([...side.exceptions, ...unexpected])].slice(0, 6))

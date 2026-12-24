@@ -13,6 +13,7 @@
   loop types                    type-check
   loop pair SCENARIO [...]      play a scenario in React and NSH, print what is the same and what differs
   loop pair SCENARIO --held     the same on a held clock, for movements a busy server spoils; no landing receipt
+  loop pair SCENARIO --profile  a CPU profile of each app with the names of the engine's functions; no landing receipt
   loop probe start|'STEP'...|again|look|steps|drop [N]|save FILE|stop  take single steps in both apps and save them as a scenario
   loop recapture [--check] UNIT... [--all-fonts] [--allow-page-errors] [--replace-fonts]  read these units' React fixtures again and store what they measure now
   loop view                     open your pages on this Mac until Ctrl+C
@@ -27,6 +28,7 @@ Run it inside a landing copy (`land copy NAME`). Every command first sends what 
 import argparse
 import contextlib
 import fcntl
+import gzip
 import io
 import json
 import os
@@ -671,11 +673,17 @@ def main():
         if come_back(root) and verb == "view" and (code := send(name, root, ["show"])):
             sys.exit(code)
     # A held clock hides how long the app took for a frame, so what it finds stands beside the receipt and never for it.
-    receipt, held = None, "--held" in arguments
+    receipt, held, profile = None, "--held" in arguments, verb == "pair" and "--profile" in arguments
+    if profile:
+        if held:
+            sys.exit("--profile measures time and --held stops it. Use one of them.")
+        if where == "second":
+            sys.exit("--profile needs the runtime with the names, which only the build server has")
+        where = "server"
     if verb == "pair":
         os.chdir(root)
         tree = tree_now()
-    if verb == "pair" and not own:
+    if verb == "pair" and not own and not profile:
         pairs = Path.home() / ".openchamber-nsh/land/pairs"
         pairs.mkdir(exist_ok=True)
         receipt = pairs / (f"{tree}.held.json" if held else f"{tree}.json")
@@ -1012,11 +1020,17 @@ def evidence(worker, arguments, code, name, tree, receipt, to=None):
                     tar.extract(entry, out)
         if not (out / "complete").is_file() or (out / "complete").read_text() != tree:
             raise ValueError("Incomplete download. The comparison remains on the worker.")
+        for packed in out.glob("*.cpuprofile.gz"):
+            packed.with_suffix("").write_bytes(gzip.decompress(packed.read_bytes()))
+            packed.unlink()
         print(f"Pictures: {out}")
         if not receipt:
             if code == 11:
                 print("Incomplete comparison. Fix the scenario or your kit and run it again.")
-            print("No landing receipt: this ran on an unlanded kit. Run loop pair without --own-kit for one.")
+            if "--profile" in arguments:
+                print("No landing receipt: a profile costs time. Run loop pair without --profile for one. Chrome opens each .cpuprofile there under DevTools, Performance.")
+            else:
+                print("No landing receipt: this ran on an unlanded kit. Run loop pair without --own-kit for one.")
         elif code in (0, 10) and (out / "pair.json").exists():
             proof = json.loads((out / "pair.json").read_text())
             if proof["tree"] != tree or proof["arguments"] != arguments:

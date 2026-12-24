@@ -1,7 +1,8 @@
 // Plays scenarios in both apps, each on a server of its own, and prints what each did: `same` or `DIFF` per fact.
-//   node play.mjs <file>.mjs [--only a,b] [--sides react,nsh] [--theme dark] [--held]
+//   node play.mjs <file>.mjs [--only a,b] [--sides react,nsh] [--theme dark] [--held] [--profile]
 // Sides: react, nsh (your checkout), tip (the branch tip without your edits), before (a fixed version).
 // --held: the page's time stands still from the first recorded movement on and passes a frame at a time (README, "A held clock").
+// --profile: each app plays by itself and leaves a CPU profile, which profile.mjs then reads. No verdict for a receipt.
 // A file exports `scenarios`: [{ name, width?, height?, touch?, reducedMotion?, query?, run(side, ctx) }].
 // side.mjs plays one app. The apps play at the same time, and one after the other where movement is recorded.
 import { spawn } from "node:child_process"
@@ -17,7 +18,7 @@ import { compareMotion, frozen } from "./motion.mjs"
 const argv = process.argv.slice(2)
 const option = (name, usual) => { const index = argv.indexOf(`--${name}`); return index < 0 ? usual : argv[index + 1] }
 const file = argv[0], sides = option("sides", "react,nsh").split(","), theme = option("theme", "dark")
-const held = argv.includes("--held")
+const held = argv.includes("--held"), profile = argv.includes("--profile")
 const only = option("only", "").split(",").filter(Boolean)
 const out = join(WORK, "out", basename(file, ".mjs"))
 rmSync(out, { recursive: true, force: true })
@@ -61,12 +62,12 @@ const moves = (path, seen = new Set()) => {
   const text = readFileSync(path, "utf8")
   return /\bmotion\b/.test(text) || [...text.matchAll(/["'](\.\/[^"']+\.mjs)["']/g)].some(([, name]) => moves(resolve(dirname(path), name), seen))
 }
-const alone = moves(resolve(file))
+const alone = profile || moves(resolve(file))
 
 /** One app's player, inside the mount where the app's own server has its chats and project at the usual path. */
 const player = (kind) => {
   const stand = join(WORK, "stands", kind), { pid } = JSON.parse(readFileSync(join(stand, "stand.json"), "utf8"))
-  const given = JSON.stringify({ theme, touch: picked.every((scenario) => scenario.touch), out, now: fixedNow(), held })
+  const given = JSON.stringify({ theme, touch: picked.every((scenario) => scenario.touch), out, now: fixedNow(), held, profile })
   const own = spawn("sudo", ["-n", "nsenter", `--mount=/proc/${pid}/ns/mnt`, "setpriv", "--reuid", String(process.getuid()), "--regid", String(process.getgid()), "--init-groups",
     "env", "-i", ...Object.entries({ ...process.env, LOOP_STAND: stand }).map(([key, value]) => `${key}=${value}`), "node", join(import.meta.dirname, "side.mjs"), resolve(file), kind, given], { stdio: ["pipe", "pipe", "inherit"] })
   let answer, said = []
@@ -204,7 +205,7 @@ try {
   await Promise.all(Object.values(players).map(({ end }) => end()))
   await chrome?.stop()
 }
-if (!errors && compared === picked.length && sides.includes("react") && sides.includes("nsh")) {
+if (!profile && !errors && compared === picked.length && sides.includes("react") && sides.includes("nsh")) {
   const { tree, tip } = JSON.parse(readFileSync(join(WORK, "state.json"), "utf8"))
   writeFileSync(join(out, "pair.json"), JSON.stringify({ tree, tip, sides, scenarios: picked.map((s) => s.name), differs, differences, motion: moved, arguments: [basename(file), ...argv.slice(1)] }))
 }

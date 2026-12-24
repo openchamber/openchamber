@@ -1,3 +1,4 @@
+import gzip
 import importlib.util
 import io
 import json
@@ -166,7 +167,7 @@ esac
     def loop(self, name, *arguments):
         self.log.write_text("")
         done = subprocess.run([sys.executable, "-B", str(LOOP / "loop"), *arguments], cwd=self.home / name, capture_output=True, text=True,
-                              env={**os.environ, "HOME": str(self.home), "NSH_LOOP_SSH": str(self.ssh), "TMPDIR": str(self.home)})
+                              env={**os.environ, "HOME": str(self.home), "NSH_LOOP_SSH": str(self.ssh), "TMPDIR": str(self.home), "COPYFILE_DISABLE": "1"})
         return done, [line.split("worker.py ")[1] for line in self.log.read_text().splitlines()]
 
     def test_an_own_pair_says_so_first_and_leaves_no_receipt(self):
@@ -193,6 +194,22 @@ esac
         (pairs / f"{tree}.json").unlink()
         self.loop("some-copy", "pair", "look.mjs", "--held")
         self.assertFalse((pairs / f"{tree}.json").exists())
+
+    def test_a_profiled_pair_stays_on_the_server_unpacks_and_touches_no_receipt(self):
+        folder, pairs = self.home / "some-copy-pictures", self.home / ".openchamber-nsh/land/pairs"
+        tree = (folder / "complete").read_text()
+        pairs.mkdir()
+        (pairs / f"{tree}.json").write_text("the ordinary one")
+        (folder / "one.nsh.cpuprofile.gz").write_bytes(gzip.compress(b"{}"))
+        done, asked = self.loop("some-copy", "pair", "look.mjs", "--profile")
+        self.assertIn("No landing receipt: a profile costs time", done.stdout, done.stderr)
+        self.assertEqual([path.read_text() for path in pairs.iterdir()], ["the ordinary one"])
+        self.assertTrue(any(" pair look.mjs --profile " in line for line in asked), asked)
+        out = Path(done.stdout.split("Pictures: ")[1].splitlines()[0])
+        self.assertEqual([(path.name, path.read_text()) for path in out.glob("*cpuprofile*")], [("one.nsh.cpuprofile", "{}")])
+        for more in (["--held"], ["--on", "second"]):
+            done, asked = self.loop("some-copy", "pair", "look.mjs", "--profile", *more)
+            self.assertEqual((done.returncode, [line for line in asked if " pair " in line]), (1, []), done.stderr)
 
     def test_a_test_run_points_to_the_cheap_way(self):
         environment = mock.patch.dict(os.environ)

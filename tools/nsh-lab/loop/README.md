@@ -11,6 +11,7 @@ Run `~/.openchamber-nsh/loop` in a [landing copy](../START.md). It sends the cha
 | `loop types` | the app type-checks | 3 s |
 | `loop gate` | the landing queue would take this change by itself: types, lint, new comments, file sizes | 23 s at load 13 |
 | `loop pair SCENARIO` | React and NSH do the same, and move the same | 16 s for a look, 60 s for six recorded movements |
+| `loop pair SCENARIO --profile` | [which functions take the time](#where-the-time-goes), with the names of the engine's | |
 | `loop probe` | what one step does in React and NSH, for [finding the steps of a scenario](#take-single-steps) | 30 to 45 s to open, 4 to 8 s a step |
 | `loop recapture UNIT...` | what React measures for these units now, stored for the tests | 45 s for one unit in light and dark, about 10 s for each further one |
 | `loop view` | forwards the worker ports until Ctrl+C; open the printed local URLs yourself after `show` | |
@@ -218,6 +219,19 @@ Not exact, so repeat before you call such a difference one of your edit:
 
 - Opening a menu in NSH. It usually appears at once, and in one run of several it came a frame later with its whole animation.
 - Tool rows in NSH from the first opening after the page loads until the line has moved. The right edge of one code line there jumps from 521 to 510 px, at another moment each time, also without `--held`. React has 509 from the start. This is an open defect of NSH and not of the clock. Fonts, timers and idle callbacks do not cause it; what does is not known.
+
+## Where the time goes
+
+`loop pair SCENARIO --only NAME --profile` records Chrome's CPU profile of each app while the scenario plays, from the moment its page is open. The apps play one after the other. For each it prints how long the page was busy, the browser's own work (mostly style, layout and paint), the engine's time by its parts such as `nsh_core::core::layout_tree` or `nsh_platform_web::text`, and the 25 functions with the most own time. It leaves `NAME.nsh.cpuprofile` and `NAME.react.cpuprofile` beside the pictures. Open them in Chrome under DevTools, Performance, to see what called what.
+
+The functions of the engine have their Rust names there. The page plays the same wasm files as always, which hold no names. [profile.mjs](profile.mjs) finds them afterwards in the runtime that Cargo linked for this place, by following the calls from what both files have in common, and gives a name only to a function with the same instructions ([wasm-names.mjs](wasm-names.mjs)). An app compiled from other Rust than your place has, such as `tip` or `before` after a Rust edit, gets `NO NAMES` with the reason, and its functions stay numbers.
+
+- The loop compiles the engine without optimization (`PROFILE` in [land/build](../land/build)), and the published app is optimized. The command names the level if it is certain. Small functions that disappear there cost time here. Compare functions with each other, and do not take the milliseconds for those of the app.
+- `Rust's own library` is the time in `core`, `alloc`, hash maps and memory management, whoever called them. The call tree in DevTools shows for whom. NSH draws mostly through the browser, so look for painting in the browser's own work.
+- `the loop itself` marks the scripts with which the scenario reads the screen.
+- Scripts keep the short names of their bundle. Workers are not recorded.
+- A profile costs time, so it gives no landing receipt, and one you already have stays. It runs only on the build server and not with `--held`. Without `--profile` nothing changes.
+- A scenario with a time limit of its own, as in `switch.mjs`, can fail here only because of the profile. The profile is still complete up to there.
 
 ## How it works
 

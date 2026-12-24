@@ -97,6 +97,8 @@ SHELL_LONGER = {"nsh-lab/loop/sweep.py": 90, "nsh-lab/loop/tests/run.py": 30, "c
 OWN_KIT_VERBS = ("start", "show", "bundle", "test", "types", "lint", "gate", "pair", "probe", "probed", "ports", "sh", "recapture", "inspect", "close", "pictures", "recaptured")
 FOUND = 10  # `gate` found something in the change. Every other failure ends with another code, most with 1, and blames nobody.
 ARCHIVE = "packages/nsh/tools/test-layouts/react.jsonl.xz"
+# The web runtime as Cargo linked it, before NSH cuts it into the files of the site. It has the names of all functions.
+RUNTIME = ".nsh/rust-describe/web-runtime/nsh-browser.wasm"
 TIP_TEST = "tests/chat/list-scroll-anchor.test.tsx"
 
 os.environ["NSH_LOOP_PROFILE"] = "1"
@@ -1646,6 +1648,7 @@ def pair(place, arguments):
         sys.exit(f"Sides are {', '.join(SIDES)}, each once at most")
     stop_unit(f"{place.unit}-pages", *place.stands())
     place.size = {"pair": len(sides)}
+    place.profiled = "--profile" in arguments
     try:
         stale = place.read().get("shown") != place.read()["tree"] or place.read().get("fast")
         # Cargo needs more memory than the servers leave, so it goes first and alone.
@@ -1667,12 +1670,45 @@ def pair(place, arguments):
             return lost
         build.write(place.folder / "compared", place.read()["tree"])
         code = place.run(f"node {KIT}/play.mjs {place.folder}/scenario/{shlex.join(arguments)}", limits=timed(place))
+        if place.profiled and code != KILLED:
+            name_profile(place, arguments[0], sides)
         if code not in (0, KILLED) and (lost := lost_stand(place, sides)):
             # An app lost its server on the way, so every difference may come from that.
             return lost
         return code
     finally:
         stop_unit(*place.stands())
+
+
+def name_profile(place, file, sides):
+    """The names come from the runtime that Cargo linked for the Rust of this place. An app with other Rust gets none of them."""
+    state, rust = place.read(), rust_of(place)
+    given = []
+    for side in sides:
+        if side == "react":
+            continue
+        if side == "before":
+            of = Place(WORK / state["reference"], state["reference"])
+            site, made_of = of.folder / "site", of.read().get("rust", tip_rust(of))
+        else:
+            site = place.folder / "site" if side == "nsh" else TIPS / state["tip"] / "site"
+            made_of = state.get("rust", tip_rust(place)) if side == "nsh" else tip_rust(place)
+        given.append(f"{side}={site if made_of == rust else ''}")
+    level = opt_level(place, rust)
+    print(f"\nThe loop compiles the engine to compile fast, {f'here with opt-level {level}' if level is not None else 'here as this base was built'}. "
+          "The published app is optimized, so compare functions with each other here and not with the app", flush=True)
+    if place.run(shlex.join(["node", f"{KIT}/profile.mjs", f"{place.folder}/out/{Path(file).stem}", f"{NSH}/{RUNTIME}", *given])):
+        print("The CPU profiles are there, but putting names into them failed", flush=True)
+
+
+def opt_level(place, rust):
+    """What the runtime of this place was built with, or None. The name of a layer has the settings of its build in it, so it tells
+    whether those of today are the same. Nothing tells it of Rust that the place compiled itself."""
+    if rust != tip_rust(place) or (place.folder / "files/repo/packages/nsh" / RUNTIME).exists():
+        return None
+    key = subprocess.run(place.inside("python3", "-B", str(KIT / "worker.py"), "--rust-key"), stdout=subprocess.PIPE, check=True).stdout.decode().strip()
+    layers = json.loads((TIPS / place.read()["tip"] / "layers.json").read_text())
+    return build.PROFILE.get("CARGO_PROFILE_WEB_OPT_LEVEL") if layers and layers[0].split("-")[0] == key[:12] else None
 
 
 # Sessions of `loop probe` at a time, each with two servers and two browsers, and the seconds without a step after which one ends:
@@ -2565,6 +2601,9 @@ def main():
         return 0
     if arguments[0] == "--rust":
         print(hashlib.sha256(json.dumps(build.rust_files(REPO), sort_keys=True).encode()).hexdigest())
+        return 0
+    if arguments[0] == "--rust-key":
+        print(build.rust_key(build.rust_files(REPO)))
         return 0
     if OWN:
         if arguments[0] != KIT.parent.name:
