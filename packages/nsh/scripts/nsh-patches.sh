@@ -16,6 +16,12 @@
 # this package (written here, ignored by Git): scripts/nsh runs nsh from the
 # package's directory, so every cargo nsh starts reads it.
 #
+# With OPENCHAMBER_NSH_ONE_TREE=1 Cargo gets the tree at one path that stays
+# the same (nsh-patched-<version>/current), where only the files that differ
+# are written. Cargo tells crates apart by their path, so in a new one every
+# crate compiles again; here only the patched ones and what uses them do.
+# Only for a home where nobody builds another revision at the same time.
+#
 # OPENCHAMBER_NSH_PATCH_WORK names a tree to use instead, laid out as
 # crates/<name> (the tree a patch is written in); nothing is generated then.
 set -eu
@@ -85,6 +91,13 @@ else
     ' "$work" "$tree"
     rm -rf "$work"
     trap - EXIT
+  fi
+  if [ "${OPENCHAMBER_NSH_ONE_TREE:-}" = 1 ]; then
+    # Compared by content. A file that is the same keeps its time, and one that is written gets a new one, which Cargo goes by.
+    current="$home/nsh-patched-$version/current"
+    mkdir -p "$current"
+    rsync -rlpc --delete "$tree/" "$current/"
+    tree="$current"
   fi
 fi
 

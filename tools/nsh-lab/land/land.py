@@ -44,8 +44,14 @@ BATCH = 1000
 RUST = [f"packages/nsh/{name}" for name in ("nsh.json", "scripts/nsh", "scripts/nsh-patches.sh", "nsh-rust.lock", "ext", "patches")]
 # The changes that the worker compiles or has compiled beside the rounds.
 WARM = ROOT / "warm.json"
+# The newest change with new Rust that is still being checked by its author.
+EARLY = ROOT / "early.json"
 # The branch can get other Rust while one compiles. It compiles once more, and after that it does not give way again.
 RECOMPILES = 1
+# Seconds that a change may still come for what was compiled before it was submitted. The worker keeps its layer for two hours.
+COMPILED_FOR = 90 * 60
+# For so long nobody else's early compile takes the place of one whose author is still checking the change.
+KEPT_FOR = 20 * 60
 # From the worker. Every other failure of a compile is the machine's.
 DOES_NOT_COMPILE = 65
 # A check takes a round of its own, so changes that can land go before it unless it has waited this long.
@@ -462,9 +468,62 @@ def compiles_long(ticket, tip, keep=True):
 
 
 def compiled(batch):
-    """Whether the worker has compiled this batch beside the rounds."""
+    """Whether the worker has compiled the Rust of this batch beside the rounds, for these changes or before they were submitted."""
+    return bool(batch) and holds_rust(batch[-1][1])
+
+
+def holds_rust(commit, *states):
     done = read_json(WARM) or {}
-    return bool(batch) and done.get("state") == "ready" and done["tickets"] == [ticket.name for ticket, _, _ in batch] and rust(done["commit"]) == rust(batch[-1][1])
+    # A compile that was killed leaves its note behind.
+    if done.get("state") not in (states or ("ready",)) or time.time() - done.get("ready", done["since"]) > COMPILED_FOR:
+        return False
+    return rust(done["commit"]) == rust(commit)
+
+
+def compile_early(base, change):
+    """Lets the worker compile new Rust while the change is still checked, which takes about as long. Whoever submits this Rust
+    later finds it compiled."""
+    tip = git("rev-parse", TIP)
+    try:
+        commit = commit_tree(rebase(base, change, tip), tip, "early")
+    except Refused:
+        return  # The queue says so.
+    if rust(commit) == rust(tip) or holds_rust(commit, "compiling", "ready"):
+        return
+    print("New Rust: the build server compiles it while your change is checked, unless it still does so for somebody else")
+    QUEUE.mkdir(exist_ok=True)
+    git("update-ref", "refs/land/early", change)
+    # Only the newest one: the worker holds one layer, and changes in the queue go first.
+    write_json(EARLY, {"base": base, "change": change, "at": time.time(), "source": SOURCE})
+    start_warming()
+
+
+def early_due(tip):
+    """Whether somebody asked for an early compile and no other one waits for its author."""
+    done = read_json(WARM) or {}
+    kept = done.get("early") and done["state"] == "ready" and time.time() - done["ready"] < KEPT_FOR and rust(done["commit"]) != rust(tip)
+    return EARLY.exists() and not kept
+
+
+def take_early(tip):
+    """The commit to compile before anybody submitted it, or None."""
+    if not early_due(tip):
+        return None
+    taken = EARLY.with_suffix(".taken")
+    try:
+        EARLY.replace(taken)  # First, so that a newer request is not lost.
+    except FileNotFoundError:
+        return None
+    asked = read_json(taken)
+    if asked["source"] != SOURCE:
+        return None
+    if time.time() - asked["at"] > COMPILED_FOR:
+        return None
+    try:
+        commit = commit_tree(rebase(asked["base"], asked["change"], tip), tip, "early")
+    except Refused:
+        return None
+    return None if rust(commit) == rust(tip) or holds_rust(commit) else commit
 
 
 def next_batch(tickets, tip):
@@ -475,6 +534,9 @@ def next_batch(tickets, tip):
     batch = compose([ticket for ticket in long if ticket.name in names], tip) if names else []
     if compiled(batch):
         return batch
+    for ticket in long:
+        if not ticket.result_path.exists() and compiled(batch := compose([ticket], tip)):
+            return batch
     # What compiled in vain twice, or could not compile for a fault of the machine, takes a round as it is.
     direct = [ticket for ticket in long if gives_way_no_more(ticket) and not ticket.result_path.exists()]
     return compose(direct[:1], tip) or compose([ticket for ticket in tickets if ticket not in long], tip)
@@ -508,15 +570,17 @@ def warm_next():
     tickets = [ticket for ticket in waiting() if ticket.source == SOURCE and compiles_long(ticket, tip, keep=False)]
     if done.get("state") == "ready":
         own = [ticket for ticket in tickets if ticket.name in done["tickets"]]
-        if any(ticket.state.get("running") for ticket in own) or compiled(compose(own, tip)):
+        if any(ticket.state.get("running") for ticket in tickets) or compiled(compose(own, tip)) or any(compiled(compose([ticket], tip)) for ticket in tickets):
             return False  # Its round comes first, and the next compile starts from what that lands.
     tickets = [ticket for ticket in tickets if not ticket.state.get("running") and not gives_way_no_more(ticket)]
     batch = compose(tickets, tip)
-    if not batch:
-        WARM.unlink(missing_ok=True)
+    early = None if batch else take_early(tip)
+    if not batch and not early:
+        if not done.get("early") or done["state"] != "ready":
+            WARM.unlink(missing_ok=True)
         return False
-    head, members = batch[-1][1], [ticket for ticket, _, _ in batch]
-    note = {"tickets": [ticket.name for ticket in members], "commit": head, "since": time.time(), "again": any(ticket.state.get("compiles") for ticket in members)}
+    head, members = early or batch[-1][1], [ticket for ticket, _, _ in batch]
+    note = {"tickets": [ticket.name for ticket in members], "commit": head, "since": time.time(), "again": any(ticket.state.get("compiles") for ticket in members), "early": bool(early)}
     git("update-ref", "refs/land/warm", head)
     write_json(WARM, {**note, "state": "compiling"})
     log = QUEUE / "rounds" / f"warm-{head}.log"
@@ -524,7 +588,7 @@ def warm_next():
     with log.open("wb") as output:
         try:
             send(head, tip)
-            code = worker("warm", head, tip, output=output).returncode
+            code = worker("warm", head, tip, *(["early"] if early else []), output=output).returncode
         except Refused as error:
             output.write(f"{error}\n".encode())
             code = 255
@@ -538,6 +602,8 @@ def warm_next():
         write_json(WARM, {**note, "state": "ready", "ready": time.time()})
         return False
     WARM.unlink(missing_ok=True)
+    if early:
+        return True  # Its author learns the reason from the own checks, and a fault of the machine comes up again in the queue.
     if code == DOES_NOT_COMPILE and len(batch) == 1:
         for ticket in members:
             ticket.answer(False, report + "The change does not compile. Nothing was pushed or published.")
@@ -1200,7 +1266,7 @@ def lead(_):
     tickets = [ticket for ticket in tickets if not ticket.result_path.exists()]
     batch = next_batch(tickets, tip)
     taken = [ticket for ticket, _, _ in batch]
-    if any(ticket.state["new_rust"] for ticket in tickets if ticket not in taken and not ticket.result_path.exists()):
+    if any(ticket.state["new_rust"] for ticket in tickets if ticket not in taken and not ticket.result_path.exists()) or early_due(tip):
         start_warming()
     if not batch:
         return
@@ -1417,6 +1483,8 @@ def submit(args, seen=None):
     landing = rebase(base, change, git("rev-parse", TIP))
     if not args.check:
         do_not_wait(rust(landing) != rust(TIP))
+    if not args.check:
+        compile_early(base, change)
     if args.proof and not merged:
         copy = Path(args.copy or ".").resolve()
         alone(git("rev-parse", "--show-toplevel", cwd=copy), git("rev-parse", f"{change}^{{tree}}"))
@@ -1545,6 +1613,7 @@ def finish(args):
             raise Refused("The test did not finish, which says nothing about your change. Nothing was submitted. Run the same command again.")
         else:
             remember(tests)
+    compile_early(base, change)
     code = step("types, lint, comments, file sizes", loop("gate", tree), {10})
     if code and args.no_submit:
         raise Refused("The checks did not finish, which says nothing about your change. Run the same command again.")

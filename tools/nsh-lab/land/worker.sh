@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build-worker side of `land`. The client runs the version committed at the branch tip.
 #   worker.sh verify <commit> <parent> [<gate base> [check]]   gate, package and smoke one commit; leaves builds/<commit>
-#   worker.sh warm <commit> <parent>     compile the Rust of one commit beside the rounds, for the round that lands it
+#   worker.sh warm <commit> <parent> [early]   compile the Rust of one commit beside the rounds, for the round that lands it
 #   worker.sh publish <commit>           show a verified build in the web preview
 #   worker.sh delta <sha256>             print an accepted lab delta with its file contents
 #   worker.sh status                     what the preview shows, and free disk
@@ -31,6 +31,8 @@ asked=$verb
 # shellcheck source=/dev/null
 . "$L/env.sh"
 verb=$asked
+# An engine patch then compiles the crates it touches and what uses them, and not the whole engine (scripts/nsh-patches.sh).
+export OPENCHAMBER_NSH_ONE_TREE=1
 app='OpenChamber NSH Test'
 
 free_gib() { df --output=avail -BG "$L" | tail -1 | tr -dc 0-9; }
@@ -518,7 +520,11 @@ warm() {
   rust=$(rust_of "$commit")
   if [[ $(said cache/rust) == "$rust" ]]; then echo "This Rust is compiled already"; return 0; fi
   if [[ $(said cache/rust) == mixed ]] && ! (flock -n 6) 6>"$L/lock"; then echo "A round compiles other Rust now"; exit 75; fi
-  if [[ $(said warm/rust) == "$rust" && $(said cache/rust) =~ ^("$(said warm/below)")?$ ]]; then echo "This Rust is compiled already"; return 0; fi
+  if [[ $(said warm/rust) == "$rust" && $(said cache/rust) =~ ^("$(said warm/below)")?$ ]]; then
+    touch "$L/warm/rust"  # Rounds drop a layer that nobody asked for in two hours.
+    echo "This Rust is compiled already"
+    return 0
+  fi
   drop_layer
   # A layer with an engine patch took 2 GiB, and the early compile of the loop writes 7 at the same time. Under 40 GiB the
   # loop refuses its commands.
@@ -535,10 +541,8 @@ warm() {
   mkdir -p "$L/warm/repo/packages/nsh/.nsh"
   if [[ -s $L/cache/rust ]]; then cp "$L/cache/rust" "$L/warm/below"; else rust_of "$parent" > "$L/warm/below"; fi
   echo "$commit" > "$L/warm/commit"
-  ahead=''
-  trap 'rc=$?; systemctl --user stop nsh-land-warm 2>/dev/null || true; forget_ahead $rc; rm -rf "$L/warm/tmp"' EXIT
+  trap 'rc=$?; systemctl --user stop nsh-land-warm 2>/dev/null || true; rm -rf "$L/warm/tmp"' EXIT
   trap 'exit 130' INT TERM HUP
-  compile_ahead "$parent"
   # It stands in the line of the loop's commands, before those of authors, and is measured by its unit.
   systemd-run --user --quiet --wait --pipe --collect --unit=nsh-land-warm --slice=nshbuilds.slice \
     env NSH_LAND_ROOT="$L" python3 -B -c '
@@ -558,12 +562,15 @@ sys.exit(subprocess.run(sys.argv[3:]).returncode)' "$loop/kit" "$L/warm" bash "$
     exit "$rc"
   fi
   echo "$rust" > "$L/warm/rust"
+  # Only now: both compile the whole engine, and side by side each took twice as long while a change waited for this one.
+  # Before it is in the queue it may never land. Its round starts that one then.
+  [[ ${2:-} == early ]] || compile_ahead "$parent"
   echo "warmed $commit"
 }
 
 # The copy that stands in the checkout's place here has no Git. Only 65 says that the change is at fault.
 compile() {
-  local rust=$1
+  local rust=$1 checks unchecked=0 unpacked=0
   logs=$L/logs/warm-$commit
   export TMPDIR=$L/warm/tmp
   cd "$L/repo"
@@ -571,10 +578,21 @@ compile() {
   step install bun install --frozen-lockfile --ignore-scripts || exit 75
   step packages bash -c 'bun run --cwd packages/sdk build && bun run --cwd packages/account-core build' || exit 65
   cd packages/nsh
-  step native-check ./scripts/nsh check || exit 65
-  step test-host ./scripts/nsh test tests/chat/list-scroll-anchor.test.tsx --filter __prepare_host__ &
-  step package ./scripts/nsh package --target web --out "$TMPDIR/out" || { wait; exit 65; }
-  wait $! || true  # The round builds what is missing.
+  # Every command first patches the engine and writes what is generated. Once that is done, the two long compiles go side by side.
+  step prepare ./scripts/nsh --version || exit 65
+  (
+    step native-check ./scripts/nsh check || exit 1
+    step test-host ./scripts/nsh test tests/chat/list-scroll-anchor.test.tsx --filter __prepare_host__ || true  # The round builds what is missing.
+  ) &
+  checks=$!
+  step package ./scripts/nsh package --target web --out "$TMPDIR/out" || unpacked=1
+  wait "$checks" || unchecked=1
+  # They share generated files. Only what fails alone too is the change's fault.
+  if ((unchecked)); then
+    step native-check-alone ./scripts/nsh check || exit 65
+    step test-host-alone ./scripts/nsh test tests/chat/list-scroll-anchor.test.tsx --filter __prepare_host__ || true
+  fi
+  ((!unpacked)) || step package-alone ./scripts/nsh package --target web --out "$TMPDIR/out-alone" || exit 65
   cd "$L/repo"
   end_rust "$rust"
 }
@@ -680,7 +698,7 @@ PY
 case $verb in
   verify)
     if [[ -n ${NSH_LAND_ABOVE:-} ]]; then verify "${@:3}"; else run_round "${3:?parent}" "${4:-$3}" "${5:-}"; fi ;;
-  warm) warm "${3:?parent}" ;;
+  warm) warm "${3:?parent}" "${4:-}" ;;
   # Internal: these two run apart from the script that started them.
   compile) if [[ -n ${NSH_LAND_ABOVE:-} ]]; then compile "$3"; else above "$L/warm/repo" compile "$commit" "$3"; fi ;;
   parent-tests) parent_tests "${@:3}" ;;

@@ -268,7 +268,41 @@ class Queue(unittest.TestCase):
         output, code = self.queue({"x": ("fine", "../patches/x")})["x"]
         self.assertEqual(code, 0, output)
         self.assertEqual(self.landed(), ["fix: x"])
-        self.assertEqual((len(self.calls("warm")), len(self.calls("verify"))), (4, 1))
+        self.assertEqual((len(self.calls("warm")), len(self.calls("verify"))), (5, 1))  # The first one before it was in the queue.
+
+    def test_rust_compiles_while_its_author_still_checks(self):
+        self.pairs()
+        land, copy = str(self.home / "land"), self.home / "copies/early"
+        subprocess.run([land, "copy", "early"], env=self.env, check=True, stdout=subprocess.DEVNULL)
+        (copy / "packages/nsh/patches/early").write_text("rust\n")
+        code, said, _ = self.finish_with("early", None, "--no-submit", "--pair", "a.mjs")
+        self.assertEqual(code, 0, said)
+        self.assertIn("compiles it while your change is checked", said)
+        self.wait_for_calls("warm", 1)
+        for _ in range(100):
+            if json.loads((self.home / "warm.json").read_text())["state"] == "ready":
+                break
+            time.sleep(0.1)
+        # A round for others in between does not forget it.
+        self.assertEqual(self.finish_one(self.submit("b", "b2"))[1], 0)
+        code, said, _ = self.finish_with("early", None, "--pair", "a.mjs")
+        self.assertEqual(code, 0, said)
+        self.assertEqual((len(self.calls("warm")), len(self.landed())), (1, 3))
+
+    def test_an_early_compile_waits_until_the_one_before_it_has_landed(self):
+        self.pairs()
+        land = str(self.home / "land")
+        for name in ("one", "two"):
+            subprocess.run([land, "copy", name], env=self.env, check=True, stdout=subprocess.DEVNULL)
+            (self.home / "copies" / name / "packages/nsh/patches" / name).write_text("rust\n")
+            self.assertEqual(self.finish_with(name, None, "--no-submit", "--pair", "a.mjs")[0], 0)
+            self.wait_for_calls("warm", 1)
+        time.sleep(3)
+        self.assertEqual(len(self.calls("warm")), 1)
+        code, said, _ = self.finish_with("one", None, "--pair", "a.mjs")
+        self.assertEqual(code, 0, said)
+        self.assertEqual(self.finish_one(self.submit("b", "b2"))[1], 0)
+        self.wait_for_calls("warm", 2)
 
     def test_rust_gives_way_to_other_rust_only_once(self):
         (self.worker / "warm-delay").write_text("4")
@@ -281,7 +315,7 @@ class Queue(unittest.TestCase):
         output, code = self.finish({"x": change})["x"]
         self.assertEqual(code, 0, output)
         self.assertEqual(self.landed(), ["fix: x", "moved 2", "moved 1"])
-        self.assertEqual(len(self.calls("warm")), 2)
+        self.assertIn(len(self.calls("warm")), (2, 3))  # The first one can start before the change is in the queue, and does not count.
 
     def test_a_named_failure_is_set_aside_at_once(self):
         answers = self.queue({"a": "new", "b": "BAD", "c": "new", "d": "new"})

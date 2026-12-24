@@ -57,10 +57,14 @@ A change of tests, docs or the lab draws nothing, so its pair is not played (`un
 
 ## New Rust
 
+The compile starts before the change is in the queue: `land finish` asks for it when its checks begin, with and without `--no-submit`, and `land submit` before its own checks. Whoever submits this Rust within 90 minutes finds it compiled. Changes that wait in the queue compile first. Of those that do not, only the newest request is kept (`early.json`), and it takes the place of another early compile after 20 minutes or when that one has landed.
+
+The patched engine lies at one path (`nsh-patched-*/current`, `OPENCHAMBER_NSH_ONE_TREE`), so a patch compiles the crates it touches and what uses them. At a path of its own for every revision Cargo compiled the whole engine each time.
+
 A change with Rust that the branch does not have (`packages/nsh/ext`, `patches`, `nsh.json`, `nsh-rust.lock`, `scripts/nsh*`) takes minutes to compile. It waits outside the rounds for that, and everything else goes on landing:
 
 1. A round that finds such changes starts `land warm`. It stacks all of them on the tip and lets the worker compile that beside the rounds, in the line of the loop's commands.
-2. The worker compiles in an overlay layer over the rounds' own cache, at the same paths. So a layer holds only what the new Rust changed, and no round is disturbed.
+2. The worker compiles in an overlay layer over the rounds' own cache, at the same paths. So a layer holds only what the new Rust changed, and no round is disturbed. The native check with the test host and the web package compile side by side. The loop compiles the same Rust for its tip after that and not at the same time: together each took twice as long.
 3. Once compiled, these changes go together into the next round, without others. It runs over the layer. If it passes, the layer is moved into the cache. If it fails, the cache stays as it was. A `check` leaves it alone too.
 4. If the branch or the changes themselves are other Rust by then, it compiles once more. After that a change does not give way again: it takes a round alone and compiles there. The same goes for a compile that the machine failed four times.
 

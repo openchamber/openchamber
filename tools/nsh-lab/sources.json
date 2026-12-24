@@ -950,11 +950,11 @@
     },
     "land/README.md": {
       "executable": false,
-      "sha256": "09fe733ecc57111823cc13c791c72b282907f2b6edf6a684271d9cc2df7eaf1e"
+      "sha256": "5cee489a5fa693c0b616e1ec84cbfc9b56e16a33a657164067a13e81c99ac964"
     },
     "land/build": {
       "executable": true,
-      "sha256": "23ccc78ee4d7a8df3466a0c8a5656f2149391b6d3aaabc1aeb228e85bbc249be"
+      "sha256": "59a8ee9556e5310ec397fc64dcdf567d4a2e1a430c0d7404354df38fdb783495"
     },
     "land/build_test.py": {
       "executable": true,
@@ -974,11 +974,11 @@
     },
     "land/land.py": {
       "executable": true,
-      "sha256": "edc447af81419e6c8d9ce48ac37a283ff0a35184fe89e4cb1852c12a39af44de"
+      "sha256": "cac937e252ada7681b41c3b415ea5dfe297a82ed0a4e88366dd7fbc211ddec36"
     },
     "land/queue_test.py": {
       "executable": false,
-      "sha256": "8a0d1e1bab7a0afbd45197099ec33613cf3be095b793162cb45db7fe89a6f3c1"
+      "sha256": "cbed6c198d32c7ce175a90352a8df60e894b3af24726ba558cb0223fc8c2a30f"
     },
     "land/real-preview.mjs": {
       "executable": false,
@@ -994,7 +994,7 @@
     },
     "land/worker.sh": {
       "executable": true,
-      "sha256": "0672c0cca3abb720378e36bf6be3120d071143bfed6a94e53b8d69f5f3892cc4"
+      "sha256": "1848c54418176cfc6d2bf5da76c4d8697899669d82c9c65f7b64e1d8d94d8e8c"
     },
     "live/README.md": {
       "executable": false,
@@ -1335,6 +1335,10 @@
     "loop/scenarios/press-disabled.mjs": {
       "executable": false,
       "sha256": "9a4c530a21d5a6e43716b504630ea9fba208ef83bffd8c29fb8f0f14cbe56434"
+    },
+    "loop/scenarios/project-selector.mjs": {
+      "executable": false,
+      "sha256": "d2ed28709baf77d7605710f36fc3b5ff27afa8b51bcf2b6df987d7f1ff7be3ef"
     },
     "loop/scenarios/recovery.mjs": {
       "executable": false,

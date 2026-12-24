@@ -537,7 +537,8 @@ def environment(slot, make=True):
     cli = next((LAND / "cache/nsh").glob("nsh-[0-9]*"), None)
     if make and cli and not (slot / "nsh" / cli.name / "bin/nsh").exists():
         subprocess.run(["cp", "-a", f"{LAND}/cache/nsh/.", str(slot / "nsh")], check=True)
-    env.update(PROFILE, CARGO_BUILD_JOBS="10")
+    # One path for the patched engine: at a new one Cargo compiles all of it for every patch.
+    env.update(PROFILE, CARGO_BUILD_JOBS="10", OPENCHAMBER_NSH_ONE_TREE="1")
     return env
 
 
