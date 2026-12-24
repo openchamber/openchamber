@@ -85,7 +85,7 @@ export function OutboundProxySettings(props: OutboundProxySettingsProps) {
         >
           <View
             testID={id("input")}
-            class={`${FIELD_SURFACE} h-8 w-[242px] min-w-0 max-w-full shrink flex-row items-center px-2.5 ${inputDisabled() ? "opacity-50 pointer-events-none" : ""}`}
+            class={`${FIELD_SURFACE} h-8 w-full max-w-64 min-w-0 shrink @xl:w-[222px] flex-row items-center px-2.5 ${inputDisabled() ? "opacity-50 pointer-events-none" : ""}`}
             style={{ direction: "ltr" }}
           >
             <FieldEdges radius={7} invalid={invalid()} />

@@ -30,7 +30,7 @@ function ProxyFrame({ state }: { state: OutboundProxySettingsState }) {
     }
   };
   return (
-    <View testID={`${id}-frame`} style={{ width, direction }}>
+    <View testID={`${id}-frame`} class="@container" style={{ width, direction }}>
       <OutboundProxySettings
         testID={id}
         initialSubmitError={initialSubmitError}

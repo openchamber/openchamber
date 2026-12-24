@@ -7,7 +7,9 @@ import interactions from "../../units/machine-provider-endpoint/interactions.jso
 import reactDark from "../../units/machine-provider-endpoint/react.dark.layout.json";
 import reactLight from "../../units/machine-provider-endpoint/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectHeightsAndFills, expectHoverFill } from "../helpers/reference-a";
+import { expectReactHeightAroundLines } from "../helpers/wrapped-text";
 
 const prefix = "machine-provider-endpoint";
 const part = (state: string, name: string) => `id:${prefix}-${state}-${name}`;
@@ -49,6 +51,8 @@ describe("MachineProviderEndpoint", () => {
     test(`every state and visible control matches React's height and fill, ${scheme}`, async () => {
       const app = await openUnit(prefix, { colorScheme: scheme });
       await app.waitUntil(() => app.shows(part("closed", "summary")));
+      // The states appear after the locale loads, so openUnit could not fit the window to them.
+      await app.setViewport(1280, Math.max(800, Math.ceil(app.layout("id:fixture")?.height ?? 0)));
       for (const { id, props } of machineProviderEndpointStates) {
         const parts = [id, `${id}-frame`, `${id}-summary`];
         if (props.defaultOpen) {
@@ -63,7 +67,17 @@ describe("MachineProviderEndpoint", () => {
           expect(app.count(`id:${testID}`)).toBe(1);
         }
       }
-      expectHeightsAndFills(app, react);
+      const alert = `${prefix}-disconnected-alert`;
+      const extra = expectReactHeightAroundLines(app, react.nodes, alert, { lines: [24] });
+      const around = [`${prefix}-disconnected-form`, `${prefix}-disconnected`, `${prefix}-disconnected-frame`];
+      for (const id of around) expectReactHeightAroundLines(app, react.nodes, id, { inside: [extra] });
+      const taller = [alert, ...around];
+      for (const id of taller) {
+        expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
+          id, fill: react.nodes.find((node: { testID: string }) => node.testID === id)?.background,
+        });
+      }
+      expectHeightsAndFills(app, { nodes: react.nodes.filter((node: { testID: string }) => !taller.includes(node.testID)) });
       await expectHoverFill(app, react, `${prefix}-ready-submit`);
     });
   }

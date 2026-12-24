@@ -16,7 +16,7 @@ const openFrame = (name: string, params = {}) => openUnit(unit, {}, { locale: "e
 
 type ReferenceNode = {
   testID: string | null;
-  bounds: { height: number };
+  bounds: { width: number; height: number };
   text: string | null;
   background: string | null;
   states?: { hover?: { background: string | null } };
@@ -28,6 +28,9 @@ describe("OutboundProxySettings", () => {
   for (const scheme of ["light", "dark"] as const) {
     test(`every state matches React's height, fill and text in ${scheme}`, async () => {
       const app = await openUnit(unit, { colorScheme: scheme });
+      await app.waitFor(`id:${unit}-empty-save`);
+      // The states appear after the locale loads, so openUnit could not fit the window to them.
+      await app.setViewport(1280, Math.max(800, Math.ceil(app.layout("id:fixture")?.height ?? 0)));
       await app.waitFor(`id:${unit}-rtl-save`);
       const nodes: ReferenceNode[] = reference[scheme].nodes;
       const texts = app.texts();
@@ -46,6 +49,12 @@ describe("OutboundProxySettings", () => {
         expect(app.value(control(state.id, "input"))).toBe(state.setting.draft);
       }
       expect(texts).toContain("Ausgehender Proxy");
+      // Stacked under its label the field takes the row up to 256 px. Beside the label it keeps its own 222 px.
+      for (const state of ["empty", "rtl"]) {
+        const width = nodes.find((node) => node.testID === `${unit}-${state}-input`)?.bounds.width ?? Number.NaN;
+        const drawn = app.layout(control(`${unit}-${state}`, "input"))?.width ?? Number.NaN;
+        expect({ state, drawn, width, near: Math.abs(drawn - width) < 1 }).toEqual({ state, drawn, width, near: true });
+      }
     });
   }
 

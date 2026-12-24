@@ -165,7 +165,8 @@ describe("MobileAppSettings", () => {
   test("an unsupported device has no section or actionable choice, even with a stored preference", async () => {
     const frame = "mobile-app-settings-unavailable";
     const app = await openUnit(frame);
-    expect(app.shows(selector("frame", frame))).toBe(true);
+    // The host lists no view without a height. The 360 px frame still shows in the width of the fixture around it.
+    expect(app.layout("id:fixture")).toMatchObject({ width: 392, height: 32 });
     expect(app.count(`id:${frame}`)).toBe(0);
     await expect(app.press(selector("always", frame))).rejects.toMatchObject({ code: "ERR_NSH_TEST_NOT_FOUND" });
     expect(pressCount(app, "always")).toBe(0);
@@ -211,6 +212,7 @@ describe("MobileAppSettings", () => {
   test("Arabic mirrors the choices and shows the translated explanation", async () => {
     const frame = "mobile-app-settings-rtl";
     const app = await openUnit("mobile-app-settings-rtl-closed");
+    await app.waitFor(selector("info", frame));
     await play(app, "rtl");
     expect(app.accessibility(selector("info", frame))?.expanded).toBe(true);
     expect(app.texts()).toContain("تطبيق الجوال");
