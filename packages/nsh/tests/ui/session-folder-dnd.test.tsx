@@ -83,10 +83,12 @@ describe("sessionFolderDnd", () => {
     });
   }
 
-  test("missing owners disable a row; a missing drag scope leaves it focusable", async () => {
+  test("a row without a folder to go to is no button; a missing drag scope leaves it one", async () => {
     const app = await open();
-    expect(app.accessibility(row("ses_unowned"))).toMatchObject({ role: "button", name: "Unknown project", disabled: true });
-    expect(app.accessibility(row("ses_a", "empty-owners"))).toMatchObject({ role: "button", name: "Project without folders", disabled: true });
+    for (const [selector, title] of [[row("ses_unowned"), "Unknown project"], [row("ses_a", "empty-owners"), "Project without folders"]] as const) {
+      expect(app.count(`${selector} >> text:${title}`)).toBe(1);
+      expect(app.accessibility(selector)?.role ?? null).toBeNull();
+    }
     expect(app.accessibility(row("ses_a", "unscoped"))).toMatchObject({ role: "button", name: "Session outside the drag scope", disabled: false });
   });
 

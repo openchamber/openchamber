@@ -16,11 +16,9 @@
     "steps": [
       { "key": "Tab" },
       { "key": "Tab" },
-      { "key": "Tab" },
-      { "key": "Space" },
-      { "key": "Enter" }
+      { "key": "Tab" }
     ],
-    "expect": { "focused": "session-folder-dnd-default-ses_c", "role": "button", "name": "Archived experiment", "disabled": true }
+    "expect": { "focused": "session-folder-dnd-no-folders-ses_a", "role": "button", "name": "Session without folders", "disabled": false }
   },
   {
     "id": "row-without-owner-folder-remains-in-tab-order",
@@ -29,10 +27,9 @@
       { "key": "Tab" },
       { "key": "Tab" },
       { "key": "Tab" },
-      { "key": "Tab" },
-      { "key": "Space" }
+      { "key": "Shift+Tab" }
     ],
-    "expect": { "focused": "session-folder-dnd-default-ses_foreign", "role": "button", "name": "Another project", "disabled": true }
+    "expect": { "focused": "session-folder-dnd-default-ses_b", "role": "button", "name": "Sidebar badge", "disabled": false }
   },
   {
     "id": "folder-hover-without-drag",

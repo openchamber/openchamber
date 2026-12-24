@@ -28,6 +28,9 @@ describe("SessionTreeItem", () => {
     expect(app.accessibility(id("expand"))?.expanded).toBe(false);
     await app.keyboard.press("tab");
     await app.keyboard.press("enter");
+    expect(app.accessibility(id("expand"))?.expanded).toBe(false);
+    await app.keyboard.press("tab");
+    await app.keyboard.press("enter");
     expect(app.accessibility(id("expand"))?.expanded).toBe(true);
     expect(app.accessibility(id("ses_child-main"))?.label).toBe(CHILD);
     expect(app.texts()).not.toContain("Internal workflow agent");

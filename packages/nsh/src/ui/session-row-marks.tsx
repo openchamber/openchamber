@@ -37,7 +37,7 @@ function RowMark(props: RowMarkProps) {
           accessibilityLabel={props.label}
           focusable={Boolean(props.onOpen)}
           hitSlop={props.onOpen ? 4 : undefined}
-          class={`flex-row shrink-0 items-center ${props.onOpen ? "relative cursor-pointer rounded-[4px] focus-visible:ring-2 focus-visible:ring-ring" : ""} ${props.className ?? ""}`}
+          class={`flex-row shrink-0 items-center ${props.onOpen ? "relative cursor-pointer rounded-[4px] focus-visible:ring-2 focus-visible:ring-ring focus-visible:bg-interactive-hover" : ""} ${props.className ?? ""}`}
         >
           <Icon name={props.icon} class={props.iconClass ?? "size-3"} />
         </View>

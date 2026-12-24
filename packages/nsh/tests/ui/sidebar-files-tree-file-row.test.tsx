@@ -66,7 +66,7 @@ describe("FileRow (sidebar files tree)", () => {
   test("Return and Space on a focused row act as a press", async () => {
     const app = await openUnit(UNIT);
     await app.press(`id:${id("folder-closed")}-button`);
-    await app.keyboard.press("return");
+    await app.keyboard.press("enter");
     expect(probeCount(app, `${id("folder-closed")}:onToggle:${FILE_ROW_ROOT}/packages/docs`)).toBe(2);
     await app.keyboard.press("space");
     expect(probeCount(app, `${id("folder-closed")}:onToggle:${FILE_ROW_ROOT}/packages/docs`)).toBe(3);

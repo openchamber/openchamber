@@ -89,7 +89,7 @@ export function SortableSidebarBlock<Source extends SidebarBlockDragSource>(prop
   const focused = signal(false);
   const view = signal<ViewRef | undefined>(undefined);
   const enabled = () => !props.disabled && !!props.sortable;
-  const byKeyboard = () => props.label !== undefined || (enabled() && props.keyboard === true);
+  const byKeyboard = () => !props.disabled && (props.label !== undefined || (enabled() && props.keyboard === true));
   const dragging = () => props.sortable?.isDragging ?? drag() !== null;
   let pending: { id: number; touch: boolean; startedAt: number } | undefined;
   let pressedY = 0;
@@ -222,9 +222,9 @@ export function SortableSidebarBlock<Source extends SidebarBlockDragSource>(prop
       testID={props.testID}
       role={byKeyboard() ? "button" : undefined}
       focusable={byKeyboard()}
-      accessibilityLabel={props.label}
+      accessibilityLabel={byKeyboard() ? props.label : undefined}
       accessibilityDescription={props.sortable?.instructions}
-      accessibilityState={{ disabled: props.disabled, pressed: dragging() ? true : undefined }}
+      accessibilityState={{ pressed: dragging() ? true : undefined }}
       onFocus={() => {
         focused.set(true);
         props.onKeyboardFocusChange?.(inputModality() === "keyboard");

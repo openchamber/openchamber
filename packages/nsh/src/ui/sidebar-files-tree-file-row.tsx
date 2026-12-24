@@ -1,5 +1,5 @@
 import { Clipboard, platform, Text, View } from "nsh";
-import type { JSX } from "nsh";
+import type { JSX, ViewRef } from "nsh";
 import { FileDropZone } from "openchamber-native";
 
 import type { FileNode } from "@/components/layout/sidebarFilesTree/fileNode";
@@ -102,7 +102,9 @@ function FileRow(props: FileRowProps) {
   const uploadDirectory = () => (isDir() ? props.node.path : getParentPath(props.node.path));
   const acceptsFiles = () => props.canUpload && Boolean(uploadDirectory());
 
+  let button: ViewRef | undefined;
   const handleInteraction = () => {
+    button?.focus();
     if (isDir()) props.onToggle(props.node.path);
     else props.onSelect(props.node);
   };
@@ -184,6 +186,7 @@ function FileRow(props: FileRowProps) {
     <ContextMenu
       disabled={!hasMenuActions()}
       triggerTestID={props.testID}
+      triggerFocusable={false}
       triggerClass="group relative h-[26px] flex-row items-center text-[12.5px] leading-[18px]"
       popupClass="min-w-[180px]"
       trigger={
@@ -197,6 +200,7 @@ function FileRow(props: FileRowProps) {
             }}
           >
             <View
+              ref={(node) => { button = node; }}
               testID={sub(props.testID, "button")}
               role="button"
               accessibilityLabel={props.node.name}

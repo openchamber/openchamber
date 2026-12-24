@@ -36,7 +36,7 @@ export type SessionRowActionsProps = {
   testID?: string;
 };
 
-const BUTTON = "items-center justify-center rounded-md focus-visible:ring-2 focus-visible:ring-ring";
+const BUTTON = "items-center justify-center rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:bg-interactive-hover";
 const TOOLTIP_DELAY = 400;
 const touch = platform.idiom === "phone" || platform.idiom === "pad";
 

@@ -117,7 +117,7 @@ export function RunSidebarRow(props: RunSidebarRowProps) {
     <View
       testID={id("toggle")}
       role="button"
-      class={cx("absolute inset-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground", hoverIn())}
+      class={cx("absolute inset-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:bg-interactive-hover", hoverIn())}
       accessibilityLabel={props.expanded ? t("sessions.sidebar.run.collapse") : t("sessions.sidebar.run.expand")}
       accessibilityState={{ expanded: props.expanded }}
       onPress={toggle}
@@ -153,7 +153,7 @@ export function RunSidebarRow(props: RunSidebarRowProps) {
         role="button"
         accessibilityLabel={t("sessions.sidebar.session.rename.save")}
         onPress={() => void saveRename()}
-        class="shrink-0 text-muted-foreground hover:text-foreground"
+        class="shrink-0 text-muted-foreground hover:text-foreground focus-visible:bg-interactive-hover"
       >
         <Icon name="check" class="size-3.5" />
       </View>
@@ -162,7 +162,7 @@ export function RunSidebarRow(props: RunSidebarRowProps) {
         role="button"
         accessibilityLabel={t("sessions.sidebar.session.rename.cancel")}
         onPress={() => renaming.set(false)}
-        class="shrink-0 text-muted-foreground hover:text-foreground"
+        class="shrink-0 text-muted-foreground hover:text-foreground focus-visible:bg-interactive-hover"
       >
         <Icon name="close" class="size-3.5" />
       </View>
@@ -217,7 +217,7 @@ export function RunSidebarRow(props: RunSidebarRowProps) {
     </View>
   ));
 
-  const actionButtonClass = () => cx("items-center justify-center rounded-md text-muted-foreground hover:text-foreground", props.alwaysShowActions ? "h-6 w-6" : "h-4 w-4");
+  const actionButtonClass = () => cx("items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:bg-interactive-hover", props.alwaysShowActions ? "h-6 w-6" : "h-4 w-4");
   const workLabel = () => (work().inWork ? t("sessions.sidebar.session.work.markDone") : t("sessions.sidebar.session.work.track"));
 
   const menuItems = (kind: "dropdown" | "context") => {
@@ -240,6 +240,7 @@ export function RunSidebarRow(props: RunSidebarRowProps) {
 
   return (
     <ContextMenu
+      triggerFocusable={false}
       disabled={renaming()}
       testID={id("context-menu")}
       trigger={
@@ -247,6 +248,7 @@ export function RunSidebarRow(props: RunSidebarRowProps) {
           testID={props.testID}
           accessibilityState={{ selected: work().isActive }}
           style={{ paddingStart: paddingStart() }}
+          focusable={false}
           onPress={openRun}
           class={cx(
             "group relative my-0.5 flex cursor-pointer select-none flex-row items-center rounded-md pe-2.5",
@@ -259,7 +261,7 @@ export function RunSidebarRow(props: RunSidebarRowProps) {
           <View
             testID={id("open")}
             role="button"
-            class="flex min-w-0 flex-1 flex-row items-center"
+            class="flex min-w-0 flex-1 flex-row items-center focus-visible:bg-interactive-hover"
             accessibilityLabel={t("sessions.sidebar.run.openOverviewAria", { title: props.run.title })}
             onPress={(event) => {
               if (event.clickCount === 2) startRename();

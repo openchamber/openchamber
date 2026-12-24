@@ -31,7 +31,7 @@ export const sessionRowActionsSession: Session = {
   time: { created: 1, updated: 1 },
 };
 
-const REVEAL = "group-hover:opacity-100 group-hover:pointer-events-auto";
+const REVEAL = "group-hover:opacity-100 group-hover:pointer-events-auto group-has-[:focus-visible]:opacity-100 group-has-[:focus-visible]:pointer-events-auto";
 
 const layout = (overrides: Partial<Layout>): Layout => ({
   revealOnHoverClass: REVEAL,

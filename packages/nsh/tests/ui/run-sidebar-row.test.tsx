@@ -54,9 +54,10 @@ describe("RunSidebarRow", () => {
     await app.press(`id:${actions}-menu-trigger`);
     await app.press(`id:${actions}-dropdown-rename`);
     expect(app.shows(`id:${actions}-rename-input`)).toBe(true);
-    await app.type(`id:${actions}-rename-input`, " v2");
+    expect(app.value(`id:${actions}-rename-input`)).toBe("Refactor the sync layer");
+    await app.type(`id:${actions}-rename-input`, "Sync rewrite");
     await app.submit(`id:${actions}-rename-input`);
-    expect(probeCount(app, `${actions}:rename:Refactor the sync layer v2`)).toBe(1);
+    expect(probeCount(app, `${actions}:rename:Sync rewrite`)).toBe(1);
     expect(app.count(`id:${actions}-rename`)).toBe(0);
     await app.press(`id:${actions}-menu-trigger`);
     await app.press(`id:${actions}-dropdown-rename`);

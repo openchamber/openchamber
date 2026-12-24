@@ -53,6 +53,19 @@ describe("SidebarFilesTree", () => {
     expect(app.count(folder("files-collapsed"))).toBe(0);
   });
 
+  test("a pressed folder keeps the keyboard: Enter closes it, Space opens it, Tab goes on to its first file", async () => {
+    const app = await open("files-collapsed");
+    await app.press(folder("files-collapsed"));
+    await app.waitFor(nestedFile("files-collapsed"));
+    await app.keyboard.press("enter");
+    await app.waitFor(nestedFile("files-collapsed"), { state: "gone" });
+    await app.keyboard.press("space");
+    await app.waitFor(nestedFile("files-collapsed"));
+    await app.keyboard.press("tab");
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => app.storage()["panel-files"]?.includes("/repo/src/") === true);
+  });
+
   test("a draft waiting for a space lists nothing, then opens the space file in the draft's panel", async () => {
     const app = await open("files-preparing");
     expect(app.texts()).toContain(t("spaces.draft.preparing"));

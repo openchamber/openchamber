@@ -236,13 +236,13 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
     <>
       <DraggableSessionRow sessionId={session().id} dragKey={props.dragKey ?? rowKey()} ownerKey={props.folderOwnerKey ?? props.place?.selectionScopeKey ?? props.selectionScopeKey}
         sessionDirectory={directory()} sessionTitle={title()} archivedBucket={props.archivedBucket}>
-        <ContextMenu open={menus.isContextMenuOpen} onOpenChange={(open) => {
+        <ContextMenu triggerFocusable={false} open={menus.isContextMenuOpen} onOpenChange={(open) => {
           menus.handleContextMenuOpenChange(open);
           if (!open) menus.handleMenuOpenChangeComplete(false, "context");
         }} trigger={
           <View testID={testID()} style={{ paddingStart: props.rowPaddingStart ?? 6 + (props.depth ?? 0) * 12 + (twoLines() ? 4 : 0) }}
             onMouseEnter={() => hovered.set(true)} onMouseLeave={() => { hovered.set(false); previewOpen.set(false); }}
-            onPress={selectFromRow} onFocusIn={() => focusWithin.set(true)} onFocusOut={() => focusWithin.set(false)}
+            focusable={false} onPress={selectFromRow} onFocusIn={() => focusWithin.set(true)} onFocusOut={() => focusWithin.set(false)}
             class={`group relative ${rowMargin} flex-row items-center rounded-md pe-2.5 ${twoLines() ? "py-1.5" : "gap-1.5 py-[5px]"} ${selected() ? "bg-oc-selected text-interactive-selection-foreground" : "hover:bg-interactive-hover/60"} ${props.isRowSelected ? "ring-1 ring-inset ring-border" : ""}`}>
             {!twoLines() ? leadSlot(true) ?? chevron() ?? placeSlot() ?? <View class="h-3.5 w-3.5 shrink-0" /> : null}
             <Tooltip disabled={previewDisabled()} open={touch ? undefined : previewOpen()}
@@ -256,7 +256,7 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
                 recap={live()?.isStreaming ? null : props.recap ?? null} />}>
               <TooltipPressable testID={`${testID()}-main`} role="button" accessibilityLabel={title()}
                 accessibilityState={props.selectionModeEnabled ? { pressed: !!props.isRowSelected } : undefined} onPress={select}
-                class={`min-w-0 flex-1 flex-col overflow-hidden text-start focus-visible:ring-2 focus-visible:ring-ring text-foreground ${timeline() || !props.alwaysShowActions ? "" : (props.isVSCode ? layout().vscodeAlwaysActionPaddingClass : layout().alwaysActionPaddingClass) ?? ""}`}>
+                class={`min-w-0 flex-1 flex-col overflow-hidden text-start focus-visible:ring-2 focus-visible:ring-ring focus-visible:bg-interactive-hover text-foreground ${timeline() || !props.alwaysShowActions ? "" : (props.isVSCode ? layout().vscodeAlwaysActionPaddingClass : layout().alwaysActionPaddingClass) ?? ""}`}>
                 <SessionTimelineRowBody testID={`${testID()}-body`} compact={!twoLines()} project={meta()?.timelineProject ?? null} projectLabel={projectLabel()} projectNamesShown={zoneProjectNames()}
                   title={title()} titleMark={twoLines() ? leadSlot(false) : null}
                   leadToggle={twoLines() && hasChildren() ? <SessionLeadToggle testID={`${testID()}-expand`} expanded={expanded()} onToggle={toggle} /> : null}

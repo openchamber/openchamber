@@ -1,4 +1,4 @@
-import { cleanup, effect, signal, View } from "nsh";
+import { cleanup, computed, effect, signal, untracked, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 import { FileDropZone } from "openchamber-native";
 
@@ -23,9 +23,11 @@ import { useFilesViewTabsStore } from "@/stores/useFilesViewTabsStore";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { currentIntlLocale, t } from "../lib/i18n";
+import { memo } from "../state/bind";
 import { cx } from "./class-names";
 import { FileTreeCrudDialog } from "./file-tree-crud-dialog";
 import { createFileTreeDisclosure, FileTreeDisclosureBlock } from "./file-tree-disclosure";
+import type { FileTreeDisclosureSegment } from "./file-tree-disclosure";
 import { FileTreeDropIndicator } from "./file-tree-drop-indicator";
 import { FileTreeErrorRow } from "./file-tree-error-row";
 import { createFileTreeOpening } from "./file-tree-opening";
@@ -197,9 +199,8 @@ function SidebarFilesTreeContent(props: SidebarFilesTreeProps & { scope: Sidebar
   const handleRevealPath = (path: string) => {
     void files()?.revealPath?.(path).catch(() => toast.error(t("sidebarFilesTree.toast.revealFailed")));
   };
-  // The header (search field, toolbar) and the dialogs are made once: the tree below is made anew on
-  // every query, listing or drag change, and a search field made with it lost the focus (and the keys
-  // typed after it) as soon as the first character changed the query.
+  // The header, the dialogs and each row are made once: remade on a query, listing or drag change,
+  // the search field or the row in use lost the focus, and the next key went nowhere.
   const currentRoot = () => props.root ?? props.scope.directory;
   const canUploadNow = () => props.upload?.canUpload ?? false;
   const isUploadingNow = () => (props.upload?.uploadingDirectory ?? null) !== null || (props.dragDrop?.reading ?? false);
@@ -255,159 +256,170 @@ function SidebarFilesTreeContent(props: SidebarFilesTreeProps & { scope: Sidebar
     </>
   );
 
-  const body = () => {
-    const current = props.root ?? props.scope.directory;
+  const tree = computed(() => {
+    const current = currentRoot();
     const listing = props.listingOf?.(props.scope) ?? NO_LISTING;
-    const { refreshRoot, refreshDirectory } = listing;
     const drag = props.dragDrop;
     const api = files();
-    const upload = props.upload;
-    const canUpload = upload?.canUpload ?? false;
-    const isUploading = (upload?.uploadingDirectory ?? null) !== null || (drag?.reading ?? false);
-    const dropIndicatorTarget = upload?.uploadingDirectory ?? drag?.dropTarget ?? null;
-    const permissions = {
-      canRename: Boolean(api?.rename),
-      canCreateFile: Boolean(api?.writeFile),
-      canCreateFolder: Boolean(api?.createDirectory),
-      canDelete: Boolean(api?.delete),
-      canReveal: Boolean(api?.revealPath) && !props.isForeignDisk,
-    };
-    const children = listing.childrenByDir;
+    const uploadingDirectory = props.upload?.uploadingDirectory ?? null;
     const errors = listing.loadErrorsByDir;
     const expanded = new Set(props.expandedPaths);
-    const selectedPath = props.selectedPath ?? null;
-    const marks = props.marks;
-    const openPaths = props.openContextFilePaths ?? NO_PATHS;
-    const hasTree = Boolean(current && children[current]);
+    const hasTree = Boolean(current && listing.childrenByDir[current]);
     const rootLoadError = current ? errors[current] ?? null : null;
     const isSearchActive = debouncedQuery().trim().length > 0;
     const results = props.nameSearch?.searchResults ?? [];
     const isSearching = props.nameSearch?.searching ?? false;
     const showsTree = !isSearching && !isSearchActive && results.length === 0 && !rootLoadError && hasTree && Boolean(current);
     const rows: FileTreeRow<FileNode>[] = showsTree
-      ? buildFileTreeRows({ root: current, childrenByDir: children, expandedPaths: expanded, loadErrorsByDir: errors })
+      ? buildFileTreeRows({ root: current, childrenByDir: listing.childrenByDir, expandedPaths: expanded, loadErrorsByDir: errors })
       : [];
-
-    const toggleDirectory = (path: string) => {
-      const toggle = props.onToggleDirectory;
-      if (toggle) disclosure.toggle(path, expanded.has(path), () => toggle(path));
+    return {
+      current, listing, drag, api, expanded, hasTree, rootLoadError, isSearchActive, results, isSearching, showsTree, uploadingDirectory,
+      canUpload: canUploadNow(),
+      isUploading: isUploadingNow(),
+      dropIndicatorTarget: uploadingDirectory ?? drag?.dropTarget ?? null,
+      permissions: {
+        canRename: Boolean(api?.rename),
+        canCreateFile: Boolean(api?.writeFile),
+        canCreateFolder: Boolean(api?.createDirectory),
+        canDelete: Boolean(api?.delete),
+        canReveal: Boolean(api?.revealPath) && !props.isForeignDisk,
+      },
+      selectedPath: props.selectedPath ?? null,
+      openPaths: props.openContextFilePaths ?? NO_PATHS,
+      segments: disclosure.segments(rows),
     };
-    const openFile: OpenFile = (node, options) => opening().openFile(props.scope, node, options);
-    const openMatch: OpenMatch = (match, options) => opening().openMatch(props.scope, match, options);
-    const renderRow = (row: FileTreeRow<FileNode>): JSX.Element => {
-      if (row.kind === "error") {
-        return <FileTreeErrorRow depth={row.depth} message={row.message} directory={row.directory} onRefresh={refreshDirectory} />;
-      }
-      const { node, depth, isExpanded } = row;
-      const isDir = node.type === "directory";
+  });
+  const showsTree = memo(() => tree().showsTree);
+  const toggleDirectory = (path: string) => {
+    const toggle = props.onToggleDirectory;
+    if (toggle) disclosure.toggle(path, tree().expanded.has(path), () => toggle(path));
+  };
+  const openFile: OpenFile = (node, options) => opening().openFile(props.scope, node, options);
+  const openMatch: OpenMatch = (match, options) => opening().openMatch(props.scope, match, options);
+  const contentSearchActive = () => canSearchContentsNow() && searchMode() === "contents";
+  const canDropOnRoot = () => tree().canUpload && !tree().isUploading && Boolean(tree().current);
+
+  function TreeRow(rowProps: { row: FileTreeRow<FileNode> }): JSX.Element {
+    const first = untracked(() => rowProps.row);
+    if (first.kind === "error") {
+      const error = () => (rowProps.row.kind === "error" ? rowProps.row : first);
       return (
+        <View>
+          <FileTreeErrorRow depth={error().depth} message={error().message} directory={error().directory} onRefresh={(directory: string) => tree().listing.refreshDirectory(directory)} />
+        </View>
+      );
+    }
+    const row = () => (rowProps.row.kind === "node" ? rowProps.row : first);
+    const node = () => row().node;
+    const isDir = () => node().type === "directory";
+    let view: ViewRef | undefined;
+    const responders = moveGesture.row({ path: first.node.path, type: first.node.type }, () => view);
+    return (
+      <View ref={(ref: ViewRef) => { view = ref; }} class="min-w-max" {...responders}>
         <MemoizedFileRow
-          testID={part(`row-${node.path}`)}
-          node={node}
-          root={current}
-          isExpanded={isExpanded}
-          isActive={selectedPath === node.path}
+          testID={part(`row-${first.node.path}`)}
+          node={node()}
+          root={tree().current}
+          isExpanded={row().isExpanded}
+          isActive={tree().selectedPath === node().path}
           isBrowserClient={props.isBrowserClient ?? false}
-          depth={depth}
-          isOpen={!isDir && openPaths.has(node.path)}
-          status={isDir ? undefined : marks?.getFileStatus(node.path)}
-          badge={isDir ? marks?.getFolderBadge(node.path) : undefined}
-          isDropTarget={isDir && (dropIndicatorTarget === node.path || drag?.moveDropTarget === node.path)}
-          isDragSource={drag?.moveDragPath === node.path}
-          canUpload={canUpload && !isUploading}
-          canMove={drag?.canMove ?? false}
-          permissions={permissions}
-          downloadFile={api?.downloadFile}
+          depth={row().depth}
+          isOpen={!isDir() && tree().openPaths.has(node().path)}
+          status={isDir() ? undefined : props.marks?.getFileStatus(node().path)}
+          badge={isDir() ? props.marks?.getFolderBadge(node().path) : undefined}
+          isDropTarget={isDir() && (tree().dropIndicatorTarget === node().path || tree().drag?.moveDropTarget === node().path)}
+          isDragSource={tree().drag?.moveDragPath === node().path}
+          canUpload={tree().canUpload && !tree().isUploading}
+          canMove={tree().drag?.canMove ?? false}
+          permissions={tree().permissions}
+          downloadFile={tree().api?.downloadFile}
           onSelect={openFile}
           onToggle={toggleDirectory}
           onRevealPath={handleRevealPath}
           onOpenDialog={openDialog}
-          onPickFiles={upload?.pickFiles ?? noop}
-          onSetDropTarget={drag?.setDropTarget ?? noop}
-          onDropFiles={drag?.onDropFiles ?? noop}
-          onMoveDragChange={drag?.onMoveDragChange ?? noop}
-          onSetMoveDropTarget={drag?.setMoveDropTarget ?? noop}
-          onMoveDrop={drag?.onMoveDrop ?? noop}
+          onPickFiles={props.upload?.pickFiles ?? noop}
+          onSetDropTarget={tree().drag?.setDropTarget ?? noop}
+          onDropFiles={tree().drag?.onDropFiles ?? noop}
+          onMoveDragChange={tree().drag?.onMoveDragChange ?? noop}
+          onSetMoveDropTarget={tree().drag?.setMoveDropTarget ?? noop}
+          onMoveDrop={tree().drag?.onMoveDrop ?? noop}
           guestActions={props.guestActions ?? []}
           guestActionsWhere={props.guestActionsWhere}
           runGuestAction={props.runGuestAction}
           desktopLocalOriginActive={props.desktopLocalOriginActive}
           openDesktopPath={props.openDesktopPath}
         />
-      );
-    };
-
-    const canSearchContents = Boolean(api?.searchContents);
-    const contentSearchActive = () => canSearchContents && searchMode() === "contents";
-    const canDropOnRoot = () => canUpload && !isUploading && Boolean(current);
-    const treeRow = (row: FileTreeRow<FileNode>): JSX.Element => {
-      if (row.kind !== "node") return <View>{renderRow(row)}</View>;
-      let view: ViewRef | undefined;
-      const responders = moveGesture.row({ path: row.node.path, type: row.node.type }, () => view);
-      return (
-        <View ref={(ref: ViewRef) => { view = ref; }} class="min-w-max" {...responders}>
-          {renderRow(row)}
-        </View>
-      );
-    };
-    return (
-        <View
-          ref={moveGesture.treeRef}
-          class="relative min-h-0 flex-1"
-          onFileDragEnter={() => {
-            if (canDropOnRoot()) drag?.setDropTarget(current);
-          }}
-          onFileDragLeave={() => drag?.setDropTarget(null)}
-        >
-          <FileDropZone
-            class="h-full min-h-0"
-            onFiles={({ files }) => {
-              if (canDropOnRoot()) drag?.onDropFiles?.(current, files);
-              else drag?.setDropTarget(null);
-            }}
-          >
-            <ScrollableOverlay
-              outerClass="h-full min-h-0"
-              onScroll={() => moveGesture.treeScrolled()}
-              class={cx("px-1.5 py-1.5", (dropIndicatorTarget === current || drag?.moveDropTarget === current) && "bg-interactive-selection/10")}
-            >
-              <FileTreeFallbackList
-                testID={part("fallback")}
-                root={current}
-                selectedPath={selectedPath}
-                contentSearchActive={contentSearchActive()}
-                contentSearch={props.contentSearch ?? { status: "idle" }}
-                openedMatch={opening().openedMatch}
-                searching={isSearching}
-                isSearchActive={isSearchActive}
-                searchResults={results}
-                rootLoadError={rootLoadError}
-                hasTree={hasTree}
-                onOpenMatch={openMatch}
-                onOpenFile={openFile}
-                onRefreshRoot={refreshRoot}
-              />
-              {showsTree ? (
-                <View testID={part("tree")} class="relative min-w-full">
-                  {disclosure.segments(rows).map((segment) => segment.kind === "row" ? treeRow(segment.row) : (
-                    <FileTreeDisclosureBlock phase={segment.phase} onSettled={() => disclosure.settled(segment.id)}>
-                      {segment.rows.map(treeRow)}
-                    </FileTreeDisclosureBlock>
-                  ))}
-                </View>
-              ) : null}
-            </ScrollableOverlay>
-          </FileDropZone>
-          <FileTreeDropIndicator
-            uploadTarget={dropIndicatorTarget}
-            isUploading={isUploading}
-            uploadTargetLabel={props.dropTargetLabel ?? ""}
-            moveTarget={drag?.moveDropTarget ?? null}
-            moveTargetLabel={props.moveDropTargetLabel ?? ""}
-          />
-        </View>
+      </View>
     );
-  };
+  }
+  const rowKey = (row: FileTreeRow<FileNode>) => (row.kind === "node" ? `${row.node.type}:${row.node.path}` : `error:${row.directory}`);
+  const treeRows = (rows: () => readonly FileTreeRow<FileNode>[]) => <Each of={rows()} key={rowKey}>{(row) => <TreeRow row={row()} />}</Each>;
+  function TreeSegment(segmentProps: { segment: FileTreeDisclosureSegment<FileTreeRow<FileNode>> }): JSX.Element {
+    const first = untracked(() => segmentProps.segment);
+    if (first.kind === "row") return <TreeRow row={segmentProps.segment.kind === "row" ? segmentProps.segment.row : first.row} />;
+    return (
+      <FileTreeDisclosureBlock phase={first.phase} onSettled={() => disclosure.settled(first.id)}>
+        {treeRows(() => (segmentProps.segment.kind === "block" ? segmentProps.segment.rows : first.rows))}
+      </FileTreeDisclosureBlock>
+    );
+  }
+
+  const body = (
+    <View
+      ref={moveGesture.treeRef}
+      class="relative min-h-0 flex-1"
+      onFileDragEnter={() => {
+        if (canDropOnRoot()) tree().drag?.setDropTarget(tree().current);
+      }}
+      onFileDragLeave={() => tree().drag?.setDropTarget(null)}
+    >
+      <FileDropZone
+        class="h-full min-h-0"
+        onFiles={({ files }) => {
+          if (canDropOnRoot()) tree().drag?.onDropFiles?.(tree().current, files);
+          else tree().drag?.setDropTarget(null);
+        }}
+      >
+        <ScrollableOverlay
+          outerClass="h-full min-h-0"
+          onScroll={() => moveGesture.treeScrolled()}
+          class={cx("px-1.5 py-1.5", (tree().dropIndicatorTarget === tree().current || tree().drag?.moveDropTarget === tree().current) && "bg-interactive-selection/10")}
+        >
+          <FileTreeFallbackList
+            testID={part("fallback")}
+            root={tree().current}
+            selectedPath={tree().selectedPath}
+            contentSearchActive={contentSearchActive()}
+            contentSearch={props.contentSearch ?? { status: "idle" }}
+            openedMatch={opening().openedMatch}
+            searching={tree().isSearching}
+            isSearchActive={tree().isSearchActive}
+            searchResults={tree().results}
+            rootLoadError={tree().rootLoadError}
+            hasTree={tree().hasTree}
+            onOpenMatch={openMatch}
+            onOpenFile={openFile}
+            onRefreshRoot={() => tree().listing.refreshRoot()}
+          />
+          {showsTree() ? (
+            <View testID={part("tree")} class="relative min-w-full">
+              <Each of={tree().segments} key={(segment) => (segment.kind === "row" ? rowKey(segment.row) : `block:${segment.id}`)}>
+                {(segment) => <TreeSegment segment={segment()} />}
+              </Each>
+            </View>
+          ) : null}
+        </ScrollableOverlay>
+      </FileDropZone>
+      <FileTreeDropIndicator
+        uploadTarget={tree().dropIndicatorTarget}
+        isUploading={tree().isUploading}
+        uploadTargetLabel={props.dropTargetLabel ?? ""}
+        moveTarget={tree().drag?.moveDropTarget ?? null}
+        moveTargetLabel={props.moveDropTargetLabel ?? ""}
+      />
+    </View>
+  );
 
   return (
     <View testID={props.testID} class="h-full min-h-0 flex-col overflow-hidden">

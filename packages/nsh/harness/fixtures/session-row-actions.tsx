@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { host, Text, View } from "nsh";
 
 import { t } from "../../src/lib/i18n";
 import { DropdownMenuItem } from "../../src/ui/dropdown-menu/dropdown-menu";
@@ -9,7 +9,7 @@ import { probe } from "../probe";
 export function SessionRowActionsFixture() {
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground">
-      {sessionRowActionsStates.map(({ id, width, direction, input, layout }) => (
+      {sessionRowActionsStates.filter(({ id }) => !host.params.state || id === host.params.state).map(({ id, width, direction, input, layout }) => (
         <View testID={`${id}-frame`} style={{ width, direction }}>
           <View testID={`${id}-row`} class={`group relative w-full rounded-md px-2 ${input.isTimelineRow ? "h-11" : "h-7"} justify-center`}>
             <Text class="text-[13.5px] leading-[20px]">{sessionRowActionsSession.title}</Text>

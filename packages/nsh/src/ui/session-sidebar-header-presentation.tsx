@@ -1,4 +1,4 @@
-import { cleanup, inputModality, platform, signal, Text, View } from "nsh";
+import { cleanup, effect, inputModality, keymap, platform, signal, Text, View } from "nsh";
 import type { GestureResponderEvent, JSX } from "nsh";
 
 import { ACTIVITY_TITLE_KEY, isBuiltinActivityKey } from "@/components/session/sidebar/sessionSidebarActivityLabels";
@@ -67,6 +67,10 @@ function tooltipTrigger(closeWhilePointerRests = false) {
   cleanup(() => {
     cancelHold();
     if (close !== undefined) clearTimeout(close);
+  });
+
+  effect(() => {
+    if (open()) return keymap.bind("escape", () => open.set(false), { when: "always", overFocused: true, passThrough: true });
   });
 
   const end = () => {
@@ -155,10 +159,6 @@ function HeaderToggle(props: HeaderProps & {
       }}
       onFocus={openOnFocus}
       onBlur={closeOnBlur}
-      captureKeys={tooltip.open() ? ["escape"] : undefined}
-      onKeyDown={(event) => {
-        if (event.key.toLowerCase() === "escape") tooltip.open.set(false);
-      }}
       {...(props.pagesAction ? tooltip.touch : {})}
       tooltip={props.pagesAction ? (
         <TooltipContent testID={part(props.testID, "tooltip")} side="top" open={tooltip.open()} onOpenChange={tooltip.change}>
@@ -225,10 +225,6 @@ function HeaderAction(props: AddProjectProps & {
         onBlur={() => {
           props.onFocused?.(false);
           tooltip.open.set(false);
-        }}
-        captureKeys={tooltip.open() ? ["escape"] : undefined}
-        onKeyDown={(event) => {
-          if (event.key.toLowerCase() === "escape") tooltip.open.set(false);
         }}
         {...(props.kind === "project" ? tooltip.touch : {})}
         tooltip={props.kind === "project" ? (
@@ -318,7 +314,7 @@ export function SessionSidebarComputerHeading(props: {
       testID={props.testID}
       role="button"
       accessibilityState={{ expanded: !props.collapsed }}
-      class="group -ms-2.5 -me-2 flex-row items-center gap-1.5 py-1 ps-4 pe-3.5 focus-visible:ring-2 focus-visible:ring-ring"
+      class="group -ms-2.5 -me-2 flex-row items-center gap-1.5 py-1 ps-4 pe-3.5 focus-visible:bg-interactive-hover"
       onPress={() => props.onToggle()}
       onFocus={() => focused.set(true)}
       onBlur={() => focused.set(false)}

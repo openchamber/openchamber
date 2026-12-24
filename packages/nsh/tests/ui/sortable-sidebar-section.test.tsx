@@ -72,8 +72,10 @@ describe("SortableSidebarSection", () => {
     const app = await openUnit(unit);
     expect(app.accessibility(id(chats))).toMatchObject({ role: "button", name: "Chats section", disabled: false });
     expect(app.accessibility(id(pinned))).toMatchObject({ role: "button", name: "Pinned section", disabled: false });
-    expect(app.accessibility(id(disabled))).toMatchObject({ role: "button", name: "Chats section", disabled: true });
-    expect(app.accessibility(id(`${unit}-disabled-pinned`))).toMatchObject({ role: "button", name: "Pinned section", disabled: true });
+    for (const row of [disabled, `${unit}-disabled-pinned`]) {
+      expect(app.count(id(row))).toBe(1);
+      expect(app.accessibility(id(row))?.role ?? null).toBeNull();
+    }
     expect(app.accessibility(id(`${unit}-narrow-release`))).toMatchObject({
       role: "button", name: "Release readiness and compatibility across all shipping platforms section", disabled: false,
     });
@@ -165,7 +167,8 @@ describe("SortableSidebarSection", () => {
   test("disabled handles neither lift on a key nor start a pointer drag", async () => {
     const app = await openUnit(unit);
     await play(app, "disabled-keyboard");
-    expect(app.viewStyle(id(disabled))?.backgroundColor).toBeTruthy();
+    expect(app.viewStyle(id(disabled))?.backgroundColor ?? null).toBeNull();
+    expect(probeCount(app, `press:${disabled}-action`)).toBe(2);
     await app.drag(id(disabled), { y: 34 });
     expect(probeCount(app, `${fromChats}:keyboard`)).toBe(0);
     expect(probeCount(app, `${fromChats}:pointer`)).toBe(0);

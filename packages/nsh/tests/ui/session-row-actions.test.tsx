@@ -42,7 +42,7 @@ describe("SessionRowActions", () => {
   });
 
   test("keyboard: Tab into a hover-only row reveals its actions and Enter runs the focused one", async () => {
-    const app = await openUnit("session-row-actions");
+    const app = await openUnit("session-row-actions", {}, { state: HOVER });
     expect(app.viewStyle(`id:${HOVER}`)?.opacity).toBe(0);
     await app.keyboard.press("tab");
     await app.waitUntil(() => app.viewStyle(`id:${HOVER}`)?.effectiveOpacity === 1);

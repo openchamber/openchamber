@@ -25,7 +25,7 @@ export function SessionTreeChevron(props: SessionRowChevronProps) {
       role="button"
       accessibilityLabel={toggleLabel(props.expanded)}
       accessibilityState={{ expanded: props.expanded }}
-      class="h-3.5 w-3.5 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+      class="h-3.5 w-3.5 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:bg-interactive-hover"
       onPress={() => props.onToggle()}
     >
       <FileTreeChevron expanded={props.expanded} />
@@ -40,7 +40,7 @@ export function SessionLeadToggle(props: SessionRowChevronProps) {
       role="button"
       accessibilityLabel={toggleLabel(props.expanded)}
       accessibilityState={{ expanded: props.expanded }}
-      class="absolute inset-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:text-foreground"
+      class="absolute inset-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:text-foreground focus-visible:bg-interactive-hover"
       onPress={() => props.onToggle()}
     >
       <FileTreeChevron expanded={props.expanded} />
