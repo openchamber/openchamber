@@ -138,12 +138,13 @@ describe("FileTreeToolbar", () => {
     const after = highlighted();
     expect(after).toHaveLength(1);
     expect(after).not.toEqual(before);
+    await app.keyboard.press("end");
+    expect(highlighted()).toEqual(["upload"]);
     await app.keyboard.press("escape");
     await app.waitFor(button(base.id, "new-file"), { state: "gone" });
     await app.keyboard.press("enter");
     await app.waitFor(button(base.id, "new-file"));
-    await app.keyboard.press("end");
-    await app.keyboard.press("enter");
+    await app.press(button(base.id, "upload"));
     expect(probeCount(app, `${base.id}:upload:${base.props.root}`)).toBe(1);
   });
 

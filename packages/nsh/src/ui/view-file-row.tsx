@@ -213,6 +213,7 @@ export function FileRow(props: FileRowProps) {
       onOpenChange={(open) => props.setRightClickMenuPath(open ? props.node.path : null)}
       disabled={props.isMobile || !hasMenuActions()}
       triggerTestID={props.testID}
+      triggerFocusable={false}
       triggerClass="group relative flex items-center"
       popupClass="min-w-[180px]"
       trigger={

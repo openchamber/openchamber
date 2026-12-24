@@ -28,6 +28,7 @@ import { useRightSlotStore } from "../../ported/components/layout/rightSlot";
 import { withLocalReveal } from "../../sources/server-locality";
 import { memo, select, snapshot, track } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
+import { ArrowKeyRegion, arrowKeyRegion, pressArrowKeyRegion } from "../../ui/arrow-key-region";
 import { ContextPanel } from "../../ui/context-panel";
 import { expandedChatSizeOf } from "../../ui/context-panel-size";
 import { DiffViewIcon } from "../../ui/diff-icon";
@@ -207,7 +208,10 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
     const tab = activeTab();
     return tab && !MULTI_INSTANCE_MODES.has(tab.mode) ? surfaceIcon(tab, { favicons: favicons(), guestSurfaces: guestSurfaces(), active: true, visible: true }) : undefined;
   };
-  const filesContent = <RegisterFileTabClose.Provider value={registerFileTabClose}>{props.files}</RegisterFileTabClose.Provider>;
+  const arrowKeys = arrowKeyRegion(() => isOpen() && activeTab()?.mode === "file");
+  const filesContent = <RegisterFileTabClose.Provider value={registerFileTabClose}>
+    <ArrowKeyRegion.Provider value={arrowKeys}>{props.files}</ArrowKeyRegion.Provider>
+  </RegisterFileTabClose.Provider>;
   const diffContent = (id: string, first: ContextPanelTab) => {
     const render = props.diff;
     if (!render) return undefined;
@@ -322,6 +326,7 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
       zone={zone()}
       variant={props.variant}
       onDetach={props.onDetach}
+      onPressInside={() => pressArrowKeyRegion(arrowKeys)}
       activeTab={activeTab()}
       tabs={panelTabs()}
       open={isOpen()}

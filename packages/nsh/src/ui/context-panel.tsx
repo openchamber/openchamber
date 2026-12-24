@@ -76,6 +76,7 @@ export type ContextPanelProps = {
   onReorder?: SortableTabsStripProps["onReorder"];
   onTabDragOut?: SortableTabsStripProps["onTabDragOut"];
   onZoneRef?: (ref: ViewRef | null) => void;
+  onPressInside?: () => void;
   onCardRef?: (ref: ViewRef | null) => void;
   onHeaderDragOut?: (tab: ContextPanelTab) => TabDragOut | null;
   onCopyPath?: (path: string, relative: boolean) => void;
@@ -327,6 +328,7 @@ export function ContextPanel(props: ContextPanelProps) {
     <View
       testID={props.testID}
       ref={(ref) => { zoneView = ref; props.onZoneRef?.(ref); }}
+      onTouchStartCapture={() => props.onPressInside?.()}
       class={`relative min-h-0 shrink-0 ${zone() !== "right" && props.besideSidebar && !moving() ? "" : "overflow-hidden"} ${center() ? "w-full flex-1" : vertical() ? "w-full" : "h-full"}`}
       style={center() ? undefined : vertical()
         ? { height: open() ? size() : closedSize(), maxHeight: "100%" }

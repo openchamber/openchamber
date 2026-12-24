@@ -1,5 +1,5 @@
-import { Image, signal, Text, untracked, View } from "nsh";
-import type { JSX, KeyEvent, MouseEvent, PinchEvent, PressEvent, ScrollRef, WheelEvent } from "nsh";
+import { effect, Image, keymap, signal, Text, untracked, View } from "nsh";
+import type { JSX, MouseEvent, PinchEvent, PressEvent, ScrollRef, WheelEvent } from "nsh";
 
 import { formatArtifactDimensions, formatArtifactSize } from "@/components/views/files/previews/artifactMeta";
 import {
@@ -10,11 +10,14 @@ import {
   wheelZoomFactor,
 } from "@/components/views/files/previews/imageZoom";
 
+import { focusedField } from "../host/focus";
 import { direction, t } from "../lib/i18n";
+import { ArrowKeyRegion, arrowKeyRegion, arrowKeyRegionPressed, pressArrowKeyRegion } from "./arrow-key-region";
 import { ArtifactMetaBar } from "./artifact-meta-bar";
 import { Button } from "./button";
 import { cx } from "./class-names";
 import { ContentLoadingState, ContentState } from "./content-state";
+import { dialogOpen } from "./dialog/open-dialogs";
 import { Icon } from "./icon";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { Tooltip } from "./tooltip";
@@ -185,16 +188,20 @@ function ImageArtifactView(props: ImageArtifactProps) {
     scale.set(null);
   };
 
-  const onKeyDown = (event: KeyEvent) => {
-    const neighbors = props.neighbors;
-    if (!neighbors || scale() !== null || event.defaultPrevented) return;
-    const { alt, control, platform, shift } = event.modifiers;
-    if (alt || control || platform || shift) return;
-    const previousKey = direction() === "rtl" ? "ArrowRight" : "ArrowLeft";
-    const nextKey = direction() === "rtl" ? "ArrowLeft" : "ArrowRight";
-    if (event.key !== previousKey && event.key !== nextKey) return;
-    (event.key === previousKey ? neighbors.previous : neighbors.next).open();
-  };
+  const focusInside = signal(false);
+  const panel = ArrowKeyRegion();
+  const own = arrowKeyRegion();
+  const region = () => props.fullscreen?.active ? own : panel ?? own;
+  effect(() => {
+    if (!props.neighbors || scale() !== null) return;
+    if (!focusInside() && (!arrowKeyRegionPressed(region()) || focusedField() !== null)) return;
+    if (dialogOpen() && !props.fullscreen?.active) return;
+    const mirrored = direction() === "rtl";
+    return keymap.bind({
+      left: () => props.neighbors?.[mirrored ? "next" : "previous"].open(),
+      right: () => props.neighbors?.[mirrored ? "previous" : "next"].open(),
+    }, { when: "notEditing", repeat: true });
+  });
 
   const retry = () => {
     failed.set(false);
@@ -273,7 +280,13 @@ function ImageArtifactView(props: ImageArtifactProps) {
   };
 
   return (
-    <View testID={props.testID} class="h-full min-h-0 flex-col" onKeyDown={onKeyDown}>
+    <View
+      testID={props.testID}
+      class="h-full min-h-0 flex-col"
+      onFocusIn={() => focusInside.set(true)}
+      onFocusOut={() => focusInside.set(false)}
+      onTouchStartCapture={() => pressArrowKeyRegion(region())}
+    >
       <ArtifactMetaBar
         testID={part("bar")}
         lead={props.lead}

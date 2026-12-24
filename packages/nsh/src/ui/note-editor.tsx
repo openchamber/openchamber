@@ -1,4 +1,5 @@
-import { computed, effect, signal, untracked, View } from "nsh";
+import { computed, effect, keymap, signal, untracked, View } from "nsh";
+import type { ViewRef } from "nsh";
 import { Editor } from "nsh/base";
 import type { EditorRef, EditorSelection } from "nsh/base";
 
@@ -53,8 +54,25 @@ export function NoteEditor(props: NoteEditorProps) {
     editor?.setSelections([{ anchor: end, head: end }]);
   };
 
+  let before: ViewRef | undefined;
+  let after: ViewRef | undefined;
+  const leaving = signal(false);
+  const leave = (exit: ViewRef | undefined) => {
+    leaving.set(true);
+    exit?.focus();
+  };
+  effect(() => {
+    if (!focused()) return;
+    const bindings = [
+      keymap.bind("tab", () => leave(after), { when: "always", overFocused: true, passThrough: true }),
+      keymap.bind("shift+tab", () => leave(before), { when: "always", overFocused: true, passThrough: true }),
+    ];
+    return () => bindings.forEach((unbind) => unbind());
+  });
+
   return (
     <View testID={props.testID} class="relative h-full min-h-0 cursor-text" focusable={false} onPress={focusEnd}>
+      <View ref={(ref) => { before = ref; }} focusable={leaving()} onBlur={() => leaving.set(false)} class="absolute" />
       <Editor
         testID={props.testID ? `${props.testID}-editor` : undefined}
         ref={(ref) => {
@@ -95,6 +113,7 @@ export function NoteEditor(props: NoteEditorProps) {
           props.onChange(value);
         }}
       />
+      <View ref={(ref) => { after = ref; }} focusable={leaving()} onBlur={() => leaving.set(false)} class="absolute" />
     </View>
   );
 }

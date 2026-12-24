@@ -251,12 +251,26 @@ export function useFileNavigation({ closeState, draft, editor, fileDocument, fil
     }
 
     if (failedFilePath !== targetPath && !fileError && !isSelectedImage && !isSelectedPdf && !isUnsupportedBinary && canEdit && textViewMode === "edit") {
-      editorViewRef.current?.focus();
+      const view = editorViewRef.current;
+      if (!view) return;
+      let stale = false;
+      void view.value().then(() => {
+        if (stale || editorViewRef.current !== view) return;
+        view.focus();
+        setPendingFileFocusPath(null);
+      }, () => {
+        if (!stale) setEditorViewReadyNonce((value) => value + 1);
+      });
+      return () => {
+        stale = true;
+      };
     }
 
     setPendingFileFocusPath(null);
   }, [
     canEdit,
+    editorViewReadyNonce,
+    editorViewRef,
     failedFilePath,
     fileError,
     fileLoading,
@@ -267,6 +281,7 @@ export function useFileNavigation({ closeState, draft, editor, fileDocument, fil
     pendingFileFocusPath,
     root,
     selectedFile?.path,
+    setEditorViewReadyNonce,
     setPendingFileFocusPath,
     textViewMode,
     zoneInteractive,

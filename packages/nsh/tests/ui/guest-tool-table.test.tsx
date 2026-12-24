@@ -90,6 +90,10 @@ describe("GuestToolTable", () => {
       const firstCell = `id:${narrow}-header-cell-0`;
       const thumb = `id:${narrow}-thumb`;
       const initialX = app.layout(firstCell)!.x;
+      const stops = [...new Set(guestToolTableStates.map(({ id }) => id))];
+      const overflows = (id: string) => (app.layout(`id:${id}-table`)?.width ?? 0) > (app.layout(`id:${id}-viewport`)?.width ?? 0);
+      const earlier = stops.slice(0, stops.indexOf(narrow)).filter(overflows).length;
+      if (interaction.id.endsWith("-keyboard")) for (let stop = 0; stop < earlier; stop++) await app.keyboard.press("tab");
       for (const step of interaction.steps) {
         if ("hover" in step && step.hover) await app.hover(`id:${step.hover}`);
         if ("key" in step && step.key) await app.keyboard.press(step.key.toLowerCase());

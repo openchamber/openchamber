@@ -2,6 +2,7 @@ import { cleanup, effect, keymap, signal, Text, untracked, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 import { Editor } from "nsh/base";
 import type { EditorProps, EditorRef, EditorSearch, EditorSearchResult } from "nsh/base";
+import { memo } from "../../state/bind";
 import { Input } from "../input/input";
 import { createFileKeyboardReveal } from "./file-keyboard-reveal";
 
@@ -81,7 +82,7 @@ export function CodeMirrorEditor(props: Props) {
   const replacement = signal("");
   const result = signal<EditorSearchResult>({ count: 0 });
   const findFocused = signal(false);
-  const visible = () => props.enableSearch !== false && (props.searchOpen ?? searchOpen());
+  const visible = memo(() => props.enableSearch !== false && (props.searchOpen ?? searchOpen()));
   let findInputRef: { focus: () => void } | null = null;
   effect(() => {
     if (!visible()) return;
@@ -96,7 +97,7 @@ export function CodeMirrorEditor(props: Props) {
   effect(() => {
     if (!focusWithin() || props.detached || props.enableSearch === false) return;
     const bindings = [keymap.bind("mod+f", () => toggle(true), { forFocus: true })];
-    if (visible()) bindings.push(keymap.bind("escape", () => toggle(false), { forFocus: true }));
+    if (visible()) bindings.push(keymap.bind("escape", () => toggle(false), { forFocus: true, when: "always" }));
     return () => bindings.forEach(remove => remove());
   });
   cleanup(() => props.onViewDestroy?.());

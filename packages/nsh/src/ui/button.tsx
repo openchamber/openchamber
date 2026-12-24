@@ -110,7 +110,7 @@ export function Button(props: ButtonProps) {
       class={classes()}
     >
       <ButtonIconSlotProvider value={icon.slot}>
-        {props.label === undefined ? props.children : <Text>{props.label}</Text>}
+        {() => props.label === undefined ? props.children : <Text>{props.label}</Text>}
       </ButtonIconSlotProvider>
     </View>
   );

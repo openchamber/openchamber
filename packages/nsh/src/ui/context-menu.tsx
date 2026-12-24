@@ -25,6 +25,7 @@ export type ContextMenuProps = {
   alignOffset?: number;
   triggerClass?: string;
   triggerTestID?: string;
+  triggerFocusable?: boolean;
   testID?: string;
 };
 
@@ -62,7 +63,18 @@ export function ContextMenu(props: ContextMenuProps) {
   const tooltipScope = useMenuWindowDismiss(open, () => setOpen(false));
   let byPointer = false;
   let unbind: (() => void) | undefined;
-  cleanup(() => unbind?.());
+  const focusStaysInside = () => props.triggerFocusable === false;
+  const releaseMenuKey = () => {
+    unbind?.();
+    unbind = undefined;
+  };
+  const bindMenuKey = () => {
+    releaseMenuKey();
+    unbind = keymap.bind("shift+f10", () => {
+      if (!props.disabled) setOpen(true);
+    }, { forFocus: true });
+  };
+  cleanup(releaseMenuKey);
   return (
     <BaseContextMenu
       testID={props.testID}
@@ -84,22 +96,12 @@ export function ContextMenu(props: ContextMenuProps) {
       trigger={
         <View
           testID={props.triggerTestID}
-          focusable
+          focusable={props.triggerFocusable ?? true}
           class={props.triggerClass}
-          onFocus={() => {
-            unbind?.();
-            unbind = keymap.bind(
-              "shift+f10",
-              () => {
-                if (!props.disabled) setOpen(true);
-              },
-              { forFocus: true },
-            );
-          }}
-          onBlur={() => {
-            unbind?.();
-            unbind = undefined;
-          }}
+          onFocus={() => { if (!focusStaysInside()) bindMenuKey(); }}
+          onBlur={() => { if (!focusStaysInside()) releaseMenuKey(); }}
+          onFocusIn={() => { if (focusStaysInside()) bindMenuKey(); }}
+          onFocusOut={() => { if (focusStaysInside()) releaseMenuKey(); }}
         >
           {props.trigger}
         </View>

@@ -95,13 +95,18 @@ describe("ImageArtifact", () => {
 
   test("an arrow key with the focus in the viewer steps to the neighbor, mirrored right to left", async () => {
     const app = await openUnit("image-artifact");
-    await app.waitFor("id:image-artifact-neighbors-image");
     await app.press("id:image-artifact-neighbors-fit");
     await app.keyboard.press("right");
     expect(probeCount(app, "next:image-artifact-neighbors")).toBe(1);
-    await app.waitFor("id:image-artifact-rtl-image");
     await app.press("id:image-artifact-rtl-fit");
     await app.keyboard.press("right");
-    expect(probeCount(app, "previous:image-artifact-rtl")).toBe(1);
+    expect(probeCount(app, "next:image-artifact-rtl")).toBe(1);
+    expect(probeCount(app, "next:image-artifact-neighbors")).toBe(1);
+
+    const arabic = await openUnit("image-artifact", {}, { locale: "ar" });
+    await arabic.waitUntil(() => arabic.accessibility("id:image-artifact-rtl-previous")?.name !== "Previous image: a.png");
+    await arabic.press("id:image-artifact-rtl-fit");
+    await arabic.keyboard.press("right");
+    expect(probeCount(arabic, "previous:image-artifact-rtl")).toBe(1);
   });
 });

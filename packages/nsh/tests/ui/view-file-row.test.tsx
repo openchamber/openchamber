@@ -89,11 +89,21 @@ describe("FileRow", () => {
   test("Return and Space on a focused row act as a press", async () => {
     const app = await openUnit("view-file-row");
     const path = pathOf("view-file-row-folder");
-    await app.press("id:view-file-row-folder-row");
+    for (let stop = 0; stop < 4; stop++) await app.keyboard.press("tab");
     await app.keyboard.press("return");
-    expect(probeCount(app, `view-file-row-folder:toggle:${path}`)).toBe(2);
+    expect(probeCount(app, `view-file-row-folder:toggle:${path}`)).toBe(1);
     await app.keyboard.press("space");
-    expect(probeCount(app, `view-file-row-folder:toggle:${path}`)).toBe(3);
+    expect(probeCount(app, `view-file-row-folder:toggle:${path}`)).toBe(2);
+  });
+
+  test("a row is one Tab stop, and Shift+F10 on it opens its menu", async () => {
+    const app = await openUnit("view-file-row");
+    await app.keyboard.press("tab");
+    await app.keyboard.press("tab");
+    await app.keyboard.press("return");
+    expect(probeCount(app, `view-file-row-active:select:${pathOf("view-file-row-active")}`)).toBe(1);
+    await app.keyboard.press("shift+f10");
+    expect(app.texts()).toContain(t("sidebarFilesTree.menu.copyPath"));
   });
 
   test("a file's context menu renames, copies, saves, reveals and deletes it", async () => {

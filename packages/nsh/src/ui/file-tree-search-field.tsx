@@ -29,6 +29,9 @@ const modes = [
   { value: "contents", icon: "file-search", label: "sidebarFilesTree.search.mode.contents" },
 ] as const;
 
+const RESTING_EDGE =
+  "group-focus-within:inset-ring-[0.5px] group-focus-within:inset-ring-foreground/16 dark:group-focus-within:inset-ring-foreground/14";
+
 const REGEX_NOTATION = ".*";
 const touch = platform.idiom === "phone" || platform.idiom === "pad";
 
@@ -68,6 +71,8 @@ export function FileTreeSearchField(props: FileTreeSearchFieldProps) {
   const clearLabel = () => t("sidebarFilesTree.search.clearAria");
   const regexLabel = () => t("sidebarFilesTree.search.regexTitle");
   const input = signal<InputRef | null>(null);
+  const modeHovered = signal(false);
+  const modeFocused = signal(false);
   const focusInput = () => input()?.focus();
   effect(() => {
     const ref = props.inputRef;
@@ -78,57 +83,63 @@ export function FileTreeSearchField(props: FileTreeSearchFieldProps) {
 
   return (
     <View testID={props.testID} class="relative min-w-0 flex-1">
-      {props.canSearchContents ? (
-        <View class="absolute inset-s-0.5 top-0.5 z-10 size-6">
-          <DropdownMenu
-            align="start"
-            side="bottom"
-            trigger={
-              <SearchHint id={id("mode-hint")} label={modeLabel()} render={(tooltip, longPress) => (
-                  <View
-                    testID={id("mode")}
-                    role="button"
-                    accessibilityLabel={modeLabel()}
-                    accessibilityState={{ hasPopup: true }}
-                    class="size-6 items-center justify-center rounded-[7px] text-muted-foreground hover:bg-interactive-hover hover:text-foreground"
-                    tooltip={tooltip}
-                    delayLongPress={600}
-                    onLongPress={longPress}
-                  >
-                    <Icon name={props.contentSearchActive ? "file-search" : "search"} class="size-3.5" />
-                  </View>
-              )} />
-            }
-          >
-            <DropdownMenuRadioGroup
-              value={props.searchMode}
-              onValueChange={(value) => props.onSearchModeChange(value === "contents" ? "contents" : "names")}
-            >
-              {modes.map(({ value, icon, label }) => (
-                <View class="relative">
-                  <DropdownMenuRadioItem
-                    testID={id(value)}
-                    value={value}
-                    label={t(label)}
-                    closeOnSelect
-                    class="items-center ps-[30px]"
-                  />
-                  <Icon name={icon} class="pointer-events-none absolute inset-s-2 top-[7px] size-3.5 text-surface-elevated-foreground" />
-                </View>
-              ))}
-            </DropdownMenuRadioGroup>
-          </DropdownMenu>
-        </View>
-      ) : (
-        <Icon name="search" class="pointer-events-none absolute inset-s-2 top-[7px] z-10 size-3.5 text-muted-foreground" />
-      )}
       <View
         testID={id("surface")}
-        class={`${FIELD_SURFACE} h-7 w-full min-w-0 flex-row items-center ps-7 ${props.contentSearchActive ? "pe-14" : hasQuery() ? "pe-7" : "pe-2"}`}
+        class={`${FIELD_SURFACE} h-7 w-full min-w-0 flex-row items-center ps-7 ${props.contentSearchActive ? "pe-14" : hasQuery() ? "pe-7" : "pe-2"} ${modeHovered() ? "hover:bg-field-bg" : modeFocused() ? "focus-within:hover:bg-field-bg-hover" : ""}`}
         focusable={false}
         onPress={focusInput}
       >
-        <FieldEdges radius={7} />
+        <FieldEdges radius={7} class={modeFocused() ? RESTING_EDGE : ""} />
+        {props.canSearchContents ? (
+          <View
+            class="absolute inset-s-0.5 top-0.5 size-6"
+            onMouseEnter={() => modeHovered.set(true)}
+            onMouseLeave={() => modeHovered.set(false)}
+            onFocusIn={() => modeFocused.set(true)}
+            onFocusOut={() => modeFocused.set(false)}
+          >
+            <DropdownMenu
+              align="start"
+              side="bottom"
+              trigger={
+                <SearchHint id={id("mode-hint")} label={modeLabel()} render={(tooltip, longPress) => (
+                    <View
+                      testID={id("mode")}
+                      role="button"
+                      accessibilityLabel={modeLabel()}
+                      accessibilityState={{ hasPopup: true }}
+                      class="size-6 items-center justify-center rounded-[7px] text-muted-foreground hover:bg-interactive-hover hover:text-foreground"
+                      tooltip={tooltip}
+                      delayLongPress={600}
+                      onLongPress={longPress}
+                    >
+                      <Icon name={props.contentSearchActive ? "file-search" : "search"} class="size-3.5" />
+                    </View>
+                )} />
+              }
+            >
+              <DropdownMenuRadioGroup
+                value={props.searchMode}
+                onValueChange={(value) => props.onSearchModeChange(value === "contents" ? "contents" : "names")}
+              >
+                {modes.map(({ value, icon, label }) => (
+                  <View class="relative">
+                    <DropdownMenuRadioItem
+                      testID={id(value)}
+                      value={value}
+                      label={t(label)}
+                      closeOnSelect
+                      class="items-center ps-[30px]"
+                    />
+                    <Icon name={icon} class="pointer-events-none absolute inset-s-2 top-[7px] size-3.5 text-surface-elevated-foreground" />
+                  </View>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenu>
+          </View>
+        ) : (
+          <Icon name="search" class="pointer-events-none absolute inset-s-2 top-[7px] size-3.5 text-muted-foreground" />
+        )}
         <Input
           testID={id("input")}
           ref={(node) => input.set(node)}

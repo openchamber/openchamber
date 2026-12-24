@@ -52,6 +52,7 @@ describe("TerminalTabsBar", () => {
     const app = await openUnit("terminal-tabs-bar");
     await app.press(`id:${BAR}-strip-t1`);
     expect(probeCount(app, `${BAR}:select:t1`)).toBe(1);
+    await app.hover(`id:${BAR}-strip-t3`);
     await app.press(`id:${BAR}-strip-t3-close`);
     expect(probeCount(app, `${BAR}:close:t3`)).toBe(1);
   });

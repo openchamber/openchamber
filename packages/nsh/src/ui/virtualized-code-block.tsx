@@ -1,5 +1,5 @@
-import { cleanup, computed, Scroll, signal, Text, View, windowSize } from "nsh";
-import type { Bounds, DimensionValue, KeyEvent, LengthValue, ScrollRef, TextStyle, ViewStyle } from "nsh";
+import { cleanup, computed, effect, keymap, Scroll, signal, Text, View, windowSize } from "nsh";
+import type { Bounds, DimensionValue, LengthValue, ScrollRef, TextStyle, ViewStyle } from "nsh";
 import { Scrollbar } from "nsh/base";
 import type { CSSProperties } from "react";
 
@@ -24,7 +24,6 @@ const VIRTUALIZE_THRESHOLD = 80;
 const ROW_ESTIMATE = 20;
 const OVERSCAN = 20;
 const CODE_TYPE = "font-mono text-[12px] leading-[18px]";
-const SCROLL_KEYS = ["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "PageDown", "PageUp", "Home", "End", "Space", " "];
 
 function firstIndex(count: number, matches: (index: number) => boolean): number {
   let low = 0;
@@ -242,24 +241,30 @@ export function VirtualizedCodeBlock(props: VirtualizedCodeBlockProps) {
     const end = firstIndex(count, (i) => position(i) >= top + height);
     return { start: Math.max(0, first - OVERSCAN), end: Math.min(count, end + OVERSCAN) };
   }, { equals: (a, b) => a?.start === b.start && a?.end === b.end });
-  const scrollKeys = (event: KeyEvent) => {
-    if (!scroll || event.modifiers.control || event.modifiers.platform || event.modifiers.alt) return;
-    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-      const step = event.key === "ArrowLeft" ? -40 : 40;
-      const x = Math.min(Math.max(0, horizontalOffset() + step), contentWidth() - viewportWidth());
-      horizontal()?.scrollTo({ x, animated: false });
-      return;
-    }
-    const page = Math.max(0, viewport() - 40);
-    const steps = new Map([
-      ["ArrowDown", offset() + 40], ["ArrowUp", offset() - 40],
-      ["PageDown", offset() + page], ["PageUp", offset() - page],
-      ["Home", 0], ["End", contentHeight()],
-      [" ", offset() + (event.modifiers.shift ? -page : page)],
-    ]);
-    const next = steps.get(event.key === "Space" ? " " : event.key);
-    if (next !== undefined) scroll.scrollTo({ y: Math.min(Math.max(0, next), Math.max(0, contentHeight() - viewport())), animated: false });
+  const scrollTop = (y: number) => {
+    scroll?.scrollTo({ y: Math.min(Math.max(0, y), Math.max(0, contentHeight() - viewport())), animated: false });
   };
+  const scrollSideways = (step: number) => {
+    const x = Math.max(0, Math.min(horizontalOffset() + step, contentWidth() - viewportWidth()));
+    horizontal()?.scrollTo({ x, animated: false });
+  };
+  const page = () => Math.max(0, viewport() - 40);
+  const focused = signal(false);
+  effect(() => {
+    if (!focused()) return;
+    return keymap.bind({
+      left: () => scrollSideways(-40),
+      right: () => scrollSideways(40),
+      down: () => scrollTop(offset() + 40),
+      up: () => scrollTop(offset() - 40),
+      pagedown: () => scrollTop(offset() + page()),
+      pageup: () => scrollTop(offset() - page()),
+      home: () => scrollTop(0),
+      end: () => scrollTop(contentHeight()),
+      space: () => scrollTop(offset() + page()),
+      "shift+space": () => scrollTop(offset() - page()),
+    }, { when: "notEditing", overFocused: true, repeat: true });
+  });
   const renderRow = (index: number) => (
     <Row
       testID={props.testID ? `${props.testID}-row-${index}` : undefined}
@@ -282,8 +287,8 @@ export function VirtualizedCodeBlock(props: VirtualizedCodeBlockProps) {
     <View
       selectable
       focusable={contentHeight() > viewport() || contentWidth() > viewportWidth()}
-      captureKeys={SCROLL_KEYS}
-      onKeyDown={scrollKeys}
+      onFocus={() => focused.set(true)}
+      onBlur={() => focused.set(false)}
       onLayout={({ bounds }) => {
         viewport.set(bounds.size.height);
         viewportWidth.set(Math.max(0, bounds.size.width - 6));

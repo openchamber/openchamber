@@ -7,12 +7,14 @@ import { useUIStore } from "@/stores/useUIStore";
 import { openSessionFromToast } from "@/sync/session-navigation";
 
 import { applyLocale, locale, showLocale } from "../../src/lib/i18n";
+import { bridgeI18n } from "../../src/state/i18n-bridge";
 import { Button } from "../../src/ui/button";
 import { VSCodeApp } from "../../src/ui/vs-code-app";
 import { closeFailure, sessionId, vsCodeAppStates, type VSCodeAppState } from "../../src/ui/vs-code-app.states";
 import { probe } from "../probe";
 
 function Fixture({ state }: { state: VSCodeAppState }) {
+  bridgeI18n();
   const previousConfig = useConfigStore.getState().loadSessionDefaults;
   const previousOpen = useUIStore.getState().isSettingsDialogOpen;
   useConfigStore.setState({ loadSessionDefaults: async () => { probe("session-defaults")(); return true; } });

@@ -1,10 +1,12 @@
-import { View } from "nsh";
+import { host, View } from "nsh";
 
+import { showLocale } from "../../src/lib/i18n";
 import { ImageArtifact } from "../../src/ui/image-artifact";
 import { imageArtifactStates } from "../../src/ui/image-artifact.states";
 import { probe } from "../probe";
 
 export function ImageArtifactFixture() {
+  if (host.params.locale === "ar") void showLocale("ar");
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground">
       {imageArtifactStates.map(({ id, width, height, direction, props }) => (

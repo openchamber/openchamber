@@ -18,7 +18,7 @@ export function ReferenceBrowserFixture() {
             {state.part === "tabs" ? (
               <ReferenceBrowserTabs testID={state.id} browser={browser} />
             ) : state.part === "search" ? (
-              <ReferenceBrowserSearch testID={state.id} browser={browser} onKeyDown={(key) => probe(`key:${state.id}:${key}`)()} />
+              <ReferenceBrowserSearch testID={state.id} browser={browser} onKeyDown={({ key }) => probe(`key:${state.id}:${key}`)()} />
             ) : (
               <ReferenceBrowserList
                 testID={state.id}
