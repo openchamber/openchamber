@@ -222,6 +222,57 @@ describe('PdfArtifact', () => {
     }
   });
 
+  for (const [ending, type, touches] of [
+    ['one finger lifts', 'touchend', [{ clientX: 100, clientY: 200 }]],
+    ['the system cancels the touches', 'touchcancel', []],
+    ['a finger that started outside the page list lifts and the other moves', 'touchmove', [{ clientX: 100, clientY: 200 }]],
+    ['a third finger lands', 'touchstart', [{ clientX: 100, clientY: 200 }, { clientX: 300, clientY: 200 }, { clientX: 200, clientY: 400 }]],
+  ] as const) {
+    test(`a pinch draws the pages once at the width it settles on, when ${ending}`, async () => {
+      setPdfViewer(false);
+      const realObserver = globalThis.IntersectionObserver;
+      class VisibleObserver {
+        constructor(private readonly callback: (entries: Array<{ isIntersecting: boolean }>) => void) {}
+        observe() { queueMicrotask(() => this.callback([{ isIntersecting: true }])); }
+        disconnect() {}
+        unobserve() {}
+      }
+      Object.assign(globalThis, { IntersectionObserver: VisibleObserver });
+      try {
+        const drawn: number[] = [];
+        const doc: PdfDocument = {
+          numPages: 2,
+          getPage: async () => ({
+            getViewport: ({ scale }) => ({ width: 612 * scale, height: 792 * scale }),
+            render: ({ viewport }) => {
+              drawn.push(Math.round(viewport.width));
+              return { promise: Promise.resolve(), cancel: () => {} };
+            },
+          }),
+        };
+        await render(async () => ({ promise: Promise.resolve(doc), destroy: async () => {} }));
+        expect(drawn).toEqual([384, 384]);
+
+        const scroller = container?.querySelector<HTMLElement>('.overlay-scrollbar-container');
+        const pageWidth = () => Number.parseFloat(container?.querySelector<HTMLElement>('[data-pdf-page="0"]')?.style.width ?? '0');
+        const send = (kind: string, points: ReadonlyArray<{ clientX: number; clientY: number }>) => act(async () => {
+          scroller?.dispatchEvent(Object.assign(new Event(kind, { bubbles: true, cancelable: true }), { touches: points, changedTouches: points }));
+        });
+        const fingers = (distance: number) => [{ clientX: 100, clientY: 200 }, { clientX: 100 + distance, clientY: 200 }];
+
+        await send('touchstart', fingers(100));
+        for (const distance of [120, 140, 160, 200]) await send('touchmove', fingers(distance));
+        expect(pageWidth()).toBe(768);
+        expect(drawn).toEqual([384, 384]);
+
+        await send(type, touches);
+        expect(drawn).toEqual([384, 384, 768, 768]);
+      } finally {
+        Object.assign(globalThis, { IntersectionObserver: realObserver });
+      }
+    });
+  }
+
   test('a shorter replacement clamps scroll once, then Zoom In keeps the viewport anchor', async () => {
     setPdfViewer(false);
     const realResizeObserver = globalThis.ResizeObserver;
