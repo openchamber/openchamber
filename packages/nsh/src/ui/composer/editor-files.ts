@@ -11,7 +11,7 @@ import { useUIStore } from "@/stores/useUIStore";
 import { t } from "../../lib/i18n";
 import { toast } from "../toast";
 import { intakeFile, isDocument, MAX_ATTACHMENT_BYTES, tooLargeMessage, type Intake, type SaveMode } from "./attachment-intake";
-import { allocateComposerAttachmentId, assignAttachmentFilenames, citationOf, mimeTypeOf, nextPastedContextFilename, type Attachment, type IncomingFile } from "./attachments";
+import { allocateComposerAttachmentId, assignAttachmentFilenames, citationOf, mimeTypeOf, nextPastedContextFilename, reserveAttachmentIds, type Attachment, type IncomingFile } from "./attachments";
 import { pickComposerFiles } from "./file-picker";
 import { isLargePaste } from "./largePaste";
 import { createPastedIds, type PastedId, type TextChange } from "./triggers";
@@ -40,11 +40,17 @@ type PasteOffer = { id: number } & (
   | { kind: "documents"; files: IncomingFile[]; source: Attachment["source"] }
 );
 
+export type EditorFilesApi = {
+  attach: (files: IncomingFile[]) => void;
+  addCitedFiles: (attachments: readonly Attachment[]) => void;
+};
+
 export type EditorFilesOptions = {
   text: () => string;
   selection: () => { start: number; end: number };
   attachments: () => Attachment[];
   addAttachments: (added: Attachment[]) => void;
+  addCited: (added: readonly Attachment[]) => void;
   edit: (action: () => "changes" | "done") => void;
   write: (text: string, options?: EditorWrite) => void;
   focus: () => void;
@@ -304,6 +310,10 @@ export function createEditorFiles(options: EditorFilesOptions) {
 
   return {
     attach,
+    addCitedFiles(attachments: readonly Attachment[]) {
+      reserveAttachmentIds(attachments);
+      options.addCited(attachments);
+    },
     pickFiles,
     onPaste,
     offered: () => offer() !== null,

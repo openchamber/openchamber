@@ -47,6 +47,7 @@ import { useInputStore } from "@/sync/input-store";
 import { waitForConnectionOrThrow } from "@/sync/session-actions";
 import { stopPendingResends } from "@/lib/opencode/prompt-resend";
 import { descendingId } from "@/lib/opencode/ids";
+import { useSessionDraftsStore } from "@/stores/useSessionDraftsStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 import { parseSlashCommand } from "@/components/chat/composer/submit/slashCommands";
 import { continuesSessionMention } from "@/components/chat/composer/input/composerMentionTokens";
@@ -96,6 +97,8 @@ import { currentModel, pickedSelection } from "./send-parts";
 import { createBtwSelection, picksOfBtw } from "./btw-selection";
 import { createMissingAttachments } from "./missing-attachments";
 import { followShownDraft } from "./shown-draft";
+import { addPendingFiles, showPendingRestore } from "./pending-draft";
+import { publishSessionDrafts } from "./session-draft-publishing";
 import { readPrompt } from "./prompt-commands";
 import { createPhoneHeight } from "./phone-height";
 import { promptFiles } from "./prompt-files";
@@ -217,6 +220,7 @@ type RootBranch = { path: string; branch: string } | null;
  * machine and space targets, and the phone's collapsed pill (the phone keeps the editor open).
  */
 const drafts = createLiveDrafts();
+publishSessionDrafts(drafts);
 const sessionKey = (id: string, runtimeKey = getRuntimeKey()) => JSON.stringify([runtimeKey, id]);
 const folderDraftKey = (directory: string, workId?: string | null) => JSON.stringify([getRuntimeKey(), "draft", directory, workId ?? null]);
 const draftSendKey = (draftId: number) => JSON.stringify([getRuntimeKey(), draftId]);
@@ -663,6 +667,7 @@ export function ComposerHost(props: ComposerHostProps) {
         const createdKey = sessionKey(id, context.runtimeKey);
         drafts.bind(createdKey, createChatDraftIdentity(context.runtimeKey, resolved, id));
         if (!sameRuntime()) throw new Error();
+        if (sentDraft.workDraftId) void useSessionDraftsStore.getState().discard(sentDraft.workDraftId, { final: true }).catch(() => undefined);
         Data.registerSession(id, resolved);
         drafts.settled(sendKey, token);
         sending = drafts.sentAlongside(createdKey);
@@ -1141,18 +1146,9 @@ export function ComposerHost(props: ComposerHostProps) {
     if (!editor) return;
     untracked(() => {
       const store = useInputStore.getState();
-      if (restore && sessionId && !props.draft) {
-        const identity = createChatDraftIdentity(getRuntimeKey(), props.directory, sessionId);
-        const restoreTarget = restore.target.sessionId === sessionId && restore.target.runtimeKey === getRuntimeKey()
-          ? restore.target : identity;
-        const draft = store.consumePendingComposerRestore(restoreTarget);
-        if (draft) {
-          const attachments = restoredFiles(draft.files);
-          const text = withMissingCitations(draft.text, attachments);
-          drafts.edit(key(), text, attachments);
-          editor.setDraft({ text, attachments });
-          editor.focus();
-        }
+      const composerId = props.draft ? composerSession() : sessionId;
+      if (restore && composerId) {
+        showPendingRestore({ restore, composerId, directory: props.draft ? draftDirectory() : props.directory, key: key(), drafts, editor });
       }
       const restored = sessionId ? store.consumePendingSessionRestore(sessionId) : null;
       if (restored !== null) setEditorText(editor, restored);
@@ -1175,7 +1171,7 @@ export function ComposerHost(props: ComposerHostProps) {
     if (!editor || files.length === 0 || parallelRun.holdsFiles()) return;
     untracked(() => {
       useInputStore.getState().setAttachedFiles([]);
-      editor.attach(files.map((file) => ({ name: file.filename, mimeType: file.mimeType, size: file.size, file: file.file })));
+      addPendingFiles({ files, key: key(), drafts, editor });
     });
   });
 

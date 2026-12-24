@@ -17,11 +17,11 @@ import { toast } from "../toast";
 import { KeepAliveVisible } from "../keep-alive/keep-alive";
 import { createSizeMorph } from "../size-morph";
 import { autocompleteOverlay, AUTOCOMPLETE_ROW_HEIGHT } from "./autocomplete-overlay";
-import { citationsIn, reserveAttachmentIds, type Attachment, type IncomingFile } from "./attachments";
+import { citationsIn, reserveAttachmentIds, type Attachment } from "./attachments";
 import { MAX_ATTACHMENT_BYTES, type SaveMode } from "./attachment-intake";
 import { chipInteraction, ChipTooltip } from "./chipInteraction";
 import { decorationsFor, fileIconRevision } from "./decorations";
-import { createEditorFiles, type DraftLanguage, type EditorWrite, type PasteChoice } from "./editor-files";
+import { createEditorFiles, type DraftLanguage, type EditorFilesApi, type EditorWrite, type PasteChoice } from "./editor-files";
 import { bindEditorKeys } from "./editor-keys";
 import { createRecall, recallOncePromptsLoad } from "./recall";
 import { DraftHistory, type HistoryDraft, type HistorySource } from "./history";
@@ -63,7 +63,7 @@ export type Dictation = {
   stop: () => void;
 };
 
-export type ComposerApi = {
+export type ComposerApi = EditorFilesApi & {
   focus: () => void;
   blur: () => void;
   collapseFullscreen: () => void;
@@ -79,8 +79,6 @@ export type ComposerApi = {
   text: () => string;
   editorHeight: () => number;
   attachments: () => Attachment[];
-  /** Adds files to the draft as a paste does (named, cited, size-checked). */
-  attach: (files: IncomingFile[]) => void;
   /** What a footer drawn outside the editor reads and calls (`ComposerProps.bare`). */
   controls: ComposerFooterControls;
   /** The history search's first query (the selected text), null while an autocomplete or a large-paste offer holds the keys (React's guards, tracked); its pick (React's jumpTo), false when the entry moved. */
@@ -585,6 +583,7 @@ export function Composer(props: ComposerProps) {
       pool.update((current) => [...current, ...added]);
       notifyAttachments();
     },
+    addCited: (added) => { pool.set([...untracked(pool), ...added]); decorate(untracked(draft), lastTypingEnd); },
     edit,
     write,
     focus: () => input?.focus(),
@@ -838,6 +837,7 @@ export function Composer(props: ComposerProps) {
     text: () => untracked(draft),
     attachments: () => untracked(pool),
     attach: (incoming) => files.attach(incoming),
+    addCitedFiles: files.addCitedFiles,
     controls: footerControls,
   });
 

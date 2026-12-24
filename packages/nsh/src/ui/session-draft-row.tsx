@@ -70,7 +70,7 @@ export function SessionDraftRow(props: SessionDraftRowProps) {
       style={{ paddingStart: pixels(detailed() ? sessionDetailedRowPaddingLeft(props.depth) : sessionTreeRowPaddingLeft(props.depth)) }}
       onPress={open}
       class={cx(
-        "group relative my-0.5 flex-row rounded-[6px] pe-2.5",
+        "group relative my-0.5 flex-row rounded-md pe-2.5",
         detailed() ? "py-1.5" : "py-[5px]",
         detailed() ? "flex-col gap-px" : "items-center gap-1.5",
         selected() ? SELECTED : "hover:bg-interactive-hover/60",
@@ -135,7 +135,7 @@ export function SessionDraftRow(props: SessionDraftRowProps) {
             accessibilityLabel={t("sessions.sidebar.draft.discard")}
             onPress={() => props.onDiscard?.()}
             class={cx(
-              "items-center justify-center rounded-[6px] text-muted-foreground hover:text-foreground",
+              "items-center justify-center rounded-md text-muted-foreground hover:text-foreground",
               props.alwaysShowActions ? "size-6" : "size-4",
             )}
           >

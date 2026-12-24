@@ -8,7 +8,7 @@ export type Attachment = {
   source: AttachmentSource;
   file?: File;
   text?: string;
-  restoredFile?: { url: string; filename: string };
+  restoredFile?: { url: string; filename: string; draftAttachmentId?: string };
   documentId?: number;
   saveOnSend?: boolean;
   saveCopyOnSend?: boolean;

@@ -73,6 +73,7 @@ export function createLiveDrafts() {
   const drafts = new Map<string, LiveDraft>();
   const identities = new Map<string, ChatDraftIdentity>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  const saves = new Set<(identity: ChatDraftIdentity, draft: LiveDraft) => void>();
   const persist = (session: string) => {
     clearTimeout(timers.get(session));
     timers.delete(session);
@@ -80,6 +81,7 @@ export function createLiveDrafts() {
     if (!identity) return;
     const draft = drafts.get(session);
     writeChatDraft(identity, draft?.text ?? "", draft?.confirmedMentions ?? []);
+    for (const listener of saves) listener(identity, draft ?? empty());
   };
   const flush = (session: string) => {
     if (timers.has(session)) persist(session);
@@ -144,6 +146,10 @@ export function createLiveDrafts() {
   };
   return {
     bind, flush,
+    onPersist(listener: (identity: ChatDraftIdentity, draft: LiveDraft) => void) {
+      saves.add(listener);
+      return () => { saves.delete(listener); };
+    },
     onDelete(listener: (session: string) => void) {
       deletions.add(listener);
       return () => { deletions.delete(listener); };

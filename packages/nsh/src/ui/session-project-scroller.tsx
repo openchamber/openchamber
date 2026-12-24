@@ -363,8 +363,15 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
       if (initial.kind === "project-header") return projectHeader(liveRow(item, "project-header", initial));
       if (initial.kind === "group-header") return groupHeader(liveRow(item, "group-header", initial));
       if (initial.kind === "folder-header") return folderHeader(liveRow(item, "folder-header", initial));
+      if (initial.kind === "draft") return draftRow(liveRow(item, "draft", initial));
       return () => renderRow(item());
     };
+  };
+  const draftRow = (row: () => Row<"draft">): JSX.Element => {
+    const actions = () => sessionDraftRowActions(row().draft, () => undefined);
+    return <SessionDraftRow draft={row().draft} depth={row().depth} detailed={row().detailed} mixed={row().mixed} alwaysShowActions={props.view.alwaysShowActions}
+      mobileVariant={props.view.mobileVariant} setSessionSwitcherOpen={props.actions.setSessionSwitcherOpen}
+      selected={openDraftId() === row().draft.id && !chatCovered()} onOpen={() => actions().open()} onDiscard={() => actions().discard()} />;
   };
   const projectHeader = (row: () => Row<"project-header">, preview = false): JSX.Element => {
     const { key } = untracked(row);
@@ -525,12 +532,7 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
       case "search-show-more": return <SidebarSearchShowMore section={row.section} hidden={row.hidden} onShow={model.search?.showMore} />;
       case "search-more": return <SidebarSearchMore onLoadMore={() => model.search?.loadMore(row.section)} />;
       case "remote-session": return <RemoteSessionRow row={row} renderRow={renderRow} onOpened={mobile ? () => actions.setSessionSwitcherOpen(false) : undefined} />;
-      case "draft": {
-        const draftActions = sessionDraftRowActions(row.draft, () => undefined);
-        return <SessionDraftRow draft={row.draft} depth={row.depth} detailed={row.detailed} mixed={row.mixed} alwaysShowActions={view.alwaysShowActions}
-          mobileVariant={mobile} setSessionSwitcherOpen={actions.setSessionSwitcherOpen}
-          selected={openDraftId() === row.draft.id && !chatCovered()} onOpen={draftActions.open} onDiscard={draftActions.discard} />;
-      }
+      case "draft": return draftRow(() => row);
       case "run": return <RunSidebarRow run={row.run} depth={row.depth} laneNodes={row.laneNodes} blockingSessionIds={row.blockingSessionIds}
         detailed={row.detailed} mixed={row.renderContext === "timeline-mixed" || row.renderContext === "mixed-compact"} projectId={row.projectId}
         projectLabel={row.projectLabel} expansionKey={row.expansionKey} expanded={row.expanded} alwaysShowActions={view.alwaysShowActions} toggleParent={model.groupProps.toggleParent} />;
