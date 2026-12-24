@@ -66,6 +66,10 @@ import icon_volume_up from "./volume-up.svg";
 | Footer sheet actions | `packages/ui/src/components/chat/message/body/useFooterSheetActions.tsx` | `src/ui/use-footer-sheet-actions.tsx` | The hook returns action descriptors. Its callers own the sheet, dismissal, and row focus. No colocated React tests. |
 ```
 
+## Image action
+
+`imageExportTarget` names the `share-image` action and picks its icon, as React does. The caller passes the resolved target: a page that cannot copy images gives `file` whatever the setting says. Without the prop the action keeps the file wording.
+
 ## Lifted props
 
 None. The hook already receives action inputs from its caller. NSH supplies translations, icons and copy confirmation through its local modules.

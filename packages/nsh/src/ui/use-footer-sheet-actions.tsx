@@ -1,5 +1,8 @@
 import type { JSX } from "nsh";
 
+import { imageExportActionKey } from "@/components/chat/message/imageExportTarget";
+import type { ImageExportTarget } from "@/stores/useUIStore";
+
 import { t } from "../lib/i18n";
 import type { I18nKey } from "../lib/i18n";
 import { Icon } from "./icon";
@@ -25,6 +28,7 @@ type FooterSheetActionsParams = {
   handleForkFromHere?: () => void;
   handleSaveAsPlanClick: () => void;
   hasCopyableText: boolean;
+  imageExportTarget?: ImageExportTarget;
   isFooterTTSPlaying: boolean;
   isMiniChatSurface: boolean;
   isReviewSessionView: boolean;
@@ -62,6 +66,7 @@ export function buildFooterSheetActions({
   handleForkFromHere,
   handleSaveAsPlanClick,
   hasCopyableText,
+  imageExportTarget = "file",
   isFooterTTSPlaying,
   isMiniChatSurface,
   isReviewSessionView,
@@ -74,7 +79,7 @@ export function buildFooterSheetActions({
   shareTurnAsImage,
   showMessageTTSButtons,
   stopFooterTTS,
-}: FooterSheetActionsParams, t: (key: FooterTranslationKey) => string): FooterSheetAction[] {
+}: FooterSheetActionsParams, t: (key: FooterTranslationKey | ReturnType<typeof imageExportActionKey>) => string): FooterSheetAction[] {
   const actions: FooterSheetAction[] = [];
 
   if (onCopyFooter) {
@@ -113,8 +118,8 @@ export function buildFooterSheetActions({
   if (!isMiniChatSurface) {
     actions.push({
       id: "share-image",
-      label: t("chat.messageBody.actions.saveAsImage"),
-      icon: <Icon name="image-download" class="h-3.5 w-3.5" />,
+      label: t(imageExportActionKey(imageExportTarget)),
+      icon: <Icon name={imageExportTarget === "clipboard" ? "file-copy" : "image-download"} class="h-3.5 w-3.5" />,
       disabled: !hasCopyableText || !shareTurnAsImage,
       onSelect: () => { void shareTurnAsImage?.(); },
     });

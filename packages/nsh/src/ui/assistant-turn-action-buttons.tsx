@@ -3,6 +3,7 @@ import type { JSX } from "nsh";
 
 import { REWIND_MODES } from "@/components/chat/message/rewindModes";
 import type { Session } from "@/lib/opencode/model";
+import type { ImageExportTarget } from "@/stores/useUIStore";
 
 import { t } from "../lib/i18n";
 import { ArrowsMerge } from "./arrows-merge";
@@ -222,6 +223,7 @@ export function TranscriptRowActions(props: {
   copyIdentity: string;
   onCopy?: (inline: boolean) => Promise<boolean>;
   onCopyLink?: () => void;
+  image?: { target: ImageExportTarget; share: () => Promise<void> };
   onSaveAsPlan?: () => void;
   planProjectAvailable?: boolean;
   onAskOtherModels?: () => void;
@@ -273,6 +275,8 @@ export function TranscriptRowActions(props: {
     isMiniChatSurface: false,
     isReviewSessionView: false,
     onCopyLink: props.onCopyLink,
+    shareTurnAsImage: props.image?.share,
+    imageExportTarget: props.image?.target,
     onSelectMessages: props.onSelect,
     handleSaveAsPlanClick: () => props.onSaveAsPlan?.(),
     showMessageTTSButtons: false,

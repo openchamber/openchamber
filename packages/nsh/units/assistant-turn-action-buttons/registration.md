@@ -56,6 +56,14 @@ import { AssistantTurnActionButtonsFixture } from "./assistant-turn-action-butto
 | Assistant turn action buttons | `chat/message/body/AssistantTurnActionButtons.tsx` | `src/ui/assistant-turn-action-buttons.tsx`: an assistant turn's footer buttons: copy, stop speaking, the branch menu (fork here, new session, ask other models, new multi-run), pin to context (pressed while pinned, disabled while pending), the more-actions menu of `FooterSheetAction`s, and the ask-other-models dialog | `onPointerDown` stopping propagation has no counterpart (an NSH press does not reach the message row); `!bg-transparent` important overrides are plain `bg-transparent`. `FooterSheetAction.icon` is an NSH element |
 ```
 
+## Saving an answer as an image
+
+`TranscriptRowActions` takes `image`, the resolved target and the action, from `src/app/chat/answer-image.tsx`. That module draws the turn's text in a hidden `MarkdownContent` with `purpose="image"`, and `src/host/view-image.ts` turns the drawn page elements into a PNG. This works only in a browser, so elsewhere the action stays disabled.
+
+The picture is as wide as the answer's row, as in React, and grows for a table that scrolls in the chat, so no column is cut off. NSH places boxes at fixed coordinates, so uncovering the table's scroller and the boxes around it is enough; nothing is laid out again.
+
+`copyPng` calls the page's own clipboard. NSH's `Clipboard.writeImage` does not report a refused copy, and React shows a warning or an error for it. Copying runs before the download, in React's order.
+
 ## Lifted props
 
 None.

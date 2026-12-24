@@ -70,6 +70,8 @@ import { TimelineDialog } from "../../ui/timeline-dialog";
 import { plainToast, toast } from "../../ui/toast";
 import { openParallelComposer } from "../composer/parallel-run";
 import { answerRunActions } from "../multirun/real-modules";
+import { createActionText, type ActionRow } from "./action-text";
+import { createAnswerImage } from "./answer-image";
 import { answerForkProject, resolveParentSession, resolvePromptSession } from "./chat-data";
 import type { ChatData } from "./chat-data";
 import { createEntryPosition } from "./entry-position";
@@ -111,7 +113,6 @@ export type ChatColumnProps = {
 };
 
 const noop = () => undefined;
-type ActionRow = Extract<Row, { kind: "user" | "footer" }>;
 const hasActionText = (row: ActionRow) => row.kind === "user" ? row.partIds.length > 0 : row.hasText;
 
 type SearchScrollNode = NonNullable<ChatSearchBarProps["scrollNode"]>;
@@ -532,11 +533,8 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
       answerForkPending.set(false);
     }
   };
-  const readActionText = async (scope: NonNullable<ReturnType<typeof actionScope>>, row: ActionRow, wholeTurn = false) => {
-    const ids = wholeTurn && row.kind === "footer" ? transcript.assistantMessageIds(row.turnId) : [row.messageId];
-    const texts = await Promise.all(ids.map((id) => scope.actions.readText(scope.sessionId, id, scope.directory)));
-    return scope.isCurrent() ? texts.filter(Boolean).join("\n\n") : "";
-  };
+  const { readText: readActionText, readTexts } = createActionText(transcript);
+  const answerImage = createAnswerImage(actionScope, readTexts);
   const withText = async (row: ActionRow, useText: (text: string) => Promise<void> | void, errorMessage: () => string, wholeTurn = false) => {
     const scope = actionScope();
     if (!scope) return;
@@ -677,6 +675,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
         const scope = actionScope();
         if (scope) void copyMessageLink(scope.sessionId, row().messageId);
       } : undefined}
+      image={prompt ? undefined : answerImage.action(row)}
       planProjectAvailable={Boolean(planProject())}
       onSaveAsPlan={!prompt && canUseProjectPlanActions && !review() ? () => {
         const scope = actionScope();
@@ -887,6 +886,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
               ) : null;
             }}
             {workStatus.overlay()}
+            {() => answerImage.view()}
             <TimelineDialog
               testID={part("timeline-dialog")}
               open={timelineOpen()}

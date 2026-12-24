@@ -2,6 +2,7 @@ import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
+import { buildFooterSheetActions } from "../../src/ui/use-footer-sheet-actions";
 import { footerLongLabel, footerSheetStates, footerSpeechText } from "../../src/ui/use-footer-sheet-actions.states";
 import interactions from "../../units/use-footer-sheet-actions/interactions.json";
 import reactDark from "../../units/use-footer-sheet-actions/react.dark.layout.json";
@@ -149,4 +150,27 @@ test("Tab skips the disabled copy row and reaches the enabled copy link", async 
   await play(app, "keyboard-skipped-disabled");
   expect(calls(app, "no-text", "copy")).toBe(0);
   expect(calls(app, "no-text", "copy-link")).toBe(1);
+});
+
+test("the image action is named after where the image goes", () => {
+  const label = (imageExportTarget?: "file" | "clipboard" | "both") => buildFooterSheetActions({
+    assistantPlanText: "",
+    canUseProjectPlanActions: false,
+    currentProjectRef: null,
+    onCopyLink: undefined,
+    onSelectMessages: undefined,
+    handleSaveAsPlanClick: () => {},
+    hasCopyableText: true,
+    imageExportTarget,
+    isFooterTTSPlaying: false,
+    isMiniChatSurface: false,
+    isReviewSessionView: false,
+    showMessageTTSButtons: false,
+  }, (key) => key).find(({ id }) => id === "share-image")?.label;
+  expect([label(), label("file"), label("clipboard"), label("both")]).toEqual([
+    "chat.messageBody.actions.saveAsImage",
+    "chat.messageBody.actions.saveAsImage",
+    "chat.messageBody.actions.copyAsImage",
+    "chat.messageBody.actions.saveAndCopyAsImage",
+  ]);
 });

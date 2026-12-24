@@ -25,7 +25,7 @@ import { cx } from "./class-names";
 import { FadeInOnReveal } from "./fade-in-on-reveal";
 import { FrontmatterProperties } from "./frontmatter-properties";
 import { Icon } from "./icon";
-import { FIND_CLASSES, markdownClasses, PROSE, PROSE_COLOR, QUIET_FIND_CLASSES } from "./markdown-classes";
+import { FIND_CLASSES, markdownClasses, PROSE, PROSE_COLOR, purposeClasses, QUIET_FIND_CLASSES } from "./markdown-classes";
 import type { MarkdownVariant } from "./markdown-classes";
 import { createMarkdownFileReferences } from "./markdown-file-references";
 import type { MarkdownFind } from "./markdown-find";
@@ -677,7 +677,7 @@ export function MarkdownContent(props: MarkdownContentProps) {
             // path tokens that name a file are underlined over the block's highlighting and open on a press
             // (`patches/nsh/text-view-code-block-links.patch`; without it no `codeBlocks` and none are).
             const codeBlockLinks = signal<TextViewCodeBlockLinks[]>([]);
-            const codeWrap = select(useUIStore, (state) => state.codeBlockLineWrap);
+            const codeWrap = select(useUIStore, (state) => purpose() === "image" || state.codeBlockLineWrap);
             const setCodeBlockLinks = (links: TextViewCodeBlockLinks[]) => {
               if (JSON.stringify(untracked(codeBlockLinks)) !== JSON.stringify(links)) codeBlockLinks.set(links);
             };
@@ -691,7 +691,7 @@ export function MarkdownContent(props: MarkdownContentProps) {
                   options={markdownOptions()}
                   extensions={[...extensions()]}
                   renderCustom={(node: TextViewCustomNode) => renderCustom(node, media)}
-                  classes={{ ...markdownClasses(variant(), phoneSurface(), props.linkClassName), ...findClasses() }}
+                  classes={{ ...markdownClasses(variant(), phoneSurface(), props.linkClassName), ...purposeClasses(purpose()), ...findClasses() }}
                   search={findMark()}
                   onSearchMatchLayout={({ top, height }) => {
                     const node = untracked(view)?.node;

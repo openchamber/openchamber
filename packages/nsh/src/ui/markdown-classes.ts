@@ -31,6 +31,19 @@ const CODE_BLOCK_TYPE = { desktop: "text-[12px] leading-[23px]", phone: "text-[1
 export const FIND_CLASSES = { searchMatch: "bg-status-warning/30 text-surface-foreground", searchMatchCurrent: "bg-status-warning/60 text-surface-foreground" };
 export const QUIET_FIND_CLASSES = { searchMatch: "bg-transparent", searchMatchCurrent: "bg-transparent text-foreground" };
 
+const CHAT_IMAGE_CLASSES = {
+  orderedList: "ps-[8px]",
+  listItem: "ps-[20px] text-markdown-prose",
+  listMarker: "text-markdown-prose",
+  table: "my-0 w-fit max-w-full",
+  tableGrid: "rounded-[8px] overflow-hidden border-border/60 bg-surface-elevated",
+  tableHead: "bg-transparent",
+  tableCell: "border-border/60 px-4 py-2.5 text-foreground/90",
+  tableHeaderCell: "border-border/60 px-4 py-2.5 font-semibold text-foreground",
+} satisfies TextViewClasses;
+
+export const purposeClasses = (purpose?: string): TextViewClasses | undefined => (purpose === "image" ? CHAT_IMAGE_CLASSES : undefined);
+
 export function markdownClasses(variant: MarkdownVariant, phone = false, linkClassName?: string): TextViewClasses {
   const tight = variant !== "assistant";
   const codeType = phone ? CODE_BLOCK_TYPE.phone : CODE_BLOCK_TYPE.desktop;
