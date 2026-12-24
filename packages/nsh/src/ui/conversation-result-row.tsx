@@ -8,6 +8,7 @@ import { matchSegments } from "@/lib/search/matchSegments";
 import { t } from "../lib/i18n";
 import { memo } from "../state/bind";
 import { cx } from "./class-names";
+import { conversationContextItems } from "./conversation-context-items";
 import { MatchHighlight } from "./match-highlight/match-highlight";
 import type { MatchSegment } from "./match-highlight/match-highlight.states";
 
@@ -113,7 +114,7 @@ export function ConversationResultRow(props: ConversationResultRowProps) {
           </View>
           <SearchMetaList
             testID={part("meta")}
-            items={props.contextItems ?? []}
+            items={props.contextItems ?? (props.context ? conversationContextItems(props.context) : [])}
             class={cx("mt-px text-muted-foreground max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]", mobile() ? "text-[12.5px] leading-[18px]" : "text-[12px] leading-[17px]")}
           />
         </View>

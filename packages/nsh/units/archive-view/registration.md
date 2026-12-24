@@ -58,7 +58,8 @@ import icon_instance from "./instance.svg";
 - `parentTitles`: `selectArchiveParentTitles` (`components/views/archive/sessionSelectors`).
 - `formatSessionDateLabel`: `formatSessionDateLabel` of `components/session/sidebar/utils`.
 - `worktreeGroups`, `worktreeArchiveBusy`, `onRestoreWorktree`, `onDeleteWorktree`, `worktreeArchiveDialog`: `useWorktreeArchivesByProject` and `useWorktreeArchiveActions` (`lib/worktrees/worktreeArchive`, `components/views/archive/useWorktreeArchiveActions`).
-- `conversationSearch`: `useArchiveConversationSearch` with React's options, `useSearchScopes`/`effectiveSearchScope`, `useSearchFailureText`, the per-bucket count and `archiveSearchResultContext` (`conversationContextFromLocation`, `resolveSidebarSessionLocations`). `expandedMatches(sessionId)` closes over the current query and author scope, reads the host's archived message search state, and exposes paging without discarding existing hits on a page error. Supply the marked snippets through `excerptSegments` and the expanded hits' `segments` (`leadWithMatch(splitSnippet(snippet))`).
+- `searchScopes`: `useSearchScopes`; without it the Search in menu is not drawn.
+- `conversationSearch`: called once per view with an accessor of the current request (null while the field is empty), it returns an accessor of the results. `useArchiveConversationSearch` with React's options, `useSearchScopes`/`effectiveSearchScope`, `useSearchFailureText`, the per-bucket count and `archiveSearchResultContext` (`conversationContextFromLocation`, `resolveSidebarSessionLocations`). `expandedMatches(sessionId)` closes over the current query and author scope, reads the host's archived message search state, and exposes paging without discarding existing hits on a page error. Supply the marked snippets through `excerptSegments` and the expanded hits' `segments` (`leadWithMatch(splitSnippet(snippet))`).
 - `openSessionLink`: `openSessionLink` (`lib/router/openSessionFromRoute`); clear a previous reasoning reveal for message jumps, as React does.
 - `requestDelete`: `sessionEvents.requestDelete({ sessions, mode: 'session' })` (`lib/sessionEvents`).
 
@@ -70,6 +71,5 @@ import icon_instance from "./instance.svg";
 - search-in-menu: `SearchInMenu` (`mobile`, `scope`, `onChange`).
 - search-status-mark: `SearchStatusMark` (`status`, `scope`).
 - context-menu: `ContextMenu` has no prop for the trigger's own press; the row's open press is on the trigger view, which `ContextMenu` wraps.
-- conversation-result-row: the port accepts `context` but does not derive `contextItems` from it; the result row must use the same metadata for archive search as React.
 
 The paired fixtures use controls for loading, failure, and an empty archive because the React views share one session store. The reference fixture writes that store and serves fixture hits on the real conversation and message search routes. The native fixture checks title/ID results and navigation to the excerpt and an expanded hit through the lifted search contract.

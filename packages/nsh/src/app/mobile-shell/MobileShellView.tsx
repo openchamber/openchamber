@@ -24,7 +24,7 @@ import { bindParentSessionBack } from "../../mobile/native-chrome";
 import { memo, select, snapshot } from "../../state/bind";
 import { ScrollableOverlay } from "../../ui/scrollable-overlay";
 import { useHook } from "../../state/hooks/use-hook";
-import { ArchiveSessionsView } from "../../ui/archive-view";
+import { ArchiveHost } from "../archive/archive-page";
 import { ErrorBoundary } from "../../ui/error-boundary/error-boundary";
 import { MobileAppScope } from "../../ui/mobile-app-scope";
 import type { MobileAppActions } from "../../ui/mobile-app-scope";
@@ -233,7 +233,7 @@ export function MobileShellView(props: MobileShellViewProps) {
       }} />;
       case "overview": return <OverviewHost mobile={{ onLeave: leave }} />;
       case "update": return <ScrollableOverlay outerClass="h-full" contentClass="px-5 py-4" disableHorizontal>{props.renderUpdate?.()}</ScrollableOverlay>;
-      case "archive": return <ArchiveSessionsView layout="mobile" onLeave={leave} />;
+      case "archive": return <ArchiveHost testID={id("archive")} layout="mobile" onLeave={leave} />;
     }
   };
   const openSurface = () => {

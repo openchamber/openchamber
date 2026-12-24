@@ -16,10 +16,7 @@ import { saveSidebarSections } from "@/components/session/sidebar/sections/secti
 import { CHAT_DRAFT_PROJECT_ID } from "@/lib/chatDirectoryRoots";
 import { getPinnedSessionKey, isSessionPinnedInMetadata } from "@/lib/sessionPins";
 import { getRuntimeKey } from "@/lib/runtime-switch";
-import { resolveGlobalSessionDirectory } from "@/stores/globalSessionStructure";
 import { refreshGlobalSessions, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
-import { useUIStore } from "@/stores/useUIStore";
-import { isSessionDirectoryAdmitted } from "@/sync/session-admission-rule";
 import { resolveProjectRef } from "@/lib/worktreeSessionCreator";
 import {
   listProjectWorktrees,
@@ -60,7 +57,6 @@ import type { SessionProjectScrollerActions, SessionProjectScrollerModel } from 
 import type { SessionSidebarProps } from "../../ui/session-sidebar";
 import type { SessionTreeItemProps } from "../../ui/session-tree-item";
 import type { DraftOptions } from "./actions";
-import { archiveData, buildArchiveData } from "./archive-data";
 import { coalesceSidebarEntries, listedInSidebar, parentsWithChildren, sidebarArchivedSessions, type SidebarNative } from "./native-source";
 import { isWorkExpanded, type sidebarProjectView } from "./project-view";
 import { liveTurns, turnActivity } from "../session-switcher/switcher-status";
@@ -236,31 +232,6 @@ export function sidebarCollection(input: SidebarCollectionInput) {
     collection().sessions, input.projects(), worktreesByProject(), false, archived(), authoritativeProjects(), remote().spaceList,
     collection().nestedSessionOwners, remote().machineWorks.ownership, remote().machineEvidence, goneDirectories(),
   ));
-  const archivePageOpen = select(useUIStore, (state) => state.isArchivePageOpen);
-  const archivedLoaded = memo(() => {
-    const loaded = new Set(archivedEntries().map((entry) => normalizePath(entry.directory)));
-    return collection().hasAuthoritativeGlobalSessions && [...lists().loadedDirectories].every((directory) => loaded.has(normalizePath(directory)));
-  });
-  effect(() => {
-    if (!archivePageOpen()) return;
-    const owners = ownership().bySessionId;
-    const projects = input.projects();
-    const worktrees = worktreesByProject();
-    archiveData.set(buildArchiveData({
-      archived: goneArchivedIds().size === 0 ? archived()
-        : [...archived(), ...lists().sessions.filter((session) => goneArchivedIds().has(session.id))],
-      active: collection().sessions,
-      projects: input.projects(),
-      ownerOf: (sessionId) => owners.get(sessionId),
-      admitted: (session) => {
-        const directory = normalizePath(resolveGlobalSessionDirectory(session));
-        return isSessionDirectoryAdmitted(directory, projects, worktrees)
-          || (directory !== null && goneDirectories().has(directory) && owners.has(session.id));
-      },
-      homeDirectory: input.homeDirectory(),
-      loaded: archivedLoaded(),
-    }));
-  });
   const runIndex = memo(() => buildMultiRunIndex(
     collection().rootSessions,
     (session) => normalizePath(worktreeMetadata().get(session.id)?.projectDirectory ?? session.directory ?? null),

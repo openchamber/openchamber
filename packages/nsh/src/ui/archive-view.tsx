@@ -1,5 +1,5 @@
-import { Clipboard, computed, signal, Text, untracked, View } from "nsh";
-import type { JSX } from "nsh";
+import { Clipboard, computed, Scroll, signal, Text, untracked, View } from "nsh";
+import type { Accessor, JSX } from "nsh";
 import type { ConversationResultContext } from "@/components/search/conversationResultContext";
 import type { ConversationResult, ContentSearchStatus } from "@/hooks/useConversationSearch";
 import type { GitWorktreeArchive } from "@/lib/api/types";
@@ -11,23 +11,24 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { currentIntlLocale, t } from "../lib/i18n";
 import { dateToLocaleDateString } from "../lib/i18n/intl";
-import { select, snapshot } from "../state/bind";
+import { memo, select, snapshot } from "../state/bind";
+import { ArchiveSearchResults } from "./archive-search-results";
 import { ArchivedWorktreeRow } from "./archived-worktree-row";
 import { Button } from "./button";
 import { cx } from "./class-names";
 import { ContextMenu } from "./context-menu";
-import { ConversationResultRow } from "./conversation-result-row";
 import { DropdownMenuItem } from "./dropdown-menu/dropdown-menu";
 import { Icon } from "./icon";
-import { MatchHighlight } from "./match-highlight/match-highlight";
 import type { MatchSegment } from "./match-highlight/match-highlight.states";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { SearchInMenu } from "./search-in-menu";
 import { SearchStatusMark } from "./search-status-mark";
+import { copySessionLink } from "./session-menu-actions";
 import { SessionSearchInput } from "./session-search-input";
 import { toast } from "./toast";
 import { Tooltip } from "./tooltip";
 import { TooltipPressable } from "./tooltip-hold";
+import { typography } from "./typography";
 
 export type ArchiveBucket = {
   key: string;
@@ -58,7 +59,7 @@ export type ArchiveConversationSearch = {
   failure: string | null;
   countForBucket: (bucket: ArchiveBucket) => number | null;
   context: (result: ConversationResult, mobile: boolean) => ConversationResultContext;
-  excerptSegments?: (result: ConversationResult) => readonly MatchSegment[];
+  excerptSegments?: (result: ConversationResult, mobile: boolean) => readonly MatchSegment[];
   loadMore: () => void;
   expandedMatches?: (sessionId: string) => ArchiveMessageMatches;
 };
@@ -79,7 +80,8 @@ export type ArchiveSessionsViewProps = {
   onRestoreWorktree?: (project: { id: string; path: string }, archive: GitWorktreeArchive) => void;
   onDeleteWorktree?: (project: { id: string; path: string }, archive: GitWorktreeArchive) => void;
   worktreeArchiveDialog?: JSX.Element;
-  conversationSearch?: (request: ArchiveSearchRequest) => ArchiveConversationSearch;
+  searchScopes?: readonly SearchScope[];
+  conversationSearch?: (request: Accessor<ArchiveSearchRequest | null>) => Accessor<ArchiveConversationSearch>;
   openSessionLink?: (sessionId: string, messageId: string | null) => void;
   requestDelete?: (sessions: readonly Session[]) => void;
   testID?: string;
@@ -90,8 +92,6 @@ const WIDE_SIDEBAR_MIN_WIDTH = 672;
 const NO_SESSIONS: readonly Session[] = [];
 const NO_BUCKETS: readonly ArchiveBucket[] = [];
 const NO_TITLES: ReadonlyMap<string, string> = new Map();
-const MICRO = "text-[12px] leading-[17px]";
-const UI_LABEL = "text-[13.5px] leading-[20px]";
 const IDLE_SEARCH: ArchiveConversationSearch = {
   results: [],
   totalCount: 0,
@@ -140,37 +140,6 @@ function formatDate(time: number): string {
   return dateToLocaleDateString(date, currentIntlLocale(), { month: "short", day: "numeric", year: "numeric" }).replace(",", "");
 }
 
-function ExpandedArchiveMatches(props: { state: ArchiveMessageMatches; excerptId: string | undefined; testID: (id: string) => string | undefined; onOpen: (id: string) => void }) {
-  const status = () => {
-    const state = props.state;
-    if (state.status === "loading") return t("search.omni.status.searching");
-    if (state.status === "error" || state.pageError) return t("search.omni.status.error");
-    if (state.status === "unavailable") return t("search.omni.status.unsupported");
-    if (state.status === "too-short") return t("search.omni.status.tooShort");
-    return null;
-  };
-  return (
-    <View accessibilityLiveRegion="polite" class="ms-3 gap-0.5">
-      {props.state.hits.filter((hit) => hit.id !== props.excerptId).map((hit) => (
-        <View testID={props.testID(hit.id)} role="button" class={cx("w-full text-muted-foreground hover:text-foreground", MICRO)} onPress={() => props.onOpen(hit.id)}>
-          <Text class="truncate text-start"><MatchHighlight segments={hit.segments} /></Text>
-        </View>
-      ))}
-      {status() ? <Text class={cx("text-muted-foreground", MICRO)}>{status()}</Text> : null}
-      {props.state.status === "ready" && props.state.hasMore ? (
-        <View
-          role="button"
-          disabled={props.state.loadingMore}
-          onPress={() => props.state.loadMore()}
-          class={cx("text-muted-foreground hover:text-foreground", MICRO)}
-        >
-          <Text>{t("search.omni.result.loadMore")}</Text>
-        </View>
-      ) : null}
-    </View>
-  );
-}
-
 export function ArchiveSessionsView(props: ArchiveSessionsViewProps) {
   const selectedKey = signal<string | null>(null);
   const visibleCount = signal(PAGE_SIZE);
@@ -187,16 +156,18 @@ export function ArchiveSessionsView(props: ArchiveSessionsViewProps) {
   const labelOf = (directory: string) =>
     props.labelOf ? props.labelOf(directory) : directory || t("sessions.archivePage.otherProjects");
   const normalizedQuery = () => text().toLowerCase();
-  const hasSearchQuery = () => normalizedQuery() !== "";
+  const hasSearchQuery = memo(() => normalizedQuery() !== "");
   const selectedBucket = () => {
     const key = selectedKey();
     return key === null ? null : (buckets().find((bucket) => bucket.key === key) ?? null);
   };
   const searchedSessions = () => selectedBucket()?.sessions ?? sessions();
-  const search = computed(() =>
-    hasSearchQuery() && props.conversationSearch
-      ? props.conversationSearch({ text: normalizedQuery(), scope: searchScope(), bucket: selectedBucket(), sessions: searchedSessions() })
-      : IDLE_SEARCH);
+  const request = computed((): ArchiveSearchRequest | null => hasSearchQuery()
+    ? { text: normalizedQuery(), scope: searchScope(), bucket: selectedBucket(), sessions: searchedSessions() }
+    : null);
+  const conversation = untracked(() => props.conversationSearch?.(request));
+  const searchedById = memo(() => new Map(searchedSessions().map((session) => [session.id, session])));
+  const search = () => (hasSearchQuery() && conversation ? conversation() : IDLE_SEARCH);
 
   const worktreeGroups = () => {
     const bucket = selectedBucket();
@@ -283,7 +254,7 @@ export function ArchiveSessionsView(props: ArchiveSessionsViewProps) {
 
   const emptyState = () => (
     <View testID={part("empty")} class="items-center py-10">
-      <Text class={cx(UI_LABEL, "text-center font-semibold text-muted-foreground")}>{emptyLabel()}</Text>
+      <Text class={cx(typography("ui-label"), "text-center font-semibold text-muted-foreground")}>{emptyLabel()}</Text>
     </View>
   );
 
@@ -302,6 +273,7 @@ export function ArchiveSessionsView(props: ArchiveSessionsViewProps) {
             <SearchInMenu
               mobile={mobile()}
               scope={searchScope()}
+              scopes={props.searchScopes}
               onChange={(next: SearchScope) => {
                 expanded.set(new Set());
                 searchScope.set(next);
@@ -316,64 +288,26 @@ export function ArchiveSessionsView(props: ArchiveSessionsViewProps) {
 
   const restoreLabel = (title: string) => t("sessions.archivePage.restoreSessionAria", { title });
 
-  const searchResultRows = (onMobile: boolean) => {
-    const current = search();
-    if (current.results.length === 0) return emptyState();
-    return current.results.slice(0, visibleCount()).map((result) => {
-      const session = searchedSessions().find((candidate) => candidate.id === result.sessionId);
-      const restorable = Boolean(session?.time?.archived) && !(props.isSpaceArchive?.(result.directory ?? "") ?? false);
-      const showMatches = () => expanded().has(result.sessionId) ? search().expandedMatches?.(result.sessionId) : undefined;
-      const openMessage = (messageId: string) => {
-        props.openSessionLink?.(result.sessionId, messageId);
+  const noResults = memo(() => search().results.length === 0);
+  const searchResultRows = () => noResults() ? emptyState() : (
+    <ArchiveSearchResults
+      search={search()}
+      visibleCount={visibleCount()}
+      mobile={mobile()}
+      expanded={expanded()}
+      onExpand={(id) => expanded.update((previous) => new Set(previous).add(id))}
+      restorable={(result) => Boolean(searchedById().get(result.sessionId)?.time?.archived) && !(props.isSpaceArchive?.(result.directory ?? "") ?? false)}
+      onRestore={(id) => {
+        const session = searchedById().get(id);
+        if (session) restoreSession(session);
+      }}
+      onOpen={(id, messageId) => {
+        props.openSessionLink?.(id, messageId);
         props.onLeave();
-      };
-      const expand = current.expandedMatches && result.moreMatches > 0
-        ? () => expanded.update((previous) => new Set(previous).add(result.sessionId))
-        : undefined;
-      return (
-        <View testID={part(`result-${result.sessionId}`)}>
-          <ConversationResultRow
-            testID={part(`hit-${result.sessionId}`)}
-            result={result}
-            context={current.context(result, onMobile)}
-            excerptSegments={current.excerptSegments?.(result)}
-            mobile={onMobile}
-            onOpen={() => {
-              props.openSessionLink?.(result.sessionId, null);
-              props.onLeave();
-            }}
-            onOpenExcerpt={() => {
-              if (result.excerpt) openMessage(result.excerpt.messageId);
-            }}
-            onShowMoreMatches={expand}
-            trailing={
-              restorable ? (
-                <Tooltip content={restoreLabel(result.title)}>
-                  <Button
-                    variant="ghost"
-                    size={onMobile ? "lg" : "xs"}
-                    class={onMobile ? "min-h-11 min-w-11" : undefined}
-                    accessibilityLabel={restoreLabel(result.title)}
-                    onPress={() => {
-                      if (session) restoreSession(session);
-                    }}
-                  >
-                    <Icon name="inbox-unarchive" class="size-3.5" />
-                  </Button>
-                </Tooltip>
-              ) : null
-            }
-          />
-          {(() => {
-            const matches = showMatches();
-            return matches ? (
-              <ExpandedArchiveMatches state={matches} excerptId={result.excerpt?.messageId} testID={(id) => part(`match-${id}`)} onOpen={openMessage} />
-            ) : null;
-          })()}
-        </View>
-      );
-    });
-  };
+      }}
+      part={part}
+    />
+  );
 
   const hasMoreContent = () => {
     const status = search().contentStatus;
@@ -391,7 +325,7 @@ export function ArchiveSessionsView(props: ArchiveSessionsViewProps) {
         }}
         class={cx(
           "flex-row items-center justify-start rounded-md text-muted-foreground hover:text-foreground",
-          mobile() ? cx("min-h-10 px-3", MICRO) : "mt-1 px-2 py-1 text-[12px] leading-[15px]",
+          mobile() ? cx("min-h-10 px-3", typography("micro")) : "mt-1 px-2 py-1 text-[12px] leading-[15px]",
         )}
       >
         <Text>{t("sessions.sidebar.group.showMore")}</Text>
@@ -426,7 +360,7 @@ export function ArchiveSessionsView(props: ArchiveSessionsViewProps) {
   };
 
   const parentLine = (title: string, indentClass: string) => (
-    <Text class={cx("truncate pt-2 pe-2 text-muted-foreground", MICRO, indentClass)}>{title}</Text>
+    <Text class={cx("truncate pt-2 pe-2 text-muted-foreground", typography("micro"), indentClass)}>{title}</Text>
   );
 
   const renderMobileSessionRow = (session: Session, index: number, rows: readonly Session[], inTile: boolean) => {
@@ -446,8 +380,8 @@ export function ArchiveSessionsView(props: ArchiveSessionsViewProps) {
             class={cx("min-h-10 min-w-0 flex-1 flex-row items-center py-1 pe-2", indent)}
           >
             <View class="min-w-0 flex-1">
-              <Text class={cx("truncate text-foreground", UI_LABEL)}>{title}</Text>
-              <View class={cx("flex-row items-center gap-2.5 text-muted-foreground", MICRO)}>
+              <Text class={cx("truncate text-foreground", typography("ui-label"))}>{title}</Text>
+              <View class={cx("flex-row items-center gap-2.5 text-muted-foreground", typography("micro"))}>
                 {selectedBucket() === null ? <Text class="min-w-0 flex-1 truncate">{labelOf(directory)}</Text> : null}
                 <Text class="shrink-0 tabular-nums">{formatDate(sessionTime(session))}</Text>
               </View>
@@ -497,14 +431,14 @@ export function ArchiveSessionsView(props: ArchiveSessionsViewProps) {
         onPress={onSelect}
         class={cx(
           "w-full min-w-0 flex-row items-center gap-2 rounded-md px-2 py-1.5",
-          UI_LABEL,
+          typography("ui-label"),
           sessionsForDelete ? "group-hover:pe-8 group-focus-within:pe-8" : "",
           isSelected ? "bg-interactive-selection text-foreground" : "text-muted-foreground hover:bg-interactive-hover/50 hover:text-foreground",
         )}
       >
         {fromDeletedSpace ? <Icon name="instance" class="h-3.5 w-3.5 shrink-0" /> : null}
         <Text class="min-w-0 flex-1 truncate">{label}</Text>
-        {count === null ? null : <Text class={cx("shrink-0 text-muted-foreground", MICRO)}>{String(count)}</Text>}
+        {count === null ? null : <Text class={cx("shrink-0 text-muted-foreground", typography("micro"))}>{String(count)}</Text>}
       </View>
       {sessionsForDelete ? (
         <View class="absolute end-1 top-0 bottom-0 justify-center">
@@ -544,7 +478,7 @@ export function ArchiveSessionsView(props: ArchiveSessionsViewProps) {
                 indent ? (session.parentID ? "ps-[2.875rem]" : "ps-[1.875rem]") : session.parentID ? "ps-6" : "ps-2",
               )}
             >
-              <Text class={cx("min-w-0 flex-1 truncate text-foreground", UI_LABEL)}>{title}</Text>
+              <Text class={cx("min-w-0 flex-1 truncate text-foreground", typography("ui-label"))}>{title}</Text>
               <Text class="shrink-0 text-[11.52px] leading-[17px] text-muted-foreground">{formatDate(sessionTime(session))}</Text>
               {restorable ? (
                 <View
@@ -570,6 +504,7 @@ export function ArchiveSessionsView(props: ArchiveSessionsViewProps) {
           }
         >
           <DropdownMenuItem icon="file-copy" label={t("sessions.sidebar.session.menu.copyId")} onSelect={() => copySessionId(session.id)} />
+          <DropdownMenuItem icon="link" label={t("sessions.sidebar.session.menu.copySessionLink")} onSelect={() => { void copySessionLink(session.id); }} />
           {restorable ? (
             <DropdownMenuItem icon="inbox-unarchive" label={t("sessions.sidebar.bulkActions.restore")} onSelect={() => restoreSession(session)} />
           ) : null}
@@ -586,7 +521,7 @@ export function ArchiveSessionsView(props: ArchiveSessionsViewProps) {
 
   const results = (render: (session: Session, index: number, rows: readonly Session[], indent: boolean) => JSX.Element) =>
     hasSearchQuery()
-      ? searchResultRows(mobile())
+      ? searchResultRows()
       : visibleSessions().length === 0 && worktreeGroups().length === 0
         ? emptyState()
         : visibleSessions().map((session, index) => render(session, index, visibleSessions(), false));
@@ -598,23 +533,23 @@ export function ArchiveSessionsView(props: ArchiveSessionsViewProps) {
           <View class="px-3">
             {searchInput()}
             {hasSearchQuery() && search().failure ? (
-              <Text testID={part("failure")} accessibilityLiveRegion="polite" class={cx("px-2.5 pt-1 text-muted-foreground", MICRO)}>
+              <Text testID={part("failure")} accessibilityLiveRegion="polite" class={cx("px-2.5 pt-1 text-muted-foreground", typography("micro"))}>
                 {search().failure ?? ""}
               </Text>
             ) : null}
           </View>
           {buckets().length > 0 ? (
-            <View class="flex-row gap-1.5 overflow-hidden px-3 pb-0.5">
+            <Scroll testID={part("chips")} horizontal scrollbar={false} class="shrink-0" contentClass="flex-row gap-1.5 px-3 pb-0.5">
               {renderChip("__all__", t("sessions.archivePage.all"), hasSearchQuery() ? search().totalCount : archiveCount(), selectedKey() === null, () =>
                 selectBucket(null),
               )}
               {buckets().map((bucket) =>
                 renderChip(bucket.key, bucket.label, countForBucket(bucket), selectedKey() === bucket.key, () => selectBucket(bucket.key), bucket.kind === "space"),
               )}
-            </View>
+            </Scroll>
           ) : null}
           {countLabel() && (archiveCount() > 0 || (props.sessionsStatus ?? "ready") === "ready") ? (
-            <Text testID={part("count")} accessibilityLiveRegion="polite" class={cx("px-4 text-muted-foreground", MICRO)}>
+            <Text testID={part("count")} accessibilityLiveRegion="polite" class={cx("px-4 text-muted-foreground", typography("micro"))}>
               {countLabel() ?? ""}
             </Text>
           ) : null}
@@ -661,7 +596,7 @@ export function ArchiveSessionsView(props: ArchiveSessionsViewProps) {
                 <View class="min-w-0 flex-1">{searchInput()}</View>
                 {countLabel() && width() >= WIDE_SIDEBAR_MIN_WIDTH ? (
                   <View class="h-8 shrink-0 flex-row items-center">
-                    <Text testID={part("count")} accessibilityLiveRegion="polite" class={cx("text-muted-foreground", MICRO)}>
+                    <Text testID={part("count")} accessibilityLiveRegion="polite" class={cx("text-muted-foreground", typography("micro"))}>
                       {countLabel() ?? ""}
                     </Text>
                   </View>

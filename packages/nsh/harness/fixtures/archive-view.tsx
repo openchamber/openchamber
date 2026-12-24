@@ -1,4 +1,5 @@
 import { signal, Text, View } from "nsh";
+import type { Accessor } from "nsh";
 import type { ConversationResult } from "@/hooks/useConversationSearch";
 import type { MatchRange } from "@/lib/search/matchSegments";
 
@@ -73,6 +74,11 @@ function searchFixture({ text, scope, sessions }: ArchiveSearchRequest): Archive
   };
 }
 
+const searchOf = (request: Accessor<ArchiveSearchRequest | null>) => () => {
+  const current = request();
+  return searchFixture(current ?? { text: "", scope: "everything", bucket: null, sessions: [] });
+};
+
 export function ArchiveSessionsViewFixture() {
   const scenario = signal<ArchiveScenario>("ready");
   const status = (): ArchiveSessionsStatus => {
@@ -96,7 +102,7 @@ export function ArchiveSessionsViewFixture() {
             buckets={scenario() === "ready" ? buckets : []}
             sessionsStatus={status()}
             labelOf={labelOf}
-            conversationSearch={searchFixture}
+            conversationSearch={searchOf}
             openSessionLink={(sessionId, messageId) => probe(`link:${id}:${sessionId}:${messageId ?? "none"}`)()}
             requestDelete={(sessions) => probe(`delete:${id}:${sessions.map((session) => session.id).join(",")}`)()}
           />

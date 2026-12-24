@@ -2,8 +2,6 @@ import { cleanup, computed, effect, signal, untracked, View } from "nsh";
 import type { JSX, Point, ViewRef } from "nsh";
 
 import { collectSessionSubtreeIds, undoArchive } from "@/components/session/sidebar/sessions/sessionSubtreeActions";
-import { openSessionLink } from "@/lib/router/openSessionFromRoute";
-import { sessionEvents } from "@/lib/sessionEvents";
 import type { ProjectActionRun } from "@/components/layout/useProjectActionsRunner";
 import { watchZoneFit, type SidebarFoldReason } from "@/components/layout/zoneFitWatch";
 import { failureOfError, spaceFailureText } from "@/components/session/spaces/spaceFailureText";
@@ -65,8 +63,7 @@ import { currentLead } from "../lead/lead-view";
 import { workStatusContextUsage } from "../chat/work-status-card";
 import { WorkStatusColumn } from "./work-status-column";
 import { chatAreaWidth } from "../chat/work-status-placement";
-import { ArchiveView } from "../../ui/archive-view";
-import { archiveData } from "../sidebar/archive-data";
+import { ArchivePage } from "../archive/archive-page";
 import { MainCollisionBoundary } from "../../ui/dropdown-menu/dropdown-menu";
 import { ChatFrame } from "../../ui/chat-frame";
 import { ContextPanelRail, type ContextPanelRailProps } from "../../ui/context-panel-rail";
@@ -411,10 +408,7 @@ export function AppShell(props: AppShellProps) {
             : null;
         }}
         {scheduledOpen() ? <ErrorBoundary><ScheduledTasksPage /></ErrorBoundary> : null}
-        {archiveOpen() ? <ErrorBoundary><ArchiveView sessions={archiveData().sessions} buckets={archiveData().buckets} labelOf={archiveData().labelOf}
-          parentTitles={archiveData().parentTitles} sessionsStatus={archiveData().sessionsStatus}
-          requestDelete={(sessions) => sessionEvents.requestDelete({ sessions: [...sessions], mode: "session" })}
-          openSessionLink={(sessionId: string, messageId: string | null) => { void openSessionLink(sessionId, messageId); }} /></ErrorBoundary> : null}
+        {archiveOpen() ? <ErrorBoundary><ArchivePage testID={part(props.testID, "archive")} /></ErrorBoundary> : null}
         {catalogOpen() ? <ErrorBoundary><IntegrationsCatalogView directory={hooked().effectiveDirectory ?? null} /></ErrorBoundary> : null}
         {usageOpen() ? (
           <View testID={part(props.testID, "usage")} class="absolute inset-0 z-10 bg-background">

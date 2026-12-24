@@ -14,6 +14,7 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 import { MobileShellView } from "../../src/app/mobile-shell/MobileShellView";
 import type { SidebarNative } from "../../src/app/sidebar";
 import type { SidebarSessionRow, SidebarSessions } from "../../src/app/sidebar/native-source";
+import { bridgePackagesUi } from "../../src/state/app-bridges";
 
 installScreenProviders("/work/alpha");
 const PROJECTS: ProjectEntry[] = [
@@ -39,6 +40,7 @@ const grown = (count: number): SidebarSessions => ({
 const session = (id: string, title: string, directory: string) => ({ id, title, directory, time: { created: 1, updated: 1 } });
 
 function App() {
+  bridgePackagesUi();
   const log = signal<string[]>([]);
   const note = (line: string) => log.update((lines) => [...lines, line]);
 
