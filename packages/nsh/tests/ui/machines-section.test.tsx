@@ -1,11 +1,11 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
-
 import { t } from "../../src/lib/i18n";
 import { machine, machineFailure } from "../../src/ui/machines-section.states";
 import reactDark from "../../units/machines-section/react.dark.layout.json";
 import reactLight from "../../units/machines-section/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const open = (state: string) => openUnit("machines-section", {}, { state: `machines-section-${state}` });
 const part = (state: string, id: string) => `id:machines-section-${state}-${id}`;
@@ -21,7 +21,7 @@ describe("MachinesSection", () => {
       expectReactBox({ id: "machines-section-base", fill: app.viewStyle("id:machines-section-base")?.backgroundColor ?? null }, {
         id: "machines-section-base", fill: expected.background,
       });
-      for (const node of react.nodes) if (node.text) expect(app.texts()).toContain(node.text);
+      expectReactTexts(app, react.nodes);
     });
   }
 

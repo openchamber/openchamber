@@ -1,11 +1,11 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
-
 import { t } from "../../src/lib/i18n";
 import { AGENTS_SIDEBAR_DIR, agentsSidebarStates } from "../../src/ui/agents-sidebar.states";
 import reactDark from "../../units/agents-sidebar/react.dark.layout.json";
 import reactLight from "../../units/agents-sidebar/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
+import { expectReactTexts, inCapitals } from "../helpers/react-text";
 
 const open = (state: string) => openUnit("agents-sidebar", {}, { state });
 
@@ -18,7 +18,7 @@ describe("AgentsSidebar", () => {
         if (!node) throw new Error(`Missing React measurement for ${id}`);
         expectReactBox({ id: node?.testID, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id: node?.testID, height: node.bounds.height, fill: node.background });
       }
-      for (const node of react.nodes) if (node.text) expect(app.texts()).toContain(node.text);
+      expectReactTexts(app, inCapitals(react.nodes, ["Built-in agents", "Custom agents", "Delivery", "Disabled"]));
     });
   }
 

@@ -5,6 +5,7 @@ import { COMMANDS_UNIT, commandsState, CUSTOM, PROJECT } from "../../src/ui/comm
 import reactDark from "../../units/commands-sidebar/react.dark.layout.json";
 import reactLight from "../../units/commands-sidebar/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts, inCapitals } from "../helpers/react-text";
 
 const id = (part: string) => `id:${COMMANDS_UNIT}-${part}`;
 const open = (state?: string) => {
@@ -23,9 +24,7 @@ describe("CommandsSidebar", () => {
         expect(expected).toBeDefined();
         expectReactBox({ id: expected?.testID, height: app.layout(id(suffix))?.height, fill: app.viewStyle(id(suffix))?.backgroundColor ?? null }, { id: expected?.testID, height: expected?.bounds.height, fill: expected?.background });
       }
-      const texts = react.nodes.filter((node: { text: string | null }) => node.text);
-      expect(texts.length).toBeGreaterThan(0);
-      for (const node of texts) expect(app.texts()).toContain(node.text);
+      expectReactTexts(app, inCapitals(react.nodes, ["Built-in commands", "Custom commands"]));
     });
   }
 

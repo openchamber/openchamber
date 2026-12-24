@@ -7,7 +7,7 @@ export function WorkflowAgentPlaceFixture() {
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground">
       {workflowAgentPlaceStates.map(({ id, width, direction, props }) => (
-        <View testID={`${id}-frame`} style={{ width, direction }}>
+        <View testID={`${id}-frame`} class="flex-row items-center" style={{ width, direction }}>
           <WorkflowAgentPlace testID={id} {...props} />
         </View>
       ))}

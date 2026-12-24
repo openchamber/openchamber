@@ -5,6 +5,7 @@ import reactDark from "../../units/desktop-machine-connection-dialog/react.dark.
 import reactLight from "../../units/desktop-machine-connection-dialog/react.light.layout.json";
 import { t } from "../../src/lib/i18n";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const PAIRING = "desktop-machine-connection-dialog-pairing";
 const open = (state: string, scheme: "light" | "dark" = "light") => openUnit("desktop-machine-connection-dialog", { colorScheme: scheme }, { state });
@@ -28,8 +29,7 @@ describe("DesktopMachineConnectionDialog", () => {
 
   test("shows React's texts", async () => {
     const app = await open(PAIRING);
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes, ["Close", t("settings.machines.description")]);
   });
 
   test("shows the chosen method's help and form", async () => {

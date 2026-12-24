@@ -1,12 +1,12 @@
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
-
 import { SPACE_APPLY_BRANCH, SPACE_APPLY_ID, spaceApplyDialogStates, spaceApplyState } from "../../src/ui/space-apply-dialog.states";
 import interactions from "../../units/space-apply-dialog/interactions.json";
 import reactDark from "../../units/space-apply-dialog/react.dark.layout.json";
 import reactLight from "../../units/space-apply-dialog/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
 import { expectReactBox } from "../helpers/react-box";
+import { expectReactTexts } from "../helpers/react-text";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 import type { ReferenceNode } from "../helpers/reference-a";
 
@@ -68,8 +68,7 @@ describe("SpaceApplyDialog", () => {
 
   test("shows the reference copy and names each control for accessibility", async () => {
     const app = await openState(base);
-    const texts = app.texts();
-    for (const node of ref.light.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, ref.light.nodes);
     expect(app.accessibility('role:dialog[Apply changes from "Review notes"]')?.role).toBe("dialog");
     for (const [part, role, name] of [
       ["branch", "radio", "As a new branch"],

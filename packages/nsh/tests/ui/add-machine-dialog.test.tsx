@@ -6,6 +6,7 @@ import { ADD_MACHINE_FRAME, ADD_MACHINE_ID } from "../../src/ui/add-machine-dial
 import reactDark from "../../units/add-machine-dialog/react.dark.layout.json";
 import reactLight from "../../units/add-machine-dialog/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const ids = [ADD_MACHINE_ID, `${ADD_MACHINE_ID}-link`, `${ADD_MACHINE_ID}-submit`, `${ADD_MACHINE_ID}-cancel`, `${ADD_MACHINE_ID}-status`];
 const frame = { width: ADD_MACHINE_FRAME.width, height: ADD_MACHINE_FRAME.height };
@@ -31,8 +32,7 @@ describe("AddMachineDialog", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("add-machine-dialog", frame);
-    const texts = app.texts().join("\n");
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes, ["Close", t("settings.machines.description")]);
   });
 
   test("a pairing link is required, then added once as a pairing request", async () => {

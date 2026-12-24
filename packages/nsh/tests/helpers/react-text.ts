@@ -15,7 +15,7 @@ export function expectReactText(runs: readonly string[], text: string) {
 }
 
 type ReactNode = { testID: string | null; text?: string | null };
-type Named = { name?: string; children?: readonly Named[] };
+type Named = { name?: string; description?: string; children?: readonly Named[] };
 
 /** The browser drops the spaces at both ends of a box, so they are not on screen in React either.
  * U+FFFC is where NSH keeps the place of a view inside a text; the view's own texts follow as runs. */
@@ -83,15 +83,28 @@ export function reactTextPieces(
   return walk(0, 0, hidden, false);
 }
 
+/** React's textContent keeps a heading as written while CSS draws it in capitals; NSH lists what is
+ * drawn. Every named heading must be in React's texts, so a renamed one fails. */
+export function inCapitals(nodes: readonly ReactNode[], headings: readonly string[]): ReactNode[] {
+  for (const heading of headings) expect(nodes.some((node) => node.text?.includes(heading))).toBe(true);
+  return nodes.map((node) => ({
+    testID: node.testID,
+    text: node.text && headings.reduce((text, heading) => text.replace(heading, heading.toUpperCase()), node.text),
+  }));
+}
+
 /** Requires every text of a React layout on screen. React joins the texts a test id holds and
  * leaves out those under a nested test id; NSH lists each on its own and keeps an input's text in
  * its value. `hidden` lists the words React draws for screen readers alone, such as a cross's
- * "Close": each counts only when a view carries it as its accessible name. */
+ * "Close" or a dialog's unseen description: each counts only when a view carries it as its
+ * accessible name or description. */
 export function expectReactTexts(app: App, nodes: readonly ReactNode[], hidden: readonly string[] = ["Close"]) {
   const runs = app.texts();
   const names: string[] = [];
   const collect = (node: Named | null) => {
-    if (node?.name && hidden.includes(node.name) && !names.includes(node.name)) names.push(node.name);
+    for (const said of [node?.name, node?.description]) {
+      if (said && hidden.includes(said) && !names.includes(said)) names.push(said);
+    }
     for (const child of node?.children ?? []) collect(child);
   };
   collect(app.accessibility());

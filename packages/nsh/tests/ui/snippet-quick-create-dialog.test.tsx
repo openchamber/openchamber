@@ -4,6 +4,7 @@ import { describe, expect, test } from "nsh/test";
 import reactDark from "../../units/snippet-quick-create-dialog/react.dark.layout.json";
 import reactLight from "../../units/snippet-quick-create-dialog/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const ID = "snippet-quick-create-dialog";
 const PARTS = ["popup", "header", "title", "description", "form", "name-field", "name", "scope", "status", "content-group", "content", "footer", "cancel", "save"].map((part) => `${ID}-${part}`);
@@ -27,8 +28,7 @@ describe("SnippetQuickCreateDialog", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit(ID);
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("text from the chat is offered under a name suggested from its first words, saved globally by default", async () => {

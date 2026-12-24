@@ -1,4 +1,4 @@
-import { Text } from "nsh";
+import { Text, View } from "nsh";
 import { machinePlaceLabel } from '@/components/chat/machinePlaceLabel';
 import type { WorkflowAgent } from '@/lib/workflows/model';
 import { translate } from "../lib/i18n";
@@ -14,14 +14,17 @@ export function WorkflowAgentPlace(props: WorkflowAgentPlaceProps) {
     const { agent } = props;
     if (!agent.machine && !agent.sessionId) return null;
     const place = machinePlaceLabel(translate, agent.machine?.name, agent.chosenByAuto);
+    if (!place) return null;
     return (
-      <Text
-        testID={props.testID}
-        class="max-w-[min(12rem,35%)] shrink-0 truncate text-[12px] leading-[17px] text-muted-foreground"
-        tooltip={place ? <TooltipContent><Text>{place}</Text></TooltipContent> : undefined}
-      >
-        {place}
-      </Text>
+      <View class="max-w-[35%] shrink-0 flex-row">
+        <Text
+          testID={props.testID}
+          class="min-w-0 max-w-[192px] shrink truncate text-[12px] leading-[17px] text-muted-foreground"
+          tooltip={<TooltipContent><Text>{place}</Text></TooltipContent>}
+        >
+          {place}
+        </Text>
+      </View>
     );
   };
 }

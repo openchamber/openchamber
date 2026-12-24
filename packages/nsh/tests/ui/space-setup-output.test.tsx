@@ -20,6 +20,7 @@ import reactDark from "../../units/space-setup-output/react.dark.layout.json";
 import reactLight from "../../units/space-setup-output/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
 import { expectReactBox } from "../helpers/react-box";
+import { expectReactTexts } from "../helpers/react-text";
 
 type ReferenceNode = {
   testID: string;
@@ -55,13 +56,12 @@ describe("SpaceSetupOutputDialog", () => {
       for (const testID of [SETUP_UNIT, id("description"), id("output"), id("blocked"), id("retry"), id("close")]) {
         expect(nodes.some((node) => node.testID === testID)).toBe(true);
       }
-      const texts = app.texts().join("\n");
+      expectReactTexts(app, nodes);
       for (const node of nodes) {
         const selector = sel(node.testID);
         expectReactBox({ id: node.testID, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
           id: node.testID, height: node.bounds.height, fill: node.background,
         });
-        if (node.text) expect(texts).toContain(node.text);
       }
       const hover = interactions.find(({ id: name }) => name === id("hover-allow"));
       if (!hover) throw new Error("Missing Allow hover interaction");

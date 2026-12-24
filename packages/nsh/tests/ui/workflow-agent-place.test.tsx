@@ -5,6 +5,7 @@ import { workflowAgentPlaceStates } from "../../src/ui/workflow-agent-place.stat
 import reactDark from "../../units/workflow-agent-place/react.dark.layout.json";
 import reactLight from "../../units/workflow-agent-place/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 describe("WorkflowAgentPlace", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
@@ -23,9 +24,16 @@ describe("WorkflowAgentPlace", () => {
     });
   }
 
+  test("a long place takes at most 35% of its row, as in React", async () => {
+    const app = await openUnit("workflow-agent-place");
+    for (const id of ["workflow-agent-place-auto-here", "workflow-agent-place-narrow"]) {
+      const expected = reactLight.nodes.find((node) => node.testID === id);
+      expect({ id, width: app.layout(`id:${id}`)?.width }).toEqual({ id, width: expected?.bounds.width });
+    }
+  });
+
   test("shows React's texts", async () => {
     const app = await openUnit("workflow-agent-place");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 });

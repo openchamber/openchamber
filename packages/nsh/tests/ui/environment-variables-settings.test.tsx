@@ -5,6 +5,7 @@ import reactDark from "../../units/environment-variables-settings/react.dark.lay
 import reactLight from "../../units/environment-variables-settings/react.light.layout.json";
 import { ENVIRONMENT_SETTINGS_ID } from "../../src/ui/environment-variables-settings.states";
 import { openUnit } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 describe("EnvironmentVariablesSettings", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
@@ -18,8 +19,7 @@ describe("EnvironmentVariablesSettings", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("environment-variables-settings");
-    const texts = app.texts().join("\n");
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("the loaded names and secrets reach the editor and the secrets list", async () => {
