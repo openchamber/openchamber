@@ -48,9 +48,10 @@ list itself, since they are fixed-position. The fade stays on the glass element 
 with opacity below 1 is a backdrop root and the blur would go flat mid-fade.
 Exit needs `AnimatePresence` around the conditional popup, so each dock keys
 its panel there (BTW keys each stage, forms key the draft's identity: runtime,
-directory, session and form id); switching panels cross-fades. The frame's clearance cleanup leaves the variable alone while
-another panel is still mounted, because the outgoing panel unmounts after the
-incoming one has written its own height.
+directory, session and form id); switching panels cross-fades. Panels overlap
+during that fade, and only the newest mounted panel owns the clearance, so an
+exiting panel that resizes or unmounts cannot overwrite or clear the offset
+the incoming panel wrote (`Why the newest floating panel owns the clearance`).
 
 `FormDock` is the agent's question (a v2 form request) for the composer's
 session, one field per step with a segment row, Back / Next, and Submit in
@@ -627,8 +628,24 @@ grows by it and the transcript's tail spacer by its reserve twin
 `--chat-floating-panel-reserve` (equal to it except while a panel holds its
 room, see the question dock above; so the frame never covers the last rows), and the column carries `data-floating-panel` while any frame is
 mounted so the recap hint hides instead of landing over the transcript.
-Unmounting clears the offset and the marker; resizing or collapsing the frame
-updates it.
+Only the newest mounted frame publishes the offset and reserve: an older
+frame still fading out may resize, but keeps its measurement without
+overwriting the replacement, and unmounting the newest republishes the newest
+remaining frame. Unmounting the last clears the offset and the marker;
+resizing or collapsing the active frame updates it.
+
+### Why the newest floating panel owns the clearance and reserve
+
+An exiting panel stays mounted after the one replacing it, and it can still
+resize during its exit fade, for example when the mobile keyboard closes as a
+collapsed BTW strip replaces the expanded sheet. A count of mounted panels
+could not tell that resize was stale, so the exiting sheet published its
+large height after the strip's small height and the final unmount left the
+large value behind: the status pill and scroll button floated above the strip
+and the tail spacer kept a blank gap. Keeping the mounted panels in mount
+order makes the newest one the only publisher; older entries keep their last
+measured values so removing the newest can restore the remaining panel, and
+the last removal withdraws the offset and marker.
 
 ## Floating composer
 

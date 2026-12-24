@@ -13,7 +13,12 @@ interface ComposerFloatingPanelProps {
     holdReserve?: boolean;
 }
 
-const mountedPanels = new WeakMap<HTMLElement, number>();
+interface FloatingPanelEntry {
+    clearance: number;
+    tailReserve: number;
+}
+
+const mountedPanels = new WeakMap<HTMLElement, FloatingPanelEntry[]>();
 
 export function ComposerFloatingPanel({ header, children, compact = false, role, ariaLabel, maxHeight, holdReserve = false }: ComposerFloatingPanelProps) {
     const panelRef = React.useRef<HTMLDivElement | null>(null);
@@ -24,27 +29,41 @@ export function ComposerFloatingPanel({ header, children, compact = false, role,
         const panel = panelRef.current;
         const column = panel?.closest<HTMLElement>('[data-composer-bound]');
         if (!panel || !column) return;
-        mountedPanels.set(column, (mountedPanels.get(column) ?? 0) + 1);
+        const panels = mountedPanels.get(column) ?? [];
+        mountedPanels.set(column, panels);
+        const entry: FloatingPanelEntry = { clearance: 0, tailReserve: 0 };
+        panels.push(entry);
         column.setAttribute('data-floating-panel', 'true');
         let reserve = holdReserveRef.current ? readFloatingPanelTailReserve(column) : 0;
         const update = () => {
+            if (!panels.includes(entry)) return;
             const gap = Number.parseFloat(getComputedStyle(panel).marginBottom) || 0;
             const clearance = Math.ceil(panel.getBoundingClientRect().height + gap);
             reserve = holdReserveRef.current ? Math.max(reserve, clearance) : clearance;
-            publishFloatingPanelClearance(column, { clearance, tailReserve: reserve });
+            entry.clearance = clearance;
+            entry.tailReserve = reserve;
+            if (panels[panels.length - 1] === entry) {
+                publishFloatingPanelClearance(column, { clearance, tailReserve: reserve });
+            }
         };
         update();
         const observer = globalThis.ResizeObserver ? new ResizeObserver(update) : null;
         observer?.observe(panel, { box: 'border-box' });
         return () => {
             observer?.disconnect();
-            const remaining = (mountedPanels.get(column) ?? 1) - 1;
-            if (remaining <= 0) {
-                withdrawFloatingPanelClearance(column);
+            const index = panels.indexOf(entry);
+            if (index === -1) return;
+            const active = index === panels.length - 1;
+            panels.splice(index, 1);
+            if (panels.length === 0) {
                 mountedPanels.delete(column);
                 column.removeAttribute('data-floating-panel');
-            } else {
-                mountedPanels.set(column, remaining);
+                withdrawFloatingPanelClearance(column);
+                return;
+            }
+            if (active) {
+                const remaining = panels[panels.length - 1];
+                publishFloatingPanelClearance(column, { clearance: remaining.clearance, tailReserve: remaining.tailReserve });
             }
         };
     }, []);
